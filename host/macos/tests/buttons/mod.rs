@@ -749,6 +749,29 @@ fn a_narrow_button_keeps_one_line_unless_it_asks_for_more() {
 }
 
 #[test]
+#[ignore = "reads the pixels of narrow buttons in an AppKit window"]
+fn a_title_shrinks_to_its_limit_and_grows_back() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"TitleFit","id":"org.example.title-fit"},"host":{"macos":{"workerEngine":false}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        include_str!("../../../../apple/tool/tests/accessibility/title-fit.contract"),
+    )
+    .unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-title-fit"),
+        "TitleFit",
+        include_str!("TitleFit.swift"),
+        false,
+    );
+}
+
+#[test]
 #[ignore = "shows and removes spinners in an AppKit window"]
 fn a_native_button_shows_a_spinner_and_takes_clicks_in_its_slop() {
     let app = tempfile::tempdir().unwrap();

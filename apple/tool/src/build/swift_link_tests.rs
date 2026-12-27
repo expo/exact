@@ -1029,7 +1029,7 @@ fn radio_segments_follow_the_plan_and_reloadable_host() {
 }
 
 #[test]
-fn inert_tabs_link_only_beside_a_native_bar_in_an_app_with_inert() {
+fn native_tabs_link_only_the_behavior_the_list_uses() {
     let page = |tabs: &str| {
         format!(
             r#"
@@ -1052,8 +1052,9 @@ component App:
     };
     let selects = |source: &str, dynamic_core| {
         let mut sources = Vec::new();
-        select_opt_in_hosts(
-            &contract::compile(source).unwrap(),
+        let plan = contract::compile(source).unwrap();
+        let hooks = select_opt_in_hosts(
+            &plan,
             &super::root().join("apps/hello"),
             false,
             false,
@@ -1063,17 +1064,47 @@ component App:
         )
         .unwrap();
         let linked = |name: &str| sources.iter().any(|s| s.ends_with(name));
+        assert_eq!(
+            linked("tabs/TabBarLayout.swift"),
+            linked("tabs/TabBarHost.swift")
+        );
         (
             linked("tabs/TabBarHost.swift"),
             linked("tabs/InertTabs.swift"),
+            hooks.native_tab_bar
+                && crate::selection::tab_fade(
+                    &plan,
+                    plan.router.is_some() || dynamic_core,
+                    dynamic_core,
+                ),
         )
     };
-    assert_eq!(selects(&page(""), false), (true, false));
-    assert_eq!(selects(&page(""), true), (true, true));
+    assert_eq!(selects(&page(""), false), (true, false, false));
+    assert_eq!(selects(&page(""), true), (true, true, true));
+    let plain = page("");
+    let plan = contract::compile(&plain).unwrap();
+    assert!(!crate::selection::tab_fade(&plan, false, true));
+    let (prefix, row) = plain.split_once("      row").unwrap();
+    let list = format!("        row{}", row.replace("\n", "\n  "));
+    let hidden_list = list.replace("tablist\"", "tablist\" display=\"none\"");
+    let arms = format!("{prefix}      if nav.tab == \"more\":\n{hidden_list}\n      else:\n{list}");
+    assert_eq!(selects(&arms, false), (true, false, true));
+    let container = format!(
+        "        column display=\"none\":\n  {}",
+        list.replace("\n", "\n  ")
+    );
+    let wrapped = arms.replace(&hidden_list, &container);
+    assert_eq!(selects(&wrapped, false), (true, false, true));
+    assert_eq!(
+        selects(&page(r#" display="none""#), false),
+        (true, false, false)
+    );
     let inert = page(r#" inert=(nav.tab == "more")"#);
-    assert_eq!(selects(&inert, false), (true, true));
+    assert_eq!(selects(&inert, false), (true, true, false));
     let drawn = page(r#" appearance="none" inert=true"#);
-    assert_eq!(selects(&drawn, false), (false, false));
+    assert_eq!(selects(&drawn, false), (false, false, false));
+    let hidden = page(r#" display=(nav.tab == "more" ? "none" : "flex")"#);
+    assert_eq!(selects(&hidden, false), (true, false, true));
 }
 
 #[test]

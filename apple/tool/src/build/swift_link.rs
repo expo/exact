@@ -21,14 +21,15 @@ impl crate::admit::Playback {
     pub fn swift(self) -> String {
         // AVPlayer's automatic policy can continue an audio-only file in a video element.
         let video_policy = self.video_policy || self.background || self.picture;
-        let mut out = format!("enum MediaPlayback {{\n  static let background = {}\n  static let mix = {}\n  static let videoPolicy = {}\n  static let audioReports = {}\n  static let audioTicks = {}\n  static let videoTicks = {}\n  static let audioLevel = {}\n}}\n",
-            self.background, !self.exclusive, video_policy, self.audio_reports, self.audio_ticks, self.video_ticks, self.audio_level);
+        let mut out = format!("enum MediaPlayback {{\n  static let background = {}\n  static let mix = {}\n  static let videoPolicy = {}\n  static let audioReports = {}\n  static let audioBuffering = {}\n  static let remoteSeek = {}\n  static let audioTicks = {}\n  static let videoTicks = {}\n  static let audioLevel = {}\n}}\n",
+            self.background, !self.exclusive, video_policy, self.audio_reports, self.audio_buffering, self.remote_seek, self.audio_ticks, self.video_ticks, self.audio_level);
         crate::swift_sources! { out;
             self.now_playing() => [include_str!("../../../video/NowPlaying.swift")]
             else "import AVFoundation
 struct StoryPlayback {
   func source(_ raw: String, _ flags: UInt32) -> String { raw }
   func follow(_ player: AVPlayer?) {}
+  func allowSeeking(_ enabled: Bool, _ seek: @escaping (Double, Bool) -> Void) {}
 }
 ";
             self.now_playing() && self.artwork => [include_str!("../../../video/NowPlayingArtwork.swift")];
@@ -477,6 +478,10 @@ pub(super) fn select_opt_in_hosts(
     hooks.slider_thumbless =
         hooks.slider && (reloadable || exact_core_plan::slider_thumbless(plan));
     hooks.slider_limits = hooks.slider && (reloadable || exact_core_plan::slider_limits(plan));
+    hooks.suggestions = !canvas
+        && (reloadable || exact_core_plan::suggests(plan, exact_core_plan::SuggestionKind::Text));
+    sources.swift(hooks.suggestions, "search/FieldSuggestions");
+    sources.swift(hooks.suggestions, "scene/Suggestions");
     sources.swift(hooks.switch_control, "swift/Switch");
     sources.swift(hooks.switch_control, "controls/SwitchSurround");
     sources.swift(
@@ -547,6 +552,7 @@ pub(super) fn select_opt_in_hosts(
     hooks.line_room = reloadable || selection::line_room(plan);
     sources.swift(hooks.refresh, "refresh/RefreshHost");
     sources.swift(hooks.native_tab_bar, "tabs/TabBarHost");
+    sources.swift(hooks.native_tab_bar, "tabs/TabBarLayout");
     sources.swift(hooks.remote_tab_icons, "tabs/TabPhotos");
     let sidebar = hooks.native_tab_bar && (reloadable || link::plan_uses_sidebar_tabs(plan));
     sources.swift(sidebar, "tabs/SidebarTabs");
@@ -592,10 +598,9 @@ pub(super) fn deployment_target(
     simulator: bool,
     app: Option<&contract::Manifest>,
 ) -> Result<(String, String)> {
-    const FLOOR: &str = "16.0";
+    use exact_apple_stamp::plist::{minimum_os, LINKED_MINIMUM as FLOOR};
     let minimum_os = match app {
-        Some(manifest) => exact_apple_stamp::plist::minimum_os(manifest, Some(FLOOR))
-            .map_err(|error| error.to_string())?,
+        Some(manifest) => minimum_os(manifest, Some(FLOOR)).map_err(|error| error.to_string())?,
         None => FLOOR.into(),
     };
     let suffix = if simulator { "-simulator" } else { "" };

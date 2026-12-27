@@ -897,6 +897,7 @@ impl Session {
                     p.bottom_right_x,
                     p.bottom_left_x,
                 ];
+                let across = corners;
                 #[cfg(exact_dynamic_colours)]
                 {
                     let mut channels = dynamic_colours::PaintChannels { bg, borders };
@@ -954,7 +955,7 @@ impl Session {
                 for color in borders {
                     push_u32(&mut buf, rgba_to_argb(color));
                 }
-                push_floats(&mut buf, corners);
+                bytes::push_corners(&mut buf, &p, corners, across);
             }
 
             if mask & MASK_TEXT_STYLE != 0 {
@@ -1270,6 +1271,8 @@ impl Session {
                     id,
                     dark,
                     false,
+                    #[cfg(all(exact_native, exact_android_slider))]
+                    || self.engine.slider_parts(id),
                     #[cfg(exact_dynamic_colours)]
                     host_dark,
                     #[cfg(exact_dynamic_colours)]
@@ -1284,6 +1287,7 @@ impl Session {
             &self.snapshot,
             if whole { None } else { _rev },
             node_entries,
+            |id| material::effective_dark(&self.snapshot, id, host_dark, ignore_colour_scope),
         );
         crate::gestures::encode_gesture_tail(
             &mut buf,
@@ -1420,6 +1424,7 @@ impl Session {
             &self.snapshot,
             &self.test_ids,
             &mut self.dialogs,
+            self.dark,
         );
         #[cfg(exact_motion_transaction)]
         if std::mem::take(&mut self.still) {

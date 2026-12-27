@@ -57,6 +57,8 @@ import UIKit
       press("second")
       try await opened("two")
       try await replace("two", with: "one", pressing: "first")
+      try await leaveForm()
+      try await opened("one")
       if let host, let field = view("one") {
         let id = UInt32(field.tag)
         holdLeavingField(host, false, [], [id])
@@ -71,6 +73,24 @@ import UIKit
       }
     } catch {
       failures.append(error.localizedDescription)
+    }
+  }
+
+  /// UIKit reads the form at the moment its first field leaves the window.
+  private func leaveForm() async throws {
+    press("form")
+    try await opened("person")
+    let fields = ["off", "code", "on", "new"].map { view($0) as? UITextField }
+    for field in fields { field?.text = "maple42" }
+    // The focused field leaves last, so the name goes first.
+    fields[3]?.becomeFirstResponder()
+    let mark = LeavingMark()
+    mark.read = { fields.map { $0?.text } }
+    view("person")?.addSubview(mark)
+    press("first")
+    try await watch("the form stayed") { _ in view("person") == nil && mark.window == nil }
+    if mark.seen != ["", "", "maple42", "maple42"] {
+      failures.append("the form left with \(mark.seen)")
     }
   }
 
@@ -132,6 +152,14 @@ import UIKit
     }
     if hides != 0 { failures.append("the keyboard hid between \(old) and \(name)") }
     if lowest < start - 60 { failures.append("the bar fell between \(old) and \(name)") }
+  }
+}
+
+private final class LeavingMark: UIView {
+  var read: () -> [String?] = { [] }
+  var seen: [String?] = []
+  override func willMove(toWindow window: UIWindow?) {
+    if window == nil { seen = read() }
   }
 }
 

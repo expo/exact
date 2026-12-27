@@ -154,6 +154,54 @@ struct Probe {
     precondition(abs(stepper.value - 0.2) < 1e-6)
     answer(2)
 
+    /// Mounts another element at the last whole step of its range.
+    func mount(_ low: Float, _ high: Float, by size: Float, at value: Float) {
+      scene.item.generation += 1
+      scene.form = ExactSceneFormControl(
+        node: 7, flags: 4, value: value, min: low, max: high, step: size)
+      host.syncStepperFace(7)
+    }
+    func saves(_ value: Float) -> [String] { ["input \(value)", "change \(value)"] }
+    let ends: [(low: Float, high: Float, step: Float, last: Float, before: Float)] = [
+      (0, 0.3, 0.1, 0.3, 0.2), (-0.3, 0, 0.1, 0, -0.1), (0, 19999, 10000, 10000, 0),
+    ]
+    for end in ends {
+      mount(end.low, end.high, by: end.step, at: end.last)
+      let top = stepper.value
+      stepper.accessibilityIncrement()
+      expect(top, [], "at the end of \(end)")
+      fire(.touchDown)
+      step(top + stepper.stepValue)
+      fire(.touchUpInside)
+      expect(top, [], "pressed at the end of \(end)")
+      guard stepper.maximumValue == top else {
+        print("\(end) reaches \(stepper.maximumValue)")
+        exit(43)
+      }
+      stepper.accessibilityDecrement()
+      expect(stepper.value, saves(end.before), "below the end of \(end)")
+      stepper.accessibilityIncrement()
+      expect(top, saves(end.last), "back at the end of \(end)")
+      answer(4)
+    }
+
+    // Three additions of 0.1 to -0.3 miss 0.
+    mount(-0.3, 0.3, by: 0.1, at: -0.3)
+    fire(.touchDown)
+    for _ in 0..<7 { step(stepper.value + stepper.stepValue) }
+    expect(0.3, [-0.2, -0.1, 0.0, 0.1, 0.2, 0.3].map { "input \($0)" }, "held to the end")
+    fire(.touchUpInside)
+    expect(0.3, ["change 0.3"], "released at the end")
+    answer(7)
+
+    // Without a grid, a step ends at the maximum and keeps the fraction on the way.
+    mount(0, 10.7, by: 0, at: 9.5)
+    stepper.accessibilityIncrement()
+    stepper.accessibilityIncrement()
+    stepper.accessibilityIncrement()
+    expect(10.7, saves(10.5) + saves(10.7), "any step")
+    answer(4)
+
     if #available(iOS 17, *) {
       let sides: [(UInt32, UITraitEnvironmentLayoutDirection)] = [
         (SceneFlag.layoutRtl, .rightToLeft), (0, .leftToRight),

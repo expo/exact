@@ -144,8 +144,8 @@ pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> 
                 && (presentation::may_have_gesture(plan, &node) || photos.contains(&owner))
             {
                 "Android does not play `animation` on a box that a `gesture` or `transformDragFor` moves. Put the animation on a box around it or inside it."
-            } else if paints {
-                "Android does not play `background-color` keyframes. The view keeps its resting background."
+            } else if exit && paints {
+                "Android does not play the `background-color` of an exit animation. The view keeps its background."
             } else {
                 continue;
             };
@@ -223,6 +223,9 @@ pub fn binding_declarations(
 mod event_facts;
 #[path = "press_detail.rs"]
 mod press_detail;
+
+#[path = "backdrops.rs"]
+mod backdrops;
 
 /// The first image that can request a cache-only read, including an inactive choice.
 pub fn cache_only_image(plan: &Plan) -> Option<usize> {
@@ -769,6 +772,17 @@ impl SourceMap {
         &self.sites.expansions
     }
 
+    /// What `target` leaves out of the `::backdrop` blocks that it accepts, with the place of each.
+    pub fn backdrop_notes(&self, target: &str) -> Vec<(exact_diag::Range, &'static str)> {
+        let notes = backdrops::notes(target, &self.sites.backdrops).into_iter();
+        let place = |(span, message)| {
+            let (file, _, _) = self.source_at(span)?;
+            let mut ranges = self.site_ranges([(file, span)].into()).into_iter();
+            Some((ranges.next()?, message))
+        };
+        notes.filter_map(place).collect()
+    }
+
     /// Name each authored construct that `target` cannot run.
     pub(crate) fn check_host_support(
         &self,
@@ -832,7 +846,7 @@ impl SourceMap {
         for (word, &span) in &sites.list_looks {
             errors.extend(list_look_error(target, word, span));
         }
-        for only in &crate::module_targets::APPLE_ONLY {
+        for only in crate::module_targets::APPLE_ONLY {
             errors.extend((only.site)(sites).and_then(|span| only.refusal(target, span)));
         }
         if let Some(span) = sites
@@ -847,10 +861,15 @@ impl SourceMap {
         {
             errors.push(error);
         }
-        for (site, range) in [(sites.slider_marks, true), (sites.field_suggestions, false)] {
+        use exact_core_plan::SuggestionKind;
+        for (site, kind) in [
+            (sites.slider_marks, SuggestionKind::Range),
+            (sites.field_suggestions, SuggestionKind::Text),
+            (sites.picker_suggestions, SuggestionKind::Picker),
+        ] {
             errors.extend(
                 site.and_then(|span| {
-                    crate::module_targets::suggestions_refusal(target, range, span)
+                    crate::module_targets::suggestions_refusal(target, kind, span)
                 }),
             );
         }
@@ -872,16 +891,6 @@ impl SourceMap {
             .and_then(|span| crate::module_targets::max_zoom_refusal(target, span))
         {
             errors.push(error);
-        }
-        // A browser moves its own keyboard, so a shared editor needs no change there.
-        if let Some(span) = sites
-            .textarea_dismissal
-            .filter(|_| !matches!(target, "ios" | "web"))
-        {
-            errors.push(refusal(
-                "lower-attr-tag", span,
-                format!("`{target}` cannot dismiss the keyboard by dragging a `textarea`. Omit `keyboardDismissMode`. To dismiss explicitly, call `blur()` from a Done button."),
-            ));
         }
         if let Some(error) = sites
             .list_action
@@ -964,7 +973,7 @@ impl SourceMap {
             errors.push(refusal(
                 "lower-atom-field",
                 span,
-                "`android` draws inline atoms in a `text` that is not inside another, and not in a `textarea`. Move the `text` out, or remove `atoms` and `atomFaces` to show the source.".into(),
+                "`android` draws inline atoms in a `text` that is not inside another, and in a `textarea` without `markup=\"markdown\"` or `atompress`. Move the `text` out or remove those from the `textarea`, or remove `atoms` and `atomFaces` to show the source.".into(),
             ));
         }
         if matches!(target, "ios" | "macos" | "android") {
@@ -1054,14 +1063,8 @@ impl SourceMap {
                 format!("{drawn} is drawn on the web only. For `{target}`, use the `translate`, `rotate` and `scale` properties, which `transition` and `keyframes` take by name, or target web."),
             ));
         }
-        if let Some(span) = sites.backdrop {
-            errors.push(refusal(
-                "lower-attr-tag",
-                span,
-                format!(
-                    "`{target}` cannot paint a dialog's `::backdrop`. Omit the part or target web."
-                ),
-            ));
+        for (span, message) in backdrops::refusals(target, full, &sites.backdrops) {
+            errors.push(refusal("lower-attr-tag", span, message));
         }
         if target != "macos" {
             for &span in &sites.alert_checkboxes {
@@ -1330,6 +1333,7 @@ impl SourceMap {
             ins.op == Opcode::Command
                 && match name {
                     _ if clipboard => exact_core_plan::clipboard_command(plan, called),
+                    "scrollBy" => called == name && arity == 3,
                     "scrollBy.page" => called == "scrollBy" && arity == 2,
                     "requestFullscreen.window" => called == "requestFullscreen" && arity == 0,
                     "scrollIntoView.then" => called.starts_with(exact_plan::REVEAL_THEN),

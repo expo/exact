@@ -82,9 +82,12 @@ internal class PressFrames(private val host: RippleHost, private val nowMs: () -
     }
 }
 
-/** A box around the pressed node that cuts its content, as the canvas shows it now, in dp. */
+/**
+ * A box around the pressed node that cuts its content, as the canvas shows it now, in dp. [page] is what
+ * its split view column shows of it.
+ */
 internal data class PressClip(
-    val id: Int, val x: Float, val y: Float, val scale: Float, val scaleY: Float, val height: Float,
+    val id: Int, val x: Float, val y: Float, val scale: Float, val scaleY: Float, val height: Float, val page: RectF?,
 )
 
 internal class PressRipple(
@@ -122,6 +125,14 @@ internal class PressRipple(
     /** How far the layer is from where it was laid out, in px. */
     private var shiftX = 0f
     private var shiftY = 0f
+    /** What the boxes around the node left of it in the last frame, in px. */
+    private val cut = if (ExactPredictiveBack.ENABLED) RectF() else null
+    /** The place of the page that goes away with the node, in px, or null while the node is in the scene. */
+    private var page: RectF? = null
+    private var pageX = 0f
+    private var pageAlpha = 1f
+    val leaves get() = page != null
+    val released get() = releaseMs != UNSET_MS
     /** The pressed node, or 0 when no wave shows or waits. */
     var targetId = 0
         private set
@@ -136,7 +147,7 @@ internal class PressRipple(
 
     /**
      * Press a node at ([x], [y]) whose box is ([left], [top], [width], [height]) with corner radii
-     * [corners] (top left, top right, bottom right, bottom left), all in px, in [content].
+     * [corners] (x and y, clockwise from the top left), all in px, in [content].
      * [inScroller] defers the wave by the tap timeout.
      */
     fun press(
@@ -160,14 +171,8 @@ internal class PressRipple(
         touchX = x
         touchY = y
         rect.set(left, top, left + width, top + height)
-        var anyRadius = false
-        for (i in 0 until 4) {
-            val r = corners[i].coerceAtLeast(0f)
-            if (r > 0f) anyRadius = true
-            radii[i * 2] = r
-            radii[i * 2 + 1] = r
-        }
-        hasRadius = anyRadius
+        corners.copyInto(radii)
+        hasRadius = radii.any { it > 0f }
         colour = content
         // Keep the fractional centre when the layer rounds out to whole pixels.
         rect.roundOut(bounds)
@@ -186,12 +191,7 @@ internal class PressRipple(
         content: Int,
         transform: GestureController.TransformState?,
     ) {
-        val corners = floatArrayOf(
-            pressed.radiusTL * density,
-            pressed.radiusTR * density,
-            pressed.radiusBR * density,
-            pressed.radiusBL * density,
-        )
+        val corners = pressed.radii(FloatArray(8), density)
         rectX = hits.pressableBoxX
         rectY = hits.pressableBoxY
         box.set(rectX, rectY, rectX + hits.pressableW, rectY + hits.pressableH)
@@ -250,10 +250,31 @@ internal class PressRipple(
         if (startMs != UNSET_MS) frames.draw()
         startMs = UNSET_MS
         releaseMs = UNSET_MS
+        forget()
+    }
+
+    private fun forget() {
         painted = false
         pressHits = null
         clips = emptyList()
         targetId = 0
+        page = null
+        pageX = 0f
+        pageAlpha = 1f
+    }
+
+    /** The page of the node goes away. The wave ends on it, whatever the scene has in its place by then. */
+    fun leave(from: RectF) {
+        page = from
+    }
+
+    /** The page is so far from its place, in px, and so opaque. Without it the wave ends. */
+    fun moveLeaving(at: Pair<Float, Float>?) {
+        if (at == null) return cancel()
+        pageX = at.first
+        pageAlpha = at.second
+        place()
+        frames.draw()
     }
 
     /**
@@ -272,35 +293,41 @@ internal class PressRipple(
         while (id != 0) {
             val node = scene.nodes[id] ?: return cancel()
             val pressed = id == targetId
-            if (pressed || node.isScrollable || node.clipEnabled) {
+            val column = scene.columnOf(id)?.colW ?: 0f
+            if (pressed || node.isScrollable || node.clipEnabled || column > 0f) {
                 if (!at.resolve(scene, node, root, density, transformFor)) return cancel()
                 val height = transformFor(id).heightOr(node.shownHeight)
                 val part = when {
                     pressed -> box
+                    !node.isScrollable && !node.clipEnabled -> null
                     !node.cutsToClipBox -> RectF(0f, 0f, node.shownWidth, height)
                     else -> {
                         val end = node.clipY + node.shownClipH
                         RectF(node.clipX, node.clipY, node.clipX + node.shownClipW, if (node.isScrollable) minOf(end, height) else end)
                     }
                 }
-                // A negative factor swaps the edges.
-                val x1 = at.x + part.left * at.scale
-                val x2 = at.x + part.right * at.scale
-                val y1 = at.y + part.top * at.scaleY
-                val y2 = at.y + part.bottom * at.scaleY
-                left = maxOf(left, minOf(x1, x2))
-                top = maxOf(top, minOf(y1, y2))
-                right = minOf(right, maxOf(x1, x2))
-                bottom = minOf(bottom, maxOf(y1, y2))
-                if (pressed) {
-                    moved = move(at)
-                } else {
-                    cuts.add(PressClip(id, at.x, at.y, at.scale, at.scaleY, height))
+                // The canvas cuts a page to its column down to the end of the view.
+                val page = if (column > 0f) RectF(0f, 0f, column, maxOf(height, viewHeight)) else null
+                for (shown in listOfNotNull(part, page)) {
+                    // A negative factor swaps the edges.
+                    val x1 = at.x + shown.left * at.scale
+                    val x2 = at.x + shown.right * at.scale
+                    val y1 = at.y + shown.top * at.scaleY
+                    val y2 = at.y + shown.bottom * at.scaleY
+                    left = maxOf(left, minOf(x1, x2))
+                    top = maxOf(top, minOf(y1, y2))
+                    right = minOf(right, maxOf(x1, x2))
+                    bottom = minOf(bottom, maxOf(y1, y2))
+                }
+                if (pressed) moved = move(at)
+                if (!pressed || page != null) {
+                    cuts.add(PressClip(id, at.x, at.y, at.scale, at.scaleY, height, page))
                 }
             }
             id = if (id == root) 0 else node.parentId
         }
         if (scene.coveredByLaterSibling(targetId, left, top, right, bottom, transformFor, viewHeight, root)) return cancel()
+        if (ExactPredictiveBack.ENABLED) cut?.set(left * density, top * density, right * density, bottom * density)
         // The layer's own drawing holds the cuts, which stand still while the layer moves.
         val recut = cuts != clips || moved && cuts.isNotEmpty()
         clips = cuts
@@ -321,7 +348,7 @@ internal class PressRipple(
     }
 
     private fun place() = host.setTransform(
-        rect.centerX() - bounds.left, rect.centerY() - bounds.top, rotation, scale, scaleY, shiftX, shiftY,
+        rect.centerX() - bounds.left, rect.centerY() - bounds.top, rotation, scale, scaleY, shiftX + pageX, shiftY,
     )
 
     fun layout() {
@@ -360,6 +387,7 @@ internal class PressRipple(
     /** Drop the feedback if the pressed node became disabled or otherwise not live. True without a target. */
     fun dropDeadTarget(scene: SceneState, rootOverride: Int): Boolean {
         if (targetId == 0) return true
+        if (ExactPredictiveBack.ENABLED && leaves) return false
         if (ExactCanvasView.isRippleTargetLive(scene, targetId, targetGeneration, rootOverride, released = releaseMs != UNSET_MS)) return false
         cancel()
         return true
@@ -369,24 +397,37 @@ internal class PressRipple(
         !dropDeadTarget(scene, rootOverride) && draw(canvas, scene, primitives)
 
     /** The layer moves, turns and scales with the pressed node. The boxes that cut it do not. */
-    private fun CanvasPrimitives.clipRipple(canvas: Canvas, scene: SceneState) {
+    private inline fun clipInPlace(canvas: Canvas, clip: () -> Unit) {
         if (scale == 0f || scaleY == 0f) return
         val x = rect.centerX()
         val y = rect.centerY()
         canvas.scale(1f / scale, 1f / scaleY, x, y)
         canvas.rotate(-rotation, x, y)
-        canvas.translate(-shiftX, -shiftY)
+        canvas.translate(-shiftX - pageX, -shiftY)
+        clip()
+        canvas.translate(shiftX + pageX, shiftY)
+        canvas.rotate(rotation, x, y)
+        canvas.scale(scale, scaleY, x, y)
+    }
+
+    private fun CanvasPrimitives.clipRipple(canvas: Canvas, scene: SceneState) = clipInPlace(canvas) {
         for (clip in clips) {
             val node = scene.nodes[clip.id] ?: continue
             canvas.translate(clip.x * density, clip.y * density)
             canvas.scale(clip.scale, clip.scaleY)
-            clipContent(canvas, node, node.shownWidth * density, clip.height * density)
+            clip.page?.let { canvas.clipRect(0f, 0f, it.right * density, it.bottom * density) }
+            if (clip.id != targetId) clipContent(canvas, node, node.shownWidth * density, clip.height * density)
             canvas.scale(1f / clip.scale, 1f / clip.scaleY)
             canvas.translate(-clip.x * density, -clip.y * density)
         }
-        canvas.translate(shiftX, shiftY)
-        canvas.rotate(rotation, x, y)
-        canvas.scale(scale, scaleY, x, y)
+    }
+
+    /** The boxes around the node go with its page, which shows only in its place. */
+    private fun clipLeaving(canvas: Canvas, place: RectF) = clipInPlace(canvas) {
+        canvas.clipRect(place)
+        canvas.translate(pageX, 0f)
+        cut?.let(canvas::clipRect)
+        canvas.translate(-pageX, 0f)
     }
 
     /** Draw the active ripple frame. Returns `true` while the ripple remains active. */
@@ -415,10 +456,7 @@ internal class PressRipple(
         if (!state.active) {
             startMs = UNSET_MS
             releaseMs = UNSET_MS
-            painted = false
-            pressHits = null
-            clips = emptyList()
-            targetId = 0
+            forget()
             return false
         }
         val spread = state.spread
@@ -430,10 +468,12 @@ internal class PressRipple(
         val cx = touchX + (rect.centerX() - touchX) * spread
         val cy = touchY + (rect.centerY() - touchY) * spread
         // The state layer's opacity replaces the content colour's own alpha.
-        paint.color = (state.alpha shl 24) or (colour and 0x00FFFFFF)
+        paint.color = ((state.alpha * pageAlpha).roundToInt() shl 24) or (colour and 0x00FFFFFF)
         val save = canvas.save()
         canvas.translate(-host.left.toFloat(), -host.top.toFloat())
-        if (clips.isNotEmpty() && scene != null) primitives?.clipRipple(canvas, scene)
+        val leaving = if (ExactPredictiveBack.ENABLED) page else null
+        if (leaving != null) clipLeaving(canvas, leaving)
+        else if (clips.isNotEmpty() && scene != null) primitives?.clipRipple(canvas, scene)
         if (hasRadius) {
             path.rewind()
             path.addRoundRect(rect, radii, Path.Direction.CW)

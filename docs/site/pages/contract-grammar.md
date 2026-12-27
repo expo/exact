@@ -381,7 +381,7 @@ color-profile = "color-profile" "--" NAME row ;
   Linux and Windows refuse `sound` declarations and these commands, as do iOS and macOS apps with `surfaces`, `worlds` or a `collection`, iOS apps with a `canvas` drawer, and the prebuilt hosts that `exact build ios` stamps. `exact dev ios` plays them, but for an app with its own Swift or Rust module only [from an Exact checkout](platforms/ios.md#link-the-whole-app-from-a-checkout). For the other builds, [build a standalone app](platforms/ios.md#build-a-standalone-simulator-app). Installed Android toolchains and the Windows builder refuse them too, so build the Android app from a source checkout or [install the audio module](../../@main/modules/AUTHORING.md#schedule-short-sounds).
 - `timeline Beat` names an animation clock. The compiler reads `animation-timeline=Beat` as `-exact-clock(Beat)`. All five hosts refuse that clock. The web accepts [CSS scroll and view timelines](../../@main/web/ELEMENTS-AND-STYLES.md) such as `animation-timeline="--feed"`, `animation-timeline="scroll()"` and `animation-timeline="view()"`. On iOS, give the scroller a name with `scroll-timeline="--feed y"` and set `animation-timeline="--feed"` on the animated view.
 - `decoration` [colours a range](#decorations) of the text in a field, on the web, Android and iOS.
-- `atom` shows part of a text as an inline label. On iOS and macOS a [`textarea` or a Markdown `text`](#atoms) draws it, and on Android a Markdown `text`. So does the web, in a [`textarea`](../../@main/web/DATA.md#edit-plain-text-with-mentions) or a [Markdown `text`](../../@main/web/DATA.md#open-something-from-a-label-in-a-message). It takes `prefix="@"`, or `link="user:"` or `link="relative"` with `markup="markdown"`, and an optional `role` of `"button"`, `"link"` or `"none"`. The web takes an atom's colours from `atomFaces` and refuses style rows on the declaration.
+- `atom` shows part of a text as an inline label. On iOS and macOS a [`textarea` or a Markdown `text`](#atoms) draws it, and on Android a plain `textarea` or a Markdown `text`. So does the web, in a [`textarea`](../../@main/web/DATA.md#edit-plain-text-with-mentions) or a [Markdown `text`](../../@main/web/DATA.md#open-something-from-a-label-in-a-message). It takes `prefix="@"`, or `link="user:"` or `link="relative"` with `markup="markdown"`, and an optional `role` of `"button"`, `"link"` or `"none"`. The web takes an atom's colours from `atomFaces` and refuses style rows on the declaration.
 - `color-profile` registers an ICC profile with `src="assets/…"` and optional `rendering-intent` (`"relative-colorimetric"`, `"absolute-colorimetric"`, `"perceptual"` or `"saturation"`).
 
 ### decorations
@@ -416,7 +416,7 @@ macOS, Linux and Windows refuse `decorations`, and iOS refuses it on an `input`.
 
 ### atoms
 
-In a standalone iOS, Mac or Android app, a `text` with `markup="markdown"` can show a link or a token as a pill with an icon and a label of its own. On iOS and macOS a `textarea` can too. Name the declared kinds in `atoms`, and pass `atomFaces` one record for each token that needs more than the link's text.
+In a standalone iOS, Mac or Android app, a `text` with `markup="markdown"` can show a link or a token as a pill with an icon and a label of its own. A `textarea` can too, on Android one without `markup="markdown"`. Name the declared kinds in `atoms`, and pass `atomFaces` one record for each token that needs more than the link's text.
 
 ```contract
 atom rank link="rank:" padding-inline="0" background-color="transparent" -exact-icon-size="0.9em" gap="0"
@@ -444,9 +444,9 @@ The declaration takes `color`, `background-color`, `border`, `border-radius` in 
 
 A line can break before or after a pill but not inside it. A pill wider than its line shortens its label. Copying from a text with `user-select="text"` gives the Markdown source of each pill on iOS, macOS and Android, and its label on the web. On those three hosts a selection takes a pill whole.
 
-In a `textarea` on iOS and macOS the value stays the Markdown source. An arrow key passes a pill in one step. Backspace selects a pill, and a second Backspace deletes it. The pill stays while you edit the paragraph around it.
+In a `textarea` on iOS, macOS and Android the value stays the source. An arrow key passes a pill in one step. Backspace selects a pill, and a second Backspace deletes it. The pill stays while you edit the paragraph around it.
 
-For a field in which only the tokens are special, such as a list of recipients, leave out `markup`. `*word*` and `# ` then stay as typed, and a `prefix` token is a pill. Links need `markup="markdown"`.
+For a field in which only the tokens are special, such as a list of recipients, leave out `markup`. Android draws pills only in such a field. `*word*` and `# ` then stay as typed, and a `prefix` token is a pill. Links need `markup="markdown"`.
 
 ```contract
 atom mention prefix="@"
@@ -485,7 +485,7 @@ The `role` of the declaration decides what a pill is. With `role="button"`, whic
 
 In a field a press leaves the selection and the focus as they are. For a pill that a person can remove, put the button beside the field: a pill has no part of its own to press. In a `text` on macOS, Tab stops at each of these pills where it [stops at a button](accessibility.md#focus), and Return presses one. Space also presses one whose role is `"button"`.
 
-iOS, macOS and Android refuse `atoms` without `atomFaces`. Android also refuses both on a `textarea`, on a `text` inside another `text`, and in an app whose text needs `text-wrap="balance"`, `text-align="justify"` or `overflow-wrap="anywhere"`. Linux and Windows refuse them everywhere. An app that uses `atomFaces` also links the image loader, because an icon can be a picture.
+iOS, macOS and Android refuse `atoms` without `atomFaces`. Android also refuses both on a `textarea` with `markup="markdown"` or `atompress`, on a `text` inside another `text`, and in an app whose text needs `text-wrap="balance"`, `text-align="justify"` or `overflow-wrap="anywhere"`. Linux and Windows refuse them everywhere. An app that uses `atomFaces` also links the image loader, because an icon can be a picture.
 
 ### routes
 
@@ -830,11 +830,11 @@ component App:
       button(running ? "Stop" : "Start", press=toggle)
 ```
 
-- A route's screen, a tab panel and an optional `match` arm cannot own a task. [Timers](contract.md#timers) shows where to declare it.
-- `mount` starts the timer when the component appears. `when` runs it while the condition is true. `key=` starts it again when the value changes. Write `when` and `key=` in either order.
+- A route's screen and an optional `match` arm cannot own a task. A component in a tab panel can, under [these conditions](#a-request-or-timer-in-a-tab-panel). [Timers](contract.md#timers) shows where to declare the task otherwise.
+- `mount` starts the timer when the component appears (at launch in a tab panel, before its tab is selected). `when` runs it while the condition is true. `key=` starts it again when the value changes. Write `when` and `key=` in either order.
 - `every` and `after` can compute their milliseconds, as in `every(pace, poll)`. They read the number when the timer starts and when `key=` changes, never while the timer runs. To slow a poller down, use `key=pace`. The number cannot read `performanceNow()`.
 - A computed number rounds up to a whole millisecond. It must be finite and at most 4,294,967,295. `every` also needs at least 1, and `after` runs a number below 1 as 1. Any other number refuses the action that starts the timer, and undoes its writes.
-- `change(act)` calls the action when the component appears and after the `key=` value changes. If the value changes again before the action runs, the action runs once and reads the latest state. It needs `key=` and takes no options.
+- `change(act)` calls the action when the component appears (at launch in a tab panel, before its tab is selected) and after the `key=` value changes. If the value changes again before the action runs, the action runs once and reads the latest state. It needs `key=` and takes no options.
 - `wait=` holds the action for the next frame, the next update, the end of a scroll or an idle moment. So far only macOS runs `wait=update`, and `exact check` refuses the other three on every host. To act on the next frame, use `every(frame, …)` with a `when` that the action ends. `max=` limits that wait in milliseconds (`1` to `4,294,967,295`), for `scrollend` and `idle`. `tolerance=` (`0` to `4,294,967,295`) lets the host group timers, and a positive tolerance cannot be used with `wait=`. `every(frame, …)` takes no `wait=` or `tolerance=`.
 - In a visible window, `every(frame, step)` follows the display's refresh rate on the web, on Android and in iOS and macOS apps without collections. On a 120 Hz display, `step` can run 120 times a second. On Linux, on Windows and in iOS and macOS apps with collections, the timer aims for 60 times a second. For motion at a constant speed, use `performanceNow()` in `step` to calculate the position from elapsed time.
 
@@ -1099,7 +1099,7 @@ On Linux, a file input's `cancel` action runs once when the person closes the fi
 
 A file input passes a list of `Picked` records to its `change` action. To add a file your app already holds to the same list, supply all seven fields. For example, `Picked(path="app:/tmp/a.jpg", name="a.jpg", type="image/jpeg", size=42000, width=some(640), height=some(480), duration=none)` describes a photo.
 
-On Linux, a file input can have an `error` action. It runs once when the files that a person chose could not be copied, for example because one of them is gone, and gets the message `"copy-failed"`. The app gets none of the files, `input` and `change` do not run, and the button keeps its title. Without an `error` action, the window shows a message instead. The window also shows a message of its own, and the action does not run, when the person must wait for another import to finish. `exact check` refuses `error` on a file input when you name another host. A check without a host accepts it, also with `--strict`.
+On Linux and macOS, a file input can have an `error` action. It runs once when the files that a person chose could not be copied, for example because one of them is gone, and gets the message `"copy-failed"`. The app gets none of the files, `input` and `change` do not run, and the button keeps its title. Without an `error` action, the window shows a message instead. On Linux, waiting for another import to finish shows a message without calling `error`. `exact check` refuses `error` on a file input when you name another host. A check without a host accepts it, also with `--strict`.
 
 ```contract
 component App:
@@ -1189,9 +1189,9 @@ A program can follow the grammar and still be refused. These rules cover names, 
 | --- | --- |
 | `persist`, `tool`, `sequence`, list `resource … for …` | The root component (`type-persist-child`, `tool-root`, `type-child-resource`, `syntax-child-request-place`). Host-owned resources other than device facts (`exactViewport`, `exactPage`) are also root-only or on a route screen rendered only through `outlet`. |
 | `routes`, `app`, `collection` | Once in an app (`type-collection-count` for a second collection). |
-| A child's `resource` | At a fixed use, under `if` and view `match` arms, in a route screen or in a keyed row as described below. An option `match` arm, a tab panel or a use with its own `key=` cannot own it (`syntax-child-request-place`). On a route screen, its arguments and `when` can read the screen’s own state, so each visit asks with its own draft. There it cannot use `pages`, `keep` or `for` (`syntax-resource-pages-for`, `type-route-resource-keep`). |
+| A child's `resource` | At a fixed use, under `if` and view `match` arms, in a route screen or in a keyed row as described below. It can also be [in a tab panel](#a-request-or-timer-in-a-tab-panel). An option `match` arm or a use with its own `key=` cannot own it (`syntax-child-request-place`). On a route screen, its arguments and `when` can read the screen’s own state, so each visit asks with its own draft. There it cannot use `pages`, `keep` or `for` (`syntax-resource-pages-for`, `type-route-resource-keep`). |
 | A child's `mutation` | At a fixed use, under `if` or any view `match` arm, in a keyed `for` row, on a component with `key=`, in a tab panel or on a route screen, drawn by `outlet` or by a `for` loop over `stack(nav)`. |
-| A child's `task` | At a fixed use or under `if` and view `match` arms. In a keyed `for` row or with `key=`, a child that keeps its own state in a component frame can own `after`, `every`, `every(frame)` or `change`, without scheduling options. A virtualized list accepts the call directly. On hosts that accept `listStyle="none"` (all except Windows), a non-virtualized list with that style can wrap the call in a `column`, `row` or `view`. Keep tasks outside option `match` arms, tab panels and route screens. |
+| A child's `task` | At a fixed use or under `if` and view `match` arms. In a keyed `for` row or with `key=`, a child that keeps its own state in a component frame can own `after`, `every`, `every(frame)` or `change`, without scheduling options. A virtualized list accepts the call directly. On hosts that accept `listStyle="none"` (all except Windows), a non-virtualized list with that style can wrap the call in a `column`, `row` or `view`. A child can also own a task [in a tab panel](#a-request-or-timer-in-a-tab-panel). Keep tasks outside option `match` arms and route screens. |
 | `chrome` | A component that a route draws (`lower-chrome-non-route`). |
 
 Closing an editor leaves accepted saves running, including saves waiting in a `queue`. A successful save still triggers its declared `refreshes`. Name resources declared in the same component as the mutation. The closed editor receives no answer and runs neither `then` nor `on failed(e)`. Reopening it starts with no pending save, answer or failure. To refresh a root resource, show a toast or navigate after the editor closes, declare the mutation in the root and pass the save action to the editor.
@@ -1199,6 +1199,17 @@ Closing an editor leaves accepted saves running, including saves waiting in a `q
 In a keyed `for` row or with `key=`, a child that owns a task cannot also own a mutation or a data resource (`syntax-child-request-place`).
 
 If a child cannot own a request or task, declare it in the root and pass the value or action as a prop.
+
+#### A request or timer in a tab panel
+
+A child in a tab panel can own a `resource` or a `task` when all of these are true:
+
+- The panel is not inside another tab panel.
+- No `for`, `if` or `match` surrounds the panel or the child.
+- Neither the child nor a component around it has a `key=`.
+- For a `task`, the panel is outside every route screen.
+
+Its timers and requests do not wait for the tab to be selected, and they continue while another tab is selected.
 
 #### A read per keyed row
 
@@ -1322,7 +1333,7 @@ A screen reader also uses `lang` to choose its voice. See [Name the language of 
 
 `lang` works on the web, iOS, macOS, Android and Linux. `exact check` refuses it for Windows and tvOS. For an app that also runs there, put the text in a component and give each of those hosts [its own file](contract.md#use-another-file-on-one-platform) without `lang`.
 
-An app reads the first 11 characters of a tag, up to a whole subtag, so `zh-cmn-Hans-CN` is `zh-cmn-Hans`. The text in an editable field stays in the system's language. On iOS and macOS so do the options of a `select` and the titles in bars and tabs.
+An app reads the first 11 characters of a tag, up to a whole subtag, so `zh-cmn-Hans-CN` is `zh-cmn-Hans`. On Linux a text area changes to a font that the system prefers for the language, so two languages with one font look the same there. On iOS and macOS the text in an editable field stays in the system's language, and so do the options of a `select` and the titles in bars and tabs.
 
 #### Vertical text on the web
 
@@ -1353,7 +1364,7 @@ On the vertical `text` itself, use physical sides such as `padding-top` and `mar
 | `input`, `textarea` | A field. `type` chooses its kind. | All five. [Controls on each host](controls.md) lists the types. |
 | `select`, `option` | A choice from a list. [`select multiple`](controls.md#choose-several-values-on-the-web) takes more than one. | All five. `multiple`: web |
 | `optgroup` | Options of a `select` [under a heading](controls.md#group-options-under-headings), as in `optgroup label="Installed":`. It needs a `label`. | All five, Windows |
-| `datalist` | Suggestions for an `input`, which names them with `list`. Its `option`s [mark a slider](controls.md#sliders-and-progress) or are [offered by a text, date, time or colour field](controls.md#offer-suggestions-under-a-field). It needs an `id` and shows nothing itself. | Web. Linux marks a slider |
+| `datalist` | Suggestions for an `input`, which names them with `list`. Its `option`s [mark a slider](controls.md#sliders-and-progress) or are [offered by a text, date, time or colour field](controls.md#offer-suggestions-under-a-field). It needs an `id` and shows nothing itself. | Web. iOS and macOS offer text and search suggestions. Linux and Windows mark a slider |
 | `details`, `summary` | A section that opens and closes. The `summary` comes first, names the section and opens it. Keep the state with `open` and `toggle`. On the web you can omit both, and the browser keeps it. | All five, Windows |
 | `progress` | A progress bar with `value`, or a spinner without it. | All five. `start` with `end` runs on iOS, macOS and Android. |
 
@@ -1450,7 +1461,9 @@ component Reader:
           text w.text background-color=(w.id == current ? "Highlight" : "transparent")
 ```
 
-`min` stops the count when the sound has to wait for data. If you set `playbackRate`, multiply the counted time by it.
+`min` limits the count to half a second after the last report. If you set `playbackRate`, multiply the counted time by it.
+
+On the web and in a standalone iOS app, replace `play=started` with `waiting=stopped playing=started` to freeze the highlight as soon as the player waits for data. Keep `pause=stopped`. A slow start sends `play`, then `waiting`, then `playing`. Each later stall fires `waiting` once. When the sound resumes, `playing` restarts the timer.
 
 An AAC encoder puts a short silence before the sound, often 2,112 samples, which is 176 ms at 12 kHz. A player skips it if the file has an edit list. Some encoders, such as `afconvert` on a Mac, only note the silence in a comment. iOS reads that comment. In Firefox, and in Chrome after a seek, such a sound comes late by the length of the silence. `ffmpeg` writes the edit list. The first command encodes a recording, and the second adds the list to an `.m4a` file without encoding it again:
 
@@ -1598,19 +1611,19 @@ component App:
         text("Remember me")
 ```
 
-Linux refuses the `::slider-track` in this example. iOS, macOS and Android accept it and keep the look of their own sliders.
+Linux refuses the `::slider-track` in this example. Android draws the track 6 px high. iOS and macOS accept the block and keep the look of their own sliders.
 
 | Part | Element | Rows | Hosts |
 | --- | --- | --- | --- |
 | `::placeholder` | `input`, `textarea` | `color` | All five |
 | `::selection` | A field, `text`, or a container | `color`, `background-color` | Web, iOS, macOS, Android (Android draws the selection of a `text` in the platform's color) |
-| `::backdrop` | `dialog` | `background-color`, `backdrop-filter` | Web |
+| `::backdrop` | `dialog` | `background-color`, `backdrop-filter` | Web, Android, Linux (Linux draws the colour without the blur) |
 | `::slider-track` | A range `input` | `height`, `background-color` | Web, iOS, macOS, Android |
 | `::slider-fill` | A range `input` | `background-color` | Web, iOS, macOS, Android |
 | `::slider-thumb` | A range `input` | `width`, `background-color`, `box-shadow`, `transition` | Web, iOS, macOS, Android |
 | `::color-swatch` | A colour `input` | `border-width`, `border-radius` | Web, iOS, macOS, Android |
 
-Only the web draws `::selection`, the slider parts and `::color-swatch`. The other hosts in the table accept these parts without drawing them.
+Only the web draws `::selection` and `::color-swatch`. The slider parts are drawn on the web and Android, where Android leaves out the `box-shadow` and `transition` of the thumb. The other hosts in the table accept these parts without drawing them.
 
 Slider part colours must be 6- or 8-digit hex literals (`#RRGGBB` or `#RRGGBBAA`), and `transition` on `::slider-thumb` accepts a single easing transition on `box-shadow`. `:hover::slider-thumb` and `:active::slider-thumb` set the shadow of the thumb in those states.
 
@@ -1689,7 +1702,7 @@ The tables give the values in order. **Hosts** lists the hosts whose `exact chec
 | `select` | A text field | | `InputEvent` | Web |
 | `select` | A Markdown editor | `selection: MarkdownSelection` | | Web |
 | `selectionchange` | A text field | | `InputEvent` | Web, iOS, macOS |
-| `selectionchange` | A plain text `input` or `textarea` | | `TextRange`, in place of the `InputEvent` | iOS, macOS |
+| `selectionchange` | A plain text `input` or `textarea` | | `TextRange`, in place of the `InputEvent` | Web, iOS, macOS |
 | `press` | A button with `-exact-menu="selection"` or `"selection only"` | | `MouseEvent` or [`TextRange`](#replace-a-range-later) | iOS, macOS |
 | `selectionchange` | A `text` | | `Selection` | Web, macOS |
 | `selectionchange` | A [preview column with `data-markdown-source`](../../@main/web/DATA.md#quote-across-a-markdown-preview) | | `Selection` | Web |
@@ -1868,9 +1881,11 @@ These events end a drag that resizes or moves an element:
 
 On iOS and macOS, a button’s `press` or a row’s `delete` in a list keyed by strings can call `action archive(e: ListActionEvent)`. Pass no arguments at the call site. The action receives the row key in `e.keys`.
 
-On macOS, put `dropAccept="x-exact/file"` and a `drop` action on a view to receive regular files from Finder. An app with an `origin` collection cannot receive them. During a drag, `event.types` contains `"Files"`. On drop, `event.files` has a [`Picked`](#records-and-lists) record for each file, in order. Its `path` names a temporary copy, such as `app:/tmp/picked/…/0`. A local module needs `fs.read app:/tmp` to read them, and the session removes the copies when it closes.
+On macOS, put `dropAccept="files"` and a `drop` action on a view to receive regular files from Finder. Use [a list of extensions and MIME types](interactions.md#drag-and-drop) to restrict the selection. An app with an `origin` collection cannot receive them. During a drag, `event.types` contains `"Files"`. On drop, `event.files` has a [`Picked`](#records-and-lists) record for each file, in order. Its `path` names a temporary copy, such as `app:/tmp/picked/…/0`. A local module needs `fs.read app:/tmp` to read them, and the session removes the copies when it closes.
 
-A folder, a symbolic link or an unreadable file prevents the entire drop. While the pointer is over the target, only the first 200 items are checked for folders. A symbolic link, an unreadable file or a larger selection with a folder past item 200 can therefore look accepted and still be refused on release, which sends `dragleave` instead of `drop`.
+During a drag, macOS checks up to 200 items for folders and file types. An unknown type can show a preview. On release, every file must match before any copy starts. A file that is gone by then fails the copy, unless its name already shows a wrong type. Neither leaving the target nor dropping a file of the wrong type sends `error`.
+
+A folder, symbolic link or unreadable file prevents the entire import. If copying fails, the preview ends with `dragleave`. Then the target’s `error` action receives `"copy-failed"` once, and `drop` never runs. Removing or replacing the row during the copy discards the result.
 
 ### Clipboard
 
@@ -1923,9 +1938,10 @@ To put text on the clipboard at another time, call `copyText` from any action.
 | Event | On | Values | Hosts |
 | --- | --- | --- | --- |
 | `load` | `image`, `iframe` | `ImageLoadEvent` on an `image` (web only) | All five on an `image`. On an `iframe`, Android, web previews, local iOS and macOS documents, Windows and Linux. Android, Windows and Linux send one event per successful main document. |
-| `error` | `image`, `video`, `audio`, `canvas`, a file `input` | `message: string` | All five on an `image`. Web, standalone iOS and Android on a `video` or `audio`. Standalone macOS on a `video`. Web, iOS, macOS, Android and Linux on a `canvas` that the app's own Rust draws, listed under `surfaces` in `app.json`. Web on a `canvas` that shows a game listed under `web_worlds` in `app.json`. Linux on a [file `input`](#records-and-lists). |
+| `error` | `image`, `video`, `audio`, `canvas`, a file `input`, a Finder drop target | `message: string` | All five on an `image`. Web, standalone iOS and Android on a `video` or `audio`. Standalone macOS on a `video`. Web, iOS, macOS, Android and Linux on a `canvas` that the app's own Rust draws, listed under `surfaces` in `app.json`. Web on a `canvas` that shows a game listed under `web_worlds` in `app.json`. Linux and macOS on a [file `input`](#records-and-lists). macOS on a [Finder drop target](#drag-drop-and-reorder). |
 | `play`, `pause`, `ended` | `video`, `audio` | | Web, standalone iOS, Android. Standalone macOS on a `video`. |
-| `loadedmetadata`, `canplay`, `playing`, `waiting`, `seeking`, `seeked`, `ratechange`, `volumechange` | `video`, `audio` | | Web |
+| `waiting`, `playing` | `video`, `audio` | | Web. Standalone iOS on an `audio`. |
+| `loadedmetadata`, `canplay`, `seeking`, `seeked`, `ratechange`, `volumechange` | `video`, `audio` | | Web |
 | `timeupdate` | `video`, `audio` | `currentTime: number`, about [four times a second](#line-up-text-with-a-sound) | Web, standalone iOS, Android. Standalone macOS on a `video`. |
 | `durationchange` | `video`, `audio` | `duration: number` | Web, standalone iOS, Android. Standalone macOS on a `video`. |
 | `fullscreenchange` | The element entering or leaving full screen | `fullscreen: bool` | Web |
@@ -2288,7 +2304,7 @@ A host can accept a command and do nothing. For example, [`haptic`](interactions
 | `focus()` | Brings the app's window forward. | iOS, macOS, Android, Linux, Windows |
 | `blur()`, `blur(id)` | Removes focus. | All five. Windows accepts `blur()` without an argument. |
 | `selectText(id)` | Focuses a field and selects its text. | Web, iOS, macOS, Linux |
-| `setSelectionRange(id, start, end[, direction])` | Selects a range. The direction is `"forward"`, `"backward"` or `"none"`. | Web, iOS, macOS, Linux. iOS refuses the direction. |
+| `setSelectionRange(id, start, end[, direction])` | Selects a range. The direction is `"forward"`, `"backward"` or `"none"`. | Web, iOS, macOS, Android, Linux. iOS refuses the direction. On iOS and Android the field must have the focus: call `focus(id)` first. |
 | `setSelectionRange(…, then=selected(ticket))` | Selects as above, then runs `action selected(ticket: number, outcome: string, start: number, end: number)` once. See [learn what a field selected](#learn-what-a-field-selected). | Web, iOS, macOS |
 | `setRangeText(id, text[, start, end[, mode]])` | Replaces a range of a field. The mode is `"select"`, `"start"`, `"end"` or `"preserve"`. | Web, iOS, macOS, Linux |
 | `removeAllRanges()` | Clears the selection. | macOS |
@@ -2330,7 +2346,7 @@ An edit after the answer arrives as `input`, so set `ready` to false there if th
 
 #### Replace a range later
 
-`setRangeText` replaces whatever the field holds when the command runs. A transcript or a translation arrives later, when the person can have changed the text. On iOS and macOS, take the selection as a `TextRange` and send it back with the answer:
+`setRangeText` replaces whatever the field holds when the command runs. A transcript or a translation arrives later, when the person can have changed the text. On the web, iOS and macOS, take the selection as a `TextRange` and send it back with the answer:
 
 ```contract
 component App:
@@ -2357,20 +2373,24 @@ component App:
       text(kept)
 ```
 
+To replace the word around a selection, pass both `start` and `end` as absolute UTF-16 offsets. For example, the last 日 in `今日と今日` occupies `[4, 5)`. Save that range as `saved` while the dictionary looks up 今日. The visible selection can stay where it is. When the reading arrives, `send result = commitTextRange(range=saved, start=3, end=5, replacement=some("きょう"))` checks the saved range and changes the text to `今日ときょう` in one step. The inserted range is `[3, 6)`.
+
+The requested range must contain the entire saved range. Omit both offsets to use the saved range itself. With `replacement=none`, a successful check returns the requested range without moving the selection.
+
 | `status` | Meaning | `range` |
 | --- | --- | --- |
 | `applied` | The text replaced the range, as one step of the system's Undo. | The inserted text. `none` if the app's own `input` handler has already changed it. |
-| `current` | `replacement=none` asked only for a check, and the range is unchanged. | The same range |
+| `current` | `replacement=none` asked only for a check, and the range is unchanged. | The checked range |
 | `stale` | The range has ended. Nothing changed. | `none` |
-| `composing` | An input method has marked text. Nothing changed. | `none` |
-| `readonly` | The field is read-only, disabled or inert. Nothing changed. | `none` |
-| `invalid` | An offset is past the text or inside a character. Nothing changed. | `none` |
+| `composing` | An input method has marked text in the field, or in the field with the focus where the insertion would take the focus from it. Nothing changed. | `none` |
+| `readonly` | The field is read-only, disabled or inert. On the web also when it is hidden or behind a modal dialog. Nothing changed. | `none` |
+| `invalid` | The range excludes part of the saved selection, or an offset is fractional, outside the text or inside a surrogate pair. Nothing changed. | `none` |
 
 A range ends with any edit, with a composition, with Undo, with a write by the app that changes the text and when the field is removed. An edit that puts the same text back ends it too. Losing the focus, moving the selection and changing other state leave it valid.
 
 A field cannot see that another record with the same text took its place. Draw the field in a keyed row, also when there is only one: `for card in [current] key=card.id:`. The other record then has a field of its own, and the range ends.
 
-The field’s `maxlength` limits the person, not this text. An insertion leaves the focus where it is, with one exception: a single-line field on macOS takes it, because AppKit gives the field an editor and its Undo only while it has the focus. A password field gives no range.
+The field’s `maxlength` limits the person, not this text. An insertion leaves the focus where it is, with one exception: a single-line field on macOS takes it, because AppKit gives the field an editor and its Undo only while it has the focus. On the web the field has the focus for the moment of the insertion, so its `focus` and `blur` run. A password field gives no range.
 
 ### Text and the clipboard
 

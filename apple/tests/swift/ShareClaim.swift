@@ -1,10 +1,25 @@
 import Foundation
 
-struct CallContext {}
+@MainActor final class CallContext {
+  var live = true
+  /// Runs once, after a check that the call passed.
+  var afterCheck: (() -> Void)?
+}
+
+enum ModuleCallError: Error {
+  case busy(resource: String)
+  case cancelled
+}
 
 @MainActor struct ExactModuleContext {
   let anchor: AnyObject?
-  func sdk(_ call: CallContext) throws -> Self { self }
+  func sdk(_ call: CallContext) throws -> Self {
+    guard call.live, !Task.isCancelled else { throw ModuleCallError.cancelled }
+    let action = call.afterCheck
+    call.afterCheck = nil
+    action?()
+    return self
+  }
 }
 
 let shareNames = ["article", "", ""]
@@ -58,5 +73,84 @@ let shareNames = ["article", "", ""]
     try await acknowledge(second, id(second), true)
     let empty = try inbox.pending().isEmpty
     precondition(empty)
+
+    // The app asks for each share after the first in the same visit.
+    func openNext(_ view: SessionView?) async throws -> Bool? {
+      do {
+        return try await ExactModuleContext(anchor: view).openNextShare(for: CallContext())
+      } catch ModuleCallError.busy(resource: "share") { return nil }
+    }
+    func busy(_ view: SessionView?, _ reason: String) async throws {
+      let count = view?.opened.count
+      let result = try await openNext(view)
+      precondition(result == nil && view?.opened.count == count, reason)
+    }
+    try await busy(nil, "a headless call reported an inbox result")
+    func cancelled(_ view: SessionView) async {
+      let count = view.opened.count
+      for cancelsTask in [false, true] {
+        let call = CallContext()
+        call.afterCheck = {
+          if cancelsTask { withUnsafeCurrentTask { $0?.cancel() } } else { call.live = false }
+        }
+        let result = await Task { @MainActor in
+          try await ExactModuleContext(anchor: view).openNextShare(for: call)
+        }.result
+        guard case .failure(ModuleCallError.cancelled) = result else {
+          fatalError("a call that ended during the read gave \(result)")
+        }
+        precondition(view.opened.count == count, "a call that ended opened a share")
+      }
+    }
+    func article(_ view: SessionView) -> String {
+      URLComponents(string: view.opened.last!)!.queryItems![0].value!
+    }
+    let stories = ["A", "B", "C"].map { "https://example.org/\($0)" }
+    for story in stories { try inbox.save("\0\(story)\0\0") }
+    let visit = await launch()
+    let scene = visit.window!.windowScene!
+    for (index, story) in stories.enumerated() {
+      precondition(visit.opened.count == index + 1 && article(visit) == story)
+      try await busy(visit, "a share opened over an unsaved one")
+      scene.activationState = .background
+      try await acknowledge(visit, String(visit.opened.last!.suffix(36)), true)
+      let hidden = try await openNext(visit)
+      precondition(hidden == (index < 2 ? nil : false), "wrong answer behind another app")
+      scene.activationState = .foregroundActive
+      await cancelled(visit)
+      if index == 1 {
+        visit.refuse = true
+        try await busy(visit, "a refused share counted as open")
+        visit.refuse = false
+      }
+      let more = try await openNext(visit)
+      precondition(more == (index < 2), "the answer must tell whether a share opened")
+    }
+    precondition(visit.opened.count == stories.count)
+
+    for story in stories { try inbox.save("\0\(story)\0\0") }
+    let reader = await launch()
+    let saved = String(reader.opened.last!.suffix(36))
+    try await acknowledge(reader, saved, true)
+    let firstRequest = Task { @MainActor in try await openNext(reader) }
+    let secondRequest = Task { @MainActor in
+      try await acknowledge(reader, saved, false)
+      return try await openNext(reader)
+    }
+    let results = try await [firstRequest.value, secondRequest.value]
+    precondition(
+      results == [true, nil] || results == [nil, true], "expected one open and one busy")
+    precondition(reader.opened.count == 2 && article(reader) == stories[1])
+
+    try await acknowledge(reader, String(reader.opened.last!.suffix(36)), true)
+    await receiveSharedText(screen, foreground: true)?.value
+    precondition(
+      reader.opened.count == 3 && article(reader) == stories[2],
+      "foreground entry missed a share after acknowledgement")
+
+    let backup = inbox.directory.deletingLastPathComponent().appendingPathComponent("backup")
+    try FileManager.default.moveItem(at: inbox.directory, to: backup)
+    try Data().write(to: inbox.directory)
+    try await busy(reader, "an unsaved share must block Next even when the inbox is unavailable")
   }
 }

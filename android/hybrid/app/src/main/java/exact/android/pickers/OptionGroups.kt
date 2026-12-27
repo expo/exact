@@ -5,12 +5,12 @@ import android.view.Menu
 internal const val OPTION_GROUPS = true
 
 /** Each group is a section of the menu under a disabled row with its label, and so are the options between groups. */
-internal fun Menu.addSections(choices: Choices) {
+internal fun Menu.addSections(choices: Choices, title: (Choice) -> CharSequence) {
     var section = 0
     choices.options.forEachIndexed { index, choice ->
         if (choice.isHeading || choice.endsGroup) section++
         // The end of a group has no row.
-        if (!choice.endsGroup) add(section, index, index, choice.title).isEnabled = choice.enabled
+        if (!choice.endsGroup) add(section, index, index, title(choice)).isEnabled = choice.enabled
     }
     setGroupDividerEnabled(true)
     for (group in 0..section) setGroupCheckable(group, true, true)

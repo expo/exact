@@ -312,6 +312,18 @@ fn a_button_too_narrow_for_its_title_grows_to_the_lines_it_needs() -> Result<()>
 }
 
 #[test]
+#[ignore = "reads the pixels of narrow UIKit buttons and taps them through XCTest"]
+fn a_title_shrinks_to_its_limit_and_grows_back() -> Result<()> {
+    observe_controls(
+        "title-fit",
+        "apple/tool/tests/accessibility/title-fit.contract",
+        false,
+        include_str!("accessibility/TitleFit.swift"),
+        "TitleFit",
+    )
+}
+
+#[test]
 #[ignore = "turns a UIKit page from left to right while a field has the focus"]
 fn a_changed_direction_keeps_the_focus_the_words_and_the_scroll_place() -> Result<()> {
     observe_controls(

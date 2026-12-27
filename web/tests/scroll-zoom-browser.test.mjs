@@ -67,6 +67,7 @@ async function open(name, run, reduced = false) {
   try {
     await page.evaluate(() => {
       const box = id => document.querySelector(`[data-testid=${id}]`);
+      window.settle = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
       const at = (id, x, y) => {
         const port = box(id).getBoundingClientRect();
         return { clientX: port.left + x, clientY: port.top + y, bubbles: true, cancelable: true };
@@ -133,6 +134,31 @@ test('Control with the wheel zooms about the pointer, up to the maximum', () => 
   near(end.top + end.height, 200);
   for (let i = 0; i < 12; i++) await wheel(page, 'box', 300, 200, 100);
   expect(await frame(page)).toEqual(rest);
+}));
+
+test('zooming away from a clamped edge starts at the edge', () => open('live', async page => {
+  expect(await page.evaluate(() => {
+    wheel('box', 0, 0, -25);
+    wheel('box', 0, 0, -25);
+    // The zoom out asks for -0.44 pixels on both axes. The port stops at zero.
+    wheel('box', 2, 2, 25);
+    wheel('box', 2, 2, -25);
+    const box = document.querySelector('[data-testid=box]');
+    return [box.scrollLeft, box.scrollTop];
+  })).toEqual([1, 1]);
+}));
+
+test('a resize ends the fractional wheel movement', () => open('live', async page => {
+  expect(await page.evaluate(async () => {
+    const box = document.querySelector('[data-testid=box]');
+    box.firstElementChild.style.objectFit = 'fill';
+    wheel('box', 1, 0, -25);
+    box.style.height = '240px';
+    await window.settle();
+    // Each tick alone moves less than half a pixel horizontally.
+    wheel('box', 1, 0, -25);
+    return box.scrollLeft;
+  })).toBe(0);
 }));
 
 test('a pinch keeps the content under the fingers', () => open('live', async page => {
@@ -224,7 +250,6 @@ test('a page from right to left scrolls to both edges', () => open('rtl', async 
 }));
 
 test('a zoomed photo scrolls to its edge before the row pages', () => open('row', async page => {
-  if (engine === 'webkit') return;
   const offsets = () => page.evaluate(() => ['pager', 'box0'].map(id => Math.round(document.querySelector(`[data-testid=${id}]`).scrollLeft)));
   for (let i = 0; i < 3; i++) await wheel(page, 'box0', 0, 0, -100);
   const { width } = await frame(page, 'box0');
@@ -234,8 +259,62 @@ test('a zoomed photo scrolls to its edge before the row pages', () => open('row'
   expect((await offsets())[0]).toBe(0);
   await page.evaluate(() => document.querySelector('[data-testid=box0]').scrollTo(9999, 0));
   near((await offsets())[1], width - 300);
-  // A new gesture that starts at the edge moves the row.
-  await page.waitForTimeout(600);
+  // Leave the photo to end the wheel gesture before starting one at the edge.
+  await page.mouse.move(400, 300);
+  await page.mouse.move(150, 100);
   await page.mouse.wheel(300, 0);
   await until(async () => (await offsets())[0] === 300, 'the next photo');
 }));
+
+test('the centre of a contained photo follows a turn in either direction', () => open('live', async page => {
+  const turn = (width, height) => page.evaluate(([width, height]) => {
+    const box = document.querySelector('[data-testid=box]');
+    box.style.width = width + 'px';
+    box.style.height = height + 'px';
+    return window.settle().then(() => window.frame('box'));
+  }, [width, height]);
+  await until(() => page.evaluate(() => document.querySelector('[data-testid=photo]').naturalWidth > 0), 'photo dimensions');
+  await doubleTap(page, 120, 90);
+  const portrait = await turn(200, 300);
+  // The square stays 200 wide as the two 50px margins move from the sides to the ends.
+  near(portrait.left, -70);
+  near(portrait.top, -140);
+  const back = await turn(300, 200);
+  near(back.left, -120);
+  near(back.top, -90);
+}, true));
+
+for (const kind of ['svg', 'fractional', 'zero height']) {
+  test(`a pan survives resizing the child (${kind})`, () => open('live', async page => {
+    await page.evaluate(kind => {
+      const box = document.querySelector('[data-testid=box]');
+      const child = kind === 'svg' ? document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+        : document.createElement('div');
+      child.style.cssText = 'display:block;width:100%;height:100%';
+      if (kind === 'fractional') {
+        box.style.width = '300.4px';
+        child.style.width = '300.6px';
+      }
+      box.replaceChildren(child);
+      return window.settle();
+    }, kind);
+    await doubleTap(page, 150, 100);
+    const result = await page.evaluate(async kind => {
+      const box = document.querySelector('[data-testid=box]'), child = box.firstElementChild;
+      box.scrollTo(90, 60);
+      await window.settle();
+      if (kind === 'zero height') {
+        child.style.height = '0px';
+        await window.settle();
+        child.style.height = '100%';
+      }
+      child.style.width = '100%';
+      box.style.width = '200px';
+      box.style.height = '300px';
+      await window.settle();
+      return window.frame('box');
+    }, kind);
+    near(result.left, -60);
+    near(result.top, -90);
+  }, true));
+}

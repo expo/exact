@@ -804,10 +804,14 @@ pub(super) fn stands_at_its_size(
         if it.prebuilt_proof == HeightProof::Unproved {
             return false;
         }
+        debug_assert!(
+            m.a == 0 || it.cross_known.is_some() || it.child_display != Display::Grid,
+            "a column lays out a grid at the width it gives it"
+        );
         if !cold.answers_generally() {
-            return any_answer_stands(it, ctx, cold);
+            return any_answer_stands(it, m.a, ctx, cold);
         }
-        if m.reads_height && stretches_a_ratio(ctx.tree, ctx.arena, it.node, true) {
+        if m.reads_height && widens_at_height(ctx.tree, ctx.arena, it.node, m.a == 1) {
             return false;
         }
     }
@@ -818,12 +822,16 @@ pub(super) fn stands_at_its_size(
 /// answer it finds again from the cold solvers' own. Out of line, as a first layout seldom asks.
 #[cold]
 #[inline(never)]
-fn any_answer_stands(it: &SimpleItem, ctx: &StepContext<'_>, cold: &ColdContext<'_>) -> bool {
-    let s = ctx.tree.style(it.node);
-    stands_at_content_height(ctx.tree, ctx.arena, it.node)
-        && !cold.may_change(ctx.tree, it.node)
+fn any_answer_stands(
+    it: &SimpleItem,
+    a: usize,
+    cx: &StepContext<'_>,
+    cold: &ColdContext<'_>,
+) -> bool {
+    stands_at_content_height(cx.tree, cx.arena, it.node, a == 1)
+        && !cold.may_change(cx.tree, it.node)
         && !(it.child_display.child_solver() == Solver::Grid
-            && own_reads_block_basis(s, false, ctx.tree.calc_table()))
+            && own_reads_block_basis(cx.tree.style(it.node), false, cx.tree.calc_table()))
 }
 
 #[inline(never)]
@@ -851,7 +859,7 @@ fn read_stands(
             return true;
         }
         // Unlike it, this takes a minimum height inside and any number of boxes.
-        let stands = any_answer_stands(it, ctx, cold);
+        let stands = any_answer_stands(it, m.a, ctx, cold);
         if let Some(id) = id.filter(|_| stands) {
             // Boxes above that are laid out again ask for this layout again.
             cold.keep_layout(node, it.child_display.child_solver(), id);
@@ -994,6 +1002,7 @@ fn child_is_simple(
         || !(cinfo.is_plain_item() || allowed & ALLOW_ORDER != 0 && cs.is_plain_once_ordered())
         || cinfo.has_text
         || cinfo.deps.nan_lengths != 0
+        || a == 0 && cs.size[0].is_intrinsic_keyword() && cs.display != Display::Flex
         || match cs.alignment_in(parent) {
             AlignItems::Baseline => a == 1,
             alignment => alignment == AlignItems::LastBaseline,

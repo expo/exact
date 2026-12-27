@@ -27,6 +27,8 @@ fn release(label: &str, logo: &[u8], endpoint: Option<&str>) -> Result<(String, 
         manifest["host"]["linux"]["activityUpdates"] = serde_json::json!({"departure":url});
     }
     fs::write(root.join("app.json"), manifest.to_string()).unwrap();
+    let font = include_bytes!("../../../../layout/corpus/data/flow-square.ttf");
+    fs::write(root.join("assets/square.ttf"), font).unwrap();
     fs::write(
         root.join("activities.contract"),
         include_str!("../../trials/gtk/departure/activities.contract"),
@@ -35,7 +37,8 @@ fn release(label: &str, logo: &[u8], endpoint: Option<&str>) -> Result<(String, 
     let source = include_str!("../../trials/gtk/departure/app.contract")
         .replace(
             "component App:",
-            r#"type Release = { staged: bool }
+            r#"font "Square" = "assets/square.ttf"
+type Release = { staged: bool }
 component App:
   resource info = exactDelivery() as shape Release
   resource train = twice(55) as shape number
@@ -47,7 +50,7 @@ component App:
         .replace(
             "      text \"Train 101 to San Francisco\"",
             r#"      image "assets/logo.png" width=96 aria-label="Train"
-      text "Period" id="label"
+      text "Period" id="label" font-family="Square, monospace"
       button "Dark" press=dark
       canvas surface=chart(train) width=160 height=90
       if info.staged:
@@ -95,6 +98,27 @@ fn seeded_activity_bulletin_requires_a_new_native_release_to_change_publishers()
 }
 
 #[test]
+fn seeded_a_signed_drawing_loads_the_fonts_that_it_declares() {
+    use crate::desktop::{fonts::width, updates::drawing::Launch};
+    let (target, bytes) = drawing("Morning", LOGO);
+    let folder = tempfile::tempdir().unwrap();
+    let mut launch = Launch {
+        facts: Default::default(),
+        active: None,
+        bytes,
+        domain: "test.app".into(),
+        profile: target,
+        folder: folder.path().into(),
+    };
+    let content = launch.open().unwrap();
+    // The font file is not installed, so the list of the label draws in its next family.
+    let list = content.session.plan.stacks.len() - 1;
+    let list = crate::shaped::stack(list as u16).unwrap();
+    assert_eq!(width(&list), width("monospace"));
+    assert_ne!(width(&list), width("no such family"));
+}
+
+#[test]
 fn seeded_live_drawing_binds_the_packaged_image_to_its_target() {
     let (target, bytes) = drawing("Morning", LOGO);
     let other = include_bytes!("../../../../apps/apple-images/assets/sample.png");
@@ -123,6 +147,7 @@ fn installed() -> (Fixture, Installation) {
     let install = Installation {
         config: Installation::configuration(&boot, receipt, directory, presenter).unwrap(),
         entry: LaunchUrl::default(),
+        hint_delays: Default::default(),
         installed: Default::default(),
         name: "Board".into(),
         online: false,
@@ -190,6 +215,11 @@ fn seeded_live_gtk_drawing_claims_the_visible_offer_and_recovers_its_pin() {
     core.set_delivery(facts);
     let mut engine = CoreDrawing::new(core, DrawSession::new(1).advance(), &["chart"], 1.).unwrap();
     engine.open("/").unwrap();
+    // Other fonts wait for the next start, so the running drawing keeps the ones it has.
+    let mut lettered = original.clone();
+    lettered.stack_members.last_mut().unwrap().kind = exact_plan::StackMemberKind::Serif;
+    assert!(engine.prepare_presentation(original.clone()).is_ok());
+    assert!(engine.prepare_presentation(lettered).is_err());
     let mut host = Board {
         engine,
         observed: false,

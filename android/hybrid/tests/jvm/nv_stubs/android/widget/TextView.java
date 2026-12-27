@@ -6,6 +6,10 @@ import android.util.AttributeSet;
 import android.view.View;
 
 public class TextView extends View {
+    public void setTextColor(int color) {}
+    public void setTextSize(int unit, float size) {}
+    public void setFontFeatureSettings(String features) {}
+    public void setSingleLine(boolean value) {}
     private CharSequence text = "";
     private boolean scrollsHorizontally;
     public boolean isHorizontallyScrollable() { return scrollsHorizontally; }
@@ -17,4 +21,5 @@ public class TextView extends View {
     public int getHighlightColor() { return 0x6633b5e5; }
     public Drawable getTextSelectHandleLeft() { return new Drawable(); }
     public Drawable getTextSelectHandleRight() { return new Drawable(); }
+    public android.content.res.ColorStateList getTextColors() { return new android.content.res.ColorStateList(); }
 }

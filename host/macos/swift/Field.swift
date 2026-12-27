@@ -14,6 +14,7 @@ struct MacWritingSettings: Equatable {
   let quotes: Bool
   let dashes: Bool
   let replacements: Bool
+  let spacing: Bool
   let correction: Bool
   let spelling: Bool
   let suggestions: MacWritingSuggestions
@@ -24,6 +25,7 @@ struct MacWritingSettings: Equatable {
     quotes = enabled && disabled & 1 == 0
     dashes = enabled && disabled & 2 == 0
     replacements = enabled && disabled & 4 == 0
+    spacing = disabled & 16 == 0
     spelling = (hints?.spellingOff ?? 0) == 0
     correction = enabled && spelling
     suggestions = MacWritingSuggestions(disabled)
@@ -37,6 +39,7 @@ struct MacWritingSettings: Equatable {
     set(\.isAutomaticQuoteSubstitutionEnabled, quotes, old?.quotes)
     set(\.isAutomaticDashSubstitutionEnabled, dashes, old?.dashes)
     set(\.isAutomaticTextReplacementEnabled, replacements, old?.replacements)
+    set(\.smartInsertDeleteEnabled, spacing, old?.spacing)
     set(\.isAutomaticSpellingCorrectionEnabled, correction, old?.correction)
     set(\.isContinuousSpellCheckingEnabled, spelling, old?.spelling)
     if old?.suggestions != suggestions { suggestions.apply(to: view) }
@@ -405,6 +408,10 @@ private final class MacFieldUndo: UndoManager {
   var interruptedSelection: NSRange? { get set }
 }
 
+@inline(__always) private func watchMacChoices<T>(_: T) {}
+@inline(__always) private func stopMacChoices<T>(_: T) {}
+@inline(__always) private func handleMacChoice<T>(_: T, _: Selector) -> Bool { false }
+
 extension MacSingleLine {
   func pastePlainText(_ event: NSEvent) -> Bool {
     let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
@@ -446,6 +453,7 @@ extension MacSingleLine {
     activeEditor?.breakUndoCoalescing()
     composition.focus(self, activeEditor)
     selectionWatch.focus(host, nodeId, self, activeEditor)
+    watchMacChoices(self)
     host?.deliverFieldFocus(nodeId: nodeId, focused: true)
   }
 
@@ -478,6 +486,7 @@ extension MacSingleLine {
   }
 
   func lineChanged() {
+    watchMacChoices(self)
     guard !isComposing else { return }
     cutCommittedLine(self)
     guard !writingValue else { return }
@@ -485,7 +494,10 @@ extension MacSingleLine {
     publishDraftChange()
   }
 
+  func stopChoices() { stopMacChoices(self) }
+
   func lineEnded() {
+    stopChoices()
     confirmMarkedText(currentEditor() as? NSTextView)
     leavingFocus = true
     finishDraft(stringValue)
@@ -1132,8 +1144,10 @@ extension MacTextDraft {
   }
 
   func handleLineCommand(_ sel: Selector, in editor: NSTextView) -> Bool {
+    if editor.hasMarkedText() { return false }
+    if handleMacChoice(self, sel) { return true }
     host?.prepareFieldTraversal(sel, editor: editor)
-    if sel != #selector(NSResponder.insertNewline(_:)) || editor.hasMarkedText() { return false }
+    if sel != #selector(NSResponder.insertNewline(_:)) { return false }
     if macPromptReturn(host, nodeId, editor) || confirmFromField(host, nodeId, editor) {
       return true
     }

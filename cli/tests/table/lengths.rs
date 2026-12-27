@@ -320,7 +320,7 @@ fn a_refused_text_fit_names_the_styles_that_cut_a_line_off() {
 }
 
 #[test]
-fn ios_and_macos_shrink_a_text_that_wraps_and_the_other_hosts_refuse_it() {
+fn android_and_windows_refuse_to_shrink_a_text_that_wraps() {
     let source =
         "component App:\n  view:\n    text \"A sentence\" line-clamp=2 text-fit=\"shrink 50%\"\n";
     for host in ["ios", "macos", "android", "linux", "windows"] {
@@ -335,7 +335,11 @@ fn ios_and_macos_shrink_a_text_that_wraps_and_the_other_hosts_refuse_it() {
                 finding.message.contains("text-fit") || finding.message.contains("style.fit")
             })
             .map(|finding| format!("{} {:?}", finding.message, finding.expected));
-        assert_eq!(repair.is_none(), matches!(host, "ios" | "macos"), "{host}");
+        assert_eq!(
+            repair.is_none(),
+            !matches!(host, "android" | "windows"),
+            "{host}"
+        );
         if let Some(repair) = repair {
             assert!(
                 repair.contains("has a literal `white-space="),
@@ -343,4 +347,111 @@ fn ios_and_macos_shrink_a_text_that_wraps_and_the_other_hosts_refuse_it() {
             );
         }
     }
+}
+
+const DOTS_MANIFEST: &[u8] = br#"{"app":{"id":"dev.exact.dots","name":"Dots"}}"#;
+
+#[test]
+fn visible_ellipsis_warns_once_per_element_on_every_host() {
+    let source = r#"style Title
+  white-space="nowrap" text-overflow="ellipsis"
+component App
+  state cut = true
+  action expand
+    cut = false
+  view
+    column
+      button "Expand" press=expand
+      text "Title" white-space="nowrap" text-overflow="ellipsis"
+      text "Class" class=Title
+      text "Visible" class=Title overflow="visible"
+      text "Hidden" class=Title overflow="hidden"
+      text "Clipped" class=Title overflow="clip"
+      text "Override" class=Title text-overflow="clip"
+      text "Clamp" class=Title line-clamp=2
+      text "Choice" class=(cut ? Title : none)
+      text "Axis" class=Title overflow-x="hidden"
+      text "Wrap" text-overflow="ellipsis"
+      text "Explicit" class=Title line-clamp=1 overflow="visible"
+      text "Sometimes" class=Title line-clamp=(cut ? 2 : 0)
+      text "Always" class=Title line-clamp=(cut ? 2 : 1)
+      text "Marker" white-space="pre" text-overflow=(cut ? "ellipsis" : "clip")
+      text "Vertical" class=Title overflow-y="hidden"
+      text "Dead" class=(false ? Title : none)
+      text "Space" white-space=(cut ? "nowrap" : "normal") text-overflow="ellipsis"
+      text "Normal" class=Title white-space="normal"
+      Label(mode="hidden")
+      Label(mode="visible")
+      Label(mode="visible")
+component Label(mode: string)
+  view
+    text "Repeated" class=Title overflow=mode
+"#;
+    for host in ["web", "ios", "macos", "android", "linux", "windows"] {
+        let (out, _) = run(
+            &format!("exact check {host}"),
+            &[
+                ("app.contract", source.as_bytes()),
+                ("app.json", DOTS_MANIFEST),
+            ],
+        );
+        assert_eq!(out.exit_code, 0, "{host} {:?}", out.findings);
+        let sites: Vec<_> = out
+            .findings
+            .iter()
+            .filter(|d| d.message.contains("lower-visible-ellipsis"))
+            .map(|d| {
+                assert!(d.message.contains(r#"add overflow="hidden""#));
+                let r = d.range.as_ref().unwrap();
+                (r.line, &source[r.start..r.end])
+            })
+            .collect();
+        assert_eq!(
+            sites,
+            [
+                (10, "text-overflow"),
+                (11, "class"),
+                (12, "class"),
+                (17, "class"),
+                (20, "class"),
+                (21, "class"),
+                (23, "text-overflow"),
+                (26, "text-overflow"),
+                (33, "class")
+            ],
+            "{host} {:?}",
+            out.findings
+        );
+    }
+}
+
+#[test]
+fn web_warns_when_one_overflow_choice_leaves_the_line_visible() {
+    let source = r#"style Title
+  white-space="nowrap" text-overflow="ellipsis"
+component App
+  state cut = true
+  action expand
+    cut = false
+  view
+    column
+      button "Expand" press=expand
+      text "Visible" class=Title overflow=(cut ? "hidden" : "visible")
+      text "Clipped" class=Title overflow=(cut ? "hidden" : "clip")
+"#;
+    let (out, _) = run(
+        "exact check web",
+        &[
+            ("app.contract", source.as_bytes()),
+            ("app.json", DOTS_MANIFEST),
+        ],
+    );
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    let sites: Vec<_> = out
+        .findings
+        .iter()
+        .filter(|d| d.message.contains("lower-visible-ellipsis"))
+        .map(|d| d.range.as_ref().unwrap().line)
+        .collect();
+    assert_eq!(sites, [10]);
 }

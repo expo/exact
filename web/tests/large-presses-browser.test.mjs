@@ -167,6 +167,22 @@ const choices = `component App:
       text \`\${seen} \${n}\` testId="state"
       text log testId="log"
 `;
+const rangeOnly = `routes nav:
+  tab home "/"
+  notfound render=build
+
+component App:
+  state size = 3
+  state log = ""
+  action grow(value: number):
+    size = value
+    log = log + "changed"
+  view:
+    column:
+      input type="range" value=size min=0 max=9 step=1 change=grow aria-label="Size" testId="size"
+      text log testId="log"
+`;
+
 // `Both` hears each choice twice, and its first action replaces the value. No action reads `Plain`.
 const kinds = `component App:
   state log = ""
@@ -263,6 +279,96 @@ component App:
           option "Option B" value="b"
       text \`\${one} \${two}\` testId="log"
 `;
+// Save empties the field. The labels stand around a control, and each has an action.
+const form = `component App:
+  state n = 0
+  state draft = ""
+  state saved = "none"
+  state on = false
+  state log = ""
+  action add:
+    n = n + 1
+    log = log + "add,"
+  action edit(value: string):
+    draft = value
+    log = log + "draft " + value + ","
+  action save:
+    saved = "saved " + draft
+    log = log + "save " + draft + ","
+    draft = ""
+  action flip(value: bool):
+    on = value
+    log = log + "flip,"
+  view:
+    column:
+      input value=draft input=edit testId="draft" aria-label="Draft"
+      button "Save" press=save testId="save"
+      button \`Add \${n}\` press=add testId="add"
+      label role="button" press=add:
+        text "Tick" testId="tick"
+        input type="checkbox" checked=on change=flip testId="box"
+      label role="button" press=add:
+        text "Closed" testId="closed"
+        input type="checkbox" disabled=true aria-label="Closed box"
+      label role="button" press=add:
+        text "Idle" testId="idle"
+        input type="checkbox" inert=true aria-label="Idle box"
+      text saved testId="saved"
+      text log testId="log"
+`;
+const commits = form.slice(0, form.indexOf('  view:')) + `  action commit(value: string):
+    draft = value
+    log = log + "commit " + value + ","
+  view:
+    column:
+      input value=draft change=commit testId="draft" aria-label="Draft"
+      input type="checkbox" checked=on aria-label="Unread" testId="unread"
+      button "Save" press=save testId="save"
+      button "Add" press=add testId="add"
+      text log testId="log"
+`;
+const tabs = ' render=client';
+const shell = form.replace('component App:', `routes nav:
+  tab home "/"${tabs}
+  tab other "/other"${tabs}
+  notfound${tabs}
+
+component App:`).replace('  view:\n    column:\n', `  action go:
+    nav = push(nav, "/other")
+  view:
+    column:
+      button "Go" press=go
+      text top(nav).name
+`);
+const live = source => source.replace('text saved testId', 'text saved markup="markdown" testId');
+const nodes = count => Array.from({length: count}, (_, i) =>
+  `      text "${createHash('sha256').update(`node ${i}`).digest('base64url').slice(0, 12)}"\n`).join('');
+// The request at the start and the many nodes of this page plan its first turn for a later task.
+const asking = source => source.replace('component App:', `source load() -> string:
+  url "https://feed.example/note"
+
+component App:
+  resource note = load() as shape string else empty()`) + nodes(1250);
+// Four pages share this script, which stands in one file.
+const shared = `routes nav:
+  tab home "/" render=build
+  tab a "/a" render=build
+  tab b "/b" render=build
+  tab c "/c" render=build
+  notfound render=build
+
+component App:
+  state n = 0
+  action add:
+    n = n + 1
+  view:
+    column:
+      button \`Add \${n}\` press=add testId="add"
+      text n testId="n"
+      for tab in nav.tabs key=tab.name:
+        for visit in tab.stack key=visit.id:
+          link \`At \${visit.name}\` href="/b"
+${nodes(1250)}`;
 // Text that compression cannot shorten to less than half.
 const filler = Array.from({length: 24}, (_, i) => Array.from({length: 32}, (_, j) =>
   createHash('sha256').update(`${i}/${j}`).digest('base64url')).join(' '))
@@ -282,7 +388,13 @@ const rows = '      for row in range(60) key=row:\n        button `Row ${row}` p
 const deferred = buttons + rows;
 
 let work;
-const pages = {}, browsers = {};
+const pages = {}, browsers = {}, scripts = {
+  shell: [shell, {web_routes: {client_shell: true}}],
+  'large shell': [shell + filler, {web_routes: {client_shell: true}}],
+  'live shell': [live(shell) + filler, {web_live_markdown: true, web_routes: {client_shell: true}}],
+  'asking shell': [asking(shell), {web_routes: {client_shell: true}}],
+  'asking live shell': [asking(live(shell)), {web_live_markdown: true, web_routes: {client_shell: true}}],
+};
 beforeAll(async () => {
   const exact = tool(root, 'exact', ['-p', 'exact-cli', '--bin', 'exact']);
   work = mkdtempSync(join(tmpdir(), 'large-presses-'));
@@ -291,14 +403,16 @@ beforeAll(async () => {
     if (built.exitCode) throw Error(`${name}: ${built.stdout}${built.stderr}`);
     pages[name] = readFileSync(join(work, name, 'index.html'), 'utf8');
   };
-  for (const [name, source] of Object.entries({
+  for (const [name, source, manifest] of [...Object.entries(scripts).map(([name, app]) => [name, ...app]), ...Object.entries({
     small: buttons, large: buttons + filler, sites: sites + filler, asked: asked + filler,
     deferred, escaped, choices: choices + filler, chosen: choices + rows, moved: moved + filler,
-    kinds: kinds + filler, asleep: kinds + rows, styled: styled + filler,
-  })) {
+    range: rangeOnly + filler, kinds: kinds + filler, asleep: kinds + rows, styled: styled + filler,
+    form: form + filler, 'routed form': shell.replaceAll(tabs, ' render=build') + filler, shared,
+    commits: commits + filler, both: commits.replace('change=commit', 'input=edit change=commit') + filler,
+  })]) {
     const app = join(work, 'app-' + name);
     mkdirSync(app);
-    writeFileSync(join(app, 'app.json'), '{"name":"Presses","app":{"name":"Presses","id":"dev.exact.presses"}}');
+    writeFileSync(join(app, 'app.json'), JSON.stringify({name: 'Presses', app: {name: 'Presses', id: 'dev.exact.presses'}, ...manifest}));
     writeFileSync(join(app, 'app.contract'), source);
     publish(name, app);
   }
@@ -312,15 +426,21 @@ afterAll(async () => {
 
 // Opens a page on a connection that stalls after its first flight and presses `early` in that
 // time. Then the rest arrives and `late` is pressed. With `before`, an earlier visit presses
-// those, and this one is its reload, or with `back` the return to it.
-async function visit(engine, html, early, late, read, {refused = [], before, chosen, back, stops, query = ''} = {}) {
+// those, and this one is its reload, or with `back` the return to it. With `site`, the script files
+// of that page wait too, and with `whole` only they do.
+async function visit(engine, html, early, late, read, {refused = [], before, chosen, back, stops, query = '', site, whole} = {}) {
   const rest = Promise.withResolvers(), bytes = gzipSync(html);
   let stalls = !before;
-  const server = Bun.serve({hostname: '127.0.0.1', port: 0, idleTimeout: 60, fetch(request) {
-    if (new URL(request.url).pathname !== '/') return new Response('Elsewhere', {status: 404});
+  const server = Bun.serve({hostname: '127.0.0.1', port: 0, idleTimeout: 60, async fetch(request) {
+    const {pathname} = new URL(request.url);
+    if (site && /^\/(assets|regions)\/[\w.-]+\.js$/.test(pathname)) {
+      if (stalls) await rest.promise;
+      return new Response(readFileSync(join(work, site, pathname)), {headers: {'content-type': 'text/javascript'}});
+    }
+    if (pathname !== '/') return new Response('Elsewhere', {status: 404});
     return new Response(new ReadableStream({async start(body) {
       body.enqueue(bytes.subarray(0, flight));
-      if (stalls) await rest.promise;
+      if (stalls && !whole) await rest.promise;
       body.enqueue(bytes.subarray(flight));
       body.close();
     }}), {headers: {'content-type': 'text/html', 'content-encoding': 'gzip',
@@ -330,10 +450,12 @@ async function visit(engine, html, early, late, read, {refused = [], before, cho
   const page = await browsers[engine].newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
+  if (site) await page.route('https://feed.example/**', route =>
+    route.fulfill({json: 'note', headers: {'access-control-allow-origin': '*'}}));
   try {
     if (before) {
       await page.goto(server.url.href);
-      for (const id of before) await page.getByTestId(id).click();
+      for (const id of before) await (typeof id === 'function' ? id(page) : page.getByTestId(id).click());
       if (chosen) await page.getByTestId(chosen).selectOption({index: 2});
       stalls = true;
       if (back) {
@@ -348,13 +470,16 @@ async function visit(engine, html, early, late, read, {refused = [], before, cho
         await page.getByTestId(id.on).focus();
         for (const key of id.keys) await page.keyboard.press(key);
       }
-      else if (id.press) for (const name of id.press) {
+      // With the shell script blocked, WebKit can lay out the button without
+      // giving the locator the animation frames it waits for before a click.
+      else if (id.press || whole) for (const name of id.press ?? [id]) {
         const box = await page.getByTestId(name).boundingBox();
         await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
       }
       else await page.getByTestId(id).first().click();
     }
-    expect(await page.evaluate(() => document.readyState), 'the script is still missing').toBe('loading');
+    // A deferred script runs once the page has been parsed.
+    expect(whole ? ['loading', 'interactive'] : ['loading'], 'the script is still missing').toContain(await page.evaluate(() => document.readyState));
     if (stops) await page.evaluate(() => stop());
     rest.resolve();
     // A visit that is stopped gets no load event.
@@ -396,8 +521,8 @@ function once(html, from, to) {
   return html.replace(from, found => to.replace('$&', () => found));
 }
 const seeds = {
-  'no queue': html => once(html, "closest('[inert]'))q.push(", "closest('[inert]')&&0)q.push("),
-  'only the last press': html => once(html, "closest('[inert]'))q.push(", "closest('[inert]'))q.splice(0,9,"),
+  'no queue': html => once(html, "matches('button'))q.push(", "matches('nav'))q.push("),
+  'only the last press': html => once(html, "matches('button'))q.push(", "matches('button'))q.splice(0,9,"),
   'reversed order': html => once(html, 'of log){', 'of log.reverse()){'),
   'delivered twice': html => once(html, 'n.onclick(e);', '{n.onclick(e);n.onclick(e);}'),
 };
@@ -412,7 +537,7 @@ for (const engine of engines) {
     // The start restores the visit from history.
     const before = ['search', 'home'];
     expect(await visit(engine, pages.turn, ['increment'], ['increment'], count, {before})).toEqual(['0', '1']);
-    const fresh = once(pages.turn, '?.router)r.oninput()', '?.router)0');
+    const fresh = once(pages.turn, '?.router)r.onclick=null', '?.router)0');
     expect(await visit(engine, fresh, ['increment'], ['increment'], count, {before}), 'a restored visit')
       .toEqual(['1', '2']);
   }, 120000);
@@ -449,12 +574,6 @@ for (const engine of engines) {
     expect((await visit(engine, ancestors, ['show', inDialog], [], state))[0][0], 'the inert part around the dialog').toBe('1 0 none');
     // A press on a control inside a button is not the button's.
     expect((await visit(engine, pages.large, ['inner', 'outer'], [], state))[0][0]).toBe('1 0 none');
-    // An edit ends the queue, whether the press comes before it or after it.
-    const edited = [['0 0 none', false], ['0 0 saved words', false]];
-    expect(await visit(engine, pages.large, ['add', 'type', 'add'], ['save'], state)).toEqual(edited);
-    const endless = once(pages.large, '()=>{q.off=1;r.onclick=r.oninput=null;}', '()=>{}');
-    expect(await visit(engine, endless, ['add', 'type', 'add'], ['save'], state), 'a queue beside edits')
-      .not.toEqual(edited);
     expect(pages.deferred).toContain('function _boot(');
     expect(await visit(engine, pages.deferred, early, ['add'], state))
       .toEqual([['1 110 saved ', true], ['2 110 saved ', false]]);
@@ -484,7 +603,7 @@ for (const engine of engines) {
     const at = () => document.querySelector('[data-testid=at]').textContent;
     const [, place] = await visit(engine, pages.large, [], ['place'], at);
     expect((await visit(engine, pages.large, ['place'], [], at))[0]).toBe(place);
-    expect((await visit(engine, once(pages.large, 'r.onclick=e=>{if(e.detail)', 'r.onclick=e=>{if(false)'), ['place'], [], at))[0], 'a late position')
+    expect((await visit(engine, once(pages.large, "'[inert]'))return;if(e.detail)", "'[inert]'))return;if(false)"), ['place'], [], at))[0], 'a late position')
       .not.toBe(place);
     const again = html => once(html, 'n.onclick(e);', 'n.click();');
     expect((await visit(engine, again(pages.large), ['add'], [], state))[0], 'a second click')
@@ -525,9 +644,9 @@ for (const engine of engines) test(`${engine}: a stalled page delivers each earl
     const [day] = await visit(engine, html, [keys('day', 'ArrowUp'), keys('draft')], [], left);
     expect(day[0]).toBe(`day ${day[5]},`);
     expect(day[5]).not.toBe('2026-01-02');
-    // An edit ends the queue of presses.
-    expect((await visit(engine, html, ['more', down('kind'), 'more'], [], left))[0])
-      .toEqual(['kind b,', 'none 0', 'b', ...rest]);
+    // A press reads the choice that was made before it.
+    expect((await visit(engine, html, ['more', down('kind'), 'apply', down('kind')], [], left))[0])
+      .toEqual(['kind b,kind c,', 'b 1', 'c', ...rest]);
     // The first choice closes the select of the second.
     expect((await visit(engine, html, [down('under'), space('lock')], [], left))[0][0]).toBe('under b,');
     expect((await visit(engine, html, [space('lock'), down('under')], [], left))[0])
@@ -551,7 +670,7 @@ for (const engine of engines) test(`${engine}: a stalled page delivers each earl
   expect((await visit(engine, pages.moved, [down('two')], [], text, other))[0]).toBe('a b');
   const given = once(pages.moved, 'adoptSite(node.dataset.k)!==adoptSite(row.key)', 'false');
   expect((await visit(engine, given, [down('two')], [], text, other))[0], 'a moved element').toBe('a a');
-  const reused = once(given, '&&p.at===picks.site(n._k??n.dataset.k??n.dataset.x)', '');
+  const reused = once(given, '&&p.at===p.site(n._k??n.dataset.k??n.dataset.x)', '');
   expect((await visit(engine, reused, [down('two')], [], text, other))[0], 'another select').toBe('b a');
 }, 120000);
 
@@ -567,6 +686,11 @@ const recorder = () => document.readyState === 'complete' && [document.body._pic
 
 for (const engine of engines) test(`${engine}: an early choice runs what its control hears`, async () => {
   const see = async (html, early, late = [], options) => visit(engine, html, early, late, left, options);
+  const thumb = () => document.readyState === 'complete' && [
+    document.querySelector('[data-testid=log]').textContent, document.querySelector('input').value];
+  expect(await visit(engine, pages.range, [drag], [drop], thumb)).toEqual([['', '6'], ['changed', '6']]);
+  const otherSite = once(pages.range, '{at,site:picks.site}', "{at:'other',site:picks.site}");
+  expect((await visit(engine, otherSite, [drag], [drop], thumb))[0]).toEqual(['', '3']);
   for (const name of ['kinds', 'asleep']) {
     const html = pages[name], asleep = name === 'asleep';
     expect(html.includes('function _boot(')).toBe(asleep);
@@ -578,21 +702,21 @@ for (const engine of engines) test(`${engine}: an early choice runs what its con
     // The first turn sets a control that no action reads back to its state.
     const plain = async html => (await see(html, [down('plain')], ['more'])).map(shown => shown[3]);
     expect(await plain(html), name).toEqual([asleep ? 'b' : 'a', 'a']);
-    const every = once(once(html, 'picks.site(n.dataset.k??n.dataset.x)', "'0'"), "&&n['on'+type]", '');
+    const every = once(once(html, 'at=picks.site(n.dataset.k??n.dataset.x)', "at='0'"), "&&n['on'+type]", '');
     expect(await plain(every), 'a control without an action').toEqual(['b', 'b']);
     // The browser still reports the end of a drag that began before the script.
     const dragged = ['size 6,', '0', 'a', 'a', '6'], held = dragged.with(0, '');
     const range = async (html, early) => (await see(html, early, [drop])).map(shown => shown.slice(0, 5));
     expect(await range(html, [drag]), name).toEqual([held, dragged]);
     expect((await range(html, [drag, drop, drag]))[0], name).toEqual(dragged);
-    expect(await range(once(html, "['input','change'])if(p[type]", "['change'])if(p[type]"), [drag]), 'a drag that is dropped')
+    expect(await range(once(html, "p[type]=picks.wake=1", "picks.wake=1"), [drag]), 'a drag that is dropped')
       .not.toEqual([held, dragged]);
     const [other] = await see(html, [space('on'), keys('at', 'ArrowUp'), keys('draft')]);
     expect(other[5]).not.toBe('2026-01-02T03:04');
     expect(other).toEqual([`flip,at ${other[5]},`, '0', 'a', 'a', '3', other[5], true, '']);
     // The listeners go away with the load, if the script never comes or stops before it delivers.
     expect((await visit(engine, html, [], [], recorder))[0], name).toEqual([null]);
-    const never = html => once(html, "addEventListener('readystatechange',picks.end", "addEventListener('never',picks.end");
+    const never = html => once(html, "addEventListener('readystatechange'", "addEventListener('never'");
     // WebKit reports no end of a stopped document.
     if (engine !== 'webkit') {
       expect((await visit(engine, html, [down('both')], [], recorder, {stops: true}))[0], name).toEqual([null]);
@@ -603,7 +727,7 @@ for (const engine of engines) test(`${engine}: an early choice runs what its con
     // The verdict on the first turn says nothing on what a person entered.
     const verdict = once(html, "const refused=verdict!=='Accepted'", 'const refused=true');
     expect((await see(verdict, [down('both'), 'type']))[0][0]).toBe('input b,change b,draft words,');
-    const thrown = once(html, 'function deliverPicks(){', 'throw Error("no start");$&');
+    const thrown = once(html, 'function deliverPicks(', 'throw Error("no start");$&');
     const refused = ['no start'];
     expect((await visit(engine, thrown, [down('both')], [], recorder, {refused}))[0]).toEqual([null]);
     expect((await visit(engine, never(thrown), [down('both')], [], recorder, {refused}))[0], 'a recorder that stays')
@@ -612,19 +736,121 @@ for (const engine of engines) test(`${engine}: an early choice runs what its con
   // Text alone starts no waiting script. The first press delivers it.
   const typed = async html => (await see(html, ['type'], ['more'])).map(shown => shown[0]);
   expect(await typed(pages.asleep)).toEqual(['', 'draft words,']);
-  expect(await typed(once(pages.asleep, 'picks.set(n,p);', 'picks.set(n,p);picks.wake=1;')), 'text that starts the script')
+  expect(await typed(once(pages.asleep, 'picks.set(key,p);', 'picks.set(key,p);picks.wake=1;')), 'text that starts the script')
     .toEqual(['draft words,', 'draft words,']);
   // The styled field takes the turn of the field that it replaces.
   const styled = async html => (await see(html, [down('kind'), 'type']))[0][0];
   expect(await styled(pages.styled)).toBe('kind b,draft words,');
-  expect(await styled(once(pages.styled, 'if(p)r._picks.set(n,p);', '')), 'a field that loses its turn')
+  expect(await styled(once(pages.styled, 'if(t)held.set(n,t);', '')), 'a field that loses its turn')
     .toBe('draft words,kind b,');
-  // The history can restore another route than the document shows.
+  // The history restores the route that the document shows.
   const restored = async html => (await visit(engine, html, [down('two')], [],
     () => document.readyState === 'complete' && document.querySelector('[data-testid=log]').textContent, {before: []}))[0];
-  expect(await restored(pages.moved)).toBe('a a');
-  expect(await restored(once(pages.moved, '?.router)picks.end();', '?.router)0;')), 'a restored visit').toBe('a b');
+  expect(await restored(pages.moved)).toBe('a b');
 }, 120000);
+
+const texts = (...ids) => `document.readyState === 'complete' && ${JSON.stringify(ids)}.map(id =>
+  (n => n.value ?? n.textContent)(document.querySelector('[data-testid=' + id + ']')))`;
+const type = words => async page => {
+  const field = page.getByTestId('draft');
+  await field.evaluate(n => { n.focus(); n.setSelectionRange(n.value.length, n.value.length); });
+  await field.pressSequentially(words);
+};
+const written = texts('log', 'draft');
+
+for (const engine of engines) test(`${engine}: early edits and presses run in the order they were made`, async () => {
+  const early = ['add', type('one'), 'save', type(' two'), 'save', type('!')];
+  const kept = ['add,draft one,save one,draft one two,save one two,draft one two!,', 'one two!'];
+  for (const name of ['form', 'routed form']) {
+    const html = pages[name], run = async (html, early, options) => (await visit(engine, html, early, [], written, options))[0];
+    expect(await run(html, early), name).toEqual(kept);
+    // A visit from history gives the presses of its own document the same order.
+    expect(await run(html, early, {before: []}), `${name}, a reload`).toEqual(kept);
+    const [log, draft] = await run(html, [type('new'), 'save'], {before: [type('old')], back: true});
+    // The browser can put the old text back before the new one is typed.
+    expect(['draft new,save new,', 'draft oldnew,save oldnew,'], `${name}, a return`).toContain(log);
+    expect(draft).toBe('');
+    expect(await run(html, [type('one'), 'save'])).toEqual(['draft one,save one,', '']);
+    // Save empties the field that the person went back to, and the next text starts there.
+    const back = html => visit(engine, html, [type('one'), 'save', page => page.getByTestId('draft').focus()], [type('x')], written);
+    const emptied = [['draft one,save one,', ''], ['draft one,save one,draft x,', 'x']];
+    expect(await back(html), `${name}, the field again`).toEqual(emptied);
+    expect(await back(once(html, 'if(rest.sent){', 'if(0){')), 'a field that stays held').not.toEqual(emptied);
+    expect(await run(once(html, ',seal()]', ']'), early), 'presses that hold no edit').not.toEqual(kept);
+    expect(await run(once(html, 'p.value=n.value', 'p.value=n'), early), 'the text of the last moment').not.toEqual(kept);
+  }
+  // Enter presses the button, and the field has no focus then either.
+  expect((await visit(engine, pages.form, [type('one'), keys('save', 'Enter')], [], written))[0]).toEqual(['draft one,save one,', '']);
+}, 60000);
+
+for (const engine of engines) test(`${engine}: a new draft leaves an earlier change in place`, async () => {
+  const blur = page => page.getByTestId('add').focus();
+  const early = [type('a'), blur, type('b')];
+  for (const name of ['commits', 'both']) {
+    const first = name === 'both' ? 'draft a,commit a,draft ab,' : 'commit a,';
+    const log = first + 'commit ab,';
+    expect(await visit(engine, pages[name], ['add', ...early], [blur], written), name)
+      .toEqual([['add,' + first, 'ab'], ['add,' + log, 'ab']]);
+    expect((await visit(engine, pages[name], [...early, 'save'], [], written))[0], name)
+      .toEqual([log + 'save ab,', '']);
+    const again = [type('a'), blur, 'save', page => page.getByTestId('draft').focus()];
+    expect((await visit(engine, pages[name], again, [], written))[0], `${name}, the field again`)
+      .toEqual([(name === 'both' ? 'draft a,' : '') + 'commit a,save a,', '']);
+  }
+}, 60000);
+
+for (const engine of engines) test(`${engine}: a checkbox without a reader never holds a draft`, async () => {
+  const held = async page => expect(await page.evaluate(() =>
+    [...document.body._picks.held.keys()].map(n => n.dataset.testid))).toEqual(['draft']);
+  await visit(engine, pages.commits, [type('a'), 'unread', held, 'save', held], [], written);
+}, 60000);
+
+for (const engine of engines) test(`${engine}: a press on a label runs its action once`, async () => {
+  const read = `document.readyState === 'complete' && [document.querySelector('[data-testid=log]').textContent,
+    document.querySelector('[data-testid=box]').checked]`;
+  for (const name of ['form', 'routed form']) {
+    const run = async (html, early, late = []) => (await visit(engine, html, early, late, read)).at(-1);
+    for (const id of ['tick', 'box']) {
+      // The browser answers the click on the text with one on the checkbox.
+      expect(await run(pages[name], [], [id]), `${name}, ${id}`).toEqual(['add,flip,', true]);
+      expect(await run(pages[name], [id]), `${name}, an early ${id}`).toEqual(['add,flip,', true]);
+    }
+    expect(await run(pages[name], ['tick', 'tick'])).toEqual(['add,flip,add,flip,', false]);
+    // A disabled control gets no click, so the one on the text counts.
+    expect(await run(pages[name], ['closed'], ['closed'])).toEqual(['add,add,', false]);
+    // The browser sends the click on to an inert control, and that one counts.
+    expect(await run(pages[name], ['idle'], ['idle']), `${name}, an inert control`).toEqual(['add,add,', false]);
+    const twice = once(pages[name], "else if(n===l&&!c.matches(':disabled'))return;", '').replaceAll("&&!c.onclick&&!c.matches(':disabled'))return;", '&&0)return;');
+    expect(await run(twice, ['tick']), 'both clicks').not.toEqual(['add,flip,', true]);
+  }
+}, 60000);
+
+for (const engine of engines) test(`${engine}: a page whose script is in a file keeps early presses`, async () => {
+  for (const name of Object.keys(scripts)) {
+    expect(pages[name]).toContain('<script src="/assets/session.');
+    const run = async (html, early, options) => (await visit(engine, html, early, ['add'], written, {site: name, whole: true, ...options}));
+    expect(await run(pages[name], ['add', 'add']), name).toEqual([['add,add,', ''], ['add,add,add,', '']]);
+    const form = [['draft one,save one,', ''], ['draft one,save one,add,', '']];
+    expect(await run(pages[name], [type('one'), 'save']), name).toEqual(form);
+    expect(await run(pages[name], [type('one'), 'save'], {before: ['add'], back: true}), `${name}, a return`).toEqual(form);
+    expect((await run(once(pages[name], "'))q.push(", "')&&0)q.push("), ['add', 'add']))[0], 'no queue').toEqual(['', '']);
+  }
+  // The start of these pages can come after the end of the parse, and the queue waits for it.
+  const slow = once(pages['asking shell'], '<head>', '<head><script>const later = setTimeout; setTimeout = (run, time = 0) => later(run, time + 300);</script>');
+  const started = `document.querySelector('[data-testid=add]').onclick && ${written}`;
+  const start = async html => (await visit(engine, html, [type('one'), 'add', 'add'], [], started, {site: 'asking shell', whole: true}))[0];
+  expect(await start(slow)).toEqual(['draft one,add,add,', 'one']);
+  expect(await start(once(slow, 'if(!r._late)', '')), 'a queue that ends with the parse').not.toEqual(['draft one,add,add,', 'one']);
+  // The page stalls behind its button, or its script does.
+  const html = pages.shared, count = texts('n');
+  expect(html).toContain('<script defer src="/regions/');
+  for (const whole of [false, true]) {
+    expect(await visit(engine, html, ['add', 'add'], ['add'], count, {site: 'shared', whole}), `whole ${whole}`).toEqual([['2'], ['3']]);
+  }
+  const door = /<script>\(\(\)=>\{const s=document\.currentScript.*?<\/script>/.exec(html)[0];
+  const last = once(html, door, '').replace('<script defer', found => door + found);
+  expect((await visit(engine, last, ['add', 'add'], [], count, {site: 'shared'}))[0], 'a door behind the page').toEqual(['0']);
+}, 90000);
 
 test('a page of one flight keeps no presses', () => {
   expect(gzipSync(pages.small).length).toBeLessThan(flight);

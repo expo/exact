@@ -266,3 +266,30 @@ fn filter_drop_shadow_and_text_shadow_lower_to_drop_shadows() {
         other => panic!("text-shadow must lower to drop Shadows, got {other:?}"),
     }
 }
+
+#[test]
+fn a_fixed_theme_length_can_replace_a_base_name_without_reading_the_process_scale() {
+    use exact_plan::{builder::PlanBuilder, BindingKind, Code};
+
+    let binding = BindingsRow {
+        kind: BindingKind::Style,
+        id: StyleId::RowGap as u16,
+        expr: Code { offset: 0, len: 0 },
+        written: true,
+    };
+    let mut builder = PlanBuilder::new(0, 0);
+    builder.theme_token("space.xl", "", "27px", 1, &[]);
+    let plan = builder.finish().unwrap();
+    for (word, px) in [("space.xl", 27.), ("calc(space.xl + 1px)", 28.)] {
+        let expected = parse(&plan, &binding, &Value::Number(px)).unwrap();
+        let value = Value::str(word);
+        assert_eq!(parse(&plan, &binding, &value), Some(expected.clone()));
+        assert_eq!(ios_literal(&plan, &binding, &value), Some(expected));
+    }
+    let mixed = Value::str("calc(space.xl + space.xs)");
+    assert_eq!(parse(&plan, &binding, &mixed), None);
+    assert_eq!(
+        ios_literal(&plan, &binding, &mixed),
+        parse(&plan, &binding, &Value::Number(32.))
+    );
+}

@@ -19,6 +19,7 @@ DeliveryStubKt.class
 DescriptionStubKt.class
 DialPaintsKt.class
 DialPaintsStubKt.class
+DialogBackdropStubKt.class
 DisclosureStubKt.class
 DisplayCornerStubKt.class
 ElementActionsStubKt.class
@@ -54,10 +55,12 @@ ImageBlurStubKt.class
 ImageEventsStubKt.class
 InlineControlsStubKt.class
 InputEditTextStubKt.class
+KeptSecretsStubKt.class
 KeySurfaceStubKt.class
 KeyboardDismissalStubKt.class
 KeyboardMotionStubKt.class
 KeyframesStubKt.class
+LaunchingApplicationStubKt.class
 LayoutPanStubKt.class
 LinkRoleStubKt.class
 ListRevealsStubKt.class

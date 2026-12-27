@@ -11,6 +11,7 @@ pub const READ_TEXT: &str = "readText";
 pub const HAS_WEB_URL: &str = "hasProbableWebURL";
 pub const WRITE_TEXT: &str = "writeText";
 pub const WRITE_HTML: &str = "writeHtml";
+pub const WRITE_PNG: &str = "writePng";
 pub const WRITE_URL: &str = "writeUrl";
 pub const CHANGES: &str = "clipboardKinds";
 pub const SENSITIVE: &str = "sensitive";

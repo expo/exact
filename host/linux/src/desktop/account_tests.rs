@@ -37,34 +37,49 @@ fn seeded_https_account_rejects_another_profile_without_swallowing_a_refresh() {
 #[test]
 fn seeded_account_open_observes_close_and_latest_size() {
     let (send, events) = mpsc::channel();
+    let mut seen = appearance::Seen::default();
     send.send(Action::End).unwrap();
-    assert!(open_at_size::<()>(&events, || panic!("opened after close"))
-        .unwrap()
-        .is_none());
+    assert!(
+        open_at_size::<()>(&events, &mut seen, || panic!("opened after close"))
+            .unwrap()
+            .is_none()
+    );
 
     send.send(Action::Size(540, 480)).unwrap();
-    let result = open_at_size(&events, || {
+    let result = open_at_size(&events, &mut seen, || {
         send.send(Action::End).unwrap();
         Ok(())
     });
     assert!(result.unwrap().is_none());
 
     send.send(Action::Wake).unwrap();
+    send.send(Action::Screen(true)).unwrap();
     send.send(Action::Size(540, 480)).unwrap();
-    let result = open_at_size(&events, || {
+    let result = open_at_size(&events, &mut seen, || {
+        send.send(Action::Appearance(appearance::System {
+            dark: true,
+            reduced: true,
+            ..Default::default()
+        }))
+        .unwrap();
         send.send(Action::Size(620, 440)).unwrap();
         Ok(())
     });
     assert_eq!(result.unwrap(), Some(((), (620, 440))));
+    assert!(seen.full && seen.system.dark && seen.system.reduced);
 
     send.send(Action::Size(540, 480)).unwrap();
     assert_eq!(
-        open_at_size::<()>(&events, || Err("unavailable".into())),
+        open_at_size::<()>(&events, &mut seen, || Err("unavailable".into())),
         Err("unavailable".into())
     );
 }
 
 fn north(step: &SignInStep) -> Result<Proof, AuthError> {
+    granted(step, "north")
+}
+
+fn granted(step: &SignInStep, account: &str) -> Result<Proof, AuthError> {
     let SignInStep::Authorize { url } = step else {
         panic!("Notes signs in through the browser")
     };
@@ -75,7 +90,7 @@ fn north(step: &SignInStep) -> Result<Proof, AuthError> {
         .timeout_global(Some(Duration::from_secs(5)))
         .build()
         .new_agent();
-    let reply = provider.get(url).query("account", "north").call().unwrap();
+    let reply = provider.get(url).query("account", account).call().unwrap();
     let callback = reply.headers()["Location"].to_str().unwrap();
     Ok(Proof::Callback(callback.to_owned()))
 }
@@ -133,6 +148,8 @@ fn a_password_opens_the_account_and_its_sheet_ends_with_the_attempt() {
     let worker = std::thread::spawn(move || {
         let font = text::Font {
             row: 20.,
+            edges: 0.,
+            slider: 0.,
             round: true,
             theme: Some(pango::FontDescription::from_string("Sans 12")),
         };
@@ -184,6 +201,129 @@ fn a_password_opens_the_account_and_its_sheet_ends_with_the_attempt() {
     worker.join().unwrap().unwrap();
 }
 
+/// A stream carries the token of the account on the screen. What the last account's connection
+/// still sends reaches nobody. The connection ends when its `when` turns false, and none opens
+/// while the records of the account cannot.
+#[cfg(feature = "event-streams")]
+#[test]
+fn a_stream_follows_the_account_and_drops_the_last_ones_events() {
+    use crate::desktop::screen::tests::facts;
+    use std::io::{BufRead, BufReader, Read, Write};
+    let server = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let declared = format!(
+        r#"source edits(scheme: string, motion: string) -> Profile:
+  url "http://{}/edits/{{scheme}}/{{motion}}"
+  header "Authorization" "Bearer {{secret:auth.access_token}}"
+
+collection notes"#,
+        server.local_addr().unwrap()
+    );
+    let source = facts::with_viewport(fixture::NOTES, "Notes")
+        .replacen("collection notes", &declared, 1)
+        .replacen(
+            "  resource wall",
+            r#"  state log = ""
+  state paused = false
+  resource event = edits(seen.prefersColorScheme, seen.prefersReducedMotion ? "less" : "all") when account.state == "signed-in" && !paused as shape Profile else empty(subject="")
+  resource wall"#,
+            1,
+        )
+        .replacen(
+            "  action typeDraft",
+            "  action record:\n    log = log + event.subject + \"|\"\n  action pause:\n    paused = !paused\n  action typeDraft",
+            1,
+        )
+        .replacen(
+            "    column gap=8:\n",
+            "    column gap=8:\n      button `Heard ${log}`\n      button `Paused ${paused}` press=pause\n",
+            1,
+        );
+    let fixture = fixture::notebook(&source).unwrap();
+    let issuer = fixture.config.auth.issuer.clone();
+    let store = Arc::new(SharedStore::new(OAuthMemoryStore::new()));
+    let accounts = Mutex::new(vec!["south", "north"]);
+    let authorize: Authorize = Arc::new(move |step, _| {
+        let account = accounts.lock().unwrap().pop().unwrap();
+        granted(step, account)
+    });
+    let streams =
+        |channels: &mut worker::Channels| channels.streams = "event record - - 60000 0 0".into();
+    let (input, mut pages, ended) = window_of(&fixture, &store, authorize, false, streams);
+    let agent = reads::agent();
+    // The provider says whose token the connection carries.
+    let connect = |account: &str, path: &str| {
+        let (mut stream, _) = server.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(8)))
+            .unwrap();
+        let lines = BufReader::new(&stream).lines().map(Result::unwrap);
+        let lines: Vec<_> = lines.take_while(|line| !line.is_empty()).collect();
+        assert_eq!(lines[0], format!("GET /edits/{path} HTTP/1.1"));
+        let bearer = lines.iter().find_map(|line| {
+            let (name, value) = line.split_once(": ")?;
+            name.eq_ignore_ascii_case("authorization").then_some(value)
+        });
+        let profile = agent.get(format!("{issuer}/api/me"));
+        let reply = profile.header("Authorization", bearer.unwrap()).call();
+        let body = reply.unwrap().body_mut().read_to_vec().unwrap();
+        assert!(api::account::profile_matches(&body, account), "{account}");
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n";
+        stream.write_all(head.as_bytes()).unwrap();
+        stream
+    };
+    let event = |text: &str| format!("data: {{\"subject\":\"{text}\"}}\n\n");
+    let send = |action| input.send(action).unwrap();
+    let mut shown = page(&mut pages);
+    let mut until = |shown: &Frame, press: Option<&str>, next: &str| {
+        send(Action::Presented(shown.receipt.id));
+        if let Some(name) = press {
+            send(Action::Press(target(shown, name).unwrap()));
+        }
+        wait_for(&input, &mut pages, |f| target(f, next).is_some())
+    };
+    send(Action::Appearance(appearance::System {
+        dark: true,
+        reduced: true,
+        ..Default::default()
+    }));
+    shown = until(&shown, Some("Sign in"), "Profile north");
+    let mut first = connect("north", "dark/less");
+    for text in ["one", "two"] {
+        first.write_all(event(text).as_bytes()).unwrap();
+    }
+    shown = until(&shown, None, "Heard one|two|");
+    let closed = |mut stream: std::net::TcpStream| {
+        // A socket that a shutdown cut off can read as reset.
+        let reset = |e: std::io::Error| e.kind() == std::io::ErrorKind::ConnectionReset;
+        let end = stream.read(&mut [0]);
+        assert!(end.map_or_else(reset, |n| n == 0), "it stayed open");
+    };
+    shown = until(&shown, Some("Paused false"), "Paused true");
+    closed(first);
+    shown = until(&shown, Some("Paused true"), "Paused false");
+    let mut first = connect("north", "dark/less");
+    shown = until(&shown, Some("Sign out"), "Sign in");
+    let _ = first.write_all(event("late").as_bytes());
+    closed(first);
+    shown = until(&shown, Some("Sign in"), "Profile south");
+    let mut second = connect("south", "dark/less");
+    second.write_all(event("three").as_bytes()).unwrap();
+    until(&shown, None, "Heard three|");
+
+    // The first window still has the records open.
+    let no_login: Authorize = Arc::new(|_, _| panic!("repeated browser login"));
+    let (other, mut pages, leaving) = window_of(&fixture, &store, no_login, false, streams);
+    let refusal = page(&mut pages).refusal.unwrap();
+    send(Action::End);
+    ended().unwrap();
+    other.send(Action::Retry(refusal.id)).unwrap();
+    let mut third = connect("south", "light/all");
+    third.write_all(event("four").as_bytes()).unwrap();
+    wait_for(&other, &mut pages, |f| target(f, "Heard four|").is_some());
+    other.send(Action::End).unwrap();
+    leaving().unwrap();
+}
+
 /// Notes with a greeting in the languages of `TABLES`.
 fn translated() -> fixture::Notebook {
     let greeting = "    column gap=8:\n      button t(\"greeting\", name=\"Exact\")\n";
@@ -209,6 +349,8 @@ fn an_account_opens_in_the_second_language() {
             let worker = std::thread::spawn(move || {
                 let font = text::Font {
                     row: 20.,
+                    edges: 0.,
+                    slider: 0.,
                     round: true,
                     theme: None,
                 };
@@ -378,10 +520,14 @@ fn session(
     let handle = std::thread::spawn(move || {
         let font = text::Font {
             row: 20.,
+            edges: 0.,
+            slider: 0.,
             round: true,
             theme: Some(pango::FontDescription::from_string("Sans 12")),
         };
-        let (store, size) = open_at_size(&channels.events, || Ok(worker_store))?.unwrap();
+        let mut channels = channels;
+        let (store, size) =
+            open_at_size(&channels.events, &mut channels.seen, || Ok(worker_store))?.unwrap();
         #[cfg(feature = "script")]
         let calls = program
             .map(|(plan, module)| Calls::open(plan, module))
@@ -707,6 +853,33 @@ fn seeded_an_account_app_asks_for_the_full_screen_and_closes_its_window() {
     });
 }
 
+#[test]
+fn each_page_of_an_account_reads_what_the_window_reports() {
+    use crate::desktop::screen::tests::facts;
+    let source = facts::with_viewport(fixture::NOTES, "Notes").replacen(
+        "column gap=8:",
+        &format!("column gap=8:\n      {}", facts::SHOW),
+        1,
+    );
+    signed_in(&source, |input, pages, _, _, store| {
+        let send = |action| input.send(action).unwrap();
+        send(Action::Size(540, 480));
+        facts::follow(input, pages, "540x480 browser:false light false");
+        // The second size waits behind a frame that is never shown.
+        send(Action::Size(700, 510));
+        wait_for(input, pages, |f| f.size == (700, 510));
+        send(Action::Size(620, 440));
+        store.backend().set_locked(true);
+        send(Action::Wake);
+        // The page outside has an engine of its own.
+        let outside = wait_for(input, pages, |f| {
+            let facts = "620x440 browser:false dark true";
+            target(f, "Sign in").is_some() && target(f, facts).is_some()
+        });
+        send(Action::Presented(outside.receipt.id));
+    });
+}
+
 /// A stale frame, an altered option and a retired account must each fail independently.
 #[cfg(feature = "commands")]
 #[test]
@@ -1019,6 +1192,31 @@ fn seeded_text_commands_ignore_a_retired_account() {
 
 #[cfg(feature = "script")]
 #[test]
+fn the_script_before_sign_in_knows_the_window_on_its_first_call() {
+    use crate::desktop::screen::tests::facts;
+    let fixture = fixture::notebook(&facts::script_source(fixture::NOTES, "Notes")).unwrap();
+    let store = SharedStore::new(OAuthMemoryStore::new());
+    let font = facts::font();
+    let window = WindowState {
+        size: (540, 480),
+        facts: WindowFacts {
+            dark: true,
+            reduced: true,
+            full: true,
+        },
+    };
+    let open = opener(
+        font,
+        Rc::new(Cell::new(window)),
+        #[cfg(feature = "event-streams")]
+        String::new(),
+    );
+    let mut door = AccountDoor::open(fixture.config, &store, open, Arc::new(|| {})).unwrap();
+    facts::check_first_call(door.take_outbound().calls);
+}
+
+#[cfg(feature = "script")]
+#[test]
 fn seeded_account_script_restarts_for_the_same_login_and_keeps_the_saved_note() {
     let source = fixture::NOTES
         .replace("  action typeDraft", "  resource preview = heading(draft) when signedIn as shape string else empty()\n  action typeDraft")
@@ -1052,6 +1250,62 @@ fn seeded_account_script_restarts_for_the_same_login_and_keeps_the_saved_note() 
     });
 }
 
+/// Another window of the same app. The last value waits for its end.
+fn window_of(
+    fixture: &fixture::Notebook,
+    store: &Arc<SharedStore<OAuthMemoryStore>>,
+    authorize: Authorize,
+    dev: bool,
+    prepare: impl FnOnce(&mut worker::Channels),
+) -> (Sender<Action>, Pages, impl FnOnce() -> Result<(), String>) {
+    let cfg = &fixture.config;
+    let config = DoorConfig {
+        second_client: None,
+        auth: cfg.auth.clone(),
+        envelope: cfg.envelope.clone(),
+        read: cfg.read,
+        base: cfg.base.clone(),
+        grants: cfg.grants.clone(),
+        url: cfg.url.clone(),
+        silent: cfg.silent,
+    };
+    let (mut channels, pages) = origin::tests::channels(
+        Default::default(),
+        #[cfg(feature = "commands")]
+        true,
+    );
+    prepare(&mut channels);
+    let input = channels.input.clone();
+    let store = store.clone();
+    let (finished, result) = mpsc::channel();
+    let handle = std::thread::spawn(move || {
+        let outcome = run(
+            config,
+            &store,
+            authorize,
+            text::Font {
+                row: 20.,
+                edges: 0.,
+                slider: 0.,
+                round: true,
+                theme: Some(pango::FontDescription::from_string("Sans 12")),
+            },
+            channels,
+            (540, 480),
+            dev,
+            #[cfg(feature = "script")]
+            None,
+        );
+        finished.send(outcome).unwrap();
+    });
+    let join = move || {
+        let outcome = result.recv_timeout(Duration::from_secs(8)).unwrap();
+        handle.join().unwrap();
+        outcome
+    };
+    (input, pages, join)
+}
+
 /// A retry opens the partition, or the page outside once the person has signed out in another
 /// window. Both take the person's languages.
 #[test]
@@ -1065,51 +1319,7 @@ fn seeded_retry_only_opens_the_refused_partition_after_release() {
 fn retry_after_release() {
     let fixture = translated();
     let store = Arc::new(SharedStore::new(OAuthMemoryStore::new()));
-    let launch = |authorize: Authorize, dev: bool| {
-        let cfg = &fixture.config;
-        let config = DoorConfig {
-            second_client: None,
-            auth: cfg.auth.clone(),
-            envelope: cfg.envelope.clone(),
-            read: cfg.read,
-            base: cfg.base.clone(),
-            grants: cfg.grants.clone(),
-            url: cfg.url.clone(),
-            silent: cfg.silent,
-        };
-        let (channels, pages) = origin::tests::channels(
-            Default::default(),
-            #[cfg(feature = "commands")]
-            true,
-        );
-        let input = channels.input.clone();
-        let store = store.clone();
-        let (finished, result) = mpsc::channel();
-        let handle = std::thread::spawn(move || {
-            let outcome = run(
-                config,
-                &store,
-                authorize,
-                text::Font {
-                    row: 20.,
-                    round: true,
-                    theme: Some(pango::FontDescription::from_string("Sans 12")),
-                },
-                channels,
-                (540, 480),
-                dev,
-                #[cfg(feature = "script")]
-                None,
-            );
-            finished.send(outcome).unwrap();
-        });
-        let join = move || {
-            let outcome = result.recv_timeout(Duration::from_secs(8)).unwrap();
-            handle.join().unwrap();
-            outcome
-        };
-        (input, pages, join)
-    };
+    let launch = |authorize, dev| window_of(&fixture, &store, authorize, dev, |_| {});
     let (owner, mut first, running) = launch(Arc::new(|step, _| north(step)), false);
     let sign_in = page(&mut first);
     owner.send(Action::Presented(sign_in.receipt.id)).unwrap();
