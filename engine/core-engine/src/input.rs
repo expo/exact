@@ -240,7 +240,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             // Sound goes on behind a modal.
             #[cfg(any(not(exact_core_product), exact_audio_reports))]
-            E::Play
+            E::Waiting
+            | E::Playing
+            | E::Play
             | E::Pause
             | E::Ended
             | E::MediaError
@@ -928,6 +930,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             | NativeEvent::Ended
             | NativeEvent::MediaError
             | NativeEvent::TimeUpdate
+            | NativeEvent::Waiting
+            | NativeEvent::Playing
             | NativeEvent::DurationChange
             | NativeEvent::RateChange => {
                 self.dispatch_media(target, event_kind, request, value, writes)

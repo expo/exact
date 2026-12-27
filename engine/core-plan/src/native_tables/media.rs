@@ -169,8 +169,17 @@ pub(crate) const PLAYER_EVENTS: [(EventKind, &str); 5] = [
     (EventKind::Durationchange, "handlers.event.durationchange"),
 ];
 
+pub const BUFFER_EVENTS: [(EventKind, &str); 2] = [
+    (EventKind::Waiting, "handlers.event.waiting"),
+    (EventKind::Playing, "handlers.event.playing"),
+];
+
 pub(crate) fn player_event(event: EventKind) -> bool {
     PLAYER_EVENTS.iter().any(|row| row.0 == event)
+}
+
+pub fn buffer_event(event: EventKind) -> bool {
+    BUFFER_EVENTS.iter().any(|row| row.0 == event)
 }
 
 /// The event of a video whose system controls have a speed menu, with its handler key.
@@ -270,7 +279,8 @@ pub fn foreground_audio(plan: &Plan, node: &NodesRow) -> bool {
             .handlers
             .iter()
             .map(|id| plan.handler(id).event)
-            .all(|event| event == EventKind::Error || player_event(event))
+            // The host checks support for each event separately from the audio element.
+            .all(|event| event == EventKind::Error || player_event(event) || buffer_event(event))
         && node_bindings(plan, node).all(|b| {
             b.kind != BindingKind::Prop
                 || match crate::vocab::PropId::from_wire(b.id) {

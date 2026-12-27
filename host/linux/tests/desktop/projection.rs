@@ -12,6 +12,8 @@ mod composition;
 mod dials;
 #[path = "faces.rs"]
 mod faces;
+#[path = "fitting.rs"]
+mod fitting;
 #[path = "gestures.rs"]
 mod gestures;
 #[path = "ground_fills.rs"]
@@ -1035,6 +1037,8 @@ fn moving_shapes() {
 fn seeded_first_font_is_prepared_only_for_text_and_fields() {
     let font = text::Font {
         row: 27.,
+        edges: 0.,
+        slider: 0.,
         round: true,
         theme: Some(pango::FontDescription::from_string("Sans 11")),
     };

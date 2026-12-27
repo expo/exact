@@ -47,6 +47,41 @@ fn accepts(seed: Seed) -> Result<(), String> {
 }
 
 #[test]
+fn joining_lists_with_different_limits_preserves_the_element_type() {
+    let plan = compile(
+        r#"
+type Row = {
+  name: string,
+  tags: string[],
+}
+type Page = {
+  rows: Row[],
+}
+
+component Reader:
+  state short: Row[5] = []
+  state full: Row[] = []
+  state expanded = false
+  derive page = expanded ? Page(rows=full) : Page(rows=short)
+  derive named = match page.rows.at(0) { case some(row) => row.name.includes("a"), case none => false }
+  derive tagged = match page.rows.at(0) { case some(row) => row.tags.includes("a"), case none => false }
+  derive matching = page.rows.filter(row => row.name == "a").length
+  view:
+    text (named && tagged && matching > 0 ? "Both" : "Other")
+"#,
+    );
+    let unsafe_sites: Vec<_> = termination_bounds(&plan)
+        .iter()
+        .filter(|site| !site.holds_for_all_admitted_values())
+        .map(|site| site.site)
+        .collect();
+    assert_eq!(
+        unsafe_sites,
+        [Site::Derive(DerivesId(2)), Site::Derive(DerivesId(3))]
+    );
+}
+
+#[test]
 fn seeded_callback_addition_and_assumed_reply_limit_fail_the_same_plan_check() {
     accepts(Seed::None).unwrap();
     let addition = accepts(Seed::AddCallback).unwrap_err();
@@ -636,4 +671,58 @@ fn a_page_read_ends_at_the_same_offset_plus_a_fixed_width() {
             steps(i)
         );
     }
+}
+
+#[test]
+fn optional_branches_distinguish_text_search_from_list_search() {
+    let plan = compile(
+        r#"
+type Row = {
+  name: string,
+  tags: string[],
+}
+
+component Picker:
+  state rows: Row[] = []
+  state second = false
+  state saved: Row? = none
+  derive chosen = second ? saved : rows.at(0)
+  derive either = match (second ? rows.at(1) : rows.at(0)) { case some(row) => row.name.includes("b"), case none => false }
+  derive inline = match (second ? saved : rows.at(0)) { case some(row) => row.name.includes("c"), case none => false }
+  derive named = match chosen { case some(row) => row.name.includes("a"), case none => false }
+  derive tagged = match chosen { case some(row) => row.tags.includes("a"), case none => false }
+  view:
+    text ((named || either || inline) && tagged ? "Both" : "Other")
+"#,
+    );
+    let bounds = termination_bounds(&plan);
+    let unsafe_sites: Vec<_> = bounds
+        .iter()
+        .filter(|site| !site.holds_for_all_admitted_values())
+        .map(|site| site.site)
+        .collect();
+    assert_eq!(unsafe_sites, [Site::Derive(DerivesId(4))]);
+}
+
+#[test]
+fn a_derive_keeps_its_type_when_the_record_exceeds_the_join_budget() {
+    let fields: String = (0..64).map(|i| format!("  f{i}: number,\n")).collect();
+    let args: String = (0..64).map(|i| format!(", f{i}=0")).collect();
+    let plan = compile(&format!(
+        r#"
+type Row = {{
+  name: string,
+{fields}}}
+
+component Picker:
+  state saved: Row? = none
+  derive chosen = saved ?? Row(name="default"{args})
+  derive named = chosen.name.includes("a")
+  view:
+    text (named ? "Yes" : "No")
+"#
+    ));
+    assert!(termination_bounds(&plan)
+        .iter()
+        .all(|site| site.holds_for_all_admitted_values()));
 }

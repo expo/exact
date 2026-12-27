@@ -139,6 +139,9 @@ pub(super) fn linux_findings(
             &sites,
             |key, _, _| {
                 let remove = || format!("Remove `{key}` from the Linux entry.");
+                if key == "value.style.fit" {
+                    return Some(exact_apple_tool::admit::TEXT_FIT_HINT.into());
+                }
                 if key == "command.hideWindow" {
                     return Some(format!("{} {}", remove(), linux::HIDE_REPAIR));
                 }
@@ -171,7 +174,7 @@ fn picture_in_picture(key: &str) -> bool {
     )
 }
 
-/// iOS and macOS also shrink a text that wraps, and say so themselves.
+/// iOS, macOS and Linux also shrink a text that wraps, and have a repair of their own.
 const TEXT_FIT_REPAIR: &str = r#"Put `text-fit` on a `text` that has a literal `white-space="nowrap"` and no elements inside it. Any other text and the title of a `button` keep their font size: cut a long line off with `white-space="nowrap" overflow="hidden" text-overflow="ellipsis"`."#;
 
 const GRID_REPAIR: &str = r#"Write one literal track list, which can fit its columns to the width: `repeat(auto-fill, minmax(160px, 1fr))`. For other tracks in a wide window, put a grid for each width under an `if` that reads `exactViewport()`, not in `@media`. A `state` of type `bool` can choose between two literals, as in `(open ? "1fr 1fr" : "1fr")`, in an app that sets no `grid-column` or `grid-row`."#;
@@ -228,6 +231,7 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "timers.wait.3" | "timers.wait.4" => "No host runs `wait=scrollend` or `wait=idle` yet. Remove `wait=` and `max=`, and the timer runs at its deadline.",
         "handlers.ratechange-target" => "Put `ratechange` on a `video`. The speed of an `audio` changes only when the app binds another `playbackRate`.",
         "handlers.event.ratechange" => "Remove `ratechange` here. The player on this host has no speed menu, so the speed is the `playbackRate` that the app binds.",
+        "handlers.audio-target" | "handlers.event.waiting" | "handlers.event.playing" => exact_apple_tool::admit::AUDIO_BUFFER_HINT,
         "handlers.player-target" => "Put this handler on a `video` or an `audio`.",
         "prop.audiovisualBackgroundPlaybackPolicy" => "Remove audiovisualBackgroundPlaybackPolicy from this entry. Background video playback requires the web or a standalone iOS or Android app.",
         "prop.wakelock" => "Omit `wakelock`. This target cannot keep the screen awake on request.",
@@ -410,6 +414,7 @@ pub(super) fn push_admission_missing(
     guidance_for: impl Fn(&str, usize, Option<&BTreeSet<AdmissionSite>>) -> Option<String>,
     findings: &mut Vec<Diagnostic>,
 ) {
+    use exact_core_plan::native_tables::{is_audio, listeners, BUFFER_EVENTS};
     let sources: BTreeMap<&Path, &str> = ctx.map.compiled_sources().collect();
     let mut module = admission_sites
         .get("modules.send")
@@ -424,6 +429,15 @@ pub(super) fn push_admission_missing(
             continue;
         }
         let host = ctx.host;
+        // Removing an unsupported audio element also removes its buffering handlers.
+        if host == "macos"
+            && missing.contains_key("node.Audio")
+            && BUFFER_EVENTS.iter().any(|&(event, name)| {
+                key == name && listeners(ctx.plan, event).all(|(_, n)| is_audio(ctx.plan, &n))
+            })
+        {
+            continue;
+        }
         let mut sites = admission_sites.get(key);
         let remaining;
         if let Some(ids) = sites.filter(|_| contract::percentages::applies(key)) {

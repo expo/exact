@@ -812,6 +812,7 @@ fn native_typing_traits_select_field_hints_in_isolation() {
             "-exact-smart-quotes=false",
             "-exact-smart-dashes=false",
             "-exact-text-replacement=false",
+            "-exact-smart-insert-delete=false",
             "spellcheck=false",
             r#"autocorrect="off""#,
         ] {
@@ -834,6 +835,7 @@ fn native_typing_traits_require_text_and_booleans() {
         "row -exact-smart-quotes=false",
         r#"input type="checkbox" aria-label="Done" -exact-smart-dashes=true"#,
         r#"textarea aria-label="Draft" -exact-text-replacement="off""#,
+        "text \"Draft\" -exact-smart-insert-delete=false",
     ] {
         assert!(
             contract::compile(&format!("component App:\n  view:\n    {node}\n")).is_err(),

@@ -41,6 +41,8 @@ mod worker_tests {
             worker::work::<false, _, ()>(plan, false, Default::default(), |_| Ok((images, (), ())));
         let font = text::Font {
             row: 20.,
+            edges: 0.,
+            slider: 0.,
             round: true,
             theme: None,
         };
