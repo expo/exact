@@ -143,6 +143,7 @@ const RESERVED_BUNDLE_ENTRIES: &[&str] = &[
     "embedded.mobileprovision",
     "PlugIns",
     "Watch",
+    "WebViews",
     "AppClips",
     "SC_Info",
 ];
@@ -254,6 +255,7 @@ const RESERVED_SWIFT_MODULES: &[&str] = &[
     "UniformTypeIdentifiers",
     "WatchConnectivity",
     "WatchKit",
+    "WebKit",
     "WidgetKit",
     "XCTest",
     "_Concurrency",

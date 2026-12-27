@@ -142,7 +142,7 @@ pub fn documents(
             }
             continue;
         }
-        if navigates && (sandbox != Some("") || messages || closes) {
+        if navigates && events.contains(&Message) && (sandbox != Some("") || messages || closes) {
             return Err(refuse(
                 r#"supports `navigate=` only on passive documents. Use sandbox="" without `message=` or `close=`. For scripts, remove `navigate=` and use sandbox="allow-scripts" with `message=`"#,
             ));
@@ -151,7 +151,9 @@ pub fn documents(
             Some("") if !messages && !closes => {}
             Some("allow-scripts") if messages => {}
             _ if !events.contains(&Message) => {
-                return Err(refuse("requires an explicit empty sandbox"))
+                return Err(refuse(
+                    r#"needs sandbox="" because it runs no scripts. Remove allow-scripts"#,
+                ))
             }
             _ => {
                 return Err(format!(

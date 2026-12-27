@@ -720,10 +720,10 @@ fn link_product<const EMIT: bool>(
                 ]
                 .into_iter()
                 .any(has)
+            || apple && plan::document_commands_required(p)
             || host == AdmissionHost::AppKit
                 && (has("command.saveFile.text")
                     || plan_closes_window(p)
-                    || plan::document_commands_required(p)
                     || plan::lists::uses_selection(p)),
     );
     select(plan::ROOT_FONT, plan::sets_root_font(used));

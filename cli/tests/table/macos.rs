@@ -197,7 +197,7 @@ fn alert_checkbox_has_a_targeted_plain_dialog_remedy() {
 }
 
 #[test]
-fn only_macos_opens_find_in_a_document() {
+fn ios_and_macos_open_find_in_a_document() {
     let source = r#"component App:
   action search():
     openFind("chapter")
@@ -213,12 +213,14 @@ fn only_macos_opens_find_in_a_document() {
             br#"{"app":{"id":"org.example.reader","name":"Reader"}}"#,
         ),
     ];
-    let (out, _) = run("exact check macos --strict", files);
-    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    for host in ["ios", "macos"] {
+        let (out, _) = run(&format!("exact check {host} --strict"), files);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+    }
     // The web takes no `data:` address.
     let page = source.replace("data:text/html,Hello", "https://example.org/chapter");
     let files: Files = &[("app.contract", page.as_bytes()), files[1]];
-    for host in ["web", "ios", "android", "linux", "windows"] {
+    for host in ["web", "android", "linux", "windows"] {
         let (out, _) = run(&format!("exact check {host}"), files);
         assert_eq!(out.exit_code, 1, "{host}");
         let named = out.findings.iter().any(|f| f.message.contains("openFind"));
@@ -227,7 +229,7 @@ fn only_macos_opens_find_in_a_document() {
 }
 
 #[test]
-fn only_macos_opens_a_document_at_a_place_and_reports_the_next() {
+fn ios_and_macos_open_a_document_at_a_place_and_report_the_next() {
     let source = r#"component App:
   state place = 0
   action moved(left: number, top: number):
@@ -241,18 +243,20 @@ fn only_macos_opens_a_document_at_a_place_and_reports_the_next() {
     for (place, word) in [("scrollTop=place", "scrolltop"), ("scroll=moved", "scroll")] {
         let app = source.replace("PLACE", place);
         let page = app.replace("data:text/html,Hello", "https://example.org/chapter");
-        let (out, _) = run(
-            "exact check macos --strict",
-            &[("app.contract", app.as_bytes()), ("app.json", manifest)],
-        );
-        assert_eq!(out.exit_code, 0, "{place}: {:?}", out.findings);
+        for host in ["ios", "macos"] {
+            let (out, _) = run(
+                &format!("exact check {host} --strict"),
+                &[("app.contract", app.as_bytes()), ("app.json", manifest)],
+            );
+            assert_eq!(out.exit_code, 0, "{host}: {place}: {:?}", out.findings);
+        }
         for host in ["web", "ios", "android", "linux", "windows"] {
             let (out, _) = run(
                 &format!("exact check {host}"),
                 &[("app.contract", page.as_bytes()), ("app.json", manifest)],
             );
             assert_eq!(out.exit_code, 1, "{host}: {place}");
-            // No `iframe` works on iOS yet.
+            // No web page works on iOS yet.
             let word = if host == "ios" { "iframe" } else { word };
             let named = |f: &exact_diag::Diagnostic| f.message.to_lowercase().contains(word);
             assert!(out.findings.iter().any(named), "{host}: {:?}", out.findings);
