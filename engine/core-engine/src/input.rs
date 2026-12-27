@@ -829,6 +829,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         #[cfg(any(not(exact_core_product), exact_reveal_results))]
         if kind == NativeEvent::RevealEnd {
+            #[cfg(exact_motion_results)]
+            if let Some(verdict) = self.finish_motion(target.revision, request, value, writes) {
+                return verdict;
+            }
             return self.finish_reveal(request, value, writes);
         }
         #[cfg(any(not(exact_core_product), exact_text_ranges))]
@@ -1282,6 +1286,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             if !self.takes_live_request(target.node, popover) {
                 return Verdict::Dropped;
             }
+        }
+        #[cfg(not(exact_core_no_std))]
+        if event == EventKind::Close && self.retires_close(target.node) {
+            return Verdict::Dropped;
         }
         #[cfg(not(exact_core_no_std))]
         self.collect_before_cancel(event);

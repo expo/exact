@@ -29,6 +29,24 @@ pub(super) fn development_sites(
     Ok(map.development_table(plan, map.compiled_app_root())?)
 }
 
+/// Writes the tables with which a development session finds the source of an element.
+pub(super) fn stage_tables(
+    bundle: &Path,
+    app_dir: &Path,
+    map: &contract::SourceMap,
+    bytes: &[u8],
+    origin: Option<&origin::Origin>,
+    resident: bool,
+) -> Result<()> {
+    let sites = development_sites(map, bytes, origin)?;
+    fs::write(bundle.join("hello.sites"), sites)?;
+    if resident {
+        let selections = map.selection_table(bytes, app_dir)?;
+        fs::write(bundle.join("hello.selections"), selections)?;
+    }
+    Ok(())
+}
+
 /// Resolve the ID before linking because the Simulator reads its Keychain
 /// group from the executable even when the bundle has an ad hoc signature.
 pub(super) fn manifest_id(
