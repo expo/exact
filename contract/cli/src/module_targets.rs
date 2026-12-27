@@ -48,7 +48,11 @@ fn reached(plan: &Plan) -> impl Iterator<Item = (&str, &str, &str, &str)> {
         };
         Some((
             local::provider_interface(provider),
-            plan.str(view.tag),
+            if provider == local::MEDIA_PROVIDER {
+                local::media::VIEW
+            } else {
+                plan.str(view.tag)
+            },
             slice,
             digest.unwrap_or_default(),
         ))
@@ -322,9 +326,12 @@ fn check_target_with(
         .views
         .iter()
         .any(|v| plan.str(v.package) == local::MEDIA_PROVIDER);
-    if preview && !matches!(target, "ios" | "android") {
-        return Err(vec![at_use(local::media::VIEW, "contract-module-target-unsupported",
-            format!("Viewfinder from @exact/media needs iOS or Android. Remove Viewfinder on {target}. On the web call takePhoto directly."))]);
+    if preview && target == "web" {
+        errors.push(at_use(
+            local::media::VIEW,
+            "contract-module-target-unsupported",
+            "Viewfinder from @exact/media needs iOS or Android. On the web remove the view and call takePhoto directly.".into(),
+        ));
     }
     if !preview
         && matches!(target, "ios" | "android")
