@@ -1170,6 +1170,44 @@ fn seeded_a_library_with_resources_needs_a_package_that_javac_accepts() {
 }
 
 #[test]
+fn seeded_a_text_entry_over_the_limit_is_refused_unread() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("lib.aar");
+    let mut manifest = br#"<manifest package="example.widgets"/>"#.to_vec();
+    manifest.resize(1 << 20, b' ');
+    let mut long = manifest.clone();
+    long.push(b' ');
+    let aidl = "aidl/sdk/Item.aidl";
+    let rules = "META-INF/proguard/lib.pro";
+    let service = "META-INF/services/sdk.Bridge";
+    for name in [
+        "",
+        "AndroidManifest.xml",
+        "proguard.txt",
+        aidl,
+        rules,
+        service,
+    ] {
+        let own = if name == "AndroidManifest.xml" {
+            &long
+        } else {
+            &manifest
+        };
+        let mut entries: Vec<(&str, &[u8], u16)> = vec![("AndroidManifest.xml", own, 0)];
+        if !["", "AndroidManifest.xml"].contains(&name) {
+            entries.push((name, &long, 0));
+        }
+        let aar = crate::hybrid_fixture::zip(&entries, false, None);
+        std::fs::write(&path, aar).unwrap();
+        let errors = refusals(&path, &tmp.path().join("absent.jar"));
+        let expected = (!name.is_empty()).then(|| {
+            format!("lib.aar: {name} is 1048577 bytes, more than the limit of 1 MiB. Supply a valid JAR or AAR.")
+        });
+        assert_eq!(errors, Vec::from_iter(expected), "{name}");
+    }
+}
+
+#[test]
 fn seeded_rule_folders_name_a_strict_version_and_need_no_installed_r8() {
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("lib.jar");

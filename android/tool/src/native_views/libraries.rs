@@ -1033,6 +1033,12 @@ def consumer(source, data):
         refuse(origin, 'unpaired -if', 'Follow it with a keep rule')
     return result, omitted
 
+def read_text(z, entry):
+    """The bytes of an entry that this script parses. A small archive can declare a very large one."""
+    if entry.file_size > 1 << 20:
+        raise ValueError(f'{entry.filename} is {entry.file_size} bytes, more than the limit of 1 MiB')
+    return z.read(entry)
+
 rule_dirs = ('META-INF/proguard/', 'META-INF/com.android.tools/')
 service_dir = 'META-INF/services/'
 binary = re.compile(r'[a-zA-Z_$][\w$]*(?:\.[a-zA-Z_$][\w$]*)*')
@@ -1092,7 +1098,7 @@ def metadata(z, source, jars):
                 refuse(member, 'invalid service name', 'Use a Java binary name')
                 continue
             try:
-                lines = z.read(e).decode().splitlines()
+                lines = read_text(z, e).decode().splitlines()
             except UnicodeError:
                 refuse(member, 'invalid service descriptor', 'Supply UTF-8 text')
                 continue
@@ -1107,7 +1113,7 @@ def metadata(z, source, jars):
                     origins[interface] = member
                     origins[name] = member
     for entry in targeted or legacy:
-        add_rules(source + '!/' + entry.filename, z.read(entry), jars)
+        add_rules(source + '!/' + entry.filename, read_text(z, entry), jars)
 
 def notice(source, text):
     digest = hashlib.sha256(text).hexdigest()
@@ -1225,7 +1231,7 @@ def extract(z, source, data, jars, digest, product, member):
     if len(names) != len(set(names)) or 'AndroidManifest.xml' not in names:
         refuse(source, 'expected unique Android library entries and manifest', 'Supply a valid AAR with AndroidManifest.xml')
     else:
-        xml = z.read('AndroidManifest.xml')
+        xml = read_text(z, z.getinfo('AndroidManifest.xml'))
         manifests.append((source + '!/AndroidManifest.xml', list(xml), digest))
         resources(z, source, digest, xml, jars)
     declared = {}
@@ -1252,13 +1258,13 @@ def extract(z, source, data, jars, digest, product, member):
             continue
         member = source + '!/' + n
         if n == 'proguard.txt':
-            add_rules(member, z.read(entry), jars)
+            add_rules(member, read_text(z, entry), jars)
         elif re.fullmatch(r'third_party_licenses\.txt|(?:LICENSE|NOTICE)(?:\.txt)?', n):
             if out:
                 notice(source, z.read(entry))
         elif n == 'classes.jar' or n.startswith('libs/') and n.endswith('.jar'):
             stage(member, z.read(entry), jars, product=product, member=n)
-        elif n.startswith('aidl/') and (names := parcelables(z.read(entry))):
+        elif n.startswith('aidl/') and (names := parcelables(read_text(z, entry))):
             declared[member] = names
         elif n.startswith('jni/'):
             native(source, n, z.read(entry))
