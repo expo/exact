@@ -116,3 +116,18 @@ fn a_movie_through_generated_calls() {
     let doubles = [tests().join("android-video"), dir.path().join("Host.kt")];
     run_staged(&staged, "exact.modules.exact_media.VideoTestKt", &doubles);
 }
+
+#[test]
+fn still_camera_links_only_the_view_and_shutter() {
+    let dir = tempfile::tempdir().unwrap();
+    let staged = dir.path().join("still");
+    stage_package(&tests().join("still"), &staged);
+    let read = |name| std::fs::read_to_string(staged.join(name)).unwrap();
+    let manifest = read("AndroidManifest.xml");
+    assert!(manifest.contains("android.permission.CAMERA") && manifest.contains(FEATURE));
+    assert!(!manifest.contains("RECORD_AUDIO"));
+    assert!(read("nv_entry.kt").contains("exact-viewfinder"));
+    assert!(read("calls.kt").contains("local/@exact/media"));
+    assert!(!staged.join("VideoProvider.kt").exists());
+    assert!(!staged.join("RecordingProvider.kt").exists());
+}

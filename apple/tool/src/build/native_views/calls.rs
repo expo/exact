@@ -18,6 +18,33 @@ bool exact_app_modules_publish(void *, uint64_t, const uint8_t *, size_t, bool *
 bool exact_app_modules_reply(void *, uint64_t, bool, const uint8_t *, size_t);\n\
 void exact_app_modules_elements(void *, const uint8_t *, size_t, void *, void (*)(void *, uint32_t));\n";
 
+/// Each selected media feature extends the same module instance.
+pub(super) fn provider_type(schema: &ModuleSchema, module: &str, out: &mut String) -> String {
+    use exact_module_schema::local::media;
+    let mut provider = codegen::swift_provider(module);
+    if schema.package_id != media::PACKAGE_ID {
+        return provider;
+    }
+    if schema
+        .streams
+        .iter()
+        .any(|stream| stream.name == media::LEVEL)
+    {
+        provider.insert_str(0, "Metered");
+    }
+    if schema.slice(media::CAMERA).is_some() {
+        let records = schema.slice(media::AUDIO).is_some() || schema.slice(media::VIDEO).is_some();
+        let base = if records {
+            provider.as_str()
+        } else {
+            "ExactModule"
+        };
+        writeln!(out, "typealias PhotoBase = {base}").unwrap();
+        return "PhotoProvider".into();
+    }
+    provider
+}
+
 fn record(schema: &ModuleSchema, fields: &[FieldDecl], depth: usize) -> Option<String> {
     let layout = fields
         .iter()

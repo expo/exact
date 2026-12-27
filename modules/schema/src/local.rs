@@ -90,6 +90,7 @@ pub use maps::PACKAGE_ID as MAPS;
 #[path = "../../packages/webview/src/schema.rs"]
 pub mod webview;
 pub const BROWSER_PROVIDER: &str = "local/@exact/webview";
+pub const MEDIA_PROVIDER: &str = "local/@exact/media";
 pub const MAPS_PROVIDER: &str = "local/@exact/maps";
 pub const SCANNER_PROVIDER: &str = "local/@exact/barcode-scanner";
 
@@ -102,7 +103,13 @@ pub struct StandardView {
     pub name: &'static str,
 }
 
-const STANDARD_VIEWS: [StandardView; 2] = [
+const STANDARD_VIEWS: [StandardView; 3] = [
+    StandardView {
+        package: media::PACKAGE_ID,
+        provider: MEDIA_PROVIDER,
+        slice: media::CAMERA,
+        name: media::VIEW,
+    },
     StandardView {
         package: webview::PACKAGE_ID,
         provider: BROWSER_PROVIDER,
@@ -137,19 +144,23 @@ impl StandardView {
     /// Whether the plan places the view, and it and its commands pin this declaration.
     fn placed(&self, plan: &exact_plan::Plan, declaration: &[u8]) -> bool {
         let expected = self.request(&crate::digest::sha256_hex(declaration));
+        self.matches_view(plan, &expected)
+            && plan
+                .modules
+                .iter()
+                .filter(|m| plan.str(m.package) == self.provider)
+                .all(|m| plan.str(m.request) == expected && m.send && !m.live)
+    }
+
+    fn matches_view(&self, plan: &exact_plan::Plan, expected: &str) -> bool {
         let mut views = plan
             .views
             .iter()
             .filter(|v| plan.str(v.package) == self.provider);
-        let mut calls = plan
-            .modules
-            .iter()
-            .filter(|m| plan.str(m.package) == self.provider);
         views.next().is_some_and(|v| {
             plan.str(v.extension) == expected
                 && plan.str(v.tag) == view_tag(self.provider, self.name)
         }) && views.next().is_none()
-            && calls.all(|m| plan.str(m.request) == expected && m.send && !m.live)
     }
 }
 
@@ -184,7 +195,10 @@ pub fn refuses_local_push(target: &str) -> bool {
 
 /// Map a local export to a host tag without collisions between hyphenated slugs.
 pub fn view_tag(id: &str, declared: &str) -> String {
-    if matches!(id, MAPS_PROVIDER | BROWSER_PROVIDER | SCANNER_PROVIDER) {
+    if matches!(
+        id,
+        MAPS_PROVIDER | BROWSER_PROVIDER | SCANNER_PROVIDER | MEDIA_PROVIDER
+    ) {
         return format!("exact-{}", declared.to_ascii_lowercase());
     }
     let slug = id.strip_prefix("local/").unwrap_or(id);
@@ -869,7 +883,8 @@ pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (
             | scanner::PACKAGE_ID
             | translation::PACKAGE_ID => Some((name, id)),
             media::PACKAGE_ID
-                if media::VIDEO_CALLS.contains(&name) || name == media::PLAYBACK_LEVEL =>
+                if media::VIDEO_CALLS.contains(&name)
+                    || matches!(name, media::PLAYBACK_LEVEL | media::PHOTO) =>
             {
                 Some((name, id))
             }
@@ -940,7 +955,8 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
     match (package, slice, declared) {
         (background::PACKAGE_ID, background::SYNC, _) => target == "ios",
         (media::PACKAGE_ID, media::VIDEO, media::MUTE_VIDEO) => target == "ios",
-        (media::PACKAGE_ID, media::VIDEO, media::START_VIDEO | media::STOP_VIDEO)
+        (media::PACKAGE_ID, media::CAMERA, media::PHOTO)
+        | (media::PACKAGE_ID, media::VIDEO, media::START_VIDEO | media::STOP_VIDEO)
         | (media::PACKAGE_ID, media::PLAYBACK, media::PLAYBACK_LEVEL) => {
             matches!(target, "ios" | "android")
         }
@@ -1292,6 +1308,7 @@ pub fn recording_schema(
     }
     if matches!(target, Target::Ios | Target::Android) {
         allowed.push((media::PLAYBACK, &[media::PLAYBACK_LEVEL]));
+        allowed.push((media::CAMERA, &[media::PHOTO]));
     }
     linked_slice(
         plan,
@@ -1341,6 +1358,24 @@ fn linked_slice(
         }
         selected.insert(slice);
     }
+    if plan.views.iter().any(|v| plan.str(v.package) == id) {
+        let view = standard_view(id).ok_or_else(|| format!("Unexpected view for {id}"))?;
+        if !allowed.iter().any(|(slice, _)| *slice == view.slice)
+            || !view.matches_view(plan, &view.request(&format!("{digest:x}")))
+        {
+            return Err(format!(
+                "Recompile {id} with the installed {} schema",
+                view.slice
+            ));
+        }
+        selected.insert(view.slice);
+        schema.views.retain(|v| v.name == view.name);
+    } else {
+        if id == MEDIA_PROVIDER && selected.contains(media::CAMERA) {
+            return Err("Place a Viewfinder from @exact/media to call takePhoto.".into());
+        }
+        schema.views.clear();
+    }
     schema.slices.retain(|s| selected.contains(s.name.as_str()));
     schema.operations.retain(|op| {
         selected.contains(op.slice.as_str())
@@ -1352,6 +1387,5 @@ fn linked_slice(
         return Err(format!("No linked operations in {id}"));
     }
     schema.streams.retain(|s| streams.contains(s.name.as_str()));
-    schema.views.clear();
     Ok(schema)
 }

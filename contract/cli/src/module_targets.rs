@@ -318,6 +318,27 @@ fn check_target_with(
         error.file = Some(file.into());
         error
     };
+    let preview = plan
+        .views
+        .iter()
+        .any(|v| plan.str(v.package) == local::MEDIA_PROVIDER);
+    if preview && !matches!(target, "ios" | "android") {
+        return Err(vec![at_use(local::media::VIEW, "contract-module-target-unsupported",
+            format!("Viewfinder from @exact/media needs iOS or Android. Remove Viewfinder on {target}. On the web call takePhoto directly."))]);
+    }
+    if !preview
+        && matches!(target, "ios" | "android")
+        && plan.modules.iter().any(|m| {
+            local::provider_interface(plan.str(m.package)) == local::media::PACKAGE_ID
+                && plan.str(m.declared) == local::media::PHOTO
+        })
+    {
+        errors.push(at_use(
+            local::media::PHOTO,
+            "contract-module-target-unsupported",
+            "Place a Viewfinder from @exact/media to call takePhoto on the active camera.".into(),
+        ));
+    }
     // Each reached slice is checked: a package can be admitted on a target while one of
     // its slices is refused there. A package-wide finding is reported once.
     for (pkg, name, slice, digest) in

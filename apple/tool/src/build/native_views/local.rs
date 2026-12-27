@@ -356,13 +356,10 @@ fn resolve_packages(
             }
         }
         let module = codegen::pascal_slug(&schema.package_id);
-        let mut provider_type = codegen::swift_provider(&module);
+        let mut bindings = String::new();
+        let provider_type = super::calls::provider_type(&schema, &module, &mut bindings);
         if schema.package_id == local::media::PACKAGE_ID {
-            let reads = |name| schema.streams.iter().any(|stream| stream.name == name);
-            if reads(local::media::LEVEL) {
-                provider_type.insert_str(0, "Metered");
-            }
-            result.playback_level |= reads(local::media::PLAYBACK_LEVEL);
+            result.playback_level |= schema.slice(local::media::PLAYBACK).is_some();
         }
         if let Some(first) = seen.insert(module.clone(), id) {
             return Err(format!("Swift target {module} belongs to both {first} and {id}").into());
@@ -406,10 +403,9 @@ fn resolve_packages(
         let launches = access.names.iter().any(|name| name == local::LAUNCH);
         reject_if!(launches && library.is_some() =>
             "{id} requires {}, which needs a provider written in Swift", local::LAUNCH);
-        let mut bindings = if let Some(library) = &library {
-            library.swift(&module)
+        if let Some(library) = &library {
+            bindings = library.swift(&module)
         } else {
-            let mut bindings = String::new();
             if id == local::MAPS_PROVIDER {
                 let level = local::maps::Level::of(plan);
                 if level == local::maps::Level::Camera {
@@ -435,8 +431,7 @@ fn resolve_packages(
             .unwrap();
             super::calls::adapter(&schema, &module, &provider_type, &mut bindings);
             super::views::emit(&schema, &module, &provider_type, &mut bindings);
-            bindings
-        };
+        }
         if local::provider_interface(id) == local::NOTIFICATIONS
             && schema
                 .operations

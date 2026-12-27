@@ -188,6 +188,7 @@ class PackHost(unittest.TestCase):
                          "modules/packages/location/swift/Location.swift",
                          "modules/packages/media/swift/RecordingProvider.swift",
                          "modules/packages/media/swift/RecordingLevel.swift",
+                         "modules/packages/media/swift/Viewfinder.swift",
                          "modules/packages/notifications/swift/PushOnly.swift",
                          "modules/packages/passkeys/swift/Passkeys.swift",
                          "modules/packages/translation/swift/Prepare.swift",

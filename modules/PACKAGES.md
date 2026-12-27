@@ -121,7 +121,8 @@ Check each package's entry for browser requirements.
 | [`@exact/webview`](#exactwebview) | Private browser tabs and web view storage partitions | Refused |
 
 Contract imports operations, result shapes, sets of names such as
-`BarcodeFormat`, the `Map` view from `@exact/maps`, the iOS,
+`BarcodeFormat`, the `Map` view from `@exact/maps`, the iOS and Android
+`Viewfinder` from `@exact/media`, the iOS,
 Android and web `barcode-scanner` view from `@exact/barcode-scanner`, the web
 `shader` surface from `@exact/shader`, the macOS `Browser` view from `@exact/webview`, the
 `audioLevel` and `playbackLevel` streams from `@exact/media`, the `networkChanges`
@@ -129,8 +130,7 @@ stream from `@exact/device`, the `clipboardKinds` stream from
 `@exact/clipboard`, the `nearbyServices` stream from
 `@exact/local-network` and, on Android and the web, the `pushEvents`
 stream from `@exact/notifications`.
-For other standard streams and views, such as `transferProgress` or
-`Viewfinder`, `exact check` reports
+For other standard streams and views, such as `transferProgress`, `exact check` reports
 `contract-module-stream-unsupported` or
 `contract-module-view-unsupported`.
 
@@ -1549,7 +1549,7 @@ Records audio from the microphone, takes photos with the camera and
 records video with sound. The web records audio and takes photos.
 Standalone iOS, Android and macOS apps can use the two audio operations
 [where packages run](#where-packages-run). The same iOS and Android apps
-can record video. All four hosts support the
+can record video and take photos. All four hosts support the
 [`audioLevel` stream](#show-a-live-recording-level). On the web, iOS and
 Android, [`playbackLevel`](#show-the-level-of-a-playing-sound) follows a
 playing `audio`.
@@ -1622,9 +1622,42 @@ deletes any remaining clips when it ends.
   `await storage.fs.readFile(path)` and discard it with
   `await storage.fs.rm(path)` in `implementation({storage})`.
 
-`takePhoto` returns a `blob:` URL for the photo. It fails with
+On the web, `takePhoto` returns a `blob:` URL for the photo. It fails with
 `PermissionDenied` when the person or the browser refuses the camera, and with
 `CameraUnavailable` when there is none or it gives no picture.
+
+#### Take a photo on iOS and Android
+
+Put one `Viewfinder` on screen. Grant `media.camera`, explain
+`NSCameraUsageDescription` under `apple.permissions` and
+`android.permission.CAMERA` under `permissions`. The view asks for access
+when it first becomes active. It uses the back camera (`"environment"`)
+unless you set `facing="user"` for a mirrored front camera.
+
+`takePhoto()` takes a frame of the live preview. Pass the returned string
+to the same view's `src` to review the picture with the same crop. The
+camera stops during review and when the app enters the background.
+Keep any overlay in the page. It stays separate from the image.
+
+The string identifies one picture in memory. Clearing `src` discards the
+picture and restarts the preview. Set `active=false` too to keep the camera
+off. Removing the view discards the picture. No file goes to the photo
+library and the app needs no microphone access.
+
+The [camera example](packages/media/tests/still/app.contract) gives the
+view a tag with `use Viewfinder as camera-preview, takePhoto from "@exact/media"`.
+It keeps a crosshair over the same view during review.
+
+```contract
+camera-preview(active=running, facing=(front ? "user" : "environment"), src=photo, unavailable=refused, width="100%", height=320)
+```
+
+The argument to `refused` is `"denied"` for a refused
+permission, `"missing"` for a missing lens, `"busy"` for a second preview,
+`"failed"` if the camera fails, or `"expired"` for an invalid picture.
+Wait for a live picture before pressing the shutter. The mutation fails
+with `PermissionDenied` for refused access or `CameraUnavailable` if there
+is no active picture.
 
 #### Record video on Android
 
