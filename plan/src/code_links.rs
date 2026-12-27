@@ -114,10 +114,12 @@ pub struct Archive {
     pub accent_roles: bool,
     /// Show the design in the modes of its axes.
     pub theme_modes: bool,
+    /// Compute the colours that follow a dial while the app runs.
+    pub dials: bool,
 }
 
 impl Archive {
-    fn markers(&mut self) -> [(&mut bool, &'static str); 19] {
+    fn markers(&mut self) -> [(&mut bool, &'static str); 20] {
         [
             (&mut self.defaults, "+defaults"),
             (&mut self.functions, FUNCTION_SUFFIX),
@@ -138,6 +140,7 @@ impl Archive {
             (&mut self.text_language, "+text-language"),
             (&mut self.accent_roles, "+accent-roles"),
             (&mut self.theme_modes, "+theme-modes"),
+            (&mut self.dials, "+dials"),
         ]
     }
 
@@ -167,7 +170,8 @@ impl Archive {
             RUN_ROOM => self.run_room,
             TEXT_LANGUAGE => self.text_language,
             ACCENT_ROLES => self.accent_roles,
-            THEME_MODES => self.theme_modes,
+            THEME_MODES => self.theme_modes || self.dials,
+            DIALS => self.dials,
             _ => true,
         }
     }
@@ -250,6 +254,10 @@ pub const RUN_ROOM: &str = "// room beside runs\n";
 
 /// Fixed products only keep a mode on each box when the design has axes.
 pub const THEME_MODES: &str = "// theme modes\n";
+
+/// Fixed products only compute colours when the design has a dial that changes while the app
+/// runs. Its links have [`THEME_MODES`] too, whose code holds and applies those colours.
+pub const DIALS: &str = "// dials\n";
 
 /// A plan with `setLocale` changes its language and keeps the choice.
 pub const LOCALE_CHOICE: &str = "// language choice\n";
