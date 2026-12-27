@@ -1043,6 +1043,7 @@ fn finder_drop_copies_regular_files_for_the_live_receiver() {
     run_appkit(&[
         include_str!("../../../apple/motion/LocalTransfer.swift"),
         &imported,
+        include_str!("../../../apple/motion/FileDropFilter.swift"),
         include_str!("../swift/FinderDrop.swift"),
         include_str!("../../../apple/motion/LocalDrop.swift"),
         &copy,

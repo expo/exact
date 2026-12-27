@@ -1345,7 +1345,10 @@ pub(crate) fn unlinked_file_drops(plan: &Plan) -> Option<(&'static str, &'static
 
 pub fn file_drops(plan: &Plan) -> bool {
     plan.bindings.iter().any(|binding| {
-        binding.is_prop(PropId::DropAccept) && binding.direct_text(plan) == Some("x-exact/file")
+        binding.is_prop(PropId::DropAccept)
+            && binding
+                .direct_text(plan)
+                .is_some_and(exact_core_plan::file_drop_filter)
     })
 }
 
