@@ -309,12 +309,12 @@ fn a_missing_grant_names_the_first_call_and_its_file() {
 
     #[cfg(unix)]
     {
-        let dir = Scratch::new(one);
+        let dir = Scratch::new(two);
         let link = dir.0.join("link");
         std::os::unix::fs::symlink(&dir.0, &link).unwrap();
         let out = exact_cli::run(&["build", "macos", "--plan"].map(String::from), &link);
         let range = out.findings[0].range.as_ref().expect("a linked folder");
-        assert_eq!((range.file.as_str(), range.line), ("app.contract", 4));
+        assert_eq!((range.file.as_str(), range.line), ("second.contract", 6));
     }
 }
 
