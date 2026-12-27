@@ -307,12 +307,12 @@ impl TerminalCompanion {
     }
 }
 
-/// Gives the menus that were shown the writing direction of those to show, and says whether it
-/// changed. An open menu that only moves is then the same menu and keeps its focus.
+/// Brings the menus that were shown up to date with those to show, and says whether the writing
+/// direction changed. An open menu that only moves is then the same menu and keeps its focus.
 pub fn turn(shown: &mut [Binding], next: &[Binding]) -> bool {
     let mut turned = false;
     for (old, new) in shown.iter_mut().zip(next) {
-        turned |= core::mem::replace(&mut old.rtl, new.rtl) != new.rtl;
+        turned |= old.follow(new);
     }
     turned
 }
@@ -337,7 +337,7 @@ impl Menus {
         for depth in 0..self.stack.len() {
             let next = companion.rebind(scene, &self.stack[depth], &self.stack, &covered);
             if let Some(next) = &next {
-                self.stack[depth].rtl = next.rtl;
+                self.stack[depth].follow(next);
             }
             if next.as_ref() != Some(&self.stack[depth]) {
                 self.dismiss(depth);
@@ -347,7 +347,7 @@ impl Menus {
         self.hint = self.hint.take().and_then(|open| {
             companion
                 .hint_binding(scene, open.opener.node, &covered)
-                .filter(|next| (next.opener, next.root) == (open.opener, open.root))
+                .filter(|next| next.same_menu(&open))
                 .map(Box::new)
         });
     }
@@ -385,6 +385,18 @@ impl Menus {
 }
 
 impl Binding {
+    /// Whether the same live opener names the same menu. What the opener is called does not count.
+    pub fn same_menu(&self, other: &Self) -> bool {
+        (self.opener, self.root) == (other.opener, other.root)
+    }
+
+    /// Takes the name and the writing direction that an open menu has now, and says whether the
+    /// direction changed.
+    fn follow(&mut self, next: &Self) -> bool {
+        self.label.clone_from(&next.label);
+        core::mem::replace(&mut self.rtl, next.rtl) != next.rtl
+    }
+
     fn resolve(&self, word: &str) -> u32 {
         use exact_core_plan::paint::{physical_side, popover_side};
         physical_side(popover_side(word).unwrap_or_default(), self.rtl)

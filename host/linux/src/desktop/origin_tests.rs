@@ -1238,11 +1238,14 @@ component Notebook:
   state first = true
   state pressed = "none"
   action rename:
-    name = "Choices"
+    name = name == "Options" ? "Choices" : "Options"
   action turn:
     first = !first
   action ask:
     pressed = "asked"
+  action refuse:
+    pressed = "refused"
+    preventDefault()
   action keep:
     pressed = "keep"
   action remove:
@@ -1266,6 +1269,8 @@ component Notebook:
           text "Note" contextmenu=ask
         else:
           text "Other"
+      text "Free words" contextmenu=ask
+      text "Kept words" contextmenu=refuse
       column id="tools" popover="auto" role="menu" position="absolute":
         button "Close" popovertarget="tools" popovertargetaction="hide"
       button "Turn" press=turn

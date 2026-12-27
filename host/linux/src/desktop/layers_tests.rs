@@ -54,8 +54,9 @@ fn seeded_a_context_menu_opens_for_the_closest_element_that_names_one() {
         ("nested", "inner", true),
         ("locked", "outer", true),
     ] {
-        host.ask_context(host.find(hit).unwrap(), [40, 50, 0, 0])
-            .unwrap();
+        let hit_node = host.find(hit).unwrap();
+        let free = host.ask_context(hit_node, [40, 50, 0, 0]).unwrap();
+        assert_eq!(free, !opens, "{hit}: a text can open its own menu instead");
         let stage = host.stage();
         let shown = stage.controls.iter().find(|c| c.node == save);
         assert_eq!(shown.is_some(), opens, "{hit}");
@@ -93,6 +94,8 @@ fn seeded_a_context_menu_turns_back_at_the_edge_and_honours_prevent_default() {
     host.ask_context(row, [40, 50, 0, 0]).unwrap();
     assert_eq!(rect(&mut host), None);
     assert_eq!(host.text("target").as_deref(), Some("A"));
+    let alone = host.find("alone").unwrap();
+    assert!(!host.ask_context(alone, [40, 50, 0, 0]).unwrap());
 }
 
 const WINDOW: &str = r#"component App:
@@ -249,11 +252,70 @@ async fn use_context_menus() {
         hand.key("Escape").await;
         hand.focused("Open A").await;
     }
-    // Only an action asks here, so nothing opens.
+    // Only an action asks here, so the text opens the menu that GTK gives it.
     hand.click("3", "1 saved").await;
     hand.shows("none A B A B A A page").await;
+    hand.shows("Copy").await;
+    hand.key("Escape").await;
     hand.focused("Open A").await;
     hand.0.close();
+}
+
+const WORDS: &str = r#"component App:
+  state asked = "none"
+  action ask(id: string):
+    asked = id
+    if id == "kept":
+      preventDefault()
+  view:
+    column width=300 height=300:
+      text "Free words" contextmenu=ask("free")
+      text "Kept words" contextmenu=ask("kept")
+      text `Asked ${asked}`
+"#;
+
+async fn copy_selected_words() {
+    let hand = Hand::opened("Free words").await;
+    let shown = |text: &str| labelled(hand.0.upcast_ref(), text);
+    let select = |text: &str, to: i32| {
+        let label = shown(text).and_downcast::<Label>().unwrap();
+        label.select_region(0, to);
+    };
+    let copies = || shown("Copy").unwrap().is_sensitive();
+    select("Free words", 0);
+    hand.click("3", "Free words").await;
+    hand.shows("Asked free").await;
+    hand.shows("Copy").await;
+    assert!(!copies(), "nothing is selected");
+    hand.key("Escape").await;
+
+    select("Kept words", 4);
+    hand.click("3", "Kept words").await;
+    hand.shows("Asked kept").await;
+    glib::timeout_future(Duration::from_millis(200)).await;
+    assert!(shown("Copy").is_none(), "the action prevents the menu");
+
+    select("Free words", 4);
+    hand.click("3", "Free words").await;
+    hand.shows("Copy").await;
+    assert!(copies());
+    // The menu has a surface of its own, which the window's coordinates do not reach.
+    let copy = shown("Copy").unwrap().parent().unwrap();
+    assert!(copy.activate());
+    let copied = hand.0.clipboard().read_text_future().await.unwrap();
+    assert_eq!(copied.as_deref(), Some("Free"));
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_selected_text_keeps_its_menu_beside_a_context_action() {
+    let name = "layers::tests::seeded_selected_text_keeps_its_menu_beside_a_context_action";
+    in_window(
+        name,
+        contract::compile(WORDS).unwrap(),
+        copy_selected_words(),
+    );
 }
 
 async fn use_named_anchors() {

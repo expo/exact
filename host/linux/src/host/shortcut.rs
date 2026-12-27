@@ -48,10 +48,11 @@ impl<
     }
 
     /// Ask for the context menu of `hit` in a window that draws the menu itself.
-    /// The menu opens at `anchor` unless the action calls `preventDefault()`.
-    pub fn ask_context(&mut self, hit: u32, anchor: [i32; 4]) -> Result<(), String> {
+    /// The menu opens at `anchor` unless the action calls `preventDefault()`. Returns
+    /// whether the window can offer its own menu instead, because `hit` names none.
+    pub fn ask_context(&mut self, hit: u32, anchor: [i32; 4]) -> Result<bool, String> {
         if self.inert(hit) {
-            return Ok(());
+            return Ok(false);
         }
         let (action, owner) = self.companion.context_owners(&self.snapshot, hit);
         let asked = owner.and_then(|n| self.context_binding(n, anchor));
@@ -60,17 +61,17 @@ impl<
             self.engine.terminal_context_menu(node)?;
             self.settle()?;
             if self.prevented {
-                return Ok(());
+                return Ok(false);
             }
         }
         // The action can rename the opener or take the menu away.
         let shown = owner.and_then(|n| self.context_binding(n, anchor));
-        if let Some(menu) = shown.filter(|menu| asked.as_ref() == Some(menu)) {
+        if let Some(menu) = shown.filter(|menu| asked.as_ref().is_some_and(|a| a.same_menu(menu))) {
             self.dismiss_menu(0);
             self.menus.activate(menu);
             self.project_panes();
         }
-        Ok(())
+        Ok(asked.is_none())
     }
 
     pub(super) fn read_shortcut(&self, owner: Owner, anchor: u32) -> Option<Shortcut> {
