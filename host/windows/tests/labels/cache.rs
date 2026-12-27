@@ -158,3 +158,28 @@ fn seeded_the_quick_blend_gives_the_pixels_of_the_exact_one() {
         }
     }
 }
+
+#[test]
+fn seeded_the_labels_that_enter_take_one_drawing() {
+    // The CPU draws the button itself, and the walk records the labels after it.
+    let source = r##"component App:
+  view:
+    column width=300 height="100%":
+      text "Head"
+      button "Next" width=80 height=30
+      list flex-grow=1 flex-basis=0:
+        for n in range(200) key=n:
+          li height=24:
+            text `Message ${n}` white-space="nowrap"
+"##;
+    let mut display = open(source, (300, 400), 96);
+    let drawings = |display: &Display| {
+        let labels = display.view.labels.as_ref().unwrap();
+        labels.software.as_ref().unwrap().drawings
+    };
+    let before = (kept(&display).len(), drawings(&display));
+    let wheel = Wheel(100, 200, 96.);
+    display.dispatch(wheel, |f, _| Ok(f)).unwrap();
+    assert!(kept(&display).len() >= before.0 + 4);
+    assert_eq!(drawings(&display), before.1 + 1);
+}

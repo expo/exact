@@ -130,6 +130,13 @@ pub trait Native {
         false
     }
 
+    /// Labels cost this painter less when it draws several together. The walk records its fills
+    /// and labels up to each thing that only the CPU draws, replays them there, and records again
+    /// after it.
+    fn records(&self) -> bool {
+        false
+    }
+
     /// The delegate shows every box, so this walk paints none of them.
     fn composes(&self) -> bool {
         false
