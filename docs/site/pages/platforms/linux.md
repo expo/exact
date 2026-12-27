@@ -124,6 +124,10 @@ The icon is the button's first `image` or `svg`. A symbol such as `star-fill`, `
 
 While a panel shows the icon, closing the window hides it and `hideWindow()` works. KDE Plasma, Cinnamon and Xfce show such icons, and Ubuntu's GNOME does too. GNOME on other systems needs the [AppIndicator extension](https://extensions.gnome.org/extension/615/appindicator-support/). On a desktop that shows no icon, closing the window ends the app, `hideWindow()` leaves the window open and prints the reason in the terminal, and the rest of the app works. If the panel stops while the window is hidden, the window comes back. Keep the menu's actions in the page as well, because some people never see the icon.
 
+A person who opens the app again gets the window that is already open, also when it is hidden. The new process then ends. If the app is already running, a launch with `--url` is refused. This holds for each built executable by itself, and not in `exact dev linux`.
+
+To show that something waits, call [`setAppBadge`](../../../@main/modules/PACKAGES.md#show-a-number-on-the-apps-icon). The panel then marks the icon with the number until you call `clearAppBadge()`.
+
 The item belongs to the window that the launch opens, and only that window can hide. In an app with an account, the icon changes to that of the next screen when a person signs in or out or the account locks, and a hidden window shows itself then. An app with Rust queries, live activities, signed updates, server regions or a game cannot have a status item on Linux.
 
 An app with a status item needs presenters with the `tray` feature. Install the core presenters again with it:
@@ -295,6 +299,6 @@ To carry state across live updates, map each transferable root `state` name to a
 
 An update brings no font files. A live update can use the installed [`font` declarations](../styles.md#bundled-fonts) in other lists of families, and its text has them as soon as it shows. To add a font file, install a new build. A drawing app with other fonts or lists of families shows them at its next start.
 
-Linux updates exclude collections, `app.ts` and `app.ibc`. Ordinary GTK apps must be self-contained Contract apps without a Rust query worker. Live mode requires `exactDelivery()` and allows optional `exactViewport()` reads. The allowed commands are `deliveryCheck()`, `deliveryActivate()` and `setScheme(mode)`. Linux drawing apps build their own presenter, keep `"slots": {}` in live mode and can also call `reload()`.
+Linux updates exclude collections, `app.ts` and `app.ibc`. Ordinary GTK apps must be self-contained Contract apps without a Rust query worker. Live mode requires `exactDelivery()` and allows optional `exactViewport()` reads. The allowed commands are `deliveryCheck()`, `deliveryActivate()`, `setScheme(scheme)` and `setMode(axis, value)`. A live update keeps the scheme, and each [mode](../forma.md) that the new release still declares. Linux drawing apps build their own presenter, keep `"slots": {}` in live mode and can also call `reload()`.
 
 Run `exact check linux` on any computer. On Linux x86-64 with GTK 4, inspect the plan with `exact build linux --release --plan --json`, then run `exact build linux --release`. Save the build's copy of `delivery.json` for [checking and staging updates](../../../@main/toolchain/guides/app.md#check-one-pair-of-updates). It identifies the installed presenter and embedded app.

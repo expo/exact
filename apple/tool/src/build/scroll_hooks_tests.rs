@@ -21,6 +21,52 @@ fn timelines_without_keyframes_still_select_native_admission() {
 }
 
 #[test]
+fn only_a_view_timeline_links_the_subject_geometry() {
+    use crate::build::{core_product::Selected, swift_link::select_opt_in_hosts, BuildAction};
+    for (timeline, scroll, view) in [
+        (r#""auto""#, false, false),
+        (r#""--feed""#, true, false),
+        (r#""view()""#, true, true),
+        (r#"(on ? "auto" : "view(x)")"#, true, true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"keyframes fade:
+  from opacity=0.6
+  to opacity=1
+component App:
+  state on = true
+  view:
+    scroll height=240 scroll-timeline="--feed y":
+      text "Example" animation="fade 1s linear both" animation-timeline={timeline}
+"#
+        ))
+        .unwrap();
+        let mut sources = Vec::new();
+        select_opt_in_hosts(
+            &plan,
+            &crate::root().join("apps/hello"),
+            false,
+            false,
+            false,
+            &mut sources,
+            &Selected::of(&BuildAction::Link),
+        )
+        .unwrap();
+        assert!(!crate::selection::reports(&plan));
+        for (file, expected) in [
+            ("ScrollTimelines.swift", scroll),
+            ("ViewTimeline.swift", view),
+        ] {
+            assert_eq!(
+                sources.iter().any(|p| p.ends_with(file)),
+                expected,
+                "{timeline} {file}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_drag_timeline_needs_a_drag_and_a_range_in_points() {
     let source = r#"keyframes fade:
   from opacity=0

@@ -135,8 +135,10 @@ has set stays.
 ## D9. Android output
 
 An app that declares a sound or runs a sound command links
-`libexact_sound.so`. No other app has the library or loads AAudio. The
-library mixes the voices in the data callback of one low-latency
+`libexact_sound.so`. No other app has the library or loads AAudio. An
+installed toolchain has it beside the host library of such an app, and
+the recipe digest that selects the host covers both. The library mixes
+the voices in the data callback of one low-latency
 [AAudio](https://developer.android.com/ndk/guides/audio/aaudio/aaudio)
 stream. The callback allocates nothing and takes no lock: operations
 reach it through a ring of fixed size, and its voices have fixed slots.

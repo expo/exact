@@ -533,8 +533,8 @@ pub(crate) fn arguments(
         Carried::ImageError => &["'error'"],
         Carried::Drag(tokens) if tokens.text => DROP_TEXT_ARGS,
         Carried::Drag(_) => DRAG_ARGS,
-        Carried::Paste(false) => &["[e.text,e.picked.map(f=>f.path)]"],
-        Carried::Paste(true) => &["[e.text,e.picked.map(f=>f.path),e.html]"],
+        Carried::Paste(false) => &[concat!("[e.text,", picked!(), "]")],
+        Carried::Paste(true) => &[concat!("[e.text,", picked!(), ",e.html]")],
         Carried::Scroll if window && count == 3 => &[
             "e.target.scrollLeft",
             "e.target.scrollTop",
