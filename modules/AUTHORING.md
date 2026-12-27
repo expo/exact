@@ -4247,6 +4247,25 @@ granted, the module's view calls `events.camera(mode, receive)` to stream
 frames or scan barcodes. A second presentation while one is pending returns
 a busy error.
 
+### Cover the page with a transparent Android view
+
+Android draws a native view behind the page and clears the page above it,
+so text and images under the view's transparent parts disappear. For a
+view above the whole page, such as confetti or a splash that opens to show
+the page, mark the instance with `ExactNativeInstance.WindowOverlay`:
+
+```kotlin
+class Confetti(context: Context, events: ExactNativeEvents) :
+    ExactNativeInstance(events), ExactNativeInstance.WindowOverlay {
+    override val view = ConfettiView(context)
+    override fun setProps(props: Map<String, String>) {}
+}
+```
+
+Put the view last on the page. It also draws above text fields, videos and
+anything that comes after it. A `dialog` or sheet has its own window and
+stays above it. Add `pointer-events="none"` so that taps reach the page.
+
 ### Bring a call transport to iOS
 
 If your Swift provider handles calls while the app is running, declare

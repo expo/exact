@@ -193,6 +193,11 @@ internal class NativeBinding(
         }
     }
 
+    val isOverlay get() = instance is ExactNativeInstance.WindowOverlay
+
+    /** Whether the view lies behind the canvas, which leaves a hole for it. */
+    val showsThroughCanvas get() = !isHidden && instance != null && !isOverlay
+
     /** Whether [over] shows through the canvas above a visible part of this view. */
     fun liesUnder(over: NativeBinding): Boolean {
         val own = shown ?: return false
