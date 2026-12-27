@@ -68,7 +68,7 @@ class ShortcutsTest {
     private val press: (Long, Int, Int) -> Unit = { _, id, _ -> pressed += id }
     private val page = ExactCanvasView(
         activity, scene, measurer, images, vectors, theme, press, { _, _ -> },
-        { _, id, _, _, key -> heard += "$id ${key.substringBefore('\n')}" }, {},
+        { _, id, _, _, key -> heard += "$id ${key.substringBefore('\n')}${if (key.endsWith("up")) " up" else ""}" }, {},
     )
     private val edit = EditText(activity)
     private val dialogs = ExactDialogHost(
@@ -291,6 +291,30 @@ class ShortcutsTest {
         show(open = 1, kind = 0)
         dialog(KEYCODE_S, CTRL)
         expect("the button of an alert", 11)
+    }
+
+    @Test fun aKeyThatIsDownWhileASheetOpensComesUpOnThePageAlone() {
+        activity.canvasView = page
+        fun event(action: Int, repeat: Int = 0, flags: Int = 0) =
+            KeyEvent(1, 1, action, KEYCODE_ENTER, repeat, 0, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, flags)
+        page.focusKeys(7)
+        activity.dispatchKeyEvent(event(ACTION_DOWN))
+        assertEquals(listOf("7 Enter"), heard)
+        show(open = 1)
+        val sheet = dialogs.topWindow()!!.callback
+        activity.dispatchKeyEvent(event(ACTION_UP, flags = FLAG_CANCELED))
+        sheet.dispatchKeyEvent(event(ACTION_DOWN, repeat = 1))
+        sheet.dispatchKeyEvent(event(ACTION_UP))
+        assertEquals(listOf("7 Enter", "7 Enter up"), heard)
+        expect("the button of the sheet")
+        // Without the canceled release, the window of the sheet hears the only one.
+        show(open = 0)
+        heard.clear()
+        page.focusKeys(7)
+        activity.dispatchKeyEvent(event(ACTION_DOWN))
+        show(open = 1)
+        dialogs.topWindow()!!.callback.dispatchKeyEvent(event(ACTION_UP))
+        assertEquals(listOf("7 Enter", "7 Enter up"), heard)
     }
 
     @Test fun escapeClosesWhatIsInFront() {

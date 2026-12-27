@@ -118,7 +118,7 @@ component Keys:
       text `Last key: ${last}`
 ```
 
-On the web, macOS and iOS, a modifier key calls both actions too. Its name is `Alt` for Option, `Meta` for Command, `Shift` or `Control`. A label can therefore change before the pointer moves. This picker says what a click will do while a person holds Option:
+On the web, macOS, iOS and Android, a modifier key calls both actions too. Its name is `Alt` for Option, `Meta` for Command, `Shift` or `Control`. A label can therefore change before the pointer moves. This picker says what a click will do while a person holds Option:
 
 ```contract
 component Picker:
@@ -141,12 +141,12 @@ component Picker:
           button (copying ? "Copy to deck" : "Move to deck") press=send
 ```
 
-No key event comes for a key that was down before, so take the first value from the press that opens the picker. If the app loses the focus while Option is down, macOS and iOS call `keyup` at once, with no modifier key in the event. The label then says Move when the person returns.
+No key event comes for a key that was down before, so take the first value from the press that opens the picker. If the app loses the focus while Option is down, macOS, iOS and Android call `keyup` at once, with no modifier key in the event. The label then says Move when the person returns.
 
-- The web, macOS and iOS send `keydown` and `keyup`.
+- The web, macOS, iOS and Android send `keydown` and `keyup`.
 - iOS sends hardware keyboard presses to the focused editor, `canvas` or box, or to a page listener. It runs `keycapture` from the outside in, then `keydown` from the target out. UIKit still handles native editing.
-- On iOS and macOS, `keyup` runs at the element that heard the press, then at the elements around it. It comes once for each held key, also when a sheet covers that element, the focus moves or the app leaves the foreground. An action can therefore hide on `keyup` what it showed on `keydown`. If the element is gone by then, no action runs. On the web, `keyup` goes to the element that has the focus when the key comes up, and no `keyup` follows when the window loses the focus.
-- Android sends `keydown` to a focused `canvas` or `view` with `tabindex`, and to the elements around it, after their `keycapture`. TalkBack also sends the arrow keys to a [spinbutton](accessibility.md#build-a-stepper) that it adjusts. Android sends no key from a text field and no `keyup`. `exact check android` warns about each handler that never runs and lists every place that uses it.
+- On iOS, macOS and Android, `keyup` runs at the element that heard the press, then at the elements around it. It comes once for each held key, also when a sheet covers that element, the focus moves or the app leaves the foreground. An action can therefore hide on `keyup` what it showed on `keydown`. If the element is gone by then, no action runs. On the web, `keyup` goes to the element that has the focus when the key comes up, and no `keyup` follows when the window loses the focus.
+- Android sends the keys of a hardware keyboard to a focused `canvas` or `view` with `tabindex`. `keycapture` runs first, from the outside in, then `keydown` from that element out. It sends no key from a text field. TalkBack also sends the arrow keys to a [spinbutton](accessibility.md#build-a-stepper) that it adjusts. `exact check android` warns about each handler that never runs and lists every place that uses it.
 - `exact check linux` accepts all three too, but an ordinary window sends none of them. An app with a `canvas` drawer sends `keydown` from the focused field, for a key pressed without Control, Alt or Meta, and `preventDefault()` does not keep the key from the field. Use `submit` for Enter in a field and `aria-keyshortcuts` for a shortcut.
 - Windows sends `keydown` from the focused element out to the page, and to the page when nothing has the focus. A text field keeps the keys that it uses, such as letters, Backspace, Left and Right, and Enter when it has `submit`. Its `keydown` hears the others, such as Up and Down in an `input`, and Escape. A slider and a `select` keep their keys too. After the action, the key does its usual work, unless the action calls `preventDefault()`: Tab moves the focus, Enter and Space press a button, the arrow keys scroll and Escape closes a dialog. Windows sends no key for Shift, Control or Alt alone, for F10, or for a chord with Alt other than Alt with an arrow key. `code` is always empty. `exact check windows` refuses `keyup`, `keycapture` and `stopPropagation()`. An action that takes only the key's name and does not call `preventDefault()` keeps the key from the elements around it.
 
@@ -235,7 +235,7 @@ component Terminal:
       text typed
 ```
 
-With `inputmode="text"`, a focused canvas on iOS opens the software keyboard. With `"none"`, or without `inputmode`, only a hardware keyboard types into it. A software key sends `keydown` and then `keyup` at once. Changing the value opens or closes the keyboard and keeps the focus. A canvas accepts no other value.
+With `inputmode="text"`, a focused canvas on iOS or Android opens the software keyboard. With `"none"`, or without `inputmode`, only a hardware keyboard types into it. A software key sends `keydown` and then `keyup` at once. Changing the value opens or closes the keyboard and keeps the focus. A canvas accepts no other value.
 
 Each software key calls `keydown` once, with the character, `Enter` or `Backspace` as the key and an empty `code`. The keyboard does not correct, capitalize or replace what a person types, and Backspace always arrives. A held hardware key repeats with `repeat` set to `true`.
 
@@ -246,7 +246,7 @@ A canvas does not show text while a person composes it, as in Japanese or Chines
 - On iOS, the canvas takes the focus only when the app's Rust data crate (`data/Cargo.toml`) draws it. The canvas of a game, or of a type under `surfaces` in `app.json`, passes `exact check ios`, but a tap or `focus("id")` does not give it the focus.
 - On the web, a phone opens its keyboard only for a field. `exact check web` warns about a canvas that asks for it. A hardware keyboard works.
 - On iOS and Android, a `view` with `tabindex=0` and `keydown` takes keys from a hardware keyboard in the same way. On iOS, it must not have a `press` or `role="separator"`. It never opens the software keyboard, so it takes no `inputmode`.
-- On iOS, a `canvas` or `view` with `tabindex=0` takes the focus with a `keyup` action alone too.
+- On iOS and Android, a `canvas` or `view` with `tabindex=0` takes the focus with a `keyup` action alone too.
 - On Android, Tab and Shift+Tab call `keydown` and then move the focus to the next text field or Material button, unless the action calls `preventDefault()`. A terminal that uses Tab needs that call. To reach another `canvas` or box with Tab, call `focus("id")` in the action. The arrow keys never move the focus away.
 - On Android, Back closes the software keyboard first and does not call `keydown`. The volume keys and other system keys do not call it either, and Android keeps every chord with Meta for itself. In a canvas that a game draws, the game gets each key first and `keydown` hears the ones that the game does not take.
 

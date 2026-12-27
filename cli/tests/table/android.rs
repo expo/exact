@@ -985,6 +985,7 @@ fn android_check_warns_about_each_keyboard_event_it_does_not_send() {
     main keycapture=pressed:
       input keydown=pressed submit=done aria-label="Guess"
       button "Hold" press=done keyup=pressed
+      view tabindex=0 keyup=pressed role="group" aria-label="Hint"
       column role="spinbutton" tabindex=0 keydown=pressed aria-label="Boxes" aria-valuenow="1"
       text last
 "#;

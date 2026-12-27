@@ -23,7 +23,9 @@ pub fn uses_motion_transaction(plan: &Plan) -> bool {
 
 /// Whether an Android host links the key route and the elements that take keys.
 pub fn routes_keys(p: &Plan) -> bool {
-    crate::key_surfaces(p, &[EventKind::Key]).next().is_some()
+    crate::key_surfaces(p, &[EventKind::Key, EventKind::Keyup])
+        .next()
+        .is_some()
         || any_command(p, |name, _| name == "stopPropagation")
 }
 

@@ -104,13 +104,21 @@ class KeySurfaceTest {
         idle()
     }
 
-    private fun press(key: Int, meta: Int = 0, repeat: Int = 0, action: Int = ACTION_DOWN) = activity.dispatchKeyEvent(
-        KeyEvent(1, 1, action, key, repeat, meta, KeyCharacterMap.VIRTUAL_KEYBOARD, 0),
-    )
+    /** The keyboard, then the window and then its views hear a key, as in `ExactActivity`. */
+    private fun press(key: Int, meta: Int = 0, repeat: Int = 0, action: Int = ACTION_DOWN, flags: Int = 0): Boolean {
+        val event = KeyEvent(1, 1, action, key, repeat, meta, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, flags)
+        activity.window.decorView.dispatchKeyEventPreIme(event)
+        scene.releaseKey(event)
+        return activity.dispatchKeyEvent(event)
+    }
+
+    private fun release(key: Int, meta: Int = 0, flags: Int = 0) = press(key, meta, action = ACTION_UP, flags = flags)
 
     private fun keyboard() = canvas.onCreateInputConnection(EditorInfo())!!
 
-    private fun soft(id: Int, vararg keys: String) = keys.map { "$id $it||false|false" }
+    /** A software key comes up as soon as it goes down. */
+    private fun soft(id: Int, vararg keys: String) =
+        keys.flatMap { listOf("$id $it||false|false", "$id $it||false|false|up") }
 
     private fun expect(why: String, vararg keys: String) = expect(why, keys.toList())
 
@@ -132,8 +140,8 @@ class KeySurfaceTest {
         tap(200f, 40f)
         assertTrue(input.isSoftInputVisible)
         assertTrue(press(KEYCODE_A))
-        assertTrue(press(KEYCODE_A, action = ACTION_UP))
-        expect("a key goes down once", "2 a|KeyA|false|false")
+        assertTrue(release(KEYCODE_A))
+        expect("a key goes down and up once", "2 a|KeyA|false|false", "2 a|KeyA|false|false|up")
         tap(200f, 140f)
         assertFalse("A box has no software keyboard", input.isSoftInputVisible)
         assertFalse(canvas.onCheckIsTextEditor())
@@ -167,6 +175,62 @@ class KeySurfaceTest {
         expect(
             "a held Backspace", "3 Backspace|Backspace|false|false", "3 Backspace|Backspace|true|false",
             "3 Backspace|Backspace|true|false",
+        )
+    }
+
+    @Test fun theElementThatHeardAPressHearsItsReleaseOnce() {
+        val alt = META_ALT_ON or META_ALT_LEFT_ON
+        canvas.focusKeys(3)
+        for (repeat in 0..2) press(KEYCODE_SPACE, repeat = repeat)
+        heard.clear()
+        release(KEYCODE_SPACE)
+        release(KEYCODE_SPACE)
+        expect("one release", "3  |Space|false|false|up")
+        val ways = listOf<Pair<String, () -> Unit>>(
+            "the focus moved to another element" to { canvas.focusKeys(2) },
+            "the focus moved to a field" to { edit.requestFocus() },
+            "the element is disabled" to { update { box.flags = KEYS or FLAG_DISABLED } },
+        )
+        for ((why, change) in ways) {
+            canvas.focusKeys(3)
+            press(KEYCODE_ALT_LEFT, alt)
+            heard.clear()
+            change()
+            release(KEYCODE_ALT_LEFT)
+            expect(why, "3 Alt|AltLeft|false|false|up")
+            box.flags = KEYS
+        }
+        canvas.focusKeys(3)
+        press(KEYCODE_ALT_LEFT, alt)
+        heard.clear()
+        release(KEYCODE_ALT_LEFT, alt, FLAG_CANCELED)
+        expect("a canceled release has no modifiers", "3 Alt|AltLeft|false|false|up")
+        press(KEYCODE_ALT_LEFT, alt)
+        press(KEYCODE_A, alt)
+        heard.clear()
+        controller.windowFocusChanged(false)
+        assertEquals(setOf("3 Alt|AltLeft|false|false|up", "3 a|KeyA|false|false|up"), heard.toSet())
+        heard.clear()
+        release(KEYCODE_A, alt)
+        release(KEYCODE_ALT_LEFT)
+        expect("another window in front released both")
+        controller.windowFocusChanged(true)
+        press(KEYCODE_A)
+        heard.clear()
+        update { box.generation++ }
+        release(KEYCODE_A)
+        expect("the element is gone")
+    }
+
+    @Test fun aHeldKeyThatReachesAnotherElementLeavesTheFirst() {
+        canvas.focusKeys(3)
+        press(KEYCODE_J)
+        canvas.focusKeys(2)
+        press(KEYCODE_J, repeat = 1)
+        release(KEYCODE_J)
+        expect(
+            "each press has its release", "3 j|KeyJ|false|false", "3 j|KeyJ|false|false|up", "2 j|KeyJ|true|false",
+            "2 j|KeyJ|false|false|up",
         )
     }
 
@@ -241,7 +305,8 @@ class KeySurfaceTest {
         assertFalse(edit.isFocused)
         assertFalse("A box closes the field's keyboard", input.isSoftInputVisible)
         press(KEYCODE_A)
-        expect("keys for the box", "3 a|KeyA|false|false")
+        release(KEYCODE_A)
+        expect("keys for the box", "3 a|KeyA|false|false", "3 a|KeyA|false|false|up")
         canvas.commandKeys(2, blur = true)
         press(KEYCODE_A)
         expect("a blur of another element", "3 a|KeyA|false|false")

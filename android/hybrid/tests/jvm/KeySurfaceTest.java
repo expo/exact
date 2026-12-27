@@ -88,13 +88,15 @@ final class KeySurfaceTest {
         InputConnection keyboard = test.canvas.onCreateInputConnection(info);
         check(info.inputType == 0, "the connection composes");
         keyboard.deleteSurroundingText(1, 0);
-        test.expect("2 Backspace||false|false");
+        test.expect("2 Backspace||false|false", "2 Backspace||false|false|up");
         for (char letter : "abcab".toCharArray()) {
             // Keyboards mix the two ways to send a character.
             if (letter == 'b') keyboard.sendKeyEvent(new KeyEvent(ACTION_DOWN, KEYCODE_A + 1));
             else keyboard.commitText(String.valueOf(letter), 1);
         }
-        test.expect("2 a||false|false", "2 b||false|false", "2 c||false|false", "2 a||false|false", "2 b||false|false");
+        test.expect("2 a||false|false", "2 a||false|false|up", "2 b||false|false", "2 b||false|false|up",
+                "2 c||false|false", "2 c||false|false|up", "2 a||false|false", "2 a||false|false|up",
+                "2 b||false|false", "2 b||false|false|up");
 
         test.scene.getNodes().get(2).setFlags(KEYS);
         test.canvas.onSceneUpdated();

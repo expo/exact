@@ -36,7 +36,11 @@ const TAKES_KEYS: u32 = 1 << 14 | 1 << 2;
 const OPENS_KEYBOARD: u32 = 1 << 8;
 
 fn start() -> (Session, wire::Mirror) {
-    let plan = contract::compile(TERMINAL).unwrap();
+    open(TERMINAL)
+}
+
+fn open(source: &str) -> (Session, wire::Mirror) {
+    let plan = contract::compile(source).unwrap();
     let mut session = Session::boot(
         &plan.encode(),
         1,
@@ -123,4 +127,97 @@ fn the_scene_says_which_elements_take_keys_and_which_opens_the_keyboard() {
     assert!(delta.windows(focus.len()).any(|part| part == focus));
     scene.apply(&delta);
     assert_eq!(flags(&scene, "screen"), TAKES_KEYS);
+}
+
+const FORM: &str = r#"component App:
+  state log = ""
+  state covered = false
+  action note(kind: string, key: string, e: KeyboardEvent):
+    log = `${log}${kind}${e.ctrlKey ? "^" : ""}${key}${e.repeat ? "*" : ""}${e.isComposing ? "~" : ""} `
+  action pressed:
+    log = "pressed"
+  action down(key: string, e: KeyboardEvent):
+    log = `${log}+${key}${e.repeat ? "*" : ""}${e.isComposing ? "~" : ""} `
+    covered = key == "p"
+  action up(key: string, e: KeyboardEvent):
+    log = `${log}-${key}${e.ctrlKey ? "^" : ""} `
+  view:
+    column:
+      column keydown=note("outer") keyup=note("outer up "):
+        view testId="hint" inert=covered tabindex=0 keydown=down keyup=up role="group" aria-label="Hint" height=20
+      view testId="release" tabindex=0 keyup=up role="group" aria-label="Release" height=20
+      view testId="passed" tabindex=-1 keydown=down role="group" aria-label="Passed" height=20
+      button "Plain" testId="plain" press=pressed keyup=up
+      text log testId="log"
+"#;
+
+/// Tab passes this element by.
+const PASSED_BY: u32 = 1 << 16;
+
+/// Send a key to an element and return what the page logged for it.
+fn key(session: &mut Session, scene: &mut wire::Mirror, name: &str, key: &str) -> String {
+    let log = scene.by_test_id("log").unwrap();
+    let before = scene.nodes[&log].text.len();
+    let node = scene.any_by_test_id(name)[0];
+    session.key(
+        scene.revision,
+        node,
+        scene.nodes[&node].generation,
+        key.into(),
+        1,
+    );
+    if let Some(delta) = session.take_and_acknowledge_delta() {
+        scene.apply(&delta);
+    }
+    scene.nodes[&log].text[before..].to_owned()
+}
+
+#[test]
+fn a_surface_hears_a_press_and_its_release() {
+    let (mut session, mut scene) = open(FORM);
+    for (name, sent, heard) in [
+        ("hint", " \nSpace\nfalse\nfalse", "+  outer  "),
+        ("hint", " \nSpace\ntrue\nfalse", "+ * outer * "),
+        ("hint", " \nSpace\nfalse\nfalse\nup", "-  outer up   "),
+        ("release", "a\nKeyA\nfalse\nfalse", ""),
+        ("release", "a\nKeyA\nfalse\nfalse\nup", "-a "),
+    ] {
+        assert_eq!(
+            key(&mut session, &mut scene, name, sent),
+            heard,
+            "{name} {sent}"
+        );
+    }
+}
+
+#[test]
+fn the_scene_marks_each_element_that_a_key_goes_to() {
+    let (_, scene) = open(FORM);
+    for (name, hears, passed) in [
+        ("hint", true, false),
+        ("release", true, false),
+        ("passed", true, true),
+        ("plain", false, false),
+    ] {
+        let flags = scene.nodes[&scene.by_test_id(name).unwrap()].flags;
+        assert_eq!(flags & (1 << 14) != 0, hears, "{name}");
+        assert_eq!(flags & PASSED_BY != 0, passed, "{name}");
+    }
+}
+
+#[test]
+fn a_release_reaches_an_element_that_takes_no_more_presses() {
+    let (mut session, mut scene) = open(FORM);
+    let press = "p\nKeyP\nfalse\nfalse";
+    assert_eq!(key(&mut session, &mut scene, "hint", press), "+p ");
+    assert_eq!(
+        key(&mut session, &mut scene, "hint", press),
+        "",
+        "the hint is inert"
+    );
+    let release = format!("{press}\nup");
+    assert_eq!(
+        key(&mut session, &mut scene, "hint", &release),
+        "-p outer up p "
+    );
 }

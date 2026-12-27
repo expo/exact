@@ -727,6 +727,7 @@ internal class ExactDialogHost(
     internal fun attachBackAndShowListeners(dialog: Dialog, record: PresentedDialog) {
         var escaping = false
         dialog.setOnKeyListener { _, keyCode, event ->
+            if (KEY_SURFACES) scene.releaseKey(event)
             when {
                 keyCode == KeyEvent.KEYCODE_BACK -> goBack(record, event)
                 SHORTCUTS && scene.pressShortcut(dialog.window!!, event, this, onPress) -> {}
