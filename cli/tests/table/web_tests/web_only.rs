@@ -182,8 +182,7 @@ fn transform_lists_of_css_are_drawn_on_the_web_and_linux() {
         for host in ["ios", "android", "macos", "windows"] {
             let out = check(host, &list);
             assert_ne!(out.exit_code, 0, "{host}: {list}");
-            let refusal =
-                format!("{named} is not drawn on `{host}`, only on the web and Linux");
+            let refusal = format!("{named} is not drawn on `{host}`, only on the web and Linux");
             assert!(
                 (out.findings.iter()).any(|f| f.message.contains(&refusal) && f.range.is_some()),
                 "{host}: {list}{:?}",
