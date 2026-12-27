@@ -115,6 +115,15 @@ pub(crate) fn control_args(
     })
 }
 
+/// The only import failure a handler receives. Keep provider URLs and system errors private.
+#[cfg(any(
+    not(exact_core_product),
+    exact_file_error,
+    all(exact_host_appkit, exact_mac_file_drops),
+    all(feature = "form-controls", not(exact_core_no_std))
+))]
+pub(crate) const COPY_FAILED: &str = "copy-failed";
+
 // Import URLs stay on the device. Each selected file contributes four UTF-8
 // fields. A filename can include newlines but never a NUL. Picked fields
 // follow contract/types/src/selection.rs, including absent media metrics.
@@ -725,6 +734,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let Some(wire) = wire else {
             return self.cancel_file_pick(id, writes);
         };
+        if wire.is_empty() {
+            if session.handler(id, EventKind::Error).is_none() {
+                return Accepted;
+            }
+            let reason = [Value::str(COPY_FAILED)];
+            return self.deliver_action_args(id, EventKind::Error, &reason, writes);
+        }
         let multiple = props.flag(PropId::Multiple as u16) == Some(true);
         let Some(files) = picked_files(wire, multiple) else {
             return AppRefused;
@@ -865,7 +881,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let report = match wire.as_deref() {
                     None => Some((EventKind::Cancel, None)),
                     Some("") => {
-                        let reason = Value::str(crate::forms::COPY_FAILED);
+                        let reason = Value::str(COPY_FAILED);
                         Some((EventKind::Error, Some(reason)))
                     }
                     Some(_) => None,

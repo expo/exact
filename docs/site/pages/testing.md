@@ -68,6 +68,7 @@ Put `prefer` lines first to set preferences before the app opens, or between ste
 | `pick "photo" "photo.jpg"` | Selects a nonempty JPEG or PNG for a file input. Give a path under the test file's directory. |
 | `pick "album" "cover.png" "photo.jpg"` | Selects files in the order given. The input must have `multiple=true`. |
 | `pick "photo" cancel` | Cancels the picker and keeps the previous selection. |
+| `pick "photo" error` | Fails the copy of the chosen files. The input's `error` action gets `"copy-failed"` once, and `input`, `change` and `cancel` stay silent. |
 | `back` | Goes Back, as the platform's Back does. |
 | `reload` | Reloads the app on the same storage. |
 | `defer send saved`, `release send saved` | Keeps replies to the mutation `saved` pending in every component that has one, then delivers them. |
@@ -84,6 +85,7 @@ Put `prefer` lines first to set preferences before the app opens, or between ste
 | `expect fetch "https://api.example.com/" times == 1` | Counts requests with this URL prefix since the test began, including across reloads. Add `method GET` before `times` to count only GETs. |
 | `expect fetch "https://notes.example/" method PATCH has header "Content-Type"` | Checks the last matching request for that header name, ignoring case. Omit `method PATCH` to include every method. |
 | `expect request GET "https://api.example.com/meal"` | Requires a batch of exactly one request. Match its method and full URL, then its JSON body if present. |
+| `expect request PUT "https://uploads.example.com/part" file "photo.jpg" bytes 0 1024` | Requires a batch of exactly one request, whose body is these bytes of a file under the test file's directory. The second number is exclusive. Leave out `bytes` to compare the whole file. |
 | `expect no requests` | Checks that the latest batch is empty. |
 | `fail fetch "url" times 1` | Fails the next matching request, as a lost connection does. |
 
@@ -95,7 +97,15 @@ For these controls and for a date or time input, a new value runs `input`, then 
 
 `exact record` names the actions in the order they ran, such as `handler preview at app.contract:4:3 then save at app.contract:6:3`. If neither ran, it shows `handler absent`. If the control cannot take the value, it also shows the reason, such as `edit refused: a range takes a finite number; no action ran`.
 
-For each photo, `pick` supplies a file handle, name, media type and byte count. Opening or decoding the photo requires a host.
+For each photo, `pick` supplies a file handle, name, media type and byte count. [Sending the file](typescript.md#send-an-app-file) from `app.ts` with `exactBodyFrom` sends the photo's bytes to the test's `answer fetch`, until the app reloads. Decoding the photo requires a host.
+
+```contract-test
+test "Upload the first kilobyte":
+  answer fetch "https://uploads.example.com/" with 200 header "ETag" "one" ""
+  pick "photo" "photo.jpg"
+  expect request PUT "https://uploads.example.com/part" file "photo.jpg" bytes 0 1024
+  expect state tag == "one"
+```
 
 The [authored test reference](../../@main/contract/reference/docs/contract-grammar.md#authored-tests) lists every step and which commands run it. `exact test` names the step when it cannot run one without a host.
 

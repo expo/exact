@@ -76,6 +76,9 @@ pub enum Input {
     Pick {
         target: String,
         cancel: bool,
+        /// The files could not be copied.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        failed: bool,
     },
     ContextMenu {
         target: String,
@@ -215,8 +218,17 @@ impl Display for Input {
             Input::Reveal { target } => write!(f, "scroll {target}"),
             Input::Key { target, key } => write!(f, "key {target} {}", quoted(key)),
             Input::Enter { target } => write!(f, "enter {target}"),
-            Input::Pick { target, cancel } => {
-                write!(f, "pick {target}{}", if *cancel { " cancel" } else { "" })
+            Input::Pick {
+                target,
+                cancel,
+                failed,
+            } => {
+                let end = match (cancel, failed) {
+                    (true, _) => " cancel",
+                    (_, true) => " error",
+                    _ => "",
+                };
+                write!(f, "pick {target}{end}")
             }
             Input::ContextMenu { target } => write!(f, "contextmenu {target}"),
             Input::Press { target } => write!(f, "press {target}"),

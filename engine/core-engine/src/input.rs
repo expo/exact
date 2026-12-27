@@ -1096,7 +1096,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 self.deliver_action(
                     id,
                     event_kind,
-                    Some(Value::str(crate::forms::COPY_FAILED)),
+                    Some(Value::str(controls::COPY_FAILED)),
                     writes,
                 )
             }
