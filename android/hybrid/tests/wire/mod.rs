@@ -115,6 +115,9 @@ pub struct Node {
     pub choices: Option<(i32, Vec<(i64, String, String, bool)>)>,
     /// A slider's value, minimum, maximum and step.
     pub range: Option<[f32; 4]>,
+    /// The words of a slider's styled parts: the colours of its track, fill and thumb, the height
+    /// of the track and the width of the thumb.
+    pub slider_parts: [Option<u32>; 5],
     pub field_insets: [f32; 4],
     pub field_margins: [f32; 2],
     pub field_dark: bool,
@@ -580,6 +583,9 @@ impl Mirror {
                     }
                     10 => {
                         node.range = Some(std::array::from_fn(|_| r.f32()));
+                        let set = r.u8();
+                        node.slider_parts =
+                            std::array::from_fn(|i| (set & 1 << i != 0).then(|| r.u32()));
                         None
                     }
                     7 => {

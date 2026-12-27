@@ -72,6 +72,7 @@ struct OwnerPolicy {
     // The app places the end of the page in the box around it. The controller can reach
     // further, under a tab bar that the app draws below the outlet.
     boxed: bool,
+    page: bool,
 }
 
 impl OwnerPolicy {
@@ -173,9 +174,28 @@ impl SavedPane {
                 .map(|_| Auto),
             Some(Keyword(1)),
             Some(Length(width)),
-            height.map(|h| if self.policy.boxed { Auto } else { Length(h) }),
+            height.map(|h| self.page_height(h)),
             height.filter(|_| self.policy.boxed).map(Length),
         ]
+    }
+
+    fn page_height(&self, available: i32) -> StyleValue {
+        use StyleValue::{Auto, Length};
+        if let (true, Some(StyleOperand::Value(own))) = (self.policy.page, self.props[7]) {
+            match own.length(available) {
+                // A filling page still ends at its outlet, above a sibling tab bar.
+                Ok(Some(size)) if self.policy.boxed && size >= available => return Auto,
+                Ok(Some(size)) => return Length(size.max(0).min(available)),
+                // Font and environment lengths need the live layout context.
+                Err(_) => return own,
+                Ok(None) => {}
+            }
+        }
+        if self.policy.boxed {
+            Auto
+        } else {
+            Length(available)
+        }
     }
 
     fn apply(
@@ -184,7 +204,7 @@ impl SavedPane {
         slot: SlotId,
         previous: [Option<StyleValue>; 9],
     ) -> Result<(), CoreFault> {
-        let next = self.overrides();
+        let mut next = self.overrides();
         for (i, prop) in PANE_PROPS.into_iter().enumerate() {
             if previous[i].is_none() && next[i].is_none() {
                 continue;
@@ -193,6 +213,13 @@ impl SavedPane {
             let live = turn.inline_style_value(slot, prop);
             if previous[i].is_none() || live != previous[i].map(StyleOperand::Value) {
                 self.props[i] = live;
+                // A percentage on a page uses the content area left by the controller.
+                if prop == StylePropId::HEIGHT && self.policy.page {
+                    next[i] = self
+                        .allocation()
+                        .and_then(|a| a.3)
+                        .map(|h| self.page_height(h));
+                }
             }
             let value = next[i].map(StyleOperand::Value).or(self.props[i]);
             if live != value {
@@ -475,13 +502,14 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
                     style.insets[2] == StyleValue::Length(0)
                         && (pinned || style.height == StyleValue::Auto)
                 }));
-        let boxed = modal_route.is_none()
+        let page = modal_route.is_none()
             && owner.is_some_and(|block| block.minimum_margins.is_some())
             && self.reader().get(slot).is_some_and(|row| {
                 row.properties
                     .string(exact_core::scene_delta::StringProperty::NavigationKey)
                     .is_some()
-            })
+            });
+        let boxed = page
             && self.core.computed_style(slot).is_some_and(|style| {
                 // An earlier report covers the position that the app wrote.
                 let out = match (pane.owner, pane.props[0]) {
@@ -499,11 +527,12 @@ impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
             scroll_bar: binding.0,
             ignored: self.ignored_edges(slot),
             boxed,
+            page,
         };
         let owner = owner.map(|o| o.with_title_scroll(binding.1));
         let previous = pane.overrides();
         let policy_changed = pane.policy != policy;
-        let reboxed = pane.policy.boxed != boxed;
+        let reboxed = pane.policy.boxed != boxed || pane.policy.page != page;
         let changed =
             pane.set_owner(owner, policy) || reboxed || pane.intrinsic_height != intrinsic_height;
         if changed {

@@ -265,7 +265,7 @@ fn a_controller_button_is_a_chord_only_where_a_host_hears_it() {
     };
     write("3 GamepadA GamepadDPadLeft");
     contract::compile_path(&path).unwrap();
-    for host in ["web", "ios", "macos"] {
+    for host in ["web", "ios", "macos", "linux"] {
         contract::compile_path_ported_for_target(&path, host).unwrap();
     }
     let refusal = |host: Option<&str>| {
@@ -278,7 +278,6 @@ fn a_controller_button_is_a_chord_only_where_a_host_hears_it() {
     };
     for (host, name) in [
         ("android", "Android"),
-        ("linux", "Linux"),
         ("windows", "Windows"),
         ("terminal", "A terminal"),
     ] {

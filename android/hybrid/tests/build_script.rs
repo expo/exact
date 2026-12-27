@@ -110,27 +110,47 @@ printf '%s' "$f""#
 
 #[cfg(unix)]
 #[test]
-fn a_hover_look_selects_its_own_link_tool_and_builds_it_with_the_look() {
+fn a_scene_row_selects_its_own_link_tool_here_and_in_an_installed_toolchain() {
     let script = include_str!("../build.sh");
-    let start = script
-        .find("link_cfg=\"--cfg exact_android_canvas")
-        .unwrap();
-    let end = start + script[start..].find("\nlink_dir=").unwrap();
-    let select = &script[start..end];
-    let run = |look: u8| {
+    let part = |from: &str, to: &str| {
+        let start = script.find(from).unwrap();
+        &script[start..start + script[start..].find(to).unwrap()]
+    };
+    let rows = part("scene_cfg=\"\"", "\n# A pill");
+    let select = part("link_cfg=\"--cfg exact_android_canvas", "\nlink_dir=");
+    let key = part("    key=$(python3", "\n");
+    // `stage_android` in toolchain/pack.py installs a link tool under the digest of its flags.
+    let installed =
+        "import hashlib,sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())";
+    let run = |name: &str, value: u8| {
         // An unset name is empty, as an option that no plan asked for.
-        let probe = format!("has_hover_look={look}\n{select}\necho \"$link_cfg:$selection\"");
+        let probe = format!(
+            r#"has_{name}={value}
+{rows}
+{select}
+{key}
+printf '%s\n' "$link_cfg" "$selection" "$key"
+printf %s "$link_cfg" | python3 -c '{installed}'
+echo "app$rustflags""#
+        );
         let out = std::process::Command::new("/bin/sh")
             .args(["-ec", &probe])
             .output()
             .unwrap();
-        String::from_utf8(out.stdout).unwrap()
+        let said = String::from_utf8(out.stdout).unwrap();
+        <[String; 5]>::try_from(said.lines().map(str::to_owned).collect::<Vec<_>>()).unwrap()
     };
-    let [plain, look] = [0, 1].map(run);
-    let [(plain_cfg, plain_dir), (look_cfg, look_dir)] =
-        [&plain, &look].map(|line| line.split_once(':').unwrap());
-    assert_eq!(look_cfg, format!("{plain_cfg} --cfg exact_hover_look"));
-    assert_ne!(look_dir, plain_dir);
+    for name in ["text_language", "scroll_clip", "hover_look"] {
+        let [plain, with] = [0, 1].map(|value| run(name, value));
+        let flag = format!("--cfg exact_{name}");
+        for ([link, _, key, installed, app], with) in [(&plain, false), (&with, true)] {
+            assert_eq!(link.ends_with(&flag), with, "{link}");
+            assert_eq!(app.ends_with(&flag), with, "{app}");
+            assert_eq!(key, installed, "{name}");
+        }
+        assert_ne!(with[1], plain[1], "{name}");
+        assert_ne!(with[2], plain[2], "{name}");
+    }
 }
 
 #[cfg(unix)]
