@@ -20,6 +20,9 @@ type Stamp = (u64, Option<SystemTime>, (u64, u64));
 /// Leave room for filesystems that round timestamps to two seconds.
 const TIME_STEP: Duration = Duration::from_secs(2);
 
+/// The largest input whose contents are compared, in bytes. Every look reads them again.
+const FRESH_SIZE: u64 = 1 << 20;
+
 #[derive(Default, PartialEq, Eq)]
 struct Snapshot {
     files: Vec<(PathBuf, Stamp)>,
@@ -48,8 +51,8 @@ pub struct InputWatch {
     fresh: Fresh,
 }
 
-/// The contents of the inputs that changed shortly before a capture. A second save of the same
-/// length in one step of the file system's clock keeps the stamp.
+/// The contents of the inputs up to [`FRESH_SIZE`] that changed shortly before a capture. A second
+/// save of the same length in one step of the file system's clock keeps the stamp.
 struct Fresh {
     since: SystemTime,
     files: Vec<(PathBuf, Option<u64>)>,
@@ -159,7 +162,9 @@ impl InputWatch {
         let recent = |path: &&PathBuf| {
             fs::metadata(path).is_ok_and(|meta| {
                 let at = changed(&meta).or_else(|| meta.modified().ok());
-                meta.is_file() && at.is_none_or(|at| at + TIME_STEP > since)
+                meta.is_file()
+                    && meta.len() <= FRESH_SIZE
+                    && at.is_none_or(|at| at + TIME_STEP > since)
             })
         };
         let files = self.stamped().filter(recent);
