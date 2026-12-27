@@ -551,6 +551,22 @@ impl<
         Ok(host)
     }
 
+    #[cfg(feature = "app-surfaces")]
+    pub fn surface_engine(&mut self) -> &mut CoreEngine<DATA, EDITS, ROUTES, SELECT> {
+        &mut self.engine
+    }
+
+    #[cfg(feature = "app-surfaces")]
+    pub fn surface_picture(&mut self, node: u32, generation: u32, picture: Option<Picture>) {
+        let key = crate::paint::canvas_source(node, generation);
+        if let Some(picture) = picture {
+            self.given.insert(key, picture);
+            self.stale = true;
+        } else {
+            self.stale |= self.given.remove(&key).is_some();
+        }
+    }
+
     pub fn snapshot(&self) -> &Snapshot {
         &self.snapshot
     }
@@ -751,6 +767,8 @@ impl<
                     self.calls.write_text(text);
                 });
             }
+            #[cfg(feature = "app-surfaces")]
+            self.engine.collect_surface_messages();
             let commands = self.engine.drain_terminal_commands();
             for call in &calls {
                 // A completion in the next turn cannot reuse the initiating press.
@@ -1218,11 +1236,15 @@ impl<
         };
         let nodes = self.companion.nodes.values();
         let mut held: Vec<&str> = nodes.filter_map(|m| m.image_source.as_deref()).collect();
+        #[cfg(feature = "app-surfaces")]
+        let canvas = |source: &str| source.starts_with("\0canvas/");
+        #[cfg(not(feature = "app-surfaces"))]
+        let canvas = |_: &str| false;
         held.sort_unstable();
         held.dedup();
         let before = self.given.len();
         self.given
-            .retain(|source, _| held.binary_search(&source.as_str()).is_ok());
+            .retain(|source, _| canvas(source) || held.binary_search(&source.as_str()).is_ok());
         self.stale |= self.given.len() != before;
         #[cfg(feature = "artwork")]
         let artwork = self.artwork.as_deref();
@@ -1296,6 +1318,13 @@ impl<
             .is_some_and(|frame| frame.scrollers.iter().any(|s| s.node == node))
     }
 
+    fn moves_observers(&self, _node: u32) -> bool {
+        #[cfg(feature = "desktop")]
+        return self.engine.scroll_moves_observers(_node);
+        #[cfg(not(feature = "desktop"))]
+        false
+    }
+
     fn post_scroll(&mut self, node: u32, position: ScrollPosition) -> bool {
         // A queued offset can already be covered by the latest refill.
         // A second, shorter step could otherwise retire visible rows.
@@ -1303,7 +1332,11 @@ impl<
             .scroll_quiet_interval(node)
             .is_some_and(|(lo, hi)| (lo..hi).contains(&position.offset))
         {
-            return false;
+            // The rows stay, and what reads the offset still follows it.
+            let moved = self.engine.move_quiet_window(node, position.offset);
+            if moved || !self.moves_observers(node) {
+                return false;
+            }
         }
         self.engine.post(Event::Scroll {
             node,

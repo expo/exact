@@ -2,6 +2,8 @@ use super::*;
 use crate::desktop::wait_tests::wait;
 use futures_channel::mpsc::UnboundedReceiver;
 
+#[path = "origin_tests/intersect.rs"]
+mod intersect;
 #[path = "origin_tests/menus.rs"]
 mod menus;
 #[path = "origin_tests/pickers.rs"]
@@ -477,16 +479,19 @@ fn seeded_collection_commands_recheck_the_winner_and_save_before_close() {
     );
 }
 
-#[cfg(feature = "commands")]
+fn with_controls(declarations: &str, controls: &str) -> String {
+    include_str!("../../../../apps/notes/fixtures/local/app.contract")
+        .replace("  action add:", &format!("{declarations}\n  action add:"))
+        .replace(r#"button "Add note" press=add testId="add""#, controls)
+}
+
 fn saved_by_controls(
     declarations: &str,
     controls: &str,
     edit: impl FnOnce(&Frame, &Sender<Action>),
 ) -> Vec<String> {
     let project = tempfile::tempdir().unwrap();
-    let source = include_str!("../../../../apps/notes/fixtures/local/app.contract")
-        .replace("  action add:", &format!("{declarations}\n  action add:"))
-        .replace(r#"button "Add note" press=add testId="add""#, controls);
+    let source = with_controls(declarations, controls);
     device(
         project.path(),
         &source,

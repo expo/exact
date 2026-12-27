@@ -505,3 +505,41 @@ fn a_person_chooses_contacts_in_the_system_picker() -> exact_apple_tool::Result<
         include_str!("../../../../modules/packages/contacts/tests/Choose.swift"),
     )
 }
+
+#[test]
+#[ignore = "swipes the system's photo picker away on an owned simulator"]
+fn a_photo_picker_that_is_swiped_away_can_open_again() -> exact_apple_tool::Result<()> {
+    use exact_apple_tool::{run, strings};
+    let fixture = repo_root().join("android/hybrid/tests/fixtures/supabase");
+    let app = tempfile::tempdir()?;
+    fs::copy(fixture.join("app.json"), app.path().join("app.json"))?;
+    fs::create_dir(app.path().join("modules"))?;
+    let module = "modules/supabase";
+    let folders =
+        [fixture.as_path(), app.path()].map(|root| root.join(module).display().to_string());
+    run("cp", &strings(&["-R", &folders[0], &folders[1]]))?;
+    let source = app.path().join("app.contract");
+    fs::write(
+        &source,
+        r#"use choosePhoto from "local/supabase"
+
+component App:
+  state closed = 0
+  mutation chosen as shape string then picked
+  action choose:
+    send chosen = choosePhoto()
+  action picked:
+    closed = chosen == some("") ? closed + 1 : closed
+  view:
+    column padding=80 gap=20:
+      button "Choose" press=choose disabled=pending(chosen)
+      text `Closed ${closed}`
+"#,
+    )?;
+    super::check_native_fixture(
+        "photo-picker",
+        source.to_str().unwrap(),
+        "testSwipe",
+        include_str!("PhotoPicker.swift"),
+    )
+}

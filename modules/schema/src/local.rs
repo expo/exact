@@ -351,7 +351,7 @@ struct Workspace {
     bound: Option<PathBuf>,
 }
 
-/// The shapes a value of `ty` needs, with the entity of each `Id` that `shapes` declares.
+/// The named types a value of `ty` needs, with the entity of each `Id` that `shapes` declares.
 fn references<'a>(ty: &'a TypeRef, shapes: &[ShapeDecl], out: &mut Vec<&'a str>) {
     match ty {
         TypeRef::Named { name } => out.push(name),
@@ -362,11 +362,23 @@ fn references<'a>(ty: &'a TypeRef, shapes: &[ShapeDecl], out: &mut Vec<&'a str>)
     }
 }
 
-fn import_shapes(dst: &mut Interface, src: &Interface, name: &str) -> Result<(), String> {
+fn import_types(dst: &mut Interface, src: &Interface, name: &str) -> Result<(), String> {
     let mut todo = vec![name];
     let mut seen = BTreeSet::new();
     while let Some(n) = todo.pop() {
         if !seen.insert(n) {
+            continue;
+        }
+        let origin = src.origins.get(n).unwrap_or(&src.schema.package_id);
+        if let Some(declared) = src.schema.enums.iter().find(|e| e.name == n) {
+            if let Some(existing) = dst.schema.enums.iter().find(|e| e.name == n) {
+                if existing != declared || dst.origins.get(n) != Some(origin) {
+                    return Err(format!("ambiguous type {n}"));
+                }
+            } else {
+                dst.schema.enums.push(declared.clone());
+                dst.origins.insert(n.to_owned(), origin.clone());
+            }
             continue;
         }
         let shape = src
@@ -375,7 +387,6 @@ fn import_shapes(dst: &mut Interface, src: &Interface, name: &str) -> Result<(),
             .iter()
             .find(|s| s.name == n)
             .ok_or_else(|| format!("{} exports no type {n}", src.schema.package_id))?;
-        let origin = src.origins.get(n).unwrap_or(&src.schema.package_id);
         if let Some(existing) = dst.schema.shapes.iter().find(|s| s.name == n) {
             if existing != shape || dst.origins.get(n) != Some(origin) {
                 return Err(format!("ambiguous type {n}"));
@@ -476,7 +487,7 @@ impl Workspace {
                         n.name
                     ));
                 }
-                import_shapes(&mut unit, other, &n.name)
+                import_types(&mut unit, other, &n.name)
                     .map_err(|e| format!("{}: {e}", file.display()))?;
             }
         }
@@ -494,6 +505,7 @@ impl Workspace {
         unit.schema
             .validate()
             .map_err(|errors| format!("{}: {}", file.display(), errors[0]))?;
+        parse::named_defaults(&unit).map_err(|e| format!("{}: {e}", file.display()))?;
         self.stack.pop();
         self.cache.insert(id.into(), unit);
         Ok(())
