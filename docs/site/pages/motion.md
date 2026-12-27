@@ -594,7 +594,9 @@ component Welcome:
       text "Welcome"
 ```
 
-- **Web** reports the preference. Transitions and animations keep their timing, so switch them with the resource. `when env.reducedMotion:` in a `style` block also works on the web, and the other hosts refuse it with `resources.transient`.
+Inside a `style` block, put the overrides under `when env.reducedMotion:` to read the same preference without declaring a resource.
+
+- **Web** reports the preference. Transitions and animations keep their timing, so switch them with the resource or the style rule.
 - **iOS** reports Reduce Motion. With it on, transitions jump to their end, keyframes and exit animations are skipped, and press feedback is instant.
 - **macOS** reports Reduce motion, before the first frame and after each change. With it on, transitions jump to their end, the host skips keyframe and exit playback, and press feedback is instant. A finite animation with `forwards` or `both` fill keeps its final value.
 - **Android** reports `true` when system animators are disabled. It checks at launch and on resume. On Android 13 and later, it also reports changes while the app is active. With Remove animations on, `opacity`, `scale`, `translate` and layout transitions jump to their end, a finite animation goes straight to its end, an endless one waits until the setting is off again, an exit animation is skipped, and press feedback is instant. Before Android 13 it then starts when the app shows again or its scene changes.
@@ -893,7 +895,6 @@ A pattern is `Version` 1.0 with at least one event. Event types are `HapticTrans
 | `prop.gesture.haptic` | Linux | Omit `haptic` or use `haptic=none`. |
 | `value.style.press_haptic` | Android, Linux | `-exact-press-haptic`. |
 | `style-binding.computed` | iOS, macOS, Android, Linux | A computed `animation` value on iOS, or a computed `touch-action` on macOS, Android or Linux. |
-| `resources.transient` | iOS, macOS, Android, Linux | `when env.reducedMotion:` in a `style` block. |
 | `host.macos.keyframe-animations` | macOS | An entry or exit animation uses an unsupported track, such as `background-color`. |
 
 An id appears in the finding's message or in its `actual` field. Linux reports some refusals as plain messages, such as "Linux turns a box about the z axis only. Remove the other axis from rotate".
