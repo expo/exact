@@ -130,6 +130,9 @@ extension SessionView {
   ) {}
   @inline(__always) func clearTextInputChange<T>(_ id: T) {}
   @inline(__always) func textInputChangeDraftPending<T>(_ id: T) -> Bool { false }
+  @inline(__always) func beginComposition<T>(
+    _ input: T, _ head: Int, _ tail: Int, _ events: UInt32
+  ) -> Bool { false }
   @inline(__always) func forgetMarkedRange<T>(_ input: T) {}
   @inline(__always) func retireDecorations<T>(_ input: T) {}
   @inline(__always) func observeMarkedRange<T>(_ input: T, beforeWrite: String? = nil) {}
