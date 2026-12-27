@@ -12,7 +12,7 @@ component App:
       button (reading == "" ? "Add" : reading) press=edit testId="edit" aria-label="Edit reading for 生" -exact-accessibility-value=reading
       column role="button" press=edit testId="meaning" aria-label="Edit meaning" -exact-accessibility-value=(presses == 0 ? "raw" : ""):
         text "Meaning" aria-hidden=true
-      button press=save testId="save" -exact-accessibility-value="Draft":
+      button press=save buttonStyle="bordered" testId="save" -exact-accessibility-value="Draft":
         if saving:
           progress aria-label="Saving"
         text "Save"

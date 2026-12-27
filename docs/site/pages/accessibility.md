@@ -106,7 +106,7 @@ component App:
 - VoiceOver and TalkBack read the name, then the value, and say that it is a button. Write the choice in the value alone, or a person hears it twice.
 - An empty text means that the button has no value.
 - Use it on a `button`, or on an element with `role="button"`. A slider or a spinbutton takes `aria-valuetext`, which ARIA does not allow on a button, so Exact refuses it there.
-- While a `progress` in the button shows that it is at work, VoiceOver reads the words of the `progress` instead.
+- While a native button shows a `progress` as its spinner, VoiceOver reads the words of the `progress` instead.
 - In a navigation bar, iOS and macOS read only the name of a button. Put the choice into `aria-label` there. `exact check` warns you.
 - The web, Linux and Windows have no value for a button and refuse the attribute. Put the choice into `aria-label`, such as `` aria-label=`Edit reading for 生, ${reading}` ``.
 
