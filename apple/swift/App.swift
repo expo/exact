@@ -242,9 +242,7 @@ private func returningSheetTop(_: some UIView, _: UIView, _: CGRect) -> CGFloat?
 @MainActor private func refreshWallClock(_: some UIViewController) {}
 @MainActor private func receiveSharedText(_: some UIViewController, foreground: Bool) {}
 @MainActor private func askForMicrophone(_: some UIViewController) {}
-@MainActor private func reminderLocation(
-  _: some UIScene, _: UIScene.ConnectionOptions
-) -> String? { nil }
+@MainActor private func reminderLocation<T>(_: some UIScene, _: T) -> String? { nil }
 @MainActor private func quickActionLocation(
   _: some UIViewController, _: UIScene.ConnectionOptions
 ) -> String? { nil }
