@@ -1,11 +1,10 @@
 //! Engine timer deadline scheduling and wake dispatch for `android/hybrid`.
 //!
 //! Mirrors Apple's `Wake.swift` / `exact_session_deadline` / `exact_session_wake` model:
-//! lends `CoreEngine` a lifecycle-aware monotonic live clock (pausing cleanly across
-//! `onPause`/`onResume`), queries `Deadlines::armed_deadline()` after each turn, holds the
-//! single live `ArmedDeadline` token on [`Session`] (`P12`), and dispatches due wakes through
-//! `Deadlines::post_deadline` so `every(...)` / `after(...)` timers tick without starvation
-//! or stall catch-up bursts.
+//! lends `CoreEngine` a monotonic live clock, queries `Deadlines::armed_deadline()` after each
+//! turn, holds the single live `ArmedDeadline` token on [`Session`] (`P12`), and dispatches due
+//! wakes through `Deadlines::post_deadline` so `every(...)` / `after(...)` timers tick without
+//! starvation or stall catch-up bursts.
 
 use crate::Session;
 use exact_engine_api::{ArmedDeadline, Deadlines, Engine, Verdict};
@@ -13,63 +12,32 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Instant;
 
-/// Session-scoped monotonic clock that freezes cleanly across Activity pause/resume (`P12`).
-///
-/// Supports both real monotonic `Instant::now()` (production) and explicit hostless test
-/// injection so tests can deterministically exercise intervening inputs, late wakes, and
-/// pause/resume cycles without sleeping.
-pub(crate) struct PauseableClock {
+/// The session's milliseconds since launch. They go on while the Activity is paused, as
+/// `performance.now()` does in a background tab, so `epochAtZero + performanceNow()` stays
+/// the wall time. A test can set the time by hand.
+pub(crate) struct SessionClock {
     origin: Instant,
-    paused_at: Cell<Option<Instant>>,
-    paused_ms: Cell<f64>,
     manual_ms: Cell<Option<f64>>,
 }
 
-impl PauseableClock {
+impl SessionClock {
     pub(crate) fn new() -> Rc<Self> {
         Rc::new(Self {
             origin: Instant::now(),
-            paused_at: Cell::new(None),
-            paused_ms: Cell::new(0.0),
             manual_ms: Cell::new(None),
         })
     }
 
     pub(crate) fn now_ms(&self) -> f64 {
-        if let Some(manual) = self.manual_ms.get() {
-            return manual;
-        }
-        let end = self.paused_at.get().unwrap_or_else(Instant::now);
-        let raw = end.saturating_duration_since(self.origin).as_secs_f64() * 1000.0;
-        (raw - self.paused_ms.get()).max(0.0)
-    }
-
-    pub(crate) fn pause(&self) {
-        if self.manual_ms.get().is_some() {
-            return;
-        }
-        if self.paused_at.get().is_none() {
-            self.paused_at.set(Some(Instant::now()));
-        }
-    }
-
-    pub(crate) fn resume(&self) {
-        if self.manual_ms.get().is_some() {
-            return;
-        }
-        if let Some(start) = self.paused_at.take() {
-            let delta = Instant::now()
-                .saturating_duration_since(start)
-                .as_secs_f64()
-                * 1000.0;
-            self.paused_ms.set(self.paused_ms.get() + delta);
-        }
+        self.manual_ms
+            .get()
+            .unwrap_or_else(|| self.origin.elapsed().as_secs_f64() * 1000.0)
     }
 }
 
 /// Per-session deadline state owned by [`Session`] (`P12`).
 pub(crate) struct DeadlineState {
-    pub(crate) clock: Rc<PauseableClock>,
+    pub(crate) clock: Rc<SessionClock>,
     pub(crate) arm: Option<ArmedDeadline>,
     pub(crate) live_installed: bool,
 }
@@ -77,7 +45,7 @@ pub(crate) struct DeadlineState {
 impl Default for DeadlineState {
     fn default() -> Self {
         Self {
-            clock: PauseableClock::new(),
+            clock: SessionClock::new(),
             arm: None,
             live_installed: false,
         }
@@ -129,16 +97,6 @@ impl Session {
     /// Pace `every(frame)` by the display, whose frames are `interval_ms` apart.
     pub fn present_frames(&mut self, interval_ms: f64) -> bool {
         self.engine.present_frames(interval_ms) == Verdict::Accepted
-    }
-
-    /// Freeze or resume the session's monotonic live clock across Activity `onPause`/`onResume`.
-    pub fn set_clock_paused(&mut self, paused: bool) {
-        if paused {
-            self.deadline.clock.pause();
-            self.deadline.arm = None;
-        } else {
-            self.deadline.clock.resume();
-        }
     }
 
     /// Query and arm the engine's next timer deadline, if any.
@@ -263,10 +221,5 @@ impl Session {
     pub fn set_test_clock_ms(&mut self, ms: f64) {
         self.install_live_clock();
         self.deadline.clock.manual_ms.set(Some(ms));
-    }
-
-    #[doc(hidden)]
-    pub fn set_clock_paused_for_test(&mut self, paused: bool) {
-        self.set_clock_paused(paused);
     }
 }
