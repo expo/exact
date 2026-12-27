@@ -33,7 +33,7 @@ pub use apple::{
     AppleAccess, AppleAccessError, AppleProvider, LAUNCH,
 };
 mod info_keys;
-pub use info_keys::info_keys;
+pub use info_keys::{info_keys, LOCALIZATIONS};
 pub mod install;
 pub mod linked;
 mod linux;
@@ -557,6 +557,18 @@ fn add_sources(
             match apple::check_background_requirements(&schema.slices[0].grants, target)
                 .and_then(|_| source_files(root, target, consulted))
             {
+                Ok(files)
+                    if target != Target::Windows
+                        && files == [rust::ENTRY]
+                        && schema.package_id == "local/window-capture"
+                        && schema.streams.iter().any(|s| s.name == "windowCapture") =>
+                {
+                    refusal = Some(format!(
+                        "The installed windowCapture stream needs macOS or Windows. Add a provider in modules/window-capture/{}/ or remove the stream on this host.",
+                        target.as_str()
+                    ));
+                    vec![]
+                }
                 Ok(files) => files,
                 Err(reason) if targets.len() > 1 => {
                     refusal = Some(reason);
@@ -981,12 +993,34 @@ pub const NOTIFICATIONS: &str = "@exact/notifications";
 pub const REMINDER_PATH: &str = "tapUrl";
 pub const REMINDER_TIMES: [&str; 2] = ["at", "daily"];
 
+/// The clipboard writes' options that only some hosts take. The compiler records their presence.
+pub const CLIPBOARD_OPTIONS: [&str; 2] = [clipboard::SENSITIVE, clipboard::EXPIRES_IN];
+
+/// Whether a call that built this substitute passes an option whose presence the compiler records.
+pub fn passes(substitute: &str, option: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(substitute)
+        .is_ok_and(|v| v["declared"][option][0] == true)
+}
+
+/// The substitute of a clipboard write whose record is the text alone. It keeps which options the
+/// calls pass, for target admission.
+pub fn without_clipboard_options(substitute: &str) -> String {
+    let Ok(mut value) = serde_json::from_str::<serde_json::Value>(substitute) else {
+        return substitute.into();
+    };
+    for part in ["bounds", "schemaWire"] {
+        if let Some(fields) = value.get_mut(part).and_then(|v| v.as_object_mut()) {
+            fields.retain(|name, _| !CLIPBOARD_OPTIONS.contains(&name.as_str()));
+        }
+    }
+    value.to_string()
+}
+
 /// Whether a call of the plan passes this option of `scheduleLocal`.
 pub fn reminds_with(plan: &exact_plan::Plan, option: &str) -> bool {
     plan.modules.iter().any(|m| {
         provider_interface(plan.str(m.package)) == NOTIFICATIONS
-            && serde_json::from_str::<serde_json::Value>(plan.str(m.substitute))
-                .is_ok_and(|v| v["declared"][option][0] == true)
+            && passes(plan.str(m.substitute), option)
     })
 }
 
@@ -1079,10 +1113,10 @@ pub fn standalone_ios_refusals(
 
 /// Send a standard package's call to its linked provider.
 pub fn bind_provider(m: &mut contract_syntax::ModuleDecl) {
-    // The host writes the clipboard itself. A plan keeps one package for each extension, so the
-    // reader needs its own.
+    // The host writes plain text itself. A plan keeps one package for each extension, so the
+    // provider needs its own.
     if m.package == clipboard::PACKAGE_ID {
-        m.extension = "clipboard-read".into();
+        m.extension = "clipboard-calls".into();
     }
     m.package.insert_str(0, "local/");
 }
@@ -1090,7 +1124,12 @@ pub fn bind_provider(m: &mut contract_syntax::ModuleDecl) {
 pub fn bind_native_calls(file: &mut contract_syntax::File, target: &str) {
     for m in &mut file.modules {
         let slice = request_slice(&m.request);
-        if slice.is_some_and(|slice| links_call(&m.package, slice, &m.declared, target)) {
+        // The compiler leaves a write of the text alone to the host.
+        let host_write = (m.package.as_str(), m.declared.as_str(), m.options.len())
+            == (clipboard::PACKAGE_ID, clipboard::WRITE_TEXT, 1);
+        if !host_write
+            && slice.is_some_and(|slice| links_call(&m.package, slice, &m.declared, target))
+        {
             bind_provider(m);
         }
     }
@@ -1131,8 +1170,11 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::READ_TEXT) => {
             matches!(target, "ios" | "macos" | "android" | "linux")
         }
-        (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_HTML)
-        | (clipboard::PACKAGE_ID, clipboard::LINK, clipboard::WRITE_URL)
+        (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_TEXT) => target == "android",
+        (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_HTML) => {
+            matches!(target, "android" | "linux")
+        }
+        (clipboard::PACKAGE_ID, clipboard::LINK, clipboard::WRITE_URL)
         | (clipboard::PACKAGE_ID, clipboard::KINDS, clipboard::CHANGES) => target == "linux",
         (clipboard::PACKAGE_ID, clipboard::DETECT, _) => matches!(target, "ios" | "macos"),
         (webview::PACKAGE_ID, webview::BROWSER, _) => target == "macos",
@@ -1191,6 +1233,16 @@ pub fn browser_provider(
     )
 }
 
+/// Whether the plan's `writeHtml` runs in a linked provider, which calls the native sanitizer.
+pub fn writes_clipboard_html(plan: &exact_plan::Plan) -> bool {
+    plan.modules.iter().any(|m| {
+        let id = plan.str(m.package);
+        id.starts_with("local/")
+            && provider_interface(id) == clipboard::PACKAGE_ID
+            && plan.str(m.declared) == clipboard::WRITE_HTML
+    })
+}
+
 /// Keeps only the calls of the plan. Each carries its own grant, because the calls of one slice
 /// need different ones.
 pub fn clipboard_provider(
@@ -1202,6 +1254,7 @@ pub fn clipboard_provider(
     use clipboard::*;
     let calls = [
         (CORE, READ_TEXT),
+        (CORE, WRITE_TEXT),
         (CORE, WRITE_HTML),
         (LINK, WRITE_URL),
         (KINDS, CHANGES),
@@ -1235,9 +1288,12 @@ pub fn clipboard_provider(
         let grants: BTreeSet<_> = calls.flat_map(|op| op.grants.iter().cloned()).collect();
         slice.grants = grants.into_iter().collect();
     }
-    // Each call reads or replaces the whole clipboard at once, so none waits for another.
+    // Each call reads or replaces the whole clipboard at once, so none waits for another. Android's
+    // calls run on a pool, so its writes do.
     for op in &mut schema.operations {
-        op.resources.clear();
+        if target != Target::Android || op.name == READ_TEXT {
+            op.resources.clear();
+        }
     }
     Ok(schema)
 }

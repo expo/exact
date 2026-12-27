@@ -138,7 +138,7 @@ component App:
     column:
       button "Go to row 80" press=jump
       button "Back to top" press=top
-      list id="rows" virtualized=true height=300 estimated-item-height=48:
+      list id="rows" virtualized=true height=300:
         for r in rows key=r:
           row height=48:
             text `Row ${r}`

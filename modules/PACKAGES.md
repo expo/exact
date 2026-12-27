@@ -25,9 +25,9 @@ Where this page excludes `worlds`, leave out
 - Standalone iOS, macOS and Android apps without collections, and Linux
   apps without collections or `app.ts`, can read the clipboard's text with
   [`readText`](#exactclipboard). On iOS, the app must also omit Canvas
-  drawers and `worlds`. Those Linux apps can also copy HTML and
-  addresses with `writeHtml` and `writeUrl`, and follow what the clipboard
-  holds with `clipboardKinds`.
+  drawers and `worlds`. The same Android and Linux apps can copy HTML
+  with `writeHtml`. Android can also mark a copy as sensitive. Linux can copy
+  addresses with `writeUrl` and report changes with `clipboardKinds`.
 - Standalone iOS and Android apps without collections can read the device's
   position with [`@exact/location`](#exactlocation). On iOS, the app must
   also omit Canvas drawers and `worlds`.
@@ -106,7 +106,7 @@ Check each package's entry for browser requirements.
 | [`@exact/local-network`](#exactlocal-network) | Find devices on the local network | Refused |
 | [`@exact/local-server`](#exactlocal-server) | Listen on a local port | Refused |
 | [`@exact/location`](#exactlocation) | Find where the device is | `getCurrentPosition`, `geolocationPermission` |
-| [`@exact/maps`](#exactmaps) | Draw routes, areas and markers and read the visible bounds | `Map` with MapLibre GL JS |
+| [`@exact/maps`](#exactmaps) | Draw routes, areas, markers and thousands of places and read the visible bounds | `Map` with MapLibre GL JS |
 | [`@exact/media`](#exactmedia) | Record audio or video, take photos and read the level of a playing sound | `startAudioRecording`, `stopAudioRecording`, `audioLevel`, `takePhoto`, `playbackLevel` |
 | [`@exact/notifications`](#exactnotifications) | Local reminders, push notifications and the number on the app's icon | `scheduleLocal`, `cancelLocal`, `subscribePush`, `unsubscribePush`, `pushEvents`, `setAppBadge`, `clearAppBadge` |
 | [`@exact/oauth`](#exactoauth) | OAuth 2.0 and OpenID Connect | Refused |
@@ -150,7 +150,7 @@ export async function whereAmI(): Promise<{ text: string }> {
 |---|---|
 | Web | Those in the table above, except the ones that need a press, plus `writePng` |
 | iOS | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `setAppBadge`, `clearAppBadge`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus`, `hasDefinition` and `hasProbableWebURL` |
-| Android | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `scheduleLocal`, `cancelLocal`, `subscribePush` and `unsubscribePush` |
+| Android | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `scheduleLocal`, `cancelLocal`, `subscribePush`, `unsubscribePush` and `writeHtml` |
 | macOS | `canAuthenticate`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `scheduleLocal`, `cancelLocal`, `setAppBadge`, `clearAppBadge`, `translate`, `translationStatus`, `hasDefinition` and `hasProbableWebURL` |
 
 An operation that needs a press runs only from a Contract action. Importing
@@ -160,8 +160,8 @@ Contract. On iOS,
 Android, macOS and Linux, call `writeText` in Contract. On Linux, send and
 dismiss reminders there too. On iOS and macOS, start an audio recording
 there. Ask for permission to notify in Contract too: `scheduleLocal` with
-`requestPermission: true` needs a press. `tapUrl`, `at` and `daily` are
-Contract options.
+`requestPermission: true` needs a press. `tapUrl`, `at`, `daily`,
+`sensitive` and `expiresIn` are Contract options.
 
 If a platform refuses one of a package's operations in `app.ts`, import the
 others by name. `exact check` refuses `const m = media` after
@@ -503,17 +503,17 @@ Every host except Windows supports `readText`. On Windows, let a person
 paste into a text field. To receive what a person pastes into a field, use its
 [`paste` event](BUILTINS.md#read-the-html-of-a-paste), which needs no grant.
 
-Linux and the web support `writeHtml` and `writeUrl`. Only Linux supports
-`clipboardKinds`. On the other hosts, `exact check` refuses each of these
-calls and says what to use instead. On Linux, an app with collections or
-`app.ts` can use only `writeText`.
+Android, Linux and the web support `writeHtml`. Linux and the web support
+`writeUrl`, and only Linux supports `clipboardKinds`. On the other hosts,
+`exact check` refuses each of these calls and says what to use instead. On
+Linux, an app with collections or `app.ts` can use only `writeText`.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
 | `readText` | none | `ClipboardText` | `clipboard.read` |
 | `hasProbableWebURL` | none | `bool` | `clipboard.read` |
-| `writeText` | `text: string` | none | `clipboard.write` |
-| `writeHtml` | `html: string`, `text: string?` | `string` | `clipboard.write` |
+| `writeText` | `text: string`, `sensitive: boolean?`, `expiresIn: number?` | none | `clipboard.write` |
+| `writeHtml` | `html: string`, `text: string?`, `sensitive: boolean?`, `expiresIn: number?` | `string` | `clipboard.write` |
 | `writeUrl` | `url: string`, `title: string?` | none | `clipboard.write` |
 | `writePng` | `png: bytes` | none | `clipboard.write` |
 
@@ -586,8 +586,8 @@ browsers, also get it as one. The call fails with `INVALID_URL` for an
 address without a scheme, or with a space in it.
 
 On Linux, the calls of a press run in their order, so its last write stays on
-the clipboard. On the web, write once in a press: after two writes, either can
-be the one that stays.
+the clipboard. On Android and the web, make one copy per press. If you
+make two, either can be the one that stays.
 
 ```contract
 use writeHtml, writeUrl from "@exact/clipboard"
@@ -603,6 +603,40 @@ component App:
       button "Copy the message" press=message
       button "Copy the link" press=address
 ```
+
+In a standalone Android app without collections, pass `sensitive=true` to
+either write when a person copies a password or code. Android 13 and later
+[hide the content in the copy preview](https://developer.android.com/develop/ui/views/touch-and-input/copy-paste#SensitiveContent).
+Other apps can still read it and a keyboard may keep it. Earlier versions
+have no system preview. The flag has no effect on Linux or the web. iOS
+and macOS refuse it. In an app for those hosts too, use
+[a platform condition](#call-a-package-on-some-platforms-only).
+
+```contract
+use writeText from "@exact/clipboard"
+type Page = { platform: string }
+
+component App:
+  resource page = exactPage() as shape Page
+  action copy:
+    if page.platform == "android":
+      writeText(text="314159", sensitive=true)
+    else:
+      writeText(text="314159")
+  view:
+    button "Copy the code" press=copy
+```
+
+The `expiresIn` option specifies a lifetime in milliseconds. No host supports
+it yet. Android offers no way to set it. Starting with Android 13 the system
+clears the clipboard automatically after about an hour.
+
+Android limits the text and HTML together to 1,000,000 bytes per copy. On
+Android 10 each UTF-16 unit costs two bytes. Later versions can fit more
+ASCII text. If the copy is too large, the previous clip stays in place.
+A failed `writeHtml` reports `TooLarge` through `failure(copied)?.code`.
+In `app.ts`, read the `code` of the error that it throws.
+The `writeText` statement has no reply.
 
 #### Show Paste only when it can paste
 
@@ -1303,6 +1337,60 @@ leaves the last valid map in place. On Android, `unavailable` also says once
 that the style did not load, and the map appears by itself when the network
 returns. On a device without OpenGL ES 3 it says so, and no map appears.
 
+#### Many places from one file
+
+Each marker is a view of its own, so cap a list of markers at about 200. For a
+directory of thousands of places, put them into one
+[GeoJSON](https://datatracker.ietf.org/doc/html/rfc7946) file. On Android and
+the web, `map-points` draws all of its points without a view for each:
+
+```contract
+use Map, MapCenter, MapFilter from "@exact/maps"
+
+component App:
+  state kinds: string[] = []
+  state selected = ""
+  action open(id: string):
+    selected = id
+  action cafes:
+    kinds = ["cafe"]
+  view:
+    column:
+      map center=MapCenter(latitude=47, longitude=8) zoom=5 width="100%" height=480 pointpress=open:
+        map-points src="assets/places.geojson" cluster color="AccentColor" filter=(kinds.length == 0 ? none : some(MapFilter(property="kind", values=kinds)))
+      button "Cafés" press=cafes
+      text selected
+```
+
+- `src` is a file under `assets/` or an `https://` address. On Android, list
+  the file under `assets` in `app.json`. On the web, another origin has to
+  allow the request with
+  [CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS).
+- The file is a `FeatureCollection` of `Point` features. Each has its own
+  `id` beside its `geometry`, a text or a whole number. `exact check` reads a
+  file of the app and refuses another shape or a missing ID. The map reports
+  such a file from a server, or one that does not arrive, through
+  `unavailable`.
+- `cluster` draws near points as one circle with their number. A press on it
+  moves in until it opens and then sends `onregionchange`, as a pan does.
+- `pointpress` receives the ID of a pressed point. With more than one
+  `map-points`, use IDs that differ between the files.
+- `color` is `AccentColor`, which is the default, `#rrggbb`, `#rrggbbaa` or a
+  `light-dark()` of two of these. The points follow dark mode, and on the web
+  the page does so once the app uses a color with a dark side elsewhere. On
+  Android, `AccentColor` is the device's accent. For a color of the app, write
+  it here.
+- `filter` shows the points whose text property has one of the values. An
+  empty list shows no point, and `none` shows all. A change sends only the name
+  of the property and the values to the map, and leaves the camera alone.
+
+Assistive technology does not find these points, since they are part of the
+picture. Show the places in a list beside the map too, and let a row open the
+same card.
+
+iOS and macOS do not draw `map-points` yet, and `exact check` refuses it there.
+Show `map-marker` for the places within the bounds of `onregionchange`.
+
 ### `@exact/media`
 
 Records audio from the microphone, takes photos with the camera and
@@ -1783,7 +1871,14 @@ component Alerts:
     column:
       button "Enable alerts" press=enable
       button "Stop alerts" press=disable
+      if (failure(registered)?.code ?? "") == "PermissionDenied":
+        text "Notifications are off. Allow them in Settings."
 ```
+
+A refused permission fails `subscribePush` with `PermissionDenied` on iOS,
+Android and the web, whether the person refuses now or did so earlier. In
+`exact test`, use
+`fail call "subscribePush" as error "PermissionDenied" times 1` for that case.
 
 Add the origin of your service to `grants`. A token can change, so this app
 registers again at each launch while alerts are on. `provider` is `"apns"` on

@@ -300,6 +300,9 @@ pub(crate) fn style_name(id: u16) -> Option<&'static str> {
         .map(|(name, _)| name)
 }
 
+/// The rows that show in a list, which a host answers from its own scroll reports.
+pub(crate) const VISIBLE_KEYS: &str = "resource.exactGeometry.visibleKeys";
+
 pub(crate) fn node(id: u8) -> Option<Lower> {
     SUPPORT
         .get(*NODE_RULES.get(id as usize)? as usize)

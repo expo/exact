@@ -864,6 +864,14 @@ class RouteStack: UINavigationController {
 }
 "#] else "typealias RouteStack = UINavigationController\n";
         hooks.route_zoom => [include_str!("../../../swift/RouteZoom.swift")];
+        hooks.shared_elements => [include_str!("../../../motion/SharedElements.swift")];
+        hooks.shared_elements && hooks.images => [r#"
+/// Until it has its own pixels, an image shows those of the one that it shares a name with.
+func lendPixels(_ view: UIView, from source: UIView) {
+  guard let view = view as? SceneImageView, view.displayedImage == nil else { return }
+  view.displayedImage = (source as? SceneImageView)?.displayedImage
+}
+"#];
         route_bar => [include_str!("../../../panes/RouteBar.swift")]
             else "typealias WindowScreen = ClockScreen\n";
         hooks.page_grounds && hooks.appearance => [include_str!("../../../swift/ClockScreen.swift")]
@@ -1124,6 +1132,7 @@ impl super::SwiftHooks {
         sources.swift(self.snap && self.row_recycle && rests, "swift/SwipeRest");
         if self.grouped_rows {
             sources.push(crate::root().join("apple/swift/GroupedLines.swift"));
+            sources.swift(true, "list-placement/GroupedTitle");
             self.delete_rows =
                 self.snap && (dynamic || exact_core_plan::presentation::has_grouped_delete(plan));
             sources.swift(self.delete_rows, "swift/DeleteDismissal");
@@ -1173,7 +1182,7 @@ public func exactUIKitGroupedInsets(
             }
         } else {
             out.push_str(r#"struct GroupedLines {
-  @inline(__always) func apply(_ host: SessionView, _ snapshot: Snapshot, _ touched: Set<UInt32>, _ ancestors: Set<UInt32>) {}
+  @inline(__always) func apply(_ host: SessionView, _ snapshot: Snapshot, _ touched: Set<UInt32>, _ ancestors: Set<UInt32>, _ sites: some Sequence<ExactSceneSite>) {}
   @inline(__always) func retire(_ id: UInt32, _ departing: Bool) {}
 }
 "#);

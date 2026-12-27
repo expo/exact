@@ -45,6 +45,14 @@ pub(crate) fn android_transition(
     })
 }
 
+/// The properties of a gesture that an authored `transition` can time, in the order of their rows.
+const CLOCKED: [Property; 3] = [Property::Translate, Property::Scale, Property::Rotate];
+const CLOCK_COLUMNS: usize = 7;
+pub(crate) type ClockRows = [f64; CLOCKED.len() * CLOCK_COLUMNS];
+/// Curve codes of `CanvasMotion.kt` beside those of [`android_transition`].
+const CLOCK_NONE: i32 = -1;
+const CLOCK_SPRING: i32 = -2;
+
 pub(crate) const STYLE_PROPERTIES: &[Property] = Property::ALL.split_at(5).0;
 
 /// Scroll arbitration bitmask constants shared with `GestureController.kt`.
@@ -103,12 +111,66 @@ impl HybridGestureSession {
                 self.observe_value(node, prop, val);
             }
         }
-        let spring = Transition::new(
+        let _ = self
+            .engine
+            .set_transitions(node, Transitions(vec![Self::spring()]));
+    }
+
+    fn spring() -> Transition {
+        Transition::new(
             TransitionProperty::All,
             0.0,
             TimingFunction::Spring(PlatformFeel::android().spring),
-        );
-        let _ = self.engine.set_transitions(node, Transitions(vec![spring]));
+        )
+    }
+
+    /// Set how a node with a gesture reaches the values that the app writes. Each row holds the
+    /// curve, duration, delay and parameters of one property. A property without a transition of
+    /// its own keeps the gesture's spring. Without `rows` every change is immediate.
+    pub fn set_clocks(&mut self, node: u64, rows: Option<&ClockRows>, now: f64) -> bool {
+        let mut list = Transitions::NONE;
+        let mut ended = Vec::new();
+        if let Some(rows) = rows {
+            // The last row that covers a property governs it.
+            list.0.push(Self::spring());
+            for (&property, row) in CLOCKED.iter().zip(rows.chunks_exact(CLOCK_COLUMNS)) {
+                let [curve, duration, delay, parameters @ ..] = row else {
+                    return false;
+                };
+                let named = TransitionProperty::Property(property);
+                list.0.push(match *curve as i32 {
+                    CLOCK_SPRING => continue,
+                    CLOCK_NONE => {
+                        ended.push(property);
+                        Transition {
+                            property: named,
+                            ..Transition::INITIAL
+                        }
+                    }
+                    curve => {
+                        let parameters = parameters.try_into().expect("four parameters");
+                        match android_transition(named, curve, *duration, *delay, parameters) {
+                            Some(row) => row,
+                            None => return false,
+                        }
+                    }
+                });
+            }
+        }
+        if now > self.engine.now() && self.engine.advance(now).is_err()
+            || self.engine.set_transitions(node, list).is_err()
+        {
+            return false;
+        }
+        // `none` also ends a transition on its way to an unchanged value. A finger keeps its hold.
+        ended.into_iter().all(|property| self.land(node, property))
+    }
+
+    /// End a running transition at its value. Leave a property under a finger alone.
+    fn land(&mut self, node: u64, property: Property) -> bool {
+        !self.engine.is_active(node, property)
+            || (self.engine.target(node, property))
+                .is_none_or(|value| self.engine.snap(node, property, value).is_ok())
     }
 
     /// Registers a Contract `gesture="..."` DSL on `node` and returns the primary `GestureId` (`0` on error).
@@ -239,8 +301,10 @@ impl HybridGestureSession {
             return;
         };
         let timeline = follow.source.map_or(NamedTimeline::Inactive, |source| {
-            // A source whose gesture is off stands at rest.
-            self.seed_node(source);
+            // A source whose gesture is off stands at rest. One that is on keeps its transitions.
+            if self.engine.value(source, Property::Translate).is_none() {
+                self.seed_node(source);
+            }
             self.engine
                 .set_drag_timeline(source, Some(follow.horizontal));
             NamedTimeline::Source(source)
@@ -351,6 +415,12 @@ impl HybridGestureSession {
         if now_s > self.engine.now() {
             let _ = self.engine.advance(now_s);
             let _ = self.engine.frame();
+        }
+        // System animations are off. That ends what already runs, except under a finger.
+        if self.engine.is_still() {
+            for &property in STYLE_PROPERTIES {
+                self.land(node, property);
+            }
         }
         // A move of the finger takes no time, so no frame seeks its followers.
         #[cfg(any(test, exact_android_drag_timelines))]
