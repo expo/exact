@@ -50,9 +50,10 @@ function look() {
 
 async function frame(now) {
   raf=0;
+  wasm.clock(session,now);
+  if(!lost&&wasm.early(session))return look();
   busy=true;
   while(lost)await recover();
-  wasm.clock(session,now);
   const [width,height]=size;
   if(canvas.width===width&&canvas.height===height)await run(DRAW_AND_PRESENT);
   else{

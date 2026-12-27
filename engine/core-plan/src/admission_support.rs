@@ -55,10 +55,10 @@ pub fn require_supported<const SELECT: u32>(admission: &Admission) -> Result<(),
 pub(super) fn inspect_selected<const DATA: bool, const SELECT: u32, const DOCUMENT: bool>(
     input: exact_plan::input::PlanView<'_>,
     lookup: impl Fn(&str) -> Option<Lower>,
-    host: AdmissionHost,
+    host: impl FnOnce(Links) -> AdmissionHost,
     scan: &mut code::Scan,
     links: Links,
-    mut site: impl FnMut(AdmissionSite, &str),
+    site: impl FnMut(AdmissionSite, &str),
 ) -> Result<Admission, String> {
     let p = (links.decoder.validate)(input, links.admits_pages::<SELECT>())
         .map_err(|e| format!("invalid format-7 plan: {e}"))?;
@@ -68,12 +68,10 @@ pub(super) fn inspect_selected<const DATA: bool, const SELECT: u32, const DOCUME
         return Err("kernel schema digest differs; recompile the plan".into());
     }
     theme::in_batch(&links, p, || {
-        let mut admission = inspection::inspect_rows::<DATA, SELECT, DOCUMENT>(
-            p, lookup, host, scan, links, &mut site,
-        )?;
-        if !DOCUMENT && regions::LIVE_OPTIONS {
-            regions::check_options(p, host, &mut admission, &mut site);
-        }
+        let admission =
+            inspection::inspect_rows::<DATA, SELECT, DOCUMENT>(p, lookup, host, scan, links, site)?;
+        #[cfg(any(exact_update_kinds, not(exact_core_product)))]
+        let mut admission = admission;
         #[cfg(exact_update_kinds)]
         if let Some(own) = links.decoder.kinds {
             kinds::refuse_others(p, own, &mut admission);

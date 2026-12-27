@@ -21,6 +21,36 @@ fn standalone_reminders_and_badges_link_only_the_calls_they_make() {
     });
 }
 
+#[test]
+fn only_an_app_with_a_reminder_path_links_the_tap() {
+    let route = root().join("modules/packages/notifications/tests/route");
+    let app = tempfile::tempdir().unwrap();
+    fs::copy(route.join("app.json"), app.path().join("app.json")).unwrap();
+    let entry = app.path().join("app.contract");
+    let source = fs::read_to_string(route.join("app.contract")).unwrap();
+    let plain = source.replace(r#", tapUrl=path("batch", id)"#, "");
+    assert_ne!(source, plain);
+    for (source, launch, expected) in [
+        (
+            &source,
+            "",
+            &["ReminderTap.swift", "ReminderLaunch.swift"][..],
+        ),
+        // The launch method of `ModuleLaunch.swift` sets the delegate.
+        (&source, "run", &["ReminderTap.swift"]),
+        (&plain, "", &[]),
+    ] {
+        fs::write(&entry, source).unwrap();
+        let plan = contract::compile_path(&entry).unwrap();
+        let mut packages = ios(&plan, app.path()).unwrap();
+        packages.launch = launch.into();
+        let mut sources = Vec::new();
+        packages.link_notifications(true, &mut String::new(), &mut sources);
+        let names: Vec<_> = sources.iter().filter_map(|p| p.file_name()).collect();
+        assert_eq!(names, expected);
+    }
+}
+
 /// Exercise each provider alone and in combination on the hosts that support it.
 fn check_reminder_providers(check: impl Fn(&str, &Packages)) {
     let schedule = r#"scheduleLocal(id="review", title="Read", body="Chapter 3", at=due, requestPermission=true)"#;

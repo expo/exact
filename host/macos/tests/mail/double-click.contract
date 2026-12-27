@@ -44,6 +44,8 @@ component App:
         text "Keep" testId="keepTitle"
         input type="checkbox" checked=keep change=setKeep
       button "Off" press=mark("x") dblclick=mark("X") disabled=true testId="off"
+      button aria-label="Disabled" disabled=true press=mark("x") width=120 height=24:
+        box width=100 height=18 pointerdown=mark("h") dblclick=mark("H") testId="child"
       button "Lock" press=lock dblclick=mark("K") disabled=locked testId="lock"
       view width=200 height=20 dblclick=mark("a") testId="around":
         text "Read that" width=200 height=20 user-select="text" testId="within"

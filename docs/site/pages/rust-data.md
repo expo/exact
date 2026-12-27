@@ -142,6 +142,8 @@ Commit `rust/answers.json`. Run the tool again after you change the crate, its n
 
 Live queries suit data that depends on what the person does. They run in `exact test`, in a session you open with `exact open`, on Linux and in standalone macOS and iOS apps.
 
+On Linux the app can also have [canvases that its own Rust draws](../../@main/contract/reference/docs/recipes/gpu-module.md#build-for-linux).
+
 ```contract
 type Article = {
   id: number,

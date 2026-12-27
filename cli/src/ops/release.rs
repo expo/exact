@@ -24,7 +24,7 @@ pub use store::publish;
 
 use super::check_admit::{self as admit, check_source_fix, source_finding};
 use exact_apple_stamp::classify::{
-    classify_with_manifest, ClassifyRequest, DevelopmentHost, NativeReason,
+    self, classify_with_manifest, ClassifyRequest, DevelopmentHost, NativeReason,
 };
 use exact_apple_stamp::host_manifest::{HostPackManifest, HostPartPin, HOST_MANIFEST_REL_PATH};
 use exact_apple_stamp::plist::{self, info_keys, BundleOverrides};
@@ -206,6 +206,18 @@ pub(super) fn check_host_pack(request: &Request, app: &Path, pack: &str) -> Vec<
     }
 }
 
+/// Links the whole app from the checkout.
+fn link_whole(request: &Request) -> Outcome {
+    exact_apple_tool::build::actor::link(request).unwrap_or_else(|err| {
+        if let exact_apple_tool::Failure::Internal(log) = &err {
+            if let Some(d) = crate::module_error(&request.cwd, log, &request.argv) {
+                return Outcome::refused(vec![d]);
+            }
+        }
+        err.outcome_of(request.argv.clone())
+    })
+}
+
 fn build_ios(
     request: &Request,
     profile: DistributionProfile,
@@ -357,6 +369,13 @@ fn build_ios(
             return Outcome::refused(checked.findings);
         }
         let (id, reasons) = (ids::BUILD_STAMP_REFUSED, &classification.native_reasons);
+        let own = cfg!(target_os = "macos")
+            && profile == DistributionProfile::Direct
+            && request.string("host-pack").is_none()
+            && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_none();
+        if own && classify::standalone_sdk(request.string("sdk"), unsigned).is_ok() {
+            return link_whole(request);
+        }
         let refusal = pack_refusal(id, reasons, &request.cwd, sdk.as_str());
         let lost = "No iOS development bundle was stamped.";
         return Outcome::refused(vec![refusal.lost(lost)]);
@@ -559,6 +578,10 @@ fn build_admitted(request: &Request) -> Outcome {
         return usage(reason);
     }
     let host_str = request.host.unwrap_or("web");
+    let out = request.string("out").unwrap_or_default();
+    if let Some(dir) = out.strip_suffix(".apk").or(out.strip_suffix(".ipa")) {
+        return usage(format!("--out names a folder. Write `--out {dir}`."));
+    }
     if request.flag("link-resources")
         && (host_str != "android" || request.string("host-pack").is_none())
     {
@@ -607,14 +630,7 @@ fn build_admitted(request: &Request) -> Outcome {
                     }
                 }
             } else {
-                exact_apple_tool::build::actor::link(request).unwrap_or_else(|err| {
-                    if let exact_apple_tool::Failure::Internal(log) = &err {
-                        if let Some(d) = crate::module_error(&request.cwd, log, &request.argv) {
-                            return Outcome::refused(vec![d]);
-                        }
-                    }
-                    err.outcome_of(request.argv.clone())
-                })
+                link_whole(request)
             };
             result.findings.extend(checked.findings);
             if let (true, Some(m)) = (result.result.is_object(), packages) {

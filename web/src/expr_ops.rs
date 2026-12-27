@@ -196,7 +196,7 @@ pub(super) fn lower_ops(
         let state = || {
             slots(plan)
                 .binary_search(&id)
-                .map_err(|_| "unreached state")
+                .map_err(|_| crate::bindings::missing::why(plan, id, code))
         };
         let unlowered = || format!("resource {:?} lowering", i.op);
         let frame = scope.frame(i.args[0]);
@@ -326,7 +326,7 @@ pub(super) fn lower_ops(
                         locals.len(),
                         callbacks.last().map(|c| c.0),
                     ) {
-                        let selected = printer::load_slot(plan, scope, slot, false)?;
+                        let selected = printer::load_slot(plan, scope, code, slot, false)?;
                         let mut count = printer::membership_count(&source.js, &selected.js, budget);
                         if counted {
                             *traps = true;
@@ -384,7 +384,9 @@ pub(super) fn lower_ops(
                 Opcode::LoadSlot if plan.router.is_some_and(|r| r.0 == id) => {
                     Some(entry("nav".into(), false))
                 }
-                Opcode::LoadSlot => Some(printer::load_slot(plan, scope, id, format_numbers)?),
+                Opcode::LoadSlot => {
+                    Some(printer::load_slot(plan, scope, code, id, format_numbers)?)
+                }
                 Opcode::LoadDerive
                     if scope.visit.is_some() && plan.derives[id as usize].owner.is_some() =>
                 {
@@ -1032,15 +1034,18 @@ pub(super) fn lower_ops(
                     } else if exact_plan_analysis::page::skips_command(plan, ops, at, "web") {
                         // The branch that makes the call never runs on the web.
                     } else if command.starts_with(exact_plan::SELECTION_THEN)
+                        || command.starts_with(exact_plan::REVEAL_THEN)
                         || command.starts_with(exact_plan::MOTION_THEN)
                     {
                         let action = plan.result_action(command).ok_or("the action of `then=`")?;
                         if scope.results.contains(&action.0) {
-                            let fix = choose(
-                                command.starts_with(exact_plan::MOTION_THEN),
-                                "Use `keyframes` with `infinite` for a motion that repeats.",
-                                "Call `setSelectionRange` from an event of the field, such as `compositionend`.",
-                            );
+                            let fix = if command.starts_with(exact_plan::MOTION_THEN) {
+                                "Use `keyframes` with `infinite` for a motion that repeats."
+                            } else if command.starts_with(exact_plan::REVEAL_THEN) {
+                                "Start the next `scrollIntoView` from a `task` whose `key` this action changes."
+                            } else {
+                                "Call `setSelectionRange` from an event of the field, such as `compositionend`."
+                            };
                             return Err(format!("The action that `then=` names cannot make the same call again. {fix}"));
                         }
                         let mut own = scope.for_another_action();
