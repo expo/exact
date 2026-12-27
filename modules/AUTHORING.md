@@ -756,10 +756,12 @@ compared with every call. They take effect in the order in which the page sends
 them.
 
 `writeInput` fails if no `start` gave the program an input of that name, if the
-input has ended, or if the program has. Closing the resource frees a write that
-waits. So does cancelling the write, but the program can have a part of the text
-by then. Two programs that run at the same time need two names. A mutation with
-`parallel`, as above, lets each write finish when the page sends the next one.
+input has ended, or if the program has. When a write finds that the program
+closed its input, waiting writes fail and new writes and closes fail at once.
+Closing the resource or cancelling a write frees a blocked writer. The program
+may already have read part of the text. Two programs that run at the same time
+need two names. A mutation with `parallel`, as above, lets each write finish
+when the page sends the next one.
 
 The program has no terminal, and some programs then hold their output back until
 they end. Other hosts refuse the module by name. On macOS, start the program from Swift in a module of your own, with
@@ -1975,10 +1977,12 @@ Stop long work when `context.cancelled()` answers `true`. An `Err` or a panic
 fails the call with the message `native provider declined the request` on iOS and macOS and
 `Android module operation failed` on Android. On Linux and Windows the
 message is the text of the `Err`, or `provider panicked`. The text of a
-panic goes to the standard error on iOS, macOS, Linux and Windows and to the
-log on Android, under the tag `Exact`. That log does not have the panic’s
-line. To log it, set a panic hook in the provider. After a panic, the
-module’s later calls in that session fail too. Save files under
+panic goes to standard error on iOS, macOS, Linux and Windows. On Android,
+the host logs a panic that retires the provider under the tag `Exact`. To
+include the line, set a panic hook in the provider. A panic that escapes
+the operation retires the provider, so the module’s remaining calls in that
+session fail too. A panic inside `context.later` fails only that call.
+Save files under
 `context.data_dir()`, which belongs to this module of this app. Create the
 directory first. On Windows, `context.app_window()` is the app’s window, for
 [a dialog that needs an owner](https://exact.expo.dev/docs/platforms/windows#open-a-dialog-over-the-apps-window).
@@ -2108,8 +2112,8 @@ answer of the call. Share what it needs of the provider with an `Arc`, as `rows`
 here. When the call is cancelled or the session ends, `cancelled()` answers
 `true` and the page no longer gets the answer. A panic in the work fails that
 call alone. On iOS, macOS and Android the work runs before `later` returns, so
-the module's next call still waits for it. A function that opens a stream has a
-`Sender` in its place.
+the module's next call still waits for it. A function that opens a stream
+cannot use `context.later`. Send values through its `Sender` instead.
 
 ### Send a stream from Rust
 
