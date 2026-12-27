@@ -13,6 +13,7 @@ import android.view.MotionEvent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import java.lang.reflect.Proxy
+import kotlin.math.abs
 
 private const val PAGE = 1
 private const val NOTE = 2
@@ -448,6 +449,84 @@ private fun Reader.accents() {
     expect("the handle was at the letter", "x")
 }
 
+/** Draw [count] frames of 16 ms, or fewer when the canvas asks for no more. */
+private fun Reader.frames(count: Int): Int {
+    val asked = canvas.javaClass.getField("frameForTest")
+    val clock = Class.forName("android.os.SystemClock")
+    for (at in 0 until count) {
+        val frame = asked.get(canvas) as Runnable? ?: return at
+        asked.set(canvas, null)
+        val now = clock.getMethod("uptimeMillis").invoke(null) as Long
+        clock.getMethod("setUptimeMillisForTest", Long::class.java).invoke(null, now + 16)
+        frame.run()
+    }
+    return count
+}
+
+/** A finger that rests at the edge of the page scrolls it, and the end of the selection stays under the finger. */
+private fun Reader.pastTheEdge() {
+    val page = scene.nodes.getValue(PAGE)
+    // One line of 20 letters to each 20 pixels.
+    val text = (0 until 80).joinToString("") { "line %03d of the text ".format(it).takeLast(20) }
+    scene.nodes.getValue(NOTE).height = 1600f
+    write(text)
+    fun under(x: Int, y: Int) = (page.scrollY + y - 100).toInt() / 20 * 20 + (x - 20) / 10
+    fun grabEnd(x: Int, y: Int) {
+        menuAt()
+        down(x, y)
+    }
+    hold(60)
+    val start = scene.selection!!.range!!.start
+    val end = scene.selection!!.range!!.end
+    grabEnd(20 + end * 10 + 5, 130)
+    move(105, 400)
+    requireHybridEquals(0, frames(5), "a finger away from the edges")
+    move(115, 699)
+    requireHybridEquals(30, frames(30), "a finger that rests at the bottom")
+    check(page.scrollY > 200f) { "the page went only to ${page.scrollY}" }
+    val reached = scene.selection!!.range!!.end
+    check(reached > 700 / 20 * 20) { "the end is still on the first screen, at $reached" }
+    check(abs(reached - under(110, 690)) <= 21) { "the end at $reached left the finger at ${under(110, 690)}" }
+    val stopped = page.scrollY
+    up(115, 699)
+    requireHybridEquals(0, frames(5), "a lift")
+    requireHybridEquals(stopped, page.scrollY, "the page rests after the lift")
+    choose(android.R.id.copy)
+    requireHybridEquals(text.substring(start, reached), copied, "the text of both screens")
+
+    // Hold the start and go back over the top.
+    hold(60, 300)
+    val anchor = scene.selection!!.range!!.end
+    menuAt()
+    down(20 + scene.selection!!.range!!.start % 20 * 10 - 5, 320)
+    move(60, 1)
+    check(frames(400) < 400) { "the scroll goes on at the top of the page" }
+    requireHybridEquals(0f, page.scrollY, "the top of the page")
+    up(60, 1)
+    check(scene.selection!!.range!!.start < 20) { "the start is at ${scene.selection!!.range!!.start}" }
+    requireHybridEquals(anchor, scene.selection!!.range!!.end, "the end stays")
+
+    // The bottom of the page and a touch that the system takes end it too.
+    menuAt()
+    hold(60, 300)
+    down(300, 60)
+    up(300, 60)
+    down(60, 300)
+    rest()
+    move(100, 699)
+    check(frames(3) == 3)
+    touch(MotionEvent.ACTION_CANCEL, 100, 699)
+    requireHybridEquals(0, frames(3), "a touch that the system took")
+    hold(60, 300)
+    down(300, 60)
+    up(300, 60)
+    down(60, 300)
+    rest()
+    move(100, 699)
+    check(frames(400) < 400) { "the scroll goes on at the bottom of the page" }
+    requireHybridEquals(page.maxScrollY, page.scrollY, "the bottom of the page")
+}
+
 /** The scene uses the node of a text that is gone for another text. */
 private fun Reader.recycled() {
     check(step(NEXT, CHARACTER, extend = false))
@@ -553,6 +632,7 @@ internal fun testTextSelection(create: (SceneState) -> SelectionDesk, playStyle:
     reader { layered(shaped = false) }
     reader { screenReader() }
     reader { recycled() }
+    reader { pastTheEdge() }
     reader {
         hold(140)
         expect("a long press on a word", "note")

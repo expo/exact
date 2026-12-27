@@ -22,6 +22,7 @@ import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
+import android.view.animation.AnimationUtils
 import android.widget.Magnifier
 import android.widget.TextView
 import android.window.OnBackInvokedCallback
@@ -97,6 +98,10 @@ open class SelectionOwner : SliderOwner() {
 /** What a selection of [node] can hold: its text, or the text of its runs. */
 internal fun SceneState.selectableText(node: SceneNode): String =
     if (INLINE_PARAGRAPHS) paragraphText(node, accessible = false) else node.text
+
+/** How near a page's edge a held end scrolls it, in dp, and how fast at the edge, in dp a second, as a held row does. */
+private const val EDGE_BAND = 32f
+private const val EDGE_SPEED = 720f
 
 /** The lines of a text as the canvas shows them, in pixels. */
 internal interface ShownLines {
@@ -298,6 +303,10 @@ internal class TextSelection(
     private var finger = down?.getPointerId(0) ?: 0
     private var byX = 0f
     private var byY = 0f
+    private var fingerX = 0f
+    private var fingerY = 0f
+    private val edge = EdgeScroll()
+    val scrolls get() = edge.moves
     var dragging = false
         private set
     private var pressed = false
@@ -549,8 +558,17 @@ internal class TextSelection(
         val index = event.findPointerIndex(finger)
         val range = range ?: return
         if (action != MotionEvent.ACTION_MOVE || index < 0 || handle == null && glass == null && !moved(event)) return
-        val x = event.getX(index) + byX
-        val y = event.getY(index) + byY
+        fingerX = event.getX(index)
+        fingerY = event.getY(index)
+        follow()
+        edge.watch()
+    }
+
+    /** Take the held end to the finger. */
+    private fun follow() {
+        val range = range ?: return
+        val x = fingerX + byX
+        val y = fingerY + byY
         if (!live()) return
         val at = if (TEXT_GROUPS && document != null) {
             var nearest = Float.POSITIVE_INFINITY
@@ -589,8 +607,77 @@ internal class TextSelection(
         }
     }
 
+    /** Scrolls the page while the finger rests near its top or bottom, also when it does not move. */
+    private inner class EdgeScroll : Runnable {
+        private val at = FieldPlacement()
+        private var moving: SceneNode? = null
+        val moves get() = moving != null
+        private var last = 0L
+        private var waits = false
+
+        fun watch() {
+            if (waits || pull() == null) return
+            last = AnimationUtils.currentAnimationTimeMillis()
+            askFrame()
+        }
+
+        private fun askFrame() {
+            waits = true
+            canvas.postOnAnimation(this)
+        }
+
+        /** The innermost page that can still scroll toward the finger, and its speed in dp a second. */
+        private fun pull(): Pair<SceneNode, Float>? {
+            val y = fingerY / density
+            var page = scene.nodes[node.parentId]
+            while (page != null) {
+                if (page.isScrollable && page.canScrollY &&
+                    at.resolve(scene, page, canvas.renderRootOverride, density, canvas::gestureTransform)
+                ) {
+                    val top = at.y + at.top * at.scaleY
+                    val bottom = at.y + at.bottom * at.scaleY
+                    val band = minOf(EDGE_BAND, (bottom - top) * 0.4f)
+                    val up = top + band - y
+                    val down = y - (bottom - band)
+                    val near = (maxOf(up, down) / band).coerceAtMost(1f)
+                    val speed = EDGE_SPEED * (0.25f + 0.75f * near * near)
+                    if (up > 0f && page.scrollY > scene.scrollStart(page, false)) return page to -speed
+                    if (down > 0f && page.scrollY < scene.scrollLimit(page, false)) return page to speed
+                }
+                if (page.id == canvas.renderRootOverride) return null
+                page = scene.nodes[page.parentId]
+            }
+            return null
+        }
+
+        override fun run() {
+            waits = false
+            val (page, speed) = (if (dragging && live()) pull() else null) ?: return stop()
+            if (moving !== page) stop()
+            moving = page
+            val now = AnimationUtils.currentAnimationTimeMillis()
+            // A late frame does not jump over lines.
+            val by = speed * minOf(now - last, 32L) / 1000f
+            last = now
+            val to = (page.scrollY + by).coerceIn(scene.scrollStart(page, false), scene.scrollLimit(page, false))
+            canvas.moveAlong(page, false, to)
+            follow()
+            canvas.invalidate()
+            askFrame()
+        }
+
+        fun stop() {
+            canvas.removeCallbacks(this)
+            waits = false
+            if (!moves) return
+            moving = null
+            canvas.endMove()
+        }
+    }
+
     private fun lift() {
         dragging = false
+        edge.stop()
         handle = null
         glass?.dismiss()
         glass = null
@@ -649,6 +736,7 @@ internal class TextSelection(
     fun clear() {
         if (scene.selection === this) scene.selection = null
         dragging = false
+        edge.stop()
         glass?.dismiss()
         val shown = menu
         menu = null
@@ -738,6 +826,8 @@ internal fun SceneState.leaveSelection(canvas: ExactCanvasView, x: Float, y: Flo
 internal fun SceneState.drawHighlight(canvas: ExactCanvasView, target: Canvas, node: SceneNode, shaped: Boolean) {
     selection?.let { if (it.on(canvas)) it.highlight(target, node, shaped) }
 }
+
+internal val SceneState.selectionScrolls get() = selection?.scrolls == true
 
 internal fun SceneState.drawHandles(canvas: ExactCanvasView, target: Canvas) {
     selection?.let { if (it.on(canvas)) it.drawHandles(target) }

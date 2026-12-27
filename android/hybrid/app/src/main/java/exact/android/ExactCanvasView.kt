@@ -173,7 +173,7 @@ class ExactCanvasView(
             BOUND_DASHES && vectors.moves || SWIPE_ROWS && swipes?.rowCloses == true
     private var lastGesturesVersion: Int = -1
     internal inline val wheeling get() = CANVAS_SCROLL && wheelEnd != null
-    internal val isScrolling get() = dragging || flinging || wheeling || gestures.isReorderAutoScrolling()
+    internal val isScrolling get() = dragging || flinging || wheeling || gestures.isReorderAutoScrolling() || scene.selectionScrolls
 
     // Give the ripple its own display list so its frames can reuse the recorded scene.
     private val rippleLayer = object : View(context) {
@@ -464,7 +464,7 @@ class ExactCanvasView(
         reports.flush(renderRootOverride, !isScrolling, capturedScroll)
     }
 
-    private fun moveAlong(node: SceneNode, across: Boolean, offset: Float) {
+    internal fun moveAlong(node: SceneNode, across: Boolean, offset: Float) {
         val report = if (across) node.moveScroll(offset, node.scrollY) else node.moveScroll(node.scrollX, offset)
         scrolledLocally(node)
         if (report) reports.moved(node)
@@ -474,6 +474,11 @@ class ExactCanvasView(
     internal fun scrollRows(node: SceneNode, y: Float) {
         moveAlong(node, false, y.coerceAtMost(scene.scrollLimit(node, false)))
         reports.flush(renderRootOverride, captured = capturedScroll)
+    }
+
+    internal fun endMove() {
+        reports.flush(renderRootOverride)
+        reports.end()
     }
 
     internal fun scrollByWheel(event: MotionEvent, nativeFirst: Boolean): Boolean {
