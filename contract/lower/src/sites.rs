@@ -102,6 +102,18 @@ pub struct Backdrop {
     pub painted_panel: bool,
 }
 
+// UIKit selects a panel if either scheme has visible paint. A computed
+// colour can select a panel even when its value is unknown at check time.
+fn panel_background(value: &Expr) -> bool {
+    crate::shorthands::literals(value).is_none_or(|choices| {
+        choices.into_iter().any(|(text, _)| {
+            exact_kernel_style::StyleValue::Text(text.into())
+                .color_value(StyleId::BackgroundColor)
+                .is_ok_and(|c| c.resolve(false).a() != 0 || c.resolve(true).a() != 0)
+        })
+    })
+}
+
 impl Backdrop {
     pub(crate) fn of(attrs: &[contract_syntax::Attr]) -> Option<Self> {
         use contract_syntax::Expr;
@@ -120,12 +132,10 @@ impl Backdrop {
             alert: last("role")
                 .is_some_and(|a| matches!(&a.value, Expr::Str(role, _) if role == "alertdialog")),
             popover: last("popover").is_some(),
-            painted_panel: last("background-color").is_some_and(|a| match &a.value {
-                Expr::Str(s, _) => matches!(exact_color::parse(s), Some(exact_color::Parsed::Legacy(c, _)) if c.a > 0.),
-                _ => false,
-            })
+            painted_panel: last("background-color").is_some_and(|a| panel_background(&a.value))
                 && last("navigationDetent").is_none()
-                && last("navigationGrabber").is_none_or(|a| matches!(&a.value, Expr::Str(s, _) if s == "auto")),
+                && last("navigationGrabber")
+                    .is_none_or(|a| matches!(&a.value, Expr::Str(s, _) if s == "auto")),
         })
     }
 }

@@ -571,6 +571,39 @@ fn a_native_backdrop_takes_the_colours_that_the_host_reads() {
 }
 
 #[test]
+fn ios_notes_system_dimming_only_for_unpainted_backgrounds() {
+    for (background, sheet) in [
+        (r#""surface""#, false),
+        (r##""light-dark(#0000, #111)""##, false),
+        (r##"(dark ? "#111" : "#fff")"##, false),
+        (r#""clear""#, true),
+        (r##"(dark ? "#0000" : "clear")"##, true),
+        (r##""light-dark(transparent, #0000)""##, true),
+    ] {
+        let source = format!(
+            r##"theme:
+  surface="light-dark(#fff, #111)"
+  clear="transparent"
+component App:
+  state dark = false
+  view:
+    dialog aria-label="Editor" background-color={background}:
+      ::backdrop:
+        background-color="#0006"
+      text "Draft"
+"##
+        );
+        let (_, map) =
+            contract::compile_path_source_mapped("app.contract".as_ref(), &source).unwrap();
+        assert_eq!(
+            map.backdrop_notes("ios").len(),
+            usize::from(sheet),
+            "{background}"
+        );
+    }
+}
+
+#[test]
 fn each_backdrop_block_has_at_most_one_note() {
     let path = std::path::Path::new("app.contract");
     let notes = |attrs: &str, rows: &str, host: &str| {
