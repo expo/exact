@@ -39,6 +39,15 @@ fn pointer_records_refuse_invalid_edges_and_coordinates() {
         (PointerDown, "3,4,5,6,0,0,0"),
         (PointerUp, "3,4,5,6,0,1,0"),
         (PointerMove, "NaN,4,5,6,0,1,0"),
+        (PointerDown, "3,4,5,6,0,1,0;1,0"),
+        (PointerMove, "3,4,5,6,0,1,0;NaN,2"),
+        (PointerMove, "3,4,5,6,0,1,0;1,1e80"),
+        (PointerMove, "3,4,5,6,0,1,112;0,1"),
+        (Contextmenu, "3,4,5,6,0,2,0;0,0"),
+        (PointerDown, "3,4,5,6,0,1,0!7"),
+        (Contextmenu, "3,4,5,6,0,2,0!7"),
+        (PointerUp, "3,4,5,6,0,0,0!-7"),
+        (PointerUp, "3,4,5,6,0,0,0!7;1,1"),
         (PointerMove, "3,4,5,6,1.5,1,0"),
         (PointerMove, "3,4,5,6,0,2,0"),
         (Contextmenu, "3,4,5,6,0,0,0"),
@@ -73,6 +82,7 @@ fn pointer_records_refuse_invalid_edges_and_coordinates() {
     let character = Value::record(vec![Value::Number(2.), Value::Number(3.)]);
     for (payload, record) in [
         ("3,4,5,6,0,2,1", click("mouse", 2., 2., 1, None)),
+        ("3,4,5,6,0,2,96", click("pen", 2., 2., 96, None)),
         ("3,4,5,6,0,1,2", click("mouse", 0., 1., 2, None)),
         ("3,4,5,6,0,0,17", click("touch", -1., 0., 17, None)),
         ("3,4,5,6,0,0,32", click("pen", -1., 0., 32, None)),

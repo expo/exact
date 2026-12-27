@@ -100,7 +100,8 @@ thread after the first frame, without opening the output. A hit whose
 file or output is not ready plays as soon as it is, or is dropped once
 it is more than 100 ms late.
 
-A record carries `at` in milliseconds of device uptime. The player reads
+A record carries `at` in milliseconds on the session's clock, which counts
+the time asleep. Audio host times do not, so the player adds it. It reads
 which frame a node renders and when it is heard, and schedules the
 buffer on the frame that is heard at `at`. It passes no host time,
 because one before the node's first frame aborts the app. The varispeed

@@ -588,7 +588,11 @@ impl Report<'_> {
         if kind.is_svg_element() {
             return;
         }
-        if !NODES.contains(&kind) {
+        #[cfg(feature = "surfaces")]
+        let canvas = kind == NodeType::Canvas && node.surface.is_some();
+        #[cfg(not(feature = "surfaces"))]
+        let canvas = false;
+        if !canvas && !NODES.contains(&kind) {
             let name = kind.name();
             return self.refuse(format!("Windows does not show `{name}` yet."), Some(site));
         }
@@ -652,6 +656,18 @@ impl Report<'_> {
         for index in node.bindings.iter() {
             let binding = self.plan.binding(index);
             let site = AdmissionSite::NodeBinding(id, index);
+            if canvas && binding.is_style(StyleId::TouchAction) {
+                let value = exact_core_plan::literal_value(self.plan, &binding);
+                if !matches!(
+                    value.as_ref().and_then(|v| v.as_str()),
+                    Some("auto" | "none" | "pan-x" | "pan-y")
+                ) {
+                    let why =
+                        "Use auto, none, pan-x or pan-y as a literal touch-action on a canvas.";
+                    self.refuse(why.into(), Some(site));
+                }
+                continue;
+            }
             if binding.kind == BindingKind::Style && binding.id == StyleId::Fit as u16 {
                 if !exact_core_plan::shrinks_one_line(self.plan, id, &binding, leaf) {
                     self.refuse(FIT.into(), Some(site));
@@ -968,6 +984,16 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             .collect(),
         hints,
     };
+    #[cfg(feature = "surfaces")]
+    for row in plan.surfaces.iter() {
+        let name = plan.str(row.name);
+        if !app.surfaces.iter().any(|s| s == name) {
+            report.refuse(
+                format!("Name the Rust type of surface {name:?} under surfaces in app.json."),
+                None,
+            );
+        }
+    }
     let status = plan_uses_menu_placement(plan, "status");
     let leaf = exact_core_plan::leaf_test(plan);
     for (index, node) in plan.nodes.iter().enumerate() {
@@ -1072,7 +1098,12 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                 format!("Windows does not run `{action}` when a command names it in `then=` yet."),
                 None,
             );
-        } else if !COMMANDS.contains(&(name, arity)) {
+        } else if !COMMANDS.contains(&(name, arity))
+            && !(cfg!(feature = "surfaces")
+                && name == "postMessage"
+                && arity == 2
+                && !plan.surfaces.is_empty())
+        {
             let known = COMMANDS.iter().any(|(command, _)| *command == name);
             let message = match known {
                 true => format!("Windows does not run `{name}` with these arguments yet."),
@@ -1089,6 +1120,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     for resource in &plan.resources {
         let name = plan.str(resource.source);
         if exact_plan::host_owned_source(name)
+            && !(cfg!(feature = "surfaces") && name == "exactSurface" && !plan.surfaces.is_empty())
             && !["exactTime", "exactPage", "exactViewport"].contains(&name)
         {
             let mut message = format!("Windows does not supply `{name}()` yet.");
@@ -1236,7 +1268,13 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     let controls = report.controls;
     // The plain program has no reader for font files.
     let fonts = !plan.faces.is_empty();
-    let page = !plan.fetches.is_empty() || fields || art || controls || frames || fonts;
+    let page = (cfg!(feature = "surfaces") && !plan.surfaces.is_empty())
+        || !plan.fetches.is_empty()
+        || fields
+        || art
+        || controls
+        || frames
+        || fonts;
     #[cfg(feature = "modules")]
     let page = page || !plan.modules.is_empty();
     let translated = plan.locales.len() > 1 && (!plan.texts.is_empty() || plan.format.is_some());
@@ -1244,7 +1282,9 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     if plain && supported(bare.admit_selected::<false>(plan)).is_ok() {
         return Ok(Runner::Plain);
     }
-    let links = exact_core_link::dynamic_desktop(StyleColumn::Neutral).with_clipboard_writer(true);
+    let links = exact_core_link::dynamic_desktop(StyleColumn::Neutral)
+        .with_clipboard_writer(true)
+        .with_surface_errors(cfg!(feature = "surfaces") && !plan.surfaces.is_empty());
     match supported(links.admit_selected::<true>(plan)) {
         Ok(()) if exact_linux_api::sockets(&app.streams) => Ok(Runner::Sockets),
         Ok(()) if !app.streams.is_empty() => Ok(Runner::Streams),
