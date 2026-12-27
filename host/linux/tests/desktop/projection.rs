@@ -6,12 +6,12 @@ mod pickers;
 
 #[path = "captions.rs"]
 mod captions;
-#[path = "fitting.rs"]
-mod fitting;
 #[path = "composition.rs"]
 mod composition;
 #[path = "dials.rs"]
 mod dials;
+#[path = "fitting.rs"]
+mod fitting;
 #[path = "gestures.rs"]
 mod gestures;
 #[path = "ground_fills.rs"]
