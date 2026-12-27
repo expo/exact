@@ -996,13 +996,18 @@ component App:
     let entry = "use Places from \"./places.contract\"\ncomponent App:\n  view:\n    Places()\n";
     for target in ["ios", "macos", "android"] {
         let said = refusal(entry, target);
-        let errors: Vec<serde_json::Value> = serde_json::from_str(&said).unwrap();
+        let errors = contract::CompileSession::new()
+            .check_target(&path, Some(target), &mut Default::default())
+            .err()
+            .expect("native admission must refuse the web map children");
         contract::check_plan_target(&saved, target, None, &path).unwrap_err();
         for name in ["`map-user`", "`map-geojson`"] {
+            assert!(said.contains(name), "{target}: {said}");
             assert!(
-                errors.iter().any(|e| e["file"] == places.to_str().unwrap()
-                    && e["message"].as_str().is_some_and(|m| m.contains(name))),
-                "{target}: {said}"
+                errors.iter().any(
+                    |e| e.file.as_deref() == Some(places.as_path()) && e.message.contains(name)
+                ),
+                "{target}: {errors:?}"
             );
         }
     }

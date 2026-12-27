@@ -279,17 +279,9 @@ fn check_target_with(
             Span::default(),
         )]);
     }
-    if matches!(target, "ios" | "macos" | "android") && local::maps::has_points(plan) {
-        if let Some(sources) = sources {
-            if let Some(map) = sources.map_view().filter(|map| !map.points.is_empty()) {
-                return Err(map
-                    .points
-                    .iter()
-                    .map(|(name, span)| sources.resolve(map_points_refusal(target, name, *span)))
-                    .collect());
-            }
-        }
-        return Err(vec![map_points_refusal(target, "", Span::default())]);
+    let points = map_points_refusals(plan, target, sources);
+    if !points.is_empty() {
+        return Err(points);
     }
     if sources.is_none() && !can_bind_dialog(target) && binds_dialog(plan) {
         return Err(vec![dialog_bind_refusal(target, Span::default())]);

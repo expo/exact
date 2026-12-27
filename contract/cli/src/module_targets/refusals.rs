@@ -215,8 +215,28 @@ pub(crate) fn scroll_clip_margin_refusal(target: &str, span: Span) -> Option<Com
     }.into())
 }
 
-/// `list` is the list of the map that has the children.
-pub(crate) fn map_points_refusal(target: &str, list: &str, span: Span) -> CompileError {
+/// A saved plan without source spans gets one refusal for both kinds of points.
+pub(crate) fn map_points_refusals(
+    plan: &Plan,
+    target: &str,
+    sources: Option<&Sources>,
+) -> Vec<CompileError> {
+    if !matches!(target, "ios" | "macos" | "android") || !local::maps::has_points(plan) {
+        return Vec::new();
+    }
+    if let Some(sources) = sources {
+        if let Some(map) = sources.map_view().filter(|map| !map.points.is_empty()) {
+            return map
+                .points
+                .iter()
+                .map(|(name, span)| sources.resolve(map_points_refusal(target, name, *span)))
+                .collect();
+        }
+    }
+    vec![map_points_refusal(target, "", Span::default())]
+}
+
+fn map_points_refusal(target: &str, list: &str, span: Span) -> CompileError {
     let (instead, name) = match list {
         "users" => ("show the position with a `map-marker`", "map-user"),
         // A saved plan does not say which.
