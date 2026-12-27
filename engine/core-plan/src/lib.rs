@@ -130,6 +130,8 @@ pub const COLOR_WELLS: bool = cfg!(all(
 const REVEAL_RESULTS: bool = cfg!(any(not(exact_core_product), exact_reveal_results));
 /// Whether a row can say that its swipe actions opened or closed (LLP 1263.004 D14).
 pub const SWIPE_TOGGLES: bool = cfg!(any(not(exact_core_product), exact_swipe_toggles));
+/// Whether this build sends the fields of an event record that only some apps read.
+pub const EVENT_FACTS: bool = cfg!(any(not(exact_core_product), exact_event_facts));
 /// Whether an app's own Rust can draw a canvas here (LLP 1009). Such a canvas can fail.
 pub const SURFACES: bool = cfg!(any(
     not(exact_core_product),
@@ -225,7 +227,7 @@ pub use state::{
     Admitted, CarryReport, GeometryInsets, NativeBand, NativeReport, NativeSnapshot, OwnerBlock,
     ReservedRegion, Session, TabGuardVerdict, TerminalCarry, ViewSample, WindowFeedback, MAX_CLOCK,
 };
-pub use state::{PLACEMENT_PIXEL, PLACES};
+pub use state::{with_facts, CAPS_LOCK, NUM_LOCK, PLACEMENT_PIXEL, PLACES};
 
 /// Internal command carrying the dialog that follows a committed blur.
 #[cfg(any(exact_modal_blur, not(exact_core_product)))]

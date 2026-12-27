@@ -788,11 +788,15 @@ fn each_box_feature_ships_only_its_own_reader() {
 }
 
 #[test]
-fn only_aria_actions_ship_the_actions_of_an_element() {
+fn aria_actions_and_a_rows_delete_ship_the_actions_of_an_element() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
     let root = crate::workspace().unwrap().join(android::KOTLIN);
-    for (actions, ships) in [("", false), (r#" aria-actions="reset""#, true)] {
+    for (actions, ships) in [
+        ("", false),
+        (r#" aria-actions="reset""#, true),
+        ("\n      row delete=reset:\n        text \"Row\"", true),
+    ] {
         let source = format!(
             r#"component App:
   state quantity = 2

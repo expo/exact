@@ -491,6 +491,94 @@ fn a_character_range_requires_a_host_that_measures_text() {
 }
 
 #[test]
+fn a_field_of_an_event_requires_a_host_that_sends_it() {
+    let app = |record: &str, node: &str, read: &str| {
+        let key = if record == "KeyboardEvent" {
+            "key: string, "
+        } else {
+            ""
+        };
+        format!(
+            r#"component App
+  state seen = ""
+  action hear({key}e: {record})
+    seen = `${{{read}}}`
+  view
+    column
+      {node}=hear
+      text seen
+"#
+        )
+    };
+    let locks = [
+        r#"e.getModifierState("CapsLock")"#,
+        r#"e.getModifierState("NumLock")"#,
+    ];
+    let sent = ["web", "android", "linux"];
+    for (record, node, reads, hosts) in [
+        (
+            "KeyboardEvent",
+            r#"input id="a" aria-label="A" keydown"#,
+            ["e.target", "e.defaultPrevented"].as_slice(),
+            &sent[..],
+        ),
+        (
+            "MouseEvent",
+            r#"button "Go" id="go" press"#,
+            &["e.target", "e.defaultPrevented", "e.pointerType"],
+            &sent,
+        ),
+        (
+            "PointerEvent",
+            r#"view id="pad" width=40 height=40 pointerdown"#,
+            &[
+                "e.target",
+                "e.width",
+                "e.height",
+                "e.movementX",
+                "e.movementY",
+            ],
+            &sent[..1],
+        ),
+    ] {
+        for read in reads.iter().chain(&locks) {
+            let source = app(record, node, read);
+            for host in ["web", "android", "linux", "ios", "macos", "windows"] {
+                let out = check_focus(host, &source);
+                let refused = finding(&out, "[event-field-target]");
+                assert_eq!(refused.is_none(), hosts.contains(&host), "{host} {read}");
+                if let Some(error) = refused {
+                    let name = format!("{record}.{}", &read[2..]);
+                    assert!(error.message.contains(&name), "{}", error.message);
+                    let range = error.range.as_ref().unwrap();
+                    let written = read[2..].split('(').next().unwrap();
+                    assert_eq!(&source[range.start..range.end], written);
+                }
+            }
+        }
+        // The four modifiers are fields of every host.
+        let source = app(record, node, r#"e.getModifierState("Shift")"#);
+        for host in ["ios", "macos", "windows"] {
+            assert!(finding(&check_focus(host, &source), "[event-field-target]").is_none());
+        }
+    }
+    let alert = r#"component App
+  state seen = ""
+  action hear(e: MouseEvent)
+    seen = e.pointerType
+  view
+    column
+      dialog id="prompt" role="alertdialog" aria-label="Prompt"
+        button "Confirm" press=hear commandfor="prompt" command="close"
+      button "Ask" commandfor="prompt" command="show-modal"
+      text seen
+"#;
+    let out = check_focus("android", alert);
+    let error = finding(&out, "[event-field-target]").unwrap();
+    assert!(error.message.contains("native"), "{}", error.message);
+}
+
+#[test]
 fn an_image_load_event_requires_the_web() {
     let source = r#"component App
   state width = 0

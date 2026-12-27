@@ -366,8 +366,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         let button = if phase == TouchPhase::Move { -1. } else { 0. };
         let buttons = if phase == TouchPhase::Up { 0. } else { 1. };
-        let primary = self.plan.names_primary().then_some(Value::Bool(true));
-        let character = self.plan.names_character().then_some(Value::Option(None));
+        let dev = self.inspect.dev.as_mut().expect("an authored test");
+        let last = dev
+            .touched
+            .replace(client)
+            .filter(|_| phase != TouchPhase::Down);
+        let moved = last.map_or([0.; 2], |[x, y]| [client[0] - x, client[1] - y]);
+        let facts = self.session.as_ref().unwrap().pointer_facts(id, moved);
         let record = crate::input::pointer_record(
             "touch",
             local,
@@ -376,7 +381,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             buttons,
             buttons / 2.,
             0,
-            [primary, character],
+            facts,
         );
         self.deliver_action_args(id, kind, &[record], writes)
     }

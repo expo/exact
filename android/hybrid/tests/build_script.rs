@@ -1052,6 +1052,11 @@ echo "$f"
             "keyboard/KeySurface.kt",
         ),
         (
+            "EventFactsStub.kt",
+            "has_event_facts",
+            "press/EventFacts.kt",
+        ),
+        (
             "FocusStopsStub.kt",
             "has_key_routes",
             "keyboard/FocusStops.kt",

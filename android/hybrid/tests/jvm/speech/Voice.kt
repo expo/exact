@@ -20,6 +20,7 @@ class TextToSpeech(context: Context, val ready: (Int) -> Unit) {
         const val ERROR_NETWORK = -6
         const val ERROR_NETWORK_TIMEOUT = -7
         const val ERROR_NOT_INSTALLED_YET = -9
+        const val QUEUE_ADD = 1
         const val QUEUE_FLUSH = 0
         lateinit var current: TextToSpeech
     }
@@ -29,6 +30,7 @@ class TextToSpeech(context: Context, val ready: (Int) -> Unit) {
     }
     lateinit var listener: UtteranceProgressListener
     var closed = false
+    var mode = QUEUE_FLUSH
     var id = ""
     var rate = 0f
 
@@ -45,9 +47,9 @@ class TextToSpeech(context: Context, val ready: (Int) -> Unit) {
     fun setLanguage(language: Locale) = if (language.toLanguageTag() == "ja-JP") SUCCESS else ERROR
 
     fun speak(text: String, queue: Int, params: Any?, id: String): Int {
-        check(!closed && queue == QUEUE_FLUSH)
+        check(!closed)
+        mode = queue
         this.id = id
-        listener.onRangeStart(id, 2, 3, 0)
         return SUCCESS
     }
 

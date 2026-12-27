@@ -1391,3 +1391,109 @@ test('a page preview ends once, and a cancelled drag returns to the saved page',
     ["||type==='pointercancel')return handlers", ')return handlers'],
   ]);
 }, 60000);
+
+test('a key, a press and a pointer say what they were meant for and what sent them', async () => {
+  await published(`component App:
+  state seen = ""
+  state prevents = true
+  action heard(key: string, e: KeyboardEvent):
+    seen = \`\${key} \${e.target}\${e.defaultPrevented ? " prevented" : ""}\${e.getModifierState("CapsLock") ? " caps" : ""}\${e.getModifierState("Shift") ? " shift" : ""}\`
+  action used(key: string, e: KeyboardEvent):
+    if e.target == "first" && key == "ArrowDown":
+      preventDefault()
+  action pressed(e: MouseEvent):
+    seen = \`press \${e.target}[\${e.pointerType}]\${e.defaultPrevented ? " prevented" : ""}\${e.getModifierState("NumLock") ? " num" : ""}\`
+  action down(e: PointerEvent):
+    seen = \`\${seen}|\${e.target} \${e.isPrimary ? "first" : "other"} \${e.width}x\${e.height}\${e.getModifierState("CapsLock") ? " caps" : ""}\`
+  action clear:
+    seen = ""
+  action moved(e: PointerEvent):
+    seen = \`\${e.movementX},\${e.movementY}\`
+  view:
+    column:
+      column keydown=heard:
+        column keydown=used:
+          input id="first" aria-label="First"
+          input id="second" aria-label="Second"
+          button "Unnamed"
+      button id="save" press=pressed:
+        text "Save" id="label"
+        text "now"
+      button "Clear" press=clear
+      box id="pad" aria-label="Pad" role="group" width=300 height=200 pointerdown=down
+      box aria-label="Track" role="group" width=300 height=100 pointermove=moved
+      text seen testId="seen"
+`, async page => {
+    const seen = text => page.waitForFunction(text => document.querySelector('[data-testid=seen]').textContent === text, text);
+    const client = await page.context().newCDPSession(page);
+    const key = (type, name, modifiers = 0) => client.send('Input.dispatchKeyEvent', {type, key: name, code: name, modifiers});
+    await page.getByLabel('First').focus();
+    await page.keyboard.press('ArrowUp');
+    await seen('ArrowUp first');
+    await page.keyboard.press('ArrowDown');
+    await seen('ArrowDown first prevented');
+    await page.getByLabel('Second').focus();
+    await page.keyboard.press('Shift+ArrowDown');
+    await seen('ArrowDown second shift');
+    await page.getByRole('button', {name: 'Unnamed'}).focus();
+    await page.keyboard.press('ArrowDown');
+    await seen('ArrowDown ');
+    await page.getByRole('button', {name: 'Save now'}).focus();
+    await page.keyboard.press('Enter');
+    await seen('press save[]');
+    await page.getByText('Save', {exact: true}).click();
+    await seen('press label[mouse]');
+    await page.getByText('now', {exact: true}).click();
+    await seen('press save[mouse]');
+    const touch = (type, points) => client.send('Input.dispatchTouchEvent', {type, touchPoints: points});
+    const at = async label => {
+      const {x, y} = await page.getByLabel(label).boundingBox();
+      return [x, y];
+    };
+    const label = await page.getByText('Save', {exact: true}).boundingBox();
+    const [lx, ly] = [label.x + label.width / 2, label.y + label.height / 2];
+    await touch('touchStart', [{x: lx, y: ly}]);
+    await touch('touchEnd', []);
+    await seen('press label[touch]');
+    await page.getByRole('button', {name: 'Clear'}).click();
+    await seen('');
+    const [x, y] = await at('Pad');
+    const one = {x: x + 40, y: y + 40, id: 1, radiusX: 8, radiusY: 6}, two = {x: x + 160, y: y + 60, id: 2, radiusX: 5, radiusY: 5};
+    await touch('touchStart', [one]);
+    await touch('touchStart', [one, two]);
+    await touch('touchEnd', []);
+    await seen('|pad first 16x12|pad other 10x10');
+    const [tx, ty] = await at('Track');
+    await page.mouse.move(tx + 20, ty + 20);
+    await page.mouse.move(tx + 50, ty + 27);
+    await seen('30,7');
+    // The protocol cannot turn on a lock key.
+    await page.evaluate(() => {
+      const send = (id, event) => document.getElementById(id).dispatchEvent(event);
+      send('second', new KeyboardEvent('keydown', {key: 'a', bubbles: true, modifierCapsLock: true}));
+    });
+    await seen('a second caps');
+    // Other code of the page can answer a click first.
+    await page.evaluate(() => {
+      const save = document.getElementById('save');
+      save.addEventListener('click', e => e.preventDefault(), {capture: true, once: true});
+      save.dispatchEvent(new PointerEvent('click', {bubbles: true, cancelable: true, detail: 1, pointerType: 'pen', modifierNumLock: true}));
+    });
+    await seen('press save[pen] prevented num');
+    // Other code can also send a click to a text node, which has no `closest`.
+    await page.evaluate(() => {
+      const text = document.createTreeWalker(document.getElementById('label'), NodeFilter.SHOW_TEXT).nextNode();
+      text.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true}));
+    });
+    await seen('press []');
+  }, undefined, [
+    ['!!e.isPrimary', 'true'],
+    ['if(every&&!e.isPrimary', 'if(false'],
+    ["pointerType??(e.detail?'mouse':'')", "pointerType||'mouse'"],
+    ["closest?.('[id]')?.id??'',e.defaultPrevented", "id??'',e.defaultPrevented"],
+    ['e.width??1', '1'],
+    ['e.height??1', '1'],
+    [',e.movementX', ',0'],
+    [',e.movementY', ',0'],
+  ]);
+}, 60000);

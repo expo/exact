@@ -351,6 +351,14 @@ than the beta still needs that reason answered.
   the web, AppKit, UIKit, Android, Linux and Windows. A press without a
   pointer sequence has a click count of zero.
 
+- **What an event was meant for and what sent it** (LLP 1190 C10,
+  LLP 1172.011). The owner waiver of 2026-12-23 covers `target`,
+  `defaultPrevented` and the lock keys of a `KeyboardEvent` and a
+  `MouseEvent`, and `MouseEvent.pointerType`, on the web, Android and Linux.
+  On the web it also covers `target`, `isPrimary`, the contact size, the
+  movement and the lock keys of a `PointerEvent`. The other hosts refuse a
+  read at check.
+
 - **Beta Notes voice notes on iOS and the web** (LLP 1209.003 D1, LLP 1172.008.000 §3.5).
   Granted on 2026-12-18 under the owner's delegation for the backlog run,
   pending the owner's ratification. An app-owned provider on iOS or the web may read,

@@ -30,6 +30,8 @@ pub struct Product {
     /// The display's pixels to a point.
     #[cfg(all(target_os = "ios", not(exact_no_system_spacing)))]
     pub display_scale: f32,
+    #[cfg(all(target_vendor = "apple", any(exact_wall_clock, exact_page)))]
+    pub prepare: fn(&mut AccountEngine),
     /// What `exactDelivery()` reads.
     #[cfg(all(target_vendor = "apple", exact_bundle_version))]
     pub delivery: exact_engine_origin::DeliveryFacts,
@@ -70,6 +72,8 @@ impl Product {
         collecting.set_display_scale(self.display_scale);
         #[cfg(all(target_vendor = "apple", exact_bundle_version))]
         collecting.set_delivery(self.delivery.clone());
+        #[cfg(all(target_vendor = "apple", any(exact_wall_clock, exact_page)))]
+        (self.prepare)(&mut collecting);
         Ok(collecting)
     }
 }
