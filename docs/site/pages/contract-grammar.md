@@ -433,7 +433,7 @@ component App:
 | `source` | The whole token as the Markdown writes it. Equal tokens share a face. |
 | `label` | The text in the pill. `""` keeps the link's own text. |
 | `icon` | An image source, or `""` for none. A symbol takes the label's colour. A picture keeps its own colours, and the pill holds its place while it loads. |
-| `color`, `backgroundColor` | An sRGB colour, a `light-dark()` pair or a fixed theme colour. `""` keeps the declaration's colour. |
+| `color`, `backgroundColor` | An sRGB colour, a `light-dark()` pair or a theme colour that no mode or run-time dial changes. `""` keeps the declaration's colour. |
 | `direction` | `"ltr"`, `"rtl"` or `""` for the direction of the line. |
 | `ariaLabel` | What a screen reader reads in place of `label`. |
 | `title` | Not used. |
@@ -1707,8 +1707,8 @@ Android sends `keydown` and `keycapture` only from a focused `canvas` or `view` 
 
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
-| `pointerdown`, `pointerup`, `pointermove` | Any element | | `PointerEvent` | Web, macOS. Windows: any element but a text field and text inside other text. Linux: `pointerdown` and `pointerup` on an `input` with `type="range"` |
-| `pointercancel` | Any element | | `PointerEvent` | Web. Windows: as `pointerdown`. Linux: on an `input` with `type="range"` |
+| `pointerdown`, `pointerup`, `pointermove` | Any element | | `PointerEvent` | Web, macOS. Android: any element but a text field, an `iframe`, a native view and text inside other text. Windows: any element but a text field and text inside other text. Linux: `pointerdown` and `pointerup` on an `input` with `type="range"` |
+| `pointercancel` | Any element | | `PointerEvent` | Web. Android and Windows: as `pointerdown`. Linux: on an `input` with `type="range"` |
 | `hover` | Any element | `hovered: bool` | [`HoverEvent`](interactions.md#place-a-card-beside-the-hovered-element) | All five. Only the web, iOS and macOS send the record. The other hosts refuse it. Windows refuses it on text inside other text. |
 | `contextmenu` | Any element | | `PointerEvent` | All five. Only the web, iOS, macOS and Android send the record. |
 | `dblclick` | Any element | | `TapEvent` | All five. Every host except macOS needs a matching `gesture`. macOS refuses the record. |
@@ -2269,7 +2269,7 @@ and returns immediately.
 | `setScheme(scheme)` | Uses `"light"`, `"dark"` or `"system"` colours. | All five, Windows |
 | `setRootFontSize(size)` | Sets the size that `rem` follows: a number of pixels, a percentage such as `"125%"`, or `"medium"` for the host's own. | All five |
 | `setMode(axis, value)` | Sets a mode that `app.forma` declares. | All five, Windows. A native app changes [colours only](forma.md#app-modes). |
-| `setDial(name, value)` | Sets a [dial that `app.forma` declares with `runtime`](forma.md#let-a-person-change-a-dial). `dial(name)` reads it in any expression. The name is a string literal. | Web, Linux |
+| `setDial(name, value)` | Sets a [dial that `app.forma` declares with `runtime`](forma.md#let-a-person-change-a-dial). `dial(name)` reads it in any expression. The name is a string literal. | Web, Linux, Android, Windows |
 | `setPageZoom(factor)` | Zooms the window's content. | macOS |
 | `setLocale(tag)` | Chooses a language for `t`. A native app that can save [`persist` state](data.md#save-a-small-value) opens in that language from then on, and a web page does when browser storage is available. Browser tabs that are already open keep their own language. Pass `""` to follow the system or browser language again. Requires string tables. | All six. On the web, live standalone pages. |
 
