@@ -414,7 +414,13 @@ class GestureController(
             if (MOTION_TRANSACTION && still) m.changes(node, old?.style, old?.opacity) { prop, x, y, z, w ->
                 setStyle(styleKey(id), prop, null, now, x, y, z, w, node)
             }
-            val from = if (old == null) Float.NaN else if (old.opacity == node.opacity) old.from else old.opacity
+            val from = when {
+                old == null -> Float.NaN
+                old.opacity == node.opacity -> old.from
+                // Reversing a fade to or from zero keeps the same halfway point.
+                old.from == 0f || old.opacity == 0f -> old.opacity
+                else -> old.sample.opacityOr(old.opacity)
+            }
             styles[id] = StyleSlot(node.generation, m, node.opacity, old?.sample ?: TransformState(), from)
         }
         syncReorderToNative(h)

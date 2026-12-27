@@ -163,6 +163,7 @@ class WindowEdgesTest {
             Triple(0f to 1f, 0f, false), Triple(0f to 1f, 0.4f, false), Triple(0f to 1f, 0.6f, true), Triple(0f to 1f, Float.NaN, true),
             Triple(1f to 0f, 1f, true), Triple(1f to 0f, 0.6f, true), Triple(1f to 0f, 0.4f, false), Triple(1f to 0f, Float.NaN, false),
             Triple(0f to 0.4f, 0.1f, false), Triple(0f to 0.4f, 0.3f, true), Triple(0f to 0.4f, Float.NaN, true),
+            Triple(0.6f to 0f, 0.2f, false),
             Triple(0.4f to 0f, 0.3f, true), Triple(0.4f to 0f, 0.1f, false),
             // A header that is seen at both ends keeps them.
             Triple(0.4f to 1f, 0.4f, true), Triple(1f to 0.4f, 0.5f, true),
@@ -174,6 +175,14 @@ class WindowEdgesTest {
             assertEquals("from $from to $to, drawn at $drawn", if (wins) STATUS else 0, icons(dark = true))
         }
         header.opacity = 1f
+        styles[header.id] = GestureController.StyleSlot(0, motion, 1f, fade, Float.NaN)
+        fade.opacityOverride = 0.2f
+        assertEquals("keyframe", 0, icons(dark = true))
+        fade.opacityOverride = Float.NaN
+        fade.opacity = 0.2f
+        assertEquals("gesture", 0, icons(dark = true))
+        fade.opacity = 0.6f
+        assertEquals(STATUS, icons(dark = true))
         // Below the bar it has no say.
         header.y = 100f
         assertEquals(0, icons(dark = true))

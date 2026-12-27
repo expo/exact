@@ -1326,6 +1326,22 @@ final class CanvasHandoffTest {
         expect(Native.received.equals(List.of("3:-1:0.0", "0:-1:20.0", "2:-1:375.0")), "disabled tracks still running");
         expect(canvas.gestureTransform$main(1).getRotateDeg() == 15, "a whole turn stayed at rest");
         expect(video.equals(List.of(120f)), "video missed the endpoint");
+
+        android.animation.ValueAnimator.enabled = true;
+        box.setOpacity(1);
+        Native.style[4] = 1;
+        scene.setGesturesVersion(3);
+        canvas.syncGesturesFromScene$main();
+        box.setOpacity(0.2f);
+        Native.style[4] = 0.6;
+        scene.setGesturesVersion(4);
+        canvas.syncGesturesFromScene$main();
+        expect(canvas.gestureTransform$main(1).getOpacityOverride() == 0.6f, "interrupted fade missing");
+        box.setOpacity(0);
+        scene.setGesturesVersion(5);
+        canvas.syncGesturesFromScene$main();
+        float from = canvas.getGestures$main().fadesFrom$main(1);
+        expect(from == 0.6f, "fade to zero began at " + from + " instead of the visible 0.6");
     }
 
     // Run this subset against the canvas built without list placement.
