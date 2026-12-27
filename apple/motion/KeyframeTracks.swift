@@ -25,7 +25,7 @@ extension MotionEasingSpec {
     case .easeInOut: return easeInOutTiming
     case .cubicBezier(let x1, let y1, let x2, let y2):
       return CAMediaTimingFunction(controlPoints: x1, y1, x2, y2)
-    case .piecewiseLinear:
+    case .piecewiseLinear, .steps:
       return linearTiming
     }
   }
@@ -46,6 +46,8 @@ extension MotionEasingSpec {
       return .easeInOut
     case .cubicBezier(let x1, let y1, let x2, let y2):
       return .cubicBezier(1.0 - x2, 1.0 - y2, 1.0 - x1, 1.0 - y1)
+    case .steps(let count, let position):
+      return .steps(count, position < 2 ? 1 - position : position)
     case .piecewiseLinear(let stops):
       return .piecewiseLinear(
         stops.reversed().map { MotionLinearStop(input: 1.0 - $0.input, output: 1.0 - $0.output) })
@@ -69,9 +71,18 @@ extension MotionEasingSpec {
       return Self.solveBezier(
         x1: Double(x1), y1: Double(y1), x2: Double(x2), y2: Double(y2), x: x
       )
+    case .steps(let count, let position):
+      return Self.step(count, position, Int(x * Double(count)))
     case .piecewiseLinear(let stops):
       return Self.evaluatePiecewiseLinear(stops, at: x)
     }
+  }
+
+  // StepPosition wire order is jump-start, jump-end, jump-none, jump-both.
+  static func step(_ count: Int, _ position: UInt8, _ index: Int) -> Double {
+    let jumps = count + (position == 3 ? 1 : position == 2 ? -1 : 0)
+    let first = position == 0 || position == 3 ? 1 : 0
+    return Double(min(index + first, jumps)) / Double(jumps)
   }
 
   private static func evaluatePiecewiseLinear(_ stops: [MotionLinearStop], at x: Double) -> Double {
@@ -133,6 +144,11 @@ extension MotionEasingSpec {
 }
 
 extension MotionAnimSpec {
+  var discrete: Bool {
+    guard case .steps = easing else { return false }
+    return stops.allSatisfy { $0.easing == nil }
+  }
+
   var fillsBefore: Bool { fillMode == 2 || fillMode == 3 }
   var fillsAfter: Bool { fillMode == 1 || fillMode == 3 }
   var initialProgress: Double { direction == 0 || direction == 2 ? 0 : 1 }
@@ -291,6 +307,7 @@ extension AppleKeyframeTracks {
     var times: [NSNumber] = []
     var values: [T] = []
     var timings: [CAMediaTimingFunction] = []
+    let discrete = spec.discrete
     var previous = spec.easing
     var needsEnd = false
     var last = resting
@@ -309,7 +326,30 @@ extension AppleKeyframeTracks {
             timings.append(linearTiming)
           }
         }
-        if case .piecewiseLinear(let stops) = curve, time > start {
+        if case .steps(let count, let position) = curve, time > start {
+          // Core Animation has one calculation mode per track. For a mixed
+          // track put the held value and its successor at the same key time.
+          for i in 0..<count {
+            let held = lerp(last, value, MotionEasingSpec.step(count, position, i))
+            if i == 0 && discrete {
+              values[values.count - 1] = held
+            } else if i == 0 {
+              begin(held)
+            } else {
+              times.append(keyTimeNumber(start + (time - start) * Double(i) / Double(count)))
+              values.append(held)
+              if !discrete { timings.append(linearTiming) }
+            }
+            if !discrete {
+              let next =
+                i + 1 == count ? time : start + (time - start) * Double(i + 1) / Double(count)
+              times.append(keyTimeNumber(next))
+              values.append(held)
+              timings.append(linearTiming)
+            }
+          }
+          displacedEnd = false
+        } else if case .piecewiseLinear(let stops) = curve, time > start {
           let initial = curve.evaluate(at: 0)
           if displacedEnd || initial != 0 { begin(lerp(last, value, initial)) }
           for stop in stops where stop.input > 0 && stop.input < 1 {
@@ -324,7 +364,7 @@ extension AppleKeyframeTracks {
           if displacedEnd && time > start { begin(last) }
           displacedEnd = false
         }
-        timings.append(curve.timingFunction())
+        if !discrete { timings.append(curve.timingFunction()) }
       }
       times.append(keyTimeNumber(time))
       values.append(end)
@@ -373,7 +413,11 @@ extension AppleKeyframeTracks {
     let anim = CAKeyframeAnimation(keyPath: keyPath)
     anim.keyTimes = keyTimes
     anim.values = values
-    anim.timingFunctions = timings
+    if spec.discrete {
+      anim.calculationMode = .discrete
+    } else {
+      anim.timingFunctions = timings
+    }
     anim.duration = safeDur
     anim.autoreverses = autoreverses
     anim.repeatCount = repeatCount

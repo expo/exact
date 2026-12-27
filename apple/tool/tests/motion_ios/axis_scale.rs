@@ -28,6 +28,13 @@ fn anim(from: Pose, to: Pose, paused_at: Option<f32>) -> WireAnim {
 }
 
 pub(super) fn checks() -> String {
+    let turns = [1, 0, 2, 3].map(|position| {
+        let mut spin = anim((None, Some(0.0)), (None, Some(360.0)), None);
+        spin.duration_ms = 900.0;
+        spin.infinite = true;
+        spin.easing = WireEasing::Steps { count: 9, position };
+        wire(&[spin], &[])
+    });
     let small = Some([0.4, 0.55]);
     let full = Some([1.0, 1.0]);
     let shrink = |paused| wire(&[anim((full, None), (small, None), paused)], &[]);
@@ -51,7 +58,7 @@ pub(super) fn checks() -> String {
     let even = wire(&[anim((full, None), (Some([0.5; 2]), None), None)], &[]);
     let exit = |to| wire(&[], &[anim((None, None), (to, None), None)]);
     format!(
-        "checkAxisScale(session, snap, shrink: {:?}, turning: {turning:?}, flip: {flip:?}, over: {over:?}, paused: {:?}, even: {even:?}, shrinkExit: {:?}, evenExit: {:?})",
+        "checkAxisScale(session, snap, turns: {turns:?}, shrink: {:?}, turning: {turning:?}, flip: {flip:?}, over: {over:?}, paused: {:?}, even: {even:?}, shrinkExit: {:?}, evenExit: {:?})",
         shrink(None),
         shrink(Some(100.0)),
         exit(small),
