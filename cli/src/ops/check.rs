@@ -38,6 +38,7 @@ fn check_standalone(
     // A check that names no host pack also serves the store build of such an app.
     let linked = request.verb == "build" || arg("host-pack").is_some();
     let lists = |m: &contract::Manifest, key: &str| m.json[key].get(0).is_some();
+    let bundle = |m: &contract::Manifest| m.json.pointer("/host/ios/widgetBundle").is_some();
     let Some((manifest, _)) = map.admitted_manifest().filter(|(m, _)| {
         m.json.get("controls").is_some()
             || !m.data_actor().is_empty()
@@ -50,7 +51,8 @@ fn check_standalone(
                             || m.json.get("event_streams").is_some()
                             || m.runs_at_launch()
                             || lists(m, "widgets")
-                            || lists(m, "live_activities")))))
+                            || lists(m, "live_activities")
+                            || bundle(m)))))
     }) else {
         return Ok(None);
     };
@@ -80,6 +82,7 @@ fn check_standalone(
             ("share_target", manifest.json.get("share_target").is_some()),
             ("widgets", lists(manifest, "widgets")),
             ("live_activities", lists(manifest, "live_activities")),
+            ("host.ios.widgetBundle", bundle(manifest)),
             (LAUNCH, manifest.runs_at_launch()),
         ]
         .into_iter();
