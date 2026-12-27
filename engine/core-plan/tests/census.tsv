@@ -330,9 +330,9 @@ used	opcode.Str	27645
 used	opcode.Sub	432
 used	opcode.Unit	917
 used	opcode.Unwrap	936
-used	pool.code	278203
+used	pool.code	278215
 used	pool.data	834
-used	pool.strings	14078
+used	pool.strings	14080
 used	prop.accessibilityBusy	3
 used	prop.accessibilityChecked	24
 used	prop.accessibilityControls	25

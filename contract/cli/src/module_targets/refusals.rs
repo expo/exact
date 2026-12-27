@@ -10,6 +10,10 @@ const IOS_AND_WEB: Hosts = (&["ios", "web"], "an iOS or web");
 const APPLE: Hosts = (&["ios", "macos"], "an iOS or macOS");
 const APPLE_AND_WEB: Hosts = (&["ios", "macos", "web"], "an iOS, macOS or web");
 
+const SPOKEN_LISTS: Hosts = (
+    &["ios", "macos", "web", "linux"],
+    "an iOS, macOS, Linux or web",
+);
 const APPLE_AND_ANDROID: Hosts = (&["ios", "macos", "android"], "an iOS, macOS or Android");
 
 /// What the UIKit and AppKit hosts do, some of it also in a browser or on Android.
@@ -113,7 +117,7 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         message: "moves a window by its title bar alone. Remove `app-region`",
     },
     AppleOnly {
-        hosts: APPLE_AND_WEB,
+        hosts: SPOKEN_LISTS,
         used: exact_core_plan::access_details,
         site: |sites| sites.access_details,
         message: "cannot offer a list as the details of an element. Remove `aria-details`, and keep the list where a screen reader reaches it",
