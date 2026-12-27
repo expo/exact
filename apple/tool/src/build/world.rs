@@ -959,10 +959,32 @@ pub fn link_swift_product(
     worlds: bool,
 ) -> Result<()> {
     return_if!(cfg!(target_os = "macos") || !worlds => run_swift(args, out).map(drop));
-    args.extend(world_link_flags());
+    set_world_exports(args);
     run_swift(args, out)?;
     let globals = xcrun(&["llvm-nm", "-gU", "-j"], &[executable])?;
     verify_world_link(&globals)
+}
+
+fn set_world_exports(args: &mut Vec<String>) {
+    // ld64.lld refuses a mix of export and hide lists. A release with a
+    // provider can already have an export list, even an empty one.
+    if let Some(i) = args
+        .windows(2)
+        .position(|pair| pair == ["-Xlinker", "-no_exported_symbols"])
+    {
+        args.splice(
+            i..i + 2,
+            swift_args("-Xlinker", ["-exported_symbol", "_main"]),
+        );
+    }
+    if args.iter().any(|arg| arg == "-exported_symbol") {
+        args.extend(swift_args(
+            "-Xlinker",
+            ["-exported_symbol", "_exact_world_mount"],
+        ));
+    } else {
+        args.extend(world_link_flags());
+    }
 }
 
 fn world_link_flags() -> Vec<String> {

@@ -1124,3 +1124,27 @@ fn a_save_reuses_unchanged_cargo_inputs_and_replaces_changed_shaders() {
     assert!(!linked.join(shader).exists());
     assert!(!linked.join(surface::FONTS).exists());
 }
+
+#[test]
+fn a_renamed_world_keeps_the_mount_in_the_release_export_list() {
+    for hooks in [false, true] {
+        let flags = if hooks {
+            &["-exported_symbol", "_meter", "-exported_symbol", "_main"][..]
+        } else {
+            &["-no_exported_symbols"][..]
+        };
+        let mut args = swift_args("-Xlinker", flags.iter().copied()).collect();
+        set_world_exports(&mut args);
+        let mut expected = Vec::new();
+        if hooks {
+            expected.extend(["-exported_symbol", "_meter"]);
+        }
+        expected.extend([
+            "-exported_symbol",
+            "_main",
+            "-exported_symbol",
+            "_exact_world_mount",
+        ]);
+        assert_eq!(args, swift_args("-Xlinker", expected).collect::<Vec<_>>());
+    }
+}

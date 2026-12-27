@@ -73,7 +73,7 @@ fn check_standalone(
     let prebuilt = |name: &str| {
         format!("{name} needs a standalone iOS development build with the direct profile. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` from source and sign device bundles separately.")
     };
-    if host == "ios" && linked && !release && !standalone && uses_swift_provider(plan) {
+    if host == "ios" && linked && !release && !source_ios && uses_swift_provider(plan) {
         if let Some(key) = map
             .admitted_manifest()
             .and_then(|(m, _)| m.rust_drawing_keys().next())

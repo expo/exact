@@ -685,7 +685,7 @@ fn a_host_pack_that_cannot_hold_an_app_names_the_whole_build() {
 }
 
 #[test]
-fn a_swift_provider_beside_a_rust_drawing_refuses_a_development_pack() {
+fn a_swift_provider_beside_a_rust_drawing_needs_a_standalone_link() {
     let app = TempDir::new().unwrap();
     let dir = app.path();
     make_host_pack(&dir.join("pack"), SdkTarget::Simulator);
@@ -715,15 +715,19 @@ component App:
     )
     .unwrap();
     for command in [
-        "build ios --plan --sdk simulator",
-        "check ios --sdk simulator",
-        "build ios --sdk simulator",
+        "build ios --plan --sdk simulator --host-pack pack",
+        "check ios --sdk simulator --host-pack pack",
+        "build ios --sdk simulator --host-pack pack",
+        "build ios --sdk device --sign-identity me --provisioning-profile phone",
     ] {
-        let plan = mobile(dir, &format!("{command} --host-pack pack"), false);
+        let plan = mobile(dir, command, false);
         assert_eq!(plan["exit_code"], 1, "{plan}");
         let why = plan["findings"][0]["message"].as_str().unwrap();
         assert!(
-            why.contains("standalone iOS") && why.contains("Swift"),
+            why.contains("standalone iOS")
+                && why.contains("Swift")
+                && why.contains("surfaces")
+                && why.contains("--sdk device --unsigned"),
             "{why}"
         );
     }
