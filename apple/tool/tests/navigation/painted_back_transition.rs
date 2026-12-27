@@ -249,7 +249,15 @@ fn a_select_opens_its_options_as_a_page_and_back_closes_it() -> Result<()> {
         Simulator::named_for_automation(&format!("pushed-select-{}", std::process::id()))?;
     let outcome = device
         .install(&product)
-        .and_then(|()| ui::run_xctest(&device, "testPushedSelect", &test));
+        .and_then(|()| ui::run_xctest(&device, "testPushedSelect", &test))
+        .and_then(|()| {
+            let domain = "com.apple.Accessibility";
+            let setting = [domain, "ReduceMotionEnabled", "-bool", "YES"];
+            exact_apple_tool::simulator::simctl(
+                &[&["spawn", &device.id, "defaults", "write"], &setting[..]].concat(),
+            )?;
+            ui::run_xctest(&device, "testPushedSelectWithoutMotion", &test)
+        });
     let deleted = device.delete();
     outcome?;
     deleted

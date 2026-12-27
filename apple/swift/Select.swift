@@ -16,6 +16,7 @@ final class SceneSelect: UIButton {
     faceDirection = nil
     setTitle(nil, for: .normal)
     accessibilityValue = nil
+    removeTarget(self, action: nil, for: .primaryActionTriggered)
     retireChoices(self)
   }
 }
@@ -126,6 +127,7 @@ extension SessionView {
         return result
       }
     }
+    select.removeTarget(select, action: nil, for: .primaryActionTriggered)
     if pushes { showChoices(select, &face, options, chosen) }
     // UIKit can retain the previous title and indicator positions across configuration updates.
     var handler: UIButton.ConfigurationUpdateHandler?

@@ -10,6 +10,7 @@ final class NavigationPicker: UITableViewController {
   private var options: [SelectOption] = []
   private var chosen: Int?
   private var placed = false
+  private var decided = false
 
   fileprivate init(
     _ select: SceneSelect, _ node: ExactSceneNode, _ page: UIViewController, hidesPageBar: Bool
@@ -27,9 +28,14 @@ final class NavigationPicker: UITableViewController {
   /// The session, while the control that opened the list can still change.
   private var host: SessionView? {
     guard let host = select?.host, host.views[owner.node] === select,
-      let node = host.snapshot?.node(owner.node), node.generation == owner.generation,
+      let snapshot = host.snapshot, let node = snapshot.node(owner.node),
+      node.generation == owner.generation,
       node.flags & SceneFlag.disabled == 0
     else { return nil }
+    // A tab or a sheet in front covers the control, and its list waits with it.
+    if snapshot.inert(owner.node), !exact_snapshot_navigation_covered(snapshot.raw, owner.node) {
+      return nil
+    }
     return host
   }
 
@@ -47,10 +53,11 @@ final class NavigationPicker: UITableViewController {
     }
   }
 
-  /// Closes the list if its control is gone once the revision or the transition has ended.
+  /// Closes the list once the revision or the transition has ended, if a choice was made or
+  /// its control can no longer change.
   fileprivate func retire() {
     DispatchQueue.main.async { [weak self] in
-      if let self, host == nil { close() }
+      if let self, decided || host == nil { close() }
     }
   }
 
@@ -62,6 +69,8 @@ final class NavigationPicker: UITableViewController {
     }
     let animated = shouldAnimateTransition(true, in: nav.view)
     withAnimationsEnabled(animated) { _ = nav.popViewController(animated: animated) }
+    // `leaveChoices` puts the bar back only in a transition.
+    if !animated, hidesPageBar { nav.setNavigationBarHidden(true, animated: false) }
   }
 
   override func viewIsAppearing(_ animated: Bool) {
@@ -73,6 +82,12 @@ final class NavigationPicker: UITableViewController {
     if tableView.indexPathsForVisibleRows?.contains(path) != true {
       tableView.scrollToRow(at: path, at: .middle, animated: false)
     }
+  }
+
+  // A gesture can bring the list back while it closes, and a covered control can change.
+  override func viewDidAppear(_ animated: Bool) {
+    super.viewDidAppear(animated)
+    retire()
   }
 
   override func viewDidDisappear(_ animated: Bool) {
@@ -105,10 +120,11 @@ final class NavigationPicker: UITableViewController {
 
   override func tableView(_ table: UITableView, didSelectRowAt path: IndexPath) {
     table.deselectRow(at: path, animated: true)
-    // The page leaves the stack with the first choice, so a second tap finds it gone.
-    guard navigationController?.topViewController === self, !options[path.row].disabled else {
-      return
-    }
+    // The page can still be moving, and it closes only when the movement ends.
+    guard !decided, navigationController?.topViewController === self,
+      !options[path.row].disabled
+    else { return }
+    decided = true
     if path.row != chosen { host?.deliverSelectValue(owner.node, options[path.row].value) }
     close()
   }
@@ -128,7 +144,17 @@ extension SceneSelect {
     super.didMoveToWindow()
     let id = UInt32(tag)
     guard window != nil, let host, host.views[id] === self else { return }
-    if pushesChoices(host, self, id) == showsMenuAsPrimaryAction { host.syncSelectFace(id) }
+    let pushing = actions(forTarget: self, forControlEvent: .primaryActionTriggered) != nil
+    if pushesChoices(host, self, id) != pushing { host.syncSelectFace(id) }
+  }
+
+  // An `inert` ancestor disables the control without a new face.
+  override var isEnabled: Bool {
+    get { super.isEnabled }
+    set {
+      super.isEnabled = newValue
+      if !newValue { retireChoices(self) }
+    }
   }
 
   override func didMoveToSuperview() {

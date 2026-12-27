@@ -9,14 +9,17 @@ component App:
   state tone = "Warm"
   state changes = 0
   state voices = ["Voice 1", "Voice 2", "Voice 3", "Voice 4", "Voice 5", "Voice 6", "Voice 7", "Voice 8", "Voice 9", "Voice 10", "Voice 11", "Voice 12", "Voice 13", "Voice 14", "Voice 15", "Voice 16", "Voice 17", "Voice 18", "Voice 19", "Voice 20", "Voice 21", "Voice 22", "Voice 23", "Voice 24", "Voice 25", "Voice 26", "Voice 27", "Voice 28", "Voice 29", "Voice 30"]
+  state later: string[] = []
   state offered = true
+  state still = false
+  state refusing = false
   state guarded = false
   state asked = 0
   state waiting = ""
   state note = ""
   action choose(value: string):
     changes = changes + 1
-    if value != "Voice 5":
+    if value != "Voice 5" && !refusing:
       voice = value
   action go(url: string):
     nav = push(nav, url)
@@ -31,6 +34,10 @@ component App:
     voices = ["Voice 40", "Voice 2", "Voice 41"]
   action withdraw:
     offered = false
+  action freeze:
+    still = true
+  action refuse:
+    refusing = true
   action open:
     nav = push(nav, "/bare")
   action soon(what: string):
@@ -39,6 +46,8 @@ component App:
     after(2500, replace)
   task withdrawing when waiting == "withdraw":
     after(2500, withdraw)
+  task freezing when waiting == "freeze":
+    after(2500, freeze)
   task opening when waiting == "open":
     after(2500, open)
   view:
@@ -64,7 +73,9 @@ component App:
                 button "Replace soon" press=soon("replace")
                 button "Withdraw soon" press=soon("withdraw")
                 button "Open soon" press=soon("open")
-              list listStyle="grouped":
+                button "Freeze soon" press=soon("freeze")
+                button "Refuse" press=refuse
+              list listStyle="grouped" inert=still:
                 section:
                   if offered:
                     label:
@@ -77,6 +88,11 @@ component App:
                     select bind=tone testId="tone":
                       option "Warm" value="Warm"
                       option "Bright" value="Bright"
+                  label:
+                    text "Later"
+                    select value="" navigationPresentation="push" testId="later":
+                      for l in later key=l:
+                        option l value=l
               input bind=note aria-label="Note" placeholder="Note" testId="note"
               text `${voice}, changes ${changes}, asked ${asked}` testId="status"
               column height=500

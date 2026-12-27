@@ -12,10 +12,18 @@ final class Observe: XCTestCase {
     defer { app.terminate() }
     keepsTheForm()
     choosesOnce()
+    choosesOnceWhileMoving()
     followsItsOptions()
     staysOutOfTheHistory()
     showsItsOwnBar()
     opensInASheet()
+  }
+
+  /// With Reduce Motion the list comes and goes without a transition.
+  func testPushedSelectWithoutMotion() {
+    continueAfterFailure = false
+    defer { app.terminate() }
+    showsItsOwnBar()
   }
 
   private func start(_ route: String) {
@@ -121,6 +129,15 @@ final class Observe: XCTestCase {
     XCTAssertTrue(option("Voice 30").isSelected)
   }
 
+  /// The first tap opens the list. The others reach its rows while it slides in.
+  private func choosesOnceWhileMoving() {
+    start("Settings")
+    app.buttons["Refuse"].tap()
+    voice.tap(withNumberOfTaps: 4, numberOfTouches: 1)
+    closes()
+    shows("Voice 2, changes 1, asked 0")
+  }
+
   private func followsItsOptions() {
     start("Settings")
     app.buttons["Replace soon"].tap()
@@ -137,6 +154,17 @@ final class Observe: XCTestCase {
     XCTAssertTrue(list.waitForNonExistence(timeout: 8), "a list closes with its select")
     shows("Voice 41, changes 1, asked 0")
     XCTAssertFalse(voice.exists)
+
+    start("Settings")
+    app.buttons["Freeze soon"].tap()
+    open()
+    XCTAssertTrue(list.waitForNonExistence(timeout: 8), "a list closes with an inert form")
+    shows("Voice 2, changes 0, asked 0")
+
+    // The options can arrive after the list opens.
+    start("Settings")
+    app.buttons["later"].tap()
+    XCTAssertTrue(app.navigationBars["Later"].waitForExistence(timeout: 5))
   }
 
   /// The menu opens under the finger, so lifting there would choose its first row.
@@ -186,9 +214,16 @@ final class Observe: XCTestCase {
     let place = voice.frame
     open()
     swipeBack(cancelled: true)
-    XCTAssertTrue(back.isHittable)
+    XCTAssertTrue(back.wait(for: \.isHittable, toEqual: true, timeout: 5))
     back.tap()
     closes()
+    XCTAssertFalse(app.navigationBars.firstMatch.exists)
+    XCTAssertEqual(voice.frame.minY, place.minY, accuracy: 1)
+
+    open()
+    option("Voice 3").tap()
+    closes()
+    shows("Voice 3, changes 1, asked 0")
     XCTAssertFalse(app.navigationBars.firstMatch.exists)
     XCTAssertEqual(voice.frame.minY, place.minY, accuracy: 1)
   }
