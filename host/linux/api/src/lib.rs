@@ -23,6 +23,7 @@ pub mod photos;
 mod remote;
 #[cfg(feature = "wall-clock")]
 pub mod services;
+mod streams;
 pub mod surfaces;
 pub use metadata::{check_dataset, check_dataset_for};
 #[cfg(feature = "queries")]
@@ -55,6 +56,7 @@ pub use remote::{read_url, web_link};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{fs, path::Path};
+pub use streams::{sends_headers, STREAMS, STREAMS_REPAIR};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -66,6 +68,13 @@ pub struct App {
     pub world: Option<World>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub surfaces: Option<surfaces::Surfaces>,
+    /// A line for each stream that `event_streams` declares. It starts with the resource. The build
+    /// replaces it with the row that the engine reads (LLP 1016.000 D11).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub streams: String,
+    /// The `fs.read` lines of app.ts, for the app files that a link drags out.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub drag_reads: String,
     /// Restored only by the linked registry after matching the package schema.
     #[serde(skip)]
     pub regions: Option<regions::Profile>,
@@ -304,6 +313,8 @@ fn describe_inner(
     let mut app = App {
         world: world::binding(&json)?,
         surfaces: surfaces::Surfaces::declared(&json, plan),
+        streams: streams::names(&json),
+        drag_reads: String::new(),
         regions: regions::request(&json)?,
         images: Images::collect(root, plan)?,
         vectors,
@@ -542,13 +553,14 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     #[cfg(feature = "transfers")]
     app.images.photos.check(p)?;
     let presenter = app.provider(p);
+    streams::admit(app, presenter)?;
     if exact_core_plan::native_tables::plan_uses_transfers(p) {
         #[cfg(not(feature = "transfers"))]
         return Err("Linux transfers need a transfer presenter".into());
         #[cfg(feature = "transfers")]
         {
             if !presenter.transfers() {
-                return Err("Linux transfers need a compatible window without gestures, transitions, animations or transforms".into());
+                return Err("Linux transfers need a window without gestures, transitions, animations or transforms. An app with app.ts can have them only if app.ts uses `exact:http`".into());
             }
             transfers::validate(p)?;
         }
@@ -685,7 +697,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     let mut panes = std::collections::BTreeSet::new();
     let page = metadata::has_page(app.payload.as_ref());
     let hints = hints::named(p);
-    // Linux shows the resting style, so it draws no row of a hover or focus look.
+    // The style sheet of a widget draws a hover look. No look needs a row checked here: Linux
+    // draws none for the focus, and leaves out a property that it cannot draw.
     let looks = p.looks.iter().flat_map(|l| l.bindings.iter());
     let mut checked_bindings: std::collections::BTreeSet<_> = looks.map(|id| id.0).collect();
     for (site, n) in p.nodes.iter().enumerate() {
@@ -872,6 +885,13 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                 .then_some(id.0)
             }));
         }
+        if control == Some("range") {
+            let list = |id: &exact_plan::BindingsId| {
+                let b = p.binding(*id);
+                b.kind == BindingKind::Prop && b.id == PropId::List as u16
+            };
+            checked_bindings.extend(n.bindings.iter().filter(list).map(|id| id.0));
+        }
         let ignored = |id: &exact_plan::BindingsId| surfaces::ignores(app, kind, &p.binding(*id));
         checked_bindings.extend(n.bindings.iter().filter(ignored).map(|id| id.0));
         if kind == NodeType::Control
@@ -931,6 +951,13 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     if roots != app.vectors.len() {
         return Err("unexpected Linux vector record".into());
     }
+    // The compiler marks an option with two texts by its rows. A `textarea` is refused them.
+    checked_bindings.extend(
+        exact_core_plan::option_lines(p)
+            .flat_map(|id| p.node(id).bindings.iter())
+            .filter(|&id| exact_core_plan::BindingKey::is_prop(&p.binding(id), PropId::Rows))
+            .map(|id| id.0),
+    );
     for (index, b) in p.bindings.iter().enumerate() {
         if checked_bindings.contains(&(index as u32)) {
             continue;

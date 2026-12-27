@@ -543,6 +543,32 @@ fn style_refusals(
         .collect()
 }
 
+// Source and saved plans report reminders and route results at different positions.
+// Keep the checks on either side in the same order in both callers.
+fn check_layout_and_press(
+    plan: &Plan,
+    target: &str,
+    map: Option<&SourceMap>,
+    errors: &mut Vec<CompileError>,
+) {
+    errors.extend(writing_mode_refusals(plan, target, map));
+    errors.extend(column_refusals(plan, target, map));
+    errors.extend(pressed_child_refusal(plan, target, map));
+    errors.extend(second_press_refusal(plan, target, map));
+}
+
+fn check_node_features(
+    plan: &Plan,
+    target: &str,
+    map: Option<&SourceMap>,
+    errors: &mut Vec<CompileError>,
+) {
+    errors.extend(value_refusals(plan, target, map));
+    errors.extend(group_drop_refusals(plan, target, map));
+    errors.extend(status_place_refusals(plan, target, map));
+    errors.extend(drag_refusals(plan, target, map));
+}
+
 pub(crate) fn check_saved_host_support(
     plan: &Plan,
     target: &str,
@@ -551,17 +577,11 @@ pub(crate) fn check_saved_host_support(
 ) -> Result<(), Vec<CompileError>> {
     let mut errors = image_refusals(plan, target, None);
     errors.extend(crate::dials::refusals(plan, target, None));
-    errors.extend(writing_mode_refusals(plan, target, None));
-    errors.extend(column_refusals(plan, target, None));
-    errors.extend(pressed_child_refusal(plan, target, None));
-    errors.extend(second_press_refusal(plan, target, None));
+    check_layout_and_press(plan, target, None, &mut errors);
     errors.extend(middle_ellipsis_refusals(plan, target, None));
     errors.extend(crate::share::refusals(plan, target, None));
     errors.extend(route_result_refusal(plan, target, None));
-    errors.extend(value_refusals(plan, target, None));
-    errors.extend(group_drop_refusals(plan, target, None));
-    errors.extend(status_place_refusals(plan, target, None));
-    errors.extend(drag_refusals(plan, target, None));
+    check_node_features(plan, target, None, &mut errors);
     if exact_core_plan::lists::uses_section_reorder(plan) {
         errors.extend(section_reorder_error(target, Span::default()));
     }
@@ -581,7 +601,7 @@ pub(crate) fn check_saved_host_support(
             errors.extend(list_look_error(target, word, Span::default()));
         }
     }
-    if target != "web" && crate::has_mounted_reorder(plan) {
+    if !crate::collection::drags_tiles(target) && crate::has_mounted_reorder(plan) {
         errors.push(crate::collection::grid_refusal(target, Span::default()).into());
     }
     if !matches!(target, "macos" | "web") && exact_core_plan::alert_checkboxes(plan) {
@@ -703,6 +723,11 @@ impl SourceMap {
         &self.sites.event_fields
     }
 
+    /// What the source says about the files that links drag.
+    pub fn drag_paths(&self) -> &[contract_lower::DragPath] {
+        &self.sites.drag_paths
+    }
+
     /// The `fn` bodies that the plan holds in place of calls.
     pub fn expansions(&self) -> &contract_lower::Expansions {
         &self.sites.expansions
@@ -719,20 +744,18 @@ impl SourceMap {
         let mut errors = image_refusals(full, target, Some(map));
         errors.extend(crate::dials::refusals(full, target, Some(map)));
         errors.extend(crate::module_targets::reminder_refusal(full, target));
-        errors.extend(writing_mode_refusals(full, target, Some(map)));
-        errors.extend(column_refusals(full, target, Some(map)));
-        errors.extend(pressed_child_refusal(full, target, Some(map)));
-        errors.extend(second_press_refusal(full, target, Some(map)));
+        check_layout_and_press(full, target, Some(map), &mut errors);
         errors.extend(route_result_refusal(full, target, Some(sites)));
         errors.extend(middle_ellipsis_refusals(full, target, Some(map)));
         errors.extend(crate::share::refusals(full, target, Some(map)));
-        errors.extend(value_refusals(full, target, Some(map)));
-        errors.extend(group_drop_refusals(full, target, Some(map)));
-        errors.extend(status_place_refusals(full, target, Some(map)));
-        errors.extend(drag_refusals(full, target, Some(map)));
+        check_node_features(full, target, Some(map), &mut errors);
         let refusal = |id, span, message| {
             CompileError::from(contract_lower::LowerError { id, message, span })
         };
+        for (name, message) in crate::module_targets::clipboard_option_refusals(full, target) {
+            let span = crate::module_targets::import(map.parts().1, name).unwrap_or_default();
+            errors.push(refusal("contract-module-target-unsupported", span, message));
+        }
         if let Some(span) = sites
             .return_default
             .filter(|_| !matches!(target, "ios" | "macos"))
@@ -771,7 +794,10 @@ impl SourceMap {
         for only in &crate::module_targets::APPLE_ONLY {
             errors.extend((only.site)(sites).and_then(|span| only.refusal(target, span)));
         }
-        if let Some(span) = sites.dialog_bind.filter(|_| target != "web") {
+        if let Some(span) = sites
+            .dialog_bind
+            .filter(|_| !crate::module_targets::can_bind_dialog(target))
+        {
             errors.push(crate::module_targets::dialog_bind_refusal(target, span));
         }
         if let Some(error) = sites
@@ -779,6 +805,13 @@ impl SourceMap {
             .and_then(|span| crate::module_targets::access_actions_refusal(target, span))
         {
             errors.push(error);
+        }
+        for (site, range) in [(sites.slider_marks, true), (sites.text_suggestions, false)] {
+            errors.extend(
+                site.and_then(|span| {
+                    crate::module_targets::suggestions_refusal(target, range, span)
+                }),
+            );
         }
         if let Some(error) = sites
             .text_language
@@ -792,7 +825,12 @@ impl SourceMap {
         {
             errors.push(error);
         }
-        if let Some(span) = sites.textarea_dismissal.filter(|_| target != "ios") {
+        errors.extend(crate::module_targets::drag_file_refusals(target, sites));
+        // A browser moves its own keyboard, so a shared editor needs no change there.
+        if let Some(span) = sites
+            .textarea_dismissal
+            .filter(|_| !matches!(target, "ios" | "web"))
+        {
             errors.push(refusal(
                 "lower-attr-tag", span,
                 format!("`{target}` cannot dismiss the keyboard by dragging a `textarea`. Omit `keyboardDismissMode`. To dismiss explicitly, call `blur()` from a Done button."),
@@ -922,7 +960,8 @@ impl SourceMap {
                 .collect();
             errors.push(error);
         }
-        for &span in &sites.grid_reorder {
+        let grids = (sites.grid_reorder.iter()).filter(|_| !crate::collection::drags_tiles(target));
+        for &span in grids {
             errors.push(crate::collection::grid_refusal(target, span).into());
         }
         let unfitted = sites.frame_sizing.iter().filter(|_| target != "android");
@@ -1233,6 +1272,7 @@ impl SourceMap {
                     "requestFullscreen.window" => called == "requestFullscreen" && arity == 0,
                     "scrollIntoView.then" => called.starts_with(exact_plan::REVEAL_THEN),
                     "setSelectionRange.then" => called.starts_with(exact_plan::SELECTION_THEN),
+                    "motion.then" => called.starts_with(exact_plan::MOTION_THEN),
                     "openURL.reply" => called == "openURL" && arity == 2,
                     "setSelectionRange.direction" => called == "setSelectionRange" && arity == 4,
                     _ if host == "macos" && AppKit.is_text_export(plan, called, arity) => {

@@ -87,6 +87,11 @@ pub struct DialogHostState {
     /// Modal route groups shown in a sheet, lowest first, and every page of theirs.
     pub(crate) routes: Vec<crate::route_sheets::RouteSheet>,
     pub(crate) route_pages: BTreeSet<u32>,
+    /// The group that the last revision moved from its sheet to the main window.
+    #[cfg(any(exact_route_sheets, not(exact_core_product)))]
+    pub(crate) outgrown: Option<u32>,
+    /// Dialogs that one batch closed and opened again. The next tail asks for new windows.
+    pub(crate) reopened: Vec<u32>,
 }
 
 /// Decoded dialog action row carried inside an `EXDG` tail (for hostless tests and wire checks).
@@ -107,6 +112,8 @@ pub struct DialogTailRow {
     pub generation: u32,
     pub kind: u8,
     pub commanded: bool,
+    /// The window on screen belongs to an opening that has ended.
+    pub reopened: bool,
     pub closedby: u8,
     pub open: bool,
     #[cfg(any(exact_popovers, not(exact_core_product)))]
@@ -120,6 +127,10 @@ pub struct DialogTailRow {
     /// The first page of a modal route's group, or zero for a dialog.
     #[cfg(any(exact_route_sheets, not(exact_core_product)))]
     pub root: u32,
+    /// The height that the first page asks for and the number of the request. Zeros for a dialog,
+    /// whose row leaves them out.
+    #[cfg(any(exact_route_sheets, not(exact_core_product)))]
+    pub asked: [u32; 2],
     pub title: String,
     pub detents: String,
     pub message: String,
@@ -542,6 +553,7 @@ fn build_dialog_tail(
             generation: item.node.generation,
             kind: dlg.kind.min(u32::from(u8::MAX)) as u8,
             commanded: true,
+            reopened: state.reopened.contains(&id),
             closedby: state.closedby(dlg, engine).min(u32::from(u8::MAX)) as u8,
             open: state.is_open(id),
             #[cfg(any(exact_popovers, not(exact_core_product)))]
@@ -555,6 +567,8 @@ fn build_dialog_tail(
             grabber: dlg.grabber.min(2) as u8,
             #[cfg(any(exact_route_sheets, not(exact_core_product)))]
             root: 0,
+            #[cfg(any(exact_route_sheets, not(exact_core_product)))]
+            asked: [0; 2],
             title,
             detents,
             message,
@@ -605,6 +619,7 @@ pub(crate) fn encode_dialog_tail(
     }
     let tail = build_dialog_tail(engine, snapshot, state, test_ids);
     state.projection_dirty = false;
+    state.reopened.clear();
     if !force_emit && state.last_tail.as_ref() == Some(&tail) {
         return;
     }
@@ -615,7 +630,8 @@ pub(crate) fn encode_dialog_tail(
         buf.extend_from_slice(&row.node.to_le_bytes());
         buf.extend_from_slice(&row.generation.to_le_bytes());
         buf.push(row.kind);
-        buf.push(u8::from(row.commanded));
+        // One is a dialog that commands open. Two also asks for a new window.
+        buf.push(u8::from(row.commanded) + u8::from(row.reopened));
         buf.push(row.closedby);
         // EXDG presentation is closed (0), modal (1), popover (2) or popover with a place (3).
         let presentation = u8::from(row.open);
@@ -626,7 +642,12 @@ pub(crate) fn encode_dialog_tail(
         buf.push(presentation);
         buf.push(row.grabber);
         #[cfg(any(exact_route_sheets, not(exact_core_product)))]
-        buf.extend_from_slice(&row.root.to_le_bytes());
+        {
+            buf.extend_from_slice(&row.root.to_le_bytes());
+            for word in row.asked.iter().filter(|_| row.root != 0) {
+                buf.extend_from_slice(&word.to_le_bytes());
+            }
+        }
         #[cfg(exact_popover_anchor)]
         for word in row.place.iter().flatten() {
             buf.extend_from_slice(&word.to_le_bytes());
@@ -673,21 +694,30 @@ pub fn decode_dialog_tail_prefix(slice: &[u8]) -> Option<(DialogTail, usize)> {
         let node = row.u32().ok()?;
         let generation = row.u32().ok()?;
         let kind = row.u8().ok()?;
-        let commanded = row.u8().ok()? != 0;
+        let commanded = row.u8().ok().filter(|&value| value <= 2)?;
         let closedby = row.u8().ok()?;
         let presentation = row.u8().ok().filter(|&value| value <= PRESENTATIONS)?;
+        let grabber = row.u8().ok().filter(|&value| value <= 2)?;
+        #[cfg(any(exact_route_sheets, not(exact_core_product)))]
+        let root = row.u32().ok()?;
         Some(DialogTailRow {
             node,
             generation,
             kind,
-            commanded,
+            commanded: commanded != 0,
+            reopened: commanded == 2,
             closedby,
             open: presentation != 0,
             #[cfg(any(exact_popovers, not(exact_core_product)))]
             popover: presentation >= 2,
-            grabber: row.u8().ok().filter(|&value| value <= 2)?,
+            grabber,
             #[cfg(any(exact_route_sheets, not(exact_core_product)))]
-            root: row.u32().ok()?,
+            root,
+            #[cfg(any(exact_route_sheets, not(exact_core_product)))]
+            asked: match root {
+                0 => [0; 2],
+                _ => [row.u32().ok()?, row.u32().ok()?],
+            },
             #[cfg(exact_popover_anchor)]
             place: match presentation {
                 3 => Some([row.u32().ok()?, row.u32().ok()?, row.u32().ok()?]),
@@ -879,6 +909,11 @@ impl crate::Session {
             }
         }
         if changed {
+            let again = closed_targets
+                .iter()
+                .filter(|c| self.dialogs.open.contains(c));
+            let again: Vec<_> = again.map(|&(id, _)| id).collect();
+            self.dialogs.reopened.extend(again);
             self.sync_presented_dialogs_to_engine(&closed_targets);
             self.dialogs.pending_tail_sync = true;
             let rev = self.snapshot.header.revision;

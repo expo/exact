@@ -55,7 +55,7 @@ pub(super) fn manifest_id(
     options: Options,
 ) -> Result<Option<String>> {
     let bundle = exact_apple_stamp::plist::bundle_id_override(manifest);
-    let declared = bundle.or(manifest.json["app"]["id"].as_str());
+    let declared = exact_apple_stamp::plist::declared_bundle_id(manifest);
     let id = match (action, declared) {
         (BuildAction::LinkPath { .. } | BuildAction::LinkSimulatorApp, Some(id)) => id,
         (BuildAction::LinkSimulatorApp, None) => {
