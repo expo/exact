@@ -336,14 +336,14 @@ On iOS and macOS, `option "東京" value="東京" title="とうきょう"` shows
 
 On the web, `list` also works with `type="date"`, `"time"`, `"datetime-local"` and `"color"`. The browser's picker then offers the options. Write each `value` as the field holds it, such as `option "Christmas Eve" value="2026-12-24"`. Android, Linux and Windows refuse `list` on a text or date field. macOS also refuses it on a date field. Show a `button` for each suggestion below the field there.
 
-On iOS, use `multiple=true` to show an inline calendar. Bind a `string[]` of local days in `YYYY-MM-DD` form. Each tap adds or removes one day. Paging keeps the selection, and changing time zones keeps the same day keys.
+On iOS, add `multiple` to a date input to show an inline calendar. Bind a `string[]` of local days in `YYYY-MM-DD` form. Each tap adds or removes one day. Paging keeps the selection, and changing time zones keeps the same day keys.
 
 ```contract
 component App:
   state days: string[] = []
   view:
     column:
-      input type="date" multiple=true min="2026-03-08" max="2026-04-02" bind=days aria-label="Days off"
+      input type="date" multiple min="2026-03-08" max="2026-04-02" bind=days aria-label="Days off"
       for day in days key=day:
         text day
 ```

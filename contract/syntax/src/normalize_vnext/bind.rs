@@ -507,10 +507,27 @@ impl Bindings<'_> {
             match node {
                 Node::Element {
                     tag,
+                    positional,
                     attrs,
                     children,
                     ..
                 } => {
+                    if crate::ast::input_control(tag, attrs) == Some("date") {
+                        // The attribute decides the type of the value and of the event.
+                        if let Some(at) =
+                            (positional.iter()).position(|w| crate::ast::is_input_multiple(tag, w))
+                        {
+                            let span = positional.remove(at).span();
+                            if !attrs.iter().any(|a| a.name == "multiple") {
+                                attrs.push(Attr {
+                                    name: "multiple".into(),
+                                    value: Expr::Bool(true, span),
+                                    span,
+                                    written: true,
+                                });
+                            }
+                        }
+                    }
                     let dates = crate::ast::payload_control(tag, attrs) == Some("date multiple");
                     if let Some(pos) = attrs.iter().position(|a| a.name == "bind") {
                         let span = attrs[pos].span;

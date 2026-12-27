@@ -256,8 +256,23 @@ fn only_ios_binds_multiple_dates() {
         )
         .replace("bind=days", "value=days change=choose");
     contract::compile(&explicit).unwrap();
+    for source in [source, explicit.as_str()] {
+        let bare = source.replace("multiple=true", "multiple");
+        let plan = contract::compile(&bare).unwrap();
+        assert!(exact_core_plan::multiple_dates(&plan), "{bare}");
+    }
+    contract::compile(&explicit.replace("value=days", "value=[]")).unwrap();
+    for (value, given) in [("\"2026-03-08\"", "string"), ("[1, 2]", "number[]")] {
+        let invalid = explicit.replace("value=days", &format!("value={value}"));
+        let error = contract::compile(&invalid).unwrap_err().to_string();
+        assert!(
+            error.contains(&format!("is a `string[]` of days, given `{given}`")),
+            "{error}"
+        );
+    }
     for invalid in [
         source.replace("multiple=true", "multiple=false"),
+        source.replace("multiple=true", "multiple multiple=false"),
         source.replace("multiple=true", "multiple=true list=\"marked\""),
         source.replace("string[] = []", "string = \"\""),
     ] {

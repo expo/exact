@@ -271,6 +271,12 @@ fn empty_day_is_unselected_until_chosen() {
         "_ = month",
     );
     let active = history.replace("scene.inert($0) ? [] : ", "");
+    let reset = multiple.replace("fresh || availableDateRange != range", "true");
+    let first_page = multiple.replace("page ?? chosen.first", "chosen.first");
+    let kept = multiple.replace("return restore(false)", "return");
+    let undimmed = multiple.replace("newValue * 0.45", "newValue");
+    let exposed = multiple.replace("get { !isUserInteractionEnabled }", "get { false }");
+    let empty = multiple.replace("newValue && !emptyRange", "newValue");
 
     let calendar = ("DatePicker.swift", date, None);
     let files = ("FilePicker.swift", file, Some("--files-only"));
@@ -348,6 +354,16 @@ fn empty_day_is_unselected_until_chosen() {
         (&suggestions, no_dots, "Missing decoration reload"),
         (&suggestions, stale_days, "Missing availability update"),
         (&suggestions, active, "Inert list still offers a day"),
+        (&multiple, reset, "Midnight reset the calendar"),
+        (
+            &multiple,
+            first_page,
+            "A time zone change moved the calendar",
+        ),
+        (&multiple, kept, "A refused day stayed selected"),
+        (&multiple, undimmed, "Inert calendar lost its dimming"),
+        (&multiple, exposed, "Inert calendar exposed its days"),
+        (&multiple, empty, "Empty range stayed active"),
     ] {
         assert_ne!(&seed, original, "{expected}");
         let path = dir.path().join(name);

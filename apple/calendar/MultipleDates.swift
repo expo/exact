@@ -4,6 +4,7 @@ final class SceneMultipleDates: UICalendarView, UICalendarSelectionMultiDateDele
   private weak var host: SessionView?
   private var generation: UInt32?
   private var limits: PickerValue?
+  private var emptyRange = false
 
   private var sceneAlpha: CGFloat = 1
 
@@ -15,8 +16,14 @@ final class SceneMultipleDates: UICalendarView, UICalendarSelectionMultiDateDele
     }
   }
 
+  // The applier enables each node that is neither disabled nor inert, also without a day to pick.
   override var isUserInteractionEnabled: Bool {
-    didSet { if oldValue != isUserInteractionEnabled { alpha = sceneAlpha } }
+    get { super.isUserInteractionEnabled }
+    set {
+      let before = super.isUserInteractionEnabled
+      super.isUserInteractionEnabled = newValue && !emptyRange
+      if before != super.isUserInteractionEnabled { alpha = sceneAlpha }
+    }
   }
 
   // Only an enabled calendar exposes the month controls and individual days.
@@ -56,11 +63,12 @@ final class SceneMultipleDates: UICalendarView, UICalendarSelectionMultiDateDele
     }
     host = view
     generation = node.generation
+    let days = value.availableDays
+    emptyRange = days == nil
     isUserInteractionEnabled = node.flags & SceneFlag.disabled == 0 && !scene.inert(id)
-    guard let range = value.availableDays else {
+    guard let range = days else {
       selectionBehavior = nil
       limits = nil
-      isUserInteractionEnabled = false
       return
     }
     let reset =
@@ -85,7 +93,7 @@ final class SceneMultipleDates: UICalendarView, UICalendarSelectionMultiDateDele
     guard let selection = selectionBehavior as? UICalendarSelectionMultiDate else { return }
     let keys = Set(scene.text(id).split(separator: ",").map(String.init))
     if !reset && keys == Set(selection.selectedDates.compactMap(value.selectedDay)) { return }
-    let days = keys.sorted().compactMap { key -> DateComponents? in
+    let chosen = keys.sorted().compactMap { key -> DateComponents? in
       let day = PickerValue(.day, text: key, bounds: bounds)
       guard day.valid else { return nil }
       let parts = value.calendar.dateComponents([.year, .month, .day], from: day.chosen)
@@ -93,10 +101,10 @@ final class SceneMultipleDates: UICalendarView, UICalendarSelectionMultiDateDele
     }
     if reset {
       visibleDateComponents =
-        page ?? days.first
+        page ?? chosen.first
         ?? value.calendar.dateComponents([.year, .month, .day], from: value.lower ?? value.chosen)
     }
-    selection.setSelectedDates(days, animated: false)
+    selection.setSelectedDates(chosen, animated: false)
   }
 
   func multiDateSelection(

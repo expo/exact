@@ -640,13 +640,15 @@ final class RecordingSelection: UICalendarSelectionSingleDate {
     let before = days.selectionBehavior
     setenv("EXACT_NEXT_DAY", "1", 1)
     days.apply(host, 7)
-    precondition(days.visibleDateComponents.month == 4 && days.selectionBehavior === before)
+    if days.visibleDateComponents.month != 4 || days.selectionBehavior !== before {
+      report("Midnight reset the calendar")
+    }
     zone("Pacific/Kiritimati")
     await wait { days.timeZone == .current && days.calendar.timeZone == .current }
     precondition(
       days.availableDateRange == PickerValue(.day, text: "", bounds: scene.limits).availableDays)
-    precondition(
-      days.visibleDateComponents.month == 4 && selected() == ["2026-03-08", "2026-04-02"])
+    if days.visibleDateComponents.month != 4 { report("A time zone change moved the calendar") }
+    precondition(selected() == ["2026-03-08", "2026-04-02"])
     scene.day = ""
     days.apply(host, 7)
     precondition(days.visibleDateComponents.month == 4 && selected().isEmpty && host.events.isEmpty)
@@ -656,13 +658,29 @@ final class RecordingSelection: UICalendarSelectionSingleDate {
     selection.setSelectedDates([april], animated: false)
     days.multiDateSelection(selection, didSelectDate: april)
     precondition(host.events == ["controlinput 2026-04-02", "controlchange 2026-04-02"])
-    precondition(host.turns == 0 && selected().isEmpty)
+    precondition(host.turns == 0)
+    if !selected().isEmpty { report("A refused day stayed selected") }
     scene.blocked = true
     days.apply(host, 7)
-    precondition(days.alpha < 1 && !days.isUserInteractionEnabled)
-    precondition(days.isAccessibilityElement && days.accessibilityTraits.contains(.notEnabled))
+    precondition(!days.isUserInteractionEnabled)
+    // Every revision writes the authored opacity again.
+    for _ in 0..<2 { days.alpha = 0.5 }
+    if abs(days.alpha - 0.225) > 0.001 { report("Inert calendar lost its dimming") }
+    days.alpha = 1
+    if !days.isAccessibilityElement { report("Inert calendar exposed its days") }
+    precondition(days.accessibilityTraits.contains(.notEnabled))
     if #available(iOS 17.0, *) { precondition(days.automationElements?.isEmpty == true) }
     scene.blocked = false
+    days.apply(host, 7)
+    precondition(days.alpha == 1 && days.isUserInteractionEnabled)
+    // No Gregorian day lies between these limits, which name the days skipped in October 1582.
+    let limits = scene.limits
+    scene.limits = .init(flags: 64 | 24, min: -141437, max: -141428)
+    days.apply(host, 7)
+    // The applier enables each node that is neither disabled nor inert.
+    days.isUserInteractionEnabled = true
+    if days.isUserInteractionEnabled || days.alpha == 1 { report("Empty range stayed active") }
+    scene.limits = limits
     days.apply(host, 7)
     precondition(days.alpha == 1 && days.isUserInteractionEnabled)
   }
