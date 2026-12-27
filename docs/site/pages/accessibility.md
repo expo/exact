@@ -89,6 +89,26 @@ component App:
 - macOS reads the list from version 14.
 - The web, Android, Linux and Windows refuse the attribute. Give the button one short `aria-label` there.
 
+### Keep a button's name while its value changes
+
+On iOS, macOS and Android, use `aria-label` for the name of a button and `-exact-accessibility-value` for the current choice. Here the name stays “Edit reading for 生” as the reading changes between せい and なま.
+
+```contract
+component App:
+  state reading = "せい"
+  action edit:
+    reading = reading == "せい" ? "なま" : "せい"
+  view:
+    main:
+      button reading press=edit aria-label="Edit reading for 生" -exact-accessibility-value=reading
+```
+
+- Use the attribute on a `button` or an element with `role="button"`. Reserve `aria-valuetext` for controls such as sliders and spinbuttons.
+- Keep the choice out of the label so VoiceOver and TalkBack get it only once. Set the value to `""` to clear it.
+- While a native button shows a `progress` spinner, its description takes the place of the value.
+- On iOS and macOS, a navigation bar button exposes only its name. Put the choice into `aria-label` there.
+- The web, Linux and Windows refuse `-exact-accessibility-value`. Include the choice in the name on those hosts, as in `` aria-label=`Edit reading for 生, ${reading}` ``.
+
 ## Read a title before the label above it
 
 A screen reader follows the order of the elements in the view, not where they are drawn. Write a row in the order it should be read, then use CSS `order` to move an element on screen:
@@ -295,6 +315,39 @@ component App:
 - Keep the marked element in that first scene. One that appears later, for example after its data loads, is not suggested. Mark a heading that is always there instead.
 - A mark on a container suggests its first item. With several marked elements, the first visible one is used.
 - The web, Android, Linux and Windows refuse the attribute. `exact check` names the line to change.
+
+### Know when VoiceOver is in a group
+
+On iOS, use `accessibilityfocuschange` to keep a row of page controls visible while VoiceOver is on one of its buttons. The event covers controls in the page. In a rasterized list, focus on an item reports its row. Put the listener on the row. Buttons in the system navigation bar and toolbar are outside its scope.
+
+```contract
+component App:
+  state page = 1
+  state reading = false
+  state held = false
+  action hold(within: bool):
+    held = within
+  action turn(by: number):
+    page = page + by
+    reading = true
+  action show:
+    reading = false
+  view:
+    main:
+      if held || !reading:
+        row role="group" aria-label="Pages" accessibilityfocuschange=hold:
+          button "Previous" press=turn(-1)
+          button "Next" press=turn(1)
+      else:
+        button "Show controls" press=show
+      text `Page ${page}`
+```
+
+- The action gets `true` when the accessibility cursor enters the element or one of its descendants. It gets `false` when the cursor leaves the group or both VoiceOver and Switch Control are off. Moving from Previous to Next sends nothing.
+- A single button can listen too. When groups nest, each gets a call only when the cursor crosses its boundary.
+- Keyboard focus and text selection stay where they are. To follow keyboard focus, use `focusin` and `focusout`.
+- A listener that leaves the page hears nothing more. If you remove it while VoiceOver may be in it, set your own state back in that action.
+- The web, macOS, Android, Linux and Windows refuse the event. Keep the controls on screen there.
 
 ## Actions beyond a press
 

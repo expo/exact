@@ -1291,8 +1291,9 @@ describe the area above the card. To recenter, bind both values to state, update
 them from each settled region, then set them to the starting values.
 
 Keep each `id` unique within its kind. Keep it stable to edit a child in
-place. Children can stand in `if` and `for`. In a loop, the `key` is the
-`id` of a child without one:
+place. An `if`, a `for` or a `match` on an optional value can hold map
+children. In a loop, the `key` supplies a missing `id` for a marker, line or
+polygon.
 
 ```contract
 for shop in shops key=shop.id:
@@ -1337,6 +1338,29 @@ leaves the last valid map in place. On Android, `unavailable` also says once
 that the style did not load, and the map appears by itself when the network
 returns. On a device without OpenGL ES 3 it says so, and no map appears.
 
+On the web, `map-user` draws a dot at a position the app supplies. The map
+never requests location access. Set `accuracy` to a radius in meters to add
+a circle and `heading` to an angle from 0 to 360 degrees clockwise from true
+north to add a cone. Omit either value when it is unknown. The dot sits
+above routes and clustered places and below markers.
+
+On iOS, macOS and Android, `exact check` refuses `map-user`. A shared map
+can show a marker there. Replace `here` with the position your app has.
+
+```contract
+use Map, MapCenter from "@exact/maps"
+type Page = { platform: string }
+component App:
+  resource page = exactPage() as shape Page
+  derive here = MapCenter(latitude=37.78, longitude=-122.42)
+  view:
+    map center=here zoom=13 width="100%" height=320:
+      if page.platform == "web":
+        map-user center=here accuracy=400 heading=90
+      else:
+        map-marker id="me" coordinate=here label="You"
+```
+
 #### Many places from one file
 
 Each marker is a view of its own, so cap a list of markers at about 200. For a
@@ -1370,7 +1394,9 @@ component App:
   `id` beside its `geometry`, a text or a whole number. `exact check` reads a
   file of the app and refuses another shape or a missing ID. The map reports
   such a file from a server, or one that does not arrive, through
-  `unavailable`.
+  `unavailable`. On the web, when you change `src`, the previous points
+  stay on the map until the replacement file passes these checks. A late
+  response from a file you no longer want cannot replace them.
 - `cluster` draws near points as one circle with their number. A press on it
   moves in until it opens and then sends `onregionchange`, as a pan does.
 - `pointpress` receives the ID of a pressed point. With more than one
@@ -2317,6 +2343,20 @@ fresh ID per visit, clear the previous translation when switching cards
 and display a reply only if its ID matches the current visit.
 
 ### `@exact/webview`
+
+For a chapter that ships with the app, use the built-in `iframe` on macOS or in a
+standalone iOS build. It needs no package import. Put `chapter.html` beside
+`app.contract` and write `iframe "/chapter.html" sandbox="" height=300`. To
+supply HTML from app state, use `iframe src=chapter sandbox=""` where
+`chapter` is a `data:text/html` URL.
+
+With `sandbox=""`, page scripts stay off and the document cannot load network
+resources. A frame with a height scrolls on its own. Omit the height to let
+the page scroll the whole document. On iOS, set text sizes in the HTML.
+Dynamic Type does not resize the document. Use `load=` to hear when the
+document opens, including when iOS reclaims its process and the reader opens
+it again. A tap on an HTTP or HTTPS link sends its destination to `navigate=`
+and leaves the chapter in place.
 
 A standalone macOS app can mount a separate browser for each tab. Give each
 mount an ID and keep it mounted to preserve its page and history. The

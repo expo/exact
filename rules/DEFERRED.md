@@ -168,7 +168,7 @@ than the beta still needs that reason answered.
 
 - **`@exact/dictionary`** (LLP 1172.008.000 §3.7, the owner's standing waiver of 2026-12-23 for requested features). Study cards can check for a definition and show it in the system dictionary on iOS and macOS. Android, the web, Linux and Windows stay out, because they have no system dictionary to open.
 
-- **`@exact/maps`** (LLP 1172.008.000 §3.6, owner waiver 2026-12-23). The places directory can set the camera, read settled bounds and draw routes and areas under tappable markers on iOS and macOS with MapKit, on Android with MapLibre Native and on the web with MapLibre GL JS. The Google Maps provider for Android stays out. Markers can show pictures of the app and give way to each other. Android and the web draw the points of a GeoJSON file in clusters. iOS and macOS refuse them for now. MapKit offers its map types. The owner also released bottom camera padding for MapKit, MapLibre Native and both web maps.
+- **`@exact/maps`** (LLP 1172.008.000 §3.6, owner waiver 2026-12-23). The places directory can set the camera, read settled bounds and draw routes and areas under tappable markers on iOS and macOS with MapKit, on Android with MapLibre Native and on the web with MapLibre GL JS. The Google Maps provider for Android stays out. Markers can show pictures of the app and give way to each other. Android and the web draw the points of a GeoJSON file in clusters. iOS and macOS refuse them for now. The owner released `map-user` on the web for a position, accuracy and heading supplied by the app. MapKit offers its map types. The owner also released bottom camera padding for MapKit, MapLibre Native and both web maps.
 
 - **Workspace routes** (LLP 1172.011 §1, LLP 1212.002 D3). The panel
   granted a narrow beta waiver on 2026-12-19 pending owner ratification.
@@ -433,6 +433,7 @@ than the beta still needs that reason answered.
   The owner waiver of 2026-12-23 also covers declared web WebSocket streams, and
   arguments, `with` values, `pointer` and `reconnect` on both kinds. It covers
   declared SSE and NDJSON on the web, iOS, macOS, Android, Linux and Windows.
+  The same waiver covers declared WebSocket streams on iOS and macOS.
   Keep ordinary app output unchanged. General actor streaming, CRDTs and
   rich-text editing keep their prior milestones.
 
@@ -546,8 +547,9 @@ than the beta still needs that reason answered.
   `audio` reports `play`, `pause`, `ended`, `error`, `timeupdate` and `durationchange`, and moves with
   `currentTime` and `fastSeek`. A `video` in a standalone iOS or Mac app reports the same events, and
   so do both elements in an Android app. `fastSeek` also moves a `video` or `audio` on the Web and on
-  Android and a video of a standalone iOS or Mac app, which can float above other apps (picture in
-  picture) (owner waiver 2026-12-23).
+  Android and a video of a standalone iOS or Mac app. Videos in those standalone apps and on Android
+  can float above other apps (picture in picture). The owner waiver of 2026-12-23 also covers playing
+  a part of a video with `startTime` and `endTime` on the web and in standalone iOS and macOS apps.
 - **Cross-platform background tasks (`@exact/background`, `background_tasks` manifest, and host adapters)**
   ([LLP 1266.003](../llp/1266.003-background-launch-and-ownership.rfc.md) D1–D5; owner waiver
   2026-12-18): extends `@exact/background` beyond the Notes durable outbox wake (`LLP 1209.003` D2)

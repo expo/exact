@@ -635,6 +635,9 @@ test "$kotlin_stdlib" = "$pinned/lib/kotlin-stdlib.jar"
 KOTLIN_STDLIB="$studio/lib/kotlin-stdlib.jar"
 select_kotlin
 test "$kotlin_stdlib" = "$KOTLIN_STDLIB"
+KOTLIN_STDLIB="$root/absent.jar"
+refused select_kotlin "KOTLIN_STDLIB names no file: $root/absent.jar"
+KOTLIN_STDLIB="$studio/lib/kotlin-stdlib.jar"
 
 cache="$HOME/.gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin"
 compiler=kotlin-compiler-embeddable
@@ -1032,6 +1035,11 @@ echo "$f"
             "scroll/PullRefresh.kt",
         ),
         (
+            "ScrollZoomStub.kt",
+            "has_scroll_zoom",
+            "scroll/ScrollZoom.kt",
+        ),
+        (
             "KeySurfaceStub.kt",
             "has_key_routes",
             "keyboard/KeySurface.kt",
@@ -1210,6 +1218,7 @@ printf '%s' "$rustflags""#
         "--has-toggles",
         "--has-slider",
         "--has-pull-refresh",
+        "--has-scroll-zoom",
         "--has-own-spinbutton",
         "--has-text-selection",
         "--has-resize",
@@ -1228,6 +1237,7 @@ printf '%s' "$rustflags""#
             "--cfg exact_android_toggles --cfg exact_control_label ",
             "--cfg exact_android_slider --cfg exact_slider_text ",
             "--cfg exact_pull_refresh ",
+            "--cfg exact_scroll_zoom ",
             "--cfg exact_own_spinbutton --cfg exact_slider_text ",
             "--cfg exact_android_selection ",
             "--cfg exact_geometry_observers ",

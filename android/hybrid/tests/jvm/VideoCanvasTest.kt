@@ -100,7 +100,7 @@ object VideoCanvasTest {
         val videoIds = setOf(3, 5)
         val ancestors = ExactVideoHost.computeVideoAncestors(scene, videoIds)
         val order = ArrayList<Int>()
-        ExactVideoHost.collectVideoPaintOrder(scene, videoIds, ancestors, order)
+        collectVideoPaintOrder(scene, videoIds, ancestors, order)
         requireEquals(listOf(3), order, "paint order includes authored-inert video and excludes covered-route video")
 
         val pAuthored = ExactVideoHost.projectVideoGeometry(scene, vAuthored)
@@ -363,7 +363,7 @@ object VideoCanvasTest {
             requireEquals(depth, ancestors.size, "depth=$depth ancestor count")
 
             val order = ArrayList<Int>()
-            ExactVideoHost.collectVideoPaintOrder(scene, videoIds, ancestors, order)
+            collectVideoPaintOrder(scene, videoIds, ancestors, order)
             requireEquals(listOf(videoId), order, "depth=$depth must discover video in paint order")
 
             val proj = ExactVideoHost.projectVideoGeometry(scene, video)
@@ -493,7 +493,7 @@ object VideoCanvasTest {
             val videoIds = setOf(3)
             val ancestors = ExactVideoHost.computeVideoAncestors(scene, videoIds)
             val order = ArrayList<Int>()
-            val visited = ExactVideoHost.collectVideoPaintOrder(scene, videoIds, ancestors, order)
+            val visited = collectVideoPaintOrder(scene, videoIds, ancestors, order)
             requireEquals(listOf(3), order, "video discovered with $unrelatedLeaves unrelated leaves")
 
             requireEquals(3, visited, "visited nodes with $unrelatedLeaves unrelated leaves")
@@ -556,7 +556,7 @@ object VideoCanvasTest {
     // Z-order assignment keeps all videos strictly behind ExactCanvasView (z < 0) in paint
     // order without detaching TextureViews, and error logs redact URLs and exception messages.
     private fun testVideoStackZOrderAndPrivacySafeErrorLogs() {
-        val zPlan = ExactVideoHost.computeVideoStackZ(listOf(10, 20, 30))
+        val zPlan = computeVideoStackZ(listOf(10, 20, 30))
         requireEquals(3, zPlan.size, "z-plan covers all 3 videos")
         val z10 = zPlan.getValue(10)
         val z20 = zPlan.getValue(20)
@@ -564,7 +564,7 @@ object VideoCanvasTest {
         requireTrue(z10 < z20 && z20 < z30 && z30 < 0f) {
             "expected z10 < z20 < z30 < 0f (behind canvasView z=0f), got $zPlan"
         }
-        val reordered = ExactVideoHost.computeVideoStackZ(listOf(30, 10, 20))
+        val reordered = computeVideoStackZ(listOf(30, 10, 20))
         requireTrue(reordered.getValue(30) < reordered.getValue(10) && reordered.getValue(10) < reordered.getValue(20) && reordered.getValue(20) < 0f) {
             "reordered z-plan preserves paint order behind canvasView: $reordered"
         }
@@ -597,7 +597,7 @@ object VideoCanvasTest {
         val videoIds = setOf(3, 4)
         val ancestors = ExactVideoHost.computeVideoAncestors(scene, videoIds)
         val order = ArrayList<Int>()
-        ExactVideoHost.collectVideoPaintOrder(scene, videoIds, ancestors, order, hiddenReorderRowId = 2)
+        collectVideoPaintOrder(scene, videoIds, ancestors, order, hiddenReorderRowId = 2)
         requireEquals(listOf(4), order, "lifted reorder row 2 excludes descendant video 3 from paint order")
         requireEquals(null, ExactVideoHost.projectVideoGeometry(scene, vLifted, hiddenReorderRowId = 2), "lifted ancestor suppresses video projection")
         requireEquals(null, ExactVideoHost.projectVideoGeometry(scene, vKeep, hiddenReorderRowId = 4), "lifted video itself suppresses video projection")
@@ -618,7 +618,7 @@ object VideoCanvasTest {
         wide.roots = intArrayOf(1)
         val wideAnc = ExactVideoHost.computeVideoAncestors(wide, wideIds)
         val wideOrder = ArrayList<Int>(count)
-        ExactVideoHost.collectVideoPaintOrder(wide, wideIds, wideAnc, wideOrder)
+        collectVideoPaintOrder(wide, wideIds, wideAnc, wideOrder)
         requireEquals(count, wideOrder.size, "wide scene preserves all $count video siblings without stack truncation")
         requireEquals(2, wideOrder.first(), "earliest sibling preserved in wide scene")
         requireEquals(count + 1, wideOrder.last(), "latest sibling preserved in wide scene")

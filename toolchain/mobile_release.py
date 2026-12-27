@@ -397,10 +397,18 @@ def check_updates(base, own):
         check(field(own, key) == field(packaged, key), f"{key} in the bundle's delivery.json is not the app's")
 
 
+def android_minimum(value, world):
+    lowest = 30 if world else 29
+    check(type(value) is int and lowest <= value <= 36,
+          f"Set host.android.minSdkVersion to an integer from {lowest} to 36.")
+    return value
+
+
 def android_manifest(xml, meta):
     manifest = XML.fromstring(xml)
     app = manifest.find("application")
-    minimum = 33 if meta.get("world") else meta.get("minSdkVersion", 29)
+    world = meta.get("world")
+    minimum = android_minimum(meta.get("minSdkVersion", 33 if world else 29), world)
     sdks = manifest.findall("uses-sdk")
     check(len(sdks) == 1 and sdks[0].get(ANDROID + "minSdkVersion") == str(minimum)
           and sdks[0].get(ANDROID + "targetSdkVersion") == "36",
@@ -1022,12 +1030,7 @@ def approve(app, root, approval, platform, version, build):
             meta["delivery"] = json.loads((app / "delivery.json").read_bytes())
         android = config.get("host", {}).get("android", {})
         if "minSdkVersion" in android:
-            minimum = android["minSdkVersion"]
-            check(type(minimum) is int and 29 <= minimum <= 36,
-                  "Set host.android.minSdkVersion to an integer from 29 to 36.")
-            check(not world or minimum == 33,
-                  "Set host.android.minSdkVersion to 33 for an embedded world.")
-            meta["minSdkVersion"] = minimum
+            meta["minSdkVersion"] = android_minimum(android["minSdkVersion"], world)
     if platform == "ios":
         extra = {name for name in meta["files"] if not name.startswith("App.xcarchive/")}
         if meta["product"] == "ios":

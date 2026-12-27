@@ -1173,6 +1173,19 @@ impl<const SELECT: u32> Sites<SELECT> {
         if let Some(text) = advice {
             insert(sides, exact_scene::AdvisoryTitle::new(node), text);
         }
+        #[cfg(any(
+            exact_scroll_zoom,
+            not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
+        ))]
+        if let Some(max) = carried_ref
+            .filter(|_| kind == Kind::Scroll)
+            .and_then(|set| carried::number(set, PropId::MaxZoom))
+        {
+            side(
+                sides,
+                exact_scene::ScrollZoom::new(node, max.max(1.) as f32),
+            );
+        }
         #[cfg(all(exact_native, exact_host_appkit))]
         if let Some(carried) = carried_ref {
             crate::carried::keyboard_hints(carried, node, sides).map_err(fault)?;

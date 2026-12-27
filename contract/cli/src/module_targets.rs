@@ -38,10 +38,7 @@ fn reached(plan: &Plan) -> impl Iterator<Item = (&str, &str, &str, &str)> {
         let (slice, digest) = match provider {
             local::MAPS_PROVIDER => (
                 "core",
-                extension
-                    .strip_prefix(local::maps::CAMERA)
-                    .or_else(|| extension.strip_prefix(local::maps::OVERLAYS))
-                    .or_else(|| extension.strip_prefix(local::maps::POINTS)),
+                extension.strip_prefix(local::maps::Level::from_extension(extension).prefix()),
             ),
             _ => {
                 let view = local::standard_view(provider)?;
@@ -225,6 +222,11 @@ pub fn check_plan_target(
             return Err(vec![error]);
         }
     }
+    if map.is_none() && exact_core_plan::max_zoom(plan) {
+        if let Some(error) = max_zoom_refusal(target, Span::default()) {
+            return Err(vec![error]);
+        }
+    }
     check_target(plan, target, map.map(|m| m.parts().1), input)
 }
 
@@ -295,8 +297,10 @@ fn check_target_with(
             Span::default(),
         )]);
     }
-    let points = local::maps::Level::of(plan) == local::maps::Level::Points;
-    if points && matches!(target, "ios" | "macos") {
+    if let Some(error) = map_user_refusal(plan, target, sources) {
+        return Err(vec![error]);
+    }
+    if local::maps::Level::of(plan).has_points() && matches!(target, "ios" | "macos") {
         let message = "`map-points` needs Android or the web. On iOS and macOS, draw the places that `onregionchange` shows, up to about 200, with `map-marker`.";
         return Err(vec![name_error(
             "contract-view-prop",
