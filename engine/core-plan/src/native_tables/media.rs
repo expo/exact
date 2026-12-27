@@ -169,8 +169,16 @@ pub(crate) const PLAYER_EVENTS: [(EventKind, &str); 5] = [
     (EventKind::Durationchange, "handlers.event.durationchange"),
 ];
 
+pub(crate) const BUFFER_EVENTS: [(EventKind, &str); 2] = [
+    (EventKind::Waiting, "handlers.event.waiting"),
+    (EventKind::Playing, "handlers.event.playing"),
+];
+
 pub(crate) fn player_event(event: EventKind) -> bool {
-    PLAYER_EVENTS.iter().any(|row| row.0 == event)
+    PLAYER_EVENTS
+        .iter()
+        .chain(BUFFER_EVENTS.iter())
+        .any(|row| row.0 == event)
 }
 
 /// The events of a video that floats above other apps, with their handler keys.

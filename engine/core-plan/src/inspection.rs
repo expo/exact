@@ -874,6 +874,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 {
                     Some("handlers.error-target")
                 }
+                E::Waiting | E::Playing if reports && uikit => {
+                    (!player || !native_tables::is_audio(p, &n)).then_some("handlers.audio-target")
+                }
                 event if reports && native_tables::player_event(event) => {
                     (!player).then_some("handlers.player-target")
                 }

@@ -106,6 +106,7 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("handlers.dragend-event", "Take no `DragEvent` in this action. On Linux it carries `dropEffect`. Here, let the `drop` action record what happened."),
         ("value.prop.dataTransfer", "Only Linux keeps a dragged item inside the app. Add `text` to `DataTransfer` and remove `effectAllowed` for a copy that other apps can also take, or offer a Move button here."),
         ("value.prop.dropAccept", "Use one type of your app here, such as `x-exact/card`. On macOS, `x-exact/file` takes files from Finder. Only the web takes other types and lists of them."),
+        ("handlers.audio-target", "Put waiting and playing on an audio element."),
         ("handlers.player-target", "Put this handler on a `video` or an `audio`."),
         ("handlers.picture-target", "Put this handler on a `video`."),
         ("handlers.refresh-target", "attach `refresh=` only on `<scroll>` or `<list>` nodes"),
@@ -434,6 +435,8 @@ pub struct Playback {
     /// The app follows or moves the player, which then watches its item.
     pub audio_reports: bool,
     pub audio_ticks: bool,
+    pub audio_buffering: bool,
+    pub remote_seek: bool,
     /// The app reads how loud its audio plays.
     pub audio_level: bool,
     pub video_seek: bool,
@@ -533,7 +536,7 @@ pub(crate) fn playback(
         });
     };
     if players().any(|n| !exact_core_plan::native_tables::foreground_audio(plan, &n)) {
-        return Err(("node.Audio", "Use audio without controls. Bind src, paused, autoplay, loop, muted, volume, playbackRate or currentTime, and handle play, pause, ended, error, timeupdate or durationchange."));
+        return Err(("node.Audio", "Use audio without controls. Bind src, paused, autoplay, loop, muted, volume, playbackRate or currentTime, and handle play, waiting, playing, pause, ended, error, timeupdate or durationchange."));
     }
     let continues = policy.is_some()
         && plan.nodes.iter().enumerate().any(|(i, node)| {
@@ -552,6 +555,13 @@ pub(crate) fn playback(
                 !n.handlers.is_empty() || last_prop(plan, &n, PropId::CurrentTime).is_some()
             }),
         audio_ticks: players().any(|n| ticks(&n)),
+        audio_buffering: players().any(|n| {
+            exact_core_plan::handles(plan, &n, exact_plan::EventKind::Waiting)
+                || exact_core_plan::handles(plan, &n, exact_plan::EventKind::Playing)
+        }),
+        remote_seek: background
+            && session == Some("playback")
+            && players().any(|n| last_prop(plan, &n, PropId::CurrentTime).is_some()),
         audio_level,
         video_seek: video_seek.is_some(),
         video_reports: events.is_some(),

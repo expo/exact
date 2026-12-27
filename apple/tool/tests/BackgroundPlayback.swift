@@ -287,6 +287,45 @@ extension AudioPlayer {
     precondition(events == [12, 13] && info.nowPlayingInfo == nil, "duration: \(events)")
   }
 
+  fileprivate func checkRemoteSeek() {
+    let targets = Activations()
+    let commands = MPRemoteCommandCenter.shared()
+    var ticks: [Double] = []
+    report = { event, seconds, _ in
+      if event == .timeupdate { ticks.append(seconds) }
+    }
+    resume()
+    configure(source: "chapter.wav", flags: 0, volume: 1, rate: 1.25, position: 75)
+    wait("no chapter") { self.running && self.goal == nil }
+    guard let player else { fatalError() }
+    suspend(playingOn: true)
+    precondition(story.performCommand(commands.pauseCommand) == .success)
+    wait("no pause") { self.held }
+    func move(_ command: MPRemoteCommand, _ seconds: Double, _ expected: Double) {
+      ticks = []
+      precondition(story.performCommand(command, seconds: seconds) == .success)
+      wait("no tick at \(expected)") { ticks.contains { abs($0 - expected) < 0.01 } }
+      precondition(player.rate == 0 && abs(player.currentTime().seconds - expected) < 0.01)
+    }
+    move(commands.changePlaybackPositionCommand, 75, 75)
+    move(commands.skipBackwardCommand, 15, 60)
+    move(commands.skipForwardCommand, 7, 67)
+    move(commands.changePlaybackPositionCommand, 30, 30)
+    resume()
+    precondition(player.rate == 0 && story.performCommand(commands.playCommand) == .success)
+    precondition(player.rate == 1.25)
+    let other = SceneAudioView()
+    other.startStory()
+    precondition(targets.removals == 6)
+    precondition(
+      story.performCommand(commands.skipBackwardCommand, seconds: 15) == .noActionableNowPlayingItem
+    )
+    precondition(
+      other.audio.story.performCommand(commands.skipForwardCommand, seconds: 15) == .commandFailed)
+    other.stop()
+    stop()
+  }
+
   fileprivate func checkPausedSeek() {
     let commands = MPRemoteCommandCenter.shared()
     precondition(story.performCommand(commands.pauseCommand) == .success)
@@ -510,6 +549,8 @@ struct BackgroundPlayback {
     audio.startStory()
     audio.audio.checkPausedSeek()
     audio.stop()
+    try silence(seconds: 120, at: assets.appendingPathComponent("chapter.wav"))
+    AudioPlayer().checkRemoteSeek()
     let targets = Activations()
     autoreleasepool {
       let view = SceneAudioView()

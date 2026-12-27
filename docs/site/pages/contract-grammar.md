@@ -1450,7 +1450,9 @@ component Reader:
           text w.text background-color=(w.id == current ? "Highlight" : "transparent")
 ```
 
-`min` stops the count when the sound has to wait for data. If you set `playbackRate`, multiply the counted time by it.
+`min` limits the count to half a second after the last report. If you set `playbackRate`, multiply the counted time by it.
+
+On the web and in a standalone iOS app, replace `play=started` with `waiting=stopped playing=started` to freeze the highlight as soon as the player waits for data. Keep `pause=stopped`. A stall fires `waiting` once. When the sound starts or resumes, `playing` restarts the timer.
 
 An AAC encoder puts a short silence before the sound, often 2,112 samples, which is 176 ms at 12 kHz. A player skips it if the file has an edit list. Some encoders, such as `afconvert` on a Mac, only note the silence in a comment. iOS reads that comment. In Firefox, and in Chrome after a seek, such a sound comes late by the length of the silence. `ffmpeg` writes the edit list. The first command encodes a recording, and the second adds the list to an `.m4a` file without encoding it again:
 
@@ -1925,7 +1927,8 @@ To put text on the clipboard at another time, call `copyText` from any action.
 | `load` | `image`, `iframe` | `ImageLoadEvent` on an `image` (web only) | All five on an `image`. On an `iframe`, Android, web previews, local iOS and macOS documents, Windows and Linux. Android, Windows and Linux send one event per successful main document. |
 | `error` | `image`, `video`, `audio`, `canvas`, a file `input` | `message: string` | All five on an `image`. Web, standalone iOS and Android on a `video` or `audio`. Standalone macOS on a `video`. Web, iOS, macOS, Android and Linux on a `canvas` that the app's own Rust draws, listed under `surfaces` in `app.json`. Web on a `canvas` that shows a game listed under `web_worlds` in `app.json`. Linux on a [file `input`](#records-and-lists). |
 | `play`, `pause`, `ended` | `video`, `audio` | | Web, standalone iOS, Android. Standalone macOS on a `video`. |
-| `loadedmetadata`, `canplay`, `playing`, `waiting`, `seeking`, `seeked`, `ratechange`, `volumechange` | `video`, `audio` | | Web |
+| `waiting`, `playing` | `video`, `audio` | | Web. Standalone iOS on an `audio`. |
+| `loadedmetadata`, `canplay`, `seeking`, `seeked`, `ratechange`, `volumechange` | `video`, `audio` | | Web |
 | `timeupdate` | `video`, `audio` | `currentTime: number`, about [four times a second](#line-up-text-with-a-sound) | Web, standalone iOS, Android. Standalone macOS on a `video`. |
 | `durationchange` | `video`, `audio` | `duration: number` | Web, standalone iOS, Android. Standalone macOS on a `video`. |
 | `fullscreenchange` | The element entering or leaving full screen | `fullscreen: bool` | Web |

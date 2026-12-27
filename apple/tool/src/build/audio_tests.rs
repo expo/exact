@@ -147,7 +147,8 @@ fn foreground_audio_agrees_at_check_and_build() {
         ("preload=\"auto\"", false),
         ("play=finish pause=finish ended=finish error=failed", true),
         ("timeupdate=tick durationchange=tick", true),
-        ("playing=finish", false),
+        ("playing=finish", true),
+        ("waiting=finish", true),
     ] {
         let plan = contract::compile(&format!(
             r#"component App
@@ -601,6 +602,15 @@ fn background_playback_requires_a_standalone_player_and_a_playback_session() {
     foreground["host"] = serde_json::json!({});
     let mut mix = manifest.clone();
     mix["audio_session"] = "playback-mix".into();
+    let lesson =
+        compile(r#"audio "clip.mp3" currentTime=0 waiting=toggle playing=toggle"#).unwrap();
+    for (json, remote) in [(&manifest, true), (&mix, false), (&foreground, false)] {
+        let playback = check(&lesson, json, true).config.playback;
+        assert!(playback.audio_buffering && playback.audio_reports && !playback.audio_ticks);
+        assert_eq!(playback.remote_seek, remote);
+    }
+    let movie = compile(r#"video "clip.mp4" waiting=toggle"#).unwrap();
+    assert!(exact_core_link::admit_ios(&movie, false).is_err());
     let check_playback = |selected: &Selected, background: bool, mix: bool| {
         use exact_apple_stamp::plist::{render_info_plist, PlistOptions};
         let swift = selected.config.playback.swift();

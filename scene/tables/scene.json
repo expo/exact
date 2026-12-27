@@ -6702,6 +6702,14 @@
     [
       "capture",
       70
+    ],
+    [
+      "waiting",
+      71
+    ],
+    [
+      "playing",
+      72
     ]
   ],
   "geometry_events": [

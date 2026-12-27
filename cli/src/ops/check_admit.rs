@@ -227,6 +227,7 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "timers.wait.1" => "No host runs `wait=frame` yet. Remove it, and the timer runs at its deadline. To act on the next frame, use `every(frame, action)` in a task with `when`, and let the action end that condition.",
         "timers.wait.2" => "Only macOS runs `wait=update`. Remove it, and the timer runs at its deadline.",
         "timers.wait.3" | "timers.wait.4" => "No host runs `wait=scrollend` or `wait=idle` yet. Remove `wait=` and `max=`, and the timer runs at its deadline.",
+        "handlers.audio-target" | "handlers.event.waiting" | "handlers.event.playing" => "Use waiting and playing on audio in a standalone iOS app or on the web. Remove them from other native entries.",
         "handlers.player-target" => "Put this handler on a `video` or an `audio`.",
         "prop.audiovisualBackgroundPlaybackPolicy" => "Remove audiovisualBackgroundPlaybackPolicy from this entry. Background video playback requires the web or a standalone iOS or Android app.",
         "prop.wakelock" => "Omit `wakelock`. This target cannot keep the screen awake on request.",

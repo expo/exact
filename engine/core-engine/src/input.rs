@@ -371,9 +371,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             // Sound goes on behind a modal.
             #[cfg(any(not(exact_core_product), exact_audio_reports))]
-            E::Play | E::Pause | E::Ended | E::MediaError | E::TimeUpdate | E::DurationChange => {
-                native_kind(kind)
-            }
+            E::Waiting
+            | E::Playing
+            | E::Play
+            | E::Pause
+            | E::Ended
+            | E::MediaError
+            | E::TimeUpdate
+            | E::DurationChange => native_kind(kind),
             #[cfg(any(not(exact_core_product), exact_video_picture))]
             E::PictureEnter | E::PictureLeave | E::PictureError => native_kind(kind),
             // A disabled search still owes the end even though its native header covers it.
@@ -1055,6 +1060,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             | NativeEvent::Ended
             | NativeEvent::MediaError
             | NativeEvent::TimeUpdate
+            | NativeEvent::Waiting
+            | NativeEvent::Playing
             | NativeEvent::DurationChange => {
                 self.dispatch_media(target, event_kind, request, value, writes)
             }

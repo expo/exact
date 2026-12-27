@@ -81,8 +81,10 @@ extension AudioPlayer {
     try silence(seconds: 120, at: bundle.appendingPathComponent("assets/chapter.wav"))
     try silence(seconds: 120, at: bundle.appendingPathComponent("assets/chapter2.wav"))
     try silence(seconds: 1, at: bundle.appendingPathComponent("assets/short.wav"))
+    var buffering = false
     var events: [(SceneNativeEvent, String)] = []
     report = { event, _, source in
+      if !buffering && (event == .waiting || event == .playing) { return }
       if event != .timeupdate && event != .durationchange { events.append((event, source)) }
     }
     var (source, rate) = ("assets/chapter.wav", Float(1))
@@ -103,6 +105,20 @@ extension AudioPlayer {
     resume()
     set(0)
     expect([.play], "Play")
+    buffering = true
+    statusChanged(.waitingToPlayAtSpecifiedRate)
+    statusChanged(.waitingToPlayAtSpecifiedRate)
+    statusChanged(.playing)
+    statusChanged(.playing)
+    expect([.waiting, .playing], "one stall")
+    statusChanged(.waitingToPlayAtSpecifiedRate)
+    set(1)
+    statusChanged(.playing)
+    expect([.waiting, .pause], "pause while stalled")
+    precondition(player!.rate == 0)
+    buffering = false
+    set(0)
+    expect([.play], "Play after a stall")
     for change in ["foreground", "rate"] {
       player!.pause()
       expect([.pause], "a system pause")
@@ -163,7 +179,7 @@ extension AudioPlayer {
     set(0)
     expect([.play], "Play")
     player!.pause()
-    statusChanged()
+    statusChanged(.paused)
     source = "assets/short.wav"
     set(0)
     expect([.pause], "another source while the report is on its way")
@@ -176,7 +192,7 @@ extension AudioPlayer {
     set(0)
     expect([.play], "Play")
     player!.pause()
-    statusChanged()
+    statusChanged(.paused)
     set(1)
     for name in ["short", "chapter"] {
       source = "assets/\(name).wav"
@@ -247,7 +263,7 @@ extension AudioPlayer {
     var (source, rate, position) = ("assets/chapter.wav", Float(1.25), Float(75))
     report = {
       precondition($2 == source, "a report of \($2) for \(source)")
-      events.append(($0, $1))
+      if $0 != .waiting && $0 != .playing { events.append(($0, $1)) }
     }
     func set(_ flags: UInt32) {
       configure(
@@ -353,17 +369,6 @@ extension AudioPlayer {
     precondition(kinds.filter { $0 == .pause }.count == 1 && !kinds.contains(.play), "\(kinds)")
     stop()
   }
-}
-
-private func silence(seconds: Double, at file: URL) throws {
-  let format = AVAudioFormat(standardFormatWithSampleRate: 8000, channels: 1)!
-  let frames = AVAudioFrameCount(8000 * seconds)
-  let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames)!
-  buffer.frameLength = buffer.frameCapacity
-  buffer.floatChannelData![0].initialize(repeating: 0, count: Int(buffer.frameLength))
-  let output = AVAudioFormat(
-    commonFormat: .pcmFormatInt16, sampleRate: 8000, channels: 1, interleaved: true)!
-  try AVAudioFile(forWriting: file, settings: output.settings).write(from: buffer)
 }
 
 @main
