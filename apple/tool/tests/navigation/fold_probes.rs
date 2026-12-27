@@ -34,10 +34,12 @@ pub fn compile_applier_probe(
     let style = include_str!("../../../swift/Style.swift");
     let border = &style[style.find("  @MainActor func scrollBorder(").unwrap()..];
     let (border, _) = border.split_once("\n#endif").unwrap();
+    let resize = include_str!("../../../keyboard/FieldResize.swift");
+    let frame = exact_apple_tool::build::frame_layer_hook(true, false);
     let joins = include_str!("../../../keyboard/LayoutAnimation.swift");
     fs::write(
         &links_path,
-        format!("{hooks}\n{joins}\n{extents}\n{border}\n"),
+        format!("{hooks}\n{resize}\nextension SessionView {{\n{frame}}}\n{joins}\n{extents}\n{border}\n"),
     )
     .unwrap();
 
@@ -173,8 +175,14 @@ pub fn compile_applier_probe(
             "rotation snapped to final width",
         ),
         (
+            "snap_edit",
+            "(publishesLayout(self) || joinsFieldResize(self))",
+            "publishesLayout(self)",
+            "edit snapped to final width",
+        ),
+        (
             "animate_ordinary_placement",
-            "prevAnim && (publishesLayout(self) || joinsLayout) && !whole",
+            "prevAnim && (publishesLayout(self) || joinsFieldResize(self)) && !whole",
             "prevAnim && !whole",
             "an ordinary placement inherited a rotation",
         ),

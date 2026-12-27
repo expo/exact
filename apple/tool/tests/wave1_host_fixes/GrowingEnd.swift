@@ -216,6 +216,19 @@ private final class Page: UIScrollView {
     }
     for _ in 0..<18 { clock.step() }
 
+    // Two changes can reach UIKit before either animation has a start time.
+    for height: CGFloat in [320, 290] {
+      UIViewPropertyAnimator(duration: 0.25, curve: .easeOut) {
+        scroll.frame.size.height = height
+      }.startAnimation()
+    }
+    host.revealElement([(18, 2)])
+    let pending = scroll.layer.animation(forKey: revealTravel) as? CABasicAnimation
+    precondition((pending?.fromValue as? CGPoint)?.y == -30, "missed the newer pending resize")
+    for _ in 0..<18 { clock.step() }
+    resize(300)
+    travel(from: 610, to: 600)
+
     func checkStill(_ reason: String) {
       clock.step()
       precondition(

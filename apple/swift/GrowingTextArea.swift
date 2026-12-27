@@ -57,13 +57,22 @@ class GrowingTextArea: SceneTextArea {
 
   private var laidOutHeight: CGFloat?
 
+  override func textInputResetRecycled() {
+    super.textInputResetRecycled()
+    laidOutHeight = nil
+  }
+
   private var textHeight: CGFloat {
     sizeThatFits(CGSize(width: bounds.width, height: .greatestFiniteMagnitude)).height
   }
 
   fileprivate var changesLines: Bool {
     guard let laidOutHeight, window != nil, markedTextRange == nil else { return false }
-    return abs(textHeight - laidOutHeight) > 1 / max(1, traitCollection.displayScale)
+    let pixel = 1 / max(1, traitCollection.displayScale)
+    let height = textHeight
+    // Once the editor overflows, only a return below its box can shrink it.
+    if laidOutHeight > bounds.height + pixel { return height < bounds.height - pixel }
+    return abs(height - laidOutHeight) > pixel
   }
 
   override func layoutSubviews() {

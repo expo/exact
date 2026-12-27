@@ -333,6 +333,20 @@ fn seeded_sources(
         "removing dismissal must restore a fitting composer",
     );
     seed(
+        "animate-overflow",
+        "GrowingTextArea.swift",
+        "if laidOutHeight > bounds.height + pixel",
+        "if !$active && laidOutHeight > bounds.height + pixel",
+        "overflow ran inline",
+    );
+    seed(
+        "reuse-height",
+        "GrowingTextArea.swift",
+        "laidOutHeight = nil",
+        "if !$active { laidOutHeight = nil }",
+        "recycled editor kept its measured height",
+    );
+    seed(
         "queued-line",
         "GrowingTextArea.swift",
         "guard postedRuns == 0,",
