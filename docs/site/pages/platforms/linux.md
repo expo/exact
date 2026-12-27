@@ -254,10 +254,17 @@ When a picture cannot be shown, its `error` action runs once. The action's `stri
 
 ## Show a picture that a module saved
 
-A function of a [native module](../../../@main/modules/AUTHORING.md) can save a picture under its context's `data_dir()` and answer the address `app:/data/modules/<name>/<file>`. Use the answer as the source of an `image`:
+A function of a [native module](../../../@main/modules/AUTHORING.md) can save a picture under its context's `data_dir()` and answer the address `app:/data/modules/<name>/<file>`. Declare the function with `read`:
+
+```contract modules/snapshots/module.contract
+module:
+  read still(number: number) -> string
+```
+
+Use the answer as the source of an `image`:
 
 ```contract
-use still from "local/camera"
+use still from "local/snapshots"
 
 component App:
   resource shot = still(number=1) as shape string else empty()

@@ -4666,7 +4666,7 @@ component A:
 ```
 
 ```text
-3:15 [type-unknown] unknown type `actionfoo`; known named types: `number`, `string`, `bool`, `unit`, `action`, `AtomEvent`, `AtomFace`, `CharacterRange`, `ClipboardEvent`, `CompositionEvent`, `DOMRect`, `DOMRectReadOnly`, `DragDataItem`, `DragEvent`, `ExactAccount`, `ExactTime`, `Failure`, `FocusEvent`, `FrameCapture`, `FrameDownload`, `FrameMessage`, `FrameNavigation`, `FrameNewWindow`, `FrameUserPrompt`, `Geometry`, `Grapheme`, `HistorySwipeEvent`, `InputEvent`, `IntersectionObserverEntry`, `KeyboardEvent`, `KeyboardGeometryEvent`, `ListActionEvent`, `MIDIMessageEvent`, `MarkdownSelection`, `MediaMetadata`, `MediaSessionActionDetails`, `MouseEvent`, `Picked`, `PointerEvent`, `RangeResult`, `ReorderEvent`, `ScrollDragEvent`, `ScrollEvent`, `ScrollMetrics`, `Selection`, `SnapEvent`, `SnapTarget`, `TextDecorationSpan`, `TextDecorations`, `TextRange`, `ToggleEvent`, `WheelEvent`
+3:15 [type-unknown] unknown type `actionfoo`; known named types: `number`, `string`, `bool`, `unit`, `action`, `AtomEvent`, `AtomFace`, `CharacterRange`, `ClipboardEvent`, `CompositionEvent`, `DOMRect`, `DOMRectReadOnly`, `DragDataItem`, `DragEvent`, `ExactAccount`, `ExactTime`, `Failure`, `FocusEvent`, `FrameCapture`, `FrameDownload`, `FrameMessage`, `FrameNavigation`, `FrameNewWindow`, `FrameUserPrompt`, `Geometry`, `Grapheme`, `HistorySwipeEvent`, `InputEvent`, `IntersectionObserverEntry`, `KeyboardEvent`, `KeyboardGeometryEvent`, `ListActionEvent`, `MIDIMessageEvent`, `MarkdownSelection`, `MediaMetadata`, `MediaSessionActionDetails`, `MouseEvent`, `Picked`, `PointerEvent`, `PointerSample`, `RangeResult`, `ReorderEvent`, `ScrollDragEvent`, `ScrollEvent`, `ScrollMetrics`, `Selection`, `SnapEvent`, `SnapTarget`, `TextDecorationSpan`, `TextDecorations`, `TextRange`, `ToggleEvent`, `WheelEvent`
 ```
 
 ### `type-unknown-action`
@@ -6810,6 +6810,27 @@ component Card:
 
 ```text
 4:7 [lower-component-key] This call cannot keep a component frame for `key=`. Put the display in `for id in [selected] key=id:` and keep any task in the parent with `key=selected`.
+```
+
+### `lower-component-style`
+
+```contract
+component App:
+  view:
+    column:
+      Card() key=1:
+        text "Price"
+component Card:
+  slot
+  state tone = "red"
+  view:
+    column:
+      with style(color=tone):
+        children
+```
+
+```text
+11:18 [lower-component-style] `color` reads `tone`, which stays in the component that writes it. A call with `key=` keeps a component frame, so this `with style` cannot reach the `text` on its other side. Write `color` in the component that draws the `text`, from its own state or a prop.
 ```
 
 ### `lower-count`
@@ -9011,6 +9032,20 @@ component App:
 19:8 warning [lower-shared-then] `answered` runs after an answer to `reserved` and after one to `cancelled`, and each keeps its last answer. Once this is true for `reserved`, a later answer to `cancelled` takes this branch too. Write an action for each after `then`, and put what they share in a third action that both call
 ```
 
+### `lower-shared-twice`
+
+```contract
+component App:
+  view:
+    row:
+      text "Find" sharedElement="label"
+      text "Search" sharedElement="label"
+```
+
+```text
+4:33 warning [lower-shared-twice] `sharedElement="label"` is also on the element at line 5, and they show together. A name moves only while one element on the screen has it, so none of them moves. Give each its own name, or show one at a time
+```
+
 ### `lower-signed-out-answer`
 
 ```contract
@@ -9943,7 +9978,8 @@ no implementation of `…` declares words for `…` on `…`; the platforms with
 ### `contract-module-bytes`
 
 ```text
-`…` of `…` carries bytes, which Contract has none of: call it in `app.ts` and send Contract what it needs
+… carries bytes, which Contract has none of, and `app.ts` cannot …: change the provider to give Contract a type it can read, such as the path of a file with the bytes
+… carries bytes, which Contract has none of: call it in `app.ts` and send Contract what it needs
 ```
 
 ### `contract-module-color`
@@ -10047,7 +10083,6 @@ Remove tapUrl from scheduleLocal on …. Only iOS, Android and Linux open remind
 Remove … for `…` or choose a supported target. ….
 Remove … from … for `…` or choose a supported target. Contract cannot call it on ….
 Use … from … on … in a standalone app without ….
-Windows does not draw app surfaces yet. Build this app for iOS, macOS, Android, Linux or the web, or leave the canvas out.
 `Browser` from `@exact/webview` is unavailable on `…`. Remove the view and its commands or build a standalone macOS app.
 `audioLevel` is unavailable on `…`. Remove `…` and its imports for this target or use iOS, macOS, Android or the web.
 `shader` of `@exact/shader` is not supported on `…`: a shader canvas draws on the web only
@@ -10707,13 +10742,6 @@ Read the full message for this ID in the compiler output for your program.
 Call subscribePush() from @exact/notifications or remove quiet_push_when_shown from app.json.
 Only the Mac and iOS hosts draw with the canonical renderer yet. Remove `renderer` from app.json.
 web_routes.transition requires the web publisher. Remove it from this target's app.json.
-```
-
-### `grant-device-missing`
-
-```text
-… needs `… …`'s purpose, and strings/….json has no "…": add `…`, the text the person is shown when asked (the build refuses the grant without it)
-… … unless the app grants `…`, and no file of the app's data module names it: add `…` to ……
 ```
 
 ### `grant-missing`

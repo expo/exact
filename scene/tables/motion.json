@@ -4,6 +4,7 @@
   "version": 1,
   "timeline_version": 2,
   "max_linear_stops": 64,
+  "max_steps": 1024,
   "max_anims": 8,
   "max_stops": 32,
   "max_direction": 3,
@@ -46,7 +47,8 @@
     "ease_out",
     "ease_in_out",
     "cubic_bezier",
-    "piecewise_linear"
+    "piecewise_linear",
+    "steps"
   ],
   "view_consumers": { "y": 4294967294, "x": 4294967295 },
   "timeline_axis_flags": {

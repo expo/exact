@@ -339,6 +339,7 @@ selection_flags! {
         scroll_indicators: true => "macosHasScrollIndicators" from selection::scroll_indicators(plan),
         scroll_policy: true [hint] from selection::native_property(plan, &exact_schema::safe_area::SCROLL_PROPERTIES),
         refresh: true [input] from exact_core_link::plan_uses_refresh(plan),
+        scroll_drag_start: true [input] from handles(plan, &[Scrolldragstart]),
         selection_results: true from !plan.selection_actions().is_empty(),
         reveal_following: true from !plan.reveal_actions().is_empty(),
         scroll_positions: true from selection::native_property(plan, &[PropId::ScrollLeft, PropId::ScrollTop])

@@ -493,6 +493,7 @@ pub(super) struct SwiftHooks {
     pub window_tint: bool,
     pub hover: bool,
     pub pointer_events: bool,
+    pub pointer_samples: bool,
     pub context_events: bool,
     pub visual_effects: bool,
     pub snap: bool,
@@ -593,6 +594,7 @@ pub(super) struct SwiftHooks {
     pub route_splits: Vec<(u32, u32, u32, u32)>,
     pub route_sheet_sizes: Vec<(exact_plan::RoutesId, bool, Option<f64>)>,
     pub route_detents: Vec<(u32, Vec<String>)>,
+    pub page_detents: Vec<(u32, Vec<String>)>,
     pub selected_stop: bool,
     pub route_grabber: bool,
     pub sheet_options: Vec<(exact_plan::RouteSheetOptionsRow, Option<String>)>,
@@ -777,6 +779,11 @@ impl SwiftHooks {
                 *out += "extension SessionView: UIScrollViewDelegate {}\n";
             }
         }
+        if self.owner.scroll_drag_end {
+            let _ = writeln!(out, "typealias DragScrollBase = {scroll}");
+            out.push_str(include_str!("../../../scroll/DragScroll.swift"));
+            scroll = "DragScroll";
+        }
         let _ = writeln!(out, "typealias ReportingScrollBase = {scroll}");
         if self.row_recycle && (self.owner.scroll_completion || universal) {
             scroll = "CompletionScroll";
@@ -823,6 +830,20 @@ struct HistoryPop {
             self.sdui => ["typealias ExactSduiHostRef = ExactSduiSessionBridge\n"]
                 else "typealias ExactSduiHostRef = Void\n";
         }
+        out.when(
+            self.pointer_events && !self.pointer_samples,
+            r#"
+@MainActor struct PointerSamples {
+  @inline(__always) static func location(_ touch: UITouch, in view: UIView?) -> CGPoint {
+    touch.location(in: view)
+  }
+  @inline(__always) static func history(_: UIEvent, _: UITouch) -> [UITouch]? { nil }
+  @inline(__always) var full: Bool { false }
+  @inline(__always) func append(_: CGPoint, _: UITouch) {}
+  @inline(__always) func take() -> String { "" }
+}
+"#,
+        );
         out.when(!self.pointer_events, "@inline(__always) func applyPointer(_: SessionView, _: Snapshot, _: UIView, _: UInt32, _: Bool) {}\n");
         out.push_str("extension SessionView {\n");
         let field = [
