@@ -1043,6 +1043,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                 if style == Scale && photo_scales.contains(&(index as u32)) {
                     continue;
                 }
+                if exact_core_plan::selection_binding(p, &b) {
+                    continue;
+                }
                 let gesture = gestured.contains(&(index as u32));
                 if gesture && matches!(style, Translate | TranslatePercent | TranslateZ)
                     || MOTION && !gesture && motion::moves(style)

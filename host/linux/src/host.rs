@@ -418,7 +418,7 @@ pub struct Host<
     asks: Vec<(String, asks::Ask)>,
     #[cfg(feature = "pages")]
     entry: pages::Entry,
-    editor: Option<Editing>,
+    editor: Option<Box<Editing>>,
     blur: Option<Editor>,
     closed: bool,
     /// Whether the app last asked to show its window or to hide it.
@@ -461,7 +461,7 @@ pub struct Host<
     #[cfg(feature = "places")]
     places: bool,
     #[cfg(feature = "dialogs")]
-    dialogs: dialogs::Dialogs,
+    dialogs: Option<Box<dialogs::Dialogs>>,
     /// The finger on the display.
     contact: Option<pointer::Contact>,
 }
@@ -842,7 +842,9 @@ impl<
                 #[cfg(feature = "dialogs")]
                 {
                     self.follow_dialogs();
-                    self.dialogs.closed.clear();
+                    if let Some(dialogs) = &mut self.dialogs {
+                        dialogs.closed.clear();
+                    }
                 }
                 let gone = |focus: u32| self.snapshot.item(focus).is_none();
                 if self.focus.is_some_and(gone) {
@@ -1413,7 +1415,7 @@ impl<
 }
 
 /// What a window tells its app beside its size.
-#[cfg(feature = "desktop")]
+#[cfg(any(feature = "desktop", feature = "frames"))]
 #[derive(Clone, Copy, Default)]
 pub(crate) struct WindowFacts {
     /// The window fills its display.
@@ -1423,7 +1425,7 @@ pub(crate) struct WindowFacts {
     pub reduced: bool,
 }
 
-#[cfg(feature = "desktop")]
+#[cfg(any(feature = "desktop", feature = "frames"))]
 impl WindowFacts {
     /// The preferences to give an engine that has `now`; none when it knows these facts already.
     pub fn news(self, now: u32) -> Option<u32> {

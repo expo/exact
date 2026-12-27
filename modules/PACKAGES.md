@@ -161,7 +161,7 @@ one, such as `authenticate`, `openBrowser`, `readText` or `pickMedia`, reports
 `contract-ts-press`. Streams, views and `getSupportedFormats` also stay in
 Contract. On iOS,
 Android, macOS and Linux, call `writeText` in Contract. On Linux, send and
-dismiss reminders there too. On iOS and macOS, start an audio recording
+dismiss reminders and set the number on the icon there too. On iOS and macOS, start an audio recording
 there. Ask for permission to notify in Contract too: `scheduleLocal` with
 `requestPermission: true` needs a press. `tapUrl`, `at`, `daily`,
 `sensitive` and `expiresIn` are Contract options.
@@ -1803,8 +1803,8 @@ collections or Canvas drawers in `data/` support `scheduleLocal`, `cancelLocal`,
 | `subscribePush` | none | `PushSubscription` | `notifications.push` |
 | `unsubscribePush` | none | none | `notifications.push` |
 | `notificationSettings` | none (iOS and macOS) | `NotificationSettings` | `notifications.deliver` |
-| `setAppBadge` | `count: int` (iOS, macOS and the web) | none | `notifications.deliver` |
-| `clearAppBadge` | none (iOS, macOS and the web) | none | `notifications.deliver` |
+| `setAppBadge` | `count: int` (iOS, macOS, Linux and the web) | none | `notifications.deliver` |
+| `clearAppBadge` | none (iOS, macOS, Linux and the web) | none | `notifications.deliver` |
 
 On iOS and macOS, call `notificationSettings()` again when the person returns from
 Settings. Each call reads the current choices without asking for permission,
@@ -2068,10 +2068,11 @@ component App:
 |---|---|
 | iOS | The first call with a count above zero asks for permission to notify, so make it after a press. The system asks once for alerts, sounds and badges together. The number stays when the app ends. |
 | macOS | The Dock shows the number while the app runs. No permission is needed. |
+| Linux | The number shows while the app runs, and no permission is needed. An [icon in the panel](../docs/site/pages/platforms/linux.md#put-an-icon-in-the-panel) asks for attention, carries a digit or, from 10, a dot, and adds the number to its title. The task bar of KDE Plasma and the docks that read the [launcher API](https://wiki.ubuntu.com/Unity/LauncherAPI), such as that of Ubuntu, show the number on an app that is installed with its desktop file. Elsewhere the call succeeds and nothing shows. |
 | Web | An installed app shows the number where the browser has the [Badging API](https://developer.mozilla.org/en-US/docs/Web/API/Navigator/setAppBadge#browser_compatibility): Chrome and Edge on macOS and Windows, and Safari on macOS and iOS. Safari on iOS needs permission to notify. Elsewhere, as in Firefox, the call fails with `Unavailable`. |
 
 `exact check` refuses both calls on Android, where a launcher counts the app's
-notifications itself, and on Linux and Windows. An app that also ships there
+notifications itself, and on Windows. An app that also ships there
 makes them [on the other platforms only](#call-a-package-on-some-platforms-only).
 
 A refused permission fails the call with `PermissionDenied`. `app.ts` can catch

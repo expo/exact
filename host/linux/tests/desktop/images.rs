@@ -637,3 +637,19 @@ fn seeded_a_large_photo_is_packed_reduced_with_the_size_of_its_file() {
         "{error}"
     );
 }
+
+#[test]
+fn inline_symbols_have_art_even_when_a_theme_supplies_standalone_icons() {
+    let star = r#"image "symbol:star-fill" width=12 height=10 aria-label="Starred""#;
+    let component = format!("component Star:\n  view:\n    {star}\n");
+    let arm = format!("if on:\n        text:\n          {star}");
+    for (after, inside) in [("", star), (&component, "Star()"), ("", &arm)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state on = true\n  view:\n    text user-select=\"text\":\n      {inside}\n      text \" ready\"\n{after}"
+        ))
+        .unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let app = describe(root.path(), &plan, false).unwrap();
+        assert!(!app.images.files["symbol:star-fill"].is_empty(), "{inside}");
+    }
+}
