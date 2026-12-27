@@ -101,9 +101,9 @@ extension ExactMacAppDelegate {
     scope()?.performClick(nil)
     until("search all decks") { scope()?.state == .on }
     check(field.currentEditor() === editor && editor.markedRange() == candidate)
-    check(text("searches") == "" && text("events") == "FBF")
+    check(text("searches") == "oneかな" && text("events") == "FBF")
     editor.insertText("仮名", replacementRange: candidate)
-    until("apply converted query once") { text("searches") == "all仮名" }
+    until("apply converted query once") { text("searches") == "oneかなall仮名" }
     // Edits in one turn of the run loop, or directly after each other, are one undo step.
     RunLoop.main.run(until: Date().addingTimeInterval(0.01))
     editor.breakUndoCoalescing()
@@ -187,17 +187,18 @@ extension ExactMacAppDelegate {
       check(postAppPress(session, target, scene))
       host.take()
     }
+    until("marked query") { text("echo") == "Query: f海i" }
     let marked = editor.markedRange()
     for right in [68, 0] {
       checkSplit(990, 0, right)
       check(search() === item && field.currentEditor() === editor)
       check(editor.hasMarkedText() && editor.markedRange() == marked && editor.string == "f海i")
-      check(text("echo") == "Query: fuji" && text("events") == "FBF")
+      check(text("echo") == "Query: f海i" && text("events") == "FBF")
     }
     publish("neighbor")
     until("remove neighbor") { window.toolbar?.items.contains { $0.label == "Hide" } == false }
     check(search() === item && field.currentEditor() === editor)
-    check(editor.hasMarkedText() && text("echo") == "Query: fuji")
+    check(editor.hasMarkedText() && text("echo") == "Query: f海i")
     func holdWrite() {
       publish("hold")
       until("held write") { (field as? MacHeaderSearch)?.pendingValue == "server" }
@@ -246,7 +247,7 @@ extension ExactMacAppDelegate {
       }
       editor.setMarkedText(
         "海", selectedRange: NSRange(location: 1, length: 0),
-        replacementRange: NSRange(location: 1, length: 2))
+        replacementRange: NSRange(location: 1, length: editor.string.utf16.count - 2))
       check(editor.hasMarkedText())
     }
     markSearch()
@@ -254,10 +255,10 @@ extension ExactMacAppDelegate {
     until("inline search") {
       search() == nil && host.views[id]?.isHiddenOrHasHiddenAncestor == false
     }
-    check((host.views[id] as? NSTextField)?.stringValue == "fuji")
+    check((host.views[id] as? NSTextField)?.stringValue == "f海i")
     press("move")
     until("restored search") {
-      search()?.searchField.window === window && search()?.searchField.stringValue == "fuji"
+      search()?.searchField.window === window && search()?.searchField.stringValue == "f海i"
     }
     check(search()?.searchField !== field)
     check(host.focusMacNodeById(id, notifyEngine: true))
@@ -266,7 +267,7 @@ extension ExactMacAppDelegate {
     publish("swap")
     until("active detail search") { search()?.searchField.placeholderString == "Find page" }
     check(!host.focusMacNodeById(id, notifyEngine: true))
-    check(text("echo") == "Query: fuji" && host.fieldFocus == nil)
+    check(text("echo") == "Query: f海i" && host.fieldFocus == nil)
     func scopes() -> NSSegmentedControl? {
       window.toolbar?.items.compactMap { $0.view as? NSSegmentedControl }.first
     }
@@ -337,7 +338,7 @@ extension ExactMacAppDelegate {
     check(host.fieldFocus?.node == id && host.fieldFocus?.ending == false)
     press("block")
     until("drain late callback") { search()?.searchField.isEnabled == false }
-    check(text("echo") == "Query: fuji" && text("events") == "FBFSBFFFF")
+    check(text("echo") == "Query: f海i" && text("events") == "FBFSBFFFF")
     for (width, left, right) in [(990, 0, 68), (990, 68, 0), (390, 68, 0), (990, 0, 0)] {
       window.setContentSize(NSSize(width: width, height: 688))
       checkSplit(width, left, right)
@@ -351,7 +352,7 @@ extension ExactMacAppDelegate {
     let query = search()?.searchField.stringValue
     choose("Clear Recent Searches")
     until("no recent searches") { recents().isEmpty }
-    check(search()?.searchField.stringValue == query && text("echo") == "Query: fuji")
+    check(search()?.searchField.stringValue == query && text("echo") == "Query: f海i")
     check(host.focusMacNodeById(prior, notifyEngine: true))
     until("ordinary prose") { typing(host.views[prior] as? NSTextField) == [true, true, true] }
     check(window.makeFirstResponder(host))

@@ -118,7 +118,7 @@ impl SessionArchive {
             markdown_runs: crate::selection::markdown_labels(plan),
             bundle_version: exact_core_plan::host_facts::reads_bundle_version(plan),
             localized: exact_origin_state::time::reads_region(plan),
-            wall_clock: exact_origin_state::time::reads_wall_clock(plan),
+            wall_clock: crate::selection::reads_wall_clock(plan),
             page: exact_core_plan::host_facts::reads_window_visibility(plan),
             activities: exact_core_plan::uses_activities(plan),
         };

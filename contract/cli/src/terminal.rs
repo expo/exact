@@ -65,6 +65,10 @@ fn says(value: &Expr, word: &str) -> bool {
     value.walk().any(has)
 }
 
+pub(crate) fn no_interval_progress(target: &str) -> String {
+    format!("`{target}` cannot show `progress start=… end=…`. Use `progress value=…` with a fraction from 0 to 1, or target iOS, macOS or Android.")
+}
+
 /// What to write for a target that cuts a line only at its end.
 pub(crate) fn no_middle_ellipsis(target: &str) -> String {
     format!("`{target}` cannot shorten the middle of a line. Give the part that has to stay, such as a file name, a `text` of its own, or write `text-overflow=\"ellipsis\"`.")
@@ -191,6 +195,14 @@ impl Scope<'_> {
 
     fn check_attrs(&self, tag: &str, attrs: &[Attr], errors: &mut Vec<CompileError>) {
         for a in attrs {
+            if tag == "progress" && a.name == "start" {
+                errors.push(refusal(
+                    "terminal-refused",
+                    no_interval_progress("terminal"),
+                    a.span,
+                ));
+                continue;
+            }
             let Some(AttrTarget::Styles(rows)) = attr_valued(&a.name, &a.value) else {
                 continue;
             };

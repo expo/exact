@@ -44,7 +44,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let payload = match event {
             EventKind::Error => Some(Value::str("error")),
             EventKind::Pictureinpictureerror => Some(Value::str(source)),
-            EventKind::Timeupdate | EventKind::Durationchange | EventKind::Ratechange => {
+            EventKind::Playing
+            | EventKind::Timeupdate
+            | EventKind::Durationchange
+            | EventKind::Ratechange => {
                 let number = f64::from_bits(number);
                 if !number.is_finite() || number < 0. {
                     return Verdict::AppRefused;

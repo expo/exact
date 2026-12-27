@@ -147,6 +147,7 @@ fn foreground_audio_agrees_at_check_and_build() {
         ("preload=\"none\"", true),
         ("play=finish pause=finish ended=finish error=failed", true),
         ("timeupdate=tick durationchange=tick", true),
+        ("playing=tick", true),
         ("playing=finish", true),
         ("waiting=finish", true),
         ("ratechange=finish", false),
@@ -194,6 +195,7 @@ fn foreground_audio_agrees_at_check_and_build() {
         "durationchange=tick",
         "ratechange=tick",
         "ratechange=finish",
+        "playing=tick",
     ] {
         let plan = contract::compile(&format!(
             "component App\n  state off = false\n  action finish\n    off = true\n  action tick(t: number)\n    off = t > 0\n  action failed(message: string)\n    off = message != \"\"\n  view\n    video \"assets/clip.mp4\" {event}\n"

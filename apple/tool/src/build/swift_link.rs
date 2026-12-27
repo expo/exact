@@ -485,6 +485,9 @@ pub(super) fn select_opt_in_hosts(
     hooks.select_push =
         hooks.select_control && (reloadable || exact_core_plan::pushes_select(plan));
     sources.swift(hooks.select_push, "controls/NavigationPicker");
+    hooks.select_wheel =
+        hooks.select_control && (reloadable || exact_core_plan::select_wheel(plan));
+    sources.swift(hooks.select_wheel, "select-wheel/WheelSelect");
     sources.swift(hooks.slider || hooks.stepper, "swift/RangeSteps");
     sources.swift(hooks.slider, "swift/Slider");
     sources.swift(hooks.stepper, "swift/Stepper");

@@ -15,6 +15,7 @@ impl SwiftHooks {
         let covered =
             self.window_host && (self.menu_commands || self.undo_button || self.pad_buttons);
         swift_sources! { out;
+            !self.window_host => ["extension SessionView { @inline(__always) func navigationAccessibility(_ content: () -> [Any]) -> [Any]? { content() } }\n"];
             self.surfaces => ["@MainActor @inline(__always) func isSpokenSurface(_ view: SessionView, _ child: UIView) -> Bool { (child as? SurfaceView)?.isSpoken == true }\n"];
             self.moving_mounts => [include_str!("../../../swift/MovingMounts.swift")];
             self.ordered_materials => [include_str!("../../../glass/MaterialMounts.swift")];

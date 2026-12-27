@@ -64,6 +64,12 @@ class MacInputArea: MacInputBase {
     }
   }
 
+  override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+    super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+    // Confirming an unchanged candidate has no second edit to consume its replacement.
+    inserted = ""
+  }
+
   override func shouldChangeText(
     inRanges ranges: [NSValue], replacementStrings strings: [String]?
   ) -> Bool {
@@ -75,6 +81,7 @@ class MacInputArea: MacInputBase {
   }
 
   override func publishEdit(_ kind: String? = nil, data: String? = nil) {
+    let kind = kind ?? (composition.cancelled ? "deleteCompositionText" : nil)
     if kind != nil { inserted = data ?? "" }
     defer { inserted = "" }
     editing(kind) { super.publishEdit(kind, data: data) }
