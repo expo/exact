@@ -462,9 +462,88 @@ The texture follows the window after its size stays the same for 100 ms.
   The result is `Ok(Some(kept))` after a GPU copy of the valid area,
   `Ok(None)` when both slots are full or an error if the copy fails.
 
+  For hardware HEVC on Windows, set `default = ["hevc"]` under `[features]`
+  in the installed `rust/Cargo.toml`. In `rust/session.rs`, define
+  `fn receive(sample: encoder::Sample)` and replace the probe in `capture` with
+
+  ```rust
+  let mut consumer = encoder::WindowEncoder::start(&native, receive)?;
+  ```
+
+  Startup fails if the capture adapter has no hardware HEVC encoder.
+  The GPU fits the valid rectangle into 1920 × 1080 with black bars and
+  converts it to NV12 before `consume` returns. Both `keep()` slots stay free.
+  The output worker calls `receive` with compressed `data`, codec configuration
+  in `config` and the original capture `time`. To start a segment, call
+  `consumer.request_key_frame()` before lending a frame and wait for
+  `is_key_frame`. Return promptly from `receive`. With eight frames in flight
+  the encoder drops the next frame. Each sample reports encoder drops in
+  `dropped`, separate from capture's `skipped`. The worker calls `finish`
+  to drain accepted frames even if capture failed. A custom Rust consumer
+  returns `Result<()>` from both `consume` and `finish`. An error from either
+  ends the stream with `failed`, even if the window closes at the same time.
+  The encoder reports an error if the drain takes longer than five seconds.
+
 Finish reading before `consume` returns or hold a `KeptWindowFrame` until
 the GPU or encoder finishes, even across a resize or stop. Each session
 can keep two frames. Releasing a kept frame frees its slot.
+
+### Encode the window on macOS
+
+Rename `macos/Encoder.swift.in` to `macos/Encoder.swift` in the installed
+module. Leaving the file as installed keeps the encoder out of the app.
+The encoder expects Rec. 709 pixels. In `macos/Provider.swift`, set
+`options.colorSpaceName = CGColorSpace.itur_709` in `WindowSize.configuration`
+so ScreenCaptureKit converts the display colors even on a Display P3 screen.
+
+Supply two functions for the recording. `receive(_ sample: WindowEncoder.Sample)`
+runs off the main actor. `finish(_ error: Error?)` closes the segment after
+the last sample or handles a failure. In `windowCapture`, replace the lines
+from `let frames =` up to, but excluding, `capture.choose()` with this code.
+
+```swift
+let encoder: WindowEncoder
+do {
+  encoder = try WindowEncoder(output: receive)
+} catch {
+  reader.yield(.init(state: "ended", reason: "failed", skipped: 0))
+  reader.finish()
+  return
+}
+let frames = WindowFrames(device: device, consumer: encoder, reader: reader)
+let capture = WindowSession(picker: picker, frames: frames)
+session = capture
+reader.onTermination = { [weak capture, weak frames, worker = frames.output] _ in
+  frames?.end("stopped")
+  Task { @MainActor in capture?.stop() }
+  Task {
+    do {
+      try await encoder.stop(after: worker)
+      finish(nil)
+    } catch {
+      finish(error)
+    }
+  }
+}
+```
+
+`WindowEncoder` throws at startup if hardware HEVC is unavailable.
+It fits each frame's `validRect` into 1920 × 1080
+with black bars and converts to NV12 before `consume` returns, leaving
+both `keep()` slots available to the app.
+
+Each sample carries the compressed `buffer`, capture `time` and codec
+configuration in `format`. To start a segment, call
+`encoder.requestKeyFrame()` and wait for a sample marked `isKeyFrame`.
+The encoder calls `receive` on a serial queue. A frame stays in flight
+until `receive` returns. With eight in flight, the encoder drops the next
+frame. A sample's `dropped` counts all encoder drops when VideoToolbox
+emits that sample. This can include a later frame. Capture reports
+`skipped` separately.
+
+`stop(after:)` runs behind the capture worker's last submission. It waits
+for pending samples to reach `receive` and releases the encoder's buffers.
+Let `receive` return before waiting for `finish`.
 
 ### Move the window and hold its shape
 
@@ -1176,8 +1255,15 @@ message `native provider declined the request`.
 
 On Android, a Kotlin operation can throw
 `exact.android.ExactPermissionDenied(message)` for a refused permission. The
-app gets the code `PermissionDenied` and the message
-`Android module operation failed`. Your own message stays private.
+app gets the code `PermissionDenied`. Your own message stays private. For another
+failure that the app can act on, throw
+`exact.android.ExactCallFailure(code, reason)`, as in
+`ExactCallFailure("Unavailable", "The meter is off. Turn it on and try again")`.
+The code has 1 to 64 printable ASCII characters and no space. TypeScript reads
+`code` and `message` from the error, and Contract reads them from
+`failure(value)`. The app can show or log the reason, so put no token or address
+in it. Any other exception gives the message `Android module operation failed`
+and no code of its own.
 
 In `exact test`, set up a reply before the step that makes `app.ts` call
 a local module operation. For the starter's `read`, add
@@ -1840,10 +1926,9 @@ Windows take lists and optional values as arguments.
 On Android, `bytes` can also be an argument, a result, or part of a result,
 as in `type Thumbnail = { pixels: bytes, width: number }`. In Rust they are a
 `Vec<u8>`. Call such an operation from `app.ts`, where they are a
-`Uint8Array`, because Contract has no bytes. A call copies its bytes several
-times within the 64 MiB of memory that `app.ts` has. On an Android 16 emulator,
-1 MB crossed to a module and back, and 3 MB was too much. Keep a larger file
-under `context.data_dir()` and pass its name. On iOS and macOS, a module whose
+`Uint8Array`, because Contract has no bytes. `app.ts` has 64 MiB of memory for
+its own arrays, such as a photo of 3 MB and the module's answer of the same
+size. Keep a larger file under `context.data_dir()` and pass its name. On iOS and macOS, a module whose
 operations use `bytes` needs a provider in Swift. Linux and Windows refuse such
 a module, because `app.ts` cannot call a module there.
 
