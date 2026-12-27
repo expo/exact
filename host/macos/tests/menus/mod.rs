@@ -617,7 +617,7 @@ fn only_a_japanese_app_or_the_shared_host_links_menu_titles() {
     std::fs::create_dir(&strings).unwrap();
     std::fs::write(
         app.path().join("app.contract"),
-        "component App:\n  view:\n    text t(\"hi\")\n",
+        "component App:\n  state count = 0 persist\n  view:\n    text t(\"hi\")\n",
     )
     .unwrap();
     config.lang = "en".to_owned();
@@ -626,9 +626,11 @@ fn only_a_japanese_app_or_the_shared_host_links_menu_titles() {
         let (plan, _) = exact_macos::build::compile_app_plan(app.path()).unwrap();
         let (_, links) = emit_links(&select_for_plan(&plan, &config, true));
         assert_eq!(links.contains("ExactMenuTables"), linked, "{table}");
+        assert!(!links.contains("ExactLanguageChoice"));
     }
     let shared = dynamic_dev_selection(DEFAULT_MIN_OS);
-    assert!(emit_links(&shared).1.contains("ExactMenuTitles"));
+    let (_, links) = emit_links(&shared);
+    assert!(links.contains("ExactMenuTitles") && links.contains("ExactLanguageChoice"));
 }
 
 #[test]
@@ -667,19 +669,29 @@ fn the_standard_menus_speak_the_language_of_the_app() {
         include_str!("LanguagesWindow.swift"),
         WindowMode::Offscreen,
     );
-    // Finnish and French have no table. The last launch keeps the choice of the one before it.
-    for (languages, shown, step) in [
-        ("(ja-JP)", "ja", ""),
-        ("(en-GB, ja-JP)", "en", ""),
-        ("(fr-FR, ja-JP)", "ja", ""),
-        ("(fi-FI)", "en", ""),
-        ("(ja-JP)", "ja", "english"),
-        ("(ja-JP)", "en", ""),
-    ] {
+    let launch = |languages, shown, step, extra: &[&str]| {
         let args = ["-AppleLanguages", languages, "-Shown", shown, "-Step", step];
-        let args = std::iter::once("--exact-background").chain(args);
+        let args = std::iter::once("--exact-background")
+            .chain(args)
+            .chain(extra.iter().copied());
         run_window(&home, "Languages", args);
-    }
+    };
+    // Finnish and French have no table. The probe keeps its choice apart from the app's.
+    launch("(ja-JP)", "ja", "", &[]);
+    launch("(en-GB, ja-JP)", "en", "", &[]);
+    launch("(fr-FR, ja-JP)", "ja", "", &[]);
+    launch("(fi-FI)", "en", "", &[]);
+    let probe = [
+        "--exact-probe",
+        "report.json",
+        "--exact-settings-dir",
+        "settings",
+    ];
+    launch("(ja-JP)", "ja", "english", &probe);
+    launch("(ja-JP)", "en", "", &probe);
+    launch("(ja-JP)", "ja", "english", &[]);
+    launch("(ja-JP)", "en", "malformed", &[]);
+    launch("(ja-JP)", "ja", "", &[]);
 }
 
 #[test]

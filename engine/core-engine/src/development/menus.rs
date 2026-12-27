@@ -434,12 +434,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 None => Verdict::Dropped,
             });
         }
-        let place = {
-            let row = self.session.as_ref()?.reader().get(id)?;
-            let parent = row.layout.and_then(|layout| layout.parent);
-            parent.filter(|_| menu_only(&row.properties)).unwrap_or(id)
+        let row = self.session.as_ref()?.reader().get(id)?;
+        let place = if menu_only(&row.properties) {
+            row.layout.and_then(|layout| layout.parent)
+        } else {
+            Some(id)
         };
-        if self.visible_mount(place).is_none() {
+        if place.is_some_and(|place| self.visible_mount(place).is_none()) {
             return Some(Verdict::Dropped);
         }
         if matches!(event, Event::Press { .. }) {

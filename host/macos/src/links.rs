@@ -133,6 +133,16 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
     }
     crate::launch::emit(&selected.launch, &mut swift);
     let settings = selected.archive_plan.root_settings && selected.account.is_none();
+    if selected.menu_titles && selected.menu_languages {
+        let choice = settings && selected.menu_language_choice;
+        swift_sources!(header; choice => ["#include <CoreFoundation/CFString.h>\nCFStringRef exact_mac_copy_chosen_language(CFStringRef) CF_RETURNS_RETAINED;\n"]);
+        hooks! { swift, choice;
+            "macChosenLanguage(_ info: [String: Any]) -> String?" => [r#"{
+  guard let app = info["ExactLanguageChoice"] as? String else { return nil }
+  return exact_mac_copy_chosen_language(app as CFString) as String?
+}"#], "nil";
+        }
+    }
     swift_sources!(header; settings => ["void exact_mac_prepare_probe_settings(void);\n"]);
     swift_sources!(swift; settings => [include_str!("../swift/ProbeSettings.swift")]
         else "@inline(__always) func macProbeSettingsError(_ view: SessionView) -> String? { nil }\n");

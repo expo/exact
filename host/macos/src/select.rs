@@ -428,7 +428,7 @@ selection_flags! {
         status_items: true,
         search_menu: true,
         menu_alternates: true => "macMenuAlternates",
-        menu_only: true,
+        menu_only: true => "macosHasMenuOnly",
         tooltips: true [hint] from selection::native_property(plan, &[PropId::Title]),
         tab_indices: true [hint] from selection::native_property(plan, &[PropId::TabIndex]),
         return_presses: true [hint] from plan.bindings.iter().any(|b| {
@@ -463,6 +463,7 @@ selection_flags! {
         menu_titles: true from crate::menu_titles::languages(plan, &config.lang)
             .iter().any(|lang| !crate::menu_titles::for_language(lang).is_empty()),
         menu_languages: true from plan.locales.len() > 1,
+        menu_language_choice: true derived(base.menu_titles && base.menu_languages && plan.chooses_locale()),
         protocol_handlers: true,
         multi_window: true [standard_library] => "macosHasMultiWindow" from exact_core_link::plan_uses_open_window(plan)
             || !plan.route_windows.is_empty()

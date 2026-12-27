@@ -162,14 +162,25 @@ extension ExactMacAppDelegate {
       fatalError("the command of a hidden button is available")
     }
     // A group without any box still offers its commands, and a hidden group does not.
-    func offers(_ name: String) -> Bool {
-      let item = view.item(withTitle: name)!
-      return item.isEnabled && handler.validateMenuItem(item)
+    let alone = view.item(withTitle: "Alone")!
+    let folded = view.item(withTitle: "Folded")!
+    let chord = MacKeyChord.parse("Meta+Shift+K")!
+    func checkGroup(_ visible: Bool, _ calls: String) {
+      let claimed = handler.shortcutIndex[chord] != nil
+      guard alone.isEnabled, handler.validateMenuItem(alone),
+        folded.isEnabled == visible, handler.validateMenuItem(folded) == visible,
+        claimed == visible
+      else {
+        fatalError(
+          "group visible \(visible), item enabled \(folded.isEnabled), key claimed \(claimed)")
+      }
+      _ = type("K", [.command, .shift], 40)
+      called(calls, "⇧⌘K with group visible \(visible)")
     }
-    guard offers("Alone"), offers("Folded") else { fatalError("a group lost its command") }
-    precondition(host.performAccessiblePress(node("lock")))
-    guard offers("Alone"), !offers("Folded") else {
-      fatalError("the command of a hidden group is available")
-    }
+    checkGroup(true, "-LCCCQQLF")
+    precondition(host.performAccessiblePress(node("fold")))
+    checkGroup(false, "-LCCCQQLF")
+    precondition(host.performAccessiblePress(node("fold")))
+    checkGroup(true, "-LCCCQQLFF")
   }
 }

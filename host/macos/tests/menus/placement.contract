@@ -5,6 +5,7 @@ style Wide:
 component App:
   state called = "-"
   state linked = true
+  state folded = false
   state note = ""
   state size = 18
   action record(name: string):
@@ -13,6 +14,8 @@ component App:
     size = size + 6
   action lock:
     linked = !linked
+  action fold:
+    folded = !folded
   view:
     column width=400 height=500:
       button "Copy Link" -exact-menu="edit" aria-keyshortcuts="Meta+Shift+C" disabled=(!linked) press=record("L")
@@ -34,8 +37,9 @@ component App:
       row align-items="flex-start":
         column:
           button "Alone" -exact-menu="view only" press=record("A")
-        column display=(linked ? "flex" : "none"):
-          button "Folded" -exact-menu="view only" press=record("F")
+        button "Fold" testId="fold" press=fold
+        column display=(folded ? "none" : "flex"):
+          button "Folded" -exact-menu="view only" aria-keyshortcuts="Meta+Shift+K" press=record("F")
           text "Part"
       text(`${size}`, testId="size")
       text(called, testId="called")

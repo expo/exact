@@ -26,6 +26,11 @@ extension ExactMacAppDelegate {
     }
     let step = arguments.string(forKey: "Step")!
     if step.isEmpty { return }
+    if step == "malformed" {
+      arguments.set(#""en--GB""#, forKey: "exact.app.org.example.languages.state.#locale")
+      CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication)
+      return
+    }
     precondition(host.performAccessiblePress(node(step)))
     guard host.snapshot!.text(node("shown")) == "Mark", edit.title == title else {
       fatalError("a choice changed the menus of an open app")

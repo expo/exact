@@ -22,12 +22,3 @@ private let macMenuTitles: [String: String] = {
 }()
 
 func macMenuTitle(_ name: String) -> String { macMenuTitles[name] ?? name }
-
-/// What `setLocale` chose in an earlier launch, where `apple/src/settings.rs` keeps it.
-private func macChosenLanguage(_ info: [String: Any]) -> String? {
-  guard let app = info["ExactLanguageChoice"] as? String else { return nil }
-  let state = app == Bundle.main.bundleIdentifier ? "exact.state" : "exact.app.\(app).state"
-  let kept = UserDefaults.standard.string(forKey: "\(state).#locale") ?? ""
-  let tag = kept.trimmingCharacters(in: ["\""])
-  return tag.isEmpty ? nil : tag
-}
