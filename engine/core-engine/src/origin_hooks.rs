@@ -65,6 +65,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.session.is_some()
     }
 
+    /// The height of the window's viewport, as the host last reported it.
+    pub fn viewport_height(&self) -> f32 {
+        self.window.layout_env().viewport[1]
+    }
+
     /// The decoded plan this engine runs.
     pub fn plan(&self) -> &Plan {
         &self.plan
@@ -371,6 +376,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// Read a scalar resource's settled value by its declared Contract name.
     pub fn resource_by_name(&self, name: &str) -> Option<&Value> {
         self.session.as_ref()?.resource_by_name(name)
+    }
+
+    /// Whether the resource `name` shows an answer for its present arguments.
+    pub fn resource_is_current(&self, name: &str) -> bool {
+        let shown = (self.session.as_ref()).and_then(|session| session.resource_snapshot(name));
+        shown.is_some_and(|(_, _, current, _, _)| current)
     }
 
     /// Return `(resource_name, failure_message)` for every failed resource.

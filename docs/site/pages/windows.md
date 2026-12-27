@@ -87,7 +87,7 @@ Linux and Windows refuse `target` and `window` on a link, so use `openWindow` in
 
 Each window has its own `nav`, state and tasks. A [saved collection](data.md#read-records) works in one window only, except in a [Mac or iPad app with accounts](#share-an-account-between-windows).
 
-Changing a root `persist` setting updates the app's other windows. In an iOS or macOS app with a saved collection, a window reads the setting only when it opens. Web tabs do the same unless you scope the setting to a window.
+Changing a root `persist` setting updates the app's other windows. Web tabs do the same unless you scope the setting to a window.
 
 On the Mac, `exactPage().name` is the window's name: `main` for the first window, the link's `target` for a named one, and empty for the rest. It is empty on iOS. On the web it is the tab's [`window.name`](https://developer.mozilla.org/en-US/docs/Web/API/Window/name), which is empty in a tab that the reader opened.
 
@@ -98,6 +98,7 @@ The windows of a Mac or iPad app with an [account collection](sign-in.md#keep-re
 - Two windows can show the same record. Change it with [`set`](data.md#change-records), which changes only the fields that you name. `put` replaces the whole record, so it can undo what another window saved.
 - When a person signs out in one window, every window drops the account's records and returns to `/`. The same happens when another account signs in, or when the server ends the login. Text that a window has not saved is lost, and so is a write that has not finished.
 - Text that a person is dragging to another app at that moment stays with the drag.
+- A root `persist` setting that one window changes reaches the others, which keep their place and their unsaved text. It [starts from its declared value](data.md#save-a-small-value) at each launch and each sign-in.
 - When its last window closes, the app waits for its writes to finish, for up to three seconds.
 - On an iPad, `openWindow(location, reuse=true)` brings back the window that shows that location.
 - On an iPad, a window that iPadOS closed in the background, or restores after a restart, opens at `/`.

@@ -606,7 +606,7 @@ fn route_result_refusal(
     sites: Option<&contract_lower::Sites>,
 ) -> Option<CompileError> {
     let row = plan.route_results.first()?;
-    (!matches!(target, "ios" | "macos" | "android" | "linux" | "windows")).then(|| contract_lower::LowerError {
+    (!matches!(target, "ios" | "macos" | "android" | "linux" | "windows" | "web")).then(|| contract_lower::LowerError {
         id: "route-result-target",
         message: format!("`{target}` cannot deliver `result=` on push or back. Open a visit-local `dialog` and pass the action directly."),
         span: sites.and_then(|s| s.actions.get(row.action.0 as usize)).map_or(Span::default(), |a| a.span),
@@ -771,7 +771,10 @@ impl SourceMap {
         for only in &crate::module_targets::APPLE_ONLY {
             errors.extend((only.site)(sites).and_then(|span| only.refusal(target, span)));
         }
-        if let Some(span) = sites.dialog_bind.filter(|_| target != "web") {
+        if let Some(span) = sites
+            .dialog_bind
+            .filter(|_| !crate::module_targets::can_bind_dialog(target))
+        {
             errors.push(crate::module_targets::dialog_bind_refusal(target, span));
         }
         if let Some(error) = sites
@@ -792,7 +795,11 @@ impl SourceMap {
         {
             errors.push(error);
         }
-        if let Some(span) = sites.textarea_dismissal.filter(|_| target != "ios") {
+        // A browser moves its own keyboard, so a shared editor needs no change there.
+        if let Some(span) = sites
+            .textarea_dismissal
+            .filter(|_| !matches!(target, "ios" | "web"))
+        {
             errors.push(refusal(
                 "lower-attr-tag", span,
                 format!("`{target}` cannot dismiss the keyboard by dragging a `textarea`. Omit `keyboardDismissMode`. To dismiss explicitly, call `blur()` from a Done button."),
@@ -1233,6 +1240,7 @@ impl SourceMap {
                     "requestFullscreen.window" => called == "requestFullscreen" && arity == 0,
                     "scrollIntoView.then" => called.starts_with(exact_plan::REVEAL_THEN),
                     "setSelectionRange.then" => called.starts_with(exact_plan::SELECTION_THEN),
+                    "motion.then" => called.starts_with(exact_plan::MOTION_THEN),
                     "openURL.reply" => called == "openURL" && arity == 2,
                     "setSelectionRange.direction" => called == "setSelectionRange" && arity == 4,
                     _ if host == "macos" && AppKit.is_text_export(plan, called, arity) => {
