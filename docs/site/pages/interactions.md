@@ -1415,7 +1415,7 @@ component App:
       text "Report.pdf"
 ```
 
-- On Linux, `files` takes paths below `app:/data/` in an app whose `app.ts` uses `exact:http`. Its `grants` need an `fs.read` line that covers them, such as `fs.read app:/data/mail`. One drag carries at most 20 of these files and 512 MiB.
+- On Linux, `files` takes paths below `app:/data/` in an app whose `app.ts` uses `exact:http`. Its `grants` need an `fs.read` line that covers them, such as `fs.read app:/data/mail`. Write each path exactly, without `..`, `%` or `\`. One drag carries at most 20 of these files and 512 MiB.
 - On iOS, macOS and Linux, `files` takes JPEG and PNG pictures below `assets/`.
 - `exact check` refuses any other path that it can read in the source, and `exact check android` refuses `files`.
 - The other app always gets a copy. The app's own file stays as it is.

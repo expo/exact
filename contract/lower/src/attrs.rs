@@ -4,7 +4,7 @@ use crate::{
     err, expr, fields, lint, native, prop_row, shorthands, sites::DragPath, style_row, svg,
     symbols, tags, values, FontUse, LowerError, Lowerer,
 };
-use contract_syntax::{Attr, Expr, TemplatePart};
+use contract_syntax::{Attr, BinOp, Expr, TemplatePart};
 use contract_types::{Scope, Ty};
 use exact_kernel_style::StyleId;
 use exact_plan::{asm::Asm, BindingsRow, Code, EventKind};
@@ -140,15 +140,26 @@ fn drag_paths(files: &Expr, found: &mut Vec<DragPath>) {
             drag_paths(a, found);
             return drag_paths(b, found);
         }
-        // `rows.map(row => row.path)`
-        Expr::Call(_, args, _) => {
-            for arg in args {
-                if let Expr::Arrow { body, .. } = arg {
-                    drag_paths(body, found);
-                }
-            }
-            return;
+        Expr::Match { some, none, .. } => {
+            drag_paths(some, found);
+            return drag_paths(none, found);
         }
+        Expr::EnumMatch { arms, .. } => {
+            return arms.iter().for_each(|arm| drag_paths(&arm.body, found));
+        }
+        // `"app:/data/" + name`
+        Expr::Binary(BinOp::Add, start, ..) => {
+            let first = found.len();
+            drag_paths(start, found);
+            return found[first..]
+                .iter_mut()
+                .for_each(|path| path.whole = false);
+        }
+        Expr::Call(name, args, _) => match (name.as_str(), &args[..]) {
+            ("map", [_, Expr::Arrow { body, .. }]) => return drag_paths(body, found),
+            ("filter" | "sortBy", [list, ..]) => return drag_paths(list, found),
+            _ => return,
+        },
         Expr::Let { body, .. } | Expr::Typed(body, ..) => return drag_paths(body, found),
         _ => return,
     };

@@ -284,13 +284,18 @@ export const save = (): string => String(fetch("https://a.test/", {{}}).status);
         );
     };
     let computed = source.replace(r#""app:/data/mail/a.pdf""#, "`app:/data/mail/${saved}`");
+    let anywhere = source.replace(r#""app:/data/mail/a.pdf""#, "`app:${saved}`");
     let unknown = source.replace(r#""app:/data/mail/a.pdf""#, "saved");
     for (source, grant, granted) in [
         (source, "", false),
         (source, "\nfs.read app:/data/other", false),
         (source, "\nfs.read app:/data/mail", true),
         (&computed, "", false),
+        (&computed, "\nfs.read app:/data/other", false),
         (&computed, "\nfs.read app:/data/mail", true),
+        (&computed, "\nfs.read app:/data/mail/2026", true),
+        (&anywhere, "\nfs.read app:/tmp", false),
+        (&anywhere, "\nfs.read app:/data/mail", true),
         // The window names the path when a drag starts without its grant.
         (&unknown, "", true),
     ] {

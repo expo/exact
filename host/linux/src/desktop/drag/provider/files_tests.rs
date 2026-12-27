@@ -1,4 +1,5 @@
 use super::*;
+use gtk4::glib;
 
 #[test]
 fn seeded_rich_declines_an_entire_invalid_collection() {
@@ -96,7 +97,9 @@ fn seeded_rich_carries_app_files_as_they_were_when_the_drag_began() {
         ..super::super::tests::catalogue()
     };
     let read = |paths: &[&str], names: &str| {
-        let paths = paths.iter().map(|path| format!("{path}\n"));
+        // As Contract encodes each path.
+        let encode = |path: &&str| glib::Uri::escape_string(path, None, false).to_string() + "\n";
+        let paths = paths.iter().map(encode);
         Collection::read(&paths.collect::<String>(), names, &store)
     };
     for path in [

@@ -237,8 +237,15 @@ pub(crate) fn drag_file_refusals(target: &str, sites: &contract_lower::Sites) ->
     }
     let dragged = |path: &contract_lower::DragPath| {
         let text = path.text.as_str();
-        if target == "linux" && text.starts_with("app:/data/") {
-            return true;
+        let below = text.strip_prefix("app:/data/");
+        if let Some(below) = below.filter(|_| target == "linux") {
+            // What `exact_fs::open_granted_file` opens. The last part of a computed path is open.
+            let mut parts = below.split('/');
+            if !path.whole {
+                parts.next_back();
+            }
+            return !below.contains(['\\', '%'])
+                && parts.all(|part| !matches!(part, "" | "." | ".."));
         }
         if !path.whole {
             return text.starts_with("assets/")
@@ -252,7 +259,7 @@ pub(crate) fn drag_file_refusals(target: &str, sites: &contract_lower::Sites) ->
                 .any(|e| ext.eq_ignore_ascii_case(e))
     };
     let works = match target {
-        "linux" => "`files` takes JPEG and PNG pictures below `assets/`, and files below `app:/data/`.",
+        "linux" => "`files` takes JPEG and PNG pictures below `assets/`, and files below `app:/data/` by their exact path, without `..`, `%` or `\\`.",
         _ => "`files` takes JPEG and PNG pictures below `assets/`. Only Linux drags the files that an app keeps in `app:/data/`.",
     };
     let refused = sites.drag_paths.iter().filter(|path| !dragged(path));

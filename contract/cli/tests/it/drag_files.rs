@@ -3,7 +3,8 @@ use std::path::Path;
 
 fn refusals(files: &str, host: &str) -> Vec<String> {
     let source = format!(
-        r#"component App:
+        r#"enum Kind = Pdf | Photo
+component App:
   view:
     column:
       Report()
@@ -11,6 +12,7 @@ fn refusals(files: &str, host: &str) -> Vec<String> {
 component Report:
   state name = "report.pdf"
   state saved = true
+  state kind: Kind = Kind.Pdf
   state rows = ["a.pdf"]
   view:
     link href="/" draggable=true dataTransfer=DataTransfer(
@@ -26,7 +28,7 @@ component Report:
     let errors = checked.err().unwrap_or_default();
     let ours = errors.iter().filter(|e| e.message.contains("drag"));
     ours.map(|e| {
-        assert_eq!(e.span.line, 12, "{e:?}");
+        assert_eq!(e.span.line, 14, "{e:?}");
         e.message.clone()
     })
     .collect()
@@ -56,6 +58,26 @@ fn a_host_names_the_files_that_it_cannot_drag() {
             "`app:/data/…`",
             &["linux"],
         ),
+        (r#"["app:/data/" + name]"#, "`app:/data/…`", &["linux"]),
+        (
+            r#"match rows.at(0) { case some(row) => [row], case none => ["app:/data/a.pdf"] }"#,
+            "`app:/data/a.pdf`",
+            &["linux"],
+        ),
+        (
+            r#"match kind { case Pdf => ["app:/data/a.pdf"], case Photo => ["assets/a.png"] }"#,
+            "`app:/data/a.pdf`",
+            &["linux"],
+        ),
+        (
+            r#"["app:/data/a.pdf"].filter(path => path != name)"#,
+            "`app:/data/a.pdf`",
+            &["linux"],
+        ),
+        (r#"["app:/data/"]"#, "`app:/data/`", &[]),
+        (r#"["app:/data/../a.pdf"]"#, "`app:/data/../a.pdf`", &[]),
+        (r#"["app:/data/50%.pdf"]"#, "`app:/data/50%.pdf`", &[]),
+        ("[`app:/data/../${name}`]", "`app:/data/../…`", &[]),
         (r#"["app:/tmp/a.pdf"]"#, "`app:/tmp/a.pdf`", &[]),
         (r#"["assets/a.pdf"]"#, "`assets/a.pdf`", &[]),
         (r#"["https://a.test/b.png"]"#, "`https://a.test/b.png`", &[]),

@@ -206,7 +206,7 @@ fn drag_reads(
     app: &api::App,
 ) -> Result<String, String> {
     use exact_core_plan::{vocab::PropId, BindingKey};
-    use exact_grants::{GrantSet, Operation};
+    use exact_grants::{Grant, GrantSet, Operation};
     if !plan
         .bindings
         .iter()
@@ -226,7 +226,7 @@ fn drag_reads(
     let grants = GrantSet::parse(&lines)?;
     for path in map.drag_paths() {
         let name = &path.text;
-        if !name.starts_with("app:/") {
+        if !name.starts_with("app:") {
             continue;
         }
         if !saves {
@@ -236,7 +236,18 @@ fn drag_reads(
         }
         let granted = match path.whole {
             true => grants.permits(&Operation::FsRead { path: name.clone() }),
-            false => !grants.is_empty(),
+            // A line helps when it covers one of the paths below `app:/data/` that start so.
+            false => {
+                let data = "app:/data/";
+                let start = if data.starts_with(name) { data } else { name };
+                grants.iter().any(|grant| {
+                    let Grant::FsRead(prefix) = grant else {
+                        return false;
+                    };
+                    let folder = prefix.components().join("/") + "/";
+                    start.starts_with(&folder) || folder.starts_with(start)
+                })
+            }
         };
         if !granted {
             return Err(format!(
