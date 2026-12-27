@@ -21,6 +21,7 @@ Write a control in Contract with its HTML name, such as `button`, `select` or `i
 | Colour (`input type="color"`) | Yes | Yes | Yes | Refused | Yes | Refused |
 | File (`input type="file"`) | Refused | Yes | Yes | Refused | Yes | Refused |
 | Progress bar (`progress value=…`) | Yes | Yes | Yes | Yes | Yes | Yes |
+| Interval bar (`progress start=… end=…`) | Refused | Yes | Yes | Yes | Refused | Refused |
 | Spinner (`progress`) | Yes | Yes | Yes | Yes | Yes | Yes |
 
 "Refused" means `exact check` refuses the control. Each host draws these controls where the table says "Yes":
@@ -738,7 +739,26 @@ Enter clicks the focused widget after your `keydown` actions. Space does too unl
 
 `input type="range"` follows HTML's rules. `min` is 0 and `max` is 100 by default, and a `max` below `min` becomes `min`. `step` is 1 by default, and `step="any"` removes it. A value is held between `min` and `max` and moved to the nearest step from `min`. A range with no `value` shows the midpoint.
 
-`progress` with a `value` is a bar, and without one a spinner. `max` is 1 unless it is a number above 0, and `value` is 0 unless you give one, held between 0 and `max`. Android uses the nearest `accent-color` for both indicators. With animations off, the spinner shows a still ring.
+Give `progress` a `value` for a bar. Its range runs from 0 to `max` (1 by default or if `max` is zero or negative). A plain `progress` shows a spinner. Android uses the nearest `accent-color` for both indicators. With animations off, the spinner shows a still ring.
+
+On iOS, macOS and Android, a bar can also show how much of an interval has elapsed. Give it `start` and `end` in Unix milliseconds, with `end` after `start`. Omit `value` and `max`. Add `format="countdown"` to show the fraction left. Use the same end time on a `time` label.
+
+```contract
+component StudyBreak:
+  resource wall = exactTime()
+  state started = 0 persist
+  derive finish = started + 120000
+  action begin:
+    started = wall.epochAtZero + performanceNow()
+  view:
+    column gap=12 padding=24:
+      if started > 0:
+        time datetime=finish format="countdown" testId="left"
+        progress start=started end=finish format="countdown" aria-label="Time left"
+      button "Start break" press=begin testId="start"
+```
+
+The host updates both displays without a `task`. The app saves the start time once per press, so opening it again after 45 seconds shows 75 seconds left and a bar that is 62.5% full. At the deadline the countdown stops at zero and the bar stays empty until the next press.
 
 For a compact playback control on iOS 26 or later, set `appearance="-exact-thumbless"`. You can still scrub the track and adjust the value with VoiceOver. Switch back to `"auto"` to show the thumb at the same position. If you switch during a drag, the new appearance takes effect when the drag ends. The switch sends no `input` or `change`. Earlier iOS versions keep the thumb. Other hosts refuse `"-exact-thumbless"`, so use it in the iOS entry.
 

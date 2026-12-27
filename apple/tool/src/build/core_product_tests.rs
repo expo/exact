@@ -1162,12 +1162,17 @@ component App:
 "#,
     )
     .unwrap();
+    let time = contract::compile("component App:\n  view:\n    time datetime=0\n").unwrap();
+    let interval =
+        contract::compile("component App:\n  view:\n    progress start=0 end=1\n").unwrap();
     let catalog =
         contract::compile_path(&root().join("semantics/corpus/localized/texts.contract")).unwrap();
     for (app, selected) in [
         (&hello, false),
         (&viewport, false),
         (&wall, true),
+        (&time, true),
+        (&interval, true),
         (&place, true),
         (&catalog, true),
     ] {

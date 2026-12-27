@@ -93,6 +93,13 @@ fn english(r: &TimeRequest<'_>) -> Option<String> {
         let s = seconds(r);
         return Some(if s >= 3600 {
             format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+        } else if r.format == "countdown"
+            && matches!(
+                crate::AdmissionHost::CURRENT,
+                crate::AdmissionHost::UIKit | crate::AdmissionHost::AppKit
+            )
+        {
+            format!("{}:{:02}", s / 60, s % 60)
         } else {
             format!("{:02}:{:02}", s / 60, s % 60)
         });
@@ -244,6 +251,7 @@ fn format_index(format: &str) -> u8 {
 
 #[derive(Clone, Default)]
 struct Interval {
+    countdown: bool,
     start: Option<f64>,
     end: Option<f64>,
     value: Option<f64>,
@@ -264,12 +272,21 @@ impl Interval {
             .start
             .zip(self.end)
             .filter(|&(a, b)| instant(a) && instant(b) && b > a);
-        let value = range.map(|(a, b)| ((now - a) / (b - a)).clamp(0., 1.));
+        let value = range.map(|(start, end)| {
+            let part = if self.countdown {
+                end - now
+            } else {
+                now - start
+            };
+            (part / (end - start)).clamp(0., 1.)
+        });
         self.due = range.and_then(|(start, end)| {
             if now < start {
                 Some(start - epoch)
             } else if now < end {
-                Some((now_ms + 1000. - f64_rem_euclid(now - start, 1000.)).min(end - epoch))
+                // A countdown shares the label's second boundaries even for a partial second.
+                let anchor = if self.countdown { end } else { start };
+                Some((now_ms + 1000. - f64_rem_euclid(now - anchor, 1000.)).min(end - epoch))
             } else {
                 None
             }
@@ -383,6 +400,11 @@ impl LiveTimes {
                     if next.intervals.contains_key(&id) {
                         Rc::make_mut(&mut next.intervals).remove(&id);
                     }
+                }
+                TimeWrite::Format(format) if turn.is_progress(id) => {
+                    let interval = Rc::make_mut(&mut next.intervals).entry(id).or_default();
+                    interval.countdown = format == Some("countdown");
+                    interval.due = Some(now_ms);
                 }
                 TimeWrite::Start(value) | TimeWrite::End(value) => {
                     let interval = Rc::make_mut(&mut next.intervals).entry(id).or_default();

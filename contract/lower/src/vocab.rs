@@ -224,7 +224,7 @@ pub fn compile_attr(name: &str) -> Option<&'static CompileAttr> {
 pub const CONTEXTUAL: &[(&str, &str)] = &[
     ("keyboardgeometrychange", "the root `main`"),
     ("datetime", "`time`"),
-    ("format", "`time`"),
+    ("format", "`time` or a `progress` with `start` and `end`"),
     ("start", "`progress` with `end`"),
     ("end", "`progress` with `start`"),
     ("sandbox", "`iframe`"),
@@ -339,7 +339,7 @@ pub const TAG_NOTES: &[(&str, &str)] = &[
     ("head", "The document's metadata; it draws nothing. `title` is the whole document title (the app's name is not added to it), `description` the description meta, `image` the share image (og:image), `canonical` the canonical URL, `robots` the robots meta. A rendered page writes them as HTML with the OpenGraph and Twitter tags, `canonical` and `image` absolute against the manifest's `app.origin`. `status` is a literal 404, 410 or 503: a rendered page's HTTP status (a location the router sends to its notfound route is 404 unless its head says 410). `edited=true` says the document has unsaved changes. Put a head anywhere in a route's view, under an `if`, its fields bound or templates (head title=`${p.name} | Pokédex`): the innermost head of the shown route wins, field by field, and a covered route's head does not count."),
     ("scroll", "A box whose content scrolls inside its bound: give it one (a `height`, or `flex=1 min-height=0` in a flex column that has one). In a route it is the navigation bar's scroller (`navigationScroll` on the route names another by its `id`). `scroll document` (or `document=(expr)`) makes it the web page's own scroll: the page scrolls, not the box, so the mobile browser's toolbar collapses and `#id` anchors, printing and scroll restoration work. A website's pages each use one; in a stack that keeps its routes mounted (`for e in stack(nav)`), each route keeps its own place in the page's scroll. Natively it scrolls as without `document`. docs/patterns/site/app.contract"),
     ("section", "In a `list`, a group of rows. In a grouped list (`listStyle=\"inset-grouped\"`) a `header` child holding one `text` is the section's title, drawn in the list's header style (one `strong` in its place is a more prominent heading, except on iOS and macOS), and a `footer` child holding one `text` the note under its rows: `section` / `header` / `text \"Results\"`, then its `row`s, then `footer` / `text \"Tap an option to vote.\"`. With its `text` under an `if`, a `footer` and its space are there only while the condition holds, and the rows stay as they are. A `header` in a section is never the navigation bar. Its `box-shadow` belongs to the card around its rows, with the platform's corners, excluding its header and footer; a section without a card takes no shadow. Outside a list it is HTML's section. contract/reference/docs/recipes/grouped-form.md"),
-    ("progress", "HTML progress: `value` and optional `max` (1 by default) make a determinate bar; with neither it is the platform activity indicator. `start` and `end` instead name epoch millisecond instants: the runner advances the bar from 0 to 1 over that interval, clamps before and after it, and executes no app task. Write both, with end after start; do not combine them with value or max. It remains a native control with no children; name it with aria-label."),
+    ("progress", r#"A `value` and optional `max` (default 1) make a bar. With neither, `progress` shows the platform activity indicator. On iOS, macOS and Android, `progress start=… end=…` fills from 0 to 1 over an interval in Unix milliseconds. Add `format="countdown"` to show the fraction left, from 1 to 0. Both stop at the end and run no app task. Give both endpoints, with `end` after `start`, and omit `value` and `max`. Name the control with `aria-label`. It takes no children."#),
     // @ref LLP 1153 D7
     ("table", "HTML table: a `table` holds an optional `caption`, then `thead`, `tbody` and `tfoot` row groups or `tr`s directly (each run of which is a `tbody` of its own, as HTML's parser makes it); a `tr` holds `th` (a header cell, bold and centred; `scope=\"col\"` or `\"row\"`, and `aria-sort` on a sortable column's) and `td` cells, each with `colspan` and `rowspan` (`rowspan=0` is the rest of its row group). Rows and cells may come from a `for`. On the web these are the elements themselves, laid out by the browser's table algorithm. On iOS, macOS, Linux and Android the kernel places the cells as HTML's table algorithm does and shares width among its columns and height among its rows as the browser does (LLP 1186.000 S12): from the cells' contents, `width`, `min-width`, `max-width` and `height`. As in the browser, `min-height` and `max-height` do nothing on a cell, row or row group. macOS, Android, Linux and Windows expose the table, its rows and its cells by their roles, and Android also gives their number and places; iOS announces the table as a data table, its rows and cells with no role of their own."),
     ("dl", "HTML description list: groups of one or more `dt` (the terms) then one or more `dd` (their descriptions). Laid out as HTML's UA sheet lays it out on every host: each a block, a `dd` indented 40px at its start, the list 1em from what is above and below it."),
@@ -466,7 +466,10 @@ pub fn attributes<'a>(
                 "value" if tag == "progress" => true,
                 "value" | "placeholder" | "maxlength" | "readonly" | "autofocus" | "input"
                 | "change" => field,
-                "datetime" | "format" => tag == "time",
+                "datetime" => tag == "time",
+                "format" => {
+                    tag == "time" || tag == "progress" && existing.iter().any(|a| a.name == "start")
+                }
                 "muted" | "loop" | "controls" | "autoplay" => matches!(tag, "audio" | "video"),
                 "text-transform" => !matches!(tag, "input" | "textarea"),
                 "appearance" => tag != "list",
