@@ -46,6 +46,10 @@ final class SceneColorWell: ScenePickerButton, UIColorPickerViewControllerDelega
     if window == nil { close() }
   }
 
+  override var isUserInteractionEnabled: Bool {
+    didSet { if !isUserInteractionEnabled { close() } }
+  }
+
   override var isEnabled: Bool {
     didSet {
       well.isEnabled = isEnabled

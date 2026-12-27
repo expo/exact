@@ -75,7 +75,7 @@ final class MacTransportHost {
   func probeMetrics() -> [String: Any]? {
     #if DEVELOPMENT
       return [
-        "released": carrier.released.count,
+        "released": carrier.sent,
         "delivered": carrier.delivered,
         "deliveries": carrier.deliveries,
         "answers": carrier.answers,
