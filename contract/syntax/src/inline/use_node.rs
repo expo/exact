@@ -10,36 +10,6 @@ use refusals::{refuse_missing_injects, refuse_missing_props, refuse_recursion};
 pub(super) use shared_reads::Reader;
 use shared_reads::{computed, share_instance_props, shared_props};
 
-/// Only substitution can trigger another expansion. A constant written in
-/// the view keeps both arms, and an empty excluded arm saves no work.
-pub(super) fn decided_arm(
-    written: &Expr,
-    cond: &Expr,
-    then: &[Node],
-    otherwise: &[Node],
-) -> Option<bool> {
-    let selected = constant(cond)?;
-    let excluded = if selected { otherwise } else { then };
-    (!excluded.is_empty() && constant(written).is_none()).then_some(selected)
-}
-
-fn constant(cond: &Expr) -> Option<bool> {
-    use crate::ast::BinOp::{Eq, Ne};
-    match cond {
-        Expr::Bool(b, _) => Some(*b),
-        Expr::Typed(e, _, _) => constant(e),
-        Expr::Binary(op @ (Eq | Ne), l, r, _) => {
-            let same = match (l.as_ref(), r.as_ref()) {
-                (Expr::Str(a, _), Expr::Str(b, _)) => a == b,
-                (Expr::Bool(a, _), Expr::Bool(b, _)) => a == b,
-                _ => return None,
-            };
-            Some(same == (*op == Eq))
-        }
-        _ => None,
-    }
-}
-
 #[derive(Clone)]
 pub(super) struct Provided {
     name: String,

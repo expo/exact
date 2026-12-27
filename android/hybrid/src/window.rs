@@ -199,27 +199,24 @@ impl Session {
         if viewport.width <= 0. || viewport.height <= 0. {
             return None;
         }
-        if policy.is_none() {
-            self.resize(viewport, edges, now_ms);
+        let mut sample = self.engine().viewport_sample();
+        sample.width = viewport.width;
+        sample.height = viewport.height;
+        sample.font = viewport.font;
+        sample.safe_area = edges;
+        sample.keyboard_height = keyboard;
+        // Without a policy, the page or its bottom safe area already ends at the keyboard.
+        let gap = if safe || policy.is_none() {
+            bottom
         } else {
-            let mut sample = self.engine().viewport_sample();
-            sample.width = viewport.width;
-            sample.height = viewport.height;
-            sample.font = viewport.font;
-            sample.safe_area = edges;
-            sample.keyboard_height = keyboard;
-            let gap = if safe {
-                bottom
-            } else {
-                window.height - viewport.height
-            };
-            let verdict = self.engine_mut().resize_placed(sample, gap);
-            let refused = crate::resize_error(&self.engine, "resize", verdict);
-            self.pump_loader(now_ms);
-            if let Some(error) = refused {
-                self.record_resize_error(error);
-                return None;
-            }
+            window.height - viewport.height
+        };
+        let verdict = self.engine_mut().resize_placed(sample, gap);
+        let refused = crate::resize_error(&self.engine, "resize", verdict);
+        self.pump_loader(now_ms);
+        if let Some(error) = refused {
+            self.record_resize_error(error);
+            return None;
         }
         Some(bottom)
     }

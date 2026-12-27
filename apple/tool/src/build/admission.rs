@@ -103,8 +103,17 @@ pub(super) fn admit(
             .admit_data_actor(standalone, development)
             .map_err(|why| Failure::finding(why, &fix))?;
         own.config.data_actor = manifest.data_actor();
-        own.config.event_streams = (manifest.native_streams(&compiled.0, standalone, development))
-            .map_err(|why| Failure::finding(why, &fix))?;
+        own.config.event_streams = (streams::rows(
+            manifest,
+            &compiled.0,
+            standalone,
+            shares && !standalone,
+            development,
+        ))
+        .map_err(|why| Failure::finding(why, &fix))?;
+        if let Some(origin) = &mut origin {
+            origin.account_streams.clone_from(&own.config.event_streams);
+        }
         let bytes = compiled.0.encode();
         if !shared_host {
             own.config.queries = queries::ios(app_dir, manifest, &compiled.0, origin.is_some())

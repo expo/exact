@@ -336,8 +336,17 @@ impl Modules {
                     } else if pkg == exact_module_schema::local::passkeys::PACKAGE_ID {
                         use exact_module_schema::local::passkeys;
                         let source = std::str::from_utf8(bytes).unwrap();
+                        let source =
+                            select_template(source, passkeys::SUPPORT, calls(passkeys::SUPPORTED));
                         let core = passkeys::CALLS.iter().any(|name| calls(name));
-                        let source = select_template(source, passkeys::CORE, core);
+                        let source = select_template(
+                            &source,
+                            "immediate",
+                            exact_module_schema::local::immediate_passkeys(plan),
+                        );
+                        let source = select_template(&source, passkeys::CORE, core);
+                        let source =
+                            select_template(&source, passkeys::DETAILS, calls(passkeys::SIGNAL));
                         select_template(&source, passkeys::CAPABILITIES, calls(passkeys::PROBE))
                             .into_bytes()
                     } else if pkg == CLIPBOARD {
