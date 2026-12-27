@@ -217,6 +217,16 @@ extension ExactMacAppDelegate {
         heard("none", "larger page")
         put { board.setString("words", forType: .string) }
         heard("none", "words")
+        for teaHasLink in [true, false] {
+          let tea = NSPasteboardItem()
+          let coffee = NSPasteboardItem()
+          tea.setString("Tea", forType: .string)
+          coffee.setString("Coffee", forType: .string)
+          if teaHasLink { tea.setString("<a href='/tea'>Tea</a>", forType: .html) }
+          coffee.setString("<a href='/coffee'>Coffee</a>", forType: .html)
+          put { precondition(board.writeObjects([tea, coffee])) }
+          heard("none", "Tea\nCoffee")
+        }
         // One more copy during the read: the event is all of the second. Two more: no HTML.
         for (last, html) in [(1, "<b>1</b>"), (2, "none")] {
           var copies: [ReplacedCopy] = []

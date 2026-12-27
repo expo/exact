@@ -48,8 +48,9 @@ pub(crate) fn package(
     .with_version_env()?;
     let expected = resolve_expectations(&opts)?;
     if assets.is_some() {
-        check_resources(stage, plan.ok_or("Missing Android plan")?, installed)?;
-        link(sdk, dir, &expected, &opts)?;
+        let plan = plan.ok_or("Missing Android plan")?;
+        check_resources(stage, plan, installed)?;
+        link(sdk, dir, &expected, &opts, plan)?;
     } else {
         let pack = stage.ok_or("Missing Android stage")?;
         io(
@@ -271,6 +272,7 @@ fn link(
     dir: &Path,
     expected: &HybridExpectation,
     opts: &HybridVerifyOptions,
+    plan: &Plan,
 ) -> Result<()> {
     let manifest = expected
         .manifest
@@ -285,6 +287,9 @@ fn link(
     let mut xml = hybrid_manifest(expected.min_sdk)
         .replace("EXACT_PACKAGE", &expected.package)
         .replace("EXACT_APP_NAME", &label);
+    if rtl_locale(plan) {
+        xml = with_rtl(&xml);
+    }
     let app = opts.app_dir.as_deref();
     let icon = stage_icon(
         app.ok_or("Missing Android app directory")?,
