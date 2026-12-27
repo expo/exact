@@ -331,6 +331,9 @@ pub struct Env {
     /// is hidden (a window in full screen, or one whose toolbar fills the
     /// title bar).
     pub titlebar_area: Option<Rect>,
+    /// The largest corner radius of the display, in points ([`DISPLAY_CORNER`]). `None` where the
+    /// host reports none, and a fallback applies.
+    pub display_corner: Option<f32>,
     /// The root font size a `rem` in a calculation multiplies: the kernel's
     /// own ([`crate::Kernel::set_root_font_size`]), which the next commit
     /// writes here; [`crate::Kernel::set_env`] keeps it.
@@ -378,6 +381,7 @@ impl Env {
             screen: None,
             regions: None,
             titlebar_area: None,
+            display_corner: None,
             root_font_size: crate::style::relative::MEDIUM,
             root_local: None,
             local: None,
@@ -438,6 +442,7 @@ impl Env {
                 .is_none_or(|r| r.iter().flatten().all(|v| v.is_finite()))
             && self.segments.iter().all(Rect::is_finite)
             && self.titlebar_area.as_ref().is_none_or(Rect::is_finite)
+            && self.display_corner.is_none_or(f32::is_finite)
             && self
                 .screen
                 .is_none_or(|(w, h)| w.is_finite() && h.is_finite() && w >= 0.0 && h >= 0.0)
@@ -565,7 +570,7 @@ impl EnvRefusal {
             EnvRefusal::IndexCount => "env(viewport-segment-*) takes exactly two indices, x then y: env(viewport-segment-width 0 0)",
             EnvRefusal::IndexForm => "a viewport segment index is a non-negative integer",
             EnvRefusal::IndexRange => "a viewport segment index is at most 15",
-            EnvRefusal::UnknownVariable => "env() names safe-area-inset-top/right/bottom/left, viewport-segment-width/height/top/left/bottom/right x y, titlebar-area-x/y/width/height, or a layout region's inset, -exact-<region>-inset-top/right/bottom/left for safe-area-corners, layout-margins, layout-margins-corners, readable-content or readable-content-corners",
+            EnvRefusal::UnknownVariable => "env() names safe-area-inset-top/right/bottom/left, viewport-segment-width/height/top/left/bottom/right x y, titlebar-area-x/y/width/height, -exact-display-corner-radius, or a layout region's inset, -exact-<region>-inset-top/right/bottom/left for safe-area-corners, layout-margins, layout-margins-corners, readable-content or readable-content-corners",
             EnvRefusal::Unlinked => "env(viewport-segment-*) is not linked into this artifact (LLP 1078 D3; linked by use, LLP 1047 D2)",
         }
     }
@@ -701,7 +706,7 @@ fn segment_term(tail: &str, indices: &[&str]) -> Result<Dimension, EnvRefusal> {
 /// The `env()` variable families `term` reads, each with its kind (LLP 1081
 /// D8): CSS Environment Variables 1's, Window Controls Overlay's, and
 /// Exact's layout regions (LLP 1123 D10), whose names begin `-exact-`.
-pub const ENV_NAMES: [(&str, &str); 8] = [
+pub const ENV_NAMES: [(&str, &str); 9] = [
     ("safe-area-inset-", "css CSS Environment Variables 1"),
     ("viewport-segment-", "css CSS Environment Variables 1"),
     ("-exact-safe-area-corners-inset-", "exact LLP 1123 D10"),
@@ -713,7 +718,11 @@ pub const ENV_NAMES: [(&str, &str); 8] = [
         "exact LLP 1123 D10",
     ),
     (TitleBarVar::PREFIX, "css Window Controls Overlay"),
+    (DISPLAY_CORNER, "exact LLP 1263.000 D2"),
 ];
+
+/// The largest corner radius of the display that the window is on.
+pub const DISPLAY_CORNER: &str = "-exact-display-corner-radius";
 
 /// The custom property a local inset is read through, before its edge:
 /// `var(--exact-safe-area-inset-<edge>)` (LLP 1123 D9).
@@ -839,6 +848,11 @@ pub(super) fn named(name: &str, indices: &[&str]) -> Result<Dimension, EnvRefusa
         } else {
             Err(EnvRefusal::UnknownVariable)
         };
+    }
+    if name == DISPLAY_CORNER && indices.is_empty() {
+        return Ok(super::calc::lone_env(super::calc::EnvTerm::DisplayCorner(
+            None,
+        )));
     }
     if let Some((region, edge)) = Region::from_name(name) {
         return if indices.is_empty() {

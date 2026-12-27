@@ -54,6 +54,7 @@ mod diagnostic_edits;
 mod diagnostics;
 mod disabled_look;
 mod disclosure;
+mod display_corner;
 mod docs;
 mod document;
 mod drag_files;

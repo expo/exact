@@ -279,7 +279,10 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
             cfg!(exact_dynamic_colours),
             native && cfg!(exact_scene_admission),
         )?;
+        #[cfg(exact_field_decorations)]
         link::check_decorations(plan, exact_core_plan::AdmissionHost::AndroidCanvas)?;
+        #[cfg(exact_inline_atoms)]
+        link::check_atoms(plan)?;
         if !(native && cfg!(exact_native_views)) && link::plan_uses_native_views(plan) {
             return Err(
                 "node.NativeView requires --cfg exact_native --cfg exact_native_views".into(),
