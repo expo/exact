@@ -851,6 +851,13 @@ impl Lowerer<'_> {
                 );
             }
         }
+        if a.name == "truncationchange" && !tags::paragraph(tag) {
+            return err(
+                "lower-attr-tag",
+                format!("`truncationchange` tells whether a `text` lost words to its `line-clamp` or `text-overflow`, and this is a `{tag}`. Put it on the `text` that is cut"),
+                a.span,
+            );
+        }
         // @ref LLP 1045 D3 — `none` or `markdown`, styling a `text`'s or a
         // `textarea`'s own string; another word did nothing.
         if a.name == "markup" {

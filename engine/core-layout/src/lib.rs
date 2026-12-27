@@ -1398,6 +1398,11 @@ impl LayoutDriver for CoreLayoutDriver {
         (self.inline.as_ref()?.glyph_lines)(self, id, default_decorations)
     }
 
+    #[cfg(any(not(exact_core_product), exact_geometry_observers))]
+    fn cuts_text(&self, id: SlotId) -> bool {
+        self.text_is_cut(id)
+    }
+
     fn set_env_revision(&mut self, rev: u64) {
         self.set_inline_env_revision(rev);
         self.restyle_lines();

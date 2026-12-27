@@ -16,6 +16,8 @@ use exact_layout::*;
 
 #[cfg(exact_button_metrics)]
 pub(super) mod button;
+#[cfg(any(not(exact_core_product), exact_geometry_observers))]
+mod cut;
 #[cfg(exact_host_appkit)]
 mod field;
 #[cfg(exact_text_fit)]
@@ -625,6 +627,25 @@ impl super::NodeMeta {
 }
 
 impl super::CoreLayoutDriver {
+    /// A box's measured leaf and the size of its content box.
+    #[cfg(any(exact_text_fit, not(exact_core_product), exact_geometry_observers))]
+    fn settled_leaf(
+        &self,
+        meta: &super::NodeMeta,
+    ) -> Option<(&Rc<dyn MeasureLeaf>, [LayoutUnit; 2])> {
+        let key = meta.key?;
+        let fragment = self.job.accepted_fragment(key)?;
+        let room = self.job.arena().with(fragment, |f| {
+            let (p, b) = (&f.padding, &f.border);
+            [
+                f.size.width - p.left - p.right - b.left - b.right,
+                f.size.height - p.top - p.bottom - b.top - b.bottom,
+            ]
+            .map(|side| side.max(LayoutUnit::ZERO))
+        });
+        Some((self.job.tree().measured_leaf(key)?, room))
+    }
+
     pub(crate) fn keeps_line_lengths(&self, kind: LayoutKind, style: &ComputedStyle) -> bool {
         !self.is_tier2_text(kind, style)
             && matches!(kind, LayoutKind::Text | LayoutKind::AbsentText)

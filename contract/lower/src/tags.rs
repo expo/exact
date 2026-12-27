@@ -522,6 +522,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "blur" => Handler("blur"),
         "focusin" => Handler("focusin"),
         "accessibilityfocuschange" => Handler("accessibilityfocuschange"),
+        "truncationchange" => Handler("truncationchange"),
         "focusout" => Handler("focusout"),
         "keydown" => Handler("key"),
         "keycapture" => Handler("keycapture"),

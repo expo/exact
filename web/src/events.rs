@@ -42,6 +42,7 @@ pub(crate) enum Attachment {
     EveryPointer,
     Frame,
     Resize,
+    Truncation,
     Edge,
     Intersection,
     Navigation,
@@ -191,6 +192,7 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Previoustrack => Disposition::Refused("previoustrack needs its own web delivery mechanism"),
         E::Nexttrack => Disposition::Refused("nexttrack needs its own web delivery mechanism"),
         E::Stop => Disposition::Refused("stop needs its own web delivery mechanism"),
+        E::Truncationchange => Disposition::Lowered(Lowered { dom: "truncationchange", inline: false, carried: Carried::Fixed(&["e.truncated"]), attachment: Attachment::Truncation }),
         E::Fullscreenchange => Disposition::Lowered(Lowered { dom: "fullscreenchange", inline: false, carried: Carried::Fixed(&["e.target.getRootNode().fullscreenElement===e.target"]), attachment: Attachment::Listener }),
         E::Keyup => Disposition::Lowered(Lowered { dom: "keyup", inline: false, carried: Carried::Key, attachment: Attachment::Listener }),
         E::Keycapture => Disposition::Lowered(Lowered { dom: "keydown", inline: false, carried: Carried::Key, attachment: Attachment::Capture }),
@@ -608,6 +610,7 @@ pub(crate) fn extended_events(
         EventKind::Fullscreenchange,
         EventKind::Wheel,
         EventKind::Resize,
+        EventKind::Truncationchange,
         EventKind::Intersect,
         EventKind::Pointerdown,
         EventKind::Pointermove,
@@ -899,6 +902,10 @@ fn runtime_for(
     removal.push_if(kinds.contains(&EventKind::Wheel), include_str!("wheel.js"));
     let resize = kinds.contains(&EventKind::Resize);
     removal.push_if(resize, include_str!("resize.js"));
+    let truncation = kinds.contains(&EventKind::Truncationchange);
+    if truncation {
+        removal.push_str(&compact_script(include_str!("truncation.js")));
+    }
     let intersect = kinds.contains(&EventKind::Intersect);
     if intersect {
         let intersect = include_str!("intersect.js");
@@ -966,6 +973,7 @@ fn runtime_for(
             _ => "",
         };
         let unobserve = pick(resize, "retireResize(node);");
+        let uncut = pick(truncation, "retireCut(node);");
         let unseen = pick(intersect, "retireIntersection(node);");
         let unlisten = if window { "node._offWindow?.();" } else { "" };
         let clear_end = pick(
@@ -976,7 +984,7 @@ fn runtime_for(
             ownership && picture_lifecycle(kinds),
             "if(node.localName==='video')node._pictureOwner=retireOwner();",
         );
-        removal.push_str(&format!("function retireEvents(node){{node._retired=true;{clear_end}{picture}{focus}{release}{pointer}{unobserve}{unseen}{unlisten}for(const child of node.children??node._slots.values())retireEvents(child);}}"));
+        removal.push_str(&format!("function retireEvents(node){{node._retired=true;{clear_end}{picture}{focus}{release}{pointer}{unobserve}{uncut}{unseen}{unlisten}for(const child of node.children??node._slots.values())retireEvents(child);}}"));
     }
     if attachments.is_empty() {
         return removal;
@@ -1213,6 +1221,10 @@ fn runtime_for(
     out.push_if(
         resize,
         "if(row.event[1]==='Resize'){observeElement(n,run);return;}",
+    );
+    out.push_if(
+        truncation,
+        "if(row.event[1]==='Truncation'){observeCut(n,run);return;}",
     );
     if kinds.contains(&EventKind::Close) {
         out.push_str("if(row.event[0]==='close'){");

@@ -553,8 +553,11 @@ component App:
     count = w + h
   action observe(e: IntersectionObserverEntry):
     count = e.intersectionRatio
+  action cut(truncated: bool):
+    count = 0
   view:
     column resize=measure intersect=observe:
+      text "Meaning" line-clamp=2 truncationchange=cut
       button id="anchor" press=show:
         text "Open"
       column id="options" popover="auto" toggle=changed:
@@ -585,6 +588,7 @@ component App:
         "handlers.event.toggle",
         "handlers.event.resize",
         "handlers.event.intersect",
+        "handlers.event.truncationchange",
     ];
     for key in apple_keys {
         assert_eq!(popover.used.get(key), Some(&1), "{key}");
@@ -814,7 +818,12 @@ component App:
             let reads = |key: &str| match host {
                 AdmissionHost::UIKit => true,
                 AdmissionHost::AndroidCanvas => {
-                    matches!(key, "handlers.event.resize" | "handlers.event.toggle")
+                    matches!(
+                        key,
+                        "handlers.event.resize"
+                            | "handlers.event.toggle"
+                            | "handlers.event.truncationchange"
+                    )
                 }
                 _ => false,
             };

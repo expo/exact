@@ -255,3 +255,54 @@ fn two_rows_as_high_as_one_line_height_are_two_lines() {
         16 * 64
     );
 }
+
+fn cut(page: &Page) -> bool {
+    page.session.layout_driver().unwrap().cuts_text(page.text)
+}
+
+/// "one two three four" is 144 px long, and "one two three" 104 px.
+#[test]
+fn a_text_is_cut_when_its_box_does_not_show_all_its_lines() {
+    let clamp = (P::LINE_CLAMP, V::Integer(2));
+    let label = "one two three four";
+    let at = |width: i32, style: &[(P, V)]| {
+        let style: Vec<_> = [FONT].iter().chain(style).copied().collect();
+        cut(&Page::new(label, &style, width * 64))
+    };
+    assert!(!at(200, &[clamp]), "one line");
+    assert!(!at(110, &[clamp]), "two lines fill the clamp");
+    assert!(at(60, &[clamp]), "a third line");
+    assert!(!at(60, &[]), "a text without a clamp runs on past its box");
+    // The clamp leaves the box its two lines, and the box has room for less.
+    let (tall, low) = (V::Length(80 * 64), V::Length(20 * 64));
+    assert!(at(60, &[clamp, (P::HEIGHT, tall)]));
+    assert!(at(110, &[clamp, (P::HEIGHT, low)]));
+    let hidden = (P::DISPLAY, V::Display(exact_core::style_ir::Display::None));
+    assert!(!at(60, &[clamp, hidden]), "not displayed");
+
+    let mut page = Page::new(label, &[FONT, clamp], 110 * 64);
+    let height = |page: &Page| page.session.layout_output(page.text).unwrap().rect.height;
+    let two = height(&page);
+    page.rename("one two three four five six seven", 110 * 64);
+    assert!(cut(&page));
+    assert_eq!(height(&page), two, "the box keeps its size");
+    page.asks_at(200 * 64);
+    assert!(!cut(&page));
+}
+
+#[test]
+fn a_line_that_does_not_wrap_is_cut_when_it_is_wider_than_its_box() {
+    let nowrap = (P::WHITE_SPACE, V::Keyword(2));
+    let ellipsis = (P::TEXT_OVERFLOW, V::Keyword(1));
+    let middle = (P::TEXT_OVERFLOW, V::Keyword(2));
+    let at = |width: i32, style: &[(P, V)]| {
+        let style: Vec<_> = [FONT].iter().chain(style).copied().collect();
+        cut(&Page::new("word word", &style, width))
+    };
+    for end in [ellipsis, middle] {
+        assert!(!at(LINE, &[nowrap, end]));
+        assert!(at(LINE - 64, &[nowrap, end]));
+        assert!(!at(LINE - 64, &[end]), "a text that wraps has no ellipsis");
+    }
+    assert!(!at(LINE - 64, &[nowrap]), "a line without an ellipsis");
+}

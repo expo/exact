@@ -434,6 +434,9 @@ fn one_text(name: &str, shown: &mut Shown) -> bool {
         if name == "accessibilityfocuschange" {
             println!("  On iOS, the action gets `true` when VoiceOver or Switch Control enters the element or a descendant and `false` when it leaves the group. Moving within the group sends nothing. Keyboard focus stays where it is.");
         }
+        if name == "truncationchange" {
+            println!("  the action gets `true` when `line-clamp` or `text-overflow` cuts the text and `false` when all of it shows: once when the text appears, then at each change. A text that `text-fit` shrinks until it fits is not cut. Web, iOS, macOS and Android.");
+        }
         if matches!(name, "swiperight" | "swipeleft") {
             println!("  the node follows a sideways drag in that direction (a node may have both), 64 points freely and then a fifth of the finger's travel; its action runs once, when the finger lifts at or past 64 points. The direction is the screen's, in a right-to-left layout too. A finger reaches it only with `touch-action=\"pan-y\"`. A list row's Delete is `delete=` (the concept `swipe`). docs/site/pages/motion.md");
         }

@@ -319,7 +319,16 @@ fn native_control_snapshot(kind: Kind) -> Snapshot {
     let tables = Tables {
         roots: vec![1],
         items: vec![Item {
-            node: Node::new(1, 1, kind as u32, kind.flags() | flag::DISABLED, 0., 0., 100., 34.),
+            node: Node::new(
+                1,
+                1,
+                kind as u32,
+                kind.flags() | flag::DISABLED,
+                0.,
+                0.,
+                100.,
+                34.,
+            ),
             children: vec![],
         }],
         ..Tables::default()
@@ -348,7 +357,9 @@ fn seeded_unmarked_native_control_is_refused() {
     let mut output = exact_painted::read(&s).unwrap();
     check_snapshot(&s, &output).unwrap();
     assert!(output.display[0].drawn_by_role.take().is_some());
-    assert!(check_snapshot(&s, &output).unwrap_err().contains("role drawing"));
+    assert!(check_snapshot(&s, &output)
+        .unwrap_err()
+        .contains("role drawing"));
 }
 
 #[test]
@@ -357,7 +368,9 @@ fn seeded_wrong_role_state_is_refused() {
     let mut output = exact_painted::read(&s).unwrap();
     check_snapshot(&s, &output).unwrap();
     output.display[0].drawn_by_role.as_mut().unwrap().flags &= !flag::DISABLED;
-    assert!(check_snapshot(&s, &output).unwrap_err().contains("role drawing"));
+    assert!(check_snapshot(&s, &output)
+        .unwrap_err()
+        .contains("role drawing"));
 }
 
 #[test]

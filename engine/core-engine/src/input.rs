@@ -944,7 +944,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 self.dispatch_selection(target, event_kind, request, value, writes)
             }
             #[cfg(exact_geometry_observers)]
-            NativeEvent::Resize | NativeEvent::Intersect => {
+            NativeEvent::Resize | NativeEvent::Intersect | NativeEvent::Truncation => {
                 self.observe(target, event_kind, request, value, writes)
             }
             #[cfg(exact_atom_press)]

@@ -1455,6 +1455,7 @@ fn seeded_shared_hosts_require_a_standalone_link_for_geometry_events() {
             ("", false),
             ("intersect=seen", true),
             ("resize=sized", true),
+            ("truncationchange=clipped", true),
         ] {
             let source = format!(
                 r#"component App:
@@ -1463,9 +1464,10 @@ fn seeded_shared_hosts_require_a_standalone_link_for_geometry_events() {
     visible = e.isIntersecting
   action sized(width: number, height: number):
     visible = width > 0
+  action clipped(truncated: bool):
+    visible = !truncated
   view:
-    column height=40 {binding}:
-      text "Row"
+    text "Row" height=40 {binding}
 "#
             );
             fs::write(app.path().join("app.contract"), source).unwrap();

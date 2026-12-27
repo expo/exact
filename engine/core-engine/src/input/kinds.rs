@@ -98,5 +98,7 @@ pub(crate) fn native_kind(kind: exact_scene::NativeEvent) -> Option<EventKind> {
         NativeEvent::Resize => EventKind::Resize,
         #[cfg(exact_geometry_observers)]
         NativeEvent::Intersect => EventKind::Intersect,
+        #[cfg(exact_geometry_observers)]
+        NativeEvent::Truncation => EventKind::Truncationchange,
     })
 }

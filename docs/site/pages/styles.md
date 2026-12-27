@@ -214,6 +214,41 @@ component App:
 
 The room follows the reader's text size, a `line-height` that the element sets, and a font that changes under the same text. `min-height="calc(2lh + 4px)"` adds to it. `line-clamp` stays a limit of its own: without it a longer text takes the lines it needs. A text that it cuts ends in an ellipsis on the web, iOS, macOS, Android and Linux. In a terminal app `lh` is one row of cells. In other properties, such as `gap`, `1lh` is 16 px.
 
+### Offer the full text when a label is cut
+
+`truncationchange` on a `text` runs an action with `true` when `line-clamp` or `text-overflow` cuts words from it, and with `false` when all of them show.
+
+```contract
+component App:
+  state meaning = "The hard tissue that supports the body, protects its organs and lets the muscles move it."
+  state cut = false
+  state open = false
+  action check(truncated: bool):
+    cut = truncated
+  action toggle:
+    open = !open
+  view:
+    column gap=8 padding=16:
+      if open:
+        text meaning
+        button "Show less" press=toggle
+      else:
+        text meaning line-clamp=2 truncationchange=check
+        if cut:
+          button "Show full meaning" press=toggle
+```
+
+The action runs once when the text appears, and then each time the answer changes, even if the box keeps its size. A longer text, a narrower box or a larger text size can cut words. The opposite change can show them again. A text that is not displayed is not cut.
+
+- The text needs a `line-clamp`, or a `text-overflow` with `white-space="nowrap"` or `"pre"`. Any other text answers `false`.
+- With `text-fit`, the answer is that of the text at its smaller size.
+- Put the event on the paragraph, not on a `text` inside it.
+- With `-exact-allows-tightening`, iOS and macOS can squeeze a line that is slightly too wide until it fits, and the answer is still `true`.
+- Keep the button from changing the width of the text. If the button makes the text narrower, the two can turn each other on and off.
+- Linux and Windows do not report it, and `exact check` refuses it there. Offer the full text always, or in a component for those hosts.
+
+In a hostless test, widths and line breaks are those of the test's own font, not of a device.
+
 ### Shrink a text to its box
 
 `text-fit="shrink 50%"` draws a text that is too large for its box at the largest size that fits, down to half of its font size.

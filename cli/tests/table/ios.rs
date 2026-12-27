@@ -348,6 +348,38 @@ fn ios_accepts_the_measured_size_of_a_container_and_a_label() {
 }
 
 #[test]
+fn a_text_says_that_it_is_cut_where_the_host_can_tell() {
+    let app = br#"component App:
+  state cut = false
+  action check(truncated: bool):
+    cut = truncated
+  view:
+    column:
+      text "A definition of several lines" line-clamp=2 truncationchange=check
+      if cut:
+        text "Show full meaning"
+"#;
+    let files: super::Files = &[
+        ("app.contract", app),
+        (
+            "app.json",
+            br#"{"app":{"id":"org.example.cards","name":"Cards"}}"#,
+        ),
+    ];
+    for host in ["ios", "android", "macos", "web", "linux", "windows"] {
+        let (out, _) = run(&format!("exact check {host}"), files);
+        let tells = !matches!(host, "linux" | "windows");
+        assert_eq!(out.exit_code == 0, tells, "{host}: {:?}", out.findings);
+        let remedy = out.findings.iter().any(|f| {
+            let hint = f.expected.as_deref().unwrap_or_default();
+            let diagnostic = format!("{} {hint}", f.message).to_lowercase();
+            diagnostic.contains("always offer the full text")
+        });
+        assert_eq!(remedy, !tells, "{host}: {:?}", out.findings);
+    }
+}
+
+#[test]
 fn module_refusal_names_only_unlinked_calls_and_explains_the_repair() {
     let entry = br#"use PhotoAsset, pickMedia as attach from "@exact/photos"
 use scheduleLocal from "@exact/notifications"
