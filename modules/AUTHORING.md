@@ -762,7 +762,7 @@ count UTF-16 code units. In `🍵を飲む`, start 2 and length 1 select `を`.
 Clear the word highlight when the length is zero. An empty ID means
 no sentence is highlighted. The voice chooses the boundaries. Some browsers and
 Android engines speak without reporting a usable range. On the web,
-canceling this module’s active utterance clears the window’s speech
+canceling this module’s pending speech clears the window’s speech
 queue. Calling `cancelSpeech()` while the module is idle leaves the
 queue alone.
 

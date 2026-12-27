@@ -40,6 +40,7 @@ final class SpeechReader: NSObject, AVSpeechSynthesizerDelegate {
     let words: AVSpeechUtterance
     var selected: AVSpeechSynthesisVoice?
     var began = false
+    var cancellation: String { began ? "interrupted" : "canceled" }
     var waiting = [CheckedContinuation<SpeechSynthesisEnd, Never>]()
 
     init(_ text: String, rate: Double?) {
@@ -50,7 +51,7 @@ final class SpeechReader: NSObject, AVSpeechSynthesizerDelegate {
 
   private typealias Reply = CheckedContinuation<SpeechUtteranceInfo, Error>
   private var loading: [(request: Request, reply: Reply)] = []
-  private var submitted = [ObjectIdentifier: Request]()
+  private var submitted = [Request]()
   /// How the last utterances ended, for a caller that asks later.
   private var ends = [SpeechSynthesisEnd]()
   private var readers = [UUID: AsyncStream<SpeechSynthesisState>.Continuation]()
@@ -125,7 +126,7 @@ final class SpeechReader: NSObject, AVSpeechSynthesizerDelegate {
     while let (request, reply) = loading.first, let selected = request.selected {
       request.words.voice = selected
       loading.removeFirst()
-      submitted[ObjectIdentifier(request.words)] = request
+      submitted.append(request)
       voice.delegate = self
       voice.speak(request.words)
       reply.resume(returning: SpeechUtteranceInfo(id: request.id))
@@ -135,7 +136,7 @@ final class SpeechReader: NSObject, AVSpeechSynthesizerDelegate {
 
   func end(of id: String) async throws -> SpeechSynthesisEnd {
     if let end = ends.first(where: { $0.utterance == id }) { return end }
-    guard let request = submitted.values.first(where: { $0.id == id }) else {
+    guard let request = submitted.first(where: { $0.id == id }) else {
       throw ModuleCallError.declaredRefusal(reason: "Pass the ID of one of the last utterances.")
     }
     return await withCheckedContinuation { request.waiting.append($0) }
@@ -144,9 +145,9 @@ final class SpeechReader: NSObject, AVSpeechSynthesizerDelegate {
   func stop() {
     for item in loading { item.reply.resume(throwing: CancellationError()) }
     loading.removeAll()
-    let outstanding = submitted.values
-    if !outstanding.isEmpty {
-      for request in outstanding { cancelled(request) }
+    if !submitted.isEmpty {
+      for request in submitted { settle(request, request.cancellation) }
+      submitted.removeAll()
       voice.stopSpeaking(at: .immediate)
     }
     clearIfIdle()
@@ -166,15 +167,15 @@ final class SpeechReader: NSObject, AVSpeechSynthesizerDelegate {
   }
 
   private func finish(_ request: Request, _ error: String? = nil) {
-    submitted.removeValue(forKey: ObjectIdentifier(request.words))
-    let end = SpeechSynthesisEnd(utterance: request.id, error: error)
-    ends = ends.suffix(31) + [end]
-    for caller in request.waiting { caller.resume(returning: end) }
+    submitted.removeAll { $0 === request }
+    settle(request, error)
     clearIfIdle()
   }
 
-  private func cancelled(_ request: Request) {
-    finish(request, request.began ? "interrupted" : "canceled")
+  private func settle(_ request: Request, _ error: String?) {
+    let end = SpeechSynthesisEnd(utterance: request.id, error: error)
+    ends = ends.suffix(31) + [end]
+    for caller in request.waiting { caller.resume(returning: end) }
   }
 
   private func mark(_ range: NSRange, _ request: Request) {
@@ -202,7 +203,9 @@ final class SpeechReader: NSObject, AVSpeechSynthesizerDelegate {
   ) {
     let key = Identity(utterance: word)
     DispatchQueue.main.async { [weak self] in
-      guard let self, let request = submitted[ObjectIdentifier(key.utterance)] else { return }
+      guard let self, let request = submitted.first(where: { $0.words === key.utterance }) else {
+        return
+      }
       change(self, request)
     }
   }
@@ -233,7 +236,7 @@ final class SpeechReader: NSObject, AVSpeechSynthesizerDelegate {
   nonisolated func speechSynthesizer(
     _ sender: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance
   ) {
-    deliver(utterance) { $0.cancelled($1) }
+    deliver(utterance) { $0.finish($1, $1.cancellation) }
   }
 }
 

@@ -140,7 +140,10 @@ fun main() {
     events.onStart(slow)
     val replacedEnd = ask(slow)
     check(replacedEnd() == null) { "answered before the end" }
+    readTea(queue = true)
+    val queuedId = voice.id
     val whole = say()
+    expect(ask(queuedId), queuedId, "canceled")
     check(voice.rate == 1.5f) { "normal ${voice.rate}" }
     expect(replacedEnd, slow, "interrupted")
     val both = listOf(ask(whole), ask(whole))
