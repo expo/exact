@@ -155,6 +155,23 @@ test('world and platform observations stay mounted alongside a declared fetch', 
   });
 }, 30000);
 
+test('a new smooth scroller starts at its declared offset, and later offsets slide', async () => {
+  await publications(fixture('smooth-offset'), {}, async (page, url) => {
+    page.setDefaultTimeout(5000);
+    await page.goto(url);
+    const press = id => page.evaluate(async id => {
+      document.querySelector(`[data-testid="${id}"]`).click();
+      await Promise.resolve();
+      return document.querySelector('[data-testid="pager"]').scrollLeft;
+    }, id);
+    const before = await page.getByTestId('pager').elementHandle();
+    expect(await press('grow')).toBe(400);
+    expect(await before.evaluate(node => node.isConnected)).toBe(false);
+    expect(await press('move')).toBeLessThan(500);
+    await page.waitForFunction(() => document.querySelector('[data-testid="pager"]').scrollLeft === 500);
+  });
+}, 30000);
+
 test('both scope retirement paths release the removed row’s nested viewport cache', async () => {
   for (const labels of [0, 44]) {
     // This page selects fast cleanup in release with local state and at least 48 nodes.
