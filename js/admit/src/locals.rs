@@ -508,6 +508,8 @@ enum IntlUse {
     PossibleFormatter,
     Manifest,
     Global,
+    /// `call` and `apply` run the function they are read from.
+    Invoke,
     None,
 }
 
@@ -516,6 +518,7 @@ fn intl_property(name: &str) -> IntlUse {
         "Intl" => IntlUse::Global,
         "localeCompare" | "toLocaleLowerCase" | "toLocaleUpperCase" | "formatToParts"
         | "formatRangeToParts" => IntlUse::Manifest,
+        "call" | "apply" => IntlUse::Invoke,
         _ => match FORMATTERS.iter().position(|&s| s == name) {
             Some(i) => IntlUse::Formatter(i as u8),
             None => IntlUse::None,
@@ -641,7 +644,7 @@ fn arrow_dispatch<'a>(sem: &Semantic<'a>, m: &'a ComputedMemberExpression<'a>) -
     Some(())
 }
 
-fn directly_called(semantic: &Semantic<'_>, mut id: NodeId) -> bool {
+fn directly_called(semantic: &Semantic<'_>, known: &[Option<Fact>], mut id: NodeId) -> bool {
     let nodes = semantic.nodes();
     loop {
         match nodes.parent_kind(id) {
@@ -657,12 +660,16 @@ fn directly_called(semantic: &Semantic<'_>, mut id: NodeId) -> bool {
                 let Some(member) = kind.as_member_expression_kind() else {
                     return false;
                 };
-                if member.object().node_id() != id
-                    || !matches!(
-                        member.static_property_name().and_then(|n| n.as_str()),
-                        Some("call" | "apply")
-                    )
-                {
+                let invokes = match (member.static_property_name(), kind) {
+                    (Some(name), _) => matches!(name.as_str(), Some("call" | "apply")),
+                    // One name can hide another here, as in `c ? "call" : "localeCompare"`.
+                    (None, AstKind::ComputedMemberExpression(m)) => matches!(
+                        classify(&m.expression, known, 0),
+                        Some(Fact::Name(usage)) if usage != IntlUse::None
+                    ),
+                    _ => false,
+                };
+                if member.object().node_id() != id || !invokes {
                     return false;
                 }
                 id = nodes.parent_id(id);
@@ -729,13 +736,13 @@ fn intl_usage(src: &str, semantic: &Semantic<'_>, known: &[Option<Fact>], locals
                 match usage {
                     IntlUse::Formatter(i) => {
                         locals.uses_intl = true;
-                        if !directly_called(semantic, node.id()) {
+                        if !directly_called(semantic, known, node.id()) {
                             continue;
                         }
                         FORMATTERS[i as usize].to_owned()
                     }
                     IntlUse::PossibleFormatter => {
-                        if !directly_called(semantic, node.id()) {
+                        if !directly_called(semantic, known, node.id()) {
                             continue;
                         }
                         locals.uses_intl = true;
@@ -746,7 +753,7 @@ fn intl_usage(src: &str, semantic: &Semantic<'_>, known: &[Option<Fact>], locals
                         locals.uses_intl = true;
                         continue;
                     }
-                    IntlUse::None => continue,
+                    IntlUse::Invoke | IntlUse::None => continue,
                 }
             }
         };
@@ -991,7 +998,7 @@ fn closed_record(arg: &Expression<'_>) -> bool {
                 && name.as_str().is_some_and(|s| {
                     s != "__proto__"
                         && !super::restricted_property(s)
-                        && intl_property(s) == IntlUse::None
+                        && matches!(intl_property(s), IntlUse::Invoke | IntlUse::None)
                 })
         })
 }
