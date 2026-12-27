@@ -323,6 +323,17 @@ fn a_snap_change_is_refused_with_what_windows_has() {
 }
 
 #[test]
+fn the_rows_that_show_are_refused_with_what_windows_has() {
+    let why = refused(&plan(
+        "type Port = { visibleKeys: string[] }\ntype Seen = { scroll: Port? }\ncomponent App:\n  state words = [\"A\", \"B\"]\n  resource seen = exactGeometry(\"words\") as shape Seen\n  view:\n    list id=\"words\" virtualized=true height=80 estimated-item-height=40:\n      for word in words key=word:\n        text word\n",
+    ));
+    assert!(
+        why.contains("`visibleKeys`") && why.contains("`reachend`"),
+        "{why}"
+    );
+}
+
+#[test]
 fn seeded_an_iframe_shows_a_passive_document_of_the_app() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("terms.html"), "<p>Terms").unwrap();
@@ -700,24 +711,18 @@ fn changing_options_name_the_select_once_and_offer_fixed_options() {
 }
 
 #[test]
-fn a_heading_and_a_second_line_in_a_select_are_refused_by_name() {
-    for (option, key) in [
-        (
-            "optgroup label=\"Paid\":\n          option \"Team\"",
-            "select.optgroup",
-        ),
-        (
-            "option value=\"team\":\n          text \"Team\"\n          text \"Ten people\"",
-            "select.option.subtitle",
-        ),
-    ] {
-        let select = format!("select aria-label=\"Plan\":\n        {option}");
-        let refusals = admit(&view(&select), &App::default()).unwrap_err();
-        assert!(
-            refusals.iter().any(|r| r.message.contains(key)),
-            "{refusals:?}"
-        );
-    }
+fn a_select_takes_headings_and_second_lines() {
+    let select = "select aria-label=\"Plan\":
+        optgroup label=\"Paid\":
+          option value=\"team\":
+            text \"Team\"
+            text \"Ten people\"";
+    let mut plan = view(select);
+    assert_eq!(refused(&plan), "");
+    // Any other text with rows is no plan of the compiler's.
+    let tag = plan.strings.iter().position(|s| s == "option").unwrap();
+    plan.strings.set(tag, "p");
+    assert!(refused(&plan).contains("Rows"), "{}", refused(&plan));
 }
 
 #[test]

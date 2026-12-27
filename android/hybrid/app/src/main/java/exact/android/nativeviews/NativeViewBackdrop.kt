@@ -128,7 +128,7 @@ internal fun resolveNativeBackdropPlan(
     hiddenReorderRowId: Int = 0,
     density: Float = 0f,
     cache: OcclusionSyncCache? = null,
-    isVideoUnderlay: (Int) -> Boolean = { true },
+    isUnderlay: (Int) -> Boolean = { true },
     transformFor: (Int) -> GestureController.TransformState? = { null },
 ): NativeViewProjection.BackdropPlan {
     val node = scene.nodes[nodeId] ?: return NativeViewProjection.BackdropPlan()
@@ -246,7 +246,7 @@ internal fun resolveNativeBackdropPlan(
                 nodeH = nodeH,
                 opaqueOnly = opaqueOnly,
                 videoUnderlaysEnabled = rootOverride == 0,
-                isVideoUnderlay = isVideoUnderlay,
+                isUnderlay = isUnderlay,
                 hiddenReorderRowId = hiddenReorderRowId,
                 density = density,
                 transformFor = transformFor,
@@ -714,7 +714,7 @@ private fun collectSubtreeBackdropShapes(
     nodeH: Float,
     opaqueOnly: Boolean,
     videoUnderlaysEnabled: Boolean,
-    isVideoUnderlay: (Int) -> Boolean,
+    isUnderlay: (Int) -> Boolean,
     hiddenReorderRowId: Int,
     density: Float,
     transformFor: (Int) -> GestureController.TransformState?,
@@ -756,8 +756,7 @@ private fun collectSubtreeBackdropShapes(
     val axisAlignedPos = abs(rel.b) <= 1e-4f && abs(rel.c) <= 1e-4f && rel.a > 0f && rel.d > 0f
     val background = if (MATERIAL_BACKDROPS) n.paintedBackground else n.bgColor
     val isVideoSurface = videoUnderlaysEnabled && n.kind == KIND_VIDEO
-    val isLiveVideo = isVideoSurface && isVideoUnderlay(id)
-    val emitClear = !opaqueOnly && (n.kind == KIND_NATIVE_VIEW || isLiveVideo)
+    val emitClear = !opaqueOnly && (n.kind == KIND_NATIVE_VIEW || isVideoSurface) && isUnderlay(id)
     val gradient = if (EXACT_GRADIENTS_ENABLED && !opaqueOnly && n.kind != KIND_NATIVE_VIEW && !isVideoSurface) {
         scene.gradients.backdrop(id)
     } else null
@@ -872,7 +871,7 @@ private fun collectSubtreeBackdropShapes(
                     nodeH = nodeH,
                     opaqueOnly = opaqueOnly,
                     videoUnderlaysEnabled = videoUnderlaysEnabled,
-                    isVideoUnderlay = isVideoUnderlay,
+                    isUnderlay = isUnderlay,
                     hiddenReorderRowId = hiddenReorderRowId,
                     density = density,
                     transformFor = transformFor,
