@@ -50,6 +50,8 @@ pub(crate) struct Features {
     rounded_clips: bool,
     gradients: bool,
     atoms: bool,
+    markdown: bool,
+    line_room: bool,
     atom_press: bool,
     backdrop_blur: bool,
     material_backdrop: bool,
@@ -101,6 +103,7 @@ fn kotlin_files(src: &Path) -> Result<Vec<PathBuf>> {
 impl Features {
     pub(crate) fn for_plan(plan: &Plan) -> Self {
         let atoms = exact_core_plan::atom_faces(plan);
+        let markdown = atoms || exact_core_plan::shows_markdown(plan);
         // An icon can be a picture that only the running app names.
         let images = atoms || link::plan_uses_images(plan);
         let image_sizes = exact_core_plan::native_tables::uses_image_sizes(plan);
@@ -211,6 +214,8 @@ impl Features {
             tier2,
             gradients: link::plan_uses_gradient(plan),
             atoms,
+            markdown,
+            line_room: exact_core_plan::line_room(plan),
             atom_press: exact_core_plan::atom_press(plan),
             backdrop_blur: link::plan_uses_progressive_blur(plan),
             material_backdrop: crate::needs_material_backdrop(plan),
@@ -247,7 +252,7 @@ impl Features {
             button_value: exact_core_plan::button_value(plan),
             descriptions: exact_core_plan::descriptions(plan),
             // The paragraph's measurer takes the language of a plain text too.
-            paragraphs: atoms || language || link::plan_uses_paragraphs(plan),
+            paragraphs: markdown || language || link::plan_uses_paragraphs(plan),
             inline_controls: link::plan_uses_inline_controls(plan),
             link_role: link::plan_uses_link_role(plan),
             progress: link::plan_uses_android_progress(plan),
@@ -374,6 +379,8 @@ impl Features {
             (self.gradients, "gradients", "ExactGradients"),
             (self.atoms, "atoms", "Atoms"),
             (self.atoms, "atoms", "FieldAtoms"),
+            (self.markdown, "atoms", "TextRuns"),
+            (self.line_room, "text", "LineRoom"),
             (self.material_backdrop, "glass", "MaterialBackdrop"),
             (self.progress, "controls", "Progress"),
             (self.toggles, "controls", "Toggles"),
@@ -426,6 +433,10 @@ impl Features {
                 sources.retain(|p| !p.ends_with(&stub));
                 sources.push(src.join(directory).join(format!("{name}.kt")));
             }
+        }
+        if self.markdown && !self.atoms {
+            sources.retain(|p| !p.ends_with("AtomsStub.kt"));
+            sources.push(src.join("atoms/MarkdownLabels.kt"));
         }
         if self.gradients {
             let layers = self.link_flags.contains(&"--cfg=exact_background_layers");
@@ -668,7 +679,7 @@ pub(crate) fn compile_rust(
         (features.own_spinbutton, "--cfg=exact_own_spinbutton"),
         (features.gradients, "--cfg=exact_gradients"),
         (features.atoms, "--cfg=exact_inline_atoms"),
-        (features.atoms, "--cfg=exact_markdown_labels"),
+        (features.markdown, "--cfg=exact_markdown_labels"),
         (features.atom_press, "--cfg=exact_atom_press"),
         (features.material_backdrop, "--cfg=exact_material_backdrop"),
         (features.backdrop_blur, "--cfg=exact_backdrop_blur"),

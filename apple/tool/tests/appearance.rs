@@ -236,7 +236,11 @@ func bindLinkDestination(_: SessionView, _: UIView) {}
 @MainActor func makePolicyPan(_ policy: UInt32, in host: SessionView, node: UInt32) -> ScrollPolicyPan {
     if policy & 4 != 0 {
         return LayoutPan { [weak host] sample in
-            if case .move(let point) = sample { host?.moves.append(point.x) }
+            switch sample {
+            case .move(let point): host?.moves.append(point.x)
+            case .release: host?.panEnds.append("release")
+            case .cancel: host?.panEnds.append("cancel")
+            }
         }
     }
     return ScrollPolicyPan(target: nil, action: nil)

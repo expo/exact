@@ -7,11 +7,11 @@ pub(super) fn check_extensions(
     app_dir: &Path,
     manifest: &contract::Manifest,
     plan: &exact_plan::Plan,
-    standalone: bool,
+    shares: bool,
 ) -> Result<()> {
     widgets::own::check(app_dir, manifest)?;
     widgets::declared::entries(app_dir, manifest)?;
-    share_target::check(&manifest.json, plan, standalone).map_err(Failure::check)
+    share_target::check(&manifest.json, plan, shares).map_err(Failure::check)
 }
 
 pub(super) fn development_sites(

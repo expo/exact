@@ -805,6 +805,7 @@ esac
 has_fonts=0
 has_font_typography=0
 has_text_box=0
+has_line_room=0
 has_text_decoration=0
 has_text_language=0
 has_scroll_clip=0

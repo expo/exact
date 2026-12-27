@@ -31,7 +31,9 @@ fn check_editor(plan: &Plan, key: &str, files: &[&str]) {
             report.missing.contains_key(key),
             match host {
                 AdmissionHost::AppKit | AdmissionHost::UIKit => false,
-                AdmissionHost::AndroidCanvas => key != "command.setSelectionRange",
+                AdmissionHost::AndroidCanvas => {
+                    !["command.setSelectionRange", "command.selectText"].contains(&key)
+                }
                 _ => true,
             },
             "{:?}",

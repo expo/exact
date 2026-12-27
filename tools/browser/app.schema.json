@@ -837,6 +837,13 @@
       },
       "x-ios-impact": "metadata-only"
     },
+    "renderer": {
+      "type": "string",
+      "enum": ["platform", "canonical"],
+      "default": "platform",
+      "description": "Who draws what the app does not say. `platform` is each platform's own drawing. `canonical` draws the app the same on every platform, its controls included (LLP 1172.023.007).",
+      "x-ios-impact": "native-binary"
+    },
     "orientation": {
       "type": "string",
       "description": "The Web App Manifest's default screen orientation (Screen Orientation API values). The web manifest carries it; the iPhone and Android lock to it; iPad keeps every orientation, as its multitasking requires.",
@@ -2282,6 +2289,12 @@
                 }
               },
               "description": "The channels on which scheduleLocal can post."
+            },
+            "notificationIcon": {
+              "type": "string",
+              "pattern": "^assets/.+\\.(png|webp|xml)$",
+              "x-hint": "Name a .png or .webp picture or a vector drawable in .xml under assets/.",
+              "description": "The small icon of the app's notifications. Android draws its opaque parts in one color."
             },
             "id": {
               "deprecated": true,

@@ -13,10 +13,10 @@ pub fn is_simple_leaf(style: &BoxStyle, source: &dyn MeasureLeaf) -> bool {
 
 /// Whether the natural size and the ratio of an absolute image decide nothing, whatever its limits
 /// are. Percentages resolve against its containing block, whose size is known, and
-/// [`BoxStyle::is_simple_absolute_but_for_alignment`] leaves out keywords and ratios.
+/// [`BoxStyle::is_simple_absolute_but_for_alignment`] leaves out other keywords and ratios.
 pub fn is_absolute_image_of_given_size(style: &BoxStyle, source: &dyn MeasureLeaf) -> bool {
     style.leaf_sizing.is_replaced()
-        && !style.size.contains(&LengthValue::Auto)
+        && !style.size.iter().any(|v| v.is_auto_or_intrinsic())
         && !source.text_can_overflow()
 }
 
