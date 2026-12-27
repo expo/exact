@@ -75,7 +75,7 @@ private fun testClosedRows() = listOf(false, true).forEach { rtl ->
     NativeViewHostTest.addNode(scene, 1, w = 200f, h = 200f, children = intArrayOf(10, 20))
     for (row in listOf(10, 20)) {
         val scroll = NativeViewHostTest.addNode(
-            scene, row, 1, KIND_SCROLL, y = row * 5f - 50f, w = 200f, h = 40f, flags = FLAG_SCROLLS,
+            scene, row, 1, KIND_SCROLL, y = row * 5f - 50f, w = 200f, h = 40f, flags = FLAG_SCROLLS or FLAG_SWIPE_ROW,
             children = intArrayOf(row + 1, row + 3),
         )
         scroll.contentWidth = 280f
@@ -88,9 +88,6 @@ private fun testClosedRows() = listOf(false, true).forEach { rtl ->
         NativeViewHostTest.addNode(
             scene, row + 3, row, KIND_BUTTON, x = if (rtl) 0f else 200f, w = 80f, h = 40f, flags = FLAG_PRESSABLE,
         ).label = "Delete"
-        val record = ByteBuffer.allocate(10).order(ByteOrder.LITTLE_ENDIAN)
-        record.put(0x2A).putInt(1).putInt(row + 3).put(0).flip()
-        scene.readElementActions(scroll, record)
     }
     val presses = mutableListOf<Int>()
     val ax = CanvasAccessibility(view, scene, GestureController(), { _, id, _ -> presses += id }, { _, _ -> })
@@ -99,6 +96,8 @@ private fun testClosedRows() = listOf(false, true).forEach { rtl ->
     val second = actions(21).single()
     expectEqual(listOf("Delete", "Delete"), listOf(first, second).map { it.label.toString() }, "closed rows, rtl $rtl")
     expectEqual(false, ax.performAction(21, first.id, null), "run another row's action")
+    // The scroll can change after TalkBack read the action.
+    scene.readElementActions(scene.nodes[20]!!, ByteBuffer.wrap(byteArrayOf(0)))
     expectEqual(true, ax.performAction(21, second.id, null), "delete the second row")
     expectEqual(listOf(23), presses, "only the second row, once")
     scene.nodes[23]!!.flags = FLAG_PRESSABLE or FLAG_DISABLED

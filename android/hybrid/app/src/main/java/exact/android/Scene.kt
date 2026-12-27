@@ -48,6 +48,8 @@ const val FLAG_KEYBOARD_ON_DRAG = FLAG_FIELD_LITERAL
 const val FLAG_KEYBOARD_FOLLOWS = FLAG_FIELD_COMPUTED
 /** On a scroller: it hears a finger begin and end a drag. */
 const val FLAG_SCROLL_DRAGS = FLAG_FIELD_FOCUS
+/** On a scroller: it shows a row and hides the row's Delete. */
+const val FLAG_SWIPE_ROW = FLAG_FIELD_MULTILINE
 const val FLAG_AX_SELECTED = 1 shl 20
 const val FLAG_AX_CHECKED = 1 shl 21
 const val FLAG_AX_PRESSED = 1 shl 22
@@ -78,6 +80,8 @@ const val AX_CHANGE_VALUE = 1 shl 4
 // Opacity and alpha thresholds used consistently across occlusion and accessibility invalidation (P11).
 const val OPAQUE_ALPHA_THRESHOLD = 0xF0
 const val OPAQUE_OPACITY_THRESHOLD = 0.99f
+
+internal val SceneNode.isSwipeRow get() = kind == KIND_SCROLL && flags and FLAG_SWIPE_ROW != 0
 
 // Maximum scene depth supported across Android traversals and ancestor walks,
 // matching the Contract parser's 256-level nesting ceiling.
@@ -803,6 +807,7 @@ class SceneState : MotionOwner() {
                 if (IMAGE_BLUR) readImageBlur(node, buf)
                 if (HIT_SLOP) readHitSlop(node, buf)
                 if (CONTEXT_MENUS) node.readContext(buf)
+                if (POINTER_EVENTS) node.readPointer(buf)
                 if (PRESS_FEEDBACK) readPress(node, buf)
                 if (HOVER_LOOK) readHover(node, buf)
                 if (ELEMENT_ACTIONS) readElementActions(node, buf)

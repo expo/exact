@@ -31,18 +31,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         WidgetFacts::read(self.properties(node)?.carried()?.as_ref())
     }
 
-    /// Whether a node is the swipe of a row that says `delete=`, whose last child is Delete.
-    pub fn swipe_deletes(&self, node: u32) -> bool {
-        let Some(session) = self.session.as_ref() else {
-            return false;
-        };
-        let id = self.view.numbers.id(node);
-        let site = id.and_then(|id| session.node_site(id));
-        site.is_some_and(|site| {
-            exact_core_plan::swipes::swipe_deletes(&self.plan, &self.plan.node(site))
-        })
-    }
-
     /// The name that ties a mounted node to its place in another layout (LLP 1013.000).
     pub fn shared_element(&self, node: u32) -> Option<String> {
         owned_text(&self.properties(node)?, PropId::SharedElement)
@@ -901,13 +889,14 @@ pub(super) fn keyframe_anim_row(
     Ok(Some((exact_scene::KeyframeAnim::new(node, flags), wire)))
 }
 
-#[cfg(all(exact_native, exact_host_appkit))]
+#[cfg(all(exact_native, any(exact_host_appkit, exact_pointer_events)))]
 pub(super) fn uses_pointer(uses: &exact_core_plan::Counts) -> bool {
     [
         "style.cursor",
         "handlers.event.pointerdown",
         "handlers.event.pointermove",
         "handlers.event.pointerup",
+        "handlers.event.pointercancel",
         "handlers.event.dblclick",
         "handlers.event.wheel",
         "handlers.event.historyswipe",
@@ -962,7 +951,7 @@ pub(super) fn keyboard_hints(
     Ok(())
 }
 
-#[cfg(all(exact_native, exact_host_appkit))]
+#[cfg(all(exact_native, any(exact_host_appkit, exact_pointer_events)))]
 pub(super) fn pointer_target(
     plan: &exact_plan::Plan,
     site: exact_core_plan::Site,
@@ -981,9 +970,9 @@ pub(super) fn pointer_target(
         match plan.handler(id).event {
             EventKind::Pointerdown => flags[0] = 1,
             EventKind::Pointermove => flags[1] = 1,
-            EventKind::Pointerup => flags[2] |= 1,
+            EventKind::Pointerup | EventKind::Pointercancel => flags[2] |= 1,
             // A pressed element hears its double-click after the press.
-            EventKind::Dblclick if !pressable => flags[2] |= 2,
+            EventKind::Dblclick if cfg!(exact_host_appkit) && !pressable => flags[2] |= 2,
             EventKind::Wheel => {
                 let veto = exact_core_plan::wheel_consumption(plan, plan.handler(id).action)
                     .expect("conditional wheel veto refused at admission");
@@ -1169,7 +1158,7 @@ pub(crate) fn image_edges(
     };
     let dir = if row
         .layout
-        .is_some_and(|l| l.direction == exact_core_plan::Direction::Rtl)
+        .is_some_and(|l| l.direction() == exact_core_plan::Direction::Rtl)
     {
         exact_schema::Direction::Rtl
     } else {

@@ -1,6 +1,8 @@
 //! The Delete of a row with `delete=` on Android: its colours, its place and the action that
 //! TalkBack offers (LLP 1263.004).
 use super::swipe_toggle::{app, App, CARDS, GROUPED, PLAIN};
+#[cfg(exact_native)]
+use exact_android::FLAG_SWIPE_ROW;
 
 /// The WCAG contrast of two opaque ARGB colours.
 #[cfg(exact_dynamic_colours)]
@@ -83,15 +85,12 @@ fn a_closed_row_offers_its_own_delete() {
             let id = app.scene.by_test_id(&format!("row-{item}-delete"));
             id.unwrap()
         };
-        let mut offers = 0;
         for item in ["a", "b", "c"] {
             let (row, ..) = app.swipe(item);
-            assert_eq!(app.scene.nodes[&row].row_actions, [delete(&app, item)]);
-            offers += 1;
+            let row = &app.scene.nodes[&row];
+            assert_ne!(row.flags & FLAG_SWIPE_ROW, 0, "{list}");
+            assert_eq!(row.children.last(), Some(&delete(&app, item)), "{list}");
         }
-        let marked = app.scene.nodes.values();
-        let marked = marked.filter(|n| !n.row_actions.is_empty()).count();
-        assert_eq!(marked, offers, "{list}");
 
         // The second row is closed when the action presses its Delete.
         let button = delete(&app, "b");

@@ -64,10 +64,10 @@ pub struct Node {
     pub hit_slop: Option<[f32; 4]>,
     /// Whether a long press runs an action, and the menu it opens or zero.
     pub context: Option<(bool, u32)>,
+    /// Whether the pointer's moves are heard too, on a box that hears its presses.
+    pub pointer: Option<bool>,
     /// The buttons whose presses the element offers.
     pub actions: Vec<u32>,
-    /// The Delete that everything in this row offers.
-    pub row_actions: Vec<u32>,
     /// The position, the totals and the indexes in an app's own list, tree or grid, whether
     /// people can select several items, and the name of the role.
     pub set: Option<([i32; 6], u32, String)>,
@@ -488,6 +488,11 @@ impl Mirror {
                     has_hints = r.u8();
                     context
                 });
+                node.pointer = (has_hints & 0xfe == 0x2a).then(|| {
+                    let moves = has_hints & 1 != 0;
+                    has_hints = r.u8();
+                    moves
+                });
                 let named = has_hints & 0xf0 == 0x30;
                 node.press_control = if named { r.u32() } else { 0 };
                 node.press = (named || has_hints & 0xf0 == 0x10).then(|| {
@@ -506,11 +511,6 @@ impl Mirror {
                 node.actions = Vec::new();
                 if has_hints == 0x23 {
                     node.actions = r.ids();
-                    has_hints = r.u8();
-                }
-                node.row_actions = Vec::new();
-                if has_hints == 0x2A {
-                    node.row_actions = r.ids();
                     has_hints = r.u8();
                 }
                 node.set = (has_hints == 0x28).then(|| {

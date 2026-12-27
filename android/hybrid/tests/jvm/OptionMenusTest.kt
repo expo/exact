@@ -7,6 +7,7 @@ import android.view.Menu
 import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
+import android.widget.Checkable
 import android.widget.FrameLayout
 import android.widget.ListAdapter
 import android.widget.TextView
@@ -101,7 +102,7 @@ object OptionMenusTest {
         val picked = mutableListOf<Int>()
         var closed = 0
         check(hasLines(Choices(rows, chosen)))
-        val dismiss = showRows(context, anchor, Choices(rows, chosen), picked::add) { closed++ }
+        val dismiss = showRows(context, anchor, Choices(rows, chosen), direction, picked::add) { closed++ }
         // The double's fields are not on the platform's class.
         val window = anchor.tag
         fun field(name: String) = window.javaClass.getField(name).get(window)
@@ -121,13 +122,22 @@ object OptionMenusTest {
                 check(fresh !is TextView) { "a group's end is a line" }
                 continue
             }
-            val text = (fresh as TextView).text
+            // DropDownListView.obtainView enables horizontal scrolling on a direct text child.
+            if (fresh is TextView) fresh.setHorizontallyScrolling(true)
+            val label = if (fresh is ViewGroup) fresh.getChildAt(0) as TextView else fresh as TextView
+            val text = label.text
             same(rows[index].title.replace("\t", ""), text.toString(), "text")
-            same(direction, fresh.layoutDirection, "a row reads as its select does")
+            same(direction, label.layoutDirection, "a row reads as its select does")
+            same(rows[index].enabled || rows[index].isHeading, label.isEnabled, "disabled label")
             same(rows[index].isHeading, fresh.isAccessibilityHeading, "heading")
             if (index == 2) {
-                same(ViewGroup.LayoutParams.WRAP_CONTENT, fresh.layoutParams.height, "room for a large explanation")
-                same(84, fresh.minimumHeight, "the theme's preferred row height")
+                check(!label.isHorizontallyScrollable) { "the explanation must wrap beside the radio button" }
+                for (selected in listOf(true, false)) {
+                    (fresh as Checkable).isChecked = selected
+                    same(selected, (label as Checkable).isChecked, "the native radio follows the row")
+                }
+                same(ViewGroup.LayoutParams.WRAP_CONTENT, label.layoutParams.height, "room for a large explanation")
+                same(84, label.minimumHeight, "the theme's preferred row height")
                 val span = (text as Spanned).getSpans(0, text.length, TextAppearanceSpan::class.java).single()
                 same("Audio on front", text.substring(text.getSpanStart(span), text.getSpanEnd(span)), "the small line")
             }

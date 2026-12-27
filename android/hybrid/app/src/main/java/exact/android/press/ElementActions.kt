@@ -12,9 +12,6 @@ private const val ELEMENT_ACTION_BASE = 1 shl 30
 internal class ElementActions {
     var buttons = IntArray(0)
 
-    /** The button is the Delete of a row, and everything else in the row offers it. */
-    var row = false
-
     /** The generation of each button when a screen reader last read its action here. */
     val read = HashMap<Int, Int>()
 }
@@ -26,29 +23,33 @@ open class ElementActionOwner : ContextOwner() {
 
 internal fun SceneState.readElementActions(node: SceneNode, buf: ByteBuffer) {
     val tag = buf.get(buf.position()).toInt()
-    if (tag != 0x23 && tag != 0x2A) return forgetElementActions(node)
+    if (tag != 0x23) {
+        // An action that a screen reader holds stays valid when only the row's scroll changes.
+        if (!node.isSwipeRow) forgetElementActions(node)
+        return
+    }
     buf.get()
     val count = buf.int
     check(count in 0..buf.remaining() / 4) { "truncated element actions" }
-    val actions = elementActions.getOrPut(node, ::ElementActions)
-    actions.buttons = IntArray(count) { buf.int }
-    actions.row = tag == 0x2A
+    elementActions.getOrPut(node, ::ElementActions).buttons = IntArray(count) { buf.int }
 }
 
 internal fun SceneState.forgetElementActions(node: SceneNode) {
     elementActions.remove(node)
 }
 
-/** The actions of an element and those of the row around it, unless it is one of the row's buttons. */
+/** The actions of an element and the Delete of the row around it, unless the element is that Delete. */
 private fun SceneState.actionsOn(owner: SceneNode): List<ElementActions> {
     val found = ArrayList<ElementActions>(2)
     elementActions[owner]?.let(found::add)
     var child = owner
     repeat(MAX_SCENE_DEPTH) {
         val parent = nodes[child.parentId] ?: return found
-        val actions = elementActions[parent]
-        if (actions?.row == true) {
-            if (child.id !in actions.buttons) found.add(actions)
+        if (parent.isSwipeRow) {
+            val delete = (if (PAINT_ORDER) parent.readingChildren else parent.children).last()
+            if (child.id != delete) {
+                found.add(elementActions.getOrPut(parent, ::ElementActions).apply { buttons = intArrayOf(delete) })
+            }
             return found
         }
         child = parent
