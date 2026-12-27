@@ -794,8 +794,8 @@ pub fn normalize_door_trace(events: &[DoorTraceEvent]) -> Vec<NormalizedDoorActi
         .collect()
 }
 
-// Bindings allocate their own IDs. Number calls by first appearance so a completion
-// or cancellation must refer to the same request even when operations repeat.
+// Bindings allocate their own IDs. Number calls by first appearance so a completion,
+// cancellation or callback must refer to the same request even when operations repeat.
 fn call_order(events: &[DoorTraceEvent]) -> impl Iterator<Item = usize> + '_ {
     let mut calls = BTreeMap::new();
     events.iter().filter_map(move |event| {
@@ -804,6 +804,8 @@ fn call_order(events: &[DoorTraceEvent]) -> impl Iterator<Item = usize> + '_ {
             | DoorTraceEvent::CallRefused { request_id, .. }
             | DoorTraceEvent::CallCompleted { request_id, .. }
             | DoorTraceEvent::CallCancelled { request_id } => *request_id,
+            DoorTraceEvent::CallbackInvoked { authority, .. }
+            | DoorTraceEvent::CallbackDroppedStale { authority, .. } => authority.request_id,
             _ => return None,
         };
         let next = calls.len();
@@ -829,7 +831,10 @@ pub fn compare_door_traces(
         .enumerate()
     {
         if a != b {
-            return Err(format!("door-alphabet trace parity mismatch at call event {index}: double refers to request {a}, reference to request {b}"));
+            return Err(format!(
+                "door-alphabet trace parity mismatch at call event {index}: \
+                 double refers to call {a}, reference to call {b}, numbered by first appearance"
+            ));
         }
     }
     Ok(())

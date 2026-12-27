@@ -387,8 +387,8 @@ fn door_trace_parity_matches_double_and_real_and_refuses_divergence() {
 }
 
 #[test]
-fn parity_distinguishes_which_of_two_identical_calls_finished() {
-    let trace = |binding, first, second, finished, cancelled| {
+fn parity_distinguishes_which_of_two_identical_calls_an_event_belongs_to() {
+    let trace = |binding, first, second, [called_back, dropped, finished, cancelled]: [u64; 4]| {
         let admit = |request_id| DoorTraceEvent::CallAdmitted {
             request_id,
             package_id: "@exact/demo".into(),
@@ -396,9 +396,24 @@ fn parity_distinguishes_which_of_two_identical_calls_finished() {
             binding,
             inherited_lease: false,
         };
+        let authority = |request_id| CallbackAuthority {
+            session_id: 1,
+            generation: 1,
+            owner: 1,
+            request_id,
+            lease_id: None,
+        };
         [
             admit(first),
             admit(second),
+            DoorTraceEvent::CallbackInvoked {
+                authority: authority(called_back),
+                callback_name: "onStep".into(),
+            },
+            DoorTraceEvent::CallbackDroppedStale {
+                authority: authority(dropped),
+                callback_name: "onStep".into(),
+            },
             DoorTraceEvent::CallCompleted {
                 request_id: finished,
                 package_id: "@exact/demo".into(),
@@ -409,11 +424,19 @@ fn parity_distinguishes_which_of_two_identical_calls_finished() {
             },
         ]
     };
-    let actual = trace(Binding::Real, 90, 12, 12, 90);
-    let matches = trace(Binding::Double, 1, 2, 2, 1);
-    compare_door_traces(&matches, &actual).unwrap();
-    let crossed = trace(Binding::Double, 1, 2, 1, 2);
-    assert!(compare_door_traces(&crossed, &actual).is_err());
-    let wrong_cancel = trace(Binding::Double, 1, 2, 2, 2);
-    assert!(compare_door_traces(&wrong_cancel, &actual).is_err());
+    let actual = trace(Binding::Real, 90, 12, [12, 90, 12, 90]);
+    let double = |calls| trace(Binding::Double, 1, 2, calls);
+    compare_door_traces(&double([2, 1, 2, 1]), &actual).unwrap();
+    for (event, calls) in [
+        ("callback", [1, 1, 2, 1]),
+        ("stale callback", [2, 2, 2, 1]),
+        ("completion", [2, 1, 1, 1]),
+        ("cancellation", [2, 1, 2, 2]),
+        ("completion and cancellation", [2, 1, 1, 2]),
+    ] {
+        assert!(
+            compare_door_traces(&double(calls), &actual).is_err(),
+            "{event} of the other call"
+        );
+    }
 }
