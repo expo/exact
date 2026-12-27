@@ -182,8 +182,10 @@ pub(super) fn package_for<const MOTION: bool>(
     let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     if args.len() == 1 && args[0] == "--verify" {
         #[cfg(feature = "queries")]
-        let queries =
-            || api::live::decode(&bytes, &path.with_file_name(api::live::FILE), provider).map(drop);
+        let queries = || {
+            let file = path.with_file_name(api::live::FILE);
+            check_surfaces(&api::live::decode(&bytes, &file, provider)?.0)
+        };
         match provider {
             #[cfg(feature = "script-http")]
             p if p.app_http() => return Ok(Some((Package(bytes), false, entry))),

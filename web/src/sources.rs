@@ -567,7 +567,7 @@ fn scalar_gate_rows(plan: &Plan, runtime: impl Into<String>) -> Checked<String> 
         transition.push_str("if(r.platform){platformGate(r,false);changed=true;continue;}");
         request.push_str("if(r.platform){platformGate(r,forced.has(index));return;}");
     }
-    if plan.facts.worlds.enabled() {
+    if plan.facts.worlds.reads_records() {
         transition.push_str("if(r.world)continue;");
         request.push_str("if(r.world)return;");
     }
@@ -632,7 +632,7 @@ pub(crate) fn wire(
         && (retry_turn(plan) || context)
         && !keyed(plan)
         && !crate::app_data::esm::enabled(plan)
-        && !plan.facts.worlds.enabled()
+        && !plan.facts.worlds.reads_records()
         && !bare;
     let inputs = context || !plan.resource_pages.is_empty();
     if keyed(plan) {

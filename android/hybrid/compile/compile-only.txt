@@ -104,6 +104,7 @@ SharedElementsStubKt.class
 ShortcutsStubKt.class
 SliderStubKt.class
 SnapChangesStubKt.class
+SocketStreamStubKt.class
 SoundsStubKt.class
 SpinbuttonStubKt.class
 StateWordsStubKt.class
@@ -122,6 +123,7 @@ TogglesStubKt.class
 VectorLoopsStubKt.class
 VerticalInputStubKt.class
 VideoAlphaStubKt.class
+VideoPartStubKt.class
 VideoPictureStubKt.class
 VideoPosterStubKt.class
 VirtualHitTestStubKt.class

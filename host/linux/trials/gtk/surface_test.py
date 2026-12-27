@@ -1,10 +1,12 @@
 """Draw an app's own surface in a GTK window on X11 (LLP 1231.000 D11).
 
-    surface_test.py exact            the example, its wheel, keys and messages, and its rest
+    surface_test.py exact            the example, its wheel, keys and messages, its rest, and four terminals
+    surface_test.py --panes exact    the four terminals alone, beside a live Rust query
     surface_test.py --pace exact     the pictures a second of 200 by 60 changing cells
 
-`exact` is the CLI beside presenters that have the `script-http` and `surfaces` features. The surfaces draw with the
-Vulkan device of the machine, and their builds need `spirv-val` of SPIRV-Tools 2025.1.
+`exact` is the CLI beside presenters that have the `script-http`, `queries` and `surfaces` features. The surfaces
+draw with the Vulkan device of the machine, and their builds need `spirv-val` of SPIRV-Tools 2025.1. The screen has
+at least 1100 by 900 pixels.
 """
 import json
 import subprocess
@@ -24,6 +26,7 @@ component App:
   state said = "nothing"
   state failure = ""
   state step = 1
+  state more: number[4] = []
 
   action heard(text: string):
     said = text
@@ -35,6 +38,8 @@ component App:
     postMessage("fail", "probe")
   action grow:
     step = step + 1
+  action add:
+    more = [1, 2, 3, 4]
 
   view:
     main height="100%" padding=40 box-sizing="border-box" gap=8 display="flex" flex-direction="column":
@@ -44,6 +49,82 @@ component App:
       button "Ask" press=ask
       button "Grow" press=grow
       button "End" press=end
+      button "Add" press=add
+      row gap=8:
+        for id in more key=id:
+          canvas surface=probe(step=step) error=failed width=30 height=30 aria-label=`More ${id}`
+"""
+PANES = """
+component App:
+  state panes: number[5] = [1]
+  state opened = 1
+  state work = "lines"
+  state covered = false
+  resource report = report(panes.length) as shape string else empty()
+
+  action open:
+    let id = opened + 1
+    opened = id
+    panes = panes.concat([id]).slice(0, 5)
+  action swap:
+    let id = opened + 1
+    opened = id
+    panes = panes.slice(1, 4).concat([id])
+  action close(id: number):
+    panes = panes.filter(pane => pane != id)
+  action rest:
+    work = work == "rest" ? "lines" : "rest"
+  action cover:
+    covered = !covered
+  action newest:
+    postMessage("newest", "terminal")
+
+  view:
+    main display="flex" flex-direction="column" height="100%" box-sizing="border-box" padding=8 gap=8:
+      row gap=8:
+        text report
+        button "Open" press=open min-height=30
+        button "Swap" press=swap min-height=30
+        button "Rest" press=rest min-height=30
+        button "Cover" press=cover min-height=30
+        button "Newest" press=newest min-height=30
+      row flex-wrap="wrap" flex-grow=1 min-height=0 gap=8:
+        for id in panes key=id:
+          Pane(id=id, work=work, covered=(covered && id == 1), close=close(id))
+
+component Pane:
+  props:
+    id: number
+    work: string
+    covered: bool
+    close: action
+  state title = ""
+
+  action said(text: string):
+    title = text
+
+  view:
+    column display=(covered ? "none" : "flex") flex-direction="column" flex="1 1 45%" min-width=0 min-height=0:
+      text title
+      button `Close ${id}` press=close min-height=30
+      canvas surface=terminal(name=`shell ${id}`, work=work) message=said error=said width="100%" flex-grow=1 min-height=0 aria-label=`Shell ${id}`
+"""
+QUERY = """
+use exact_data_seam::{DataError, DataSource, Value};
+pub struct Panes;
+impl DataSource for Panes {
+    fn query(&mut self, source: &str, args: &[Value]) -> Result<Value, DataError> {
+        match (source, args) {
+            ("report", [Value::Number(count)]) => Ok(Value::str(&format!("Rust counts {count}"))),
+            _ => Err(DataError::UnknownSource(source.into())),
+        }
+    }
+}
+"""
+CRATE = """[package]
+name = "panes-NAME"
+version = "0.1.0"
+edition = "2021"
 """
 SCRIPT = """import { fetch } from "exact:http"
 export const grants = "net.fetch https://example.invalid"
@@ -210,6 +291,11 @@ class Shown:
 
         return read(spi.Registry.getDesktop(0))
 
+    def picture(self, name):
+        """The pixels of a canvas."""
+        x, y, w, h = self.bounds(name)
+        return self.display.screen().root.get_image(x, y, w, h, X.ZPixmap, 0xFFFFFF).data
+
     def pixel(self, x, y):
         root = self.display.screen().root
         blue, green, red = root.get_image(x, y, 1, 1, X.ZPixmap, 0xFFFFFF).data[:3]
@@ -261,7 +347,7 @@ def meter(cli):
 def heard(cli):
     with tempfile.TemporaryDirectory() as folder:
         program = probe(cli, folder, 20, 4, (300, 120), False)
-        with Shown(program, "Probe", (560, 420)) as shown:
+        with Shown(program, "Probe", (560, 480)) as shown:
             shown.until("the canvas laid out",
                         lambda: tuple(shown.bounds("Cells"))[2:] == (300, 120))
             x, y, w, h = shown.bounds("Cells")
@@ -299,6 +385,12 @@ def heard(cli):
             shown.click(shown.get("End"))
             shown.get("Failed The surface panicked: told to end")
             shown.click(shown.get("Grow"))
+            # The surface that ended leaves room for four more.
+            shown.click(shown.get("Add"))
+            for pane in range(1, 5):
+                shown.until(f"canvas {pane} of four more", lambda: near(
+                    shown.pixel(*corner(shown.bounds(f"More {pane}"))), (0, 0, 255)))
+            shown.get("Failed The surface panicked: told to end")
         scripted(cli, Path(folder))
     print("Probe passed")
 
@@ -323,6 +415,121 @@ def scripted(cli, folder):
         shown.until("the draws", lambda: shown.says("Said draws"))
 
 
+def corner(bounds):
+    x, y, w, h = bounds
+    return x + w - 2, y + h - 2
+
+
+def panes(cli):
+    """Four terminals beside a live Rust query. Each keeps its own lines, size and rest."""
+    with tempfile.TemporaryDirectory() as folder:
+        folder = Path(folder)
+        for part in ("logic/src", "data/src"):
+            (folder / part).mkdir(parents=True)
+        (folder / "app.contract").write_text(PANES)
+        (folder / "app.json").write_text(json.dumps({
+            "app": {"id": "org.exact3.panes", "name": "Panes"}, "host": {"linux": {}},
+            "surfaces": {"terminal": "terminal_view::Terminal"},
+            "rust": {"module": {"package": "panes-logic"}}}))
+        (folder / "Cargo.toml").write_text(f"""[workspace]
+exclude = ["logic", "data"]
+[package]
+name = "panes"
+version = "0.1.0"
+edition = "2024"
+[lib]
+path = "lib.rs"
+[dependencies]
+terminal-view = {{ path = "{ROOT}/apps/surface-terminal" }}
+""")
+        (folder / "lib.rs").write_text("")
+        (folder / "logic/Cargo.toml").write_text(CRATE.replace("NAME", "logic") + f"""
+[lib]
+crate-type = ["cdylib"]
+[dependencies]
+panes-data = {{ path = "../data" }}
+exact-logic-abi = {{ path = "{ROOT}/logic/abi" }}
+""")
+        (folder / "logic/src/lib.rs").write_text(
+            "exact_logic_abi::export!(panes_data::Panes, panes_data::Panes);\n")
+        (folder / "data/Cargo.toml").write_text(CRATE.replace("NAME", "data") + f"""
+[dependencies]
+exact-data-seam = {{ path = "{ROOT}/data/seam" }}
+""")
+        (folder / "data/src/lib.rs").write_text(QUERY)
+        with Shown(built(cli, folder), "Panes", (1080, 860)) as shown:
+            drive_panes(shown)
+    print("Panes passed")
+
+
+def drive_panes(shown):
+    def press(name):
+        shown.click(shown.get(name))
+
+    def runs(pane):
+        """The title that the pane's own thread gives, and the picture of its lines."""
+        shown.get(f"shell {pane}: 10000 lines")
+        shown.until(f"lines of pane {pane}", lambda: len(set(shown.picture(f"Shell {pane}"))) > 2)
+
+    def still(*names):
+        """The pictures of these canvases once they stay as they are for half a second."""
+        def read():
+            before = [shown.picture(name) for name in names]
+            time.sleep(0.5)
+            return before if before == [shown.picture(name) for name in names] else None
+        return shown.until(f"rest of {names}", read)
+
+    shown.get("Rust counts 1")
+    runs(1)
+    press("Open")
+    shown.get("Rust counts 2")
+    runs(2)
+    # Each goes on with its own lines.
+    for pane in ("Shell 1", "Shell 2"):
+        before = shown.picture(pane)
+        shown.until(f"new lines in {pane}", lambda: shown.picture(pane) != before)
+    press("Rest")
+    first, second = still("Shell 1", "Shell 2")
+    # The wheel turns one of them alone.
+    x, y, w, h = shown.bounds("Shell 2")
+    shown.send("mousemove", x + w // 2, y + h // 2, "click", "--repeat", 3, 4)
+    shown.until("a scrolled pane", lambda: shown.picture("Shell 2") != second)
+    first_now, scrolled = still("Shell 1", "Shell 2")
+    assert first_now == first
+    # Without the other pane this one is wider. Its neighbour comes back as it was.
+    press("Cover")
+    shown.until("a wider pane", lambda: shown.bounds("Shell 2")[2] > w * 3 // 2)
+    still("Shell 2")
+    press("Cover")
+    shown.until("both panes", lambda: shown.bounds("Shell 2")[2] == w)
+    assert still("Shell 1", "Shell 2") == [first, scrolled]
+    # A message reaches every canvas of its name, so both show their newest lines again.
+    x, y, w, h = shown.bounds("Shell 1")
+    shown.send("mousemove", x + w // 2, y + h // 2, "click", "--repeat", 3, 4)
+    shown.until("the other pane scrolled", lambda: shown.picture("Shell 1") != first)
+    press("Newest")
+    shown.until("the newest lines in both panes", lambda: still("Shell 1", "Shell 2") == [first, second])
+    press("Rest")
+    for pane in (3, 4):
+        press("Open")
+        runs(pane)
+    shown.get("Rust counts 4")
+    # A pane can take the place that another gives up in the same turn.
+    press("Swap")
+    runs(5)
+    press("Open")
+    shown.get('At most 4 app surfaces can be mounted at a time. Remove one before showing "terminal".')
+    shown.get("Rust counts 5")
+    press("Close 6")
+    press("Close 2")
+    shown.get("Rust counts 3")
+    press("Open")
+    runs(7)
+    for pane in (3, 4, 5, 7):
+        before = shown.picture(f"Shell {pane}")
+        shown.until(f"new lines in pane {pane}", lambda: shown.picture(f"Shell {pane}") != before)
+
+
 def pace(cli):
     with tempfile.TemporaryDirectory() as folder:
         program = probe(cli, folder, 200, 60, (1600, 1020), True)
@@ -336,9 +543,12 @@ def pace(cli):
 if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "--pace":
         pace(str(Path(sys.argv[2]).resolve()))
+    elif len(sys.argv) == 3 and sys.argv[1] == "--panes":
+        panes(str(Path(sys.argv[2]).resolve()))
     elif len(sys.argv) == 2:
         cli = str(Path(sys.argv[1]).resolve())
         meter(cli)
         heard(cli)
+        panes(cli)
     else:
-        sys.exit("usage: surface_test.py [--pace] exact")
+        sys.exit("usage: surface_test.py [--panes | --pace] exact")

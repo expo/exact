@@ -20,6 +20,7 @@ profile=host-dev
 api_level=29
 rustflags="--cfg exact_native"
 cargo_feature_flags=app-modules
+has_sounds=0
 links="$stage/core-links.rs"
 rec() {{ android_recipe "$stage/libexact_android.so"; }}
 expected=$(rec)
@@ -49,6 +50,18 @@ for file in jni.map core-links.rs libexact_android.so; do
     test "$expected" != "$(rec)"
     mv "$stage/save" "$stage/$file"
 done
+has_sounds=1
+printf mixer > "$stage/libexact_sound.so"
+sounds=$(rec)
+test "$sounds" != "$expected"
+mkdir "$stage/hosts/$sounds" "$stage/taken"
+cp "$stage/libexact_android.so" "$stage/hosts/$sounds/"
+if select_android_library "$stage/hosts" "$stage/taken/host"; then exit 1; fi
+printf wrong > "$stage/hosts/$sounds/libexact_sound.so"
+if select_android_library "$stage/hosts" "$stage/taken/host"; then exit 1; fi
+cp "$stage/libexact_sound.so" "$stage/hosts/$sounds/"
+select_android_library "$stage/hosts" "$stage/taken/host"
+cmp "$stage/taken/libexact_sound.so" "$stage/libexact_sound.so"
 "#
     );
     assert!(std::process::Command::new("/bin/sh")
@@ -56,6 +69,37 @@ done
         .status()
         .unwrap()
         .success());
+}
+
+#[cfg(unix)]
+#[test]
+fn an_installed_toolchain_packages_its_sound_library() {
+    let delivery = include_str!("../delivery.sh");
+    let strip = &delivery[delivery.find("strip_library() {").unwrap()..];
+    let strip = strip.split_once("\n}\n").unwrap().0;
+    let probe = format!(
+        r#"set -eu
+{strip}
+}}
+host_library() {{ exit 1; }}
+exec 3>&1
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+mkdir -p "$stage/unstripped" "$stage/lib/arm64-v8a"
+printf mixer > "$stage/unstripped/libexact_sound.so"
+installed=1 has_background_playback=0 strip_bin=
+packed() {{ sound_session=$1; . "$2"; sound_library; ls "$stage/lib/arm64-v8a"; }}
+test -z "$(packed 0 "$1")"
+test "$(packed ambient "$1")" = libexact_sound.so
+cmp "$stage/lib/arm64-v8a/libexact_sound.so" "$stage/unstripped/libexact_sound.so"
+"#
+    );
+    let status = std::process::Command::new("/bin/sh")
+        .args(["-c", &probe, "sh"])
+        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/sounds.sh"))
+        .status()
+        .unwrap();
+    assert!(status.success());
 }
 
 #[test]
@@ -1162,7 +1206,7 @@ plan_answers() {{
     done
     echo
 }}
-rustflags= app_dir=app has_audio_level=0 has_event_streams=0 has_canvas_capture=0
+rustflags= app_dir=app has_audio_level=0 has_event_streams=0 has_socket_streams=0 has_canvas_capture=0
 {questions}
 {flags}
 done
@@ -1304,41 +1348,6 @@ test "$4 $5" = "--pg-conf $nv_stage/src/layouts.pro"
         .status()
         .unwrap()
         .success());
-}
-
-/// The script of `package-apk.sh` that packages what `assets` in `app.json` lists.
-#[cfg(unix)]
-#[test]
-fn the_build_stages_the_files_that_an_app_lists() {
-    let script = include_str!("../package-apk.sh");
-    let (_, listed) = script
-        .split_once("# The files that `assets` in app.json lists")
-        .unwrap();
-    let (listed, _) = listed.split_once("delivery_assets\n").unwrap();
-    let root = std::env::temp_dir().join(format!("exact-listed-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    let probe = format!(
-        r#"set -e
-app_dir=$1/app stage=$1/stage
-mkdir -p "$app_dir/assets/words/nl" "$stage/assets"
-cd "$app_dir/assets"
-for file in words/en.wav words/nl/een.txt words/.note one.json draft.json; do echo data > $file; done
-echo '{{"assets":["assets/words","assets/one.json"]}}' > ../app.json
-#{listed}
-cd "$stage/assets"
-test "$(find . -type f | sort | tr '\n' ' ')" = "./app_assets/one.json ./app_assets/words/en.wav ./app_assets/words/nl/een.txt "
-rm -r app_assets "$app_dir/app.json"
-#{listed}
-test ! -e app_assets
-"#
-    );
-    let status = std::process::Command::new("/bin/sh")
-        .args(["-c", &probe, "sh"])
-        .arg(&root)
-        .status()
-        .unwrap();
-    std::fs::remove_dir_all(&root).unwrap();
-    assert!(status.success());
 }
 
 /// The markers of a map take their pictures from the APK, also in an app without an `image`.

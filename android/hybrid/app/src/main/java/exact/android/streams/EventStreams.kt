@@ -1,5 +1,6 @@
 package exact.android
 
+import android.content.res.AssetManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.os.Handler
@@ -19,6 +20,9 @@ internal const val EVENT_STREAMS = true
 internal typealias StreamSlot = EventStreams
 
 internal object StreamNative {
+    /** Gives the shared app its rows of `event_streams`, before a window asks for the first stream. */
+    @JvmStatic external fun declare(app: Long, rows: ByteArray)
+
     /** The commands of `Session::take_streams`, or null when there are none. */
     @JvmStatic external fun take(handle: Long, nowMs: Long): ByteArray?
 
@@ -38,6 +42,11 @@ internal fun eventStreams(host: ExactActivity, address: (String) -> String): Eve
     return streams
 }
 
+internal fun declareStreams(app: Long, assets: AssetManager) {
+    check(app != 0L) { "event_streams requires a shared Android app session" }
+    StreamNative.declare(app, assets.open("event-streams").use { it.readBytes() })
+}
+
 internal fun EventStreams.drain(handle: Long, nowMs: Long) {
     StreamNative.take(handle, nowMs)?.let(::run)
 }
@@ -54,7 +63,7 @@ internal class EventStreams(
     /** Gives the engine one input of a connection and runs the commands that it answers with. */
     val input: (id: Long, kind: Int, status: Int, data: ByteArray) -> Unit,
 ) {
-    private val open = HashMap<Long, EventStream>()
+    private val open = HashMap<Long, StreamConnection>()
     private var stopWatching: (() -> Unit)? = null
 
     fun watch(manager: ConnectivityManager) {
@@ -85,37 +94,40 @@ internal class EventStreams(
                     val idle = data.int
                     val wait = data.int
                     val request = String(ByteArray(data.int).also(data::get)).split('\u0000')
-                    val stream = EventStream(this, id, request, idle, wait)
+                    val stream = webSocket(this, id, request, idle, wait) ?: EventStream(this, id, request, idle, wait)
                     open[id] = stream
                     stream.check()
                 }
                 1 -> open[id]?.read()
+                3 -> {
+                    val text = ByteArray(data.int).also(data::get)
+                    open[id]?.send(text)
+                }
                 else -> open.remove(id)?.cancel()
             }
         }
     }
 
-    fun holds(stream: EventStream) = open[stream.id] === stream
+    fun holds(stream: StreamConnection) = open[stream.id] === stream
 
     fun wake() {
         // Checking an expired connection can replace it with a retry in the same turn.
-        open.values.toList().forEach(EventStream::check)
-        open.values.forEach(EventStream::retryNow)
+        open.values.toList().forEach(StreamConnection::check)
+        open.values.forEach(StreamConnection::retryNow)
     }
 
     fun close() {
         stopWatching?.invoke()
         stopWatching = null
-        open.values.forEach(EventStream::cancel)
+        open.values.forEach(StreamConnection::cancel)
         open.clear()
     }
 }
 
 /** One connection. A thread of its own waits for the server, one read at a time. */
-internal class EventStream(
-    private val host: EventStreams,
+internal abstract class StreamConnection(
+    protected val host: EventStreams,
     val id: Long,
-    private val request: List<String>,
     private val idle: Int,
     wait: Int,
 ) {
@@ -126,11 +138,20 @@ internal class EventStream(
     private var started = false
 
     /** The engine has taken the last read. */
-    private val taken = Semaphore(0)
+    protected val taken = Semaphore(0)
 
-    @Volatile private var cancelled = false
+    @Volatile protected var cancelled = false
 
-    @Volatile private var connection: HttpURLConnection? = null
+    /** Runs on the thread of the connection until it ends. */
+    protected abstract fun follow()
+
+    /** Closes the socket, which also ends [follow]. */
+    protected abstract fun close()
+
+    open fun send(text: ByteArray) = Unit
+
+    /** How long the timer waits when the silence can last [left] milliseconds more. */
+    protected open fun next(left: Long) = left
 
     fun retryNow() {
         if (started) return
@@ -147,7 +168,8 @@ internal class EventStream(
             hear()
             thread(isDaemon = true, name = "ExactStream", block = ::follow)
         }
-        host.later(timer, due - SystemClock.elapsedRealtime())
+        val left = due - SystemClock.elapsedRealtime()
+        host.later(timer, if (started) next(left) else left)
     }
 
     fun read() {
@@ -158,23 +180,50 @@ internal class EventStream(
     fun cancel() {
         cancelled = true
         host.forget(timer)
-        connection?.disconnect()
+        close()
         taken.release()
     }
 
-    private fun hear() {
+    protected open fun hear() {
         due = SystemClock.elapsedRealtime() + idle
     }
 
-    private fun send(kind: Int, status: Int = 0, data: ByteArray = ByteArray(0)) = host.owner.execute {
+    protected fun report(kind: Int, status: Int = 0, data: ByteArray = ByteArray(0)) = host.owner.execute {
         if (!host.holds(this)) return@execute
         // The system closes the sockets of a sleeping app, which can be why no byte came.
-        val silent = kind >= CLOSED && due <= SystemClock.elapsedRealtime()
+        val silent = kind in CLOSED..FAILED && due <= SystemClock.elapsedRealtime()
         if (kind == OPEN) hear()
         host.input(id, if (silent) IDLE else kind, status, data)
     }
 
-    private fun follow() {
+    /** The kinds of `StreamInput` in its order. */
+    protected companion object {
+        const val OPEN = 0
+        const val BYTES = 1
+        const val CLOSED = 2
+        const val IDLE = 3
+        const val FAILED = 4
+        const val MESSAGE = 5
+        const val SENT = 6
+        const val REFUSED = 7
+    }
+}
+
+/** The connection of an HTTP source. */
+internal class EventStream(
+    host: EventStreams,
+    id: Long,
+    private val request: List<String>,
+    private val idle: Int,
+    wait: Int,
+) : StreamConnection(host, id, idle, wait) {
+    @Volatile private var connection: HttpURLConnection? = null
+
+    override fun close() {
+        connection?.disconnect()
+    }
+
+    override fun follow() {
         try {
             val connection = URL(host.address(request[0])).openConnection() as? HttpURLConnection
                 ?: throw IOException("The address is not an HTTP URL")
@@ -189,33 +238,26 @@ internal class EventStream(
             for (at in 1 until request.size - 1 step 2) connection.addRequestProperty(request[at], request[at + 1])
             if (cancelled) return
             val status = connection.responseCode
-            send(OPEN, status, connection.contentType.orEmpty().toByteArray())
+            report(OPEN, status, connection.contentType.orEmpty().toByteArray())
             // The engine ends every other answer.
             if (status != 200) return
             val piece = ByteArray(PIECE)
             while (!cancelled) {
                 val count = connection.inputStream.read(piece)
-                if (count < 0) return send(CLOSED)
-                send(BYTES, data = piece.copyOf(count))
+                if (count < 0) return report(CLOSED)
+                report(BYTES, data = piece.copyOf(count))
                 taken.acquire()
             }
         } catch (_: SocketTimeoutException) {
-            send(IDLE)
+            report(IDLE)
         } catch (error: Exception) {
-            send(FAILED, data = (error.message ?: "$error").toByteArray())
+            report(FAILED, data = (error.message ?: "$error").toByteArray())
         } finally {
             connection?.disconnect()
         }
     }
 
-    /** The kinds of `StreamInput` in its order. */
     private companion object {
-        const val OPEN = 0
-        const val BYTES = 1
-        const val CLOSED = 2
-        const val IDLE = 3
-        const val FAILED = 4
-
         /** A burst reaches the engine in small parts, so that a touch can run between them. */
         const val PIECE = 1024
     }

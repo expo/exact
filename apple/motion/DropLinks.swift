@@ -29,6 +29,12 @@ func bindLinkDestination(_ host: SessionView, _ view: UIView) {
   _: some UIView, _: LocalLinkTransfer, _: UIDropSession, _: Snapshot, drops: Bool
 ) -> DropPath? { nil }
 
+@MainActor private func finishCopyPreview(_: some UIView) {}
+@MainActor private func fileItem(_: some UIView, _: UIDropSession) -> LocalLinkTransfer? { nil }
+@MainActor private func importFiles(
+  _: some UIView, _: UIDropSession, _: LocalLinkTransfer, _: DropPath, _: Snapshot
+) {}
+
 extension SessionView: UIDropInteractionDelegate {
   func localItem(_ session: UIDropSession) -> LocalLinkTransfer? {
     guard session.localDragSession != nil, session.items.count == 1 else { return nil }
@@ -39,14 +45,18 @@ extension SessionView: UIDropInteractionDelegate {
   }
 
   func dropInteraction(_ interaction: UIDropInteraction, canHandle session: UIDropSession) -> Bool {
-    localItem(session) != nil
+    localItem(session) != nil || fileItem(self, session) != nil
   }
 
   private func localPath(
     _ interaction: UIDropInteraction, _ session: UIDropSession, _ item: LocalLinkTransfer,
     _ scene: Snapshot, drops: Bool = false
   ) -> DropPath {
-    if let path = tabDropPath(self, item, session, scene, drops: drops) { return path }
+    if session.localDragSession != nil,
+      let path = tabDropPath(self, item, session, scene, drops: drops)
+    {
+      return path
+    }
     var path = DropPath()
     guard let root = interaction.view, let window = root.window else { return path }
     let point = session.location(in: window)
@@ -75,7 +85,8 @@ extension SessionView: UIDropInteractionDelegate {
   func dropInteraction(_ interaction: UIDropInteraction, sessionDidUpdate session: UIDropSession)
     -> UIDropProposal
   {
-    let item = localItem(session)
+    finishCopyPreview(self)
+    let item = localItem(session) ?? fileItem(self, session)
     guard let item, let scene = snapshot else {
       item?.exit(interaction)
       return UIDropProposal(operation: .forbidden)
@@ -86,14 +97,26 @@ extension SessionView: UIDropInteractionDelegate {
   }
 
   func dropInteraction(_ interaction: UIDropInteraction, sessionDidExit session: UIDropSession) {
-    localItem(session)?.exit(interaction)
+    (localItem(session) ?? fileItem(self, session))?.exit(interaction)
   }
 
   func dropInteraction(_ interaction: UIDropInteraction, sessionDidEnd session: UIDropSession) {
-    localItem(session)?.exit(interaction)
+    (localItem(session) ?? fileItem(self, session))?.exit(interaction)
   }
 
   func dropInteraction(_ interaction: UIDropInteraction, performDrop session: UIDropSession) {
+    if let item = fileItem(self, session) {
+      #if REPORTS
+        flushReports()
+      #endif
+      guard fileItem(self, session) === item, let scene = snapshot else {
+        item.end()?.finish()
+        return
+      }
+      let path = localPath(interaction, session, item, scene, drops: true)
+      importFiles(self, session, item, path, scene)
+      return
+    }
     performLocalDrop(session) { item, scene in
       self.localPath(interaction, session, item, scene, drops: true)
     }

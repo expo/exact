@@ -175,7 +175,7 @@ extension ExactMacAppDelegate {
     let shadow = appOuterShadowCarriers(host, find("flip")!).first!
     let gap = shadow.frame.minX - flip.frame.minX
     let flipStart = point(flip, 150)
-    drag(flipStart, 90)
+    drag(flipStart, 90, events: 1)
     check(
       flip.frame.minX > home + 60 && abs(shadow.frame.minX - flip.frame.minX - gap) < 1,
       "the shadow stayed at \(shadow.frame) for \(flip.frame)")
@@ -185,6 +185,17 @@ extension ExactMacAppDelegate {
     until("the flipped card") { flip.frame.minX == home }
 
     // A drag can start on a button in the card, or on a card in a button.
+    let read = point(view("read"), 20)
+    check(host.contentHit(at: read) is MacLinkControl, "missing link")
+    let down = NSEvent.mouseEvent(
+      with: .leftMouseDown, location: read, modifierFlags: [],
+      timestamp: ProcessInfo.processInfo.systemUptime - 0.03, windowNumber: window.windowNumber,
+      context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+    check(host.routePointer(down, from: window), "link took the swipe")
+    send(.leftMouseDragged, NSPoint(x: read.x + 90, y: read.y))
+    end(read, 90)
+    logs("R")
+    until("the link back") { view("holder").frame.minX == home }
     press(point(view("answer"), 20))
     logs("A")
     let answer = point(view("answer"), 20)
@@ -274,10 +285,10 @@ extension ExactMacAppDelegate {
     check(
       abs(stay.frame.minX - origin - 30) < 0.01, "none left the card at \(stay.frame.minX - origin)"
     )
-    // As on the other hosts, a swipe counts from the place without the translation.
+    let authored = stay.frame.minX
     swipe("stay", -120, at: 150)
     logs("L")
-    until("the card to its other side") { abs(stay.frame.minX - origin + 110) < 0.01 }
+    until("the card to its other side") { abs(stay.frame.minX - authored + 110) < 0.01 }
 
     // A knee in percent follows the width that the card has when a drag starts.
     let share = view("share")
