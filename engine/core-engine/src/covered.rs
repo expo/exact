@@ -12,6 +12,7 @@
 //! only for the same reader epoch and router state.
 use super::*;
 use exact_core::scene_delta::{PendingItem, StringProperty as Sp};
+use exact_core::SmallSort;
 use exact_scene::{flag, Kind};
 
 /// What the pending delta changes of the rows that coverage is read from: nothing, or the
@@ -67,7 +68,7 @@ impl Covered {
         held.extend(moved);
         let start = held.len();
         held.extend(nodes.iter().copied().map(number));
-        held[start..].sort_unstable();
+        held[start..].small_sort();
         self.held.set(held);
     }
 
@@ -235,9 +236,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     /// Whether a cover or authored inertness keeps `node` from input. A scene without native
-    /// dialogs does not say which one is open, so the session does.
+    /// dialogs does not say which one is open, so the session does. Linux and Windows present
+    /// dialogs themselves, so theirs is such a scene even in a build with native views.
     pub(super) fn scene_inert(&self, scene: &exact_scene::Snapshot, node: u32) -> bool {
-        #[cfg(not(any(exact_native, exact_core_product)))]
+        #[cfg(all(exact_native, not(exact_core_product)))]
+        if self.view.sites.dialogs {
+            return scene.inert(node);
+        }
+        #[cfg(not(exact_core_product))]
         if scene.inert(node) && !scene.navigation_covered(node) {
             let reader = self.session.as_ref().map(|s| s.reader());
             return scene.authored_inert_with(node, |at| {
@@ -267,7 +273,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         #[cfg(exact_native)]
         if self.view.status.dirty() && (self.view.sites.dialogs || self.view.sites.navigation) {
             return self
-                .with_input_scene(|scene| scene.inert(self.published_node(scene, id, node)))
+                .with_input_scene(|scene| {
+                    self.scene_inert(scene, self.published_node(scene, id, node))
+                })
                 .unwrap_or(true);
         }
         // Authored inertness follows the live state. A clean scene already has it.
@@ -430,7 +438,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let mut repeated = last.keyed.by_key.values().any(|nodes| nodes.len() > 1)
                 || made.iter().any(|key| last.keyed.by_key.contains_key(key));
             if !repeated && made.len() > 1 {
-                made.sort_unstable();
+                made.small_sort();
                 repeated = made.windows(2).any(|w| w[0] == w[1]);
             }
             if repeated {

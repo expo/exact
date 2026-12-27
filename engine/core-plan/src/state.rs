@@ -30,6 +30,7 @@ pub use list::{PLACEMENT_PIXEL, PLACES};
 mod held;
 #[cfg(exact_localized)]
 mod locale;
+mod modals;
 mod mount;
 #[cfg(any(not(exact_core_product), exact_reveal_results))]
 mod reveals;
@@ -102,6 +103,9 @@ enum RegionChange {
 }
 #[derive(Default)]
 struct State {
+    /// The text colours that follow a dial of the design.
+    #[cfg(exact_dials)]
+    dials: Option<Box<crate::dials::Inks>>,
     #[cfg(exact_localized)]
     locale: Option<Box<locale::Device>>,
     geometry: Option<Box<geometry::Samples>>,
@@ -146,7 +150,7 @@ struct State {
     /// After a `reset` the guards ask again once no mutation runs. An earlier request could reach
     /// the server before the one that signs out.
     guards_ask: bool,
-    open_modals: Vec<String>,
+    modals: modals::Modals,
     commands: Vec<(String, Vec<Value>)>,
     #[cfg(any(not(exact_core_product), exact_reveal_results))]
     reveals: reveals::Waiting,
@@ -292,9 +296,10 @@ mod splits;
 ))]
 mod streams;
 pub use geometry::{
-    geometry_auxiliary, geometry_bar, geometry_chrome, geometry_hierarchy, geometry_insets,
-    geometry_keyboard, geometry_keyboard_guide, geometry_keyboard_tracking, geometry_view,
-    reads_resource, GeometryInsets, NativeBand, NativeReport, NativeSnapshot, ReservedRegion,
+    geometry_auxiliary, geometry_bar, geometry_bar_guide, geometry_chrome, geometry_hierarchy,
+    geometry_insets, geometry_keyboard, geometry_keyboard_guide, geometry_keyboard_tracking,
+    geometry_view, reads_resource, GeometryInsets, NativeBand, NativeReport, NativeSnapshot,
+    ReservedRegion, ViewSample,
 };
 pub use splits::OwnerBlock;
 mod timers;
@@ -894,9 +899,12 @@ fn install<const DATA: bool, const SELECT: u32>(
         }
         if matches!(name.as_str(), "showModal" | "close") {
             if let Some(id) = args.first().and_then(Value::as_str) {
-                state.open_modals.retain(|existing| existing != id);
                 if name == "showModal" {
-                    state.open_modals.push(id.to_owned());
+                    state.modals.show(id);
+                } else {
+                    // A host that takes dialog commands reports the close itself.
+                    let keep = state.dialog_host.is_none();
+                    state.modals.close_from_action(id, keep);
                 }
             }
         }

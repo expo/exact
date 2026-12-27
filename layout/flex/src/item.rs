@@ -99,7 +99,7 @@ impl Item {
         let swap = usize::from(vertical(s.writing) != vertical(c.writing));
         let axis = c.main ^ swap;
         let other = 1 - axis;
-        let basis = c.item_basis();
+        let basis = c.item_basis(swap != 0);
         // The gutter consumes part of the item after its CSS size is assigned.
         let mut metrics = BoxMetrics::new(s, [basis[swap], basis[1 ^ swap]], basis[0], calc, None)?;
         let basis_length = match s.flex_basis {
@@ -413,13 +413,19 @@ impl Item {
             .map(|v| self.metrics.clamp(b, v));
         room
     }
-    /// The fit-content offer in the cross axis, whatever an earlier probe fixed.
+    /// The fit-content offer in the cross axis, whatever an earlier probe fixed. A row whose
+    /// height comes from its content offers none.
     pub fn cross_offer(&self, c: &Container) -> Option<U> {
-        c.inner[1 - c.main].map(|v| unit(i64::from(v.raw()) - self.margin_sum(c, 1 - c.main)))
+        let room = if self.axis == 1 && c.main == 0 {
+            c.orthogonal_room()
+        } else {
+            c.inner[1 - c.main].filter(|_| c.main == 1 || c.definite[1])
+        };
+        room.map(|v| unit(i64::from(v.raw()) - self.margin_sum(c, 1 - c.main)))
     }
     pub fn base_space(&self, s: &BoxStyle, c: &Container, env: EnvRevision) -> ConstraintSpace {
         let swap = usize::from(vertical(s.writing) != vertical(c.writing));
-        let item_basis = c.item_basis();
+        let item_basis = c.item_basis(swap != 0);
         let mut space = ConstraintSpace {
             writing: s.writing,
             env,
@@ -1231,6 +1237,14 @@ pub(crate) fn natural_fragment_matches(
         };
         fits && frag.out_of_flow.is_empty() && (frag.scroll.is_none() || !style.has_gutter())
     })
+}
+
+/// Whether a height that a row gets later leaves the width of an item with a ratio that the row
+/// stretches. The least width of an image that is as wide as its style gives follows that height,
+/// but counts only in a line that shrinks the image, which is looked at there.
+pub(crate) fn keeps_width_at_a_height(s: &BoxStyle, sized: bool, basis_definite: bool) -> bool {
+    let as_given = sized && s.leaf_sizing.is_replaced() && s.flex_basis.is_auto();
+    basis_definite && (as_given || !s.automatic_content_minimum(0))
 }
 
 pub(crate) fn reusable_leaf(tree: &dyn LayoutTree, node: NodeKey, s: &BoxStyle) -> bool {

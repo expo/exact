@@ -420,6 +420,7 @@ fn view_observations_select_only_requested_native_measurements() {
         ("readableContent", true),
         ("readableContentCorners", true),
         ("readableContentGuide", true),
+        ("barGuide", true),
     ] {
         let plan = contract::compile(
             &r#"
@@ -435,11 +436,13 @@ component App
             .replace("FIELD", field),
         )
         .unwrap();
-        let regions = field == "safeAreaCorners" || selected && field != "readableContentGuide";
+        let guide = field == "readableContentGuide" || field == "barGuide";
+        let regions = field == "safeAreaCorners" || selected && !guide;
         let loaded = exact_apple_session::inset_readers::inset_readers(&plan);
         assert!(loaded.controller, "{field}");
         assert_eq!(loaded.regions, regions, "{field}");
         assert_eq!(owner_policy(&plan).insets.regions, regions, "{field}");
+        assert_eq!(owner_policy(&plan).bar_guide, field == "barGuide");
         let hooks = crate::build::swift_hooks::SwiftHooks {
             owner: owner_policy(&plan),
             viewport: true,
@@ -512,6 +515,7 @@ fn view_region_styles_request_measurements_without_geometry_resources() {
         ),
         ("env(-exact-layout-margins-inset-left)", false),
         ("var(--exact-safe-area-corners-inset-left, 1px)", false),
+        ("var(--exact-container-margins-inset-start, 1px)", false),
         ("8px", false),
     ] {
         let plan = contract::compile(&format!(
@@ -533,6 +537,41 @@ fn view_region_styles_request_measurements_without_geometry_resources() {
             assert!(selection::appearance(&plan));
         }
         assert!(!out.contains("ExactSceneViewMargins"));
+    }
+}
+
+#[test]
+fn a_readable_list_measures_views_on_ios_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.contract");
+    for (style, target, enabled) in [
+        ("plain readable", "ios", true),
+        ("plain", "ios", false),
+        ("plain readable", "macos", false),
+    ] {
+        let source = format!(
+            "component App:\n  view:\n    list listStyle=\"{style}\":\n      section:\n        row:\n          text \"Body\"\n"
+        );
+        std::fs::write(&path, source).unwrap();
+        let compiled = contract::compile_path_ported_for_target(&path, target).unwrap();
+        let contract::PortCompiled::Ordinary(plan, _) = compiled else {
+            unreachable!("the app has no collection")
+        };
+        let mut hooks = crate::build::swift_hooks::SwiftHooks {
+            appearance: true,
+            ..Default::default()
+        };
+        let mut sources = vec![];
+        hooks.select_list_paint(&plan, false, &mut sources);
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("ReadableLines.swift")),
+            enabled
+        );
+        assert_eq!(
+            owner_policy(&plan).view_geometry,
+            enabled,
+            "{style} {target}"
+        );
     }
 }
 

@@ -577,7 +577,8 @@ fn run_case<T>(
     };
     let mut warnings = Vec::new();
     let mut close = |handle: crate::Handle| -> Result<(), String> {
-        let ended = crate::close(dir.path()).map_err(|refusal| refusal.message)?;
+        let ended =
+            crate::close_client(&Client::local(&handle)).map_err(|refusal| refusal.message)?;
         handle.join();
         warnings.extend(crate::after_close(Ok(()), Ok(ended))?.1);
         Ok(())
@@ -597,16 +598,9 @@ fn run_case<T>(
         let Started::New(session) = started else {
             return Err("a session already answered at a fresh test directory".into());
         };
-        match Client::connect(dir.path()) {
-            Ok(client) => {
-                handle = Some(session);
-                Ok(client)
-            }
-            Err(error) => {
-                close(session)?;
-                Err(error.to_string())
-            }
-        }
+        let client = Client::local(&session);
+        handle = Some(session);
+        Ok(client)
     };
     let mut client = launch(initial, 0.)?;
     let mut result = TestResult::default();
@@ -646,7 +640,7 @@ fn run_case<T>(
     Ok((value, warnings))
 }
 
-fn authored_test_ids(app: &Path, platform: Option<&str>) -> Vec<String> {
+pub(crate) fn authored_test_ids(app: &Path, platform: Option<&str>) -> Vec<String> {
     let Ok(sources) = crate::authored::Sources::read(app, platform) else {
         return Vec::new();
     };
@@ -665,7 +659,7 @@ fn authored_test_ids(app: &Path, platform: Option<&str>) -> Vec<String> {
 }
 
 /// Why a node was not found: a source names it but it is not mounted, or it is misspelt.
-fn missing_hint(target: &str, known: &[String]) -> String {
+pub(crate) fn missing_hint(target: &str, known: &[String]) -> String {
     if known.iter().any(|id| id == target) {
         return " (the source has it; it is not on screen at this step)".into();
     }
@@ -861,10 +855,7 @@ fn run_lines(
                 target, present, ..
             } => {
                 let node = find(client, target)?;
-                if *present != node.is_some() {
-                    let verb = if *present { "have" } else { "omit" };
-                    fail(format!("expected tree to {verb} {target:?}"));
-                }
+                (expect::tree(target, *present, node.is_some()).into_iter()).for_each(fail);
             }
             Step::ExpectName { target, .. } => {
                 let Answer::TestName(name) = call(client, Op::TestName(target.clone()))? else {
@@ -895,7 +886,13 @@ fn run_lines(
                     Step::Scroll { .. } => Op::Input(Event::Reveal { node }),
                     _ => Op::TestPointerMount(node),
                 };
-                let refusal = match call(client, op)? {
+                let answer = match call(client, op)? {
+                    Answer::TestScrollPort { horizontal } => {
+                        drag::scroll(client, step, node, horizontal)?
+                    }
+                    answer => answer,
+                };
+                let refusal = match answer {
                     Answer::Verdict(Verdict::Accepted) => {
                         settle(client)?;
                         continue;
@@ -911,10 +908,19 @@ fn run_lines(
                             None => None,
                         }
                     }
-                    Answer::TestPointerMount(None) => {
+                    answer
+                    @ (Answer::TestPointerMount(None) | Answer::TestScrollBlocked { .. }) => {
+                        let why = match (answer, step) {
+                            // The blocking node was found at the center, where only a drag without `from` starts.
+                            (
+                                Answer::TestScrollBlocked { node, role },
+                                Step::Drag { from: None, .. },
+                            ) => format!(" because {role} node {node} receives the touch at the center of the scroll box"),
+                            _ => ", explicit pointer handlers or a local view drag in views.test.json".into(),
+                        };
                         let reason =
-                            format!("drag on {target:?} needs a host, explicit pointer handlers or a local view drag in views.test.json");
-                        result.unknown = Some((*span, format!("line {}: {reason}", span.line)));
+                            format!("line {}: drag on {target:?} needs a host{why}", span.line);
+                        result.unknown = Some((*span, reason));
                         break;
                     }
                     Answer::Verdict(Verdict::Dropped) => {
@@ -1032,19 +1038,12 @@ fn run_lines(
                 }
             }
             Step::ExpectText { target, value, .. } => {
-                let Some(node) = find(client, target)? else {
-                    let hint = missing_hint(target, &known_ids);
-                    fail(format!(
-                        "expected text {target:?} to be {value:?}, but no node has testId {target:?}{hint}"
-                    ));
-                    continue;
+                let actual = match find(client, target)? {
+                    Some(node) => Some(read_text(client, node, target)?),
+                    None => None,
                 };
-                let actual = read_text(client, node, target)?;
-                if actual != *value {
-                    fail(format!(
-                        "expected text {target:?} to be {value:?}, got Some({actual:?})"
-                    ));
-                }
+                let hint = || missing_hint(target, &known_ids);
+                (expect::text(target, value, actual.as_deref(), hint).into_iter()).for_each(fail);
             }
             Step::ExpectWakelock { held, .. } => {
                 // The session's committed wake result, the one a UIKit host applies

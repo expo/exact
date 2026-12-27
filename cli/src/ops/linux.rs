@@ -54,8 +54,10 @@ fn parts(app: &api::App, plan: &exact_plan::Plan) -> Vec<Part> {
     let surface = surface.then_some((api::surfaces::PART, api::surfaces::REPAIR));
     let streams = !app.streams.is_empty();
     let streams = streams.then_some((api::STREAMS, api::STREAMS_REPAIR));
+    let sockets = api::sockets(&app.streams);
+    let sockets = sockets.then_some((api::SOCKETS, api::SOCKETS_REPAIR));
     let parts = tray.into_iter().chain(reader).chain(surface);
-    parts.chain(streams).collect()
+    parts.chain(streams).chain(sockets).collect()
 }
 
 fn probe_runner(runner: &str, protocol: &str) -> Result<PathBuf, String> {
@@ -102,7 +104,7 @@ pub(super) fn collection(
         ));
     }
     let root = map.compiled_app_root();
-    contract::Manifest::read(root)?.native_streams(plan.plan(), false)?;
+    contract::Manifest::read(root)?.native_streams(plan.plan(), false, false)?;
     if updates::setting(root, plan.plan())?.is_some() {
         return Err("Linux updates do not support collections.".into());
     }
@@ -191,11 +193,71 @@ fn ordinary(
     release: Option<api::delivery::Release<'_>>,
 ) -> Result<(api::App, Option<exact_plan::Plan>), String> {
     let manifest = contract::Manifest::read(map.compiled_app_root())?;
-    let streams = manifest.native_streams(plan, true)?;
+    let streams = manifest.native_streams(plan, true, dev)?;
     let (mut app, folded) = described(map, plan, dev, release)?;
     app.streams = streams;
+    app.drag_reads = drag_reads(map, plan, &app)?;
     live::pin(map.compiled_app_root(), &mut app)?;
     Ok((app, folded))
+}
+
+/// The `fs.read` lines that open the app files a link drags, or why a path in the source has none.
+fn drag_reads(
+    map: &contract::SourceMap,
+    plan: &exact_plan::Plan,
+    app: &api::App,
+) -> Result<String, String> {
+    use exact_core_plan::{vocab::PropId, BindingKey};
+    use exact_grants::{Grant, GrantSet, Operation};
+    if !plan
+        .bindings
+        .iter()
+        .any(|b| b.is_prop(PropId::TransferFiles))
+    {
+        return Ok(String::new());
+    }
+    let saves = app.provider(plan) == api::Provider::DataTransfer(api::DataWindow::ScriptHttp);
+    let lines = if saves {
+        let source = super::check_admit::read_entry(map.compiled_app_root());
+        let source = source.map_err(|e| format!("app.ts: {e}"))?;
+        let export = exact_js_ts_build::check_app_grants(&source).map_err(|e| e.message)?;
+        export.map_or(String::new(), |e| e.files.join("\n"))
+    } else {
+        String::new()
+    };
+    let grants = GrantSet::parse(&lines)?;
+    for path in map.drag_paths() {
+        let name = &path.text;
+        if !name.starts_with("app:") {
+            continue;
+        }
+        if !saves {
+            return Err(format!(
+                "Linux drags `{name}` only in an app whose app.ts uses `exact:http`, which can save a reply there."
+            ));
+        }
+        let granted = match path.whole {
+            true => grants.permits(&Operation::FsRead { path: name.clone() }),
+            // A line helps when it covers one of the paths below `app:/data/` that start so.
+            false => {
+                let data = "app:/data/";
+                let start = if data.starts_with(name) { data } else { name };
+                grants.iter().any(|grant| {
+                    let Grant::FsRead(prefix) = grant else {
+                        return false;
+                    };
+                    let folder = prefix.components().join("/") + "/";
+                    start.starts_with(&folder) || folder.starts_with(start)
+                })
+            }
+        };
+        if !granted {
+            return Err(format!(
+                "A link drags `{name}`, which app.ts does not let the app read. Add a line such as `fs.read app:/data` to its `grants`."
+            ));
+        }
+    }
+    Ok(lines)
 }
 
 fn described(
@@ -454,6 +516,7 @@ fn stamp(
         || app.surfaces.is_some()
         || needs_verification(provider, extended_origin)
         || api::field_groups(plan)
+        || plan.reads_focus_pairs()
     {
         let result = Command::new(dir.path().join("app"))
             .arg("--verify")
@@ -496,7 +559,11 @@ fn debian_dependencies(app: &api::App, plan: &exact_plan::Plan, camera: bool) ->
         ]);
     }
     let world = app.world;
-    if app.provider(plan).app_http() {
+    let secure_source = plan.fetches.iter().any(|request| {
+        let origin = plan.str(request.origin);
+        origin.starts_with("https://") || origin.starts_with("wss://")
+    });
+    if app.provider(plan).app_http() || secure_source {
         packages.push("ca-certificates");
     }
     if app.provider(plan).base() == api::Provider::Account {
@@ -792,7 +859,7 @@ fn build_inner(r: &Request) -> Result<Outcome, String> {
     let provider = app.provider(&plan);
     let camera = provider == api::Provider::Providers && providers::camera(&r.cwd, &plan, &app)?;
     let mut depends = debian_dependencies(&app, &plan, camera);
-    if updates.is_some() {
+    if updates.is_some() && !depends.contains("ca-certificates") {
         depends.push_str(", ca-certificates");
     }
     let mut result = json!({

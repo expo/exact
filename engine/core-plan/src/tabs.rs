@@ -29,6 +29,7 @@ use core::cell::RefCell;
 use exact_core::keyed::instances::{Instances, LocalWrites};
 use exact_core::keyed::tree::{Node, Subscriptions};
 use exact_core::scene_delta::{Field, StringProperty};
+use exact_core::SmallSort;
 use exact_core::{SlotId, Turn};
 use exact_core_eval::{Scope, Step, Trap};
 use exact_core_regions::template::gated::{self, Gate, Stand};
@@ -347,7 +348,7 @@ fn lower<const ROWS: u32, const WINDOWS: bool>(
     }
     for i in 0..mounted.len() {
         let mut kids = core::mem::take(&mut mounted[i].kids);
-        kids.sort_unstable_by_key(|&c| mounted[c].order);
+        kids.small_sort_by_key(|&c| mounted[c].order);
         mounted[i].kids = kids;
     }
     let windows: Vec<u32> = if WINDOWS {

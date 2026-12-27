@@ -70,7 +70,8 @@ pub(super) mod background;
 #[path = "control_hooks.rs"]
 mod control_hooks;
 pub use control_hooks::{
-    length_override, standalone_search_hooks, text_input_hints, HEADER_SELECTION,
+    emit_slider_limits, length_override, standalone_search_hooks, text_input_hints,
+    HEADER_SELECTION,
 };
 pub(super) use control_hooks::{link_markdown, markdown_source, NO_SELECTION};
 #[path = "field_hooks.rs"]
@@ -321,6 +322,7 @@ pub(super) struct SwiftHooks {
     pub icon_items: bool,
     pub button_hints: bool,
     pub access_options: bool,
+    pub access_focus: bool,
     pub textarea: bool,
     pub field_selection: bool,
     pub smart_typing: bool,
@@ -339,6 +341,7 @@ pub(super) struct SwiftHooks {
     pub atom_press_checks: bool,
     pub run_checks: bool,
     pub fit_checks: bool,
+    pub leaving_checks: bool,
     pub language_checks: bool,
     pub selected_run_checks: bool,
     pub measured_checks: bool,
@@ -358,6 +361,8 @@ pub(super) struct SwiftHooks {
     pub spring_links: bool,
     /// A route names the element that its page grows out of.
     pub route_zoom: bool,
+    /// An element flies between a page and the page beneath it.
+    pub shared_elements: bool,
     pub drag_links: bool,
     pub local_drops: bool,
     pub images: bool,
@@ -368,6 +373,7 @@ pub(super) struct SwiftHooks {
     pub image_cache_only: bool,
     pub image_edges: bool,
     pub symbol_paint: bool,
+    pub reader: Option<super::reader::Reader>,
     pub video: bool,
     pub playback: crate::admit::Playback,
     pub native_views: bool,
@@ -384,6 +390,8 @@ pub(super) struct SwiftHooks {
     pub color_well: bool,
     pub slider_text: bool,
     pub slider_neutral: bool,
+    pub slider_thumbless: bool,
+    pub slider_limits: bool,
     pub switch_control: bool,
     pub control_label: bool,
     pub file_picker: bool,
@@ -406,6 +414,8 @@ pub(super) struct SwiftHooks {
     pub remote_tab_icons: bool,
     pub custom_fonts: bool,
     pub font_lines: bool,
+    pub face_options: bool,
+    pub symbol_variants: bool,
     pub app_fonts: Vec<String>,
     pub app_accent: Option<[u32; 2]>,
     pub window_tint: bool,
@@ -604,6 +614,7 @@ impl SwiftHooks {
             atom_press_checks, "press-atoms", "AtomPressChecks";
             run_checks, "runs", "RunChecks";
             fit_checks, "fitting", "FitChecks";
+            leaving_checks, "leaving", "LeavingChecks";
             language_checks, "languages", "LanguageChecks";
             selected_run_checks, "selected-runs", "SelectedRunChecks";
             measured_checks, "measured", "MeasuredChecks";
@@ -656,7 +667,7 @@ impl SwiftHooks {
             scroll = swift(row_reveal, "RowRevealScroll", "EndRevealScroll");
         }
         if !self.row_recycle {
-            if end_reveal {
+            if self.scroll && self.owner.element_scroll {
                 out.push_str(include_str!("../../../swift/ScrollInterruption.swift"));
             } else if self.snap {
                 *out += "extension SessionView: UIScrollViewDelegate {\n";

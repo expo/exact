@@ -6,6 +6,7 @@
 //! turn that delivers the list shows them to its region.
 use super::*;
 use crate::{KeptLinks, RegionLinks, RegionOccurrences};
+use exact_core::SmallSort;
 use exact_core_data::{Answer, Capability, Target};
 use exact_core_regions::template::{delivered, Kept, Occurrences};
 use exact_plan::{Items, NodesId, RegionKind, TypeKind};
@@ -40,7 +41,7 @@ pub fn delivered_regions(p: &Plan) -> Vec<(u32, u32)> {
                 .then_some(id as u32)
         }));
     }
-    retained.sort_unstable();
+    retained.small_sort();
     retained.dedup();
     retained.into_iter().filter_map(fed).collect()
 }
@@ -421,6 +422,19 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// and what the decoder answers is kept for the turn that delivers it, until one commits.
     pub fn decode_http(&mut self, cap: Capability, body: &[u8]) -> Option<Value> {
         self.http_answer(cap, body).ok()
+    }
+
+    /// The list decoder’s change record, available until the delivery turn consumes it.
+    #[inline(always)]
+    pub fn decoded(&self) -> Option<&Value> {
+        let state = self
+            .state
+            .as_ref()
+            .filter(|_| DATA && SELECT & DELIVERED != 0)?;
+        match state.landing(&self.plan) {
+            landing @ Value::Record(_) => Some(landing),
+            _ => None,
+        }
     }
 
     /// Whether `body` decodes for the target of `cap`. The session keeps nothing of it.

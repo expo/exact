@@ -129,7 +129,7 @@ object AndroidHybridRegressionTest {
         testPhotoRelease()
         testTranslationHitTargets()
         testTruncatedRun()
-        testMixedFontClusters()
+        testGlyphUnits()
         testGlyphBackgrounds()
         testParagraphRuns()
         testSingleLineStyleChanges()
@@ -168,6 +168,8 @@ object AndroidHybridRegressionTest {
         testSlidingField()
         testScaleForEachAxis()
         testFieldBackgroundAndAutofocus()
+        testRunColourDropsTheParagraphLayout()
+        testDrawPaintsStayBounded()
         testWholeDeltaPreservesScrollAcrossSameGenAndDropsOnRenewal()
         testKeptSnapshotReplacement()
         testRootSettingsEntry()
@@ -678,31 +680,6 @@ object AndroidHybridRegressionTest {
         check(sent.id == 2 && sent.kind == 1 && sent.delta == -2 && sent.url == url.decodeToString())
     }
 
-    private fun testMixedFontClusters() {
-        val shaper = Tier2Shaper()
-        fun check(text: String, x: FloatArray, units: FloatArray, vararg expected: Int) {
-            requireHybridEquals(text.length, units.size, text)
-            val offsets = shaper.mixedFontClusters(3, x, units)
-            requireHybridEquals(expected.map { it + 3 }, offsets.toList(), text)
-        }
-        check("A🌱B", floatArrayOf(0f, 46f, 134f), floatArrayOf(46f, 88f, 0f, 44f), 0, 1, 3)
-        check("👩‍🔬 X", floatArrayOf(0f, 88f, 106f), floatArrayOf(88f, 0f, 0f, 0f, 0f, 18f, 45f), 0, 5, 6)
-        check("fi🌱x", floatArrayOf(0f, 39f, 127f), floatArrayOf(39f, 0f, 88f, 0f, 35f), 0, 2, 4)
-        check("दी🌊x", floatArrayOf(0f, 37f, 55f, 143f), floatArrayOf(55f, 0f, 88f, 0f, 35f), 0, 2, 2, 4)
-        check("A🌱B", floatArrayOf(0f, 46.1f, 133.9f), floatArrayOf(46f, 88f, 0f, 44f), 0, 1, 3)
-        check("🌱กำ", floatArrayOf(0f, 88f, 132f, 132f), floatArrayOf(88f, 0f, 78f, 0f), 0, 2, 3, 3)
-        check("A🌱\u200Bz", floatArrayOf(0f, 46f, 134f, 134f), floatArrayOf(46f, 88f, 0f, 0f, 35f), 0, 1, 4, 4)
-        // The two APIs can round differently. The space must not share the emoji's offset.
-        check("A🌱\u200Bz", floatArrayOf(0f, 46.1f, 133.9f, 133.9f), floatArrayOf(46f, 88f, 0f, 0f, 35f), 0, 1, 4, 4)
-        // The mark starts to the left of its letter.
-        check("🌱x\u0302", floatArrayOf(0f, 88f, 85f), floatArrayOf(88f, 0f, 35f, 0f), 0, 2, 2)
-        // From Android 15: a point comes before its letter and 26 px to its right.
-        check(
-            "🌱 \u05E9\u05C1\u05B8\u05DC", floatArrayOf(0f, 91f, 134.66f, 109f, 162f),
-            floatArrayOf(91f, 0f, 18f, 53f, 0f, 0f, 39f), 0, 2, 3, 3, 6,
-        )
-    }
-
     private fun testPlainLineWidth() {
         val scratch = CharArray(64)
         for (line in listOf(" W~", "Affi", "V".repeat(64), "X")) {
@@ -783,6 +760,11 @@ object AndroidHybridRegressionTest {
         val activity = "-keep class exact.android.ExactDocumentActivity { public <init>(); }"
         requireHybridTrue(activity.filterNot(Char::isWhitespace) in rules.filterNot(Char::isWhitespace)) {
             "R8 must keep the document activity and its public constructor"
+        }
+        // Reordering the key and timestamp sends a clock value to JNI as a string reference.
+        val key = "-keep class exact.android.KeyNative { public static native <methods>; }"
+        requireHybridTrue(key.filterNot(Char::isWhitespace) in rules.filterNot(Char::isWhitespace)) {
+            "R8 must preserve the argument order of KeyNative.send"
         }
         // JNI looks these methods up by name. R8 sees no caller in a plain app.
         fun checkMethod(owner: Class<*>, name: String) {

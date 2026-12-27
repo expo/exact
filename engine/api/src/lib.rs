@@ -283,18 +283,20 @@ pub enum TouchPhase {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum FieldAction {
-    Focus,
+    /// The node and generation of the element that had the focus, if it is known.
+    Focus(Option<(Node, u32)>),
     Change(String),
-    Blur,
+    /// The node and generation of the element that takes the focus, if there is one.
+    Blur(Option<(Node, u32)>),
     Submit,
     Control(ControlEdit),
     /// The start or the end of a press on a shown range.
     #[cfg(feature = "contact-input")]
     Contact(Box<Contact>),
     Choose(Box<FieldChoice>),
-    /// The session's Picked metadata, or an empty string when the copy failed. Only the
-    /// presenting window can resolve its handles.
-    Files(String),
+    /// The session's Picked metadata, an empty string when the copy failed, or None when the
+    /// person cancelled. Only the presenting window can resolve the handles.
+    Files(Option<String>),
     Dialog(Box<DialogInput>),
     /// A pointer crossing on a shown control, including a non-pressable group.
     Hover(bool),

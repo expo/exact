@@ -91,9 +91,12 @@ fn ios_plain_scroll_compiles_without_scroll_edge_host() {
         (
             "auto-scroll-no-edge",
             r#"component App
+  action reveal
+    scrollIntoView("end", block="end", behavior="instant")
   view
-    scroll height=200 -exact-scroll-edge-effect="automatic"
-      text "Automatic scroll"
+    scroll height=200 scrollTop=0 -exact-scroll-edge-effect="automatic"
+      button id="end" press=reveal
+        text "Automatic scroll"
 "#,
         ),
     ] {
@@ -797,6 +800,7 @@ fn compile_real_session_probe(dir: &Path, name: &str, host_swift: &Path) -> Path
         root().join("apple/swift/Applier.swift"),
         root().join("apple/swift/ApplierTake.swift"),
         root().join("apple/swift/ApplierApply.swift"),
+        root().join("apple/swift/ApplierMount.swift"),
         root().join("apple/swift/Snapshot.swift"),
         root().join("apple/scene/SceneReads.swift"),
         root().join("apple/swift/Reports.swift"),

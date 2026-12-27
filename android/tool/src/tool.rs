@@ -16,6 +16,7 @@ macro_rules! reject_if {
 
 mod activity;
 mod build;
+pub mod command;
 mod delivery;
 mod game;
 #[cfg(test)]
@@ -79,10 +80,24 @@ pub fn preflight() -> Result<()> {
     sdk::Sdk::resolve(&workspace()?, true).map(drop)
 }
 
+/// Whether a `time` shows a date or a time of day, which depend on the zone, or an expression reads the offset.
 /// An `exactTime()` record carries `utcOffset` by default, so look for a read of that field or of the whole record.
 pub fn reads_utc_offset(plan: &exact_plan::Plan) -> bool {
+    use exact_core_plan::{node_bindings, vocab::PropId, BindingKey};
     use exact_plan::Opcode;
-    let mut found = false;
+    let mut found = plan.nodes.iter().any(|node| {
+        let has = |test: &dyn Fn(&exact_plan::BindingsRow) -> bool| {
+            node_bindings(plan, &node).any(|b| test(&b))
+        };
+        has(&|b| b.is_prop(PropId::Datetime))
+            && !has(&|b| {
+                b.is_prop(PropId::TimeFormat)
+                    && matches!(
+                        b.direct_text(plan),
+                        Some("relative" | "timer" | "countdown")
+                    )
+            })
+    });
     plan.each_code(&mut |code| {
         let mut ops = exact_plan::bytecode::instructions_of(plan.code_at(code))
             .flatten()
@@ -126,7 +141,8 @@ pub use native_views::{
     check_manifests, library::build_rust_modules, stage_android_native_views, stage_hybrid,
 };
 pub use world_table::{
-    generate_world_table, parse_app_worlds, world_stem, Baker, GeneratedWorldTable, WorldSpec,
+    generate_world_table, parse_app_worlds, surfaces, world_stem, Baker, GeneratedWorldTable,
+    WorldSpec,
 };
 
 impl Sizes {

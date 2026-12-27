@@ -367,7 +367,7 @@ test('a file drag enters and leaves each drop target once, and a drop leaves onl
     log = log + "-" + zone
     over = false
   action receive(zone: string, e: DragEvent):
-    log = log + "!" + zone + e.files.map(f => f.path + " " + f.type + " " + f.size.toString()).join(",")
+    log = log + "!" + zone + e.files.map(f => f.path + " " + f.type + " " + f.size.toString()).join(",") + ":" + e.dropEffect
   action clear:
     log = ""
   view:
@@ -423,7 +423,7 @@ test('a file drag enters and leaves each drop target once, and a drop leaves onl
     await drag('dragOver', 'edge', 5, 5);
     await drag('dragOver', 'child', 5, 5);
     await drag('drop', 'child', 5, 5);
-    await logged(String.raw`\+outer\+inner@\S+F0-outer!innerpicked:a\.pdf application/pdf \d+`);
+    await logged(String.raw`\+outer\+inner@\S+F0-outer!innerpicked:a\.pdf application/pdf \d+:copy`);
     const text = {items: [{mimeType: 'text/plain', data: 'words'}], files: []};
     await drag('dragEnter', 'child', 5, 5, text);
     await drag('dragOver', 'inner', 12, 150, text);
@@ -1053,6 +1053,82 @@ test('a focused grid copies its own text and takes a paste, and its fields keep 
     ['if (n._clipboard?.[type]) return n;', 'if (n._clipboard?.[type] && n.parentElement === r) return n;'],
     ['if (!n.readOnly && ', 'if ('],
     ["r._copying.clipboardData.setData('text/plain',text)", 'null'],
+  ], {grants: ['clipboard.write']});
+}, 60000);
+
+test('a focused grid cuts once, and selected text and the fields inside it stay with the browser', async () => {
+  await published(`component App:
+  state cell = "42"
+  state draft = "draft"
+  state cuts = 0
+  action removed:
+    preventDefault()
+    copyText(cell)
+    cell = ""
+    cuts = cuts + 1
+  action edit(value: string):
+    draft = value
+  view:
+    column cut=removed:
+      column role="grid" tabindex=0 aria-label="Cells" cut=removed:
+        text cell testId="cell"
+        text "Inside words" testId="inside" user-select="text"
+        input value=draft input=edit aria-label="Cell"
+        input value="fixed" readonly=true aria-label="Fixed"
+      text cuts.toString() testId="cuts"
+`, async page => {
+    const saw = (cell, cuts) => page.waitForFunction(expected =>
+      ['cell', 'cuts'].map(id => document.querySelector(`[data-testid=${id}]`).textContent).join() === expected, `${cell},${cuts}`);
+    const plain = await page.context().newPage();
+    await plain.setContent('<textarea></textarea>');
+    // Reads the clipboard and leaves "none" on it.
+    const clipboard = async () => {
+      await plain.bringToFront();
+      const area = plain.locator('textarea');
+      await area.fill('');
+      await area.press('ControlOrMeta+v');
+      const value = await area.inputValue();
+      await area.fill('none');
+      await area.selectText();
+      await area.press('ControlOrMeta+c');
+      await page.bringToFront();
+      return value;
+    };
+    await clipboard();
+    const cut = () => page.keyboard.press('ControlOrMeta+x');
+    const cells = page.getByRole('grid', {name: 'Cells'}), field = page.getByLabel('Cell', {exact: true});
+    // A person's selection in the text of the grid is not the grid's to remove.
+    await cells.focus();
+    await page.getByTestId('inside').evaluate(node => getSelection().selectAllChildren(node));
+    await cut();
+    await saw('42', 0);
+    expect(await page.getByTestId('inside').textContent()).toBe('Inside words');
+    await page.evaluate(() => getSelection().removeAllRanges());
+    await clipboard();
+    await field.focus();
+    await field.selectText();
+    await cut();
+    await page.waitForFunction(() => document.querySelector('[aria-label=Cell]').value === '');
+    expect(await clipboard()).toBe('draft');
+    await saw('42', 0);
+    // Safari sends the event only after this answer.
+    expect(await cells.evaluate(node => {
+      node.focus();
+      return !document.body.dispatchEvent(new Event('beforecut', {bubbles: true, cancelable: true}));
+    })).toBe(true);
+    await cut();
+    await saw('', 1);
+    expect(await clipboard()).toBe('42');
+    // A read-only field has nothing to cut, so the grid hears the event.
+    await page.getByLabel('Fixed').focus();
+    await page.getByLabel('Fixed').evaluate(node => node.setSelectionRange(1, 1));
+    await cut();
+    await saw('', 2);
+  }, undefined, [
+    ["if (type !== 'paste' && (", 'if (false && ('],
+    ["r._copying.clipboardData.setData('text/plain',text)", 'null'],
+    ["document.addEventListener('beforecut', clipboardReady);", ''],
+    ['if (n._clipboard?.[type]) return n;', 'if (n._clipboard?.[type]) n._clipboard[type](e);'],
   ], {grants: ['clipboard.write']});
 }, 60000);
 

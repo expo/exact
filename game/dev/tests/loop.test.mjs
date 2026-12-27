@@ -1259,11 +1259,11 @@ for await (const chunk of Bun.stdin.stream()) {
     const game = makeFakeGame();
     mkdirSync(join(game.dir, 'dist'));
     const file = join(game.dir, 'dist/app.js');
-    writeFileSync(file, 'first');
+    writeFileSync(file, 'initial');
     writeFileSync(join(game.dir, 'page.mjs'), "export default { files: ['./dist/app.js'] };");
     const stopped = Promise.withResolvers();
     const timeout = setTimeout(() => stopped.reject(new Error('missed the page edit')), 10_000);
-    let url;
+    let url, probe;
     const served = [];
     try {
       await dev(game, ['--port', '0'], {
@@ -1277,13 +1277,20 @@ for await (const chunk of Bun.stdin.stream()) {
             url ??= line.match(/serving (.+)/)?.[1];
             if (!line.includes(' ready ')) return;
             served.push(await (await fetch(url + '/dist/app.js')).text());
-            if (served.at(-1) === 'second') stopped.resolve();
-            else writeFileSync(file, 'second');
+            // A recursive watch has no ready event. Confirm it sees this file
+            // before making the single edit whose publication we check.
+            if (served.at(-1) === 'initial') {
+              probe = setInterval(() => writeFileSync(file, 'first'), 50);
+            } else if (served.at(-1) === 'first') {
+              clearInterval(probe);
+              writeFileSync(file, 'second');
+            } else stopped.resolve();
           },
         },
       });
-      expect(served).toEqual(['first', 'second']);
+      expect(served).toEqual(['initial', 'first', 'second']);
     } finally {
+      clearInterval(probe);
       clearTimeout(timeout);
     }
   }, 15_000);

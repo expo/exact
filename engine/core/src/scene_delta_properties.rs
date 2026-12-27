@@ -765,8 +765,13 @@ impl DisplayFields {
 }
 pub struct ImageFields {
     pub kind: u32,
+    /// A symbol's name ends in `+fill` when a style asks for its filled form.
     pub source: alloc::string::String,
     pub tint: Option<[u32; 2]>,
+}
+#[cfg(exact_face_options)]
+fn filled(symbol: &str) -> bool {
+    symbol.split('.').any(|part| part == "fill")
 }
 impl super::TextNode {
     pub fn image(&self, resolve: fn(&str) -> &str) -> Result<Option<ImageFields>, CoreFault> {
@@ -785,10 +790,19 @@ impl super::TextNode {
             .and(self.layout)
             .filter(|l| l.text.colour())
             .map(|l| l.text.ink(l.color, l.dark));
+        #[cfg(exact_face_options)]
+        let can_fill = symbol.is_some() && !source.starts_with(env!("EXACT_BUTTON_SPINNER"));
         let source = symbol
             .map(resolve)
             .map(alloc::string::String::from)
             .unwrap_or(source);
+        #[cfg(exact_face_options)]
+        let source = match self.layout {
+            Some(l) if can_fill && l.text.face.numeric & 8 != 0 && !filled(&source) => {
+                source + "+fill"
+            }
+            _ => source,
+        };
         Ok(Some(ImageFields { kind, source, tint }))
     }
     fn typography(&self, heading: bool) -> Option<Typography> {
@@ -803,9 +817,9 @@ impl super::TextNode {
                 .then(|| layout.text.ink(layout.color, layout.dark)),
             weight: layout.text.scene_weight(heading).into(),
             own_weight: layout.text.own_weight().into(),
-            alignment: layout.text.alignment(layout.direction),
+            alignment: layout.text.alignment(layout.direction()),
             direction: if layout.text.directed() {
-                layout.direction as u32 + 1
+                layout.direction() as u32 + 1
             } else {
                 0
             },
@@ -841,7 +855,7 @@ impl super::TextNode {
                     .properties
                     .string(StringProperty::ImageSource)
                     .is_some_and(|s| s.starts_with("symbol:")));
-        (l.relative || policy).then_some((l.relative, policy))
+        (l.relative() || policy).then_some((l.relative(), policy))
     }
 }
 
@@ -983,6 +997,16 @@ impl Turn<'_> {
             widths,
             outlets: outlets.into_iter().collect(),
         }
+    }
+
+    /// Whether this turn removes a mounted element with this ID.
+    pub fn unmounts(&self, id: &str) -> bool {
+        let reader = &self.session.scene.reader;
+        self.session.scratch.writes.iter().any(|write| {
+            matches!(write, crate::journal::Write::Remove(slot) if reader
+                .get(*slot)
+                .is_some_and(|n| n.properties.string_eq(StringProperty::Id, id)))
+        })
     }
 
     /// Resolve the first matching ID in document order before checking its role.

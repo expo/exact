@@ -1,6 +1,19 @@
 use super::verify;
 
 #[test]
+fn a_signed_update_host_needs_the_release_bridge_even_when_the_apk_never_reads_seq() {
+    let plan = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
+    let mut dex = [super::super::delivery::APPLICATION.to_owned()].into();
+    let symbol = "00000100 T Java_exact_android_ExactDelivery_bindRelease";
+    assert!(verify(&plan, false, &dex, symbol).is_err());
+    dex.insert("exact.android.ExactDelivery".to_owned());
+    assert!(verify(&plan, false, &dex, "").is_err());
+    verify(&plan, false, &dex, symbol).unwrap();
+    dex.clear();
+    assert!(verify(&plan, false, &dex, symbol).is_err());
+}
+
+#[test]
 fn a_screen_request_needs_both_sides_of_its_reader_only_when_selected() {
     for (request, class, method) in [
         ("wakelock=\"screen\"", "power.WakeNative", "takeDelta"),
@@ -71,7 +84,10 @@ fn only_apps_with_a_drawn_control_ship_its_drawing() {
             ("TogglesStubKt", false),
             ("SliderStubKt", false),
         ] {
-            let dex = [format!("exact.android.{class}")].into();
+            let mut dex = std::collections::HashSet::from([format!("exact.android.{class}")]);
+            // A control that is on or off ships the words for its state too.
+            let words = toggle || control.contains("radio");
+            dex.extend(words.then(|| "exact.android.StateWordsKt".to_owned()));
             let verdict = verify(&plan, false, &dex, "");
             assert_eq!(verdict.is_ok(), ships, "{control}, {class}: {verdict:?}");
         }
@@ -87,6 +103,8 @@ fn a_release_build_keeps_the_class_of_each_drawn_control() {
         "TogglesKt",
         "SliderKt",
         "SpinbuttonKt",
+        "StateWordsKt",
+        "DescriptionKt",
         "TimePickerKt",
     ] {
         let rule = format!("-keep class exact.android.{class}");
@@ -164,6 +182,7 @@ fn launch_facts_need_both_sides_for_time_or_installed_version() {
     for (reads, source) in [
         (false, "component App:\n  view:\n    text \"Hello\"\n"),
         (true, "component App:\n  resource wall = exactTime()\n  view:\n    text wall.timeZone\n"),
+        (true, "component App:\n  view:\n    time datetime=0 format=\"time-short\"\n"),
         (true, "type Build = { buildNumber: string }\ncomponent App:\n  resource release = exactDelivery() as shape Build\n  view:\n    text release.buildNumber\n"),
     ] {
         let plan = contract::compile(source).unwrap();
@@ -358,6 +377,31 @@ fn seeded_motion_bridge_matches_the_viewport_fields() {
 }
 
 #[test]
+fn corner_bridge_must_match_a_style_that_reads_the_display() {
+    let dex = ["exact.android.CornerNative".to_owned()].into();
+    let symbol = "00000100 T Java_exact_android_CornerNative_set";
+    for (style, required) in [
+        ("border-radius=8", false),
+        // The name as the text of an app reads nothing.
+        (r#"aria-label="env(-exact-display-corner-radius)""#, false),
+        (
+            r#"border-radius="max(8px, env(-exact-display-corner-radius, 0px))""#,
+            true,
+        ),
+        (r#"padding="env(-exact-display-corner-radius, 0px)""#, true),
+    ] {
+        let source =
+            format!("component App:\n  view:\n    column {style}:\n      text \"Hello\"\n");
+        let plan = contract::compile(&source).unwrap();
+        let empty = Default::default();
+        assert_eq!(verify(&plan, false, &empty, "").is_ok(), !required);
+        assert_eq!(verify(&plan, false, &dex, symbol).is_ok(), required);
+        assert!(verify(&plan, false, &dex, "").is_err());
+        assert!(verify(&plan, false, &empty, symbol).is_err());
+    }
+}
+
+#[test]
 fn app_scheme_bridge_must_match_the_set_scheme_command() {
     // Other host commands link their own bridge and none of this one.
     for (body, required, own) in [
@@ -391,5 +435,32 @@ fn app_scheme_bridge_must_match_the_set_scheme_command() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn html_keeps_only_the_two_clipboard_methods_that_the_app_calls() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/packages/clipboard/tests/sensitive/app.contract");
+    let plan = contract::compile_path_for_build(&path, Default::default(), Some("android"))
+        .unwrap()
+        .compiled
+        .0
+        .unwrap()
+        .0;
+    let class = "exact.modules.exact_clipboard.ExactClipboardSanitizer";
+    let methods = "Java_exact_modules_exact_1clipboard_ExactClipboardSanitizer";
+    let classes = [class.to_owned()].into_iter().collect();
+    let html = format!("00000100 T {methods}_sanitizeHtml");
+    let both = format!("{html}\n00000110 T {methods}_plainText");
+    verify(&plan, false, &classes, &both).unwrap();
+    assert!(verify(&plan, false, &classes, &html).is_err());
+    assert!(verify(&plan, false, &Default::default(), &both).is_err());
+    for extra in [
+        format!("{methods}_sanitizePng"),
+        "exact_clipboard_buffer_free".into(),
+    ] {
+        let symbols = format!("{both}\n00000120 T {extra}");
+        assert!(verify(&plan, false, &classes, &symbols).is_err());
     }
 }

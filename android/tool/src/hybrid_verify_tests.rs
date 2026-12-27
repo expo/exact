@@ -196,6 +196,7 @@ fn hybrid_verify_accepts_plain_and_asset_backed_world_apks() {
         manifest: None,
         package: "com.exact.hello".into(),
         world: None,
+        surfaces: false,
         min_sdk: 29,
         allow_cleartext: false,
     };
@@ -318,11 +319,11 @@ fn hybrid_verify_package_override_preserves_the_declared_world_and_minimum() {
     assert_eq!(exp_override.package, "com.custom.plant_demo");
     assert_eq!(exp_override.world, exp.world);
 
-    manifest["host"]["android"]["minSdkVersion"] = 33.into();
-    assert_eq!(resolve(&manifest, None).unwrap().min_sdk, 33);
-    for bad in [30, 34] {
-        manifest["host"]["android"]["minSdkVersion"] = bad.into();
-        assert!(resolve(&manifest, None).unwrap_err().contains("33"));
+    manifest["host"]["android"]["minSdkVersion"] = 29.into();
+    assert!(resolve(&manifest, None).unwrap_err().contains("30"));
+    for api in [30, 33, 34] {
+        manifest["host"]["android"]["minSdkVersion"] = api.into();
+        assert_eq!(resolve(&manifest, None).unwrap().min_sdk, api);
     }
     manifest["host"]["android"]["minSdkVersion"] = 30.into();
     manifest.as_object_mut().unwrap().remove("worlds");
@@ -364,6 +365,7 @@ fn seeded_hybrid_verify_refuses_every_packaging_p9_and_release_violation() {
         manifest: None,
         package: "com.exact.hello".into(),
         world: None,
+        surfaces: false,
         min_sdk: 29,
         allow_cleartext: false,
     };
@@ -828,5 +830,8 @@ fn hybrid_entry_diagnostics() {
 
 #[path = "hybrid_verify/bundled_tests.rs"]
 mod bundled_tests;
+#[path = "hybrid_verify/rtl_tests.rs"]
+mod rtl_tests;
+
 #[path = "hybrid_verify/playback_tests.rs"]
 mod playback_tests;

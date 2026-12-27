@@ -727,6 +727,7 @@ final class ScrollReports {
   func cancel() { cancelled = true }
 }
 final class FieldComposition {}
+struct LeavingField {}
 struct TextAreaSelections {}
 typealias TextInputView = UITextField
 extension UITextField {
@@ -766,6 +767,7 @@ extension SessionView: UINavigationControllerDelegate, UITextFieldDelegate {
   func detachAllGestureBridges() {}
   func disposeSplitHost() {}
   func retireField(_ id: UInt32, _ field: UITextField) {}
+  func endLeavingField() { leavingField = nil }
   func installField(_ field: UITextField, inPrompt: Bool = false) {}
   func fieldFace(_ id: UInt32) {}
   func updateHover(_ view: UIView, _ node: ExactSceneNode) {}
@@ -803,6 +805,7 @@ struct DisposeMain {
     view.fieldValues[2] = "orphan"
     view.dirtyFields[2] = ("orphan", .input)
     view.composingFields[2] = FieldComposition()
+    view.leavingField = LeavingField()
     view.entryByNode[1] = ExactSceneEntry(node: 1, visit: 1, outlet: 1)
     view.orderIndex = [ObjectIdentifier(view): [ObjectIdentifier(field): 0]]
     view.orderKeeps = [ObjectIdentifier(view): [ObjectIdentifier(field)]]
@@ -819,6 +822,7 @@ struct DisposeMain {
     check(view.radioGroups.disposed, "dispose must release radio groups")
     check(nav.delegate == nil, "dispose must clear nav.delegate")
     check(field.delegate == nil, "dispose must clear field.delegate")
+    check(view.leavingField == nil, "dispose must let a field go that waits to leave")
     check(view.windowHost == nil, "dispose must clear windowHost")
     check(view.entryByNode.isEmpty, "dispose must clear entryByNode")
     check(view.orderIndex == nil && view.orderKeeps.isEmpty, "dispose must clear orderIndex/orderKeeps")
@@ -1349,6 +1353,8 @@ fn video_reports_what_its_player_does() {
 
 #[path = "wave1_host_fixes/scroll_position.rs"]
 mod scroll_position;
+#[path = "wave1_host_fixes/video_part.rs"]
+mod video_part;
 
 fn check_gesture_probe(source: &str, probe: &str, success: &str) {
     let scroll = include_str!("../../swift/GestureScroll.swift");

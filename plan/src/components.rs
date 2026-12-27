@@ -8,6 +8,7 @@ use super::{
 };
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::{vec, vec::Vec};
+use exact_sort::SmallSort;
 
 const EMPTY_REGION: u32 = u32::MAX;
 
@@ -36,7 +37,7 @@ impl RegionMap {
         if let Self::Sparse(pairs) = &mut self {
             // Keep the last owner of a repeated region, as the dense map does.
             pairs.reverse();
-            pairs.sort_by_key(|&(k, _)| k);
+            pairs.small_sort_by_key(|&(k, _)| k);
             pairs.dedup_by_key(|pair| pair.0);
         }
         self
@@ -257,6 +258,15 @@ impl Plan {
             .iter()
             .filter(|h| h.event == super::EventKind::Input);
         self.takes_record(inputs, 1, |id| self.reads_field(id, |field| field == 8))
+    }
+
+    /// Whether a focus handler uses `relatedTarget` or `within`, or forwards the whole record.
+    pub fn reads_focus_pairs(&self) -> bool {
+        use super::EventKind::{Blur, Focus, Focusin, Focusout};
+        let focus = |h: &&super::HandlersRow| matches!(h.event, Focus | Blur | Focusin | Focusout);
+        self.takes_record(self.handlers.iter().filter(focus), 0, |id| {
+            self.reads_field(id, |field| field >= 1)
+        })
     }
 
     /// Whether the host needs to project recognized taps into local coordinates.

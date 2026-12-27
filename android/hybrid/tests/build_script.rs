@@ -635,6 +635,9 @@ test "$kotlin_stdlib" = "$pinned/lib/kotlin-stdlib.jar"
 KOTLIN_STDLIB="$studio/lib/kotlin-stdlib.jar"
 select_kotlin
 test "$kotlin_stdlib" = "$KOTLIN_STDLIB"
+KOTLIN_STDLIB="$root/absent.jar"
+refused select_kotlin "KOTLIN_STDLIB names no file: $root/absent.jar"
+KOTLIN_STDLIB="$studio/lib/kotlin-stdlib.jar"
 
 cache="$HOME/.gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin"
 compiler=kotlin-compiler-embeddable
@@ -755,6 +758,7 @@ has_pan=0
 has_route_sheets=0
 has_native_views=0
 has_local_calls=0
+has_clipboard_html=0
 has_color_scheme=0
 has_accent_color=0
 has_head=0
@@ -783,6 +787,7 @@ has_hover_look=0
 has_atoms=0
 has_atom_press=0
 has_field_decorations=0
+has_video_poster=0
 has_scene_admission=0
 material_sp=0
 has_tier2=0
@@ -1015,6 +1020,12 @@ echo "$f"
             "has_scroll_drags",
             "scroll/ScrollDrags.kt",
         ),
+        ("SwipeRowsStub.kt", "has_swipe_rows", "scroll/SwipeRows.kt"),
+        (
+            "PointerInputStub.kt",
+            "has_pointer_events",
+            "press/PointerInput.kt",
+        ),
         (
             "TileReorderStub.kt",
             "has_tile_reorder",
@@ -1031,9 +1042,19 @@ echo "$f"
             "scroll/PullRefresh.kt",
         ),
         (
+            "ScrollZoomStub.kt",
+            "has_scroll_zoom",
+            "scroll/ScrollZoom.kt",
+        ),
+        (
             "KeySurfaceStub.kt",
             "has_key_routes",
             "keyboard/KeySurface.kt",
+        ),
+        (
+            "FocusPairsStub.kt",
+            "has_focus_pairs",
+            "fields/FocusPairs.kt",
         ),
         (
             "ShortcutsStub.kt",
@@ -1204,8 +1225,10 @@ printf '%s' "$rustflags""#
         "--has-toggles",
         "--has-slider",
         "--has-pull-refresh",
+        "--has-scroll-zoom",
         "--has-own-spinbutton",
         "--has-text-selection",
+        "--has-text-groups",
         "--has-resize",
         "",
     ]
@@ -1222,8 +1245,10 @@ printf '%s' "$rustflags""#
             "--cfg exact_android_toggles --cfg exact_control_label ",
             "--cfg exact_android_slider --cfg exact_slider_text ",
             "--cfg exact_pull_refresh ",
+            "--cfg exact_scroll_zoom ",
             "--cfg exact_own_spinbutton --cfg exact_slider_text ",
             "--cfg exact_android_selection ",
+            "--cfg exact_android_groups ",
             "--cfg exact_geometry_observers ",
             ""
         ]
@@ -1394,7 +1419,7 @@ fn only_a_development_host_has_features_that_the_plan_does_not_use() {
         .unwrap();
     let probe = format!(
         r#"set -eu
-all_features=$1 profile=$2 tier=$3 root=$4 installed=0 world_game= export_kit=
+all_features=$1 profile=$2 tier=$3 root=$4 installed=0 drawn= export_kit=
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 app_dir='app with spaces'

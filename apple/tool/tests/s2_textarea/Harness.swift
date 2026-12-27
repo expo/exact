@@ -149,10 +149,20 @@ final class TestWindow: UIWindow {
   override var isKeyWindow: Bool { true }
 }
 
+private protocol ReloadCounting: TextInputView {
+  var reloads: Int { get }
+}
+
 // This probe runs without UIApplication to dispatch target actions.
-private final class ReplyField: UITextField {
+private final class ReplyField: UITextField, ReloadCounting {
   var forwardEdits = false
   var onFocus: (() -> Void)?
+  var reloads = 0
+
+  override func reloadInputViews() {
+    reloads += 1
+    super.reloadInputViews()
+  }
 
   override func becomeFirstResponder() -> Bool {
     guard super.becomeFirstResponder() else { return false }
@@ -181,6 +191,17 @@ private final class ReplyField: UITextField {
   }
 }
 
+private final class ReplyArea: SceneTextArea, ReloadCounting {
+  var reloads = 0
+
+  override func reloadInputViews() {
+    reloads += 1
+    super.reloadInputViews()
+  }
+}
+
+@MainActor func nativeSearchField(_ view: UIView?) -> Bool { false }
+
 final class SessionView: UIView {
   var session: UnsafeMutableRawPointer? { Unmanaged.passUnretained(self).toOpaque() }
   var commands: (words: [(UInt32, UInt32)], receipt: ExactSceneAcknowledgement?)?
@@ -207,6 +228,8 @@ final class SessionView: UIView {
   var typographyCache: AnyObject?
   var snapshot: Snapshot? = Snapshot()
   var views: [UInt32: UIView] = [:]
+  let publication = (sequence: UInt64(2), unapplied: false)
+  var leavingField: LeavingField?
   var fieldValues: [UInt32: String] = [:]
   enum FieldUpdate { case input, assignment, composition }
   var dirtyFields: [UInt32: (text: String?, source: FieldUpdate)] = [:]
@@ -228,7 +251,6 @@ final class SessionView: UIView {
   func listensToFieldEdits() -> Bool { listenEdits }
   func refuse(_ msg: String) {}
   func rememberFloatingSearch(_ field: UITextField) {}
-  func nativeSearchField(_ view: UIView?) -> Bool { false }
   func preserveSearchFont(_ field: UITextField, _ scene: Snapshot, _ id: UInt32) -> Bool { false }
   func sessionError() -> String { "err" }
   func runPosted(shown: Bool = false) {
@@ -330,12 +352,55 @@ struct TextAreaProbeMain {
     }
   }
 
+  private static func checkLeavingField(_ host: SessionView, _ window: UIWindow) {
+    host.snapshot?.hints[1]?.max_length_plus_one = 4
+    defer { host.snapshot?.hints[1]?.max_length_plus_one = 0 }
+    for whole in [true, false] {
+      let field = UITextField(frame: host.bounds)
+      field.tag = 1
+      host.installField(field)
+      field.text = "old value"
+      host.addSubview(field)
+      host.views[1] = field
+      check(field.becomeFirstResponder(), "could not focus the outgoing field")
+      holdLeavingField(host, false, [1], [])
+      check(keepsLeavingField(host, field), "replacement detached the first responder")
+      let replacement = UITextField(frame: host.bounds)
+      replacement.tag = 1
+      replacement.text = "new"
+      host.views[1] = replacement
+      host.addSubview(replacement)
+      check(field.alpha == 0 && field.accessibilityElementsHidden, "old field is still visible")
+      check(
+        field.delegate == nil && !field.allTargets.contains(host)
+          && field.hitTest(.zero, with: nil) == nil, "held field still accepts edits")
+      check(host.focusIsFree(in: window), "old generation blocked autofocus")
+      settleLeavingField(host, through: 1, next: true)
+      settleLeavingField(host, through: 2, next: true)
+      check(field.isFirstResponder, "lost focus before the following revision")
+      if whole {
+        holdLeavingField(host, true, [], [])
+      } else {
+        settleLeavingField(host, through: 3, next: true)
+      }
+      check(field.window == nil && host.leavingField == nil, "old generation stayed mounted")
+      check(
+        field.text == "old value" && replacement.text == "new",
+        "resignation applied the successor’s limit")
+      check(replacement.window === window, "removed the new generation")
+      host.views[1] = nil
+      replacement.removeFromSuperview()
+    }
+  }
+
   static func main() {
     let window = TestWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
     let host = SessionView(frame: window.bounds)
     window.addSubview(host)
     window.makeKeyAndVisible()
     window.layoutIfNeeded()
+    checkLeavingField(host, window)
+    checkInputMode(window)
     let s = host.snapshot!
 
     // Stand in for a trait owned by UIKit. An empty scene update must leave it in place.
@@ -1265,6 +1330,50 @@ struct TextAreaProbeMain {
       }
     }
     s.hints[id] = ordinary
+  }
+
+  private static func checkInputMode(_ window: UIWindow) {
+    let host = SessionView(frame: window.bounds)
+    window.addSubview(host)
+    defer { host.removeFromSuperview() }
+    let s = host.snapshot!
+    let frame = CGRect(x: 16, y: 20, width: 300, height: 44)
+    let line = ReplyField(frame: frame)
+    line.forwardEdits = true
+    let area = ReplyArea(frame: frame)
+    host.installField(line)
+    host.installTextArea(area)
+    for input: ReloadCounting in [line, area] {
+      let name = input === line ? "input" : "textarea"
+      let id: UInt32 = input === line ? 1 : 2
+      input.tag = Int(id)
+      host.views[id] = input
+      host.addSubview(input)
+      let flags =
+        SceneFlag.editable | SceneFlag.fieldInput
+        | (input === line ? SceneFlag.fieldSubmit : SceneFlag.fieldMultiline)
+      s.nodes[id] = ExactSceneNode(node: id, generation: 1, flags: flags)
+      s.texts[id] = "ab"
+      host.fieldFace(id)
+      check(input.becomeFirstResponder(), "\(name) did not focus for inputmode")
+      let caret = NSRange(location: 1, length: 0)
+      input.selectedTextRange = input.textInputRange(caret)
+      for keyboard: UInt32 in [1, 0] {
+        let before = input.reloads
+        s.hints[id]!.keyboard = keyboard
+        host.fieldFace(id)
+        let view = input.inputView
+        check((view != nil) == (keyboard == 1), "\(name) installed the wrong input view")
+        check(input.reloads == before + 1, "\(name) missed the switch to keyboard \(keyboard)")
+        host.fieldFace(id)
+        check(
+          input.reloads == before + 1 && input.inputView === view,
+          "\(name) refreshed an unchanged keyboard")
+        check(input.isFirstResponder && input.textInputSelection == caret, "\(name) lost its caret")
+        check(input.textInputText == "ab" && host.posts.isEmpty, "\(name) edited or submitted")
+      }
+      input.removeFromSuperview()
+    }
   }
 
   private static func checkControlledReply(

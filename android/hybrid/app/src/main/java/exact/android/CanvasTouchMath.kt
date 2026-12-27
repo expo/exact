@@ -92,7 +92,8 @@ internal inline fun MotionEvent.dispatchCancel(dispatch: (MotionEvent) -> Unit) 
 
 abstract class CanvasTouchOrigin internal constructor() {
     private var left = 0f
-    private var top = 0f
+    internal var top = 0f
+        private set
 
     // Use the canvas origin at touch-down even when a resizing sheet moves its window.
     internal fun rememberTouchOrigin(event: MotionEvent) {
@@ -283,6 +284,14 @@ internal fun SceneState.isWithin(id: Int, ancestor: Int): Boolean {
     return parent != 0 && parent == ancestor
 }
 
+/** Only a canvas with video needs to track which pictures its stretched rows drew. */
+internal class VideoPaint(
+    val inRow: (SceneNode, Canvas, Float, Float) -> Unit,
+    val endFrame: () -> Unit,
+    /** A null canvas asks whether this video has its own mask. */
+    val stacked: ((SceneNode, Canvas?, Float, Float) -> Boolean)?,
+)
+
 internal class ScrollEdges(context: Context) {
     val top = EdgeEffect(context)
     val bottom = EdgeEffect(context)
@@ -290,7 +299,7 @@ internal class ScrollEdges(context: Context) {
     val right = EdgeEffect(context)
     val active get() = !top.isFinished || !bottom.isFinished || !left.isFinished || !right.isFinished
 
-    /** Each tells whether a scroller shows a view that must stay behind the canvas, such as a video. */
+    /** Each tells whether a scroller shows a view that must stay behind the canvas, such as an iframe. */
     var behind: List<(Int) -> Boolean> = emptyList()
 
     /**
@@ -687,10 +696,17 @@ internal class CanvasScrollReports(
         if (SNAP_CHANGES) snaps?.rested()
         val rested = moved.mapNotNull { scene.nodes[it.id]?.takeIf(it::matches) }
         moved.clear()
-        for (node in rested) {
-            onEnd(node, "${node.reportOffset}/${if (node.reportsScrollX) node.maxScrollX else node.maxScrollY}")
-        }
+        rested.forEach(::sendEnd)
     }
+
+    /** A row that closes by itself owes its end apart from the scroller that the finger moves. */
+    fun slid(node: SceneNode, rested: Boolean) {
+        moved.removeAll { it.matches(node) }
+        if (rested && node.reportsScrollEnd) sendEnd(node)
+    }
+
+    private fun sendEnd(node: SceneNode) =
+        onEnd(node, "${node.reportOffset}/${if (node.reportsScrollX) node.maxScrollX else node.maxScrollY}")
 
     fun discardAuthored(root: Int = 0, captured: Int = 0) {
         fun lost(owner: ScrollOwner) = scene.nodes[owner.id]?.let {

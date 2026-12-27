@@ -19,6 +19,8 @@
 | `1009/loss-redraws` | After a device loss `device` runs again and the picture is the same (D3). | `cargo test --manifest-path game/Cargo.toml -p exact-apple-world --test metal_surface` | holds |
 | `1009/canvases-apart` | Canvases of one name each get their own arguments and send their own messages, removing one leaves the others, and a fifth is refused by name (D18, D19). | `cargo test -p exact-macos --test surface_panes` | holds |
 | `1009/cells-upload-changes` | A grid uploads its changed rows and no others (D12). | `cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-cells --test grid` | holds |
+| `1009/visible-rows` | A grid sends only the visible text to an active reader, at most once a second, including the last change before rest (D15). | `cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-cells --test grid` | holds |
+| `1009/touch-rows` | On iOS each visible row is an element that stays the same when its text changes, and the rows with the cursor or the selection are marked (D15). | `cargo test --manifest-path game/Cargo.toml -p exact-apple-world --test touch_rows` | holds |
 | `1009/cells-keep-their-glyphs` | No cell shows the glyph of another, however many characters pass (D13). | `cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-cells --test grid` | holds |
 | `1009/glyphs-by-name` | A surface draws in the font that it names: the system's monospaced one, whose ASCII characters are all as wide as its metrics say, or one that the Contract declares (D11). | `cargo test --manifest-path game/Cargo.toml -p exact-game-os-text apple_glyphs` | holds |
 | `1009/linux-canvas` | On Linux a surface draws in the size and place of its canvas, hears the wheel, a press, a key and a message, and answers through `message=` and `error=`. In ten seconds at rest it draws nothing and the window gets no picture (D3, D16). | `xvfb-run -a dbus-run-session -- python3 host/linux/trials/gtk/surface_test.py "$EXACT"` | holds |
@@ -40,8 +42,9 @@ names the type for each canvas surface: `"surfaces": { "meter": "meter_view::Met
 
 **D2. A host mounts it as a `World`.** The adapter `game/surface` implements the interface that a
 game's world has, so `game/mount` paces, sleeps, recovers and presents for both. A second mount
-would repeat the hardest code (P11). `surfaces` and `worlds` share one generated table, and an
-app can have both. The adapter links no game session.
+would repeat the hardest code (P11). `surfaces` and `worlds` share one generated table on iOS and
+macOS, and an app can have both there. The adapter links no game session. `toolchain/surfaces` reads
+`app.json`, checks the canvases and bakes the shaders for every host, as Metal or as SPIR-V.
 
 **D3. Each method has one time to run.**
 
@@ -109,9 +112,17 @@ each contact that is down.
 A gesture that starts on the canvas is the surface's, also inside a page that scrolls.
 `touch-action` leaves a direction to the page: `pan-y` the scrolls up and down, `auto` all of them.
 
-**D15. A screen reader meets one element.** Its name is the canvas's `aria-label`, and its value is the
-newest text of `cx.describe`. On iOS a canvas with elements inside it gives those instead, because an
-element hides its children there.
+**D15. The canvas's accessible name is its `aria-label`.** A picture has one value, the newest text of
+`cx.describe`. On iOS a canvas with elements inside it gives those instead, because an element hides
+its children there.
+
+For a grid on iOS and macOS, VoiceOver or Switch Control starting or stopping wakes the surface.
+While either runs, `Grid::upload` describes the visible rows and the selection or cursor. It sends
+at most one update per second. If a change must wait, the grid asks for a frame at the deadline,
+so the last change arrives even if output stops. A reader that stops and starts again gets the
+rows at once. The text uses the same 65,536-byte limit as `cx.describe`. On iOS the canvas groups
+the lines for reading one by one. On macOS a single text element answers line and range queries in
+UTF-16 units.
 
 ## 3. Shaders
 
@@ -187,7 +198,8 @@ no gap between them.
 | iOS, macOS | Built. A view in the canvas's node, arguments, fingers, mouse, wheel, pinch, keys, focus, `postMessage`, `message=`, `error=`, `exactSurface`, the described text and glyphs. iOS gives no momentum after a scroll with a trackpad. |
 | Linux | Built for the GTK window (D16). As iOS and macOS, except that glyphs come from installed fonts alone and that one surface runs at a time. |
 | Web | Built. A worker for each canvas, with all of the above. The browser gives no phase and no momentum of a scroll, and no pinch of a trackpad in Safari. |
-| Android, Windows | `exact check` refuses `surfaces` by name |
+| Android | Built from API 30, the level that a game needs. The surface fills the window behind the page, which paints no ground of its own while the surface has a picture. It has arguments, `postMessage`, `message=`, `error=` and `exactSurface`, and no touches, keys, described text or glyphs yet: `cx.glyphs()` draws each cluster as a box. An app has `surfaces` or `worlds`, not both. |
+| Windows | `exact check` refuses `surfaces` by name |
 
 **D16. On Linux the surfaces are a library beside the app.** The window's program comes from the
 toolchain and cannot link the app's crate. `exact build linux` therefore compiles the crate and its

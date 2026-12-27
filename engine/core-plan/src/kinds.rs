@@ -5,6 +5,7 @@
 use crate::{sites, sites::BindingKey, vocab::PropId, Counts};
 use alloc::{format, string::String, vec::Vec};
 use exact_core::layout_seam::LayoutKind;
+use exact_core::SmallSort;
 use exact_plan::Plan;
 
 /// The keys of the census that an expression can add, and those that another check covers: a
@@ -58,7 +59,7 @@ pub fn kinds(plan: &Plan, used: &Counts) -> Vec<String> {
     if crate::inline_pills(plan) {
         kinds.push("layout.run-pill".into());
     }
-    kinds.sort_unstable();
+    kinds.small_sort();
     kinds.dedup();
     kinds
 }

@@ -178,6 +178,7 @@ pub(super) fn product_archive(
                 origin,
                 button_hints: hooks.button_hints,
                 access_options: hooks.access_options,
+                access_focus: hooks.access_focus,
                 press_detail: hooks.press_detail,
                 context_events: hooks.context_events,
                 popover_side: hooks.popover_side,
@@ -217,9 +218,9 @@ pub(super) fn command(
     let mut flags = Vec::new();
     let images = selected.list_selection && hooks.images;
     catalogue_flags(&mut flags, catalogue, images);
-    let supported = if selected.list_selection {
+    let supported = if selected.list_selection || selected.slider_limits {
         flags.contains(&"exact_native")
-    } else if hooks.press_detail || hooks.context_events {
+    } else if hooks.press_detail || hooks.context_events || hooks.access_focus {
         catalogue == "rust-native"
     } else if selected.system_spacing || selected.text_language {
         // A system gap counts on the line height of a text style, which only typography measures.
@@ -258,6 +259,9 @@ pub(super) fn command(
     if hooks.access_options {
         directory.as_mut_os_string().push("-access");
     }
+    if hooks.access_focus {
+        directory.as_mut_os_string().push("-access-focus");
+    }
     if images {
         directory.as_mut_os_string().push("-img");
     }
@@ -268,6 +272,9 @@ pub(super) fn command(
     }
     if selected.localized {
         directory.as_mut_os_string().push("-localized");
+    }
+    if selected.slider_limits {
+        directory.as_mut_os_string().push("-slider-limits");
     }
     if selected.text_language {
         directory.as_mut_os_string().push("-language");
@@ -297,8 +304,10 @@ pub(super) fn command(
         (hooks.context_events, "exact_context_events"),
         (hooks.button_hints, "exact_advisory"),
         (hooks.access_options, "exact_access_options"),
+        (hooks.access_focus, "exact_access_focus"),
         (selected.localized, "exact_localized"),
         (selected.text_language, "exact_text_language"),
+        (selected.slider_limits, "exact_slider_limits"),
         (selected.bundle_version, "exact_bundle_version"),
         (!selected.system_spacing, super::NO_SYSTEM_SPACING),
         (selected.list_selection, "exact_list_selection"),

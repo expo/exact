@@ -99,6 +99,34 @@ fn the_other_names_of_a_button_follow_its_description() {
     }
 }
 
+#[cfg(exact_access_options)]
+#[test]
+fn the_value_of_a_button_leaves_its_name_alone() {
+    let plan = contract::compile(include_str!(
+        "../../../../apple/tool/tests/accessibility/button-value.contract"
+    ))
+    .unwrap();
+    let (mut engine, mut scene, nodes) = mount(plan, &["edit", "meaning", "next"]);
+    for (value, meaning) in [("せい", "raw"), ("なま, 100%", ""), ("", "")] {
+        let row = |node| {
+            let row = scene.row::<exact_scene::AdvisoryTitle>(node);
+            row.map(|r| r.1.to_string())
+        };
+        // An empty value keeps its part, so that a host drops the last one.
+        assert_eq!(row(nodes[0]), Some(format!("\u{1}\u{1}\u{1}{value}")));
+        assert_eq!(row(nodes[1]), Some(format!("\u{1}\u{1}\u{1}{meaning}")));
+        assert_eq!(row(nodes[2]), None);
+        let label = scene.row::<exact_scene::Label>(nodes[0]);
+        assert_eq!(label.unwrap().1, "Edit reading for 生");
+        if !value.is_empty() {
+            let press = Event::Press { node: nodes[0] };
+            assert_eq!(engine.post(press), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+            apply_next(&mut engine, &mut scene);
+        }
+    }
+}
+
 #[cfg(all(exact_access_options, not(exact_host_appkit)))]
 #[test]
 fn the_start_of_a_touch_follows_the_page() {
@@ -167,6 +195,78 @@ fn a_stepper_moves_by_whole_steps_and_stops_at_the_last() {
         assert_eq!(scene.row::<Text>(deck.node).unwrap().1, spoken);
     }
     assert_eq!(scene.row::<Text>(ids[1]).unwrap().1, "15 30 ");
+}
+
+#[cfg(exact_access_focus)]
+#[test]
+fn a_group_hears_when_voiceover_comes_and_goes() {
+    let plan = contract::compile(include_str!(
+        "../../../../apple/tool/tests/accessibility/access-focus.contract"
+    ))
+    .unwrap();
+    let names = ["previous", "next", "page", "article", "note", "log"];
+    let (mut engine, mut scene, ids) = mount(plan, &names);
+    let node = |scene: &Snapshot, name: &str| {
+        let at = names.iter().position(|n| *n == name).unwrap();
+        scene.item(ids[at]).map(|item| item.node)
+    };
+    let previous = node(&scene, "previous").unwrap();
+    let visit = |target, value: &str| Event::Native {
+        target,
+        kind: NativeEvent::AccessibilityFocus,
+        request: 0,
+        value: value.into(),
+    };
+    let mut heard = String::new();
+    for (place, change) in [
+        ("previous", "reader+ bar+ "),
+        ("next", ""),
+        ("page", ""),
+        ("article", "bar- "),
+        ("next", "bar+ "),
+        ("note", "bar- reader- "),
+        ("previous", "reader+ bar+ "),
+        // VoiceOver stopped.
+        ("", "bar- reader- "),
+    ] {
+        let on = node(&scene, if place.is_empty() { "log" } else { place }).unwrap();
+        let revision = scene.header.revision;
+        let target = Target::new(revision, on.node, on.generation);
+        let event = visit(target, if place.is_empty() { "none" } else { "" });
+        assert_eq!(engine.post(event), Verdict::Queued);
+        engine.run();
+        apply_next(&mut engine, &mut scene);
+        if change.is_empty() {
+            assert_eq!(scene.header.revision, revision);
+        }
+        heard.push_str(change);
+        assert_eq!(
+            scene.row::<exact_scene::Text>(ids[5]).unwrap().1,
+            heard,
+            "{place}"
+        );
+    }
+    // A listener that left the page hears nothing more, and the one around it still does.
+    let target = Target::new(scene.header.revision, previous.node, previous.generation);
+    assert_eq!(engine.post(visit(target, "")), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    apply_next(&mut engine, &mut scene);
+    assert_eq!(
+        engine.post(Event::Press {
+            node: previous.node
+        }),
+        Verdict::Queued
+    );
+    assert_eq!(engine.run(), Verdict::Accepted);
+    apply_next(&mut engine, &mut scene);
+    assert!(node(&scene, "previous").is_none());
+    // A stop report may still name the removed button as its carrier.
+    let target = Target::new(scene.header.revision, previous.node, previous.generation);
+    assert_eq!(engine.post(visit(target, "none")), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    apply_next(&mut engine, &mut scene);
+    heard.push_str("reader+ bar+ reader- ");
+    assert_eq!(scene.row::<exact_scene::Text>(ids[5]).unwrap().1, heard);
 }
 
 /// A host has no native control to read the number of a spinbutton that the app draws.
@@ -307,4 +407,202 @@ fn slider_value_text_follows_the_page_and_clears_without_moving_the_thumb() {
         assert_eq!(text, expected);
         assert_eq!(scene.row::<FormControl>(page.node).unwrap().0.value, 3.);
     }
+}
+
+#[cfg(exact_access_focus)]
+#[test]
+fn a_refused_focus_change_retries_only_the_listeners_still_waiting() {
+    let plan = contract::compile(
+        r#"component App:
+  state n = 0.5
+  state log = ""
+  action toggle:
+    n = n == 1 ? 0.5 : 1
+  action visit(place: string, within: bool):
+    log = `${log}${place}${within ? "+" : "-"}`
+  view:
+    column:
+      column accessibilityfocuschange=visit("outer"):
+        button "Toggle" press=toggle testId="inside" accessibilityfocuschange=visit(range(n).join(","))
+      text log testId="outside"
+"#,
+    ).unwrap();
+    let (mut engine, mut scene, ids) = mount(plan, &["inside", "outside"]);
+    for (at, verdict, heard) in [
+        (0, Verdict::CommitRefused, "outer+"),
+        (0, Verdict::Accepted, "outer+0+"),
+        (1, Verdict::CommitRefused, "outer+0+"),
+        (1, Verdict::Accepted, "outer+0+0-outer-"),
+    ] {
+        let node = scene.item(ids[at]).unwrap().node;
+        assert_eq!(
+            engine.post(Event::Native {
+                target: Target::new(scene.header.revision, node.node, node.generation),
+                kind: NativeEvent::AccessibilityFocus,
+                request: 0,
+                value: "".into(),
+            }),
+            Verdict::Queued
+        );
+        assert_eq!(engine.run(), verdict);
+        apply_next(&mut engine, &mut scene);
+        assert_eq!(scene.row::<exact_scene::Text>(ids[1]).unwrap().1, heard);
+        if at == 0 || verdict == Verdict::CommitRefused {
+            assert_eq!(engine.post(Event::Press { node: ids[0] }), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+            apply_next(&mut engine, &mut scene);
+        }
+    }
+}
+
+#[cfg(exact_access_focus)]
+#[test]
+fn a_sibling_fence_forgets_the_accessibility_cursor() {
+    let plan = contract::compile(include_str!(
+        "../../../../apple/tool/tests/accessibility/access-focus.contract"
+    ))
+    .unwrap();
+    let app = exact_core_engine::ExactApp::new(plan.clone());
+    let (mut engine, mut scene, ids) = mount(plan, &["article", "log"]);
+    engine.attach_app(app.clone(), false, || {});
+    for count in 1..=2 {
+        let on = scene.item(ids[0]).unwrap().node;
+        let event = Event::Native {
+            target: Target::new(scene.header.revision, on.node, on.generation),
+            kind: NativeEvent::AccessibilityFocus,
+            request: 0,
+            value: "".into(),
+        };
+        assert_eq!(engine.post(event), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        apply_next(&mut engine, &mut scene);
+        assert_eq!(
+            scene.row::<exact_scene::Text>(ids[1]).unwrap().1,
+            "reader+ ".repeat(count)
+        );
+        if count == 1 {
+            app.broadcast_fence(0, "/".into());
+            assert!(engine.sync_auth_fence());
+            apply_next(&mut engine, &mut scene);
+        }
+    }
+}
+
+#[test]
+fn slider_appearance_changes_without_moving_the_playhead() {
+    use exact_scene::FormControl;
+    let plan = contract::compile(
+        r#"component Player:
+  state seconds = 30
+  state compact = false
+  action toggle:
+    compact = !compact
+  view:
+    column:
+      input type="range" max=120 bind=seconds aria-label="Playback" testId="seek" appearance=(compact ? "-exact-thumbless" : "auto")
+      Seek(look=(compact ? some("-exact-thumbless") : none))
+      button "Toggle" press=toggle testId="toggle"
+component Seek(look: string?):
+  view:
+    input type="range" max=120 value=30 aria-label="Preview" testId="preview" appearance=(look ?? "auto")
+"#,
+    )
+    .unwrap();
+    let (mut engine, mut scene, ids) = mount(plan, &["seek", "toggle", "preview"]);
+    let plain = scene.row::<FormControl>(ids[0]).unwrap().0;
+    assert_eq!((plain.flags, plain.value), (4, 30.));
+    for flags in [4 | (1 << 3), 4] {
+        assert_eq!(engine.post(Event::Press { node: ids[1] }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        apply_next(&mut engine, &mut scene);
+        let row = scene.row::<FormControl>(ids[0]).unwrap().0;
+        let preview = scene.row::<FormControl>(ids[2]).unwrap().0;
+        assert_eq!((preview.flags, preview.value), (flags, 30.));
+        assert_eq!(
+            (row.flags, row.value, row.max, row.step),
+            (flags, 30., 120., 1.)
+        );
+    }
+}
+
+#[test]
+fn slider_limits_follow_downloads_and_snap_inward_on_the_original_grid() {
+    use exact_scene::{FormControl, SliderLimits};
+    let plan = contract::compile(
+        r#"component Player:
+  state position = 120
+  state available = 183
+  action extend:
+    available = 240
+  view:
+    column:
+      input type="range" min=0 max=600 step=5 bind=position -exact-enabled-min=12 -exact-enabled-max=available aria-label="Position" testId="position"
+      button "Extend" press=extend testId="extend"
+"#,
+    )
+    .unwrap();
+    let (mut engine, mut scene, ids) = mount(plan, &["position", "extend"]);
+    let slider = scene.item(ids[0]).unwrap().node;
+    let check = |scene: &Snapshot, value, available| {
+        let track = scene.row::<FormControl>(slider.node).unwrap().0;
+        let limits = scene.row::<SliderLimits>(slider.node).unwrap().0;
+        assert_eq!((track.min, track.max, track.value), (0., 600., value));
+        assert_eq!((limits.min, limits.max), (15., available));
+    };
+    check(&scene, 120., 180.);
+    assert_eq!(engine.post(Event::Press { node: ids[1] }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    apply_next(&mut engine, &mut scene);
+    check(&scene, 120., 240.);
+    for (sent, kept) in [("500", 240.), ("0", 15.)] {
+        let event = Event::Native {
+            target: Target::new(scene.header.revision, slider.node, slider.generation),
+            kind: NativeEvent::ControlInput,
+            request: 0,
+            value: sent.into(),
+        };
+        assert_eq!(engine.post(event), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        apply_next(&mut engine, &mut scene);
+        check(&scene, kept, 240.);
+    }
+}
+
+#[test]
+fn slider_drops_input_when_no_step_is_available() {
+    use exact_scene::SliderLimits;
+    for bounds in [
+        "min=0 max=600 step=5 -exact-enabled-min=11 -exact-enabled-max=14",
+        "min=0 max=600 step=\"any\" -exact-enabled-min=14 -exact-enabled-max=11",
+        "min=120 max=120 step=5 -exact-enabled-max=110",
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component Player:
+  state position = 120
+  view:
+    input type="range" {bounds} bind=position aria-label="Position" testId="position"
+"#
+        ))
+        .unwrap();
+        let (mut engine, scene, ids) = mount(plan, &["position"]);
+        let slider = scene.item(ids[0]).unwrap().node;
+        let limits = scene.row::<SliderLimits>(slider.node).unwrap().0;
+        assert!(limits.min > limits.max);
+        let event = Event::Native {
+            target: Target::new(scene.header.revision, slider.node, slider.generation),
+            kind: NativeEvent::ControlInput,
+            request: 0,
+            value: "500".into(),
+        };
+        assert_eq!(engine.post(event), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Dropped);
+        assert!(engine.take_revision().unwrap().is_none());
+    }
+}
+
+#[test]
+fn slider_limits_reject_nonfinite_endpoints() {
+    use exact_scene::{Side, SliderLimits};
+    assert!(SliderLimits::new(1, f32::NAN, 5.).validate().is_err());
+    assert!(SliderLimits::new(1, 0., f32::INFINITY).validate().is_err());
 }

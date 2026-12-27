@@ -152,6 +152,19 @@ class ExactTicket internal constructor(onStop: () -> Unit) {
 /** Frame tick delivered to [ExactModuleContext.frames]. */
 data class ExactFrameTick(val now: Double, val dt: Double)
 
+/** The person refused a permission. The app reads the code `PermissionDenied`. [message] stays private. */
+class ExactPermissionDenied(message: String) : SecurityException(message)
+
+/**
+ * A failure that the app can tell from others. The app reads [code], which is 1 to 64 printable ASCII
+ * characters without a space, and [reason]. Put no token, address or text of a library in either.
+ */
+class ExactCallFailure(val code: String, val reason: String, cause: Throwable? = null) : Exception(reason, cause) {
+    init {
+        require(code.length in 1..64 && code.all { it in '!'..'~' }) { "A failure code has 1 to 64 printable ASCII characters" }
+    }
+}
+
 /**
  * Session-scoped timing and scheduling surface passed to [ExactModule] (`P12`: zero
  * process-wide mutable state). Safe to invoke `frames()`, `after()`, and `ExactTicket.stop()`
@@ -693,6 +706,13 @@ class ExactNativeEvents internal constructor(
 
 /** Base class for an app-owned Android native view instance (`modules/<slug>/android/`). */
 abstract class ExactNativeInstance(val events: ExactNativeEvents) {
+    /**
+     * Marks an instance that draws above everything Exact draws in its window. Text, images and
+     * controls show through its transparent parts. Use it only for a view with nothing after it
+     * on the page, because it also covers what comes later.
+     */
+    interface WindowOverlay
+
     abstract val view: ExactNativeView
     abstract fun setProps(props: Map<String, String>)
 

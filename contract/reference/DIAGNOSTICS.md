@@ -2098,6 +2098,7 @@ component Child(onDone: action()):
 
 ```text
 endActivity(id, finalState, dismissalPolicy): immediate, default, or Unix milliseconds
+startActivity received …. Pass the … record declared for this activity in app.json.
 startActivity(kind, state)
 updateActivity(id, state, alert, staleDate): alert is option<string>, staleDate is option<number> (Unix milliseconds)
 …: a string kind or id, then a state record
@@ -2789,6 +2790,23 @@ component A:
 sendGameMessage needs a literal canvas name, a literal nonempty topic and a payload, with an optional string request ID
 ```
 
+### `type-geometry-argument`
+
+```contract
+type Port = { visibleKeys: string[] }
+type Seen = { scroll: Port? }
+component App:
+  resource seen = exactGeometry("words", 0.5) as shape Seen
+  view:
+    list id="words" virtualized=true height=120 estimated-item-height=40:
+      for word in ["A", "B"] key=word:
+        text word
+```
+
+```text
+4:42 [type-geometry-argument] after the element's id, `exactGeometry` takes one more argument, by its name: `threshold=0.5`, the share of a row that has to show before `scroll.visibleKeys` holds its key
+```
+
 ### `type-geometry-outside-action`
 
 ```contract
@@ -2801,6 +2819,23 @@ component A:
 
 ```text
 2:14 [type-geometry-outside-action] `frame` reads layout, which only an action may do: a derive, a view or a `fn` that read it would feed layout back into the tree it lays out
+```
+
+### `type-geometry-threshold`
+
+```contract
+type Port = { visibleKeys: string[] }
+type Seen = { scroll: Port? }
+component App:
+  resource seen = exactGeometry("words", threshold=50) as shape Seen
+  view:
+    list id="words" virtualized=true height=120 estimated-item-height=40:
+      for word in ["A", "B"] key=word:
+        text word
+```
+
+```text
+4:42 [type-geometry-threshold] `threshold` is a number from 0 to 1 written in place, such as `threshold=0.5` for half of a row. Without it, any part of a row counts
 ```
 
 ### `type-handler-action`
@@ -4965,6 +5000,10 @@ component Row:
 `app ... uses [...]` belongs to the app's root file
 ```
 
+### `analyze-arranged-panes`
+
+Read the full message for this ID in the compiler output for your program.
+
 ### `analyze-change-cycle`
 
 ```contract
@@ -6105,7 +6144,9 @@ component A:
 ### `lower-appearance`
 
 ```text
+Choose between "-exact-thumbless" and "auto" for a slider's `appearance`.
 `appearance="-exact-stepper"` is for an `input type="range"`, whose value is always a number from `min` to `max`
+`appearance="-exact-thumbless"` is for an `input type="range"`. Remove it here.
 `appearance="textfield"` is for a text field (an `input`, a `textarea`): it drops a number input's stepper and changes nothing else. Write `"auto"` or `"none"` here
 `…`: a native field draws its own background, border and corners; to draw your own, write `appearance="none"`
 a `button`'s `appearance` is a literal: `"auto"` (the platform's own button) or `"none"` (the bare box). To switch between them, write `if` with two buttons
@@ -6130,6 +6171,7 @@ an arrow function is only the argument of `xs.map(…)` or `xs.filter(…)`
 ```text
 … `…` is a role. On a map, write its SF Symbol, `symbol:sf/…`.
 … `…` is no SF Symbol. Write `symbol:sf/<name>`.
+… `…` is not a file of the app. Add a GeoJSON file under assets/ and write "assets/<name>", or write an https:// address.
 … `…` is not a file of the app. Add a PNG or JPEG file under assets/ and write "assets/<name>".
 … `…` is outside assets/, the folder every host ships the app's pictures and media from; move the file under assets/ and write "assets/…"
 … `…` spells the …/ folder in another case, which a case-sensitive file system (Linux, a web server) does not find; write it "…/…" in lowercase
@@ -6232,6 +6274,20 @@ component App:
 
 ```text
 10:9 warning [lower-back-twice] this is the route's Back control (`id="close"`, which the root's `navigationBack` names), drawn in the page: on iOS a pushed route's navigation bar has the system Back button, which presses this one, so the screen shows two. Delete it, and the platform's Back still goes back (the bar's button, the edge swipe, the browser's Back), through the root's `navigate` or the router's own back; or move it into the route's `header` beside one `text role="heading"`, where it is the bar's Back button; or, for a full-bleed screen that draws its own chrome, say `navigationBar="none"` on the route (docs/recipes/navigation-stack.md)
+```
+
+### `lower-border-no-style`
+
+```contract
+component App:
+  state name = ""
+  view:
+    column:
+      input bind=name aria-label="Name" border-width=1 border-color="-exact-separator"
+```
+
+```text
+5:41 warning [lower-border-no-style] this `input` has a `border-width` and no `border-style`, so no border is drawn: as in CSS, `border-style` starts as `none`. Add `border-style="solid"`
 ```
 
 ### `lower-button-content`
@@ -7899,8 +7955,13 @@ component App:
 ### `lower-menu-placement`
 
 ```text
+A command with `alternate` replaces the button directly before it while Option is held. Put both in the same menu, give that button one shortcut, and give this one the same shortcut with Alt, as in `aria-keyshortcuts="Mod+Shift+C"` and `"Mod+Alt+Shift+C"`. To list both commands, remove `alternate`
+An alternate needs the same menu bar placement as the command above it, with no separator or Dock item. To list both commands, remove `alternate`
 `-exact-menu="icon"` lists a row on iOS only in an app without collections. Write `dock` to list it in the Dock of the Mac
-`-exact-menu` on a button takes one standard id or `menu(Title)`, optionally with `icon` and `separator`. Use `none` for no menu, `icon` (or `dock`) for the menu of the app's icon alone, `status`, `selection` or `selection only` alone, or `search`, optionally with `separator`, for the menu of the toolbar's search field. A link takes only `icon`
+`-exact-menu` on a button takes one standard id or `menu(Title)`, optionally with `icon`, `separator` and `only`, or with `alternate` and `only`. Use `none` for no menu, `icon` (or `dock`) for the menu of the app's icon alone, `status`, `selection` or `selection only` alone, or `search`, optionally with `separator`, for the menu of the toolbar's search field. A link takes only `icon`
+`only` gives the button's place to an item in the menu bar, so name the menu as in `-exact-menu="view only"`. To show the button in the window, remove `only`
+`only` takes the button out of the window on macOS alone. Remove it here, or put the button inside `if page.platform == "macos":`, with `page` from `exactPage()`
+`status` already takes the button out of the window. Use `status` alone and remove `only`
 a button with `-exact-menu="selection only"` has no box, so `display` has no effect. Remove it. To take the action away, set `disabled`, or put the button and its field together inside `if`
 ```
 
@@ -8769,6 +8830,13 @@ component A:
 4:7 [lower-scroll-unbounded] `scroll` grows with its content here. Give it a height limit such as `max-height=400` or use `flex=1` in a bounded column
 ```
 
+### `lower-scroll-zoom-child`
+
+```text
+`…` moves and scales this element, so `…` cannot be on it. Put it on an element inside, or remove `…`
+`…` zooms one child. Put the photo alone in the `scroll`, or put everything that zooms in one `column`
+```
+
 ### `lower-search-tab-last`
 
 ```contract
@@ -9262,6 +9330,18 @@ component App:
 3:49 warning [lower-symbol-unknown] symbol `import` is not a role, so an image that takes it is blank; `contract vocab symbol` lists the roles; or name any SF Symbol as `symbol:sf/<name>` (`symbol:sf/import`), drawn on Apple and blank elsewhere, so a tab or button that must show everywhere takes a role or an icon token (`icons` in app.forma)
 ```
 
+### `lower-symbol-variant`
+
+```contract
+component App:
+  view:
+    image "symbol:star-fill" -exact-symbol-variant="fill"
+```
+
+```text
+3:30 warning [lower-symbol-variant] `symbol:star-fill` is a filled symbol already, so `-exact-symbol-variant="fill"` changes nothing here: drop it, or name the symbol without its fill
+```
+
 ### `lower-table-content`
 
 ```contract
@@ -9618,6 +9698,23 @@ component App:
 6:7 [lower-virtualized-list-slot] `virtualized=true` `list` only accepts `@rows` and `@empty`; place headers, sticky bars, or footers outside the virtualized `list` or omit `virtualized=true`
 ```
 
+### `lower-visible-keys`
+
+```contract
+type Port = { visibleKeys: number[] }
+type Seen = { scroll: Port? }
+component App:
+  resource seen = exactGeometry("words", threshold=0.5) as shape Seen
+  view:
+    list id="words" virtualized=true height=120 estimated-item-height=40:
+      for word in ["A", "B"] key=word:
+        text word
+```
+
+```text
+4:3 [lower-visible-keys] `visibleKeys` is declared `number[]`, and the `for` of the list "words" is keyed by a string. Declare `visibleKeys: string[]`
+```
+
 ### `lower-void`
 
 ```text
@@ -9870,9 +9967,10 @@ Remove `…` from scheduleLocal on …, or make the call under `if page.platform
 Remove alternate_icons for … or build for iOS.
 Remove controls for …. Recording controls require a standalone iOS development build.
 Remove tapUrl from scheduleLocal on …. Only Android and Linux open reminder paths.
-Remove … for `…` or choose a supported target. …
+Remove … for `…` or choose a supported target. ….
 Remove … from … for `…` or choose a supported target. Contract cannot call it on ….
 Use … from … on … in a standalone app without ….
+Windows does not draw app surfaces yet. Build this app for iOS, macOS, Android, Linux or the web, or leave the canvas out.
 `Browser` from `@exact/webview` is unavailable on `…`. Remove the view and its commands or build a standalone macOS app.
 `audioLevel` is unavailable on `…`. Remove `…` and its imports for this target or use iOS, macOS, Android or the web.
 `shader` of `@exact/shader` is not supported on `…`: a shader canvas draws on the web only
@@ -9880,7 +9978,6 @@ Use … from … on … in a standalone app without ….
 `…` slice `…` is not supported on `…`: …
 iOS cannot run the `…` launch module or read `moduleConfig.…`. Remove `…` from `launch` in app.json for iOS.
 … cannot load `exact:secrets`. Remove the import from this target's entry.
-… does not draw app surfaces yet. Build this app for iOS, macOS, Linux or the web, or leave the canvas out.
 … is not supported on `…`: …
 ```
 
@@ -10223,10 +10320,13 @@ No `…` has id `…`
 ```text
 Give map either `…` or the corresponding children.
 Invalid default for `…` prop `…`
-Use map-marker, map-polyline or map-polygon under map. An if or a for can hold them, and nothing can be inside them.
+Use map-marker, map-polyline, map-polygon, map-points or map-user under map. An if, a for or a match on an optional value can hold them, and nothing can be inside them.
+`map-points` needs Android or the web. On iOS and macOS, draw the places that `onregionchange` shows, up to about 200, with `map-marker`.
+`map-user` needs the web. On `…`, show the position with a `map-marker`. Use `if page.platform == "web":` with the resource `page = exactPage()` to draw `map-user` only on the web.
 `mapType` picks a MapKit look and needs iOS or macOS. On Android and the web, the style file of `styleUrl` sets the look.
 `…` on `…` is `…`, as its package declares it, not `…`
 `…` requires the prop `…`
+… `…` is not one that every map draws. Write `AccentColor`, a color such as `#d42e12`, or a `light-dark()` of two.
 ```
 
 ## First frame
@@ -10614,12 +10714,12 @@ Remove duplicate ….
 ### `manifest-grant-missing`
 
 ```text
-Add `… app:/tmp` to grants.
+Add `… app:/tmp` to grants in app.json.
 Add `… …` to `grants` in app.json.
-Add `…` and the programs that the app runs to grants, as in `… git node`.
+Add `…` and the programs that the app runs to grants in app.json, as in `… git node`.
 Add `…` to `… …` in grants of app.json.
-Add `…` to grants.
-Add one of … to grants.
+Add `…` to grants in app.json.
+Add one of … to grants in app.json.
 ```
 
 ### `manifest-grant-scope-owed`
@@ -10690,6 +10790,8 @@ Write a nonempty usage description for `…`.
 Add the required array entries.
 Choose one of … instead of ….
 Declare `…` in `worlds` or remove it from `multiTouchWorlds`.
+Remove U+FEFF. This byte order mark is invisible, and iOS refuses the signature of an app whose name starts with it.
+Remove U+…. An associated domain cannot contain this character.
 Remove `…`. `…` opens the system's picker, which gives the app only the contacts that a person chooses and needs no permission.
 Remove the excess object members.
 Set `…` to a ….
@@ -10809,7 +10911,7 @@ This target does not read event_streams. Remove the declaration and read a separ
 ### `focus-within-target`
 
 ```text
-`…` does not report the other focused element. Comparing whole events also reads `FocusEvent.within`. Use the ID fields or target web.
+`…` does not say whether the other element of a focus move is inside the listener. Comparing whole events also reads `FocusEvent.within`. Target web, Android or Linux. On macOS you can compare the `relatedTarget` of `blur` or `focusout`, and on every host the `target` of `focus`.
 ```
 
 ### `image-load-target`
@@ -10867,7 +10969,7 @@ component App:
 ### `page-platform-target`
 
 ```text
-Rebuild the plan for … to read exactPage().platform
+This plan is for another platform. Rebuild it for ….
 ```
 
 ### `screenshot-target`
@@ -11907,6 +12009,7 @@ a snapshot cannot read the clock; pass an instant from refresh to `time datetime
 `…` takes a shape declared with one field per configuration parameter: …
 `…`: `…` has no field `…`; its fields must be the configuration's parameters: …
 `…`: `…` must have exactly the configuration's parameters as fields: …
+`…`: declare `….…` as `string?`: the `id` of the row that the person chose, or `none`
 `…`: declare `….…` as `string` or `enum<…>`, the parameter's values
 entry …: `…` reads a configuration the widget does not declare; add `configuration` to its app.json entry or remove the inject
 entry …: a Live Activity has no configuration; remove the `…` inject
@@ -12080,6 +12183,12 @@ a snapshot image cannot fetch; the refresh must download it into the app group, 
 `…`: remove this row from the entry; the snapshot driver cannot draw it
 `…`: use display: none or a condition
 `…`: use document order to set the paint order
+```
+
+### `snapshot-rows`
+
+```text
+intents.entities.…: `rows` names `…`; give the root component a `derive`, `state` or `resource` of that name with the type `{ id: string, title: string, description: string?, within: string? }[]`. `description` and `within` may be left out
 ```
 
 ### `snapshot-tag`

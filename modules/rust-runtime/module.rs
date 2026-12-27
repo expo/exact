@@ -69,6 +69,9 @@ pub enum Json {
     Bool(bool),
     Number(f64),
     String(String),
+    /// Bytes, and the text that an encoding has in their place. In a field without bytes, that text
+    /// is the app's own.
+    Bytes(std::sync::Arc<Vec<u8>>, String),
     /// JSON has the value itself or null. The encoding of the plan tells an absent value from `()`.
     Option(Option<Box<Json>>),
     List(Vec<Json>),
@@ -138,7 +141,7 @@ impl Json {
 
     pub fn as_str(&self) -> Option<&str> {
         match self {
-            Json::String(value) => Some(value),
+            Json::String(text) | Json::Bytes(_, text) => Some(text),
             _ => None,
         }
     }
@@ -205,8 +208,12 @@ const SIX_BITS: [u8; 256] = {
 };
 
 impl Json {
-    /// The bytes that a plan's text holds. None if it is not their only base64 form.
+    /// The bytes themselves, or those that a plan's text holds. None if it is not their only
+    /// base64 form.
     pub fn to_bytes(&self) -> Option<Vec<u8>> {
+        if let Json::Bytes(bytes, _) = self {
+            return Some(bytes.to_vec());
+        }
         let text = self.as_str()?;
         let digits = text.strip_suffix("==").or_else(|| text.strip_suffix('='));
         let digits = digits.unwrap_or(text).as_bytes();
@@ -235,24 +242,29 @@ impl Json {
     }
 }
 
-/// A plan has no bytes of its own, so they cross as base64 text.
 impl From<Vec<u8>> for Json {
     fn from(bytes: Vec<u8>) -> Self {
-        let mut text = String::with_capacity(bytes.len().div_ceil(3) * 4);
-        for bytes in bytes.chunks(3) {
-            let mut block = [0; 4];
-            block[1..=bytes.len()].copy_from_slice(bytes);
-            let block = u32::from_be_bytes(block);
-            for digit in 0..4 {
-                let bits = block >> (18 - 6 * digit) & 63;
-                let padding = digit > bytes.len();
-                text.push(if padding {
-                    '='
-                } else {
-                    BASE64[bits as usize].into()
-                });
-            }
-        }
-        Json::String(text)
+        Json::Bytes(bytes.into(), String::new())
     }
+}
+
+/// The text of bytes in a plan, which has none of its own.
+#[allow(dead_code)] // Only an encoding that carries text calls it.
+pub(super) fn base64(bytes: &[u8]) -> String {
+    let mut text = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for bytes in bytes.chunks(3) {
+        let mut block = [0; 4];
+        block[1..=bytes.len()].copy_from_slice(bytes);
+        let block = u32::from_be_bytes(block);
+        for digit in 0..4 {
+            let bits = block >> (18 - 6 * digit) & 63;
+            let padding = digit > bytes.len();
+            text.push(if padding {
+                '='
+            } else {
+                BASE64[bits as usize].into()
+            });
+        }
+    }
+    text
 }

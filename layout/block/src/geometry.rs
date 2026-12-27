@@ -191,8 +191,8 @@ pub struct Metrics {
     contained_block: Option<U>,
 }
 impl Metrics {
-    /// Whether a box of this height whose content is measured has the height its style or
-    /// its parent gave it.
+    /// Whether a box of this height has the height its style or its parent gave it. A child whose
+    /// own height is unproved counts as measured: a block's height stretches none of its children.
     #[inline]
     pub(super) fn block_proof(&self, height: U) -> HeightProof {
         if self.definite[1] && self.size[1] == Some(height) {
@@ -284,9 +284,8 @@ impl Metrics {
                 self.grows[0] = s.automatic_content_minimum(0);
             }
         } else if self.size == [None; 2] && !sp.ignore_own_size[0] {
-            if !s.min_size[1].is_auto() {
-                self.min[0] = self.clamp(0, raw(self.min[1], 0));
-            }
+            // The least height is the box's own edges, also where no minimum is set.
+            self.min[0] = self.clamp(0, raw(self.min[1], 0));
             if self.max[1] != U::MAX {
                 self.max[0] = self.max[0].min(raw(self.max[1], 0).max(self.min[0]));
             }

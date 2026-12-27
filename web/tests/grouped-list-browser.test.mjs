@@ -156,7 +156,7 @@ function checkLines(readings, actual, expected, name) {
 async function matrix(tab, style, cardless) {
   return tab.evaluate(`(()=>{
     const list=document.querySelector(${literal(list)}), bounds=e=>e.getBoundingClientRect();
-    const accent=document.createElement('span');accent.style.color='AccentColor';document.body.append(accent);
+    const accent=document.createElement('span');accent.style.color='light-dark(#0b66d6, #68a5fe)';document.body.append(accent);
     const expectedInk=getComputedStyle(accent).color;accent.remove();
     return [...list.children].map(section=>{
       const card=section.querySelector(':scope>div'), s=getComputedStyle(section), c=getComputedStyle(card);
@@ -878,6 +878,13 @@ test('a windowed section with an optional footer stands where the whole list put
     await compare('opens', 60);
     await both('choose-3');
     await compare('chooses a day', 60);
+    // A section out of view that loses its footer and gets rows has the estimate.
+    await scroll(page, 1e6);
+    await both('add');
+    const grown = await read(other, 59);
+    const [third, fourth] = [3, 4].map(day => grown.days.find(([id]) => id === `day-${day}`)[1]);
+    expect((await read(page, 59)).total, `${at}: rows come as the footer leaves`).toBe(Math.round(grown.total - (fourth - third) + 120));
+    await compare('has more rows', 60);
     // The last section shows its footer, and then others follow it or it leaves.
     await scroll(page, 1e6);
     await both('choose-59');
@@ -1249,3 +1256,51 @@ test('a window resolves the theme and fixed calculations before collapsing secti
     }
   }
 });
+
+test('the line starts at the title after artwork and one zero border hides one line', async () => {
+  // Read the ink on the last pixel line of each row. A line crosses the middle of its row, which the
+  // card's round corners do not reach.
+  const ink = async (tab, dir) => {
+    const strip = await tab.evaluate(`[...document.querySelectorAll('[data-testid=${dir}] ${row}')].map(e=>{
+      const r=e.getBoundingClientRect(); return [r.left+scrollX, r.bottom+scrollY-1, r.width];
+    })`);
+    const starts = [];
+    for (const [x, y, width] of strip) {
+      const { data } = await tab.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip: { x, y, width, height: 1, scale: 1 } });
+      starts.push(await tab.evaluate(`(async()=>{
+        const image=await createImageBitmap(await (await fetch('data:image/png;base64,${data}')).blob());
+        const canvas=new OffscreenCanvas(image.width,1), context=canvas.getContext('2d');
+        context.drawImage(image,0,0);
+        const pixels=context.getImageData(0,0,image.width,1).data;
+        const dark=Array.from({length:image.width},(_,i)=>pixels[i*4]<250);
+        return dark[image.width>>1]?[dark.indexOf(true),image.width-1-dark.lastIndexOf(true)]:null;
+      })()`));
+    }
+    return starts;
+  };
+  for (const development of modes) {
+    const name = `titles-${development}`;
+    await scheme(page, 'light');
+    await navigate(page, name);
+    const check = async (artwork, open) => {
+      const title = 16 + artwork + 8;
+      const lines = [open ? null : title, ...(open ? [16] : []), title, title, title, title, 16, title, 16, null, null];
+      for (const dir of ['ltr', 'rtl']) {
+        const expected = lines.map(start => start === null ? null : dir === 'ltr' ? [start, 0] : [0, start]);
+        expect(await ink(page, dir), `${name} ${dir} ${artwork} ${open}`).toEqual(expected);
+      }
+    };
+    const press = async (id, changed) => {
+      await page.evaluate(`document.querySelector('[data-testid=${id}]').click()`);
+      await fixtureReady(page, name, changed);
+    };
+    const editors = "document.querySelectorAll('[data-testid=editor]').length";
+    await check(24, false);
+    await press('edit', `${editors}===2`);
+    await check(24, true);
+    await press('edit', `${editors}===0`);
+    await check(24, false);
+    await press('widen', "document.querySelector('[data-testid=deck]').firstElementChild.offsetWidth===40");
+    await check(40, false);
+  }
+}, 60000);

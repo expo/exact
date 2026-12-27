@@ -746,6 +746,7 @@ fn installing_the_first_ticket_and_sample_allocates_nothing() {
         args: Default::default(),
         work: Work::Call(Call {
             forced: false,
+            refresh: false,
             target: "a".into(),
             source: "read".into(),
             args: Value::list(vec![]).to_bytes(),
@@ -791,7 +792,11 @@ component App
     let mut prepare = || {
         host.changed(false);
         session
-            .prepare_geometry(&mut host, || (Default::default(), None, false))
+            .prepare_geometry(
+                &mut host,
+                || (Default::default(), None, false),
+                |_, _| [0.; 2],
+            )
             .unwrap();
     };
     prepare();

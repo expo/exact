@@ -11,6 +11,7 @@ use core::{
 };
 use exact_core::keyed::tree::{self, Node, Placed};
 use exact_core::Directory;
+use exact_core::SmallSort;
 use exact_core_regions::template::{
     address, window_inputs, within, Keyed, RowStyle, SoleSite, WindowRead,
 };
@@ -33,6 +34,7 @@ mod section;
 #[cfg(exact_list_selection)]
 mod selection;
 mod tall;
+mod visible;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Child {
@@ -1161,7 +1163,7 @@ impl List {
         } else {
             Vec::new()
         };
-        entries.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
+        entries.small_sort_by(|(a, _), (b, _)| a.cmp(b));
         let mounts = |want_row| {
             old.mounted
                 .iter()

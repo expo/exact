@@ -339,6 +339,8 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
         "exact_file_input",
         "exact_file_cancel",
         "exact_slider_neutral",
+        "exact_slider_thumbless",
+        "exact_slider_limits",
         "exact_arrangement",
         "exact_date_input",
         "exact_color_input",
@@ -972,6 +974,7 @@ fn bar_menu_reader_only_enters_selected_products() {
         own.config.header_default = enabled;
         own.config.uikit.leading_titles = !enabled;
         own.config.title_segments = enabled;
+        own.config.uikit.shared_elements = enabled;
         let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
         let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
         let selected = |flag: &str| args.iter().any(|arg| arg.contains(flag));
@@ -979,6 +982,7 @@ fn bar_menu_reader_only_enters_selected_products() {
         assert_eq!(selected("exact_bar_menus"), enabled);
         assert_eq!(selected("exact_leading_titles"), !enabled);
         assert_eq!(selected("exact_title_segments"), enabled);
+        assert_eq!(selected("exact_shared_elements"), enabled);
     }
 }
 
@@ -1200,6 +1204,24 @@ fn ios_products_link_control_measurements_and_markdown_runs_independently() {
             "{flag} in {dev:?}"
         );
     }
+}
+
+#[test]
+fn the_activity_bridge_needs_the_standard_library_even_without_a_resource() {
+    let source = r#"type Started = { id: string }
+type Fast = { left: number }
+component App:
+  mutation sent as shape Started
+  action start:
+    send sent = startActivity("fast", Fast(left=3))
+  view:
+    button "Start" press=start
+"#;
+    let plan = contract::compile(source).unwrap();
+    let own = registered_product(&plan, Own::Core, false, false);
+    let archive = own.ios_plan(false, ("rust", "aarch64-apple-ios", "session"), false);
+    assert!(archive.uikit.activities);
+    assert!(!archive.uses_no_std());
 }
 
 #[test]

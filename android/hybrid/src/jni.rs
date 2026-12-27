@@ -79,6 +79,8 @@ mod layout;
 mod orientation;
 #[cfg(exact_page)]
 mod page;
+#[cfg(exact_video_picture)]
+mod picture;
 #[cfg(all(exact_native, exact_android_placement))]
 mod placement;
 #[cfg(all(exact_native, exact_audio_reports))]
@@ -88,6 +90,8 @@ mod raw;
 mod streams;
 #[cfg(test)]
 mod strings_tests;
+#[cfg(all(exact_native, exact_android_surfaces))]
+mod surfaces;
 #[cfg(exact_wakelock)]
 mod wake;
 #[cfg(exact_wall_clock)]
@@ -1118,11 +1122,11 @@ session_jni!(Java_exact_android_Native_scroll(
 });
 
 session_jni!(Java_exact_android_Native_quietInterval(
-    env, session: &Session,
+    env, session: &mut Session,
     node: JInt,
     out_arr: JFloatArray,
 ) -> JBoolean, fallback(0), reject(out_arr.is_null()) {
-    let Some((lo, hi)) = session.quiet_interval(node as u32) else {
+    let Some((lo, hi)) = session.hand_quiet_interval(node as u32) else {
         return 0;
     };
     let pair = [lo, hi];
@@ -1184,6 +1188,17 @@ session_jni!(Java_exact_android_Native_resizeWindow(
     #[cfg(exact_material_type)]
     session.engine_mut().stage_window_font(None);
     bottom.unwrap_or(f32::NAN)
+});
+
+// NaN is a display that reports no round corner.
+#[cfg(exact_display_corner)]
+session_jni!(Java_exact_android_CornerNative_set(
+    _env, session: &mut Session,
+    radius: JFloat,
+    now_ms: JLong,
+) -> (), fallback(()) {
+    let radius = Some(radius).filter(|radius| !radius.is_nan());
+    session.set_display_corner(radius, now_ms.max(0) as u64);
 });
 
 #[cfg(exact_reduced_motion)]
@@ -1378,19 +1393,26 @@ session_jni!(Java_exact_android_LocalCalls_complete(
     env, session: &mut Session,
     id: JLong,
     reply: JByteArray,
-    target_gone: JBoolean,
+    failure: JInt,
     now: JLong,
 ) -> JBoolean, fallback(0) {
-    if target_gone != 0 {
-        return session.lose_command_target(id as u64, now as u64) as JBoolean;
-    }
-    // Kotlin sends null for a call that failed.
+    // A failed call has no reply, or for 4 its code, a space and its reason.
     let bytes = if reply.is_null() {
         None
     } else {
         read_byte_array(env, reply)
     };
-    session.complete_local_call(id as u64, bytes, now as u64) as JBoolean
+    let failure = match failure {
+        1 => Some("targetGone"),
+        2 => Some("TooLarge"),
+        3 => Some("PermissionDenied"),
+        4 => {
+            let named = bytes.and_then(|text| String::from_utf8(text).ok());
+            return session.answer_local_call(id as u64, Err(named.as_deref()), now as u64) as JBoolean;
+        }
+        _ => None,
+    };
+    session.answer_local_call(id as u64, bytes.ok_or(failure), now as u64) as JBoolean
 });
 
 #[cfg(all(exact_local_calls, not(exact_no_module_calls), feature = "app-modules"))]

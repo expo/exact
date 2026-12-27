@@ -261,9 +261,12 @@ pub(crate) fn fragment_document(
     layout_css: &str,
     page_html: &str,
 ) -> String {
-    let scheme = scheme
-        .map(|s| format!(";color-scheme:{s}"))
-        .unwrap_or_default();
+    // The page around a fixed scheme may have the other one, and its ink with it.
+    let scheme = match scheme {
+        Some(scheme @ ("light" | "dark")) => format!(";color-scheme:{scheme};color:CanvasText"),
+        Some(scheme) => format!(";color-scheme:{scheme}"),
+        None => String::new(),
+    };
     let style_body = crate::sanitize::escape_inline_style(&format!(
         "@scope (#{root}){{:scope{{font:1rem system-ui,sans-serif{scheme}}}{layout_css}}}"
     ));
@@ -343,8 +346,10 @@ r.exactDestroy=()=>{routeEmbedAc.abort();};"
     if !page.activation.is_empty() {
         adapter.extend(plan.facts.motion.layout_script(plan, "r", true));
     }
-    if crate::scroll_start::selected(plan) {
-        adapter.push_str(&crate::scroll_start::embedded());
+    for script in [crate::scroll_start::SCRIPT, crate::scroll_zoom::SCRIPT] {
+        if script.selected(plan) {
+            adapter.push_str(&script.embedded());
+        }
     }
     if page.boot.widget_press {
         adapter.push_str(&crate::press_keys::install("r,routeEmbedAc.signal"));

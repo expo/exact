@@ -46,6 +46,7 @@ mod ground;
 mod heif;
 mod height;
 mod hint;
+pub(crate) mod language;
 mod layers;
 #[cfg(feature = "commands")]
 mod markdown;
@@ -326,6 +327,9 @@ impl WindowState {
             }
             None => (),
         }
+        if frame.watch_focus {
+            native::hover::follow_focus(self.window.upcast_ref());
+        }
         self.visit.set(frame.back);
         if let Some(back) = &self.back {
             back.set_visible(frame.back.is_some());
@@ -514,7 +518,7 @@ impl WindowState {
             if ordering
                 && c.enabled
                 && !c.hidden
-                && !c.meta.negative_tab_index
+                && !c.meta.negative_tab_index()
                 && (matches!(
                     parts.get(&target.node),
                     Some(exact_core_engine::ReorderPart::Handle {
@@ -749,7 +753,7 @@ struct Options {
     #[cfg(feature = "wayland-desktop")]
     text_input: bool,
     #[cfg(feature = "transfers")]
-    photos: api::photos::Photos,
+    drag: drag::Store,
     entry: LaunchUrl,
     system_titlebar: bool,
     skip_theme_row: bool,
@@ -850,7 +854,7 @@ impl Options {
             dev,
             hint_delays: app.hint_delays,
             #[cfg(feature = "transfers")]
-            photos: app.images.photos.clone(),
+            drag: drag::Store::new(app),
             settings: settings::open(plan, || data_dir(app)),
             #[cfg(feature = "event-streams")]
             streams: app.streams.clone(),
@@ -1113,7 +1117,7 @@ async fn session(
         #[cfg(feature = "tray")]
         tray,
         #[cfg(feature = "transfers")]
-        transfers: drag::Controller::new(&root, input.clone(), options.photos),
+        transfers: drag::Controller::new(&root, input.clone(), options.drag),
         #[cfg(feature = "commands")]
         commands,
         gesture: options.gesture,

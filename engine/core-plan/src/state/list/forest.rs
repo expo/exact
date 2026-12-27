@@ -5,6 +5,7 @@ use crate::state::rows::Placement;
 use alloc::collections::VecDeque;
 use exact_core::Directory;
 use exact_core::Ordered;
+use exact_core::SmallSort;
 use exact_core_regions::template::{Forest, Sole};
 
 pub(in crate::state) struct Payload {
@@ -563,7 +564,7 @@ impl<'a> Sites<'a> {
                 Ok((turn.document_order(id)?, id))
             })
             .collect::<Result<Vec<_>, CoreFault>>()?;
-        ports.sort_unstable();
+        ports.small_sort();
         Ok(ports.into())
     }
 

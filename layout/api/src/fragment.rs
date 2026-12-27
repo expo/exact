@@ -7,6 +7,7 @@ use crate::{child_list::*, space::*, style::NodeInfo, types::*, LineRecord};
 use alloc::{collections::VecDeque, rc::Rc};
 use core::cell::RefCell;
 use exact_layout_unit::*;
+use exact_sort::SmallSort;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Fragment {
@@ -671,6 +672,10 @@ impl FragmentArena {
         s.fragments.insert_fresh_with(id, || (f, 1));
         id
     }
+    /// What the next fragment will be called.
+    pub(crate) fn next_id(&self) -> FragmentId {
+        FragmentId(self.store.borrow().next)
+    }
     /// Interns `space` (normalized against `deps` and `hints`), stamps `f.key = (space_id, epoch)`,
     /// and inserts `f` in a single arena borrow without a separate retain/release pair.
     #[inline(never)]
@@ -863,7 +868,7 @@ impl FragmentArena {
             .iter()
             .map(|(slot, (_, n))| (FragmentId(slot as u32), *n as usize))
             .collect();
-        counts.sort();
+        counts.small_sort();
         let mut lists = crate::no_std_collections::HashSet::new();
         let mut held = Vec::new();
         for (_, (fragment, _)) in s.fragments.iter() {

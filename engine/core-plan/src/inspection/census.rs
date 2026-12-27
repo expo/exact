@@ -26,7 +26,7 @@ pub(super) fn count<'a, const DATA: bool, const SELECT: u32>(
     }
     let mutation_slots: BTreeSet<_> = if DATA {
         resources::inspect::<SELECT>(p, &links, host, site, record);
-        p.mutations.iter().map(|m| m.slot).collect()
+        exact_core::small_set(p.mutations.iter().map(|m| m.slot))
     } else {
         Default::default()
     };
@@ -42,7 +42,7 @@ pub(super) fn count<'a, const DATA: bool, const SELECT: u32>(
             let scale = host.uikit_viewport(links.style_column);
             let contextual = |r: &exact_plan::ThemeRow| {
                 #[cfg(exact_theme_modes)]
-                if crate::modes::follows(r) {
+                if crate::modes::follows(p, r) {
                     // A product opens the plan that its build has checked.
                     #[cfg(not(any(exact_core_product, exact_core_no_std)))]
                     return crate::modes::tint(p, r).is_some();

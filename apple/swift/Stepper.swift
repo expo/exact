@@ -14,7 +14,8 @@ final class SceneStepper: UIStepper {
     isAccessibilityElement = true
     addTarget(self, action: #selector(began), for: .touchDown)
     addTarget(self, action: #selector(stepped), for: .valueChanged)
-    addTarget(self, action: #selector(ended), for: [.touchUpInside, .touchUpOutside, .touchCancel])
+    addTarget(self, action: #selector(ended), for: [.touchUpInside, .touchUpOutside])
+    addTarget(self, action: #selector(cancelled), for: .touchCancel)
   }
 
   required init?(coder: NSCoder) { preconditionFailure("create steppers programmatically") }
@@ -48,21 +49,17 @@ final class SceneStepper: UIStepper {
     self.host = host
     if identity != id { (unanswered, held) = (0, nil) }
     identity = id
-    // Steps of 0.1 go from 0.3 to 0.2 in decimals. In Float they miss it.
-    let decimal = { (number: Float) in Double(String(number)) ?? 0 }
-    let low = decimal(form.min)
-    let step = form.step > 0 ? decimal(form.step) : 1
-    // The last whole step, with room for rounding.
-    let steps = ((decimal(form.max) - low) / step + 1e-4).rounded(.down)
+    let range = RangeSteps(form)
+    let steps = range.last
     isEnabled = enabled && steps > 0
     if !isEnabled { held = nil }
     guard unanswered == 0, held == nil else { return }
-    stepValue = step
+    stepValue = range.step
     // UIKit throws unless the minimum stays below the maximum.
     maximumValue = .greatestFiniteMagnitude
-    minimumValue = low
-    maximumValue = low + max(steps, 1) * step
-    value = decimal(form.value)
+    minimumValue = range.low
+    maximumValue = range.low + max(steps, 1) * range.step
+    value = rangeDecimal(form.value)
   }
 
   @objc private func began() { held = value }
@@ -73,13 +70,19 @@ final class SceneStepper: UIStepper {
     send(held == nil ? [.controlinput, .controlchange] : [.controlinput])
   }
 
-  @objc private func ended() {
+  @objc private func ended() { finish(cancelled: false) }
+  @objc private func cancelled() { finish(cancelled: true) }
+
+  private func finish(cancelled: Bool) {
     guard let start = held else { return }
     held = nil
-    if start != value {
+    if start == value {
+      if unanswered == 0 { host?.syncStepperFace(identity.node) }
+    } else if cancelled {
+      value = start
+      send([.controlinput])
+    } else {
       send([.controlchange])
-    } else if unanswered == 0 {
-      host?.syncStepperFace(identity.node)
     }
   }
 

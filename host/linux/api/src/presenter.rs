@@ -208,6 +208,9 @@ pub enum DataWindow {
     Local,
     Reads,
     Sends,
+    /// An app.ts that sends requests, whose replies can be files of the app.
+    #[cfg(feature = "script")]
+    ScriptHttp,
 }
 
 impl DataWindow {
@@ -227,6 +230,12 @@ impl DataWindow {
                 MotionWindow::Sends,
                 "sends-transfer-v3",
                 "exact-linux-sends-transfer",
+            ),
+            #[cfg(feature = "script")]
+            Self::ScriptHttp => (
+                MotionWindow::ScriptHttp,
+                "script-http-transfer-v1",
+                "exact-linux-script-http-transfer",
             ),
         }
     }
@@ -251,7 +260,9 @@ impl Provider {
     pub fn app_http(self) -> bool {
         matches!(
             self,
-            Self::ScriptHttp | Self::MotionWindow(MotionWindow::ScriptHttp)
+            Self::ScriptHttp
+                | Self::MotionWindow(MotionWindow::ScriptHttp)
+                | Self::DataTransfer(DataWindow::ScriptHttp)
         )
     }
 
@@ -269,7 +280,7 @@ impl Provider {
             #[cfg(feature = "script")]
             Self::ScriptHttp => Self::Script,
             Self::Transfer => Self::Commands,
-            Self::DataTransfer(window) => window.identity().0.presenter(false),
+            Self::DataTransfer(window) => window.identity().0.presenter(false).base(),
             Self::MotionWindow(window) => window.identity().0.base(),
             provider => provider,
         }
@@ -408,7 +419,7 @@ impl Provider {
             Self::SendsCommands => "sends-commands-v5",
         };
         format!(
-            "linux-x86_64/gtk4-v18/{}/{:016x}/{:016x}/{flavor}",
+            "linux-x86_64/gtk4-v19/{}/{:016x}/{:016x}/{flavor}",
             env!("CARGO_PKG_VERSION"),
             exact_plan::FORMAT_DIGEST,
             exact_schema::SCHEMA_DIGEST
@@ -509,11 +520,12 @@ impl App {
             Some(Payload::Queries(_)) => return live::provider(plan),
             #[cfg(feature = "script")]
             Some(Payload::Script(module)) => {
-                let window = match super::script::sends(module) {
-                    true => MotionWindow::ScriptHttp,
-                    false => MotionWindow::Script,
-                };
-                return window.presenter(interactions(plan, false).motion);
+                let motion = interactions(plan, false).motion;
+                if !super::script::sends(module) {
+                    return MotionWindow::Script.presenter(motion);
+                }
+                let transfer = exact_core_plan::native_tables::plan_uses_transfers(plan);
+                return DataWindow::ScriptHttp.presenter(motion, transfer);
             }
             #[cfg(feature = "script")]
             Some(Payload::Documents(..)) => {
@@ -570,7 +582,11 @@ impl App {
         };
         if self.binding.is_some() {
             select(Provider::Local, DataWindow::Local)
-        } else if plan.fetches.iter().any(|f| plan.str(f.method) != "GET") {
+        } else if plan
+            .fetches
+            .iter()
+            .any(|f| !matches!(plan.str(f.method), "GET" | "socket"))
+        {
             select(Provider::Sends, DataWindow::Sends)
         } else {
             select(Provider::Reads, DataWindow::Reads)

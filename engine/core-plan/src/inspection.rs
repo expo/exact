@@ -147,7 +147,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     let ignores_looks = !DOCUMENT && !p.looks.is_empty();
     let mut looks = p.looks.iter().flat_map(|l| l.bindings.iter()).peekable();
     let plays = ignores_looks && host.plays_press();
-    let pressed: BTreeMap<_, _> = crate::pressed_rows(p).filter(|_| plays).collect();
+    let pressed = exact_core::small_map(crate::pressed_rows(p).filter(|_| plays));
     let count = if ignores_looks {
         p.bindings.len()
     } else {
@@ -611,14 +611,21 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     let has_refreshing = has_prop(PropId::Refreshing);
     let has_submit = lookup("handlers.event.submit").is_some();
     let has_error = lookup("handlers.event.error").is_some();
-    let surfaces = cfg!(any(not(exact_core_product), exact_apple_world))
-        && (apple || host == AdmissionHost::Gtk);
+    let surfaces = SURFACES && (apple || matches!(host, AndroidCanvas | AdmissionHost::Gtk));
     let reports = AUDIO_REPORTS && (apple || host == AndroidCanvas);
-    let no_images = reports && !apple && !IMAGE_NODES && SELECT & links.property_mask & IMAGES == 0;
+    let no_images = host == AndroidCanvas
+        && (reports || surfaces)
+        && !IMAGE_NODES
+        && SELECT & links.property_mask & IMAGES == 0;
     #[cfg(feature = "desktop-audio")]
     let media = links
         .native
         .filter(|t| host == AdmissionHost::Portable && t.desktop_audio);
+    #[cfg(not(exact_core_product))]
+    let keeps_no_drags = matches!(
+        host,
+        UIKit | AppKit | AndroidCanvas | AdmissionHost::AndroidHybrid
+    );
     let has_drag_start = lookup("handlers.event.scrolldragstart").is_some();
     let has_drag_end = lookup("handlers.event.scrolldragend").is_some();
     let has_refresh = lookup("handlers.event.refresh").is_some();
@@ -773,6 +780,14 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             Some("Pressable") => (false, sites::button_box(p, &n)),
             _ => (false, false),
         };
+        #[cfg(not(exact_core_product))]
+        if keeps_no_drags {
+            if let Some(id) = native_tables::private_item(p, &n) {
+                let key = "value.prop.dataTransfer";
+                site(AdmissionSite::NodeBinding(node_id, id), key);
+                a.count_str(key, 1, true);
+            }
+        }
         for id in n.handlers.iter() {
             if let Some(key) = match p.handler(id).event {
                 E::Contextmenu
@@ -789,11 +804,27 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 {
                     Some("handlers.hover-event")
                 }
+                // `dropEffect` is all that the event has, and these hosts send none.
+                #[cfg(not(exact_core_product))]
+                E::Dragend
+                    if keeps_no_drags
+                        && p.takes_record(core::iter::once(p.handler(id)), 0, |_| true) =>
+                {
+                    Some("handlers.dragend-event")
+                }
                 #[cfg(not(exact_core_no_std))]
                 E::Pointerdown | E::Pointerup | E::Pointercancel
                     if host == AdmissionHost::Gtk && !sites::range_input(p, &n) =>
                 {
                     Some("handlers.pointer-target")
+                }
+                #[cfg(not(exact_core_no_std))]
+                E::Pointerdown | E::Pointermove | E::Pointerup | E::Pointercancel
+                    if host == AndroidCanvas
+                        && (matches!(name, Some("TextInput" | "NativeView" | "WebView"))
+                            || name == Some("Text") && runs::in_text(&opt_outs.mounts, &n)) =>
+                {
+                    Some("handlers.pointer-source")
                 }
                 E::Drop => match node_bindings(p, &n).find(|b| b.is_prop(PropId::DropAccept)) {
                     None => Some("handlers.drop-target"),
@@ -846,10 +877,14 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 event if reports && native_tables::player_event(event) => {
                     (!player).then_some("handlers.player-target")
                 }
-                event if VIDEO_PICTURE && apple && native_tables::picture_event(event) => {
+                event
+                    if VIDEO_PICTURE
+                        && (apple || host == AdmissionHost::AndroidCanvas)
+                        && native_tables::picture_event(event) =>
+                {
                     (name != Some("Video")).then_some("handlers.picture-target")
                 }
-                // A player can bring this event to an app that has no images.
+                // On Android a player or surface can bring this event to an app without images.
                 E::Error if no_images && name == Some("Image") => {
                     *a.missing.entry("handlers.event.error".into()).or_default() += 1;
                     None
@@ -1159,7 +1194,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             if const { SELECT & support::PLAIN_TEXT_NONE != 0 }
                 && rule.is_some()
                 && opt_out(&b) == Some(false)
-                && !(uikit
+                && !((uikit
+                    || host == AdmissionHost::AndroidCanvas && n.node_type == NodeType::View as u8)
                     && links.native.is_some_and(|n| n.selection_groups)
                     && selectable_group(p, node_id, &b, leaf)
                     && (p.node(node_id).node_type != NodeType::Text as u8

@@ -1,6 +1,6 @@
 //! Lazy virtualized row materialization and same-frame slot recycling helpers.
 use crate::list_window::Window;
-use crate::plan::{descendants, Plan};
+use crate::plan::Plan;
 use exact_kernel_style::{NodeType, PropId};
 use exact_plan::{BindingKind, EventKind, NodesId, NodesRow, Opcode};
 
@@ -11,8 +11,7 @@ pub(super) fn classify(
     root: usize,
     region: &exact_plan::RegionsRow,
     fragments: bool,
-    patch_items: bool,
-) -> (bool, bool, bool) {
+) -> (bool, bool) {
     let parent = Some(NodesId(root as u32));
     // Any deeper descendant must first pass through a child or a region.
     let composite = plan.nodes_at(parent, row.arm).next().is_some()
@@ -36,25 +35,22 @@ pub(super) fn classify(
     };
     let lazy = (composite && (!fragments || item_only_key) || pages && item_only_key)
         && !arm_has_owned(plan, arm);
-    let has_special = |node: &NodesRow, _: u32| {
-        !matches!(
-            NodeType::from_wire(node.node_type),
-            Some(NodeType::View | NodeType::Text | NodeType::Pressable | NodeType::Image)
-        ) || node.handlers.len > 1
-            || plan.events(node).any(|event| event != EventKind::Press)
-            || crate::active::events::form(plan, node)
-            || plan.facts.drawings.admits(plan, node)
-            || plan.facts.worlds.admits(plan, node)
-            || crate::plan::bindings(plan, node).any(|b| {
-                b.kind == BindingKind::Prop
-                    && (b.id == PropId::Autofocus as u16 || b.id == PropId::Mode as u16)
-            })
-    };
-    let recycle = lazy
-        && patch_items
-        && !has_special(row, 0)
-        && !descendants(plan, parent, row.arm, 0, &has_special);
-    (lazy, recycle, item_only_key)
+    (lazy, item_only_key)
+}
+
+pub(super) fn special(plan: &Plan, node: &NodesRow) -> bool {
+    !matches!(
+        NodeType::from_wire(node.node_type),
+        Some(NodeType::View | NodeType::Text | NodeType::Pressable | NodeType::Image)
+    ) || node.handlers.len > 1
+        || plan.events(node).any(|event| event != EventKind::Press)
+        || crate::active::events::form(plan, node)
+        || plan.facts.drawings.admits(plan, node)
+        || plan.facts.worlds.admits(plan, node)
+        || crate::plan::bindings(plan, node).any(|b| {
+            b.kind == BindingKind::Prop
+                && (b.id == PropId::Autofocus as u16 || b.id == PropId::Mode as u16)
+        })
 }
 
 pub(super) fn image(plan: &Plan, node: &NodesRow) -> bool {

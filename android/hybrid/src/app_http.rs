@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Weak};
 
 #[cfg(exact_app_upload)]
-mod upload;
+pub mod upload;
 
 #[cfg(not(all(feature = "ibex-carrier", exact_local_calls)))]
 compile_error!("exact_app_http needs ibex-carrier and exact_local_calls");
@@ -231,7 +231,7 @@ impl HttpTransport for Sender {
 enum Job {
     Call(Call<Capability>),
     /// The answer to a request that a waiting call made of a module.
-    Complete(u64, u64, Result<Vec<u8>, String>),
+    Complete(u64, u64, Result<Vec<u8>, CallFailure>),
     Retire(u64),
 }
 
@@ -299,7 +299,8 @@ impl AppHttp {
                     next: AtomicU64::new(1),
                 };
                 let carrier = IbexAppCarrier::from_plan(plan, code, Default::default())
-                    .and_then(|carrier| carrier.with_http_transport(Arc::new(sender)));
+                    .and_then(|carrier| carrier.with_http_transport(Arc::new(sender)))
+                    .map(IbexAppCarrier::with_local_arrays);
                 let Ok(carrier) = carrier else {
                     drop(events);
                     return wake();
@@ -334,7 +335,7 @@ fn work(
                     continue;
                 };
                 Calls::enter(calls, ticket);
-                if call.complete(request, result).is_err() {
+                if call.complete_reply(request, result).is_err() {
                     post(Event::Reply(ticket, failed()));
                     continue;
                 }
@@ -451,15 +452,15 @@ impl Session {
     }
 
     /// Pass the answer of a module on if the worker asked for it.
-    pub(crate) fn complete_app_http(&mut self, module: u64, reply: &Reply) -> bool {
+    pub(crate) fn complete_app_http(
+        &mut self,
+        module: u64,
+        result: &Result<Vec<u8>, CallFailure>,
+    ) -> bool {
         let Some((ticket, request)) = self.app_http.modules.remove(&module) else {
             return false;
         };
-        let result = match reply {
-            Reply::Called(Ok(bytes)) => Ok(bytes.clone()),
-            _ => Err("Android module operation failed".to_owned()),
-        };
-        let _ = (self.app_http.jobs).send(Job::Complete(ticket, request, result));
+        let _ = (self.app_http.jobs).send(Job::Complete(ticket, request, result.clone()));
         true
     }
 }

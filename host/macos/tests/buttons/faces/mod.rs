@@ -3,6 +3,10 @@ use super::*;
 /// The rule in `Links.swift` that a fixture of this name breaks, and what it reads instead.
 pub(in super::super) fn seed(name: &str) -> Option<(&'static str, &'static str)> {
     match name {
+        "FacesOblong" => Some((
+            "size.width = size.height + CGFloat(max(0, -difference))",
+            "size.width = size.height + 1",
+        )),
         "FacesUntinted" => Some((
             "let pair = macButtonAccent(snapshot, id).map { [$0.light, $0.dark] }",
             "let pair: [UInt32]? = nil",
@@ -32,6 +36,7 @@ fn seeded_button_faces_take_the_accent_and_two_lines() {
         fs::copy(home.path().join(&picture), out.join(&picture)).unwrap();
     }
     for (name, refusal) in [
+        ("FacesOblong", "circle diameter"),
         (
             "FacesUntinted",
             "prominent NSAppearanceNameAqua pressed false differs",

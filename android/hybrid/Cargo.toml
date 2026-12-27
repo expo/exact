@@ -16,6 +16,7 @@ hit-slop = []
 image-blur = []
 press = []
 clipboard-writer = ["dep:exact-pkg-clipboard"]
+clipboard-html = ["dep:exact-pkg-clipboard"]
 inline-text = []
 select = ["exact-core-engine/form-controls"]
 toggles = ["exact-core-engine/form-controls"]
@@ -105,6 +106,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_canvas_pans)',
   'cfg(exact_android_image_events)',
   'cfg(exact_android_image_sizes)',
+  'cfg(exact_android_surfaces)',
   'cfg(exact_core_product)',
   'cfg(exact_tier2_text)',
   'cfg(exact_clock)',
@@ -112,6 +114,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_orientationlock)',
   'cfg(exact_wakelock)',
   'cfg(exact_android_open_url)',
+  'cfg(exact_android_delivery)',
   'cfg(exact_android_haptics)',
   'cfg(exact_sounds)',
   'cfg(exact_android_share)',
@@ -120,13 +123,17 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_audio)',
   'cfg(exact_audio_reports)',
   'cfg(exact_media_seek)',
+  'cfg(exact_video_picture)',
   'cfg(exact_motion_transaction)',
   'cfg(exact_audio_level)',
   'cfg(exact_video_alpha)',
+  'cfg(exact_video_poster)',
   'cfg(exact_dialogs)',
   'cfg(exact_popovers)',
   'cfg(exact_access_actions)',
   'cfg(exact_access_sets)',
+  'cfg(exact_access_options)',
+  'cfg(exact_advisory)',
   'cfg(exact_popover_anchor)',
   'cfg(exact_context_events)',
   'cfg(exact_shared_elements)',
@@ -142,8 +149,11 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_scroll_drags)',
   'cfg(exact_tile_reorder)',
   'cfg(exact_snap_changes)',
+  'cfg(exact_pointer_events)',
   'cfg(exact_pull_refresh)',
+  'cfg(exact_scroll_zoom)',
   'cfg(exact_android_selection)',
+  'cfg(exact_android_groups)',
   'cfg(exact_android_slider)',
   'cfg(exact_own_spinbutton)',
   'cfg(exact_vectors)',
@@ -170,9 +180,10 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_no_gestures)',
   'cfg(exact_no_markdown)',
   'cfg(exact_text_root)',
-  'cfg(exact_android_frames)', 'cfg(exact_field_commands)',
+  'cfg(exact_android_frames)', 'cfg(exact_field_commands)', 'cfg(exact_focus_pairs)',
   'cfg(exact_hrefs)',
   'cfg(exact_press_detail)',
+  'cfg(exact_swipe_rows)',
   'cfg(exact_swipe_toggles)',
   'cfg(exact_back_fence)',
   'cfg(exact_native_views)',
@@ -194,6 +205,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_page)',
   'cfg(exact_app_scheme)',
   'cfg(exact_reduced_motion)',
+  'cfg(exact_display_corner)',
   'cfg(exact_geometry_observers)',
   'cfg(exact_viewport_scheme)',
 ] }

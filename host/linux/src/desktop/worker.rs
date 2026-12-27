@@ -49,8 +49,7 @@ pub(super) struct Control {
     pub sticky: Option<scroll::Sticky>,
     pub material: Option<u32>,
     pub background: Option<exact_scene::Paint>,
-    /// Only for a presenter that composes every box.
-    #[cfg_attr(not(feature = "wayland-desktop"), allow(dead_code))]
+    /// For a presenter that composes every box, and for GTK text areas.
     pub inner: Option<Box<Inner>>,
     /// The width its text was measured with, before it moved to whole pixels.
     #[cfg_attr(not(feature = "wayland-desktop"), allow(dead_code))]
@@ -69,6 +68,8 @@ pub(super) struct Control {
     pub hover: Option<Box<native::hover::Hover>>,
     /// What moves inside can leave this box without being cut off.
     pub spills: bool,
+    /// Its opacity is below 1 or can change, so its widget draws it and its contents as one.
+    pub fades: bool,
     pub menu: Option<Box<layers::Command>>,
     #[cfg(all(feature = "commands", feature = "origin"))]
     pub link: Option<std::sync::Arc<origin::links::Link>>,
@@ -125,6 +126,8 @@ pub(super) struct Frame {
     #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
     pub reload: bool,
     pub expedite: bool,
+    /// The first frame asks GTK to track input even before a focus style mounts.
+    pub watch_focus: bool,
     #[cfg(feature = "providers")]
     pub view_commands: Vec<crate::providers::ViewCommand>,
     #[cfg(feature = "account")]
@@ -601,6 +604,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
                     reload: false,
                     expedite: receipt.id == 1 || activation,
+                    watch_focus: shown.is_none()
+                        && exact_core_plan::focus_looks(surface.engine.plan()),
                     #[cfg(feature = "commands")]
                     epoch,
                     #[cfg(feature = "tray")]
@@ -1000,10 +1005,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     changed = true;
                     continue;
                 }
-                Action::Editor(t, _, true) | Action::Submit(t, _)
+                Action::Editor(t, _, true, _) | Action::Submit(t, _)
                     if shown(*t) == Some(Kind::Field) => {}
                 #[cfg(feature = "origin")]
-                Action::Editor(t, n, false) if shown(*t) == Some(Kind::Field) => {
+                Action::Editor(t, n, false, _) if shown(*t) == Some(Kind::Field) => {
                     if let Some(value) = host.take_change(*t, *n) {
                         // A change can retire the field. Check the blur against its result.
                         host.input(Action::Change(*t, value))?;
@@ -1011,7 +1016,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                         continue;
                     }
                 }
-                Action::Editor(t, _, false) if live(*t) => {}
+                Action::Editor(t, _, false, _) if live(*t) => {}
                 Action::Edit(t, n, _) if t.visit == active || t.visit == visits.page => {
                     // A field may have become disabled or covered since GTK sent the edit.
                     edit = *n;

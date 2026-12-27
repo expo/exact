@@ -1,5 +1,5 @@
 use super::number_tokens::compile;
-use exact_plan::code_links::THEME_MODES;
+use exact_plan::code_links::{DIALS, THEME_MODES};
 
 const DESIGN: &str = "axes
   dark-style = black | dim  under scheme=dark
@@ -37,7 +37,7 @@ fn a_sliced_colour_has_one_operand_for_each_distinct_value() {
         exact_core_link::emit_appkit(&plan, false, false, true, false).unwrap(),
         exact_core_link::emit_android(&plan).unwrap(),
     ] {
-        assert!(links.contains(THEME_MODES));
+        assert!(links.contains(THEME_MODES) && !links.contains(DIALS));
         for (token, dim) in [
             ("surface.page", 0x15202bff_u32),
             ("surface.bar", 0x1e2732ff),
@@ -58,6 +58,29 @@ fn a_sliced_colour_has_one_operand_for_each_distinct_value() {
     );
     let links = exact_core_link::emit(&fixed).unwrap();
     assert!(!links.contains(THEME_MODES) && !links.contains("modes::"));
+}
+
+/// The markers link the code for a dial, which needs that for modes too, into no other app.
+#[test]
+fn a_dial_links_its_code_and_the_formulas_as_constants() {
+    let source = "component App:\n  view:\n    column background-color=\"surface.page\" height=1\n";
+    let design = "dials
+  hue: number = 295  in 0..360  step=1  runtime
+
+theme
+  surface.page = oklch(0.6 0.1 hue)
+";
+    let plan = compile(source, design);
+    for links in [
+        exact_core_link::emit(&plan).unwrap(),
+        exact_core_link::emit_android(&plan).unwrap(),
+    ] {
+        assert!(links.contains(THEME_MODES) && links.contains(DIALS));
+        assert!(arm(&links, "surface.page").contains("Formula { l: 0.6"));
+    }
+    let fixed = "theme\n  surface.page = oklch(0.6 0.1 295)\n";
+    let links = exact_core_link::emit(&compile(source, fixed)).unwrap();
+    assert!(!links.contains(DIALS) && !links.contains("dials::"));
 }
 
 #[test]
@@ -90,6 +113,56 @@ component App:
         let error = check(source).unwrap_err();
         assert!(error.contains("`surface.bar`"), "{error}");
         check(&source.replace("surface.bar", "surface.plain")).unwrap();
+    }
+}
+
+const DIAL: &str = "dials
+  hue: number = 295  in 0..360  step=1  runtime
+
+axes
+  brand = blue | green
+
+theme
+  ink.dial = oklch(0.6 0.1 hue)
+  ink.both = #112233
+    when brand=green: oklch(0.6 0.1 hue)
+  ink.still = oklch(0.6 0.1 295)
+";
+
+/// The face of a chip and the paint of a range each keep one colour.
+#[test]
+fn a_decoration_and_an_atom_refuse_a_colour_that_follows_a_dial() {
+    let decoration = r#"decoration mention color="INK"
+component App:
+  state note = ""
+  action edit(value: string):
+    note = value
+  view:
+    textarea aria-label="Note" value=note input=edit decorations=TextDecorations(value=note, spans=[TextDecorationSpan(name="mention", start=0, end=1)])
+"#;
+    let atom = r#"atom chip link="chip:" color="INK"
+component App:
+  derive faces = [AtomFace(source="[A](chip:a)", label="A", icon="", title="", color="", backgroundColor="", direction="", ariaLabel="")]
+  view:
+    text "[A](chip:a)" markup="markdown" atoms="chip" atomFaces=faces
+"#;
+    use exact_core_plan::AdmissionHost::AndroidCanvas;
+    let decorated = |ink| {
+        let plan = compile(&decoration.replace("INK", ink), DIAL);
+        exact_core_link::check_decorations(&plan, AndroidCanvas)
+    };
+    let faced = |ink| exact_core_link::emit_android(&compile(&atom.replace("INK", ink), DIAL));
+    decorated("ink.still").unwrap();
+    // A face names its colour while the app runs, and finds only those that stay.
+    let links = faced("ink.still").unwrap();
+    let faces = links.split_once("colour: |_, text|").unwrap().1;
+    assert!(faces.contains("\"ink.still\" => Some"), "{faces}");
+    assert!(!faces.contains("\"ink.dial\"") && !faces.contains("\"ink.both\""));
+    for ink in ["ink.dial", "ink.both"] {
+        let refusal = format!("`{ink}` follows a dial");
+        for error in [decorated(ink).unwrap_err(), faced(ink).unwrap_err()] {
+            assert!(error.contains(&refusal), "{error}");
+        }
     }
 }
 

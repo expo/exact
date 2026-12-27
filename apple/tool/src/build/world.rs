@@ -1,18 +1,19 @@
 #[path = "world_audit.rs"]
 pub(super) mod world_audit;
-use super::surface::crate_name;
 use super::*;
 use exact_diag::{ids, Diagnostic, Range};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::process::Command;
+use surface::{crate_name, dependency, package_name, patches};
 use world_audit::WorldRendererPolicy;
 
 pub(super) fn header() -> &'static str {
     include_str!("../../../world/include/exact_world.h")
 }
 
-fn contact_range(app_dir: &Path, index: usize) -> Option<Range> {
+/// The value at a JSON pointer in the manifest that the build reads.
+pub(crate) fn manifest_range(app_dir: &Path, pointer: &str) -> Option<Range> {
     use serde_json::value::RawValue;
     let file = if app_dir.join(".shells/app.json").is_file()
         && !contract::Manifest::generated_stale(app_dir)
@@ -22,16 +23,23 @@ fn contact_range(app_dir: &Path, index: usize) -> Option<Range> {
         "app.json"
     };
     let text = std::fs::read_to_string(app_dir.join(file)).ok()?;
-    let root: BTreeMap<String, &RawValue> = serde_json::from_str(&text).ok()?;
-    let apple: BTreeMap<String, &RawValue> = serde_json::from_str(root.get("apple")?.get()).ok()?;
-    let names: Vec<&RawValue> = serde_json::from_str(apple.get("twoFingerWorlds")?.get()).ok()?;
-    let span = text.substr_range(names.get(index)?.get())?;
+    let mut value = text.as_str();
+    for key in pointer.split('/').skip(1) {
+        value = if value.starts_with('[') {
+            let items: Vec<&RawValue> = serde_json::from_str(value).ok()?;
+            items.get(key.parse::<usize>().ok()?)?.get()
+        } else {
+            let members: BTreeMap<String, &RawValue> = serde_json::from_str(value).ok()?;
+            members.get(key)?.get()
+        };
+    }
+    let span = text.substr_range(value)?;
     Some(Range::in_text(file, &text, span.start, span.end))
 }
 
 fn contact_finding(app_dir: &Path, (index, message): (usize, String)) -> Diagnostic {
     let mut finding = Diagnostic::new(ids::CHECK_FINDING, message).actual("apple.twoFingerWorlds");
-    finding.range = contact_range(app_dir, index);
+    finding.range = manifest_range(app_dir, &format!("/apple/twoFingerWorlds/{index}"));
     finding
 }
 
@@ -104,7 +112,7 @@ pub(super) fn attach(
         if !captured {
             *bridge += "const uint8_t *exact_session_surface_args(void *, uint32_t, uint32_t, size_t *, uint32_t *);\n";
         }
-        for name in ["SurfaceView", "TouchInput"] {
+        for name in ["SurfaceView", "TouchInput", "TouchReader"] {
             sources.push(root.join(format!("apple/surface/swift/{name}.swift")));
         }
     }
@@ -424,21 +432,6 @@ fn bake_and_verify_world_shaders(
     Ok((baked, baked_assets, bundles))
 }
 
-/// A path dependency's directory, read from a Cargo manifest's table, with a
-/// relative path taken from `base`.
-fn path_of(entry: &toml::Value, base: &Path) -> Option<PathBuf> {
-    let path = Path::new(entry.get("path")?.as_str()?);
-    Some(base.join(path))
-}
-
-pub(super) fn dependency(table: &toml::Value, base: &Path, name: &str) -> Option<PathBuf> {
-    path_of(table.get("dependencies")?.get(name)?, base)
-}
-
-pub(super) fn package_name(manifest: &toml::Value) -> Option<&str> {
-    manifest.get("package")?.get("name")?.as_str()
-}
-
 /// Writes the crate an app's world archive is built from under `out`: the
 /// world table, linking `exact-apple-world` and the packages the app's
 /// `worlds` names and nothing else (A8). Each package is found among the
@@ -547,23 +540,6 @@ pub(super) fn linked(
         dependencies.insert(package.clone(), toml::Value::Table(dep));
     }
     let engine = engine.unwrap_or_else(|| root.into());
-    let mut patches = toml::map::Map::new();
-    for (registry, table) in app
-        .get("patch")
-        .and_then(|p| p.as_table())
-        .into_iter()
-        .flatten()
-    {
-        let mut rebased = toml::map::Map::new();
-        for (name, patch) in table.as_table().into_iter().flatten() {
-            let mut patch = patch.clone();
-            if let (Some(dir), Some(fields)) = (path_of(&patch, app_dir), patch.as_table_mut()) {
-                fields.insert("path".into(), dir.display().to_string().into());
-            }
-            rebased.insert(name.clone(), patch);
-        }
-        patches.insert(registry.clone(), toml::Value::Table(rebased));
-    }
     let lock = [app_dir.join("Cargo.lock"), root.join("game/Cargo.lock")]
         .into_iter()
         .find(|p| p.is_file());
@@ -571,7 +547,7 @@ pub(super) fn linked(
         dirs: world_dirs,
         dependencies,
         engine,
-        patches,
+        patches: patches(&app, app_dir),
         lock,
     })
 }

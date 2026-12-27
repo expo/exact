@@ -6,7 +6,7 @@ use core::any::Any;
 use exact_core::layout_seam::{LayoutDriver, ShaperAttachHook};
 use exact_core::layout_seam::{LayoutEnv, MeasurePoints, TextRequest};
 use exact_core::CoreFault;
-use exact_core_plan::{viewport_data::Sample, ActionError, NativeBand, NativeReport};
+use exact_core_plan::{viewport_data::Sample, ActionError, NativeBand, NativeReport, ViewSample};
 use exact_engine_api::{
     ContentOwnerId, EnvViewport, InsetViewport, OwnerSample, SafeAreaInsets, ViewportSample,
 };
@@ -636,6 +636,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return Verdict::AppRefused;
         };
         let prev_env = self.window.layout_env();
+        core_env.display_corner = prev_env.display_corner;
         if let Some(window) = window {
             core_env.window_content = window.content.map(inset_edges);
             core_env.screen = window.screen.map(inset_edges);
@@ -939,6 +940,12 @@ pub(super) fn text_white_space(
     }
 }
 
+/// The capitals that a face carries above its numeric bit.
+#[cfg(not(exact_core_no_std))]
+fn caps(numeric: u8) -> exact_schema::FontVariantCaps {
+    exact_schema::FontVariantCaps::from_wire(numeric >> 1 & 3).unwrap_or_default()
+}
+
 /// The kernel's request for one run of resolved text: the size, effective weight and line
 /// height the core resolved, on the default style.
 #[cfg(not(exact_core_no_std))]
@@ -957,7 +964,8 @@ pub(super) fn measure_points<const SELECT: u32>(
             font_weight: r.weight,
             font_style: FontStyle::from_wire(r.face.slant).unwrap_or_default(),
             font_family: r.face.family,
-            font_variant_numeric: r.face.numeric,
+            font_variant_numeric: r.face.numeric & 1,
+            font_variant_caps: caps(r.face.numeric),
             line_height: r.leading,
             letter_spacing: f32::from_bits(r.typography.spacing),
             // An editor draws what a person types in the system's language.
@@ -1002,7 +1010,8 @@ pub(super) fn measure_points<const SELECT: u32>(
                         font_weight: run.weight,
                         font_style: FontStyle::from_wire(run.face.slant).unwrap_or_default(),
                         font_family: run.face.family,
-                        font_variant_numeric: run.face.numeric,
+                        font_variant_numeric: run.face.numeric & 1,
+                        font_variant_caps: caps(run.face.numeric),
                         line_height: run.leading.or(r.leading),
                         letter_spacing: run.letter_spacing,
                         language: Language::from_bytes(run.language.bytes()),

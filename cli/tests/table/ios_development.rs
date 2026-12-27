@@ -73,6 +73,16 @@ fn ios_warns_about_the_styles_its_development_app_refuses() {
             ("check.warning", 5, b"text-wrap-style".as_slice()),
         ]
     );
+    // A build with a host pack refuses them by the same lines.
+    let plan = run("exact build ios --plan", &[("app.contract", app)]).0;
+    let refused = plan.result["native_reasons"].to_string();
+    for part in [
+        "app.contract:3:12: The prebuilt iOS host cannot present `overflow-wrap` here.",
+        "on the outermost `text` of the paragraph",
+        "app.contract:5:29: The prebuilt iOS host cannot present `text-wrap-style` here.",
+    ] {
+        assert!(refused.contains(part), "{refused}");
+    }
     let out = run("exact check ios --strict", &[("app.contract", app)]).0;
     assert_eq!(
         (out.exit_code, out.findings.len()),
@@ -124,5 +134,42 @@ export function pick(_: number) {
                 admitted.findings
             );
         }
+    }
+}
+
+#[test]
+fn the_ios_build_and_check_warn_once_about_an_unrecognized_arrangement() {
+    let app = br#"routes nav:
+  home "/"
+component App:
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          column hatch="arranged-panes" data-pane-layout="overaly" flex=1:
+            scroll flex=1:
+              text "Transcript"
+            scroll flex=1:
+              text "Player"
+"#;
+    let manifest = br#"{"app":{"id":"org.example.panes","name":"Panes"},"host":{"ios":{}},"hatches":{"arranged-panes":["ios"]},"data":["pane-layout"]}"#;
+    let files: &[(&str, &[u8])] = &[("app.json", manifest), ("app.contract", app)];
+    for command in [
+        "exact check ios",
+        "exact build ios --plan",
+        "exact build ios --release --plan",
+    ] {
+        let (out, _scratch) = run(command, files);
+        let panes: Vec<_> = out
+            .findings
+            .iter()
+            .filter(|d| d.actual.as_deref() == Some("[analyze-arranged-panes]"))
+            .collect();
+        let [warning] = panes.as_slice() else {
+            panic!("{command}: {:?}", out.findings)
+        };
+        assert_eq!(warning.severity, exact_diag::Severity::Warning);
+        assert!(warning.message.contains("Did you mean `overlay`?"));
+        assert_eq!(warning.range.as_ref().unwrap().line, 8);
     }
 }

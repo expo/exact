@@ -53,12 +53,15 @@ pub enum PaintValue {
     Role(u8),
     /// A role that the platform draws in the accent, where a presentation can dim it.
     AccentRole(u8),
+    /// A role beside its pair, which a host without the role draws.
+    RolePair(u8, [u32; 2]),
     Points(u32),
     Em(u32),
     Rem(u32),
     Percent(u32),
     /// The least radius of a corner that follows the box around.
     Concentric(u32),
+    Display(DisplayRadius),
 }
 
 pub use motion::{Rotation, IDENTITY_ROTATION};
@@ -163,7 +166,9 @@ mod accents;
 pub use accents::{AccentPairs, AccentUse};
 #[path = "paint/concentric.rs"]
 mod concentric;
+mod display;
 pub use concentric::{Concentric, Corners, Declared, Following};
+pub use display::DisplayRadius;
 #[path = "gradients.rs"]
 mod gradients;
 #[cfg(any(
@@ -233,6 +238,8 @@ pub struct PaintInputs<'a> {
     pub press_opacity_to: Option<f32>,
     pub press_scale: Option<f32>,
     pub press_background_color: Option<[u32; 2]>,
+    /// One plus the schema colour role that `press_background_color` resolves, or 0.
+    pub press_background_role: u8,
     /// The declaration of the control around the node whose press these rows show, where that is
     /// not the node itself. `press_scale` then replaces the node's scale.
     pub press_owner: Option<u32>,
@@ -307,6 +314,11 @@ macro_rules! pair {
             )
         }
     };
+}
+
+/// A percentage of each side of a box, which stays finite.
+fn percent_of(size: [f32; 2], percent: f32) -> [f32; 2] {
+    size.map(|side| (f64::from(side) * f64::from(percent) / 100.).min(f64::from(f32::MAX)) as f32)
 }
 
 macro_rules! corner {
@@ -397,6 +409,16 @@ impl PaintOp {
     pair!(background, Background, identity);
     pair!(glass_tint, GlassTint, Some);
     pair!(press_background_color, PressBackgroundColor, Some);
+    pub fn press_background_role(role: u8, pair: [u32; 2]) -> Self {
+        Self::new(
+            PaintField::PressBackgroundColor,
+            PaintValue::RolePair(role, pair),
+            |out, pair, [role, _], _| {
+                out.press_background_color = Some(pair);
+                out.press_background_role = role as u8;
+            },
+        )
+    }
     pair!(translate, Translate, optional_pair);
     pair!(translate_percent, TranslatePercent, optional_pair);
     pair!(scale, Scale, optional_pair);
@@ -479,9 +501,7 @@ impl PaintOp {
         out.corners_written = true;
     });
     corner!(percent, Percent, |out, [n, _], [i, _], basis| {
-        out.corners[i as usize] = basis.size.map(|v| {
-            (f64::from(v) * f64::from(f32::from_bits(n)) / 100.).min(f64::from(f32::MAX)) as f32
-        });
+        out.corners[i as usize] = percent_of(basis.size, f32::from_bits(n));
         out.corners_written = true;
     });
     pub fn rem(i: u8, n: f32) -> Option<Self> {
@@ -592,7 +612,13 @@ enum Op {
     ClearAnims(bool),
     /// The operation of each mode, with each distinct one once.
     #[cfg(exact_theme_modes)]
-    Moded(Box<[u8]>, Box<[Op]>),
+    Moded {
+        by: Box<[u8]>,
+        ops: Box<[Op]>,
+        /// The declaration, where some of its colours follow a dial.
+        #[cfg(exact_dials)]
+        dialed: Option<Box<crate::modes::Moded>>,
+    },
     #[cfg(not(exact_core_no_std))]
     Transition(crate::presentation::CssList),
     #[cfg(not(exact_core_product))]
@@ -677,6 +703,14 @@ impl Op {
                         detail[0] += u32::from(matches!(op.field, F::Border(_)));
                         [id.into(), 0]
                     }
+                    V::RolePair(role, pair) => {
+                        detail[0] = role.into();
+                        pair
+                    }
+                    V::Display(radius) => {
+                        detail = [radius.least, radius.without];
+                        [radius.by, radius.plus]
+                    }
                     V::Index(z) => [z.unwrap_or_default() as u32, z.is_some().into()],
                     V::Opacity(n)
                     | V::Fit(n)
@@ -710,8 +744,15 @@ impl Op {
             Declaration::EmptyShadow | Declaration::Clear => Some(Self::Empty),
             #[cfg(exact_theme_modes)]
             Declaration::Moded(moded) => {
+                #[cfg(exact_dials)]
+                let dialed = (!moded.dials.is_empty()).then(|| moded.clone());
                 let ops = Vec::from(moded.values).into_iter().map(Self::from);
-                Some(Self::Moded(moded.by, ops.collect::<Option<_>>()?))
+                Some(Self::Moded {
+                    by: moded.by,
+                    ops: ops.collect::<Option<_>>()?,
+                    #[cfg(exact_dials)]
+                    dialed,
+                })
             }
             Declaration::PlaceholderColour(value) => Some(Self::Scalar(Scalar {
                 apply: |out, pair, _, _| out.placeholder = Some(pair),
@@ -737,6 +778,8 @@ type OpChunk = OnceCell<Box<[OnceCell<Op>]>>;
 struct OpSlab {
     chunks: OnceCell<Box<[OpChunk; 30]>>,
     len: Cell<u32>,
+    #[cfg(exact_dials)]
+    dials: RefCell<dialed::Filled>,
 }
 
 impl OpSlab {
@@ -747,8 +790,11 @@ impl OpSlab {
         (chunk, (pos - (8 << chunk)) as usize)
     }
 
-    fn push(&self, op: Op) -> Option<u32> {
+    #[cfg_attr(not(exact_dials), allow(unused_mut))]
+    fn push(&self, mut op: Op) -> Option<u32> {
         let index = self.len.get();
+        #[cfg(exact_dials)]
+        self.dials.borrow_mut().hold(index, &mut op);
         let (chunk, slot) = Self::loc(index);
         let chunks = self.chunks.get_or_init(Default::default);
         let slots =
@@ -810,6 +856,10 @@ impl PaintCache {
 }
 
 // After the macros that its reads use.
+#[cfg(exact_dials)]
+mod dialed;
+#[cfg(exact_dials)]
+pub(crate) use dialed::may_follow;
 mod rows;
 
 pub struct PaintRows {
@@ -964,7 +1014,7 @@ fn literal_token<'p>(p: &'p Plan, v: &Value) -> Option<&'p exact_plan::ThemeRow>
         .and_then(|s| crate::theme::entry(p, s))
         .filter(|row| row.kind != 2);
     #[cfg(exact_theme_modes)]
-    let token = token.filter(|row| !crate::modes::follows(row));
+    let token = token.filter(|row| !crate::modes::follows(p, row));
     token
 }
 
@@ -1090,7 +1140,7 @@ fn read<'a, const BOUND: bool, const DYNAMIC: bool>(
         };
         #[cfg(exact_theme_modes)]
         let op = match op {
-            Op::Moded(by, ops) => {
+            Op::Moded { by, ops, .. } => {
                 let layout = basis.row.layout.as_ref();
                 let mode = layout.map_or(basis.core.modes().window, |layout| layout.mode);
                 ops.get(usize::from(*by.get(usize::from(mode))?))?
@@ -1112,7 +1162,7 @@ fn read<'a, const BOUND: bool, const DYNAMIC: bool>(
             #[cfg(not(exact_core_product))]
             Op::InvalidFilter => return None,
             #[cfg(exact_theme_modes)]
-            Op::Moded(..) => return None,
+            Op::Moded { .. } => return None,
             Op::Empty => {}
         }
     }
