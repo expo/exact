@@ -438,23 +438,23 @@ pub(crate) fn check_video_policy(tag: &str, a: &Attr) -> Result<(), LowerError> 
 pub(crate) const START: &str = "startTime";
 pub(crate) const END: &str = "endTime";
 
-/// The part of its file that a `video` plays.
+/// The part of a media file to play.
 pub(crate) fn check_part(tag: &str, attrs: &[Attr]) -> Result<(), LowerError> {
     let last = |name: &str| attrs.iter().rev().find(|a| a.name == name);
     let Some(part) = last(START).or(last(END)) else {
         return Ok(());
     };
-    if tag != "video" {
+    if !matches!(tag, "video" | "audio") {
         return err(
             "lower-attr-tag",
-            format!("`{}` belongs to `video`, not `{tag}`", part.name),
+            format!("`{}` belongs to `video` or `audio`, not `{tag}`", part.name),
             part.span,
         );
     }
     if let Some(a) = last("controls").filter(|a| !matches!(a.value, Expr::Bool(false, _))) {
         return err(
             "lower-attr-value",
-            format!("A `video` with `{START}` or `{END}` takes no `controls`, which show the whole file. Give the app its own buttons."),
+            format!("A `{tag}` with `{START}` or `{END}` takes no `controls`, which show the whole file. Give the app its own buttons."),
             a.span,
         );
     }

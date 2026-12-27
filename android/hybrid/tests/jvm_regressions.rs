@@ -951,6 +951,30 @@ object PlainStubParityTest {
     }
     let image_classes = stage.0.join("image-classes");
     let java = root.join("android/hybrid/app/src/main/java/exact/android");
+    let keys_classes = stage.0.join("keys-classes");
+    let mut keys_kt = stub_kt.clone();
+    keys_kt.retain(|p| !p.ends_with("KeySurfaceStub.kt") && !p.ends_with("FocusStopsStub.kt"));
+    for source in ["KeySurface.kt", "FocusStops.kt", "KeyNames.kt"] {
+        keys_kt.push(java.join("keyboard").join(source));
+    }
+    run_checked(
+        kotlinc()
+            .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
+            .arg(&stub_cp)
+            .args(&keys_kt)
+            .arg("-d")
+            .arg(&keys_classes),
+        "kotlinc keyboard without sliders",
+    );
+    let focus = run_checked(
+        jdk.command("javap")
+            .args(["-p", "-c"])
+            .arg(keys_classes.join("exact/android/FocusStops.class")),
+        "javap FocusStops",
+    );
+    assert!(!focus.contains("SliderStubKt."));
+    assert!(!focus.contains("ChildOrderStubKt."));
+
     let mut image_kt = stub_kt.clone();
     image_kt.retain(|p| !p.ends_with("ImageStoreStub.kt") && !p.ends_with("ExactSymbolStub.kt"));
     image_kt.push(java.join("symbols/ExactSymbolRenderer.kt"));

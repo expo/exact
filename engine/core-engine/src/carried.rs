@@ -273,7 +273,7 @@ pub(super) fn publish_media(
         flags |= append_metadata(&mut src, set.as_ref())?;
     }
     #[cfg(exact_video_part)]
-    if !audio {
+    {
         flags |= append_part(&mut src, set.as_ref());
     }
     let media = exact_scene::VideoMedia::new(node, flags, fit, volume, rate, position);
@@ -300,7 +300,7 @@ fn append_metadata(src: &mut String, set: &dyn Set) -> Result<u32, exact_core::C
     Ok(128)
 }
 
-/// The part of its file that a video plays: `startTime` and `endTime`, each as the hexadecimal bits
+/// The part of a media file to play: `startTime` and `endTime`, each as the hexadecimal bits
 /// of a double, or empty.
 #[cfg(any(test, exact_video_part))]
 fn append_part(src: &mut String, set: &dyn Set) -> u32 {

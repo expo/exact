@@ -1122,6 +1122,18 @@ fn check_report(
             }
             findings.push(admit::host_finding(message, key, hint, ranges));
         };
+        if host != "ios" {
+            for (id, key) in exact_core_plan::native_tables::media_parts(&plan, true) {
+                let name = key.trim_start_matches("prop.");
+                let hint = format!("Remove `{name}` from the audio or build a standalone iOS app.");
+                refuse(
+                    format!("The `{host}` host cannot play part of an audio file. {hint}"),
+                    Some(key.into()),
+                    Some(hint),
+                    [AdmissionSite::Binding(id)].into(),
+                );
+            }
+        }
         if matches!(host, "linux" | "windows") {
             for (id, key) in exact_core_plan::native_tables::video_parts(&plan) {
                 let name = key.trim_start_matches("prop.");
