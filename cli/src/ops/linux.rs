@@ -168,6 +168,11 @@ fn collection(
         scopes: auth.scopes,
         callback_uri: auth.callback,
         access_secret: auth.secret,
+        token_request: auth
+            .token_request
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(|error| format!("app.json auth.tokenRequest: {error}"))?,
     };
     let module = script
         .then(|| compile_script(calls::compile, map, plan.plan(), &[], release))

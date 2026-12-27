@@ -415,6 +415,7 @@ impl World {
                 scopes: Vec::new(),
                 callback_uri: String::new(),
                 access_secret: SECRET.into(),
+                token_request: None,
             };
         }
         AuthConfig {
@@ -426,6 +427,7 @@ impl World {
             scopes: vec!["openid".into(), "profile".into()],
             callback_uri: "com.exact.notebook:/oauth".into(),
             access_secret: SECRET.into(),
+            token_request: None,
         }
     }
 

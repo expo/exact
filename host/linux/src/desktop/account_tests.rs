@@ -88,6 +88,7 @@ fn seeded_a_relaunched_account_app_shows_its_hidden_window() {
         scopes: Vec::new(),
         callback_uri: String::new(),
         access_secret: "auth.access_token".into(),
+        token_request: None,
     };
     tray::tests::keep_an_account_app(
         "desktop::account::tests::seeded_a_relaunched_account_app_shows_its_hidden_window",
@@ -221,11 +222,24 @@ fn a_password_opens_the_account_and_its_sheet_ends_with_the_attempt() {
     worker.join().unwrap().unwrap();
 }
 
-/// Sign-in, renewal and the profile go to the addresses that the app declares, by either grant.
+/// [`password_manifest`], for a service that takes JSON.
+fn json_manifest() -> String {
+    let mut manifest: serde_json::Value = serde_json::from_str(&password_manifest()).unwrap();
+    manifest["auth"]["tokenRequest"] = serde_json::json!({
+        "format": "json",
+        "headers": {"apikey": "public-key"},
+        "usernameField": "email",
+        "subjectField": "user.id",
+    });
+    manifest.to_string()
+}
+
+/// Sign-in, renewal and the profile go to the addresses that the app declares, by either grant
+/// and in the service's own request format.
 #[test]
 fn an_account_opens_at_the_declared_endpoints() {
     let code = include_str!("../../../../apps/notes/release/app.json").to_owned();
-    for (manifest, browser) in [(code, 1), (password_manifest(), 0)] {
+    for (manifest, browser) in [(code, 1), (password_manifest(), 0), (json_manifest(), 0)] {
         let fixture = fixture::notebook_at("/auth/v1", fixture::NOTES, &manifest, &[]).unwrap();
         let store = Arc::new(SharedStore::new(OAuthMemoryStore::new()));
         let authorize: Authorize = Arc::new(|step, _| match step {

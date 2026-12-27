@@ -145,9 +145,32 @@ Contract stays the same as with a browser. `exactSignIn()` opens a dialog that a
 
 - `scopes` is optional. `callback` and the other browser settings are refused.
 - A refused password answers with the code `invalid_credentials`. Each `exactSignIn()` asks again.
-- The host sends the [standard form request](https://www.rfc-editor.org/rfc/rfc6749#section-4.3.2) with `grant_type=password`, `client_id`, `username`, `password` and any `scope`. It cannot send JSON or extra headers. The service must accept `grant_type=refresh_token` at the same endpoint, and its answers must name the [issuer and subject](#what-the-token-endpoint-returns).
+- The host sends the [standard form request](https://www.rfc-editor.org/rfc/rfc6749#section-4.3.2) with `grant_type=password`, `client_id`, `username`, `password` and any `scope`. The service must accept `grant_type=refresh_token` at the same endpoint, and its answers must name the [issuer and subject](#what-the-token-endpoint-returns). If the service expects another format, set [`tokenRequest`](#match-the-services-token-request).
+- To refuse a password or a refresh token, the service answers 400 or 401 with `{"error": "invalid_grant"}`. After any other refusal, `exactSignIn()` answers with the code `token_http`, and a refused refresh leaves the account signed in.
 - The other limits of Linux account apps apply: the token endpoint is at the issuer, and the only API request is a `GET` of one address there, such as `<issuer>/api/me`, that answers `{"subject": …}`.
 - `exact check` refuses `"password"` for iOS, macOS, Android and Windows. A web build works if `auth.web` names a [cookie session](#use-an-account-server).
+
+#### Match the service's token request
+
+`auth.tokenRequest` describes a service that differs from the standard. This one takes JSON and a public API key, calls the user name `email` and returns the account as `{"user": {"id": …}}`:
+
+```json
+"tokenRequest": {
+  "format": "json",
+  "headers": { "apikey": "your-public-key" },
+  "usernameField": "email",
+  "subjectField": "user.id"
+}
+```
+
+Each setting is optional and applies to sign-in and to every refresh.
+
+- `format` is `"form"` (the default) or `"json"`. With `"json"`, the body is an object of strings, and `grant_type` is in both the body and the query of `tokenEndpoint`.
+- `headers` are sent with each token request, not with the app's API request. They ship with the app, so use public values only. The host sets `Accept`, `Authorization`, `Content-Type`, `Cookie`, `Host` and the connection headers itself and refuses them here.
+- `usernameField` replaces `username` in the body.
+- `subjectField` is the path to a string or whole number that identifies the account. The answer may then leave out the issuer. If it names one, it must be `auth.issuer`.
+
+Changing `tokenRequest` in an update keeps the signed-in account and its records.
 
 ## Read the account
 
