@@ -64,6 +64,10 @@ pub(crate) struct Selection {
     element_command: bool,
     /// A `setSelectionRange` with `then=`.
     selection_result: bool,
+    /// `scrollIntoView(…, then=action)`, which waits for the end of the scroll.
+    pub(crate) reveal_end: bool,
+    /// Such an action uses the state of a component, which can be gone by then.
+    own_reveal_end: Cell<bool>,
     pub(crate) fields: bool,
     pub(crate) field_command: Cell<bool>,
     pub(crate) block_moves: Cell<bool>,
@@ -424,6 +428,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                     seen.element_command |=
                         matches!(name, "scrollBy" | "setSelectionRange" | "showPicker");
                     seen.selection_result |= name.starts_with(exact_plan::SELECTION_THEN);
+                    seen.reveal_end |= name.starts_with(exact_plan::REVEAL_THEN);
                     seen.motion_end |= name.starts_with(exact_plan::MOTION_THEN);
                     seen.picture |=
                         matches!(name, "requestPictureInPicture" | "exitPictureInPicture");
@@ -503,6 +508,15 @@ fn result_action(plan: &Plan, action: ActionsId, held: &[String], run: &str) -> 
     format!("(({bound})=>{after})({})", held.join(","))
 }
 
+/// The slots of components and rows that the script of an action reads or writes.
+fn own_slots(run: &str) -> std::collections::BTreeSet<u32> {
+    ["routeLocal(", "routeWrite("]
+        .iter()
+        .flat_map(|call| run.split(call).skip(1))
+        .filter_map(|rest| rest.split_once(",k")?.0.parse().ok())
+        .collect()
+}
+
 /// The command `name`, which holds `args` for the action that it names with `then=`.
 pub(crate) fn lower_result(
     plan: &Plan,
@@ -513,7 +527,19 @@ pub(crate) fn lower_result(
 ) -> Result<String, String> {
     if !name.starts_with(exact_plan::MOTION_THEN) {
         let after = result_action(plan, action, args, run);
-        return Ok(format!("selectionThen({after});"));
+        if !name.starts_with(exact_plan::REVEAL_THEN) {
+            return Ok(format!("selectionThen({after});"));
+        }
+        let own = own_slots(run);
+        if own.is_empty() {
+            return Ok(format!("revealThen({after});"));
+        }
+        selected(plan).own_reveal_end.set(true);
+        let own: Vec<_> = own
+            .iter()
+            .map(|slot| format!("ownsState({slot},k)"))
+            .collect();
+        return Ok(format!("revealThen({after},()=>{});", own.join("&&")));
     }
     let (id, held) = args.split_first().ok_or("the element of `motion`")?;
     if let Ok(target) = serde_json::from_str::<String>(id) {
@@ -540,6 +566,7 @@ pub(crate) fn needs_activation(plan: &Plan, name: &str) -> bool {
             | "blur"
             | "scrollIntoView"
     ) && !name.starts_with(exact_plan::SELECTION_THEN)
+        && !name.starts_with(exact_plan::REVEAL_THEN)
         && !name.starts_with(exact_plan::MOTION_THEN)
         && !(plan.sounds.is_empty() && exact_plan::SOUND_COMMANDS.contains(&name))
 }
@@ -840,11 +867,6 @@ pub(crate) fn lower(
                 args.join(",")
             ));
         }
-        (name, _) if name.starts_with(exact_plan::REVEAL_THEN) => {
-            return Err(
-                "The web cannot run an action when `scrollIntoView` ends. Remove `then=`.".into(),
-            )
-        }
         ("scrollIntoView", [id, block, inline, behavior]) => {
             if let Ok(target) = serde_json::from_str::<String>(id) {
                 crate::focus::validate(plan, handler.map(|site| site.node), &target, name)?;
@@ -1129,6 +1151,7 @@ pub(crate) fn wire(
             development,
             selection.select_text,
             selection.reveal,
+            selection.reveal_end,
             selection.geometry,
             selection.metrics,
             selection.popover
@@ -1167,16 +1190,22 @@ pub(crate) fn wire(
             let holds = crate::list_window::holds_end(plan);
             let mut row =
                 select_template(include_str!("reveal-row.js"), "development", development);
-            // `glides` contains the others.
+            // `results` and `glides` contain others.
             for (choice, taken) in [
                 ("holds-end", holds),
                 ("padded", crate::list_window::padded(plan)),
+                ("results", selection.reveal_end),
                 ("glides", crate::list_window::glides(plan)),
             ] {
                 row = select_template(&row, choice, taken);
             }
             script.push_str(&row);
             script.push_str("return seek;})();\n");
+        }
+        if selection.reveal_end {
+            let end = include_str!("reveal-end.js");
+            let end = select_template(end, "own", selection.own_reveal_end.get());
+            script.push_str(&crate::events::compact_script(&end));
         }
         if selection.popover || selection.context {
             use crate::plan::{first_prop, first_style, literal_string};

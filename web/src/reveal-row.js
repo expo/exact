@@ -8,7 +8,8 @@ function seek([id,item,block,inline,behavior,,offset],key){
     const state=typeof windowLists==='undefined'?null:windowLists.get(node);
     if(!state){
       const row=node.dataset.exactList==='true'&&[...node.children].find(child=>match(child.dataset.k));
-      if(!row)return/*development{*/ console.warn(`scrollIntoView: ${id} has no row ${expected}. Pass the id of a virtualized list and the key of one of its rows.`)/*}else{*//*}development*/;
+      if(!row)return/*development{*/ console.warn(`scrollIntoView: ${id} has no row ${expected}. Pass the id of a virtualized list and the key of one of its rows.`)/*}else{*//*}development*/;/*results{*/
+      beginReveal(()=>revealAims(row,block??'start',inline??'nearest',offset));/*}else{*//*}results*/
       row.scrollIntoView({block:block??'start',inline:inline??'nearest',behavior:offset?'instant':behavior??'auto'});
       if(offset)node.scrollBy({top:offset,behavior:'instant'});
       return;
@@ -16,7 +17,19 @@ function seek([id,item,block,inline,behavior,,offset],key){
     const i=state.next.findIndex(row=>match(row.key));
     if(i<0)return/*development{*/ console.warn(`scrollIntoView: the list ${id} has no row ${expected}.`)/*}else{*//*}development*/;
     windowBand(node,state);
-    const {port,rail,offsetAt}=state;
+    const {port,rail,offsetAt}=state;/*results{*/
+    const target=state.next[i].key;
+    beginReveal(()=>{
+      const at=state.keys.get(target)??-1;
+      if(at<0||!node.isConnected||!node.checkVisibility()||node.closest('[inert]'))return null;
+      if(offset)return [[port,null,null]];
+      const start=offsetAt(at),end=offsetAt(at+1)-port.clientHeight;
+      const y=port===node?port.scrollTop/*padded{*/-state.inset/*}else{*//*}padded*/:-rail.getBoundingClientRect().top;
+      const top=block==='end'?end:block==='center'?(start+end)/2:block==='nearest'?Math.max(Math.min(start,end),Math.min(y,Math.max(start,end))):start;
+      const aims=[[port,port.scrollLeft,Math.max(0,Math.min(port.scrollHeight-port.clientHeight,port.scrollTop+top-y))]];
+      aims.glides=!!state.glide;
+      return aims;
+    });/*}else{*//*}results*/
     /*glides{*/
     // The rows between can be unmeasured, so the first destination is an estimate, and any write to
     // the position ends a smooth scroll. Bands leave the position alone until this one rests. It

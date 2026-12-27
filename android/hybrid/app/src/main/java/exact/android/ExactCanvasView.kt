@@ -423,6 +423,13 @@ class ExactCanvasView(
         if (reports.owesEnd) post { if (!isScrolling) reports.end() }
     }
 
+    /** Whether a person moves this scroller. Null while it rests. */
+    internal fun personScrolls(id: Int): Boolean? = when {
+        SCROLL_SNAP && id in scene.unrested -> false
+        activeScrollId != id || !isScrolling -> null
+        else -> !flinging || dragging
+    }
+
     internal fun revealRows(buf: java.nio.ByteBuffer, finalBatch: Boolean) {
         if (LIST_REVEALS) {
             val busy = dragging || gestures.isReorderAutoScrolling()
@@ -437,6 +444,7 @@ class ExactCanvasView(
                     if (moving) reports.discardDeferred(glide) else stopScroll()
                 },
                 root = renderRootOverride,
+                follow = if (REVEAL_RESULTS) ::followReveal else null,
             ) { node, x, y, landing ->
                 // Stopping a swipe flushes its last offset. A reveal has already replaced it.
                 reports.discardDeferred(node.id)

@@ -5,6 +5,9 @@ import kotlin.math.sin
 
 internal typealias ListLanding = () -> Pair<Float, Float>?
 
+/** Where a reveal puts one of the scrollers around its target. */
+internal class ListStep(val owner: SceneNode, val left: Float, val top: Float)
+
 internal class CanvasHitResult(
     private val rootOverride: Int = 0,
     private val wheel: Boolean = false,

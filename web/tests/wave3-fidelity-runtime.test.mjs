@@ -75,7 +75,7 @@ function instantiateReveal(scrollBehavior = 'auto') {
     scrollIntoView: ({ behavior }) => scroll(i * 50, behavior),
   }));
   const source = ['list-window-item.js', 'reveal-row.js'].map(f => readFileSync(resolve(root, 'web/src', f), 'utf8')).join('\n');
-  const seek = new Function('focusById', `${source}\nreturn seek;`)((id, key, run) => run(node));
+  const seek = new Function('focusById', 'beginReveal', `${source}\nreturn seek;`)((id, key, run) => run(node), () => {});
   return (behavior, offset) => {
     node.scrollTop = 0;
     pending = null;

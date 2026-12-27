@@ -194,6 +194,7 @@ public final class GestureHandoffTest {
         ScrollDragsTest.run();
         SnapChangesTest.run();
         InterruptedScrollTest.run();
+        RevealResultsTest.run();
         PullRefreshTest.run();
         TileReorderTest.run();
         ExitMotionTest.run();
