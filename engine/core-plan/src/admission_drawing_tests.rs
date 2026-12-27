@@ -37,7 +37,7 @@ fn vector_hosts_admit_literal_transforms_only_on_svg_groups_and_shapes() {
                 .unwrap();
             assert_eq!(report.used["style.transform"], 4);
             assert!(!report.missing.contains_key("style.transform"));
-            // GTK draws a list on the box of the `svg` itself.
+            // The Linux host refuses the `svg` itself when it checks what may move.
             let refused: &[u32] = if host == AdmissionHost::Gtk {
                 &[3]
             } else {

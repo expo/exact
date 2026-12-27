@@ -531,6 +531,26 @@ impl Running {
         self.end_time() + self.wait(now)
     }
 
+    /// When its value can change next. `now` means continuous motion.
+    pub fn next_change(&self, now: f64) -> f64 {
+        if self.pending.is_some() {
+            return now;
+        }
+        if now < self.start {
+            return self.start;
+        }
+        match &self.curve {
+            Curve::Easing {
+                easing: Easing::Steps { count, .. },
+                duration,
+            } if *duration > 0.0 => {
+                let step = ((now - self.start) / duration * *count as f64).floor() + 1.0;
+                (self.start + step / *count as f64 * duration).min(self.end_at(now))
+            }
+            _ => now,
+        }
+    }
+
     /// When it starts moving if the frame at `now` starts it.
     pub fn start_at(&self, now: f64) -> f64 {
         self.start + self.wait(now)

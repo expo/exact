@@ -129,7 +129,7 @@ impl TransformTrack {
     /// engine's own values.
     pub fn next_change(&self, engine: &Engine, node: u64) -> Option<f64> {
         let now = engine.sample_time();
-        let own = self.running.as_ref().map(|r| r.start_at(now).max(now));
+        let own = self.running.as_ref().map(|r| r.next_change(now).max(now));
         let plays = engine.animation_plays(node).iter();
         let plays = plays
             .filter(|p| p.hold.is_none() && p.animation.keyframes.transforms().next().is_some())

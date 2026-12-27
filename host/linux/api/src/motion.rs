@@ -203,18 +203,21 @@ pub(super) fn check(p: &Plan) -> Result<(), String> {
             looks.any(|look| {
                 let mut own = look.bindings.iter().map(|row| p.binding(row));
                 own.any(|b| b.is_style(StyleId::Scale))
-            })
+            }) || n
+                .bindings
+                .iter()
+                .any(|own| p.binding(own).is_style(StyleId::PressScale))
         };
-        let (list, origin) = (StyleId::Transform, StyleId::TransformOrigin);
-        if (b.is_style(list) || b.is_style(origin)) && scaled() {
-            let name = if b.is_style(list) {
-                "transform"
-            } else {
-                "transform-origin"
-            };
-            return Err(format!("Linux scales no box under the pointer that has a {name}. Put the {name} on a box around it"));
-        }
-        if b.is_style(list) {
+        let unscaled = |name| {
+            if scaled() {
+                return Err(format!("Linux does not scale for :hover, :active or :focus-visible a box that has a {name}. Put the {name} on a box around it"));
+            }
+            Ok(())
+        };
+        if b.is_style(StyleId::TransformOrigin) {
+            unscaled("transform-origin")?;
+        } else if b.is_style(StyleId::Transform) {
+            unscaled("transform")?;
             lists(p, &b, "transform", |text| {
                 TransformList::parse(text)
                     .map(|_| ())
@@ -228,7 +231,12 @@ pub(super) fn check(p: &Plan) -> Result<(), String> {
                 )
             })?;
         } else if b.is_style(StyleId::Animation) || b.is_style(StyleId::ExitAnimation) {
-            lists(p, &b, "animation", |text| animations(p, text))?;
+            lists(p, &b, "animation", |text| {
+                if animations(p, text)? {
+                    unscaled("transform")?;
+                }
+                Ok(())
+            })?;
         } else if b.is_style(StyleId::Rotate) && !exact_core_plan::presentation::turns_flat(p, &b) {
             return Err(
                 "Linux turns a box about the z axis only. Remove the other axis from rotate".into(),
@@ -272,7 +280,8 @@ fn transitions(list: &Transitions, changes: impl Fn(StyleId) -> bool) -> Result<
     }
 }
 
-fn animations(p: &Plan, text: &str) -> Result<(), String> {
+/// Whether the keyframes that the list names set `transform`.
+fn animations(p: &Plan, text: &str) -> Result<bool, String> {
     let list = exact_core_plan::named_animations(p, text)
         .ok_or_else(|| format!("Linux cannot read the animation {text:?}"))?;
     for animation in &list.0 {
@@ -284,5 +293,6 @@ fn animations(p: &Plan, text: &str) -> Result<(), String> {
             ));
         }
     }
-    Ok(())
+    let mut played = list.0.iter();
+    Ok(played.any(|a| a.keyframes.transforms().next().is_some()))
 }

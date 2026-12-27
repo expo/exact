@@ -12,7 +12,8 @@ pub struct MotionStyle {
     /// Pixels across and down, then percentages of the box.
     pub translate: [f32; 4],
     pub degrees: f32,
-    /// The text of its `transform` list, `None` when the node declares none.
+    /// The text of its `transform` list, `"none"` while the declaration has no value, and
+    /// `None` when the node declares none.
     pub list: Option<String>,
     /// From the center to the `transform-origin`: pixels across and down, then percentages.
     pub origin: [f32; 4],
@@ -76,7 +77,14 @@ pub(super) fn read<const DATA: bool, const SELECT: u32>(
         scale: paint.and_then(|p| p.scale).unwrap_or([1.; 2]),
         translate: [x, y, across, down],
         degrees: turn.and_then(presentation::planar_degrees).unwrap_or(0.),
-        list: paint.and_then(|p| p.transform_list).map(Into::into),
+        list: paint
+            .and_then(|p| p.transform_list)
+            .or_else(|| {
+                let mut own = node_bindings(plan, &declaration);
+                own.any(|b| b.is_style(StyleId::Transform))
+                    .then_some("none")
+            })
+            .map(Into::into),
         origin: [ox, oy, ow, oh],
         transition: text(StyleId::Transition),
         animation: text(StyleId::Animation),

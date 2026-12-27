@@ -169,6 +169,23 @@ fn a_transition_of_something_else_moves_the_list_at_once() {
 }
 
 #[test]
+fn a_transition_with_steps_waits_for_its_next_step() {
+    let (mut engine, mut track) = stage("transform 4s steps(2) 1s", "none");
+    track.observe(&mut engine, 1, list("skewX(60deg)"));
+    // Only a frame can start it.
+    assert_eq!(track.next_change(&engine, 1), Some(0.0));
+    for (at, shown, next) in [
+        (5.0, "none", Some(6.0)),
+        (6.5, "none", Some(8.0)),
+        (8.0, "skewX(30deg)", Some(10.0)),
+        (10.0, "skewX(60deg)", None),
+    ] {
+        near(show(&mut engine, &mut track, at), shown);
+        assert_eq!(track.next_change(&engine, 1), next, "{at}");
+    }
+}
+
+#[test]
 fn keyframes_of_a_list_alone_keep_the_clock_running() {
     let (mut engine, mut track) = stage("none", "skewX(8deg)");
     let sway = |easing, iterations| {

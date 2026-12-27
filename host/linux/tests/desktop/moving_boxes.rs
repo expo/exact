@@ -179,14 +179,21 @@ fn a_transform_list_needs_the_player_and_scales_for_no_state() {
     let plan = contract::compile(shape).unwrap();
     assert_ne!(admit(shape).unwrap().provider(&plan), Provider::Motion);
     // The style sheet would scale the box inside its shear, about its center.
+    let sway = "keyframes sway:\n  to transform=\"skewX(3deg)\"\n\n";
     for (own, name) in [
         (list, "transform"),
         ("transform-origin=\"50% 0\"", "transform-origin"),
+        ("animation=\"sway 1s\"", "transform"),
+        ("-exact-exit-animation=\"sway 1s\"", "transform"),
     ] {
-        let source = sheared(&format!("{own}:\n      :hover:\n        scale=1.1"));
-        let why = admit(&source).unwrap_err();
-        assert!(why.contains(&format!("that has a {name}.")), "{why}");
+        for state in ["hover", "active", "focus-visible"] {
+            let source = sheared(&format!("{own}:\n      :{state}:\n        scale=0.9"));
+            let why = admit(&format!("{sway}{source}")).expect_err(state);
+            assert!(why.contains(&format!("that has a {name}.")), "{why}");
+        }
     }
+    let source = sheared("animation=\"sway 1s\"");
+    assert!(admit(&format!("{sway}{source}")).is_ok());
 }
 
 #[test]

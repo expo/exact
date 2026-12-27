@@ -298,26 +298,61 @@ fn an_awning_sways_by_its_angles() {
 #[gtk4::test]
 #[ignore = "requires a GTK display"]
 fn a_changed_list_moves_by_its_angle_and_takes_the_press() {
-    let motion =
+    // Without a value the box still has a place to come from and to go to.
+    for rest in ["\"none\"", "none"] {
+        let motion = format!(
+            "transform=(open ? \"skewX(-60deg)\" : {rest}), transition=\"transform 1s linear\""
+        );
+        let mut stage = Stage::open(&AWNING.replace("MOTION", &motion), "card", 2, true);
+        let half = [1., 0., -(30f32.to_radians().tan()), 1.];
+        stage.next();
+        stage.at(10.);
+        stage.sheared([1., 0., 0., 1.]);
+        stage.at(10.5);
+        stage.sheared(half);
+        assert!(stage.hits(30., 200.) && !stage.hits(210., 200.));
+        // Halfway back it takes half the time, from where it is on screen.
+        stage.next();
+        stage.wait();
+        stage.sheared(half);
+        stage.at(20.);
+        stage.at(20.25);
+        stage.sheared([1., 0., -(15f32.to_radians().tan()), 1.]);
+        stage.at(20.5);
+        stage.sheared([1., 0., 0., 1.]);
+        assert_eq!(stage.player.step(20.5), None);
+    }
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn a_list_is_at_its_end_at_once_with_animations_off() {
+    let settings = gtk4::Settings::default().unwrap();
+    let upright = [1., 0., 0., 1.];
+    let list =
         "transform=(open ? \"skewX(-60deg)\" : \"none\"), transition=\"transform 1s linear\"";
-    let mut stage = Stage::open(&AWNING.replace("MOTION", motion), "card", 2, true);
-    let half = [1., 0., -(30f32.to_radians().tan()), 1.];
+    let mut stage = Stage::open(&AWNING.replace("MOTION", list), "card", 1, true);
     stage.next();
     stage.at(10.);
-    stage.sheared([1., 0., 0., 1.]);
     stage.at(10.5);
-    stage.sheared(half);
-    assert!(stage.hits(30., 200.) && !stage.hits(210., 200.));
-    // Halfway back it takes half the time, from where it is on screen.
-    stage.next();
+    settings.set_gtk_enable_animations(false);
     stage.wait();
-    stage.sheared(half);
-    stage.at(20.);
-    stage.at(20.25);
-    stage.sheared([1., 0., -(15f32.to_radians().tan()), 1.]);
-    stage.at(20.5);
-    stage.sheared([1., 0., 0., 1.]);
-    assert_eq!(stage.player.step(20.5), None);
+    stage.sheared([1., 0., -(60f32.to_radians().tan()), 1.]);
+    assert_eq!(stage.player.step(10.5), None);
+    settings.set_gtk_enable_animations(true);
+    drop(stage);
+    let lean = AWNING.replace("skewX(0deg)", "skewX(45deg)");
+    for (count, end) in [("both", [1., 0., 1., 1.]), ("infinite both", upright)] {
+        let motion = format!("animation=\"sway 1s linear {count}\"");
+        let stage = Stage::open(&lean.replace("MOTION", &motion), "card", 0, true);
+        stage.at(10.);
+        stage.at(10.175);
+        stage.sheared([1., 0., -0.008989, 1.03]);
+        settings.set_gtk_enable_animations(false);
+        stage.wait();
+        stage.sheared(end);
+        settings.set_gtk_enable_animations(true);
+    }
 }
 
 const KEYFRAMES: &str = r##"keyframes turn:
