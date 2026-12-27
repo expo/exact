@@ -3,6 +3,18 @@ package exact.android
 import exact.android.images.*
 import kotlin.math.ceil
 
+internal fun ExactActivity.syncSceneImages(images: ImageStore, window: WindowSample, dialogs: ExactDialogHost?) {
+    val display = resources.displayMetrics
+    syncSceneImageDemands(
+        scene, images, display.density,
+        vpW = if (window.width > 0f) window.width else display.widthPixels / display.density,
+        vpH = if (window.height > 0f) window.height else display.heightPixels / display.density,
+        // Only the canvas that draws a box knows when its keyframes end.
+        showsClear = { (dialogs?.sheetCanvasFor(it) ?: canvasView).gestures.showsClear(it) },
+        isDialogOpen = { dialogs?.isDialogOpen(it) == true },
+    )
+}
+
 /**
  * Computes live image demand specs from [SceneState], assigning HIGH priority to nodes intersecting
  * the visible viewport (plus 40 dp edge margin) and NORMAL priority to mounted lookahead rows
