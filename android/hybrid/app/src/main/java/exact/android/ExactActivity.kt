@@ -232,6 +232,7 @@ open class ExactActivity : CaptureActivity() {
                 if (owner.isClosed()) return@postBoot false
                 val sharedApp = urlApp(plan, appHost?.sharedAppHandle(plan))
                 appHandle = sharedApp
+                if (EVENT_STREAMS) declareStreams(sharedApp, assets)
                 val keptBytes = if (primaryArg && !rootedArg) keptStore.read() else null
                 ExactIbexBoot.createSessionHandle(
                     this@ExactActivity, sharedApp, sidArg, primaryArg, rootedArg, start ?: initialUrl, savedNav,

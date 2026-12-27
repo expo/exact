@@ -121,6 +121,27 @@ fn a_canvas_needs_its_type_in_app_json_and_only_a_surface_raises_errors() {
 }
 
 #[test]
+fn a_package_holds_the_reader_and_the_rows_of_streams_or_neither() {
+    let dex: HashSet<_> = ["exact.android.StreamNative".to_owned()].into();
+    let calls = ["declare", "take", "input"]
+        .map(|n| format!("0000000000001000 T Java_exact_android_StreamNative_{n}\n"));
+    let none = HashSet::new();
+    jni::streams(true, &dex, &calls.concat()).unwrap();
+    jni::streams(false, &none, "").unwrap();
+    let why = |required, dex, calls: &[String]| {
+        jni::streams(required, dex, &calls.concat()).unwrap_err()
+    };
+    assert!(why(true, &none, &calls).starts_with("add DEX"));
+    assert!(why(false, &dex, &[]).starts_with("remove DEX"));
+    assert!(why(false, &none, &calls[1..2]).contains("remove JNI export"));
+    for absent in 0..calls.len() {
+        let mut kept = calls.to_vec();
+        kept.remove(absent);
+        assert!(why(true, &dex, &kept).starts_with("add JNI export"));
+    }
+}
+
+#[test]
 fn a_package_holds_the_view_and_the_calls_of_surfaces_or_none_of_them() {
     let classes = [
         "dev.exact.shell.ExactAppSurface",

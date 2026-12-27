@@ -387,6 +387,9 @@ pub struct BootInputs<'a> {
     pub material: Option<exact_core::style_ir::BodyFont>,
     pub kept: Option<&'a [u8]>,
     pub ibc: Option<Vec<u8>>,
+    /// The rows of `event_streams`, as `Manifest::native_streams` gives them.
+    #[cfg(exact_event_streams)]
+    pub event_streams: &'a str,
     /// Explicit Rust drivers can supply names and drive SourceSession themselves.
     /// The JNI launcher always pairs the names with a factory via with_linked_sources.
     #[cfg(exact_rust_sources)]
@@ -530,6 +533,8 @@ impl Session {
         let wall_clock = wall_clock::launch_facts(&mut engine, inputs.wall_clock);
         #[cfg(exact_material_type)]
         engine.stage_window_font(inputs.material);
+        #[cfg(exact_event_streams)]
+        engine.declare_event_streams(inputs.event_streams);
         let dark = inputs.dark;
         let preferences = if VIEWPORT_SCHEME && dark { DARK } else { 0 };
         #[cfg(any(test, exact_reduced_motion))]

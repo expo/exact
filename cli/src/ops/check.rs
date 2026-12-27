@@ -1113,11 +1113,6 @@ fn check_report(
             let streams = (map.admitted_manifest()).map_or(Ok(String::new()), |(m, _)| {
                 m.native_streams(&plan, !pack, false)
             });
-            let installed = std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some();
-            let streams = streams.and_then(|rows| match rows.is_empty() || !installed {
-                true => Ok(()),
-                false => Err("An installed toolchain has no Android host that reads event_streams. Build this app from an Exact checkout on macOS or Linux.".into()),
-            });
             if let Err(message) = streams {
                 let key = Some("event_streams".into());
                 refuse(message, key, None, Default::default());

@@ -1,5 +1,6 @@
 package exact.android
 
+import android.content.res.AssetManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.os.Handler
@@ -19,6 +20,9 @@ internal const val EVENT_STREAMS = true
 internal typealias StreamSlot = EventStreams
 
 internal object StreamNative {
+    /** Gives the shared app its rows of `event_streams`, before a window asks for the first stream. */
+    @JvmStatic external fun declare(app: Long, rows: ByteArray)
+
     /** The commands of `Session::take_streams`, or null when there are none. */
     @JvmStatic external fun take(handle: Long, nowMs: Long): ByteArray?
 
@@ -36,6 +40,11 @@ internal fun eventStreams(host: ExactActivity, address: (String) -> String): Eve
     }
     host.getSystemService(ConnectivityManager::class.java)?.let(streams::watch)
     return streams
+}
+
+internal fun declareStreams(app: Long, assets: AssetManager) {
+    check(app != 0L) { "event_streams requires a shared Android app session" }
+    StreamNative.declare(app, assets.open("event-streams").use { it.readBytes() })
 }
 
 internal fun EventStreams.drain(handle: Long, nowMs: Long) {

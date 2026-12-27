@@ -1,6 +1,21 @@
 use super::*;
 use exact_core_engine::StreamInput;
 
+/// Give the app its declared streams before it opens a window. Each window gives the same rows.
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_StreamNative_declare(
+    env: JNIEnv,
+    _class: JClass,
+    app: JLong,
+    rows: JByteArray,
+) {
+    let rows = read_byte_array(env, rows).unwrap_or_default();
+    if let Some(app) = (app as *const crate::window::AndroidApp).as_ref() {
+        let rows = String::from_utf8_lossy(&rows).into_owned();
+        app.event_streams.get_or_init(|| rows);
+    }
+}
+
 session_jni!(Java_exact_android_StreamNative_take(
     env, session: &mut Session, now_ms: JLong,
 ) -> JByteArray, fallback(ptr::null_mut()) {

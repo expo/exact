@@ -14,6 +14,7 @@ pub(crate) fn is_host_asset(entry: &str) -> bool {
         HYBRID_IBC,
         HYBRID_LAUNCH_EXLS,
         HYBRID_FONT_STACKS,
+        STREAMS_ASSET,
         WORLD_NAME_ASSET,
         ORIGIN_ASSET,
         INVENTORY,

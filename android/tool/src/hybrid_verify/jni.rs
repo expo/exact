@@ -65,6 +65,23 @@ pub(crate) fn surfaces(required: bool, dex: &HashSet<String>, symbols: &str) -> 
     Ok(())
 }
 
+/// The reader of `event_streams` is in an app that carries rows for it, and in no other.
+pub(crate) fn streams(required: bool, dex: &HashSet<String>, symbols: &str) -> Result<()> {
+    let fix = if required { "add" } else { "remove" };
+    let class = "exact.android.StreamNative";
+    if dex.contains(class) != required {
+        return Err(format!("{fix} DEX class {class} for event_streams"));
+    }
+    for method in ["declare", "take", "input"] {
+        let name = format!("Java_exact_android_StreamNative_{method}");
+        let mut exports = symbols.lines().filter_map(parse_nm_symbol_line);
+        if exports.any(super::exports(&name)) != required {
+            return Err(format!("{fix} JNI export {name} for event_streams"));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 pub(crate) fn verify(plan: &Plan, calls: bool, dex: &HashSet<String>, symbols: &str) -> Result<()> {
     bridges(plan, calls, false, dex, symbols)

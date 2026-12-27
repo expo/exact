@@ -51,6 +51,8 @@ const HYBRID_VECTORS: &str = "assets/vectors.bin";
 const HYBRID_IBC: &str = "assets/app.ibc";
 const HYBRID_LAUNCH_EXLS: &str = "assets/launch.exls";
 const HYBRID_FONT_STACKS: &str = "assets/font-stacks.json";
+/// The rows of `event_streams` in `app.json`.
+const STREAMS_ASSET: &str = "assets/event-streams";
 const WORLD_NAME_ASSET: &str = "assets/world.name";
 const BUNDLED_ASSET_PREFIX: &str = "assets/app_assets/";
 /// Core entries include the inventory for SDK resources, which are checked individually.
@@ -881,7 +883,7 @@ pub(crate) fn verify_hybrid_with(
                 item.stored_asset("aapt2 -0 .plan")?;
                 sizes.plan += len;
             }
-            HYBRID_ADMISSION => sizes.plan += len,
+            HYBRID_ADMISSION | STREAMS_ASSET => sizes.plan += len,
             HYBRID_VECTORS => {
                 item.stored_asset("aapt2 -0 .bin")?;
                 sizes.resources += len;
@@ -1214,6 +1216,8 @@ pub(crate) fn verify_hybrid_with(
         &dex_classes,
         &android_dynsym,
     )?;
+    let streams = payload(STREAMS_ASSET).is_some();
+    jni::streams(streams, &dex_classes, &android_dynsym)?;
     // Native-view P9 isolation / presence check (LLP 1024).
     let uses_native_views = local_views || exact_core_link::plan_uses_native_views(&decoded_plan);
     if let Some(expected_nv) = options.expect_native_views {
