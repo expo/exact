@@ -79,7 +79,10 @@ pub(super) fn style(config: &serde_json::Value, app: &Path) -> Result<String> {
 }
 
 /// The package's row in the release record, with the digest of its sources, library and style address.
-pub(super) fn record(plan: &exact_plan::Plan, style: &str) -> (ModuleSchema, BTreeMap<String, String>) {
+pub(super) fn record(
+    plan: &exact_plan::Plan,
+    style: &str,
+) -> (ModuleSchema, BTreeMap<String, String>) {
     let layers = local::maps::has_layers(plan);
     let mut hash = Sha256::new();
     let sources = SOURCES.iter().filter(|(name, _)| layers || *name != LAYERS);
