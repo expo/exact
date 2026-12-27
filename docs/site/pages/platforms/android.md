@@ -125,7 +125,6 @@ An APK holds bundled videos of up to 10 MiB each and 32 MiB together. `exact che
 - `copyText` unless clipboard write access is granted in `app.json`.
 - `user-select="text"` inside a `button`. Put selectable text outside the button. A paragraph with a run hidden from TalkBack offers TalkBack no selection.
 - An SVG shape with a `transition` of another value than `stroke-dashoffset`, or with a spring. A new outline, color or dash list shows at once. Bind a changing `stroke-width`, `stroke-opacity`, `stroke-dasharray` or `stroke-dashoffset` on each shape, not on its `g`.
-- A `for` loop inside an `svg`. Draw the items as one `path` whose `d` a `fn` computes, or put the loop around the `svg`.
 
 An `image` decodes raster files only: name a PNG, or draw the picture with an inline `svg`.
 
