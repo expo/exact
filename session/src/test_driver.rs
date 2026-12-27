@@ -626,7 +626,7 @@ fn run_case<T>(
             );
             result.unknown = Some((table.active_step, reason));
         } else {
-            // A test that stopped did not reach the steps that its other answers wait for.
+            // A rule can be unused only because the test stopped before the step that uses it.
             if result.unknown.is_none() {
                 result.failures = table.unmet();
             }

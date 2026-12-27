@@ -372,10 +372,10 @@ fn a_later_unmodeled_input_keeps_an_earlier_replayed_failure() {
     let carrier = exact_session::built_carrier();
     let app = super::TestApp::new(&dir.0, &carrier);
     for expected in ["Closed", "Open"] {
-        // The answer waits for a request that the test stops short of.
+        // The test stops before the request that this failure waits for.
         let test = format!(
             r#"test "status"
-  answer fetch "https://a.test/more" with 200 "1"
+  fail fetch "https://a.test/more" as timeout times 1
   expect text "status" == "{expected}"
   tap "status" drag 0 50
 "#
