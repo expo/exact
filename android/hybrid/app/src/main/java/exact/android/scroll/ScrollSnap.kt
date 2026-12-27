@@ -231,7 +231,7 @@ open class ScrollSnapHost : ScrollZoomHost() {
         return due
     }
 
-    private fun nearestStop(node: SceneNode, across: Boolean, at: Float): Float {
+    internal fun nearestStop(node: SceneNode, across: Boolean, at: Float): Float {
         val held = settling
         return snapTarget(node, across, at, free = true).also { settling = held }
     }

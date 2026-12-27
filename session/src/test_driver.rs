@@ -577,7 +577,8 @@ fn run_case<T>(
     };
     let mut warnings = Vec::new();
     let mut close = |handle: crate::Handle| -> Result<(), String> {
-        let ended = crate::close(dir.path()).map_err(|refusal| refusal.message)?;
+        let ended =
+            crate::close_client(&Client::local(&handle)).map_err(|refusal| refusal.message)?;
         handle.join();
         warnings.extend(crate::after_close(Ok(()), Ok(ended))?.1);
         Ok(())
@@ -597,16 +598,9 @@ fn run_case<T>(
         let Started::New(session) = started else {
             return Err("a session already answered at a fresh test directory".into());
         };
-        match Client::connect(dir.path()) {
-            Ok(client) => {
-                handle = Some(session);
-                Ok(client)
-            }
-            Err(error) => {
-                close(session)?;
-                Err(error.to_string())
-            }
-        }
+        let client = Client::local(&session);
+        handle = Some(session);
+        Ok(client)
     };
     let mut client = launch(initial, 0.)?;
     let mut result = TestResult::default();

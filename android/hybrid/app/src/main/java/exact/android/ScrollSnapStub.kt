@@ -18,4 +18,5 @@ internal fun SceneState.beginSnap(node: SceneNode, across: Boolean, scroller: Ov
 internal fun SceneState.beginGlide(scroller: OverScroller, density: Float) {}
 internal fun SceneState.endGlide() {}
 internal val SceneState.glideY get() = 0f
+internal fun SceneState.nearestStop(node: SceneNode, across: Boolean, at: Float) = at
 internal fun SceneState.snapTarget(node: SceneNode, across: Boolean, projected: Float, speed: Float = 0f) = projected

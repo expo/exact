@@ -178,6 +178,44 @@ A [signed update](../../toolchain/guides/app.md) can change the values of a widg
 
 Build from source with `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned`. For a device, provision the app and its `<bundle-id>.widgets` extension separately. Both profiles need the App Group `group.<bundle-id>.widgets`, which holds the values. Sign `PlugIns/ExactWidgets.appex` first with `widgets-entitlements.plist`, then sign the app with `entitlements.plist`. No other host shows these widgets, and `exact check` says so there.
 
+#### Choices in Edit Widget
+
+Add a `configuration` to the widget entry to let people choose what each copy of the widget shows. Each parameter adds one row to Edit Widget. The menu shows the titles and the component reads the values.
+
+```json
+"configuration": {
+  "title": "Departures",
+  "parameters": [
+    { "name": "detail", "type": "enum", "title": "Show", "default": "time",
+      "values": [{ "value": "time", "title": "Departure time" }, { "value": "countdown", "title": "Time left" }] }
+  ]
+}
+```
+
+In the component, inject `snapshot_configuration`. Give the shape one field per parameter, named exactly as in `app.json`. Each field takes `string` or an enum with exactly the declared values. For example, replace the `NextTrain` component above with this one.
+
+```text
+type Departures = { detail: enum<"time", "countdown"> }
+
+component NextTrain:
+  inject:
+    snapshot_configuration: Departures
+  props:
+    station: string
+    leaves: number
+  view:
+    column gap=4:
+      text station font-weight=600 line-clamp=1
+      if snapshot_configuration.detail == "time":
+        time datetime=leaves format="time-short" font-size=22
+      else:
+        time datetime=leaves format="countdown" font-size=22
+```
+
+The gallery and a newly placed widget use the `default`, or the first value if you omit it. Every copy of a widget kind shares the same `refresh` data. Include everything the component needs for all choices in the props.
+
+Changing the menu requires a new iOS binary. Keep `kind`, `name` and `value` stable when you reorder options or change their titles. If a saved value is missing, the component gets the current default.
+
 ### Your own WidgetKit extension
 
 To keep an existing SwiftUI [`WidgetBundle`](https://developer.apple.com/documentation/swiftui/widgetbundle), point `host.ios.widgetBundle` at its source folder relative to `app.json`. The [Shelf example](../../apple/tool/tests/fixtures/widget-bundle) uses these settings for two widget kinds.
