@@ -252,7 +252,8 @@ fn audio_repair(plan: &Plan) -> Option<String> {
         Some(format!("`{name}`"))
     });
     let names = Vec::from_iter(names.collect::<BTreeSet<_>>()).join(", ");
-    (!names.is_empty()).then(|| format!("Remove {names} from the audio. Android has no such player setting."))
+    (!names.is_empty())
+        .then(|| format!("Remove {names} from the audio. Android has no such player setting."))
 }
 
 fn omit_call(host: &str) -> String {
