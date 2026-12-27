@@ -18,6 +18,8 @@ use std::fs;
 
 #[path = "navigation_forms/observer.rs"]
 mod inline_observer;
+#[path = "accessibility/group_press.rs"]
+mod group_press;
 #[path = "accessibility/press_point.rs"]
 mod press_point;
 #[path = "accessibility/reused_modals.rs"]
