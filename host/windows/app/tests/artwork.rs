@@ -1,5 +1,7 @@
 //! Pictures, symbols and drawings in the painted window (LLP 1271.003).
 #![cfg(feature = "standard")]
+#[path = "../../../../vector/tests/loops/desktop.rs"]
+mod chart;
 #[path = "../../../../vector/tests/dashes/desktop.rs"]
 mod dashes;
 #[path = "../../../linux/tests/photos/large.rs"]
@@ -365,6 +367,25 @@ fn bound_shapes_and_their_dashes_agree_with_the_browser() {
             .map(|(x, y)| frame.pixel(x, y).unwrap() as u8)
             .collect()
     });
+}
+
+#[test]
+fn a_loop_paints_the_items_it_has_now_and_no_others() {
+    let chart = |display: &Display<Standard>| -> Vec<_> {
+        let places = (0..80).flat_map(|y| (0..120).map(move |x| (x, y)));
+        places.map(|(x, y)| pixel(display, x, y)).collect()
+    };
+    let mut display = open(&chart::app());
+    let mut before = Vec::new();
+    for (i, still) in chart::stills().iter().enumerate() {
+        if i > 0 {
+            click(&mut display, &format!("show{i}"));
+        }
+        let shown = chart(&display);
+        assert!(shown == chart(&open(still)), "state {i}");
+        assert!(shown != before, "each state differs from the one before");
+        before = shown;
+    }
 }
 
 #[test]

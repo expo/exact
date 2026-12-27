@@ -149,7 +149,7 @@ To compare the next screen with a safe-area guide on the first one, write `remem
 
 ## Migrate an SVG chart to iOS
 
-iOS and macOS draw a `for` loop inside an `svg`, as the web does. Give each series a stable ID as its key. The order of the list is the paint order. A series that stays in the list keeps its shapes when you add, remove or move another one.
+iOS, macOS, Linux and Windows draw a `for` loop inside an `svg`, as the web does. Give each series a stable ID as its key. The order of the list is the paint order. A series that stays in the list keeps its shapes when you add, remove or move another one.
 
 ```contract
 type Series = { id: string, d: string }
@@ -164,7 +164,7 @@ component App:
 
 The `opacity` and `clip-path` of a group apply to all its series together. On iOS, define a `clipPath` or gradient beside the loop, because a definition inside a loop is refused. The chart keeps its size when the list is empty.
 
-`exact check` refuses a `for` inside an `svg` on Android, Linux and Windows. If the items share one fill and stroke style, [draw them as one `path`](contract-grammar.md#svg) whose `d` a `fn` computes from the list. For independent paths, move the loop outside the `svg`:
+`exact check` refuses a `for` inside an `svg` on Android. If the items share one fill and stroke style, [draw them as one `path`](contract-grammar.md#svg) whose `d` a `fn` computes from the list. For independent paths, move the loop outside the `svg`:
 
 ```contract
 type Series = { id: string, d: string }

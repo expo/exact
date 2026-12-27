@@ -26,13 +26,13 @@ fn a_loop_in_a_drawing_is_drawn_or_answered_with_one_svg_per_series() {
         // Android puts the reason in parentheses.
         fix.1.trim_start_matches([')', '.', ' ']).to_owned()
     };
-    for host in ["ios", "macos"] {
+    for host in ["ios", "macos", "linux", "windows"] {
         for source in [chart, &grouped] {
             let out = check(source, host);
             assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
         }
     }
-    for host in ["android", "linux", "windows"] {
+    for host in ["android"] {
         let fix = repair(chart, host);
         let (advice, example) = fix.split_once('\n').unwrap();
         assert!(advice.contains("stable series ID"), "{fix}");
@@ -420,7 +420,7 @@ fn a_changing_child_of_an_svg_is_refused_with_a_drawing_that_the_host_accepts() 
         refused(&twice, &named, &[11, 13]);
         refused(&grouped, &named, &[12]);
         let mut repairs = vec![&painted, &around, &sized, &joined];
-        if matches!(host, "ios" | "macos") {
+        if host != "android" {
             refused(&chosen, &["an `if` inside an SVG", hide], &[12]);
             repairs.extend([&each, &sized_items]);
         } else {
