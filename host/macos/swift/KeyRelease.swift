@@ -82,7 +82,7 @@ import AppKit
     else { return }
     let target = ExactSceneTarget(
       revision: snapshot.header.revision, node: owner.node, generation: owner.generation)
-    let value = macKeyboardPayload(event, composing: false, up: true, held: modifiers)
+    let value = macKeyboardPayload(host, event, composing: false, up: true, held: modifiers)
     if postAppNativeEvent(session, target, 6, value, snapshot) { host.take() }
   }
 

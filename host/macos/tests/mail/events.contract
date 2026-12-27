@@ -1,0 +1,18 @@
+component App:
+  state seen = ""
+  action inside(key: string):
+    if key == "A":
+      preventDefault()
+  action outside(key: string, e: KeyboardEvent):
+    seen = `${key} ${e.target} ${e.defaultPrevented} ${e.getModifierState("CapsLock")} ${e.getModifierState("NumLock")}`
+  action point(phase: string, e: PointerEvent):
+    seen = `${phase} ${e.target} ${e.isPrimary} ${e.width}x${e.height} ${e.movementX},${e.movementY} ${e.getModifierState("CapsLock")} ${e.getModifierState("NumLock")}`
+  action activate(e: MouseEvent):
+    seen = `${e.target} [${e.pointerType}] ${e.defaultPrevented} ${e.getModifierState("CapsLock")} ${e.getModifierState("NumLock")}`
+  view:
+    column -exact-return-presses="descendants":
+      button id="save" testId="save" aria-label="Save" appearance="none" width=120 height=50 padding=0 press=activate pointerdown=point("down") pointermove=point("move") pointerup=point("up"):
+        view id="icon" width=120 height=50
+      column id="form" keydown=outside:
+        input id="query" testId="query" placeholder="Search" aria-label="Search" keydown=inside
+      text seen testId="seen"

@@ -620,9 +620,9 @@ The origin is the top left of the handler's padding box, just inside the border.
 
 The first mouse click gives `detail` 1 and a double click gives 2 on the second release. On Linux, a touch tap gives 1 and ends any mouse click sequence. A key or assistive activation such as TalkBack gives zero for both points and for `detail`. A tap at the origin has a positive count. A scroll that cancels the press sends nothing.
 
-On the web, Android and Linux, `e.pointerType` tells a mouse from a finger or a pen, and is `""` for a key or an assistive tool. [Other fields](contract-grammar.md#event-records) name the element under the pointer and the lock keys.
+On the web, macOS, iOS, Android and Linux, `e.pointerType` tells a mouse from a finger or a pen, and is `""` for a key or an assistive tool. [Other fields](contract-grammar.md#event-records) name the element under the pointer and the lock keys.
 
-Use a button in the page for position-sensitive actions. On iOS and Android, `exact check` refuses reads of the offsets and `detail` on native alert buttons. On iOS this also applies to controls such as switches and toolbar items. On macOS, native toolbar, menu and status items and native alert buttons send no pointer sample. Without a sample, both points and `detail` are zero.
+Use a button in the page for position-sensitive actions. On iOS and Android, `exact check` refuses reads of the offsets and `detail` on native alert buttons. On iOS this also applies to controls such as switches and toolbar items. On macOS, native toolbar, menu and status items and native alert buttons send no pointer sample. Without a sample, both points and `detail` are zero and `pointerType` is `""`.
 
 ## Gestures
 

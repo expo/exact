@@ -68,6 +68,7 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
     var ending = false
     let touch: UInt32
     var panning = false
+    var movement = MacMovement()
     var delivered: NSPoint
     var velocity: NSPoint = .zero
     private var lastMotion: TimeInterval
@@ -134,7 +135,10 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
     guard box.pointerTarget.motion else { return nil }
     let c = pending ?? hoverSpare ?? Contact(box, node, event)
     hoverSpare = nil
-    if c.owner !== box { c.owner = box }
+    if c.owner !== box || c.target.generation != node.generation {
+      c.owner = box
+      c.movement.previous = nil
+    }
     c.target = (node.node, node.generation)
     c.last = event
     c.ending = false
@@ -158,9 +162,15 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
     let point = host.pointerRoot.convert(event.locationInWindow, from: nil)
     let pressed = kind != .pointerup && event.type != .mouseMoved
     let pressure = pressed ? (event.pressure > 0 ? min(event.pressure, 1) : 0.5) : 0
-    let payload =
-      "\(offset.x),\(offset.y),\(point.x),\(point.y),\(pressure),\(pressed ? 1 : 0),\(macMouseModifiers(event))"
+    var payload =
+      "\(offset.x),\(offset.y),\(point.x),\(point.y),\(pressure),\(pressed ? 1 : 0),\(macPointerModifiers(event))"
       + macCharacterRange(nil, nil)
+    // A display turn can combine several moves. Measure from the last point the action heard.
+    if macPointerMovement {
+      let last = c.movement.previous ?? point
+      payload += ";\(point.x - last.x),\(point.y - last.y)"
+      c.movement.previous = point
+    }
     send(host, c.target, kind, payload)
   }
 

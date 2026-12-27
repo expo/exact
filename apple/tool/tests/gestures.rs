@@ -89,6 +89,12 @@ fn a_photo_measures_both_touches_in_its_own_space() -> Result<()> {
     )
 }
 
+#[test]
+#[ignore = "taps a button and types in a field in a release app on an owned simulator"]
+fn event_facts_in_a_release_app() -> Result<()> {
+    drag_test("gestures/event-facts", "event-facts", "testEventFacts")
+}
+
 fn drag_test(dir: &str, app: &str, test: &str) -> Result<()> {
     let source = root()
         .join("apple/tool/tests")

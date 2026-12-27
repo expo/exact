@@ -1,5 +1,9 @@
 import UIKit
 
+struct HeldKeyFocus { let id: UInt32? }
+let sendsKeyTarget = true
+let sendsKeyCaps = true
+
 // This module's own clock replaces Foundation's for `SurfaceKeys`. The test moves it.
 typealias Seconds = Double
 struct Date {
@@ -112,7 +116,7 @@ struct Repeat {
     surface.keys.update(session, ExactSceneNode(), enabled: true)
     let press: Set<UIPress> = [Press()]
     // The key window sends the first press.
-    session.receiveKey(Key(), 1, session.snapshot!, composing: false)
+    session.receiveKey(Key(), 1, session.snapshot!, focus: 1, composing: false)
     surface.pressesBegan(press, with: nil)
     return (session, press)
   }
@@ -177,6 +181,9 @@ struct Repeat {
     check(
       left.heard == ["b  false false", "b  false false up"],
       "a software key did not go up: \(left.heard)")
+    modifiers = [.alphaShift, .numericPad]
+    let caps = keyboardPayload(Key(), repeated: false, composing: false)
+    check(caps == "CapsLock+a\nKeyA\nfalse\nfalse", "lock keys: \(caps)")
     print("KEY_REPEAT_PASSED")
   }
 }

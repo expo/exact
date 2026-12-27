@@ -37,7 +37,8 @@ func postAppNativeEventWithRequest(
   return true
 }
 func macKeyboardPayload(
-  _ event: NSEvent, composing: Bool, up: Bool = false, held: NSEvent.ModifierFlags? = nil
+  _ host: SessionView, _ event: NSEvent, composing: Bool, up: Bool = false,
+  held: NSEvent.ModifierFlags? = nil
 ) -> String {
   event.characters!
 }

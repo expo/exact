@@ -337,6 +337,7 @@ impl Host {
         hooks.face_options = selection::face_options(plan);
         hooks.symbol_variants = selection::symbol_variants(plan);
         hooks.scrolls_left = exact_core_plan::lists::scrolls_left(plan);
+        hooks.select_event_fields(plan, false);
         hooks.key_releases = hooks.field_keys && selection::listens(plan, Keyup);
         let carrier = CapturedInputs::CLOCK_SHOWN;
         hooks.captured_shown = carrier.shown;
