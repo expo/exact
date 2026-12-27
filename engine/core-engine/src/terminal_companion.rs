@@ -1107,6 +1107,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let looks = |(_, site)| sites.held_looks(core, row, site, paint, meta.opacity);
                 meta.held = site_info.and_then(looks).map(Box::new);
             }
+            let holds = self.view.fades && (self.view.moves || !item.children.is_empty());
+            meta.opacity_varies = site_info.filter(|_| holds).is_some_and(|(_, site)| {
+                crate::terminal_motion::opacity_varies(&self.plan, site.declaration)
+            });
             if let Some(ext) = reader.reader_extended(slot_id) {
                 if let Some(scroll) = ext.scroll() {
                     meta.content_bottom = Some(scroll.overflow_bottom as f32 / 64.0);

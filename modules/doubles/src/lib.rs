@@ -829,17 +829,34 @@ pub fn compare_door_traces(
     reference_trace: &[DoorTraceEvent],
 ) -> Result<(), String> {
     // Normalization erases the binding. A double cannot be its own reference.
-    fn admissions(trace: &[DoorTraceEvent]) -> impl Iterator<Item = Binding> + '_ {
-        trace.iter().filter_map(|event| match event {
-            DoorTraceEvent::CallAdmitted { binding, .. } => Some(*binding),
-            _ => None,
-        })
-    }
-    if admissions(double_trace).any(|b| b != Binding::Double) {
+    if double_trace.iter().any(|event| {
+        matches!(event, DoorTraceEvent::CallAdmitted { binding, .. } if *binding != Binding::Double)
+    }) {
         return Err("expected a double for every admitted call in the double trace".into());
     }
-    if admissions(reference_trace).any(|b| !matches!(b, Binding::Fixture | Binding::Real)) {
-        return Err("expected a fixture or real binding for every admitted reference call".into());
+    let mut bindings = BTreeMap::new();
+    for event in reference_trace {
+        match event {
+            DoorTraceEvent::CallAdmitted {
+                package_id,
+                binding,
+                ..
+            } => {
+                if !matches!(binding, Binding::Fixture | Binding::Real) {
+                    return Err(
+                        "expected a fixture or real binding for every admitted reference call"
+                            .into(),
+                    );
+                }
+                if bindings.entry(package_id).or_insert(*binding) != binding {
+                    return Err(format!(
+                        "reference changed binding for {package_id} within a session"
+                    ));
+                }
+            }
+            DoorTraceEvent::SessionDestroyed { .. } => bindings.clear(),
+            _ => {}
+        }
     }
     let a = normalize_door_trace(double_trace);
     let b = normalize_door_trace(reference_trace);

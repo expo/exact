@@ -20,15 +20,33 @@ pub(crate) enum Missing<'a> {
     Template(&'a str),
 }
 
-/// Whether a text that can reach the `translate` of `binding` holds a percentage.
-pub(crate) fn moves_by_percent(plan: &Plan, index: usize, binding: &BindingsRow) -> bool {
+/// Whether a text that can reach the `translate` of `binding` holds a percentage. `unknown` is the
+/// answer for a text that the plan does not write.
+pub(crate) fn moves_by_percent(
+    plan: &Plan,
+    index: usize,
+    binding: &BindingsRow,
+    unknown: bool,
+) -> bool {
     let id = StyleId::TranslatePercent;
-    binding.is_style(id)
-        && open_results(plan, binding.expr, index, id, |_, _| false)
-            .into_iter()
-            .any(|(source, _)| {
-                matches!(source, Source::Literal(id) | Source::Part(id) if plan.str(id).contains('%'))
-            })
+    if !binding.is_style(id) {
+        return false;
+    }
+    let mut percent = false;
+    let closed = exact_core_plan::binding_closed_values(plan, binding, |value| {
+        percent |= value.as_str().is_some_and(|text| text.contains('%'));
+        Some(())
+    });
+    if closed.is_some() {
+        return percent;
+    }
+    open_results(plan, binding.expr, index, id, |_, _| false)
+        .into_iter()
+        .any(|(source, _)| match source {
+            Source::Literal(id) | Source::Part(id) => plan.str(id).contains('%'),
+            Source::Other => unknown,
+            _ => false,
+        })
 }
 
 /// A choice can return a complete literal on one arm and a live calculation

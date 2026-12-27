@@ -75,6 +75,7 @@ final class Snapshot {
   }
   func node(_ id: UInt32) -> ExactSceneNode? { nodes[id] }
   var arrow = false
+  var disclosure = "chevron.forward+fill"
   var boxed = false
   var sourceKind: UInt32 = 2
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
@@ -107,7 +108,7 @@ final class SessionView: UIView {
   var chromeRow = ExactSceneChrome()
   func chrome(_ id: UInt32) -> ExactSceneChrome? { id == 10 ? chromeRow : nil }
   func currentImageSource(_ scene: Snapshot, _ id: UInt32) -> String {
-    id == 5 ? "chevron.forward" : "building.columns"
+    id == 5 ? scene.disclosure : "building.columns"
   }
   var backgrounds: [UInt32: UInt32] = [:]
   func style(_ id: UInt32) {
@@ -374,6 +375,7 @@ final class List: UIScrollView {
       precondition(host.backgrounds == [1: 1, 9: 1, 10: 1])
       precondition(!host.views[5]!.isHidden && fill.sublayers?.count == 1)
 
+      scene.disclosure = "chevron.forward"
       scene.windowed = true
       refreshSidebar(host, primary, detail, force: true)
       precondition(second.accessibilityTraits.contains(.selected) && host.views[5]!.isHidden)

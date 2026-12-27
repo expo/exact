@@ -569,8 +569,23 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let shown = |node: &Node| dialogs.presented.contains(node);
         dialogs.turnovers.retain_mut(|(node, turnover)| {
             if open.contains(node) {
-                // A new presentation settles every earlier one.
-                return shown(node) && *turnover != Turnover::Opening;
+                if shown(node) && *turnover != Turnover::Opening {
+                    return true;
+                }
+                // The new opening can reuse both the node and its generation. Any close
+                // already in the queue belongs to an earlier opening. Keep its FIFO turn.
+                for queued in &mut self.queue {
+                    let input = match &queued.event {
+                        Event::Shown { input, .. } => input.as_ref(),
+                        event => event,
+                    };
+                    if matches!(input, Event::Native { target, kind, .. }
+                        if target.node == *node && *kind == exact_scene::NativeEvent::Close)
+                    {
+                        queued.delivery = NativeDelivery::RetiredClose;
+                    }
+                }
+                return false;
             }
             if *turnover == Turnover::Leaving {
                 *turnover = Turnover::Opening;
