@@ -9,7 +9,7 @@ final class SpeechSynthesisModule: ExactModule {
   func speak(
     context: CallContext, args: LocalSpeechSynthesis_SpeakArgs
   ) async throws -> SpeechUtteranceInfo {
-    try await reader.speak(args.text, lang: args.lang, rate: args.rate)
+    try await reader.speak(args.text, lang: args.lang, rate: args.rate, queue: args.queue == true)
   }
 
   func speechSynthesisEnd(
@@ -35,13 +35,25 @@ final class SpeechSynthesisModule: ExactModule {
 @MainActor
 final class SpeechReader: NSObject, AVSpeechSynthesizerDelegate {
   private let voice = AVSpeechSynthesizer()
-  private var pending: CheckedContinuation<SpeechUtteranceInfo, Error>?
-  private var active: AVSpeechUtterance?
-  private var began = false
+  private final class Request {
+    let id = UUID().uuidString
+    let words: AVSpeechUtterance
+    var selected: AVSpeechSynthesisVoice?
+    var began = false
+    var cancellation: String { began ? "interrupted" : "canceled" }
+    var waiting = [CheckedContinuation<SpeechSynthesisEnd, Never>]()
+
+    init(_ text: String, rate: Double?) {
+      words = AVSpeechUtterance(string: text)
+      if let rate { words.rate = appleRate(rate) }
+    }
+  }
+
+  private typealias Reply = CheckedContinuation<SpeechUtteranceInfo, Error>
+  private var loading: [(request: Request, reply: Reply)] = []
+  private var submitted = [Request]()
   /// How the last utterances ended, for a caller that asks later.
   private var ends = [SpeechSynthesisEnd]()
-  private var waiting = [CheckedContinuation<SpeechSynthesisEnd, Never>]()
-  private var text: NSString = ""
   private var readers = [UUID: AsyncStream<SpeechSynthesisState>.Continuation]()
   private var state = SpeechSynthesisState(utterance: "", charIndex: 0, charLength: 0) {
     didSet {
@@ -61,7 +73,8 @@ final class SpeechReader: NSObject, AVSpeechSynthesizerDelegate {
     }
   }
 
-  func speak(_ text: String, lang: String, rate: Double? = nil) async throws -> SpeechUtteranceInfo
+  func speak(_ text: String, lang: String, rate: Double? = nil, queue: Bool = false) async throws
+    -> SpeechUtteranceInfo
   {
     guard !text.isEmpty, !lang.isEmpty else {
       throw ModuleCallError.declaredRefusal(reason: "Supply text and an installed voice language.")
@@ -70,65 +83,74 @@ final class SpeechReader: NSObject, AVSpeechSynthesizerDelegate {
       throw ModuleCallError.declaredRefusal(reason: "Choose a rate from 0.1 to 10.")
     }
     try Task.checkCancellation()
-    stop()
-    let id = UUID().uuidString
-    state = SpeechSynthesisState(utterance: id, charIndex: 0, charLength: 0)
+    if !queue { stop() }
+    let request = Request(text, rate: rate)
+    let id = request.id
     // A stalled voice lookup must leave Stop and the next lookup free to run.
     return try await withTaskCancellationHandler {
       try await withCheckedThrowingContinuation { reply in
-        pending = reply
+        loading.append((request, reply))
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
           let selected = AVSpeechSynthesisVoice(language: lang)
           DispatchQueue.main.async { [weak self] in
-            self?.begin(text, id: id, voice: selected, rate: rate)
+            self?.resolved(id, selected)
           }
         }
       }
     } onCancel: {
       Task { @MainActor [weak self] in
-        if self?.state.utterance == id { self?.stop() }
+        self?.discard(id, error: CancellationError())
       }
     }
   }
 
-  private func begin(
-    _ text: String, id: String, voice selected: AVSpeechSynthesisVoice?, rate: Double?
-  ) {
-    guard state.utterance == id, let pending else { return }
-    self.pending = nil
+  private func resolved(_ id: String, _ selected: AVSpeechSynthesisVoice?) {
     guard let selected else {
-      finish()
-      pending.resume(
-        throwing: ModuleCallError.declaredRefusal(reason: "Install a voice for this language."))
+      discard(
+        id, error: ModuleCallError.declaredRefusal(reason: "Install a voice for this language."))
       return
     }
-    let next = AVSpeechUtterance(string: text)
-    next.voice = selected
-    if let rate { next.rate = appleRate(rate) }
-    active = next
-    self.text = text as NSString
-    voice.delegate = self
-    voice.speak(next)
-    pending.resume(returning: SpeechUtteranceInfo(id: id))
+    guard let item = loading.first(where: { $0.request.id == id }) else { return }
+    item.request.selected = selected
+    submitReady()
+  }
+
+  private func discard(_ id: String, error: Error) {
+    guard let index = loading.firstIndex(where: { $0.request.id == id }) else { return }
+    loading.remove(at: index).reply.resume(throwing: error)
+    submitReady()
+  }
+
+  // Voice lookups may finish out of order. Give the synthesizer the original order.
+  private func submitReady() {
+    while let (request, reply) = loading.first, let selected = request.selected {
+      request.words.voice = selected
+      loading.removeFirst()
+      submitted.append(request)
+      voice.delegate = self
+      voice.speak(request.words)
+      reply.resume(returning: SpeechUtteranceInfo(id: request.id))
+    }
+    clearIfIdle()
   }
 
   func end(of id: String) async throws -> SpeechSynthesisEnd {
     if let end = ends.first(where: { $0.utterance == id }) { return end }
-    guard active != nil, state.utterance == id else {
+    guard let request = submitted.first(where: { $0.id == id }) else {
       throw ModuleCallError.declaredRefusal(reason: "Pass the ID of one of the last utterances.")
     }
-    return await withCheckedContinuation { waiting.append($0) }
+    return await withCheckedContinuation { request.waiting.append($0) }
   }
 
   func stop() {
-    if let pending {
-      self.pending = nil
-      finish()
-      pending.resume(throwing: CancellationError())
+    for item in loading { item.reply.resume(throwing: CancellationError()) }
+    loading.removeAll()
+    if !submitted.isEmpty {
+      for request in submitted { settle(request, request.cancellation) }
+      submitted.removeAll()
+      voice.stopSpeaking(at: .immediate)
     }
-    guard active != nil else { return }
-    cancelled()
-    voice.stopSpeaking(at: .immediate)
+    clearIfIdle()
   }
 
   func close() {
@@ -138,21 +160,27 @@ final class SpeechReader: NSObject, AVSpeechSynthesizerDelegate {
     readers.removeAll()
   }
 
-  private func finish(_ error: String? = nil) {
-    if active != nil {
-      let end = SpeechSynthesisEnd(utterance: state.utterance, error: error)
-      ends = ends.suffix(31) + [end]
-      for caller in waiting { caller.resume(returning: end) }
-      waiting.removeAll()
+  private func clearIfIdle() {
+    if submitted.isEmpty && loading.isEmpty {
+      state = SpeechSynthesisState(utterance: "", charIndex: 0, charLength: 0)
     }
-    (active, began) = (nil, false)
-    text = ""
-    state = SpeechSynthesisState(utterance: "", charIndex: 0, charLength: 0)
   }
 
-  private func cancelled() { finish(began ? "interrupted" : "canceled") }
+  private func finish(_ request: Request, _ error: String? = nil) {
+    submitted.removeAll { $0 === request }
+    settle(request, error)
+    clearIfIdle()
+  }
 
-  private func mark(_ range: NSRange) {
+  private func settle(_ request: Request, _ error: String?) {
+    let end = SpeechSynthesisEnd(utterance: request.id, error: error)
+    ends = ends.suffix(31) + [end]
+    for caller in request.waiting { caller.resume(returning: end) }
+  }
+
+  private func mark(_ range: NSRange, _ request: Request) {
+    guard state.utterance == request.id else { return }
+    let text = request.words.speechString as NSString
     guard range.location >= 0, range.length > 0, range.location <= text.length,
       range.length <= text.length - range.location,
       !UTF16.isTrailSurrogate(text.character(at: range.location)),
@@ -170,38 +198,45 @@ final class SpeechReader: NSObject, AVSpeechSynthesizerDelegate {
   }
 
   private nonisolated func deliver(
-    _ word: AVSpeechUtterance, _ change: @escaping @MainActor @Sendable (SpeechReader) -> Void
+    _ word: AVSpeechUtterance,
+    _ change: @escaping @MainActor @Sendable (SpeechReader, Request) -> Void
   ) {
     let key = Identity(utterance: word)
     DispatchQueue.main.async { [weak self] in
-      guard let self, key.utterance === active else { return }
-      change(self)
+      guard let self, let request = submitted.first(where: { $0.words === key.utterance }) else {
+        return
+      }
+      change(self, request)
     }
   }
 
   nonisolated func speechSynthesizer(
     _ sender: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance
   ) {
-    deliver(utterance) { $0.began = true }
+    deliver(utterance) { reader, request in
+      guard !request.began else { return }
+      request.began = true
+      reader.state = SpeechSynthesisState(utterance: request.id, charIndex: 0, charLength: 0)
+    }
   }
 
   nonisolated func speechSynthesizer(
     _ sender: AVSpeechSynthesizer, willSpeakRangeOfSpeechString range: NSRange,
     utterance: AVSpeechUtterance
   ) {
-    deliver(utterance) { $0.mark(range) }
+    deliver(utterance) { $0.mark(range, $1) }
   }
 
   nonisolated func speechSynthesizer(
     _ sender: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance
   ) {
-    deliver(utterance) { $0.finish() }
+    deliver(utterance) { $0.finish($1) }
   }
 
   nonisolated func speechSynthesizer(
     _ sender: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance
   ) {
-    deliver(utterance) { $0.cancelled() }
+    deliver(utterance) { $0.finish($1, $1.cancellation) }
   }
 }
 

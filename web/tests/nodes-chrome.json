@@ -716,6 +716,10 @@
   {
    "property": "sliderThumbless",
    "reason": "this property needs host behaviour beyond an HTML attribute"
+  },
+  {
+   "property": "keyboardAccessory",
+   "reason": "Only iOS presents `-exact-keyboard-accessory`. Omit it and put a Done button beside the editor."
   }
  ],
  "View": {

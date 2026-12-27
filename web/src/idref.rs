@@ -789,6 +789,33 @@ pub(super) fn reference_target(
     existing_target(plan, Some(site), name)
 }
 
+/// Refuse a value with a space that an element in the same body has as its id: the reference would
+/// read each word as an id and find nothing (<https://html.spec.whatwg.org/multipage/dom.html#the-id-attribute>).
+pub(super) fn check_spaces(
+    plan: &Plan,
+    site: usize,
+    id: PropId,
+    attribute: &str,
+    value: &str,
+) -> Result<(), String> {
+    if !value.contains(|c: char| c.is_ascii_whitespace()) {
+        return Ok(());
+    }
+    let arm = plan.node(NodesId(site as u32)).arm;
+    let code = |site, id| binding(plan, site, id).map(|b| plan.code(b.expr));
+    let reference = code(site, id);
+    let taken = reference.is_some()
+        && (plan.nodes.iter().enumerate())
+            .any(|(target, node)| node.arm == arm && code(target, PropId::Id) == reference);
+    if !taken {
+        return Ok(());
+    }
+    let fixed = value.split_ascii_whitespace().collect::<Vec<_>>().join("-");
+    Err(format!(
+        "id {value:?} contains a space, so `{attribute}` reads each word as an id; write the id without spaces, such as {fixed:?}"
+    ))
+}
+
 pub(super) fn alert_id(plan: &Plan, site: usize) -> Result<String, String> {
     if let Some(text) = literal(plan, site, PropId::Id) {
         return Ok(text);
@@ -819,6 +846,17 @@ pub(super) fn expression(
     scope: &Scope,
     retained: impl FnOnce() -> Result<String, String>,
 ) -> Result<String, String> {
+    if let Some(binding) = binding(plan, site, id) {
+        // The values come in no useful order, so look at all of them before resolving any.
+        let mut spaces = Ok(());
+        let _ = crate::expr::finite(plan, binding.expr, scope, &mut |value| {
+            if spaces.is_ok() {
+                spaces = check_spaces(plan, site, id, name, value.text());
+            }
+            Ok(String::new())
+        });
+        spaces?;
+    }
     if plan.facts.mounted_refs {
         return Ok(format!("'data-exact-ref-{name}':{value}"));
     }

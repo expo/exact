@@ -1424,3 +1424,31 @@ fn app_source_globals_are_local_to_the_login() {
     assert_eq!(host.account().1, ACCOUNTS[1]);
     check(&mut host);
 }
+
+#[cfg(all(target_vendor = "apple", exact_root_settings))]
+#[test]
+fn a_preference_follows_its_account_across_restarts() {
+    use exact_plan::Value;
+    let world = World::with_theme();
+    let mut keys = Vec::new();
+    let mut host = signed_out_cold(&world);
+    let check = |host: &mut Host, expected: &str| {
+        assert_eq!(host.engine().slot("theme"), Some(&Value::str(expected)));
+    };
+    for (account, chosen) in [("acct-a", "dark"), ("acct-b", "light")] {
+        host.sign_in(account);
+        keys.push(ClearTheme(host.origin.partition().unwrap()));
+        check(&mut host, "auto");
+        host.type_draft(chosen);
+        host.press("choose");
+        check(&mut host, chosen);
+        drop(host);
+        world.let_go();
+        host = world.launch(Startup::Active);
+        check(&mut host, chosen);
+        host.press("sign-out");
+        check(&mut host, "auto");
+    }
+    host.sign_in("acct-a");
+    check(&mut host, "dark");
+}

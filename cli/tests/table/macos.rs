@@ -314,7 +314,7 @@ fn frame_sizing_names_the_targets_that_take_it() {
     assert_eq!(web.exit_code, 0, "{:?}", web.findings);
     for host in ["macos", "ios", "android", "linux", "windows"] {
         let (out, _) = run(&format!("exact check {host}"), files);
-        assert_eq!(out.exit_code, 1, "{host}");
+        assert_eq!(out.exit_code, i32::from(host != "android"), "{host}");
         let mut lines = Vec::new();
         for error in &out.findings {
             if error.message.contains("`frame-sizing`") {
@@ -331,11 +331,36 @@ fn frame_sizing_names_the_targets_that_take_it() {
         }
         let refused: &[usize] = if host == "android" { &[] } else { &[7, 8] };
         assert_eq!(lines, refused, "{host} {:?}", out.findings);
-        assert!(out
-            .findings
-            .iter()
-            .any(|e| e.message.contains("::backdrop")));
+        let backdrop = |e: &exact_diag::Diagnostic| e.message.contains("::backdrop");
+        let paints = matches!(host, "android" | "linux");
+        assert_eq!(out.findings.iter().any(backdrop), !paints, "{host}");
         assert!(finding(&out, "[mouse-detail-target]").is_none());
+    }
+}
+
+#[test]
+fn check_says_what_linux_leaves_out_of_a_backdrop() {
+    let source = r#"component App:
+  view:
+    dialog aria-label="Message":
+      ::backdrop:
+        background-color="light-dark(#00000066, #00000099)"
+        backdrop-filter="blur(8px)"
+      text "Sent"
+"#;
+    let files: Files = &[
+        ("app.contract", source.as_bytes()),
+        (
+            "app.json",
+            br#"{"app":{"id":"org.example.reader","name":"Reader"}}"#,
+        ),
+    ];
+    for (host, line) in [("linux", Some(6)), ("android", None)] {
+        let (out, _) = run(&format!("exact check {host}"), files);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+        let note = |f: &&exact_diag::Diagnostic| f.message.contains("::backdrop");
+        let note = out.findings.iter().find(note);
+        assert_eq!(note.map(|f| f.range.as_ref().unwrap().line), line, "{host}");
     }
 }
 
@@ -463,6 +488,94 @@ fn a_character_range_requires_a_host_that_measures_text() {
         let out = check_focus(host, &plain);
         assert!(finding(&out, "[character-range-target]").is_none());
     }
+}
+
+#[test]
+fn a_field_of_an_event_requires_a_host_that_sends_it() {
+    let app = |record: &str, node: &str, read: &str| {
+        let key = if record == "KeyboardEvent" {
+            "key: string, "
+        } else {
+            ""
+        };
+        format!(
+            r#"component App
+  state seen = ""
+  action hear({key}e: {record})
+    seen = `${{{read}}}`
+  view
+    column
+      {node}=hear
+      text seen
+"#
+        )
+    };
+    let locks = [
+        r#"e.getModifierState("CapsLock")"#,
+        r#"e.getModifierState("NumLock")"#,
+    ];
+    let sent = ["web", "android", "linux"];
+    for (record, node, reads, hosts) in [
+        (
+            "KeyboardEvent",
+            r#"input id="a" aria-label="A" keydown"#,
+            ["e.target", "e.defaultPrevented"].as_slice(),
+            &sent[..],
+        ),
+        (
+            "MouseEvent",
+            r#"button "Go" id="go" press"#,
+            &["e.target", "e.defaultPrevented", "e.pointerType"],
+            &sent,
+        ),
+        (
+            "PointerEvent",
+            r#"view id="pad" width=40 height=40 pointerdown"#,
+            &[
+                "e.target",
+                "e.width",
+                "e.height",
+                "e.movementX",
+                "e.movementY",
+            ],
+            &sent[..1],
+        ),
+    ] {
+        for read in reads.iter().chain(&locks) {
+            let source = app(record, node, read);
+            for host in ["web", "android", "linux", "ios", "macos", "windows"] {
+                let out = check_focus(host, &source);
+                let refused = finding(&out, "[event-field-target]");
+                assert_eq!(refused.is_none(), hosts.contains(&host), "{host} {read}");
+                if let Some(error) = refused {
+                    let name = format!("{record}.{}", &read[2..]);
+                    assert!(error.message.contains(&name), "{}", error.message);
+                    let range = error.range.as_ref().unwrap();
+                    let written = read[2..].split('(').next().unwrap();
+                    assert_eq!(&source[range.start..range.end], written);
+                }
+            }
+        }
+        // The four modifiers are fields of every host.
+        let source = app(record, node, r#"e.getModifierState("Shift")"#);
+        for host in ["ios", "macos", "windows"] {
+            assert!(finding(&check_focus(host, &source), "[event-field-target]").is_none());
+        }
+    }
+    let alert = r#"component App
+  state seen = ""
+  action hear(e: MouseEvent)
+    seen = e.pointerType
+  view
+    column
+      dialog id="prompt" role="alertdialog" aria-label="Prompt"
+        button "Confirm" press=hear commandfor="prompt" command="close"
+      button "Ask" commandfor="prompt" command="show-modal"
+      text seen
+"#;
+    let out = check_focus("android", alert);
+    let error = finding(&out, "[event-field-target]").unwrap();
+    assert!(error.message.contains("native"), "{}", error.message);
 }
 
 #[test]

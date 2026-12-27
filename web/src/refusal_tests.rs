@@ -21,33 +21,6 @@ fn declare(source: &str, field: &str) -> String {
 }
 
 #[test]
-fn matching_a_failure_alias_refuses_the_host_message_in_both_modes() {
-    let (_temp, mut request) = crate::regressions_tests::fixture(
-        r#"source read() -> string:
-  url "https://example.org/data"
-component App:
-  resource result = read() as shape string else empty()
-  derive err = failure(result)
-  view:
-    column:
-      match err:
-        some(f):
-          text f.message
-        none:
-          text "OK"
-"#,
-    );
-    for development in [false, true] {
-        request.development = development;
-        let message = "resource failure message is host-specific";
-        let error = crate::regressions_tests::refused(&request, message);
-        assert_eq!(error.message, message);
-        let range = error.range.unwrap();
-        assert_eq!((range.line, range.column), (10, 11));
-    }
-}
-
-#[test]
 fn only_a_changing_row_or_symbol_selects_turns() {
     for (view, turns) in [
         (

@@ -858,9 +858,23 @@ fn lay(frame: &mut Frame, label: &Ink, x: i32, y: i32, row: impl ExactSizeIterat
     }
     let line = y as usize * frame.width as usize;
     let pixels = &mut frame.pixels[line + from as usize..line + to as usize];
-    for (pixel, ink) in pixels.iter_mut().zip(row.skip((from - x) as usize)) {
-        blend(pixel, ink, label.opacity);
+    let over = pixels.iter_mut().zip(row.skip((from - x) as usize));
+    match label.opacity {
+        255 => over.for_each(|(pixel, ink)| *pixel = cover(*pixel, ink)),
+        opacity => over.for_each(|(pixel, ink)| blend(pixel, ink, opacity)),
     }
+}
+
+/// [`blend`] at full opacity, two channels at a time.
+fn cover(pixel: u32, ink: u32) -> u32 {
+    let rest = 255 - (ink >> 24);
+    let pair = |under: u32| {
+        // Each half holds at most 255 * 255 + 127, where `(v + 1 + (v >> 8)) >> 8` is `v / 255`.
+        let sum = (under & 0xff_00ff) * rest + 0x7f_007f;
+        (sum + 0x1_0001 + (sum >> 8 & 0xff_00ff)) >> 8 & 0xff_00ff
+    };
+    // No channel of premultiplied ink is above its alpha, so no sum passes 255.
+    ink + (pair(pixel) | pair(pixel >> 8) << 8)
 }
 
 /// Blend a premultiplied pixel over another.
