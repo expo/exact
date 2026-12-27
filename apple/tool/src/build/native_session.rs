@@ -409,6 +409,7 @@ impl Host {
         files.swift(hooks.alerts, "swift/AlertUpdate");
         files.swift(selection::modal_panels(plan), "controls/ModalPanels");
         files.swift(hooks.line_room, "fonts/LineRoom");
+        files.swift(hooks.text_size_limit, "text-size/TextSizeCategory");
         files.swift(hooks.text_size_limit, "text-size/TextSizeLimit");
         files.swift(hooks.key_releases, "keyboard/KeyRelease");
         if let Some(pan) = hooks.layout_pan {

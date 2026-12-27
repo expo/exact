@@ -296,9 +296,13 @@ fn a_text_size_limit_takes_the_text_size_categories() {
     for value in ["\"xxx-large\"", "(held ? \"accessibility-1\" : \"none\")"] {
         contract::compile(&source(value)).unwrap();
     }
-    for value in ["\"huge\"", "(held ? \"huge\" : \"none\")"] {
+    for (value, word) in [
+        ("\"huge\"", "huge"),
+        ("(held ? \"huge\" : \"none\")", "huge"),
+        ("\"XXX-Large\"", "XXX-Large"),
+    ] {
         let error = contract::compile(&source(value)).unwrap_err();
-        assert!(error.message.contains("huge"), "{error}");
+        assert!(error.message.contains(word), "{error}");
         assert!(error.message.contains("\"xxx-large\""), "{error}");
         assert_eq!(error.span.line, 4, "{error}");
     }

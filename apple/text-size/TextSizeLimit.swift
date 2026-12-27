@@ -1,12 +1,5 @@
 import UIKit
 
-/// The categories in the order of `textStyleBodies`, whose first body is of no category.
-private let categories: [UIContentSizeCategory?] = [
-  nil, .extraSmall, .small, .medium, .large, .extraLarge, .extraExtraLarge,
-  .extraExtraExtraLarge, .accessibilityMedium, .accessibilityLarge, .accessibilityExtraLarge,
-  .accessibilityExtraExtraLarge, .accessibilityExtraExtraExtraLarge,
-]
-
 /// The largest text size of `id` or of the control that holds it. The scene has a limit only for
 /// controls that UIKit draws, because a text outside of them carries its own size.
 @MainActor
@@ -15,7 +8,7 @@ private func textSizeLimit(_ host: SessionView, _ id: UInt32) -> UIContentSizeCa
   var at = Int(id)
   while at >= 0 {
     let limit = exact_snapshot_text_size_limit(scene.raw, UInt32(at))
-    if limit != 0 { return categories[Int(limit)] }
+    if limit != 0 { return textSizeCategory(limit) }
     at = Int(scene.parent(UInt32(at)))
   }
   return nil
@@ -26,7 +19,7 @@ extension SessionView {
   /// (https://developer.apple.com/documentation/uikit/uiview/maximumcontentsizecategory).
   func limitTextSize(_ id: UInt32) {
     guard let view = views[id], let snapshot else { return }
-    let limit = categories[Int(exact_snapshot_text_size_limit(snapshot.raw, id))]
+    let limit = textSizeCategory(exact_snapshot_text_size_limit(snapshot.raw, id))
     if view.maximumContentSizeCategory != limit { view.maximumContentSizeCategory = limit }
   }
 }
@@ -34,13 +27,7 @@ extension SessionView {
 /// The traits that the control `id` is drawn with.
 @MainActor
 func limitedTraits(_ host: SessionView, _ id: UInt32) -> UITraitCollection {
-  let traits = host.traitCollection
-  guard let limit = textSizeLimit(host, id), limit < traits.preferredContentSizeCategory else {
-    return traits
-  }
-  return UITraitCollection(traitsFrom: [
-    traits, UITraitCollection(preferredContentSizeCategory: limit),
-  ])
+  textSizeTraits(host.traitCollection, upTo: textSizeLimit(host, id))
 }
 
 /// The font of `id` when its text has no size of its own.

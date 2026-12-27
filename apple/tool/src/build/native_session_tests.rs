@@ -1001,6 +1001,11 @@ fn only_a_plan_with_a_text_size_limit_links_it_and_captures_its_categories() {
         ("", vec![]),
         (" -exact-max-text-size=\"none\"", vec![]),
         (" -exact-max-text-size=\"xxx-large\"", vec![7]),
+        (
+            r#" -exact-max-text-size=(open ? "accessibility-5" : "none")"#,
+            vec![12],
+        ),
+        (" -exact-max-text-size=text", (1..=12).collect()),
     ] {
         let page = page(limit);
         let linked = !limit.is_empty();
