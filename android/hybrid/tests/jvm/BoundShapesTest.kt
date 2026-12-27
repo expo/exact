@@ -9,7 +9,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Base64
 
-/** Draws the records of `write_bound_shapes` with values that the scene could carry. */
+/** Draws the records of `bound_shapes.rs` with values that the scene could carry. */
 object BoundShapesTest {
     private class Part(
         val site: Int,

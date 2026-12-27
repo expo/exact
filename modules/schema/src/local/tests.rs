@@ -11,6 +11,7 @@ mod names;
 mod rust;
 #[cfg(unix)]
 mod rust_build;
+mod window_capture;
 
 struct App(PathBuf);
 impl App {

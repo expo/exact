@@ -15,9 +15,13 @@ use exact_core_plan::{
 use exact_kernel_style::style::{calc, cells, metrics::Column, roles, theme::typeface};
 use exact_kernel_style::{ColorValue, StyleId, StyleProps};
 use exact_plan::{BindingsRow, Plan, Value};
+use std::borrow::Cow;
 
 #[path = "box_values.rs"]
 mod box_values;
+#[cfg(exact_dials)]
+#[path = "style_dials.rs"]
+pub(crate) mod dials;
 #[path = "math.rs"]
 pub mod math;
 #[cfg(exact_theme_modes)]
@@ -99,12 +103,18 @@ pub(super) fn product_literal(
     if let Some(column) = chosen {
         return metric_with_roles(plan, b, value, column, allow_roles);
     }
-    if value.as_str().and_then(calc::math_function).is_some()
+    let calculation = value.as_str().and_then(calc::math_function).is_some();
+    if (calculation || literal_colours && b.written)
         && b.style_id()
-            .and_then(super::style_operand)
-            .is_some_and(|p| p.accepts_math_input())
+            .is_some_and(|id| is_length(id) && id != StyleId::LineHeight)
     {
-        return parse_in_column(plan, b, value, session);
+        // An Apple product reads the lengths that its source writes in the web column.
+        let column = if literal_colours && b.written {
+            Column::Web
+        } else {
+            session
+        };
+        return parse_in_column(plan, b, value, column);
     }
     parse_with_roles(plan, b, value, allow_roles)
 }
@@ -137,6 +147,10 @@ pub(crate) fn parse_with_roles_and_themes(
     // The setter reads a metric's name in the process's column, whoever wrote the row.
     if value.as_str().and_then(metrics::sheet).is_some() {
         return None;
+    }
+    #[cfg(exact_dials)]
+    if let Some(ink) = dials::ink(plan, binding, value, allow_roles) {
+        return Some((ink, Vec::new()));
     }
     // Reject any fallback to the process scale. The column reader substitutes
     // lengths before the setter runs.
@@ -361,6 +375,10 @@ pub(super) fn theme_colour_value<'p>(plan: &'p Plan, name: &str) -> Option<&'p s
 
 /// Whether a token's text is a colour of its own, which no tint around it decides.
 pub(crate) fn own_colour(css: &str) -> bool {
+    #[cfg(exact_dials)]
+    if exact_color::dial::follows(css) {
+        return true;
+    }
     exact_kernel_style::Color::parse(css).is_some()
         || matches!(
             ColorValue::parse_light_dark(css),
@@ -1177,7 +1195,11 @@ thread_local! {
 }
 
 /// The theme as `tuple` of the design's modes has it. The first is the default.
-fn plan_theme_table(plan: &Plan, tuple: usize) -> exact_kernel_style::style::theme::Table {
+fn plan_theme_table(
+    plan: &Plan,
+    tuple: usize,
+    #[cfg_attr(not(exact_dials), allow(unused_variables))] read: theme_batch::Read,
+) -> exact_kernel_style::style::theme::Table {
     #[cfg(test)]
     THEME_BUILDS.set(THEME_BUILDS.get() + 1);
     use exact_kernel_style::style::theme::{self, Kind};
@@ -1188,7 +1210,8 @@ fn plan_theme_table(plan: &Plan, tuple: usize) -> exact_kernel_style::style::the
         stacks.iter().find(|(k, _)| *k == key).map(|(_, id)| *id)
     };
     let mut entries = Vec::new();
-    for row in &plan.theme {
+    #[cfg_attr(not(exact_dials), allow(unused_variables))]
+    for (index, row) in plan.theme.iter().enumerate() {
         let Some(kind) = Kind::of(row.kind) else {
             continue;
         };
@@ -1205,6 +1228,10 @@ fn plan_theme_table(plan: &Plan, tuple: usize) -> exact_kernel_style::style::the
         let value = match kind {
             Kind::Type | Kind::Family => {
                 typeface::entry(kind, raw, stack).map_or(Cow::Borrowed(raw), Cow::Owned)
+            }
+            #[cfg(exact_dials)]
+            Kind::Color => {
+                dials::read(plan, index, raw, read).map_or(Cow::Borrowed(raw), Cow::Owned)
             }
             _ => Cow::Borrowed(raw),
         };
@@ -1297,13 +1324,13 @@ pub(super) fn guards(
 #[path = "lengths.rs"]
 mod lengths;
 pub use lengths::loaded_input;
-use lengths::{open_results, Source};
+use lengths::{open_results, Source, Text};
 
 #[derive(Default)]
 pub(super) struct OpenLengths<'a> {
     pub fixed: Vec<(Value, Declaration)>,
-    pub terms: Vec<(&'a str, &'a str, math::Source)>,
-    pub unread: Vec<(&'a str, Missing<'a>)>,
+    pub terms: Vec<(String, String, math::Source)>,
+    pub unread: Vec<(Cow<'a, str>, Missing<'a>)>,
 }
 
 pub(super) enum Missing<'a> {
@@ -1318,7 +1345,7 @@ pub(super) enum Missing<'a> {
 pub(super) fn moves_by_percent(plan: &Plan, index: usize, binding: &BindingsRow) -> bool {
     let id = StyleId::TranslatePercent;
     binding.is_style(id)
-        && open_results(plan, binding.expr, index, id)
+        && open_results(plan, binding.expr, index, id, |_, _| false)
             .into_iter()
             .any(|(source, _)| {
                 matches!(source, Source::Literal(id) | Source::Part(id) if plan.str(id).contains('%'))
@@ -1342,8 +1369,65 @@ pub(super) fn open_lengths<'a>(
         return out;
     }
     let live = super::style_operand(id).is_some_and(|p| p.accepts_math_input());
-    let font = id == StyleId::FontSize;
-    for (source, kept) in open_results(plan, binding.expr, index, id) {
+    let whole = |text: &str| {
+        let value = Value::str(text);
+        let decl = parse(plan, binding, &value).filter(lowers)?;
+        matches!(decl, Declaration::Set(_)).then_some((value, decl))
+    };
+    let term = |prefix: &str, suffix: &str| {
+        let tree = if id == StyleId::FontSize {
+            calc::font_size_template(prefix, suffix)
+        } else {
+            math::link_segments();
+            calc::box_template(prefix, suffix)
+        };
+        let term = math::Source::Template(tree.filter(|_| live)?);
+        term.lower(&mut Vec::new())?;
+        Some((prefix.into(), suffix.into(), term))
+    };
+    let sources = open_results(plan, binding.expr, index, id, |texts, kept| {
+        let found = (out.fixed.len(), out.terms.len());
+        let mut read = std::collections::BTreeSet::new();
+        let mut missed = Vec::new();
+        let mut function = false;
+        for Text { head, tail, form } in texts {
+            let sample = match tail {
+                Some(tail) => format!("{head}1{tail}"),
+                None => head.clone(),
+            };
+            let before = (out.fixed.len(), out.terms.len());
+            let needed = needs_link(plan, binding, &Value::str(&sample));
+            match tail {
+                _ if !needed => {}
+                // A live number can bring the sign that stands before it.
+                Some(tail) => out
+                    .terms
+                    .extend(term(head, tail).or_else(|| term(head.strip_suffix('-')?, tail))),
+                None => out.fixed.extend(whole(head)),
+            }
+            if !needed || before != (out.fixed.len(), out.terms.len()) {
+                read.insert(form);
+            } else {
+                function |= names_function(&sample);
+                missed.push((head, form));
+            }
+        }
+        if !missed.is_empty() && !function {
+            // The readers of the parts answer instead.
+            out.fixed.truncate(found.0);
+            out.terms.truncate(found.1);
+            return false;
+        }
+        // A guard excuses a calculation that it supplies, or one with another text to choose.
+        let refused =
+            |(_, form): &&(&String, &String)| !kept && names_function(form) && !read.contains(form);
+        if let Some((head, _)) = missed.iter().find(refused) {
+            out.unread
+                .push((Cow::Owned(head.to_string()), Missing::Invalid));
+        }
+        true
+    });
+    for (source, kept) in sources {
         let (text, suffix) = match source {
             Source::Literal(id) => {
                 let text = plan.str(id);
@@ -1351,10 +1435,8 @@ pub(super) fn open_lengths<'a>(
                 if !needs_link(plan, binding, &value) {
                     continue;
                 }
-                if let Some(decl @ Declaration::Set(_)) =
-                    parse(plan, binding, &value).filter(lowers)
-                {
-                    out.fixed.push((value, decl));
+                if let Some(pair) = whole(text) {
+                    out.fixed.push(pair);
                     continue;
                 }
                 if !names_function(text) && in_column(plan, binding, &value, Column::Web).is_none()
@@ -1365,20 +1447,9 @@ pub(super) fn open_lengths<'a>(
             }
             Source::Template(head, tail) => {
                 let (prefix, suffix) = (plan.str(head), plan.str(tail));
-                if live {
-                    let tree = if font {
-                        calc::font_size_template(prefix, suffix)
-                    } else {
-                        math::link_segments();
-                        calc::box_template(prefix, suffix)
-                    };
-                    if let Some(term) = tree
-                        .map(math::Source::Template)
-                        .filter(|s| s.lower(&mut Vec::new()).is_some())
-                    {
-                        out.terms.push((prefix, suffix, term));
-                        continue;
-                    }
+                if let Some(term) = term(prefix, suffix) {
+                    out.terms.push(term);
+                    continue;
                 }
                 (prefix, Missing::Template(suffix))
             }
@@ -1401,7 +1472,7 @@ pub(super) fn open_lengths<'a>(
             _ => continue,
         };
         if !kept {
-            out.unread.push((text, suffix));
+            out.unread.push((Cow::Borrowed(text), suffix));
         }
     }
     out
