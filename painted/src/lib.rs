@@ -709,8 +709,8 @@ fn count_display(s: &Snapshot, node: u32) -> usize {
 
 /// Read the applied records at scroll offset zero; live offsets await observations.
 pub fn read(s: &Snapshot) -> Result<Read, String> {
-    // Without colour roles in the scene, every colour is literal.
-    #[cfg(not(exact_no_scene_colours))]
+    // Without colour roles in the scene, every colour is literal. A phone's has none.
+    #[cfg(not(any(target_os = "android", target_os = "ios", exact_no_scene_colours)))]
     s.require_literal_colours("painted")?;
     let mut acc = Accum::default();
     acc.display

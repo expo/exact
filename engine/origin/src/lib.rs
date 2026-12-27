@@ -44,8 +44,8 @@ pub use catalog::{catalog, descriptor, shape_id};
 pub use exact_origin_state::Draws;
 pub use exact_plan::collection::notebook_write_stamps;
 pub use links::{
-    development_plan, reads_elapsed_clock, reads_wall_clock, ClockEntries, CollectionLinks,
-    SelectedCollection,
+    development_plan, plan_reads_wall_clock, reads_elapsed_clock, reads_wall_clock, ClockEntries,
+    CollectionLinks, SelectedCollection,
 };
 pub use paged::{PageCounts, PageLoop, PageSlot, PagingLinks};
 pub use served::{ServedCounts, SourceCapability};

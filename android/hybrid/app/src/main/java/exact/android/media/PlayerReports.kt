@@ -75,21 +75,23 @@ internal class PlayerReports(
      */
     fun moves(node: Int, to: Int, back: Boolean = false) {
         players[node]?.run {
-            moves.go(if (length > 0) minOf(to, length) else to)
+            last = if (length > 0) minOf(to, length) else to
+            if (goal < 0) goal = last
             if (!back) time = -1
         }
     }
 
+    /** Of the moves that come during another one, Android makes only the last, if it goes elsewhere. */
     fun arrives(node: Int) {
         players[node]?.run {
-            moves.arrive()
+            if (goal == last) last = -1
+            goal = last
             tell()
         }
     }
 
-    /** A video that [goesOn] with another part of its file does not stop. */
-    fun ends(node: Int, at: Int = 0, goesOn: Boolean = false) {
-        players[node]?.ends(at, goesOn)
+    fun ends(node: Int) {
+        players[node]?.ends()
     }
 
     fun fails(node: Int) {
@@ -109,7 +111,10 @@ internal class PlayerReports(
         var ticking = false
         var length = 0
         var time = 0
-        val moves = PlayerMoves()
+
+        /** Where the player is going and where the last move goes, both inside the length, or -1. */
+        var goal = -1
+        var last = -1
 
         override fun run() {
             tell()
@@ -145,12 +150,10 @@ internal class PlayerReports(
             stops()
         }
 
-        fun ends(at: Int, goesOn: Boolean) {
-            if (!goesOn) {
-                rest()
-                running = false
-            }
-            tell(if (at > 0) at else length)
+        fun ends() {
+            rest()
+            running = false
+            tell(length)
             report(ENDED)
         }
 
@@ -165,14 +168,15 @@ internal class PlayerReports(
         /** A new player is ready. A move that the last one was making is over. */
         fun loads(next: Int) {
             failed = false
-            moves.clear()
+            goal = -1
+            last = -1
             if (next <= 0 || next == length) return
             length = next
             report(DURATION, next)
         }
 
         fun tell(known: Int = 0) {
-            if (!ticks || (moves.underWay && known == 0)) return
+            if (!ticks || (goal >= 0 && known == 0)) return
             val at = if (known > 0) known else try {
                 // A playhead can pass the end by a few milliseconds.
                 position()?.let { if (length > 0) minOf(it, length) else it }
@@ -196,7 +200,7 @@ internal class PlayerReports(
         const val DURATION = 57
 
         /** `PLAYER_TICKS` in `android/hybrid/src/player.rs`. */
-        private const val TICKS = 1 shl 11
+        private const val TICKS = 1 shl 10
         private const val TICK_MS = 250L
     }
 }

@@ -583,8 +583,8 @@ than the beta still needs that reason answered.
   `ratechange` on a `video`. `fastSeek` moves a `video` or `audio` on the Web and on
   Android and a video of a standalone iOS or Mac app. Videos in those standalone apps and on Android
   can float above other apps (picture in picture). The owner waiver of 2026-12-23 also covers playing
-  a part of a video with `startTime` and `endTime` on the web and in standalone iOS, macOS and
-  Android apps. The same waiver covers these times on standalone iOS `audio`.
+  a part of a video with `startTime` and `endTime` on the web and in standalone iOS and macOS apps.
+  The same waiver covers these times on standalone iOS `audio`.
   It covers `waiting` and `playing` on standalone iOS audio and Now Playing seeks for
   background audio with `currentTime`. The same waiver covers `seeked` for video in standalone
   iOS and macOS apps.

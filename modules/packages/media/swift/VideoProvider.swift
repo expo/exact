@@ -35,10 +35,10 @@ class ExactMediaModule: MovieBase, ExactMediaVideoSlice {
     movie = take
     let start = Task { [context, session] in
       guard try await context.request(.camera, for: call) else {
-        throw ModuleCallError.grantDenied(capability: "media.camera")
+        throw ModuleCallError.permissionDenied(detail: "Allow camera access to record.")
       }
       guard try await context.request(.microphone, for: call) else {
-        throw ModuleCallError.grantDenied(capability: "media.microphone")
+        throw ModuleCallError.permissionDenied(detail: "Allow microphone access to record.")
       }
       try context.register(session, for: call)
       var orientation = UIInterfaceOrientation.unknown

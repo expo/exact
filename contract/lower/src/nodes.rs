@@ -1443,7 +1443,11 @@ impl Lowerer<'_> {
             horizontal_flex: (!attrs
                 .iter()
                 .any(|a| a.name == "class" && !matches!(a.value, Expr::Ident(..))))
-            .then(|| warnings::horizontal_flex(t.fixed_styles, expanded))
+            .then(|| {
+                warnings::horizontal_flex(t.fixed_styles, |name| {
+                    expanded.iter().rfind(|a| a.name == name)
+                })
+            })
             .flatten(),
             nav_place,
             // A row that says `delete=` is its swipe's `scroll` (swipe_rows.rs):
