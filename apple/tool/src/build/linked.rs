@@ -124,6 +124,19 @@ fn file_digest(path: &Path) -> Result<String> {
 /// Signing writes this directory for each build.
 const SIGNATURE: &str = "_CodeSignature/";
 
+fn drawing_inputs(worlds: bool, providers: bool, archive: Option<&Path>) -> Result<Digests> {
+    if !worlds {
+        return Ok(Digests::new());
+    }
+    let Some(archive) = archive.filter(|_| providers) else {
+        return Err("an app with a canvas is linked for each build".into());
+    };
+    Ok(Digests::from([(
+        "the Rust drawing".into(),
+        file_digest(archive)?,
+    )]))
+}
+
 fn inputs(ctx: &SwiftLinkInputs<'_>, sources: &[PathBuf]) -> Result<Digests> {
     // A new field stops this pattern: hash it, or refuse an app that has it.
     let SwiftLinkInputs {
@@ -174,8 +187,7 @@ fn inputs(ctx: &SwiftLinkInputs<'_>, sources: &[PathBuf]) -> Result<Digests> {
         piece,
     } = ctx;
     let further = Further {
-        canvas: canvas_product.is_some()
-            || !app_worlds.is_empty() && (world_archive.is_none() || !own.packages.selected()),
+        canvas: canvas_product.is_some(),
         served: origin.is_some() || auth.is_some() || !own.is_core(),
         share: share_code.is_some(),
         delivery: delivery_json.is_some(),
@@ -184,10 +196,11 @@ fn inputs(ctx: &SwiftLinkInputs<'_>, sources: &[PathBuf]) -> Result<Digests> {
     if let Some(part) = further.part(own, &manifest.json, &[app_dir, &root()]) {
         return Err(format!("an app with {part} is linked for each build").into());
     }
-    let mut inputs = Digests::new();
-    if let Some(archive) = world_archive {
-        inputs.insert("the Rust drawing".into(), file_digest(archive)?);
-    }
+    let mut inputs = drawing_inputs(
+        !app_worlds.is_empty(),
+        own.packages.selected(),
+        world_archive.as_deref(),
+    )?;
     let settings = (
         (
             app, app_dir, out, bundle, executable, names, identifier, versions,

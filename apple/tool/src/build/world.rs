@@ -792,16 +792,27 @@ fn stable_table(
     if lock.is_file() {
         surface::refresh_lock(&lock, dir)?;
     }
-    let mut sources = vec!["Cargo.toml".to_owned(), "lib.rs".to_owned()];
+    let mut sources = BTreeSet::from(["Cargo.toml".to_owned(), "lib.rs".to_owned()]);
     if surface::has_drawer(worlds) {
-        sources.push(surface::FONTS.to_owned());
+        sources.insert(surface::FONTS.to_owned());
         for (index, row) in worlds.values().enumerate() {
             if surface::drawer(row).is_some() {
-                sources.push(surface::shader_file(index));
+                sources.insert(surface::shader_file(index));
             }
         }
     }
-    for name in sources.into_iter().chain(bundles) {
+    sources.extend(bundles);
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        let bundle = (name.starts_with("world-") || name.starts_with("surface-"))
+            && (name.ends_with(".shaders") || name.ends_with(".assets"));
+        if (name == surface::FONTS || bundle) && !sources.contains(name.as_ref()) {
+            fs::remove_file(entry.path())?;
+        }
+    }
+    for name in sources {
         let path = dir.join(&name);
         let bytes = fs::read(generated.join(name))?;
         if !fs::read(&path).is_ok_and(|old| old == bytes) {

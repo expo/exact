@@ -519,22 +519,27 @@ pub fn build(request: &Request) -> Outcome {
 /// Only providers selected for iOS need the app's own Swift link. A package
 /// used on another platform must leave the build of a game unchanged.
 fn draws_with_providers(request: &Request, manifest: &contract::Manifest) -> bool {
-    use exact_apple_tool::build::native_views::local;
-    if !manifest.draws_in_rust()
-        || manifest.json.get("packages").is_none()
-        || request.flag("release") && request.string("sdk") != Some("simulator")
-        || request.string("host-pack").is_some()
+    let pack = request.string("host-pack").is_some()
         || request.flag("allow-unpinned-host-pack")
-        || request.flag("export-host-pack")
+        || request.flag("export-host-pack");
+    let checkout =
+        super::check::direct_profile(request) && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_none();
+    let supported = if request.flag("release") {
+        checkout && !pack && request.string("sdk") == Some("simulator")
+    } else {
+        // Route an explicit pack through the same refusal as `exact check ios`.
+        checkout || pack
+    };
+    if !supported
+        || !manifest.draws_in_rust()
+        || manifest.json.get("packages").is_none()
         || request.string("store-input").is_some()
-        || request.string("profile").is_some_and(|p| p != "direct")
-        || std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some()
     {
         return false;
     }
     let path = request.cwd.join("app.contract");
     matches!(contract::compile_path_ported_for_target(&path, "ios"),
-        Ok(contract::PortCompiled::Ordinary(plan, _)) if local::has_calls(&plan) || local::has_views(&plan))
+        Ok(contract::PortCompiled::Ordinary(plan, _)) if super::check::uses_swift_provider(&plan))
 }
 
 fn build_admitted(request: &Request) -> Outcome {

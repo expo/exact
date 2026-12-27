@@ -799,6 +799,24 @@ pub(super) fn emit_interface(args: &mut Vec<String>, directory: &Path, name: &st
     args.push(path.display().to_string());
 }
 
+fn restrict_ios_exports(packages: &native_views::local::Packages, worlds: bool) -> bool {
+    !has_app_swift(packages, false) && (!worlds || packages.selected())
+}
+
+fn ios_release_link_flags(
+    packages: &native_views::local::Packages,
+    out: &Path,
+    worlds: bool,
+) -> Result<(Vec<String>, Vec<String>)> {
+    let exports = restrict_ios_exports(packages, worlds).then(|| packages.provider_archives(out));
+    let (mut flags, hooks) = release_link_flags(true, exports.as_deref())?;
+    // App code can reach a framework only by name, so its load command must stay.
+    if exports.is_some_and(|archives| archives.is_empty()) {
+        flags.extend(strings(&["-Xlinker", "-dead_strip_dylibs"]));
+    }
+    Ok((flags, hooks))
+}
+
 pub(super) fn compile_and_link(
     ctx: &SwiftLinkInputs<'_>,
     mut sources: Vec<PathBuf>,
@@ -1019,20 +1037,14 @@ pub(super) fn compile_and_link(
         args.extend(strings(&["-D", "FIELD_CHANGE"]));
     }
     let app_swift = has_app_swift(packages, false);
-    let restrict_exports =
-        !development && !ctx.compile_only && !app_swift && ctx.app_worlds.is_empty();
     let mut exported_hooks = Vec::new();
     if !development {
         args.extend(macos_release_swift_flags(app_swift));
         if !ctx.compile_only {
             let linker = if separate { &mut link } else { &mut args };
-            let exports = restrict_exports.then(|| packages.provider_archives(ctx.out));
-            let (flags, hooks) = release_link_flags(true, exports.as_deref())?;
+            let (flags, hooks) =
+                ios_release_link_flags(packages, ctx.out, !ctx.app_worlds.is_empty())?;
             linker.extend(flags);
-            // App code can reach a framework only by name, so its load command must stay.
-            if exports.is_some_and(|archives| archives.is_empty()) {
-                linker.extend(strings(&["-Xlinker", "-dead_strip_dylibs"]));
-            }
             exported_hooks = hooks;
         }
     }

@@ -1083,14 +1083,14 @@ fn a_save_reuses_unchanged_cargo_inputs_and_replaces_changed_shaders() {
         "lib.rs",
         surface::FONTS,
         &shader,
-        "game.shaders",
+        "world-1.shaders",
     ];
     let save = || {
         stable_table(
             generated,
             &linked,
             &worlds,
-            std::iter::once("game.shaders".into()),
+            std::iter::once("world-1.shaders".into()),
         )
         .unwrap();
     };
@@ -1115,5 +1115,12 @@ fn a_save_reuses_unchanged_cargo_inputs_and_replaces_changed_shaders() {
     }
     fs::write(generated.join(&shader), "changed").unwrap();
     save();
-    assert_eq!(fs::read(linked.join(shader)).unwrap(), b"changed");
+    assert_eq!(fs::read(linked.join(&shader)).unwrap(), b"changed");
+    stable_table(generated, &linked, &worlds, std::iter::empty()).unwrap();
+    assert!(!linked.join("world-1.shaders").exists());
+    assert!(linked.join(&shader).exists());
+    let game = BTreeMap::from([("game".into(), "example-game".into())]);
+    stable_table(generated, &linked, &game, std::iter::empty()).unwrap();
+    assert!(!linked.join(shader).exists());
+    assert!(!linked.join(surface::FONTS).exists());
 }

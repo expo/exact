@@ -90,7 +90,7 @@ pub(super) fn link_and_finalize(
     }
     // The deferred registry entry is private to standalone app construction.
     let exports_restricted =
-        !development && !has_app_swift(&ctx.own.packages, false) && ctx.app_worlds.is_empty();
+        !development && restrict_ios_exports(&ctx.own.packages, !ctx.app_worlds.is_empty());
     if !reference && ctx.resident.is_none() && !exports_restricted {
         args.extend(swift_args(
             "-Xlinker",

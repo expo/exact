@@ -19,12 +19,17 @@ const CANVAS_ROTATION: &str =
 const ANDROID_DETENT: &str =
     "Remove `navigationDetent` from this element. Android applies it only to `dialog` sheets. A modal route declares its heights as `detents=\"medium large\"`.";
 
-fn direct_profile(request: &Request) -> bool {
+pub(super) fn direct_profile(request: &Request) -> bool {
     request
         .args
         .get("profile")
         .and_then(|_| request.string("profile"))
         .is_none_or(|value| value.eq_ignore_ascii_case("direct"))
+}
+
+pub(super) fn uses_swift_provider(plan: &exact_plan::Plan) -> bool {
+    use exact_apple_tool::build::native_views::local;
+    local::has_calls(plan) || local::has_views(plan)
 }
 
 fn check_standalone(
@@ -50,6 +55,14 @@ fn check_standalone(
     let prebuilt = |name| {
         format!("{name} needs a standalone iOS development build with the direct profile. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` from source and sign device bundles separately.")
     };
+    if host == "ios" && linked && !release && !standalone && uses_swift_provider(plan) {
+        if let Some(key) = map
+            .admitted_manifest()
+            .and_then(|(m, _)| m.rust_drawing_keys().next())
+        {
+            return Err(prebuilt(&format!("A Swift provider alongside `{key}`")));
+        }
+    }
     let root = map.compiled_app_root();
     let keeps = host == "ios" && exact_apple_tool::build::keeps_secrets(root);
     if keeps {
