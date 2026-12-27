@@ -4,6 +4,7 @@ component App:
   state film = 0
   state paused = true
   state looping = false
+  state speed = 1
   action clear:
     log = ""
   action toggle:
@@ -16,6 +17,7 @@ component App:
     film = film + 1
   action rewind:
     film = 0
+    speed = 1.25
   action ran:
     log = `${log} play`
   action halted:
@@ -26,6 +28,9 @@ component App:
     log = `${log} ${message}`
   action sized(seconds: number):
     log = `${log} length ${seconds}`
+  action sped(rate: number):
+    speed = rate
+    log = `${log} x${rate}`
   action moved(seconds: number):
     log = `${log} ${floor(seconds * 10 + 0.5) / 10}`
   view:
@@ -50,5 +55,5 @@ component App:
       video(
         src=(film == 1 ? "app:/data/missing.mp4" : film == 2 ? "assets/broken.mp4" : film == 3 ? `assets/${name}.mp4` : "assets/clip.mp4"),
         id="clip", testId="clip", paused=paused, muted=true, loop=looping, width=160, height=90,
-        play=ran, pause=halted, ended=finished, error=failed, durationchange=sized, timeupdate=moved
+        play=ran, pause=halted, ended=finished, error=failed, durationchange=sized, timeupdate=moved, playbackRate=speed, ratechange=sped, controls=true
       )

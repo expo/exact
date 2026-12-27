@@ -647,6 +647,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     if painted && r.kind == 1 {
       controller.modalPresentationStyle = .overFullScreen
       content.backgroundColor = UIColor.black.withAlphaComponent(0.2)
+      paintDialogBackdrop(controller, r, host)
       return controller
     }
     controller.modalPresentationStyle = r.kind == 3 ? .popover : .pageSheet
@@ -900,6 +901,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       } else if !fresh, let panel = controllers[id] as? ContentController, let r = row(id) {
         if r.kind == 1 { panel.viewIfLoaded?.accessibilityLabel = s.name(id) }
         if panel.modalPresentationStyle == .overFullScreen {
+          paintDialogBackdrop(panel, r, host)
           panel.watchOutside(r.closedby == 2)
         } else {
           configure(panel, r, resized: reframed.contains(id))
@@ -1433,6 +1435,9 @@ func retainDepartingDialogLayers(_ view: SessionView, replaced: [UInt32], animat
   view.dialogues.retainDepartingLayers(replaced: replaced, animated: animated)
 }
 
+@MainActor @inline(__always) private func paintDialogBackdrop(
+  _: some UIViewController, _: ExactSceneDialog, _: SessionView
+) {}
 @MainActor private func dialogMenuChanged(_: some AnyObject) {}
 @MainActor private func announceBanner(_: some UIView, _: UInt32) {}
 

@@ -1,5 +1,7 @@
 //! Static publications in the same mount order as the session.
 use crate::vocab::{NodeType, PropId, StyleId};
+#[cfg(any(exact_dials, not(exact_core_no_std)))]
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 use exact_core::layout_seam::LayoutKind;
 use exact_plan::{
@@ -730,6 +732,70 @@ pub fn button_box(p: &Plan, n: &NodesRow) -> bool {
 pub(super) fn dialog_block(p: &Plan, n: &NodesRow) -> bool {
     n.node_type == NodeType::View as u8 && literal_text(p, n, PropId::SemanticTag) == Some("dialog")
 }
+/// The declarations directly inside each one, in any mount of them. A component's outermost box
+/// is inside each element that uses it, and what fills a slot is inside the element around the slot.
+#[cfg(any(exact_dials, not(exact_core_no_std)))]
+pub(crate) fn inside(p: &Plan) -> BTreeMap<NodesId, Vec<NodesId>> {
+    let mut outer = BTreeMap::<ArmsId, Vec<(Option<NodesId>, Option<ArmsId>)>>::new();
+    for site in &p.component_uses {
+        let body = p.component_def(site.def).arm;
+        outer.entry(body).or_default().push((site.parent, site.arm));
+    }
+    for frame in &p.component_use_frames {
+        let Some(fill) = frame.slot_arm else { continue };
+        let def = p.component_use(frame.use_id).def;
+        let slots = p.component_slots.iter().filter(|slot| slot.def == def);
+        let slots = slots.map(|slot| (slot.parent, slot.arm));
+        outer.entry(fill).or_default().extend(slots);
+    }
+    let mut inside = BTreeMap::<NodesId, Vec<NodesId>>::new();
+    for id in (0..p.nodes.len() as u32).map(NodesId) {
+        let node = p.node(id);
+        let mut seen = BTreeSet::new();
+        let mut pending = Vec::from([(node.parent, node.arm)]);
+        while let Some((parent, arm)) = pending.pop() {
+            if let Some(parent) = parent {
+                inside.entry(parent).or_default().push(id);
+            } else if let Some(arm) = arm.filter(|arm| seen.insert(*arm)) {
+                match outer.get(&arm) {
+                    Some(places) => pending.extend(places),
+                    None => {
+                        let region = p.region(p.arm(arm).region);
+                        pending.push((region.parent, region.arm));
+                    }
+                }
+            }
+        }
+    }
+    inside
+}
+
+/// Whether the Android canvas can turn `n` with all that is inside it, in any mount. A text field
+/// is a view that takes no angle, and a scroller follows the finger along the axes of the screen.
+#[cfg(not(exact_core_no_std))]
+pub(super) fn turns_whole(p: &Plan, inside: &BTreeMap<NodesId, Vec<NodesId>>, n: NodesId) -> bool {
+    let mut seen = BTreeSet::from([n]);
+    let mut pending = Vec::from([n]);
+    while let Some(id) = pending.pop() {
+        let node = p.node(id);
+        let fixed = match NodeType::from_wire(node.node_type) {
+            Some(NodeType::TextInput | NodeType::ScrollView | NodeType::List) => true,
+            // The canvas draws these two.
+            Some(NodeType::Control) => !matches!(
+                literal_text(p, &node, PropId::Type),
+                Some("button" | "progress")
+            ),
+            _ => false,
+        };
+        if fixed || own_window(p, &node) || authored_scroller(p, &node) {
+            return false;
+        }
+        let inner = inside.get(&id).into_iter().flatten();
+        pending.extend(inner.filter(|id| seen.insert(**id)));
+    }
+    true
+}
+
 /// Whether the host shows `n` in a window of its own.
 #[cfg(not(exact_core_no_std))]
 pub(super) fn own_window(p: &Plan, n: &NodesRow) -> bool {

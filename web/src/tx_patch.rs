@@ -136,7 +136,10 @@ pub(crate) fn wire_cold_patch(
     // `document.createElement(row.tag)` SVG rewrite targets exclusively the main row creator.
     let head_append = pick(has_head, "if(coldHeads){const anchors=coldHeads.map(([i])=>coldKids[i]||null);for(let i=0;i<coldHeads.length;i++){const row=coldHeads[i][1],node=document.createElement('template');node._k=row.key;node.dataset.k=row.key;for(const name in row.attrs)node.setAttribute(name,row.attrs[name]);node._row=row;parent.insertBefore(node,anchors[i]);}}");
     // As in `CLAIM_ROWS`. Most parents hold one row, which needs no set.
-    let remove_body = remove.trim_start_matches('{').trim_end_matches('}');
+    let remove_body = remove
+        .strip_prefix('{')
+        .and_then(|body| body.strip_suffix('}'))
+        .unwrap_or(remove);
     let dead_before_place = format!(
         "if(old.size){{if(rows.length===1){{const rk=rows[0].key;for(const [k,node]of old)if(k!==rk){{old.delete(k);{remove_body}}}}}else{{const keep=new Set();for(const row of rows)keep.add(row.key);for(const [k,node]of old)if(!keep.has(k)){{old.delete(k);{remove_body}}}}}}}cursor=parent.firstElementChild;"
     );

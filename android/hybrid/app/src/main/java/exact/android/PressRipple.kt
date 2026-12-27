@@ -87,7 +87,8 @@ internal class PressFrames(private val host: RippleHost, private val nowMs: () -
  * its split view column shows of it.
  */
 internal data class PressClip(
-    val id: Int, val x: Float, val y: Float, val scale: Float, val scaleY: Float, val height: Float, val page: RectF?,
+    val id: Int, val x: Float, val y: Float, val scale: Float, val scaleY: Float, val turn: Float, val height: Float,
+    val page: RectF?,
 )
 
 internal class PressRipple(
@@ -282,7 +283,7 @@ internal class PressRipple(
      * around the node cut it where they are now, and it ends once a later box covers what shows of the node.
      */
     fun follow(scene: SceneState, root: Int, viewHeight: Float, transformFor: (Int) -> GestureController.TransformState?) {
-        val at = FieldPlacement()
+        val at = FieldPlacement(turns = true)
         val cuts = ArrayList<PressClip>(2)
         var left = Float.NEGATIVE_INFINITY
         var top = Float.NEGATIVE_INFINITY
@@ -308,20 +309,16 @@ internal class PressRipple(
                 }
                 // The canvas cuts a page to its column down to the end of the view.
                 val page = if (column > 0f) RectF(0f, 0f, column, maxOf(height, viewHeight)) else null
-                for (shown in listOfNotNull(part, page)) {
-                    // A negative factor swaps the edges.
-                    val x1 = at.x + shown.left * at.scale
-                    val x2 = at.x + shown.right * at.scale
-                    val y1 = at.y + shown.top * at.scaleY
-                    val y2 = at.y + shown.bottom * at.scaleY
-                    left = maxOf(left, minOf(x1, x2))
-                    top = maxOf(top, minOf(y1, y2))
-                    right = minOf(right, maxOf(x1, x2))
-                    bottom = minOf(bottom, maxOf(y1, y2))
+                for (own in listOfNotNull(part, page)) {
+                    val shown = at.around(own.left, own.top, own.right, own.bottom)
+                    left = maxOf(left, shown.left)
+                    top = maxOf(top, shown.top)
+                    right = minOf(right, shown.right)
+                    bottom = minOf(bottom, shown.bottom)
                 }
                 if (pressed) moved = move(at)
                 if (!pressed || page != null) {
-                    cuts.add(PressClip(id, at.x, at.y, at.scale, at.scaleY, height, page))
+                    cuts.add(PressClip(id, at.x, at.y, at.scale, at.scaleY, at.turn, height, page))
                 }
             }
             id = if (id == root) 0 else node.parentId
@@ -336,11 +333,13 @@ internal class PressRipple(
 
     /** Put the layer where [at] places the node. */
     private fun move(at: FieldPlacement): Boolean {
-        val x = (at.x + rectX * at.scale) * density + rect.width() / 2f * at.scale - rect.centerX()
-        val y = (at.y + rectY * at.scaleY) * density + rect.height() / 2f * at.scaleY - rect.centerY()
-        if (x == shiftX && y == shiftY && at.scale == scale && at.scaleY == scaleY) return false
+        val (middleX, middleY) = at.shown(rectX + rect.width() / 2f / density, rectY + rect.height() / 2f / density)
+        val x = middleX * density - rect.centerX()
+        val y = middleY * density - rect.centerY()
+        if (x == shiftX && y == shiftY && at.turn == rotation && at.scale == scale && at.scaleY == scaleY) return false
         shiftX = x
         shiftY = y
+        rotation = at.turn
         scale = at.scale
         scaleY = at.scaleY
         place()
@@ -414,10 +413,12 @@ internal class PressRipple(
         for (clip in clips) {
             val node = scene.nodes[clip.id] ?: continue
             canvas.translate(clip.x * density, clip.y * density)
+            canvas.rotate(clip.turn, 0f, 0f)
             canvas.scale(clip.scale, clip.scaleY)
             clip.page?.let { canvas.clipRect(0f, 0f, it.right * density, it.bottom * density) }
             if (clip.id != targetId) clipContent(canvas, node, node.shownWidth * density, clip.height * density)
             canvas.scale(1f / clip.scale, 1f / clip.scaleY)
+            canvas.rotate(-clip.turn, 0f, 0f)
             canvas.translate(-clip.x * density, -clip.y * density)
         }
     }

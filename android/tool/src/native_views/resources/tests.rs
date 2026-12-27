@@ -53,11 +53,18 @@ fn an_app_icon_needs_no_library_inventory() {
         "res/mipmap-anydpi-v26/exact_app_icon.xml",
         "res/drawable/exact_notification_icon.xml",
         "res/drawable/$exact_notification_icon__0.xml",
+        "res/drawable-xhdpi-v4/exact_tv_banner.png",
         "res/raw/exact_sound_0123456789abcdef.wav",
         "res/xml/exact_network.xml",
     ];
     verify(&icon).unwrap();
-    assert!(verify(&[&icon[..], &["res/layout/card.xml"]].concat()).is_err());
+    for other in [
+        "res/layout/card.xml",
+        "res/layout/exact_tv_banner.xml",
+        "res/raw/exact_tv_banner.mp3",
+    ] {
+        assert!(verify(&[&icon[..], &[other]].concat()).is_err(), "{other}");
+    }
 }
 
 #[test]

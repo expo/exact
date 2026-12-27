@@ -27,12 +27,12 @@ public final class Window {
     public android.graphics.drawable.Drawable backgroundForTest;
     public float elevationForTest = 24f;
     public void setElevation(float elevation) { elevationForTest = elevation; }
-    public float dimForTest = -1f;
+    public int writesForTest;
     private WindowManager.LayoutParams attributes = new WindowManager.LayoutParams();
     public void setBackgroundDrawable(android.graphics.drawable.Drawable drawable) { backgroundForTest = drawable; }
-    public void setDimAmount(float amount) { dimForTest = amount; }
+    public void setDimAmount(float amount) { writesForTest++; attributes.dimAmount = amount; }
     public WindowManager.LayoutParams getAttributes() { return attributes; }
-    public void setAttributes(WindowManager.LayoutParams next) { attributes = next; }
+    public void setAttributes(WindowManager.LayoutParams next) { writesForTest++; attributes = next; }
     public android.content.Context getContext() { return decor.getContext(); }
     public void setNavigationBarColor(int color) { forcesDarkButtonsForTest = false; }
 }

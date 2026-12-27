@@ -207,3 +207,14 @@ fn headings_and_descriptions() {
         );
     }
 }
+
+#[test]
+#[ignore = "samples the panel in an offscreen AppKit window"]
+fn dialog_backdrop() {
+    exercise_list_fixture(
+        false,
+        "DialogBackdrop",
+        include_str!("../../../../apple/tool/tests/alerts/backdrop.contract"),
+        include_str!("DialogBackdrop.swift"),
+    );
+}

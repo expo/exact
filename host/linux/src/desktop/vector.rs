@@ -4,7 +4,7 @@ use exact_core_engine::VectorNodeRow;
 use exact_scene::{Kind, Snapshot};
 use exact_vector::{
     record::{self, Align, Cap, Dynamic, Join, Paint, Record, Seg},
-    shapes::Drawing,
+    shapes::{Drawing, Element},
 };
 use gtk4::cairo;
 use std::sync::Arc;
@@ -44,7 +44,7 @@ pub(super) fn resolve(
     rows: &[VectorNodeRow],
 ) -> Result<HashMap<u32, Graphic>, String> {
     let mut roots = HashMap::new();
-    let mut sites = HashMap::new();
+    let mut parts = HashMap::<u32, (Vec<Element<'_>>, Vec<&VectorNodeRow>)>::new();
     for row in rows {
         let mut id = row.node;
         loop {
@@ -57,7 +57,14 @@ pub(super) fn resolve(
                     );
                     roots.insert(id, (row.site, row.current, size));
                 }
-                sites.insert((id, row.site), row);
+                let (elements, rows) = parts.entry(id).or_default();
+                elements.push(Element {
+                    node: row.node,
+                    parent: scene.parent(row.node),
+                    site: row.site,
+                    shape: &row.shape,
+                });
+                rows.push(row);
                 break;
             }
             id = scene.parent(id).ok_or("vector part has no root")?;
@@ -66,15 +73,14 @@ pub(super) fn resolve(
     roots
         .into_iter()
         .map(|(id, (site, current, size))| {
-            let record = catalogue
+            let (elements, rows) = &parts[&id];
+            let now = catalogue
                 .get(&site)
                 .ok_or("vector has no compiled geometry")?
-                .now(|site| Some(&sites.get(&(id, site))?.shape));
-            let mut paint = Vec::with_capacity(record.rows.len());
-            for key in &record.rows {
-                let value = sites
-                    .get(&(id, key.site))
-                    .ok_or("missing dynamic vector paint")?;
+                .now(elements);
+            let mut paint = Vec::with_capacity(now.from.len());
+            for (key, from) in now.record.rows.iter().zip(now.from) {
+                let value = rows[from.ok_or("missing dynamic vector paint")?];
                 paint.push(match key.what {
                     Dynamic::Fill => value.fill,
                     Dynamic::Stroke => value.stroke,
@@ -85,7 +91,7 @@ pub(super) fn resolve(
             Ok((
                 id,
                 Graphic {
-                    record,
+                    record: now.record,
                     current,
                     paint,
                     size,
