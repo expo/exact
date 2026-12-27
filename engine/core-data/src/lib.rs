@@ -211,7 +211,7 @@ pub enum Target {
 #[cfg_attr(debug_assertions, derive(Debug))]
 pub struct Call {
     pub forced: bool,
-    /// A `refresh` asks again what the resource already asked. A closed resource has no question.
+    /// A `refresh` asked for it. `forced` also holds for a resource that opens again.
     pub refresh: bool,
     pub target: String,
     pub source: String,
@@ -361,7 +361,6 @@ impl Resource {
                 .baked
                 .as_ref()
                 .is_some_and(|b| b.args.as_slice() == slice);
-        let refresh = force && held.asked.as_deref() == Some(slice);
         let args = take_items(self.args.len(), &mut stack, heap);
         if baked_hit {
             if let Some(value) = Value::from_bytes(plan.bytes(self.baked.as_ref().unwrap().bytes))
@@ -383,7 +382,7 @@ impl Resource {
             ..
         } = &mut question
         {
-            call.refresh = refresh;
+            call.refresh = force;
         }
         Ok(Some(question))
     }

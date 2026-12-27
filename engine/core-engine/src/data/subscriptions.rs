@@ -100,6 +100,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     }
                 }
             }
+            // A later refresh in this take replaced the value. Its readers wait for the new call.
+            landing.retain(|(at, ..)| self.calls.streams.shared[*at].latest.is_some());
             if landing.is_empty() {
                 break;
             }
