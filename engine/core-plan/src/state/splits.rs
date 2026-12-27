@@ -182,8 +182,13 @@ impl SavedPane {
     fn page_height(&self, available: i32) -> StyleValue {
         use StyleValue::{Auto, Length};
         if let (true, Some(StyleOperand::Value(own))) = (self.policy.page, self.props[7]) {
-            if let Ok(Some(size)) = own.length(available) {
-                return Length(size.max(0).min(available));
+            match own.length(available) {
+                // A filling page still ends at its outlet, above a sibling tab bar.
+                Ok(Some(size)) if self.policy.boxed && size >= available => return Auto,
+                Ok(Some(size)) => return Length(size.max(0).min(available)),
+                // Font and environment lengths need the live layout context.
+                Err(_) => return own,
+                Ok(None) => {}
             }
         }
         if self.policy.boxed {
