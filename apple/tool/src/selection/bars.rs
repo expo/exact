@@ -197,6 +197,19 @@ fn replacement_back(plan: &Plan) -> bool {
     })
 }
 
+/// Whether a page can show a navigation bar. The page for an unknown address does not count,
+/// so that an app without bars prepares none.
+pub(crate) fn shows_bar(plan: &Plan) -> bool {
+    use PropId::{NavigationBack, NavigationKey};
+    // Contract gives each navigation root a `navigationBack`, empty when the author wrote none.
+    plan.nodes.iter().enumerate().any(|(i, page)| {
+        has_prop(plan, &page, NavigationKey)
+            && !has_prop(plan, &page, NavigationBack)
+            && !bar_disabled(plan, &page)
+            && !headers::added_page(plan, NodesId(i as u32))
+    })
+}
+
 /// Whether a page can hide its navigation bar.
 pub fn hidden_bars(plan: &Plan) -> bool {
     bar_look(plan, "none")

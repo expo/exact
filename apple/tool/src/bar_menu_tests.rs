@@ -1112,6 +1112,31 @@ component Card:
     }
 }
 
+/// An app whose pages all go without a bar does not link the one that is laid out ahead.
+#[test]
+fn a_page_with_a_bar_selects_the_first_bar() {
+    for (look, links) in [
+        (r#""none""#, false),
+        (r#"(e.name == "home" ? "none" : "auto")"#, true),
+        (r#""auto""#, true),
+    ] {
+        let source = format!(
+            r#"routes nav:
+  home "/"
+  page "/page"
+component App:
+  view:
+    main navigationKey=`${{top(nav).id}}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${{e.id}}` navigationBar={look}:
+          text e.name
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        assert_eq!(crate::selection::shows_bar(&plan), links, "{look}");
+    }
+}
+
 /// Only `clear` needs the call that takes the dimming off a page, so only it links ClearBar.swift.
 #[test]
 fn a_clear_bar_selects_its_scroll_edge_source() {

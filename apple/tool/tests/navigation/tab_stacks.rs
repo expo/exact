@@ -849,6 +849,44 @@ fn later_and_higher_siblings_cover_the_pages_of_tabs() {
 }
 
 #[test]
+fn a_bar_is_laid_out_before_the_first_push() {
+    let probe = concat!(
+        include_str!("../../../system-bars/FirstBar.swift"),
+        include_str!("FirstBarProbe.swift"),
+    );
+    check_seeded(
+        probe,
+        "FIRST_BAR",
+        &[
+            (
+                "no-glass",
+                "window.insertSubview(bar, at: 0)",
+                "",
+                "no bar was laid out in the window",
+            ),
+            (
+                "stays",
+                "bar.removeFromSuperview()",
+                "",
+                "the bar stayed in the window",
+            ),
+            (
+                "again",
+                "stacks.allSatisfy(\\.isNavigationBarHidden)",
+                "true",
+                "a shown bar did not end the request",
+            ),
+            (
+                "in-motion",
+                "$0.transitionCoordinator != nil",
+                "$0.transitionCoordinator == nil && false",
+                "the bar was laid out during a transition",
+            ),
+        ],
+    );
+}
+
+#[test]
 fn the_bar_fades_with_the_pages() {
     let probe = concat!(
         include_str!("../../../tabs/TabFade.swift"),

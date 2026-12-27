@@ -655,6 +655,8 @@ fn build_at(
             prebuilt::registry(every_row, lists, &bytes)?
         };
         let navigation = router || dynamic_core;
+        let shows_bar = navigation && (reloadable || selection::shows_bar(&plan));
+        sources.swift(shows_bar, "system-bars/FirstBar");
         sources.swift(
             hooks.native_tab_bar && selection::tab_fade(&plan, navigation, reloadable),
             "tabs/TabFade",

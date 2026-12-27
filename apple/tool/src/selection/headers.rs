@@ -39,19 +39,24 @@ pub(super) fn bars(plan: &Plan, mounts: &Mounts) -> BTreeSet<NodesId> {
     bars
 }
 
+/// Whether this is the page that Contract adds for an unknown address.
+pub(super) fn added_page(plan: &Plan, page: NodesId) -> bool {
+    plan.nodes.iter().any(|node| {
+        literal_text(plan, &node, PropId::TestId) == Some("not-found-title")
+            && node.parent.and_then(|body| plan.node(body).parent) == Some(page)
+    })
+}
+
 /// Whether UIKit presents a page with a header or a bottom toolbar, which its bars show.
 pub(crate) fn presented(plan: &Plan) -> bool {
     // Contract gives each navigation root a `navigationBack`, empty when the author wrote none.
     let root = |node: &NodesRow| has_prop(plan, node, PropId::NavigationBack);
-    // The page that Contract adds for an unknown address repeats its only title in its text.
+    // The added page repeats its only title in its text.
     let added = |page: NodesId, header: NodesId| {
         plan.nodes.iter().all(|node| {
             node.parent != Some(header)
                 || literal_text(plan, &node, PropId::Text) == Some("Not Found")
-        }) && plan.nodes.iter().any(|node| {
-            literal_text(plan, &node, PropId::TestId) == Some("not-found-title")
-                && node.parent.and_then(|body| plan.node(body).parent) == Some(page)
-        })
+        }) && added_page(plan, page)
     };
     let mut cache = ComponentCache::default();
     let mounts = Mounts::new(plan, &mut cache);
