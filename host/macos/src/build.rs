@@ -884,8 +884,7 @@ fn build_compiled(
             release,
         ),
     };
-    // A shared slot that has built an archive holds more than the Swift imports.
-    let warm = layers.is_some() && fs::read_dir(core).is_ok_and(|slot| slot.count() > 1);
+    let warm = layers.is_some() && compatibility::compiled(core);
     let (archive, package_links) = if warm {
         std::thread::scope(|scope| {
             let rust = scope.spawn(build);

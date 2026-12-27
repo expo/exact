@@ -66,12 +66,12 @@ pub struct Packages {
 }
 
 #[derive(Debug)]
-struct Provider {
+pub(super) struct Provider {
     package: String,
-    bindings: String,
-    module: String,
+    pub(super) bindings: String,
+    pub(super) module: String,
     directory: PathBuf,
-    sources: Vec<PathBuf>,
+    pub(super) sources: Vec<PathBuf>,
     /// A provider written in Rust has this and no Swift sources.
     library: Option<Library>,
 }
@@ -1235,7 +1235,7 @@ impl Packages {
             let mut files = provider.sources.clone();
             files.push(glue);
             ctx.compile(name, &files, &search, product, flags)
-                .map_err(readable)
+                .map_err(|error| readable(super::calls::at_class(error, provider)))
         };
         let parallel = matches!(mode, Composition::Development)
             && ctx.sdk_name == "macosx"

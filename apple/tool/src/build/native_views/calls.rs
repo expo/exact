@@ -240,6 +240,37 @@ pub(super) fn adapter(schema: &ModuleSchema, module: &str, provider_type: &str, 
     }
 }
 
+/// An error in the generated calls comes from a method that the module's class lacks. Move it to
+/// that class, with the declaration that the calls need.
+pub(super) fn at_class(error: String, provider: &super::local::Provider) -> String {
+    let class = provider.sources.iter().find_map(|path| {
+        let text = std::fs::read_to_string(path).ok()?;
+        let is_class = |line: &str| line.contains("class ") && line.contains(": ExactModule");
+        let at = text.lines().position(is_class)?;
+        Some(format!("{}:{}:1", path.display(), at + 1))
+    });
+    let generated = format!("{}Bindings.swift:", provider.module);
+    let moved = |line: &str| {
+        let (place, message) = line.split_once(&generated)?.1.split_once(": error: ")?;
+        let at = place.split(':').next()?.parse::<usize>().ok()?;
+        let call = provider.bindings.lines().nth(at.checked_sub(1)?)?;
+        let wanted = (call.trim().strip_prefix("let call: (CallContext, "))
+            .and_then(|call| call.split_once(") async throws -> "))
+            .and_then(|(args, rest)| Some((args, rest.split_once(" = provider.")?)))
+            .map(|(args, (result, method))| {
+                let name = method.split('(').next().unwrap_or(method);
+                format!(". Declare `func {name}(context: CallContext, args: {args}) async throws -> {result}`")
+            });
+        let class = class.as_ref()?;
+        Some(format!(
+            "{class}: error: {message}{}",
+            wanted.unwrap_or_default()
+        ))
+    };
+    let lines = error.lines().map(|line| moved(line).unwrap_or(line.into()));
+    lines.collect::<Vec<_>>().join("\n")
+}
+
 #[derive(Debug)]
 pub(super) struct Operation {
     pub(super) key: String,
