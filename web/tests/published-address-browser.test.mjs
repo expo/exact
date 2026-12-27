@@ -196,8 +196,7 @@ ${button}`;
         await type('#/wide?q=2#own');
         await shows(wide);
       }
-      // The router of an app with state decides itself which visits add to the history.
-      if (history === 'document' && !state) {
+      if (history === 'document') {
         await page.goBack();
         await shows(first);
         expect(await address()).toBe(around);
@@ -207,6 +206,52 @@ ${button}`;
       await end();
       await navigate('/item/7');
       expect(await address()).toBe(left);
+    }
+  }), 120000);
+
+  // The entries around the app's own belong to the page.
+  test(`${engine}: an embedded app ${kind} goes back to a page below the one it shows`, embedded(engine, async ({page, open, mount, shows, navigate, address}) => {
+    const source = `routes nav:
+  ${state ? 'tab ' : ''}home "/":
+    list "/list":
+      item "/list/:id"
+component App:
+${state}  view:
+    column:
+      text top(nav).url testId="at"
+${button}`;
+    const entries = () => page.evaluate(() => history.length);
+    for (const [mode, places] of [
+      ['memory', ['/', '/', '/']],
+      ['hash', ['/', '/#/list', '/#/list/1']],
+      ['document', ['/', '/list', '/list/1']],
+    ]) {
+      const [home, list, item] = places, grows = mode === 'memory' ? 0 : 1;
+      await open(`embed-below${suffix}`, source, mode, '/before');
+      await page.goto(new URL('/', page.url()).href);
+      await mount('/');
+      const start = await entries();
+      const visit = async (url, place, count) => {
+        await navigate(url);
+        await shows(url);
+        expect([mode, url, await address(), await entries() - start]).toEqual([mode, url, place, count * grows]);
+      };
+      await visit('/list', list, 1);
+      await visit('/list/1', item, 2);
+      await visit('/list', list, 2);
+      await visit('/', home, 2);
+      // The entries that were left are ahead, so a new visit takes their place.
+      await visit('/list', list, 1);
+      await visit('/', home, 1);
+      if (grows) {
+        await page.goForward();
+        await shows('/list');
+        await page.goBack();
+        await shows('/');
+      }
+      await page.goBack();
+      expect(await address()).toBe('/before');
+      expect(await page.evaluate(() => document.querySelector('#host').shadowRoot)).toBe(null);
     }
   }), 120000);
 
