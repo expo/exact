@@ -24,6 +24,8 @@ pub(crate) struct Shared {
     args: Vec<u8>,
     /// The call that the provider answers. It outlives the resource that opened it.
     pub(crate) call: Capability,
+    /// The host has the call. A refresh before that needs no other call.
+    taken: bool,
     sequence: u64,
     pub(crate) latest: Option<Value>,
     /// Each resource and its ticket. One that has left stays until the next take, so that a refresh
@@ -139,6 +141,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         streams.end_unread(self.session.as_ref());
         if let Some(session) = &self.session {
             for stream in &mut streams.shared {
+                stream.taken = true;
                 stream.readers.retain(|(_, r)| reads(session, r));
                 #[cfg(exact_engine_development)]
                 stream.joined.retain(|r| reads(session, r));
@@ -193,6 +196,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 source: call.source.clone(),
                 args: call.args.clone(),
                 call: call.capability.clone(),
+                taken: false,
                 sequence: 0,
                 latest: None,
                 readers: vec![reader],
@@ -204,17 +208,19 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let stream = &mut streams.shared[at];
         let open = stream.open(session);
         // A resource that refreshes its own stream refreshes it for every reader.
-        let refreshes = refresh && stream.readers.iter().any(|(r, _)| *r == resource);
+        let refreshes =
+            refresh && stream.taken && stream.readers.iter().any(|(r, _)| *r == resource);
+        // Also one that has left: its next call can be a refresh.
+        stream.readers.push(reader);
         if left && !(open && refreshes) {
             return Some(None);
         }
-        stream.readers.push(reader);
         if open && !refreshes {
             return Some(stream.latest.clone().map(|latest| (at, latest)));
         }
         let old = core::mem::replace(&mut stream.call, call.capability.clone());
         streams.ended.push(old.ticket());
-        (stream.sequence, stream.latest) = (0, None);
+        (stream.taken, stream.sequence, stream.latest) = (false, 0, None);
         #[cfg(exact_engine_development)]
         stream.joined.clear();
         None

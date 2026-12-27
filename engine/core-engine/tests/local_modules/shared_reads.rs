@@ -193,8 +193,8 @@ fn refreshing_one_reader_restarts_the_shared_call_for_both() {
 
 #[test]
 fn a_reader_that_leaves_and_returns_between_two_takes_rejoins_the_running_call() {
-    // The host takes its calls only after the last press of a path. A closed resource has nothing
-    // to refresh.
+    // The host takes its calls at a bar and after the last press of a path. A closed resource has
+    // nothing to refresh.
     for (path, seen, page) in [
         (&["close-list", "open-list"][..], "", true),
         (&["blue", "red"], "", true),
@@ -211,6 +211,27 @@ fn a_reader_that_leaves_and_returns_between_two_takes_rejoins_the_running_call()
         (&["refresh", "close-list"], "+red -red", false),
         // Nobody read the call for a while.
         (&["close", "open-list", "open-count"], "+red -red", true),
+        // Two refreshes before the provider sees the first need one call.
+        (&["refresh", "refresh"], "+red -red", true),
+        // The take before the bar saw the list closed or at another question.
+        (&["close-list", "|", "open-list"], "", true),
+        (
+            &["close-list", "|", "open-list", "refresh"],
+            "+red -red",
+            true,
+        ),
+        (
+            &["close-list", "|", "open-list", "refresh", "close-list"],
+            "+red -red",
+            false,
+        ),
+        (&["blue", "|", "red", "refresh"], "+red -red -blue", true),
+        // Both readers are new, so the call that opens is already fresh.
+        (
+            &["close", "|", "open-count", "open-list", "refresh"],
+            "+red",
+            true,
+        ),
     ] {
         let (_, mut engine, _) = boot_with_source(TWO_READERS);
         let mut provider = Provider::default();
@@ -219,7 +240,12 @@ fn a_reader_that_leaves_and_returns_between_two_takes_rejoins_the_running_call()
         publish(&mut engine, &first, 1, "robin");
         provider.seen();
         for button in path {
-            press(&mut engine, button);
+            if *button == "|" {
+                provider.pump(&mut engine);
+                provider.seen();
+            } else {
+                press(&mut engine, button);
+            }
         }
         provider.pump(&mut engine);
         assert_eq!(provider.seen(), seen, "{path:?}");
