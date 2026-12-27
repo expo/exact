@@ -355,7 +355,7 @@ fn transaction(case: &str, token: bool) {
         "back" | "back-seed" => {
             source = inject(
                 source,
-                "const surface='document.body.sessionHost';",
+                "const surface='exactSessionSurface()';",
                 "let offeredDocument;",
             );
             source = inject(
@@ -395,7 +395,7 @@ fn transaction(case: &str, token: bool) {
             let answer = if mutation == "closed" {
                 source = inject(
                     source,
-                    "const surface='document.body.sessionHost';",
+                    "const surface='exactSessionSurface()';",
                     "let falseClose;",
                 );
                 source = inject(

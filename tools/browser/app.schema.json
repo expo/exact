@@ -2300,6 +2300,20 @@
               },
               "description": "The channels on which scheduleLocal can post."
             },
+            "television": {
+              "type": "object",
+              "required": ["banner"],
+              "additionalProperties": false,
+              "properties": {
+                "banner": {
+                  "type": "string",
+                  "pattern": "^assets/.+\\.png$",
+                  "x-hint": "Name a .png file under assets/.",
+                  "description": "The 320 by 180 pixel PNG that a TV's home screen shows for the app. Include the app's name in the picture."
+                }
+              },
+              "description": "Offer the app on Android TV. The APK is listed on a TV's home screen and needs no touchscreen."
+            },
             "notificationIcon": {
               "type": "string",
               "pattern": "^assets/.+\\.(png|webp|xml)$",

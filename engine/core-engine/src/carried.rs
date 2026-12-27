@@ -714,8 +714,22 @@ pub(super) fn transform_row(
             policy.layout = Default::default();
         }
     }
-    if let Some([x, y]) = paint.and_then(|p| p.scale_origin) {
-        // Scaling around P with a centre-anchored layer adds (P - centre) * (1 - scale).
+    let [mut tx_pct, mut ty_pct] = paint.and_then(|p| p.translate_percent).unwrap_or_default();
+    let pivot = paint.and_then(|p| p.scale_origin);
+    // Scaling around P with a centre-anchored layer adds (P - centre) * (1 - scale).
+    #[cfg(exact_android_canvas)]
+    if let Some(pivot) = pivot {
+        // The canvas resolves percentages in the box that it shows, so only the scale moves the
+        // row. It runs the offset on the clock of the scale.
+        [tx, ty, tx_pct, ty_pct] = pivot_offset(pivot, [scale, scale_y]);
+        policy.transitions &= !4;
+        if policy.transitions & 1 != 0 {
+            policy.transitions |= 4;
+            policy.timing[2] = policy.timing[0];
+        }
+    }
+    #[cfg(not(exact_android_canvas))]
+    if let Some([x, y]) = pivot.map(|pivot| pivot.at) {
         tx += x * (1. - scale);
         ty += y * (1. - scale_y);
         // Recomputing the pivot on resize is not a translate transition. The pivot follows the
@@ -725,7 +739,6 @@ pub(super) fn transform_row(
             policy.transitions |= 32;
         }
     }
-    let [tx_pct, ty_pct] = paint.and_then(|p| p.translate_percent).unwrap_or_default();
     let tz = paint.and_then(|p| p.translate_z).unwrap_or(0.0);
     let [tx, ty, tx_pct, ty_pct, tz] =
         [tx, ty, tx_pct, ty_pct, tz].map(|v| if v.is_finite() { v } else { 0.0 });
@@ -819,6 +832,17 @@ pub(super) fn press_feedback_row(
         .then(|| exact_scene::PressFeedback::new(node, opacity, scale, bg_light, bg_dark, flags))
 }
 
+/// The translation, as lengths and percentages of the box, that keeps `pivot` still at `factors`.
+#[cfg(all(exact_native, exact_android_canvas))]
+fn pivot_offset(
+    pivot: exact_core_plan::paint::ScaleOrigin,
+    [scale, scale_y]: [f32; 2],
+) -> [f32; 4] {
+    let ([x, y], [x_pct, y_pct]) = (pivot.length, pivot.percent);
+    let (by_x, by_y) = (1. - scale, 1. - scale_y);
+    [x * by_x, y * by_y, x_pct * by_x, y_pct * by_y]
+}
+
 /// Resolved CSS keyframe animations (`animation` and `-exact-exit-animation`) projected onto
 /// `Table::KeyframeAnim` via the `EXKA` wire format.
 #[cfg(exact_native)]
@@ -890,6 +914,16 @@ pub(super) fn keyframe_anim_row(
                         offset: f32::from_bits(s.offset),
                         easing: s.easing.as_ref().map(map_easing),
                         opacity: s.opacity.map(f32::from_bits),
+                        // The offset is linear in the scale, so it keeps the pivot still between
+                        // two stops too. Admission refuses a pivot beside a `translate` track.
+                        #[cfg(exact_android_canvas)]
+                        translate: match (paint.scale_origin, s.scale) {
+                            (Some(pivot), Some(factors)) => {
+                                Some(pivot_offset(pivot, factors.map(f32::from_bits)))
+                            }
+                            _ => s.translate.map(|t| t.map(f32::from_bits)),
+                        },
+                        #[cfg(not(exact_android_canvas))]
                         translate: s.translate.map(|t| t.map(f32::from_bits)),
                         scale: s.scale.map(|factors| factors.map(f32::from_bits)),
                         rotate: s.rotate.map(f32::from_bits),

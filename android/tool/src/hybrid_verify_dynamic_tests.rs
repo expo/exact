@@ -620,6 +620,24 @@ fn seeded_bound_dashes_require_matching_plan_library_and_reader() {
     }
 }
 
+#[test]
+fn seeded_vector_loops_require_matching_plan_library_and_reader() {
+    let chart = contract::compile(
+        "component App:\n  view:\n    svg width=9 height=9:\n      for k in range(2) key=k:\n        circle r=4\n",
+    )
+    .unwrap()
+    .encode();
+    for (plan, selected) in [(&chart[..], true), (minimal_plan_bytes(), false)] {
+        check_wire_pair(
+            "VectorLoops",
+            "EXACT_VECTOR_LOOPS",
+            "loops in an SVG",
+            plan,
+            Some(selected),
+        );
+    }
+}
+
 fn check_wire_pair(class: &str, marker: &str, label: &str, plan: &[u8], selected: Option<bool>) {
     let opts = HybridVerifyOptions::default();
     let expected = resolve_expectations(&opts).unwrap();

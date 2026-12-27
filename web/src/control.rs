@@ -5,6 +5,7 @@ pub(crate) mod admission;
 mod bootstrap;
 #[path = "control/facts.rs"]
 mod facts;
+mod inert;
 pub(crate) use facts::unconditional;
 #[path = "control/gesture-values.rs"]
 pub(crate) mod gesture_values;
@@ -19,7 +20,8 @@ mod adopt;
 #[path = "control/doors.rs"]
 mod doors;
 pub(crate) use doors::{cold_doors, RECORDER};
-pub(crate) use facts::Inert;
+pub(crate) use facts::holds_dialog;
+pub(crate) use inert::Inert;
 #[path = "control/ordinary.rs"]
 mod ordinary;
 #[path = "control/submit.rs"]
@@ -1371,6 +1373,8 @@ fn compact_parts(template: &str, parts_: &[(&str, &str)]) -> Result<String, Stri
         .collect())
 }
 
+#[cfg(test)]
+mod inert_tests;
 #[cfg(test)]
 #[path = "control_hooks_tests.rs"]
 mod tests;
