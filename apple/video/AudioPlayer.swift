@@ -149,8 +149,8 @@ import AVFoundation
     guard MediaPlayback.audioReports else { return }
     let current = load
     observers = [
-      player.observe(\.timeControlStatus, options: .new) { [weak self] _, change in
-        guard let status = change.newValue else { return }
+      player.observe(\.timeControlStatus) { [weak self] observed, _ in
+        let status = observed.timeControlStatus
         self?.later(current) { $0.statusChanged(status) }
       },
       item.observe(\.duration) { [weak self] _, _ in
