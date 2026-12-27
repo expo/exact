@@ -53,9 +53,18 @@ component App:
 
 #[test]
 fn fixed_reader_request_guard() {
-    let source = include_str!("../../core-link/tests/fixtures/products/fetch.contract");
-    let plan =
-        contract::compile(&source.replace("\n\n", "\n  method \"POST\"\n  body json\n\n")).unwrap();
+    let plan = contract::compile(
+        r#"source load() -> number:
+  url "https://a.test/"
+  method "POST"
+  body json
+component App:
+  resource answer = load() as shape number
+  view:
+    text `${answer}`
+"#,
+    )
+    .unwrap();
     let result = request(&plan, &plan.fetches[0], &[], None);
     if exact_core_data::REQUEST_BODIES {
         assert_eq!(result.unwrap().body, b"{}");
