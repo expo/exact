@@ -805,6 +805,7 @@ class SceneState : MotionOwner() {
                 if (HOVER_LOOK) readHover(node, buf)
                 if (ELEMENT_ACTIONS) readElementActions(node, buf)
                 if (ACCESS_SETS) readAccessSet(node, buf)
+                if (DESCRIPTIONS) readDescription(node, buf)
                 if (SHARED_ELEMENTS) shared.read(this, node, buf)
                 if (SHORTCUTS) readShortcuts(node, buf)
                 if (DATE_PICKERS) removePicker(id)

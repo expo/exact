@@ -1039,6 +1039,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("app/src/main/java/exact/android/controls/AccessSets.kt"))
             .arg(root.join("app/src/main/java/exact/android/controls/Spinbutton.kt"))
             .arg(root.join("app/src/main/java/exact/android/controls/ButtonValue.kt"))
+            .arg(root.join("app/src/main/java/exact/android/DescriptionStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/StatusBarStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/FieldLengthStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/SceneCommands.kt"))

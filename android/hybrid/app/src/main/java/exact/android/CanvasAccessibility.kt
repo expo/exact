@@ -888,6 +888,7 @@ internal class CanvasAccessibility(
         if (node.label.isNotEmpty()) {
             info.contentDescription = node.label
         }
+        if (DESCRIPTIONS) node.describe(info)
         if (ACCESS_SETS) scene.describeAccessSet(info, node)
         if (INLINE_ATOMS && !node.isDisabled && !node.isPointerNone) node.describeAtoms(info)
         if (TEXT_SELECTION && node.isSelectable) scene.describeSelection(info, node)

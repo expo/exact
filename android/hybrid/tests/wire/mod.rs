@@ -102,6 +102,7 @@ pub struct Node {
     pub test_id: String,
     pub image_url: String,
     pub placeholder: String,
+    pub description: String,
     pub picker: Option<(u8, i32, i32)>,
     /// Whether a time has a date, its bounds and its step.
     pub time: Option<(bool, [i64; 2], i32)>,
@@ -505,6 +506,11 @@ impl Mirror {
                     has_hints = r.u8();
                     set
                 });
+                node.description = String::new();
+                if has_hints == 0x2a {
+                    node.description = r.string();
+                    has_hints = r.u8();
+                }
                 node.shared_element = String::new();
                 if has_hints == 0x26 {
                     node.shared_element = r.string();

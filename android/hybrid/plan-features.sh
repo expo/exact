@@ -25,6 +25,7 @@ read_plan_features() {
         has_composition:--has-composition \
         has_context:--has-context-menus \
         has_date_picker:--has-date-picker \
+        has_descriptions:--has-descriptions \
         has_dialogs:--has-dialogs \
         has_disclosures:--has-disclosures \
         has_drag_timelines:--has-drag-timelines \

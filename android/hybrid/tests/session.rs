@@ -1134,6 +1134,71 @@ fn a_spinbutton_hears_the_arrow_keys_and_publishes_its_value() {
     assert!(!key(&mut mirror, "ArrowDown", 3));
 }
 
+#[cfg(all(exact_advisory, exact_access_options))]
+#[test]
+fn the_texts_that_describe_a_control_reach_the_presenter() {
+    let path = std::path::Path::new("described.contract");
+    let source = r#"component App:
+  state note = "Sent daily"
+  state by = "Free"
+  state agreed = false
+  action agree(checked):
+    agreed = checked
+  action edit:
+    note = "Sent weekly"
+  action clear:
+    note = ""
+    by = ""
+  view:
+    column:
+      button "Subscribe" press=edit aria-describedby="price note" -exact-accessibility-value="Off" testId="button"
+      input value="" placeholder="Name" aria-label="Your name" aria-describedby="note" testId="field"
+      input type="checkbox" checked=agreed change=agree aria-label="Agree" aria-describedby="note" testId="box"
+      button "Clear" press=clear title="A tip" testId="clear"
+      text note id="note"
+      text by id="price"
+"#;
+    let mut compiler = contract::CompileSession::new();
+    compiler.set_contract_overlay(path, source.to_owned());
+    let plan = match compiler.check_target(path, Some("android"), &mut Default::default()) {
+        Ok(contract::PortCompiled::Ordinary(plan, _)) => plan.encode(),
+        Ok(_) => panic!("The page is no app"),
+        Err(problem) => panic!("Android refuses the page: {problem:?}"),
+    };
+    let viewport = Viewport {
+        width: 390.,
+        height: 844.,
+        font: 16.,
+    };
+    let mut session =
+        Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
+    let mut mirror = wire::Mirror::default();
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    let ids = ["button", "field", "box", "clear"].map(|name| mirror.by_test_id(name).unwrap());
+    for (time, (press, words)) in [
+        (None, ["Free Sent daily", "Sent daily", "Sent daily", ""]),
+        (
+            Some(ids[0]),
+            ["Free Sent weekly", "Sent weekly", "Sent weekly", ""],
+        ),
+        (Some(ids[3]), [""; 4]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if let Some(id) = press {
+            let generation = mirror.nodes[&id].generation;
+            assert!(session.press(mirror.revision, id, generation, time as u64));
+            mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+        }
+        let said = ids.map(|id| mirror.nodes[&id].description.as_str());
+        assert_eq!(said, words);
+        assert_eq!(mirror.nodes[&ids[0]].placeholder, "\u{1}Off");
+        assert_eq!(mirror.nodes[&ids[1]].placeholder, "Name");
+        assert_eq!(mirror.nodes[&ids[1]].label, "Your name");
+    }
+}
+
 #[cfg(exact_access_options)]
 #[test]
 fn the_value_of_a_button_reaches_the_presenter() {

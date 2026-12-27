@@ -224,6 +224,7 @@ class SceneNode(var id: Int) : ScrollClipNode() {
         if (NATIVE_CONTROLS) nativeControl = false
         if (CONTEXT_MENUS) clearContext()
         if (ACCESS_SETS) forgetAccessSet()
+        if (DESCRIPTIONS) forgetDescription()
         layoutSample = null
         id = newId
         generation = 0; kind = KIND_BOX; role = 0; flags = 0; parentId = 0

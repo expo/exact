@@ -1365,7 +1365,7 @@ pub(super) fn advisory(
     Ok(title)
 }
 
-/// The description of an element. UIKit shows no title.
+/// The description of an element. UIKit and Android show no title.
 #[cfg(all(exact_advisory, not(exact_host_appkit)))]
 pub(super) fn advisory(
     kind: exact_scene::Kind,
@@ -1379,6 +1379,7 @@ pub(super) fn advisory(
     match kind {
         Kind::Button | Kind::Pressable | Kind::Field | Kind::Switch => {}
         Kind::NativeView => return Ok(None),
+        _ if cfg!(exact_android_canvas) => {}
         _ if role == Role::Link as u32 || role == Role::Image as u32 => {}
         _ => return Ok(None),
     }

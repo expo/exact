@@ -195,6 +195,11 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
     {
         "-exact-accessibility-value requires --cfg exact_native --cfg exact_access_options"
     } else if cfg!(target_os = "android")
+        && !(native && cfg!(exact_advisory))
+        && exact_core_plan::descriptions(plan)
+    {
+        "aria-description requires --cfg exact_native --cfg exact_advisory"
+    } else if cfg!(target_os = "android")
         && !(native && cfg!(exact_android_shortcuts))
         && exact_core_plan::key_shortcuts(plan)
     {

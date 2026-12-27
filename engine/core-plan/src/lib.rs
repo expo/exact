@@ -589,6 +589,11 @@ pub fn access_sets(plan: &Plan) -> bool {
     })
 }
 
+/// Whether an element has a description that assistive technology reads after its name.
+pub fn descriptions(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::AccessibilityHint)
+}
+
 /// Whether an element offers a description list to assistive technology.
 pub fn access_details(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityDetails)

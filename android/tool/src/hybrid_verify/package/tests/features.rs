@@ -850,13 +850,15 @@ fn only_an_own_spinbutton_ships_its_steps() {
 }
 
 #[test]
-fn only_a_button_with_a_value_ships_its_reader() {
+fn a_value_and_a_description_ship_their_readers() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
     let root = crate::workspace().unwrap().join(android::KOTLIN);
-    for (attribute, ships) in [
-        ("title=reading", false),
-        ("-exact-accessibility-value=reading", true),
+    for (attribute, value, description) in [
+        ("title=reading", false, false),
+        ("-exact-accessibility-value=reading", true, false),
+        ("aria-describedby=\"note\"", false, true),
+        ("aria-description=reading", false, true),
     ] {
         let source = format!(
             r#"component App:
@@ -864,7 +866,9 @@ fn only_a_button_with_a_value_ships_its_reader() {
   action edit:
     reading = "b"
   view:
-    button "Edit" press=edit {attribute}
+    column:
+      button "Edit" press=edit {attribute}
+      text "Opens the reading" id="note"
 "#
         );
         write_contract(app, &source);
@@ -873,12 +877,14 @@ fn only_a_button_with_a_value_ships_its_reader() {
             .kotlin_sources(&root, app)
             .unwrap();
         let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
-        assert_eq!(has("controls/ButtonValue.kt"), ships);
-        assert_eq!(has("ButtonValueStub.kt"), !ships);
-        for (class, right) in [("ButtonValueKt", ships), ("ButtonValueStubKt", false)] {
-            let dex = [format!("exact.android.{class}")].into();
-            let verdict = crate::hybrid_verify::jni::verify(&plan, false, &dex, "");
-            assert_eq!(verdict.is_ok(), right, "{attribute}, {class}: {verdict:?}");
+        for (class, ships) in [("ButtonValue", value), ("Description", description)] {
+            assert_eq!(has(&format!("controls/{class}.kt")), ships, "{attribute}");
+            assert_eq!(has(&format!("{class}Stub.kt")), !ships, "{attribute}");
+            for (class, right) in [(format!("{class}Kt"), ships), (format!("{class}StubKt"), false)] {
+                let dex = [format!("exact.android.{class}")].into();
+                let verdict = crate::hybrid_verify::jni::verify(&plan, false, &dex, "");
+                assert_eq!(verdict.is_ok(), right, "{attribute}, {class}: {verdict:?}");
+            }
         }
     }
 }
