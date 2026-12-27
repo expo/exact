@@ -447,7 +447,9 @@ impl LayoutJob {
                             ObservedEntry::Box(*ck, solver, asked, new_frag)
                         }
                         (ObservedEntry::Intrinsic(_, old), FrameAnswer::Intrinsic(new_sizes)) => {
-                            if !old.agrees(new_sizes) {
+                            if !old.agrees(new_sizes)
+                                && !self.reads_only_for_its_widths(node, parent)
+                            {
                                 break;
                             }
                             let mut input = old.input();

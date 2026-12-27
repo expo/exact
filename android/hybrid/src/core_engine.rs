@@ -398,7 +398,7 @@ pub(crate) fn open_ibc_carrier(
                 carrier.with_http_transport(std::sync::Arc::new(crate::app_http::NoRequests))
             });
             carrier
-                .map(Some)
+                .map(|carrier| Some(carrier.with_local_arrays()))
                 .map_err(|e| format!("open_ibex_carrier: {e}"))
         }
         None if needs_ibc => {
