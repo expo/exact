@@ -172,15 +172,15 @@ component App:
   action show(tab: string):
     nav = select(nav, tab)
   view:
-    main navigationKey=nav.tab:
+    main navigationKey=nav.tab navigationBack="back":
+      row role="tablist":
+        button "Home" id="back" role="tab" aria-controls="panel-home" aria-selected=(nav.tab == "home") press=show("home")
+        button "Draft" testId="draft" role="tab" aria-controls="panel-draft" aria-selected=(nav.tab == "draft") press=show("draft")
       column role="tabpanel" id="panel-home":
         column navigationKey="home":
           text "Home"
       column role="tabpanel" id="panel-draft":
         Editor()
-      row role="tablist":
-        button "Home" role="tab" aria-controls="panel-home" aria-selected=(nav.tab == "home") press=show("home")
-        button "Draft" role="tab" aria-controls="panel-draft" aria-selected=(nav.tab == "draft") press=show("draft")
 component Editor:
   state n = 0
   resource rows = items() when n > 0 as shape P[]
@@ -197,7 +197,28 @@ component Editor:
       text `${n}|${rows.length}|${pending(saved)}` testId="editor"
 "#;
     let mut r = boot(src);
-    assert!(texts(&r, "editor").is_empty());
+    // Use the tab region link to check mounting, and the runner's
+    // data source below to check reads and pending sends.
+    let mut session = exact_core_plan::boot_selected(
+        r.plan().redecode().unwrap(),
+        1,
+        Default::default(),
+        "/",
+        0.,
+        exact_core_plan::Links {
+            regions: Some(exact_core_plan::TAB_REGIONS),
+            columns: Some(&exact_core_plan::TAB_COLUMNS),
+            ..exact_core_link::dynamic(exact_core_plan::StyleColumn::Ios)
+        },
+    )
+    .unwrap();
+    assert!(session.target("save").is_none());
+    let draft = session.target("draft").unwrap();
+    session
+        .dispatch(draft, exact_plan::EventKind::Press, None)
+        .unwrap();
+    assert!(session.target("save").is_some());
+
     r.advance_timed(1_000.0);
     r.act("show", vec![Value::str("draft")]).unwrap();
     assert_eq!(text(&r, "editor"), "1|2|false");
