@@ -170,7 +170,14 @@ pub(super) fn package(
         ctx.options.simulator,
         &app.widget_extension(ctx.manifest),
     )?;
+    let symbols = swift_link::device_symbols(&mut args, ctx.options);
     run_swift(&args, ctx.swift_cache_root)?;
+    if let Some(path) = symbols {
+        swift_link::save_dsym(
+            &executable,
+            &path.with_file_name(format!("{NAME}.appex.dSYM")),
+        )?;
+    }
     sections.remove()?;
     extract(ctx, &extension, NAME, "widget", &files.swift)?;
     publication::finish_extension(&extension, &executable, ctx.options.simulator)?;
