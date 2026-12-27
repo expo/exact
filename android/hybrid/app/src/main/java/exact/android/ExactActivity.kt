@@ -365,6 +365,7 @@ open class ExactActivity : PlaybackLevelActivity() {
             canvasView.onPredictiveBackTransformChanged = { frame, outId, outX, outY ->
                 fieldHost.applyPredictiveBackTransform(frame, outId, outX, outY)
             }
+            scene.beforeRemovals = canvasView::keepLeavingPage
         }
         worldHost.attach(
             this,

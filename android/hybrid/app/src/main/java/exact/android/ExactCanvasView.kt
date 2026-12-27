@@ -1317,7 +1317,7 @@ class ExactCanvasView(
         return super.onTouchEvent(event)
     }
 
-    private val draggingScroll get() = dragging && activeScrollId != 0 && activeScrollAxis != SCROLL_AXIS_NONE
+    internal val draggingScroll get() = dragging && activeScrollId != 0 && activeScrollAxis != SCROLL_AXIS_NONE
     private val capturedScroll get() = if (draggingScroll) activeScrollId else 0
     private val movingScroll get() = if (flinging || wheeling) activeScrollId else gestures.autoScrollListId
 

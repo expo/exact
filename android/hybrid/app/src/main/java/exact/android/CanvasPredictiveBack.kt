@@ -1,6 +1,7 @@
 package exact.android
 
 import android.os.SystemClock
+import android.view.View
 
 // The canvas view's part of a predictive back gesture. Its state stays in the view.
 
@@ -165,9 +166,23 @@ internal fun ExactCanvasView.lastPredictiveBackExpectedVisit(): Long =
         ExactPredictiveBack.UNSET_VISIT
     }
 
+private fun ExactCanvasView.movesPages() =
+    isShown && windowVisibility == View.VISIBLE && isHardwareAccelerated && !ExactPredictiveBack.isReducedMotion()
+
+/** A change is about to remove these nodes. Keep how the top page looks if it is one of them and slides away. */
+internal fun ExactCanvasView.keepLeavingPage(removed: IntArray) {
+    if (!ExactPredictiveBack.ENABLED || removed.isEmpty() || !movesPages()) return
+    val page = predictiveBack?.leavingPage(scene, removed, density) ?: return
+    val width = page.width * density
+    val height = page.height * density
+    ensurePbRender().recordLeaving(width, height) {
+        drawNodeBody(it, page, width, height, childrenCanCache = true, suppressVideoPunch = true)
+    }
+}
+
 internal fun ExactCanvasView.onPredictiveBackSceneUpdated(hasOpenDialog: Boolean) {
     if (!ExactPredictiveBack.ENABLED) return
-    val pb = (if (ROUTE_ZOOM) ensurePredictiveBack() else predictiveBack) ?: return
+    val pb = ensurePredictiveBack()
     val transitioned = pb.onSceneUpdated(scene, hasOpenDialog, SystemClock.uptimeMillis(), previewConflictCheck())
     if (pb.phase != ExactPredictiveBack.Phase.COMMITTING) {
         clearCommitSafetyTimer()
@@ -184,23 +199,17 @@ internal fun ExactCanvasView.onPredictiveBackSceneUpdated(hasOpenDialog: Boolean
         pbRender?.discardExitSnapshot()
         pb.suppressVisualPreviewKeepSwipe()
     }
-    if (ROUTE_ZOOM &&
-        pb.onPushed(
-            scene,
-            ExactPredictiveBack.isReducedMotion(),
-            hasOpenDialog,
-            density,
-            width.toFloat(),
-            height.toFloat(),
-            SystemClock.uptimeMillis(),
-        )
-    ) {
-        if (outgoingHasRenderConflict(pb) || SHARED_ELEMENTS && scene.shared.flying) {
+    val still = hasOpenDialog || MOTION_TRANSACTION && scene.still || SHARED_ELEMENTS && scene.shared.flying || !movesPages()
+    if (pb.onPagesChanged(scene, still, density, width.toFloat(), height.toFloat(), SystemClock.uptimeMillis())) {
+        clearCommitSafetyTimer()
+        if (outgoingHasRenderConflict(pb)) {
             pb.suppressVisualPreviewKeepSwipe()
         } else {
+            if (pressedId != 0 || draggingScroll) cancelActiveInteractionForPredictiveBack()
             postOnAnimation(ensurePbRender().stepRunnable)
         }
     }
+    pbRender?.settleLeaving(pb.sliding && pb.outgoingNodeId == 0)
     notifyPredictiveBackTransform()
 }
 
