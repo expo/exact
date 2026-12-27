@@ -971,8 +971,7 @@ impl Links {
             }
             #[cfg(exact_dials)]
             if key == "table.dials" {
-                let portable = matches!(host, AdmissionHost::Portable | AdmissionHost::Gtk);
-                return metadata(portable && !uikit && !preview || authored);
+                return metadata(!apple && !preview || authored);
             }
             #[cfg(exact_timeouts)]
             if self.decoder.tables.timeouts && key == "table.timeouts" {

@@ -41,6 +41,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-dialogs", |plan| {
         link::plan_uses_dialogs(plan) || link::plan_uses_route_sheets(plan)
     }),
+    ("--has-dials", exact_plan::Plan::has_dials),
     ("--has-disclosures", features::disclosures),
     ("--has-drag-timelines", link::plan_uses_drag_timelines),
     ("--has-exit-motion", link::plan_uses_exits),
