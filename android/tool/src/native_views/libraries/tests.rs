@@ -1208,6 +1208,33 @@ fn seeded_a_text_entry_over_the_limit_is_refused_unread() {
 }
 
 #[test]
+fn seeded_a_false_entry_size_does_not_raise_the_memory() {
+    // The directory of this archive declares one byte for a manifest of 48 MiB.
+    const ARCHIVE: &str = r#"
+import atexit, struct, sys, tracemalloc, zipfile
+with zipfile.ZipFile(sys.argv[-1], 'w', zipfile.ZIP_DEFLATED) as z:
+    z.writestr('AndroidManifest.xml', bytes(48 << 20))
+with open(sys.argv[-1], 'r+b') as f:
+    f.seek(f.read().index(b'PK\1\2') + 24)
+    f.write(struct.pack('<I', 1))
+tracemalloc.start()
+atexit.register(lambda: print(tracemalloc.get_traced_memory()[1], file=sys.stderr))
+"#;
+    let tmp = tempfile::tempdir().unwrap();
+    let output = std::process::Command::new("python3")
+        .args(["-I", "-c", &[ARCHIVE, super::STAGE].concat()])
+        .args(["", super::KOTLIN, ""])
+        .arg(tmp.path().join("lib.aar"))
+        .output()
+        .unwrap();
+    let errors = String::from_utf8_lossy(&output.stderr);
+    let report = String::from_utf8_lossy(&output.stdout);
+    assert!(report.contains("Bad CRC-32"), "{report}{errors}");
+    let peak: usize = errors.trim().parse().unwrap();
+    assert!(peak < 16 << 20, "{peak} bytes");
+}
+
+#[test]
 fn seeded_rule_folders_name_a_strict_version_and_need_no_installed_r8() {
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("lib.jar");

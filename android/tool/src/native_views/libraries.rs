@@ -1034,10 +1034,17 @@ def consumer(source, data):
     return result, omitted
 
 def read_text(z, entry):
-    """The bytes of an entry that this script parses. A small archive can declare a very large one."""
-    if entry.file_size > 1 << 20:
+    """The bytes of an entry that this script parses.
+
+    A small archive can hold a very large entry and declare a false size for it. A refusal ends the
+    reading of the archive, as damaged data does.
+    """
+    limit = 1 << 20
+    if entry.file_size > limit:
         raise ValueError(f'{entry.filename} is {entry.file_size} bytes, more than the limit of 1 MiB')
-    return z.read(entry)
+    with z.open(entry) as f:
+        # Without a limit, zipfile unpacks all the data before it compares the size.
+        return f.read(limit)
 
 rule_dirs = ('META-INF/proguard/', 'META-INF/com.android.tools/')
 service_dir = 'META-INF/services/'
