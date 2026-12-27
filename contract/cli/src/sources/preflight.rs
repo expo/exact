@@ -678,6 +678,8 @@ impl Loader<'_, '_> {
             provider_lookups.as_mut(),
         );
         let admission = self.package_records(&own, &own_providers);
+        // The sources of another entry come after those of this one.
+        let after = self.units.len() as u32;
         let others: Vec<Vec<(usize, PackageUse<'_>)>> = other_results
             .iter()
             .map(|(pkgs, _)| {
@@ -693,7 +695,11 @@ impl Loader<'_, '_> {
                                     .map(|(name, site)| {
                                         (
                                             name.as_str(),
-                                            site.as_ref().map(|(file, at)| (file.as_path(), *at)),
+                                            site.as_ref().map(|(file, at)| {
+                                                let mut at = *at;
+                                                at.source_id += after;
+                                                (file.as_path(), at)
+                                            }),
                                         )
                                     })
                                     .collect(),

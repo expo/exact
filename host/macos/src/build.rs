@@ -848,12 +848,14 @@ fn build_compiled(
     };
     let mut delivery_header = String::new();
     let mut delivery_sources = Vec::new();
-    let delivery_json = apple_tool!("configure Mac updates" =>
-        delivery::prepare(app_dir, &mut delivery_header, &mut delivery_sources, packages));
-    reject_if!(delivery_json.is_some() && selected.origin =>
-        "macOS signed updates require an ordinary plan. Remove delivery.json from this Origin build.");
-    reject_if!(use_pack && (selected.origin || delivery_json.is_some() || app_has_worlds(app_dir)?) =>
-        "macOS host packs need a single Core archive. Omit host-pack flags for Origin, delivery or Metal world builds.");
+    let delivery_json = plan::admit_updates(
+        app_dir,
+        (&mut delivery_header, &mut delivery_sources),
+        packages,
+        selected.origin,
+        use_pack,
+    )
+    .map_err(BuildError::Admission)?;
     let pack_dir = stage_root.join(prebuilt::DIRECTORY);
     let world_archive = if selected.origin {
         None

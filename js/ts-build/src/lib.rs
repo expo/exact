@@ -366,13 +366,11 @@ fn app_bytecode_with_env(
         .map(|(_, manifest, bytes)| (bytes, manifest))
         .map_err(|mut e| {
             e.message = format!("app.ts [{}]: {}", e.code, e.message);
-            // The bundler's map gives a path in the app and a UTF-16 column.
+            // The bundler's map gives a path in the app and a UTF-16 column. The admission has
+            // already changed both for a file of `typescript.sources`.
             if let Some(at) = e.location.as_mut().filter(|at| at.file.is_relative()) {
                 at.file = app.join(&at.file);
-                let text = fs::read_to_string(&at.file).unwrap_or_default();
-                if let Some(row) = text.lines().nth(at.line.saturating_sub(1) as usize) {
-                    at.col = check::byte_column(row, at.col);
-                }
+                check::column_in_bytes(at);
             }
             e
         })

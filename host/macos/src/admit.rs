@@ -15,7 +15,7 @@ use std::path::Path;
 
 /// Check the complete AppKit presentation, including uses outside the candidate subtree.
 pub fn select_scroll_views(plan: &mut Plan, map: &contract::SourceMap) {
-    let inspect = macos_checker(map.compiled_app_root(), Some(map), false, false);
+    let inspect = macos_checker(map.compiled_app_root(), Some(map), false, false, false);
     map.select_native_scroll_views(plan, "macos", inspect);
 }
 
@@ -424,7 +424,7 @@ pub fn check_macos_plan(
     is_origin: bool,
     check_links: bool,
 ) -> AdmissionResult {
-    macos_checker(app_dir, map, is_origin, true)(plan, check_links)
+    macos_checker(app_dir, map, is_origin, true, false)(plan, check_links)
 }
 
 /// Check what a build presents, without opening the files of `host.macos.resources`.
@@ -433,8 +433,9 @@ pub(crate) fn check_build_plan(
     app_dir: &Path,
     map: &contract::SourceMap,
     is_origin: bool,
+    release: bool,
 ) -> AdmissionResult {
-    macos_checker(app_dir, Some(map), is_origin, false)(plan, true)
+    macos_checker(app_dir, Some(map), is_origin, false, release)(plan, true)
 }
 
 // Scroll selection changes only node kinds. Reuse the manifest and preflight
@@ -444,6 +445,7 @@ fn macos_checker<'a>(
     map: Option<&'a contract::SourceMap>,
     is_origin: bool,
     read_resources: bool,
+    release: bool,
 ) -> impl Fn(&Plan, bool) -> AdmissionResult + 'a {
     let config = std::cell::LazyCell::new(move || MacosAppConfig::load(app_dir));
     let preflight = std::cell::OnceCell::<AdmissionResult<_>>::new();
@@ -473,7 +475,7 @@ fn macos_checker<'a>(
                         .map(|e| refusal(e.message, e.node))
                         .collect::<Vec<_>>()
                 })?;
-                crate::calls::compile_mapped(plan, app_dir, map, config, is_origin, false)
+                crate::calls::compile_mapped(plan, app_dir, map, config, is_origin, release)
                     .map_err(|refusal| vec![refusal])?;
                 if config.store {
                     crate::calls::store_package(app_dir, config, false).map_err(general)?;

@@ -273,7 +273,22 @@ fn a_missing_grant_names_the_first_call_and_its_file() {
         ("app.contract", imported.as_bytes()),
         ("second.contract", part.as_bytes()),
     ];
-    for (files, place) in [(one, ("app.contract", 4)), (two, ("second.contract", 6))] {
+    // The app comes before its watch, whatever the lines.
+    let watched =
+        br#"{"app":{"id":"org.example.first","name":"First"},"packages":["@exact/clipboard"],
+        "watch":{"source":"watch.contract","component":"Second"}}"#;
+    let late = format!("\n\n\n{both}");
+    let wrist = format!("{copies}{second}");
+    let watch: Files = &[
+        ("app.json", watched),
+        ("app.contract", late.as_bytes()),
+        ("watch.contract", wrist.as_bytes()),
+    ];
+    for (files, place) in [
+        (one, ("app.contract", 4)),
+        (two, ("second.contract", 6)),
+        (watch, ("app.contract", 7)),
+    ] {
         for command in [
             "exact check macos",
             "exact check ios",
@@ -290,6 +305,16 @@ fn a_missing_grant_names_the_first_call_and_its_file() {
                 "{command}: {out:?}"
             );
         }
+    }
+
+    #[cfg(unix)]
+    {
+        let dir = Scratch::new(one);
+        let link = dir.0.join("link");
+        std::os::unix::fs::symlink(&dir.0, &link).unwrap();
+        let out = exact_cli::run(&["build", "macos", "--plan"].map(String::from), &link);
+        let range = out.findings[0].range.as_ref().expect("a linked folder");
+        assert_eq!((range.file.as_str(), range.line), ("app.contract", 4));
     }
 }
 
@@ -313,6 +338,16 @@ fn a_macos_plan_refuses_the_source_that_the_build_refuses() {
         "event_streams":{"edit":{"on_event":"record"}}}"#;
     let hello = b"component App:\n  view:\n    text \"Hello\"\n";
     let streaming: Files = &[("app.contract", source), ("app.json", streams)];
+    let drawn = b"component App:\n  view:\n    canvas surface=world() width=100 height=100\n";
+    let world: Files = &[
+        ("app.contract", drawn),
+        (
+            "app.json",
+            br#"{"app":{"id":"org.example.plan","name":"Plan"},"worlds":{"world":"exact-game-dice"}}"#,
+        ),
+    ];
+    let (out, _) = run("exact build macos --release --plan", world);
+    assert_eq!(out.exit_code, 0, "{out:?}");
     for (flags, files, refusal) in [
         (
             "--bundle-id bad/id",
@@ -328,6 +363,21 @@ fn a_macos_plan_refuses_the_source_that_the_build_refuses() {
             "--export-host-pack",
             streaming,
             "event_streams needs a standalone app",
+        ),
+        (
+            "--host-pack Pack",
+            world,
+            "host packs need a single Core archive",
+        ),
+        (
+            "--export-host-pack",
+            world,
+            "host packs need a single Core archive",
+        ),
+        (
+            "--unsigned",
+            &[("app.contract", &hello[..]), ("delivery.json", b"{}")][..],
+            "delivery.json fields",
         ),
     ] {
         let command = format!("exact build macos --release --plan {flags}");
@@ -357,20 +407,40 @@ fn macos_reports_a_refused_app_module_at_its_line() {
     let types = greeting.replace("'Tea'", "7");
     let name = "/* éé😀 */ eval('1')";
     let admission = format!("export function greeting(): string {{\n  return {name};\n}}\n");
-    for (module, code) in [
-        (admission, "[contract-ts-admission]"),
-        (grants, "[contract-ts-grants]"),
-        (types, "[contract-ts-typecheck]"),
+    let export = format!("/* one line */\n/* é */ export function extra() {{}}\n{greeting}");
+    let mounted =
+        "import { tea } from './lib/tea';\nexport function greeting(): string { return tea(); }\n";
+    let settings = br#"{"app":{"id":"org.example.app","name":"App"},"typescript":{"sources":{"lib":"./src"}}}"#;
+    let tea = admission.replace("greeting", "tea");
+    let checks = ["exact check macos", "exact build macos --release --plan"];
+    for (module, code, at) in [
+        (&admission, "[contract-ts-admission]", "eval"),
+        (&grants, "[contract-ts-grants]", "export const grants"),
+        (&types, "[contract-ts-typecheck]", "return 7"),
+        (&export, "[contract-ts-exports]", "extra"),
+        (&mounted.to_owned(), "[contract-ts-admission]", "eval"),
     ] {
-        let files: Files = &[("app.contract", source), ("app.ts", module.as_bytes())];
-        for command in ["exact check macos", "exact build macos --release --plan"] {
-            let (out, _) = run(command, files);
+        let mut files = vec![("app.contract", &source[..]), ("app.ts", module.as_bytes())];
+        let (mut file, mut text) = ("app.ts", module);
+        if module == mounted {
+            files.extend([("app.json", &settings[..]), ("src/tea.ts", tea.as_bytes())]);
+            (file, text) = ("src/tea.ts", &tea);
+        }
+        for command in checks {
+            let (out, _) = run(command, &files);
             assert_eq!(lines(&out, &[code]), [Some(2)], "{command}: {out:?}");
             let range = out.findings[0].range.as_ref().unwrap();
-            assert_eq!(range.file, "app.ts", "{command}");
-            if code.contains("admission") {
-                assert!(module[range.start..].starts_with("eval"), "{range:?}");
-            }
+            assert_eq!(range.file, file, "{command}");
+            assert!(text[range.start..].starts_with(at), "{command}: {range:?}");
         }
     }
+
+    // Only a release has the code of a production branch.
+    let branch = "declare const process: { env: { NODE_ENV: string } };\nexport function greeting(): string {\n  return process.env.NODE_ENV === 'production' ? String(eval('1')) : 'Tea';\n}\n";
+    let files: Files = &[("app.contract", source), ("app.ts", branch.as_bytes())];
+    let (out, _) = run("exact build macos --plan", files);
+    assert_eq!(out.exit_code, 0, "{out:?}");
+    let (out, _) = run("exact build macos --release --plan", files);
+    let code = "[contract-ts-admission]";
+    assert_eq!(lines(&out, &[code]), [Some(3)], "{out:?}");
 }
