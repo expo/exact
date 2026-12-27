@@ -28,7 +28,7 @@ class ExactCanvasView(
     onScrollReport: (Int, Float) -> Unit,
     private val onGestureCommit: (Long, Int, Int, Int, String) -> Unit,
     // Sync native overlays after local scrolling or a change in glass coverage.
-    private val onLocalScroll: () -> Unit,
+    internal val onLocalScroll: () -> Unit,
 ) : KeyCanvas(context) {
     internal val density = resources.displayMetrics.density
     @JvmField internal val symbols = ExactSymbolRenderer()
@@ -323,16 +323,6 @@ class ExactCanvasView(
         reports.end()
     }
 
-    internal fun currentPredictiveBackFrame(): ExactPredictiveBack.StackFrame? {
-        if (!ExactPredictiveBack.ENABLED) return null
-        val pb = predictiveBack ?: return null
-        if (!pb.isActive) return null
-        val outNode = if (pb.outgoingNodeId != 0) scene.nodes[pb.outgoingNodeId] else null
-        val wPx = if (outNode != null && outNode.width > 0f) outNode.width * density else width.toFloat()
-        val hPx = if (outNode != null && outNode.height > 0f) outNode.height * density else height.toFloat()
-        return pb.currentFrame(wPx, hPx, density)
-    }
-
     internal var commitSafetyRunnable: Runnable? = null
     internal var commitSafetyToken: Long = 0L
 
@@ -468,23 +458,6 @@ class ExactCanvasView(
         reports.complete(nodeId, hasDelta, quietLo, quietHi)
         reports.sendPending(renderRootOverride, capturedScroll, movingScroll)
         reports.flush(renderRootOverride, !isScrolling, capturedScroll)
-    }
-
-    /** A row that still glides to its stop leaves that glide. The place where it stopped is no rest. */
-    internal fun takeRow(node: SceneNode) {
-        if ((flinging || wheeling) && activeScrollId == node.id) stopScroll(held = true)
-        reports.slid(node, rested = false)
-    }
-
-    /** Moves a row that closes by itself. The tap that closes it can press a control, which keeps its ripple. */
-    internal fun slideRow(node: SceneNode, x: Float, rested: Boolean) {
-        val report = node.moveScroll(x, node.scrollY)
-        if (nativeViewsEnabled) scene.nativeViewLayoutSeq++
-        onLocalScroll()
-        ax.scrolled(node)
-        if (report) reports.offer(node, force = rested)
-        reports.slid(node, rested)
-        invalidate()
     }
 
     private fun moveAlong(node: SceneNode, across: Boolean, offset: Float) {
@@ -1131,9 +1104,7 @@ class ExactCanvasView(
                 }
             }
         }
-        if (SWIPE_ROWS && action == MotionEvent.ACTION_UP && !dragging &&
-            !exceededTouchSlop(event.x - downX, event.y - downY, touchSlop.toFloat())
-        ) swipes?.rowTap(downHit?.topId ?: 0)
+        if (SWIPE_ROWS && action == MotionEvent.ACTION_UP && !dragging) swipes?.rowLift(event.x - downX, event.y - downY)
         if (SLIDERS && action != MotionEvent.ACTION_DOWN && scene.slide(this, event)) return true
         if (SCROLL_ZOOM && action != MotionEvent.ACTION_DOWN && scene.touchZoom(this, event)) return true
         if (TEXT_SELECTION && action != MotionEvent.ACTION_DOWN && scene.touchSelection(this, event)) return true
@@ -1368,7 +1339,7 @@ class ExactCanvasView(
 
     internal val draggingScroll get() = dragging && activeScrollId != 0 && activeScrollAxis != SCROLL_AXIS_NONE
     private val capturedScroll get() = if (draggingScroll) activeScrollId else 0
-    private val movingScroll get() = if (flinging || wheeling) activeScrollId else gestures.autoScrollListId
+    internal val movingScroll get() = if (flinging || wheeling) activeScrollId else gestures.autoScrollListId
 
     /** A control takes the rest of this touch from the page and its gestures. */
     internal fun yieldTouch(event: MotionEvent) {

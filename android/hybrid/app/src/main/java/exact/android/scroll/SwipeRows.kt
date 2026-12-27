@@ -34,8 +34,13 @@ internal class SwipeRows(private val view: ExactCanvasView, private val scene: S
         scene.interruptScroll(row.id, across = true, glide = false) { stop() }
     }
 
-    /** A tap on a row's own action leaves the row to the app, also while the action is disabled. */
-    fun rowTap(top: Int) {
+    /**
+     * The finger that did not drag lifts [dx] and [dy] from where it landed. A tap on a row's own action
+     * leaves the row to the app, also while the action is disabled.
+     */
+    fun rowLift(dx: Float, dy: Float) {
+        if (ExactCanvasView.exceededTouchSlop(dx, dy, view.touchSlop.toFloat())) return
+        val top = view.downHit?.topId ?: 0
         val row = scene.nodes[top]?.let { scene.nodes[it.parentId] }?.takeIf { it.isSwipeRow }
         closeRows(except = if (row != null && row.children.first() != top) row.id else 0)
     }
@@ -47,7 +52,9 @@ internal class SwipeRows(private val view: ExactCanvasView, private val scene: S
         }
         for (row in open) {
             finishRows()
-            view.takeRow(row)
+            // The row can still glide to a stop. The place where that ends is no rest.
+            if (view.movingScroll == row.id) view.stopScroll(held = true)
+            view.reports.slid(row, rested = false)
             closing = ScrollOwner(row)
             at = row.scrollX
             val density = view.density
@@ -67,7 +74,18 @@ internal class SwipeRows(private val view: ExactCanvasView, private val scene: S
         val glides = !jump && scroller.computeScrollOffset() && !scroller.isFinished && row.scrollX == at
         at = if (glides) scroller.currX / view.density else row.closedOffset()
         if (glides) view.postOnAnimation(this) else stop()
-        view.slideRow(row, at, rested = !glides)
+        slide(row, rested = !glides)
+    }
+
+    // The tap that closes the row can press a control, which keeps its ripple.
+    private fun slide(row: SceneNode, rested: Boolean) {
+        val report = row.moveScroll(at, row.scrollY)
+        if (view.nativeViewsEnabled) scene.nativeViewLayoutSeq++
+        view.onLocalScroll()
+        view.ax.scrolled(row)
+        if (report) view.reports.offer(row, force = rested)
+        view.reports.slid(row, rested)
+        view.invalidate()
     }
 
     private fun stop() {

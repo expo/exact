@@ -9,6 +9,6 @@ internal fun swipeRows(view: ExactCanvasView, scene: SceneState) = Unit
 internal val SwipeRows.rowCloses get() = false
 internal fun SwipeRows.rowMoves(node: SceneNode) {}
 internal fun SwipeRows.rowsWritten() {}
-internal fun SwipeRows.rowTap(top: Int) {}
+internal fun SwipeRows.rowLift(dx: Float, dy: Float) {}
 internal fun SwipeRows.closeRows(except: Int = 0) {}
 internal fun SwipeRows.finishRows() {}
