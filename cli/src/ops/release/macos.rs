@@ -22,7 +22,10 @@ pub(in crate::ops) fn macos_build_refusal(
                 &mut out.findings,
             );
         } else {
-            let ranges = admit::refusal_ranges(&ctx, r.key.as_deref(), &r.sites);
+            let ranges = match r.range {
+                Some(range) => vec![range],
+                None => admit::refusal_ranges(&ctx, r.key.as_deref(), &r.sites),
+            };
             out.findings
                 .push(admit::host_finding(r.message, r.key, r.guidance, ranges));
         }

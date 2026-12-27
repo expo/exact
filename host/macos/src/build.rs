@@ -715,6 +715,14 @@ impl From<String> for BuildError {
 /// Compile and check all requested products in one private generation.
 pub fn build_artifacts(
     app_dir: &Path,
+impl From<crate::MacosAdmissionRefusal> for BuildError {
+    fn from(refusal: crate::MacosAdmissionRefusal) -> Self {
+        let mut finding = Diagnostic::new(ids::CHECK_FINDING, refusal.message);
+        finding.range = refusal.range;
+        Self::Source(vec![finding])
+    }
+}
+
     options: &MacosBuildOptions,
     release: &ReleaseOptions<'_>,
 ) -> Result<(MacosProduct, Option<MacosPackage>), BuildError> {

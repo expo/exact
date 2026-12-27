@@ -10614,12 +10614,12 @@ Remove duplicate ….
 ### `manifest-grant-missing`
 
 ```text
-Add `… app:/tmp` to grants.
+Add `… app:/tmp` to grants in app.json.
 Add `… …` to `grants` in app.json.
-Add `…` and the programs that the app runs to grants, as in `… git node`.
+Add `…` and the programs that the app runs to grants in app.json, as in `… git node`.
 Add `…` to `… …` in grants of app.json.
-Add `…` to grants.
-Add one of … to grants.
+Add `…` to grants in app.json.
+Add one of … to grants in app.json.
 ```
 
 ### `manifest-grant-scope-owed`

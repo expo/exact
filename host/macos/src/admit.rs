@@ -8,6 +8,7 @@ pub use exact_apple_tool::admit::format_refusal_guidance;
 use exact_apple_tool::build::{account_origin, clipboard::clipboard_writer, native_views::local};
 use exact_apple_tool::{reject_if, selection};
 use exact_core_plan::{hosts_spinbutton, AdmissionSite};
+use exact_diag::Range;
 use exact_plan::Plan;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -26,6 +27,17 @@ pub struct MacosAdmissionRefusal {
     pub message: String,
     pub guidance: Option<String>,
     pub gaps: Option<Box<exact_core_link::AppkitGaps>>,
+    /// The place in `app.ts`, whose file is relative to the app.
+    pub range: Option<Range>,
+}
+
+impl From<String> for MacosAdmissionRefusal {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            ..Default::default()
+        }
+    }
 }
 
 pub(super) fn keyed(key: impl Into<String>, message: impl Into<String>) -> MacosAdmissionRefusal {
@@ -449,7 +461,7 @@ fn macos_checker<'a>(
                         .collect::<Vec<_>>()
                 })?;
                 crate::calls::compile_mapped(plan, app_dir, map, config, is_origin, false)
-                    .map_err(general)?;
+                    .map_err(|refusal| vec![refusal])?;
                 if config.store {
                     crate::calls::store_package(app_dir, config, false).map_err(general)?;
                 }

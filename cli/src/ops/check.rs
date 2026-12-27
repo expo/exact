@@ -986,6 +986,7 @@ fn check_report(
             }
         }
         let previous = findings.len();
+        let mut in_app_module = Vec::new();
         let mut refuse = |message: String, key: Option<String>, hint: Option<String>, sites| {
             // The desktop presenters group unsupported engine bindings in one message.
             let (message, key, hint, sites) =
@@ -1130,6 +1131,14 @@ fn check_report(
                 engine_admitted,
             ) {
                 for r in refusals {
+                    if let Some(mut range) = r.range {
+                        let file = app_dir.join(&range.file);
+                        range.file = rel_display(&request.cwd, &file.to_string_lossy());
+                        let ranges = vec![range];
+                        let finding = admit::host_finding(r.message, r.key, r.guidance, ranges);
+                        in_app_module.push(finding);
+                        continue;
+                    }
                     refuse(r.message, r.key, r.guidance, r.sites);
                 }
             }
@@ -1145,6 +1154,7 @@ fn check_report(
             let sites = r.sites().collect();
             refuse(r.message, r.key, r.guidance, sites);
         }
+        findings.append(&mut in_app_module);
         if let Some(Err(why)) = (map.admitted_manifest()).map(|(m, _)| m.check_files(app_dir, host))
         {
             findings.push(Diagnostic::new(ids::CHECK_FINDING, why));

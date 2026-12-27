@@ -252,6 +252,12 @@ impl BuildError {
     }
 }
 
+impl From<BuildError> for String {
+    fn from(error: BuildError) -> Self {
+        error.message
+    }
+}
+
 impl From<std::io::Error> for BuildError {
     fn from(e: std::io::Error) -> Self {
         Self::new("contract-ts-io", e.to_string())
@@ -331,6 +337,7 @@ pub fn app_bytecode(
         None,
     )
     .map(|(bytes, _)| bytes)
+    .map_err(String::from)
 }
 
 /// Return the manifest alongside the bytecode for hosts that check its exports. With
@@ -344,8 +351,8 @@ fn app_bytecode_with_env(
     env: &PublicEnv,
     publication: native::Publication,
     kept: Option<&secrets::Reservations>,
-) -> Result<(Vec<u8>, String), String> {
-    let app = app.canonicalize().map_err(|e| e.to_string())?;
+) -> Result<(Vec<u8>, String), BuildError> {
+    let app = app.canonicalize()?;
     let request = BuildRequest {
         app_dir: &app,
         entry_file: "app.ts",
@@ -357,7 +364,10 @@ fn app_bytecode_with_env(
     };
     native::product(&request, env, publication, None, kept)
         .map(|(_, manifest, bytes)| (bytes, manifest))
-        .map_err(|e| format!("app.ts [{}]: {e}", e.code()))
+        .map_err(|mut e| {
+            e.message = format!("app.ts [{}]: {}", e.code, e.message);
+            e
+        })
 }
 
 /// Opt in to one application-level installation per package, searching the
