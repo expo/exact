@@ -255,8 +255,9 @@ fn interactions(plan: &Plan, drawing: bool) -> Interactions {
 }
 
 pub use presenter::{
-    clock, context_menus, field_groups, menus, unsupported, DataWindow, MotionWindow, CLOCK,
-    CLOCK_REPAIR, HIDE_REPAIR, READER, READER_REPAIR, TRAY, TRAY_REPAIR, VIDEO_REFUSAL,
+    clock, context_menus, context_part, field_groups, menus, unsupported, DataWindow, MotionWindow,
+    CLOCK, CLOCK_REPAIR, CONTEXT, CONTEXT_REPAIR, HIDE_REPAIR, READER, READER_REPAIR, TRAY,
+    TRAY_REPAIR, VIDEO_REFUSAL,
 };
 use presenter::{package_protocol, viewport_only, COLLECTION_MENUS};
 mod presenter;
@@ -625,11 +626,14 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     if context_menus(p) && (collection && !COLLECTION_MENUS || !presenter.context_menus()) {
         return Err("This Linux window has no context menus. Remove contextmenu and contextPopover and put the actions on buttons.".into());
     }
+    if cfg!(not(feature = "context-menus")) && context_menus(p) && presenter.queries() {
+        return Err(CONTEXT_REPAIR.into());
+    }
     if status_item(p) {
         if cfg!(not(feature = "tray")) {
             return Err(TRAY_REPAIR.into());
         }
-        if !presenter.context_menus() {
+        if !presenter.status_items() {
             return Err(presenter::STATUS_REFUSAL.into());
         }
     }

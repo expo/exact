@@ -423,6 +423,7 @@ pub(super) struct SwiftHooks {
     /// An element flies between a page and the page beneath it.
     pub shared_elements: bool,
     pub drag_links: bool,
+    pub drag_files: bool,
     pub local_drops: bool,
     pub file_drops: bool,
     pub images: bool,
