@@ -317,6 +317,7 @@ struct GroupData {
     single: Cell<bool>,
     // A previous frame may have installed a controller that stays attached.
     bound: Cell<bool>,
+    line: Cell<Option<worker::lines::Line>>,
 }
 
 #[glib::object_subclass]
@@ -331,15 +332,23 @@ impl FixedImpl for GroupData {}
 // SAFETY: A group has no class structure of its own, so its subclass inherits only that of `Fixed`.
 unsafe impl IsSubclassable<fading::FadingData> for Group {}
 impl WidgetImpl for GroupData {
-    #[cfg(feature = "glass-trial")]
     fn snapshot(&self, frame: &gtk4::Snapshot) {
-        if glass::snapshot(&self.obj(), frame).is_none() {
-            self.parent_snapshot(frame);
+        #[cfg(feature = "glass-trial")]
+        if glass::snapshot(&self.obj(), frame).is_some() {
+            return;
         }
+        draw_line(self.obj().upcast_ref(), frame, self.line.get());
+        self.parent_snapshot(frame);
     }
 
     fn contains(&self, x: f64, y: f64) -> bool {
         !self.passive.get() && self.parent_contains(x, y)
+    }
+}
+
+fn draw_line(w: &Widget, frame: &gtk4::Snapshot, line: Option<worker::lines::Line>) {
+    if let Some(line) = line {
+        raster::fill(frame, line.rect(w.width(), w.height()), line.colour);
     }
 }
 
@@ -850,6 +859,9 @@ impl Native {
             }
             group.imp().passive.set(c.passive);
             group.imp().single.set(false);
+            if group.imp().line.replace(c.line) != c.line {
+                group.queue_draw();
+            }
             // Fixed clips by default, including a child's shadow and focus ring.
             w.set_overflow(if (c.passive || c.spills) && !c.meta.height_owner {
                 gtk4::Overflow::Visible
@@ -864,6 +876,11 @@ impl Native {
         }
         let mut properties = String::new();
         let pressable = w.downcast_ref::<Pressable>();
+        if let Some(button) = pressable {
+            if button.imp().line.replace(c.line) != c.line {
+                button.queue_draw();
+            }
+        }
         if w.is::<Button>() {
             w.set_focus_on_click(!c.meta.retain_focus);
             if pressable.is_none() {

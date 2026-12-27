@@ -27,6 +27,8 @@ mod hints;
 mod hover;
 #[path = "intersect.rs"]
 mod intersect;
+#[path = "lines.rs"]
+mod lines;
 #[path = "motion.rs"]
 mod motion;
 #[path = "offsets.rs"]

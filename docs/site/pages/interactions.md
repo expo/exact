@@ -1660,7 +1660,7 @@ While the editor is open, no line stands between it and its deck. The other line
 - With a `button`, an `input` or another control before the title, the line starts where the row's content does.
 - On the web, a row with a `position` of its own keeps its line at the start of the row's content. So does a row whose absolutely positioned child belongs to a box around the row.
 - On macOS, the line starts at the title in a `"plain"` list. In an `"inset-grouped"` or `"grouped"` list it has the same space at both ends, as in the system's own forms.
-- Android, Linux and Windows draw no lines between rows.
+- Android and Windows draw no lines between rows.
 
 ## Drag and drop
 

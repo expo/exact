@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 mod input;
 mod intersect;
+pub(super) mod lines;
 mod project;
 use input::Visits;
 pub(super) use input::{watch_parent, Action, Interactions, Jump, Port, Receipt, Target};
@@ -50,6 +51,8 @@ pub(super) struct Control {
     pub sticky: Option<scroll::Sticky>,
     pub material: Option<u32>,
     pub background: Option<exact_scene::Paint>,
+    /// The line at the foot of a grouped row.
+    pub line: Option<lines::Line>,
     /// For a presenter that composes every box, and for GTK text areas.
     pub inner: Option<Box<Inner>>,
     /// The width its text was measured with, before it moved to whole pixels.
@@ -269,6 +272,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         std::cell::OnceCell::new(),
     );
     let mut detailed = None;
+    let mut grouped = None;
     let symbols = vector::symbols(&images.inputs)?;
     let mut cache = raster::Cache::new(images, input);
     let clock = move || origin.elapsed().as_secs_f64() * 1000.;
@@ -298,6 +302,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         let mut displayed = paint::Palette::default();
         let mut last_positions = None;
         let mut watch = intersect::Watch::default();
+        let mut drawn_lines = HashMap::new();
         let mut resume_input = false;
         let mut queued = std::collections::VecDeque::new();
         #[cfg(feature = "reader")]
@@ -444,6 +449,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 changed = true;
                 if step == Step::Replace {
                     detailed = None;
+                    grouped = None;
                     shown = None;
                     watch = Default::default();
                     previous = None;
@@ -509,6 +515,11 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             #[cfg(feature = "transfers")]
             if can_stage && !changed && ground.is_none() && !host.stale() {
                 changed = transfers.lifts_changed(surface.engine);
+            }
+            // A border that only hides a line changes no box and no paint.
+            if can_stage && !changed && !host.stale() && grouped == Some(lines::Rows::Computed) {
+                let images = surface.media.map_or(&[][..], |m| m.images.as_slice());
+                changed = lines::read(&surface, palette, images) != drawn_lines;
             }
             if can_stage
                 && (ground.is_some() || host.stale() || changed || positions != last_positions)
@@ -584,6 +595,14 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                         parts.insert(node, part);
                     }
                 }
+                let has_lines = || lines::Rows::of(surface.engine.plan());
+                let lines = match *grouped.get_or_insert_with(has_lines) {
+                    lines::Rows::None => HashMap::new(),
+                    _ => lines::read(&surface, palette, rows),
+                };
+                if grouped == Some(lines::Rows::Computed) {
+                    drawn_lines.clone_from(&lines);
+                }
                 let mut fills = Vec::new();
                 let (staged, controls, dialog) = project::<MOTION>(
                     &mut fills,
@@ -610,6 +629,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                             };
                             installed.get_or_init(read).as_ref()
                         }),
+                        lines,
                         drawings,
                         photos,
                         images: rows,

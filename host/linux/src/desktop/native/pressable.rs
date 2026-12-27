@@ -11,6 +11,7 @@ glib::wrapper! {
 pub(super) struct PressableData {
     pub(super) click: std::cell::OnceCell<Box<dyn Fn(&Button)>>,
     fill: Cell<u32>,
+    pub(super) line: Cell<Option<worker::lines::Line>>,
     pub(super) caption: RefCell<Option<(String, pango::AttrList, Option<text::Run>)>>,
 }
 
@@ -41,6 +42,7 @@ impl WidgetImpl for PressableData {
         let w = self.obj();
         let rect = crate::Rect::new(0, 0, w.width(), w.height());
         raster::fill(snapshot, rect, self.fill.get());
+        draw_line(w.upcast_ref(), snapshot, self.line.get());
         self.parent_snapshot(snapshot);
         // Rows can leave the list before GTK draws them. Shape text only here.
         let caption = self.caption.borrow();
