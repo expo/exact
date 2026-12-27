@@ -156,9 +156,9 @@ pub use queries::{
     haptic_commands_required, has_app_sources, hears_paste, list_seek_required,
     modal_back_required, needs_dialogs, never_wakes, open_url_required, opens_find,
     paste_html_required, root_font_command_required, route_sheets, routes_keys,
-    share_html_required, share_required, shares_stream, shares_streams, sounds_required,
-    surface_resource_reads, uses_media_seek, uses_motion_transaction, uses_range_frame,
-    uses_scroll_metrics, FRAME_EVENTS,
+    secret_header_names, share_html_required, share_required, shares_stream, shares_streams,
+    sounds_required, surface_resource_reads, uses_media_seek, uses_motion_transaction,
+    uses_range_frame, uses_scroll_metrics, FRAME_EVENTS,
 };
 mod button_subtitles;
 pub use button_subtitles::button_subtitles;
@@ -187,8 +187,8 @@ pub use sites::{
 };
 pub use sites::{
     button, button_metrics_eligible_nodes, button_size, button_size_binding, button_sizes,
-    button_symbol, implicit_control_size, measured_button_style, needs_button_face,
-    needs_button_metrics, needs_system_spacing, writes_system_spacing,
+    button_symbol, computes_translate, implicit_control_size, measured_button_style,
+    needs_button_face, needs_button_metrics, needs_system_spacing, writes_system_spacing,
 };
 pub use sites::{needs_color_well, needs_slider, needs_stepper};
 pub mod visibility;
