@@ -298,9 +298,7 @@ fn marker_refusal(root: &Path, source: &str, span: Span) -> Option<LowerError> {
 /// A map loads its points from an address, or from a file of the app.
 fn geojson_refusal(root: &Path, source: &str, span: Span) -> Option<LowerError> {
     let file = source.starts_with("assets/") && !is_outside(source) && root.join(source).is_file();
-    let address = ["https://", "http://", "/"]
-        .iter()
-        .any(|start| source.starts_with(start));
+    let address = source.starts_with("https://") || source.starts_with('/');
     (!file && !address).then(|| LowerError {
         id: "lower-asset-path",
         message: format!("{GEOJSON} `{source}` is not a file of the app. Add the file under assets/ and write \"assets/<name>\", or write an address that starts with `https://` or `/`."),

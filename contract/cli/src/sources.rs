@@ -414,9 +414,7 @@ impl Loader<'_, '_> {
                     lists(&mut file).map_err(|e| resolve(&self.sources, vec![e]))?;
                     selected = selected.and_then(|mut file| lists(&mut file).ok().map(|()| file));
                 }
-                self.sources
-                    .select_map_layers(selected.as_ref().unwrap_or(&file));
-                let manifest = self.sources.manifest.as_ref().map(|m| &m.json);
+                let manifest = manifest.map(|m| &m.json);
                 let finish =
                     |file: &mut File, normalized: Result<(), contract_syntax::SyntaxError>| {
                         normalized.map_err(|e| vec![e.into()])?;
@@ -431,11 +429,14 @@ impl Loader<'_, '_> {
                     };
                 let normalized = contract_syntax::normalize_merged(&mut file);
                 finish(&mut file, normalized).map_err(|all| resolve(&self.sources, all))?;
-                self.sources.selected = selected.and_then(|mut file| {
+                let selected = selected.and_then(|mut file| {
                     let normalized = contract_syntax::normalize_selected(&mut file);
                     finish(&mut file, normalized).ok()?;
                     Some(Box::new(file))
                 });
+                self.sources
+                    .select_map_layers(selected.as_deref().unwrap_or(&file));
+                self.sources.selected = selected;
                 self.sources.entry_names = std::mem::take(&mut scopes[0].names);
                 Ok(file)
             }

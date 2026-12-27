@@ -83,12 +83,22 @@ function person({ center, accuracy, heading }) {
   if (!accuracy) return [dot];
   // The points at this distance on a sphere of the Earth's mean radius.
   const rad = Math.PI / 180, far = accuracy / 6371008.8, north = at[1] * rad;
-  const ring = Array.from({ length: 65 }, (_, i) => {
-    const turn = i % 64 * Math.PI / 32;
-    const up = Math.asin(Math.sin(north) * Math.cos(far) + Math.cos(north) * Math.sin(far) * Math.cos(turn));
-    const over = Math.atan2(Math.sin(turn) * Math.sin(far) * Math.cos(north), Math.cos(far) - Math.sin(north) * Math.sin(up));
-    return [at[0] + over / rad, up / rad];
+  // Rotate a circle on the unit sphere. atan2 stays defined at either pole.
+  const pole = north < 0 ? -1 : 1;
+  const ring = Array.from({ length: 64 }, (_, i) => {
+    const turn = i * Math.PI / 32;
+    const toward = pole * Math.sin(far) * Math.cos(turn);
+    const x = Math.cos(north) * Math.cos(far) - Math.sin(north) * toward;
+    const y = Math.sin(far) * Math.sin(turn);
+    const z = Math.sin(north) * Math.cos(far) + Math.cos(north) * toward;
+    return [at[0] + Math.atan2(y, x) / rad, Math.atan2(z, Math.hypot(x, y)) / rad];
   });
+  // A circle around a pole closes along the edge of the world.
+  if (Math.abs(north) + far >= Math.PI / 2) {
+    ring[0][0] = at[0] + 180;
+    ring.push([at[0] - 180, ring[0][1]], [at[0] - 180, pole * 90], [at[0] + 180, pole * 90]);
+  }
+  ring.push(ring[0]);
   return [feature('Polygon', [ring]), dot];
 }
 
@@ -496,9 +506,16 @@ class MapView {
     try {
       const response = await fetch(this.images[src] ?? src, { signal });
       if (!response.ok) throw Error('the server answered ' + response.status);
-      const { features } = await response.json();
+      const data = await response.json();
       if (signal.aborted) return;
-      if (!features?.every(f => f.geometry?.type === 'Point' && f.id != null)) {
+      const features = data?.features;
+      const valid = f => {
+        const coords = f?.geometry?.coordinates;
+        return f?.type === 'Feature' && (typeof f.id === 'string' || Number.isFinite(f.id))
+          && f.geometry?.type === 'Point' && Array.isArray(coords)
+          && Number.isFinite(coords[0]) && Number.isFinite(coords[1]);
+      };
+      if (data?.type !== 'FeatureCollection' || !Array.isArray(features) || !features.every(valid)) {
         throw Error('use a GeoJSON FeatureCollection in which each feature is a Point with an id');
       }
       // MapLibre turns the id of a feature into an integer, and copies every property to its worker.

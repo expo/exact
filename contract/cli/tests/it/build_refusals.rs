@@ -995,11 +995,24 @@ component App:
     };
     assert_eq!(refusal(source, "web"), "");
     let saved = exact_plan::Plan::decode(&fs::read(app.0.join("o.plan")).unwrap()).unwrap();
+    let places = app
+        .write(
+            "places.contract",
+            &source.replace("component App:", "component Places:"),
+        )
+        .canonicalize()
+        .unwrap();
+    let entry = "use Places from \"./places.contract\"\ncomponent App:\n  view:\n    Places()\n";
     for target in ["ios", "macos", "android"] {
-        let said = refusal(source, target);
+        let said = refusal(entry, target);
+        let errors: Vec<serde_json::Value> = serde_json::from_str(&said).unwrap();
         contract::check_plan_target(&saved, target, None, &path).unwrap_err();
         for name in ["`map-user`", "`map-geojson`"] {
-            assert!(said.contains(name), "{target}: {said}");
+            assert!(
+                errors.iter().any(|e| e["file"] == places.to_str().unwrap()
+                    && e["message"].as_str().is_some_and(|m| m.contains(name))),
+                "{target}: {said}"
+            );
         }
     }
     // One declaration serves every host when the web alone has the new children.
@@ -1025,6 +1038,7 @@ component App:
         assert_eq!(refusal(&shared, target), "", "{target}");
     }
     for (from, to, says) in [
+        ("assets/places", "http://example.com/places", "https://"),
         ("assets/places", "assets/plazas", "not a file of the app"),
         ("assets/places", "places", "not a file of the app"),
         ("cluster=true", "cluster=\"yes\"", "cluster"),
@@ -1037,6 +1051,37 @@ component App:
         let said = refusal(&wrong, "web");
         assert!(said.contains(says), "{to}: {said}");
     }
+}
+
+#[test]
+fn a_fallback_to_the_whole_program_links_its_map_layers() {
+    let app = App::new("map-fallback");
+    app.write(
+        "app.json",
+        r#"{"app":{"id":"example.fog","name":"Fog"},"packages":["@exact/maps","@exact/shader"],"config":{"@exact/maps":{"styleUrl":"/style.json"}}}"#,
+    );
+    // Only the selected program sees a literal zero for renderScale and refuses it.
+    app.write(
+        "app.contract",
+        r#"use shader from "@exact/shader"
+use Map, MapCenter from "@exact/maps"
+type Page = { platform: string }
+component App:
+  resource page = exactPage() as shape Page
+  view:
+    column:
+      map center=MapCenter(latitude=1, longitude=2) zoom=12 width=300 height=320:
+        if page.platform != "web":
+          map-user center=MapCenter(latitude=1, longitude=2)
+      canvas id="fog" surface=shader(src="assets/fog.wgsl", renderScale=(page.platform == "web" ? 0 : 1)) height=80
+"#,
+    );
+    diagnostics(
+        &app.run(&["app.contract", "--target", "web", "--json", "-o", "o.plan"]),
+        0,
+    );
+    let plan = exact_plan::Plan::decode(&fs::read(app.0.join("o.plan")).unwrap()).unwrap();
+    assert!(exact_module_schema::local::maps::has_points(&plan));
 }
 
 fn conditional_markers(name: &str, declarations: &str, members: &str) {

@@ -1149,14 +1149,46 @@ test('the places of a file and a position lie above the routes and answer taps b
   expect(await layers()).toEqual(places);
 }, 60000);
 
+test('accuracy stays finite at a pole and crosses the date line by the short arc', async () => {
+  await openUrl(`http://127.0.0.1:${server.port}/points/?poles`, 'window.metro?.layers.length === 3');
+  const [tangent, north, south, east, west] = await evaluate(`(async () => {
+    const asset = performance.getEntriesByType('resource').find(r => r.name.includes('/exact-pkg/local/maps/'));
+    const View = (await import(asset.name)).roster.Map.view;
+    const props = {center: {latitude: 0, longitude: 0}, zoom: 3};
+    const view = new View({element: document.body, implementation: {styleUrl: '/style.json'}, props, events: {emit() {}}});
+    await Promise.resolve();
+    const ring = (latitude, longitude, accuracy) => {
+      view.setProps({...props, users: [{center: {latitude, longitude}, accuracy}]});
+      return view.map.sources.get('exact-people').data.features[0].geometry.coordinates[0];
+    };
+    const rings = [ring(89.9926, 0, 822.8435937285961), ring(84, 0, 900000), ring(-84, 0, 900000),
+      ring(0, 179.999, 400), ring(0, -179.999, 400)];
+    view.destroy();
+    return rings;
+  })()`);
+  for (const ring of [tangent, north, south, east, west]) {
+    expect(ring.flat().every(Number.isFinite)).toBe(true);
+    expect(ring.at(-1)).toEqual(ring[0]);
+  }
+  for (const [ring, pole] of [[north, 90], [south, -90]]) {
+    expect(ring).toContainEqual([-180, pole]);
+    expect(ring).toContainEqual([180, pole]);
+  }
+  for (const ring of [east, west]) {
+    const xs = ring.map(([x]) => x);
+    expect(Math.max(...xs) - Math.min(...xs)).toBeLessThan(0.01);
+  }
+}, 60000);
+
 test('the last file wins over a slower one, and invalid points leave the map as it was', async () => {
   await openUrl(`http://127.0.0.1:${server.port}/points/?view`, 'window.metro?.layers.length === 3');
   const result = await evaluate(`(async () => {
     const asset = performance.getEntriesByType('resource').find(r => r.name.includes('/exact-pkg/local/maps/'));
     const View = (await import(asset.name)).roster.Map.view;
     const waiting = {};
-    window.fetch = url => new Promise(done => { waiting[url] = features => done({ok: true, json: async () => ({features})}); });
+    window.fetch = url => new Promise(done => { waiting[url] = data => done({ok: true, json: async () => data}); });
     const turn = () => new Promise(done => setTimeout(done));
+    const collection = features => ({type: 'FeatureCollection', features});
     const point = id => ({type: 'Feature', id, geometry: {type: 'Point', coordinates: [0, 0]}});
     const emitted = [];
     const props = {center: {latitude: 1, longitude: 2}, zoom: 3};
@@ -1165,14 +1197,20 @@ test('the last file wins over a slower one, and invalid points leave the map as 
       events: {emit: (...args) => emitted.push(args)}});
     await turn();
     view.setProps(file('/fast'));
-    waiting['/fast']([point('fast')]);
-    waiting['/slow']([point('slow')]);
+    waiting['/fast'](collection([point('fast')]));
+    waiting['/slow'](collection([point('slow')]));
     await turn();
     const shown = () => [...view.map.sources.values()].flatMap(s => s.data.features.map(f => f.properties.id));
     const first = shown();
-    view.setProps(file('/line'));
-    waiting['/line']([{...point('a'), geometry: {type: 'LineString', coordinates: []}}]);
-    await turn();
+    for (const [src, data] of Object.entries({
+      '/object': collection({}), '/null': collection([null]), '/wrong': {features: [point('a')]},
+      '/coords': collection([{...point('a'), geometry: {type: 'Point'}}]),
+      '/line': collection([{...point('a'), geometry: {type: 'LineString', coordinates: []}}]),
+    })) {
+      view.setProps(file(src));
+      waiting[src](data);
+      await turn();
+    }
     view.setProps({...file('/line'), users: [{center: props.center, accuracy: -1}]});
     view.setProps({...file('/line'), users: [{center: props.center, heading: 361}]});
     const last = shown();
@@ -1182,7 +1220,8 @@ test('the last file wins over a slower one, and invalid points leave the map as 
   expect(result.first).toEqual(['fast']);
   expect(result.last).toEqual(['fast']);
   expect(result.emitted).toEqual([
-    'unavailable: Cannot show /line: use a GeoJSON FeatureCollection in which each feature is a Point with an id',
+    ...['/object', '/null', '/wrong', '/coords', '/line'].map(src =>
+      'unavailable: Cannot show ' + src + ': use a GeoJSON FeatureCollection in which each feature is a Point with an id'),
     'unavailable: Set accuracy to a nonnegative distance in meters',
     'unavailable: Set heading between 0 and 360 degrees',
   ]);

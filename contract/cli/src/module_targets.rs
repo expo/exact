@@ -280,14 +280,16 @@ fn check_target_with(
         )]);
     }
     if matches!(target, "ios" | "macos" | "android") && local::maps::has_points(plan) {
-        let placed = sources.into_iter().flat_map(|s| s.views.values());
-        let placed: Vec<_> = placed.flat_map(|v| &v.points).cloned().collect();
-        return Err(if placed.is_empty() {
-            vec![map_points_refusal(target, "", Span::default())]
-        } else {
-            let refuse = |(name, span): &(String, Span)| map_points_refusal(target, name, *span);
-            placed.iter().map(refuse).collect()
-        });
+        if let Some(sources) = sources {
+            if let Some(map) = sources.map_view().filter(|map| !map.points.is_empty()) {
+                return Err(map
+                    .points
+                    .iter()
+                    .map(|(name, span)| sources.resolve(map_points_refusal(target, name, *span)))
+                    .collect());
+            }
+        }
+        return Err(vec![map_points_refusal(target, "", Span::default())]);
     }
     if sources.is_none() && !can_bind_dialog(target) && binds_dialog(plan) {
         return Err(vec![dialog_bind_refusal(target, Span::default())]);
