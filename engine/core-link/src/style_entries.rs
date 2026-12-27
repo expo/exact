@@ -947,7 +947,7 @@ pub(super) fn style_entries<const EMIT: bool>(
     );
     let font_math = selected(
         font_math,
-        "Some(|id, px, vp, body, parent| MATH_TABLE.font(id, px, vp, body, parent))",
+        "Some(|id, px, bases| MATH_TABLE.font(id, px, bases))",
     );
     let insets = selected(insets, "Some(exact_core::layout_seam::enable_insets)");
     let typography = typography_fn.map_or_else(|| "None".into(), |f| format!("Some({f})"));

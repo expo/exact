@@ -152,6 +152,17 @@ public final class GestureHandoffTest {
         send(c, ACTION_UP, 7, 60, -1, 0);
         expect("7:0:20", cues, "7:1:60",
                 "retune 1 swipe(both, haptic=both) > swipe(both, knee=80, haptic=both)", "7:3:0");
+        node.setGestureSpec("swipe(both, commit=110)");
+        c.syncFromScene();
+        Native.replacing = false;
+        node.setGestureSpec("swipe(both, commit=120)");
+        c.syncFromScene();
+        if (!Native.replacing || !node.getGestureSpec().equals(Native.registered)) {
+            throw new AssertionError("the new swipe must keep the open card's position");
+        }
+        node.setGeneration(2);
+        c.syncFromScene();
+        if (Native.replacing) throw new AssertionError("a recycled card kept the old position");
     }
 
     public static void main(String[] args) throws ReflectiveOperationException {
@@ -211,10 +222,14 @@ final class Native {
 
     static long gestureCreate(double touchSlop) { return 1L; }
     static final java.util.Set<Long> handoff = new java.util.HashSet<>();
-    static void gestureDetachNode(long handle, long id) {
+    static boolean replacing;
+    static String registered;
+    static void gestureUnregister(long handle, long id, boolean replacement) {
+        replacing = replacement;
         handoff.remove(id);
     }
     static int gestureRegisterDsl(long handle, long id, String spec, boolean height) {
+        registered = spec;
         if (spec.contains("scroll=handoff")) handoff.add(id);
         else handoff.remove(id);
         return 1;

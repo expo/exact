@@ -1,5 +1,7 @@
 use super::*;
 
+#[path = "../../../../vector/tests/loops/desktop.rs"]
+mod chart;
 #[path = "../../../../vector/tests/dashes/desktop.rs"]
 mod desktop;
 
@@ -20,27 +22,49 @@ fn graphics(host: &crate::Host, catalogue: &Catalogue) -> HashMap<u32, Graphic> 
     resolve(host.snapshot(), catalogue, rows).unwrap()
 }
 
+/// The bytes of the one drawing in a window, on white.
+fn page(host: &crate::Host, catalogue: &Catalogue, (width, height): (i32, i32)) -> Vec<u8> {
+    let graphics = graphics(host, catalogue);
+    let graphic = graphics.values().next().unwrap();
+    let mut page = cairo::ImageSurface::create(cairo::Format::ARgb32, width, height).unwrap();
+    let cr = cairo::Context::new(&page).unwrap();
+    cr.set_source_rgb(1., 1., 1.);
+    cr.paint().unwrap();
+    graphic
+        .draw(&cr, width.into(), height.into(), false, gdk::RGBA::BLACK)
+        .unwrap();
+    drop(cr);
+    assert_eq!(page.stride(), width * 4);
+    let pixels = page.data().unwrap().to_vec();
+    pixels
+}
+
 #[test]
 fn bound_shapes_and_their_dashes_agree_with_the_browser() {
     desktop::agrees_with_the_browser(|source| {
         let (host, catalogue) = open(source);
-        let graphics = graphics(&host, &catalogue);
-        let graphic = graphics.values().next().unwrap();
-        let (width, height) = desktop::SIZE;
-        let format = cairo::Format::ARgb32;
-        let mut page = cairo::ImageSurface::create(format, width as i32, height as i32).unwrap();
-        let cr = cairo::Context::new(&page).unwrap();
-        cr.set_source_rgb(1., 1., 1.);
-        cr.paint().unwrap();
-        graphic
-            .draw(&cr, width.into(), height.into(), false, gdk::RGBA::BLACK)
-            .unwrap();
-        drop(cr);
-        assert_eq!(page.stride(), width as i32 * 4);
-        let pixels = page.data().unwrap();
+        let size = (desktop::SIZE.0 as i32, desktop::SIZE.1 as i32);
         let blue = usize::from(cfg!(target_endian = "big")) * 3;
+        let pixels = page(&host, &catalogue, size);
         pixels.iter().skip(blue).step_by(4).copied().collect()
     });
+}
+
+#[test]
+fn a_loop_paints_the_items_it_has_now_and_no_others() {
+    let (mut host, catalogue) = open(&chart::app());
+    let mut before = Vec::new();
+    for (i, still) in chart::stills().iter().enumerate() {
+        if i > 0 {
+            host.press(host.find(&format!("show{i}")).unwrap()).unwrap();
+            host.frame().unwrap();
+        }
+        let shown = page(&host, &catalogue, (240, 160));
+        let (still, drawing) = open(still);
+        assert!(shown == page(&still, &drawing, (240, 160)), "state {i}");
+        assert!(shown != before, "each state differs from the one before");
+        before = shown;
+    }
 }
 
 #[test]

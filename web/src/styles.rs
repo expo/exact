@@ -827,13 +827,18 @@ pub(crate) fn value(
     }
     if let Some((relative, value)) = style.relative.get(id) {
         let mut out = String::new();
+        let font_math = matches!(
+            relative,
+            exact_kernel_style::style::relative::Unit::FontMath(_)
+        );
         let hairline = Some("var(--exact-hairline, 1px)");
-        return if exact_kernel_style::style::css::relative_into(&mut out, relative, value, hairline)
-        {
-            Ok(out)
-        } else {
-            Err(format!("relative style {} projection", id.name()))
-        };
+        if !exact_kernel_style::style::css::relative_into(&mut out, relative, value, hairline) {
+            return Err(format!("relative style {} projection", id.name()));
+        }
+        if font_math {
+            return comparison_css(plan, id, out);
+        }
+        return Ok(out);
     }
     let refused = || format!("style {} value projection", id.name());
     Ok(match (printer, style.get(id)) {

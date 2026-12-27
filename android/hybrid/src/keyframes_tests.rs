@@ -341,6 +341,33 @@ fn keyframes_on_a_drag_move_with_the_finger_back_with_it_and_with_the_release() 
     }
 }
 
+/// With the system's animations off, the fade follows the finger and a short drag is back at once.
+#[test]
+fn keyframes_on_a_drag_follow_the_finger_with_animations_off() {
+    let mut session = rested();
+    session.set_still(true);
+    assert_ne!(session.register_dsl(CARD, "swipe(right, knee=64)"), 0);
+    follow(&mut session, CARD as u32, true);
+    session.step_pointer(1, 0, 0., 0., 0., 100., 100., &[CARD]);
+    session.step_pointer(1, 1, 12., 0., 0.01, 100., 100., &[CARD]);
+    for (moved, opacity, t) in [
+        (16., 0.25, 0.1),
+        (32., 0.5, 0.2),
+        (64., 1., 0.3),
+        (32., 0.5, 0.4),
+    ] {
+        session.step_pointer(1, 1, 12. + moved, 0., t, 100., 100., &[CARD]);
+        assert_eq!(session.sample_transform(CARD, t).0[0], moved);
+        let (at, active) = shown(&mut session, t);
+        assert_eq!((at[5], active), (opacity, false));
+    }
+    session.step_pointer(1, 2, 44., 0., 0.6, 100., 100., &[CARD]);
+    assert!(session.take_commits().is_empty());
+    let (card, active) = session.sample_transform(CARD, 0.61);
+    assert_eq!((card[0], active), (0., false));
+    assert_eq!(shown(&mut session, 0.61).0[5], 0.);
+}
+
 #[test]
 fn keyframes_on_a_drag_find_their_source_again_and_rest_without_one() {
     let mut session = rested();
