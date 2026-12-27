@@ -3,7 +3,7 @@
 //! behind the bars.
 use super::*;
 
-/// Each page says what the safe area covers and where it stands itself.
+/// Read the document insets and the frame of the visible page or sheet.
 const PAGES: &str = r#"routes nav:
   home "/"
   next "/next"
@@ -62,10 +62,10 @@ collection notes: Note key id origin:
             text `Signed in as ${account.subject}`
           else:
             button "Sign in" press=enter
-          list virtualized=true height=48 estimated-item-height=48:
-            for n in notes:
-              row height=48:
-                text n.title
+      list virtualized=true height=48 estimated-item-height=48:
+        for n in notes:
+          row height=48:
+            text n.title
 "#,
 ];
 
@@ -78,24 +78,30 @@ fn pages(fit: &str, parts: [&str; 3]) -> String {
     text
 }
 
-/// The labels with a number, on the page, on a page pushed over it and on a sheet over both,
-/// then on the page above the keyboard, and the colour behind the clock.
-fn placed(seen: &BTreeMap<String, Vec<Vec<String>>>) -> Vec<(&'static str, Vec<String>)> {
-    let names = ["home", "next", "sheet", "keys", "clock"];
-    let numbers = names.map(|name| {
-        let labels = seen[name].last().unwrap().iter();
-        let kept = ["Safe ", "Placed ", "#"];
-        let numbers = labels.filter(|label| kept.iter().any(|start| label.starts_with(start)));
-        (name, numbers.cloned().collect())
-    });
-    numbers.to_vec()
+/// Keep only the measurements, since the account app also shows sign-in controls.
+fn placed(seen: &BTreeMap<String, Vec<Vec<String>>>) -> BTreeMap<&'static str, Vec<String>> {
+    ["home", "next", "sheet", "keys", "clock"]
+        .into_iter()
+        .map(|name| {
+            let labels = seen[name].last().unwrap();
+            let measurements = labels
+                .iter()
+                .filter(|label| {
+                    label.starts_with("Safe ")
+                        || label.starts_with("Placed ")
+                        || label.starts_with('#')
+                })
+                .cloned()
+                .collect();
+            (name, measurements)
+        })
+        .collect()
 }
 
 #[test]
-#[ignore = "drives four small apps on a Simulator the test creates"]
+#[ignore = "drives four small apps on fresh Simulators"]
 fn an_app_with_an_account_places_its_page_like_any_other() {
     let idp = provider(0, "acct-a");
-    let device = simulator::Simulator::fresh_named("account-cover").unwrap();
     let driver = Driver::build();
     for (fit, covers) in [(r#"viewport-fit="cover""#, true), ("", false)] {
         let account = product_of(port(&idp), OPTIONS, |_| pages(fit, ACCOUNT));
@@ -104,10 +110,11 @@ fn an_app_with_an_account_places_its_page_like_any_other() {
         std::fs::write(&source, pages(fit, [""; 3])).unwrap();
         let manifest = r#"{"app":{"name":"Placing","id":"org.example.placing"}}"#;
         std::fs::write(plain.path().join("app.json"), manifest).unwrap();
-        let plain = build::build_app_from(OPTIONS, "account-cover-plain", &source).unwrap();
+        let plain = build::build_path(OPTIONS, "account-cover-plain", &source, true).unwrap();
+        // Each variant needs an empty Keychain and a fresh sign-in prompt.
+        let device = simulator::Simulator::fresh_named("x-ios-account-cover").unwrap();
         // `enter` signs in, and `shown` waits for the signed-in page of the second launch.
         let drive = |app: &build::Product, enter: &[&str], shown: &[&str]| {
-            device.install(app).unwrap();
             let script = [
                 &["launch"],
                 enter,
@@ -120,15 +127,32 @@ fn an_app_with_an_account_places_its_page_like_any_other() {
             ];
             placed(&driver.drive(&device, &app.identifier, &script.concat()))
         };
+        device.install(&plain).unwrap();
         let expected = drive(&plain, &[], &[]);
-        let (home, keys) = (&expected[0].1, &expected[3].1);
-        assert_eq!(home[0].starts_with("Safe 0 "), !covers, "{home:?}");
-        assert_eq!(
-            home[1].starts_with("Placed home from 0 for "),
-            covers,
-            "{home:?}"
-        );
+        let home = &expected["home"];
+        let keys = &expected["keys"];
+        for (page, id) in [
+            ("home", "home"),
+            ("next", "next"),
+            ("sheet", "box"),
+            ("keys", "home"),
+        ] {
+            let labels = &expected[page];
+            assert!(labels[0].starts_with("Safe "), "{labels:?}");
+            assert!(
+                labels[1].starts_with(&format!("Placed {id} from ")),
+                "{labels:?}"
+            );
+        }
+        let top: f32 = home[0].split_whitespace().nth(1).unwrap().parse().unwrap();
+        if covers {
+            assert!(top > 0., "{home:?}");
+        } else {
+            assert_eq!(top, 0., "{home:?}");
+        }
+        assert_eq!(expected["clock"][0] == "#000080", covers, "{expected:?}");
         assert_ne!(home[1], keys[1], "the page ends at the keyboard");
+        device.install(&account).unwrap();
         assert_eq!(drive(&account, &[], &[]), expected, "signed out, {fit}");
         let signed_in = "wait Signed in as acct-a";
         let enter = ["tap Sign in", "sheet required", signed_in];
