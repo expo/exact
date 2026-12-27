@@ -213,7 +213,7 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
   }
 
   private func renderGlyphs(in ctx: CGContext, drawing: NSAppearance) {
-    guard !decodedLines.isEmpty, let session = host?.session else { return }
+    guard !macosIsCanonical, !decodedLines.isEmpty, let session = host?.session else { return }
     let dark = macAppearanceIsDark(drawing)
     if selectedRange != nil || textMark.range != nil {
       ctx.saveGState()
@@ -274,6 +274,7 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
   override func updateLayer() { updateLayer(allowDefer: true) }
 
   func updateLayer(allowDefer: Bool) {
+    if macosIsCanonical { return }
     let drawing = macViewAppearance(self)
     if let boxPaint {
       applySurfacePaint(boxPaint.row, dark: macAppearanceIsDark(drawing), clampRadius: true)

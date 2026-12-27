@@ -1125,6 +1125,7 @@ impl<'a> Action<'a> {
                 browser
                     .ask(&json!({"resize":{"width":width,"height":height}}))
                     .map_err(|why| Problem::browser("resize", why))?;
+                journal.resized(width, height);
                 inputs.push(format!("resize {width}x{height}"));
                 requests.serve(browser, journal, true)?;
             }

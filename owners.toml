@@ -313,6 +313,10 @@ path = "canonical"
 owner = "painted"
 
 [[owner]]
+path = "canonical/apple"
+owner = "painted"
+
+[[owner]]
 path = "canonical/text"
 owner = "painted"
 
