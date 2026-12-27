@@ -11,6 +11,7 @@ import android.graphics.RenderNode
 import android.os.Build
 import android.os.Looper
 import android.os.SystemClock
+import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
@@ -26,6 +27,8 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.time.Duration
 import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -117,6 +120,33 @@ class NativeTabsTest {
         tab.forgetInterest()
         root.sync()
         check(view.tooltipText == "Week")
+    }
+
+    @Test fun aHeldTabShowsItsHintAndReadsItsDescription() {
+        scene.tabBar = row.id
+        scene.nodes.getValue(20).hintId = 40
+        scene.nodes.getValue(20).description = "Shows seven days"
+        scene.nodes[40] = SceneNode(40).apply { text = "Seven days" }
+        root.sync()
+        layout(0)
+        val tab = root.findViewById<View>(20)
+        assertEquals("Shows seven days", tab.createAccessibilityNodeInfo().tooltipText.toString())
+        fun touch(action: Int) {
+            val event = MotionEvent.obtain(SystemClock.uptimeMillis(), SystemClock.uptimeMillis(), action, 20f, 20f, 0)
+            event.source = InputDevice.SOURCE_TOUCHSCREEN
+            tab.dispatchTouchEvent(event)
+            event.recycle()
+        }
+        fun rest(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
+        rest(0)
+        touch(MotionEvent.ACTION_DOWN)
+        rest(ViewConfiguration.getLongPressTimeout() + 50L)
+        touch(MotionEvent.ACTION_MOVE)
+        touch(MotionEvent.ACTION_UP)
+        rest(1400)
+        assertTrue(tooltip("Seven days") != null)
+        rest(200)
+        assertTrue(tooltip("Seven days") == null && sent.isEmpty() && posted.isEmpty())
     }
 
     @Test fun onlyTheProjectedRowMovesToMaterial() {

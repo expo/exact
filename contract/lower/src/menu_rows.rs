@@ -345,7 +345,8 @@ pub(crate) fn interest(
                         tag, attrs, span, ..
                     } = child
                     {
-                        if !matches!(tag.as_str(), "text" | "view" | "column" | "row")
+                        let text = matches!(tag.as_str(), "text" | "p" | "strong" | "em" | "time");
+                        if !(text || matches!(tag.as_str(), "view" | "box" | "column" | "row"))
                             || ["press", "href", "tabindex", "contextmenu"]
                                 .iter()
                                 .any(|key| has(attrs, key))

@@ -1,9 +1,13 @@
 package exact.android
 
 import android.content.Context
+import android.graphics.Rect
 import android.view.MotionEvent
+import android.view.View
 import android.view.ViewConfiguration
+import android.view.accessibility.AccessibilityNodeInfo
 import java.nio.ByteBuffer
+import kotlin.math.roundToInt
 
 internal const val INTEREST = true
 
@@ -25,22 +29,43 @@ internal fun SceneNode.forgetInterest() {
 }
 
 // Read the mounted popover on demand. A change of its text need not revise the button.
-internal fun SceneState.hint(node: SceneNode): String? {
-    if (node.hintId == 0) return null
-    val root = nodes[node.hintId] ?: return null
-    if (root.children.isEmpty()) return root.text.takeIf { it.isNotBlank() }
-    val words = mutableListOf<String>()
-    fun visit(id: Int) {
-        val part = nodes[id] ?: return
-        if (part.text.isNotBlank()) words.add(part.text)
-        part.children.forEach(::visit)
-    }
-    visit(node.hintId)
-    return words.joinToString(" ").ifBlank { null }
+internal fun SceneState.hint(node: SceneNode): String? =
+    if (node.hintId == 0) null else wordsOf(node.hintId).trim().ifEmpty { null }
+
+/** The runs of a paragraph follow each other. Separate elements have a space between them. */
+private fun SceneState.wordsOf(id: Int): String {
+    val part = nodes[id] ?: return ""
+    val parts = part.children.map(::wordsOf)
+    return part.text + if (part.kind == KIND_TEXT) parts.joinToString("") else parts.filter(String::isNotBlank).joinToString(" ")
+}
+
+/** Beside a name, a screen reader gets one text: the description, or else the hint. */
+internal fun SceneState.describeHint(info: AccessibilityNodeInfo, node: SceneNode) {
+    if (info.tooltipText != null) return
+    val words = hint(node) ?: return
+    info.tooltipText = if (TEXT_LANGUAGE) nodes.getValue(node.hintId).spoken(words) else words
 }
 
 abstract class InterestCanvas(context: Context) : SurfaceCanvas(context) {
     internal var pendingHint: Runnable? = null
+    internal var hintAnchor: HintAnchor? = null
+}
+
+/**
+ * An invisible box over an element. Android shows a tooltip beside the view that has the text, and
+ * the canvas is one view for the whole page. The window offers the box the mouse by itself.
+ */
+internal class HintAnchor(context: Context, val node: SceneNode, val place: Rect, words: String) : View(context) {
+    private val token = node.inputIdentity()
+    val isMounted get() = node.inputToken === token
+
+    init {
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        tooltipText = words
+    }
+
+    // A view with a tooltip would keep the touch from the canvas.
+    override fun dispatchTouchEvent(event: MotionEvent) = false
 }
 
 private fun ExactCanvasView.invoker(hit: CanvasHitResult): SceneNode? {
@@ -52,39 +77,87 @@ private fun ExactCanvasView.invoker(hit: CanvasHitResult): SceneNode? {
     return null
 }
 
+/** What the canvas shows of an element, in pixels. */
+private fun ExactCanvasView.hintPlace(node: SceneNode): Rect? {
+    val at = FieldPlacement(turns = true)
+    if (!isCanvasTargetLive(scene, node.id, node.generation, renderRootOverride) ||
+        !at.resolve(scene, node, renderRootOverride, density, gestures::transformFor) ||
+        at.left >= at.right || at.top >= at.bottom
+    ) return null
+    val seen = at.around(at.left, at.top, at.right, at.bottom)
+    val place = Rect(
+        (seen.left * density).roundToInt(), (seen.top * density).roundToInt(),
+        (seen.right * density).roundToInt(), (seen.bottom * density).roundToInt(),
+    )
+    return place.takeIf { it.intersect(0, 0, width, height) }
+}
+
+/** A new anchor for each element, because Android can still wait to hide the tooltip of the last one. */
+private fun ExactCanvasView.anchorHint(node: SceneNode): HintAnchor? {
+    val words = scene.hint(node) ?: return null
+    val place = hintPlace(node) ?: return null
+    val anchor = HintAnchor(context, node, place, words)
+    hintAnchor = anchor
+    addView(anchor)
+    anchor.layout(place.left, place.top, place.right, place.bottom)
+    return anchor
+}
+
+/** Put the anchor under the mouse. Android then shows and hides the tooltip after its own delays. */
 internal fun ExactCanvasView.hoverHint(event: MotionEvent) {
-    val next = if (event.actionMasked == MotionEvent.ACTION_HOVER_EXIT) null else {
-        invoker(hitTest(event.x / density, event.y / density))?.let(scene::hint)
-    }
-    if (tooltipText == next) return
-    if (tooltipText != null) tooltipText = null
-    if (next != null) tooltipText = next
+    val node = if (event.actionMasked == MotionEvent.ACTION_HOVER_EXIT) null
+        else invoker(hitTest(event.x / density, event.y / density))
+    if (hintAnchor?.let { it.node === node && it.isMounted } == true) return
+    endHint()
+    if (node != null) anchorHint(node)
 }
 
 internal fun ExactCanvasView.holdHint(hit: CanvasHitResult, event: MotionEvent) {
-    endHint()
     val node = invoker(hit) ?: return
-    if (hit.contextId != 0 || TEXT_SELECTION && hit.selectsText(scene) ||
+    if (event.buttonState and MotionEvent.BUTTON_PRIMARY.inv() != 0 || hit.contextId != 0 ||
+        TEXT_SELECTION && hit.selectsText(scene) ||
         hit.gestures.any { id -> scene.nodes[id]?.let { it.isReorderHandle || "long-press" in it.gestureSpec } == true }
     ) return
-    val x = event.x
-    val y = event.y
     val token = node.inputIdentity()
+    val down = MotionEvent.obtain(event)
     val hold = Runnable {
         pendingHint = null
         if (!isShown || !isAnnouncementSurfaceActive() || node.inputToken !== token ||
-            invoker(hitTest(x / density, y / density)) !== node) return@Runnable
-        val text = scene.hint(node) ?: return@Runnable
+            invoker(hitTest(down.x / density, down.y / density)) !== node || scene.hint(node) == null) return@Runnable
         cancelActivePress()
-        tooltipText = text
-        performLongClick(x, y)
+        val anchor = anchorHint(node) ?: return@Runnable
+        // Android puts the tooltip above a finger that is down on the view. The hold is over, so it must not time another.
+        down.offsetLocation(-anchor.place.left.toFloat(), -anchor.place.top.toFloat())
+        anchor.onTouchEvent(down)
+        anchor.performLongClick(down.x, down.y)
+        anchor.cancelLongPress()
+        down.recycle()
     }
     pendingHint = hold
     postDelayed(hold, ViewConfiguration.getLongPressTimeout().toLong())
 }
 
+/** The finger is up. Android leaves the tooltip for a moment. */
+internal fun ExactCanvasView.liftHint(event: MotionEvent) {
+    if (pendingHint != null) endHint()
+    hintAnchor?.onTouchEvent(event)
+}
+
+/** End an open hint whose element has other words, has left or has moved. */
+internal fun ExactCanvasView.followHint() {
+    val anchor = hintAnchor ?: return
+    val place = if (anchor.isMounted && !anchor.node.isDisabled) hintPlace(anchor.node) else null
+    // A press or hover style can scale the element around its middle.
+    if (place == null || scene.hint(anchor.node) != anchor.tooltipText || ExactCanvasView.exceededTouchSlop(
+            place.exactCenterX() - anchor.place.exactCenterX(), place.exactCenterY() - anchor.place.exactCenterY(),
+            touchSlop.toFloat(),
+        )
+    ) endHint()
+}
+
 internal fun ExactCanvasView.endHint() {
-    pendingHint?.let { removeCallbacks(it) }
+    pendingHint?.let(::removeCallbacks)
     pendingHint = null
-    if (tooltipText != null) tooltipText = null
+    hintAnchor?.let(::removeView)
+    hintAnchor = null
 }

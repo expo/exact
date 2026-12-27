@@ -191,7 +191,7 @@ component App:
           text ("Save " + label) id="tip" role="tooltip" popover="hint"
 ```
 
-Android shows the text in a system tooltip on mouse hover or a long press. If a long press already opens a menu or runs a gesture, hover still shows the hint. A tap runs the action. Android uses the system delay and ignores `web_tooltips`. Use text alone for a hint shared with Android or Windows. On iOS, use `aria-describedby` without `interestfor`.
+Android shows the text in a system tooltip beside the button on mouse hover or a long press. The tooltip stays for a moment after the finger lifts. If a long press already opens a menu or runs a gesture, hover still shows the hint. A tap runs the action. Android uses the system delay and ignores `web_tooltips`. Use text alone for a hint shared with Android or Windows. On iOS, use `aria-describedby` without `interestfor`.
 
 On the web and desktop, hovering or focusing the button from the keyboard opens the row’s hint above the scrolling content. Leaving the button, moving focus away or pressing Escape dismisses it. Pressing the button with Enter or Space cancels the delay or closes the hint and runs the usual action. Touch does not start a hover timer.
 

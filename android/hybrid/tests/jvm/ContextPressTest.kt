@@ -91,7 +91,7 @@ internal fun testContextPresses(create: (SceneState, (Int) -> Unit, Heard) -> Ex
     button.description = ""
     val hover = MotionEvent.obtain(0, 0, MotionEvent.ACTION_HOVER_MOVE, 60f, 420f, 0)
     canvas.hoverHint(hover)
-    requireHybridEquals("Copy this note", canvas.tooltipText, "hover still works with a context menu")
+    requireHybridEquals("Copy this note", canvas.hintAnchor?.tooltipText, "hover still works with a context menu")
     hover.recycle()
     down(30, 210)
     check(canvas.pendingHint == null)
@@ -101,12 +101,12 @@ internal fun testContextPresses(create: (SceneState, (Int) -> Unit, Heard) -> Ex
     down(30, 210)
     check(canvas.pendingHint != null)
     up(30, 210)
-    check(canvas.pendingHint == null && canvas.tooltipText == null)
+    check(canvas.pendingHint == null && canvas.hintAnchor == null)
     expect("tap cancels the hint", "press $BACK")
     down(30, 210)
     checkNotNull(canvas.pendingHint).run()
-    requireHybridEquals("Copy this note", canvas.tooltipText, "long press")
     up(30, 210)
+    requireHybridEquals("Copy this note", canvas.hintAnchor?.tooltipText, "Android hides the hint of a long press")
     expect("a long press consumes the tap")
     button.contextMenu = HISTORY
     button.forgetInterest()

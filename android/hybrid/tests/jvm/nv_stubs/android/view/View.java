@@ -27,6 +27,7 @@ public class View {
     public static final int ACCESSIBILITY_LIVE_REGION_ASSERTIVE = 2;
 
     public boolean performLongClick(float x, float y) { return tooltipText != null; }
+    public void cancelLongPress() {}
     public void setOnClickListener(OnClickListener listener) {}
     public void setPadding(int left, int top, int right, int bottom) {}
     public interface OnClickListener {

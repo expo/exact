@@ -173,7 +173,8 @@ internal class NativeTabs(
                 identify { scene.nodes[item.id] }
                 setOnLongClickListener {
                     interrupt()
-                    true
+                    // Android shows the tooltip only for a long press that nothing else takes.
+                    !INTEREST || scene.nodes[item.id]?.let(scene::hint) == null
                 }
                 setOnKeyListener { tab, code, event ->
                     if (event.activates && event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
@@ -325,6 +326,8 @@ internal class NativeTabs(
                     val end = MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }
                     try { button.onTouchEvent(end) } finally { end.recycle() }
                     if (pending?.first == item.id) button.performClick()
+                    // The lift starts the time after which Android hides a tooltip.
+                    else if (INTEREST && event.actionMasked == MotionEvent.ACTION_UP) button.onTouchEvent(event)
                     return true
                 }
             }

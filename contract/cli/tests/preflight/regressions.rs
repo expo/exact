@@ -1067,19 +1067,21 @@ fn interestfor_requires_host_tooltip_presentation() {
 fn android_interestfor_hints_show_text_only() {
     let app = App::new();
     app.manifest(&json!({"app": {"id": "example.hint", "name": "Hint"}}));
-    app.write(
-        "app.contract",
-        r#"component App:
+    let hint = |content: &str| {
+        let source = format!(
+            r#"component App:
   view:
     column:
       button "Help" interestfor="tip"
-      view id="tip" popover="hint":
-        button "More"
-"#,
-    );
-    let errors = contract::compile_path_ported_for_target(&app.0.join("app.contract"), "android")
-        .err()
-        .unwrap();
+      box id="tip" popover="hint":
+        {content}
+"#
+        );
+        app.write("app.contract", &source);
+        contract::compile_path_ported_for_target(&app.0.join("app.contract"), "android")
+    };
+    hint("p:\n          text \"Save \"\n          strong \"all\"").unwrap();
+    let errors = hint(r#"button "More""#).err().unwrap();
     assert!(
         errors
             .iter()
