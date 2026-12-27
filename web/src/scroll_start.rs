@@ -28,7 +28,8 @@ pub(crate) fn opens_at_end(plan: &Plan, site: usize, node: &NodesRow) -> bool {
 }
 
 /// A script for the boxes with an attribute, on the pages that have or can come to have one.
-/// Its source has the page's element at `/*root*/null`.
+/// Its source has the page's element at `/*root*/null`, and can name the pages that another one hides
+/// at `/*covered*/`.
 pub(crate) struct BoxScript {
     pub attribute: &'static str,
     pub source: &'static str,
@@ -49,6 +50,7 @@ impl BoxScript {
         let source = self
             .source
             .replace("/*root*/null", root)
+            .replace("/*covered*/", crate::output::COVERED_UNDER_MODALS)
             .replace("/*added*/", &(pick(live, self.added).to_owned() + more));
         crate::events::compact_script(&source)
     }

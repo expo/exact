@@ -19,19 +19,19 @@ fn photo(size: [u32; 2], pixels: Vec<u8>) -> Picture {
     Picture { size, pixels }
 }
 
-fn having(photo: &Picture) -> Pictures {
+pub fn having(photo: &Picture) -> Pictures {
     let mut pictures = Pictures::default();
     pictures.insert("photo", photo.size);
     pictures
 }
 
 /// The left half red and the right half blue.
-fn halves(width: u32, height: u32) -> Picture {
+pub fn halves(width: u32, height: u32) -> Picture {
     let row = [RED, BLUE].map(|colour| colour.repeat(width as usize / 2));
     photo([width, height], row.concat().repeat(height as usize))
 }
 
-fn image(rectangle: exact_painted::Frame, fit: u32) -> Drawing {
+pub fn image(rectangle: exact_painted::Frame, fit: u32) -> Drawing {
     Drawing {
         rectangle,
         paint: None,
@@ -147,7 +147,7 @@ fn give(host: &mut Host, scrolled: i32) -> Vec<u32> {
     wanted.iter().map(|key| key.size[0]).collect()
 }
 
-fn made(frame: &Frame) -> [usize; 2] {
+pub fn made(frame: &Frame) -> [usize; 2] {
     [
         count(frame, |c| matches!(c, Command::CreateTexture(..))),
         count(frame, |c| matches!(c, Command::Destroy(Kind::Texture, _))),

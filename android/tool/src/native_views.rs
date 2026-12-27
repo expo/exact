@@ -379,6 +379,22 @@ fn films(schema: &ModuleSchema) -> bool {
     schema.package_id == local::media::PACKAGE_ID && schema.slice(local::media::VIDEO).is_some()
 }
 
+/// What the release record of an APK with this plan holds, for `exact module inspect`.
+pub fn inspect(app: &Path, plan: &exact_plan::Plan) -> Result<local::Release> {
+    match push::release(app, plan)? {
+        Some(release) => Ok(release),
+        None => local::inspect(app, plan, Target::Android),
+    }
+}
+
+/// Whether the app starts this module with its process (LLP 1172.008.003 D2).
+fn launches(app: &Path, schema: &ModuleSchema, library: Option<&Library>) -> Result<bool> {
+    let launches = local::launches(app, schema)?;
+    reject_if!(launches && library.is_some() =>
+        "{} requires {}, which needs a provider written in Kotlin", schema.package_id, local::LAUNCH);
+    Ok(launches)
+}
+
 /// Inspect selected modules without running Gradle or publishing provider files.
 pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Result<()> {
     crate::world_table::check_world(app, plan)?;
@@ -422,7 +438,8 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
         let module = root.join("modules").join(local::slug(id)?);
         let mut schema = local::load(&root, id, Target::Android)?;
         local::check_operation_modes(plan, &schema)?;
-        Library::select(&root, &schema)?;
+        let library = Library::select(&root, &schema)?;
+        launches(&root, &schema, library.as_ref())?;
         if let Err(error) = libraries.inspect(&root, &module, None, &mut schema, min_sdk) {
             libraries.refusals.push(error);
         }
@@ -524,6 +541,7 @@ pub(crate) fn stage_or_check(
     let mut held = String::new();
     let mut closes = Vec::new();
     let mut camera = false;
+    let mut starts = String::new();
     let mut libraries = if packages.values().any(|id| local::app_owned(id)) {
         libraries::Libraries::for_app(&root, &routes)?
     } else {
@@ -700,6 +718,9 @@ pub(crate) fn stage_or_check(
             let module = root.join("modules").join(slug);
             let pkg = local::kotlin_package(slug);
             library = Library::select(&root, &schema)?;
+            if launches(&root, &schema, library.as_ref())? {
+                starts.push_str(&format!("        {pkg}.launch(app)\n"));
+            }
             let paths = schema.slices[0]
                 .adapter_sources(Target::Android)
                 .ok_or_else(|| format!("missing Android source for {id}"))?;
@@ -799,6 +820,10 @@ pub(crate) fn stage_or_check(
             prompts = format!("    override fun prompts(packageId: String, operation: String, slot: ExactPromptSlot) {{\n        slot.allow(when (\"$packageId/$operation\") {{\n{prompts}        else -> return\n        }})\n    }}\n");
         }
         write(dir, "calls.kt", &format!("{API}class GeneratedLocalCalls : ExactOperationEntry{header}\n{account}{prompts}    override fun presentation(packageId: String, operation: String): Set<String>? = when (\"$packageId/$operation\") {{\n{presentations}        else -> null\n    }}\n    override suspend fun invoke(context: ExactModuleContext, packageId: String, operation: String, arguments: ByteArray, command: ExactCommand): ByteArray = when (packageId) {{\n{calls}        else -> error(\"Unknown local package\")\n    }}\n}}\n"))?;
+    }
+    if !starts.is_empty() {
+        // A module without `launch(app)` does not compile here.
+        write(dir, "launch.kt", format!("package exact.android.app\n\nimport android.app.Application\nimport java.util.function.Consumer\n\nclass GeneratedLaunch : Consumer<Application> {{\n    override fun accept(app: Application) {{\n{starts}    }}\n}}\n"))?;
     }
     if has_local && views.is_empty() && calls.is_empty() {
         return Err("no supported Android call or view for the selected local package".into());

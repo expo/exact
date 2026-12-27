@@ -38,6 +38,30 @@ pub(super) fn push_floats<const N: usize>(buf: &mut Vec<u8>, values: [f32; N]) {
     }
 }
 
+/// A platform look has round corners. Otherwise the sign of the first radius
+/// tells the canvas that a second set of radii follows, even for a square top left.
+pub(super) fn push_corners(
+    buf: &mut Vec<u8>,
+    paint: &exact_scene::Paint,
+    mut corners: [f32; 4],
+    across: [f32; 4],
+) {
+    let down = [
+        paint.top_left_y,
+        paint.top_right_y,
+        paint.bottom_right_y,
+        paint.bottom_left_y,
+    ];
+    let ellipses = corners == across && down != across;
+    if ellipses {
+        corners[0] = -corners[0];
+    }
+    push_floats(buf, corners);
+    if ellipses {
+        push_floats(buf, down);
+    }
+}
+
 pub(super) fn push_row_str<R>(buf: &mut Vec<u8>, row: Option<&(R, String)>) {
     push_str(buf, row.map_or("", |(_, s)| s.as_str()));
 }

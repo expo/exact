@@ -56,6 +56,7 @@ exact-plan-observe = { path = "../../plan/observe", optional = true }
 exact-vector = { path = "../../vector", optional = true }
 exact-scene = { path = "../../scene" }
 exact-schema = { path = "../../kernel/schema" }
+exact-stdlib = { path = "../../engine/stdlib", optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 unicode-segmentation = { version = "1.14", optional = true }
@@ -180,6 +181,8 @@ toggles = ["exact-core-engine/painted-range"]
 contrast = []
 # What the page does not paint stays clear, for a window over the desktop (LLP 1271.005 D9).
 clear-ground = []
+# A frame records where it was drawn on, for a painter that uses its memory again.
+drawn-tiles = []
 # Frames that another Rust program draws into its own picture (LLP 1231 D2).
 frames = ["clear-ground", "smooth-pictures", "dep:pango", "dep:pangocairo", "exact-core-engine/painted-motion"]
 reorder-steps = []
@@ -218,7 +221,7 @@ facts = ["exact-linux-api/facts"]
 queries = ["facts", "dep:exact-engine-carrier", "exact-linux-api/queries"]
 wall-clock = ["desktop", "facts", "dep:exact-origin-state", "dep:getrandom", "exact-linux-api/wall-clock"]
 query-clock = ["wall-clock", "queries", "exact-linux-api/query-clock"]
-commands = ["context-menus", "exact-linux-api/commands", "exact-linux-api/local-photos", "dep:tempfile", "dep:exact-markdown", "exact-core-engine/contact-input", "exact-core-engine/color-wells"]
+commands = ["context-menus", "dep:exact-stdlib", "exact-linux-api/commands", "exact-linux-api/local-photos", "dep:tempfile", "dep:exact-markdown", "exact-core-engine/contact-input", "exact-core-engine/color-wells"]
 showcase = ["desktop", "dep:exact-core", "dep:exact-sdui-host", "dep:exact-sdui-server", "dep:exact-sdui-wire"]
 region-provider = ["showcase", "dep:sha2", "dep:serde_json"]
 drag-source = ["exact-core-engine/typed-drag"]
@@ -252,7 +255,7 @@ loopback = ["dep:ureq"]
 # The read carrier without a desktop presenter (LLP 1197 D1).
 web-reads = ["http-tls", "dep:exact-linux-api"]
 # The streams that `event_streams` declares (LLP 1016.000 D11).
-event-streams = ["http-tls", "dep:exact-linux-api", "exact-linux-api/event-streams", "exact-core-engine/event-streams"]
+event-streams = ["http-tls", "dep:exact-linux-api", "exact-linux-api/event-streams", "exact-core-engine/event-streams", "exact-engine-origin?/event-streams"]
 # Those that open a WebSocket (LLP 1016.000 D14).
 socket-streams = ["event-streams", "exact-linux-api/socket-streams", "exact-core-engine/socket-streams", "dep:base64", "dep:ring", "dep:rustls", "dep:rustls-platform-verifier"]
 # Writes and sample rows over storage that the host supplies.

@@ -448,7 +448,7 @@ pub unsafe extern "system" fn JNI_OnLoad(vm: *mut RawJavaVm, _: *mut c_void) -> 
         .into_iter()
         .find(|path| path.is_file())
     {
-        fs::copy(&src, out_dir.join("Cargo.lock"))
+        exact_surface_build::refresh_lock(&src, out_dir)
             .map_err(|e| format!("copy {} -> Cargo.lock: {e}", src.display()))?;
     }
 

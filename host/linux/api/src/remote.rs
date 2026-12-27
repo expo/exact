@@ -1,5 +1,6 @@
 //! The addresses a Linux app may open or read, and the requests its plan may declare.
 use super::{
+    clock,
     streams::{declared_url, sends_headers, socket_message},
     App, Provider,
 };
@@ -64,6 +65,9 @@ pub(crate) fn window_sources(
             if !provider.data_commands() && !plan.split_source(source.name) {
                 return Err("Linux window facts require a window presenter".into());
             }
+            ids.insert(id);
+        }
+        if name == "exactTime" && clock(app, plan) {
             ids.insert(id);
         }
         if name == "exactSurface" && app.surfaces.is_some() {

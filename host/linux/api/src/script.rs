@@ -50,7 +50,7 @@ pub(super) fn validate(
         || app.regions.is_some()
         || app.binding.is_some()
         || app.images.remote()
-        || !p.fetches.is_empty()
+        || !streams::only(app, p)
         || !exact_core_plan::has_app_sources(p)
         || p.sources.iter().any(|s| {
             let name = p.str(s.name);
