@@ -17,11 +17,10 @@ private func boxEdgeFace(_ view: some UIView) -> UIView { view }
   let target = boxEdgeFace(view)
   let face = target.layer
   let nested = layer.superlayer === face
-  let effect: ExactSceneEffect? = host.snapshot?.row(node.node, .effect)
   // An inset content clip would cut off the border.
   let inside =
     target !== view
-    || (drop || (drawnAlpha(node, effect) < 1 && host.snapshot?.firstChild(node.node) != nil))
+    || (drop || (drawnAlpha(node, on: host) < 1 && host.snapshot?.firstChild(node.node) != nil))
       && (face.mask == nil
         || (paint.top == 0 && paint.right == 0 && paint.bottom == 0 && paint.left == 0))
   if inside != nested {
@@ -82,6 +81,4 @@ func faceLayer(_ layers: [CALayer]) -> CALayer? {
 }
 
 private func castsDropShadow<T>(_: T, _: UInt32) -> Bool { false }
-private func drawnAlpha<T>(_: T, _ effect: ExactSceneEffect?) -> CGFloat {
-  CGFloat(effect?.opacity ?? 1)
-}
+private func drawnAlpha<T>(_: T, on _: SessionView) -> CGFloat { 1 }
