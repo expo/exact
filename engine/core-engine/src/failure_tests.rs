@@ -865,10 +865,14 @@ fn props_only(mut plan: Plan) -> Plan {
     Plan::decode(&plan.encode()).unwrap()
 }
 
-/// An input that nobody listens to does nothing, as on the web. A development app ends when a
-/// turn is refused.
+/// An input that nobody listens to does nothing in an app, as on the web: a development app ends
+/// when a turn is refused. A session without a host refuses it.
 #[test]
-fn an_input_without_a_handler_is_dropped() {
+fn only_a_hostless_session_refuses_an_input_without_a_handler() {
+    let verdict = match cfg!(exact_native) {
+        true => Verdict::Dropped,
+        false => Verdict::CommitRefused,
+    };
     let source = r#"component App:
   view:
     main:
@@ -882,7 +886,7 @@ fn an_input_without_a_handler_is_dropped() {
     let text = "hi".into();
     for event in [Event::Press { node: button }, Event::Text { node, text }] {
         assert_eq!(host.engine.post(event), Verdict::Queued);
-        assert_eq!(host.engine.run(), Verdict::Dropped);
+        assert_eq!(host.engine.run(), verdict);
     }
     // The record still says why, for `exact press`.
     assert_eq!(host.engine.log.refused.len(), 2);
