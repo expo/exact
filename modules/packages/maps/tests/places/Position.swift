@@ -3,8 +3,12 @@ import XCTest
 final class Observe: XCTestCase {
   func testPosition() {
     let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    XCUIDevice.shared.appearance = .light
     app.launch()
-    defer { app.terminate() }
+    defer {
+      app.terminate()
+      XCUIDevice.shared.appearance = .light
+    }
     let dot = app.descendants(matching: .any).matching(
       NSPredicate(format: "label ==[c] 'My location'")
     ).firstMatch
@@ -50,5 +54,15 @@ final class Observe: XCTestCase {
     waitForCone("the cone does not point east") { $0 > $1 + 20 }
     app.buttons["Face north"].tap()
     waitForCone("the cone does not point north") { $1 > $0 + 20 }
+
+    // The accuracy circle, against the map outside it.
+    func waitForCircle(_ message: String, _ ready: @escaping (CGFloat) -> Bool) {
+      let tinted = NSPredicate { _, _ in ready(blue(0, 18) - blue(0, 44)) }
+      let wait = XCTNSPredicateExpectation(predicate: tinted, object: nil)
+      XCTAssertEqual(XCTWaiter().wait(for: [wait], timeout: 20), .completed, message)
+    }
+    waitForCircle("the circle is not blue") { $0 > 10 }
+    XCUIDevice.shared.appearance = .dark
+    waitForCircle("the circle keeps the light accent") { $0 < -10 }
   }
 }

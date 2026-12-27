@@ -41,17 +41,21 @@ import MapKit
     try FileManager.default.createDirectory(at: assets, withIntermediateDirectories: true)
     try Data(contentsOf: tests.appendingPathComponent("places/assets/places.geojson"))
       .write(to: assets.appendingPathComponent("places.geojson"))
+    try Data(contentsOf: tests.appendingPathComponent("places/assets/cafe.png"))
+      .write(to: assets.appendingPathComponent("cafe.png"))
     let line = MapPolyline(
       id: "metro", coordinates: [center, MapCenter(latitude: 37.79, longitude: -122.4)],
       color: "#d42e12", width: 6, zIndex: 1)
     let marker = MapMarker(id: "flat", coordinate: center, label: "$249")
+    let picture = MapMarker(
+      id: "cafe", coordinate: center, label: "Café", image: "assets/cafe.png")
     func locate(_ longitude: Double, _ radius: Double?, _ heading: Double?) throws {
       let user = MapUser(
         center: .init(latitude: 37.78, longitude: longitude), accuracy: radius, heading: heading)
       try map.update(
         .init(
           center: center, zoom: 12, cameraPaddingBottom: nil, mapType: nil,
-          polylines: [line], polygons: nil, markers: [marker],
+          polylines: [line], polygons: nil, markers: [marker, picture],
           points: [MapPoints(src: "assets/places.geojson")], users: [user]))
     }
     try locate(-122.42, 400, 90)
@@ -84,7 +88,17 @@ import MapKit
     wait { shown("7") != nil && shown("$249") != nil }
     let dot = shown(name)!
     precondition(shown("7")!.zPriority.rawValue < dot.zPriority.rawValue)
-    precondition(dot.zPriority.rawValue < shown("$249")!.zPriority.rawValue)
+    for name in ["$249", "Café"] {
+      precondition(dot.zPriority.rawValue < shown(name)!.zPriority.rawValue, name)
+    }
+    // The accent of a Mac can be the same in both appearances. The circle has to read it again.
+    let tint = camera.renderer(for: circle) as! MKCircleRenderer
+    let disk = dot.layer!.sublayers![1] as! CAShapeLayer
+    window.appearance = NSAppearance(named: .aqua)
+    tint.fillColor = .red
+    window.appearance = NSAppearance(named: .darkAqua)
+    wait { tint.fillColor?.withAlphaComponent(1).cgColor == disk.fillColor }
+    precondition(tint.fillColor?.alphaComponent == 0.15)
     for (heading, x, y) in [(90.0, 1.0, 0.0), (0, 0, 1), (180, 0, -1), (270, -1, 0), (360, 0, 1)] {
       try locate(-122.42, 400, heading)
       let cone = cone()!

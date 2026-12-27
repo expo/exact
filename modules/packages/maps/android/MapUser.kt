@@ -6,7 +6,9 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.RadialGradient
 import android.graphics.RectF
+import android.graphics.Shader
 import android.os.Build
 import android.view.Gravity
 import android.view.View
@@ -77,12 +79,19 @@ private data class Position(val at: Place, val radius: Double, val heading: Doub
 private fun JSONObject.number(name: String) = if (has(name)) optDouble(name) else null
 
 private class People(val source: GeoJsonSource) {
-    val area = FillLayer("$PEOPLE-area", PEOPLE).apply { setProperties(fillOpacity(0.15f)) }
+    val area = FillLayer("$PEOPLE-area", PEOPLE).apply {
+        setFilter(Expression.neq(Expression.geometryType(), Expression.literal("Point")))
+        setProperties(fillOpacity(0.15f))
+    }
     val cone = SymbolLayer(CONE, PEOPLE).apply {
         setFilter(Expression.has("heading"))
-        setProperties(iconImage(CONE), iconRotate(Expression.get("heading")), iconAllowOverlap(true), iconIgnorePlacement(true))
+        setProperties(
+            iconImage(CONE), iconRotate(Expression.get("heading")), iconRotationAlignment("map"), iconAllowOverlap(true),
+            iconIgnorePlacement(true),
+        )
     }
     val dot = CircleLayer(PEOPLE, PEOPLE).apply {
+        setFilter(Expression.eq(Expression.geometryType(), Expression.literal("Point")))
         setProperties(circleRadius(7f), circleStrokeColor(Color.WHITE), circleStrokeWidth(3f))
     }
     val layers = listOf(area, cone, dot)
@@ -114,6 +123,7 @@ internal class MapSurface(context: Context, events: ExactNativeEvents) : MapCont
         return {
             positions = next
             rest()
+            follow()
         }
     }
 
@@ -145,19 +155,18 @@ internal class MapSurface(context: Context, events: ExactNativeEvents) : MapCont
             style.removeLayer(layer)
             style.addLayer(layer)
         }
+    }
+
+    // Style layers have no accessibility nodes. Give TalkBack a target at each dot, also without a style.
+    private fun follow() {
         while (labels.size > positions.size) view.removeView(labels.removeAt(labels.lastIndex))
+        val projection = map?.projection ?: return
         while (labels.size < positions.size) {
             val size = (40 * density).toInt()
             val label = View(context).apply { contentDescription = "My location" }
             view.addView(label, 1, FrameLayout.LayoutParams(size, size, Gravity.LEFT or Gravity.TOP))
             labels += label
         }
-        placeLabels()
-    }
-
-    // Style layers have no accessibility nodes. Give TalkBack a target at each dot.
-    private fun placeLabels() {
-        val projection = map?.projection ?: return
         labels.forEachIndexed { index, label ->
             val point = projection.toScreenLocation(positions[index].at.point)
             label.translationX = point.x - 20 * density
@@ -167,7 +176,7 @@ internal class MapSurface(context: Context, events: ExactNativeEvents) : MapCont
 
     override fun moved() {
         super.moved()
-        placeLabels()
+        follow()
     }
 
     private fun paint(style: Style) {
@@ -184,7 +193,9 @@ internal class MapSurface(context: Context, events: ExactNativeEvents) : MapCont
         val size = (72 * density).toInt()
         val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         bitmap.density = context.resources.displayMetrics.densityDpi
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = (accent and 0xffffff) or 0x60000000 }
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(size / 2f, size / 2f, size / 2f, accent, accent and 0xffffff, Shader.TileMode.CLAMP)
+        }
         Canvas(bitmap).drawArc(RectF(0f, 0f, size.toFloat(), size.toFloat()), 240f, 60f, true, paint)
         style.addImage(CONE, bitmap)
     }

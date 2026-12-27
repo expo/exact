@@ -805,7 +805,7 @@ fn map_user_moves_independently() {
             ),
             (
                 "MapUser.kt",
-                "iconRotate(Expression.get(\"heading\")), ",
+                "iconRotate(Expression.get(\"heading\")),",
                 "",
                 "the cone does not turn",
             ),
@@ -820,6 +820,36 @@ fn map_user_moves_independently() {
                 "setFilter(Expression.has(\"heading\"))",
                 "",
                 "a position without a heading has a cone",
+            ),
+            (
+                "MapUser.kt",
+                "iconRotationAlignment(\"map\"), ",
+                "",
+                "the cone does not turn with the map",
+            ),
+            (
+                "MapUser.kt",
+                "setFilter(Expression.neq(Expression.geometryType(), Expression.literal(\"Point\")))",
+                "",
+                "the area takes the dot",
+            ),
+            (
+                "MapUser.kt",
+                "setFilter(Expression.eq(Expression.geometryType(), Expression.literal(\"Point\")))",
+                "",
+                "the circle is a ring of dots",
+            ),
+            (
+                "MapUser.kt",
+                "accent and 0xffffff, ",
+                "accent, ",
+                "the cone does not fade",
+            ),
+            (
+                "MapUser.kt",
+                "while (labels.size > positions.size)",
+                "while (map?.style != null && labels.size > positions.size)",
+                "IndexOutOfBoundsException",
             ),
             (
                 "MapUser.kt",

@@ -391,7 +391,7 @@ pub fn projected(level: Level) -> ModuleSchema {
                     max_len: None,
                 }),
             },
-            "Positions to draw on the web.",
+            "Positions to draw.",
         ));
     }
     schema

@@ -1,4 +1,18 @@
+import ExactAppModules
 import MapKit
+
+/// The accent color of a view in its present appearance.
+@MainActor private func accent(of view: ExactNativeView) -> Paint {
+  #if os(macOS)
+    var color = CGColor.clear
+    view.effectiveAppearance.performAsCurrentDrawingAppearance {
+      color = NSColor.controlAccentColor.cgColor
+    }
+    return NSColor(cgColor: color)!
+  #else
+    return view.tintColor.resolvedColor(with: view.traitCollection)
+  #endif
+}
 
 private final class Position: MKPointAnnotation {
   var heading: Double?
@@ -57,13 +71,7 @@ private final class Dot: MKAnnotationView {
   }
 
   private func paint() {
-    #if os(macOS)
-      effectiveAppearance.performAsCurrentDrawingAppearance {
-        disk.fillColor = NSColor.controlAccentColor.cgColor
-      }
-    #else
-      disk.fillColor = tintColor.resolvedColor(with: traitCollection).cgColor
-    #endif
+    disk.fillColor = accent(of: self).cgColor
     cone.fillColor = disk.fillColor
   }
 
@@ -166,13 +174,34 @@ final class MapSurface: MapContent {
       return super.mapView(mapView, rendererFor: overlay)
     }
     let renderer = MKCircleRenderer(circle: circle)
-    #if os(macOS)
-      renderer.fillColor = NSColor.controlAccentColor.withAlphaComponent(0.15)
-    #else
-      renderer.fillColor = map.tintColor.withAlphaComponent(0.15)
-    #endif
+    renderer.fillColor = accent(of: self).withAlphaComponent(0.15)
     return renderer
   }
+
+  private func paint() {
+    for case let circle? in dots.map(\.circle) {
+      guard let renderer = map.renderer(for: circle) as? MKCircleRenderer else { continue }
+      renderer.fillColor = accent(of: self).withAlphaComponent(0.15)
+      renderer.setNeedsDisplay()
+    }
+  }
+
+  #if os(macOS)
+    override func viewDidChangeEffectiveAppearance() {
+      super.viewDidChangeEffectiveAppearance()
+      paint()
+    }
+  #else
+    override func traitCollectionDidChange(_ previous: UITraitCollection?) {
+      super.traitCollectionDidChange(previous)
+      if traitCollection.hasDifferentColorAppearance(comparedTo: previous) { paint() }
+    }
+
+    override func tintColorDidChange() {
+      super.tintColorDidChange()
+      paint()
+    }
+  #endif
 
   override func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView?
   {

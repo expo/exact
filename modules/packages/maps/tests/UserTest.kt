@@ -12,6 +12,8 @@ import exact.android.ExactNativeEvents
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.expressions.Expression
+import org.maplibre.android.style.layers.CircleLayer
+import org.maplibre.android.style.layers.FillLayer
 import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.geojson.Point
@@ -65,6 +67,13 @@ fun main() {
     check(cone.properties["icon-image"] == "exact-heading") { "the position has no cone" }
     check(cone.properties["icon-rotate"].toString() == Expression.get("heading").toString()) { "the cone does not turn" }
     check(cone.shows.toString() == Expression.has("heading").toString()) { "a position without a heading has a cone" }
+    check(cone.properties["icon-rotation-alignment"] == "map") { "the cone does not turn with the map" }
+    // A circle layer draws a dot at each corner of a polygon that it gets.
+    val kind = Expression.geometryType()
+    val area = style.layers.filterIsInstance<FillLayer>().single()
+    check(area.shows.toString() == Expression.neq(kind, Expression.literal("Point")).toString()) { "the area takes the dot" }
+    val disk = style.layers.filterIsInstance<CircleLayer>().single()
+    check(disk.shows.toString() == Expression.eq(kind, Expression.literal("Point")).toString()) { "the circle is a ring of dots" }
     for (degrees in listOf(0, 90)) {
         map.setProps(position(-122.40, ""","accuracy":400,"heading":$degrees"""))
         check(source.features.last().getNumberProperty("heading").toInt() == degrees)
@@ -102,7 +111,8 @@ fun main() {
     map.setColors(true, null)
     check(dotColor() != light) { "the dot ignores the dark scheme" }
     map.setColors(false, 0xFF336699.toInt())
-    check(dotColor() !in listOf(light, "") && style.images.getValue("exact-heading").ink == 0x60336699) { "the dot ignores the accent of the page" }
+    check(dotColor() !in listOf(light, "") && style.images.getValue("exact-heading").fade?.center == 0xFF336699.toInt()) { "the dot ignores the accent of the page" }
+    check(style.images.getValue("exact-heading").run { fade?.edge == 0x336699 && fade?.radius == width / 2f }) { "the cone does not fade" }
     // The points of a file and a later line stay below the position. An update of the same order moves no layer.
     AssetManager.texts["app_assets/places.geojson"] = """{"type":"FeatureCollection","features":[]}"""
     val points = position(-122.42) + ("points" to """[{"src":"assets/places.geojson"}]""")
@@ -127,6 +137,16 @@ fun main() {
     check(next.layers.size == 3 && next.images.size == 1)
     map.setProps(camera)
     check(next.layers.isEmpty() && next.sources.isEmpty() && label !in frame.children)
+    // The library can lose its style, and the camera still moves.
+    fun labels() = frame.children.filter { it.contentDescription == "My location" }
+    val two = """[${listOf(-122.42, -122.41).joinToString { """{"center":{"latitude":37.78,"longitude":$it}}""" }}]"""
+    map.setProps(camera + ("users" to two))
+    check(labels().size == 2)
+    library.map.style = null
+    map.setProps(position(-122.41))
+    val before = labels().first().translationX
+    library.map.pan(37.78, -122.40, 12.0)
+    check(labels().single().translationX < before) { "a label stayed without a style" }
     map.destroy()
     check(context.callbacks.isEmpty())
     println("passed")

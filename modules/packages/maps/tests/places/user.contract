@@ -15,7 +15,7 @@ component App:
   action east:
     here = MapCenter(latitude=37.78, longitude=-122.40)
   view:
-    column padding-top="env(safe-area-inset-top)":
+    column padding-top="env(safe-area-inset-top)" accent-color="light-dark(#0a7aff, #d42e12)":
       map center=center zoom=zoom width="100%" height=320 onregionchange=moved:
         map-user center=here accuracy=400 heading=heading
       button "Move east" press=east
