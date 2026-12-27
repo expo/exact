@@ -44,7 +44,7 @@ component App
   view
     main width="100%" height="100%"
       for e in stack(nav) key=e.id
-        column navigationKey=`${{e.id}}` width="100%" height=180 testId="owner"
+        column navigationKey=`${{e.id}}` width="100%" height="100%" testId="owner"
           scroll {size} testId="list" {padding}
             {body}
 "#

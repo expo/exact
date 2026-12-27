@@ -165,13 +165,13 @@ than the beta still needs that reason answered.
 
 - **`@exact/translation`** (LLP 1172.008.000 §3.7, owner waiver 2026-12-23). Sentence cards can read language availability, request a download on a press and translate with installed languages on iOS and macOS 26 or later.
 
-- **`@exact/passkeys`** (LLP 1133.011, requested 2026-12-25). An app can register a passkey, sign in with it and derive a secret on iOS, macOS, Android 14 and the web. Conditional sign-in, security keys on Apple's systems, `largeBlob` and earlier Android stay out.
+- **`@exact/passkeys`** (LLP 1133.011, requested 2026-12-25). An app can register a passkey, sign in with it and derive a secret on iOS, macOS, Android 14 and the web. The owner waiver of 2026-12-23 covers reporting account name changes, preferring immediately available credentials and returning typed failure details. Conditional sign-in, security keys on Apple's systems, `largeBlob` and earlier Android stay out.
 
 - **`@exact/local-network`** (LLP 1133.036, the owner's standing waiver of 2026-12-23 for requested features). A companion app can find its device by the service that it announces on iOS, macOS, Android and Linux, and talk to it in plain HTTP from `app.ts`. On Linux the request comes from a module of the app. Announcing a service and Windows stay out.
 
 - **`@exact/dictionary`** (LLP 1172.008.000 §3.7, the owner's standing waiver of 2026-12-23 for requested features). Study cards can check for a definition and show it in the system dictionary on iOS and macOS. Android, the web, Linux and Windows stay out, because they have no system dictionary to open.
 
-- **`@exact/maps`** (LLP 1172.008.000 §3.6, owner waiver 2026-12-23). The places directory can set the camera, read settled bounds and draw routes and areas under tappable markers on iOS and macOS with MapKit, on Android with MapLibre Native and on the web with MapLibre GL JS. The Google Maps provider for Android stays out. Markers can show pictures of the app and give way to each other. The owner released clustered GeoJSON points on all four hosts. The owner released `map-user` on the web for a position, accuracy and heading supplied by the app. MapKit offers its map types. The owner also released bottom camera padding for MapKit, MapLibre Native and both web maps.
+- **`@exact/maps`** (LLP 1172.008.000 §3.6, owner waiver 2026-12-23). The places directory can set the camera, read settled bounds and draw routes and areas under tappable markers on iOS and macOS with MapKit, on Android with MapLibre Native and on the web with MapLibre GL JS. The Google Maps provider for Android stays out. Markers can show pictures of the app and give way to each other. The owner released clustered GeoJSON points on all four hosts. The owner released `map-user` on all four hosts for a position, accuracy and heading supplied by the app. MapKit offers its map types. The owner also released bottom camera padding for MapKit, MapLibre Native and both web maps.
 
 - **Workspace routes** (LLP 1172.011 §1, LLP 1212.002 D3). The panel
   granted a narrow beta waiver on 2026-12-19 pending owner ratification.

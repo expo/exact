@@ -964,6 +964,7 @@ fn grouped_row_lines_follow_the_label_and_card_lifetime() {
         "image-pipeline/SymbolVariant",
         "list-placement/GroupedTitle",
         "list-placement/ReadableLines",
+        "panes/SidebarCount",
     ]
     .map(|name| fs::read_to_string(repo_root().join(format!("apple/{name}.swift"))).unwrap())
     .concat();
