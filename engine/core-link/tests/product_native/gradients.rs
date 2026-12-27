@@ -220,6 +220,16 @@ fn layers_in_state_the_host_can_supply_are_linked_and_refused_like_any_other() {
 }
 
 #[test]
+fn android_clears_a_literal_none_without_linking_a_gradient() {
+    let plan =
+        contract::compile("component App:\n  view:\n    view background-image=none\n").unwrap();
+    assert!(!exact_core_link::plan_uses_gradient(&plan));
+    assert!(!exact_core_link::emit_android(&plan)
+        .unwrap()
+        .contains("LinearFill"));
+}
+
+#[test]
 fn android_and_ios_refuse_a_gradient_whose_values_they_cannot_list() {
     const OPEN: &str = "host.android.background-image";
     let links = exact_core_link::dynamic_images(StyleColumn::Web);
@@ -233,6 +243,8 @@ fn android_and_ios_refuse_a_gradient_whose_values_they_cannot_list() {
             false,
         ),
         ("`linear-gradient(${on ? \"red\" : \"blue\"}, blue)`", false),
+        (r#"(on ? "LINEAR" : "LINEAR")"#, true),
+        (r#"(on ? "RADIAL" : "RADIAL")"#, true),
         (r#"(pending(saved) ? "RADIAL" : "LINEAR")"#, true),
         (
             r#"(pending(saved) ? "linear-gradient(blue, red)" : "LINEAR")"#,
@@ -265,10 +277,10 @@ fn android_and_ios_refuse_a_gradient_whose_values_they_cannot_list() {
             "{value}: {:?}",
             report.missing
         );
-        assert_eq!(
-            exact_core_link::emit_android(&plan).is_ok(),
-            listed && !radial,
-            "{value}"
-        );
+        let android = exact_core_link::emit_android(&plan);
+        assert_eq!(android.is_ok(), listed && !radial, "{value}");
+        if let Ok(code) = android {
+            assert!(code.contains("LinearFill::linear("), "{value}");
+        }
     }
 }
