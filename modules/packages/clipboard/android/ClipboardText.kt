@@ -11,16 +11,19 @@ import android.os.Build
  */
 private const val MAX_CLIP_BYTES = 1_000_000
 
-/** Android 10 parcels UTF-16. Later versions use JNI's modified UTF-8, where NUL takes two bytes. */
+/**
+ * Android 10 parcels UTF-16. Later versions parcel what JNI's `GetStringUTFLength` counts: two bytes
+ * for NUL and four for a surrogate pair. A text from Rust has no surrogate without its partner.
+ */
 private fun sentBytes(text: CharSequence?): Int {
     if (text == null) return 0
     if (text.length > MAX_CLIP_BYTES) return MAX_CLIP_BYTES + 1
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return text.length * 2
     var bytes = 0
     for (c in text) {
-        bytes += when (c.code) {
-            in 1..127 -> 1
-            in 0..2047 -> 2
+        bytes += when {
+            c.code in 1..127 -> 1
+            c.code in 0..2047 || c.isSurrogate() -> 2
             else -> 3
         }
     }

@@ -87,13 +87,17 @@ fun main() {
     for ((api, fits) in listOf(36 to LIMIT, 29 to LIMIT / 2)) {
         Build.VERSION.SDK_INT = api
         text("a".repeat(fits)).getOrThrow()
+        text("😀".repeat(LIMIT / 4)).getOrThrow()
         text("kept").getOrThrow()
         val refused = listOf(
             text("a".repeat(fits + 1)),
             text("é".repeat(LIMIT / 2 + 1)),
+            text("😀".repeat(LIMIT / 4 + 1)),
             text("\u0000".repeat(1 shl 19)),
             html("a".repeat(fits / 2 + 1)),
             html("<b>a</b>", text = "a".repeat(fits)),
+            // The sanitizer has a limit of its own.
+            html("a".repeat((64 shl 20) + 1)),
         )
         for (answer in refused) {
             check(answer.exceptionOrNull() is TransactionTooLargeException) { "Android $api: $answer" }

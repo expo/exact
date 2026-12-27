@@ -635,6 +635,7 @@ Android limits the text and HTML together to 1,000,000 bytes per copy. On
 Android 10 each UTF-16 unit costs two bytes. Later versions can fit more
 ASCII text. If the copy is too large, the previous clip stays in place.
 A failed `writeHtml` reports `TooLarge` through `failure(copied)?.code`.
+In `app.ts`, read the `code` of the error that it throws.
 The `writeText` statement has no reply.
 
 #### Show Paste only when it can paste

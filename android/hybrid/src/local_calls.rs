@@ -25,20 +25,20 @@ pub(crate) struct LocalCalls {
 }
 
 fn unavailable() -> Reply {
-    failed(None)
+    Reply::Called(Err(failed(None)))
 }
 
 /// The app reads `code` from the failure, or `error` without one.
-fn failed(code: Option<&str>) -> Reply {
+fn failed(code: Option<&str>) -> CallFailure {
     let message = match code {
         Some("targetGone") => "View command target is gone",
         _ => "Android module operation failed",
     };
-    Reply::Called(Err(CallFailure::with_source_code(
+    CallFailure::with_source_code(
         CallFailureKind::Unavailable,
         message,
         code.map(str::to_owned),
-    )))
+    )
 }
 
 impl LocalCalls {
@@ -331,9 +331,9 @@ impl Session {
             self.pump_loader(now_ms);
             return verdict == Verdict::Accepted;
         }
-        let reply = bytes.map_or_else(failed, |b| Reply::Called(Ok(b)));
+        let result = bytes.map_err(failed);
         #[cfg(exact_app_http)]
-        if self.complete_app_http(id, &reply) {
+        if self.complete_app_http(id, &result) {
             return true;
         }
         #[cfg(feature = "ibex-carrier")]
@@ -341,11 +341,7 @@ impl Session {
             let Some((_, mut call)) = self.local_calls.scripts.remove(&script) else {
                 return false;
             };
-            let result = match reply {
-                Reply::Called(Ok(bytes)) => Ok(bytes),
-                _ => Err("Android module operation failed".to_owned()),
-            };
-            if call.complete(request, result).is_err() {
+            if call.complete_reply(request, result).is_err() {
                 unavailable()
             } else if let Some(reply) = self.local_calls.advance(script, &cap, call, 0) {
                 reply
@@ -353,8 +349,10 @@ impl Session {
                 return true;
             }
         } else {
-            reply
+            Reply::Called(result)
         };
+        #[cfg(not(feature = "ibex-carrier"))]
+        let reply = Reply::Called(result);
         let verdict = self.engine.deliver(&cap, reply);
         if self.local_calls.account_change == Some(id) {
             self.local_calls.account_change = None;
