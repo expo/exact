@@ -984,6 +984,16 @@ class ExactCanvasView(
         if (alphaSave >= 0) canvas.restoreToCount(alphaSave)
     }
 
+    /** Draws the elements inside [node] without the background and border of [node] itself. */
+    internal fun drawContents(canvas: Canvas, node: SceneNode) {
+        val all = Float.POSITIVE_INFINITY
+        drawChildren(
+            canvas, node.children, canCache = false, cacheDepth = 0,
+            clipLeftDp = -all, clipRightDp = all, clipTopDp = -all, clipBottomDp = all,
+            suppressVideoPunch = true, skipCovered = false,
+        )
+    }
+
     private fun drawChildren(
         canvas: Canvas,
         children: IntArray,

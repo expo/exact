@@ -154,6 +154,8 @@ pub struct Applied {
     pub audio: Option<Vec<Audio>>,
     /// The players that `fastSeek` moved, with the milliseconds.
     pub seeks: Vec<(u32, u32)>,
+    /// The canvases to save, each with its file and its clip.
+    pub captures: Vec<(u32, String, Option<[f32; 4]>)>,
     pub still: bool,
 }
 
@@ -306,6 +308,7 @@ impl Mirror {
                 #[cfg(all(exact_native, exact_audio))]
                 audio: None,
                 seeks: Vec::new(),
+                captures: Vec::new(),
                 still: false,
             };
         }
@@ -762,6 +765,17 @@ impl Mirror {
             assert!(count > 0, "the EXSK tail has a move");
             seeks.extend((0..count).map(|_| (r.u32(), r.u32())));
         }
+        let mut captures = Vec::new();
+        if bytes[r.at..].starts_with(b"PCXE") {
+            let _ = r.u32();
+            let count = r.u32();
+            assert!(count > 0, "the EXCP tail has a request");
+            for _ in 0..count {
+                let (node, path) = (r.u32(), r.string());
+                let clip = (r.u8() == 1).then(|| [(); 4].map(|()| r.f32()));
+                captures.push((node, path, clip));
+            }
+        }
         if r.at + 4 <= bytes.len()
             && u32::from_le_bytes(bytes[r.at..r.at + 4].try_into().unwrap()) == VECTOR_TAIL_MAGIC
         {
@@ -898,6 +912,7 @@ impl Mirror {
             #[cfg(all(exact_native, exact_audio))]
             audio,
             seeks,
+            captures,
             still,
         }
     }

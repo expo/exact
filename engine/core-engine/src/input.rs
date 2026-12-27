@@ -373,6 +373,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             #[cfg(any(not(exact_core_product), exact_video_picture))]
             E::PictureEnter | E::PictureLeave | E::PictureError => native_kind(kind),
+            // The file of a canvas can be ready after a dialog has covered it.
+            #[cfg(exact_canvas_capture)]
+            E::Capture => native_kind(kind),
             _ => None,
         };
         let id = self.displayed(target, |scene, t| {
@@ -865,6 +868,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         #[cfg(any(not(exact_core_product), exact_text_ranges))]
         if kind == NativeEvent::RangeCommit {
             return self.finish_range_commit(request, value, writes);
+        }
+        #[cfg(exact_canvas_capture)]
+        if kind == NativeEvent::Capture {
+            return self.finish_capture(target, value, writes);
         }
         let Some(event_kind) = native_kind(kind) else {
             return self.dispatch_native_size(target, request, value);

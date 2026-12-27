@@ -148,6 +148,9 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "alpha on a video requires --cfg exact_video_alpha"
     } else if !cfg!(exact_media_seek) && exact_core_plan::uses_media_seek(plan) {
         "fastSeek requires --cfg exact_media_seek"
+    } else if !(native && cfg!(exact_canvas_capture)) && exact_core_plan::uses_canvas_capture(plan)
+    {
+        "captureScreenshot requires --cfg exact_native --cfg exact_canvas_capture"
     } else if !cfg!(exact_motion_transaction) && exact_core_plan::uses_motion_transaction(plan) {
         "motion requires --cfg exact_motion_transaction"
     } else if !(native && cfg!(exact_select_control)) && link::plan_uses_select(plan) {

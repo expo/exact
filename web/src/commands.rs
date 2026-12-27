@@ -190,6 +190,12 @@ fn inert(event: EventKind, name: &str) -> bool {
 }
 
 fn unlowered(name: &str) -> String {
+    if name == "captureScreenshot" {
+        return format!(
+            "the web does not run {name}. {}",
+            crate::events::CANVAS_FILE
+        );
+    }
     format!(
         "browser Command {name} needs its declared web lowering; use a supported browser command"
     )

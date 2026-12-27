@@ -307,6 +307,7 @@ impl Session {
             exact_field_commands,
             exact_android_frames,
             exact_media_seek,
+            exact_canvas_capture,
             exact_motion_transaction
         ))]
         if !self.host_commands.is_empty() {

@@ -52,6 +52,7 @@ LayoutPanStubKt.class
 LinkRoleStubKt.class
 ListRevealsStubKt.class
 MaterialBackdropStubKt.class
+CanvasCaptureStubKt.class
 MediaSeekStubKt.class
 MotionPreferenceStubKt.class
 MotionTransactionStubKt.class

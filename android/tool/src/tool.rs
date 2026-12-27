@@ -16,6 +16,8 @@ macro_rules! reject_if {
 
 mod activity;
 mod build;
+mod canvas_capture;
+pub use canvas_capture::canvas_capture;
 mod delivery;
 mod game;
 #[cfg(test)]

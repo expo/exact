@@ -16,6 +16,11 @@ pub fn uses_media_seek(plan: &Plan) -> bool {
     any_command(plan, |name, _| name == "fastSeek")
 }
 
+/// Whether an action writes a file of what a canvas shows with `captureScreenshot`.
+pub fn uses_canvas_capture(plan: &Plan) -> bool {
+    any_command(plan, |name, _| name == "captureScreenshot")
+}
+
 /// Whether an action skips the transitions of its update with `motion(transition="none")`.
 pub fn uses_motion_transaction(plan: &Plan) -> bool {
     any_command(plan, |name, _| name == "motion")

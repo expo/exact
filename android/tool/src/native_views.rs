@@ -444,6 +444,8 @@ pub fn stage_hybrid(
     let routes = local::protocol_routes(app)?;
     let open_url = exact_core_link::android_open_url(plan, app, false)
         .map_err(|(key, message)| format!("{key}: {message}"))?;
+    let captures = crate::canvas_capture(plan, app)
+        .map_err(|refusal| format!("{}: {}", refusal.key, refusal.message))?;
     let orientation = crate::activity::orientation(app)?;
     let document = protocol::validate(plan, &routes)?;
     let has_local = packages.values().any(|id| id.starts_with("local/"));
@@ -453,7 +455,8 @@ pub fn stage_hybrid(
     // An app that calls nothing in its `app.ts` ships without the bytecode.
     let module = module.filter(|_| exact_core_plan::has_app_sources(plan));
     let plain_http = network::sends(module)?;
-    let needs_activity = orientation.is_some() || open_url.is_some() || folds || plain_http;
+    let needs_activity =
+        orientation.is_some() || open_url.is_some() || captures.is_some() || folds || plain_http;
     if !has_account && !has_views && !has_local && routes.is_empty() && !needs_activity && !tabs {
         return Ok((0, min_sdk));
     }
@@ -852,6 +855,15 @@ pub fn stage_hybrid(
         );
         fs::create_dir(dir.join("url")).map_err(|e| e.to_string())?;
         write(dir, "url/OpenUrlGrants.kt", &grants)?;
+    }
+    if let Some(folders) = captures {
+        let folders = kotlin_literals(&folders)?;
+        fs::create_dir(dir.join("capture")).map_err(|e| e.to_string())?;
+        write(
+            dir,
+            "capture/CaptureGrants.kt",
+            &format!("package exact.android\n\ninternal val captureGrants: List<String> = listOf({folders})\n"),
+        )?;
     }
     let mut manifest = protocol::stage(dir, manifest, &routes, document, pushes)?;
     if plain_http {

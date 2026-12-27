@@ -720,6 +720,7 @@ fn link_product<const EMIT: bool>(
                 && (plan_uses_element_scroll(p)
                     || leaves_app
                     || has("command.fastSeek")
+                    || has("command.captureScreenshot")
                     || has("command.motion"))
             || apple
                 && [

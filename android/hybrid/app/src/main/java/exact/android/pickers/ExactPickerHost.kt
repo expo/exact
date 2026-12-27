@@ -58,6 +58,12 @@ open class ExactPickerHost {
     }
 }
 
+internal fun ExactActivity.namePickers() {
+    if (!scene.followReader(this)) return
+    canvasView.invalidate()
+    dialogHost.invalidateCanvases()
+}
+
 /** Name the buttons again after the reader changes the language, or the 12 or 24 hour clock. */
 internal fun SceneState.followReader(context: Context): Boolean {
     val locale = Locale.getDefault()

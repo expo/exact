@@ -200,6 +200,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/tests/jvm/SplashExitTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/NativePressTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/url/Grants.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/capture/CaptureGrants.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/GeometryProjectionTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/MotionPositionsTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/StillUpdateTest.kt"));
@@ -300,6 +301,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     gestures.push(root.join("android/hybrid/tests/jvm/KeyframesTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/PhotoTimingTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/HoverLookTest.java"));
+    gestures.push(root.join("android/hybrid/tests/jvm/CanvasCaptureTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/WindowBarsTest.java"));
     let gesture_cp =
         std::env::join_paths([&full_classes, &android_jar, &shell_classes, &stdlib]).unwrap();
@@ -348,6 +350,14 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
             .arg("exact.android.AtomCanvasTest")
             .args(native_event_tags(["atom-press"]).map(|n| n.to_string())),
         "java AtomCanvasTest",
+    );
+    run_checked(
+        jdk.command("java")
+            .arg("-cp")
+            .arg(&gesture_run_cp)
+            .arg("exact.android.CanvasCaptureTest")
+            .args(native_event_tags(["capture"]).map(|n| n.to_string())),
+        "java CanvasCaptureTest",
     );
 
     #[cfg(all(exact_native, exact_android_placement))]
@@ -967,6 +977,11 @@ object PlainStubParityTest {
         assert!(!activity.contains("PlayerReportsStubKt."));
         assert_eq!(activity.contains("ExactAudioHostKt.seekAudio"), selected);
         assert!(!activity.contains("MediaSeekStubKt."));
+        assert_eq!(
+            activity.contains("CanvasCaptureKt.captureCanvases:"),
+            selected
+        );
+        assert!(!activity.contains("CanvasCaptureStubKt."));
         assert!(!activity.contains("PlaybackLevelStubKt."));
         assert_eq!(activity.contains("Method exchangeOrientation"), selected);
         assert!(!activity.contains("OrientationActivityStubKt."));
