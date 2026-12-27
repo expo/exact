@@ -496,6 +496,28 @@ struct ButtonFaceSizeMain {
       }
     }
 
+    for (mask, top, right, bottom, left) in [(15, 4, 12, 4, 12), (8, 0, 0, 0, 48)] {
+      let base = host.reportedBatches.last![0]
+      snap.faces[20] = ButtonFaceOverride(
+        style: 6, controlSize: 3, flags: UInt32(mask), insetTop: Float(top), insetRight: Float(right),
+        insetBottom: Float(bottom), insetLeft: Float(left), cornerStyle: 7)
+      host.controlFace(20)
+      check(host.flushButtonFaceSizes(), "missing padded circle")
+      let report = host.reportedBatches.last![0]
+      let side = base.3 + Float(max(left + right, top + bottom))
+      check(abs(report.2 + Float(left + right) - side) < 0.001
+        && abs(report.3 + Float(top + bottom) - side) < 0.001,
+        "padded circle expected \(side), got \(report)")
+      btn2.frame.size = CGSize(width: CGFloat(side), height: CGFloat(side))
+      btn2.layoutIfNeeded()
+      let center = btn2.imageView!.center
+      check(abs(center.x - btn2.bounds.midX) <= 1 && abs(center.y - btn2.bounds.midY) <= 1,
+        "padding moved the symbol to \(center)")
+      snap.faces[20] = ButtonFaceOverride(style: 6, controlSize: 3, cornerStyle: 7)
+      host.controlFace(20)
+      check(host.flushButtonFaceSizes(), "missing restored circle")
+    }
+
     // Case 10: a right-to-left button is the mirror of the same left-to-right one, and its
     // chevron points along the line.
     func look(_ rtl: Bool, _ align: UInt32) -> (title: CGRect, symbol: CGRect, right: Bool) {
@@ -683,7 +705,7 @@ func packedControlColour(_ light: UInt32, _ dark: UInt32) -> UIColor { .label }
 #[test]
 #[ignore = "runs production and seeded button face sizing probes on an owned ephemeral iOS simulator"]
 fn ios_button_face_sizing_and_w1_negative_controls() -> exact_apple_tool::Result<()> {
-    let sim = Simulator::fresh_named("i12311-button-face-size")?;
+    let sim = Simulator::fresh_named("button-face-size")?;
     let root = repo_root();
     let button_src = fs::read_to_string(root.join("apple/swift/Button.swift")).unwrap();
     let host_src = fs::read_to_string(root.join("apple/swift/ImageHost.swift")).unwrap();
@@ -723,6 +745,13 @@ fn ios_button_face_sizing_and_w1_negative_controls() -> exact_apple_tool::Result
     // Control: production Button.swift + ImageHost.swift must pass every invariant.
     let (ok, out) = run("control", &button_src, &host_src);
     assert!(ok, "production Button.swift failed:\n{out}");
+
+    let seed = button_src.replace("fit.width = side", "fit.width = side + 1");
+    let (ok, out) = run("seed_circle", &seed, &host_src);
+    assert!(
+        !ok && out.contains("circle size"),
+        "non-square circle: {out}"
+    );
 
     // W1 seed 1: dropping reportButtonFace from didMoveToWindow fails window-mount reporting.
     let mount_call = "if host.views[id] === self { host.reportButtonFace(id, self) }";

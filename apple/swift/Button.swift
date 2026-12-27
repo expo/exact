@@ -188,11 +188,16 @@ extension SessionView {
       var authoredX: CGFloat = 0
       var authoredY: CGFloat = 0
       if let face = sceneButtonFace(snapshot, id) {
-        if face.cornerStyle == 7 { fit.width = fit.height }
         if face.flags & 1 != 0 { authoredY += CGFloat(face.insetTop) }
         if face.flags & 2 != 0 { authoredX += CGFloat(face.insetRight) }
         if face.flags & 4 != 0 { authoredY += CGFloat(face.insetBottom) }
         if face.flags & 8 != 0 { authoredX += CGFloat(face.insetLeft) }
+        if face.cornerStyle == 7 {
+          // UIKit keeps its native insets. Layout adds the authored edges around the leaf.
+          let side = fit.height + max(authoredX, authoredY)
+          fit.width = side
+          fit.height = side
+        }
       }
       let scale = max(1, button.traitCollection.displayScale)
       let width = ceil(max(0, fit.width - authoredX) * scale - 1e-4) / scale

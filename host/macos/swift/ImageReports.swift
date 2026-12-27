@@ -85,8 +85,10 @@ private func macRightToLeft(_ symbol: NSImage) -> NSImage {
   // Keep the requested name even if AppKit has no glyph. A late clear
   // must never erase a newer symbol's measurement.
   var size = cell.image == nil ? .zero : cell.cellSize
-  if view.faceSpec.circle {
-    size.width = size.height
+  if let difference = view.faceSpec.circlePaddingDifference, cell.image != nil {
+    // Layout adds the padding on each axis. Reserve the difference on the shorter axis.
+    size.width = size.height + CGFloat(max(0, -difference))
+    size.height += CGFloat(max(0, difference))
     cell.bezelStyle = .circular
   } else if let image = cell.image, cell.bezelStyle == .flexiblePush {
     // AppKit sizes a symbol by its alignment rect. Keep the cell's padding

@@ -201,20 +201,21 @@ impl Lowerer<'_> {
             None
         };
         let children = spinner.as_deref().unwrap_or(children);
-        for a in attrs.iter().filter(|a| a.name == "-exact-corner-style") {
+        if let Some(a) = attrs.iter().rev().find(|a| a.name == "-exact-corner-style") {
             if literals(&a.value).is_some_and(|values| values.contains(&"circle")) {
-                if self
-                    .cx
-                    .named_host
-                    .is_some_and(|host| !matches!(host, "ios" | "macos"))
-                {
+                let unsupported = |host: &str| !matches!(host, "ios" | "macos");
+                if self.cx.named_host.map_or_else(
+                    || self.cx.targets.iter().any(|t| unsupported(&t.name)),
+                    unsupported,
+                ) {
                     return err(
                         "lower-button-style-attr",
                         r#"`-exact-corner-style="circle"` needs iOS or macOS. Omit `-exact-corner-style` on this host."#,
                         a.span,
                     );
                 }
-                if in_bar
+                if self.in_header
+                    || self.in_bottom_toolbar
                     || crate::controls::face_counts(self, children, false)?
                         .iter()
                         .any(|&face| face != (0, 1))

@@ -638,7 +638,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             let padding = computed_style
                 .as_deref()
                 .map(|style| crate::carried::padding(style, core.layout_driver(), row.id));
-            if let Some(face) = crate::carried::button_face_row(
+            if let Some(mut face) = crate::carried::button_face_row(
                 node,
                 carried_ref,
                 computed_style.as_deref(),
@@ -647,6 +647,14 @@ impl<const SELECT: u32> Sites<SELECT> {
                 paint.as_ref(),
                 symbol_after_text.unwrap_or(false),
             ) {
+                // A runtime corner style can reach a host or caption that cannot use a circle.
+                if face.corner_style == 7
+                    && (seen_text
+                        || symbol_after_text.is_none()
+                        || !(self.uikit || cfg!(exact_host_appkit)))
+                {
+                    face.corner_style = 5;
+                }
                 side(sides, face);
             }
         }
