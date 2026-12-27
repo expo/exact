@@ -176,6 +176,7 @@ pub(super) struct Frame {
     pub parts: HashMap<u32, exact_core_engine::ReorderPart>,
     /// The nodes in closed disclosures, each with the button that opens it.
     pub folded: HashMap<u32, u32>,
+    pub details: details::Details,
     pub blur: Option<crate::host::Editor>,
     pub aim: Vec<(u32, crate::host::Aimed)>,
 }
@@ -206,7 +207,7 @@ pub(super) struct Channels {
     #[cfg(feature = "event-streams")]
     pub streams: String,
     pub settings: Option<settings::Store>,
-    pub system: appearance::System,
+    pub seen: appearance::Seen,
     pub entry: LaunchUrl,
     #[cfg(feature = "commands")]
     pub commands: bool,
@@ -242,7 +243,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             streams: _,
         settings,
         entry: _,
-        mut system,
+        mut seen,
         input,
         events,
         frames,
@@ -257,12 +258,13 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
     let ticket = windows::Ticket::for_port(port.as_ref());
     let drain_on_close = drain_on_close || settings.is_some();
     let read_only = settings.is_some_and(|s| !s.writable());
-    let mut fills = false;
     let mut live = LiveRegions::default();
     #[cfg_attr(not(feature = "reader"), allow(unused_mut))]
     let mut images = images.into();
     #[cfg(feature = "reader")]
     let installed = reader::Documents::installed(host.surface().engine.plan(), &mut images.inputs);
+    #[cfg_attr(not(feature = "signed-live"), allow(unused_mut))]
+    let mut detailed = exact_core_plan::access_details(host.surface().engine.plan());
     let symbols = vector::symbols(&images.inputs)?;
     let mut cache = raster::Cache::new(images, input);
     let clock = move || origin.elapsed().as_secs_f64() * 1000.;
@@ -356,7 +358,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     ..Default::default()
                 }));
             }
-            host.follow_screen(fills)?;
+            host.follow_window(seen.facts())?;
             if let fill @ Some(_) = host.take_screen() {
                 let _ = frames.unbounded_send(Ok(Frame {
                     fill,
@@ -365,7 +367,6 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             }
             #[cfg(feature = "account")]
             {
-                let current = host.screen();
                 if screen.expired() {
                     // A retired screen may never paint. Its receipts and input cannot
                     // advance another engine, even if the scene starts at the same ids.
@@ -377,7 +378,12 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                         cache.revoke(host);
                         pickers = input::Pickers::default();
                     }
-                    queued.clear();
+                    // The window keeps its size, so the next screen needs the last one.
+                    for action in queued.drain(..) {
+                        if matches!(action, Action::Size(..)) {
+                            host.input(action)?;
+                        }
+                    }
                     resume_input = false;
                     previous = None;
                     hold = None;
@@ -391,15 +397,14 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                         return Ok(());
                     }
                 }
-                screen = current;
+                screen = host.screen();
                 if matches!(screen, account::Screen::Waiting) {
                     if draining {
                         break;
                     }
                     match account::wait(&events, &frames, host, clock()) {
                         Action::End => break,
-                        Action::Appearance(current) => system = current,
-                        Action::Screen(full) => fills = full,
+                        action @ (Action::Appearance(_) | Action::Screen(_)) => seen.hear(&action),
                         Action::Image(url, serial, image) => cache.finish(url, serial, image),
                         action @ (Action::Size(..) | Action::Retry(_)) => host.input(action)?,
                         _ => host.settle()?,
@@ -426,6 +431,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             if step != Step::None {
                 changed = true;
                 if step == Step::Replace {
+                    detailed = exact_core_plan::access_details(host.surface().engine.plan());
                     shown = None;
                     previous = None;
                     live = LiveRegions::default();
@@ -434,11 +440,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     edit = 0;
                 }
             }
-            let palette = appearance::resolve(host.surface().engine.app_scheme(), system);
+            let palette = appearance::resolve(host.surface().engine.app_scheme(), seen.system);
             let ground = if can_stage {
                 changed |= palette != displayed;
                 host.appearance(palette.dark, palette.system_accent)?;
-                host.reduce_motion(system.reduced)?;
                 host.picture(clock())?
             } else {
                 None
@@ -551,7 +556,13 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
                 let outcomes = cache.outcomes(scene, rows, &drawings);
                 #[cfg(feature = "tray")]
-                let status = icons.read(statuses, &surface.view, &photos, &drawings, system.dark);
+                let status = icons.read(
+                    statuses,
+                    &surface.view,
+                    &photos,
+                    &drawings,
+                    seen.system.dark,
+                );
                 let mut parts = HashMap::new();
                 if MOTION && interactions.reorder {
                     use exact_core_engine::ReorderPart::*;
@@ -589,6 +600,11 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 )?;
                 #[cfg(feature = "commands")]
                 let controls = pickers.stage(controls, active);
+                let mut controls = controls;
+                let details = match detailed {
+                    true => details::read(&surface, &mut controls),
+                    false => Default::default(),
+                };
                 #[cfg(feature = "transfers")]
                 transfers.remember_lifts(&controls);
                 if MOTION {
@@ -634,6 +650,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     drawn: Vec::new(),
                     parts,
                     folded: disclosure::folded(scene),
+                    details,
                     url: surface.engine.url(),
                     visits: [visits.page, active],
                     title: if read_only {
@@ -792,12 +809,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     }
                     continue;
                 }
-                Action::Appearance(current) => {
-                    system = current;
-                    continue;
-                }
-                Action::Screen(full) => {
-                    fills = full;
+                action @ (Action::Appearance(_) | Action::Screen(_)) => {
+                    seen.hear(&action);
                     continue;
                 }
                 Action::Presented(id) => {

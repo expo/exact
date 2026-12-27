@@ -3,7 +3,7 @@ use super::*;
 #[path = "../../../../vector/tests/dashes/desktop.rs"]
 mod desktop;
 
-fn open(source: &str) -> (crate::Host, Catalogue) {
+pub(in crate::desktop) fn open(source: &str) -> (crate::Host, Catalogue) {
     let plan = contract::compile(source).unwrap();
     let (drawings, refusals) =
         exact_vector::lower::lower_catalogue(&plan, None, exact_vector::Catalogue::Desktop);

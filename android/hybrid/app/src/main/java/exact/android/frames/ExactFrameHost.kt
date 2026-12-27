@@ -151,7 +151,7 @@ internal class ExactFrameHost(
     private inner class Mount(node: SceneNode, val page: FrameDocument) : FrameLayout(root.context) {
         private val idAtMount = node.id
         private val token = node.inputIdentity()
-        private val corners = Path()
+        private val corners = BoxPath()
         private val clip = Rect()
         private val radii = FloatArray(8) { Float.NaN }
         private val next = FloatArray(8)
@@ -364,18 +364,11 @@ internal class ExactFrameHost(
                 ((p.localClipBottomDp - n.borderTop) * d).roundToInt().coerceIn(0, h),
             )
             clipBounds = clip
-            fun corner(i: Int, r: Float, x: Float, y: Float) {
-                next[i] = (r - x).coerceAtLeast(0f) * d
-                next[i + 1] = (r - y).coerceAtLeast(0f) * d
-            }
-            corner(0, n.radiusTL, n.borderLeft, n.borderTop)
-            corner(2, n.radiusTR, n.borderRight, n.borderTop)
-            corner(4, n.radiusBR, n.borderRight, n.borderBottom)
-            corner(6, n.radiusBL, n.borderLeft, n.borderBottom)
+            n.radii(next, d)
+            insetRadii(next, n.shownWidth * d, n.shownHeight * d, n.borderTop * d, n.borderRight * d, n.borderBottom * d, n.borderLeft * d)
             if (radii.contentEquals(next)) return
             next.copyInto(radii)
-            corners.rewind()
-            corners.addRoundRect(0f, 0f, w.toFloat(), h.toFloat(), radii, Path.Direction.CW)
+            corners.setInnerBox(0f, 0f, w.toFloat(), h.toFloat(), radii)
             invalidate()
         }
 

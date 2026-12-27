@@ -194,6 +194,10 @@ async function open(engine, settings = {}) {
     refused: text => page.waitForFunction(t => document.querySelector('[data-testid=refused]').textContent === t, text),
     show: async (...codes) => page.evaluate(next => camera.show(next), await Promise.all(codes)),
     live: () => page.evaluate(() => camera.tracks.filter(track => track.readyState === 'live').length),
+    hide: hidden => page.evaluate(hidden => {
+      Object.defineProperty(document, 'hidden', {configurable: true, get: () => hidden});
+      document.dispatchEvent(new Event('visibilitychange'));
+    }, hidden),
     until: count => page.waitForFunction(n => camera.tracks.filter(track => track.readyState === 'live').length === n, count),
   };
 }
@@ -294,13 +298,9 @@ test.each(engines)('%s: a covered page stops its camera, and the list beside a d
 }, 60000);
 
 test.each(engines)('%s: the camera stops wherever nobody sees the view', async engine => {
-  const {page, press, live, until, errors} = await open(engine);
+  const {page, press, live, until, hide, errors} = await open(engine);
   await press('Scan');
   await until(1);
-  const hide = hidden => page.evaluate(hidden => {
-    Object.defineProperty(document, 'hidden', {configurable: true, get: () => hidden});
-    document.dispatchEvent(new Event('visibilitychange'));
-  }, hidden);
   const cover = on => page.evaluate(on => {
     document.querySelector('exact-barcode-scanner').parentElement.inert = on;
   }, on);
@@ -464,6 +464,51 @@ test('a detector of the browser that knows the formats needs no decoder', async 
   await show(code('Codabar', 'A12345B', 400, 260));
   await press('Kind');
   expect((await codes(4))[3]).toStartWith('codabar A12345B ');
+}, 60000);
+
+test.each(engines)('%s: a camera that was refused waits for the app to try again', async engine => {
+  const {page, press, refused, until, hide, errors} = await open(engine, {refuse: 'NotAllowedError'});
+  const asks = () => page.evaluate(() => camera.asks);
+  const denied = 'denied: Allow the camera for this page in the browser to scan a code.';
+  const leave = async () => {
+    await hide(true);
+    await hide(false);
+    await page.evaluate(() => scrollTo(0, 1500));
+    await pause(300);
+    await page.evaluate(() => scrollTo(0, 0));
+    await pause(300);
+  };
+  await press('Scan');
+  await refused(denied);
+  await leave();
+  expect(await asks()).toEqual(['environment']);
+  // Another camera is a new question, and so is a new start.
+  await press('Turn');
+  await page.waitForFunction(() => camera.asks.length === 2);
+  await leave();
+  expect(await asks()).toEqual(['environment', 'user']);
+  await page.evaluate(() => { camera.refuse = null; });
+  await press('Scan');
+  await press('Scan');
+  await until(1);
+  await hide(true);
+  await until(0);
+  await hide(false);
+  await until(1);
+  expect(await asks()).toEqual(['environment', 'user', 'user', 'user']);
+  // A start while the tab is hidden waits for the tab.
+  await page.evaluate(() => { camera.refuse = 'NotAllowedError'; });
+  await press('Turn');
+  await refused(denied);
+  await page.evaluate(() => { camera.refuse = null; });
+  await press('Scan');
+  await hide(true);
+  await press('Scan');
+  await pause(300);
+  expect(await asks()).toHaveLength(5);
+  await hide(false);
+  await until(1);
+  expect(errors).toEqual([]);
 }, 60000);
 
 test('a camera that cannot run gives a reason and a sentence to show', async () => {
