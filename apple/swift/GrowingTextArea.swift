@@ -55,17 +55,44 @@ class GrowingTextArea: SceneTextArea {
     }
   #endif
 
+  private var laidOutHeight: CGFloat?
+
+  private var textHeight: CGFloat {
+    sizeThatFits(CGSize(width: bounds.width, height: .greatestFiniteMagnitude)).height
+  }
+
+  fileprivate var changesLines: Bool {
+    guard let laidOutHeight, window != nil, markedTextRange == nil else { return false }
+    return abs(textHeight - laidOutHeight) > 1 / max(1, traitCollection.displayScale)
+  }
+
   override func layoutSubviews() {
     super.layoutSubviews()
     let hints: ExactSceneFieldHints? = textInputHost?.snapshot?.row(
       UInt32(clamping: tag), .fieldhints)
     // A non-scrolling UITextView can retain its old contentSize after an assignment.
-    let limit = CGSize(width: bounds.width, height: .greatestFiniteMagnitude)
+    laidOutHeight = hints?.content_sizing == 1 ? textHeight : nil
     let pixel = 1 / max(1, traitCollection.displayScale)
     let scroll =
-      hints?.content_sizing != 1 || needsDismissalPan(self)
-      || sizeThatFits(limit).height - bounds.height > pixel
+      needsDismissalPan(self) || (laidOutHeight.map { $0 - bounds.height > pixel } ?? true)
     if isScrollEnabled != scroll { isScrollEnabled = scroll }
     if !scroll && contentOffset != .zero { contentOffset = .zero }
+  }
+}
+
+extension SessionView {
+  func runFieldEdit(_ id: UInt32) {
+    // UIKit can commit the new line before a queued turn resizes its box.
+    guard postedRuns == 0, acknowledgement == nil, !publication.unapplied, !applyingRevision,
+      composingFields[id] == nil, let area = views[id] as? GrowingTextArea, area.changesLines
+    else { return runPosted(shown: true) }
+    guard UIView.areAnimationsEnabled, !UIAccessibility.isReduceMotionEnabled else {
+      return runPosted(shown: true, immediately: true)
+    }
+    UIViewPropertyAnimator(
+      duration: 0.25, controlPoint1: CGPoint(x: 0.2, y: 0.9), controlPoint2: CGPoint(x: 0.3, y: 1)
+    ) {
+      self.joining(true) { self.runPosted(shown: true, immediately: true) }
+    }.startAnimation()
   }
 }

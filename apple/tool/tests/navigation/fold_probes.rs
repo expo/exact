@@ -34,14 +34,10 @@ pub fn compile_applier_probe(
     let style = include_str!("../../../swift/Style.swift");
     let border = &style[style.find("  @MainActor func scrollBorder(").unwrap()..];
     let (border, _) = border.split_once("\n#endif").unwrap();
-    let viewport = include_str!("../../../swift/Viewport.swift");
-    let (_, joins) = viewport
-        .split_once("// A retained frame moves with")
-        .unwrap();
-    let (joins, _) = joins.split_once("\nextension SessionView").unwrap();
+    let joins = include_str!("../../../keyboard/LayoutAnimation.swift");
     fs::write(
         &links_path,
-        format!("{hooks}\n//{joins}\n{extents}\n{border}\n"),
+        format!("{hooks}\n{joins}\n{extents}\n{border}\n"),
     )
     .unwrap();
 
@@ -178,7 +174,7 @@ pub fn compile_applier_probe(
         ),
         (
             "animate_ordinary_placement",
-            "prevAnim && publishesLayout(self) && !whole",
+            "prevAnim && (publishesLayout(self) || joinsLayout) && !whole",
             "prevAnim && !whole",
             "an ordinary placement inherited a rotation",
         ),

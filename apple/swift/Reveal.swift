@@ -65,7 +65,9 @@ extension SessionView {
     let layer = scroll.layer
     let resize = layer.animationKeys()?.lazy
       .compactMap { layer.animation(forKey: $0) as? CABasicAnimation }
-      .last { $0.keyPath == "bounds.size" && $0.isAdditive && $0.fromValue as? CGSize != .zero }
+      .filter { $0.keyPath == "bounds.size" && $0.isAdditive && $0.fromValue as? CGSize != .zero }
+      // A reversal can leave both resizes running. A pending animation has no start time yet.
+      .max { $0.beginTime != 0 && ($1.beginTime == 0 || $0.beginTime < $1.beginTime) }
     guard let edge = resize?.fromValue as? CGSize, let shown = layer.presentation()?.bounds.size,
       let travel = resize?.copy() as? CABasicAnimation
     else {

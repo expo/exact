@@ -427,7 +427,7 @@ extension SessionView {
     var readoutRoutes = Set<UInt32>()
     captureFoldPaint(self, enabled: prevAnim && !whole)
     // A new, moved, or re-parented node has no starting frame to join.
-    let joins = prevAnim && publishesLayout(self) && !whole && !navChanged
+    let joins = prevAnim && (publishesLayout(self) || joinsLayout) && !whole && !navChanged
     var arriving = Set<UInt32>()
     if joins {
       var pending = movedChildren + replaced.flatMap { snapshot.children($0) }

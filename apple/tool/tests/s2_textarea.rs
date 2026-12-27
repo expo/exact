@@ -333,6 +333,13 @@ fn seeded_sources(
         "removing dismissal must restore a fitting composer",
     );
     seed(
+        "queued-line",
+        "GrowingTextArea.swift",
+        "guard postedRuns == 0,",
+        "guard !$active, postedRuns == 0,",
+        "line change waited for a queued turn",
+    );
+    seed(
         "restyled",
         "GrowingTextArea.swift",
         "guard markedTextRange == nil else { return }",
@@ -597,6 +604,10 @@ fn search_events(dir: &Path) -> PathBuf {
         section(
             "@MainActor\nfunc searchFieldOwner",
             "// Moving the navigation controller",
+        ),
+        section(
+            "@inline(__always) private func watchSuggestions",
+            "@MainActor func completeSearchSuggestion",
         ),
         HEADER_SELECTION,
         include_str!("s2_textarea/InputSelection.swift"),
