@@ -81,7 +81,6 @@ open class ExactActivity : CaptureActivity() {
     internal lateinit var dialogHost: ExactDialogHost
     private lateinit var measurer: TextMeasurer
     private lateinit var fonts: ExactFontRegistry
-    internal val surfaceFonts: ExactFontRegistry get() = fonts
     private lateinit var images: ImageStore
     internal val scene = SceneState()
     internal val externalLink = ExactExternalLink()

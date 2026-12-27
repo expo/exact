@@ -27,8 +27,7 @@ internal object SurfaceNative {
 }
 
 /** One surface's frame thread owns its paints. The grid has already scaled the em to pixels. */
-internal class SurfaceGlyphs(activity: ExactActivity) : ExactAppSurface.Glyphs {
-    private val registry = activity.surfaceFonts
+internal class SurfaceGlyphs(private val registry: ExactFontRegistry) : ExactAppSurface.Glyphs {
     private data class Face(val name: String, val weight: Int, val italic: Boolean)
     private val faces = LruCache<Face, Typeface>(16)
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
