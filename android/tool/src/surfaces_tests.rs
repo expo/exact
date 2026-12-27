@@ -174,9 +174,8 @@ fn a_package_holds_the_reader_and_the_rows_of_streams_or_neither() {
     let none = HashSet::new();
     jni::streams(true, &dex, &calls.concat()).unwrap();
     jni::streams(false, &none, "").unwrap();
-    let why = |required, dex, calls: &[String]| {
-        jni::streams(required, dex, &calls.concat()).unwrap_err()
-    };
+    let why =
+        |required, dex, calls: &[String]| jni::streams(required, dex, &calls.concat()).unwrap_err();
     assert!(why(true, &none, &calls).starts_with("add DEX"));
     assert!(why(false, &dex, &[]).starts_with("remove DEX"));
     assert!(why(false, &none, &calls[1..2]).contains("remove JNI export"));
