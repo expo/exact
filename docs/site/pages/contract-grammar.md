@@ -1785,7 +1785,7 @@ On macOS, `blur` and `focusout` supply the next control’s ID in `relatedTarget
 | `keyup` | The same | `key: string` | `KeyboardEvent` | All but Windows |
 | `keycapture` | The same | `key: string` | `KeyboardEvent` | All but Windows |
 
-Android sends `keydown` and `keycapture` only from a focused `canvas` or `view` with `tabindex` and `keydown`, and does not send `keyup`. Linux sends only `keydown`, and only [in an app with a `canvas` drawer](interactions.md#keyboard). On Windows, a text field [keeps the keys that it uses](interactions.md#keyboard).
+Android sends them only from a focused text field, `canvas` or `view` with `tabindex`, and [needs an action on that element or a `keycapture` around the field](interactions.md#keyboard). Linux sends only `keydown`, and only [in an app with a `canvas` drawer](interactions.md#keyboard). On Windows, a text field [keeps the keys that it uses](interactions.md#keyboard).
 
 `keydown` goes from the focused element out to the root. `keycapture` goes the other way, before it. Linux accepts these events on fields and on `main`, not on a `view` with `tabindex`.
 
@@ -1912,7 +1912,7 @@ To put text on the clipboard at another time, call `copyText` from any action.
 | `toggle` | A `details` with `open` | | `ToggleEvent` | All five, Windows |
 | `toggle` | An `input type="search"` in a [route's `header`](navigation.md#put-controls-beside-the-search-field) | | `ToggleEvent` | iOS |
 | `toggle` | A row or card [with `delete`](interactions.md#know-when-a-row-shows-delete) | | `ToggleEvent` | iOS, Android, macOS |
-| `toggle` | A `scroll` with `swipeLeading` or `swipeTrailing` actions | | `ToggleEvent` | iOS, macOS |
+| `toggle` | A `scroll` with `swipeLeading` or `swipeTrailing` actions | | `ToggleEvent` | iOS, macOS, the web. The web takes only `swipeTrailing`. |
 | `cancel` | An `input type="search"` in a [route's `header`](navigation.md#put-controls-beside-the-search-field) | | | All five, Windows. Only iOS sends it. |
 | `navigate` | The root with `navigationKey` | `location: string` (optional; no call-site arguments) | | All five |
 | `historyswipe` | The root with `navigationKey` | | `HistorySwipeEvent` | macOS |
@@ -1943,7 +1943,7 @@ To put text on the clipboard at another time, call `copyText` from any action.
 | `currententrychange`, `navigatesuccess`, `navigateerror` | `iframe` | | `FrameNavigation` | Android. Windows with a web page |
 | `newwindow` | `iframe` | | `FrameNewWindow` | None yet |
 | `download` | `iframe` | | `FrameDownload` | None yet |
-| `capture` | `iframe` | | `FrameCapture` | None yet |
+| `capture` | `canvas`, `iframe` | | `FrameCapture` | Android on a `canvas` ([Save a picture of a canvas](#save-a-picture-of-a-canvas)) |
 | `userpromptopened` | `iframe` | | `FrameUserPrompt` | None yet |
 
 On Android, use `iframe id="credits" src="https://example.com/" width=300 height=200 load=loaded`. Omit `sandbox` or set `sandbox=""` to keep scripts off. Set `sandbox="allow-scripts"` to run the page’s JavaScript. The page scrolls inside its box. A failed request shows Android’s error page and leaves `loaded` uncalled. Call `reload("credits")` to try again.
@@ -2095,6 +2095,55 @@ component App
 ```
 
 Give the frame a `height`. The document scrolls to each match and stays there when the person closes the bar. On macOS the bar is in the frame, and on iOS it is at the keyboard. On macOS, with the focus in the document, <kbd>⌘F</kbd> opens the bar again, and <kbd>⌘G</kbd> and <kbd>⇧⌘G</kbd> go to the next and the previous match. If a command of the app has one of these keys, it runs instead. Another document closes the bar.
+
+#### Save a picture of a canvas
+
+On Android, `captureScreenshot` saves the elements inside a `canvas` as a PNG in the app's own files. The `capture` event says when the file is there.
+
+```contract
+component App
+  state strokes = 0
+  state picture = ""
+  state problem = ""
+  action sign
+    let next = strokes + 1
+    strokes = next
+    captureScreenshot("ink", `app:/tmp/picture-${next}.png`)
+  action saved(e: FrameCapture)
+    picture = e.error == "" ? e.path : ""
+    problem = e.message
+  view
+    column
+      canvas id="ink" capture=saved width=200 height=100
+        svg viewBox="0 0 200 100" width=200 height=100
+          path d="M10 30 L190 30" stroke=(strokes > 0 ? "#ff0000" : "none") stroke-width=4 fill="none"
+          path d="M10 70 L190 70" stroke=(strokes > 1 ? "#0000ff" : "none") stroke-width=4 fill="none"
+      button "Sign and save" press=sign
+      if picture != ""
+        image picture alt="The signature" width=200 height=100
+      text problem
+```
+
+Add `"fs.write app:/tmp"` to `grants` in `app.json`. The grant can name a single file or a folder. `exact check android` checks literal paths, including calls with a clip. Android checks computed paths before writing. Exact creates missing folders and replaces an earlier file. Give each picture a name of its own, as here, because an `image` on the page keeps showing the file as it first read it.
+
+- The picture includes the line that `sign` draws in the same action. A child hidden behind another route stays hidden.
+- On a screen with a scale of 2, a canvas of 200 by 100 gives a PNG of 400 by 200 pixels. `e.width` and `e.height` are in pixels.
+- Where nothing is drawn, the PNG is transparent. The canvas’s own `background-color`, border and `opacity` affect only its appearance on the page. Put a `view` with a colour inside the canvas to have a background.
+- An `image` that is still loading is not in the picture. Wait for its `load` event.
+- `clip=DOMRect(x=0, y=0, width=50, height=50)` saves a part of the canvas, in the units of its `width` and `height`.
+- Two commands in one action save two files, and their events run in the same order. `e.path` says which file an event is about.
+
+When there is no file, `e.error` is one of these and `e.message` gives the reason:
+
+| `e.error` | Reason |
+| --- | --- |
+| `NotAllowedError` | No grant covers the path, or it does not name a file the app can write. |
+| `InvalidStateError` | The canvas has no size. |
+| `IndexSizeError` | The `clip` is not inside the canvas. |
+| `NotSupportedError` | The canvas has a `surface`, or holds a text field, a video, an `iframe`, a native view or a native control. |
+| `UnknownError` | Android could not draw or write the picture. |
+
+Android draws no `surface` that the app declares in `surfaces`, so `exact check android` refuses `captureScreenshot` for a canvas with `surface`. When the app computes the `id`, the command answers `NotSupportedError` and leaves an earlier file as it is. The web saves a canvas with [`toBlob`](https://developer.mozilla.org/en-US/docs/Web/API/HTMLCanvasElement/toBlob) in the app's own browser module. iOS, macOS, Linux and Windows refuse the command.
 
 #### Open a document where the person left it
 
@@ -2299,7 +2348,7 @@ The field’s `maxlength` limits the person, not this text. An insertion leaves 
 | Command | Does | Hosts |
 | --- | --- | --- |
 | `preventDefault()` | Prevents the event's default action where the host supports it. | All five on `press`, `keydown`, `keyup`, `keycapture`, `contextmenu` and a dialog's `cancel`. On Windows it has an effect on `press`, `keydown` and a dialog's `cancel`. On iOS it also keeps the query in the `cancel` handler of a [route's `header`](navigation.md#put-controls-beside-the-search-field) search field. Web and macOS also accept it on pointer events and `wheel`. On macOS, call it before any branch in a `wheel` handler and in the `contextmenu` handler of selectable `text`. The web also accepts it on `beforeinput`, `beforeunload`, `copy`, `cut` and `paste`. |
-| `stopPropagation()` | Keeps the event from the elements around this one. | Web, iOS and macOS on `keydown`, `keyup` and `keycapture`. Android on `keydown` and `keycapture`. Linux on `keydown`. Web also on `press`, `contextmenu` and pointer events, and on `focusin` and `focusout`, where it matters when an element around this one [reads `within`](#focus). |
+| `stopPropagation()` | Keeps the event from the elements around this one. | Web, iOS, macOS and Android on `keydown`, `keyup` and `keycapture`. Linux on `keydown`. Web also on `press`, `contextmenu` and pointer events, and on `focusin` and `focusout`, where it matters when an element around this one [reads `within`](#focus). |
 
 ### Scrolling
 
@@ -2374,7 +2423,8 @@ and returns immediately.
 | `replyMessage(id, text)` | Answers a [`FrameMessage`](#take-messages-from-a-web-page) by its `id`. | Android |
 | `navigate(id, url)`, `traverseHistory(id, delta)`, `stopLoading(id)` | Moves an `iframe` to a page, moves through its history (`-1` is back), or stops it loading. Does nothing when no `iframe` has that `id`. Windows moves only an `iframe` whose `src` is a web page. | Android, Windows |
 | `openFind(id)` | Opens the system's [Find bar](#search-in-a-document) over the document of an `iframe`. | iOS and macOS, with a local HTML file or `data:text/html` |
-| `captureScreenshot(id, path[, clip=])`, `openDevTools(id)` | Saves a picture of an `iframe`, or opens its inspector. | None yet |
+| `captureScreenshot(id, path[, clip=])` | [Saves a picture of a `canvas`](#save-a-picture-of-a-canvas) or an `iframe` in the app's own files. | Android, for a `canvas` |
+| `openDevTools(id)` | Opens the inspector of an `iframe`. | None yet |
 
 ### Media and MIDI
 

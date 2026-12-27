@@ -390,6 +390,7 @@ pub(super) struct SwiftHooks {
     pub color_well: bool,
     pub slider_text: bool,
     pub slider_neutral: bool,
+    pub slider_thumbless: bool,
     pub slider_limits: bool,
     pub switch_control: bool,
     pub control_label: bool,

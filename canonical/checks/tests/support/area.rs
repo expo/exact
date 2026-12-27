@@ -1,6 +1,6 @@
 //! Items drawn on the CPU by the exact area each covers of a pixel, in f64: what the
 //! shader approximates. Nothing here is shared with the shader or the atlas.
-use exact_canonical::{Item, Page, Shape};
+use exact_canonical::{Item, Page, Picture, Shape};
 use exact_canonical_text::rasterize;
 
 /// Rows a pixel is cut into. Across a row the area is exact.
@@ -36,10 +36,22 @@ fn covered(shape: &Shape, moved: [f64; 2], x: u32, y: u32) -> f64 {
     {
         return (to.min(right) - from.max(left)) * (end - start);
     }
-    let row = |i: u32| {
-        let at = start + (end - start) * (f64::from(i) + 0.5) / f64::from(ROWS);
+    let ends = |at: f64| {
         let left = left + inset(at, [top, bottom], corner(0), corner(3));
         let right = right - inset(at, [top, bottom], corner(1), corner(2));
+        [left, right]
+    };
+    // A side stands in the most at the top or the bottom of a pixel.
+    if [start, end]
+        .map(ends)
+        .iter()
+        .all(|[left, right]| from >= *left && to <= *right)
+    {
+        return end - start;
+    }
+    let row = |i: u32| {
+        let at = start + (end - start) * (f64::from(i) + 0.5) / f64::from(ROWS);
+        let [left, right] = ends(at);
         (to.min(right) - from.max(left)).max(0.)
     };
     (0..ROWS).map(row).sum::<f64>() / f64::from(ROWS) * (end - start)
@@ -51,6 +63,8 @@ pub type Scrolled<'a> = &'a dyn Fn(u32) -> [i32; 2];
 /// A page at a scroll position.
 pub struct Seen<'a> {
     pub page: &'a Page,
+    /// By the number that a raster's key names.
+    pub pictures: &'a [Picture],
     pub scrolled: Scrolled<'a>,
 }
 
@@ -85,6 +99,11 @@ impl Seen<'_> {
                 quad.outer.edges.map(f64::from),
                 &|moved, x, y| covered(&quad.outer, moved, x, y) - covered(&quad.hole, moved, x, y),
             ),
+            Item::Image(image) => part(
+                image.group,
+                image.shape.edges.map(f64::from),
+                &|moved, x, y| covered(&image.shape, moved, x, y),
+            ),
             Item::Glyph(glyph) => {
                 let mask = rasterize(&glyph.key).unwrap_or_default();
                 let [left, top] = [glyph.origin[0] + mask.left, glyph.origin[1] + mask.top];
@@ -103,24 +122,52 @@ impl Seen<'_> {
         }
     }
 
+    /// The colour that an item adds to each pixel it reaches, multiplied by how much it covers.
+    fn inks(&self, item: &Item, size: [u32; 2]) -> Vec<((u32, u32), [f64; 4])> {
+        let colour = match item {
+            Item::Quad(quad) => quad.colour,
+            Item::Glyph(glyph) => glyph.colour,
+            Item::Image(_) => [0; 4],
+        };
+        let alpha = f64::from(colour[3]);
+        let [red, green, blue, _] = colour.map(|channel| f64::from(channel) * alpha / 255.);
+        let raster = match item {
+            Item::Image(image) => image
+                .key
+                .resample(&self.pictures[image.key.picture as usize]),
+            _ => vec![],
+        };
+        let start = match item {
+            Item::Image(image) => {
+                let (moved, _) = self.placed(image.group);
+                [0, 1].map(|axis| (f64::from(image.shape.edges[axis]) + moved[axis]).floor() as i64)
+            }
+            _ => [0; 2],
+        };
+        let ink = |x: u32, y: u32| {
+            let Item::Image(image) = item else {
+                return [red, green, blue, alpha];
+            };
+            let [x, y] = [i64::from(x) - start[0], i64::from(y) - start[1]];
+            let at = (y * i64::from(image.key.size[0]) + x) as usize * 4;
+            std::array::from_fn(|channel| f64::from(raster[at + channel]))
+        };
+        let covers = self.covers(item, size).into_iter();
+        covers
+            .map(|((x, y), part)| ((x, y), ink(x, y).map(|channel| channel * part)))
+            .collect()
+    }
+
     /// The page, blended an item at a time into 8-bit channels, as a GPU's target holds it.
     pub fn draw(&self, size: [u32; 2], background: [u8; 3]) -> Vec<u8> {
         let [red, green, blue] = background;
         let mut out = [red, green, blue, 255].repeat((size[0] * size[1]) as usize);
-        for item in &self.page.items {
-            let colour = match item {
-                Item::Quad(quad) => quad.colour,
-                Item::Glyph(glyph) => glyph.colour,
-            };
-            for ((x, y), part) in self.covers(item, size) {
-                let alpha = f64::from(colour[3]) / 255. * part;
-                let pixel = &mut out[((y * size[0] + x) * 4) as usize..][..4];
-                for (channel, colour) in
-                    pixel.iter_mut().zip([colour[0], colour[1], colour[2], 255])
-                {
-                    let mixed = f64::from(*channel) * (1. - alpha) + f64::from(colour) * alpha;
-                    *channel = mixed.round() as u8;
-                }
+        let items = self.page.items.iter();
+        for ((x, y), ink) in items.flat_map(|item| self.inks(item, size)) {
+            let pixel = &mut out[((y * size[0] + x) * 4) as usize..][..4];
+            for (channel, colour) in pixel.iter_mut().zip(ink) {
+                let under = f64::from(*channel) * (1. - ink[3] / 255.);
+                *channel = (under + colour).round() as u8;
             }
         }
         out
@@ -132,6 +179,17 @@ impl Seen<'_> {
         let items = self.page.items.iter();
         for ((x, y), part) in items.flat_map(|item| self.covers(item, size)) {
             out[(y * size[0] + x) as usize] |= (1e-6..1. - 1e-6).contains(&part);
+        }
+        out
+    }
+
+    /// The pixels, row by row, where a colour is blended with the one under it: on an edge of
+    /// an item or of its clip, and in what is translucent.
+    pub fn blended(&self, size: [u32; 2]) -> Vec<bool> {
+        let mut out = vec![false; (size[0] * size[1]) as usize];
+        let items = self.page.items.iter();
+        for ((x, y), ink) in items.flat_map(|item| self.inks(item, size)) {
+            out[(y * size[0] + x) as usize] |= (1e-6..255. - 1e-6).contains(&ink[3]);
         }
         out
     }
