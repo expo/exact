@@ -690,6 +690,79 @@ component App:
   }
 }, 60000);
 
+test('app.ts records are read alike by a browser and by the engine of the native apps', async () => {
+  const app = mkdtempSync(join(tmpdir(), 'exact-app-records-'));
+  let browser;
+  try {
+    writeFileSync(join(app, 'app.json'), '{"app":{"id":"dev.example.records","name":"Records"}}');
+    // Each getter counts the reads of its record, so a value tells when it was read.
+    writeFileSync(join(app, 'app.ts'), `type Reply = { id: string; pin: boolean; note: string; last: string };
+function record(): Reply {
+  let reads = 0;
+  const base = {
+    get id() { return ++reads + " id"; },
+    get note() { return ++reads + " note"; },
+  };
+  return {
+    __proto__: base,
+    get last() { return ++reads + " last"; },
+    get pin() { return ++reads === 2; },
+  } as unknown as Reply;
+}
+export const plain = () => record();
+export const kept = () => record();
+export const list = () => [record(), record()];
+export const store = (_id: string) => record();
+`);
+    writeFileSync(join(app, 'app.contract'), `type Plain = { id: string, pin: bool, note: string, last: string }
+type Kept = { id: string, pin: bool = false, note: string = "none", last: string = "none", more: string = "none" }
+component App:
+  resource one = plain() as shape Plain
+  resource two = kept() as shape Kept
+  resource all = list() as shape Kept[] else empty()
+  mutation saved as shape Plain
+  action save:
+    send saved = store("a")
+  view:
+    column:
+      text \`\${one.id} \${one.pin} \${one.note} \${one.last}\` testId="plain"
+      text \`\${two.id} \${two.pin} \${two.note} \${two.last} \${two.more}\` testId="kept"
+      for item, i in all key=i:
+        text \`\${item.id} \${item.pin} \${item.note} \${item.last}\` testId=\`item-\${i}\`
+      match saved:
+        some(reply):
+          text \`\${reply.id} \${reply.pin} \${reply.note} \${reply.last}\` testId="saved"
+        none:
+          text "none" testId="saved"
+      button "Save" press=save testId="save"
+`);
+    const plain = '1 id true 3 note 4 last', kept = '1 id true none 3 last';
+    const shown = {plain, kept: kept + ' none', 'item-0': kept, 'item-1': kept};
+    const expects = texts => Object.entries(texts).map(([id, text]) => `  expect text "${id}" == "${text}"\n`).join('');
+    writeFileSync(join(app, 'app.test.contract'),
+      `test "A record is read in the order of its type":\n${expects(shown)}  tap "save"\n${expects({saved: plain})}`);
+    const engine = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), 'test', app]);
+    expect(engine.exitCode, engine.stdout.toString() + engine.stderr.toString()).toBe(0);
+
+    browser = await suiteBrowser();
+    for (const flags of [[], ['--dev']]) {
+      const page = await publishedPage(app, join(app, 'site' + flags.length), browser, {flags});
+      const shows = async texts => {
+        for (const [id, text] of Object.entries(texts))
+          await page.getByTestId(id).and(page.getByText(text, {exact: true})).waitFor()
+            .catch(async () => expect(await page.getByTestId(id).textContent(), id).toBe(text));
+      };
+      await shows(shown);
+      await page.getByTestId('save').click();
+      await shows({saved: plain});
+      await page.close();
+    }
+  } finally {
+    await browser?.close();
+    rmSync(app, {recursive: true, force: true});
+  }
+}, 60000);
+
 test('development test hooks read committed values and intercept reads, pages and saves', async () => {
   const app = mkdtempSync(join(tmpdir(), 'exact-test-hooks-'));
   let browser;

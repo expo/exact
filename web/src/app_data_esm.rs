@@ -1038,7 +1038,8 @@ pub(crate) fn resource_row(plan: &Plan, row: &ResourcesRow) -> Result<String, St
     let source_name = plan.str(row.source);
     let encoded_args = arguments(plan, row)?;
     let gates = crate::resource::sources::gates(plan, row)?;
-    let decode = crate::resource::decode(plan, row.ty, "v", Some(plan.str(row.name)))?;
+    let app = crate::resource::sources::app_reply(plan, row);
+    let decode = crate::resource::sources::decode_app(plan, row.ty, plan.str(row.name), app)?;
     // Use the same provider lookup as the dispatcher. Loading app.ts does
     // not make package operations exports of that module on a refresh.
     // A page can close this gate. Calls sharing its module also need to
@@ -1225,9 +1226,12 @@ pub(crate) fn runtime(plan: &Plan) -> String {
         }
     });
     let misfit = crate::resource::sources::misfit(plan);
+    let fields = optional(crate::resource::sources::app_records(plan), || {
+        crate::resource::sources::engine_words(plan, crate::resource::sources::APP_FIELDS.into())
+    });
     // Rollback replaces the pending row. Mark its spent answer before the recovery snapshot.
     format!(
-        "{stream}function $appMessage(e){{try{{return String(e?.message??e)}}catch{{return 'module failure'}}}}\
+        "{stream}{fields}function $appMessage(e){{try{{return String(e?.message??e)}}catch{{return 'module failure'}}}}\
          function $appCode(e){{try{{for(let o=e,n=0;o&&(typeof o==='object'||typeof o==='function')&&n<32;n++,o=Object.getPrototypeOf(o)){{const d=Object.getOwnPropertyDescriptor(o,'code');if(d)return 'value' in d&&typeof d.value==='string'&&/^[\\x21-\\x7e]{{1,64}}$/.test(d.value)?d.value:'error';}}}}catch{{}}return 'error';}}\
          let $appMod=null,$appModP=null,{counter}$appPending=[];\
          {dispatch}{loader}\
@@ -1329,6 +1333,15 @@ pub(crate) fn wire(plan: &Plan, mut runtime: String, delivery: bool) -> Result<S
                 "const call = module[appSource];",
                 "const run=module[appSource],\
                  call=Object.hasOwn($packageCalls,appSource)?options=>run(options,(entry.controller??=new AbortController()).signal):run;",
+            )?;
+        }
+        if crate::resource::sources::app_records(plan)
+            && runtime.contains("function appMutationReply(")
+        {
+            let app = choose(packages, "!Object.hasOwn($packageCalls,source)", "1");
+            runtime.patch(
+                ".decode(reply.value)",
+                &format!(".decode(reply.value,{app})"),
             )?;
         }
         if crate::resource::sources::keyed(plan) {

@@ -121,3 +121,39 @@ component App:
     );
     crate::tests::run_js(&script);
 }
+
+#[test]
+fn app_records_give_inherited_fields_and_json_gives_only_its_own() {
+    let source = r#"type Row = { id: string, constructor: string, toString: string?, pin: bool = true, last: string }
+component App:
+  resource item = load() as shape Row
+  view:
+    text item.last
+"#;
+    let compiled = contract::compile(source).unwrap();
+    let plan = crate::plan::Plan::new(&compiled);
+    let ty = plan.resources[0].ty;
+    let decoder = super::decode_app(&plan, ty, "item", Some("app")).unwrap();
+    let json = super::decode(&plan, ty, "v", None).unwrap();
+    let script = format!(
+        r#"{}{}
+        const app=(v,app=1)=>{decoder}, http=v=>app(v,0), plain=v=>{json};
+        const trace=[], read=name=>(trace.push(name),name);
+        const base={{get id(){{return read('id')}},get pin(){{throw Error('not its own')}}}};
+        const item={{__proto__:base,get last(){{return read('last')}},
+          get toString(){{return read('toString')}},get constructor(){{return read('constructor')}}}};
+        const row=JSON.stringify(app(item));
+        if(row!=='["id","constructor","toString",true,"last"]')throw Error(row);
+        if(trace.join()!=='id,constructor,toString,last')throw Error(trace);
+        for(const decode of [http,plain]){{
+          const full=decode({{id:'a',constructor:'b',last:'c'}});
+          if(JSON.stringify(full)!=='["a","b",null,true,"c"]')throw Error(full);
+          let error;
+          try{{decode({{id:'a',last:'c'}})}}catch(e){{error=e.message}}
+          if(error!=='field `constructor` is missing')throw Error(error);
+        }}"#,
+        super::helpers(&plan),
+        super::APP_FIELDS,
+    );
+    crate::tests::run_js(&script);
+}
