@@ -259,7 +259,7 @@ fn seeded_map_registration_requires_a_placed_view_and_its_schema() {
         assert!(markers
             .check(&positions)
             .unwrap_err()
-            .contains("@exact/maps/user"));
+            .contains(&format!("{}/user", schema::MAPS)));
         positions.check(&markers).unwrap();
     }
     let missing = tempfile::tempdir().unwrap();

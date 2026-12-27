@@ -13,7 +13,9 @@ import MapKit
     let window = NSWindow(
       contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
     window.contentView = map.view
+    window.center()
     window.makeKeyAndOrderFront(nil)
+    window.becomeKey()
     defer {
       window.orderOut(nil)
       window.contentView = nil
@@ -22,11 +24,7 @@ import MapKit
     func wait(_ line: UInt = #line, _ ready: () -> Bool) {
       let deadline = Date().addingTimeInterval(10)
       while !ready() && Date() < deadline {
-        if let event = NSApp.nextEvent(
-          matching: .any, until: Date().addingTimeInterval(0.05), inMode: .default, dequeue: true)
-        {
-          NSApp.sendEvent(event)
-        }
+        RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
       }
       precondition(ready(), line: line)
     }
@@ -49,16 +47,22 @@ import MapKit
     try locate(60, 400, 90)
     map.view.layoutSubtreeIfNeeded()
     let camera = map.view.subviews.compactMap { $0 as? MKMapView }.first!
-    wait { camera.annotations.count == 1 && camera.view(for: camera.annotations[0]) != nil }
+    func position() -> CGFloat? {
+      window.displayIfNeeded()
+      CATransaction.flush()
+      guard let pin = camera.annotations.first, let dot = camera.view(for: pin),
+        dot.window === window, !dot.isHidden
+      else { return nil }
+      return dot.convert(dot.bounds, to: camera).midX
+    }
+    wait { position().map { abs($0 - camera.bounds.midX) < 2 } == true }
     let dot = camera.view(for: camera.annotations[0])!
     precondition(dot.accessibilityLabel() == camera.userLocation.title && !camera.showsUserLocation)
     precondition((camera.overlays.first as? MKCircle)?.radius == 400)
-    func x() -> CGFloat { dot.convert(dot.bounds, to: camera).midX }
-    wait { abs(x() - camera.bounds.midX) < 2 }
-    let start = x()
+    let start = position()!
     let rect = camera.visibleMapRect
     try locate(60.01, nil, nil)
-    wait { x() > start + 50 && !dot.isHidden }
+    wait { position().map { $0 > start + 50 } == true }
     let after = camera.visibleMapRect
     precondition(
       camera.overlays.isEmpty && after.minX == rect.minX && after.minY == rect.minY
