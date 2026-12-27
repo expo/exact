@@ -36,6 +36,12 @@ impl DatePickers {
     }
 }
 
+pub(crate) fn caret_color(plan: &Plan) -> bool {
+    plan.bindings
+        .iter()
+        .any(|b| b.is_style(StyleId::CaretColor))
+}
+
 pub(crate) fn field_insets(plan: &Plan) -> bool {
     content_insets(plan, |node| is_field(plan, node))
 }
@@ -332,4 +338,24 @@ pub fn header_default(plan: &Plan) -> bool {
         }
     });
     selected
+}
+
+#[cfg(test)]
+mod tests {
+    use super::caret_color;
+
+    #[test]
+    fn only_a_caret_colour_selects_the_code_that_tints_fields() {
+        let selects = |attribute: &str| {
+            let plan = contract::compile(&format!(
+                "component App:\n  view:\n    textarea aria-label=\"Note\" {attribute}\n"
+            ))
+            .unwrap();
+            (caret_color(&plan), super::super::appearance(&plan))
+        };
+        assert!(selects("caret-color=\"#123456\"").0);
+        assert!(!selects("accent-color=\"#123456\"").0);
+        // UIKit has no handle to resize a text view, so `none` selects nothing.
+        assert_eq!(selects("resize=\"none\""), (false, false));
+    }
 }

@@ -673,6 +673,7 @@ impl Manifest {
         let packaged = match host {
             "android" => {
                 self.notification_channels(app_dir)?;
+                self.notification_icon(app_dir)?;
                 Vec::from_iter(self.largest_png(app_dir, "maskable")?)
             }
             "macos" => Vec::from_iter(self.largest_png(app_dir, "any")?),

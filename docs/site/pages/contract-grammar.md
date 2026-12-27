@@ -1786,9 +1786,13 @@ On the web, only the nearest listener to the focused control hears `focusin` or 
 
 `target` is the focused control's ID, or `""` if it has none. On the web, Android and Linux, `relatedTarget` is the other element's ID, or `none` if the element or its ID is missing. If you save a focus event in state, `within` keeps the answer from when the listener ran. Comparing two focus events with `==` or `!=` compares all three fields.
 
-On Android and Linux, text fields send the focus events. On Linux, the other element can also be a button or another control that has the focus. On Android, it can be a `canvas` or `view` with `tabindex` and `keydown`, an `iframe` or a module’s view. A button takes no focus there, so a press leaves it in the field. A field that stays focused while its window is in the background sends no event. If the platform does take the focus from it, `relatedTarget` is `none`.
+On Android and Linux, text fields send the focus events. On Linux, the other element can also be a button or another control that has the focus. On Android, it can be a `canvas` or `view` with `tabindex` and `keydown` or `keyup`, an `iframe` or a module’s view.
 
-On macOS, `blur` and `focusout` supply the next control’s ID in `relatedTarget` when that control is still mounted and has an ID. Its other focus events, and those of iOS and Windows, supply `none`. iOS, macOS and Windows refuse reads of `within` at check time, including comparisons of whole events. There you can compare the ID fields or check whether a saved event is `none`.
+On Android, a press on a button leaves the focus in the field. [Tab also reaches the buttons](accessibility.md#focus) in an app that has a slider, a `canvas` or `view` that takes keys as above, or a text field with its own `keydown`, `keyup` or `keycapture` (or a `keycapture` around it). When Tab moves the focus between a field and a button or slider, `relatedTarget` is `none`. A tab of a tab bar that Android draws itself is the exception: `relatedTarget` then holds the ID of the tab, if it has one.
+
+On Android and Linux, a field that stays focused while its window is in the background sends no event. If the platform does take the focus from it, `relatedTarget` is `none`.
+
+On macOS, `blur` and `focusout` supply the next control’s ID in `relatedTarget` when that control is still mounted and has an ID. Its other focus events, and those of iOS, supply `none`. iOS and macOS refuse reads of `within` at check time, including comparisons of whole events: there you can compare the ID fields or check whether a saved event is `none`. Windows refuses all four focus events.
 
 ### Keys
 
@@ -1814,7 +1818,7 @@ Android sends them only from a focused text field, `canvas` or `view` with `tabi
 | `longpress` | Any element | | | All five. The web, iOS and Android need a matching `gesture`. Linux needs `gesture="long-press(…); pan; sequence(0, 1)"`. macOS accepts it and does not send it. |
 | `swipeleft`, `swiperight` | Any element | | | All five, with a matching `gesture`. |
 | `wheel` | Any element | | `WheelEvent` | Web, macOS |
-| `pan` | Any element | `dx: number`, `dy: number` | | Web, iOS, macOS, Android. Android refuses it beside `gesture`, `reorderFor`, `heightDragFor` or `transformDragFor`. The web also takes [`(off ? none : action)`](interactions.md#turn-a-pan-off). |
+| `pan` | Any element | `dx: number`, `dy: number` | | Web, iOS, macOS, Android. Android refuses it beside `gesture`, `reorderFor`, `heightDragFor` or `transformDragFor`. Web, iOS and macOS also take [`(off ? none : action)`](interactions.md#turn-a-pan-off). |
 | `pancancel` | An element with `pan` | | | Web, iOS, macOS, Android |
 | `panrelease` | Any element | `vx: number`, `vy: number` | [`PanEvent`](motion.md#tell-one-pan-from-another) | All five. iOS needs `pan` or a matching `gesture`. macOS needs `pan` and refuses the record. Linux needs `gesture="long-press(…); pan; sequence(0, 1)"`. The record needs a matching `gesture`. |
 
@@ -2158,10 +2162,14 @@ When there is no file, `e.error` is one of these and `e.message` gives the reaso
 | `NotAllowedError` | No grant covers the path, or it does not name a file the app can write. |
 | `InvalidStateError` | The canvas has no size. |
 | `IndexSizeError` | The `clip` is not inside the canvas. |
-| `NotSupportedError` | The canvas has a `surface`, or holds a text field, a video, an `iframe`, a native view or a native control. |
+| `NotSupportedError` | The canvas holds a text field, a video, an `iframe` or a native view. |
 | `UnknownError` | Android could not draw or write the picture. |
 
-Android draws no `surface` that the app declares in `surfaces`, so `exact check android` refuses `captureScreenshot` for a canvas with `surface`. When the app computes the `id`, the command answers `NotSupportedError` and leaves an earlier file as it is. The web saves a canvas with [`toBlob`](https://developer.mozilla.org/en-US/docs/Web/API/HTMLCanvasElement/toBlob) in the app's own browser module. iOS, macOS, Linux and Windows refuse the command.
+The picture holds only the elements inside the canvas, not what a `surface` draws. `exact check android` refuses `captureScreenshot` with the literal `id` of a canvas with `surface`. In an app that calls `captureScreenshot`, it also refuses `capture` on such a canvas. To save a picture, remove `surface` from that canvas and draw with `image`, `svg` and `text` inside it.
+
+When the app computes the `id` and it names a canvas with `surface`, Android saves nothing and leaves an earlier file as it is. No action hears about it, because that canvas cannot have `capture`.
+
+iOS, macOS, Linux, Windows and the web refuse the command. On the web, call [`toBlob`](https://developer.mozilla.org/en-US/docs/Web/API/HTMLCanvasElement/toBlob) on the canvas in the app's own browser module.
 
 #### Open a document where the person left it
 
@@ -2305,7 +2313,7 @@ A host can accept a command and do nothing. For example, [`haptic`](interactions
 | `focus(id)` | Focuses an element. | All five, Windows |
 | `focus()` | Brings the app's window forward. | iOS, macOS, Android, Linux, Windows |
 | `blur()`, `blur(id)` | Removes focus. | All five. Windows accepts `blur()` without an argument. |
-| `selectText(id)` | Focuses a field and selects its text. | Web, iOS, macOS, Linux |
+| `selectText(id)` | Focuses a field and selects its text. | All five |
 | `setSelectionRange(id, start, end[, direction])` | Selects a range. The direction is `"forward"`, `"backward"` or `"none"`. | Web, iOS, macOS, Android, Linux. iOS refuses the direction. On iOS and Android the field must have the focus: call `focus(id)` first. |
 | `setSelectionRange(…, then=selected(ticket))` | Selects as above, then runs `action selected(ticket: number, outcome: string, start: number, end: number)` once. See [learn what a field selected](#learn-what-a-field-selected). | Web, iOS, macOS |
 | `setRangeText(id, text[, start, end[, mode]])` | Replaces a range of a field. The mode is `"select"`, `"start"`, `"end"` or `"preserve"`. | Web, iOS, macOS, Linux |

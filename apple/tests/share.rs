@@ -129,3 +129,51 @@ fn a_shared_secret_goes_only_to_a_declared_origin() {
         String::from_utf8_lossy(&result.stderr)
     );
 }
+
+/// Only a sign-in from the page of a share opens that page for the login.
+#[test]
+fn a_share_stays_with_the_person_who_signs_in_from_its_page() {
+    let source = include_str!("../share/AccountShare.swift")
+        .replace("import UIKit", "import Foundation")
+        .replace("receiveSharedText(self", "receive(self");
+    let [inbox, receive] = inbox_and_delivery();
+    let faults = [
+        ("", "", 0),
+        ("    page = nil\n", "", 2),
+        ("== path(sharePrefix)", "!= path(\"\")", 3),
+        (
+            "exact_account_origin_login(origin) == 1",
+            "self?.mounted != nil",
+            4,
+        ),
+        ("          self?.page = nil\n", "", 5),
+        ("    guard mounted != nil else { return }\n", "", 1),
+        ("if shared == nil {", "do {", 7),
+        ("query.contains {", "query.isEmpty || query.contains {", 8),
+        ("$0.value?.isEmpty == false", "true", 9),
+        ("names.contains($0.name)", "true", 10),
+    ];
+    std::thread::scope(|scope| {
+        for (at, (fault, instead, exit)) in faults.into_iter().enumerate() {
+            let (source, inbox, receive) = (&source, &inbox, &receive);
+            scope.spawn(move || {
+                let mut source = source.clone();
+                if !fault.is_empty() {
+                    assert_eq!(source.matches(fault).count(), 1, "{fault}");
+                    source = source.replace(fault, instead);
+                }
+                let result = screen::compile_and_run(
+                    &format!("account-share-{at}"),
+                    &[
+                        ("Inbox.swift", inbox),
+                        ("Receive.swift", receive),
+                        ("Share.swift", &source),
+                        ("Check.swift", include_str!("swift/AccountShare.swift")),
+                    ],
+                    &["-parse-as-library"],
+                );
+                assert_eq!(result.status.code(), Some(exit), "{fault}");
+            });
+        }
+    });
+}

@@ -195,6 +195,8 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.retain(|p| {
         !p.ends_with("world/ExactSurfaceHost.kt") && !p.ends_with("world/SurfaceNative.kt")
     });
+    // An app without inline atoms has the first of these two files.
+    full_kt.retain(|p| !p.ends_with("atoms/MarkdownLabels.kt"));
     full_kt.push(root.join("android/hybrid/app/src/main/java/exact/android/RustSourcesStub.kt"));
     full_kt.push(root.join("android/hybrid/app/src/main/java/exact/android/DeliveryStub.kt"));
     full_kt.push(root.join("android/hybrid/app/src/main/java/exact/android/ExactProtocolStub.kt"));
@@ -257,18 +259,25 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
         "kotlinc full + AndroidHybridRegressionTest",
     );
     let host = root.join("android/hybrid/app/src/main/java/exact/android");
+    let surface_classes = stage.0.join("surface-classes");
     let mut surfaces = full_kt
         .iter()
         .filter(|file| {
             file.starts_with(root.join("android/hybrid/app"))
                 && !file.ends_with("world/ExactWorldHost.kt")
                 && !file.ends_with("ExactWorldPostQueue.kt")
+                && !file.ends_with("atoms/Atoms.kt")
+                && !file.ends_with("atoms/FieldAtoms.kt")
+                && !file.ends_with("text/TextDecoration.kt")
         })
         .cloned()
         .collect::<Vec<_>>();
     surfaces.extend([
         host.join("world/ExactSurfaceHost.kt"),
         host.join("world/SurfaceNative.kt"),
+        host.join("atoms/MarkdownLabels.kt"),
+        host.join("TextDecorationStub.kt"),
+        root.join("android/hybrid/tests/jvm/MarkdownLabelsTest.kt"),
     ]);
     surfaces.push(root.join("android/hybrid/tests/jvm/SoundSession.kt"));
     surfaces.push(root.join("modules/packages/clipboard/android/ClipboardText.kt"));
@@ -280,7 +289,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
             .arg(&full_cp)
             .args(&surfaces)
             .arg("-d")
-            .arg(stage.0.join("surface-classes")),
+            .arg(&surface_classes),
         "kotlinc the activity with the host of an app's own surfaces",
     );
 
@@ -315,6 +324,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
         .map(|name| root.join(format!("android/hybrid/tests/jvm/stubs/{name}.java"))),
     );
     gestures.push(root.join("android/hybrid/tests/jvm/AtomCanvasTest.java"));
+    gestures.push(root.join("android/hybrid/tests/jvm/LineRoomTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/FadedHolesTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/ImageFitTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/PixelGridTest.java"));
@@ -375,6 +385,20 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
         &stdlib,
     ])
     .unwrap();
+    let markdown_cp = [
+        &gesture_classes,
+        &stub_android_classes,
+        &surface_classes,
+        &android_jar,
+        &stdlib,
+    ];
+    run_checked(
+        jdk.command("java")
+            .arg("-cp")
+            .arg(std::env::join_paths(markdown_cp).unwrap())
+            .arg("exact.android.MarkdownLabelsTest"),
+        "java MarkdownLabelsTest",
+    );
     run_checked(
         // Compiled code keeps the first `SDK_INT` as a constant, and `SdkLevel` could not change it.
         jdk.command("java")
@@ -403,6 +427,13 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
             .arg(&gesture_run_cp)
             .arg("exact.android.ImageFitTest"),
         "java ImageFitTest",
+    );
+    run_checked(
+        jdk.command("java")
+            .arg("-cp")
+            .arg(&gesture_run_cp)
+            .arg("exact.android.LineRoomTest"),
+        "java LineRoomTest",
     );
     run_checked(
         jdk.command("java")
@@ -744,6 +775,7 @@ object PlainStubParityTest {
         "KeySurfaceStubKt.class",
         "KeyframesStubKt.class",
         "LaunchingApplicationStubKt.class",
+        "LineRoomStubKt.class",
         "ListRevealsStubKt.class",
         "MaterialBackdropStubKt.class",
         "NodeViewsStubKt.class",

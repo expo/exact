@@ -231,7 +231,8 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
             None
         }
         "command.showPopover" | "command.hidePopover" if !apple => None,
-        "style.resize" | "style.overscroll_behavior_y" if !appkit => None,
+        "style.resize" if !apple => None,
+        "style.overscroll_behavior_y" if !appkit => None,
         "style.font_variant_caps" | "style.symbol_variant" | "style.allows_tightening"
             if !apple =>
         {

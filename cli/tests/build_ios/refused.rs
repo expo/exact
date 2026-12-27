@@ -258,7 +258,7 @@ fn an_unsigned_build_gives_the_repair_of_the_check() {
   action grade
     row = "done"
   view
-    column gesture="swipe(right, haptic=outward)" swiperight=grade
+    column refresh=grade
       text row
 "#;
     fs::write(app.path().join("app.contract"), source).unwrap();
@@ -268,7 +268,7 @@ fn an_unsigned_build_gives_the_repair_of_the_check() {
     assert_eq!(refused["message"], checked.message.as_str());
     let message = &checked.message;
     assert!(
-        message.contains("`prop.gesture.haptic`") && message.contains("Omit `haptic`"),
+        message.contains("`handlers.refresh-target`") && message.contains("fix: attach `refresh=`"),
         "{message}"
     );
     assert_eq!(refused["range"]["line"], 6);

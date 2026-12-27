@@ -29,6 +29,9 @@ pub use exact_module_schema::local::NOTIFICATIONS as PACKAGE_ID;
 pub const ANDROID_MANIFEST_PATH: &str = "android/AndroidManifest.xml";
 /// The provider that an app's build links for `scheduleLocal`. It needs no receiver.
 pub const ANDROID_SOURCE: &str = include_str!("../android/ReminderProvider.kt");
+/// What the build adds for a reminder with a time: the alarms, and the receiver that they wake.
+pub const ANDROID_ALARMS_SOURCE: &str = include_str!("../android/ReminderAlarms.kt");
+pub const ANDROID_ALARMS_MANIFEST: &str = include_str!("../android/alarms/AndroidManifest.xml");
 /// The provider and the service that the build adds for the push calls.
 pub const ANDROID_PUSH_SOURCE: &str = include_str!("../android/PushProvider.kt");
 /// What Firebase may declare in an app's manifest.
@@ -412,7 +415,8 @@ fn push_event() -> ShapeDecl {
                 doc: String::new(),
             })
             .into(),
-        doc: "A visible push or a notification click in an open page.".into(),
+        doc: "A push that arrived while the page was open, or on the web a notification click."
+            .into(),
     }
 }
 
@@ -466,7 +470,7 @@ pub fn schema() -> ModuleSchema {
         predicates: vec![],
         receipt_class: ReceiptClass::Unattended,
     };
-    let desktop = "This host has no provider for local notifications or remote push. Use subscribePush(), unsubscribePush() and pushEvents() on the web.";
+    let desktop = "This host has no provider for local notifications or remote push. Use subscribePush(), unsubscribePush() and pushEvents() on Android and the web.";
     ModuleSchema {
         package_id: PACKAGE_ID.into(),
         kind: ModuleKind::FirstParty,
@@ -566,7 +570,7 @@ pub fn schema() -> ModuleSchema {
                 }],
                 contributions: vec![],
                 required_config_keys: vec![],
-                doc: "Receipts and clicks while a web page is open.".into(),
+                doc: "Pushes that arrive while the page is open, and clicks on the web.".into(),
             },
         ],
         providers: vec![ProviderDecl {
@@ -577,13 +581,13 @@ pub fn schema() -> ModuleSchema {
                     Target::Ios,
                     "UNUserNotificationCenter",
                     vec!["local".into(), "dismiss".into(), "push".into(), "badge".into()],
-                    "Remove pushEvents() on iOS. Use it on the web.",
+                    "Remove pushEvents() on iOS. Use it on Android and the web.",
                 ),
                 limited(
                     Target::Android,
                     "NotificationManagerFcm",
-                    vec!["local".into(), "dismiss".into(), "push".into()],
-                    "Remove pushEvents(), setAppBadge() and clearAppBadge() on Android. Android has no call that sets the number on an icon: a launcher counts the notifications.",
+                    vec!["local".into(), "dismiss".into(), "push".into(), "events".into()],
+                    "Remove setAppBadge() and clearAppBadge() on Android. Android has no call that sets the number on an icon: a launcher counts the notifications.",
                 ),
                 limited(
                     Target::Web,
@@ -672,13 +676,13 @@ pub fn schema() -> ModuleSchema {
                         name: "at".into(),
                         ty: TypeRef::Float { min: None, max: None },
                         optional: true,
-                        doc: "Epoch milliseconds at which iOS and macOS show this reminder.".into(),
+                        doc: "Epoch milliseconds at which iOS, macOS and Android show this reminder.".into(),
                     },
                     FieldDecl {
                         name: "daily".into(),
                         ty: TypeRef::String { max_bytes: Some(16) },
                         optional: true,
-                        doc: "Local time, as in 08:30, at which iOS and macOS show this reminder every day.".into(),
+                        doc: "Local time, as in 08:30, at which iOS, macOS and Android show this reminder every day.".into(),
                     },
                 ],
                 result: TypeRef::Unit,
@@ -796,7 +800,7 @@ pub fn schema() -> ModuleSchema {
                 item: TypeRef::Named { name: "PushEvent".into() },
                 contract: StreamContract::Lossless { capacity: 128 },
                 grants: vec![GrantSpec::Capability { name: "notifications.push".into() }],
-                doc: "Visible push receipts and clicks on the web.".into(),
+                doc: "Pushes that arrive while the page is open, and clicks on the web.".into(),
             },
             StreamDecl {
                 name: "actions".into(),

@@ -45,8 +45,8 @@ object AtomsTest {
         }
     }
 
-    private fun SceneState.tail(removed: List<Int>, dark: Boolean?, magic: String = "ATOM") {
-        val body = wire.toByteArray()
+    private fun SceneState.tail(removed: List<Int>, dark: Boolean?, magic: String = "ATOM", data: String = wire) {
+        val body = data.toByteArray()
         val buf = ByteBuffer.wrap(
             bytes(12 + 4 * removed.size + if (dark == null) 0 else 9 + body.size) {
                 put(magic.toByteArray()).putInt(removed.size)
@@ -81,6 +81,12 @@ object AtomsTest {
         scene.tail(listOf(TEXT), dark = null)
         same(null, node.atoms, "a text without pills")
         same(null, scene.imageNodesByUrl[ICON], "an icon that no text draws")
+
+        scene.tail(emptyList(), dark = false, data = """["kinds","faces",[]]""")
+        checkNotNull(node.fieldAtoms)
+        same(null, node.atoms, "a field table has no Markdown runs")
+        scene.tail(listOf(TEXT), dark = null)
+        same(null, node.fieldAtoms, "a field without pills")
     }
 
     /** An icon of 3 dp. */

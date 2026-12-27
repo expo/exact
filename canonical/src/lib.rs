@@ -7,15 +7,19 @@
 #![forbid(unsafe_code)]
 mod atlas;
 mod lower;
+mod outline;
 mod picture;
 mod render;
 mod tiles;
+mod vector;
 
 pub use exact_canonical_text::{Face, GlyphKey};
-pub use lower::{Corners, Glyph, Group, Image, Item, Page, Quad, Scheme, Shape, lower};
+pub use lower::{Corners, Glyph, Group, Image, Item, Outlined, Page, Quad, Scheme, Shape, lower};
+pub use outline::Outline;
 pub use picture::{Picture, Pictures, RasterKey};
 pub use render::{CANONICAL_WGSL, Renderer, vertex_layout};
 pub use tiles::{Layer, LayerKey, Plan, Shows, Tile, Tiles};
+pub use vector::Vectors;
 
 #[cfg(test)]
 mod tests;
