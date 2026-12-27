@@ -5526,6 +5526,17 @@
         ["node", "u32"],
         ["text", "str", "The list id on a field, date picker or datalist, or the subtitle on an option."]
       ]
+    },
+    {
+      "name": "TextSizeLimit",
+      "rows": "text_size_limits",
+      "feature": "text_size_limit",
+      "sparse_extension": true,
+      "key": ["node"],
+      "fields": [
+        ["node", "u32"],
+        ["category", "u32", [1, 12], "The largest text size category that a control the platform draws follows, an index in `textStyleBodies`."]
+      ]
     }
   ],
   "uikit_styles": {
@@ -5561,6 +5572,7 @@
       "font_variant_numeric",
       "font_variant_caps",
       "allows_tightening",
+      "max_text_size",
       "text_decoration_line",
       "text_transform",
       "box_shadow",

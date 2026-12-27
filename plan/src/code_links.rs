@@ -110,6 +110,8 @@ pub struct Archive {
     pub run_room: bool,
     /// Carry the language of a text.
     pub text_language: bool,
+    /// Hold the text of a subtree below a text size category.
+    pub text_size_limit: bool,
     /// Resolve the colour roles that follow `accent-color`.
     pub accent_roles: bool,
     /// Show the design in the modes of its axes.
@@ -119,7 +121,7 @@ pub struct Archive {
 }
 
 impl Archive {
-    fn markers(&mut self) -> [(&mut bool, &'static str); 20] {
+    fn markers(&mut self) -> [(&mut bool, &'static str); 21] {
         [
             (&mut self.defaults, "+defaults"),
             (&mut self.functions, FUNCTION_SUFFIX),
@@ -138,6 +140,7 @@ impl Archive {
             (&mut self.shared_derives, SHARED_SUFFIX),
             (&mut self.run_room, "+run-room"),
             (&mut self.text_language, "+text-language"),
+            (&mut self.text_size_limit, "+text-size-limit"),
             (&mut self.accent_roles, "+accent-roles"),
             (&mut self.theme_modes, "+theme-modes"),
             (&mut self.dials, "+dials"),
@@ -169,6 +172,7 @@ impl Archive {
             LOCALE_CHOICE => self.locale_choice,
             RUN_ROOM => self.run_room,
             TEXT_LANGUAGE => self.text_language,
+            TEXT_SIZE_LIMIT => self.text_size_limit,
             ACCENT_ROLES => self.accent_roles,
             THEME_MODES => self.theme_modes || self.dials,
             DIALS => self.dials,
@@ -252,6 +256,9 @@ pub const FACE_OPTIONS: &str = "// face options\n";
 
 /// Fixed products only carry a text's language when an element declares `lang`.
 pub const TEXT_LANGUAGE: &str = "// text language\n";
+
+/// Fixed products only limit text sizes when a style sets `-exact-max-text-size`.
+pub const TEXT_SIZE_LIMIT: &str = "// text size limits\n";
 
 /// Fixed products only keep room beside a run when an element inside a paragraph has padding.
 pub const RUN_ROOM: &str = "// room beside runs\n";

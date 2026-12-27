@@ -586,6 +586,31 @@ On macOS, the cards of a list with `listStyle="inset-grouped"` or `"grouped"` ge
 
 **Touch targets.** Give a small button padding. `-exact-hit-slop=12` enlarges the target without moving anything on the web, iOS, Android and macOS, also on a native button with a `buttonStyle`. Where two targets overlap, the later element in the page takes the tap. iOS and Android take only a fixed length, such as `12` or `12px`, and Linux refuses the style. An `input` refuses it too. Put the `input` and its title in a [`label`](controls.md#accessible-names-and-roles), which hands it a tap anywhere inside. iOS passes no tap to a `range`, and Android passes one to a checkbox or a switch only. On iOS a switch also takes the taps just above and below it, in an area 44 points high. A button or another control beside the switch keeps its own taps, but a row that holds the switch gives way. On Android a switch or a checkbox takes the taps in the 48 dp square around its middle. Nothing warns about a small target or low contrast between text and its background.
 
+### Limit the text size of a compact row
+
+On iOS, `-exact-max-text-size` stops the text of a group from growing with the reader's text size. The rest of the page still follows the reader:
+
+```contract
+component App:
+  state rate = "1x"
+  action faster:
+    rate = rate == "1x" ? "1.5x" : "1x"
+  view:
+    column padding=16 gap=16:
+      text "Chapter 4: The harbour" font="-exact-body" testId="title"
+      row gap=12 align-items="center" -exact-max-text-size="xxx-large" testId="player":
+        text "12:04" font="-exact-footnote"
+        button rate appearance="auto" -exact-control-size="small" press=faster aria-label=`Speed ${rate}`
+        text "The harbour" font="-exact-caption1"
+```
+
+- Use a limit only where the words are also elsewhere in the app at the reader's size, as in the bar of a collapsed player whose full screen shows the same title and buttons. Give no limit to body text, forms or anything else that people have to read: they chose the larger size because they need it. First try to stack the row with `accessibilityTextSize`.
+- The value is `none`, `x-small`, `small`, `medium`, `large`, `x-large`, `xx-large`, `xxx-large` or `accessibility-1` to `accessibility-5`. `large` is the size of a new iPhone, and `xxx-large` is the largest one outside the accessibility sizes. A state can supply it, and with `none` the group follows the reader again at once.
+- The limit covers everything inside the element: named fonts, `rem`, line heights, symbols and the platform's own buttons and fields. A size in points stays as it is.
+- An element inside can only lower the limit. `accessibility-3` or `none` inside a group at `xxx-large` changes nothing.
+- `accessibilityTextSize` still reports the size that the reader chose.
+- macOS accepts the attribute and ignores it, because its text has one size. `exact check` refuses it for the web, Android, Linux and Windows, where the row would keep growing.
+
 ## Windows and the terminal
 
 Packaged Windows apps expose text, headings, fields and controls through UI Automation. `exact check windows` refuses `aria-live`, and Narrator qualification is still open.

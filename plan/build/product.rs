@@ -171,6 +171,7 @@ fn readers(plan: &str) -> Selection {
             shared_derives: true,
             run_room: true,
             text_language: true,
+            text_size_limit: true,
             accent_roles: true,
             theme_modes: true,
             dials: general,
@@ -214,12 +215,13 @@ pub fn marked(flag: &str, marker: &str) -> bool {
 
 /// The cascade and the admission table must select the same properties.
 #[allow(dead_code)]
-pub fn style_readers() -> [bool; 5] {
+pub fn style_readers() -> [bool; 6] {
     [
         marked("exact_inline_sides", code_links::INLINE_SIDES),
         marked("exact_grid_rows", code_links::GRID_ROWS),
         marked("exact_item_order", code_links::ITEM_ORDER),
         marked("exact_text_fit", code_links::TEXT_FIT),
         marked("exact_face_options", code_links::FACE_OPTIONS),
+        marked("exact_text_limit", code_links::TEXT_SIZE_LIMIT),
     ]
 }

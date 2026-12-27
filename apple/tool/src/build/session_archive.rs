@@ -29,6 +29,7 @@ pub(super) struct SessionArchive {
     pub select_control: bool,
     pub live_options: bool,
     pub suggestions: bool,
+    pub text_size_limit: bool,
     pub switch_control: bool,
     pub grouped_rows: bool,
     pub key_routes: bool,
@@ -101,6 +102,7 @@ impl SessionArchive {
             select_control: crate::selection::select_control(plan, false, false),
             live_options: exact_core_plan::select_mounts(plan).next().is_some(),
             suggestions: crate::selection::suggestions(plan),
+            text_size_limit: exact_core_plan::text_size_limit(plan),
             switch_control: crate::selection::switch_control(plan, false, false),
             grouped_rows: exact_core_plan::presentation::has_grouped_rows(plan),
             key_routes: crate::selection::window_keys(plan),
@@ -239,6 +241,7 @@ impl SessionArchive {
             (self.select_control, "-select", "exact_select_control"),
             (self.live_options, "-live-options", "exact_live_options"),
             (self.suggestions, "-suggestions", "exact_suggestions"),
+            (self.text_size_limit, "-text-size", "exact_text_size_limit"),
             (self.switch_control, "-switch", "exact_switch_control"),
             (self.grouped_rows, "-grouped", "exact_grouped_rows"),
             (

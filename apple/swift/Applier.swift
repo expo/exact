@@ -984,8 +984,8 @@ final class SessionView: UIView {
     }
     let body = bodyFont ?? .preferredFont(forTextStyle: .body, compatibleWith: traitCollection)
     bodyFont = body
-    let size = snapshot?.font(id) ?? Float(body.pointSize)
-    let base = bodyTextFont(self, body, size)
+    let limited = limitedBody(self, id, body)
+    let base = bodyTextFont(self, limited, snapshot?.font(id) ?? Float(limited.pointSize))
     return resolveFontFamilyHook(self, id, styledFont(id, base))
   }
   #if APPEARANCE

@@ -318,6 +318,7 @@ pub fn enable_plan_updates(links: &mut String) {
         ITEM_ORDER,
         TEXT_FIT,
         FACE_OPTIONS,
+        TEXT_SIZE_LIMIT,
         TEXT_LANGUAGE,
         REREADS,
         SHARED_ANSWERS,

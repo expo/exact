@@ -71,6 +71,8 @@ mod sliders;
 mod snapshot;
 #[cfg(all(exact_native, exact_suggestions))]
 mod suggestions;
+#[cfg(exact_text_size_limit)]
+mod text_sizes;
 #[cfg(all(
     target_vendor = "apple",
     not(exact_core_product),

@@ -285,6 +285,25 @@ fn nowrap_and_tabular_nums_reach_the_kernel_and_other_numeric_keywords_are_refus
         "{error}"
     );
 }
+/// A size that is no text size category is refused at its word, also where a state chooses it.
+#[test]
+fn a_text_size_limit_takes_the_text_size_categories() {
+    let source = |value: &str| {
+        format!(
+            "component App:\n  state held = true\n  view:\n    row -exact-max-text-size={value}:\n      text \"12:04\"\n"
+        )
+    };
+    for value in ["\"xxx-large\"", "(held ? \"accessibility-1\" : \"none\")"] {
+        contract::compile(&source(value)).unwrap();
+    }
+    for value in ["\"huge\"", "(held ? \"huge\" : \"none\")"] {
+        let error = contract::compile(&source(value)).unwrap_err();
+        assert!(error.message.contains("huge"), "{error}");
+        assert!(error.message.contains("\"xxx-large\""), "{error}");
+        assert_eq!(error.span.line, 4, "{error}");
+    }
+}
+
 #[test]
 fn text_wrap_balance_shorthand_and_longhand_reach_the_kernel() {
     let source = "component App:\n  view:\n    column text-wrap=\"balance\":\n      text \"Settle every thread in this section and keep the newest one open\" testId=\"balanced\"\n      text \"Plain\" text-wrap-style=\"auto\" testId=\"auto\"\n";

@@ -350,6 +350,7 @@ pub fn open_style_supported(p: P) -> bool {
                 | P::FONT_VARIANT_CAPS
                 | P::SYMBOL_VARIANT
                 | P::ALLOWS_TIGHTENING
+                | P::MAX_TEXT_SIZE
                 | P::WEIGHT
                 | P::TEXT_ALIGN
                 | P::DIRECTION

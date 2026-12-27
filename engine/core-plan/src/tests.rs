@@ -790,6 +790,8 @@ component App:
             assert!(expected.insert("prop.atomFaces".into()));
             assert!(expected.insert("table.sounds".into()));
         }
+        assert_eq!(lookup("style.max_text_size").is_some(), apple);
+        assert!(apple || expected.remove("style.max_text_size"));
         for key in [
             "style.font_variant_caps",
             "style.symbol_variant",

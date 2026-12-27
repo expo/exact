@@ -162,6 +162,8 @@ macro_rules! selection_flags {
             pub(crate) fn capabilities(&self) -> std::collections::BTreeSet<&'static str> {
                 let CoreArchivePlan {
                     target: _, deployment_target: _, catalogue: _, piece: _, playback: _,
+                    // A Mac app's text has one size, so no limit is reached.
+                    text_size_limit: _,
                     // The Mac has no shared text session: a fixed text compiles its own record.
                     text_root: _, uikit: _, quick: _,
                     // `mac_reader` selects the reader of this host.

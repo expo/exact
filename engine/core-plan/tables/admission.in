@@ -277,6 +277,7 @@ admission! {
         ("style.font_variant_caps", Style(P::FONT_VARIANT_CAPS)),
         ("style.symbol_variant", Style(P::SYMBOL_VARIANT)),
         ("style.allows_tightening", Style(P::ALLOWS_TIGHTENING)),
+        ("style.max_text_size", Style(P::MAX_TEXT_SIZE)),
         ("style.text_overflow", Style(P::TEXT_OVERFLOW)),
         ("style.text_decoration_line", Style(P::TEXT_DECORATION)),
         ("style.overflow_wrap", Style(P::OVERFLOW_WRAP)),
