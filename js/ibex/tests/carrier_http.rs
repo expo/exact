@@ -38,7 +38,7 @@ fn every_byte() -> Vec<u8> {
 impl HttpTransport for Recorded {
     fn resolve_ips(&self, host: &str) -> Result<Vec<IpAddr>, String> {
         self.resolutions.lock().unwrap().push(host.to_owned());
-        let home = host.ends_with(".local");
+        let home = host.starts_with("speaker.");
         let ip = if home {
             [192, 168, 1, 7]
         } else {
@@ -266,7 +266,7 @@ fn the_declared_operation_sends_exactly_one_request() {
 /// The app's grant names the device, and the refusal names the grant for the place it is in.
 #[test]
 fn a_refused_local_address_names_the_missing_grant() {
-    let device = "http://speaker.example.local:1400";
+    let device = "https://speaker.example.test:1400";
     let (mut carrier, transport) = carrier(&[&format!("net.fetch {device}")]);
     let mut save = |url: &str| call(&mut carrier, "saved", "save", vec![Value::str(url)]);
     assert_eq!(
@@ -274,7 +274,7 @@ fn a_refused_local_address_names_the_missing_grant() {
         "refused:outside_grant: the address is on the local network. Add `net.fetch local-network` to `grants`"
     );
     assert_eq!(
-        save("http://lamp.example.local:1400"),
+        save("https://lamp.example.test:1400"),
         "refused:outside_grant"
     );
     assert!(transport.requests.lock().unwrap().is_empty());
