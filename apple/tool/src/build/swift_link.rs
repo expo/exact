@@ -100,10 +100,14 @@ impl swift_hooks::SwiftHooks {
         crate::swift_sources! { out;
             self.typography => ["@inline(__always) func isScrollLabel(_ type: UIView.Type) -> Bool { type == PlatformLabel.self || type == PlainTypographyLabel.self }\n"]
                 else "@inline(__always) func isScrollLabel(_ type: UIView.Type) -> Bool { type == PlatformLabel.self }\n";
-            self.owner.scroll_drag_start => [r#"@MainActor func scrollDragStartHook(_ view: SessionView, _ id: UInt32) {
-  guard let snapshot = view.snapshot, let row: ExactSceneScrollExtent = snapshot.row(id, .scrollextent),
-    row.drag_start != 0, let target = snapshot.nativeTarget(id) else { return }
-  view.nativeInput(target, .scrolldragstart)
+            self.owner.scroll_drag_start => [include_str!("../../../scroll/DragStart.swift")];
+            self.owner.scroll_drag_end && !self.snap => [r#"extension SessionView {
+  @objc func scrollViewWillEndDragging(
+    _ scroll: UIScrollView, withVelocity velocity: CGPoint,
+    targetContentOffset target: UnsafeMutablePointer<CGPoint>
+  ) {
+    projectScrollDrag(self, scroll, velocity, target.pointee)
+  }
 }
 "#];
             self.scroll && self.scrolls_left => [include_str!("../../../swift/LeftwardScrolls.swift")]
@@ -313,6 +317,10 @@ pub(super) fn context_sources(
     tier2: bool,
 ) {
     sources.swift(hooks.pointer_events, "swift/PointerInput");
+    sources.swift(
+        hooks.pointer_events && hooks.pointer_samples,
+        "pointer/PointerSamples",
+    );
     sources.swift(hooks.context_events, "swift/ContextClick");
     sources.swift(hooks.context_events && hooks.gestures, "motion/OwnHold");
     if hooks.context_events && character {
