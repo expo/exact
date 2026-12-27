@@ -27,6 +27,12 @@ pub(crate) struct AppleOnly {
 
 pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
     AppleOnly {
+        hosts: IOS,
+        used: exact_core_plan::list_only,
+        site: |sites| sites.list_only,
+        message: "cannot limit a date picker to listed days. Remove `-exact-list-only` and check the chosen day in the change action",
+    },
+    AppleOnly {
         hosts: APPLE,
         used: exact_core_plan::copy_image_required,
         site: |sites| sites.copy_image,
@@ -174,12 +180,19 @@ pub(crate) fn suggestions_refusal(
     } else if kind == SuggestionKind::Text {
         ("The web, iOS and macOS offer", "`{target}` offers no suggestions for a text field. Remove `list` and show a `button` for each suggestion below the field")
     } else {
-        ("The web offers", "`{target}` offers no suggestions for a picker. Remove `list` and show a `button` for each suggestion below the field")
+        let hosts = if kind == SuggestionKind::Date {
+            "The web and iOS offer"
+        } else {
+            "The web offers"
+        };
+        (hosts, "`{target}` offers no suggestions for a picker. Remove `list` and show a `button` for each suggestion below the field")
     };
     let shown = target == "web"
         || matches!(
             (target, kind),
-            ("linux" | "windows", SuggestionKind::Range) | ("ios" | "macos", SuggestionKind::Text)
+            ("linux" | "windows", SuggestionKind::Range)
+                | ("ios" | "macos", SuggestionKind::Text)
+                | ("ios", SuggestionKind::Date)
         );
     (!shown).then(|| {
         contract_lower::LowerError {
@@ -199,6 +212,7 @@ pub(crate) fn saved_suggestions_refusal(plan: &Plan, target: &str) -> Option<Com
     [
         SuggestionKind::Range,
         SuggestionKind::Text,
+        SuggestionKind::Date,
         SuggestionKind::Picker,
     ]
     .into_iter()
@@ -207,8 +221,9 @@ pub(crate) fn saved_suggestions_refusal(plan: &Plan, target: &str) -> Option<Com
 }
 
 pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError> {
-    let message = if !matches!(target, "android" | "linux") && local::routed_reminders(plan) {
-        format!("Remove tapUrl from scheduleLocal on {target}. Only Android and Linux open reminder paths.")
+    let message = if !matches!(target, "ios" | "android" | "linux") && local::routed_reminders(plan)
+    {
+        format!("Remove tapUrl from scheduleLocal on {target}. Only iOS, Android and Linux open reminder paths.")
     } else {
         // Another target has no `scheduleLocal`, which its own refusal names.
         let shows_at_once = matches!(target, "linux" | "web");
@@ -234,6 +249,12 @@ pub(crate) fn call_refusal(package: &str, operation: &str, target: &str) -> Opti
         )
     {
         return Some(format!("`{operation}` from `{package}` is not available on `android` yet. It works on iOS. On `android`, `startVideoRecording` records with sound from start to end."));
+    }
+    if package == local::background::PACKAGE_ID
+        && local::background::CALLS.contains(&operation)
+        && matches!(target, "macos" | "android" | "linux" | "windows")
+    {
+        return Some(format!("`{operation}` from `{package}` is not available on `{target}` yet. It works on iOS. Put the part of the page that calls it in `if page.platform == \"ios\":`."));
     }
     if package != CLIPBOARD {
         return None;

@@ -613,7 +613,7 @@ pub use fields::{
 };
 pub(crate) use fields::{
     alert_nodes, caret_color, field_completion, field_handles, field_insets, field_policy,
-    field_refuses, markdown_menu, secure_field_text, DatePickers,
+    field_refuses, markdown_menu, secure_field_text, suggestions, DatePickers,
 };
 
 pub(crate) fn keyboard_accessory(plan: &Plan) -> bool {
@@ -1217,6 +1217,15 @@ pub fn middle_ellipsis(plan: &Plan) -> bool {
 pub use exact_core_plan::line_room;
 
 pub use exact_core_plan::needs_dialogs as alerts;
+
+pub fn modal_panels(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| {
+        has_prop(plan, &node, PropId::Popover)
+            && node_props(plan, &node).any(|b| {
+                b.id == PropId::SemanticTag as u16 && names_role(plan, b.expr, &["dialog"])
+            })
+    })
+}
 
 pub fn dialog_sheet(plan: &Plan) -> bool {
     plan.nodes.iter().any(|node| {

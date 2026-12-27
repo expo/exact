@@ -530,6 +530,7 @@ impl Motion {
             ] {
                 module = crate::routes::select_template(&module, choice, selected).into();
             }
+            let module = crate::control::Inert::for_plan(plan).guard(&module);
             let digest = |bytes: &[u8]| crate::modules::digest([("", bytes)]);
             let engine = format!("motion.{}.wasm", digest(&wasm));
             let mut module = module.replace("URL('motion.wasm'", &format!("URL('{engine}'"));

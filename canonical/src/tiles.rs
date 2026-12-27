@@ -1,7 +1,7 @@
 //! A page as tiles (LLP 1172.023.007 D9): what each scroller moves is drawn once, into textures
 //! that the window system then moves, so that a scroll draws only what comes near the screen.
 use crate::{
-    Group, Page, RasterKey, Renderer,
+    Corners, Group, Page, RasterKey, Renderer, Shape,
     lower::{Placed, UNCLIPPED, placed},
     render::{Cover, Pass},
 };
@@ -18,6 +18,9 @@ const LAYERS: usize = 12;
 /// How many tiles are drawn ahead of a scroll, and how many are kept behind it.
 const AHEAD: i32 = 2;
 const BEHIND: i32 = 1;
+/// How many screens' worth of tiles away from what shows are kept too, those shown last. A
+/// scroll back to one draws nothing, and makes none of its pictures again.
+const SPARE: i64 = 4;
 /// The shortest side of a tile in device pixels, unless its layer shows less.
 const SHORTEST: i32 = 128;
 /// How far ahead of a scroll, in parts of the view, pictures are wanted.
@@ -42,6 +45,8 @@ pub struct Layer {
     pub offset: [i32; 2],
     /// The left, top, right and bottom of what shows of it, on the screen.
     pub clip: [i32; 4],
+    /// A box on the screen whose corners cut it too. Those that are round have one radius.
+    pub round: Option<Shape>,
     pub tiles: Vec<Tile>,
 }
 
@@ -100,12 +105,24 @@ struct Kept {
     /// What the GPU draws for it now, and the number of that frame.
     drawing: Option<(u64, Look, Handle<TextureView>)>,
     waited: u8,
+    /// The number of the last plan that it was near in.
+    near: u64,
 }
 
 impl Kept {
     fn latest(&self) -> Option<Look> {
         let drawing = self.drawing.map(|(_, look, _)| look);
         drawing.or(self.shown.map(|(look, _)| look))
+    }
+
+    /// How many pixels it holds, if it shows all that it should and nothing is drawn for it.
+    fn settled(&self) -> Option<i64> {
+        let (look, shows) = self.shown.filter(|(look, _)| look.whole)?;
+        let [left, top, right, bottom] = look.edges.map(i64::from);
+        self.drawing.is_none().then_some(match shows {
+            Shows::Colour(_) => 0,
+            Shows::Drawn(_) => (right - left) * (bottom - top),
+        })
     }
 }
 
@@ -155,6 +172,8 @@ pub struct Tiles {
     /// Counts the changes to the page and to `placed`.
     read: u64,
     kept: HashMap<(LayerKey, [i32; 2]), Kept>,
+    /// How many plans were made.
+    plans: u64,
     /// Where each layer was, and on each axis whether what shows last moved forward in it.
     moved: HashMap<LayerKey, ([i32; 2], [bool; 2])>,
     /// The number of the last frame planned, and of the last that the GPU has done.
@@ -166,7 +185,7 @@ pub struct Tiles {
 }
 
 /// What shows in `within` of a box in a group placed so. Empty when it ends before it starts.
-fn shown(edges: [f32; 4], Placed { offset, clip }: Placed, within: [f32; 4]) -> [f32; 4] {
+fn shown(edges: [f32; 4], Placed { offset, clip, .. }: Placed, within: [f32; 4]) -> [f32; 4] {
     std::array::from_fn(|i| {
         let edge = edges[i] + offset[i % 2];
         match i {
@@ -198,6 +217,7 @@ impl Tiles {
             placed: vec![],
             read: 0,
             kept: HashMap::new(),
+            plans: 0,
             moved: HashMap::new(),
             planned: 0,
             done: 0,
@@ -381,6 +401,7 @@ impl Tiles {
             self.groups.clone_from(&self.renderer.groups);
             for group in self.planes.iter().filter_map(|plane| plane.scroller) {
                 self.groups[group].clip = UNCLIPPED;
+                self.groups[group].corners = Corners::default();
                 self.groups[group].within = 0;
             }
         }
@@ -421,6 +442,10 @@ impl Tiles {
         let Some(scroller) = self.planes[index].scroller else {
             return below.is_empty().then_some(self.background);
         };
+        // A colour in the tiles too would cover part of the border at the round corners.
+        if window[scroller].round != 0 {
+            return None;
+        }
         let screen = [0., 0., self.size.width as f32, self.size.height as f32];
         let clip = shown(UNCLIPPED, window[scroller], screen);
         // What another scroller holds may move, there or away.
@@ -428,10 +453,11 @@ impl Tiles {
             let mut planes = below.iter().filter(|plane| plane.scroller.is_none());
             planes.any(|plane| plane.instances.contains(&(cover.end - 1)))
         };
-        let cover =
-            self.renderer.covers.iter().rev().find(|cover| {
-                still(cover) && shown(cover.edges, window[cover.group], clip) == clip
-            });
+        let cover = self.renderer.covers.iter().rev().find(|cover| {
+            still(cover)
+                && window[cover.group].round == 0
+                && shown(cover.edges, window[cover.group], clip) == clip
+        });
         let (from, colour) = cover.map_or((0, self.background), |it| (it.end, it.colour));
         let clear = below.iter().all(|plane| {
             let covered = plane.instances.end <= from;
@@ -457,11 +483,18 @@ impl Tiles {
         let screen = [self.size.width, self.size.height].map(|side| side as i32);
         let [mut offset, mut from] = [[0; 2]; 2];
         let mut clip = [0, 0, screen[0], screen[1]];
+        let mut round = None;
         if let Some(scroller) = plane.scroller {
             let Placed {
                 offset: by,
                 clip: of,
+                round: at,
+                ..
             } = window[scroller];
+            round = (at != 0).then(|| Shape {
+                edges: window[at].edges,
+                corners: self.renderer.groups[at].corners,
+            });
             offset = by.map(|by| by as i32);
             from = [of[0] as i32, of[1] as i32];
             clip = shown(UNCLIPPED, window[scroller], floats(clip)).map(|edge| edge as i32);
@@ -470,6 +503,7 @@ impl Tiles {
             key: plane.key,
             offset,
             clip,
+            round,
             tiles: vec![],
         };
         if is_empty(floats(clip)) || is_empty(plane.bounds) {
@@ -560,15 +594,32 @@ impl Tiles {
         layer
     }
 
-    /// Lets go of the tiles that are not near what shows.
+    /// Lets go of the tiles that are not near what shows, but for the spare ones.
     fn evict(&mut self, cells: &[Cell]) {
         let near: HashSet<_> = cells
             .iter()
             .filter(|cell| cell.near)
             .map(|cell| cell.key)
             .collect();
+        self.plans += 1;
+        let layers: HashSet<_> = self.planes.iter().map(|plane| plane.key).collect();
+        let mut away = vec![];
+        for (key, kept) in &mut self.kept {
+            if near.contains(key) {
+                kept.near = self.plans;
+            } else if let Some(pixels) = kept.settled().filter(|_| layers.contains(&key.0)) {
+                away.push((kept.near, *key, pixels));
+            }
+        }
+        away.sort_unstable_by_key(|(near, key, _)| (std::cmp::Reverse(*near), key.1));
+        let mut room = SPARE * i64::from(self.size.width) * i64::from(self.size.height);
+        let spare = away.into_iter().take_while(|(.., pixels)| {
+            room -= pixels;
+            room >= 0
+        });
+        let spare: HashSet<_> = spare.map(|(_, key, _)| key).collect();
         self.kept.retain(|key, kept| {
-            let stays = near.contains(key);
+            let stays = near.contains(key) || spare.contains(key);
             if !stays {
                 if let Some((_, Shows::Drawn(view))) = kept.shown {
                     self.free.push(view);
@@ -605,6 +656,13 @@ impl Tiles {
                     shown(UNCLIPPED, place, tile)
                         .map(f32::to_bits)
                         .hash(&mut hash);
+                    let mut at = place.round;
+                    while at != 0 {
+                        let Corners { x, y } = self.groups[at].corners;
+                        let round = [self.placed[at].edges, x, y];
+                        round.map(|part| part.map(f32::to_bits)).hash(&mut hash);
+                        at = self.placed[at].next;
+                    }
                 }
             }
         }
@@ -616,14 +674,14 @@ impl Tiles {
         self.renderer.chunks[self.planes[cell.plane].chunks.clone()]
             .iter()
             .filter(|chunk| {
-                chunk.picture.is_some()
+                chunk.picture().is_some()
                     && !is_empty(shown(
                         chunk.bounds,
                         self.placed[chunk.group],
                         floats(cell.edges),
                     ))
             })
-            .filter_map(|chunk| chunk.picture)
+            .filter_map(|chunk| chunk.picture())
             .collect()
     }
 
@@ -635,9 +693,11 @@ impl Tiles {
         let within: Vec<Placed> = self
             .placed
             .iter()
-            .map(|Placed { offset, clip }| Placed {
-                offset: std::array::from_fn(|i| offset[i] - by[i]),
-                clip: std::array::from_fn(|i| clip[i] - by[i % 2]),
+            .map(|place| Placed {
+                offset: std::array::from_fn(|i| place.offset[i] - by[i]),
+                clip: std::array::from_fn(|i| place.clip[i] - by[i % 2]),
+                edges: std::array::from_fn(|i| place.edges[i] - by[i % 2]),
+                ..*place
             })
             .collect();
         let plane = &self.planes[cell.plane];
@@ -654,7 +714,19 @@ impl Tiles {
     }
 }
 
-/// The outermost scroller that a group is in, if the window system can cut at its edges.
+/// Whether the window system can cut a group's content as its clip and those around it do.
+fn cuts_alike(groups: &[Group], window: &[Placed], group: usize) -> bool {
+    let whole = |edges: [f32; 4]| edges.iter().all(|edge| edge.fract() == 0.);
+    let Placed { clip, round, .. } = window[group];
+    let Corners { x, y } = groups[round].corners;
+    let radius = x.into_iter().fold(0., f32::max);
+    whole(clip)
+        && (round == 0 || whole(window[round].edges) && window[round].next == 0)
+        && x == y
+        && x.iter().all(|x| [0., radius].contains(x))
+}
+
+/// The outermost scroller that a group is in, if the window system can cut as it does.
 fn scroller(groups: &[Group], window: &[Placed], mut group: usize) -> Option<usize> {
     let mut out = None;
     while group != 0 {
@@ -663,13 +735,13 @@ fn scroller(groups: &[Group], window: &[Placed], mut group: usize) -> Option<usi
         }
         group = groups[group].within;
     }
-    out.filter(|group| window[*group].clip.iter().all(|edge| edge.fract() == 0.))
+    out.filter(|group| cuts_alike(groups, window, *group))
 }
 
 fn planes(renderer: &Renderer, window: &[Placed]) -> Vec<Plane> {
     let mut out: Vec<Plane> = vec![];
     for (at, chunk) in renderer.chunks.iter().enumerate() {
-        let scroller = scroller(&renderer.groups, window, chunk.group);
+        let scroller = scroller(&renderer.groups, window, chunk.mover);
         match out.last_mut() {
             Some(last) if last.scroller == scroller => {
                 last.chunks.end = at + 1;

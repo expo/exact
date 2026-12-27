@@ -629,9 +629,9 @@ const POINT_SEEDS: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "MapPoints.kt",
-        "context.registerComponentCallbacks(scheme)",
-        "",
-        "List is empty",
+        "?: accent ?: systemAccent()",
+        "?: systemAccent()",
+        "the accent of the page is",
     ),
     (
         "MapPoints.kt",

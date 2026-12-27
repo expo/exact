@@ -122,6 +122,8 @@ impl Session {
                 CaptureCanvas(..) => self.host_commands.push(command),
                 #[cfg(exact_list_reveals)]
                 Reveal(..) | RevealInsets(..) => self.host_commands.push(command),
+                #[cfg(all(exact_list_reveals, any(not(exact_core_product), exact_reveal_results)))]
+                RevealTicket(..) => self.host_commands.push(command),
                 #[cfg(exact_field_commands)]
                 Focus(_) | Blur | BlurField(_) | SelectText(_) | TextRange(..) => {
                     self.host_commands.push(command)
@@ -340,6 +342,11 @@ impl Session {
                 .then_some(|node| self.test_ids.get(&node).map(String::as_str));
             match self.engine.take_revision_with_test_ids(previous) {
                 Ok(Some((rev, renamed))) => {
+                    // The rows that show are known once the scene is laid out.
+                    #[cfg(exact_android_diagnostics)]
+                    while let Some(warning) = self.engine.next_limit() {
+                        crate::log_warning(Some(warning));
+                    }
                     let h = rev.header;
                     let ack = Acknowledgement::new(h.session, h.revision, h.generation);
                     #[cfg(not(exact_dynamic_colours))]

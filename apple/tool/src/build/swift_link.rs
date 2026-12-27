@@ -21,8 +21,8 @@ impl crate::admit::Playback {
     pub fn swift(self) -> String {
         // AVPlayer's automatic policy can continue an audio-only file in a video element.
         let video_policy = self.video_policy || self.background || self.picture;
-        let mut out = format!("enum MediaPlayback {{\n  static let background = {}\n  static let mix = {}\n  static let videoPolicy = {}\n  static let audioPart = {}\n  static let audioReports = {}\n  static let audioBuffering = {}\n  static let remoteSeek = {}\n  static let audioTicks = {}\n  static let videoTicks = {}\n  static let audioLevel = {}\n}}\n",
-            self.background, !self.exclusive, video_policy, self.audio_part, self.audio_reports, self.audio_buffering, self.remote_seek, self.audio_ticks, self.video_ticks, self.audio_level);
+        let mut out = format!("enum MediaPlayback {{\n  static let background = {}\n  static let mix = {}\n  static let videoPolicy = {}\n  static let audioPart = {}\n  static let audioReports = {}\n  static let audioBuffering = {}\n  static let remoteSeek = {}\n  static let audioTicks = {}\n  static let videoSeeked = {}\n  static let videoTicks = {}\n  static let audioLevel = {}\n}}\n",
+            self.background, !self.exclusive, video_policy, self.audio_part, self.audio_reports, self.audio_buffering, self.remote_seek, self.audio_ticks, self.video_seeked, self.video_ticks, self.audio_level);
         crate::swift_sources! { out;
             self.now_playing() => [include_str!("../../../video/NowPlaying.swift")]
             else "import AVFoundation
@@ -44,7 +44,10 @@ struct NowPlayingArtwork {
 }
 
 impl swift_hooks::SwiftHooks {
-    pub(super) fn link_popover_side(&self, bridge: &mut String, sources: &mut Vec<PathBuf>) {
+    pub(super) fn link_dialog_fields(&self, bridge: &mut String, sources: &mut Vec<PathBuf>) {
+        if self.apple_backdrop {
+            *bridge += "#define EXACT_APPLE_BACKDROP 1\n";
+        }
         if self.popover_side {
             *bridge += "#define EXACT_POPOVER_SIDE 1\n";
             sources.swift(self.alerts, "swift/PopoverSide");
@@ -129,6 +132,7 @@ impl swift_hooks::SwiftHooks {
         sources: &mut Vec<PathBuf>,
     ) -> bool {
         let enabled = required
+            || self.apple_backdrop
             || self.colour_scopes
             || self.hover
             || self.context_events
@@ -350,14 +354,19 @@ impl swift_hooks::SwiftHooks {
             || self.context_events
     }
 
-    /// Presenters on the main thread read rows of the native scene catalogue.
-    pub(super) fn reads_native_rows(&self) -> bool {
+    pub(super) fn reads_input_rows(&self) -> bool {
         self.press_detail
             || self.alerts
             || self.hrefs
             || self.hover
             || self.context_events
             || self.refresh
+            || self.input_controls()
+    }
+
+    /// Presenters on the main thread read rows of the native scene catalogue.
+    pub(super) fn reads_native_rows(&self) -> bool {
+        self.reads_input_rows()
             || self.box_shadow
             || self.motion
             || self.native_tab_bar
@@ -368,7 +377,6 @@ impl swift_hooks::SwiftHooks {
             || self.video
             || self.reader.is_some()
             || self.select_control
-            || self.input_controls()
             || self.scroll_edge
     }
 
@@ -409,6 +417,7 @@ pub(super) fn select_opt_in_hosts(
         Ok(!canvas && (resident || used))
     };
     sources.swift(own.config.list_selection, "list-selection/ListSelection");
+    sources.swift(own.config.modal_panels, "controls/ModalPanels");
     let material = dynamic_core || link::plan_uses_material(plan);
     let video = host(link::plan_uses_video(plan), "<video>")?;
     let controls = video && (resident || link::plan_uses_video_controls(plan));
@@ -433,6 +442,7 @@ pub(super) fn select_opt_in_hosts(
         video,
         reader: own.config.reader.then(|| Reader::select(plan)).flatten(),
         playback: own.config.playback,
+        apple_backdrop: own.config.apple_backdrop,
         popover_side: own.config.popover_side,
         popover_anchor: own.config.popover_anchor,
         background_layers: own.config.background_layers,
@@ -481,9 +491,12 @@ pub(super) fn select_opt_in_hosts(
     hooks.slider_thumbless =
         hooks.slider && (reloadable || exact_core_plan::slider_thumbless(plan));
     hooks.slider_limits = hooks.slider && (reloadable || exact_core_plan::slider_limits(plan));
-    hooks.suggestions = !canvas
-        && (reloadable || exact_core_plan::suggests(plan, exact_core_plan::SuggestionKind::Text));
-    sources.swift(hooks.suggestions, "search/FieldSuggestions");
+    let suggests = |kind| !canvas && (reloadable || exact_core_plan::suggests(plan, kind));
+    let fields = suggests(exact_core_plan::SuggestionKind::Text);
+    hooks.date_suggestions = suggests(exact_core_plan::SuggestionKind::Date);
+    hooks.suggestions = fields || hooks.date_suggestions;
+    sources.swift(fields, "search/FieldSuggestions");
+    sources.swift(hooks.date_suggestions, "calendar/DateSuggestions");
     sources.swift(hooks.suggestions, "scene/Suggestions");
     sources.swift(hooks.switch_control, "swift/Switch");
     sources.swift(hooks.switch_control, "controls/SwitchSurround");
@@ -716,7 +729,7 @@ pub(super) struct SwiftLinkInputs<'a> {
     pub probe: Option<origin_product::Probe<'a>>,
     pub selected_inputs: Option<captured_inputs::CapturedInputs>,
     pub app_worlds: &'a BTreeMap<String, String>,
-    pub given: &'a surface::Given,
+    pub world_archive: Option<PathBuf>,
     pub two_contacts: bool,
     pub delivery_json: Option<&'a [u8]>,
     pub auth: Option<&'a str>,
@@ -801,6 +814,24 @@ pub(super) fn emit_interface(args: &mut Vec<String>, directory: &Path, name: &st
     args.push(path.display().to_string());
 }
 
+fn restrict_ios_exports(packages: &native_views::local::Packages, worlds: bool) -> bool {
+    !has_app_swift(packages, false) && (!worlds || packages.selected())
+}
+
+fn ios_release_link_flags(
+    packages: &native_views::local::Packages,
+    out: &Path,
+    worlds: bool,
+) -> Result<(Vec<String>, Vec<String>)> {
+    let exports = restrict_ios_exports(packages, worlds).then(|| packages.provider_archives(out));
+    let (mut flags, hooks) = release_link_flags(true, exports.as_deref())?;
+    // App code can reach a framework only by name, so its load command must stay.
+    if exports.is_some_and(|archives| archives.is_empty()) {
+        flags.extend(strings(&["-Xlinker", "-dead_strip_dylibs"]));
+    }
+    Ok((flags, hooks))
+}
+
 pub(super) fn compile_and_link(
     ctx: &SwiftLinkInputs<'_>,
     mut sources: Vec<PathBuf>,
@@ -816,7 +847,7 @@ pub(super) fn compile_and_link(
     if ctx.own.links.is_some() && !ctx.own.config.field_length {
         bridge += "#define EXACT_NO_FIELD_LENGTH\n";
     }
-    hooks.link_popover_side(&mut bridge, &mut sources);
+    hooks.link_dialog_fields(&mut bridge, &mut sources);
     hooks.link_background_layers(&mut bridge, &mut sources);
     if !reference {
         bridge += "#include \"Session.h\"\n#include \"Links.h\"\n";
@@ -1021,20 +1052,14 @@ pub(super) fn compile_and_link(
         args.extend(strings(&["-D", "FIELD_CHANGE"]));
     }
     let app_swift = has_app_swift(packages, false);
-    let restrict_exports =
-        !development && !ctx.compile_only && !app_swift && ctx.app_worlds.is_empty();
     let mut exported_hooks = Vec::new();
     if !development {
         args.extend(macos_release_swift_flags(app_swift));
         if !ctx.compile_only {
             let linker = if separate { &mut link } else { &mut args };
-            let exports = restrict_exports.then(|| packages.provider_archives(ctx.out));
-            let (flags, hooks) = release_link_flags(true, exports.as_deref())?;
+            let (flags, hooks) =
+                ios_release_link_flags(packages, ctx.out, !ctx.app_worlds.is_empty())?;
             linker.extend(flags);
-            // App code can reach a framework only by name, so its load command must stay.
-            if exports.is_some_and(|archives| archives.is_empty()) {
-                linker.extend(strings(&["-Xlinker", "-dead_strip_dylibs"]));
-            }
             exported_hooks = hooks;
         }
     }

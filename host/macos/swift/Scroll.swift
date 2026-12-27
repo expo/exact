@@ -360,7 +360,8 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     rowImages = nil
   }
   override var wantsUpdateLayer: Bool { true }
-  override class var isCompatibleWithResponsiveScrolling: Bool { true }
+  // Beneath the views, a page that Exact draws moves with them on the main thread.
+  override class var isCompatibleWithResponsiveScrolling: Bool { !macosIsCanonical }
 
   override func setAccessibilityIdentifier(_ value: String?) {
     axIdentifier = value ?? ""
@@ -921,6 +922,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
       flushDeferredDisplays()
     }
     sectionHeaders.position(self)
+    if let host { scrollMacCanonical(host, nodeId, contentView.bounds.origin) }
     if let host { host.geometryObservers.moved(host, nodeId) }
     if let knob {
       let event = NSApp.currentEvent

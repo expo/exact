@@ -144,11 +144,12 @@ fn foreground_audio_agrees_at_check_and_build() {
         ("controls=true", false),
         ("controls=off", false),
         ("currentTime=1", true),
-        ("preload=\"auto\"", false),
+        ("preload=\"none\"", true),
         ("play=finish pause=finish ended=finish error=failed", true),
         ("timeupdate=tick durationchange=tick", true),
         ("playing=finish", true),
         ("waiting=finish", true),
+        ("ratechange=finish", false),
     ] {
         let plan = contract::compile(&format!(
             r#"component App
@@ -164,6 +165,9 @@ fn foreground_audio_agrees_at_check_and_build() {
 "#
         ))
         .unwrap();
+        if props == "ratechange=finish" {
+            assert!(!exact_core_plan::native_tables::uses_player_events(&plan));
+        }
         let mut own = Selected::of(&BuildAction::Link);
         let build = own.select_app_providers(&plan, &serde_json::Value::Null, true);
         let check = crate::admit_ios_plan(&plan, dir.path(), false);
@@ -184,9 +188,12 @@ fn foreground_audio_agrees_at_check_and_build() {
         "play=finish",
         "pause=finish",
         "ended=finish",
+        "seeked=finish",
         "error=failed",
         "timeupdate=tick",
         "durationchange=tick",
+        "ratechange=tick",
+        "ratechange=finish",
     ] {
         let plan = contract::compile(&format!(
             "component App\n  state off = false\n  action finish\n    off = true\n  action tick(t: number)\n    off = t > 0\n  action failed(message: string)\n    off = message != \"\"\n  view\n    video \"assets/clip.mp4\" {event}\n"
@@ -196,12 +203,32 @@ fn foreground_audio_agrees_at_check_and_build() {
         own.select_app_providers(&plan, &serde_json::Value::Null, true)
             .unwrap();
         let playback = own.config.playback;
+        assert!(
+            exact_core_plan::native_tables::uses_player_events(&plan),
+            "{event}"
+        );
         assert!(playback.video_reports && !playback.audio_reports, "{event}");
+        assert_eq!(playback.video_seeked, event == "seeked=finish");
         assert_eq!(playback.video_ticks, event == "timeupdate=tick");
         assert!(!playback.audio_ticks);
         crate::admit_ios_plan(&plan, dir.path(), false).unwrap();
         exact_core_link::admit_ios(&plan, false).unwrap();
     }
+    let mixed = contract::compile(
+        "component App\n  state off = false\n  action finish\n    off = true\n  view\n    column\n      audio \"assets/song.mp3\" seeked=finish\n      video \"assets/clip.mp4\" pause=finish\n",
+    )
+    .unwrap();
+    let audio = mixed
+        .nodes
+        .iter()
+        .find(|n| exact_core_plan::native_tables::is_audio(&mixed, n))
+        .unwrap();
+    assert!(!exact_core_plan::native_tables::hears_player(
+        &mixed, &audio
+    ));
+    let playback = crate::admit::playback(&mixed, &serde_json::Value::Null, true).unwrap();
+    assert!(playback.video_reports && !playback.video_seeked);
+    assert!(crate::admit_ios_plan(&mixed, dir.path(), false).is_err());
     let stray = contract::compile("component App\n  state off = false\n  action finish\n    off = true\n  view\n    column pause=finish\n      video \"assets/clip.mp4\" pause=finish\n").unwrap();
     let refusals = crate::admit_ios_plan(&stray, dir.path(), false).unwrap_err();
     assert_eq!(refusals[0].key.as_deref(), Some("handlers.player-target"));

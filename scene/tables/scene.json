@@ -2624,6 +2624,11 @@
       "name": "Dialog",
       "rows": "dialogs",
       "popover_side_fields": [["side", "u32", [0, 4]]],
+      "backdrop_fields": [
+        ["backdrop_flags", "u32", [0, 3]],
+        ["backdrop_light", "u32"],
+        ["backdrop_dark", "u32"]
+      ],
       "feature": "native",
       "presented": true,
       "key": [
@@ -2680,6 +2685,7 @@
         ]
       ],
       "rules": {
+        "backdrop_flags": "Bit 0 selects the light and dark RGBA colours. Bit 1 asks for the lightest system blur behind the colour.",
         "side": "Preferred popover side, 0 automatic, 1 above, 2 below, 3 left, 4 right. Other dialogs use 0.",
         "has_detents": "Only a sheet with explicit heights sets this bit. Its string holds the space-separated heights. Otherwise the string holds the title.",
         "grabber": "0 follows the number of sheet heights, 1 shows the grabber and 2 hides it."
@@ -3712,7 +3718,7 @@
         "android": "Nothing"
       },
       "rules": {
-        "flags": "On a Box this row marks the enclosing label of one control. On a control, bit 0 checked, bit 1 indeterminate, bit 2 has_range_bounds. Date, Time and DateTimeLocal use bit 3 for min and bit 4 for max. Date counts whole days since 1970-01-01. Time counts whole minutes from midnight. DateTimeLocal counts days as Date does, with the minute of the day for min in bits 10 to 20 and for max in bits 21 to 31. File uses bit 5 for multiple selection, bit 6 for a cancel handler, bit 8 for a copy error handler and the node text for its accept list. Switch uses bit 7 for a press handler. Select uses bit 8 for search scopes and bit 9 for options that open as a page of the navigation stack. Range uses bit 3 for a thumbless slider, bit 9 for a neutral value and bits 10 to 31 for its place on the track, from 0 at min to 4194303 at max."
+        "flags": "On a Box this row marks the enclosing label of one control. On a control, bit 0 checked, bit 1 indeterminate, bit 2 has_range_bounds. Date, Time and DateTimeLocal use bit 3 for min and bit 4 for max. Date counts whole days since 1970-01-01 and uses bit 5 to limit selection to listed days. Time counts whole minutes from midnight. DateTimeLocal counts days as Date does, with the minute of the day for min in bits 10 to 20 and for max in bits 21 to 31. File uses bit 5 for multiple selection, bit 6 for a cancel handler, bit 8 for a copy error handler and the node text for its accept list. Switch uses bit 7 for a press handler. Select uses bit 8 for search scopes and bit 9 for options that open as a page of the navigation stack. Range uses bit 3 for a thumbless slider, bit 9 for a neutral value and bits 10 to 31 for its place on the track, from 0 at min to 4194303 at max."
       }
     },
     {
@@ -5518,7 +5524,7 @@
       "key": ["node"],
       "fields": [
         ["node", "u32"],
-        ["text", "str", "The list id on a field or datalist, or the subtitle on an option."]
+        ["text", "str", "The list id on a field, date picker or datalist, or the subtitle on an option."]
       ]
     }
   ],
@@ -6773,6 +6779,14 @@
     [
       "file-error",
       73
+    ],
+    [
+      "rate-change",
+      74
+    ],
+    [
+      "seeked",
+      75
     ]
   ],
   "geometry_events": [

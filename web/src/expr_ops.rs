@@ -1032,18 +1032,22 @@ pub(super) fn lower_ops(
                     } else if exact_plan_analysis::page::skips_command(plan, ops, at, "web") {
                         // The branch that makes the call never runs on the web.
                     } else if command.starts_with(exact_plan::SELECTION_THEN)
+                        || command.starts_with(exact_plan::REVEAL_THEN)
                         || command.starts_with(exact_plan::MOTION_THEN)
                     {
                         let action = plan.result_action(command).ok_or("the action of `then=`")?;
                         if scope.results.contains(&action.0) {
-                            let fix = choose(
-                                command.starts_with(exact_plan::MOTION_THEN),
-                                "Use `keyframes` with `infinite` for a motion that repeats.",
-                                "Call `setSelectionRange` from an event of the field, such as `compositionend`.",
-                            );
+                            let fix = if command.starts_with(exact_plan::MOTION_THEN) {
+                                "Use `keyframes` with `infinite` for a motion that repeats."
+                            } else if command.starts_with(exact_plan::REVEAL_THEN) {
+                                "Start the next `scrollIntoView` from a `task` whose `key` this action changes."
+                            } else {
+                                "Call `setSelectionRange` from an event of the field, such as `compositionend`."
+                            };
                             return Err(format!("The action that `then=` names cannot make the same call again. {fix}"));
                         }
                         let mut own = scope.for_another_action();
+                        own.action = Some(action);
                         own.results.push(action.0);
                         let run = lower(plan, plan.action(action).body, &own)?;
                         statements.push_str(&crate::commands::lower_result(
@@ -1053,6 +1057,15 @@ pub(super) fn lower_ops(
                             scope.command_site.as_ref(),
                             &run,
                         )?);
+                    } else if let Some(command) = crate::projection::props::idref::copied_command(
+                        plan,
+                        (command, &args),
+                        scope.command_site.as_ref().map(|site| site.node),
+                        scope.action,
+                        ops,
+                        at,
+                    ) {
+                        statements.push_str(&command);
                     } else {
                         if let ("share", Some(picture)) = (command, picture) {
                             return Err(crate::outbound::picture_refusal(&picture));

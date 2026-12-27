@@ -508,7 +508,7 @@ final class CanvasHandoffTest extends CanvasDragTest {
         list.setChildren(new int[]{5});
         scene.getNodes().put(5, row);
         var batch = ByteBuffer.allocate(24).putInt(5).putInt(1).putInt(0).putInt(0).putInt(1).putInt(0);
-        canvas.revealRows$main(batch.flip(), true);
+        canvas.revealRows$main(batch.flip(), true, null);
         var frame = canvas.frameForTest;
         expect(frame != null && list.getScrollY() == 65, "missing sheet glide");
         row.setY(254);
@@ -557,14 +557,12 @@ final class CanvasHandoffTest extends CanvasDragTest {
         registerSheet(false);
         registerSheet(true);
         send(ACTION_POINTER_UP | (1 << 8), 11, 100, 7, 260);
-        settled(40);
         send(ACTION_MOVE, 11, 60, -1, 0);
         send(ACTION_CANCEL, 11, 60, -1, 0);
-        settled(40);
         // Sheet coordinates are relative to its center at y=350.
         expect(Native.received.equals(List.of("7:0:-34", "7:3:-90")),
                 "duplicate sheet input " + Native.received);
-        freshTap();
+        settlesOnItsStop();
     }
 
     private void interruptedAfterRemoval() {
@@ -742,21 +740,18 @@ final class CanvasHandoffTest extends CanvasDragTest {
         owner(ACTION_MOVE, 320);
         settled(0);
         owner(ACTION_CANCEL, 320);
-        settled(0);
-        freshTap();
+        settlesOnItsStop();
     }
 
     private void cancelledOwnerSnap() {
         enableSnap();
+        VelocityTracker.yForTest.put(7, -1200f);
         drag();
         send(ACTION_POINTER_DOWN, 11, 100, 7, 260);
         cancelPointer(1, 11, 100, 7, 260);
-        expect(canvas.frameForTest == null, "cancelled owner started a snap");
-        settled(40);
         send(ACTION_MOVE, 11, 70, -1, 0);
         send(ACTION_UP, 11, 70, -1, 0);
-        settled(40);
-        freshTap();
+        settlesOnItsStop();
     }
 
     private void cancelledOwnerFling() {
@@ -795,10 +790,17 @@ final class CanvasHandoffTest extends CanvasDragTest {
     }
 
     private void cancelledDrag() {
-        enableSnap();
+        VelocityTracker.yForTest.put(7, -400f);
         drag();
         owner(ACTION_CANCEL, 260);
         settled(40);
+        freshTap();
+    }
+
+    // A mandatory list never stays off its stop, and a lost finger has no velocity to give it.
+    private void settlesOnItsStop() {
+        scrollFrame(false);
+        expect(list.getScrollY() == 100 && canvas.frameForTest == null, "off its stop");
         freshTap();
     }
 
@@ -846,7 +848,7 @@ final class CanvasHandoffTest extends CanvasDragTest {
         list.setChildren(new int[]{5});
         scene.getNodes().put(5, row);
         var batch = ByteBuffer.allocate(24).putInt(5).putInt(1).putInt(0).putInt(0).putInt(1).putInt(0);
-        canvas.revealRows$main(batch.flip(), true);
+        canvas.revealRows$main(batch.flip(), true, null);
         scrollFrame(true);
         expect(list.getScrollY() == 130, "the correction bounded a reveal");
         scrollFrame(false);
@@ -1046,6 +1048,48 @@ final class CanvasHandoffTest extends CanvasDragTest {
     }
 
     // Run this against an app that plays layout transitions and links no gestures.
+    /** A box that the page turns as a whole, in an app that has no gesture controller. */
+    static final class TurnedBox {
+        public static void main(String[] args) {
+            var test = new CanvasHandoffTest(false);
+            var scene = test.scene;
+            test.list.setHeight(100);
+            test.list.setChildren(new int[]{4});
+            // The box stands upright around (200, 50), too long for a recording of its own. Turned, it lies across the list.
+            var box = new SceneNode(4);
+            box.setParentId(3);
+            box.setX(180);
+            box.setY(-2950);
+            box.setWidth(40);
+            box.setHeight(6000);
+            box.setChildren(new int[]{5});
+            var mark = new SceneNode(5);
+            mark.setParentId(4);
+            mark.setX(10);
+            mark.setY(3140);
+            mark.setWidth(20);
+            mark.setHeight(20);
+            mark.setBgColor(0xff00ff00);
+            scene.getNodes().put(4, box);
+            scene.getNodes().put(5, mark);
+            var turn = ByteBuffer.allocate(41).putInt(0x45585446).put((byte) 2).putInt(0).putInt(1).putInt(4);
+            for (float value : new float[]{0, 0, 0, 0, 0, 90}) turn.putFloat(value);
+            scene.getTransforms$main().applyTail(turn.flip(), scene);
+            var draw = new android.graphics.Canvas();
+            test.canvas.draw(draw);
+            test.expect(shows(draw, 0xff00ff00), "the list leaves out a mark that the turn brings into it");
+            var place = new FieldPlacement(true, false);
+            test.expect(place.resolve(scene, mark, 0, 1f, test.canvas::gestureTransform$main), "no place");
+            var at = place.around(0, 0, 20, 20);
+            test.expect(Math.round(at.left) == 40 && Math.round(at.top) == 40, "the mark's own place is " + at.left + "," + at.top);
+        }
+
+        private static boolean shows(android.graphics.Canvas canvas, int color) {
+            return canvas.ops.stream().anyMatch(op -> op.color == color)
+                    || canvas.drawn.keySet().stream().anyMatch(node -> shows(node.recorded, color));
+        }
+    }
+
     static final class PanelField {
         public static void main(String[] args) {
             var test = new CanvasHandoffTest(false);
@@ -1245,6 +1289,7 @@ final class CanvasHandoffTest extends CanvasDragTest {
         FrameDocumentTest.mount(new CanvasHandoffTest(false).canvas);
         new FrameFitTest(new CanvasHandoffTest(false)).run();
         FrameTabsTest.mount(new CanvasHandoffTest(false).canvas);
+        MediaEdgesTest.run();
         new CanvasHandoffTest().sheetPress();
         var focused = new CanvasHandoffTest(false);
         focused.expect(!focused.canvas.getDefaultFocusHighlightEnabled(), "a focused canvas darkens the page");

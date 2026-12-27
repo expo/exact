@@ -1,6 +1,6 @@
 const doc=root.getRootNode();
 const groups=Object.keys(rules).map(r=>'[role='+r+']').join(',');
-const group=n=>n?.closest?.(groups);
+const group=n=>/*dialogs{*/[n?.closest?.(groups+',dialog:modal')].find(p=>p?.matches(groups))/*}else{*/n?.closest?.(groups)/*}dialogs*/;
 const mount=root.nodeType===1?root:null;
 /*menus{*/const automatic=p=>p?.role==='menu'&&p.popover==='auto';
 const opens=n=>n?.commandForElement?/^(show|toggle)-popover$/i.test(n.command)&&n.commandForElement:

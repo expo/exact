@@ -285,7 +285,7 @@ pub fn unmounted_geometry(
     geometry::checked(plan, row, Some(geometry::project))
 }
 
-pub use state::geometry::visible_rows;
+pub use state::geometry::{visible_keys_mismatch, visible_rows};
 
 /// Maximum number of due items a single clock advance may fire.
 pub const TIMER_FIRE_LIMIT: usize = 4096;
@@ -581,16 +581,23 @@ pub fn slider_neutral(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::NeutralValue)
 }
 
+/// Whether a date picker limits selection to the listed days.
+pub fn list_only(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::ListOnly)
+}
+
 /// The control that presents a datalist.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum SuggestionKind {
     Range,
     Text,
+    Date,
     Picker,
 }
 
 pub fn suggests(plan: &Plan, kind: SuggestionKind) -> bool {
     use crate::vocab::PropId;
+    use exact_core::layout_seam::LayoutKind;
     plan.nodes.iter().any(|n| {
         if !n
             .bindings
@@ -599,14 +606,16 @@ pub fn suggests(plan: &Plan, kind: SuggestionKind) -> bool {
         {
             return false;
         }
-        let presenter = if range_input(plan, &n) {
-            SuggestionKind::Range
-        } else if n.node_type == exact_schema::NodeType::Control as u8
-            || literal_text(plan, &n, PropId::Type).is_some_and(|v| v.eq_ignore_ascii_case("color"))
-        {
-            SuggestionKind::Picker
-        } else {
-            SuggestionKind::Text
+        let presenter = match sites::form_control(plan, &n) {
+            Some(LayoutKind::Range) => SuggestionKind::Range,
+            Some(LayoutKind::Date) => SuggestionKind::Date,
+            _ if n.node_type == exact_schema::NodeType::Control as u8
+                || literal_text(plan, &n, PropId::Type)
+                    .is_some_and(|v| v.eq_ignore_ascii_case("color")) =>
+            {
+                SuggestionKind::Picker
+            }
+            _ => SuggestionKind::Text,
         };
         presenter == kind
     })
@@ -945,8 +954,12 @@ impl Links {
     }
 
     fn admission_host(self) -> AdmissionHost {
-        // The test runner can select UIKit without a presenter. Linux can select GTK.
-        #[cfg(any(not(exact_core_product), not(exact_native), target_os = "linux"))]
+        // The test runner can select UIKit and Linux can select GTK. An APK always
+        // uses its compiled presenter, even when it can load another plan.
+        #[cfg(all(
+            not(target_os = "android"),
+            any(not(exact_core_product), not(exact_native), target_os = "linux")
+        ))]
         if let Some(host) = self.native.and_then(|t| t.host) {
             return host;
         }
@@ -1114,12 +1127,14 @@ impl Links {
                 .or_else(|| metadata(support::ATOM_PRESS && (apple || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.atompress"))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && support::sound(key)))
                 .or_else(|| metadata(support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas && matches!(key,
-                    "handlers.event.currententrychange" | "handlers.event.navigatesuccess" | "handlers.event.navigateerror")))
+                    "handlers.event.currententrychange" | "handlers.event.navigatesuccess" | "handlers.event.navigateerror" | "handlers.event.newwindow")))
                 .or_else(|| metadata(support::CAPTURE_ROWS && host == AdmissionHost::AndroidCanvas && key == "handlers.event.capture"))
                 .or_else(|| metadata(image_errors && key == "handlers.event.error"))
                 .or_else(|| metadata(players
                     && (native_tables::PLAYER_EVENTS.iter().any(|row| row.1 == key)
                         || uikit && native_tables::BUFFER_EVENTS.iter().any(|row| row.1 == key))))
+                .or_else(|| metadata(players && apple
+                    && (key == native_tables::SPEED_EVENT.1 || key == native_tables::SEEK_EVENT.1)))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && VIDEO_PICTURE
                     && native_tables::PICTURE_EVENTS.iter().any(|row| row.1 == key)))
                 .or_else(|| (routes && key == "command.stopPropagation").then_some(Lower::Metadata))
@@ -1141,13 +1156,14 @@ impl Links {
                     "command.motion.then" => support::MOTION_RESULTS,
                     "command.requestPictureInPicture" | "command.exitPictureInPicture" => (apple || host == AdmissionHost::AndroidCanvas) && VIDEO_PICTURE,
                     "command.share" => matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit) || (support::SHARE_ROWS && host == AdmissionHost::AndroidCanvas),
-                    "command.scrollIntoView.then" | "command.setSelectionRange.then" => apple && REVEAL_RESULTS,
+                    "command.scrollIntoView.then" => (apple || host == AdmissionHost::AndroidCanvas) && REVEAL_RESULTS,
+                    "command.setSelectionRange.then" => apple && REVEAL_RESULTS,
                     "send.commitTextRange" | "completion.commitTextRange" => apple && TEXT_RANGES,
                     // A test answers it. No native host can yet.
                     "send.@share" | "completion.@share" => authored && !cfg!(exact_native),
                     "command.scrollIntoView" | "command.selectText" | "command.setSelectionRange" => apple || host == AdmissionHost::AndroidCanvas,
                     "command.format" | "command.scrollBy" | "command.setRangeText" => apple,
-                    "command.navigate" | "command.traverseHistory" | "command.stopLoading" | "command.replyMessage" => support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas,
+                    "command.navigate" | "command.traverseHistory" | "command.stopLoading" | "command.clearStorageData" | "command.replyMessage" => support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas,
                     "command.openFind" => apple && support::FIND_ROWS,
                     "command.openURL" => url_opener(host, apple, preview),
                     _ => appkit && key.strip_prefix("command.").is_some_and(appkit_command),
@@ -1198,7 +1214,7 @@ impl Links {
         inspect_selected::<DATA, SELECT, false>(
             p.into(),
             self.target_lookup::<SELECT>(host),
-            host,
+            |_| host,
             &mut code::Scan::default(),
             self,
             site,
@@ -1246,7 +1262,7 @@ impl Links {
         inspect_selected::<DATA, SELECT, DOCUMENT>(
             input,
             self.lookup::<SELECT>(),
-            self.admission_host(),
+            Self::admission_host,
             &mut code::Scan::default(),
             self,
             |_, _| {},

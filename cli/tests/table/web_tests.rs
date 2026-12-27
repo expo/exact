@@ -1,5 +1,7 @@
 use super::{examples, run, Scratch};
 
+#[path = "web_tests/agreement.rs"]
+mod agreement;
 #[path = "web_tests/function_requests.rs"]
 mod function_requests;
 #[path = "web_tests/gestures.rs"]
@@ -8,6 +10,10 @@ mod gestures;
 mod pages;
 #[path = "web_tests/replies.rs"]
 mod replies;
+#[path = "web_tests/routes.rs"]
+mod routes;
+#[path = "web_tests/streams.rs"]
+mod streams;
 #[path = "web_tests/web_only.rs"]
 mod web_only;
 
@@ -419,6 +425,18 @@ fn wrong_lines(suite: &str) -> Vec<(&'static str, usize)> {
 /// Both commands report the lines marked `// wrong`, and no others. Returns their messages. A
 /// warning about a reply that the app cannot use names no line.
 fn only_the_wrong_lines_fail(manifest: &str, app: &str, module: &str, suite: &str) -> Vec<String> {
+    wrong_lines_fail(BOTH, manifest, app, module, suite)
+}
+
+const BOTH: &[&str] = &["exact test", "exact test web"];
+
+fn wrong_lines_fail(
+    commands: &[&str],
+    manifest: &str,
+    app: &str,
+    module: &str,
+    suite: &str,
+) -> Vec<String> {
     let mut files = vec![
         ("app.json", manifest.as_bytes()),
         ("app.contract", app.as_bytes()),
@@ -439,7 +457,7 @@ fn only_the_wrong_lines_fail(manifest: &str, app: &str, module: &str, suite: &st
     }
     let wrong = wrong_lines(suite);
     let mut messages = Vec::new();
-    for command in ["exact test", "exact test web"] {
+    for command in commands {
         let (out, _) = run(command, &files);
         let lines: Vec<_> = (out.findings.iter())
             .filter(|f| f.severity == exact_diag::Severity::Error)
@@ -683,6 +701,97 @@ test "live":
 
 #[test]
 #[ignore = "compares a browser publication with the hostless driver"]
+fn seeded_web_frame_tasks_match_the_hostless_driver() {
+    let app = r#"component App:
+  state on = false
+  state shown = false
+  state frames = 0
+  state beats = 0
+  state order = ""
+  state at = 0
+  task roll when on:
+    every(frame, step)
+  task late when on:
+    after(50, mark)
+  task beat when on:
+    every(25, tick)
+  action step:
+    if frames < 4:
+      order = order + "f"
+    frames = frames + 1
+    at = performanceNow()
+  action mark:
+    order = order + "m"
+  action tick:
+    beats = beats + 1
+  action flip:
+    on = !on
+  action show:
+    shown = !shown
+  view:
+    column:
+      button "Go" testId="go" press=flip
+      button "Show" testId="show" press=show
+      text `${frames}` testId="frames"
+      if shown:
+        Dial()
+component Dial:
+  state turns = 0
+  task turn mount:
+    every(frame, step)
+  action step:
+    turns = turns + 1
+  view:
+    text `${turns}` testId="turns"
+"#;
+    // Each check waits for real frames of the browser.
+    let suite = r#"test "frames follow the clock":
+  clock +10
+  tap "go"
+  expect state frames == 0
+  expect text "frames" == "0"
+  clock +16
+  expect state frames == 0
+  clock +1
+  expect state frames == 1
+  expect text "frames" == "1"
+  clock +83
+  expect state frames == 6
+  expect state beats == 4
+  expect state at == 110
+  expect state order == "fffmf"
+  tap "go"
+  clock +1000
+  expect state frames == 6
+  tap "go"
+  clock +1000
+  expect state frames == 66
+  expect state frames == 67 // wrong
+test "another task keeps its own time after a frame":
+  clock +10
+  tap "go"
+  clock +25
+  expect state frames == 1
+  expect state beats == 1
+test "a child counts from its mount":
+  clock +7
+  tap "show"
+  clock +16.6
+  expect text "turns" == "0"
+  clock +0.1
+  expect text "turns" == "1"
+  clock +983.3
+  expect text "turns" == "60"
+test "a frame is no deadline that settles":
+  tap "go"
+  clock settle
+  expect state frames == 0
+"#;
+    only_the_wrong_lines_fail(MANIFEST, app, "", suite);
+}
+
+#[test]
+#[ignore = "compares a browser publication with the hostless driver"]
 fn seeded_web_refused_and_nested_turns_match_the_hostless_driver() {
     let app = r#"type Item = { title: string }
 source load() -> Item:
@@ -864,8 +973,8 @@ test "light":
 
 #[test]
 #[ignore = "launches a browser"]
-fn a_web_test_opens_for_a_finger_or_a_mouse() {
-    let app = br#"type Screen = { pointer: enum<"fine","coarse","none">, hover: string }
+fn a_test_opens_for_a_finger_or_a_mouse() {
+    let app = r#"type Screen = { pointer: enum<"fine","coarse","none">, hover: string, anyPointer: string[], anyHover: string }
 component App:
   resource screen = exactViewport() as shape Screen
   state taps = 0
@@ -874,11 +983,13 @@ component App:
   view:
     column:
       text `${screen.pointer} ${screen.hover}` testId="screen"
+      text `${screen.anyPointer.join(",")} ${screen.anyHover}` testId="any"
       button `Taps ${taps}` press=press height=(screen.pointer == "coarse" ? 48 : 20) testId="go"
 "#;
     let suite = r#"test "finger":
   prefer pointer coarse
   expect text "screen" == "coarse none"
+  expect text "any" == "coarse none"
   expect layout "go" height == 48
   tap "go"
   reload
@@ -889,22 +1000,14 @@ component App:
 test "mouse":
   prefer pointer fine
   expect text "screen" == "fine hover"
+  expect text "any" == "fine hover"
   expect layout "go" height == 20
   expect layout "go" height == 48 // wrong
 test "no preference":
   expect text "screen" == "fine hover"
   expect text "screen" == "coarse none" // wrong
 "#;
-    let files: super::Files = &[
-        ("app.json", MANIFEST.as_bytes()),
-        ("app.contract", app),
-        ("app.test.contract", suite.as_bytes()),
-    ];
-    let (out, _) = run("exact test web", files);
-    let lines: Vec<_> = (out.findings.iter())
-        .map(|f| (f.id.as_str(), f.range.as_ref().unwrap().line))
-        .collect();
-    assert_eq!(lines, wrong_lines(suite), "{:#?}", out.findings);
+    only_the_wrong_lines_fail(MANIFEST, app, "", suite);
 }
 
 #[test]
@@ -955,137 +1058,6 @@ component App:
 }
 
 #[test]
-#[ignore = "real browser and routes that redirect"]
-fn a_web_test_follows_the_redirect_of_its_opening_address() {
-    let app = br#"routes nav:
-  home "/":
-    when open else redirect login
-  account "/account":
-    when open else redirect login
-  login "/login"
-  redirect "/old" -> login
-component App:
-  state open = false persist
-  view:
-    column:
-      text top(nav).name testId="route"
-"#;
-    let suite = br#"test "guard at the root":
-  expect text "route" == "login"
-test "guard":
-  at "/account"
-  expect text "route" == "login"
-test "redirect":
-  at "/old"
-  expect text "route" == "login"
-  reload
-  expect text "route" == "login"
-test "no redirect":
-  at "/account"
-  stored open true
-  expect text "route" == "account"
-"#;
-    // The server answers `/` with the redirect, before any page of the app.
-    let served = br#"routes nav:
-  home "/home"
-  login "/login"
-  redirect "/" -> home
-  notfound render=build
-component App:
-  view:
-    column:
-      text top(nav).name testId="route"
-"#;
-    let at_root = br#"test "redirect at the root":
-  expect text "route" == "home"
-"#;
-    for (app, suite) in [(&app[..], &suite[..]), (served, at_root)] {
-        let files: super::Files = &[
-            (
-                "app.json",
-                br#"{"app":{"id":"example.test","name":"Test"}}"#,
-            ),
-            ("app.contract", app),
-            ("app.test.contract", suite),
-        ];
-        for command in ["exact test", "exact test web"] {
-            let (out, _) = run(command, files);
-            assert_eq!(out.exit_code, 0, "{command}: {:#?}", out.findings);
-        }
-    }
-}
-
-#[test]
-fn the_earlier_of_two_routes_that_match_opens_without_a_browser() {
-    opens_the_earlier_route("exact test");
-}
-
-#[test]
-#[ignore = "launches a browser"]
-fn the_earlier_of_two_routes_that_match_opens_in_a_browser() {
-    opens_the_earlier_route("exact test web");
-}
-
-fn opens_the_earlier_route(command: &str) {
-    let app = br#"routes nav:
-  home "/"
-    newNote "/notes/new"
-    note "/notes/:id" ?tab: string = ""
-      edit "/notes/:id/edit"
-  order "/orders/:number: uint" ?page: uint = 1
-  redirect "/old/:id" -> note
-component App:
-  action follow(url: string):
-    nav = go(nav, url)
-  action show(id: string):
-    nav = push(nav, path("note", id))
-  view:
-    main navigationKey=top(nav).id.toString() navigate=follow:
-      text top(nav).name testId="route"
-      text depth(nav).toString() testId="depth"
-      link "Compose" testId="compose" href="/notes/new"
-      button "Seven" testId="seven" press=show("7")
-      button "New" testId="new" press=show(top(nav).name == "home" ? "new" : "8")
-"#;
-    let suite = br#"test "literal":
-  at "/notes/new"
-  expect text "route" == "newNote"
-  expect text "depth" == "2"
-test "capture":
-  at "/notes/7"
-  expect text "route" == "note"
-  expect text "depth" == "2"
-test "Back skips the route that does not own its URL":
-  at "/notes/new/edit"
-  expect text "route" == "edit"
-  expect text "depth" == "2"
-test "a redirect to a URL that two routes match":
-  at "/old/new"
-  expect text "route" == "newNote"
-test "link and named path":
-  tap "compose"
-  expect text "route" == "newNote"
-  tap "seven"
-  expect text "route" == "note"
-test "a value that names the other route is refused":
-  tap "new"
-"#;
-    let files: super::Files = &[
-        (
-            "app.json",
-            br#"{"app":{"id":"example.test","name":"Test"}}"#,
-        ),
-        ("app.contract", app),
-        ("app.test.contract", suite),
-    ];
-    let (out, _) = run(command, files);
-    let lines: Vec<_> = (out.findings.iter())
-        .map(|f| (f.id.as_str(), f.range.as_ref().unwrap().line))
-        .collect();
-    assert_eq!(lines, [("verify.false", 22)], "{:#?}", out.findings);
-}
-
-#[test]
 fn web_tests_refuse_every_other_step_before_launch() {
     use contract_syntax::Step;
     use std::collections::BTreeSet;
@@ -1098,7 +1070,6 @@ prefer visibility-state hidden
 stored secret "auth.token" "fixture-canary"
 expect stored secret "auth.token" none
 fail secret "auth.token" as unavailable
-answer events "message" with [at 99 {}]
 emit "id" done with 1
 release emit first
 request POST "/a" {}
@@ -1144,6 +1115,7 @@ tap "id" mediasession "play"
         "Locale",
         "Stored",
         "BeforeData",
+        "AnswerEvents",
         "AnswerFetch",
         "FailFetch",
         "PassFetch",

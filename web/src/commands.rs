@@ -64,6 +64,10 @@ pub(crate) struct Selection {
     element_command: bool,
     /// A `setSelectionRange` with `then=`.
     selection_result: bool,
+    /// `scrollIntoView(…, then=action)`, which waits for the end of the scroll.
+    pub(crate) reveal_end: bool,
+    /// Such an action uses the state of a component, which can be gone by then.
+    own_reveal_end: Cell<bool>,
     pub(crate) fields: bool,
     pub(crate) field_command: Cell<bool>,
     pub(crate) block_moves: Cell<bool>,
@@ -84,7 +88,7 @@ pub(crate) struct Selection {
     pub(crate) motion_end: bool,
     sounds: bool,
     /// A sound that repeats until it is stopped or its page is left.
-    sound_loops: bool,
+    pub(crate) sound_loops: bool,
     pub window: bool,
     pub(crate) open_window: bool,
     /// True only when a synchronous user-input handler reaches a command requiring
@@ -210,7 +214,7 @@ fn unlowered(name: &str) -> String {
 #[derive(Clone)]
 pub(crate) struct HandlerSite {
     pub(crate) event: exact_plan::EventKind,
-    node: usize,
+    pub(crate) node: usize,
     body: Code,
     captures_row: Rc<Cell<bool>>,
 }
@@ -436,6 +440,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                     seen.element_command |=
                         matches!(name, "scrollBy" | "setSelectionRange" | "showPicker");
                     seen.selection_result |= name.starts_with(exact_plan::SELECTION_THEN);
+                    seen.reveal_end |= name.starts_with(exact_plan::REVEAL_THEN);
                     seen.motion_end |= name.starts_with(exact_plan::MOTION_THEN);
                     seen.picture |=
                         matches!(name, "requestPictureInPicture" | "exitPictureInPicture");
@@ -496,7 +501,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
 }
 /// The key of the row that runs a command. Timer and mutation continuations can run outside any
 /// mounted row.
-fn row_key(handled: bool) -> &'static str {
+pub(crate) fn row_key(handled: bool) -> &'static str {
     choose(handled, "k", "typeof k==='string'?k:null")
 }
 
@@ -515,6 +520,26 @@ fn result_action(plan: &Plan, action: ActionsId, held: &[String], run: &str) -> 
     format!("(({bound})=>{after})({})", held.join(","))
 }
 
+/// The slots of components and rows that the script of an action uses, with those of their mutations.
+fn own_slots(plan: &Plan, run: &str) -> std::collections::BTreeSet<usize> {
+    let used = |call| {
+        run.split(call)
+            .skip(1)
+            .filter_map(|rest| rest.split(',').next()?.parse::<usize>().ok())
+    };
+    let slots = crate::resource::slots(plan);
+    let sent = ["mutationInstance(", "send("].into_iter().flat_map(used);
+    let sent = sent.filter_map(|id| slots.binary_search(&plan.mutations.get(id)?.slot.0).ok());
+    // The script names a mutation of a component that is used once like one of the app. It still leaves with its component.
+    let owned =
+        |&i: &usize| (slots.get(i)).is_some_and(|id| plan.conditional_mutations().contains_key(id));
+    ["routeLocal(", "routeWrite("]
+        .into_iter()
+        .flat_map(used)
+        .chain(sent.chain(used("write(")).filter(owned))
+        .collect()
+}
+
 /// The command `name`, which holds `args` for the action that it names with `then=`.
 pub(crate) fn lower_result(
     plan: &Plan,
@@ -525,7 +550,19 @@ pub(crate) fn lower_result(
 ) -> Result<String, String> {
     if !name.starts_with(exact_plan::MOTION_THEN) {
         let after = result_action(plan, action, args, run);
-        return Ok(format!("selectionThen({after});"));
+        if !name.starts_with(exact_plan::REVEAL_THEN) {
+            return Ok(format!("selectionThen({after});"));
+        }
+        let own = own_slots(plan, run);
+        if own.is_empty() {
+            return Ok(format!("revealThen({after});"));
+        }
+        selected(plan).own_reveal_end.set(true);
+        let own: Vec<_> = own
+            .iter()
+            .map(|slot| format!("ownsState({slot},k)"))
+            .collect();
+        return Ok(format!("revealThen({after},()=>{});", own.join("&&")));
     }
     let (id, held) = args.split_first().ok_or("the element of `motion`")?;
     if let Ok(target) = serde_json::from_str::<String>(id) {
@@ -552,6 +589,7 @@ pub(crate) fn needs_activation(plan: &Plan, name: &str) -> bool {
             | "blur"
             | "scrollIntoView"
     ) && !name.starts_with(exact_plan::SELECTION_THEN)
+        && !name.starts_with(exact_plan::REVEAL_THEN)
         && !name.starts_with(exact_plan::MOTION_THEN)
         && !(plan.sounds.is_empty() && exact_plan::SOUND_COMMANDS.contains(&name))
 }
@@ -585,10 +623,16 @@ pub(crate) fn dialog_command(plan: &Plan, i: &exact_plan::bytecode::Instruction)
 pub(crate) struct DialogRows {
     ids: std::collections::BTreeMap<usize, String>,
     handlers: std::collections::BTreeSet<u32>,
-    copies: Option<std::sync::Arc<[idref::ComponentCopy]>>,
+    copies: Option<std::sync::Arc<idref::ComponentCopies>>,
 }
 
 pub(crate) fn prove_row_ids(plan: &Plan) {
+    if plan.facts.mounted_refs {
+        plan.facts
+            .dialog_row_ids
+            .replace(idref::copied_dialogs(plan));
+        return;
+    }
     if !selected(plan).dialog {
         return;
     }
@@ -852,11 +896,6 @@ pub(crate) fn lower(
                 args.join(",")
             ));
         }
-        (name, _) if name.starts_with(exact_plan::REVEAL_THEN) => {
-            return Err(
-                "The web cannot run an action when `scrollIntoView` ends. Remove `then=`.".into(),
-            )
-        }
         ("scrollIntoView", [id, block, inline, behavior]) => {
             if let Ok(target) = serde_json::from_str::<String>(id) {
                 crate::focus::validate(plan, handler.map(|site| site.node), &target, name)?;
@@ -982,7 +1021,10 @@ impl Selection {
 }
 
 pub(crate) fn share_dialog_copies(plan: &Plan, authored: Option<&Plan>) -> Result<(), String> {
-    if let Some(authored) = authored.filter(|_| selected(plan).dialog) {
+    let copied = |authored: &Plan| {
+        plan.facts.mounted_refs && !authored.facts.dialog_row_ids.borrow().is_empty()
+    };
+    if let Some(authored) = authored.filter(|authored| selected(plan).dialog || copied(authored)) {
         idref::share_dialog_copies(plan, authored)?;
         plan.facts
             .dialog_row_ids
@@ -1074,6 +1116,7 @@ pub(crate) fn wire(
     development: bool,
     popovers: bool,
     data_module: bool,
+    windows: bool,
 ) -> Result<String, String> {
     let selection = selected(plan);
     let scoped = plan.facts.scoped_dialog.get();
@@ -1083,6 +1126,7 @@ pub(crate) fn wire(
     let mut script = String::new();
     let exits = plan.facts.motion.closes_dialogs();
     let bound = contract::binds_dialog(plan);
+    let copied = plan.facts.mounted_refs && !plan.facts.dialog_row_ids.borrow().is_empty();
     if exits && bound {
         let ids: Vec<_> = plan
             .view_nodes()
@@ -1097,9 +1141,10 @@ pub(crate) fn wire(
             })
             .collect();
         let ids = crate::sanitize::escape_inline_script(&serde_json::to_string(&ids).unwrap());
+        let name = choose(copied, "(focusRows.get(n)?.[0]??n.id)", "n.id");
         // A new item cannot inherit the focus of an opening that is still leaving.
         script.push_str(&format!(
-            "const endBoundExit=n=>{{if({ids}.includes(n.id)&&n.hasAttribute('data-exact-closing'))n.close();}};"
+            "const endBoundExit=n=>{{if({ids}.includes({name})&&n.hasAttribute('data-exact-closing'))n.close();}};"
         ));
     }
     let command_queue = scoped || selection.ordered() || selection.departing_dialog(plan);
@@ -1141,6 +1186,7 @@ pub(crate) fn wire(
             development,
             selection.select_text,
             selection.reveal,
+            selection.reveal_end,
             selection.geometry,
             selection.metrics,
             selection.popover
@@ -1169,6 +1215,7 @@ pub(crate) fn wire(
                 crate::tooltip::has_interest(plan),
             );
             let references = select_template(&references, "covered", covers);
+            let references = select_template(&references, "copies", copied);
             let names = idref::field::names(plan);
             let references = select_template(&references, "form", names.is_some());
             script.push_str(&references.replace("FIELD_NAMES", &names.unwrap_or_default()));
@@ -1181,14 +1228,21 @@ pub(crate) fn wire(
                 select_template(include_str!("reveal-row.js"), "development", development);
             // `glides` contains the others.
             for (choice, taken) in [
+                ("windows", windows),
                 ("holds-end", holds),
                 ("padded", crate::list_window::padded(plan)),
+                ("results", selection.reveal_end),
                 ("glides", crate::list_window::glides(plan)),
             ] {
                 row = select_template(&row, choice, taken);
             }
             script.push_str(&row);
             script.push_str("return seek;})();\n");
+        }
+        if selection.reveal_end {
+            let end = include_str!("reveal-end.js");
+            let end = select_template(end, "own", selection.own_reveal_end.get());
+            script.push_str(&crate::events::compact_script(&end));
         }
         if selection.popover || selection.context {
             use crate::plan::{first_prop, first_style, literal_string};
@@ -1211,6 +1265,7 @@ pub(crate) fn wire(
         if selection.metrics {
             let metrics = include_str!("scroll-metrics.js");
             let metrics = crate::page_scroll::select(plan, "page", metrics);
+            let metrics = select_template(&metrics, "windows", windows);
             script.push_str(&crate::events::compact_script(&metrics));
         }
         if selection.lang {
@@ -1240,7 +1295,8 @@ pub(crate) fn wire(
             .view_bindings()
             .any(|b| crate::events::dataset_mentions(plan, &b, "ui-focus-cycle"))
     {
-        script.push_str(include_str!("popover-tab.js"));
+        let inert = crate::control::Inert::for_plan(plan);
+        script.push_str(&inert.guard(include_str!("popover-tab.js")));
     }
     if selection.outbound && !selection.share_send {
         script.push_str(&crate::outbound::script(plan));
@@ -1287,7 +1343,9 @@ pub(crate) fn wire(
             .collect();
         let files = crate::sanitize::escape_inline_script(&serde_json::to_string(&files).unwrap());
         let modal = crate::routes::split::has_presentation(plan);
-        let source = select_template(include_str!("sounds.js"), "loop-modal", modal);
+        let asked = crate::routes::split::has_route_modal(plan);
+        let source = select_template(include_str!("sounds.js"), "loop-asked", asked);
+        let source = select_template(&source, "loop-modal", modal);
         let source = select_template(&source, "loop-routes", activated);
         let source = select_template(&source, "loop", loops);
         script.push_str(&source.replace("SOUND_FILES", &files));

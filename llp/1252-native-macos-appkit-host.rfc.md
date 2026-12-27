@@ -993,8 +993,14 @@ can dispatch its toolbar actions. Route cancellation through Back. A
 nested dialog belongs to its presenting window. In background mode,
 position its overlay in the same content view. Wait for its native
 dismissal before closing or replacing the presenter, even if the same
-revision removed both from the scene. On return, restore the
-previous responder only if its window is exposed and still owns it.
+revision removed both from the scene. When an action dismisses a sheet
+and requests focus on a mounted view in the presenting page, wait for
+dismissal before applying focus and any range for that view. The range
+can precede or follow the focus command. A later `selectText` supersedes
+earlier ranges. Check the target's generation and eligibility again.
+If the responder changes after the request, keep that choice. Without a
+valid request, restore the previous responder if its window is exposed
+and still owns it.
 
 When a live inspector changes windows, keep its text view with the
 page. For a single-line field, end the edit in the source window before
@@ -1004,8 +1010,10 @@ selection (LLP 1263.001 D1). An ordinary sheet keeps its return target.
 A sheet has its own responder chain. Let the focused control handle
 the key first. Pass remaining keys from the foreground sheet to the
 session's key dispatcher. Ignore keys from a covered or closing sheet.
-A focused editor can handle Escape to blur. An unhandled Escape
-cancels the topmost dialog or, if none is open, invokes Back.
+In a textarea, an enabled app menu command for Shift-Command-V takes
+precedence over plain paste. A focused editor can handle Escape to blur.
+An unhandled Escape cancels the topmost dialog or, if none is open,
+invokes Back.
 
 Keep a sheet's Tab cycle inside its pane. Use the same rank and
 reading order rules as the document. When the sheet window holds
@@ -1044,6 +1052,11 @@ the full-screen page from a native dialog. Restore focus when
 dismissal finishes even when no further scene arrives. Exercise the same
 return without any sheet routes in `mail::fullscreen_dialog_on_main`.
 A queued dismissal callback must leave focus alone after retirement.
+
+An AppKit sheet keeps the system’s dimming. Only the panel preview draws
+`::backdrop` over the document. It follows the open dialog’s appearance and
+places the popover material under its tint for a positive blur, unless
+Reduce Transparency is on. See `mail::dialog::dialog_backdrop`.
 
 An AppKit dialog sheet uses the first height in `navigationDetent`.
 Limit it to the smaller of the presenting view’s height and the window’s
@@ -2028,6 +2041,8 @@ Count an unchanged extent as zero growth when comparing it with a change in padd
 When a horizontal strip inside a page resizes, read its position before changing the frame. Keep the distance from the leading edge for a reader partway through the strip. Keep the last card visible for a reader at the trailing edge. Use the clip view's measured range after placement. If the strip fits or travel falls short, remember which position AppKit clamped. Measure proximity to either edge within half a backing pixel at the clip view's current scale. A reader one backing pixel from an edge is still inside the strip. Preserve that distance even when AppKit clamps it to the end. Horizontal movement through the document outside layout cancels the saved position, as does an explicit horizontal position request or reuse. A change in child count or a document resize alone leaves placement to AppKit. The primary scroll view keeps its own navigation inset handling.
 
 In `appkit_navigation_scroll_keeps_native_range_and_indicator_clearance`, give a 658-point row 580 points of space. Begin at zero, 58 and 78 points. Reserve 82 points on the right, reduce travel to 10, let the whole strip fit, then restore 28, 78 and 238 points of travel. Compare the clip and its report. Check a height change, a move to four points, a live gesture, an append and reuse. Clamp 58 to 10, scroll one backing pixel toward the start and return to 10 during live scrolling. When travel returns to 78, the clip and its report must both follow the last card to 78.
+
+A live scroll, including momentum, keeps control of the clip when a smooth `scrollIntoView` with `block="end"` would take it back down to its own end without moving sideways. Leave enclosing clips still too. Apply this rule before choosing an animation or a jump. In `appkit_navigation_scroll_keeps_native_range_and_indicator_clearance`, append a row after a drag from 800 to 720 points and four more during momentum at 680. Neither the clip nor its animator may turn back. The next idle request reaches 1000.
 
 During a smooth reveal, AppKit owns each moving clip axis. Compare the animator’s destination with the clip’s current origin before saving or restoring a position on that axis. The two can differ before the first frame. Restoring the old card or row then causes a jump even when the reveal finishes at the right offset.
 

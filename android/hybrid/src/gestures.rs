@@ -378,11 +378,16 @@ impl HybridGestureSession {
 
     /// Detaches all gesture programs on `node`.
     pub fn detach_node(&mut self, node: u64) {
-        let evs = self.runtime.detach_node(node, &mut self.engine);
+        self.unregister(node, false);
+    }
+
+    pub(crate) fn unregister(&mut self, node: u64, replacing: bool) {
+        let evs = self
+            .runtime
+            .unregister_host(&mut self.engine, node, replacing);
         self.height_handles.remove(&node);
         #[cfg(any(test, exact_android_drag_timelines))]
         self.follows.remove(&node);
-        self.engine.remove(node);
         self.pending_commits.retain(|commit| commit.node != node);
         self.pending_haptics.retain(|cue| cue.node != node);
         let _ = self.record_events(evs);
@@ -463,7 +468,10 @@ impl HybridGestureSession {
             return false;
         }
         let value = Value::four(x, y, z, w);
-        if self.engine.target(node, prop) == Some(value) {
+        if !self
+            .runtime
+            .needs_style_update(&self.engine, node, prop, value)
+        {
             return false;
         }
         if prop == Property::Translate {

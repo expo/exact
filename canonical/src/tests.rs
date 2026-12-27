@@ -13,11 +13,12 @@ use exact_gpu_device::*;
 use exact_layout::{
     BidiLevel, FeatureSetId, FontId, FontStyle, Lang, Script, ShapeRequest, Shaper,
 };
-use exact_painted::{Clip, Clipper, Drawing, Figure};
+use exact_painted::{Clip, Clipper, Drawing, Faded, Figure};
 use exact_scene::{
     Paint, Role, TextColour,
     exgl::{ExglDocument, ExglGlyph, ExglLine, ExglRun},
 };
+use std::sync::Arc;
 
 pub(crate) fn boxed(paint: Paint) -> Drawing {
     Drawing {
@@ -35,6 +36,7 @@ pub(crate) fn boxed(paint: Paint) -> Drawing {
         unread: None,
         clip: Clip::Unclipped,
         within: None,
+        faded: None,
     }
 }
 
@@ -311,11 +313,11 @@ fn seeded_undrawn_parts_are_refused_by_name() {
         &|d| d.clone_from(&written("I", &style(FontId(0), 600.))),
         "taller",
     );
-    let underlined = |d: &mut Drawing| {
+    let lined = |d: &mut Drawing| {
         *d = written("Hello", &upright);
-        run(d).decorations = 1;
+        run(d).decorations = 4;
     };
-    refused(&underlined, "underlined");
+    refused(&lined, "a line of another kind");
     let shows = |change: fn(&mut exact_painted::Picture)| {
         move |d: &mut Drawing| {
             let mut picture = pictures::shown(1);
@@ -408,7 +410,12 @@ fn page(items: Vec<Item>) -> Page {
     )
     .unwrap()
     .groups;
-    Page { items, groups }
+    let fades = vec![];
+    Page {
+        items,
+        groups,
+        fades,
+    }
 }
 
 /// `count` boxes 40 high, one below another, in a scroller 64 high.
@@ -642,12 +649,68 @@ fn a_clip_that_cuts_nothing_takes_no_group() {
 #[test]
 fn seeded_page_of_too_many_clips_is_refused() {
     let mut host = Host::new();
-    host.show(&clipped(255, 99.), 0);
-    let why = host.renderer.show(&clipped(256, 99.)).unwrap_err();
+    host.show(&clipped(511, 99.), 0);
+    let why = host.renderer.show(&clipped(512, 99.)).unwrap_err();
     assert!(
-        why.contains("256 boxes that scroll or cut") && why.contains("fix: "),
+        why.contains("512 boxes that scroll or cut") && why.contains("fix: "),
         "{why}"
     );
+    // A rounded clip takes twice as much again.
+    let rounded = |count| {
+        let mut page = clipped(count, 99.);
+        for group in &mut page.groups[1..] {
+            group.corners.x = [9.; 4];
+            group.corners.y = [9.; 4];
+        }
+        page
+    };
+    host.show(&rounded(170), 0);
+    let why = host.renderer.show(&rounded(171)).unwrap_err();
+    assert!(why.contains("171 that are rounded"), "{why}");
+}
+
+#[test]
+fn a_rounded_clip_takes_the_corners_inside_the_border_and_cuts_only_there() {
+    let card = Drawing {
+        rectangle: (0., 0., 100., 40.),
+        paint: Some(Paint {
+            top_left_x: 12.,
+            top_left_y: 12.,
+            ..bordered(4.)
+        }),
+        ..boxed(filled())
+    };
+    let clipper = Clipper {
+        node: card.node,
+        within: None,
+        clip: (4., 4., 92., 32.),
+        content: None,
+    };
+    let group_of = |rectangle| {
+        let inside = Drawing {
+            node: 8,
+            rectangle,
+            within: Some(card.node),
+            ..boxed(filled())
+        };
+        let page = lower(
+            &[card.clone(), inside],
+            std::slice::from_ref(&clipper),
+            &Pictures::default(),
+            &Vectors::default(),
+            Scheme::Light,
+            2.,
+        )
+        .unwrap();
+        assert_eq!(page.groups[1].corners.x, [16., 0., 0., 0.]);
+        let mut host = Host::new();
+        writes(&host.show(&page, 0))[1]
+    };
+    // The viewport and the page's own group; then the clip's too, with its rounded box.
+    let (free, cut) = (16 + 32, 16 + 2 * 32 + 64);
+    assert_eq!(group_of((4., 12., 92., 24.)), free);
+    assert_eq!(group_of((12., 4., 84., 32.)), free);
+    assert_eq!(group_of((11., 4., 84., 32.)), cut);
 }
 
 #[test]
@@ -744,4 +807,128 @@ fn a_full_atlas_grows_and_keeps_the_frame() {
         sides.push(host.renderer.atlas.side);
     }
     assert_eq!((sides[0], sides[11]), (1024, 4096));
+}
+
+/// Chrome's line under the same letters, with nothing but the line drawn, in device pixels. At
+/// this scale it does not fit letters to the pixels.
+#[test]
+fn a_line_under_text_leaves_a_gap_around_each_letter_that_crosses_it() {
+    type Parts = &'static [[f32; 2]];
+    let chrome: [(f32, f32, Parts); 3] = [
+        (
+            13.,
+            10.,
+            &[
+                [160., 279.],
+                [373., 405.],
+                [449., 458.],
+                [491., 534.],
+                [620., 681.],
+            ],
+        ),
+        (
+            24.,
+            19.,
+            &[
+                [160., 378.],
+                [533., 601.],
+                [668., 692.],
+                [740., 826.],
+                [968., 1078.],
+            ],
+        ),
+        (
+            48.,
+            38.,
+            &[
+                [160., 590.],
+                [787., 808.],
+                [866., 1019.],
+                [1126., 1186.],
+                [1258., 1445.],
+                [1604., 1620.],
+                [1692., 1908.],
+            ],
+        ),
+    ];
+    for (size, thickness, parts) in chrome {
+        let style = FontStyle {
+            size,
+            ..FontStyle::default()
+        };
+        let mut text = written("nngpy,Qj;n", &style);
+        text.rectangle.0 = 20.;
+        run(&mut text).decorations = 1;
+        let (none, some) = (Pictures::default(), Vectors::default());
+        let page = lower(&[text], &[], &none, &some, Scheme::Light, 8.).unwrap();
+        let lines: Vec<_> = page
+            .items
+            .iter()
+            .map_while(|item| match item {
+                Item::Quad(line) => Some(line.outer.edges),
+                _ => None,
+            })
+            // Where two gaps almost meet, rounding decides whether a pixel is left.
+            .filter(|[left, _, right, _]| right - left > 1.)
+            .collect();
+        assert_eq!(lines.len(), parts.len(), "{lines:?}");
+        for ([left, top, right, bottom], [from, to]) in lines.iter().zip(parts) {
+            assert_eq!((top.fract(), bottom - top), (0., thickness));
+            // Its letters stand up to this far from ours.
+            assert!(
+                (left - from).abs() <= 3. && (right - to).abs() <= 3.,
+                "{lines:?}"
+            );
+        }
+    }
+}
+
+/// A translucent node in the page's own group.
+fn faded(node: u32, opacity: f32, around: Option<Arc<Faded>>) -> Option<Arc<Faded>> {
+    Some(Arc::new(Faded {
+        node,
+        opacity,
+        within: None,
+        around,
+    }))
+}
+
+/// The page of these drawings, and how many passes it takes.
+fn passes(drawings: &[Drawing]) -> (Page, usize) {
+    let (none, some) = (Pictures::default(), Vectors::default());
+    let page = lower(drawings, &[], &none, &some, Scheme::Light, 1.).unwrap();
+    let mut renderer = Renderer::new(ShaderKey([0; 32]), Format::Rgba8Unorm, 1);
+    renderer.show(&page).unwrap();
+    let size = Size {
+        width: 400,
+        height: 400,
+    };
+    let frame = renderer.draw(Handle::new(900, 1), size, [255; 3], |_| [0; 2]);
+    let passes = count(&frame, |command| {
+        matches!(command, Command::BeginRenderPass(_))
+    });
+    (page, passes)
+}
+
+#[test]
+fn translucent_boxes_share_a_sheet_where_none_covers_another() {
+    let at = |y: f32, faded| Drawing {
+        rectangle: (0., y, 90., 40.),
+        faded,
+        ..boxed(filled())
+    };
+    let half = |node| faded(node, 0.5, None);
+    assert_eq!(passes(&[at(0., None)]).1, 1);
+    // Side by side, then one over another, then one in another.
+    assert_eq!(passes(&[at(0., half(1)), at(40., half(2))]).1, 2);
+    assert_eq!(passes(&[at(0., half(1)), at(39., half(2))]).1, 3);
+    let (page, count) = passes(&[at(0., half(1)), at(9., faded(2, 0.2, half(1)))]);
+    assert_eq!(count, 3);
+    let fades = page.fades.iter();
+    let fades: Vec<_> = fades.map(|it| (it.items.clone(), it.opacity)).collect();
+    assert_eq!(fades, [(0..2, 128), (1..2, 51)]);
+    // One off the screen takes none, and what no one can see is not on the page.
+    assert_eq!(passes(&[at(0., None), at(500., half(1))]).1, 1);
+    let (page, count) = passes(&[at(0., None), at(9., faded(1, 0., None))]);
+    assert_eq!((page.items.len(), page.fades.len(), count), (1, 0, 1));
 }

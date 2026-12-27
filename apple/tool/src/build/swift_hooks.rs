@@ -369,6 +369,7 @@ pub(super) struct SwiftHooks {
     pub undo_button: bool,
     pub pad_buttons: bool,
     pub press_detail: bool,
+    pub apple_backdrop: bool,
     pub popover_side: bool,
     pub popover_anchor: bool,
     pub background_layers: bool,
@@ -452,6 +453,7 @@ pub(super) struct SwiftHooks {
     pub slider_thumbless: bool,
     pub slider_limits: bool,
     pub suggestions: bool,
+    pub date_suggestions: bool,
     pub switch_control: bool,
     pub control_label: bool,
     pub file_picker: bool,
@@ -914,7 +916,10 @@ struct HistoryPop {
         let transforms = super::motion::presents_transforms(self);
         let plain = "  @inline(__always) func frameView(_ v: UIView, _ f: CGRect) { if v.frame != f { v.frame = f } }\n";
         out.push_str(swift(transforms, TRANSFORM_FRAME_VIEW_HOOK, plain));
-        out.push_str(&frame_layer_hook(self.viewport, transforms));
+        out.push_str(&frame_layer_hook(
+            self.viewport || self.growing_textarea,
+            transforms,
+        ));
         self.emit_feature_hooks(out);
         self.emit_acceptance_hooks(out);
         out.push_str("}\n");

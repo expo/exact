@@ -18,7 +18,7 @@ fn seeded_failed_termination_recompile_preserves_other_facts() {
             &compiled,
             &Options { depth: 0, ..Options::default() },
             exact_session::built_carrier(),
-            None,
+            Provider::App(None),
             &suite,
             false,
         )

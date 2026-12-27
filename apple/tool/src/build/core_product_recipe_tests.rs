@@ -1417,24 +1417,26 @@ fn list_selection_links_only_for_bound_uikit_lists() {
 }
 
 #[test]
-fn only_a_text_with_a_popover_links_its_layout() {
-    for (tip, linked) in [
-        ("text \"More\"", false),
-        ("text \"More\" id=\"tip\" popover=\"auto\"", true),
-        (
-            "column id=\"tip\" popover=\"auto\":\n        text \"More\"",
-            false,
-        ),
+fn popovers_link_text_layout_and_modal_state_independently() {
+    for (tip, text, modal) in [
+        (r#"text "More""#, false, false),
+        (r#"text "More" id="tip" popover="auto""#, true, false),
+        (r#"column id="tip" popover="auto""#, false, false),
+        (r#"dialog id="tip""#, false, false),
+        (r#"dialog id="tip" popover="manual""#, false, true),
     ] {
-        let source = format!("component App:\n  view:\n    column:\n      {tip}\n");
+        let content = ":\n        text \"More\"";
+        let child = if tip.starts_with("text") { "" } else { content };
+        let source = format!("component App:\n  view:\n    column:\n      {tip}{child}\n");
         let plan = contract::compile(&source).unwrap();
         let mut own = Selected::of(&BuildAction::Link);
         own.configure_plan_providers(&plan, &serde_json::Value::Null, (false, false, false))
             .unwrap();
         let archive = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "shown"), false);
         let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
-        let has = args.iter().any(|a| a.contains("exact_text_popover"));
-        assert_eq!(has, linked, "{source}");
+        let has = |flag: &str| args.iter().any(|a| a.contains(flag));
+        assert_eq!(has("exact_text_popover"), text, "{source}");
+        assert_eq!(has("exact_popovers"), modal, "{source}");
     }
 }
 
@@ -1453,44 +1455,5 @@ fn only_a_button_that_stacks_two_texts_selects_the_layout_of_a_subtitle() {
             args.iter().any(|a| a.contains("exact_button_subtitles")),
             stacks
         );
-    }
-}
-
-#[test]
-fn only_a_field_with_a_list_links_suggestions() {
-    let fixture = include_str!("../../tests/navigation/search_title.contract");
-    let dir = tempfile::tempdir().unwrap();
-    for enabled in [false, true] {
-        let source = if enabled {
-            fixture.to_owned()
-        } else {
-            fixture.replace(" list=\"cities\"", "")
-        };
-        let app = contract::compile(&source).unwrap();
-        crate::admit::admit_ios_plan(&app, dir.path(), false).unwrap();
-        let session = crate::build::session_archive::SessionArchive::for_plan(&app, false, None);
-        assert_eq!(session.is_some_and(|s| s.suggestions), enabled);
-        let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
-        let mut sources = Vec::new();
-        let hooks = swift_link::select_opt_in_hosts(
-            &app,
-            dir.path(),
-            false,
-            false,
-            false,
-            &mut sources,
-            &own,
-        )
-        .unwrap();
-        own.config.suggestions = hooks.suggestions;
-        let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
-        let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
-        assert_eq!(
-            args.iter().any(|a| a.contains("exact_suggestions")),
-            enabled
-        );
-        for file in ["Suggestions.swift", "FieldSuggestions.swift"] {
-            assert_eq!(sources.iter().any(|p| p.ends_with(file)), enabled);
-        }
     }
 }

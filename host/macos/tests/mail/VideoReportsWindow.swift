@@ -1,4 +1,4 @@
-import AVFoundation
+import AVKit
 
 extension ExactMacAppDelegate {
   @MainActor func exerciseWindow() {
@@ -57,6 +57,59 @@ extension ExactMacAppDelegate {
     func player() -> AVPlayer { (host.views[find("clip")!] as! SceneVideoView).player! }
     func isTime(_ word: String) -> Bool { Double(word) != nil }
 
+    let video = SceneVideoView(nodeId: 0)
+    var moves: [Double] = []
+    VideoReports.attach(video) { [weak video] event, _, _ in
+      if event == .seeked, let player = video?.player {
+        precondition(player.currentItem?.status == .readyToPlay)
+        moves.append(player.currentTime().seconds)
+      }
+    }
+    func configure(_ position: Float, loop: Bool = false, path: String = "assets/clip.mp4") {
+      video.configure(
+        source: path, flags: loop ? 23 : 21, fit: 0, label: "", position: position)
+    }
+    func decode() {
+      let output = AVPlayerItemVideoOutput(pixelBufferAttributes: nil)
+      output.suppressesPlayerRendering = true
+      video.player!.currentItem!.add(output)
+    }
+    configure(0)
+    decode()
+    precondition(video.resumeAt == nil)
+    until("a loaded clip") { video.player?.currentItem?.status == .readyToPlay }
+    configure(2)
+    until("a changed currentTime") { moves == [2] }
+    video.seek(to: 5)
+    configure(2, loop: true)
+    configure(2)
+    decode()
+    until("a move across loop changes") { moves == [2, 5] }
+    video.seek(to: 6)
+    configure(0, path: "assets/clip.mov")
+    precondition(video.resumeAt == nil)
+    until("a new source") { video.player?.currentItem?.status == .readyToPlay }
+    precondition(moves == [2, 5])
+    configure(3)
+    decode()
+    until("an initial currentTime after replacing the source") { moves == [2, 5, 3] }
+    // A tick can arrive between a request to play and the change to playing.
+    let clock = StartingPlayer()
+    clock.sample = video.player!.currentItem
+    let ticking = SceneVideoView(nodeId: 0)
+    var events: [SceneNativeEvent] = []
+    VideoReports.attach(ticking) { event, _, _ in
+      if event == .play || event == .timeupdate { events.append(event) }
+    }
+    VideoReports.of(ticking)!.watch(clock, "clip", nil)
+    clock.tick?(.zero)
+    clock.started = true
+    clock.tick?(.zero)
+    until("play before the first tick") { events.count >= 2 }
+    precondition(events == [.play, .timeupdate])
+    ticking.stopPlayback()
+    video.stopPlayback()
+
     expect(["length", "8"], "a loaded video")
     press("toggle")
     until("a video that plays") { log().count > 3 }
@@ -74,9 +127,22 @@ extension ExactMacAppDelegate {
     press("toggle")
     clear()
 
+    // The speed menu changes a stopped video without starting it.
+    let clip = host.views[find("clip")!] as! SceneVideoView
+    let transport = clip.controls as! AVPlayerView
+    for rate: Float in [1.5, 1] {
+      transport.selectSpeed(transport.speeds.first { $0.rate == rate }!)
+      expect(["x\(rate == 1 ? "1" : "1.5")"], "the speed \(rate)")
+      guard player().rate == 0, player().defaultRate == rate else { fatalError("speed \(rate)") }
+    }
+
+    // The offscreen window cannot present a paused frame to complete a seek.
+    let output = AVPlayerItemVideoOutput(pixelBufferAttributes: nil)
+    output.suppressesPlayerRendering = true
+    player().currentItem!.add(output)
     for _ in 0..<2 {
       press("last")
-      expect(["7.7"], "a move of a paused video")
+      expect(["7.7", "seeked"], "a move of a paused video")
     }
     press("toggle")
     until("the end") { log().contains("ended") }
@@ -96,7 +162,7 @@ extension ExactMacAppDelegate {
       let times = log().compactMap(Double.init)
       return times.contains { $0 > 7 } && times.last! < 2
     }
-    guard log().allSatisfy(isTime) else { fatalError("a new loop: \(log())") }
+    guard log().filter({ !isTime($0) }) == ["seeked"] else { fatalError("a new loop: \(log())") }
     press("toggle")
     until("a pause of a looping video") { log().contains("pause") }
     run(0.4)
@@ -117,10 +183,33 @@ extension ExactMacAppDelegate {
       if loops {
         press("rewind")
         expect(["length", "8"], "a video after a broken one")
+        precondition(player().defaultRate == 1.25)
         press("loop")
       }
     }
     host.teardownForTermination()
     print("Checked the playback of a video, its moves, its end, its loops and its failures")
   }
+}
+
+private final class StartingPlayer: AVPlayer, @unchecked Sendable {
+  var sample: AVPlayerItem?
+  var started = false
+  var tick: (@Sendable (CMTime) -> Void)?
+  override var currentItem: AVPlayerItem? { sample }
+  override var timeControlStatus: AVPlayer.TimeControlStatus {
+    started ? .playing : .waitingToPlayAtSpecifiedRate
+  }
+  override var rate: Float {
+    get { 1 }
+    set {}
+  }
+  override func addPeriodicTimeObserver(
+    forInterval interval: CMTime, queue: DispatchQueue?,
+    using block: @escaping @Sendable (CMTime) -> Void
+  ) -> Any {
+    tick = block
+    return self
+  }
+  override func removeTimeObserver(_ observer: Any) { tick = nil }
 }

@@ -450,7 +450,7 @@
       "x-ios-impact": "metadata-only"
     },
     "web_previews": {
-      "description": "The fixed origins for sandboxed web previews with bound URLs or origin-checked readiness messages.",
+      "description": "The fixed origins for sandboxed web previews with bound URLs or origin-checked readiness messages. data: stands for bound data:text/html documents.",
       "oneOf": [
         {
           "type": "object",
@@ -2104,9 +2104,19 @@
               "x-ios-impact": "stamp-entitlements"
             },
             "widgetBundle": {
-              "description": "Folder beside app.json with the Swift files and resources of the app's own WidgetKit extension.",
-              "type": "string",
-              "minLength": 1,
+              "description": "WidgetKit extension folder relative to app.json, optionally paired with one Swift library from a provider's ios/SDK/.",
+              "oneOf": [
+                { "type": "string", "minLength": 1 },
+                {
+                  "type": "object",
+                  "required": ["folder", "product"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "folder": { "type": "string", "minLength": 1 },
+                    "product": { "type": "string", "pattern": "^[A-Za-z0-9_]+$" }
+                  }
+                }
+              ],
               "x-ios-impact": "native-binary"
             },
             "associatedDomains": {
@@ -2289,6 +2299,20 @@
                 }
               },
               "description": "The channels on which scheduleLocal can post."
+            },
+            "television": {
+              "type": "object",
+              "required": ["banner"],
+              "additionalProperties": false,
+              "properties": {
+                "banner": {
+                  "type": "string",
+                  "pattern": "^assets/.+\\.png$",
+                  "x-hint": "Name a .png file under assets/.",
+                  "description": "The 320 by 180 pixel PNG that a TV's home screen shows for the app. Include the app's name in the picture."
+                }
+              },
+              "description": "Offer the app on Android TV. The APK is listed on a TV's home screen and needs no touchscreen."
             },
             "notificationIcon": {
               "type": "string",

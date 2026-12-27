@@ -155,3 +155,90 @@ MainActor.assumeIsolated {
     host.testWindow = window
   }
 }
+
+// AppKit moves the clip through the gesture and its momentum. Replay those movements
+// at the boundary where RecordingScrollView receives the routed events.
+MainActor.assumeIsolated {
+  let window = NSWindow(
+    contentRect: NSMakeRect(0, 0, 320, 200), styleMask: [.borderless], backing: .buffered,
+    defer: false)
+  let host = SessionView()
+  host.testWindow = window
+  let page = SceneScrollView(nodeId: 3, frame: window.contentView!.bounds)
+  window.contentView!.addSubview(page)
+  page.updateExtent(NSMakeSize(320, 600))
+  host.views[3] = page
+  let list = SceneScrollView(nodeId: 8, frame: NSMakeRect(0, 80, 320, 200))
+  page.flippedDoc.addSubview(list)
+  host.snapshot!.frames[8] = list.frame
+  host.snapshot!.parents[8] = 3
+  list.host = host
+  host.views[8] = list
+  host.snapshot!.parents[11] = 8
+  let clip = list.contentView
+  @MainActor func append(_ rows: Int) {
+    host.rowCount += rows
+    let height = CGFloat(host.rowCount) * 40
+    host.snapshot!.frames[11] = NSMakeRect(0, height - 40, 320, 40)
+    list.updateExtent(NSMakeSize(320, height))
+  }
+  @MainActor func wheel(
+    _ phase: CGScrollPhase?, _ delta: Int32, momentum: CGMomentumScrollPhase = .none
+  ) {
+    let raw = CGEvent(
+      scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
+      wheel1: delta, wheel2: 0, wheel3: 0)!
+    raw.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase?.rawValue ?? 0))
+    raw.setIntegerValueField(.scrollWheelEventMomentumPhase, value: Int64(momentum.rawValue))
+    list.scrollWheel(with: NSEvent(cgEvent: raw)!)
+    let event = list.wheels.removeFirst()
+    let center = NotificationCenter.default
+    if event.phase == .began {
+      center.post(name: NSScrollView.willStartLiveScrollNotification, object: list)
+    }
+    if event.scrollingDeltaY != 0 {
+      clip.scroll(to: NSMakePoint(0, clip.bounds.minY - event.scrollingDeltaY))
+      center.post(name: NSScrollView.didLiveScrollNotification, object: list)
+    }
+    if event.momentumPhase == .ended {
+      center.post(name: NSScrollView.didEndLiveScrollNotification, object: list)
+    }
+  }
+  var reveal = MacReveal()
+  let smoothEnd: UInt32 = 32 + 14
+  append(25)
+  list.revealPosition(NSMakePoint(0, 800))
+  wheel(.began, 20)
+  wheel(.changed, 60)
+  append(1)
+  reveal.apply(host, 21, 100)
+  reveal.apply(host, 11, smoothEnd)
+  precondition(
+    clip.bounds.minY == 720 && clip.animator().bounds.minY == 720,
+    "an append pulled the reader from 720 to \(clip.bounds.minY), aiming at \(clip.animator().bounds.minY)"
+  )
+  precondition(page.contentView.animator().bounds.minY == 0, "a reveal escaped to the page")
+  RevealResults.current(host)?.advance()
+  precondition(revealAnswers == ["21 interrupted"])
+  revealAnswers = []
+  wheel(.ended, 0)
+  wheel(nil, 40, momentum: .begin)
+  append(4)
+  reveal.apply(host, 11, smoothEnd)
+  precondition(clip.bounds.minY == 680, "a distant end took over momentum at \(clip.bounds.minY)")
+  wheel(nil, 0, momentum: .end)
+  precondition(!list.isLiveScrolling && clip.bounds.minY == 680 && host.changes.last == 680)
+  reveal.apply(host, 11, smoothEnd)
+  precondition(clip.bounds.minY == 1000, "an idle reveal lost the new end")
+
+  // A marker above a footer and an instant jump remain directed scrolls.
+  host.snapshot!.parents[12] = 8
+  host.snapshot!.frames[12] = NSMakeRect(0, 1120, 320, 40)
+  wheel(.began, 400)
+  reveal.apply(host, 12, smoothEnd)
+  precondition(clip.bounds.minY == 960)
+  reveal.apply(host, 11, 16 + 14)
+  precondition(clip.bounds.minY == 1000)
+  wheel(.ended, 0)
+  wheel(nil, 0, momentum: .end)
+}

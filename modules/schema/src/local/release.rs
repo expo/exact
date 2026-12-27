@@ -367,6 +367,12 @@ fn selected_release(
                 );
                 crate::digest::sha256_hex(maps::web(level).as_bytes())
             } else {
+                if level.has_points() {
+                    implementations.insert(
+                        format!("{MAPS}/points"),
+                        crate::digest::sha256_hex(maps::SWIFT_POINTS),
+                    );
+                }
                 if layers {
                     implementations.insert(
                         format!("{MAPS}/layers"),

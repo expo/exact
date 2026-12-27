@@ -212,3 +212,23 @@ fn arguments_that_a_surface_does_not_declare_are_refused() {
     // The compiler does not know the type of every expression.
     assert_eq!(refused(DECLARED, &[string, ("font", "")]), Ok(()));
 }
+
+#[test]
+fn a_boolean_is_checked_and_preserves_both_values() {
+    const ARGS: &[Arg] = &[Arg::boolean("focused")];
+    let read = |value: &[u8]| Args::read("term", ARGS, &wire(&[("focused", "boolean", value)]));
+    for focused in [true, false] {
+        let args = read(&[u8::from(focused)]).unwrap();
+        assert_eq!(args, Args::default().with_boolean("focused", focused));
+        assert_eq!(args.boolean("focused").unwrap(), focused);
+        assert!(args.number("focused").is_err());
+    }
+    for value in [&[][..], &[2], &[0, 1]] {
+        assert!(read(value).is_err());
+    }
+    let error = check("term", ARGS, [("focused", "number")].into_iter()).unwrap_err();
+    assert_eq!(
+        error.0,
+        "surface term takes focused as a boolean, not a number."
+    );
+}

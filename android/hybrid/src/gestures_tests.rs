@@ -1,6 +1,9 @@
 use super::*;
 use Property::{Opacity, Rotate, Scale, Translate};
 
+#[path = "gestures_tests/timings.rs"]
+mod timings;
+
 const BOX: (f64, f64) = (220., 96.);
 
 impl HybridGestureSession {
@@ -82,32 +85,94 @@ fn named_height_uses_the_last_position_and_returns_on_no_write() {
 }
 
 #[test]
-fn a_released_pan_returns_to_the_style_of_that_moment() {
+fn a_released_drag_returns_to_the_style_of_that_moment() {
     // The scene reports each revision, also while a finger holds the box.
-    for edit in [None, Some(40.)] {
+    let drags = ["pan(x)", "swipe(both, resistance=1)"];
+    for (dsl, still) in drags
+        .into_iter()
+        .flat_map(|dsl| [(dsl, false), (dsl, true)])
+    {
+        for edit in [None, Some(40.), Some(300.)] {
+            let mut s = HybridGestureSession::new(8.);
+            assert_ne!(s.register_dsl(9, dsl), 0);
+            assert!(s.observe_style(9, 0, 160., 0., 0.));
+            assert_eq!(s.sample_transform(9, 5.).0[0], 160.);
+            s.set_still(still);
+            let finger = |s: &mut HybridGestureSession, time, phase, x: f64| {
+                s.step_pointer(1, phase, x, 0., time, 100., 100., &[9]);
+                s.sample_transform(9, time).0[0]
+            };
+            finger(&mut s, 5., 0, 0.);
+            assert_eq!(finger(&mut s, 5.02, 1, 20.), 160.);
+            assert_eq!(finger(&mut s, 5.04, 1, 70.), 210.);
+            if let Some(x) = edit {
+                assert!(!s.observe_style(9, 0, x, 0., 5.06), "the finger holds it");
+                assert_eq!(s.sample_transform(9, 5.07).0[0], 210.);
+            }
+            assert_eq!(finger(&mut s, 5.1, 1, 80.), 220.);
+            s.step_pointer(1, 2, 80., 0., 5.3, 100., 100., &[]);
+            let place: f64 = edit.unwrap_or(160.);
+            if !still {
+                let shown = [5.3, 5.35, 5.4].map(|now| s.sample_transform(9, now));
+                let left = shown.map(|(pose, active)| (active, (pose[0] - place).abs()));
+                assert!(
+                    left.is_sorted_by(|a, b| a.0 && a.1 > b.1) && left[0].1 <= (220. - place).abs(),
+                    "{dsl}: {left:?}"
+                );
+            }
+            let (settled, active) = s.sample_transform(9, if still { 5.31 } else { 12. });
+            assert_eq!((settled[0], active), (place, false), "{dsl}, {still}");
+        }
+    }
+}
+
+#[test]
+fn a_swipe_drags_from_the_authored_place_and_returns_to_it() {
+    let cases = [40., -40., 0.].into_iter();
+    for (origin, distance) in cases.flat_map(|origin| [(origin, 100.), (origin, 40.)]) {
         let mut s = HybridGestureSession::new(8.);
-        assert_ne!(s.register_dsl(9, "pan(x)"), 0);
-        assert!(s.observe_style(9, 0, 160., 0., 0.));
-        assert_eq!(s.sample_transform(9, 5.).0[0], 160.);
-        for (time, phase, x) in [(5., 0, 0.), (5.02, 1, 20.), (5.04, 1, 80.)] {
+        assert_ne!(s.register_dsl(9, "swipe(both, knee=64, resistance=1)"), 0);
+        s.observe_box_style(9, 0, [origin, 6., 25., 0.], BOX, 0.);
+        s.sample_transform(9, 5.);
+        for (time, phase, x) in [(5., 0, 0.), (5.02, 1, 12.), (5.04, 1, 12. + distance)] {
             s.step_pointer(1, phase, x, 0., time, 100., 100., &[9]);
         }
-        let held = s.sample_transform(9, 5.05).0[0];
-        assert_eq!(held, 220.);
-        if let Some(x) = edit {
-            assert!(!s.observe_style(9, 0, x, 0., 5.06), "the finger holds it");
-            assert_eq!(s.sample_transform(9, 5.07).0[0], held);
-        }
-        s.step_pointer(1, 2, 80., 0., 5.2, 100., 100., &[]);
-        let (sample, active) = s.sample_transform(9, 5.25);
-        let place = edit.unwrap_or(160.);
-        assert!(
-            active && sample[0] > place && sample[0] < held,
-            "{sample:?}"
-        );
-        let (settled, active) = s.sample_transform(9, 12.);
-        assert_eq!((settled[0], active), (place, false));
+        // The rest of the authored translation stays.
+        let place = |s: &mut HybridGestureSession, now| {
+            let pose = s.sample_transform(9, now).0;
+            [0, 1, 6].map(|i| pose[i])
+        };
+        assert_eq!(place(&mut s, 5.05), [origin + distance, 6., 25.]);
+        s.step_pointer(1, 2, 12. + distance, 0., 5.3, 100., 100., &[]);
+        assert_eq!(s.take_commits().len(), usize::from(distance > 64.));
+        assert_eq!(place(&mut s, 12.), [origin, 6., 25.]);
     }
+}
+
+#[test]
+fn a_replacement_swipe_keeps_the_open_card_and_its_authored_place() {
+    let mut s = HybridGestureSession::new(8.);
+    let drag = |s: &mut HybridGestureSession, start: f64, dx| {
+        for (time, phase, x) in [
+            (0., 0, 0.),
+            (0.1, 1, 12.),
+            (0.2, 1, 12. + dx),
+            (0.4, 2, 12. + dx),
+        ] {
+            s.step_pointer(1, phase, x, 0., start + time, 100., 100., &[9]);
+        }
+        s.sample_transform(9, start + 4.).0[0]
+    };
+    s.register_dsl(9, "swipe(both, commit=110)");
+    s.observe_style(9, 0, 40., 0., 0.);
+    s.sample_transform(9, 4.);
+    assert_eq!(drag(&mut s, 4., 100.), 150.);
+    s.unregister(9, true);
+    s.register_dsl(9, "swipe(both, commit=120)");
+    s.observe_style(9, 0, 40., 0., 8.);
+    assert_eq!(s.sample_transform(9, 12.).0[0], 150.);
+    assert_eq!(drag(&mut s, 12., -90.), 40.);
+    assert_eq!(drag(&mut s, 16., 100.), 160.);
 }
 
 #[test]
@@ -304,6 +369,145 @@ fn opacity_translate_and_rotate_timings_reach_the_canvas() {
     assert_eq!((float(24), float(116), float(120)), (4., 0., 25.));
     // More than one turn stays as it is written.
     assert_eq!((word(124), float(128), float(148)), (1, 0.2, -450.));
+}
+
+#[cfg(all(exact_native, exact_android_canvas, exact_transforms))]
+#[test]
+fn a_row_and_the_button_in_it_each_keep_their_own_angle() {
+    use crate::{FixedMeasure, SafeAreaInsets, Session, Viewport};
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    column:
+      row rotate="90deg":
+        text "Details"
+        button "Turn" rotate="-30deg"
+"#,
+    )
+    .unwrap()
+    .encode();
+    let viewport = Viewport {
+        width: 390.,
+        height: 844.,
+        font: 16.,
+    };
+    let mut session =
+        Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
+    let bytes = session.take_delta().unwrap();
+    let start = bytes.windows(4).position(|w| w == b"FTXE").unwrap();
+    let word =
+        |at: usize| u32::from_le_bytes(bytes[start + at..start + at + 4].try_into().unwrap());
+    let angles: Vec<_> = (0..word(9))
+        .map(|i| f32::from_bits(word(13 + i as usize * 28 + 24)))
+        .collect();
+    assert_eq!(angles, [90., -30.]);
+}
+
+/// Where the point `[x, y]` of a `BOX` shows, from the centre of the box at rest.
+#[cfg(all(exact_native, exact_android_canvas, exact_transforms))]
+fn painted([x, y]: [f64; 2], pose: [f64; 9]) -> [f64; 2] {
+    let [tx, ty, scale_x, _, _, _, tx_pct, ty_pct, scale_y] = pose;
+    [
+        (x - BOX.0 / 2.) * scale_x + tx + tx_pct * BOX.0 / 100.,
+        (y - BOX.1 / 2.) * scale_y + ty + ty_pct * BOX.1 / 100.,
+    ]
+}
+
+#[cfg(all(exact_native, exact_android_canvas, exact_transforms))]
+#[test]
+fn a_two_axis_scale_keeps_the_chosen_corner_still() {
+    use crate::{FixedMeasure, SafeAreaInsets, Session, Viewport};
+    let still = |s: &mut HybridGestureSession, corner: [f64; 2], factors: [f64; 2], now| {
+        let (pose, _) = s.sample_transform(4, now);
+        let (shown, rest) = (
+            painted(corner, pose),
+            [corner[0] - BOX.0 / 2., corner[1] - BOX.1 / 2.],
+        );
+        let [x, y] = [0, 1].map(|i| (shown[i] - rest[i]).abs());
+        assert!(x < 1e-3 && y < 1e-3, "{shown:?} for {rest:?} at {now}");
+        for (shown, wanted) in [pose[2], pose[8]].into_iter().zip(factors) {
+            assert!((shown - wanted).abs() < 1e-3, "{pose:?} at {now}");
+        }
+    };
+    for (origin, corner) in [
+        ("top left", [0., 0.]),
+        ("right bottom", [BOX.0, BOX.1]),
+        ("12px 25%", [12., BOX.1 / 4.]),
+    ] {
+        let boot = |styles: &str| {
+            let source = format!(
+                r#"keyframes open:
+  from scale="0.5 0.2"
+  to scale="1 0.6"
+component App:
+  state small = false
+  action toggle:
+    small = !small
+  view:
+    column:
+      button "Toggle" press=toggle
+      column width=220 height=96 transform-origin="{origin}" {styles}
+"#
+            );
+            let viewport = Viewport {
+                width: 390.,
+                height: 844.,
+                font: 16.,
+            };
+            let plan = contract::compile(&source).unwrap().encode();
+            Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap()
+        };
+        let row = |session: &mut Session| {
+            let bytes = session.take_and_acknowledge_delta().unwrap();
+            let start = bytes.windows(4).position(|w| w == b"MOTN").unwrap();
+            bytes[start..].to_vec()
+        };
+        let word = |row: &[u8], at: usize| u32::from_le_bytes(row[at..at + 4].try_into().unwrap());
+        let float = |row: &[u8], at| f64::from(f32::from_bits(word(row, at)));
+
+        let mut session =
+            boot(r#"scale=(small ? "0.5 0.2" : "1 0.6") transition="scale 200ms linear""#);
+        let mut s = HybridGestureSession::new(8.);
+        let mut play = |row: &[u8], now| {
+            assert_eq!((word(row, 4), word(row, 40)), (1, 1 | 8));
+            let percent = [92, 96].map(|at| float(row, at));
+            for (property, timing, value) in [
+                (Scale, 44, [float(row, 32), float(row, 36), 0., 0.]),
+                (
+                    Translate,
+                    68,
+                    [float(row, 24), float(row, 28), percent[0], percent[1]],
+                ),
+            ] {
+                let (curve, seconds) = (word(row, timing) as i32, float(row, timing + 4));
+                assert!(s.set_style(4, property, value, BOX, curve, seconds, 0., [0.; 4], now));
+            }
+        };
+        play(&row(&mut session), 0.);
+        let snap = session.snapshot();
+        let button = (snap.all_reading_order().into_iter())
+            .map(|key| snap.item(key).unwrap().node)
+            .find(|node| node.flags & exact_scene::flag::PRESSABLE != 0)
+            .unwrap();
+        assert!(session.press(snap.header.revision, button.node, button.generation, 100));
+        play(&row(&mut session), 1.);
+        for (now, factors) in [(1., [1., 0.6]), (1.1, [0.75, 0.4]), (1.2, [0.5, 0.2])] {
+            still(&mut s, corner, factors, now);
+        }
+
+        #[cfg(exact_android_keyframes)]
+        {
+            let row = row(&mut boot(r#"scale="1 0.6" animation="open 200ms linear""#));
+            // The untimed slots of the resting values come before the text.
+            let text = row.windows(5).position(|at| at == b"RVhLQ").unwrap();
+            let wire = std::str::from_utf8(&row[text..][..word(&row, text - 4) as usize]).unwrap();
+            let mut s = HybridGestureSession::new(8.);
+            s.play_keyframes(4, wire, 0., false).unwrap();
+            for (now, factors) in [(0., [0.5, 0.2]), (0.1, [0.75, 0.4]), (0.19, [0.975, 0.58])] {
+                still(&mut s, corner, factors, now);
+            }
+        }
+    }
 }
 
 #[test]
@@ -976,289 +1180,6 @@ fn a_still_update_leaves_the_other_properties_of_its_element_moving() {
             "the next one plays"
         );
     }
-}
-
-/// A photo with one row for translation, scale and rotation: its curve, seconds and spring.
-fn clock(s: &mut HybridGestureSession, [pan, zoom, turn]: [[f64; 5]; 3], now: f64) {
-    let row = |[curve, seconds, p1, p2, p3]: [f64; 5]| [curve, seconds, 0., p1, p2, p3, 0.];
-    let rows = [row(pan), row(zoom), row(turn)].concat();
-    assert!(s.set_clocks(8, Some(&rows.try_into().unwrap()), now));
-}
-
-fn photo() -> HybridGestureSession {
-    let mut s = HybridGestureSession::new(8.);
-    assert_ne!(s.register_dsl(8, "photo-transform()"), 0);
-    s
-}
-
-const OWN: [f64; 5] = [CLOCK_SPRING as f64, 0., 0., 0., 0.];
-const NONE: [f64; 5] = [CLOCK_NONE as f64, 0., 0., 0., 0.];
-const LINEAR: [f64; 5] = [0., 0.4, 0., 0., 0.];
-const SPRING: [f64; 5] = [5., 0., 654., 41., 1.];
-
-#[test]
-fn an_authored_timing_moves_pan_and_zoom_together() {
-    let spring = exact_motion::SpringConfig {
-        stiffness: 654.,
-        damping: 41.,
-        mass: 1.,
-    };
-    let mut s = photo();
-    clock(&mut s, [SPRING, SPRING, LINEAR], 0.);
-    assert!(s.observe_style(8, 0, 80., -20., 0.));
-    assert!(s.observe_style(8, 1, 2., 0., 0.));
-    assert!(s.observe_style(8, 2, 90., 0., 0.));
-    for t in [0.05, 0.1, 0.2] {
-        let ([x, y, zoom, turn, ..], active) = s.sample_transform(8, t);
-        let expected = 1. - spring.sample(1., 0., t).displacement;
-        assert!(active);
-        for progress in [x / 80., y / -20., zoom - 1.] {
-            assert!((expected - progress).abs() < 1e-5, "{progress} at {t}");
-        }
-        assert!((turn - 90. * t / 0.4).abs() < 1e-5, "{turn} at {t}");
-    }
-    // `none` ends all three at values that the app does not write again.
-    clock(&mut s, [NONE; 3], 0.2);
-    let ([x, y, zoom, turn, ..], active) = s.sample_transform(8, 0.2);
-    assert_eq!((x, y, zoom, turn, active), (80., -20., 2., 90., false));
-    assert!(s.observe_style(8, 0, 10., 0., 0.3));
-    assert_eq!(s.sample_transform(8, 0.3).0[0], 10.);
-}
-
-#[test]
-fn a_property_without_a_timing_keeps_the_gestures_spring() {
-    let mut plain = photo();
-    let mut timed = photo();
-    clock(&mut timed, [OWN, LINEAR, OWN], 0.);
-    for s in [&mut plain, &mut timed] {
-        assert!(s.observe_style(8, 0, 80., 0., 0.));
-        assert!(s.observe_style(8, 1, 2., 0., 0.));
-    }
-    let [(a, _), (b, _)] = [plain, timed].map(|mut s| s.sample_transform(8, 0.1));
-    assert_eq!(a[0], b[0]);
-    assert!((b[2] - 1.25).abs() < 1e-5 && (a[2] - 1.25).abs() > 0.01);
-}
-
-#[test]
-fn a_timed_move_from_a_percentage_to_pixels_takes_both_along() {
-    let mut s = photo();
-    assert!(s.set_clocks(8, None, 0.));
-    assert!(s.observe_box_style(8, 0, [0., 3., 50., 0.], BOX, 0.));
-    clock(&mut s, [LINEAR, OWN, OWN], 0.);
-    assert!(s.observe_box_style(8, 0, [40., 3., 0., 0.], BOX, 0.));
-    let ([x, y, .., share, _, _], active) = s.sample_transform(8, 0.2);
-    assert!(active && (x - 20.).abs() < 1e-5 && (share - 25.).abs() < 1e-5);
-    assert_eq!(y, 3.);
-}
-
-#[test]
-fn the_first_pose_of_a_gesture_takes_no_time() {
-    let mut s = photo();
-    assert!(s.set_clocks(8, None, 0.));
-    assert!(s.observe_style(8, 0, 160., 0., 0.));
-    clock(&mut s, [OWN; 3], 0.);
-    let (pose, active) = s.sample_transform(8, 0.02);
-    assert_eq!((pose[0], active), (160., false));
-    assert!(s.observe_style(8, 0, 40., 0., 0.02));
-    assert!(s.sample_transform(8, 0.05).1);
-}
-
-#[test]
-fn none_during_a_hold_leaves_the_finger_and_releases_at_once() {
-    for row in [NONE, SPRING] {
-        let mut s = photo();
-        clock(&mut s, [SPRING; 3], 0.);
-        for (phase, x, now) in [(0, 20., 0.), (1, 40., 0.02), (1, 70., 0.04)] {
-            s.step_pointer(7, phase, x, 55., now, 100., 100., &[8]);
-        }
-        let held = s.sample_transform(8, 0.04).0[0];
-        assert!(held > 0.);
-        clock(&mut s, [row; 3], 0.04);
-        assert_eq!(s.sample_transform(8, 0.04).0[0], held);
-        s.step_pointer(7, 2, 70., 55., 0.05, 100., 100., &[8]);
-        assert_eq!(s.take_commits().len(), 1);
-        let (pose, active) = s.sample_transform(8, 0.06);
-        assert_eq!((pose[0] == held, active), (row == NONE, row == SPRING));
-    }
-}
-
-#[test]
-fn a_running_release_ends_for_none_and_for_disabled_system_animations() {
-    let end: [fn(&mut HybridGestureSession); 2] =
-        [|s| clock(s, [NONE; 3], 0.1), |s| s.set_still(true)];
-    for end in end {
-        let mut s = photo();
-        clock(&mut s, [LINEAR; 3], 0.);
-        for (phase, x, now) in [(0, 20., 0.), (1, 40., 0.02), (1, 70., 0.04), (3, 70., 0.05)] {
-            s.step_pointer(7, phase, x, 55., now, 100., 100., &[8]);
-        }
-        let (pose, active) = s.sample_transform(8, 0.1);
-        assert!(active && pose[0] > 0., "{pose:?}");
-        end(&mut s);
-        let (pose, active) = s.sample_transform(8, 0.1);
-        assert_eq!((pose[0], active), (0., false));
-        // The next value of the app starts from there.
-        clock(&mut s, [LINEAR; 3], 0.2);
-        s.set_still(false);
-        assert!(s.observe_style(8, 0, 80., 0., 0.2));
-        assert!((s.sample_transform(8, 0.3).0[0] - 20.).abs() < 1e-5);
-    }
-}
-
-#[test]
-fn keyframes_that_follow_a_drag_leave_the_timing_of_its_source() {
-    let mut s = photo();
-    clock(&mut s, [LINEAR; 3], 0.);
-    let follow = crate::keyframes::Follow {
-        source: Some(8),
-        horizontal: true,
-        range: [0., 100.],
-    };
-    s.follow(9, Some(follow));
-    s.sample_transform(9, 0.);
-    assert!(s.observe_style(8, 0, 80., 0., 0.));
-    assert!((s.sample_transform(8, 0.1).0[0] - 20.).abs() < 1e-5);
-}
-
-#[test]
-fn disabled_system_animations_end_an_authored_transition() {
-    let mut s = photo();
-    clock(&mut s, [LINEAR; 3], 0.);
-    assert!(s.observe_style(8, 0, 80., 0., 0.));
-    assert!((s.sample_transform(8, 0.1).0[0] - 20.).abs() < 1e-5);
-    s.set_still(true);
-    let (pose, active) = s.sample_transform(8, 0.12);
-    assert_eq!((pose[0], active), (80., false));
-    assert!(s.observe_style(8, 0, 0., 0., 0.2));
-    assert_eq!(s.sample_transform(8, 0.2).0[0], 0.);
-    s.set_still(false);
-    assert!(s.observe_style(8, 0, 80., 0., 0.2));
-    assert!((s.sample_transform(8, 0.3).0[0] - 20.).abs() < 1e-5);
-    // A finger keeps its hold.
-    for (phase, x, now) in [(0, 20., 0.4), (1, 40., 0.42), (1, 70., 0.44)] {
-        s.step_pointer(7, phase, x, 55., now, 100., 100., &[8]);
-    }
-    let held = s.sample_transform(8, 0.44).0[0];
-    s.set_still(true);
-    let (pose, active) = s.sample_transform(8, 0.46);
-    assert_eq!((pose[0], active), (held, true));
-}
-
-#[cfg(all(exact_native, exact_android_canvas, exact_transforms))]
-#[test]
-fn a_gesture_box_sends_its_timings_and_its_values_once() {
-    use crate::{FixedMeasure, SafeAreaInsets, Session, Viewport};
-    let source = r#"keyframes fade:
-  from opacity=0.5
-  to opacity=1
-
-component App:
-  state still = STILL
-  action flip:
-    still = !still
-  view:
-    column:
-      button "Flip" press=flip
-      view gesture="pan" animation="fade 1s" translate="9px 0px" transition=(still ? "none" : "translate 1s linear")
-      view gesture="pan" translate="9px 0px" scale=2 rotate="90deg" transition="translate 1s linear, scale 2s linear, rotate 3s linear"
-      view gesture="pan" translate="9px 0px"
-"#;
-    let keyframes = cfg!(exact_android_keyframes);
-    for (still, first) in [("false", 8), ("true", 32 | 512)] {
-        let plan = contract::compile(&source.replace("STILL", still)).unwrap();
-        assert!(plan.component_defs.is_empty());
-        let viewport = Viewport {
-            width: 390.,
-            height: 844.,
-            font: 16.,
-        };
-        let insets = SafeAreaInsets::default();
-        let mut session = Session::boot(&plan.encode(), 1, viewport, insets, FixedMeasure).unwrap();
-        let bytes = session.take_and_acknowledge_delta().unwrap();
-        let start = bytes.windows(4).position(|w| w == b"MOTN");
-        let start = start.expect("a motion section");
-        let word = |i| u32::from_le_bytes(bytes[start + i..start + i + 4].try_into().unwrap());
-        // The box without a transition has no row.
-        assert_eq!(word(4), 2);
-        let untimed = if keyframes { 16 | 128 | 256 } else { 0 };
-        assert_eq!(word(40), first | untimed, "still: {still}");
-        // The gesture section has the translation. It must not move the box a second time.
-        assert_eq!([24, 28].map(word), [0, 0]);
-        assert!(!bytes.windows(4).any(|w| w == b"FTXE"));
-        let snapshot = session.snapshot();
-        let rows = snapshot.rows::<exact_scene::Transform>();
-        let (timed, _) = rows.values().last().unwrap();
-        assert_eq!(timed.transitions, 1 | 4 | 128);
-        let seconds = [
-            timed.translate_timing,
-            timed.scale_timing,
-            timed.rotate_timing,
-        ];
-        assert_eq!(seconds.map(|t| t.duration), [1., 2., 3.]);
-        let gestures = snapshot.rows::<exact_scene::Gesture>();
-        assert!(gestures.values().all(|(gesture, _)| gesture.tx == 9.));
-    }
-}
-
-#[cfg(all(exact_native, exact_android_canvas, exact_transforms))]
-#[test]
-fn a_fixed_none_shows_a_write_at_once_and_an_omitted_timing_springs() {
-    use crate::{FixedMeasure, SafeAreaInsets, Session, Viewport};
-    let plan = contract::compile(
-        r#"component App:
-  state x = 0
-  state zoom = 1
-  action place(nx: number, ny: number, scale: number, vx: number, vy: number, vs: number):
-    x = nx
-    zoom = scale
-  action fit(cw: number, ch: number, w: number, h: number):
-    zoom = zoom
-  action move:
-    x = 80
-    zoom = 2
-  view:
-    column:
-      button "Move" press=move
-      view gesture="pan" translate=`${x}px 0px` transition="none"
-      view gesture="pan" translate=`${x}px 0px`
-      view gesture="pan" translate=`${x}px 0px` transition="opacity 1s"
-      view:
-        view id="photo" translate=`${x}px 0px` scale=zoom transition="none":
-          view transformDragFor="photo" transformrelease=place transformgeometry=fit
-"#,
-    )
-    .unwrap();
-    let viewport = Viewport {
-        width: 390.,
-        height: 844.,
-        font: 16.,
-    };
-    let insets = SafeAreaInsets::default();
-    let mut session = Session::boot(&plan.encode(), 1, viewport, insets, FixedMeasure).unwrap();
-    session.take_and_acknowledge_delta().unwrap();
-    let snapshot = session.snapshot();
-    let rows = snapshot.rows::<exact_scene::Transform>();
-    // `CanvasMotion.clocks` reads the one flag that these curves give the box.
-    let off = |node: u32| {
-        (snapshot.row::<exact_scene::Transform>(node))
-            .is_some_and(|(t, _)| t.transitions & 7 != 0 && t.scale_timing.curve == u32::MAX)
-    };
-    let boxes: Vec<_> = (snapshot.rows::<exact_scene::Gesture>().values())
-        .filter(|(gesture, _)| gesture.target_depth == 0)
-        .map(|(gesture, _)| off(gesture.node))
-        .collect();
-    assert_eq!(boxes, [true, false, false]);
-    let still = rows.values().filter(|(t, _)| off(t.node)).count();
-    assert_eq!(still, 2, "the first box and the photo");
-
-    let [fixed, omitted] = [NONE, OWN].map(|row| {
-        let mut s = photo();
-        clock(&mut s, [row; 3], 0.);
-        assert!(s.observe_style(8, 0, 80., 0., 0.));
-        s.sample_transform(8, 0.)
-    });
-    assert_eq!((fixed.0[0], fixed.1), (80., false));
-    assert_eq!((omitted.0[0], omitted.1), (0., true));
 }
 
 #[test]

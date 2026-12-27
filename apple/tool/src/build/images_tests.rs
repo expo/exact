@@ -2,14 +2,14 @@ use super::*;
 #[test]
 fn seeded_image_api_hooks_refuse_missing_and_duplicate_declarations() {
     let source = SESSION_HEADER;
-    image_api_from(source, true).unwrap();
+    image_api_from(source, true, true).unwrap();
     let anchor = "void *exact_snapshot_create(void);";
     assert_eq!(source.matches(anchor).count(), 1);
     for seed in [
         source.replace(anchor, ""),
         source.replace(anchor, &anchor.repeat(2)),
     ] {
-        assert!(image_api_from(&seed, true)
+        assert!(image_api_from(&seed, true, true)
             .unwrap_err()
             .to_string()
             .contains("restore exactly one"));
@@ -18,8 +18,13 @@ fn seeded_image_api_hooks_refuse_missing_and_duplicate_declarations() {
 
 #[test]
 fn image_snapshot_exports_follow_scene_admission() {
-    for admission in [false, true] {
-        let (header, swift) = image_api(admission).unwrap();
+    for (admission, panels) in [(false, false), (false, true), (true, false), (true, true)] {
+        let (header, swift) = image_api(admission, panels).unwrap();
+        for suffix in ["dialog_can_open", "modal_dialog", "set_modal_panel"] {
+            let name = format!("exact_images_snapshot_{suffix}");
+            assert_eq!(header.contains(&name), panels, "{name}");
+            assert_eq!(swift.contains(&name), panels, "{name}");
+        }
         for suffix in ["visit_titles", "title", "apply_measured"] {
             let name = format!("exact_images_snapshot_{suffix}");
             assert_eq!(header.contains(&name), admission);
@@ -37,7 +42,7 @@ fn image_snapshot_exports_follow_scene_admission() {
 fn image_snapshot_visitors_are_c_callbacks() {
     let dir = tempfile::tempdir().unwrap();
     let (scene, _) = scene_headers::scene_headers(true, false, true, true, true, false);
-    let (header, swift) = image_api(true).unwrap();
+    let (header, swift) = image_api(true, false).unwrap();
     fs::write(dir.path().join("Scene.h"), scene).unwrap();
     fs::write(
         dir.path().join("Bridge.h"),

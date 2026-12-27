@@ -13,6 +13,9 @@ fn plan(app: &Path, host: &str, extra: &str, worlds: bool) -> exact_plan::Plan {
     let source = fs::read_to_string(reader.join("app.contract")).unwrap();
     let mut manifest: serde_json::Value =
         serde_json::from_slice(&fs::read(reader.join("app.json")).unwrap()).unwrap();
+    if worlds {
+        manifest["worlds"] = serde_json::json!({"world":"exact-game-plant-life"});
+    }
     fs::write(app.join("app.json"), manifest.to_string()).unwrap();
     let entry = app.join("app.contract");
     fs::write(&entry, format!("{source}{extra}")).unwrap();
@@ -21,10 +24,6 @@ fn plan(app: &Path, host: &str, extra: &str, worlds: bool) -> exact_plan::Plan {
     else {
         panic!("expected an ordinary app")
     };
-    if worlds {
-        manifest["worlds"] = serde_json::json!({"world":"exact-game-plant-life"});
-        fs::write(app.join("app.json"), manifest.to_string()).unwrap();
-    }
     plan
 }
 
@@ -49,6 +48,7 @@ fn reader_requires_the_matching_swift_provider() {
             exact_pkg_local_network::schema,
             exact_pkg_location::schema,
             exact_pkg_passkeys::schema,
+            exact_pkg_background::schema,
         );
         let select = || apple_provider(root, target, &plan, id, root, schemas);
         let refuse = || {
@@ -93,7 +93,12 @@ fn reader_requires_a_standalone_ios_provider() {
             fs::create_dir(app.join("data")).unwrap();
             fs::write(app.join("data/Cargo.toml"), "").unwrap();
         }
-        let issues = exact_apple_tool::admit_ios_plan(&plan, app, origin).unwrap_err();
+        let checked = exact_apple_tool::admit_ios_plan(&plan, app, origin);
+        if worlds {
+            checked.unwrap();
+            continue;
+        }
+        let issues = checked.unwrap_err();
         assert!(
             issues
                 .iter()

@@ -31,6 +31,19 @@ fn button_metrics_match_independent_controls_before_mount() {
         metrics.replace(create, &format!("Probe.didCapture()\n    {create}")),
     )
     .unwrap();
+    let mut sources = Vec::new();
+    let mut registry = String::new();
+    exact_apple_tool::build::button_metrics::emit_snapshots(
+        &[1, 4, 7].into(),
+        &mut sources,
+        &mut registry,
+    );
+    for (name, limit) in [("reader", 0), ("extraSmall", 1), ("large", 4), ("xxxl", 7)] {
+        let size = exact_core::layout_seam::measured_button_size(3, limit);
+        registry += &format!("let {name}Key: UInt32 = {size}\n");
+    }
+    let links = tmp.path().join("Links.swift");
+    std::fs::write(&links, registry).unwrap();
     let compiled = Command::new("xcrun")
         .args([
             "--sdk",
@@ -44,6 +57,8 @@ fn button_metrics_match_independent_controls_before_mount() {
             "-target",
             &format!("{arch}-apple-ios26.0-simulator"),
         ])
+        .arg(links)
+        .args(sources)
         .arg(apple.join("glass/ButtonConfiguration.swift"))
         .arg(apple.join("glass/ButtonEnvironment.swift"))
         .arg(apple.join("tool/tests/buttons/Startup.swift"))

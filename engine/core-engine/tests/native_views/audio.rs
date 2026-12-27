@@ -27,6 +27,8 @@ fn a_player_reports_to_the_handler_of_the_source_that_it_loaded() {
     log = `${log} at ${t}`
   action length(d: number):
     log = `${log} of ${d}`
+  action faster(rate: number):
+    log = `${log} x${rate}`
   action next:
     chapter = "two.mp3"
   action back:
@@ -40,7 +42,8 @@ fn a_player_reports_to_the_handler_of_the_source_that_it_loaded() {
       column inert=busy:
         audio chapter id="player" testId="player" play=ran waiting=waitForData playing=resume pause=halted ended=finished error=failed timeupdate=tick durationchange=length
       video "assets/clip.mp4" testId="clip"
-      video "assets/film.mp4" testId="film" pause=halted error=failed timeupdate=tick
+      video "assets/short.mp4" testId="short" ratechange=ran
+      video "assets/film.mp4" testId="film" pause=halted error=failed timeupdate=tick ratechange=faster seeked=finished
       button "Next" press=next testId="next"
       button "Cover" press=cover testId="cover"
       button "Back" press=back testId="back"
@@ -69,8 +72,10 @@ fn a_player_reports_to_the_handler_of_the_source_that_it_loaded() {
         Ok(Answered::Node(Some(node))) => node,
         other => panic!("missing {id}: {other:?}"),
     };
-    let [player, clip, film, next, cover, back, log] =
-        ["player", "clip", "film", "next", "cover", "back", "log"].map(|id| find(&mut engine, id));
+    let [player, clip, short, film, next, cover, back, log] = [
+        "player", "clip", "short", "film", "next", "cover", "back", "log",
+    ]
+    .map(|id| find(&mut engine, id));
     let time =
         |engine: &mut CoreEngine, snapshot: &Snapshot, node, kind, seconds: f64, source: &str| {
             let generation = snapshot.item(node).unwrap().node.generation;
@@ -95,7 +100,8 @@ fn a_player_reports_to_the_handler_of_the_source_that_it_loaded() {
     let text = |snapshot: &Snapshot| snapshot.row::<exact_scene::Text>(log).unwrap().1.to_owned();
 
     use NativeEvent::{
-        DurationChange, Ended, MediaError, Pause, Play, Playing, TimeUpdate, Waiting,
+        DurationChange, Ended, MediaError, Pause, Play, Playing, RateChange, Seeked, TimeUpdate,
+        Waiting,
     };
     for kind in [Play, Waiting, Playing, Pause, Ended, MediaError] {
         report(&mut engine, &snapshot, player, kind, "one.mp3");
@@ -180,6 +186,23 @@ fn a_player_reports_to_the_handler_of_the_source_that_it_loaded() {
     );
     apply_next(&mut engine, &mut snapshot);
     assert!(text(&snapshot).ends_with(" pause at 4.5"));
+    report(&mut engine, &snapshot, film, Seeked, "old.mp4");
+    assert_eq!(engine.run(), Verdict::Dropped);
+    report(&mut engine, &snapshot, film, Seeked, "assets/film.mp4");
+    assert_eq!(engine.run(), Verdict::Accepted);
+    apply_next(&mut engine, &mut snapshot);
+    assert!(text(&snapshot).ends_with(" at 4.5 ended"));
+
+    // An action takes the speed or leaves it.
+    for (node, rate, source) in [
+        (film, 1.5, "assets/film.mp4"),
+        (short, 0.75, "assets/short.mp4"),
+    ] {
+        time(&mut engine, &snapshot, node, RateChange, rate, source);
+        assert_eq!(engine.run(), Verdict::Accepted);
+    }
+    apply_next(&mut engine, &mut snapshot);
+    assert!(text(&snapshot).ends_with(" at 4.5 ended x1.5 play"));
 }
 
 #[test]
