@@ -313,3 +313,59 @@ component Card(big: bool):
         "lower-positional",
     );
 }
+
+/// A source map needs the full check before the pruned lowering. Publishing without
+/// a map must give the same plan and the same diagnostics for the excluded arm.
+#[test]
+fn excluded_arms_agree_with_mapped_lowering() {
+    let calls = "      Plain(label=\"p\")\n".repeat(8);
+    for parents in [
+        "column",
+        "column a11y-merge=true",
+        "svg width=32 height=32",
+        "p",
+        "list listStyle=\"inset-grouped\"/section",
+        "list listStyle=\"inset-grouped\"/section/row",
+        "column navigationKey=\"home\"/header",
+        "column navigationKey=\"home\"",
+    ] {
+        let mut source = format!(
+            r#"data greeting: string = "hello"
+component App:
+  view:
+    main navigationKey="home":
+{calls}      Card(big=false)
+      text greeting
+{PLAIN}
+component Card(big: bool):
+  view:
+"#
+        );
+        let mut indent = "    ".to_owned();
+        for tag in parents.split('/') {
+            source.push_str(&format!("{indent}{tag}:\n"));
+            indent.push_str("  ");
+        }
+        source.push_str(&format!(
+            "{indent}if big:\n{indent}  text `discardedWord ${{greeting}}`\n{indent}else:\n{indent}  text \"small\"\n"
+        ));
+        let compile = |src: &str, mapped| {
+            contract::compile_path_source_all("probe.contract".as_ref(), src, mapped)
+                .map(|(plan, _)| plan)
+        };
+        let expected = compile(&source, true).unwrap();
+        let plan = compile(&source, false).unwrap();
+        assert!(!plan.component_defs.is_empty(), "{parents}");
+        assert!(plan.encode() == expected.encode(), "{parents}");
+        assert!(
+            !plan.strings.iter().any(|s| s.contains("discardedWord")),
+            "{parents}"
+        );
+        if parents == "column" {
+            let invalid = source.replace("greeting}`", "greeting}` \"extra\"");
+            let errors = compile(&invalid, false).err().unwrap();
+            assert_eq!(errors[0].id, "lower-positional");
+            assert_eq!(errors, compile(&invalid, true).err().unwrap());
+        }
+    }
+}
