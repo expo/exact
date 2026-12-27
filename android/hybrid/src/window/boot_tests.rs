@@ -416,6 +416,46 @@ fn open(store: &Store) -> Session {
     open_with_kept(store, &contract::compile(COUNTER).unwrap(), None)
 }
 
+#[test]
+fn the_displays_corner_reaches_the_first_frame_and_survives_a_window_change() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    view width=200 height=200 viewport-fit="cover" background-color="red" border-radius="env(-exact-display-corner-radius, 7px)"
+"#,
+    )
+    .unwrap();
+    let radius = |session: &mut Session| {
+        session.take_and_acknowledge_delta();
+        let paints = &session.snapshot().tables().sides.paints;
+        let radii: Vec<_> = paints.values().map(|(p, _)| p.top_left_x).collect();
+        assert_eq!(radii.len(), 1, "{radii:?}");
+        radii[0]
+    };
+    let mut android_11 = open_with_kept(&Store::default(), &plan, None);
+    android_11.set_display_corner(None, 0);
+    assert_eq!(radius(&mut android_11), 7.);
+
+    let mut session = open_with_kept(&Store::default(), &plan, None);
+    session.set_display_corner(Some(48.), 0);
+    assert_eq!(radius(&mut session), 48.);
+    // Every window sample sends the radius again.
+    session.set_display_corner(Some(48.), 0);
+    assert!(session.take_delta().is_none());
+    let turned = Viewport {
+        width: 844.,
+        height: 390.,
+        font: 16.,
+    };
+    session.resize_window(turned, Default::default(), 0., false, 0);
+    assert_eq!(radius(&mut session), 48.);
+    session.set_display_corner(Some(30.), 0);
+    assert_eq!(radius(&mut session), 30.);
+    session.set_display_corner(None, 0);
+    assert_eq!(radius(&mut session), 7.);
+    assert_eq!(session.last_error(), "");
+}
+
 fn open_with_kept(store: &Store, plan: &exact_plan::Plan, kept: Option<&[u8]>) -> Session {
     let mut app = super::AndroidApp::from_bytes(&plan.encode()).unwrap();
     app.settings = Some(preferences(store));
