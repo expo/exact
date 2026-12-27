@@ -43,6 +43,7 @@ pub(crate) struct Features {
     scroll_clip: bool,
     scroll_snap: bool,
     pull_refresh: bool,
+    scroll_zoom: bool,
     rounded_clips: bool,
     gradients: bool,
     atoms: bool,
@@ -60,6 +61,7 @@ pub(crate) struct Features {
     context: bool,
     border_patterns: bool,
     box_shadows: bool,
+    status_bar: bool,
     image_blur: bool,
     hit_slop: bool,
     keyframes: bool,
@@ -189,6 +191,7 @@ impl Features {
             scroll_clip,
             scroll_snap: exact_core_plan::native_tables::uses_scroll_snap(plan),
             pull_refresh: link::plan_uses_refresh(plan),
+            scroll_zoom: exact_core_plan::max_zoom(plan),
             rounded_clips: link::plan_uses_android_rounded_clips(plan),
             child_order: crate::needs_child_order(plan),
             select: link::plan_uses_select(plan),
@@ -201,6 +204,7 @@ impl Features {
             context,
             border_patterns: link::plan_uses_border_patterns(plan),
             box_shadows: link::plan_uses_box_shadow(plan),
+            status_bar: link::plan_uses_status_bar_style(plan),
             image_blur: link::plan_uses_foreground_blur(plan),
             hit_slop: link::plan_uses_hit_slop(plan),
             keyframes,
@@ -223,6 +227,24 @@ impl Features {
             material,
             link_flags: flags,
         }
+    }
+
+    /// The Cargo features of `exact-android` that build.sh takes from the plan too.
+    pub(crate) fn cargo_features(&self) -> impl Iterator<Item = &'static str> {
+        [
+            (self.paragraphs, "inline-text"),
+            (self.tier2, "tier2-text"),
+            (self.select, "select"),
+            (self.toggles, "toggles"),
+            (self.border_patterns, "border-patterns"),
+            (self.box_shadows, "box-shadows"),
+            (self.status_bar, "status-bar"),
+            (self.image_blur, "image-blur"),
+            (self.hit_slop, "hit-slop"),
+            (self.press, "press"),
+        ]
+        .into_iter()
+        .filter_map(|(selected, name)| selected.then_some(name))
     }
 
     pub(crate) fn jni_map(&self) -> String {
@@ -287,12 +309,14 @@ impl Features {
             (self.tile_reorder, "gestures", "TileReorder"),
             (self.snap_changes, "scroll", "SnapChanges"),
             (self.pull_refresh, "scroll", "PullRefresh"),
+            (self.scroll_zoom, "scroll", "ScrollZoom"),
             (self.rounded_clips, "scroll", "RoundedClips"),
             (self.child_order, "order", "ChildOrder"),
             (self.keyboard, "order", "NodeViews"),
             (self.select, "pickers", "SelectMenu"),
             (self.border_patterns, "paint", "BorderPattern"),
             (self.box_shadows, "paint", "BoxShadow"),
+            (self.status_bar, "window", "StatusBar"),
             (self.image_blur, "paint", "ImageBlur"),
             (self.hit_slop, "geometry", "HitSlop"),
             (self.keyframes, "keyframes", "Keyframes"),
@@ -577,6 +601,7 @@ pub(crate) fn compile_rust(
         (features.toggles, "--cfg=exact_android_toggles"),
         (features.toggles, "--cfg=exact_control_label"),
         (features.pull_refresh, "--cfg=exact_pull_refresh"),
+        (features.scroll_zoom, "--cfg=exact_scroll_zoom"),
         (features.slider, "--cfg=exact_android_slider"),
         (
             features.slider || features.own_spinbutton,
@@ -608,19 +633,11 @@ pub(crate) fn compile_rust(
     ]);
     run(
         command("build", "exact-android")
-            .args(features.paragraphs.then_some("--features=inline-text"))
-            .args(features.tier2.then_some("--features=tier2-text"))
-            .args(features.select.then_some("--features=select"))
-            .args(features.toggles.then_some("--features=toggles"))
             .args(
                 features
-                    .border_patterns
-                    .then_some("--features=border-patterns"),
+                    .cargo_features()
+                    .flat_map(|name| ["--features", name]),
             )
-            .args(features.box_shadows.then_some("--features=box-shadows"))
-            .args(features.image_blur.then_some("--features=image-blur"))
-            .args(features.hit_slop.then_some("--features=hit-slop"))
-            .args(features.press.then_some("--features=press"))
             .args(["--target", RUST_TARGET])
             .args(["--config", "profile.host-dev.strip=false"])
             .env("CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER", clang)

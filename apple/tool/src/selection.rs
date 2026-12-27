@@ -338,6 +338,7 @@ pub fn native_hints(plan: &Plan) -> bool {
 /// The local origin archive reports scroll offsets without the native list placement table.
 pub(crate) fn uikit_native_hints(plan: &Plan, list_placement: bool) -> bool {
     shared_hints(plan, list_placement)
+        || accessibility_focus(plan)
         || exact_core_link::plan_uses_alpha_shadow(plan)
         || control_label(plan)
         || menu_commands(plan)
@@ -488,6 +489,13 @@ pub(crate) fn view_region_styles(plan: &Plan) -> bool {
     style_reads(plan, |_, _, text| {
         (text.contains("--exact-layout-margins-") || text.contains("--exact-readable-content-"))
             && exact_kernel_style::style::env::reads_local_region(text)
+    })
+}
+
+/// Whether a list asks for the readable guide of its view.
+pub(crate) fn readable_rows(plan: &Plan) -> bool {
+    style_reads(plan, |_, _, text| {
+        text == exact_kernel_style::style::metrics::READABLE_ROW_INSET
     })
 }
 
@@ -976,11 +984,16 @@ pub fn image_roots(symbols: &str) -> crate::Result<Vec<&'static str>> {
     Ok(SymbolIndex::parse(symbols)?.image_roots())
 }
 
+pub(crate) fn accessibility_focus(plan: &Plan) -> bool {
+    listens(plan, EventKind::Accessibilityfocuschange)
+}
+
 /// Select the presenter for mapped roles, computed roles and states
 /// (LLP 1172.023.000 R11). The scene can also infer the link role from
 /// href without a role binding.
 pub fn accessibility(plan: &Plan) -> bool {
     hrefs(plan)
+        || accessibility_focus(plan)
         || accessibility_rows(plan, None)
         || exact_core_plan::presentation::has_swipe_groups(plan)
         || exact_core_plan::access_actions(plan)

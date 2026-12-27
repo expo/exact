@@ -957,7 +957,8 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
     internal fun handleTouch(event: android.view.MotionEvent, hit: CanvasHitResult?) = fieldTouch(event, hit)
     override fun onTouchEvent(event: android.view.MotionEvent) = fieldTouch(event, null)
     var isAnnouncementSurfaceActive: () -> Boolean = { true }
-    internal var stackedVideo: ((SceneNode, android.graphics.Canvas?, Float, Float) -> Boolean)? = null
+    var passThroughUnclaimedTouches = false
+    internal var videoPaint: VideoPaint? = null
     var videoLiveSpecCheck: ((Int) -> Boolean)? = null
     var nativeViewAncestorCheck: ((Int) -> Boolean)? = null
     var nativeViewSpecAncestorCheck: ((Int) -> Boolean)? = null
@@ -1024,6 +1025,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("app/src/main/java/exact/android/SliderStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ScrollSnapStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/PullRefreshStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/ScrollZoomStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/WheelScrollStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/SceneMetadata.kt"))
             .arg(root.join("app/src/main/java/exact/android/CaretStub.kt"))

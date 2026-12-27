@@ -222,6 +222,11 @@ pub fn check_plan_target(
             return Err(vec![error]);
         }
     }
+    if map.is_none() && exact_core_plan::max_zoom(plan) {
+        if let Some(error) = max_zoom_refusal(target, Span::default()) {
+            return Err(vec![error]);
+        }
+    }
     check_target(plan, target, map.map(|m| m.parts().1), input)
 }
 

@@ -54,6 +54,7 @@ fn canvas_button_hints_follow_the_plan_or_reload_capability() {
             };
             let flags = config.rust_flags(fixed, false);
             assert_eq!(flags.contains("exact_advisory"), hints);
+            assert!(!flags.contains("exact_access_focus"));
             assert!(!flags.contains("exact_popover_"));
             assert_eq!(flags.contains("exact_app_http"), app_http);
             assert_eq!(flags.contains("exact_app_upload"), app_upload);
@@ -631,4 +632,32 @@ fn popover_side_matches_the_resident_and_canvas_archive() {
     let flags = Configuration::for_plan(&plan, false).rust_flags(fixed, false);
     assert!(flags.contains("exact_popover_side"), "{flags}");
     assert!(flags.contains("exact_popover_anchor"), "{flags}");
+}
+
+#[test]
+fn canvas_focus_listener_selects_shown_input() {
+    let plan = contract::compile(
+        r#"component App:
+  state active = false
+  action visit(within: bool):
+    active = within
+  view:
+    column accessibilityfocuschange=visit:
+      text (active ? "On" : "Off")
+"#,
+    )
+    .unwrap();
+    let config = Configuration::for_plan(&plan, false);
+    let flags = config.rust_flags(
+        Host::Standalone {
+            ibex_carrier: false,
+            app_http: false,
+            app_upload: false,
+            app_download: false,
+            app_secrets: false,
+        },
+        false,
+    );
+    assert!(flags.contains("exact_access_focus"));
+    assert!(config.field_events);
 }

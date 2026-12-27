@@ -25,10 +25,14 @@ pub fn run(request: &Request) -> Outcome {
         });
     }
     let result = match (request.target.as_deref(), request.string("receipt")) {
-        (Some("new"), None) => create(&app, &package, install::starter(name)),
-        (Some("install"), None) => {
-            install::files(name).and_then(|files| create(&app, &package, files))
-        }
+        (Some("new"), None) => create(&app, &package, |_| Ok(install::starter(name))),
+        (Some("install"), None) => create(&app, &package, |manifest| {
+            if name == "group-storage" {
+                install::group_files(manifest)
+            } else {
+                install::files(name)
+            }
+        }),
         _ => {
             Err("Use module new <slug>, module install <provider> or module inspect <host>.".into())
         }
@@ -128,7 +132,11 @@ fn inspect(app: &Path, name: &str, request: &Request) -> Result<Outcome, String>
     ))
 }
 
-fn create(app: &Path, package: &str, files: Vec<(String, String)>) -> Result<Vec<String>, String> {
+fn create(
+    app: &Path,
+    package: &str,
+    sources: impl FnOnce(&Value) -> Result<Vec<(String, String)>, String>,
+) -> Result<Vec<String>, String> {
     let name = slug(package)?;
     let manifest = app.join("app.json");
     let info = manifest
@@ -152,6 +160,7 @@ fn create(app: &Path, package: &str, files: Vec<(String, String)>) -> Result<Vec
     let mut original = vec![];
     std::io::Read::read_to_end(&mut file, &mut original).map_err(|e| e.to_string())?;
     let mut doc: Value = serde_json::from_slice(&original).map_err(|e| format!("app.json: {e}"))?;
+    let files = sources(&doc)?;
     let packages = doc
         .as_object_mut()
         .ok_or("Expected an object in app.json.")?

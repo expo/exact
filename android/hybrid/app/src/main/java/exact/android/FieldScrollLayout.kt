@@ -14,7 +14,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** Whether a frame can scale, fade or move a node between two scenes. */
-internal const val NODE_TRANSFORMS = GESTURE_TRANSFORMS || PRESS_FEEDBACK || HOVER_LOOK
+internal const val NODE_TRANSFORMS = GESTURE_TRANSFORMS || PRESS_FEEDBACK || HOVER_LOOK || SCROLL_ZOOM
 
 /** Whether a frame can move an editor between two scenes. */
 internal const val FIELD_MOTION = NODE_TRANSFORMS || LAYOUT_MOTION

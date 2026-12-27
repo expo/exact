@@ -678,6 +678,8 @@ impl Loader<'_, '_> {
             provider_lookups.as_mut(),
         );
         let admission = self.package_records(&own, &own_providers);
+        // The sources of another entry come after those of this one.
+        let after = self.units.len() as u32;
         let others: Vec<Vec<(usize, PackageUse<'_>)>> = other_results
             .iter()
             .map(|(pkgs, _)| {
@@ -693,7 +695,11 @@ impl Loader<'_, '_> {
                                     .map(|(name, site)| {
                                         (
                                             name.as_str(),
-                                            site.as_ref().map(|(file, at)| (file.as_path(), *at)),
+                                            site.as_ref().map(|(file, at)| {
+                                                let mut at = *at;
+                                                at.source_id += after;
+                                                (file.as_path(), at)
+                                            }),
                                         )
                                     })
                                     .collect(),
@@ -1103,7 +1109,8 @@ impl Loader<'_, '_> {
             let key = scoped(imports, unit, super::Kind::Call, &name);
             (key.to_owned(), span)
         };
-        calls.extend(
+        first(
+            &mut calls,
             contract_syntax::scope::source_sites(&mut routing)
                 .into_iter()
                 .map(|site| source(0, site)),
@@ -1137,7 +1144,7 @@ impl Loader<'_, '_> {
                 .into_iter()
                 .map(move |site| source(unit, site))
             };
-            calls.extend(names(unit, component));
+            first(&mut calls, names(unit, component));
             // A canvas draws with a package's surface.
             for node in Node::walk(&component.view) {
                 let Node::Element { tag, attrs, .. } = node else {
@@ -1150,13 +1157,14 @@ impl Loader<'_, '_> {
                     if let Expr::Call(name, _, span) = &attr.value {
                         let name = scoped(imports, unit, super::Kind::Call, name);
                         if name == exact_plan_analysis::surface_record::SHADER {
-                            calls.insert(name.to_owned(), *span);
+                            calls.entry(name.to_owned()).or_insert(*span);
                         }
                     }
                 }
             }
             if roots.contains(&(unit, index)) && !events.is_empty() {
-                calls.extend(
+                first(
+                    &mut calls,
                     crate::module_events::outer_event_names(component)
                         .map(|attr| scoped(imports, unit, super::Kind::Call, attr))
                         .filter(|name| events.contains(*name))
@@ -1171,7 +1179,7 @@ impl Loader<'_, '_> {
                 .collect();
             for member in members {
                 if let Some(component) = &mut self.units[member].file.members {
-                    calls.extend(names(member, component));
+                    first(&mut calls, names(member, component));
                 }
             }
         }
@@ -1368,6 +1376,13 @@ impl Loader<'_, '_> {
                 ))
             })
             .collect()
+    }
+}
+
+/// Keep the first place of each call.
+fn first(calls: &mut Calls, sites: impl IntoIterator<Item = (String, Span)>) {
+    for (name, span) in sites {
+        calls.entry(name).or_insert(span);
     }
 }
 
