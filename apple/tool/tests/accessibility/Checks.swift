@@ -188,7 +188,7 @@ final class AccessibilityChecks {
       host.views.values.first { $0.accessibilityIdentifier == name }
     }
     guard buttons.count == 4 else {
-      failures.append("missing a control")
+      failures.append("only \(host.views.values.compactMap(\.accessibilityIdentifier).sorted())")
       return finish()
     }
     records.append([

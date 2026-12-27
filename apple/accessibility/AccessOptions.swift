@@ -42,20 +42,16 @@ func accessAdvice(_ scene: Snapshot, _ id: UInt32) -> (
   placeTouch(view, nil)
 }
 
-/// Where a touch starts in a control that otherwise places it itself.
-@MainActor func authoredTouch(_ view: UIView) -> CGPoint? {
-  guard #available(iOS 17, *) else { return nil }
-  return view.accessibilityActivationPointBlock?()
-}
-
-@MainActor @inline(__always) private func firstLine<T: NSObject>(_: T) -> CGRect? { nil }
+@MainActor @inline(__always) private func keepInlineTouch<T: NSObject>(_: T, _: [CGFloat]?) -> Bool
+{ false }
 
 /// UIKit asks for the point when VoiceOver acts, so it follows a scroll and a new size.
 @MainActor private func placeTouch(_ view: NSObject, _ point: [CGFloat]?) {
+  if keepInlineTouch(view, point) { return }
   guard #available(iOS 17, *) else { return }
   view.accessibilityActivationPointBlock = point.map { point in
     { [weak view] in
-      let frame = view.flatMap { firstLine($0) ?? $0.accessibilityFrame } ?? .zero
+      let frame = view?.accessibilityFrame ?? .zero
       return CGPoint(
         x: frame.minX + frame.width * point[0] + point[1],
         y: frame.minY + frame.height * point[2] + point[3])
