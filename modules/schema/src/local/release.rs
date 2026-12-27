@@ -13,6 +13,9 @@ pub struct Release {
     pub surface: ArtifactSurfaceSet,
     pub grants: BTreeSet<GrantSpec>,
     pub implementations: BTreeMap<String, String>,
+    /// What the grant of `process.run` names.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub programs: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub swift_pins: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -53,6 +56,9 @@ impl Release {
         for grant in &self.grants {
             add("grant", serde_json::json!(grant));
         }
+        for program in &self.programs {
+            add(PROCESS_RUN, serde_json::json!(program));
+        }
         if self.background_audio {
             add("UIBackgroundModes", serde_json::json!("audio"));
         }
@@ -85,6 +91,11 @@ impl Release {
         .map_err(|errors| format!("{id}: {}", errors[0].reason))?;
         if let Some(grant) = candidate.grants.difference(&self.grants).next() {
             return Err(format!("{id}: new grant {grant:?} requires a new binary"));
+        }
+        if let Some(program) = candidate.programs.difference(&self.programs).next() {
+            return Err(format!(
+                "{id}: adding {program} to {PROCESS_RUN} requires a new binary"
+            ));
         }
         if candidate.background_audio && !self.background_audio {
             return Err(format!(
@@ -339,9 +350,13 @@ fn selected_release(
     let mut speech = None;
     for id in packages {
         if *id == MAPS_PROVIDER {
-            let layers = maps::has_layers(plan);
+            let level = maps::Level::of(plan);
+            let layers = level >= maps::Level::Layers;
             // Apple updates can drop the separately recorded overlay implementation.
-            let schema = maps::projected(target != Target::Web || layers);
+            let schema = maps::projected(match target {
+                Target::Web => level,
+                _ => maps::Level::Layers,
+            });
             let digest = if target == Target::Web {
                 let url = manifest["config"][MAPS]["styleUrl"]
                     .as_str()
@@ -350,7 +365,7 @@ fn selected_release(
                     MAPS.into(),
                     BTreeMap::from([("styleUrl".into(), url.into())]),
                 );
-                crate::digest::sha256_hex(maps::web(layers).as_bytes())
+                crate::digest::sha256_hex(maps::web(level).as_bytes())
             } else {
                 if layers {
                     implementations.insert(
@@ -466,9 +481,16 @@ fn selected_release(
         .artifact_surfaces
         .pop()
         .ok_or("missing app surface")?;
+    let mut programs = BTreeSet::new();
+    let runs =
+        |grant: &GrantSpec| matches!(grant, GrantSpec::Capability { name } if name == PROCESS_RUN);
+    if result.grants.iter().any(runs) {
+        programs.extend(self::programs(&manifest).map(str::to_owned));
+    }
     Ok(Release {
         target,
         surface,
+        programs,
         grants: result.grants,
         implementations,
         swift_pins,
@@ -479,7 +501,10 @@ fn selected_release(
 }
 
 fn recorded_providers(plan: &exact_plan::Plan, target: Target) -> impl Iterator<Item = &str> {
-    provider_ids(plan).filter(move |id| target.is_apple() || *id == MAPS_PROVIDER || app_owned(id))
+    // An Android build links the map as it links a provider with a library.
+    let maps = target != Target::Android;
+    provider_ids(plan)
+        .filter(move |id| target.is_apple() || (maps && *id == MAPS_PROVIDER) || app_owned(id))
 }
 
 /// Admission decides which of these elements can play in the background.
@@ -562,41 +587,47 @@ fn inspect_selected(
     selected_release(app, plan, target, id, &packages, providers)
 }
 
-/// Keep the provider's schema, grants and reachable symbols bound to the same executable.
+/// Keep each provider's schema, grants and reachable symbols bound to the same executable.
+/// Returns the schemas of the standard packages, in the order of the release.
 pub fn linux_providers(
     app: &Path,
     plan: &exact_plan::Plan,
-    notifications: impl FnOnce() -> ModuleSchema,
     source: &[u8],
-) -> Result<(Release, Option<ModuleSchema>), String> {
-    let standard = provider_ids(plan)
-        .find(|id| provider_interface(id) == NOTIFICATIONS)
-        .map(|id| {
-            let mut schema = reminder_provider(plan, id, notifications())?;
-            // Another target's rule can name a slice that this executable leaves out.
-            let slices: BTreeSet<_> = schema.slices.iter().map(|s| &s.name).collect();
-            for target in schema.providers.iter_mut().flat_map(|p| &mut p.targets) {
-                for rule in &mut target.predicates {
-                    if rule.field == crate::SLICE_PREDICATE {
-                        rule.allowed_values.retain(|name| slices.contains(name));
-                    }
+    declared: impl Fn(&str) -> Option<ModuleSchema>,
+) -> Result<(Release, Vec<ModuleSchema>), String> {
+    let mut standard = vec![];
+    for id in provider_ids(plan) {
+        let Some(schema) = declared(provider_interface(id)) else {
+            continue;
+        };
+        let mut schema = match provider_interface(id) {
+            clipboard::PACKAGE_ID => clipboard_provider(plan, id, schema, Target::Linux)?,
+            _ => reminder_provider(plan, id, schema)?,
+        };
+        // Another target's rule can name a slice that this executable leaves out.
+        let slices: BTreeSet<_> = schema.slices.iter().map(|s| &s.name).collect();
+        for target in schema.providers.iter_mut().flat_map(|p| &mut p.targets) {
+            for rule in &mut target.predicates {
+                if rule.field == crate::SLICE_PREDICATE {
+                    rule.allowed_values.retain(|name| slices.contains(name));
                 }
             }
-            // The app checks the schema again when it starts. Refuse a bad one in the build.
-            schema
-                .validate()
-                .map_err(|errors| format!("{id}: {}", errors[0]))?;
-            Ok::<_, String>(schema)
-        })
-        .transpose()?;
-    let mut providers = vec![];
-    if let Some(schema) = &standard {
-        let digest = crate::digest::sha256_hex(source);
-        providers.push((
-            schema.clone(),
-            BTreeMap::from([(schema.package_id.clone(), digest)]),
-        ));
+        }
+        // The app checks the schema again when it starts. Refuse a bad one in the build.
+        schema
+            .validate()
+            .map_err(|errors| format!("{id}: {}", errors[0]))?;
+        standard.push(schema);
     }
+    standard.sort_by(|a, b| a.package_id.cmp(&b.package_id));
+    let digest = crate::digest::sha256_hex(source);
+    let providers = standard
+        .iter()
+        .map(|schema| {
+            let implementation = (schema.package_id.clone(), digest.clone());
+            (schema.clone(), BTreeMap::from([implementation]))
+        })
+        .collect();
     let release = inspect_selected(app, plan, Target::Linux, providers)?;
     Ok((release, standard))
 }

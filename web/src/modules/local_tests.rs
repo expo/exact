@@ -125,6 +125,14 @@ fn local_views_and_calls_pin_only_the_reached_packages_and_their_dependencies() 
         // handler also reads its child's prefix at the binding site.
         assert_eq!(html.matches(r#"moduleArgs:["string"]"#).count(), 2);
         assert!(html.contains("sha256-"));
+        // No command of this app answers, so its module host keeps nothing of the answers' code.
+        let host = crate::tests::addressed(out, "exact-modules.*.mjs").unwrap();
+        let host = fs::read_to_string(host).unwrap();
+        assert!(host
+            .contains("throw Error(\"unknown view command\");\n      return s.instance.command("));
+        assert!(host.contains("Error(\"missing or ambiguous view command target\");"));
+        assert!(host.contains("Error(\"view command target retired or hidden\");"));
+        assert!(!html.contains("targetGone"));
         assert!(!html.contains("media.camera"));
         assert!(html.contains("media.microphone"));
         for slug in ["one", "two"] {
@@ -289,6 +297,31 @@ fn the_standard_map_needs_no_folder_in_the_app() {
     let out = tmp.path().join("out");
     crate::tests::publish(&app, &out);
     assert!(out.join("exact-pkg/local/maps").is_dir());
+
+    // Without the SDK, the refusal gives the command for the version that the install template pins.
+    fs::remove_dir_all(app.join("node_modules/maplibre-gl")).unwrap();
+    let mut template = exact_module_schema::local::install::files("maps").unwrap();
+    template.retain(|(name, _)| name == "package.json");
+    let template: serde_json::Value = serde_json::from_str(&template[0].1).unwrap();
+    let version = template["dependencies"]["maplibre-gl"].as_str().unwrap();
+    let result = crate::build(&crate::tests::options(&app, &out));
+    let why = format!("{:?}", result.findings);
+    assert_ne!(result.exit_code, 0);
+    assert!(why.contains("Could not resolve"), "{why}");
+    let command = format!("(run npm install maplibre-gl@{version} in the app directory)");
+    assert!(why.contains(&command), "{why}");
+}
+
+#[test]
+fn a_missing_dependency_of_another_module_gives_no_map_advice() {
+    let tmp = tempfile::tempdir().unwrap();
+    let source = format!("import 'absent-sdk';\n{VIEWER}");
+    let app = viewer(tmp.path(), &source, &[("modules/web/worker.mjs", "")]);
+    let result = crate::build(&crate::tests::options(&app, &tmp.path().join("out")));
+    let why = format!("{:?}", result.findings);
+    assert_ne!(result.exit_code, 0);
+    assert!(why.contains("absent-sdk"), "{why}");
+    assert!(!why.contains("maplibre"), "{why}");
 }
 
 #[cfg(unix)]
@@ -365,6 +398,7 @@ module:
     prop card: {ty}
     event picked(key: {ty})
     command select(key: {ty}) once
+    command current() -> option<{ty}> once
 "
         );
         fs::write(dir.join("module.contract"), source).unwrap();
@@ -385,7 +419,7 @@ fn a_map_publishes_its_pictures_and_may_miss_optional_fields() {
     images.sort();
     assert_eq!(images, ["assets/cafe-on.png", "assets/cafe.png"]);
 
-    let api = super::local::provider_api(&maps::projected(true));
+    let api = super::local::provider_api(&maps::projected(maps::Level::Layers));
     let optional = serde_json::json!(TypeRef::Option {
         inner: Box::new(TypeRef::String { max_bytes: None }),
     });
@@ -844,17 +878,205 @@ fn only_the_helper_receives_the_directory() {
     assert!(script.contains("\"__EXACT_APP_MODULES__\""), "{script}");
     assert_eq!(script.matches("exact-app-modules/").count(), 1, "{script}");
     assert!(!script.contains("modules.mjs"), "{script}");
+}
 
-    let source = source.replace(
-        "const model",
-        "const late = () => import(\"exact:modules\");\nconst model",
+const LAZY_VIEWER: &str = r#"import { count } from "./count.mjs";
+import { moduleURL } from "exact:modules";
+export const late = () => import("./late.mjs");
+export const format = () => import("./format.cjs");
+export const files = () => import("exact:modules");
+export const roster = {"viewer-view": {view: class {
+  constructor({element}) { element.title = moduleURL("worker.mjs") + count.n; }
+}}};
+"#;
+
+#[test]
+fn a_lazy_import_stays_in_a_file_of_its_own() {
+    let tmp = tempfile::tempdir().unwrap();
+    let files = [
+        ("modules/web/worker.mjs", ""),
+        (
+            "modules/viewer/web/count.mjs",
+            "export const count = {n: 0};\n",
+        ),
+        (
+            "modules/viewer/web/late.mjs",
+            "import { count } from \"./count.mjs\";\nexport const late = () => \"late text\" + count.n;\n",
+        ),
+        (
+            "modules/viewer/web/format.cjs",
+            "exports.upper = text => text.toUpperCase();\n",
+        ),
+    ];
+    let app = viewer(tmp.path(), LAZY_VIEWER, &files);
+    let build = |name: &str| {
+        let out = tmp.path().join(name);
+        crate::tests::publish(&app, &out);
+        let directory = crate::tests::addressed(&out, "exact-pkg/local/viewer/*/index.mjs");
+        let directory = directory.unwrap().parent().unwrap().to_owned();
+        let files: std::collections::BTreeMap<_, _> = fs::read_dir(&directory)
+            .unwrap()
+            .map(|file| file.unwrap().path())
+            .map(|path| {
+                let name = path.file_name().unwrap().to_str().unwrap().to_owned();
+                (name, fs::read_to_string(path).unwrap())
+            })
+            .collect();
+        let page = fs::read_to_string(out.join("index.html")).unwrap();
+        (directory.file_name().unwrap().to_owned(), files, page)
+    };
+    let (directory, files, page) = build("first");
+    // The bundler works in a new directory each time, which no file may name.
+    let first = (directory, files, page);
+    assert_eq!(first, build("again"));
+    let (directory, files, page) = first;
+    let holds = |text: &str| -> Vec<_> {
+        let files = files.iter().filter(|(_, js)| js.contains(text));
+        files.map(|(name, _)| name.as_str()).collect()
+    };
+    let [late] = holds("late text")[..] else {
+        panic!("one lazy file");
+    };
+    assert_eq!(holds("../../../../exact-app-modules/").len(), 1);
+    assert!(late != "index.mjs" && files.values().all(|js| !js.contains("import(\"")));
+
+    // The page checks each file that opens the provider, and the loader each of the others.
+    let integrity = |name: &str| {
+        let digest = crate::chunk_api::inline_digest(files[name].as_bytes());
+        format!("sha256-{digest}")
+    };
+    for name in files.keys() {
+        let lazy = files["lazy.mjs"].contains(&integrity(name));
+        assert_ne!(page.contains(&integrity(name)), lazy, "{name}");
+    }
+    assert!(!page.contains(&integrity(late)) && page.contains(&integrity("index.mjs")));
+
+    let path = app.join("modules/viewer/web/late.mjs");
+    let source = fs::read_to_string(&path).unwrap();
+    fs::write(&path, source.replace("late text", "new text")).unwrap();
+    assert_ne!(directory, build("second").0);
+}
+
+#[test]
+fn a_release_minifies_each_file_of_a_provider() {
+    let tmp = tempfile::tempdir().unwrap();
+    let kept = "const spelledOut = value => {\n  return value + document.title;\n};\n";
+    let late = format!(
+        "{kept}if (process.env.NODE_ENV !== \"production\") console.log(\"library warning\");\n\
+         export const late = () => spelledOut(spelledOut(\"late text\"));\n"
     );
-    fs::write(app.join("modules/viewer/web/index.mjs"), source).unwrap();
-    let late = tmp.path().join("late");
-    crate::tests::publish(&app, &late);
-    let (_, script) = provider(&late);
-    assert!(script.contains("init_modules"), "{script}");
-    assert!(!script.contains("modules.mjs"), "{script}");
+    let source = format!("{kept}export const twice = () => spelledOut(spelledOut(1));\n");
+    let files = [
+        ("modules/web/worker.mjs", ""),
+        (
+            "modules/viewer/web/count.mjs",
+            "export const count = {n: 0};\n",
+        ),
+        ("modules/viewer/web/late.mjs", &late),
+        ("modules/viewer/web/format.cjs", "exports.upper = 1;\n"),
+    ];
+    for lazy in [false, true] {
+        let mut source = source.clone();
+        if lazy {
+            source.push_str(LAZY_VIEWER);
+        } else {
+            source.push_str("export { late } from \"./late.mjs\";\nexport const roster = {\"viewer-view\": {view: class {}}};\n");
+        }
+        let app = viewer(&tmp.path().join(lazy.to_string()), &source, &files);
+        let texts = |development| {
+            let out = tmp.path().join(format!("{lazy}-{development}"));
+            let options = crate::Build {
+                development,
+                ..crate::tests::options(&app, &out)
+            };
+            let result = crate::build(&options);
+            assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+            let mut left = vec![out.join("exact-pkg/local/viewer")];
+            let mut texts = Vec::new();
+            while let Some(path) = left.pop() {
+                if path.is_dir() {
+                    left.extend(fs::read_dir(path).unwrap().map(|file| file.unwrap().path()));
+                } else {
+                    texts.push(fs::read_to_string(path).unwrap());
+                }
+            }
+            texts
+        };
+        let readable = texts(true);
+        assert!(readable.iter().any(|text| text.contains("spelledOut")));
+        assert!(readable.iter().any(|text| text.contains("library warning")));
+        let release = texts(false);
+        assert_eq!(release.len(), readable.len());
+        assert!(release.iter().any(|text| text.contains("late text")));
+        for text in release {
+            for left_out in ["spelledOut", "library warning", "\n  ", "// "] {
+                assert!(!text.contains(left_out), "{left_out:?} in {text}");
+            }
+        }
+    }
+}
+
+// The bundler writes a file for a lazy import in code that it drops.
+#[test]
+fn a_lazy_import_that_nothing_reaches_is_left_out() {
+    let tmp = tempfile::tempdir().unwrap();
+    let source = LAZY_VIEWER.replace("export const files", "const unused");
+    let source = format!("import {{ used }} from \"./library.mjs\";\nused();\n{source}");
+    let files = [
+        ("modules/web/worker.mjs", ""),
+        (
+            "modules/viewer/web/count.mjs",
+            "export const count = {n: 0};\n",
+        ),
+        ("modules/viewer/web/late.mjs", "export const late = 1;\n"),
+        ("modules/viewer/web/format.cjs", "exports.upper = 1;\n"),
+        (
+            "modules/viewer/web/library.mjs",
+            "export const used = () => {};\nexport const old = () => import(\"./dropped.mjs\");\n\
+             export const older = () => import(\"./dropped.cjs\");\n",
+        ),
+        (
+            "modules/viewer/web/dropped.mjs",
+            "export const more = name => [import(name), import(\"./format.cjs\"), \"dropped text\"];\n",
+        ),
+        (
+            "modules/viewer/web/dropped.cjs",
+            "exports.text = \"dropped text\";\n",
+        ),
+    ];
+    let app = viewer(tmp.path(), &source, &files);
+    let out = tmp.path().join("out");
+    crate::tests::publish(&app, &out);
+    let entry = crate::tests::addressed(&out, "exact-pkg/local/viewer/*/index.mjs").unwrap();
+    for file in fs::read_dir(entry.parent().unwrap()).unwrap() {
+        let text = fs::read_to_string(file.unwrap().path()).unwrap();
+        assert!(!text.contains("dropped text"), "{text}");
+    }
+}
+
+#[test]
+fn a_provider_that_imports_from_outside_the_bundle_is_refused() {
+    for import in [
+        "import(\"https://other.example/a.mjs\")",
+        "import(document.title)",
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let source = LAZY_VIEWER.replace("import(\"exact:modules\")", import);
+        let files = [
+            ("modules/web/worker.mjs", ""),
+            (
+                "modules/viewer/web/count.mjs",
+                "export const count = {n: 0};\n",
+            ),
+            ("modules/viewer/web/late.mjs", ""),
+            ("modules/viewer/web/format.cjs", ""),
+        ];
+        let app = viewer(tmp.path(), &source, &files);
+        let result = crate::build(&crate::tests::options(&app, &tmp.path().join("out")));
+        assert_ne!(result.exit_code, 0);
+        let why = &result.findings[0].message;
+        assert!(why.contains("use static paths"), "{why}");
+    }
 }
 
 #[test]

@@ -368,6 +368,8 @@ fn fold_env_selection_omits_hello_and_selects_fold_regions_1245() {
 
     for (name, ty, selected) in [
         ("pointer", "string", false),
+        ("differentiateWithoutColor", "bool", true),
+        ("showBorders", "bool", true),
         ("prefersReducedMotion", "bool", true),
         ("prefersReducedTransparency", "bool", true),
         ("prefersContrast", "string", true),
@@ -384,6 +386,57 @@ fn fold_env_selection_omits_hello_and_selects_fold_regions_1245() {
             "{name}"
         );
         assert_eq!(crate::selection::fold_env(&plan), selected, "{name}");
+        // Only a reader links the setting and its notification.
+        let color = crate::selection::color_differentiation(&plan);
+        assert_eq!(color, name == "differentiateWithoutColor", "{name}");
+        let borders = crate::selection::show_borders(&plan);
+        assert_eq!(borders, name == "showBorders", "{name}");
+    }
+}
+
+/// The stand-in of a linked setting is made unavailable, so a sampler that still calls it is refused.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_linked_display_setting_takes_the_place_of_its_stand_in() {
+    let root = crate::root();
+    let sampler = root.join("apple/swift/ViewportPreferences.swift");
+    let sampler = std::fs::read_to_string(sampler).unwrap();
+    let view =
+        "import UIKit\nfinal class SessionView: UIView { func scheduleViewportUpdate() {} }\n";
+    let settings = [
+        ("colorDifferentiation", "ColorDifferentiation"),
+        ("visibleBorders", "VisibleBorders"),
+    ];
+    for linked in 0..4 {
+        let dir = tempfile::tempdir().unwrap();
+        let mut source = sampler.clone();
+        let mut files = vec![
+            dir.path().join("Sampler.swift"),
+            dir.path().join("View.swift"),
+        ];
+        for (bit, (name, file)) in settings.iter().enumerate() {
+            if linked & (1 << bit) != 0 {
+                let stand_in = format!("@inline(__always) private func {name}<");
+                assert!(source.contains(&stand_in), "{name}");
+                let refused = format!("@available(*, unavailable) {stand_in}");
+                source = source.replace(&stand_in, &refused);
+                files.push(root.join(format!("apple/swift/{file}.swift")));
+            }
+        }
+        std::fs::write(&files[0], source).unwrap();
+        std::fs::write(&files[1], view).unwrap();
+        let out = std::process::Command::new("xcrun")
+            .args(["--sdk", "iphonesimulator", "swiftc", "-typecheck"])
+            .args(["-target", "arm64-apple-ios16.0-simulator", "-swift-version"])
+            .arg("5")
+            .args(&files)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "linked={linked}:\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
     }
 }
 
@@ -441,7 +494,7 @@ fn textarea_hooks_are_absent_by_default_and_selected_only_for_textarea_plans_124
     for editor in [&plain, &wired] {
         assert!(!editor.contains("func retireTextArea("));
         assert!(!editor.contains("func disposeTextArea("));
-        assert!(editor.contains(&super::text_input_hints(false, false)));
+        assert!(editor.contains(&super::text_input_hints(false, false, false)));
         assert!(editor.contains(super::TEXT_INPUT_ALIGNMENT));
         assert!(editor.contains(super::TEXT_INPUT_DIRECTION));
     }
@@ -475,6 +528,22 @@ fn textarea_hooks_are_absent_by_default_and_selected_only_for_textarea_plans_124
 }
 
 #[test]
+fn a_page_continues_its_colour_only_in_an_app_that_paints_one() {
+    let source = "routes nav:\n  home \"/\"\ncomponent App:\n  view:\n    main width=\"100%\" height=\"100%\" background-color=\"#168acd\" navigationBack=\"back\":\n      for e in stack(nav) key=e.id:\n        column navigationKey=`${e.id}` width=\"100%\":\n          text \"Home\"\n";
+    let painted = source.replace("column ", "column background-color=\"#be296d\" ");
+    for (source, development, wanted) in [
+        (source, false, false),
+        (&painted, false, true),
+        (source, true, true),
+    ] {
+        let plan = contract::compile(source).unwrap();
+        let mut hooks = SwiftHooks::default();
+        hooks.configure_window_hosts(&plan, true, false, false, development, development);
+        assert_eq!(hooks.page_grounds, wanted, "{source}");
+    }
+}
+
+#[test]
 fn modal_sheet_layout_hook_is_emitted_only_for_sheet_products() {
     let push_only = contract::compile(
         "routes nav\n  home \"/\" Home\n    detail \"/detail\" Detail\n  notfound NotFound\ncomponent App\n  view\n    column\n      outlet\ncomponent Home\n  view\n    text \"Home\"\ncomponent Detail\n  view\n    text \"Detail\"\ncomponent NotFound\n  view\n    text \"404\"\n",
@@ -482,7 +551,7 @@ fn modal_sheet_layout_hook_is_emitted_only_for_sheet_products() {
     .unwrap();
     let mut push_hooks = SwiftHooks::default();
     push_hooks.configure_window_hosts(&push_only, true, false, false, false, false);
-    assert!(!push_hooks.modal_sheets);
+    assert!(!push_hooks.modal_sheets && !push_hooks.page_grounds);
     let mut push_out = String::new();
     push_hooks.emit(&mut push_out);
     assert!(!push_out.contains("func sceneContentDidLayoutHook("));
@@ -500,6 +569,15 @@ fn modal_sheet_layout_hook_is_emitted_only_for_sheet_products() {
     assert!(sheet_out
         .contains("func sceneContentDidLayoutHook(_ view: SessionView, _ content: UIView)"));
     assert!(sheet_out.contains("func scheduleModalBoundsSyncHook(_ view: SessionView)"));
+
+    // A page can ask for the sheet where its route does not declare one.
+    for (request, sheets) in [("modal", true), ("fullscreen", false)] {
+        let plan = contract::compile(&format!("routes nav\n  home \"/\"\n    edit \"/edit\"\ncomponent App\n  view\n    main navigationKey=`${{top(nav).id}}` navigationBack=\"back\"\n      for e in stack(nav) key=e.id\n        column navigationKey=`${{e.id}}` navigationPresentation=(e.name == \"edit\" ? \"{request}\" : \"\")\n          text e.name\n"))
+            .unwrap();
+        let mut hooks = SwiftHooks::default();
+        hooks.configure_window_hosts(&plan, true, false, false, false, false);
+        assert_eq!(hooks.modal_sheets, sheets, "{request}");
+    }
 }
 
 #[test]
@@ -746,6 +824,28 @@ fn keyboard_host_hooks_are_absent_by_default_and_emitted_only_by_use() {
 }
 
 #[test]
+fn a_page_without_keyup_gets_the_release_stubs_with_or_without_a_field() {
+    for (field, field_keys, key_releases, stubs) in [
+        (false, true, false, 1),
+        (true, true, false, 1),
+        (false, true, true, 0),
+        (true, false, false, 0),
+    ] {
+        let hooks = SwiftHooks {
+            field,
+            field_keys,
+            key_releases,
+            ..SwiftHooks::default()
+        };
+        let mut swift = String::new();
+        hooks.emit(&mut swift);
+        for name in ["func releaseKey(", "func releaseKeysWhenInactive("] {
+            assert_eq!(swift.matches(name).count(), stubs, "{name}");
+        }
+    }
+}
+
+#[test]
 fn image_load_hooks_ignore_iframes_and_unbound_images() {
     // An iframe load handler must not pull in image callbacks.
     let plain_image = contract::compile(
@@ -952,6 +1052,47 @@ fn plain_scroll_selects_reports_only_with_a_listener() {
         .emit(&mut out);
         let expected = format!("typealias PlatformScroll = {base}");
         assert!(out.contains(&expected), "{attr}");
+    }
+}
+
+/// LLP 1263.004 D14: a swipe that no `toggle` hears links nothing for it.
+#[test]
+fn only_a_heard_swipe_links_the_report_of_its_rest() {
+    let grouped = "list listStyle=\"inset-grouped\":\n      section:\n        row delete=go";
+    for (row, base) in [
+        ("scroll height=100:\n      row delete=go", "SwipeScroll"),
+        (grouped, "DeleteScroll"),
+    ] {
+        for toggle in ["", " toggle=changed"] {
+            let source = format!(
+                "component App:\n  state shown = false\n  action go:\n    shown = false\n  action changed(e: ToggleEvent):\n    shown = e.newState == \"open\"\n  view:\n    {row}{toggle}:\n          text \"Eggs\"\n"
+            );
+            let plan = contract::compile(&source).unwrap();
+            crate::admit::admit_ios_plan(&plan, &crate::root(), false).unwrap();
+            let heard = !toggle.is_empty();
+            let mut hooks = SwiftHooks {
+                appearance: true,
+                snap: crate::selection::snap(&plan),
+                row_recycle: crate::selection::reports(&plan),
+                owner: super::owner_policy(&plan),
+                ..Default::default()
+            };
+            let mut sources = vec![];
+            hooks.select_list_paint(&plan, false, &mut sources);
+            assert_eq!(
+                sources.iter().any(|s| s.ends_with("SwipeRest.swift")),
+                heard
+            );
+            let mut out = String::new();
+            hooks.emit(&mut out);
+            assert!(
+                out.contains(&format!("typealias SceneScrollBase = {base}")),
+                "{row}"
+            );
+            // An animated close sends its end only from this class.
+            let completes = out.contains(&format!("typealias {base}Base = CompletionScroll"));
+            assert_eq!(completes, heard, "{row}");
+        }
     }
 }
 

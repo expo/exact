@@ -47,6 +47,20 @@ pub(super) fn inspect<const SELECT: u32>(
         }
         let src = p.str(r.source);
         let page = SELECT & PAGINATED != 0 && p.pagination(res_id).is_some();
+        // The data unit holds one sample of a stream or a polled source, not one for each member.
+        // A product opens the plan that its build has checked.
+        #[cfg(not(exact_core_product))]
+        if (r.each.len != 0 || page)
+            && p.modules.iter().any(|m| {
+                m.live
+                    && !m.send
+                    && p.sources[m.source.0 as usize].name == r.source
+                    && (p.str(m.package).starts_with("local/")
+                        || p.str(m.substitute).contains("\"poll\""))
+            })
+        {
+            missing_resource("resources.repeated-stream");
+        }
         if page && p.fetch_named(src).is_some() && links.fetches.is_some_and(|f| f.page.is_none()) {
             missing_resource("fetches.page-unlinked");
         }
@@ -80,7 +94,8 @@ pub(super) fn inspect<const SELECT: u32>(
         }
         if signature.is_some_and(|s| {
             (!sampled && !answer.is_some_and(|a| exact_core_data::answers(p, s.ty, a)))
-                || s.params.len != r.args.len
+                // A host reader takes the arguments that its own check above admits.
+                || !geometry && s.params.len != r.args.len
         }) {
             missing_resource("resources.signature");
         }
@@ -164,6 +179,10 @@ pub(super) fn completions(
                 site(AdmissionSite::Resource(res_id), &key);
             }
             record(&key, 1);
+        }
+        if state::geometry::reads_visible_keys(p, r) {
+            site(AdmissionSite::Resource(res_id), support::VISIBLE_KEYS);
+            record(support::VISIBLE_KEYS, 1);
         }
         if p.str(p.type_(r.ty).name) == "Entry" && !controls {
             record("resources.entry", 1);

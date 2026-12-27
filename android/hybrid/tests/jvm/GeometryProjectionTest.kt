@@ -75,6 +75,18 @@ internal fun testRoundedBoxClips() {
     val primitives = CanvasPrimitives(
         1f, TextMeasurer(1f), ExactVectorRenderer(Resources.getSystem().assets), ExactThemeState(),
     )
+    val square = SceneNode(1).apply { bgColor = -1 }
+    val scene = SceneState()
+    val edges = object : Canvas() {
+        var fills = 0
+        override fun drawRect(left: Float, top: Float, right: Float, bottom: Float, paint: Paint) {
+            check(!paint.isAntiAlias) { "a square background must stop at the same pixel as its clip" }
+            fills++
+        }
+    }
+    check(primitives.tryDrawSimpleLeaf(edges, scene, square, 0f, 0f, 64f, 12.25f))
+    primitives.drawBackground(edges, scene, square, 64f, 12.25f, false)
+    check(edges.fills == 2)
     val canvas = object : Canvas() {
         var clips = 0
         var borders = 0
@@ -322,7 +334,9 @@ internal fun testLabelInsets() {
     fun checkRun(glyphs: Boolean, end: Int) {
         val pixels = Bitmap.createBitmap(104, 24, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(pixels)
-        canvas.drawLabel(label, 2f, label.shownWidth * 2f, label.shownHeight * 2f, overflows = {
+        canvas.drawLabel(label, 2f, label.shownWidth * 2f, label.shownHeight * 2f, clip = {
+            error("the label does not clip")
+        }, overflows = {
             error("only nowrap text is cut")
         }, drawGlyphs = {
             if (glyphs) canvas.drawRect(38f, 6f, 104f, 8f, paint)
@@ -404,7 +418,9 @@ internal fun testNowrapInk() {
         val pixels = Bitmap.createBitmap(110, 20, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(pixels)
         val end = label.shownWidth * 2f
-        canvas.drawLabel(label, 2f, end, 20f, overflows = { primitives.overflows(scene, label, it, -1) }, drawGlyphs = {
+        canvas.drawLabel(label, 2f, end, 20f, clip = {
+            primitives.clipChildren(canvas, label, end, 20f, hasRadius = false)
+        }, overflows = { primitives.overflows(scene, label, it, -1) }, drawGlyphs = {
             if (glyphs) canvas.drawRect(0f, 0f, end + 8f, 20f, paint)
             glyphs
         }) {
@@ -425,7 +441,13 @@ internal fun testNowrapInk() {
     line("four")
     check(!cuts()) { "the ink of a line that fits" }
     label.clipEnabled = true
-    check(cuts()) { "a label that hides its overflow" }
+    label.clipW = 20f
+    label.clipH = 10f
+    for (flags in listOf(64, 64 or 128, 0)) {
+        label.textFlags = flags
+        check(cuts()) { "a label that hides its overflow, with the flags $flags" }
+    }
+    label.textFlags = 64
     label.clipEnabled = false
     line("fives")
     check(cuts()) { "a line wider than its box" }
@@ -438,12 +460,14 @@ internal fun testNowrapInk() {
     check(!cuts()) { "a box fitted to its line" }
     line("four")
     label.layoutSample = doubleArrayOf(0.0, 0.0, 15.0, 10.0)
-    check(cuts()) { "a box that animates cuts its text" }
+    check(cuts()) { "a box that changes size cuts its text" }
+    label.layoutSample = doubleArrayOf(9.0, 0.0, 20.0, 10.0)
+    check(!cuts()) { "a box that only moves" }
     label.layoutSample = null
 
     // The runs of a paragraph are laid out on a device only.
     label.children = intArrayOf(2)
-    label.cachedLayout = StaticLayout.Builder.obtain("", 0, 0, TextPaint(), 1).build()
+    label.cachedLayout = StaticLayout.Builder.obtain("", 0, 0, TextPaint().apply { color = -1 }, 1).build()
     label.cachedLayoutWidthPx = 40
     label.singleLineWidthPx = 41f
     check(cuts()) { "a paragraph wider than its box" }
@@ -659,7 +683,7 @@ internal fun testNativeViewAndVideoGeometryProjectionParity() {
     val ancestors = computeNativeViewAncestorsGeometry(nvScene, ids)
 
     val videoOrder = ArrayList<Int>()
-    ExactVideoHost.collectVideoPaintOrder(videoScene, ids, ancestors, videoOrder)
+    collectVideoPaintOrder(videoScene, ids, ancestors, videoOrder)
     val nvOrder = ArrayList<Int>()
     collectNativeViewPaintOrderGeometry(nvScene, ids, ancestors, nvOrder)
     requireHybridEquals(videoOrder, nvOrder, "video and native-view paint order match")

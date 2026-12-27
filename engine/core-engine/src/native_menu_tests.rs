@@ -358,10 +358,6 @@ component App:
             text "Next"
 "#;
     for invalid in [
-        source.replace(
-            "button popovertarget=`area-",
-            "button popovertarget=`scroll-",
-        ),
         source.replace("id=`area-", "id=`options-"),
         source.replace(
             "popovertarget=`options-${e.id}` popovertargetaction",
@@ -555,6 +551,101 @@ fn page_menu_routes_the_choice(source: &str) {
 }
 
 #[test]
+fn a_page_button_opens_a_menu_with_submenus() {
+    use crate::failure_tests::{Host, Op};
+    use exact_scene::{DialogPart, Invocation, Text};
+    let source = r#"component App:
+  state picked = "none"
+  action move(deck: string):
+    picked = deck
+  view:
+    main:
+      button "Actions" popovertarget="card-menu" testId="open"
+      column id="card-menu" popover="auto" role="menu" testId="menu":
+        button "Move to deck" popovertarget="deck-menu" testId="row"
+      column id="deck-menu" popover="auto" role="menu" testId="submenu":
+        button "Core" press=move("core") popovertarget="deck-menu" popovertargetaction="hide" testId="core"
+      text picked testId="picked"
+"#;
+    let row = r#"        button "Move to deck" popovertarget="deck-menu" testId="row"
+"#;
+    let from = source.find("      column id=\"deck-menu\"").unwrap();
+    let submenu = &source[from..source.find("      text picked").unwrap()];
+    let indent = |text: &str| {
+        let lines = text.lines().map(|line| format!("  {line}\n"));
+        lines.collect::<String>()
+    };
+    let without = source.replace(submenu, "");
+    let inside = format!("{row}{}", indent(submenu));
+    let section = format!("        column role=\"group\":\n{}", indent(&inside));
+    for source in [
+        source.to_owned(),
+        source.replace(
+            "\"deck-menu\" popovertargetaction",
+            "\"card-menu\" popovertargetaction",
+        ),
+        source.replace(
+            row,
+            &format!("{row}        button \"Also move\" popovertarget=\"deck-menu\"\n"),
+        ),
+        source.replace(
+            submenu,
+            &format!("{submenu}      button \"Decks\" popovertarget=\"deck-menu\"\n"),
+        ),
+        without.replace(row, &inside),
+        without.replace(row, &section),
+    ] {
+        let plan = contract::compile(&source).unwrap();
+        let mut h = Host::new(&plan);
+        let opened = h.apply(&Op::Open("/"));
+        let taken = h.apply(&Op::Present);
+        assert!(taken.starts_with("taken"), "{opened}, {taken}\n{source}");
+        let [open, menu, row, submenu, core] =
+            ["open", "menu", "row", "submenu", "core"].map(|name| h.node(name));
+        let target = |id| h.scene.row::<Invocation>(id).unwrap().0.target;
+        let owner = |id| h.scene.row::<DialogPart>(id).unwrap().0.owner;
+        assert_eq!((target(open), owner(row)), (menu, menu));
+        assert_eq!((target(row), owner(core)), (submenu, submenu));
+        h.apply(&Op::Press("core"));
+        assert!(h.apply(&Op::Present).starts_with("taken"));
+        let picked = h.node("picked");
+        assert_eq!(h.scene.row::<Text>(picked).unwrap().1, "core");
+    }
+    // The first menu keeps another row while the one with the submenu is away.
+    let away = source.replace(
+        "\"deck-menu\" popovertargetaction",
+        "\"card-menu\" popovertargetaction",
+    );
+    let away = away.replace(
+        row,
+        &format!(
+            "        button \"Top\" press=move(\"top\") popovertarget=\"card-menu\" popovertargetaction=\"hide\" testId=\"top\"\n        if picked != \"top\":\n  {row}"
+        ),
+    );
+    let plan = contract::compile(&away).unwrap();
+    let mut h = Host::new(&plan);
+    h.apply(&Op::Open("/"));
+    assert!(h.apply(&Op::Present).starts_with("taken"));
+    h.apply(&Op::Press("top"));
+    let taken = h.apply(&Op::Present);
+    assert!(taken.starts_with("taken"), "{taken}\n{away}");
+    for invalid in [
+        source.replace(row, &row.replace("deck-menu", "other")),
+        source.replace(
+            submenu,
+            &format!("{submenu}        button \"Back\" popovertarget=\"card-menu\"\n"),
+        ),
+        source.replace(submenu, &submenu.repeat(2)),
+    ] {
+        let plan = contract::compile(&invalid).unwrap();
+        let mut h = Host::new(&plan);
+        h.apply(&Op::Open("/"));
+        let refused = h.apply(&Op::Present);
+        assert!(refused.contains("UIKit requires"), "{refused}\n{invalid}");
+    }
+}
+
+#[test]
 fn a_menu_row_names_the_dialog_it_opens() {
     use crate::failure_tests::{Host, Op};
     use exact_scene::{Dialog, DialogPart, Invocation, Text};
@@ -722,6 +813,78 @@ component App:
         assert_ne!(choose(&mut h, stale), Some(Verdict::Accepted));
         h.apply(&Op::Present);
         assert_eq!(checked(&h), [false, true]);
+    }
+}
+
+/// The native bar covers the button of a tab, which still opens its menu and takes a drop.
+#[test]
+fn a_tab_under_the_native_bar_opens_its_menu_and_takes_a_drop() {
+    use crate::failure_tests::{Host, Op};
+    use exact_engine_api::*;
+    use exact_scene::{ContextMenu, NativeEvent, Target};
+    let source = r#"routes nav:
+  tab library "/"
+  tab review "/review"
+component App:
+  state log = "start"
+  action pick(name: string):
+    nav = select(nav, name)
+  action add(word: string):
+    log = `${log} ${word}`
+  view:
+    main height="100%" navigationKey=`${top(nav).id}`:
+      column flex=1 navigationKey=`${top(nav).id}`:
+        text log testId="log"
+        text (nav.tab) testId="tab"
+      column id="options" popover="auto" role="menu" testId="options":
+        button "Settings" press=add("settings") popovertarget="options" popovertargetaction="hide"
+      row role="tablist":
+        button role="tab" aria-selected=(nav.tab == "library") press=pick("library"):
+          image "symbol:book"
+          text "Library"
+        button role="tab" aria-selected=(nav.tab == "review") press=pick("review") contextmenu=add("aim") contextPopover="options" dropAccept="x-exact/card" dragenter=add("enter") drop=add("drop") testId="review":
+          image "symbol:star"
+          text "Review"
+"#;
+    let without = source.replace("press=pick(\"review\") ", "");
+    let mut h = Host::new(&contract::compile(&without).unwrap());
+    h.apply(&Op::Open("/"));
+    assert!(h.apply(&Op::Present).contains(super::POPOVER_ERR));
+
+    for disabled in [false, true] {
+        let tab = format!("testId=\"review\" disabled={disabled}");
+        let source = source.replace("testId=\"review\"", &tab);
+        let mut h = Host::new(&contract::compile(&source).unwrap());
+        h.apply(&Op::Open("/"));
+        let taken = h.apply(&Op::Present);
+        assert!(taken.starts_with("taken"), "{taken}");
+        let review = h.node("review");
+        assert!(h.scene.inert(review), "the bar covers its row");
+        let menu = h
+            .scene
+            .row::<ContextMenu>(review)
+            .map(|(row, _)| row.target);
+        assert_eq!(menu, Some(h.node("options")));
+        let drop = "x-exact/card\n1\n1\n1\n1\nc1";
+        for (kind, value) in [
+            (NativeEvent::Contextmenu, ""),
+            (NativeEvent::LocalEnter, drop),
+            (NativeEvent::LocalDropPreviewed, drop),
+        ] {
+            let generation = h.scene.item(review).unwrap().node.generation;
+            h.engine.post(Event::Native {
+                target: Target::new(h.scene.header.revision, review, generation),
+                kind,
+                request: 0,
+                value: value.into(),
+            });
+            h.engine.run();
+            h.apply(&Op::Present);
+        }
+        let (log, tab) = (h.node("log"), h.node("tab"));
+        let shown = |id| &*h.scene.row::<exact_scene::Text>(id).unwrap().1;
+        let heard = ["start aim enter drop", "start"][usize::from(disabled)];
+        assert_eq!([shown(log), shown(tab)], [heard, "library"]);
     }
 }
 
@@ -1084,5 +1247,80 @@ component App:
             let menu = h.node(&format!("menu {name}"));
             assert_eq!(invocation.target, menu, "{name}\n{source}");
         }
+    }
+}
+
+/// UIKit and AppKit draw the header of a page in a bar and cover it. A layer written in the
+/// header is presented over the page, so its buttons act. A button that the bar leaves out,
+/// here a tab of a second tab list, does not.
+#[test]
+fn a_layer_in_a_covered_header_takes_the_press_of_its_buttons() {
+    use crate::failure_tests::{Host, Op};
+    let source = r#"routes nav:
+  home "/"
+component App:
+  state edits = 0
+  action edit:
+    edits = edits + 1
+  view:
+    main navigationBack="back" width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` navigationBar="auto":
+          header testId="header":
+            h2 "Page"
+            button "More" aria-haspopup="menu" popovertarget="more"
+            row role="tablist":
+              button "One" role="tab" aria-selected=true press=edit
+            row role="tablist":
+              button "Two" role="tab" aria-selected=true press=edit testId="aside"
+            column id="more" popover="auto" role="menu":
+              button "Edit" press=edit popovertarget="more" popovertargetaction="hide" testId="edit"
+          text `${edits} edits` testId="edits"
+"#;
+    // UIKit has no `hint`.
+    let mode = if cfg!(exact_host_appkit) {
+        "hint"
+    } else {
+        "auto"
+    };
+    let panel = source
+        .replace(" aria-haspopup=\"menu\"", "")
+        .replace("\"auto\" role=\"menu\"", &format!("\"{mode}\""));
+    let dialog = source
+        .replace(
+            "aria-haspopup=\"menu\" popovertarget=\"more\"",
+            "command=\"show-modal\" commandfor=\"more\"",
+        )
+        .replace(
+            "column id=\"more\" popover=\"auto\" role=\"menu\"",
+            "dialog id=\"more\"",
+        )
+        .replace(" popovertarget=\"more\" popovertargetaction=\"hide\"", "");
+    for source in [source, &panel, &dialog] {
+        let plan = contract::compile(source).unwrap();
+        let mut h = Host::new(&plan);
+        let opened = h.apply(&Op::Open("/"));
+        let taken = h.apply(&Op::Present);
+        assert!(taken.starts_with("taken"), "{source}: {opened}, {taken}");
+        let header = h.node("header");
+        assert!(h.scene.row::<exact_scene::Covered>(header).is_some());
+        // The host asks its scene before it sends a press.
+        for (button, taken) in [("aside", false), ("edit", true)] {
+            let node = h.node(button);
+            let generation = h.scene.item(node).unwrap().node.generation;
+            let target = exact_scene::Target::new(h.scene.header.revision, node, generation);
+            assert_eq!(
+                h.scene.accepts_target(&target),
+                taken,
+                "{button} in {source}"
+            );
+        }
+        h.apply(&Op::Press("edit"));
+        h.apply(&Op::Present);
+        let edits = h.node("edits");
+        assert_eq!(
+            h.scene.row::<exact_scene::Text>(edits).unwrap().1,
+            "1 edits"
+        );
     }
 }

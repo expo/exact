@@ -14,7 +14,7 @@ kind, mode, stage, modules, root, runner, compiler_cp, stdlib, android, r8, mini
 stage, modules, root = Path(stage), Path(modules), Path(root)
 if any(os.getenv(k) for k in ("JAVACMD", "JAVA_OPTS", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS",
                                "JDK_JAVA_OPTIONS", "JDK_JAVAC_OPTIONS", "KOTLIN_RUNNER", "KOTLIN_COMPILER",
-                               "KOTLIN_TOOL", "KOTLIN_HOME", "KOTLINC", "ZIPOPT")):
+                               "KOTLIN_TOOL", "KOTLIN_HOME", "ZIPOPT")):
     sys.exit(1)
 java = Path(shutil.which("java") or "").resolve()
 jdk = java.parent.parent
@@ -22,17 +22,20 @@ if os.getenv("JAVA_HOME") and (Path(os.environ["JAVA_HOME"]) / "bin/java").resol
     sys.exit(1)
 
 recipe = root / "android/hybrid"
-inputs = [recipe / "build.sh", recipe / "host-products.sh", recipe / "plan-features.sh", recipe / "sounds.sh", java,
-          jdk / "lib/modules", Path(stdlib), Path(android)]
+inputs = [recipe / "build.sh", recipe / "host-products.sh", recipe / "plan-features.sh", recipe / "sounds.sh",
+          recipe / "compile/compile-only.txt", java, jdk / "lib/modules", Path(stdlib), Path(android)]
 inputs.extend(sorted((jdk / "lib/server").glob("libjvm.*")))
 if compiler_cp:
     inputs.extend(map(Path, compiler_cp.split(os.pathsep)))
 else:
     kotlin = Path(runner).resolve()
-    libs = kotlin.parent.parent / "lib"
-    if not (libs / "kotlin-compiler.jar").is_file():
+    home = kotlin.parent.parent
+    # Homebrew installs a launcher that starts the compiler in libexec.
+    if not (home / "lib/kotlin-compiler.jar").is_file():
+        home /= "libexec"
+    if not (home / "lib/kotlin-compiler.jar").is_file():
         sys.exit(1)
-    inputs.extend([kotlin, *sorted(libs.glob("*.jar"))])
+    inputs.extend([kotlin, home / "bin" / kotlin.name, *sorted((home / "lib").glob("*.jar"))])
 if kind == "dex":
     inputs.extend([Path(r8), recipe / "app/proguard-rules.pro", recipe / "app/proguard-ibex.pro",
                    recipe / "app/proguard-hrefs.pro", recipe / "app/proguard-delivery.pro"])
@@ -53,7 +56,9 @@ key = sha256(kind.encode())
 if kind == "dex":
     key.update(minimum.encode())
 for path in inputs:
-    key.update(os.fsencode(path) + b"\0")
+    # The stage and the modules have another directory in each build.
+    name = next((path.relative_to(d) for d in (stage, modules) if d in path.parents), path)
+    key.update(os.fsencode(name) + b"\0")
     digest = sha256()
     try:
         with path.open("rb") as f:
@@ -105,7 +110,7 @@ PYEOF
 
 # A whole DEX can only stand in for an app with no native providers.
 host_dex() {
-    [ "$profile" = host-dev ] && [ "$has_native_views$has_local_calls" = "00" ] && [ -z "$world_game$kotlin_compiler_jar" ] && [ -f "$r8_jar" ] || return 1
+    [ "$profile" = host-dev ] && [ "$has_native_views$has_local_calls$has_frame_tabs" = "000" ] && [ -z "$world_game$kotlin_compiler_jar" ] && [ -f "$r8_jar" ] || return 1
     host_product dex "$1"
 }
 
@@ -114,6 +119,8 @@ compile_kotlin() {
     shift
     # Both launchers must use only the standard library passed on the classpath.
     set -- -jvm-target 17 -no-stdlib -no-reflect "$@"
+    # The launcher's own limit of 512 MB is too small for a host with all features and a module.
+    [ -n "$kotlin_compiler_jar${JAVA_OPTS:-}" ] || set -- -J-Xmx1G "$@"
     if [ -n "$kotlin_compiler_jar" ]; then
         "$jvm" -cp "$kotlin_compiler_cp" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler "$@"
     elif [ -f "$kotlinc" ] && [ ! -x "$kotlinc" ]; then
@@ -131,3 +138,37 @@ app_java() {
     fi
     java "$@"
 }
+
+# Constants, inline functions and type aliases need no runtime class. Keep
+# feature-dependent omissions here beside the common recipe.
+omit_compile_only() (
+    cd "$stage/classes/exact/android" || exit 1
+    set --
+    cr=$(printf '\r')
+    while IFS= read -r file || [ -n "$file" ]; do
+        file=${file%"$cr"}
+        case "$file" in
+            /*|*..*|*[!a-zA-Z0-9_./]*) ;;
+            *.class) set -- "$@" "./$file"; continue ;;
+        esac
+        echo "Invalid compile-only class path: $file" >&2
+        exit 1
+    done < "$root/android/hybrid/compile/compile-only.txt" || exit 1
+    [ "$#" -gt 0 ] || exit 1
+    if [ "$has_image_sizes" = 0 ]; then
+        set -- "$@" images/ImageSizesStubKt.class images/ImageSizesStub.class
+    fi
+    if [ "$has_frames" = 0 ]; then
+        set -- "$@" ExactFrameHostStubKt.class ExactFrameHost.class
+    fi
+    if [ "$has_field_commands$has_list_reveals" = "00" ]; then
+        set -- "$@" SceneCommandsKt.class
+    fi
+    if [ "$has_placement" = 0 ]; then
+        set -- "$@" PlacementStubKt.class PlacementStub.class PlacementNative.class
+    fi
+    if [ "$has_native_views" = 0 ]; then
+        set -- "$@" ExactNativeViewHostStubKt.class
+    fi
+    rm -f "$@"
+)

@@ -106,8 +106,9 @@ fn kinds_in_source() -> Vec<u32> {
     ] {
         for arm in source.split(arm).skip(1) {
             let kinds = kinds(arm);
-            // Two arms pass on the words of others.
+            // Two arms pass on the words of others. No Apple build admits `then=` of `motion`.
             let passes = arm.contains("share::encode") || arm.starts_with("Host(");
+            let passes = passes || arm.starts_with("AwaitMotion(");
             assert_ne!(passes, !kinds.is_empty(), "no kind was read in {arm}");
             found.extend(kinds);
         }
@@ -221,12 +222,27 @@ fn selection_and_document_clear_leave_replacement_words_to_both_apple_hosts() {
         mode: RangeMode::Backward,
         generation: 17,
         revision: (2_u64 << 32) | 4,
+        ticket: 0,
+    };
+    let ticket = 6;
+    let answered = TextRange {
+        ticket,
+        ..range.clone()
     };
     let commands = [
         HostCommand::TextRange(9, Box::new(range)),
+        HostCommand::TextRange(9, Box::new(answered)),
         HostCommand::RemoveAllRanges,
     ];
     assert!(commands.into_iter().flat_map(host_command_wire).eq([
+        (67, 9),
+        (68, 17),
+        (69, 4),
+        (70, 2),
+        (71, 1),
+        (72, 3),
+        (73, 2),
+        (102, ticket),
         (67, 9),
         (68, 17),
         (69, 4),

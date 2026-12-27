@@ -51,12 +51,15 @@ pub enum PaintValue {
     Index(Option<i32>),
     Opacity(u32),
     Role(u8),
+    /// A role that the platform draws in the accent, where a presentation can dim it.
+    AccentRole(u8),
     Points(u32),
     Em(u32),
     Rem(u32),
     Percent(u32),
     /// The least radius of a corner that follows the box around.
     Concentric(u32),
+    Display(DisplayRadius),
 }
 
 pub use motion::{Rotation, IDENTITY_ROTATION};
@@ -86,7 +89,7 @@ pub use shadows::{ShadowColour, ShadowLayer, ShadowList};
 #[path = "motion.rs"]
 mod motion;
 #[cfg(not(exact_core_no_std))]
-pub use motion::parse_keyframe_animation;
+pub use motion::{named_animations, parse_keyframe_animation};
 pub use motion::{
     press_opacity_active, press_scale_active, AnimEasing, AnimEntry, AnimList, AnimStop, Timeline,
     TimelineInputs,
@@ -153,11 +156,24 @@ impl PaintInputs<'_> {
 /// The linked declaration owns the storage, shared by repeated mounts.
 pub type Palette = alloc::sync::Arc<[[u32; 3]]>;
 
+/// The lengths of a dash list as text, one space apart, which the scene carries as it is.
+pub type Dashes = alloc::sync::Arc<str>;
+
+#[path = "paint/accents.rs"]
+mod accents;
+pub use accents::{AccentPairs, AccentUse};
 #[path = "paint/concentric.rs"]
 mod concentric;
+mod display;
 pub use concentric::{Concentric, Corners, Declared, Following};
+pub use display::DisplayRadius;
 #[path = "gradients.rs"]
 mod gradients;
+#[cfg(any(
+    exact_hover_look,
+    not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
+))]
+pub mod hover;
 pub use exact_schema::gradient as shape;
 pub use gradients::{paints_layers, Gradient, LinearFill, Ramps, LAYERS};
 
@@ -191,9 +207,12 @@ pub struct PaintInputs<'a> {
     pub opacity: Option<f32>,
     pub fill: Option<VectorColor>,
     pub stroke: Option<VectorColor>,
-    /// Radius, stroke width, stroke opacity, cx, cy, x, y, rx and ry, in field order.
+    /// Radius, stroke width, stroke opacity, cx, cy, x, y, rx, ry and dash offset, in field order.
     #[cfg(any(not(exact_core_product), exact_vectors))]
-    pub vector_metrics: [f32; 9],
+    pub vector_metrics: [f32; 10],
+    /// A computed `stroke-dasharray`. The vector catalogue has a literal one.
+    #[cfg(any(not(exact_core_product), exact_vectors))]
+    pub dashes: Option<Dashes>,
     pub translate: Option<[f32; 2]>,
     pub translate_percent: Option<[f32; 2]>,
     pub translate_z: Option<f32>,
@@ -217,6 +236,9 @@ pub struct PaintInputs<'a> {
     pub press_opacity_to: Option<f32>,
     pub press_scale: Option<f32>,
     pub press_background_color: Option<[u32; 2]>,
+    /// The declaration of the control around the node whose press these rows show, where that is
+    /// not the node itself. `press_scale` then replaces the node's scale.
+    pub press_owner: Option<u32>,
     /// Enter and exit tracks borrow the selected operation, including dynamic choices.
     pub animations: [&'a [AnimEntry]; 2],
     pub timeline: TimelineInputs<'a>,
@@ -288,6 +310,11 @@ macro_rules! pair {
             )
         }
     };
+}
+
+/// A percentage of each side of a box, which stays finite.
+fn percent_of(size: [f32; 2], percent: f32) -> [f32; 2] {
+    size.map(|side| (f64::from(side) * f64::from(percent) / 100.).min(f64::from(f32::MAX)) as f32)
 }
 
 macro_rules! corner {
@@ -435,6 +462,16 @@ impl PaintOp {
             out.roles[s as usize] = d[0] as u8
         })
     }
+    /// [`Self::role`] with the mark of [`Self::accent_background`] and [`Self::accent_border`].
+    pub fn accent_role(field: PaintField, role: u8) -> Self {
+        Self::new(field, PaintValue::AccentRole(role), |out, d, [s, _], _| {
+            out.roles[s as usize] = d[0] as u8;
+            #[cfg(exact_native)]
+            {
+                out.accent |= 1 << s;
+            }
+        })
+    }
     corner!(points, Points, |out, [n, _], [i, _], _| {
         out.corners[i as usize] = [f32::from_bits(n); 2];
         out.corners_written = true;
@@ -450,9 +487,7 @@ impl PaintOp {
         out.corners_written = true;
     });
     corner!(percent, Percent, |out, [n, _], [i, _], basis| {
-        out.corners[i as usize] = basis.size.map(|v| {
-            (f64::from(v) * f64::from(f32::from_bits(n)) / 100.).min(f64::from(f32::MAX)) as f32
-        });
+        out.corners[i as usize] = percent_of(basis.size, f32::from_bits(n));
         out.corners_written = true;
     });
     pub fn rem(i: u8, n: f32) -> Option<Self> {
@@ -556,9 +591,20 @@ enum Op {
     Shadows(ShadowList),
     Gradient(Option<Gradient>),
     Palette(Palette),
+    #[cfg(any(not(exact_core_product), exact_vectors))]
+    Dashes(Dashes),
     Anims(AnimList),
     Timeline(Timeline),
     ClearAnims(bool),
+    /// The operation of each mode, with each distinct one once.
+    #[cfg(exact_theme_modes)]
+    Moded {
+        by: Box<[u8]>,
+        ops: Box<[Op]>,
+        /// The declaration, where some of its colours follow a dial.
+        #[cfg(exact_dials)]
+        dialed: Option<Box<crate::modes::Moded>>,
+    },
     #[cfg(not(exact_core_no_std))]
     Transition(crate::presentation::CssList),
     #[cfg(not(exact_core_product))]
@@ -616,7 +662,7 @@ impl Op {
             Declaration::Paint(op) => {
                 let mut detail = match op.field {
                     #[cfg(any(not(exact_core_product), exact_vectors))]
-                    F::VectorMetric(i) if i < 9 => [u32::from(i), 0],
+                    F::VectorMetric(i) if i < 10 => [u32::from(i), 0],
                     F::Border(i) | F::Corner(i) if i < 4 => [u32::from(i), 0],
                     F::VectorMetric(_)
                     | F::Border(_)
@@ -639,9 +685,13 @@ impl Op {
                         detail[0] = percent.into();
                         pair
                     }
-                    V::Role(id) => {
+                    V::Role(id) | V::AccentRole(id) => {
                         detail[0] += u32::from(matches!(op.field, F::Border(_)));
                         [id.into(), 0]
+                    }
+                    V::Display(radius) => {
+                        detail = [radius.least, radius.without];
+                        [radius.by, radius.plus]
                     }
                     V::Index(z) => [z.unwrap_or_default() as u32, z.is_some().into()],
                     V::Opacity(n)
@@ -664,6 +714,8 @@ impl Op {
                 })
             }
             Declaration::Palette(p) => Some(Self::Palette(p)),
+            #[cfg(any(not(exact_core_product), exact_vectors))]
+            Declaration::Dashes(d) => Some(Self::Dashes(d)),
             Declaration::Gradient(g) => Some(Self::Gradient(g)),
             Declaration::Shadows(s) => Some(Self::Shadows(s)),
             #[cfg(not(exact_core_no_std))]
@@ -672,6 +724,18 @@ impl Op {
             Declaration::KeyframeAnims(a) => Some(Self::Anims(a)),
             Declaration::EmptyAnim(is_exit) => Some(Self::ClearAnims(is_exit)),
             Declaration::EmptyShadow | Declaration::Clear => Some(Self::Empty),
+            #[cfg(exact_theme_modes)]
+            Declaration::Moded(moded) => {
+                #[cfg(exact_dials)]
+                let dialed = (!moded.dials.is_empty()).then(|| moded.clone());
+                let ops = Vec::from(moded.values).into_iter().map(Self::from);
+                Some(Self::Moded {
+                    by: moded.by,
+                    ops: ops.collect::<Option<_>>()?,
+                    #[cfg(exact_dials)]
+                    dialed,
+                })
+            }
             Declaration::PlaceholderColour(value) => Some(Self::Scalar(Scalar {
                 apply: |out, pair, _, _| out.placeholder = Some(pair),
                 detail: [0; 2],
@@ -696,6 +760,8 @@ type OpChunk = OnceCell<Box<[OnceCell<Op>]>>;
 struct OpSlab {
     chunks: OnceCell<Box<[OpChunk; 30]>>,
     len: Cell<u32>,
+    #[cfg(exact_dials)]
+    dials: RefCell<dialed::Filled>,
 }
 
 impl OpSlab {
@@ -706,8 +772,11 @@ impl OpSlab {
         (chunk, (pos - (8 << chunk)) as usize)
     }
 
-    fn push(&self, op: Op) -> Option<u32> {
+    #[cfg_attr(not(exact_dials), allow(unused_mut))]
+    fn push(&self, mut op: Op) -> Option<u32> {
         let index = self.len.get();
+        #[cfg(exact_dials)]
+        self.dials.borrow_mut().hold(index, &mut op);
         let (chunk, slot) = Self::loc(index);
         let chunks = self.chunks.get_or_init(Default::default);
         let slots =
@@ -769,6 +838,10 @@ impl PaintCache {
 }
 
 // After the macros that its reads use.
+#[cfg(exact_dials)]
+mod dialed;
+#[cfg(exact_dials)]
+pub(crate) use dialed::may_follow;
 mod rows;
 
 pub struct PaintRows {
@@ -779,6 +852,9 @@ pub struct PaintRows {
     has_corner: bool,
     mounted: bool,
     dynamic: bool,
+    /// The name of the design's accent, where the engine resolves that role.
+    #[cfg(exact_accent_roles)]
+    pub(crate) accent: Option<exact_plan::StrId>,
     ops: OpSlab,
     dynamic_ops: OpSlab,
     #[cfg(not(exact_core_product))]
@@ -799,6 +875,8 @@ pub struct PaintUnit {
     pub(crate) scale_origin: Option<fn(&Plan, &exact_plan::NodesRow, &BindingsRow) -> bool>,
     pub(crate) filter: Option<&'static crate::sites::FilterChecks>,
     pub(crate) bind: Option<crate::computed::Bind>,
+    #[cfg(exact_accent_roles)]
+    pub(crate) accents: Option<AccentPairs>,
 }
 
 pub(crate) fn filter_calls(p: &Plan, b: &BindingsRow) -> bool {
@@ -826,6 +904,8 @@ pub const FIXED: PaintUnit = fixed_with::<0>();
 pub const BOUND: PaintUnit = bound_with::<0>();
 /// Local to the paint selection. Only a product with this match reads its arms at mount.
 pub const OPTIONAL_SCHEME: u32 = 1;
+/// Local to the paint selection. Only a product with a [`crate::pressed_look`] reads one at mount.
+pub const PRESSED_CHILDREN: u32 = 2;
 /// [`FIXED`] for a plan that declares the rows with no unit `ROWS` names
 /// ([`crate::unread_rows`]): the walk passes each by.
 pub const fn fixed_with<const ROWS: u32>() -> PaintUnit {
@@ -837,6 +917,8 @@ pub const fn fixed_with<const ROWS: u32>() -> PaintUnit {
         scale_origin: None,
         filter: None,
         bind: None,
+        #[cfg(exact_accent_roles)]
+        accents: None,
     }
 }
 /// [`BOUND`] for a plan that declares the rows with no unit `ROWS` names.
@@ -896,23 +978,40 @@ fn may_read_body(p: &Plan, b: BindingsRow) -> bool {
 }
 
 fn parse_literal_op(rows: &PaintRows, p: &Plan, b: &BindingsRow, v: &Value) -> Option<Op> {
-    // A replacement plan can give a token a different linked hex value.
-    // Only fall back to the name when the product has no alias for its CSS.
+    let token = literal_token(p, v);
+    #[cfg(exact_accent_roles)]
+    let token = token.filter(|row| rows.accent != Some(row.name));
+    literal_declaration(p, v, token, |value| {
+        rows.metric
+            .and_then(|(m, col)| m(p, b, value, col))
+            .or_else(|| (rows.parse)(p, b, value))
+    })
+    .and_then(Op::from)
+}
+
+/// The token that a literal names, unless its value follows the mode.
+fn literal_token<'p>(p: &'p Plan, v: &Value) -> Option<&'p exact_plan::ThemeRow> {
     let token = v
         .as_str()
         .and_then(|s| crate::theme::entry(p, s))
         .filter(|row| row.kind != 2);
+    #[cfg(exact_theme_modes)]
+    let token = token.filter(|row| !crate::modes::follows(p, row));
+    token
+}
+
+/// What `parse` answers for the value of `token`, or for `v` without one.
+fn literal_declaration(
+    p: &Plan,
+    v: &Value,
+    token: Option<&exact_plan::ThemeRow>,
+    parse: impl Fn(&Value) -> Option<Declaration>,
+) -> Option<Declaration> {
+    // A replacement plan can give a token a different linked hex value.
+    // Only fall back to the name when the product has no alias for its CSS.
     let resolved = token.map(|row| Value::str(p.str(row.value)));
     let value = resolved.as_ref().unwrap_or(v);
-    rows.metric
-        .and_then(|(m, col)| m(p, b, value, col))
-        .or_else(|| (rows.parse)(p, b, value))
-        .or_else(|| {
-            token
-                .filter(|r| r.kind == 0)
-                .and_then(|_| (rows.parse)(p, b, v))
-        })
-        .and_then(Op::from)
+    parse(value).or_else(|| token.filter(|r| r.kind == 0).and_then(|_| parse(v)))
 }
 
 fn reads_body_cold<const BOUND: bool, const DYNAMIC: bool, const ROWS: u32>(
@@ -1021,9 +1120,20 @@ fn read<'a, const BOUND: bool, const DYNAMIC: bool>(
             }
             _ => unreachable!("fixed paint contains only literals"),
         };
+        #[cfg(exact_theme_modes)]
+        let op = match op {
+            Op::Moded { by, ops, .. } => {
+                let layout = basis.row.layout.as_ref();
+                let mode = layout.map_or(basis.core.modes().window, |layout| layout.mode);
+                ops.get(usize::from(*by.get(usize::from(mode))?))?
+            }
+            op => op,
+        };
         match op {
             Op::Scalar(op) | Op::RootScalar(op) => (op.apply)(&mut out, op.value, op.detail, basis),
             Op::Palette(p) => out.symbol_palette = Some(p.clone()),
+            #[cfg(any(not(exact_core_product), exact_vectors))]
+            Op::Dashes(d) => out.dashes = Some(d.clone()),
             Op::Gradient(g) => out.gradient = g.clone(),
             Op::Shadows(s) => (s.read)(s, &mut out),
             #[cfg(not(exact_core_no_std))]
@@ -1033,6 +1143,8 @@ fn read<'a, const BOUND: bool, const DYNAMIC: bool>(
             Op::ClearAnims(exit) => out.animations[usize::from(*exit)] = &[],
             #[cfg(not(exact_core_product))]
             Op::InvalidFilter => return None,
+            #[cfg(exact_theme_modes)]
+            Op::Moded { .. } => return None,
             Op::Empty => {}
         }
     }
@@ -1086,11 +1198,19 @@ fn prepare_node<const BOUND: bool, const DYNAMIC: bool, const ROWS: u32>(
     i: u32,
 ) -> u64 {
     let node = p.node(NodesId(i));
-    if node.bindings.is_empty() {
+    let linked = cfg!(any(not(exact_core_product), exact_core_dynamic));
+    let pressed = (linked || ROWS & PRESSED_CHILDREN != 0)
+        .then(|| crate::pressed_look(p, NodesId(i)))
+        .flatten()
+        .and_then(|look| Some((look, p.look_owner()(look)?)));
+    if node.bindings.is_empty() && pressed.is_none() {
         return 1;
     }
+    let look = pressed.iter().flat_map(|(look, _)| look.bindings.iter());
+    let look = look.filter_map(|id| crate::pressed_row(p.binding(id)));
+    let rows_of_node = node_bindings(p, &node).chain(look);
     let winners = &mut cache.winners;
-    for b in node_bindings(p, &node).filter(|&b| is_paint_style::<ROWS>(b)) {
+    for b in rows_of_node.filter(|&b| is_paint_style::<ROWS>(b)) {
         let key = binding_key(&b);
         // A fixed transition list supersedes earlier choices in the declaration's policy.
         if b.id == crate::vocab::StyleId::Transition as u16
@@ -1136,6 +1256,14 @@ fn prepare_node<const BOUND: bool, const DYNAMIC: bool, const ROWS: u32>(
             }
         }
     }
+    if let Some((_, owner)) = pressed {
+        let op = Op::Scalar(Scalar {
+            apply: |out, [owner, _], _, _| out.press_owner = Some(owner),
+            value: [owner.0, 0],
+            detail: [0; 2],
+        });
+        winners.extend(rows.ops.push(op).map(|at| (u16::MAX, Source::Fixed(at))));
+    }
     winners.retain(|(_, s)| match s {
         Source::Fixed(i) => !matches!(rows.ops.get(*i), Some(Op::Empty | Op::ClearAnims(_))),
         _ => true,
@@ -1177,6 +1305,8 @@ fn prepare<const BOUND: bool, const DYNAMIC: bool, const ROWS: u32>(
         has_corner,
         mounted: BOUND && !p.regions.is_empty(),
         dynamic: DYNAMIC,
+        #[cfg(exact_accent_roles)]
+        accent: None,
         ops: OpSlab::default(),
         dynamic_ops: OpSlab::default(),
         #[cfg(not(exact_core_product))]
@@ -1202,6 +1332,22 @@ impl core::ops::Deref for Reader<'_> {
         self.core
     }
 }
+/// The key of the innermost loop row around `id`, a number as its decimal text.
+pub fn loop_key(core: &exact_core::CoreSession, id: SlotId) -> Option<&str> {
+    let exact_core::keyed::Scalar::Utf8(path) = core.repeated_row(id)?.key(0)? else {
+        return None;
+    };
+    let rows = exact_core_regions::template::occurrences(path).filter_map(|identity| {
+        match identity.split_once(':')? {
+            ("s" | "n" | "b", key) => Some(key),
+            // A repeated key is numbered: `d1:s:Harbor`.
+            (tag, typed) if tag.starts_with('d') => Some(typed.split_once(':')?.1),
+            _ => None,
+        }
+    });
+    rows.last()
+}
+
 impl<'a> Reader<'a> {
     pub fn has_canvas_colour_scopes(&self) -> bool {
         self.paint.is_some_and(|paint| paint.scoped)
@@ -1227,6 +1373,11 @@ impl<'a> Reader<'a> {
         ) && !crate::lists::enabled(self.plan, id)
     }
 
+    /// Whether the list drags its tiles, all of them mounted.
+    pub fn tile_reorder(&self, declaration: u32) -> bool {
+        crate::lists::TILE_REORDER && crate::lists::is_tile_grid(self.plan, NodesId(declaration))
+    }
+
     /// The innermost string identity, excluding numbered duplicate occurrences.
     pub fn row_string_key(&self, id: SlotId) -> Option<&str> {
         let exact_core::keyed::Scalar::Utf8(path) = self.repeated_row(id)?.key(0)? else {
@@ -1235,6 +1386,20 @@ impl<'a> Reader<'a> {
         exact_core_regions::template::occurrences(path)
             .last()?
             .strip_prefix("s:")
+    }
+
+    /// See [`crate::lists::lifts_selection`].
+    #[cfg(exact_list_selection)]
+    pub fn lifts_selection(&self, declaration: u32) -> bool {
+        let list = exact_plan::NodesId(declaration);
+        crate::lists::lifts_selection(self.plan, &self.plan.node(list))
+    }
+
+    /// See [`crate::lists::drops_several`].
+    #[cfg(exact_list_selection)]
+    pub fn drops_several(&self, declaration: u32) -> bool {
+        let list = exact_plan::NodesId(declaration);
+        crate::lists::drops_several(self.plan, &self.plan.node(list))
     }
 
     pub fn list_total_count(&self, id: SlotId) -> Option<u32> {

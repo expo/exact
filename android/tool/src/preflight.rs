@@ -60,6 +60,13 @@ pub fn check_plain_app(app: &Path) -> Result<()> {
     if crate::parse_app_worlds(app)?.is_some() {
         return Err("Windows Android builds do not support embedded worlds.".into());
     }
+    if contract::Manifest::read(app)?
+        .json
+        .get("event_streams")
+        .is_some()
+    {
+        return Err("Windows Android builds do not support event_streams.".into());
+    }
     Ok(())
 }
 
@@ -136,7 +143,7 @@ fn workspace() -> Result<std::path::PathBuf> {
 /// Validate the same public client for Android admission and the APK.
 pub fn account_provider(app: &Path) -> Result<contract::AuthManifest> {
     let auth = contract::Manifest::read(app)?
-        .auth()?
+        .auth_on("android")?
         .ok_or("Android sign-in requires auth in app.json")?;
     let user_info = auth
         .user_info_endpoint

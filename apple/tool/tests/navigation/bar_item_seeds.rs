@@ -36,14 +36,19 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
             "a light title must keep the bar clear at the top",
         ),
         (
-            "guard sheetEntry(host, node) != nil, let ground",
-            "guard let ground",
+            "let fills = opaque && entry.modal_group != 0",
+            "let fills = opaque",
             "a page outside a sheet coloured its bar",
         ),
         (
-            "if let ground { appearance.backgroundColor = ground.color }",
+            "if let color = ground?.color { appearance.backgroundColor = color }",
             "",
             "an opaque bar must take the sheet's colour",
+        ),
+        (
+            "if opaque, ground?.color == nil { onPage = false }",
+            "",
+            "an opaque bar outside a sheet has the system's title",
         ),
         (
             "large, index == 2 { opaque = false }",
@@ -54,6 +59,16 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
             "prepareLeadingTitle(c, arranged ? nil : row)",
             "",
             "missing leading heading",
+        ),
+        (
+            "if row.flags & chromeSegmentFlag != 0 { segments.append(id) }",
+            "",
+            "missing title segments",
+        ),
+        (
+            "(2048 | chromeSegmentFlag)",
+            "2048",
+            "a tab became a bar button",
         ),
         (
             "arranged ? nil : row",
@@ -91,8 +106,8 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
             "a toolbar must hide when only spacers are left",
         ),
         (
-            "nav.setNavigationBarHidden(hidden, animated: animated)",
-            "nav.setNavigationBarHidden(hidden, animated: false)",
+            "setBarHidden(nav, hidden, animated: animated)",
+            "setBarHidden(nav, hidden)",
             "pop left the Back button over the root",
         ),
         (

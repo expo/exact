@@ -387,16 +387,28 @@ fn gesture_refusal(tag: &str, a: &Attr) -> Option<LowerError> {
             span: a.span,
         });
     }
-    if let Expr::Str(text, _) = &a.value {
-        if let Err(e) = exact_motion::gesture::parse_gesture_dsl(text) {
-            return Some(LowerError {
-                id: "lower-gesture-spec",
-                message: format!("`gesture` declaration refused: {e}"),
-                span: a.span,
-            });
-        }
+    gesture_error(&a.value, false).map(|e| LowerError {
+        id: "lower-gesture-spec",
+        message: format!("`gesture` declaration refused: {e}"),
+        span: a.span,
+    })
+}
+
+/// The first refusal among the literals that a gesture is or chooses from. A choice can be an
+/// empty text, which is no gesture.
+fn gesture_error(value: &Expr, choice: bool) -> Option<exact_motion::gesture::GestureError> {
+    match value {
+        Expr::Str(text, _) if choice && text.is_empty() => None,
+        Expr::Str(text, _) => exact_motion::gesture::parse_gesture_dsl(text).err(),
+        Expr::Ternary(_, yes, no, _)
+        | Expr::Match {
+            some: yes,
+            none: no,
+            ..
+        } => gesture_error(yes, true).or_else(|| gesture_error(no, true)),
+        Expr::EnumMatch { arms, .. } => arms.iter().find_map(|arm| gesture_error(&arm.body, true)),
+        _ => None,
     }
-    None
 }
 
 /// CSS sizing of an embedded document (LLP 1241).
@@ -407,11 +419,35 @@ pub const FRAME_SIZING_KEY: &str = "exact-frame-sizing";
 pub const BLOCK_HANDLES: &str = "-exact-block-handles";
 /// Reserved dataset key for the editor upgrade.
 pub const BLOCK_HANDLES_KEY: &str = "exact-block-handles";
+/// The part of an element's box where its layout pan can start.
+pub const PAN_START: &str = "-exact-pan-start";
+/// Reserved dataset key for the start of a layout pan.
+pub const PAN_START_KEY: &str = "exact-pan-start";
+/// Reserved dataset key of a `pan` with a condition. It is `none` while the pan is off and
+/// absent while it is on.
+pub const PAN_KEY: &str = "exact-pan";
+
+/// The value of [`PAN_KEY`] for `pan=(drawing ? none : move)`.
+fn pan_switch(a: &Attr) -> Option<Attr> {
+    let switch = contract_syntax::switched_handler(&a.name, &a.value).1?;
+    let (off, on) = (Expr::Str("none".into(), a.span), Expr::None(a.span));
+    let (yes, no) = if switch.off { (off, on) } else { (on, off) };
+    Some(Attr {
+        value: Expr::Ternary(
+            Box::new(switch.condition.clone()),
+            yes.into(),
+            no.into(),
+            a.span,
+        ),
+        ..a.clone()
+    })
+}
 
 /// Reserved dataset keys carry literal browser declarations without adding layout nodes.
 pub const PAINT_PARTS: &[(&str, &str, &str)] = &[
     (FRAME_SIZING, FRAME_SIZING_KEY, FRAME_SIZING),
     (BLOCK_HANDLES, BLOCK_HANDLES_KEY, BLOCK_HANDLES),
+    (PAN_START, PAN_START_KEY, PAN_START),
     (
         "::slider-track height",
         "exact-slider-track-height",
@@ -483,6 +519,7 @@ pub(crate) fn part_key(name: &str) -> Option<&'static str> {
 pub fn part_value(property: &str, value: &str) -> bool {
     match property {
         BLOCK_HANDLES => value == "true",
+        PAN_START => value == "auto" || pan_start_band(value),
         FRAME_SIZING => matches!(value, "auto" | "content-height"),
         "transition" => {
             use exact_motion::{Property, TimingFunction, TransitionProperty, Transitions};
@@ -518,9 +555,36 @@ pub fn part_value(property: &str, value: &str) -> bool {
     }
 }
 
+/// A side of the box, a space and a positive length in pixels.
+fn pan_start_band(value: &str) -> bool {
+    value.split_once(' ').is_some_and(|(side, length)| {
+        matches!(
+            side,
+            "left" | "right" | "top" | "bottom" | "inline-start" | "inline-end"
+        ) && length.strip_suffix("px").is_some_and(|n| {
+            n.starts_with(|c: char| c.is_ascii_digit())
+                && n.ends_with(|c: char| c.is_ascii_digit())
+                && n.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+                && n.parse::<f32>().is_ok_and(|n| n > 0.0 && n.is_finite())
+        })
+    })
+}
+
+/// Whether a value is a literal, or a choice between literals, that `accepts` admits.
+fn literals(value: &Expr, accepts: fn(&str) -> bool) -> bool {
+    match value {
+        Expr::Str(text, _) => accepts(text),
+        Expr::Ternary(_, yes, no, _) => literals(yes, accepts) && literals(no, accepts),
+        _ => false,
+    }
+}
+
 pub(crate) fn paint_part(name: &str) -> bool {
     name.starts_with("::selection ")
-        || matches!(name, "scrollbar-color" | FRAME_SIZING | BLOCK_HANDLES)
+        || matches!(
+            name,
+            "scrollbar-color" | FRAME_SIZING | BLOCK_HANDLES | PAN_START
+        )
         || name.starts_with("::backdrop ")
         || name.starts_with("::color-swatch ")
         || name.starts_with("::slider-")
@@ -610,6 +674,13 @@ impl Lowerer<'_> {
             }
         }
         let mut words: Vec<&Attr> = attrs.iter().filter(|a| word(&a.name).is_some()).collect();
+        let pan = attrs.iter().find(|a| a.name == "pan").and_then(pan_switch);
+        if let Some(a) = &pan {
+            if let Some(sites) = &mut self.sites {
+                sites.pan_switch.get_or_insert(a.span);
+            }
+            words.push(a);
+        }
         for a in attrs.iter().filter(|a| custom(tag, &a.name)) {
             match self.check_custom(a, scope) {
                 Err(error) => self.errors.push(error),
@@ -632,6 +703,21 @@ impl Lowerer<'_> {
                 } else if matches!(a.value, Expr::Bool(true, _)) {
                     if let Some(sites) = &mut self.sites {
                         sites.block_handles.get_or_insert(a.span);
+                    }
+                    words.push(a);
+                }
+                continue;
+            }
+            if a.name == PAN_START {
+                if !literals(&a.value, |start| part_value(PAN_START, start)) {
+                    self.errors.push(LowerError {
+                        id: "lower-attr-value",
+                        message: r#"Set `-exact-pan-start` to `auto` or to a side and a positive length in px, as in "inline-start 20px". The sides are left, right, top, bottom, inline-start and inline-end. Write a literal or a choice between literals."#.into(),
+                        span: a.span,
+                    });
+                } else if !literals(&a.value, |start| start == "auto") {
+                    if let Some(sites) = &mut self.sites {
+                        sites.pan_start.get_or_insert(a.span);
                     }
                     words.push(a);
                 }
@@ -763,6 +849,10 @@ impl Lowerer<'_> {
         for a in attrs {
             if a.name == "gesture" {
                 keyed.insert("exact-gesture", a);
+                continue;
+            }
+            if a.name == "pan" {
+                keyed.insert(PAN_KEY, a);
                 continue;
             }
             if let Some(key) = part_key(&a.name) {

@@ -188,6 +188,8 @@ pub(crate) fn style_literal(plan: &RawPlan, code: Code) -> Option<Value> {
 pub(crate) struct Plan<'p> {
     plan: &'p exact_plan::Plan,
     pub(crate) idref_sources: Option<&'p contract::SourceMap>,
+    /// The source map and the app's directory, for the places that a refusal names.
+    pub(crate) places: Option<(&'p contract::SourceMap, &'p std::path::Path)>,
     pub(crate) event_fields: Option<&'p contract_lower::EventFields>,
     pub(crate) expansions: Option<&'p contract_lower::Expansions>,
     pub(crate) router_cache: Option<&'p RouterCache>,
@@ -323,6 +325,7 @@ pub(crate) struct Facts {
     pub(crate) action_clock: OnceCell<bool>,
     focus_paths: OnceCell<BTreeSet<HandlersId>>,
     pub(crate) wall_fields: OnceCell<BTreeSet<String>>,
+    pub(crate) option_lines: OnceCell<BTreeSet<usize>>,
     pub(crate) formats: OnceCell<BTreeSet<crate::formats::Form>>,
     pub(crate) adoption: OnceCell<crate::viewport_list::Adoption>,
     pub(crate) viewport_bake: BTreeMap<u32, (exact_plan::Value, bool)>,
@@ -565,6 +568,7 @@ impl Facts {
         target.app_module.clone_from(&self.app_module);
         target.test_hooks = self.test_hooks;
         target.route_options.clone_from(&self.route_options);
+        target.app_id.clone_from(&self.app_id);
         target.dead_length_arms.clone_from(&self.dead_length_arms);
         #[cfg(test)]
         if self.publication_work.rebuild_view_index {
@@ -680,6 +684,7 @@ impl<'p> Plan<'p> {
         Plan {
             plan,
             idref_sources: None,
+            places: None,
             event_fields: None,
             expansions: None,
             router_cache: None,
@@ -728,6 +733,7 @@ impl<'p> Plan<'p> {
         plan.router_cache = self.router_cache;
         plan.event_fields = self.event_fields;
         plan.expansions = self.expansions;
+        plan.places = self.places;
         plan.timers = self.timers;
         plan.locations = self.locations;
         plan.facts.name_guards.clone_from(&self.facts.name_guards);
@@ -762,6 +768,7 @@ impl<'p> Plan<'p> {
             .tx_constant_derives
             .clone_from(&source.facts.tx_constant_derives);
         out.expansions = source.expansions;
+        out.places = source.places;
         out.locations = source.locations;
         out
     }
@@ -780,12 +787,13 @@ impl<'p> Plan<'p> {
     }
 
     /// The actions that a turn runs without an event of the page or a timer: those of the
-    /// mutations' replies and of the tools that the page offers.
+    /// mutations' replies, of the commands' results and of the tools that the page offers.
     pub(crate) fn eventless_actions(&self) -> impl Iterator<Item = ActionsId> + '_ {
         self.mutations
             .iter()
             .filter_map(|m| m.then)
             .chain(self.mutation_failures.iter().map(|row| row.action))
+            .chain(self.result_actions())
             .chain(crate::webmcp::actions(self))
     }
 

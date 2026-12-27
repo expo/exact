@@ -103,6 +103,12 @@ impl<
         self.asked_window.take()
     }
 
+    /// `true` when the app wants its window to fill the display, `false` when it wants it back.
+    #[cfg(feature = "full-screen")]
+    pub fn take_screen(&mut self) -> Option<bool> {
+        self.asked_screen.take()
+    }
+
     /// Refill a locally drawn list before resolving the press. Only the
     /// final state is frozen. The list program excludes scroll handlers.
     #[cfg(feature = "desktop")]
@@ -294,15 +300,21 @@ impl<
             }
             ("preventDefault", _) => self.prevented = true,
             ("close", None | Some("")) => self.closed = true,
-            ("close", Some(dialog)) => {
+            ("close", Some(_dialog)) => {
+                // The commit has already closed it, and a later command can have opened it again.
                 #[cfg(feature = "dialogs")]
-                self.note_closed(dialog);
-                self.engine.close_terminal_modal_silently(dialog);
+                self.note_closed(_dialog);
             }
+            #[cfg(feature = "dialogs")]
+            ("showModal", Some(dialog)) => self.note_opened(dialog),
             #[cfg(feature = "kept-window")]
             ("hideWindow", _) => self.asked_window = Some(false),
             #[cfg(feature = "kept-window")]
             ("focus", None) => self.asked_window = Some(true),
+            #[cfg(feature = "full-screen")]
+            ("requestFullscreen" | "exitFullscreen", _) => {
+                self.asked_screen = Some(name == "requestFullscreen");
+            }
             #[cfg(feature = "web-links")]
             ("setScheme", Some(scheme)) => {
                 self.scheme = match scheme {
@@ -531,6 +543,10 @@ impl<
         engine.attach_app(app.clone(), id == 1, wake);
         let mut host = Self::opened(engine, url, backends, size)?;
         host.windowed = true;
+        #[cfg(feature = "event-streams")]
+        if let Some(declared) = host.calls.event_streams() {
+            host.read_streams(declared);
+        }
         #[cfg(feature = "place")]
         {
             host.place = place;

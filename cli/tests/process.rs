@@ -16,6 +16,9 @@ mod app_folder;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[path = "process/linux.rs"]
 mod linux;
+#[cfg(target_os = "macos")]
+#[path = "process/macos_stopped.rs"]
+mod macos_stopped;
 #[path = "process/stdin.rs"]
 mod stdin;
 #[path = "process/test_server.rs"]
@@ -412,7 +415,7 @@ fn strict_check_reports_preview_refusals_at_each_use() {
     }
     let message = startup["findings"][0]["message"].as_str().unwrap();
     assert!(
-        message.contains(&format!("{}: 2", finding["actual"])),
+        message.contains("`field-sizing` (app.contract:4, app.contract:5)"),
         "{message}"
     );
 }
@@ -676,9 +679,11 @@ fn a_disabled_press_cue_needs_no_presenter() {
             + r#"      text "Open diary" href="/" -exact-press-haptic="selection"
 "#;
         std::fs::write(&entry, active).unwrap();
-        let (code, report) = run(&["check", "ios"]);
-        assert_eq!(code, 0, "{report}");
-        for host in ["--strict", "android", "macos"] {
+        for host in ["ios", "macos"] {
+            let (code, report) = run(&["check", host]);
+            assert_eq!(code, 0, "{report}");
+        }
+        for host in ["--strict", "android"] {
             let (code, report) = run(&["check", host]);
             assert_eq!(code, 1, "{report}");
             let finding = &report["findings"][0];

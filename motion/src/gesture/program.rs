@@ -168,6 +168,17 @@ pub enum CommitDirection {
     Either,
 }
 
+impl CommitDirection {
+    /// Whether a release at `x` commits.
+    pub(crate) fn commits(self, x: f64, threshold: f64) -> bool {
+        match self {
+            Self::Positive => x >= threshold,
+            Self::Negative => x <= -threshold,
+            Self::Either => x.abs() >= threshold,
+        }
+    }
+}
+
 /// Release settling rule executed on main at finger lift (`LLP 1215.001` D2).
 #[derive(Debug, Clone, PartialEq)]
 pub enum ReleaseRule {
@@ -204,6 +215,11 @@ pub enum CrossingDirection {
     Falling,
     /// Fire on crossings in either direction.
     Both,
+    /// Fire on crossings in either direction, and answer each of them. A drag that turned back
+    /// within the hysteresis fires when it leaves the hysteresis on the side it came from.
+    Paired,
+    /// Fire on no crossing. The side of the drag still counts for a later choice.
+    Never,
 }
 
 /// Platform haptic semantic cue (`LLP 1172.012 E16`).
@@ -230,6 +246,17 @@ pub struct HapticThreshold {
     pub hysteresis: f64,
     /// Allowed crossing direction(s).
     pub direction: CrossingDirection,
+}
+
+/// Which crossings of its knee a swipe plays a cue for, as `haptic=` says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SwipeHaptic {
+    /// Going out, when a release begins to commit.
+    Outward,
+    /// Going out, and coming back to where a release does not commit.
+    Both,
+    /// Neither.
+    None,
 }
 
 /// Emitted platform haptic cue.
@@ -269,6 +296,9 @@ pub struct SingleProgram {
     /// Percentage of the element's layout width that a swipe takes as its knee, over 0 and at
     /// most 100.
     pub knee_percent: Option<f64>,
+    /// Whether a swipe takes the press under it when it reaches its knee, and not only when it
+    /// commits.
+    pub press_ends_at_knee: bool,
 }
 
 /// Paired `(Translate, Scale)` Gesture Program for photo pan+pinch (`LLP 1215.001` D1, D3).
@@ -393,6 +423,7 @@ impl GestureProgram {
             initial_value: None,
             scroll: ScrollPolicy::DirectionalLock,
             knee_percent: None,
+            press_ends_at_knee: false,
         })
     }
 
@@ -442,6 +473,7 @@ impl GestureProgram {
             initial_value: None,
             scroll: ScrollPolicy::DirectionalLock,
             knee_percent: None,
+            press_ends_at_knee: false,
         })
     }
 
@@ -478,6 +510,7 @@ impl GestureProgram {
             initial_value: None,
             scroll: ScrollPolicy::DirectionalLock,
             knee_percent: None,
+            press_ends_at_knee: false,
         })
     }
 
@@ -505,6 +538,20 @@ impl GestureProgram {
 }
 
 impl SingleProgram {
+    /// Choose the cues of a [`GestureProgram::swipe`].
+    pub(super) fn set_swipe_haptic(&mut self, choice: SwipeHaptic) {
+        for cue in &mut self.haptics {
+            match choice {
+                SwipeHaptic::Outward => {}
+                SwipeHaptic::Both => {
+                    cue.kind = HapticKind::ImpactLight;
+                    cue.direction = CrossingDirection::Paired;
+                }
+                SwipeHaptic::None => cue.direction = CrossingDirection::Never,
+            }
+        }
+    }
+
     fn validate(&self) -> Result<(), GestureError> {
         if !matches!(
             self.property,

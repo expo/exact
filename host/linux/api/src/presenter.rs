@@ -10,6 +10,14 @@ pub const VIDEO_REFUSAL: &str = "The Linux host has no video player.";
 
 pub const HIDE_REPAIR: &str = "To hide the window, put -exact-menu=\"status\" on a button, so that the person can bring it back.";
 
+/// These windows take only the commands of their game or their activities.
+pub(super) fn refuse_close(plan: &Plan) -> Result<(), String> {
+    if exact_core_link::plan_closes_window(plan) {
+        return Err("A Linux game and a Linux app with live activities cannot close their window from an action. Remove `close()` from this entry. The person closes the window with its close button.".into());
+    }
+    Ok(())
+}
+
 pub(super) const STATUS_REFUSAL: &str = "This Linux window has no status item. An app has none with Rust queries, live activities, build facts, signed updates, server regions or a game. Remove -exact-menu=\"status\" from its Linux entry.";
 
 /// Ends the protocol of a presenter that links status items.
@@ -35,6 +43,8 @@ pub fn unsupported(plan: &Plan, missing: &BTreeMap<String, usize>) -> String {
         "select.options" => Some("Use fixed options or put a button for each choice in a column."),
         "handlers.event.compositionend" => Some("Use submit instead."),
         "command.hideWindow" => Some(HIDE_REPAIR),
+        "command.motion" => Some(exact_core_link::MOTION_REPAIR),
+        "command.motion.then" => Some(exact_core_link::MOTION_THEN_REPAIR),
         _ => None,
     }) {
         advice.push_str(". ");
@@ -62,12 +72,12 @@ pub(super) fn commands(plan: &Plan) -> Commands {
     found
 }
 
-pub(super) fn viewport_only(plan: &Plan) -> bool {
+/// Whether the window itself supplies each source. A surface's record is one of them where
+/// `surfaces` draw its canvases.
+pub(super) fn viewport_only(plan: &Plan, surfaces: bool) -> bool {
+    let mut names = plan.sources.iter().map(|s| plan.str(s.name));
     plan.fetches.is_empty()
-        && plan
-            .sources
-            .iter()
-            .all(|s| plan.str(s.name) == "exactViewport")
+        && names.all(|name| name == "exactViewport" || name == "exactSurface" && surfaces)
 }
 
 pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
@@ -81,6 +91,9 @@ pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
     }
     if context_menus(plan) {
         protocol.push_str("-context");
+    }
+    if super::motion::used(plan) {
+        protocol.push_str("-moves");
     }
     protocol
 }
@@ -195,6 +208,9 @@ pub enum DataWindow {
     Local,
     Reads,
     Sends,
+    /// An app.ts that sends requests, whose replies can be files of the app.
+    #[cfg(feature = "script")]
+    ScriptHttp,
 }
 
 impl DataWindow {
@@ -214,6 +230,12 @@ impl DataWindow {
                 MotionWindow::Sends,
                 "sends-transfer-v3",
                 "exact-linux-sends-transfer",
+            ),
+            #[cfg(feature = "script")]
+            Self::ScriptHttp => (
+                MotionWindow::ScriptHttp,
+                "script-http-transfer-v1",
+                "exact-linux-script-http-transfer",
             ),
         }
     }
@@ -238,7 +260,9 @@ impl Provider {
     pub fn app_http(self) -> bool {
         matches!(
             self,
-            Self::ScriptHttp | Self::MotionWindow(MotionWindow::ScriptHttp)
+            Self::ScriptHttp
+                | Self::MotionWindow(MotionWindow::ScriptHttp)
+                | Self::DataTransfer(DataWindow::ScriptHttp)
         )
     }
 
@@ -256,7 +280,7 @@ impl Provider {
             #[cfg(feature = "script")]
             Self::ScriptHttp => Self::Script,
             Self::Transfer => Self::Commands,
-            Self::DataTransfer(window) => window.identity().0.presenter(false),
+            Self::DataTransfer(window) => window.identity().0.presenter(false).base(),
             Self::MotionWindow(window) => window.identity().0.base(),
             provider => provider,
         }
@@ -395,7 +419,7 @@ impl Provider {
             Self::SendsCommands => "sends-commands-v5",
         };
         format!(
-            "linux-x86_64/gtk4-v15/{}/{:016x}/{:016x}/{flavor}",
+            "linux-x86_64/gtk4-v19/{}/{:016x}/{:016x}/{flavor}",
             env!("CARGO_PKG_VERSION"),
             exact_plan::FORMAT_DIGEST,
             exact_schema::SCHEMA_DIGEST
@@ -496,11 +520,12 @@ impl App {
             Some(Payload::Queries(_)) => return live::provider(plan),
             #[cfg(feature = "script")]
             Some(Payload::Script(module)) => {
-                let window = match super::script::sends(module) {
-                    true => MotionWindow::ScriptHttp,
-                    false => MotionWindow::Script,
-                };
-                return window.presenter(interactions(plan, false).motion);
+                let motion = interactions(plan, false).motion;
+                if !super::script::sends(module) {
+                    return MotionWindow::Script.presenter(motion);
+                }
+                let transfer = exact_core_plan::native_tables::plan_uses_transfers(plan);
+                return DataWindow::ScriptHttp.presenter(motion, transfer);
             }
             #[cfg(feature = "script")]
             Some(Payload::Documents(..)) => {
@@ -531,6 +556,7 @@ impl App {
             match plan.str(source.name) {
                 "exactViewport" => viewport = true,
                 "exactPage" => {}
+                "exactSurface" if self.surfaces.is_some() => {}
                 _ => self_contained = false,
             }
         }
@@ -556,7 +582,11 @@ impl App {
         };
         if self.binding.is_some() {
             select(Provider::Local, DataWindow::Local)
-        } else if plan.fetches.iter().any(|f| plan.str(f.method) != "GET") {
+        } else if plan
+            .fetches
+            .iter()
+            .any(|f| !matches!(plan.str(f.method), "GET" | "socket"))
+        {
             select(Provider::Sends, DataWindow::Sends)
         } else {
             select(Provider::Reads, DataWindow::Reads)
@@ -572,4 +602,24 @@ fn changing_select_options_suggest_fixed_choices() {
         error.contains("select.options") && error.contains("Use fixed options"),
         "{error}"
     );
+}
+
+#[test]
+fn a_select_takes_headings_and_second_lines_and_a_textarea_no_rows() {
+    let root = tempfile::tempdir().unwrap();
+    let manifest = r#"{"app":{"id":"org.example.types","name":"Types"}}"#;
+    std::fs::write(root.path().join("app.json"), manifest).unwrap();
+    let check = |view: &str| {
+        let source = format!("component App:\n  state kind = \"\"\n  view:\n    column:\n{view}");
+        crate::describe(root.path(), &contract::compile(&source).unwrap(), false).map(|_| ())
+    };
+    let select = r#"      select bind=kind aria-label="Type":
+        optgroup label="Suggested":
+          option value="listening":
+            text "Listening"
+            text "Audio on front"
+"#;
+    assert_eq!(check(select), Ok(()));
+    let field = "      textarea bind=kind rows=3 aria-label=\"Notes\"\n";
+    assert!(check(field).unwrap_err().contains("Rows"));
 }

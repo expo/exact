@@ -22,10 +22,10 @@ Write the views, state and actions in `app.contract`:
 
 Build one feature at a time. After each one:
 1. Run `exact check` and fix every error. For an example of an error, run `exact explain` with its ID, as in `exact explain type-unknown-name`.
-2. On macOS or Linux, add a test to `app.test.contract` and run `exact test`.
+2. Add a test to `app.test.contract` and run `exact test`.
 3. On macOS or Linux, run `exact verify`, which walks the app's screens, URLs and requests.
 
-At the end, run `exact fmt --canonical`, then `exact check <platform>` for each of `web`, `ios`, `macos`, `android`, `linux` and `windows` that the app runs on. On macOS or Linux, rerun `exact test` and `exact verify`. Report what each command printed and explain any claim that `exact verify` lists as false or unknown.
+At the end, run `exact fmt --canonical`, then `exact check <platform>` for each of `web`, `ios`, `macos`, `android`, `linux` and `windows` that the app runs on. Rerun `exact test`. On macOS or Linux, also rerun `exact verify`. Report what each command printed and explain any claim that `exact verify` lists as false or unknown.
 
 Show me the files to edit and how to open the app on each platform. Use `exact dev` for the web, iOS, macOS, Linux and Windows. For Android and the terminal, follow the platform guides at https://exact.expo.dev/docs/platforms.md.
 ```
@@ -200,7 +200,7 @@ In `app.contract`, change `Hello world` to `Hello Exact`. Check the new greeting
 | Web | `exact --static-web build . --out dist` | A static site in `dist`, ready to [serve and deploy](../../@main/web/AUTHORING.md#serve-and-deploy) |
 | iOS | `exact build ios --sdk simulator --host-pack ../ios-host-simulator` | An app bundle in `.exact/build/ios/simulator/`, after you [build the iOS host](platforms/ios.md#build-the-app) |
 | macOS | `exact build macos` | An app bundle in `.exact/build/macos/` |
-| Android | `exact build android --profile app-drop` | `.exact/build/android/app.apk`, to install with `adb install -r` |
+| Android | `exact build android`, with `--profile app-drop` for an APK to share | `.exact/build/android/app.apk`, to install with `adb install -r` |
 | Linux | `exact build linux` | An executable in `target/exact-linux/build/`, and a Debian package with `--release` |
 | Windows | `exact build windows` | A folder with the app's program in `target/exact-windows/build/`, and a zip of it with `--release` |
 | Terminal | `exact tui build terminal.contract app.ts -o my-app` | One executable, after you [write the terminal view and data function](platforms/terminal.md#write-a-terminal-app) |

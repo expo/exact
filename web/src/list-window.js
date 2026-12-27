@@ -7,7 +7,7 @@ function windowRows(node,row){
     /*baked{*/if(!rail.style.position)/*}else{*//*}baked*/rail.style.cssText='position:relative;overflow-anchor:none;flex:none';
     rail.dataset.k='window-rail';
     rail._windowRail=true;
-    /*sections{*/if(row.sectionTop!=null)rail.style.setProperty('--exact-section-top',row.sectionTop+'px');/*}else{*//*}sections*/
+    /*sections{*/if(row.sectionTop!=null)rail.style.setProperty('--exact-section-top',row.sectionTop+'px');/*section-gaps{*/if(row.sectionGap!=null)rail.style.setProperty('--exact-section-gap',row.sectionGap+'px');/*}else{*//*}section-gaps*//*}else{*//*}sections*/
     const abort=new AbortController(),signal=abort.signal;
     const port=/*either-port{*/row.windowDocument?document.scrollingElement:node/*}else{*//*document-port{*/document.scrollingElement/*}else{*/node/*}document-port*//*}either-port*/;
     const scrollTarget=/*either-port{*/port===node?node:document/*}else{*//*document-port{*/document/*}else{*/node/*}document-port*//*}either-port*/;
@@ -30,9 +30,12 @@ function windowRows(node,row){
       }
       queue();
     };
-    state={rail,node,port,pitch,/*widgets{*/widget:row.windowWidget,/*}else{*//*}widgets*//*sections{*/sectionInset:row.sectionInset||0,/*}else{*//*}sections*/slots:/*staged{*/node._bakedSlots||/*}else{*//*}staged*/new Map(),keys:new Map(),first:0,end:0,offset:0,lead:1,queue,/*either-items{*/patchItems:row.windowPatch,/*}else{*//*}either-items*//*either-images{*/fetches:row.windowImages,/*}else{*//*}either-images*//*either-rows{*/imageRows:row.windowImageRows,/*}else{*//*}either-rows*//*recycle{*//*either-recycle{*/recycle:row.windowRecycle,/*}else{*//*}either-recycle*/pool:[],/*}else{*//*}recycle*//*padded{*/padded:row.windowPadded,/*}else{*//*}padded*/
+    state={rail,node,port,pitch,/*widgets{*/widget:row.windowWidget,/*}else{*//*}widgets*//*sections{*/sectionInset:row.sectionInset||0,/*section-gaps{*/sectionGap:row.sectionGap,sectionBare:row.sectionBare,/*}else{*//*}section-gaps*//*}else{*//*}sections*/slots:/*staged{*/node._bakedSlots||/*}else{*//*}staged*/new Map(),keys:new Map(),first:0,end:0,offset:0,lead:1,queue,/*either-items{*/patchItems:row.windowPatch,/*}else{*//*}either-items*//*either-images{*/fetches:row.windowImages,/*}else{*//*}either-images*//*either-rows{*/imageRows:row.windowImageRows,/*}else{*//*}either-rows*//*recycle{*//*either-recycle{*/recycle:row.windowRecycle,/*}else{*//*}either-recycle*/pool:[],/*}else{*//*}recycle*//*padded{*/padded:row.windowPadded,/*}else{*//*}padded*/
       /*proven{*/offsetAt:i=>i*pitch,rowAt:y=>Math.max(0,Math.floor(y/pitch)),/*}else{*//*}proven*//*scroll{*/scrollRecord:row.windowScroll,/*}else{*//*}scroll*//*holds-end{*/hold:row.windowHold,stays:row.windowHold&1,seenAt:0,/*}else{*//*}holds-end*//*either-margin{*/edgeMargin:row.windowMargin,/*}else{*//*}either-margin*/
-      close(){/*window-kept{*//*either-extent{*/if(state.heights)/*}else{*//*}either-extent*/for(const key of state.heights.keys())if(!state.keys.has(key))state.heights.delete(key);/*}else{*//*}window-kept*//*lazy-scopes{*/for(const s of state.slots.values())if(s._windowScope){scopeRetire(s._windowScope,null);s._windowScope=null;}/*}else{*//*}lazy-scopes*//*recycle{*/state.pool.length=0;/*}else{*//*}recycle*/abort.abort();observer.disconnect();cancelAnimationFrame(state.frame);/*fragments{*/windowFragmentLists.delete(state);/*}else{*//*}fragments*/}
+      close(){/*window-kept{*//*either-extent{*/if(state.heights)/*}else{*//*}either-extent*/for(const key of state.heights.keys())if(!state.keys.has(key))state.heights.delete(key)/*section-gaps{*/,state.heights.lacks?.delete(key)/*}else{*//*}section-gaps*/;/*row-content{*/
+        // A row can lose its height before its key leaves the list.
+        if(state.heights?.seen)for(const key of state.heights.seen.keys())if(!state.keys.has(key))state.heights.seen.delete(key);
+        /*}else{*//*}row-content*//*}else{*//*}window-kept*//*lazy-scopes{*/for(const s of state.slots.values())if(s._windowScope){scopeRetire(s._windowScope,null);s._windowScope=null;}/*}else{*//*}lazy-scopes*//*recycle{*/state.pool.length=0;/*}else{*//*}recycle*/abort.abort();observer.disconnect();cancelAnimationFrame(state.frame);/*fragments{*/windowFragmentLists.delete(state);/*}else{*//*}fragments*/}
     };
     const observer=new ResizeObserver(/*measured{*/entries=>{if(state.resize/*either-extent{*/?./*}else{*//*}either-extent*/(entries)&&state.rows===state.next)windowBand(node,state,/*fragments{*/undefined,/*}else{*//*}fragments*/true);queue();}/*}else{*/queue/*}measured*/);
     /*either-extent{*/if(row.windowEstimate)/*}else{*//*}either-extent*//*measured{*/measuredWindowExtent(state,observer,/*direct-width{*//*}else{*//*either-port{*/port===node?port:rail/*}else{*//*document-port{*/rail/*}else{*/port/*}document-port*//*}either-port*/,/*}direct-width*/signal,scrollTarget);/*}else{*//*}measured*/
@@ -132,7 +135,7 @@ function windowSlotStyle(top,slot){
   const row=/*widgets{*/windowPlaced(state.next,i,state.widget)/*}else{*/state.next[i]/*}widgets*/;
   return {tag:'div',key:'w:'+row.key,attrs:{/*widgets{*/
     ...(state.widget?{role:'none','data-window-pos':i+1}:{/*}else{*//*}widgets*//*sections{*/
-    ...(state.node.hasAttribute('data-exact-list-style')?{'data-section-pos':i+1}:{/*}else{*//*}sections*/role:'listitem','aria-posinset':i+1,'aria-setsize':state.next.length/*sections{*/})/*}else{*//*}sections*//*widgets{*/})/*}else{*//*}widgets*/,
+    ...(state.node.hasAttribute('data-exact-list-style')?{'data-section-pos':i+1/*section-gaps{*/,...(i+1===state.next.length&&{'data-section-end':''})/*}else{*//*}section-gaps*/}:{/*}else{*//*}sections*/role:'listitem','aria-posinset':i+1,'aria-setsize':state.next.length/*sections{*/})/*}else{*//*}sections*//*widgets{*/})/*}else{*//*}widgets*/,
     style:windowSlotStyle(state.offsetAt(i))},/*either-items{*/...(state.patchItems?{/*}else{*//*}either-items*//*patch-items{*/windowItem:row/*}else{*//*}patch-items*//*either-items{*/}:{/*}else{*//*}either-items*//*literal-items{*/children:[/*lazy{*/windowResolve(null,row)/*}else{*/row/*}lazy*/]/*}else{*//*}literal-items*//*either-items{*/})/*}else{*//*}either-items*/};
 }
 function windowBand(node,state/*fragments{*/,landing/*}else{*//*}fragments*//*measured{*/,placing/*}else{*//*}measured*/){
@@ -145,10 +148,16 @@ function windowBand(node,state/*fragments{*/,landing/*}else{*//*}fragments*//*me
   /*measured-end{*/state.scrolling??(state.y=port.scrollTop);if(!placing/*fragments{*/&&landing===undefined/*}else{*//*}fragments*/&&state.a){/*work{*/windowWork.endObservations=(windowWork.endObservations??0)+1;/*}else{*//*}work*/if(state.a.h!==height)state.a=null;}/*}else{*//*}measured-end*/const previous=state.rows;
   let offset=actual,changed=previous!==rows;
   /*window-kept{*/if(state.savedPixel!==undefined&&(changed||state.savedPixel!==port.scrollTop))state.savedPixel=undefined;/*}else{*//*}window-kept*/
-  const at=rowAt(actual),key=previous?.[at]?.key;
+  /*start{*/let at=rowAt(actual),paged;
+  // `reachstart` brings rows in front of the reader's, or behind one that leads the list. They
+  // move the next row too, unlike a row that changes its place. In a page whose list begins further
+  // down, the reader is at the content above it.
+  if(previous&&changed&&node._startQueue&&actual<=0&&-2*actual<height&&offsetAt(previous.length)>height)
+    for(const i of [at+1,at]){const now=state.keys.get(previous[i]?.key);if(now>i&&(state.keys.get(previous[i+1]?.key)??now+1)===now+1){at=i;paged=true;}}
+  /*}else{*/const at=rowAt(actual);/*}start*/const key=previous?.[at]?.key;
   const top=offsetAt(at);
   /*measured{*/changed=state.revise/*either-extent{*/?./*}else{*//*}either-extent*/(rows,key,actual-top,actual)||changed;/*}else{*//*}measured*/
-  if(changed&&key!==undefined&&/*either-port{*/(port===node?actual>0:actual>=0&&port.scrollTop>0)/*}else{*//*document-port{*/actual>=0&&port.scrollTop>0/*}else{*/actual>0/*}document-port*//*}either-port*/){
+  if(changed&&key!==undefined&&/*start{*/(paged||/*}else{*//*}start*//*either-port{*/(port===node?actual>0:actual>=0&&port.scrollTop>0)/*}else{*//*document-port{*/actual>=0&&port.scrollTop>0/*}else{*/actual>0/*}document-port*//*}either-port*//*start{*/)/*}else{*//*}start*/){
     /*window-kept{*/if(state.savedPixel===undefined){offset=windowOffset(state,key,offset-top)??offset;}/*}else{*//*recorded{*/offset=windowOffset(state,key,offset-top,rows)??offset;/*}else{*/const i=state.keys.get(key)??-1;
 if(i>=0)offset+=offsetAt(i)-top;/*}recorded*//*}window-kept*/
   }

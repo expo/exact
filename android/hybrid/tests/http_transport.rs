@@ -22,9 +22,7 @@ fn activity_wires_launch_workers_and_platform_exit_before_content_attachment() {
     // SplashExitTest drives frame commits, handoff and teardown.
     let activity = include_str!("../app/src/main/java/exact/android/ExactActivity.kt");
     let (before_create, create) = activity.split_once("override fun onCreate(").unwrap();
-    let (setup, _) = create
-        .split_once("setContentView(if (NATIVE_CONTROLS)")
-        .unwrap();
+    let (setup, _) = create.split_once("setContentView(").unwrap();
     let (early, _) = setup.split_once("themeState.initFrom(").unwrap();
     let (_, loading) = early
         .split_once("preloadCache.startExlsPreload(")
@@ -50,6 +48,7 @@ fn activity_wires_launch_workers_and_platform_exit_before_content_attachment() {
     assert!(before_create
         .contains("window.setBackgroundDrawable(null)\n            canvasView.becomeGround()"));
     assert!(!create.contains("window.setBackgroundDrawable(null)"));
+    assert!(activity.contains("window.keepBarIcons { super.onWindowAttributesChanged(params) }"));
 }
 
 #[test]
@@ -137,7 +136,7 @@ fn android_http_settlement_redaction_and_handle_registration_contracts_hold() {
         .find("active.put(id, slot)")
         .expect("HttpTransport.kt must publish ActiveEntry before execute");
     let exec_pos = transport
-        .find("backend().executeWithin(limitMs, method, url, headers, body, maxBytes, priority)")
+        .find("backend().executeWithin(limitMs, method, url, headers, body, maxBytes, priority, withdrawn)")
         .expect("HttpTransport.kt must call its backend with the source's limit");
     assert!(
         put_pos < exec_pos,

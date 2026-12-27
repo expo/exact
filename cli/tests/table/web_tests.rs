@@ -1,5 +1,7 @@
 use super::{examples, run, Scratch};
 
+#[path = "web_tests/function_requests.rs"]
+mod function_requests;
 #[path = "web_tests/gestures.rs"]
 mod gestures;
 #[path = "web_tests/replies.rs"]
@@ -41,7 +43,8 @@ fn fullscreen_commands_and_changes_name_their_supported_hosts() {
             out.findings
         );
         for name in ["requestFullscreen", "exitFullscreen", "fullscreenchange"] {
-            let supported = host == "web" || host == "macos" && name == "exitFullscreen";
+            let window = matches!(host, "linux" | "macos") && name == "exitFullscreen";
+            let supported = host == "web" || window;
             let refusal = out.findings.iter().find(|f| f.message.contains(name));
             assert_eq!(
                 refusal.is_none(),
@@ -57,7 +60,44 @@ fn fullscreen_commands_and_changes_name_their_supported_hosts() {
 }
 
 #[test]
-fn the_page_and_the_mac_window_take_the_full_screen() {
+fn only_ios_says_which_element_voiceover_is_on() {
+    let app = br#"component App:
+  state held = false
+  action visit(within: bool):
+    held = within
+  view:
+    column:
+      row role="group" aria-label="Pages" accessibilityfocuschange=visit:
+        button "Previous" press=visit(false)
+      text (held ? "Shown" : "Hidden")
+"#;
+    let files: super::Files = &[
+        ("app.contract", app),
+        (
+            "app.json",
+            br#"{"app":{"id":"org.example.reader","name":"Reader"}}"#,
+        ),
+    ];
+    for host in ["ios", "android", "linux", "windows", "macos", "web"] {
+        let (out, _) = run(&format!("exact check {host}"), files);
+        assert_eq!(
+            out.exit_code == 0,
+            host == "ios",
+            "{host}: {:?}",
+            out.findings
+        );
+        let remedy = out.findings.iter().any(|f| {
+            let hint = f.expected.as_deref().unwrap_or_default();
+            let diagnostic = format!("{} {hint}", f.message).to_lowercase();
+            diagnostic.contains("accessibilityfocuschange")
+                && diagnostic.contains("keep the controls on screen")
+        });
+        assert_eq!(remedy, host != "ios", "{host}: {:?}", out.findings);
+    }
+}
+
+#[test]
+fn the_page_and_the_desktop_window_take_the_full_screen() {
     let app = br#"type Window = { fullscreen: bool }
 component App:
   resource view = exactViewport() as shape Window
@@ -78,15 +118,12 @@ component App:
     ];
     for host in ["ios", "android", "linux", "windows", "macos", "web"] {
         let (out, _) = run(&format!("exact check {host}"), files);
-        let supported = matches!(host, "macos" | "web");
+        let supported = !matches!(host, "ios" | "android");
         assert_eq!(out.exit_code == 0, supported, "{host}: {:?}", out.findings);
-        let words = match host {
-            "windows" => "Windows does not run the command",
-            _ => "Only the web and macOS can show",
-        };
         for name in ["requestFullscreen", "exitFullscreen"] {
             let mut messages = out.findings.iter().map(|f| &f.message);
-            let refused = messages.any(|m| m.contains(name) && m.contains(words));
+            let refused = messages
+                .any(|m| m.contains(name) && m.contains("Only the web, macOS, Linux and Windows"));
             assert_eq!(refused, !supported, "{host}: {name} {:?}", out.findings);
         }
     }
@@ -156,8 +193,10 @@ fn burst_needs_the_hostless_reply_schedule() {
             .iter()
             .find(|f| f.message.contains("`burst`"))
             .unwrap_or_else(|| panic!("{command}: {out:?}"));
-        assert!(refusal.message.contains("exact test"), "{refusal:?}");
-        assert!(refusal.message.contains("macOS or Linux"), "{refusal:?}");
+        assert!(
+            refusal.message.contains("run `exact test` without a host."),
+            "{refusal:?}"
+        );
         assert_eq!(refusal.range.as_ref().unwrap().line, 2);
     }
 }
@@ -233,22 +272,31 @@ component Card:
       button "Go" press=go testId="go"
 {}
 test "no previous entry"
+  at "/detail"
   expect text "badge" == "Hello"
   back
+  expect text "title" == "home"
 "#,
         tests.opening
     );
-    let (out, _) = run(
-        "exact test web components/Card.contract",
-        &[
-            ("app.contract", b"broken"),
-            ("components/Card.contract", file.as_bytes()),
-            (
-                "shared/Badge.contract",
-                b"component Badge:\n  view:\n    text \"Hello\" testId=\"badge\"\n",
-            ),
-        ],
+    let files = [
+        ("app.contract", b"broken".as_slice()),
+        ("components/Card.contract", file.as_bytes()),
+        (
+            "shared/Badge.contract",
+            b"component Badge:\n  view:\n    text \"Hello\" testId=\"badge\"\n",
+        ),
+    ];
+    // A parent route on the hostless stack need not be a browser history entry.
+    let (hostless, _) = run("exact test components/Card.contract", &files);
+    let direct = &hostless.result["tests"][2];
+    assert_eq!(
+        direct["inputs"],
+        serde_json::json!(["open /detail", "back"])
     );
+    assert_eq!(direct["failures"], serde_json::json!([]));
+    assert!(direct.get("unknown").is_none(), "{direct}");
+    let (out, _) = run("exact test web components/Card.contract", &files);
     let rows = &out.result["tests"];
     assert_eq!(out.exit_code, 1, "{out:?}");
     assert_eq!(out.findings.len(), 1, "{out:?}");
@@ -257,7 +305,7 @@ test "no previous entry"
         serde_json::json!(["open /", "type search", "press go", "back"])
     );
     assert_eq!(rows[1]["inputs"], serde_json::json!(["open /other"]));
-    assert_eq!(rows[2]["inputs"], serde_json::json!(["open /"]));
+    assert_eq!(rows[2]["inputs"], serde_json::json!(["open /detail"]));
     assert!(rows[2]["failures"][0]
         .as_str()
         .unwrap()
@@ -369,16 +417,28 @@ fn wrong_lines(suite: &str) -> Vec<(&'static str, usize)> {
 /// Both commands report the lines marked `// wrong`, and no others. Returns their messages. A
 /// warning about a reply that the app cannot use names no line.
 fn only_the_wrong_lines_fail(manifest: &str, app: &str, module: &str, suite: &str) -> Vec<String> {
-    let files: super::Files = &[
+    let mut files = vec![
         ("app.json", manifest.as_bytes()),
         ("app.contract", app.as_bytes()),
         ("app.ts", module.as_bytes()),
         ("app.test.contract", suite.as_bytes()),
     ];
+    if manifest.contains("local/item-code") {
+        files.extend([
+            (
+                "modules/item-code/module.contract",
+                &include_bytes!("../../../apps/shop/modules/item-code/module.contract")[..],
+            ),
+            (
+                "modules/item-code/web/index.mjs",
+                &include_bytes!("../../../apps/shop/modules/item-code/web/index.mjs")[..],
+            ),
+        ]);
+    }
     let wrong = wrong_lines(suite);
     let mut messages = Vec::new();
     for command in ["exact test", "exact test web"] {
-        let (out, _) = run(command, files);
+        let (out, _) = run(command, &files);
         let lines: Vec<_> = (out.findings.iter())
             .filter(|f| f.severity == exact_diag::Severity::Error)
             .map(|f| (f.id.as_str(), f.range.as_ref().unwrap().line))
@@ -798,6 +858,51 @@ test "light":
     assert_eq!(out.findings.len(), 1, "{out:?}");
     assert_eq!(out.findings[0].range.as_ref().unwrap().line, 17);
     assert!(out.findings[0].message.contains("crop pixel"), "{out:?}");
+}
+
+#[test]
+#[ignore = "launches a browser"]
+fn a_web_test_opens_for_a_finger_or_a_mouse() {
+    let app = br#"type Screen = { pointer: enum<"fine","coarse","none">, hover: string }
+component App:
+  resource screen = exactViewport() as shape Screen
+  state taps = 0
+  action press:
+    taps = taps + 1
+  view:
+    column:
+      text `${screen.pointer} ${screen.hover}` testId="screen"
+      button `Taps ${taps}` press=press height=(screen.pointer == "coarse" ? 48 : 20) testId="go"
+"#;
+    let suite = r#"test "finger":
+  prefer pointer coarse
+  expect text "screen" == "coarse none"
+  expect layout "go" height == 48
+  tap "go"
+  reload
+  tap "go"
+  expect text "go" == "Taps 1"
+  expect text "screen" == "coarse none"
+  expect text "screen" == "fine hover" // wrong
+test "mouse":
+  prefer pointer fine
+  expect text "screen" == "fine hover"
+  expect layout "go" height == 20
+  expect layout "go" height == 48 // wrong
+test "no preference":
+  expect text "screen" == "fine hover"
+  expect text "screen" == "coarse none" // wrong
+"#;
+    let files: super::Files = &[
+        ("app.json", MANIFEST.as_bytes()),
+        ("app.contract", app),
+        ("app.test.contract", suite.as_bytes()),
+    ];
+    let (out, _) = run("exact test web", files);
+    let lines: Vec<_> = (out.findings.iter())
+        .map(|f| (f.id.as_str(), f.range.as_ref().unwrap().line))
+        .collect();
+    assert_eq!(lines, wrong_lines(suite), "{:#?}", out.findings);
 }
 
 #[test]
@@ -1267,7 +1372,7 @@ fn widget_attributes_are_checked_by_host_and_named_in_refusals() {
       button "On" role="checkbox" aria-readonly=true
       button "Choice" role="radio" aria-setsize=-1 aria-posinset=2 aria-roledescription="dial"
 "#;
-    for host in ["web", "ios", "macos", "android"] {
+    for host in ["web", "ios", "macos", "android", "linux"] {
         let out = check(host, app);
         assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
@@ -1284,17 +1389,14 @@ fn widget_attributes_are_checked_by_host_and_named_in_refusals() {
     ] {
         let attr = format!("aria-{name}");
         let source = format!("component App:\n  view:\n    box role=\"{role}\" aria-label=\"Probe\" {attr}={value}\n");
-        for host in ["linux", "windows"] {
-            let out = check(host, source.as_bytes());
-            assert_ne!(out.exit_code, 0, "{host} accepted {attr}");
-            assert!(
-                out.findings
-                    .iter()
-                    .any(|f| f.message.contains(&attr) && f.message.contains("Remove")),
-                "{host}: {:?}",
-                out.findings
-            );
-        }
+        let out = check("windows", source.as_bytes());
+        assert_ne!(out.exit_code, 0, "windows accepted {attr}");
+        let mut messages = out.findings.iter().map(|f| &f.message);
+        assert!(
+            messages.any(|m| m.contains(&attr) && m.contains("Remove")),
+            "{:?}",
+            out.findings
+        );
     }
 }
 

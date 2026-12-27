@@ -802,6 +802,7 @@ dependencies = [
  "oxc_ast",
  "oxc_ast_visit",
  "oxc_parser",
+ "oxc_semantic",
  "oxc_span",
  "png",
  "regex",
@@ -811,6 +812,7 @@ dependencies = [
  "sha2 0.10.9",
  "syn 2.0.119",
  "toml",
+ "url",
 ]
 
 [[package]]
@@ -1479,6 +1481,8 @@ version = "0.1.0"
 dependencies = [
  "contract",
  "exact-operation",
+ "getrandom 0.4.4",
+ "httparse",
  "rustix",
  "serde",
  "serde_json",
@@ -1489,6 +1493,7 @@ dependencies = [
 name = "exact-android"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "contract",
  "contract-types",
  "exact-core",
@@ -1500,6 +1505,7 @@ dependencies = [
  "exact-core-plan",
  "exact-engine-api",
  "exact-js-api",
+ "exact-js-ibex",
  "exact-js-ibex-compile",
  "exact-layout",
  "exact-loader",
@@ -1511,6 +1517,7 @@ dependencies = [
  "exact-route",
  "exact-scene",
  "exact-schema",
+ "exact-stdlib",
  "exact-svg-parse",
  "exact-text-android",
  "exact-vector",
@@ -1606,10 +1613,12 @@ dependencies = [
  "exact-module-schema",
  "exact-native-cache",
  "exact-origin-state",
+ "exact-pkg-clipboard",
  "exact-pkg-contacts",
  "exact-pkg-device",
  "exact-pkg-in-app-browser",
  "exact-pkg-local-auth",
+ "exact-pkg-local-network",
  "exact-pkg-location",
  "exact-pkg-media",
  "exact-pkg-notifications",
@@ -1641,6 +1650,7 @@ dependencies = [
  "exact-auth-door",
  "exact-auth-oauth",
  "exact-auth-test-idp",
+ "exact-core-engine",
  "exact-engine-api",
  "exact-js-ibex",
  "exact-js-ibex-compile",
@@ -1661,6 +1671,7 @@ dependencies = [
 name = "exact-apple-auth"
 version = "0.1.0"
 dependencies = [
+ "exact-apple-keychain",
  "exact-auth-oauth",
  "exact-auth-test-idp",
  "exact-secrets",
@@ -1755,6 +1766,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-apple-keychain"
+version = "0.1.0"
+dependencies = [
+ "exact-grants",
+ "libc",
+ "tempfile",
+]
+
+[[package]]
 name = "exact-apple-origin"
 version = "0.1.0"
 dependencies = [
@@ -1783,6 +1803,7 @@ dependencies = [
  "contract",
  "core-foundation",
  "core-foundation-sys",
+ "exact-apple-keychain",
  "exact-canvas",
  "exact-core",
  "exact-core-engine",
@@ -1870,6 +1891,7 @@ dependencies = [
 name = "exact-apple-tool"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "contract",
  "contract-types",
  "exact-apple-images",
@@ -1910,10 +1932,12 @@ dependencies = [
  "exact-pkg-device",
  "exact-pkg-in-app-browser",
  "exact-pkg-local-auth",
+ "exact-pkg-local-network",
  "exact-pkg-location",
  "exact-pkg-media",
  "exact-pkg-notifications",
  "exact-pkg-passkeys",
+ "exact-pkg-webview",
  "exact-plan",
  "exact-scene",
  "exact-scene-images",
@@ -1933,6 +1957,7 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
+ "sha1",
  "sha2 0.10.9",
  "tempfile",
  "toml",
@@ -1972,13 +1997,16 @@ dependencies = [
  "exact-auth-test-idp",
  "exact-collection-api",
  "exact-collection-door",
+ "exact-core-engine",
  "exact-data-seam",
  "exact-engine-api",
  "exact-engine-origin",
+ "exact-origin-home",
  "exact-origin-start",
  "exact-origin-state",
  "exact-partition-writer",
  "exact-plan",
+ "exact-plan-observe",
  "exact-secrets",
  "exact-store-api",
  "exact-store-file-host",
@@ -2026,6 +2054,28 @@ name = "exact-builtins-parity"
 version = "0.1.0"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "exact-canonical"
+version = "0.1.0"
+dependencies = [
+ "exact-canonical-text",
+ "exact-gpu-device",
+ "exact-layout",
+ "exact-painted",
+ "exact-scene",
+]
+
+[[package]]
+name = "exact-canonical-text"
+version = "0.1.0"
+dependencies = [
+ "exact-layout",
+ "exact-text",
+ "exact-text-tables",
+ "harfrust",
+ "skrifa",
 ]
 
 [[package]]
@@ -2081,6 +2131,8 @@ dependencies = [
  "exact-engine-carrier",
  "exact-filesystem",
  "exact-governs",
+ "exact-grants",
+ "exact-js-ibex-compile",
  "exact-js-ts-build",
  "exact-linux-api",
  "exact-location",
@@ -2088,6 +2140,7 @@ dependencies = [
  "exact-module-schema",
  "exact-native-cache",
  "exact-op",
+ "exact-pkg-clipboard",
  "exact-pkg-notifications",
  "exact-plan",
  "exact-schema",
@@ -2241,6 +2294,7 @@ dependencies = [
  "contract-difftest",
  "exact-apple-session",
  "exact-canvas",
+ "exact-color",
  "exact-core",
  "exact-core-eval",
  "exact-core-fetch",
@@ -2345,6 +2399,7 @@ name = "exact-core-link"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-color",
  "exact-core",
  "exact-core-eval",
  "exact-core-fetch",
@@ -2365,6 +2420,7 @@ name = "exact-core-plan"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-color",
  "exact-core",
  "exact-core-data",
  "exact-core-eval",
@@ -2382,6 +2438,7 @@ dependencies = [
  "exact-scroll-placement",
  "libm",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -2414,6 +2471,7 @@ dependencies = [
  "exact-js-value",
  "exact-num",
  "exact-plan",
+ "exact-schema",
  "serde_json",
 ]
 
@@ -2849,6 +2907,7 @@ dependencies = [
  "base64",
  "exact-data-crypto",
  "exact-engine-api",
+ "exact-fs",
  "exact-grants",
  "exact-js-api",
  "exact-js-ibex-compile",
@@ -3188,11 +3247,14 @@ dependencies = [
  "image",
  "libloading",
  "memmap2",
+ "pango",
  "pangocairo",
  "png",
  "qrcodegen",
  "ring",
  "rustix",
+ "rustls",
+ "rustls-platform-verifier",
  "scraper",
  "serde_json",
  "sha2 0.10.9",
@@ -3299,6 +3361,7 @@ dependencies = [
 name = "exact-macos"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "contract",
  "contract-types",
  "exact-apple-stamp",
@@ -3327,6 +3390,7 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
+ "sha1",
  "sha2 0.10.9",
  "tempfile",
 ]
@@ -3392,6 +3456,7 @@ dependencies = [
  "exact-pkg-in-app-browser",
  "exact-pkg-keyboard",
  "exact-pkg-local-auth",
+ "exact-pkg-local-network",
  "exact-pkg-local-server",
  "exact-pkg-location",
  "exact-pkg-maps",
@@ -3422,6 +3487,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "tempfile",
  "toml",
 ]
 
@@ -3464,6 +3530,30 @@ version = "0.1.0"
 dependencies = [
  "serde_json",
  "sha2 0.10.9",
+]
+
+[[package]]
+name = "exact-origin-home"
+version = "0.1.0"
+dependencies = [
+ "contract",
+ "contract-analyze",
+ "contract-lower",
+ "contract-syntax",
+ "contract-types",
+ "exact-collection-api",
+ "exact-collection-door",
+ "exact-core-engine",
+ "exact-engine-api",
+ "exact-engine-origin",
+ "exact-origin-start",
+ "exact-origin-state",
+ "exact-partition-writer",
+ "exact-plan",
+ "exact-store-api",
+ "exact-store-file-host",
+ "exact-store-memory",
+ "tempfile",
 ]
 
 [[package]]
@@ -3635,6 +3725,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-pkg-local-network"
+version = "0.1.0"
+dependencies = [
+ "exact-module-schema",
+]
+
+[[package]]
 name = "exact-pkg-local-server"
 version = "0.1.0"
 dependencies = [
@@ -3784,6 +3881,7 @@ dependencies = [
 name = "exact-plan-kernel-helpers"
 version = "0.1.0"
 dependencies = [
+ "exact-color",
  "exact-core-eval",
  "exact-core-plan",
  "exact-data-seam",
@@ -4127,6 +4225,7 @@ dependencies = [
  "contract-types",
  "cssparser 0.37.0",
  "exact-canvas",
+ "exact-color",
  "exact-core-engine",
  "exact-core-eval",
  "exact-core-link",
@@ -4187,6 +4286,8 @@ version = "0.1.0"
 dependencies = [
  "exact-num",
  "exact-text-tables",
+ "icu_normalizer",
+ "icu_properties",
  "libm",
 ]
 
@@ -4404,6 +4505,7 @@ dependencies = [
  "rustix",
  "signal-hook",
  "smol_str",
+ "tempfile",
  "unicode-segmentation",
  "unicode-width",
  "vt100",
@@ -4537,13 +4639,16 @@ name = "exact-vector"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-color",
  "exact-core-engine",
  "exact-engine-api",
  "exact-kernel-style",
+ "exact-motion",
  "exact-plan",
  "exact-svg-parse",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -4666,6 +4771,7 @@ dependencies = [
 name = "exact-windows-app"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "contract",
  "exact-core-plan",
  "exact-grants",
@@ -4676,11 +4782,13 @@ dependencies = [
  "exact-module-schema",
  "exact-plan",
  "exact-plan-observe",
+ "exact-scene",
  "exact-windows",
  "exact-windows-api",
  "exact-windows-editor",
  "image",
  "png",
+ "ring",
  "rustls",
  "serde_json",
  "sha2 0.10.9",
@@ -4925,6 +5033,15 @@ name = "foldhash"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
+
+[[package]]
+name = "font-types"
+version = "0.12.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "835ae9d781464a79026cde387f9cbc650c9a4909d7cf7e658b127e3c35d2f35d"
+dependencies = [
+ "bytemuck",
+]
 
 [[package]]
 name = "form_urlencoded"
@@ -5502,6 +5619,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "harfrust"
+version = "0.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c03d949a14aa089bbb282f7dd76a498a7f684428e4257202efc119ec010376f9"
+dependencies = [
+ "bitflags",
+ "bytemuck",
+ "read-fonts",
+ "smallvec",
+]
+
+[[package]]
 name = "harness-terminal"
 version = "0.1.0"
 dependencies = [
@@ -5734,7 +5863,7 @@ dependencies = [
 [[package]]
 name = "ibex-aot"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#6ec405564831a137c435e6d8df63a001670b1779"
+source = "git+https://github.com/expo/ibex3?branch=main#55369f759d8bc2aea1dc6d1f26574625e1cd25c8"
 dependencies = [
  "ibex-bc",
  "ibex-value",
@@ -5745,7 +5874,7 @@ dependencies = [
 [[package]]
 name = "ibex-bc"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#6ec405564831a137c435e6d8df63a001670b1779"
+source = "git+https://github.com/expo/ibex3?branch=main#55369f759d8bc2aea1dc6d1f26574625e1cd25c8"
 dependencies = [
  "cc",
  "ibex-value",
@@ -5754,7 +5883,7 @@ dependencies = [
 [[package]]
 name = "ibex-compile"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#6ec405564831a137c435e6d8df63a001670b1779"
+source = "git+https://github.com/expo/ibex3?branch=main#55369f759d8bc2aea1dc6d1f26574625e1cd25c8"
 dependencies = [
  "ibex-bc",
  "ibex-value",
@@ -5772,7 +5901,7 @@ dependencies = [
 [[package]]
 name = "ibex-heap"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#6ec405564831a137c435e6d8df63a001670b1779"
+source = "git+https://github.com/expo/ibex3?branch=main#55369f759d8bc2aea1dc6d1f26574625e1cd25c8"
 dependencies = [
  "ibex-value",
  "libc",
@@ -5782,7 +5911,7 @@ dependencies = [
 [[package]]
 name = "ibex-inspect"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#6ec405564831a137c435e6d8df63a001670b1779"
+source = "git+https://github.com/expo/ibex3?branch=main#55369f759d8bc2aea1dc6d1f26574625e1cd25c8"
 dependencies = [
  "ibex-heap",
  "ibex-value",
@@ -5792,7 +5921,7 @@ dependencies = [
 [[package]]
 name = "ibex-seam"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#6ec405564831a137c435e6d8df63a001670b1779"
+source = "git+https://github.com/expo/ibex3?branch=main#55369f759d8bc2aea1dc6d1f26574625e1cd25c8"
 dependencies = [
  "cc",
  "ibex-heap",
@@ -5803,7 +5932,7 @@ dependencies = [
 [[package]]
 name = "ibex-standalone"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#6ec405564831a137c435e6d8df63a001670b1779"
+source = "git+https://github.com/expo/ibex3?branch=main#55369f759d8bc2aea1dc6d1f26574625e1cd25c8"
 dependencies = [
  "aes",
  "aws-lc-rs",
@@ -5881,7 +6010,7 @@ dependencies = [
 [[package]]
 name = "ibex-ts"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#6ec405564831a137c435e6d8df63a001670b1779"
+source = "git+https://github.com/expo/ibex3?branch=main#55369f759d8bc2aea1dc6d1f26574625e1cd25c8"
 dependencies = [
  "ibex-compile",
  "oxc_allocator",
@@ -5894,12 +6023,12 @@ dependencies = [
 [[package]]
 name = "ibex-value"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#6ec405564831a137c435e6d8df63a001670b1779"
+source = "git+https://github.com/expo/ibex3?branch=main#55369f759d8bc2aea1dc6d1f26574625e1cd25c8"
 
 [[package]]
 name = "ibex-vm"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#6ec405564831a137c435e6d8df63a001670b1779"
+source = "git+https://github.com/expo/ibex3?branch=main#55369f759d8bc2aea1dc6d1f26574625e1cd25c8"
 dependencies = [
  "cc",
  "getrandom 0.3.4",
@@ -5914,7 +6043,7 @@ dependencies = [
 [[package]]
 name = "ibex-web-core"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#6ec405564831a137c435e6d8df63a001670b1779"
+source = "git+https://github.com/expo/ibex3?branch=main#55369f759d8bc2aea1dc6d1f26574625e1cd25c8"
 dependencies = [
  "aes",
  "encoding_rs",
@@ -5936,7 +6065,7 @@ dependencies = [
 [[package]]
 name = "ibex-web-data"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#6ec405564831a137c435e6d8df63a001670b1779"
+source = "git+https://github.com/expo/ibex3?branch=main#55369f759d8bc2aea1dc6d1f26574625e1cd25c8"
 
 [[package]]
 name = "icu_calendar"
@@ -7887,6 +8016,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20675572f6f24e9e76ef639bc5552774ed45f1c30e2951e1e99c59888861c539"
 
 [[package]]
+name = "read-fonts"
+version = "0.41.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "046a7d674daf459825b32f5062056d6882db0d2f5a479fbd76ccfc870ac18709"
+dependencies = [
+ "bytemuck",
+ "font-types",
+ "once_cell",
+]
+
+[[package]]
 name = "redox_syscall"
 version = "0.5.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8464,6 +8604,16 @@ name = "siphasher"
 version = "1.0.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "33f4fe9184a62d842c9ef383018f3306d8ba224fd9d836f56d7288308847c256"
+
+[[package]]
+name = "skrifa"
+version = "0.44.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "819ab7d62b1d3e72d9d9dea5650bac30424f9111364bb94928dbf5ecad1baa68"
+dependencies = [
+ "bytemuck",
+ "read-fonts",
+]
 
 [[package]]
 name = "slab"

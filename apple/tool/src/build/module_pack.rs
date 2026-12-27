@@ -1,7 +1,7 @@
 //! Relocatable, app-independent Swift and core objects for local module development.
 use super::*;
 use exact_apple_stamp::host_manifest::{sha256_hex, HostPackManifest};
-use std::cell::RefCell;
+use std::{cell::RefCell, collections::BTreeSet, ffi::OsStr};
 
 const FILES: &[&str] = &[
     "ExactHost.o",
@@ -43,20 +43,20 @@ impl Index {
     }
 }
 
-pub(super) fn pack(out: &Path, manifest: &HostPackManifest, simulator: bool) -> Result<()> {
+pub(super) fn pack(out: &Path, host: &HostPackManifest, sim: bool, quick: bool) -> Result<()> {
     let dir = out.join("apple/modules");
     // Exercise both directions of the registration ABI. The sample's providers,
     // registration, resources and plan are never part of the published kit.
     build_at(
-        Options::release(simulator),
+        Options::release(sim),
         ("module-host", &root().join("apps/frame/app.contract")),
         true,
         false,
         None,
-        BuildAction::ModuleHost(&dir),
+        BuildAction::ModuleHost(&dir, quick),
         None,
     )?;
-    let index = Index::read(&dir, manifest)?;
+    let index = Index::read(&dir, host)?;
     fs::write(dir.join("index.json"), serde_json::to_vec_pretty(&index)?)?;
     Ok(())
 }
@@ -110,6 +110,19 @@ fn checked_dir(root: &Path, host: &HostPackManifest) -> Result<(PathBuf, Index)>
     Ok((dir, expected))
 }
 
+/// Whether every file of a pack is the one that its index and manifest name.
+pub(super) fn verify(root: &Path) -> Result<()> {
+    let path = root.join(exact_apple_stamp::host_manifest::HOST_MANIFEST_REL_PATH);
+    let manifest: HostPackManifest = serde_json::from_slice(&fs::read(path)?)?;
+    checked_dir(root, &manifest)?;
+    for host in &manifest.hosts {
+        let executable = root.join(&host.bundle_dir).join(&host.executable_name);
+        reject_if!(sha256_hex(&fs::read(executable)?) != host.executable_sha256 =>
+            "the executable of the module SDK's host has changed");
+    }
+    Ok(())
+}
+
 type Inputs = Vec<(String, String)>;
 
 fn changed_input<'a>(old: &'a Inputs, new: &'a Inputs) -> Option<&'a str> {
@@ -118,11 +131,49 @@ fn changed_input<'a>(old: &'a Inputs, new: &'a Inputs) -> Option<&'a str> {
     longer.get(common).map(|(name, _)| name.as_str())
 }
 
-/// A single pre-signing executable, private to one interactive launcher.
+/// The files of each resource bundle that a Swift package added to the app, by path. The others
+/// are the providers' `own`.
+fn package_resources(app: &Path, own: &BTreeSet<&OsStr>) -> Result<BTreeMap<PathBuf, Vec<u8>>> {
+    let mut files = BTreeMap::new();
+    let mut pending = vec![app.to_owned()];
+    while let Some(dir) = pending.pop() {
+        for entry in fs::read_dir(&dir)? {
+            let path = entry?.path();
+            let own = path.file_name().is_some_and(|name| own.contains(name));
+            if dir == app && (own || path.extension().is_none_or(|e| e != "bundle")) {
+                continue;
+            }
+            if path.is_dir() {
+                pending.push(path);
+            } else {
+                let name = path.strip_prefix(app).map_err(|e| e.to_string())?;
+                files.insert(name.to_owned(), fs::read(&path)?);
+            }
+        }
+    }
+    Ok(files)
+}
+
+/// The digest of a provider also covers its resources, which the link does not read.
+/// `simulator_inputs` has every other file of it.
+fn receipt_key(receipt: &[u8]) -> Result<String> {
+    let mut receipt: serde_json::Value = serde_json::from_slice(receipt)?;
+    receipt["implementations"].take();
+    Ok(sha256_hex(receipt.to_string().as_bytes()))
+}
+
+/// What one link wrote to the app before signing.
+struct Linked {
+    inputs: Inputs,
+    executable: Vec<u8>,
+    resources: BTreeMap<PathBuf, Vec<u8>>,
+}
+
+/// A single link, private to one interactive launcher.
 /// The launcher fixes the compiler options and environment for the run.
 #[derive(Default)]
 pub struct SimulatorLink {
-    previous: RefCell<Option<(Inputs, Vec<u8>)>>,
+    previous: RefCell<Option<Linked>>,
 }
 
 impl SimulatorLink {
@@ -130,18 +181,24 @@ impl SimulatorLink {
         link_app(input, Some(self)).map_err(|e| StampError::new("stamp.module-link", e.to_string()))
     }
 
-    fn restore(&self, inputs: &Inputs, executable: &Path) -> Result<bool> {
+    fn restore(&self, inputs: &Inputs, bundle: &Path, name: &str) -> Result<bool> {
         let previous = self.previous.borrow();
-        let Some((old, bytes)) = previous.as_ref() else {
+        let Some(old) = previous.as_ref() else {
             eprintln!("exact dev (iOS): linking Swift modules without a cached executable");
             return Ok(false);
         };
-        if let Some(name) = changed_input(old, inputs) {
+        if let Some(name) = changed_input(&old.inputs, inputs) {
             eprintln!("exact dev (iOS): relinking because {name} changed");
             return Ok(false);
         }
-        exact_apple_stamp::fs_confined::write_file_mode(executable, bytes, true)
-            .map_err(|e| e.to_string())?;
+        let write = |path: &Path, bytes: &[u8], executable| {
+            exact_apple_stamp::fs_confined::write_file_mode(&bundle.join(path), bytes, executable)
+                .map_err(|e| e.to_string())
+        };
+        write(Path::new(name), &old.executable, true)?;
+        for (path, bytes) in &old.resources {
+            write(path, bytes, false)?;
+        }
         eprintln!("exact dev (iOS): reusing the linked simulator executable");
         Ok(true)
     }
@@ -242,7 +299,11 @@ fn link_app(input: LinkInput<'_>, reuse: Option<&SimulatorLink>) -> Result<()> {
     let reuse = reuse.filter(|_| simulator);
     let mut pending = None;
     if let Some(cache) = reuse {
-        if let Some(mut inputs) = packages.simulator_inputs(app, &work)? {
+        let inputs = packages.simulator_inputs(app, &work)?;
+        if let Err(why) = &inputs {
+            eprintln!("exact dev (iOS): linking Swift modules for each save because {why}");
+        }
+        if let Ok(mut inputs) = inputs {
             let query = |args: &[&str]| {
                 let mut command = strings(&["--sdk", sdk_name]);
                 command.extend(strings(args));
@@ -255,7 +316,7 @@ fn link_app(input: LinkInput<'_>, reuse: Option<&SimulatorLink>) -> Result<()> {
                 ("simulator entitlements".into(), entitlements.plist(true)),
                 (
                     "module receipt".into(),
-                    sha256_hex(packages.receipt.as_ref().unwrap()),
+                    receipt_key(packages.receipt.as_ref().unwrap())?,
                 ),
                 (
                     "module SDK".into(),
@@ -271,14 +332,13 @@ fn link_app(input: LinkInput<'_>, reuse: Option<&SimulatorLink>) -> Result<()> {
                 ),
                 ("linker".into(), sha256_hex(&fs::read(linker)?)),
             ]);
-            if cache.restore(&inputs, &executable)? {
+            if cache.restore(&inputs, bundle, &plist.executable_name)? {
+                packages.copy_bundles(bundle)?;
                 packages.write_receipt(&ctx)?;
                 fs::remove_dir_all(&work)?;
                 return Ok(());
             }
             pending = Some(inputs);
-        } else {
-            eprintln!("exact dev (iOS): relinking Swift modules with external inputs");
         }
     }
     let mut args = strings(&[
@@ -314,7 +374,11 @@ fn link_app(input: LinkInput<'_>, reuse: Option<&SimulatorLink>) -> Result<()> {
     fs::remove_dir_all(&work)?;
     if let Some(cache) = reuse {
         cache.previous.replace(match pending {
-            Some(inputs) => Some((inputs, fs::read(executable)?)),
+            Some(inputs) => Some(Linked {
+                inputs,
+                executable: fs::read(executable)?,
+                resources: package_resources(bundle, &packages.bundle_names())?,
+            }),
             None => None,
         });
     }
@@ -421,7 +485,7 @@ pub(super) fn compile_icon(
     Ok(())
 }
 
-fn icon_args(sdk_name: &str, minimum_os: &str, families: &[u8]) -> Vec<String> {
+pub(super) fn icon_args(sdk_name: &str, minimum_os: &str, families: &[u8]) -> Vec<String> {
     let mut args = strings(&[
         "actool",
         "--compress-pngs",

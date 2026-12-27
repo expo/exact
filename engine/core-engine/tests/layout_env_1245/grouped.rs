@@ -8,7 +8,7 @@ pub(super) fn uikit(plan: &Plan, inputs: exact_core_engine::HostInputs) -> CoreE
     with_row_inset(plan, inputs, 20.)
 }
 
-fn with_row_inset(
+pub(super) fn with_row_inset(
     plan: &Plan,
     mut inputs: exact_core_engine::HostInputs,
     inset: f32,
@@ -1056,11 +1056,21 @@ component App:
 
 #[path = "grouped/card_inset.rs"]
 mod card_inset;
+#[path = "grouped/footers.rs"]
+mod footers;
 #[path = "grouped/labels.rs"]
 mod labels;
+#[path = "grouped/looks.rs"]
+mod looks;
+#[path = "grouped/optional_footer.rs"]
+mod optional_footer;
+#[path = "grouped/readable.rs"]
+mod readable;
 #[path = "grouped/route_scroll.rs"]
 mod route_scroll;
 #[path = "grouped/system.rs"]
 mod system;
+#[path = "grouped/titles.rs"]
+mod titles;
 #[path = "grouped/windowed.rs"]
 mod windowed;

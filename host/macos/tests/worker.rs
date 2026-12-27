@@ -60,12 +60,13 @@ fn layout_pan_selects_captured_input_without_pointer_handlers() {
 }
 
 #[test]
-fn a_neutral_value_and_a_stepper_link_only_where_used() {
+fn a_neutral_value_a_stepper_and_a_spoken_text_link_only_where_used() {
     let config = MacosAppConfig::defaults_for("Cards");
-    for (attrs, neutral, stepper) in [
-        ("", false, false),
-        ("-exact-neutral-value=50", true, false),
-        ("appearance=\"-exact-stepper\"", false, true),
+    for (attrs, neutral, stepper, spoken) in [
+        ("", false, false, false),
+        ("-exact-neutral-value=50", true, false, false),
+        ("appearance=\"-exact-stepper\"", false, true, false),
+        ("aria-valuetext=\"Half\"", false, false, true),
     ] {
         let plan = contract::compile(&format!(
             "component App:\n  view:\n    input type=\"range\" {attrs} aria-label=\"Cards\"\n"
@@ -75,6 +76,24 @@ fn a_neutral_value_and_a_stepper_link_only_where_used() {
         let (_, swift) = emit_links(&selected);
         assert_eq!(swift.contains("slider.neutralValue = "), neutral, "{attrs}");
         assert_eq!(swift.contains("class SceneStepperView"), stepper, "{attrs}");
+        let speaks = swift.contains("cell.setAccessibilityValueDescription(");
+        assert_eq!(speaks, spoken, "{attrs}");
+        assert_eq!(selected.archive_plan.slider_text, spoken, "{attrs}");
+    }
+}
+
+#[test]
+fn a_color_well_links_only_with_a_color_input() {
+    let config = MacosAppConfig::defaults_for("Tint");
+    for kind in ["color", "date", "email"] {
+        let source =
+            format!("component App:\n  view:\n    input type=\"{kind}\" aria-label=\"Tint\"\n");
+        let plan = contract::compile(&source).unwrap();
+        let selected = select_for_plan(&plan, &config, true);
+        let (_, swift) = emit_links(&selected);
+        for class in ["class SceneColorWellView", "struct ColorChoice"] {
+            assert_eq!(swift.contains(class), kind == "color", "{kind} {class}");
+        }
     }
 }
 
@@ -203,6 +222,34 @@ fn worker_windows_only_buffer_opening_keys_when_the_plan_can_use_them() {
 }
 
 #[test]
+fn only_possible_toolbars_and_grids_link_group_keys() {
+    let config = MacosAppConfig::defaults_for("Groups");
+    for (attr, linked) in [
+        ("", false),
+        (r#"role="group""#, false),
+        (r#"role=(first ? "group" : "list")"#, false),
+        (r#"role="toolbar""#, true),
+        (r#"role="grid""#, true),
+        (r#"role=(first ? "group" : "grid")"#, true),
+        (r#"role=(first ? "toolbar" : "group")"#, true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state first = true\n  view:\n    column {attr}:\n      button \"Go\"\n"
+        ))
+        .unwrap();
+        let selected = select_for_plan(&plan, &config, true);
+        let (_, swift) = emit_links(&selected);
+        assert_eq!(selected.archive_plan.mac_key_groups, linked, "{attr}");
+        assert_eq!(
+            swift.contains(include_str!("../swift/GroupKeys.swift").trim()),
+            linked,
+            "{attr}"
+        );
+        assert_eq!(swift.contains("struct Held {}"), !linked, "{attr}");
+    }
+}
+
+#[test]
 fn tab_ranks_link_only_for_plans_with_a_tab_index() {
     let config = MacosAppConfig::defaults_for("Order");
     for (attr, ranked) in [
@@ -223,6 +270,26 @@ fn tab_ranks_link_only_for_plans_with_a_tab_index() {
         assert!(!ranked || selected.native_hints);
         exact_core_link::emit_appkit(&plan, false, false, selected.native_hints, false)
             .unwrap_or_else(|error| panic!("{attr}: {error}"));
+    }
+}
+
+#[test]
+fn the_focus_of_any_element_but_a_field_links_the_window_report() {
+    let config = MacosAppConfig::defaults_for("Focus");
+    for (element, linked) in [
+        ("button \"Go\" press=note", false),
+        ("input focus=note blur=note aria-label=\"Name\"", false),
+        ("column tabindex=0 focus=note", true),
+        ("button \"Go\" blur=note", true),
+        ("column focusin=note", true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state count = 0\n  action note:\n    count = count + 1\n  view:\n    column:\n      {element}\n"
+        ))
+        .unwrap();
+        let (_, swift) = emit_links(&select_for_plan(&plan, &config, true));
+        let report = format!("let macFocusEvents: Bool = {linked}");
+        assert!(swift.contains(&report), "{element}");
     }
 }
 
@@ -400,7 +467,7 @@ fn element_reveal_only_links_with_a_scroll_command() {
         assert_eq!(selected.host_commands, enabled);
         assert_eq!(selected.reveal, enabled);
         let (_, swift) = emit_links(&selected);
-        assert_eq!(swift.contains("macRevealOrigin("), enabled);
+        assert_eq!(swift.contains("func revealOffset("), enabled);
         let product =
             exact_core_link::emit_appkit(&plan, false, false, true, selected.scene_admission)
                 .unwrap();
@@ -438,7 +505,7 @@ fn a_reveal_that_names_an_action_is_answered_where_nothing_scrolls() {
         let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("Reveal"), true);
         let (_, swift) = emit_links(&selected);
         assert_eq!(swift.contains("final class RevealResults"), observer);
-        assert_eq!(swift.contains("macRevealOrigin("), observer);
+        assert_eq!(swift.contains("func revealOffset("), observer);
     }
 }
 
@@ -1180,13 +1247,14 @@ fn worker_opens_only_a_literal_cover_root_before_the_first_frame() {
 }
 
 #[test]
-fn only_controlled_content_editors_link_mac_growth() {
+fn only_controlled_content_and_named_font_editors_link_mac_growth() {
     let config = MacosAppConfig::defaults_for("Compose");
     for (style, growing) in [
         ("", false),
         (r#"field-sizing="fixed""#, false),
         (r#"resize="none""#, false),
         (r#"markup="markdown""#, false),
+        (r#"font-family="Georgia, serif""#, true),
         (r#"field-sizing="content""#, true),
         (r#"field-sizing="content" markup="markdown""#, true),
         (r#"field-sizing="content" resize="none""#, true),

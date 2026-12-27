@@ -1,5 +1,6 @@
 //! Plan predicates for AppKit products, independent of host and archive configuration.
 use super::{has_prop, node_props};
+pub use exact_core_plan::inline_pills;
 pub use exact_core_plan::native_tables::{
     node_has, plan_uses_menu_placement, plan_uses_window_links,
 };
@@ -23,6 +24,15 @@ pub fn single_list_reorder(plan: &Plan) -> bool {
 pub fn links(plan: &Plan) -> bool {
     plan.nodes.iter().any(|node| is_link(plan, &node))
         || exact_core_link::plan_uses_inline_controls(plan)
+        || hovered_runs(plan)
+        || exact_core_plan::symbol_runs(plan)
+}
+
+/// Whether an element inside a paragraph hears the pointer.
+pub fn hovered_runs(plan: &Plan) -> bool {
+    exact_core_plan::any_run(plan, |node| {
+        exact_core_plan::handles(plan, node, EventKind::Hover)
+    })
 }
 
 pub fn titled_links(plan: &Plan) -> bool {
@@ -38,19 +48,15 @@ fn is_link(plan: &Plan, node: &NodesRow) -> bool {
 }
 
 pub fn plan_uses_form_controls(plan: &Plan) -> bool {
-    plan.nodes.iter().any(|n| {
-        n.node_type == NodeType::Control as u8
-            && !matches!(
-                crate::admit::last_prop(plan, &n, PropId::Type)
-                    .and_then(|b| super::literal_string(plan, b.expr)),
-                Some("button" | "progress")
-            )
-    })
-}
-
-/// Whether a run inside a paragraph has a background.
-pub fn inline_pills(plan: &Plan) -> bool {
-    exact_core_plan::run_binds(plan, |b| b.is_style(StyleId::BackgroundColor))
+    exact_core_plan::needs_color_well(plan)
+        || plan.nodes.iter().any(|n| {
+            n.node_type == NodeType::Control as u8
+                && !matches!(
+                    crate::admit::last_prop(plan, &n, PropId::Type)
+                        .and_then(|b| super::literal_string(plan, b.expr)),
+                    Some("button" | "progress")
+                )
+        })
 }
 
 pub fn motion(plan: &Plan) -> (bool, bool, bool) {
@@ -61,7 +67,8 @@ pub fn motion(plan: &Plan) -> (bool, bool, bool) {
                     .is_some_and(|v| v.as_str().is_some_and(|s| s.trim() == "none"))
         })
     };
-    let layout = uses_timing(StyleId::LayoutTransition);
+    let layout =
+        uses_timing(StyleId::LayoutTransition) || presentation::uses_height_transition(plan);
     let transitions = layout || uses_timing(StyleId::Transition);
     let transform = transitions
         || exact_core_link::plan_uses_translate(plan)

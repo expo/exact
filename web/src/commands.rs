@@ -36,6 +36,8 @@ pub(crate) struct Selection {
     field_dialog: bool,
     pub(crate) focus: bool,
     select_text: bool,
+    /// The app moves the focus itself, with `focus` or `selectText`.
+    pub(crate) claims_focus: bool,
     request_fullscreen: bool,
     /// `requestFullscreen()` without an element, which takes the whole page.
     page_fullscreen: bool,
@@ -51,6 +53,8 @@ pub(crate) struct Selection {
     geometry: bool,
     range: bool,
     metrics: bool,
+    /// Whether an action reads the language around an element, or the page's.
+    pub(crate) lang: bool,
     /// Whether an action calls `elementFromPoint`, and `elementsFromPoint`.
     point: (bool, bool),
     popover: bool,
@@ -58,10 +62,14 @@ pub(crate) struct Selection {
     pub(crate) picture: bool,
     pub(crate) media_seek: bool,
     element_command: bool,
+    /// A `setSelectionRange` with `then=`.
+    selection_result: bool,
     pub(crate) fields: bool,
     pub(crate) field_command: Cell<bool>,
     pub(crate) block_moves: Cell<bool>,
     pub(crate) outbound: bool,
+    /// A mutation takes the outcome of a `share`.
+    share_send: bool,
     copy_text: bool,
     blur: bool,
     event_commands: bool,
@@ -70,6 +78,10 @@ pub(crate) struct Selection {
     pub(crate) locale: bool,
     pub(crate) root_font: bool,
     haptic: bool,
+    /// `motion(transition="none")`, which ends the transitions that its update starts.
+    pub(crate) still: bool,
+    /// `motion("id", then=action)`, which waits for the motions that its update starts.
+    pub(crate) motion_end: bool,
     sounds: bool,
     /// A sound that repeats until it is stopped or its page is left.
     sound_loops: bool,
@@ -89,6 +101,10 @@ pub(crate) fn enabled(plan: &Plan) -> bool {
 }
 pub(crate) fn browser(plan: &Plan) -> bool {
     selected(plan).browser
+}
+/// Whether the request transport carries the script of `share`, for a mutation and for commands.
+pub(crate) fn sends_share(plan: &Plan) -> bool {
+    selected(plan).share_send
 }
 /// Whether a synchronous handler reaches an activation-requiring browser command
 /// (`openWindow` / `focus`). `showModal` requires no transient user activation under the
@@ -146,7 +162,12 @@ fn admits(event: EventKind, name: &str) -> bool {
     crate::events::keyboard(event)
         || matches!(
             event,
-            E::Contextmenu | E::Press | E::Pointerdown | E::Pointerup | E::Pointermove
+            E::Contextmenu
+                | E::Press
+                | E::Pointerdown
+                | E::Pointerup
+                | E::Pointercancel
+                | E::Pointermove
         )
         || name == "preventDefault"
             && matches!(
@@ -365,6 +386,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                     Some(Stdlib::Frame | Stdlib::Measure) => seen.geometry = true,
                     Some(Stdlib::RangeFrame) => seen.range = true,
                     Some(Stdlib::ScrollMetrics) => seen.metrics = true,
+                    Some(Stdlib::LangOf) => seen.lang = true,
                     Some(Stdlib::ElementFromPoint) => seen.point.0 = true,
                     Some(Stdlib::ElementsFromPoint) => seen.point.1 = true,
                     Some(Stdlib::QuerySelectorAll) => seen.browser = true,
@@ -372,6 +394,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                 }
             }
             if instruction.op != Opcode::Command {
+                seen.share_send |= crate::outbound::sent(plan, &instruction);
                 continue;
             }
             let name = plan.str(exact_plan::StrId(instruction.args[0] as u32));
@@ -400,6 +423,8 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                     seen.module_command |= name == "saveFile";
                     seen.element_command |=
                         matches!(name, "scrollBy" | "setSelectionRange" | "showPicker");
+                    seen.selection_result |= name.starts_with(exact_plan::SELECTION_THEN);
+                    seen.motion_end |= name.starts_with(exact_plan::MOTION_THEN);
                     seen.picture |=
                         matches!(name, "requestPictureInPicture" | "exitPictureInPicture");
                     seen.media_seek |= name == "fastSeek";
@@ -418,6 +443,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                     seen.scrolls |=
                         matches!(name, "scrollIntoView" | "scrollBy" | "focus" | "selectText");
                     seen.select_text |= name == "selectText";
+                    seen.claims_focus |= matches!(name, "focus" | "selectText");
                     seen.focus |= name == "focus"
                         || seen.select_text
                         || seen.reveal
@@ -425,6 +451,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                     seen.blur |= name == "blur";
                     seen.root_font |= name == "setRootFontSize";
                     seen.haptic |= name == "haptic";
+                    seen.still |= name == "motion";
                     seen.sounds |= exact_plan::SOUND_COMMANDS.contains(&name);
                     seen.sound_loops |= name == "playSound" && instruction.args[1] == 7;
                     seen.event_commands |= matches!(name, "preventDefault" | "stopPropagation");
@@ -436,9 +463,11 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
             || seen.geometry
             || seen.range
             || seen.metrics
+            || seen.lang
             || seen.point != (false, false)
             || seen.popover
             || seen.element_command
+            || seen.motion_end
             || seen.fields;
         seen.browser |= seen.focus;
         if plan.router.is_some() && seen.dialog {
@@ -449,10 +478,52 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
             matches!(e, EventKind::Press | EventKind::Submit)
         });
         seen.activation_gated_handler =
-            reached(plan, sync_handler_codes).any(|name| needs_activation(plan, name));
+            (crate::active::walk(plan, sync_handler_codes).iter()).any(|op| gated(plan, op));
         seen
     })
 }
+/// The key of the row that runs a command. Timer and mutation continuations can run outside any
+/// mounted row.
+fn row_key(handled: bool) -> &'static str {
+    choose(handled, "k", "typeof k==='string'?k:null")
+}
+
+/// The action that a command names with `then=`, as a function of the command's result. `run` is
+/// its body, and its first parameters are the values that the call holds for it.
+fn result_action(plan: &Plan, action: ActionsId, held: &[String], run: &str) -> String {
+    let names =
+        |range: std::ops::Range<usize>| crate::resource::comma(range.map(|i| format!("p{i}")));
+    let count = plan.action(action).params.len as usize;
+    let mode = crate::window_mode::argument(plan);
+    let after = format!("({})=>({mode})=>{{{run}}}", names(held.len()..count));
+    if held.is_empty() {
+        return after;
+    }
+    let bound = names(0..held.len());
+    format!("(({bound})=>{after})({})", held.join(","))
+}
+
+/// The command `name`, which holds `args` for the action that it names with `then=`.
+pub(crate) fn lower_result(
+    plan: &Plan,
+    (name, action): (&str, ActionsId),
+    args: &[String],
+    site: Option<&HandlerSite>,
+    run: &str,
+) -> Result<String, String> {
+    if !name.starts_with(exact_plan::MOTION_THEN) {
+        let after = result_action(plan, action, args, run);
+        return Ok(format!("selectionThen({after});"));
+    }
+    let (id, held) = args.split_first().ok_or("the element of `motion`")?;
+    if let Ok(target) = serde_json::from_str::<String>(id) {
+        crate::focus::validate(plan, site.map(|site| site.node), &target, "motion")?;
+    }
+    let after = result_action(plan, action, held, run);
+    let key = row_key(site.is_some());
+    Ok(format!("beginMotion({id},{key},{after});"))
+}
+
 /// Whether the browser can refuse this command outside a press.
 pub(crate) fn needs_activation(plan: &Plan, name: &str) -> bool {
     !matches!(
@@ -462,12 +533,21 @@ pub(crate) fn needs_activation(plan: &Plan, name: &str) -> bool {
             | "setLocale"
             | "setRootFontSize"
             | "haptic"
+            | "motion"
             | "showModal"
             | "close"
             | "exitFullscreen"
             | "blur"
             | "scrollIntoView"
-    ) && !(plan.sounds.is_empty() && exact_plan::SOUND_COMMANDS.contains(&name))
+    ) && !name.starts_with(exact_plan::SELECTION_THEN)
+        && !name.starts_with(exact_plan::MOTION_THEN)
+        && !(plan.sounds.is_empty() && exact_plan::SOUND_COMMANDS.contains(&name))
+}
+/// Whether the browser can refuse this command, or this `share` for a mutation, outside a press.
+pub(crate) fn gated(plan: &Plan, op: &exact_plan::bytecode::Instruction) -> bool {
+    crate::outbound::sent(plan, op)
+        || op.op == Opcode::Command
+            && needs_activation(plan, plan.str(exact_plan::StrId(op.args[0] as u32)))
 }
 fn reached<'a>(plan: &'a Plan, codes: Vec<Code>) -> impl Iterator<Item = &'a str> {
     crate::active::walk(plan, codes)
@@ -648,8 +728,7 @@ pub(crate) fn lower(
     if let Some(call) = plan.facts.modules.command(plan, name, args)? {
         return Ok(format!("browserCommands.push([moduleCommand,[{call}]]);"));
     }
-    // Timer and mutation continuations can run outside any mounted row.
-    let key = choose(handler.is_some(), "k", "typeof k==='string'?k:null");
+    let key = row_key(handler.is_some());
     let target_command = |apply: &str| {
         format!(
             "browserCommands.push([{apply},['{name}',{}],{key}]);",
@@ -798,6 +877,8 @@ pub(crate) fn lower(
             ));
         }
         ("haptic", [kind]) => return Ok(format!("browserCommands.push([hapticCue,{kind}]);")),
+        // The transitions that already run are noted once, before the patch. See `focus-turn.js`.
+        ("motion", [_]) => return Ok("browserCommands.still??=beginStill();".into()),
         ("blur", []) => return Ok("browserCommands.push([blurActive]);".into()),
         ("blur", [id]) => return Ok(format!("browserCommands.push([blurActive,{id}]);")),
         ("focus" | "selectText", _) => {
@@ -820,9 +901,9 @@ pub(crate) fn lower(
         let handler = handler.ok_or_else(|| {
             format!("browser Command {name} in a dialog copy needs its own handler")
         })?;
-        if can_remove_dialog(plan, handler.body, dialog.site) {
-            let operation = choose(name == "close", "closing", "opening");
-            return Err(format!("browser Command {name} target {target:?} may be removed by this handler. Keep its arm and row unchanged while {operation} it."));
+        // A dialog that goes away in this turn has closed.
+        if name != "close" && can_remove_dialog(plan, handler.body, dialog.site) {
+            return Err(format!("browser Command {name} target {target:?} may be removed by this handler. Keep its arm and row unchanged while opening it."));
         }
         plan.facts.scoped_dialog.set(true);
         let id = if idref::repeated_site(plan, dialog.site) {
@@ -881,6 +962,7 @@ impl Selection {
             || self.root_font
             || self.locale
             || self.haptic
+            || self.still
             || self.sounds
             || self.close_dialog
             || self.dialog && self.defer_dialog
@@ -1057,10 +1139,13 @@ pub(crate) fn wire(
                 || selection.request_fullscreen
                 || selection.range
                 || selection.fields,
+            activated && selection.claims_focus,
             pages,
             crate::control::Inert::for_plan(plan),
         )?;
-        script.push_str(&idref::field::read_authored(plan, &focus));
+        // A focus target already has the authored id of its row.
+        let field = idref::field::authored_field(plan);
+        script.push_str(&idref::field::read_authored(field, &focus));
         if plan.facts.mounted_refs {
             let references = select_template(
                 &select_template(
@@ -1113,7 +1198,11 @@ pub(crate) fn wire(
         script.push_if(selection.range, include_str!("range-frame.js"));
         if selection.metrics {
             let metrics = include_str!("scroll-metrics.js");
-            script.push_str(&crate::page_scroll::select(plan, "page", metrics));
+            let metrics = crate::page_scroll::select(plan, "page", metrics);
+            script.push_str(&crate::events::compact_script(&metrics));
+        }
+        if selection.lang {
+            script.push_str(&crate::focus::language(covers));
         }
         let (one, all) = selection.point;
         if one || all {
@@ -1128,6 +1217,11 @@ pub(crate) fn wire(
         );
         let command = crate::page_scroll::select(plan, "page", "function elementCommand([method,id,...args],key){focusById(id,key,node=>{/*page{*/if(method==='scrollBy'&&node.matches('$page')&&node.getClientRects().length)node=window;/*}else{*//*}page*/if(method==='showPicker'){if(node.type==='file')node.value='';node.showPicker?.()}else if(method==='scrollBy'||node.selectionStart!=null)node[method](...args)})}");
         script.push_if(selection.element_command, command.as_str());
+        if selection.selection_result {
+            script.push_str(&crate::events::compact_script(include_str!(
+                "selection-result.js"
+            )));
+        }
     }
     if popovers
         && plan
@@ -1136,7 +1230,7 @@ pub(crate) fn wire(
     {
         script.push_str(include_str!("popover-tab.js"));
     }
-    if selection.outbound {
+    if selection.outbound && !selection.share_send {
         script.push_str(&crate::outbound::script(plan));
     }
     if selection.copy_text {
@@ -1190,9 +1284,19 @@ pub(crate) fn wire(
         script.push_str(&format!("const hapticKinds={kinds};"));
         script.push_str(include_str!("haptic.js"));
     }
+    if selection.still {
+        script.push_str(&crate::events::compact_script(include_str!(
+            "still-update.js"
+        )));
+    }
+    if selection.motion_end {
+        let targets = crate::focus::targets(covers);
+        let source = include_str!("motion-end.js").replace("/*motion.targets*/", targets);
+        script.push_str(&crate::events::compact_script(&source));
+    }
     if selection.blur {
         script.push_str(&idref::field::read_authored(
-            plan,
+            idref::field::authored(plan),
             include_str!("blur-target.js"),
         ));
     }
@@ -1212,11 +1316,11 @@ pub(crate) fn wire(
         // A `behavior` or a `scroll-behavior` names a smooth scroll.
         let glides = selection.scrolls && plan.strings.iter().any(|s| s == "smooth");
         let turn = select_template(&turn, "glides", glides);
-        script.push_str(&select_template(
-            &turn,
-            "commit-blur",
-            plan.facts.route_blur.get(),
-        ));
+        let turn = select_template(&turn, "commit-blur", plan.facts.route_blur.get());
+        let turn = select_template(&turn, "ends", selection.motion_end);
+        // The transitions that an update started end before a command measures the page. What a
+        // blur changed shows in the patch of the outer turn, which ends them.
+        script.push_str(&select_template(&turn, "still", selection.still));
     }
     script.push_str(&runtime);
     // A reply or a landing that arrives while a dialog turn is open waits for it whole, so

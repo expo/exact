@@ -114,6 +114,7 @@ fn one_activity_plan_has_all_placements_and_no_refresh() {
         "train".into(),
         Entry {
             admission: None,
+            public: [false; 8],
             declaration: Declaration::Activity(activity()),
             plan: p,
         },
@@ -310,8 +311,8 @@ fn caltrain_activities_bake_with_state_schemas_and_unchanged_app_plan() {
         .unwrap()
         .encode();
     let all = compile_entries(&app, &manifest).unwrap();
-    // A widget, two activities and the watch entry (LLP 1126.002 D4).
-    assert_eq!(all.len(), 4);
+    // A widget and two activities.
+    assert_eq!(all.len(), 3);
     for a in manifest.live_activities().unwrap() {
         let plan = &all[&a.kind].plan;
         assert_eq!(plan.activity_slots.len(), 8);

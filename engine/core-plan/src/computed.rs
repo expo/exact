@@ -20,6 +20,8 @@ pub enum Declaration {
     Clear,
     EmptyShadow,
     Palette(crate::paint::Palette),
+    #[cfg(any(not(exact_core_product), exact_vectors))]
+    Dashes(crate::paint::Dashes),
     Shadows(crate::paint::ShadowList),
     Gradient(Option<crate::paint::Gradient>),
     EmptyAnim(bool),
@@ -29,6 +31,9 @@ pub enum Declaration {
     Timeline(crate::paint::Timeline),
     Paint(crate::paint::PaintOp),
     PlaceholderColour([u32; 2]),
+    /// A paint that reads a colour some mode changes.
+    #[cfg(exact_theme_modes)]
+    Moded(Box<crate::modes::Moded>),
     Invalid(String),
     /// An open height that must refuse the turn if selected.
     MalformedHeight,
@@ -342,6 +347,9 @@ pub fn open_style_supported(p: P) -> bool {
                 | P::FONT_STYLE
                 | P::FONT_FAMILY
                 | P::FONT_VARIANT_NUMERIC
+                | P::FONT_VARIANT_CAPS
+                | P::SYMBOL_VARIANT
+                | P::ALLOWS_TIGHTENING
                 | P::WEIGHT
                 | P::TEXT_ALIGN
                 | P::DIRECTION
@@ -360,6 +368,7 @@ pub fn open_style_supported(p: P) -> bool {
                 | P::TEXT_BOX_TRIM
                 | P::TEXT_BOX_EDGE
         )
+        || cfg!(exact_theme_modes) && p == P::MODE
 }
 
 /// Lightweight scalar-only runtime binding for product links with open style expressions
@@ -445,6 +454,33 @@ pub(crate) use exact_num::css_f64 as parse_css_number_open;
 fn strip_unit<'a>(token: &'a str, expected: &str) -> Option<&'a str> {
     let (number, unit) = token.split_at_checked(token.len().checked_sub(expected.len())?)?;
     unit.eq_ignore_ascii_case(expected).then_some(number)
+}
+
+/// The numbers of a computed `stroke-dasharray`, as many dashes as gaps, one space apart.
+/// `None` is a solid stroke: `none`, lengths that add up to 0, and a list that CSS refuses.
+#[cfg(any(not(exact_core_product), exact_vectors))]
+fn dashes(css: &str) -> Option<crate::paint::Dashes> {
+    // As many as the compiler takes in a literal.
+    const MAX: usize = 64;
+    let (mut list, mut count, mut period) = (String::new(), 0, 0f32);
+    for group in css.split(',') {
+        let mut words = group.split_ascii_whitespace().peekable();
+        // A comma stands between two numbers.
+        words.peek()?;
+        for word in words {
+            let number = strip_unit(word, "px").unwrap_or(word);
+            period += exact_num::css_f32(number).filter(|n| *n >= 0.)?;
+            list.extend([if count == 0 { "" } else { " " }, number]);
+            count += 1;
+        }
+    }
+    if period <= 0. || !period.is_finite() || count > MAX {
+        return None;
+    }
+    if count % 2 == 1 {
+        list = format!("{list} {list}");
+    }
+    Some(list.into())
 }
 
 /// A direct binding can name a scalar that row mounting resolves through the theme.
@@ -749,6 +785,14 @@ fn parse_scalar(
                         _ => n,
                     };
                     return paint(PaintOp::vector_metric(i, n.to_bits()));
+                }
+                #[cfg(any(not(exact_core_product), exact_vectors))]
+                F::StrokeDasharray => {
+                    let list = match value {
+                        Value::Number(n) => dashes(&format!("{}", exact_num::Shortest(*n))),
+                        _ => dashes(value.as_str()?),
+                    };
+                    return Some(list.map_or(Clear, Declaration::Dashes));
                 }
                 F::ZIndex => {
                     let index = match value {
@@ -1080,6 +1124,17 @@ impl BoundStyle for Alternatives {
 }
 
 impl Declaration {
+    /// The declaration as each mode has it. What a host can draw or must link depends on all
+    /// of them, so a check reads a declaration through this.
+    #[inline]
+    pub fn in_modes(&self) -> &[Declaration] {
+        #[cfg(exact_theme_modes)]
+        if let Self::Moded(moded) = self {
+            return &moded.values;
+        }
+        core::slice::from_ref(self)
+    }
+
     /// Box values an open binding can parse. Precomputed choices exclude
     /// letter spacing and add display and horizontal overflow.
     pub fn supports_box_value(p: P) -> bool {
@@ -1317,41 +1372,4 @@ pub(crate) fn scalar_value(p: &Plan, expr: exact_plan::Code) -> Option<Value> {
         crate::code::Value::Bool(v) => Value::Bool(v),
         crate::code::Value::Str(s) => Value::str(p.str(s)),
     })
-}
-
-#[inline(never)]
-pub(crate) fn control_ancestors(p: &Plan) -> Vec<bool> {
-    use crate::vocab::{NodeType, PropId};
-    let mut ancestors = Vec::new();
-    let parent = p.layout_parents();
-    for (i, node) in p.nodes.iter().enumerate() {
-        let control = node.node_type == NodeType::Control as u8
-            || node.node_type == NodeType::TextInput as u8
-            || (node.node_type == NodeType::Pressable as u8
-                && !node_bindings(p, &node).any(|b| b.is_prop(PropId::Href)));
-        if control {
-            if ancestors.is_empty() {
-                ancestors.resize(p.nodes.len(), false);
-            }
-            let mut at = Some(exact_plan::NodesId(i as u32));
-            while let Some(id) = at {
-                if core::mem::replace(&mut ancestors[id.0 as usize], true) {
-                    break;
-                }
-                // A fixed direction stops inheritance before a computed ancestor.
-                let node = p.node(id);
-                let mut directions = node_bindings(p, &node)
-                    .filter(|b| b.is_style(crate::vocab::StyleId::Direction));
-                if matches!(
-                    directions.next().and_then(|b| b.direct_text(p)),
-                    Some("ltr" | "rtl")
-                ) && directions.next().is_none()
-                {
-                    break;
-                }
-                at = parent(&node);
-            }
-        }
-    }
-    ancestors
 }

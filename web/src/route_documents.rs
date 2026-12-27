@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::control_emission::pick;
+use exact_plan::RenderPolicy;
 use std::collections::BTreeSet;
 use std::ops::Range;
 
@@ -26,8 +27,7 @@ pub(crate) struct Shared<'a> {
     pub(crate) client_shell: bool,
     pub(crate) cache_session: bool,
     pub(crate) routed: bool,
-    pub(crate) drag: bool,
-    pub(crate) literal_mode: bool,
+    pub(crate) runtime: resource::Runtime,
     pub(crate) base_live: bool,
     pub(crate) turn_candidate: bool,
     pub(crate) development_view: bool,
@@ -60,8 +60,8 @@ pub(crate) struct Out {
     pub(crate) colds: BTreeMap<String, control::ColdControls>,
     /// Nodes selected by at least one independently scripted document.
     pub(crate) local_sites: Vec<bool>,
-    /// The documents that keep early presses if they turn out large.
-    pub(crate) pressed: BTreeSet<String>,
+    /// The documents that keep early presses or choices if they turn out large.
+    pub(crate) early: BTreeSet<String>,
 }
 
 /// What only the sequential projection reads.
@@ -114,7 +114,8 @@ pub(crate) fn sheets(
         census.paired_documents.insert(file.to_owned());
     }
     let scheme = (paint_scheme || !page.grouped_style.is_empty()).then_some(census.edit_scheme);
-    let mode_css = census.mode_css.values().cloned().collect::<String>();
+    let mut mode_css = crate::dial::sheet(plan, census);
+    mode_css.extend(census.mode_css.values().map(String::as_str));
     if let Some(file) = file.filter(|_| census.edit_scripts.is_some()) {
         // A fragment keeps its accent when a development edit replaces the page's sheet.
         let mut fixed = mode_css.clone();
@@ -159,6 +160,7 @@ pub(crate) fn sheets(
     page.destructive_ink
         .append_css(&mut layout_css, button_scheme);
     sizing_titles_css(plan, &mut layout_css);
+    layout_css.push_str(crate::option_lines::css(plan));
     let insets = census.local_insets
         | pointer_local_insets
         | projection::styles::reads_local_inset(&page.grouped_style);
@@ -174,7 +176,7 @@ pub(crate) fn sheets(
         &page.split_style
     };
     let ground = &page.ground.css;
-    let page_css = crate::page_scroll::css(plan);
+    let page_css = crate::page_scroll::css(plan) + &crate::scroll_clip::css(plan);
     let mut root_css = format!(
         "{root_css}{page_css}{ground}{layout_css}{route_css}{}",
         fonts
@@ -317,7 +319,7 @@ pub(crate) fn project(
                     && census.embed.is_none()
                     && !options.development
                     && snapshot.is_none()
-                    && !window_mode::enabled(plan)
+                    && !window_mode::repaints(plan)
                     && !crate::page_scroll::offset(plan)
                     && !route_draws)
                     .then(|| native_route::prove(plan, map, app, url, Some(&runner)));
@@ -331,13 +333,12 @@ pub(crate) fn project(
                 let document_plan = drawless_plan.unwrap_or(plan);
                 census.drawings.clone_from(&document_plan.facts.drawings);
                 let base_live = drawless_plan.map_or(live, |plan| {
-                    (shared.drag || resource::live(plan, snapshot.is_some()))
-                        && !shared.literal_mode
+                    shared.runtime.page_live(plan, snapshot.is_some())
                 });
                 let publishes_runtime = !shared.routed
                     || routes::varies(document_plan, url)
                     || resource::sources::platforms(plan)
-                    || window_mode::enabled(plan);
+                    || window_mode::repaints(plan);
                 let activates = !census.native && publishes_runtime;
                 let grouped = grouped::selected(document_plan);
                 let can_change_route = (all_tabs.script.is_some() || grouped)
@@ -492,7 +493,13 @@ pub(crate) fn project(
                     && options.fragment.is_none()
                     && regions::guarded_page(plan, &runner)
                 {
-                    page.host_head.push_str(routes::requests::GUARDED_HEAD);
+                    let requested = crate::request_answers::enabled(plan, census)
+                        && (plan.route_pattern(url))
+                            .is_some_and(|i| plan.routes[i].render == RenderPolicy::Request);
+                    page.host_head.push_str(match requested {
+                        true => routes::requests::GUARDED_REQUEST_HEAD,
+                        false => routes::requests::GUARDED_HEAD,
+                    });
                 }
                 if census.shared_region_url && pattern_shell && page.activation_view.is_some() {
                     page.region_draft = Some(
@@ -562,6 +569,7 @@ pub(crate) fn project(
             String::new()
         };
         page.host_head.push_str(shared.preview_head);
+        page.past_page = plan.facts.route_options.fresh.clone().unwrap_or_default();
         shared.app_head.clone_into(&mut page.app_head);
         let viewport_meta = shared.viewport_meta.as_ref().map_err(Clone::clone)?;
         if let Some(scripts) = &mut census.edit_scripts {
@@ -668,7 +676,9 @@ pub(crate) fn project(
                 file.clone(),
                 route_proof,
                 route_draws,
-                window_mode::enabled(plan),
+                window_mode::enabled(plan)
+                    .then_some("window mode")
+                    .or_else(|| crate::dial::enabled(plan).then_some("run-time dial")),
                 &page,
                 !viewport.is_empty(),
             );
@@ -747,8 +757,9 @@ pub(crate) fn project(
         let at_once = page.boot.startup.is_none()
             && !plan.facts.route_options.slide
             && !crate::events::root_capture(plan);
-        if page.cold.pressed && whole_script && at_once && release {
-            out.pressed.insert(file.clone());
+        let early = page.cold.pressed || page.cold.picked.is_some();
+        if early && whole_script && at_once && release {
+            out.early.insert(file.clone());
         }
         if page.boot.split.is_some() {
             out.tx_docs.extend(tx_doc);
@@ -768,9 +779,10 @@ pub(crate) fn project(
     Ok(())
 }
 
-/// Projects the large documents outside admission again, so that they keep early presses. The
-/// size that decides is the finished document's with its script and without the queue, also when
-/// `cache_session` moves the script to a file: such a page waits for it even longer.
+/// Projects the large documents outside admission again, so that they keep early presses and
+/// choices. The size that decides is the finished document's with its script and without what
+/// keeps them, also when `cache_session` moves the script to a file: such a page waits for it
+/// even longer.
 pub(crate) fn project_large(
     shared: &Shared<'_>,
     plan: &plan::Plan<'_>,
@@ -781,21 +793,21 @@ pub(crate) fn project_large(
     out: &mut Out,
 ) -> Result<(), Box<Diagnostic>> {
     out.finish_styles(census);
-    let mut pressed = std::mem::take(&mut out.pressed);
+    let mut early = std::mem::take(&mut out.early);
     let reported = |needs: &control::Needs| needs.early_presses.is_some();
-    if !out.control_needs.values().any(reported) {
+    if early.is_empty() && !out.control_needs.values().any(reported) {
         return Ok(());
     }
     // A script in a file reads no log of the document.
     let documents = &out.document_files;
     let moved = crate::tx_lazy::moved(plan, shared.options, census, documents, &out.files);
     for file in &moved {
-        pressed.remove(file);
+        early.remove(file);
         if let Some(needs) = out.control_needs.get_mut(file) {
             needs.early_presses = None;
         }
     }
-    let documents = pressed.into_iter().map(|file| {
+    let documents = early.into_iter().map(|file| {
         let mut html = out.files[&file].clone();
         if let Some(script) = out.tabs_by_document.get(&file) {
             tab_keys::emit(&mut html, None, *script, None);
@@ -1068,6 +1080,6 @@ impl Out {
         for (seen, selected) in self.local_sites.iter_mut().zip(part.local_sites) {
             *seen |= selected;
         }
-        self.pressed.extend(part.pressed);
+        self.early.extend(part.early);
     }
 }

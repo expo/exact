@@ -47,7 +47,7 @@ fn account_code(dir: &Path, select: Select) -> std::result::Result<Vec<String>, 
         false,
         false,
         None,
-        account.as_ref().map(|account| account.record.as_str()),
+        account.as_ref().map(|a| (a.record.as_str(), false)),
     );
     let names = |text: &str| {
         ["AccountOrigin", "exact_account"]
@@ -113,7 +113,7 @@ fn an_account_app_that_signs_in_selects_the_account_unit_with_its_record() {
         true,
         false,
         None,
-        Some(&record),
+        Some((&record, false)),
     );
     assert!(header.contains("void *exact_account_origin_begin("));
     assert!(
@@ -176,6 +176,7 @@ fn seeded_missing_auth_manifest_for_account_origin_is_refused() {
         Ok(plan.account_partition().map(|_| Account {
             callback: "com.example.app:/oauth".into(),
             record: "unsigned".into(),
+            windows: false,
         }))
     }
     assert!(!refuses_unsigned(ignoring), "the check passed the seed");
@@ -217,11 +218,79 @@ fn every_secret_the_app_keeps_is_granted_once() {
     assert!(!grants(&only.join("\n")).contains(&"notes.key"));
 }
 
+/// The scenes of an account app share its origin, and an app with one window links nothing for it.
+#[test]
+fn an_ios_account_app_that_can_open_another_window_shares_its_origin() {
+    for (line, several) in [
+        ("nav = push(nav, path(\"note\", \"other\"))", false),
+        ("openWindow(path(\"note\", \"other\"))", true),
+    ] {
+        let app = tempfile::tempdir().unwrap();
+        let notes = root().join("apps/notes/release");
+        fs::copy(notes.join("app.json"), app.path().join("app.json")).unwrap();
+        let mut source = fs::read_to_string(notes.join("app.contract")).unwrap();
+        let button = "        button \"Sign out\" press=signOut";
+        for (at, more) in [
+            (
+                "  action signOut:\n",
+                format!("  action other:\n    {line}\n"),
+            ),
+            (button, "        button \"Other\" press=other\n".into()),
+        ] {
+            assert_eq!(source.matches(at).count(), 1);
+            source = source.replace(at, &(more + at));
+        }
+        let path = app.path().join("app.contract");
+        fs::write(&path, source).unwrap();
+        let target = origin::Target::Standalone(app.path(), false);
+        let compiled = origin::compile_for_build(None, &path, target, false, |errors| {
+            contract::format_compile_errors(&errors).into()
+        });
+        let origin = compiled.unwrap().1.unwrap();
+        let archive = delivery::AccountArchive {
+            catalogue: "rust",
+            archive: origin.archive,
+            origin: &origin,
+            button_hints: false,
+            access_options: false,
+            access_focus: false,
+            press_detail: false,
+            context_events: false,
+            popover_side: false,
+            popover_anchor: false,
+            background_layers: false,
+            live_options: false,
+        };
+        let target = catalogue::target(true);
+        let (_, archive) =
+            delivery::archive_command(target, "account-origin", Some(archive), false).unwrap();
+        let (mut header, mut swift, mut sources) = Default::default();
+        startup(
+            &mut header,
+            &mut swift,
+            &mut sources,
+            origin.account.as_deref().unwrap(),
+            origin.account_windows,
+        );
+        let compiles = |name: &str| sources.iter().any(|p: &PathBuf| p.ends_with(name));
+        let found = [
+            archive.iter().any(|arg| arg == "windows"),
+            header.contains("exact_account_origin_open_window"),
+            swift.contains("-> AnyClass { AccountScene.self }"),
+            !swift.contains("-> AnyClass { AccountOriginStartup.self }"),
+            !swift.contains("exact_account_origin_mount("),
+            compiles("AccountWindows.swift") && compiles("AccountScenes.swift"),
+        ];
+        assert_eq!(found, [several; 6], "{line}");
+        assert!(compiles("AccountOriginStartup.swift"));
+    }
+}
+
 #[test]
 fn an_account_app_with_delivery_names_the_account_scene() {
     let account = swift_hooks::account_delivery_hooks();
     assert_eq!(
-        account.matches("(_ startup: AccountOriginStartup").count(),
+        account.matches("(_ startup: NSObject").count(),
         4,
         "{account}"
     );
@@ -250,9 +319,9 @@ fn an_account_app_with_delivery_names_the_account_scene() {
     let source = include_str!("../../../account-origin/swift/AccountOriginStartup.swift");
     for needle in [
         "originDeliveryPlan($0)",
-        "keepOriginDelivery(self, from: $0)",
-        "lendOriginDelivery(self, to: $0)",
-        "closeOriginDelivery(self)",
+        "keepOriginDelivery(self.deliveryOwner, from: $0)",
+        "lendOriginDelivery(self.deliveryOwner, to: $0)",
+        "closeOriginDelivery(deliveryOwner)",
     ] {
         assert!(
             source.contains(needle),
@@ -290,25 +359,16 @@ fn account_collection_names_unavailable_movie_calls() {
         ),
     )
     .unwrap();
-    let contract::PortCompiled::Collection(compiled) =
-        contract::compile_path_ported_for_target(&source, "ios").unwrap()
-    else {
-        panic!("expected an account collection")
-    };
-    let findings = origin::admit_ios_collection(&source, compiled)
+    let errors = contract::compile_path_ported_for_target(&source, "ios")
         .err()
-        .unwrap()
-        .outcome()
-        .findings;
-    assert_eq!(findings.len(), VIDEO_CALLS.len());
+        .unwrap();
+    assert_eq!(errors.len(), VIDEO_CALLS.len(), "{errors:?}");
     for call in VIDEO_CALLS {
+        let words =
+            format!("Use {call} from {PACKAGE_ID} on ios in a standalone app without collections.");
         assert!(
-            findings.iter().any(|f| f.message.contains(call)
-                && f.message.contains("standalone")
-                && f.expected
-                    .as_deref()
-                    .is_some_and(|hint| hint.contains("without collections"))),
-            "{findings:?}"
+            errors.iter().any(|error| error.message.contains(&words)),
+            "{errors:?}"
         );
     }
 }
@@ -400,7 +460,7 @@ fn account_build() -> (exact_plan::Plan, contract::SourceMap, origin::Origin) {
 fn account_development_sites_match_the_running_collection_plan() {
     let (plan, map, origin) = account_build();
     let bytes = plan.encode();
-    let sites = development_sites(&map, &bytes, Some(&origin)).unwrap();
+    let sites = publication::development_sites(&map, &bytes, Some(&origin)).unwrap();
     let running = exact_engine_origin::Collecting::running_plan(&origin.envelope).unwrap();
     contract::SourceMap::read_development_table(&sites, &running.encode()).unwrap();
     assert!(contract::SourceMap::read_development_table(&sites, &bytes).is_err());
@@ -540,19 +600,31 @@ fn selected(edits: &[(&str, &str)]) -> std::result::Result<Option<Account>, Stri
 }
 
 #[test]
+fn an_account_app_reads_its_scroll_views_through_its_own_view() {
+    let port = ("list virtualized=true", "list id=\"port\" virtualized=true");
+    let record = [
+        ("type Note = {", "type Insets = { top: number }\ntype ScrollFact = { adjustedContentInset: Insets }\ntype Box = { scroll: ScrollFact? }\ntype Note = {"),
+        ("  resource account =", "  resource box = exactGeometry(\"port\") as shape Box\n  resource account ="),
+        port,
+    ];
+    let asks = [
+        ("    draft = v\n", "    draft = (match scrollMetrics(\"port\") { case some(m) => `${m.scrollTop}`, case none => v })\n"),
+        port,
+    ];
+    for edits in [&record[..], &asks] {
+        let app = account_app_with(edits);
+        assert!(super::selected(app.path()).unwrap().is_some());
+        let plan = collection(app.path()).unwrap();
+        assert!(crate::selection::geometry_scroll(plan.plan()));
+    }
+}
+
+#[test]
 fn an_account_app_using_what_the_account_archive_lacks_is_refused_at_build() {
     // A field with a value and one input handler is the session's own: the app is admitted.
     assert!(selected(&[]).unwrap().is_some());
     let input = "input value=draft input=typeTitle";
     let cases: &[(&[(&str, &str)], &str)] = &[
-        (
-            &[
-                ("type Note = {", "type Insets = { top: number }\ntype ScrollFact = { adjustedContentInset: Insets }\ntype Box = { scroll: ScrollFact? }\ntype Note = {"),
-                ("  resource account =", "  resource box = exactGeometry(\"port\") as shape Box\n  resource account ="),
-                ("list virtualized=true", "list id=\"port\" virtualized=true"),
-            ],
-            "scroll geometry",
-        ),
         (&[(input, "input value=draft input=typeTitle submit=signIn")], "`submit`"),
         (&SVG, "`svg`"),
         (&[("    column:", "    column:\n      dialog id=\"confirm\" aria-label=\"Confirm\":\n        text \"Confirm\"")], "dialogs"),
@@ -764,6 +836,7 @@ fn account_origin_refuses_client_id_newline_injection_and_bundled_ibc() {
         );
 
         let direct = contract::AuthManifest {
+            password: false,
             issuer: "https://id.example".into(),
             authorization_endpoint: "https://id.example/authorize".into(),
             token_endpoint: "https://id.example/token".into(),
@@ -844,6 +917,23 @@ fn account_product_accepts_bundled_typescript_and_images_together() {
     assert!(super::selected(app.path()).unwrap().is_some());
     fs::remove_file(app.path().join("app.ts")).unwrap();
     assert!(super::selected(app.path()).unwrap_err().contains("welcome"));
+}
+
+#[test]
+fn an_account_collection_cannot_keep_secrets_from_app_ts() {
+    let app = account_app_with(&[
+        ("  resource account =", "  resource greeting = welcome() as shape Profile else empty(subject=\"\")\n  resource account ="),
+        ("      button \"Sign in\"", "      text greeting.subject\n      button \"Sign in\""),
+    ]);
+    let source = r#"import {read} from "exact:secrets";
+export const grants = "secret.keep totp.entries";
+export async function welcome() { return {subject: await read("totp.entries") === null ? "" : "kept"} }"#;
+    fs::write(app.path().join("app.ts"), source).unwrap();
+    let refused = super::selected(app.path()).unwrap_err();
+    assert!(
+        refused.contains("account collection cannot load `exact:secrets`"),
+        "{refused}"
+    );
 }
 
 /// A sign-in app that keeps files of the account from `app.ts`.
@@ -984,14 +1074,24 @@ fn associated_domains_resident_refusal_names_a_supported_link() {
             link,
         ),
         (
+            "appGroups",
+            "group.org.example.shared",
+            r#"text "Test""#,
+            link,
+        ),
+        ("mailClient", "mailto", r#"text "Test""#, link),
+        (
             "associatedDomains",
             "applinks:example.org",
             r#"video "assets/tour.mp4" aria-label="Tour""#,
             "exact-apple-tool build simulator --app ./app.contract development core",
         ),
     ] {
-        let manifest = serde_json::json!({"app":{"id":"org.example.test","name":"Test"},
+        let mut manifest = serde_json::json!({"app":{"id":"org.example.test","name":"Test"},
             "host":{"ios":{(field):[value]}}});
+        if field == "mailClient" {
+            manifest["host"]["ios"] = serde_json::json!({"mailClient":true,"urlSchemes":[value]});
+        }
         fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
         fs::write(
             dir.join("app.contract"),
@@ -1058,6 +1158,11 @@ fn account_composition_selects_only_available_entries() {
             "input=typeTitle",
             "compositionend=typeTitle",
             "compositionend",
+        ),
+        (
+            "input=typeTitle",
+            "input=typeTitle compositionstart=typeTitle",
+            "compositionstart",
         ),
     ] {
         let app = account_app_with(&[(from, to)]);

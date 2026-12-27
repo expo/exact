@@ -28,10 +28,12 @@ mod asserts;
 pub use asserts::{compile_assert_plan, compile_route_pages_plan, AssertItem, RoutePagesItem};
 mod atoms;
 mod attrs;
+mod bar_words;
 mod box_transform;
 mod bundled;
 mod labelled_by;
 pub use bundled::{image_svg_paths, SvgImages};
+mod button_spinner;
 mod buttons;
 mod cells;
 mod child_looks;
@@ -53,7 +55,7 @@ mod containment;
 mod control_roles;
 pub mod controls;
 pub mod cx;
-pub use cx::{LowerCapture, LowerOptions, LowerReads, StopMode};
+pub use cx::{LowerCapture, LowerOptions, LowerReads, StopMode, HOSTLESS_KEYBOARD};
 pub mod dataset;
 mod decorations;
 mod disabled_look;
@@ -102,6 +104,7 @@ pub mod motion;
 mod native;
 mod native_typed;
 mod nodes;
+mod options;
 mod origin;
 mod overflow;
 mod pages;
@@ -116,6 +119,7 @@ mod routes;
 mod row_look;
 mod scale;
 mod scroll_bounds;
+mod scroll_zoom;
 mod search;
 mod selection;
 mod shape_types;
@@ -124,6 +128,7 @@ mod shorthands;
 mod sites;
 mod sounds;
 mod spelling;
+mod state_looks;
 mod states;
 mod static_data;
 mod stmts;
@@ -140,6 +145,7 @@ mod tables;
 mod tagged_enums;
 pub mod tags;
 pub mod termination;
+mod text_children;
 mod theme;
 mod timers;
 pub use timers::timer_interval;
@@ -151,6 +157,7 @@ mod values;
 pub mod var_tokens;
 pub mod warning_rank;
 pub use shorthands::style_values;
+mod visible_keys;
 pub mod vocab;
 mod warnings;
 pub use class::rows as style_class_rows;
@@ -165,8 +172,8 @@ pub use native::{is_module_tag, module_tags, names_tokens_outside_views};
 pub use native_typed::{DeclaredView, EVENT_MARKER};
 pub use selection::{AttributeArms, Selection};
 pub use sites::{
-    ButtonSite, CaptureSites, Declared, EventFields, Expansions, NodeSite, Origin, Presentation,
-    Sites, Written,
+    ButtonSite, CaptureSites, Declared, DragPath, EventFields, Expansions, NodeSite, Origin,
+    Presentation, Sites, Written,
 };
 pub use states::PRESS_OPACITY_TO;
 pub use stmts::{local_effect, merge_updates, EFFECTS};
@@ -219,6 +226,7 @@ pub use theme::packages::{banded as package_band_line, unband as package_unband}
 /// What a design is checked against (LLP 1121 D2): the schema's roles.
 pub use theme::retained::DesignScan;
 pub use theme::rows;
+pub use warnings::described::undescribed;
 pub use warnings::{visits::walks_visits, warnings, MAX_WARNINGS};
 
 use contract_syntax::{Attr, Expr, File, FnDecl, Node, Owner, Span};
@@ -279,6 +287,7 @@ pub(crate) struct Lowerer<'a> {
     pub root: &'a contract_syntax::Component,
     /// Check keyed targets before repeated views become component calls.
     reveal_view: &'a [Node],
+    pub(crate) visible_readers: Vec<visible_keys::Reader>,
     pub canvas_targets: std::collections::BTreeSet<String>,
     pub ty_ids: BTreeMap<String, TypesId>,
     pub slots: Vec<exact_plan::SlotsId>,
@@ -374,6 +383,8 @@ pub(crate) struct Lowerer<'a> {
     pub(crate) in_dl_group: bool,
     /// A `header` encloses the node being lowered.
     pub(crate) in_header: bool,
+    /// A row that iOS shows as its bottom toolbar does.
+    pub(crate) in_bottom_toolbar: bool,
     /// The element whose attributes are lowered has element children, which
     /// inherit its text rows (stage 6 C: no type token that varies there).
     pub(crate) element_children: bool,
@@ -433,6 +444,7 @@ struct Inside {
     site_parent: Option<u32>,
     in_dl_group: bool,
     in_header: bool,
+    in_bottom_toolbar: bool,
     route_entry_var: Option<String>,
 }
 
@@ -518,6 +530,7 @@ fn lower_with_sites(
         sharing: sharing::Sharing::new(ex),
         root,
         reveal_view: &full_ex.root.view,
+        visible_readers: Vec::new(),
         canvas_targets: file
             .components
             .iter()
@@ -555,6 +568,7 @@ fn lower_with_sites(
         svg_depth: 0,
         in_dl_group: false,
         in_header: false,
+        in_bottom_toolbar: false,
         element_children: false,
         row_depth: 0,
         list_actions: Default::default(),
@@ -703,6 +717,7 @@ fn lower_body<'a>(
     for (i, d) in root.derives.iter().enumerate() {
         let ty = l.ty_id(&root_types.derives[i])?;
         let id = l.b.derive(&d.name, ty, placeholder);
+        theme::dials::declare(&mut l.b, root, d, id);
         l.derives.push(id);
     }
     for (i, r) in root.resources.iter().enumerate() {
@@ -714,10 +729,13 @@ fn lower_body<'a>(
         l.resources.push(id);
     }
     let interest = menu_rows::interest(&full_ex.root.view, &mut l.hint_ids)?;
-    let access_actions = access_actions::check(&full_ex.root.view, &mut l.hint_ids)?;
+    let references = access_actions::check(&full_ex.root.view, &mut l.hint_ids)?;
     if let Some(sites) = &mut l.sites {
         sites.interest = interest;
-        sites.access_actions = access_actions;
+        sites.access_actions = references.actions;
+        sites.access_details = references.details;
+        sites.slider_marks = references.marks;
+        sites.text_suggestions = references.suggestions;
     }
     l.declare_module_sources(file, root_types, &full_ex.root.view)?;
     // A mutation is a slot of `option<T>`, `none` at boot, plus its row.
@@ -778,6 +796,7 @@ fn lower_body<'a>(
             None
         };
         l.local_write(a, ex.action_instances[i], &mut writes);
+        l.pane_writes(&a.body, &mut writes)?;
         writes.sort_unstable_by_key(|slot| slot.0);
         writes.dedup();
         let id = l.b.action(&a.name, &params_ref, &writes, placeholder);
@@ -1309,14 +1328,10 @@ impl<'a> Lowerer<'a> {
         let mut step = self
             .prepare_element(n, parent, arm, order, scope, locals, parent_tag)
             .map_err(|e| native::name_the_fix(n, e))?;
-        if let (Some((titles, known)), "button", Node::Element { attrs, .. }) =
+        if let (Some((_, known)), "button", Node::Element { attrs, .. }) =
             (&mut self.sizing_titles, step.tag, n)
         {
             *known = buttons::known_face(attrs, &step.children);
-            let symbol = step.children.iter().any(controls::fixed_symbol);
-            if let Some(sites) = self.sites.as_mut().filter(|_| symbol) {
-                sites.titles_beside_symbol.insert(titles.span);
-            }
         }
         let inside = Inside {
             svg_depth: self.svg_depth + step.enters as u32,
@@ -1335,6 +1350,7 @@ impl<'a> Lowerer<'a> {
             site_parent: Some(step.id.0),
             in_dl_group: parent_tag == Some("dl") && tables::is_div(step.tag),
             in_header: self.in_header || step.tag == "header",
+            in_bottom_toolbar: self.in_bottom_toolbar || button_spinner::bottom_toolbar(n),
             route_entry_var: None,
         };
         Ok((step, inside))
@@ -1359,6 +1375,7 @@ impl<'a> Lowerer<'a> {
         swap(&mut self.site_parent, &mut inside.site_parent);
         swap(&mut self.in_dl_group, &mut inside.in_dl_group);
         swap(&mut self.in_header, &mut inside.in_header);
+        swap(&mut self.in_bottom_toolbar, &mut inside.in_bottom_toolbar);
         swap(&mut self.route_entry_var, &mut inside.route_entry_var);
     }
 }

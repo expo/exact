@@ -114,8 +114,8 @@ fn seeded_sources(
     seed(
         "stale-range",
         "FieldRangeUIKit.swift",
-        "guard snapshot?.header.revision == (",
-        "guard $active || snapshot?.header.revision == (",
+        "snapshot?.header.revision == (",
+        "$active || snapshot?.header.revision == (",
         "selection followed focus into a newer scene",
     );
     seed(
@@ -169,6 +169,20 @@ fn seeded_sources(
         "|| input.smartDashesType != dashes",
         "|| !$active && input.smartDashesType != dashes",
         "only a changed smart typing setting must refresh editor 1",
+    );
+    seed(
+        "kept-predictions",
+        "Links.swift",
+        "(input.inlinePredictionType == .no) != off",
+        "(input.inlinePredictionType == .no) != off, !$active || off",
+        "editor 1 has the wrong writing suggestions for 1",
+    );
+    seed(
+        "secure-quotes",
+        "Links.swift",
+        "r.secure != 0 ? 3 : r.substitutions_off",
+        "r.secure != 0 && !$active ? 3 : r.substitutions_off",
+        "reapplying identical secure input traits must not reload the keyboard",
     );
     seed(
         "half-markup",
@@ -617,7 +631,7 @@ fn textarea_shared_protocol_ime_readonly_and_w1_seeds_on_simulator_1245_s2() {
         .unwrap();
     let links = dir.join("Links.swift");
     let methods = [
-        text_input_hints(true, true).as_str(),
+        text_input_hints(true, true, true).as_str(),
         TEXT_INPUT_ALIGNMENT,
         TEXT_INPUT_DIRECTION,
     ]
@@ -709,6 +723,7 @@ fn textarea_shared_protocol_ime_readonly_and_w1_seeds_on_simulator_1245_s2() {
     ]
     .map(|file| swift.join(file))
     .to_vec();
+    sources.push(manifest.join("../keyboard/LeavingField.swift"));
     sources.push(manifest.join("../controls/FieldLength.swift"));
     sources.push(manifest.join("../controls/FieldPaste.swift"));
     sources.push(manifest.join("tests/s2_textarea/Length.swift"));

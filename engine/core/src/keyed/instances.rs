@@ -197,7 +197,7 @@ impl<V> Context<V> {
     }
 }
 
-/// Only frames with locals and sites that take input need an index. Each index is
+/// Only frames with locals and sites with a handler or a surface need an index. Each index is
 /// persistent: a clone shares it, and installing a render into a clone copies only the
 /// paths that render writes. A turn stages the next instances beside those that stand and
 /// commits them by a move, which allocates nothing.
@@ -318,6 +318,16 @@ impl<V: Clone> Instances<V> {
                     .all(|&id| local_slot(&frame.locals, id).is_some_and(|v| !v.rendered.get()))
             })
         })
+    }
+
+    /// Store the values of refreshed rows only after the turn has committed. The entries
+    /// that a dropped render shared are then these alone, so storing copies nothing.
+    pub fn install_refreshed(&mut self, lists: alloc::boxed::Box<[super::tree::Refreshed<V>]>) {
+        if super::tree::REFRESHES {
+            for list in lists.into_vec() {
+                list.install(&mut self.fields);
+            }
+        }
     }
 
     /// Apply a checked set of unread writes only after the turn has committed.

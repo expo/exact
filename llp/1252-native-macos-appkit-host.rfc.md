@@ -25,17 +25,19 @@
 | `1252/opacity-keyframes` | D3 keeps a fade continuous through a safe-area change, rotates and scales about the view centre while translating and removes the interactive view before its exit finishes. | `cargo test -p exact-macos --test appkit_hardware mail::collection_sides -- --ignored --test-threads=1` | holds |
 | `1252/layout-motion` | D3 moves retained cards with a native spring. Reversing during scale preserves their presented edges. Safe-area changes place the grid immediately. | `cargo test -p exact-macos --test appkit_hardware mail::collection_sides -- --ignored --test-threads=1` | holds |
 | `1252/transition` | D3 keeps the scaled corner fixed on presented frames, reverses from the displayed pose, runs independent translation, opacity and background color clocks, and stops at the model values on `none`. | `cargo test -p exact-macos --test appkit_hardware mail::collection_sides -- --ignored --test-threads=1` | holds |
+| `1252/height-and-turn` | D3 shows a box that moves, turns and grows on three clocks at the pose that Core Animation gives each clock alone, carries what stands below it, and turns back from the displayed pose. | `cargo test -p exact-macos --test appkit_hardware mail::dialog::flip_transitions -- --ignored` | holds |
 | `1252/collection-sides` | A change to the safe sides of a covering window changes column count while preserving the vertical reading position, zero horizontal travel and the cover’s drawing and hit area (D3). | `cargo test -p exact-macos --test appkit_hardware mail::collection_sides -- --ignored --test-threads=1` | holds |
 | `1252/navigation-scroll` | A named primary scroll view keeps its first row and indicator clear of window chrome once. Its resting position reports zero (D3). | `cargo test -p exact-macos --test navigation_insets appkit_navigation_scroll_keeps_native_range_and_indicator_clearance` | holds |
 | `1252/sheet-scroll-clearance` | A nested sheet keeps the same visible row and clears its indicator once as its top inset grows from zero. Both session owners preserve the scene revision (D3). | `cargo test -p exact-macos --test appkit_hardware mail::list_navigation_on_ -- --ignored --test-threads=1` | holds |
 | `1252/sheet-pointer` | D3 keeps primary pointer events and pan in the receiving AppKit pane and invalidates a covered row before release. | `cargo test -p exact-macos --test appkit_hardware mail::list_navigation_on_ -- --ignored --test-threads=1` | holds |
 | `1252/pointer-leaves` | D3 sends hover, pointer and wheel events to a drawing, and hover to a picture, a text and a box that draws nothing. Each wheel event arrives once. Inside hovered boxes they enter after the boxes and leave before them. A drawing inside a button leaves it the click. | `cargo test -p exact-macos --test appkit_hardware mail::leaves -- --ignored --test-threads=1` | holds |
 | `1252/header-search` | D3 keeps a visible sidebar’s native search field as the detail toolbar changes. | `cargo test -p exact-macos --test appkit_hardware mail::header_search_on_ -- --ignored --test-threads=1` | holds |
+| `1252/header-segments` | D3 shows the tab list of a header as one toolbar control that keeps its selection across Back and its focus as other items change. | `cargo test -p exact-macos --test appkit_hardware mail::title_segments -- --ignored` | holds |
 | `1252/header-back` | D3 displays each header once, restores inline actions and preserves Back validation and reading position. | `cargo test -p exact-macos --test appkit_hardware mail::list_navigation_on_ -- --ignored --test-threads=1` | holds |
 | `1252/fullscreen-dialog` | D3 restores focus after a native dialog releases its presenting window in a build without route sheets. | `cargo test -p exact-macos --test appkit_hardware mail::fullscreen_dialog_on_main -- --ignored --exact` | holds |
 | `1252/appkit-safe-area` | A cover window reports the content view’s safe area when the toolbar changes at fixed size (D3). | `cargo test -p exact-macos --test appkit_hardware appkit_reports_title_and_toolbar_bands_at_fixed_size` | holds |
 | `1252/appkit-work-laws-and-input-safety` | The AppKit presenter enforces four structural performance and input invariants: (1) lazy `nextKeyView` rebuild hooked at AppKit's native traversal entry points (`NSWindow.selectKeyView(following:/preceding:)` / `selectNextKeyView` / `selectPreviousKeyView` with `autorecalculatesKeyViewLoop = false` and explicit `initialFirstResponder`, O(N) top-down inert propagation, zero rebuilds on non-Tab key turns); (2) zero per-node `NSTrackingArea`s and zero per-node `resetCursorRects()` overrides (one viewport-level tracking area with `.cursorUpdate` + published-snapshot hit-testing refreshed on mouse move, revision apply, and scroll rest); (3) synchronous owed-`focusout` flush at the single session input funnel before any subsequent key/pointer/IME/paste/shortcut input, plus AppKit field-editor (`currentEditor() as? NSTextView`) `hasMarkedText()` composition & selection fencing; and (4) layer-backed views (`wantsUpdateLayer = true`, zero `draw(_:)` bitmaps on uniform painted boxes) paired with `Revision::replaces` subtree recycling on both scroll and full-dataset swaps, verified by counted work laws at 8× size ratio (`W10`) and W1 seeded negative controls (D3). | `cargo test -p exact-macos --test hostless seeded_macos_swift_source_contract_enforces_perf_and_ownership_laws` | holds |
-| `1252/single-window-account` | The account declaration selects the AppKit account archive and refuses a second window or unsupported input before linking (D4). | `cargo test -p exact-macos --lib seeded_macos_account && cargo test -p exact-cli --test table apple_collection_preflight_selects_the_standalone_product` | holds |
+| `1252/account-product` | The account declaration selects the AppKit account archive and refuses document windows or unsupported input before linking (D4). | `cargo test -p exact-macos --lib seeded_macos_account && cargo test -p exact-cli --test table apple_collection_preflight_selects_the_standalone_product` | holds |
 | `1252/slice1a-real-macos-bundle-and-floor` | `exact build macos` (preserving `--plan` side-effect-free classification and `operations.toml` output schema) produces an atomic, ad-hoc-signed `aarch64-apple-darwin` `.app` bundle for `apps/hello` (including `no_std` release link proof) and interactive Slice 1a apps (`apps/apple-appearance`, `apps/apple-text`), verified outside the process on macOS (`P16`), with packaged zip size, cold/warm launch (`exact_process_start` to first frame), and memory at rest recorded alongside a minimal AppKit floor binary (`host/macos/tests/floor.swift`, `LLP 1158.003`) before Slice 1b opens (D4, D5). | `cargo test -p exact-macos --test hostless seeded_manifest_and_plist_validation_refuses_bad_bounds_and_escapes_xml` | holds |
 | `1252/mac-store-library` | The store may use a local Cargo library. Changing its code replaces the reply in a rebuilt window. | `cargo test -p exact-macos --test appkit_hardware mail::mac_store_relinks_its_cargo_library -- --ignored` | holds |
 | `1252/mac-app-calls` | Each window owns one worker for TypeScript or a native store. Plans with neither require no application worker. | `cargo test -p exact-macos --test ibex` | holds |
@@ -82,6 +84,7 @@ Bringing up a fast, native macOS AppKit host requires solving three concrete pre
    - Keeps `apple/swift/` completely untouched (`apple/ratchets.toml` `applier_lines = 8500` / `swift_lines = 13500`, `apple/tests/source_contract.rs` `<= 568` `#if`s, `<= 53` flags, `240` `seed_patches.json` anchors, and iOS `apps/hello` `apple/ledger.toml` all remain at `+0 B`).
    - Adding `"host/macos"` to root `Cargo.toml` and updating `scene/images/generator/build.rs` triggers a one-time iOS resident cache-key roll (because `apple/tool/src/build/prebuilt.rs:465-468,639` hashes root `Cargo.toml`, `Cargo.lock`, and dependency roots); every subsequent edit inside `host/macos/` leaves the iOS resident and prebuilt catalogue keys completely untouched.
 2. **One shared Core-product archive selector (`P11`):**
+   - Declare archive inputs that only the UIKit builder sets in `UIKitFeatures`. Match every shared field in the Mac selector so an added field requires a host reuse decision (LLP 1273.000).
    - The scene generator supplies native property names, style groups and typography fields with the native headers. The Apple build tool uses these lists and the generated kernel identifiers and layout mask to select links independently for each plan.
    - Include the Swift side-table text reader in `Links.swift` for native hints, Tier-2 text or images. The plain text archive omits its C entry point.
    - A field with a `submit` handler selects native input support on both
@@ -113,8 +116,8 @@ when no override is set. An explicit selection takes precedence over the default
 The iOS readiness check and the Mac development snapshot follow the same rule.
 A plan without navigation chrome has no dependency on the covered-header scene table.
 The engine with native properties takes the header of a page with a `navigationKey` out
-of the page. A button, a link or a search field in that header therefore selects the
-toolbar too. A page at the root of the app has no outlet, and its route entry has no
+of the page. A button, a link, a search field or a tab list in that header therefore
+selects the toolbar too. A page at the root of the app has no outlet, and its route entry has no
 node, so the toolbar takes the page from the rows of its own buttons.
 `header_buttons_show_without_navigation_chrome` presses such buttons in a window and its
 sheet.
@@ -199,6 +202,10 @@ It checks the private directory and the peer's account and waits up to
 30 seconds for consent, including any interruptions. The client can still
 receive the last reply if stdin closes, a read from stdin fails or the
 client writes after the app stops reading.
+
+`host.macos.mcpHttp` lets the store open an
+[HTTP listener](1213.002-progressive-stdio-mcp-operation-bridge.rfc.md#local-clients-over-http)
+at the URL it names. The build requires a store and adds nothing to the app.
 Check with `cargo test -p exact-macos --lib mcp_relay`. This covers
 ordinary Mac apps. A team-signed App Sandbox build remains unverified.
 
@@ -329,6 +336,7 @@ release window and a virtualized list on the worker.
    - In the navigation exercise, put Pause halfway behind the toolbar. Shift-Tab from Edit must bring Pause to the safe edge within half a point with automatic insets and with document padding. A live scroll keeps its position. Tab back to the visible Edit button must leave the clip still. Moving back to the draft must expose the multiline editor at the same safe edge. In the sheet, start a live scroll in the horizontal strip and then in its enclosing vertical list. In both cases Shift-Tab from the root must focus Done without moving either list. After the gesture ends, repeat Shift-Tab and require Done to be visible in both lists.
    - The navigation exercises change ranks on the same controls and restore natural order. A click on a focused Back control with `tabindex=-1` removes it while the mounted inbox retains the same list, row and native offset. The field exercises skip a negative rank with Tab and Shift-Tab and focus the same editor explicitly.
    - Fill the native focus mask of a styled button with the shape the button shows: its border's corners, even with a transparent fill, or the corners of its glass. AppKit keeps a mask until the view moves or resizes, so request a new one when a focused button's row changes and its ring is enabled. Use the outer edge of a border. A material follows the same corners even when the button lets children extend outside them. Keep the platform focus ring unless the control declares `outline="none"` or `outline-style="none"`. Apply `suppressFocusRing` to the wrapper and its native focus target, including the document view of a text area. Restore the normal ring when a recycled view loses the flag. Tab traversal and focus events are independent of this visual choice.
+   - A `role="toolbar"` and a `role="grid"` are each one Tab stop, and the arrow keys move inside them by the rules of LLP 1172.011 E6. `GroupKeys.swift` reads the groups when the loop is rebuilt and leaves every member but one out of it. It is linked when the plan can name one of the two roles. A `tabindex` of zero or more on a member makes the group a stop without Keyboard Navigation, and other ranks inside a group have no effect. Members are buttons, links, checkboxes and pressable boxes; a cell of plain text has no key view here and is passed. Up and Down take the cell that stands under or over the middle of the current one. The window sees the keys before the focused control, and a scene control offers them in a popover or a dialog, whose windows are plain. A key moves the focus first and then goes to the app’s listeners. When a revision removes or disables the focused member, the nearest one that is left takes the focus, unless the app moved it. Bit 6 of `KeyboardHints` marks a toolbar with `aria-orientation="vertical"`. Check it in `group_keys_on_appkit`.
    - A module can name a Tab stop with `ExactNativeInstance.keyView` (LLP 1172.008.003). Recheck the native slots on traversal, including any that had no key view. If the module installed or replaced a page without a scene revision, rebuild the loop before following either direction. The presenter window checks both changes and counts rebuilds while the target stays the same.
    - A control inside a module with a negative rank can take the focus from a click. Tab then visits the module's own further controls and leaves for the next stop in reading order. An AppKit field without a next key view keeps the focus before its window has a say, so a Tab rebuilds the loop, and links such a module to its neighbour, before AppKit handles the key. That also serves a dialog, a glass panel and a popover, which have plain windows.
    - Rebuild the closed `nextKeyView` cycle only for sequential focus traversal. Prepare it when an editor receives `insertTab:` or `insertBacktab:` because AppKit checks the next valid view before calling the window. The window also prepares the cycle for `selectKeyView(following:)`, `selectKeyView(preceding:)`, `selectNextKeyView(_:)` and `selectPreviousKeyView(_:)`, covering Full Keyboard Access and VoiceOver traversal. Fieldbook checks the first Tab from title to tags. The mail composer checks both directions between To and Cc.
@@ -376,6 +384,7 @@ release window and a virtualized list on the worker.
    - **Field alignment.** Check alignment through a preview, a change in recipient padding and the handoff of a password editor. Keep the draft, selection and marked range on a style change. The next draft can reuse the recipient field with natural alignment.
    - **Field values.** The field exercises check the bytes submitted and restored for canonically equivalent Unicode text in a subject, note, password and recipient list (LLP 1253.000 D3 and D4).
    - **Paste.** Admit `paste` on a text area or single-line text field. Report a paste before AppKit inserts anything, as the DOM does. Regular files on the pasteboard, or a PNG or TIFF picture, reach the handler as copies under `app:/tmp/picked/`, and AppKit inserts nothing. An office app puts a picture beside the text it copies, so a picture counts only when the pasteboard has no text of its own. A browser's image address counts as part of the image when parsing the readable string with Foundation produces the pasteboard URL. Ignore case only in the hexadecimal digits of percent escapes. For example, `café.png` matches both `caf%C3%A9.png` and `caf%c3%a9.png`. The event carries the plain string AppKit reads from the pasteboard, which it also derives from RTF, even where a Markdown editor inserts Markdown for the same content. Without a plain string, a Markdown editor reports the Markdown it inserts from Markdown or HTML. Enable Paste from the advertised file and picture types. Read the contents when the user chooses Paste. Copy on a serial queue off the main thread, so a large file cannot hold up typing. Register the copies with the session before the event, so the handler can pass a path to a module. One editor's pastes reach the handler in order, so text pasted during a copy reports after the files, when it is already in the field. If any file is missing or a copy fails, beep and report nothing. Delete the copies when the session refuses the event. A worker accepts an event before its handler runs, so a handler that fails there leaves the copies for the system to clear. A single-line field with a handler brings its own field editor, because the window's shared editor also serves fields without one. Refuse the handler on password, search and recipient inputs, which have editors of their own, and in an Origin app, whose server cannot read the copies. A release app with no handler links none of this. `cargo test -p exact-macos --test appkit_hardware paste:: -- --include-ignored` checks admission, both editors, a private pasteboard with each kind of content, the order of quick pastes, a missing file, a failed handler and undo.
+   - **HTML on macOS.** Report `ClipboardEvent.html` only for a single pasteboard item. AppKit joins the plain strings of several items with newlines but returns HTML from only the first item that offers it. For several items, report `none` so a handler can use the full `text`. The paste window checks two links and a pair in which only the second item offers HTML.
    - **Paste in UIKit.** `apple/scene` holds what both hosts share: the copies and their registration, the order of one editor's pastes, the browser address rule and the HTML. An item counts as a file when one of its types has a filename extension and is neither text nor a URL. Beside a file's address, text counts too. An item with a file's address, or whose suggested name is the text on the pasteboard, is a copied file and reaches the handler with that text. Any other file counts only without text of its own, as on AppKit. Offer Paste and Paste and Match Style when the pasteboard has a file type other than text, because a plain UIKit editor does not offer it for an image. That check reads only the types. Start every read inside the reader's own paste, so the system does not ask for permission. A picture keeps its format. A file keeps the last path component of the name its app suggests, with the extension of its type if it lacks one. Without text beside a copied file, UIKit gives its address or its contents as the text, so leave that out of the event. Report nothing while the editor has marked text. If a copy fails, or the other app does not answer within 60 seconds, delete the copies, play the error haptic and report nothing. An alert's field belongs to UIKit, so refuse the handler there, as on password, search and recipient inputs, in a Canvas and in an Origin app. `cargo test -p exact-apple-tool --test paste -- --include-ignored` pastes text, HTML, a picture and files from another app on a simulator, in a release and a development build.
    - **AppKit field-editor IME fencing:** Because an active `NSTextField` delegates typing to `window.fieldEditor(true, for: field)` (`field.currentEditor() as? NSTextView`), Slice 1b's `SceneField` checks `editor.hasMarkedText()` on `currentEditor()`, holds programmatic `stringValue` writes in `pendingValue` while composing (and preserves `editor.selectedRange` across echoing revisions), and calls `editor.inputContext?.discardMarkedText()` before `editor.unmarkText()` when committing composition on chords or blur.
    - A posted `compositionend` keeps the mounted field unsettled through the worker turn. When the turn finishes, apply the current binding to a field with a held write even if the handler left the scene unchanged. An accepted candidate keeps its selection and undo history. Check both outcomes in the toolbar search window.
@@ -392,6 +401,8 @@ release window and a virtualized list on the worker.
    - If a context action leaves a menu without a choice, wait for the first one in a later scene. A loading text or a separator is not a choice. Cancel the wait on another click, a key, loss of key status or replacement of the request or its owner. A button that opens or toggles another menu supplies a submenu, also when that menu is authored inside this one. A row that toggles its own menu stays a choice. Before dispatch, check the leaf and each invoker against the current scene. The deferred menu exercises cover both session owners, including a disabled invoker and a lost key window.
    - A loaded module can present a context menu or selection popup (LLP 1172.008.003 D5). Preserve AppKit tracking on refusal. Match an option by its original item so equal titles can carry different values.
    - A scripted `contextmenu` step counts when the host accepts the request. A listener on the target or an ancestor can handle the event without opening a menu. Record a refused request in `script.missed` and continue. The packaged mailbox checks both cases and a menu on a parent row.
+   - A scripted `drag:<testId>:<dx>,<dy>` presses the middle of an element, moves in twelve steps at 60 Hz and releases. Send the events to the window while it is the key window. AppKit gives the views of any other window no press, so there pass them to the page's pointer input, to the tracking methods of a slider's cell, or to the view. Never move the pointer of the person at the Mac. Record the step in `script.missed` if the revision of the scene is the same afterwards, except over a game canvas, which draws outside the scene. `seeded_probe_drags_an_element_and_reports_a_drag_without_effect` checks a pan, pointer events, a slider, a reordered list and each refusal.
+   - A scripted or requested `resize` stops at the window's minimum, which `setContentSize` ignores. The script records the step as missed. `seeded_workspace_table_headers` checks that a saved workspace frame below the minimum reopens at the minimum.
    - A scripted `focus` step counts when the host accepts the focus request, including for a field that already owns its editor. Record a refused request in `script.missed` and continue, so a later success cannot hide it. `seeded_probe_waits_only_for_the_named_mount` focuses an enabled field twice, then a disabled field and a text label.
    - A scripted `blur` counts only when the named control holds focus and AppKit accepts the change. Use the input window and deliver the same event as the app’s `blur()`. On refusal, record the step in `script.missed`, preserve the edit and continue. Use the same focus owner for `focused_test_id`. A native module owns its editor and a segmented control represents the selected item. A box, scroll view or game canvas owns focus only as first responder. `seeded_probe_waits_only_for_the_named_mount` checks an uncommitted draft, a module that can refuse to end editing and a tab row. `seeded_worker_probe_misses_text_a_person_cannot_type` checks refused, accepted and repeated blurs on the worker. The Plant Life probe checks focus on the canvas and on a button inside it.
    - A scripted `type` step and the control socket’s `type` command require a mounted field, date input or time input. A worker can accept a post before the engine drops the edit, so the host checks the displayed target first. Reject disabled and read-only targets. Apply the editor’s field policy and allow only the installed toolbar search through its own header cover. Refuse a field with no `input` or `change` handler, since nothing would receive the text. UIKit writes scripted text into the editor and accepts it there. A successful post counts and contributes a timing even when the value is empty or unchanged. On refusal, return `ok: false` on the socket or add the step to `script.missed` and continue. `seeded_probe_waits_only_for_the_named_mount` checks both paths, including clearing a field, repeating its value and setting a date and time. `seeded_worker_probe_misses_text_a_person_cannot_type` checks disabled, read-only, inert, display-only and unbound fields and a label, then a successful edit in a release app.
@@ -676,8 +687,12 @@ name. When a draft turns Close into Cancel, put one button in each arm
 of an `if`. In a header that is not the navigation bar, the buttons are
 drawn on the page, and one without a title would be empty. So the role
 needs the same proof as `requires="navigation-bar"`, in an app that
-declares `routes`. Other hosts have no system words for a toolbar button
-and refuse the role by name.
+declares `routes`. Other hosts have no system words for a toolbar button.
+There the button is an ordinary one with its own title, or with the
+words of `-exact-fallback-title`. A role with neither is refused by
+name. The fallback is an attribute of its own because a title would
+replace UIKit’s symbol. It never reaches the Apple plan, and an
+`aria-label` never becomes a visible title.
 
 #### Search in a native header
 
@@ -686,6 +701,21 @@ When a header has a search field, use the field’s own scene identity and gener
 Keep the search control with the toolbar’s chosen search, including a search from the leading column. Name a scope selector with its accessible label. A search button shows its pressed state with a symbol or a title. When the editor owns the pressed control, leave composition open. An ordinary button or command still finishes composition, even when it retains focus.
 
 The scene accepts the field through its own header cover. Keep that exception local to the installed item. A disabled field, inert ancestor, blocking modal or detached editor cannot use it. Reuse the single-line field’s composition and draft handling. A covered input has no second editor in the document.
+
+#### The tab list in a native header
+
+A header's first `role="tablist"` becomes one `NSSegmentedControl` in the middle of the
+toolbar (LLP 1172.007 E7). The engine publishes each tab as an item of the bar that
+names its list, so a segment has the tab's label, tooltip, disabled state and input
+target. A tab without text shows its symbol. The accessible name of a segment is the
+tab's own. Another button in the list becomes a segment too, because the page no longer
+shows it. The host sets the selection from the published `aria-selected` alone. A press
+that the app declines leaves it in place.
+
+Keep the control in the toolbar while other items change, so that it keeps the keyboard
+focus. The arrow keys pass over disabled tabs. The overflow menu lists the same tabs. The
+control is one accessibility group and takes the list's label, or the page's heading when
+the list has none. A tab list in the body of the page stays in the page.
 
 #### The subtitle in a native header
 
@@ -775,6 +805,10 @@ page. A nested sheet has its own pane. Only the matching pane and
 generation can release a live page.
 Detach before ending the sheet if the page survives. Clearing a
 measurement alone leaves the page in place.
+
+Select the native scene header for a route sheet. Attaching its page
+reads `ControllerMargins` even when the route has no detents. A router
+without sheets or other native hints can use the minimal header.
 
 Use the displayed document’s fit for route sheets and inspector columns.
 The viewport supplies the same value to page placement and fitted
@@ -1131,6 +1165,19 @@ pivot, the placed centre also moves. On reversal take the displayed
 position and subtract the offset the new keyframe sample supplies. Once
 a keyframe ends without a fill, only the ordinary transition contributes.
 Translations add. Resizing a view during a scale track can still move its centre.
+
+A transition list that names `rotate`, or `height` with `scale`, plays one
+sampled `transform` track. Each keyframe scales the box, then turns it about
+the centre that it has at its size in that frame, so both presentation layers
+show the same order. The angle, the pair of factors and the size keep their
+own clocks, and each clock can be a spring. A change adds what its last clock
+has left to go. A translation adds to the track.
+
+A `height` transition places the new layout at once and plays the way to it.
+The views that the same revision moves beside the box, and each enclosing
+view that it resizes, run on the clock of the box, up to the first enclosing
+view that keeps its size. A view whose layer holds a drawn picture takes its
+new height at once, because the picture would stretch.
 
 The collection window reverses a 350 ms transition about the bottom-right
 corner after 70 ms with a running, held or finished scale track. The
@@ -1811,6 +1858,20 @@ so an account collection refuses it like any other viewport read.
 Sample `NSWorkspace.isVoiceOverEnabled` before opening and observe changes at
 a fixed size. Geometry reports preserve the last known value.
 
+The same report carries the display settings: Reduce Motion, Reduce
+Transparency, Increase Contrast and Differentiate Without Color from
+`NSWorkspace`, and Show Borders from `AccessibilitySettings` on macOS 26.1 and
+later. Report only the settings that the app reads. The first four share one
+notification, so one observer serves them. An app that reads none links no
+observer. Their values are independent: a change of one keeps the others, the
+colour scheme and the screen reader. Check them with
+`appkit_reports_each_display_setting_that_the_app_reads`.
+
+While Show Borders is on, give each card of grouped rows an outline in a layer
+of its own. A card of one row has no separator to extend, and an outline must
+not move a row or repeat a separator. Check cards of one and several rows with
+`grouped_card_lines_follow_visible_rows_and_author_edges`.
+
 When VoiceOver runs, compare visible text in live regions after each accepted
 revision. A new region establishes a baseline, except that an alert inserted
 after the first sample speaks immediately. Use high priority for alerts and
@@ -1978,6 +2039,8 @@ A burst of scripted reveals inside the quiet range reports the final offset once
 
 When a selected local provider has the app’s `signin.apple` grant, or the app calls `@exact/passkeys` (LLP 1133.011 D4), refuse ad hoc and Developer ID signing before staging. Use `--unsigned` and sign externally with a matching Mac development or Mac App Store profile because the builder cannot embed profiles and [Developer ID cannot authorize Sign in with Apple](https://developer.apple.com/help/account/reference/supported-capabilities-macos/).
 
+A selected provider with `device.icloud-documents` also requires `--unsigned` and an external signer. Write the four entitlements of LLP 1172.008.003 using the named container or `iCloud.` followed by the Mac bundle ID. The build uses `app.id` unless `--bundle-id` overrides it. Request `Production` for a release and `Development` otherwise. The signer verifies and embeds the matching profile.
+
 Replace or retire the generated entitlements plist only when its contents match the recorded digest. Never follow a symlink at either path. The build must generate the entitlements required by the selected providers.
 
 When a build must publish a plist, check both paths even if the plist is absent. If the existing plist cannot be verified or a non-regular entry blocks the digest path, preserve the previous app and both entries. Report `build.entitlements-conflict` and name each path the developer needs to move aside before rebuilding. These include the plist if present and any entry blocking the digest path. The developer can also choose a fresh output directory.
@@ -2025,9 +2088,9 @@ When a build must publish a plist, check both paths even if the plist is absent.
 #### Slice 2 (Post-Slice-1) — `LLP 1115.002` Native Mac Structure & Local Origin
 - Typed `NSMenu` bar projection (custom top-level menus, separators, ordering, tooltips, `NSMenuItemValidation`, checkmarks, O(1) `[KeyChord: [UInt32]]` root `performKeyEquivalent` map), context menus, `NSPopover`, `NSAlert`, `NSWindow.beginSheet` (`SheetTransitions`), multi-window `NSWindow` over `apple/src/window.rs` (`ExactApp`), `NSSplitViewController`, `window-controls-overlay`, `NSGlassEffectView`/`NSVisualEffectView` (`LLP 1053.000`), `apps/notes/fixtures/local` (`exact-apple-origin`) and `apps/notes/release` (`exact-apple-account-origin`), `session/macos` CLI host (`exact open macos /`), and `Host::Appkit` (`Paint -> Layer`) if Slice 1b measurements show per-row `NSView` overhead warrants it.
 
-**Account collections (LLP 1172.026.006 §8).** The account declaration selects one archive with the account door and `exact-apple-auth`. The builder registers the callback scheme and generates the sign-in hooks only for that product. AppKit and UIKit share authorization, Keychain access, transport and account view entries. AppKit anchors the system sheet to the current window and retires its view before mounting a different login. The door places rows under `Accounts/<key>/Origin` in the app’s Application Support directory. Activation prompts a fresh read after unlock.
+**Account collections (LLP 1172.026.006 §8).** The account declaration selects one archive with the account door and `exact-apple-auth`. The builder registers the callback scheme and generates the sign-in hooks only for that product. AppKit and UIKit share authorization, Keychain access, transport and account view entries. AppKit anchors the system sheet to the window that asked and retires every view before mounting a different login. The windows of one app share the door and the collection (LLP 1172.009.001 §5). The door places rows under `Accounts/<key>/Origin` in the app’s Application Support directory. Activation prompts a fresh read after unlock.
 
-The checker refuses a second window and unsupported inputs at the collection declaration. The host checks the running signature against `anchor apple generic` and requires the app’s own identifier as its only Keychain group. The builder cannot embed a provisioning profile, so an account build with `--sign-identity` stops before staging and explains how to sign the `--unsigned` bundle. An ad hoc build displays the signing remedy before opening the door. A missing item cannot establish access. A data protection Keychain read on the test Mac returned `-25300` and an add returned `-34018`.
+The checker refuses document windows and unsupported inputs at the collection declaration. The host checks the running signature against `anchor apple generic` and requires the app’s own identifier as its only Keychain group. The builder cannot embed a provisioning profile, so an account build with `--sign-identity` stops before staging and explains how to sign the `--unsigned` bundle. An ad hoc build displays the signing remedy before opening the door. A missing item cannot establish access. A data protection Keychain read on the test Mac returned `-25300` and an add returned `-34018`.
 
 A second process (`open -n`) can start. Both processes share the Keychain items and the app’s Application Support directory. AppKit supplies that directory for both the credential lease and the rows, even when `HOME` differs. The door checks the login revision under the lease at dispatch and reply. The native store holds an exclusive lock on the partition directory for the writer’s lifetime. A competing open returns `Busy`, preserving a single writer. An idle process can keep its current view until it pumps or becomes active.
 
@@ -2036,7 +2099,7 @@ The Notes loopback exercise used a sheet double and an in-memory Security double
 1. Verify that the running signature satisfies `anchor apple generic`. Inspect the embedded profile and effective private group. Verify first-unlock, device-only storage, no login Keychain use or prompt, and refusal without access. A same-identity update retains access. A different signer with the same bundle identifier cannot read the items.
 2. Start signed out with no account directory or Keychain item. The shared store writes a nonsecret one-byte `lease.mark` to detect a lock before first unlock. The zero-item check remains open. Close the window’s system sheet to cancel. Complete PKCE off the main thread, open the partition and fetch the profile. Test loopback and a real HTTPS provider supplying `subject` and `issuer` on both grants.
 3. Relaunch online and offline. Show kept rows on the first signed-in frame, with no provider contact offline. A 401 causes one refresh, one token rotation and one retry. Sign-out clears the slots, advances the signed-out marker and retires drafts. Check persistence and row isolation across two accounts and a return to the first.
-4. Check the single writer with `open -n`. Before allowing a second window, sign out with queued and in-flight work. Refuse it once, discard late replies and writes, send no old token and clear both windows without activation.
+4. Check the single writer with `open -n`. In an app with two windows, sign out with queued and in-flight work. The work is refused once, late replies and writes are discarded, no old token is sent, and both windows clear without activation.
 5. Scan files and logs for token bytes, including failures. Measure launch and verify zero additional bytes, Security item symbols and AuthenticationServices loads in Hello and ordinary Notes on both Apple hosts. Exercise each check with a failing control.
 
 #### Slice 3 (1.0 GA) — Desktop Packages, Drag-and-Drop, Worlds & Notarized Packaging
@@ -2640,6 +2703,22 @@ leave the empty toolbar in place.
 reopenings with and without cover, then removes the last toolbar item and
 checks all three window buttons in both toolbar styles.
 
+CSS's `app-region` on a box says whether its empty space moves the window.
+`drag` and `no-drag` are states of the box's `Authored` row, and either gives
+the box a view that takes hits. AppKit offers a press to each view from the
+one under the pointer to the window, so a control, selectable text and a
+scroll bar take theirs first. `ExactWindow` starts
+`NSWindow.performDrag(with:)` for a press that reaches it if the nearest
+region says `drag`. A focusable box or one with a pointer, swipe or
+double-click handler between the press and the region keeps the press. The
+handlers of the region itself and of the boxes around it do not, as in a
+browser. A press in the region starts the drag also when it activates the
+window, and in the title bar the same rule answers `mouseDownCanMoveWindow`.
+`isMovableByWindowBackground` would open the whole window to a drag.
+`mail::empty_space_in_a_region_moves_the_window` presses each kind of
+element on both engine paths. The web prints the CSS property and keeps
+controls out of the region. iOS has no use for it and accepts it.
+
 Set `host.macos.window.background` to a pair of `light` and `dark` colors in
 `#rrggbb` form to match the page before the first scene. The default is the
 system window background. Both choices follow changes in appearance. Select
@@ -2797,7 +2876,9 @@ displayed frame until it takes another frame or closes the window.
 The shaper and mutable catalogue stay on the worker.
 
 Tier-2 text under `line-height: normal` rounds the ascent, descent and
-line gap of its face to whole pixels, as browsers do (LLP 1186). On a
+line gap of its face to whole pixels, as browsers do (LLP 1186). AppKit
+text does the same in an app with fonts of its own, for each line and in
+editors (LLP 1172.001). On a
 1x display AppKit aligns a fractional box to the pixel grid. System text at 14 px is 16.49 px high before rounding, so its
 raster could be 16 px high and cut the tails of `g`, `p` and `y`.
 `mail::selection::character_ranges_on_appkit` checks for 17 px in both tiers.
@@ -2824,7 +2905,7 @@ text style's default if present and the heading's default otherwise.
 Select the weight override for a literal heading or a computed role.
 Hello and a label with only the status role omit it.
 
-The AppKit tests `mail::list_fonts_on_appkit` and `mail::list_fonts_on_main`
+The AppKit tests `mail::fonts::list_fonts_on_appkit` and `mail::fonts::list_fonts_on_main`
 compare the published width to the pixel-rounded CoreText advance of the
 drawn label at both ends of an 80-row list. They check the face, a
 missing family, a missing glyph, an intermediate weight, italic serif

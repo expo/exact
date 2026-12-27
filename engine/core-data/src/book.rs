@@ -384,7 +384,7 @@ book! {
     }
 
     /// Keep a stream's last event `current` through a refresh or a failure of the same arguments.
-    #[cfg(not(exact_core_product))]
+    #[cfg(any(not(exact_core_product), exact_event_streams))]
     fn confirm_event(&mut self, index: usize, cap: Capability) {
         let held = &mut self.resources[index].held;
         if held.active == Some(cap) {
@@ -392,14 +392,31 @@ book! {
         }
     }
 
+    /// A stream has no last byte, so any change to its arguments asks again, even when the
+    /// request reads the same.
+    #[cfg(any(not(exact_core_product), exact_event_streams))]
+    fn subscribed(&mut self, index: usize) {
+        let held = &mut self.resources[index].held;
+        held.in_flight_http = None;
+        #[cfg(exact_rereads)]
+        {
+            held.reread = false;
+        }
+    }
+
+    /// Send the messages of later actions to connection `id` of this resource.
+    #[cfg(any(not(exact_core_product), exact_socket_streams))]
+    fn connected(&mut self, index: usize, id: u64) {
+        self.resources[index].sample = SampleKind::Socket(id);
+    }
+
     /// Whether the value on screen is an answer, perhaps to earlier arguments.
-    #[cfg(not(exact_core_product))]
+    #[cfg(any(not(exact_core_product), exact_event_streams))]
     fn has_answer(&self, index: usize) -> bool {
         self.resources[index].held.answered.is_some()
     }
 
     /// The value went back to its placeholder, so the arguments it answered are not `current`.
-    #[cfg(not(exact_core_product))]
     fn forget_answer(&mut self, index: usize) {
         self.resources[index].held.answered = None;
     }
@@ -455,6 +472,11 @@ book! {
                 acc.cached = Some(value.clone());
             }
         }
+    }
+
+    /// The ticket of the next request.
+    fn next_ticket(&self) -> u64 {
+        self.next
     }
 
     /// The login can have changed. No other resource takes an answer to an earlier request.
@@ -638,6 +660,11 @@ book! {
         true
     }
 
+    /// Whether a mutation runs or waits.
+    fn sending(&self) -> bool {
+        (self.mutations.iter()).any(|m| !m.active.is_empty() || !m.waiting.is_empty())
+    }
+
     fn waiting(&self, index: usize) -> usize {
         if SENDS {
             self.mutations[index].waiting.len()
@@ -732,6 +759,8 @@ book! {
         let res = &self.resources[index];
         let sample = layout.or_else(|| match res.sample {
             SampleKind::None | SampleKind::Stream(_) => None,
+            #[cfg(any(not(exact_core_product), exact_socket_streams))]
+            SampleKind::Socket(_) => None,
             SampleKind::Viewport => self
                 .viewport
                 .as_ref()

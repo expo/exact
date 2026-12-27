@@ -10,6 +10,8 @@ People lose what they typed when they reload the page or go Back. Then somebody 
 
 **Does the app have a password field?** On the web, one field for a password, a one-time code or a card number, or one with `autocomplete="off"`, switches off what the browser keeps for every screen of the app. `exact check web` and `exact build web` then warn with `web.kept-values-disabled`, and name a screen and the field. Give the form its own screen all the same, and keep its text in the record with its owner.
 
+For a field that takes a price, see how to [read an amount of money](controls.md#read-an-amount-of-money).
+
 ## Give the form its own screen
 
 Make the form a [route](contract.md#routes-and-overlays) and declare its state in the component that draws it. Each visit has its own state, so there is nothing to clear between two items or two people.
@@ -96,8 +98,8 @@ component NewReport:
 
 - **Reload and the browser's Back.** The browser keeps the state of each screen with the tab's history. A reload shows the form with its text, and Back followed by Forward does too. A new tab starts empty.
 - **Another item.** A message typed for report 1 is gone from report 2, because each opens a visit of its own.
-- **Sign-out.** Clear the saved name or token and call `reset` in the same action. `reset` ends every visit. In an app with a guard (`when … else redirect`), the browser's Back and Forward and a reload then show no text from before the `reset`, even after the next person signs in. Without a guard, Back can bring the last person's text back.
-- **A tab that comes back.** If a tab was closed or showed another site at the sign-out, the browser itself can fill its fields again when somebody brings the tab back. On a shared computer, use a private window.
+- **Sign-out.** Clear the saved name or token and call `reset` in the same action. A resource of the root that is asked with either [needs a `when`](sign-in.md#show-screens-only-to-signed-in-people), or the next person sees its last answer. `reset` ends every visit. A page that loads again after it, by a reload, the browser's Back or a reopened tab, has empty fields, even after the next person signs in. The address stays, with its path and query, so keep private text out of it. If a session can end without `reset`, for example because it expires, call `reset` when somebody signs in too.
+- **An open window.** Another window or tab of the app that is open at the sign-out can keep its text. So can a page that the browser holds in memory while the tab shows another site. On a shared computer, close the app's other windows and tabs when you sign out.
 
 A form of several steps needs a route for each step, or the browser's Back leaves the app in the middle of it. Steps switched by a state get the `lower-screen-by-state` warning.
 

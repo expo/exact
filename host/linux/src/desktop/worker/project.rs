@@ -64,9 +64,44 @@ pub(super) struct Pictures<'a> {
     pub images: &'a [exact_core_engine::ImageNodeRow],
 }
 
+/// Whether a canvas has a widget of its own.
+const CANVASES: bool = cfg!(any(feature = "canvas-trial", feature = "surfaces"));
+
 pub(super) fn reserve_list(controls: &mut Vec<Control>, mounted: usize) {
     let slots = (1 + 2 * mounted.min(63)).next_power_of_two();
     controls.reserve(slots.saturating_sub(controls.len()));
+}
+
+/// An element that the author did not number takes the number that the engine gave the row
+/// of the virtualized list around it.
+fn number_from_row(
+    host: &Surface<'_>,
+    scene: &exact_scene::Snapshot,
+    node: u32,
+    role: Role,
+    facts: &mut Option<Box<exact_core_engine::WidgetFacts>>,
+) {
+    let written = facts.as_ref().map_or(0, |f| f.position.max(f.row));
+    let mut above = scene.parent(node).filter(|_| written == 0);
+    while let Some(id) = above {
+        match scene.role(id) {
+            Some(Role::Listitem) => {
+                let Some(row) = host.engine.widget_facts(id) else {
+                    return;
+                };
+                let facts = facts.get_or_insert_default();
+                if role == Role::Row {
+                    facts.row = row.position;
+                } else {
+                    facts.position = row.position;
+                    facts.size = facts.size.or(row.size);
+                }
+                return;
+            }
+            Some(Role::Listbox | Role::Tree | Role::Grid | Role::Treegrid | Role::Table) => return,
+            _ => above = scene.parent(id),
+        }
+    }
 }
 
 pub(super) fn project<const MOTION: bool>(
@@ -128,12 +163,23 @@ pub(super) fn project<const MOTION: bool>(
             .map(|id| paint::label(scene, id));
         texts.collect::<Vec<_>>().join(" ")
     };
+    #[cfg(feature = "commands")]
+    let marks = |node: u32, state: &exact_core_engine::forms::FormState| {
+        let list = host.engine.suggestion_list(node)?;
+        let named = companion.nearest(scene, |id| id == list);
+        let options = exact_core_engine::forms::options(scene, named.find(scene, node, &list)?)?;
+        Some(state.marks(&options))
+    };
     let mut dialog = None;
     let mut in_dialog = false;
     let mut controls = Vec::new();
     let mut delegated = std::collections::HashSet::new();
     let mut groups = HashMap::new();
     let mut unsupported = None;
+    let mut unread = None;
+    let mut movers = std::collections::HashSet::new();
+    let hovers = !scene.rows::<exact_scene::HoverFeedback>().is_empty();
+    let owners = native::hover::owners(scene);
     #[cfg(feature = "world-trial")]
     {
         receipt.canvas = None;
@@ -142,7 +188,9 @@ pub(super) fn project<const MOTION: bool>(
     let mut canvas = ground.as_ref().map(crate::Frame::bounds);
     // A compiled list draws its rows' captions itself.
     let mut compiled = false;
+    let blends = std::cell::Cell::new(false);
     let mut native = |node: u32, kind: Kind, mut rect: crate::Rect, palette: paint::Palette| {
+        blends.set(false);
         if kind == Kind::Canvas && canvas == Some(rect) {
             #[cfg(feature = "world-trial")]
             if top.is_none() && !host.inert(node) {
@@ -179,6 +227,9 @@ pub(super) fn project<const MOTION: bool>(
         } else {
             scene.role(node).unwrap_or(Role::None)
         };
+        if let Role::Option | Role::Treeitem | Role::Row = role {
+            number_from_row(host, scene, node, role, &mut meta.widget);
+        }
         let authored = scene
             .row::<Authored>(node)
             .map(|(r, _)| *r)
@@ -219,12 +270,18 @@ pub(super) fn project<const MOTION: bool>(
         let mut symbol = icon(node);
         let mut photo = photos.remove(&node);
         let mut graphic = drawings.remove(&node);
+        let clips = scene.row::<exact_scene::ClipRect>(node).is_some();
         let mut group = false;
         let mut passive = false;
         let mut port = None;
         let mut ancestor = scene.parent(node);
         let root = companion.menu_root(node);
-        let mut moving = meta.has_gesture || meta.height_owner || root;
+        let motion = if MOTION && kind != Kind::Svg && !meta.has_gesture {
+            meta.motion.take()
+        } else {
+            None
+        };
+        let mut moving = meta.has_gesture || meta.height_owner || root || motion.is_some();
         let mut in_port = false;
         let mut top = item.node.y;
         let mut sticky = None;
@@ -236,7 +293,8 @@ pub(super) fn project<const MOTION: bool>(
             moving |= companion
                 .nodes
                 .get(&id)
-                .is_some_and(|m| m.has_gesture || m.height_owner);
+                .is_some_and(|m| m.has_gesture || m.height_owner)
+                || movers.contains(&id);
             if scene
                 .item(id)
                 .is_some_and(|a| a.node.flags & flag::SCROLLS != 0)
@@ -254,18 +312,44 @@ pub(super) fn project<const MOTION: bool>(
             if let Some(a) = scene.item(id) {
                 let parent_kind = Kind::of(a.node.kind);
                 moving |= parent_kind == Some(Kind::Pressable)
-                    || (cfg!(feature = "canvas-trial") && parent_kind == Some(Kind::Canvas));
+                    || (CANVASES && parent_kind == Some(Kind::Canvas));
                 top += a.node.y;
             }
             ancestor = scene.parent(id);
         }
+        let hovered = paint::hover_paints(scene, node);
+        // The widget of the box applies its opacity to everything in it at once. A box whose
+        // opacity can change keeps the widget at 1, so that a change rebuilds nothing in it. One
+        // that has lost its last child can still hold that child's exit. An image is a box too,
+        // and the widget that draws it takes its opacity.
+        let pictured = symbol.is_some() || photo.is_some() || graphic.is_some();
+        let fades = !whole
+            && !pictured
+            && matches!(kind, Kind::Box | Kind::Scroll)
+            && (MOTION || !item.children.is_empty())
+            && (meta.opacity < 1. || meta.opacity_varies);
+        blends.set(fades);
+        moving |= hovered || fades;
+        if motion.is_some() || hovered || fades {
+            movers.insert(node);
+        }
+        // A label that moves, or changes under the pointer, keeps a widget of its own.
+        let labels_move = MOTION
+            && item.children.iter().any(|&id| {
+                let label = companion.nodes.get(&id);
+                label.is_some_and(|m| m.motion.is_some())
+            })
+            || item
+                .children
+                .iter()
+                .any(|&id| paint::hover_paints(scene, id));
         let raised = scene
             .row::<exact_scene::PaintOrder>(node)
             .is_some_and(|(r, _)| r.rank > 1);
         let background = palette.box_paint(scene, node).filter(|p| {
             whole
                 || in_port
-                || (cfg!(feature = "canvas-trial") && kind == Kind::Canvas)
+                || (CANVASES && kind == Kind::Canvas)
                 || material(palette, &meta).is_some()
                 || moving
                 || (over_world
@@ -299,6 +383,14 @@ pub(super) fn project<const MOTION: bool>(
                 .test_id
                 .as_ref()
                 .is_some_and(|name| panes.contains(name));
+        // The scene gives a language to texts alone. A control draws its caption's.
+        let spoken = match kind {
+            Kind::Button | Kind::Pressable => {
+                let mut children = item.children.iter().copied();
+                children.find(|&id| scene.row::<Text>(id).is_some())
+            }
+            _ => Some(node),
+        };
         let mut runs = Vec::new();
         let mut caption = || {
             let mut shown = item.children.iter().filter(|&&id| !scene.display_none(id));
@@ -313,6 +405,8 @@ pub(super) fn project<const MOTION: bool>(
         };
         #[cfg(feature = "commands")]
         let mut picker = None;
+        #[cfg(feature = "surfaces")]
+        let mut drawn = None;
         let title = match kind {
             #[cfg(feature="commands")]
             Kind::Date | Kind::Time | Kind::File => {
@@ -358,7 +452,7 @@ pub(super) fn project<const MOTION: bool>(
             }
             Kind::Pressable
                 // Empty strings can leave a text node without a Text row.
-                if (!whole || compiled) && paint::single_caption(scene,node) =>
+                if (!whole || compiled) && !labels_move && paint::single_caption(scene,node) =>
             {
                 delegated.extend(item.children.iter().copied());
                 let title = caption();
@@ -367,7 +461,7 @@ pub(super) fn project<const MOTION: bool>(
                 }
                 title
             }
-            Kind::Pressable if (whole && !compiled) || item.children.len() != 1 || item.children.first().is_some_and(|&id|scene.item(id).is_some_and(|item|Kind::of(item.node.kind)==Some(Kind::Box))) => {
+            Kind::Pressable if (whole && !compiled) || labels_move || item.children.len() != 1 || item.children.first().is_some_and(|&id|scene.item(id).is_some_and(|item|Kind::of(item.node.kind)==Some(Kind::Box))) => {
                 group = true;
                 if name.is_empty() {
                     name = paint::label(scene, node);
@@ -388,6 +482,17 @@ pub(super) fn project<const MOTION: bool>(
                     unsupported = Some(kind);
                     return false;
                 }
+            }
+            #[cfg(feature = "surfaces")]
+            Kind::Canvas if photo.is_none() => {
+                let holds = !item.children.is_empty();
+                drawn = surface::Packet::read(host.engine, item.node, [holds, clips]);
+                if drawn.is_none() {
+                    unsupported = Some(kind);
+                    return false;
+                }
+                group = true;
+                String::new()
             }
             #[cfg(feature = "canvas-trial")]
             Kind::Canvas if photo.is_some() => {
@@ -410,6 +515,7 @@ pub(super) fn project<const MOTION: bool>(
                 port = Some(Port {
                     extent,
                     hide_bars: flags & flag::SCROLLBARHIDDEN != 0,
+                    leftward: flags & flag::LAYOUTRTL != 0,
                     quiet: host.engine.scroll_quiet_interval(node),
                     joins_press: host.joins_press,
                     program,
@@ -426,7 +532,7 @@ pub(super) fn project<const MOTION: bool>(
             Kind::WebView => String::new(),
             Kind::Progress => String::new(),
             Kind::Field => paint::field_value(scene, companion, host.view.typed, node).to_owned(),
-            _ if symbol.is_some() || photo.is_some() || graphic.is_some() => String::new(),
+            _ if pictured => String::new(),
             Kind::Box if flags & (flag::SCROLLS | flag::EDITABLE | flag::PRESSABLE) == 0 => {
                 passive = meta.semantic_tag.as_deref() != Some("label")
                     && background.is_none()
@@ -435,16 +541,21 @@ pub(super) fn project<const MOTION: bool>(
                     && !parts.contains_key(&node)
                     && !meta.height_drag
                     && !meta.has_gesture
+                    && motion.is_none()
+                    && !hovered
+                    && !owners.contains(&node)
                     && !meta.has_hover
                     && !layers::asks_context(&meta)
                     && !bound
                     && meta.id.is_none()
                     && meta.live.is_none()
                     && inner.is_none()
-                    && (!whole || meta.opacity == 1.);
+                    && (!whole || meta.opacity == 1.)
+                    && !(fades && clips);
                 // The root holds a page that has to scroll as a whole.
                 let holds = whole && scene.parent(node).is_none();
-                if passive && !holds && !meta.anchor_name && native::structure(role).is_none() {
+                let holds = holds || fades || meta.anchor_name;
+                if passive && !holds && native::structure(role).is_none() {
                     return false;
                 }
                 group = true;
@@ -455,7 +566,9 @@ pub(super) fn project<const MOTION: bool>(
                 return false;
             }
         };
-        if rect.is_empty() {
+        let spills = (MOTION || hovers || fades) && !clips;
+        // A box that has lost its last child still holds that child's exit.
+        if rect.is_empty() && !(group && (fades || spills && kind == Kind::Box)) {
             return true;
         }
         let mut ancestor = scene.parent(node).filter(|_| !root);
@@ -565,7 +678,10 @@ pub(super) fn project<const MOTION: bool>(
             form: matches!(kind, Kind::Checkbox | Kind::Switch | Kind::Range)
                 .then(|| host.engine.form_state(node))
                 .flatten()
-                .map(Box::new),
+                .map(|state| {
+                    let marks = marks(node, &state).unwrap_or_default();
+                    Box::new(forms::Form { state, marks })
+                }),
             #[cfg(feature = "commands")]
             choices: exact_core_engine::forms::Choices::read(scene, node).map(std::sync::Arc::new),
             #[cfg(feature = "transfers")]
@@ -574,6 +690,8 @@ pub(super) fn project<const MOTION: bool>(
             document: documents
                 .filter(|_| kind == Kind::WebView)
                 .and_then(|d| d.packet(host, active, node, rect.w)),
+            #[cfg(feature = "surfaces")]
+            drawn,
             #[cfg(feature = "showcase")]
             region,
             port,
@@ -610,8 +728,27 @@ pub(super) fn project<const MOTION: bool>(
             modal: in_dialog,
             font,
             ink,
+            language: spoken.map_or_else(Default::default, |id| text::language(scene, id)),
             style,
             meta,
+            motion: match motion.map(|m| motion::Motion::read(*m, host.engine.plan())) {
+                Some(Ok(motion)) => Some(motion),
+                Some(Err(why)) => {
+                    unread.get_or_insert(why);
+                    None
+                }
+                None => None,
+            },
+            hover: native::hover::Hover::read(
+                scene,
+                palette,
+                node,
+                style_node,
+                owners.contains(&node),
+            ),
+            // What moves in a box, or leaves it, is cut off only where the app asks for that.
+            spills,
+            fades,
         });
         true
     };
@@ -631,6 +768,7 @@ pub(super) fn project<const MOTION: bool>(
         Vec::new(),
         &mut paint::Scoped {
             composes: whole && positions.is_none(),
+            blends: &blends,
             delegate: |id, kind, rect, palette| {
                 positions.is_none() && native(id, kind, rect, palette)
             },
@@ -645,6 +783,9 @@ pub(super) fn project<const MOTION: bool>(
     }
     if canvas.is_some() {
         return Err("world requires one full-window canvas".into());
+    }
+    if let Some(why) = unread {
+        return Err(why);
     }
     if let Some(kind) = unsupported {
         return Err(format!("Linux cannot present {kind:?}"));

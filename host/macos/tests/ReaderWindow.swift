@@ -116,7 +116,7 @@ extension ExactMacAppDelegate {
     var oldBody = ExactSceneTarget(
       revision: before.revision, node: inlineID,
       generation: host.snapshot!.node(inlineID)!.generation)
-    precondition(macReaderPolicy(host.session!, before.session, &oldBody) != 0)
+    precondition(readerPolicy(host.session!, before.session, &oldBody) != 0)
     func scrollInbox(_ offset: Double, to row: String) {
       guard macCoreOffMain else { return }
       let list = host.testIds.first { $0.value == "rows" }!.key
@@ -127,7 +127,7 @@ extension ExactMacAppDelegate {
     }
     scrollInbox(6_400, to: "row-199")
     precondition(inline.subviews.first === first)
-    precondition(macReaderPolicy(host.session!, before.session, &oldBody) != 0)
+    precondition(readerPolicy(host.session!, before.session, &oldBody) != 0)
     firstGate.report = { _, _ in false }
     first.evaluateJavaScript(
       "document.querySelector('a').click()", in: nil, in: .defaultClient
@@ -143,7 +143,7 @@ extension ExactMacAppDelegate {
     precondition(host.views[inlineID] === inline && first.superview == nil)
     if macCoreOffMain {
       precondition(
-        macReaderPolicy(host.session!, before.session, &oldBody) == 0,
+        readerPolicy(host.session!, before.session, &oldBody) == 0,
         "previous message is still current at the same node")
     }
     let next = inline.subviews.first as! WKWebView
@@ -270,7 +270,9 @@ extension ExactMacAppDelegate {
     precondition(
       !fresh.websiteDataStore.isPersistent
         && !fresh.preferences.javaScriptCanOpenWindowsAutomatically)
-    precondition(fresh.userContentController.userScripts.isEmpty)
+    // Only the script that every reader with scripts has. The earlier document left none.
+    let scripts = fresh.userContentController.userScripts.map(\.source)
+    precondition(scripts.count == 1 && scripts[0].contains("RTCPeerConnection"))
     precondition(fresh.defaultWebpagePreferences.allowsContentJavaScript)
     // A second request can still be loading when the first one's refill comes due.
     let held = HeldReaderNavigation()
@@ -288,7 +290,8 @@ extension ExactMacAppDelegate {
     precondition(blank.configuration.websiteDataStore !== fresh.websiteDataStore)
     precondition(blank.configuration.userContentController !== fresh.userContentController)
     precondition(blank.superview == nil && !blank.isLoading && blank.uiDelegate == nil)
-    precondition(blank.configuration.userContentController.userScripts.isEmpty)
+    precondition(
+      blank.configuration.userContentController.userScripts.map(\.source) == scripts)
     precondition(!blank.configuration.websiteDataStore.isPersistent)
     precondition(!blank.canGoBack)
     press("start")

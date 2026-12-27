@@ -18,6 +18,15 @@ fn seeded_macos_dev_watch_tracks_only_reachable_package_inputs() {
     fs::write(&entry, "export { answer } from './value';").unwrap();
     let value = package.join("value.ts");
     fs::write(&value, "export const answer = 1;").unwrap();
+    for (host, watches) in [(None, false), (Some("macos"), true), (Some("ios"), true)] {
+        fs::write(&value, "export const answer = 1;").unwrap();
+        let mut inputs = InputWatch::new(&app);
+        inputs.opens(host);
+        fs::write(&value, "export const answer = 10;").unwrap();
+        let mut built = false;
+        inputs.rebuild(false, |_| built = true);
+        assert_eq!(built, watches, "{host:?}");
+    }
     let mut inputs = InputWatch::new(&app);
     inputs.watch_typescript();
     fs::write(package.join("unused.ts"), "unreachable").unwrap();
@@ -388,4 +397,16 @@ fn a_broken_link_in_a_crate_hides_no_file() {
     fs::remove_file(source.join("a.rs")).unwrap();
     watch.rebuild(false, |_| builds += 1);
     assert_eq!(builds, 4);
+}
+
+#[test]
+fn a_log_in_the_apps_folder_starts_no_build() {
+    let app = tempfile::tempdir().unwrap();
+    let mut inputs = InputWatch::new(app.path());
+    fs::write(app.path().join("server.log"), "GET /").unwrap();
+    inputs.rebuild(false, |_| panic!("a log started a build"));
+    fs::write(app.path().join("words.json"), "[]").unwrap();
+    let mut builds = 0;
+    inputs.rebuild(false, |_| builds += 1);
+    assert_eq!(builds, 1);
 }

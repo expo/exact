@@ -650,6 +650,7 @@ pub unsafe extern "C" fn exact_snapshot_side_text(
             Table::Href => read::<exact_scene::Href>(scene, node),
             Table::ParagraphLinks => read::<exact_scene::ParagraphLinks>(scene, node),
             Table::AccessActions => read::<exact_scene::AccessActions>(scene, node),
+            Table::AccessDetails => read::<exact_scene::AccessDetails>(scene, node),
             Table::Gesture => read::<exact_scene::Gesture>(scene, node),
             Table::Reorder => read::<exact_scene::Reorder>(scene, node),
             Table::Chrome => read::<exact_scene::Chrome>(scene, node),
@@ -871,4 +872,23 @@ impl Held {
             }
         }
     }
+}
+
+/// # Safety
+/// The snapshot is live and both outputs are writable.
+#[cfg(all(exact_native, exact_slider_limits))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_snapshot_slider_limits(
+    raw: *const c_void,
+    node: u32,
+    low: *mut f32,
+    high: *mut f32,
+) -> bool {
+    let scene = &(*raw.cast::<Held>()).scene;
+    let Some((limits, _)) = scene.row::<exact_scene::SliderLimits>(node) else {
+        return false;
+    };
+    *low = limits.min;
+    *high = limits.max;
+    true
 }

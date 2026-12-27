@@ -9,20 +9,25 @@ use exact_apple_tool::swift_sources;
 use std::fmt::Write;
 
 pub(crate) const PICKER_VALUE: &str = include_str!("../../../apple/scene/PickerValue.swift");
+const COLOR_CHOICE: &str = include_str!("../../../apple/scene/ColorChoice.swift");
 
 pub(crate) fn emit_selection(selected: &SelectedPlan, swift: &mut String) {
     swift.push_str("@MainActor struct MacEditorData {\n  let textExport = MacTextExport()\n");
     swift_sources!(swift; selected.tier2 => ["  weak var glyphAnchor: MacGlyphTextView?\n"]);
-    swift_sources!(swift; selected.editor_keys || selected.keyboard_navigation => ["  weak var delivered: NSEvent?\n"]
+    swift_sources!(swift; selected.held_keys => ["  weak var delivered: NSEvent?\n"]
         else "  var delivered: NSEvent? { get { nil } set {} }\n");
     swift_sources!(swift; selected.field_selection || selected.document_selection => [
         "  let selections = MacSelections()\n}\n",
         include_str!("../swift/SelectionEvents.swift"),
-        &format!("let macMeasuresRanges = {}\nlet macSelectsDocuments = {}\n",
-            selected.range_frame, selected.document_selection)
-    ] else "}\n@inline(__always) func refreshAppSelection(_ host: SessionView) {}\n");
+        &format!("let macSelectsDocuments = {}\n", selected.document_selection)
+    ] else "}\n");
     swift_sources!(swift; selected.field_selection => [include_str!("../swift/SelectionCommands.swift")]
         else "struct MacFieldSelection {\n  @inline(__always) func focus(_ host: SessionView?, _ id: UInt32, _ field: NSView, _ editor: NSTextView?) {}\n  @inline(__always) func reset() {}\n  @inline(__always) func selectionChanged() {}\n  @inline(__always) func edited() {}\n  @inline(__always) func reported(_ range: NSRange) {}\n  @inline(__always) func refresh() {}\n}\nstruct MacFieldCommandStub {\n  @inline(__always) mutating func consume(_ host: SessionView, _ kind: UInt32, _ arg: UInt32, _ edits: MacTextReplacement) -> Bool { false }\n}\ntypealias MacFieldCommand = MacFieldCommandStub\n");
+    swift_sources!(swift; selected.field_selection && selected.selection_results => [
+        include_str!("../../../apple/selection/SelectionResult.swift"),
+        include_str!("../swift/AnswerSelection.swift")
+    ]
+        else "@inline(__always) func answerMacSelection(_: SessionView, _: UInt32, _: UInt32, _: String) {}\n");
     swift_sources!(swift; selected.document_selection => ["typealias MacDocumentSelection = MacSelectionWatch\n"]
         else "struct MacDocumentSelection {\n  @inline(__always) func bind(_ host: SessionView, _ id: UInt32, _ view: NSView, _ editor: NSTextView) {}\n}\n");
     swift_sources!(swift; selected.document_selection || selected.label_selection => [r#"@MainActor func clearMacDocumentSelection(_ host: SessionView) {
@@ -61,10 +66,22 @@ pub(crate) fn emit_disclosures(selected: &SelectedPlan, swift: &mut String) {
 }
 
 pub(crate) fn emit_spinbuttons(selected: &SelectedPlan, swift: &mut String) {
-    swift_sources!(swift; selected.archive_plan.slider_text => [include_str!("../swift/Spinbutton.swift")]
+    swift_sources!(swift; selected.own_spinbutton => [include_str!("../swift/Spinbutton.swift")]
         else r#"typealias MacSpinbuttonBox = SceneBoxView
 @inline(__always) func isMacSpinbutton(_ snapshot: Snapshot, _ id: UInt32) -> Bool { false }
 @inline(__always) func syncMacSpinbutton(_ box: SceneBoxView, _ snapshot: Snapshot) {}
+"#);
+}
+
+pub(crate) fn emit_button_spinner(selected: &SelectedPlan, swift: &mut String) {
+    swift_sources!(swift; selected.button_spinner => [
+        include_str!("../../../apple/scene/SpinnerWords.swift"),
+        include_str!("../swift/ButtonSpinner.swift")
+    ] else r#"@inline(__always) func macButtonSpinner(_ face: MacButtonFace, _ source: String) -> NSImage? { nil }
+@inline(__always) func placeMacButtonSpinner(_ face: MacButtonFace) {}
+@inline(__always) func hasMacButtonSpinner(_ face: MacButtonFace?) -> Bool { false }
+@inline(__always) func isMacToolbarSpinner(_ symbol: String?) -> Bool { false }
+@inline(__always) func showMacToolbarSpinner(_ symbol: String?, in button: NSButton) {}
 "#);
 }
 
@@ -83,6 +100,34 @@ pub(crate) fn emit_access_actions(selected: &SelectedPlan, swift: &mut String) {
     let swipes = selected.swipe_actions && selected.scroll;
     swift_sources!(swift; selected.access_actions || swipes || selected.archive_plan.gestures => [
         include_str!("../swift/ElementActions.swift")
+    ]);
+}
+
+/// VoiceOver's details of an element, and how it reads a text.
+pub(crate) fn emit_spoken_details(selected: &SelectedPlan, swift: &mut String) {
+    swift_sources!(swift; selected.access_details => [
+        include_str!("../../../apple/scene/SceneDetails.swift"),
+        include_str!("../swift/AccessDetails.swift")
+    ] else "struct MacAccessDetails { @inline(__always) func applied(_: SessionView, _: Revision) {} }\n");
+    if selected.spoken_ranges {
+        use exact_scene::state::{HIDDEN, LITERALPUNCTUATION, SPEAKNORMAL, SPELLOUT};
+        writeln!(
+            swift,
+            "enum SpokenState {{
+  static let normal: UInt32 = {SPEAKNORMAL}
+  static let spellOut: UInt32 = {SPELLOUT}
+  static let literalPunctuation: UInt32 = {LITERALPUNCTUATION}
+  static let hidden: UInt32 = {HIDDEN}
+}}"
+        )
+        .unwrap();
+    }
+    swift_sources!(swift; selected.spoken_ranges => [
+        include_str!("../../../apple/scene/SceneSpeech.swift"),
+        include_str!("../swift/SpokenText.swift")
+    ] else "struct MacSpokenText { @inline(__always) func applied(_: SessionView, _: Revision) {} }\n");
+    swift_sources!(swift; selected.spoken_ranges && selected.text_selection && selected.native_hints => [
+        include_str!("../swift/SpokenParagraph.swift")
     ]);
 }
 
@@ -170,10 +215,19 @@ pub(crate) fn emit_desktop_links(selected: &SelectedPlan, header: &mut String, s
     }
     let prefix = selected.session_prefix();
     swift_sources!(swift; selected.workspace || !selected.route_dividers.is_empty() => [include_str!("../swift/Dividers.swift")]);
-    if !selected.route_dividers.is_empty() {
+    let pane_choice = selected.archive_plan.pane_choice;
+    if pane_choice || !selected.route_dividers.is_empty() {
         bindings! { header, swift, prefix;
             true, "int32_t", "set_split_width", "void *, uint32_t, uint32_t" => "private let macSetSplitWidth";
         }
+    }
+    swift_sources!(swift; pane_choice => [include_str!("../swift/PaneChoice.swift")]
+        else "struct AppPaneChoice { @inline(__always) func retry(_: SessionView) {} }
+@inline(__always) func macPaneHidden(_: ExactSceneEntry) -> Bool { false }
+@inline(__always) func macPaneSuccessor(_: [ExactSceneEntry], _: Set<UInt32>, _: (UInt32) -> Bool) -> UInt32? { nil }
+@inline(__always) func enterMacPage(_ host: SessionView, _ page: UInt32, _ target: UInt32) -> Bool { false }
+");
+    if !selected.route_dividers.is_empty() {
         swift.push_str("private let macRouteDividers: [UInt32: (CGFloat, CGFloat, CGFloat)] = [\n");
         for (route, width, min, max) in &selected.route_dividers {
             writeln!(swift, "  {route}: ({width}, {min}, {max}),").unwrap();
@@ -204,6 +258,33 @@ pub(crate) fn emit_desktop_links(selected: &SelectedPlan, header: &mut String, s
     } else {
         swift.push_str("@inline(__always) func drainSounds(_: SessionView) {}\n@inline(__always) func closeSounds(_: SessionView) {}\n");
     }
+    if selected.archive_plan.event_streams.is_empty() {
+        swift.push_str("@inline(__always) func drainEventStreams(_: SessionView) {}\n@inline(__always) func closeEventStreams(_: SessionView) {}\n");
+    } else {
+        let rows = &selected.archive_plan.event_streams;
+        exact_apple_tool::build::streams::register(prefix, rows, header, swift);
+    }
+    if selected.haptic_commands {
+        let prefix = if selected.account.is_some() {
+            "exact_account_view_"
+        } else if selected.origin {
+            "exact_origin_view_"
+        } else {
+            prefix
+        };
+        exact_apple_tool::build::haptics::register(prefix, header, swift);
+        swift.push_str(include_str!("../../../apple/haptics/HapticCommands.swift"));
+    } else {
+        swift.push_str("@inline(__always) func drainHapticCommands(_: SessionView) {}\n");
+    }
+    if selected.haptic_commands || selected.press_cues {
+        exact_apple_tool::build::haptics::cues(swift);
+        swift.push_str(include_str!("../swift/Haptics.swift"));
+    }
+    swift_sources!(swift; selected.press_cues => [include_str!("../swift/PressCues.swift")]);
+    hooks! { swift, selected.press_cues;
+        @MainActor "cueMacPress(_ host: SessionView, _ event: NSEvent)" => "HapticFeedback.press(host, event)";
+    }
     if selected.archive_plan.clipboard_writer {
         exact_apple_tool::build::clipboard::register(prefix, header, swift);
     } else {
@@ -224,7 +305,7 @@ struct MacExportCommand {
         else "let macMouseActivation: UInt32? = nil\n");
     emit_window_page(selected, header, swift);
     emit_video_and_world_links(selected, swift);
-    emit_form_control_links(selected, swift);
+    emit_form_control_links(selected, header, swift);
     emit_box_shadow_links(selected, swift);
     swift_sources!(swift; selected.archive_plan.inline_atoms => [
         include_str!("../../../apple/fonts/AtomPill.swift"),
@@ -238,6 +319,25 @@ struct MacExportCommand {
     swift_sources!(swift; selected.run_room => [include_str!("../../../apple/fonts/RunRoom.swift")] else r#"struct RunRoom: Hashable {}
 @inline(__always) func readRoom(_: Snapshot, _: UInt32) -> RunRoom { RunRoom() }
 "#);
+    if selected.archive_plan.text_language {
+        header.push_str(exact_apple_tool::build::text_language::HEADER);
+    }
+    swift_sources!(swift; selected.archive_plan.text_language => [
+        include_str!("../../../apple/fonts/TextLanguage.swift"),
+        include_str!("../swift/ButtonLanguage.swift")
+    ] else r#"let macosHasLanguages = false
+struct TextLanguage: Hashable {}
+@inline(__always) func textLanguage(_: Snapshot, _: UInt32) -> TextLanguage { TextLanguage() }
+@inline(__always) func withLanguages(_ nodes: [UInt32], _: Revision) -> [UInt32] { nodes }
+@inline(__always) func showLanguage(_: MacButtonFace, _: Snapshot, _: UInt32) {}
+"#);
+    swift.push_str(optional(
+        selected.run_symbol,
+        concat!(
+            include_str!("../../../apple/fonts/RunSymbol.swift"),
+            include_str!("../swift/InlineSymbols.swift")
+        ),
+    ));
     swift_sources!(swift; selected.archive_plan.inline_atoms || selected.run_room => [
         include_str!("../../../apple/fonts/ShownWords.swift"),
         optional(selected.text_selection && selected.native_hints, include_str!("../swift/AtomReader.swift"))
@@ -264,7 +364,7 @@ struct MacInlineRuns: Hashable {
   func attributed(_ style: NSParagraphStyle, _ fallback: Any, _ dark: Bool) -> NSAttributedString? { nil }
 }
 "#);
-    swift_sources!(swift; selected.inline_pills => [include_str!("../swift/InlinePills.swift")] else r#"struct MacRunPill: Hashable { static var none: Self { Self() } }
+    swift_sources!(swift; selected.inline_pills => [include_str!("../../../apple/fonts/PillShape.swift"), include_str!("../swift/InlinePills.swift")] else r#"struct MacRunPill: Hashable { static var none: Self { Self() } }
 @inline(__always) func macRunPill(_: Snapshot, _: UInt32, in outer: MacRunPill) -> MacRunPill { outer }
 @inline(__always) func macPillRun(_: MacRunPill, _: NSFont) -> Any? { nil }
 enum MacPillRun { static let key = NSAttributedString.Key("") }
@@ -343,8 +443,19 @@ struct MacShare {
   @inline(__always) func apply(_: SessionView, _: UInt32, _: UInt32) {}
 }
 "#);
+    swift_sources!(swift; selected.fades || selected.press_look => [exact_scene::MOTION_SWIFT]);
+    swift_sources!(swift; selected.press_look => [include_str!("../swift/PressLook.swift")] else r#"
+struct MacPress {
+  @inline(__always) func refresh(_ host: SessionView) {}
+}
+"#);
+    hooks! { swift, selected.press_look;
+        @MainActor "drawMacPress(_ control: SceneControlView, _ pressed: Bool)" =>
+            ["{\n  guard let host = control.enclosingSessionView() else { return }\n  host.press.hold(control, pressed, host)\n}"];
+        @MainActor "forgetMacPress(_ control: SceneControlView)" =>
+            "control.enclosingSessionView()?.press.forget(control)";
+    }
     swift_sources!(swift; selected.fades => [
-        exact_scene::MOTION_SWIFT,
         include_str!("../../../apple/motion/KeyframeTracks.swift"),
         include_str!("../swift/Fades.swift")
     ] else r#"
@@ -360,10 +471,12 @@ struct MacFades {
 extension Revision { var macTransformNodes: EmptyCollection<(UInt32, Bool)> { .init() } }
 @inline(__always) func macScaleCollapsed(_ snapshot: Snapshot, _ id: UInt32) -> Bool { false }
 @MainActor @inline(__always) func placeMacView(_ view: NSView, _ frame: CGRect, _ id: UInt32, _ snapshot: Snapshot) -> Bool {
+  let frame = runFrame(view, frame)
   guard view.frame != frame else { return false }
   view.frame = frame
   return true
 }
+@inline(__always) private func runFrame<T: NSView>(_: T, _ box: CGRect) -> CGRect { box }
 "#);
     let worker_layout = selected.layout_transitions && selected.worker_engine;
     swift_sources!(header; worker_layout => ["bool exact_worker_frame_resized(void *);\n"]);
@@ -392,7 +505,16 @@ struct MacLayoutViewport {
 }
 "#),
         include_str!("../../../apple/transform/TransitionTiming.swift"),
-        include_str!("../swift/Transitions.swift")
+        include_str!("../swift/Pose.swift"),
+        include_str!("../swift/Transitions.swift"),
+        if selected.height_transitions { include_str!("../swift/Heights.swift") } else { r#"
+struct MacHeights {
+  @inline(__always) static func drop(_ view: NSView) {}
+  @inline(__always) mutating func placing(_ id: UInt32, _ view: NSView, _ row: ExactSceneTransform?) {}
+  @inline(__always) mutating func follow(_ box: NSView, _ timing: ExactSceneTransitionTiming, _ now: CFTimeInterval, _ host: SessionView, _ snapshot: Snapshot) {}
+  @inline(__always) func mirror(_ view: NSView, _ host: SessionView) {}
+}
+"# }
     ] else r#"
 struct MacBackground {
   @inline(__always) mutating func configure(_ snapshot: Snapshot, _ node: ExactSceneNode) {}
@@ -494,10 +616,39 @@ struct MacVideoSeek {{
 "#);
 
     swift_sources!(swift; selected.worlds => [&selected.world_selector]);
+    let surfaces = exact_apple_tool::build::surface_swift_hooks(
+        "MacWorldView",
+        selected.surface_events,
+        "!retired && snapshot != nil",
+        r#"
+    flushPendingFocusOut()
+    guard let session, let snapshot, let node = snapshot.node(id) else { return }
+    let target = ExactSceneTarget(
+      revision: snapshot.header.revision, node: id, generation: node.generation)
+    _ = postAppNativeEvent(session, target, kind.rawValue, value, snapshot)
+    take()
+  "#,
+    );
+    swift_sources!(swift; selected.surfaces => ["extension SessionView {\n", &surfaces, "}\n"]);
+    if selected.worlds {
+        hooks! { swift, selected.surfaces;
+            @MainActor "makeAppWorldView(_ id: UInt32, _ snapshot: Snapshot) -> MacWorldView" => [r#"{
+  drawsSurface(worldSurface(snapshot.row(id, .site)))
+    ? SurfaceView(frame: .zero) : MacWorldView(frame: .zero)
+}"#], "MacWorldView(frame: .zero)";
+            @MainActor "attachMacSurface(_ view: MacWorldView, _ host: SessionView, _ id: UInt32, _ snapshot: Snapshot)" => [r#"{
+  guard let view = view as? SurfaceView else { return }
+  view.attach(to: host, id)
+  view.setAccessibilityLabel(snapshot.name(id))
+}"#];
+            @MainActor "turnMacSurfaces(_ host: SessionView)" =>
+                "for view in host.views.values { (view as? SurfaceView)?.turned() }";
+        }
+    }
     hooks! { swift, selected.worlds;
         @inline(__always) "isWorldSceneKind(_ kind: UInt32) -> Bool" => ["{ kind == SceneKind.canvas.rawValue }"], "false";
-        @MainActor "makeMacWorldView() -> NSView" =>
-            ["{ MacWorldView(frame: .zero) }"], "SceneBoxView(nodeId: 0, frame: .zero)";
+        @MainActor "makeMacWorldView(_ id: UInt32, _ snapshot: Snapshot) -> NSView" =>
+            ["{ makeAppWorldView(id, snapshot) }"], "SceneBoxView(nodeId: 0, frame: .zero)";
         @MainActor "isMacWorldView(_ view: NSView) -> Bool" => ["{ view is MacWorldView }"], "false";
         @MainActor "configureMacWorldView(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _ host: SessionView, _ testId: String?) -> Bool" => [r#"{
   guard let wv = view as? MacWorldView else { return false }
@@ -518,12 +669,14 @@ struct MacVideoSeek {{
     }
     wv.onRefusal = { msg in fputs("exact-macos world refusal: \(msg)\n", stderr) }
   }
+  attachMacSurface(wv, host, id, snapshot)
   if wv.window != nil { wv.mountIfNeeded() }
   if let testId { wv.setAccessibilityIdentifier(testId) }
   return true
 }"#], "false";
         @MainActor "drainMacWorldCommands(_ host: SessionView)" => [r#"{
   guard let s = host.session else { return }
+  turnMacSurfaces(host)
   while true {
     var tPtr: UnsafePointer<UInt8>?
     var mPtr: UnsafePointer<UInt8>?
@@ -545,7 +698,8 @@ struct MacVideoSeek {{
   }
 }"#];
         @MainActor "forwardMacWorldKey(_ host: SessionView, event: NSEvent, down: Bool) -> Bool" => [r#"{
-  for v in host.views.values {
+  // Without the focus on one of several, the first that was added has the keys.
+  for (_, v) in host.views.filter({ $0.value is MacWorldView }).sorted(by: { $0.key < $1.key }) {
     if let wv = v as? MacWorldView, !wv.isHiddenOrHasHiddenAncestor, wv.sendKeyEvent(event, down: down) {
       return true
     }
@@ -579,7 +733,7 @@ struct MacVideoSeek {{
     }
 }
 
-fn emit_form_control_links(selected: &SelectedPlan, swift: &mut String) {
+fn emit_form_control_links(selected: &SelectedPlan, header: &mut String, swift: &mut String) {
     swift_sources!(swift; selected.archive_plan.select_control => [r#"let macTracksSelectPicks = macCoreOffMain
 typealias MacSelectPicks = Set<UInt32>
 
@@ -619,9 +773,22 @@ extension SessionView { @inline(__always) func finishSelectPicks() {} }
             selected.date_time_picker => [include_str!("../swift/MacDateTimePicker.swift")];
             selected.archive_plan.live_options => [include_str!("../swift/LiveOptions.swift")];
             selected.stepper => [include_str!("../swift/Stepper.swift")];
+            selected.archive_plan.color_well => [
+                COLOR_CHOICE,
+                include_str!("../swift/ColorWell.swift")
+            ];
         }
+        swift.push_str(include_str!("../../../apple/swift/RangeSteps.swift"));
+        exact_apple_tool::build::emit_slider_limits(
+            selected.archive_plan.slider_limits,
+            false,
+            header,
+            swift,
+        );
         swift_sources!(swift; selected.archive_plan.slider_neutral => [include_str!("../swift/SliderNeutral.swift")]
             else "@inline(__always) func fillMacSlider(_: NSSlider, _: ExactSceneFormControl?) {}\n");
+        swift_sources!(swift; selected.range_text => [include_str!("../swift/SliderText.swift")]
+            else "@inline(__always) func speakMacRange(_: MacFormView, _: Snapshot?) {}\n");
         let checked = exact_scene::state::CHECKED;
         writeln!(swift, "let macFormCheckedMask: UInt32 = {checked}").unwrap();
         let node = "nodeId: id";
@@ -637,6 +804,12 @@ extension SessionView { @inline(__always) func finishSelectPicks() {} }
             (true, "switch", "SceneSwitchView", node),
             (true, "range", "SceneRangeView", node),
             (selected.stepper, "stepper", "SceneStepperView", node),
+            (
+                selected.archive_plan.color_well,
+                "color",
+                "SceneColorWellView",
+                node,
+            ),
             (selected.day_picker, "date", "", ""),
             (selected.time_picker, "time", "MacTimePicker", frame),
             (
@@ -732,6 +905,16 @@ fn emit_shortcut_and_context_menu_links(selected: &SelectedPlan, swift: &mut Str
 }"#], "false";
     }
 
+    hooks! { swift, selected.shortcuts && selected.native_hints;
+        "dispatchAppChord(_ host: SessionView, _ event: NSEvent) -> Bool" => [r#"{
+  // Window delivery bypasses the menu bar. Queue a matched command by identity
+  // before a pending worker action can change which button owns the chord.
+  event.type == .keyDown
+    && !event.modifierFlags.isDisjoint(with: [.command, .control, .option])
+    && dispatchAppMenuKeyEquivalent(host, event)
+}"#], "false";
+    }
+
     hooks! { swift, selected.toolbar_menus();
         "toolbarMenuButton(_ title: String, _ target: AnyObject, _ action: Selector) -> NSButton?" =>
             "MacToolbarMenuButton(title: title, target: target, action: action)", "nil";
@@ -785,6 +968,18 @@ fn emit_shortcut_and_context_menu_links(selected: &SelectedPlan, swift: &mut Str
     hooks! { swift, selected.character_ranges && selected.tier2;
         "macGlyphCharacter(_ view: NSView, _ point: CGPoint) -> NSRange?" =>
             "(view as? MacGlyphTextView)?.document.character(at: point)", "nil";
+    }
+    if selected.archive_plan.app_modules {
+        hooks! { swift, selected.definitions;
+            @MainActor "macDefine(_ host: SessionView, _ term: String, _ node: UInt32, _ mount: UInt32) -> Bool" =>
+                "host.define(term, node, mount)", "false";
+        }
+    }
+    if selected.definitions {
+        hooks! { swift, selected.tier2;
+            @MainActor "macGlyphDefinition(_ view: NSView, _ term: String) -> Bool?" =>
+                "(view as? MacGlyphTextView)?.define(term)", "nil";
+        }
     }
     if !selected.character_ranges {
         swift.push_str("@inline(__always) func macCharacterRange(_ view: NSView?, _ location: NSPoint?) -> String { \"\" }\n");

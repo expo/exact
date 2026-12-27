@@ -282,6 +282,8 @@ pub(super) struct Display {
     placed: Option<crate::host::status::Placed>,
     #[cfg(feature = "tray")]
     pub(super) asks: std::collections::VecDeque<tray::Ask>,
+    pub(super) fill: Option<bool>,
+    pub(super) closes: bool,
     presented: Option<Painted>,
     typed: HashMap<u32, String>,
     scroll: HashMap<u32, f32>,
@@ -322,6 +324,12 @@ impl Backend for Device {
     fn take_ask(&mut self) -> Option<tray::Ask> {
         self.view.asks.pop_front()
     }
+    fn take_close(&mut self) -> bool {
+        std::mem::take(&mut self.view.closes)
+    }
+    fn take_screen(&mut self) -> Option<bool> {
+        self.view.fill.take()
+    }
 
     fn stale(&self) -> bool {
         self.view.dirty
@@ -345,9 +353,7 @@ impl Backend for Device {
                 self.session.engine.0.deliver(&capability, reply);
             });
         }
-        self.session.pump();
-        while self.session.engine.0.run() != Verdict::Idle {}
-        self.session.post_released();
+        turn(&mut self.session);
         #[cfg(any(feature = "script", feature = "notifications"))]
         if let Some(calls) = &mut self.calls {
             use exact_engine_api::Calls;
@@ -361,7 +367,7 @@ impl Backend for Device {
     }
 
     #[cfg(feature = "commands")]
-    fn pick_files(&mut self, target: Target, wire: &str) -> Result<bool, String> {
+    fn pick_files(&mut self, target: Target, wire: Option<&str>) -> Result<bool, String> {
         let accepted = self
             .view
             .pick_files(&mut self.session.engine.0, target, wire)?;
@@ -402,6 +408,13 @@ impl Backend for Device {
         });
         drain(closing, events)
     }
+}
+
+/// Deliver the store's answers, run the engine, and post the edits and reads that it released.
+fn turn(session: &mut Started<Local>) {
+    session.pump();
+    while session.engine.0.run() != Verdict::Idle {}
+    session.post_released();
 }
 
 pub(super) fn drain<
@@ -526,20 +539,18 @@ impl Display {
     }
 
     pub(super) fn update(&mut self, engine: &mut Collecting) -> Result<(), String> {
-        #[cfg(feature = "tray")]
-        {
-            use exact_core_engine::HostCommand::{FocusWindow, HideWindow};
-            for command in engine.take_host_commands(None) {
-                self.asks.extend(match command {
-                    FocusWindow => Some(tray::Ask::Show),
-                    HideWindow => Some(tray::Ask::Hide),
-                    _ => None,
-                });
-            }
-            if engine.take_window_close() {
-                self.asks.push_back(tray::Ask::Close);
+        for command in engine.take_host_commands(None) {
+            use exact_core_engine::HostCommand::*;
+            match command {
+                #[cfg(feature = "tray")]
+                FocusWindow => self.asks.push_back(tray::Ask::Show),
+                #[cfg(feature = "tray")]
+                HideWindow => self.asks.push_back(tray::Ask::Hide),
+                Fullscreen(full) => self.fill = Some(full),
+                _ => {}
             }
         }
+        self.closes |= engine.take_window_close();
         if !self.held && self.revision.is_none() {
             #[cfg(feature = "commands")]
             if engine.take_terminal_dialog_change() {
@@ -568,7 +579,7 @@ impl Display {
                 }
                 self.scene.apply(&delta)?;
                 if let Some(media) = self.media.as_deref_mut() {
-                    *media = engine.engine().image_and_vector_rows()?;
+                    media.read(engine.engine())?;
                 }
                 let core = engine.engine();
                 let nav = Navigation::read(&self.scene, &companion, Default::default());
@@ -625,6 +636,7 @@ impl Display {
                     self.companion.open_modals = open;
                     self.dirty = true;
                 }
+                self.dirty |= crate::host::Media::follow(&mut self.media, engine.engine())?;
             }
             let open = self.menus.hint.is_some();
             #[cfg(feature = "context-menus")]
@@ -752,13 +764,13 @@ impl Display {
         &mut self,
         engine: &mut Collecting,
         target: Target,
-        wire: &str,
+        wire: Option<&str>,
     ) -> Result<bool, String> {
         if !engine.engine().posted_is_empty() {
             return Ok(false);
         }
         let before = engine.next_turn_index();
-        self.shown_field(engine, target, FieldAction::Files(wire.to_owned()))?;
+        self.shown_field(engine, target, FieldAction::Files(wire.map(str::to_owned)))?;
         // run() can return an unrelated timer refusal. Only this input's
         // recorded disposition permits the worker to publish the copies.
         engine.run();
@@ -939,6 +951,10 @@ impl Display {
                 return self.shown_field(engine, t, FieldAction::Control(edit));
             }
             #[cfg(feature = "commands")]
+            Action::Contact(t, contact) => {
+                return self.shown_field(engine, t, FieldAction::Contact(contact));
+            }
+            #[cfg(feature = "commands")]
             Action::Choose(t, _, choice) => {
                 return self.shown_field(engine, t, FieldAction::Choose(choice));
             }
@@ -946,7 +962,9 @@ impl Display {
             Action::Pick(t, _, text) => {
                 return self.shown(engine, t.generation, Event::Text { node: t.node, text });
             }
-            Action::Editor(t, n, true) if self.identity.is_some() && n > self.focus_serial => {
+            Action::Editor(t, n, true, other)
+                if self.identity.is_some() && n > self.focus_serial =>
+            {
                 self.focus_serial = n;
                 let initial = engine.engine().terminal_needs_commit(t.node).then(|| {
                     crate::paint::field_value(&self.scene, &self.companion, &self.typed, t.node)
@@ -957,15 +975,15 @@ impl Display {
                     initial,
                     changed: None,
                 });
-                return self.field(engine, t, FieldAction::Focus);
+                return self.field(engine, t, FieldAction::Focus(other));
             }
             Action::Change(t, value) => return self.field(engine, t, FieldAction::Change(value)),
-            Action::Editor(t, n, false)
+            Action::Editor(t, n, false, other)
                 if n == self.focus_serial
                     && self.editor.as_ref().is_some_and(|e| e.target == t) =>
             {
                 self.editor = None;
-                return self.field(engine, t, FieldAction::Blur);
+                return self.field(engine, t, FieldAction::Blur(other));
             }
             Action::Submit(t, n)
                 if n == self.focus_serial

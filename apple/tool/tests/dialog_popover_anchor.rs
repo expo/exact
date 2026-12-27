@@ -90,24 +90,19 @@ fn create_ephemeral_simulator(
         };
         ver(b).cmp(&ver(a))
     });
-    let Some(runtime) = avail.first().copied() else {
+    if avail.is_empty() {
         return Ok(None);
-    };
-    let runtime_id = runtime["identifier"].as_str().ok_or("missing runtime id")?;
-    let device_type = runtime["supportedDeviceTypes"]
-        .as_array()
-        .and_then(|arr| {
-            arr.iter()
-                .find(|d| {
-                    d["identifier"].as_str().is_some_and(|id| {
-                        if pad {
-                            id.contains("iPad-Pro-11")
-                        } else {
-                            id.contains("iPhone")
-                        }
-                    })
-                })
-                .and_then(|d| d["identifier"].as_str())
+    }
+    let model = if pad { "iPad-Pro-11" } else { "iPhone" };
+    let (runtime_id, device_type) = avail
+        .into_iter()
+        .find_map(|runtime| {
+            let device = runtime["supportedDeviceTypes"]
+                .as_array()?
+                .iter()
+                .filter_map(|d| d["identifier"].as_str())
+                .find(|id| id.contains(model))?;
+            Some((runtime["identifier"].as_str()?, device))
         })
         .ok_or("no matching device type for runtime")?;
     eprintln!("{device_type} on {runtime_id}");
@@ -251,7 +246,7 @@ final class Snapshot {
   var dialogs: [UInt32: ExactSceneDialog] = [:]
   var parts: [UInt32: ExactSceneDialogPart] = [:]
   var sizes: [UInt32: (Float, Float)] = [:]
-  func subtree(_ roots: [UInt32]) -> [UInt32] { [] }
+  func subtree(_ roots: [UInt32]) -> [UInt32] { all }
   func parent(_ id: UInt32) -> Int64 { -1 }
   func node(_ id: UInt32) -> ExactSceneNode? {
     let size = sizes[id] ?? (200, 160)
@@ -736,7 +731,7 @@ fn dialog_alert_skips_popover_and_action_sheet_uses_safe_anchor_with_w1_seed() {
         (
             "clip",
             dialogs_src.replacen(
-                "if view.clipsToBounds || view is UIScrollView {",
+                "if view.clipsToBounds || scrolls && view is UIScrollView {",
                 "if false {",
                 1,
             ),
@@ -866,7 +861,8 @@ final class Snapshot {
   ]
   var parts: [UInt32: ExactSceneDialogPart] = [:]
   var sizes: [UInt32: (Float, Float)] = [2: (260, 140)]
-  func subtree(_ roots: [UInt32]) -> [UInt32] { [] }
+  func parent(_: UInt32) -> Int64 { -1 }
+  func subtree(_ roots: [UInt32]) -> [UInt32] { all }
   func node(_ id: UInt32) -> ExactSceneNode? {
     let size = sizes[id] ?? (260, 140)
     return ExactSceneNode(node: id, generation: 1, width: size.0, height: size.1)

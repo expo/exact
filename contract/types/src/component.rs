@@ -313,13 +313,13 @@ pub(crate) fn check_component_expanded(
                 // derives and resources it may read are
                 // (`infer_owned_state_initializers`).
                 Ty::Unknown
-            } else if let Some(span) = expansion
+            } else if let Some((name, span)) = expansion
                 .file
                 .and_then(|file| crate::calls::split_read(file, shapes, &s.expr))
             {
                 sink.push(TypeError::new(
                     "type-initializer-scope",
-                    "Root state initializers run before `splitCollapsed` is available. Read it in the view or in a `derive` that no route guard uses.".into(),
+                    format!("Root state initializers run before `{name}` is available. Read it in the view or in a `derive` that no route guard uses."),
                     span,
                 ));
                 // Keep readers typed so the refusal does not cascade into a guard.
@@ -536,6 +536,8 @@ pub(crate) fn check_component_expanded(
                 .enumerate()
                 .map(|(j, (arg, before))| match before {
                     Ty::Unknown => Ty::Unknown,
+                    // A `threshold` is a literal.
+                    before if j > 0 && r.source == "exactGeometry" => before.clone(),
                     _ => {
                         // A write since may have given its branches two types.
                         let t = sink.keep(infer(arg, arguments, shapes));
@@ -750,11 +752,15 @@ fn expression_call(c: &Component, name: &str) -> Option<Span> {
                 .iter()
                 .find_map(|e| in_expr(e, name))
                 .or_else(|| {
-                    attrs.iter().find_map(|a| match &a.value {
-                        Expr::Call(n, args, _) if n == name && handler_attr(&a.name) => {
-                            args.iter().find_map(|e| in_expr(e, name))
-                        }
-                        value => in_expr(value, name),
+                    attrs.iter().find_map(|a| {
+                        let (action, switch) = contract_syntax::switched_handler(&a.name, &a.value);
+                        let condition = switch.and_then(|s| in_expr(s.condition, name));
+                        condition.or_else(|| match action {
+                            Expr::Call(n, args, _) if n == name && handler_attr(&a.name) => {
+                                args.iter().find_map(|e| in_expr(e, name))
+                            }
+                            value => in_expr(value, name),
+                        })
                     })
                 }),
             n => n.exprs().find_map(|e| in_expr(e, name)),
@@ -915,6 +921,9 @@ fn refine_element_handlers(
     let file = control == Some("file");
     let range = control == Some("range");
     let choice = match control {
+        Some("select") if contract_syntax::select_multiple(tag, attrs) => {
+            Ty::List(Box::new(Ty::String))
+        }
         Some("select") => crate::ids::choice_ty(attrs, scope, shapes),
         _ => Ty::String,
     };
@@ -936,7 +945,8 @@ fn refine_element_handlers(
             );
         }
         if shapes.is_host_handler(tag, a) {
-            let (name, args): (&str, &[Expr]) = match &a.value {
+            let action = contract_syntax::switched_handler(&a.name, &a.value).0;
+            let (name, args): (&str, &[Expr]) = match action {
                 Expr::Ident(n, _) => (n, &[]),
                 Expr::Call(n, args, _) => (n, args),
                 _ => continue,
@@ -990,7 +1000,7 @@ fn refine_element_handlers(
                 }
                 let event = contract_syntax::typed_event(&a.name, payload_control);
                 let mut payload = match a.name.as_str() {
-                    "navigate" if event == "framenavigate" => vec![],
+                    _ if matches!(event, "framenavigate" | "framemessage") => vec![],
                     "change" | "input" if bound_type => vec![],
                     "change" | "input" if checkbox => vec![Ty::Bool],
                     "change" | "input" if range => vec![Ty::Number],
@@ -1000,6 +1010,7 @@ fn refine_element_handlers(
                     }
                     "change"
                     | "input"
+                    | "compositionstart"
                     | "compositionend"
                     | "keydown"
                     | "key"
@@ -1010,14 +1021,23 @@ fn refine_element_handlers(
                     | "error"
                     | "pictureinpictureerror" => vec![Ty::String],
                     "timeupdate" | "durationchange" => vec![Ty::Number],
-                    "hover" | "fullscreenchange" => vec![Ty::Bool],
+                    "hover" | "fullscreenchange" | "accessibilityfocuschange" => vec![Ty::Bool],
                     "select" if field => vec![Ty::Record("InputEvent".into())],
                     "select" => vec![Ty::Record("MarkdownSelection".into())],
                     "scroll" | "pan" | "panrelease" | "detentrelease" | "heightrelease"
                     | "resize" => vec![Ty::Number, Ty::Number],
                     "transformgeometry" => vec![Ty::Number; 4],
                     "transformrelease" => vec![Ty::Number; 6],
-                    "reorderdrop" => vec![Ty::String, Ty::Option(Box::new(Ty::String))],
+                    "reorderdrop" => {
+                        let taken = ct.actions[ai].get(args.len()..).unwrap_or_default();
+                        let keys = matches!(taken.first(), Some(Ty::List(_)));
+                        let item = if keys {
+                            Ty::List(Box::new(Ty::String))
+                        } else {
+                            Ty::String
+                        };
+                        vec![item, Ty::Option(Box::new(Ty::String))]
+                    }
                     _ => vec![],
                 };
                 if matches!(event, "press" | "delete")
@@ -1034,7 +1054,7 @@ fn refine_element_handlers(
                             _ => false,
                         };
                     if fits
-                        && matches!(event, "dblclick" | "panrelease" | "imageload")
+                        && matches!(event, "dblclick" | "panrelease" | "hover" | "imageload")
                         && shapes.declared.contains(record)
                     {
                         return err(
@@ -1226,7 +1246,7 @@ pub(crate) fn state_type(s: &Binding, scope: &Scope, shapes: &Shapes) -> Result<
     if let Some(input) = shapes.defaulted_inputs.get(&declared.span()) {
         return Ok(without_inferred_maxima(input.clone()));
     }
-    let declared = shapes.resolve_value_with(declared, || format!("state `{}`", s.name))?;
+    let declared = shapes.resolve_value_with(declared, || format!("state `{}`", shown(&s.name)))?;
     let t = infer(value, scope, shapes)?;
     super::fits(&declared, &t, value, scope, shapes).ok_or_else(|| {
         TypeError::new(

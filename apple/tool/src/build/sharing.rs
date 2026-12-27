@@ -43,8 +43,13 @@ pub(super) fn select(
     ));
     let share = captured || uses_share(plan);
     let reveal_results = !plan.reveal_actions().is_empty();
+    let selection_results = range && (captured || !plan.selection_actions().is_empty());
     let open_url = captured || uses_open_url(plan);
     let field = reloadable || crate::selection::native(plan, "Field");
+    reject_if!(selection_results && !field => (
+        "command.setSelectionRange.then",
+        "setSelectionRange with then= needs an `input` or a `textarea` in the app",
+    ));
     let field_drain = field && (reloadable || exact_core_link::plan_uses_field_commands(plan));
     reject_if!(limited && crate::selection::scroll_drag_start(plan) => (
         "handlers.event.scrolldragstart",
@@ -89,6 +94,10 @@ pub(super) fn select(
     editor_sources.extend((replace_text || format).then_some("apple/swift/ReplaceText.swift"));
     editor_sources.extend(select_text.then_some("apple/swift/SelectEditorText.swift"));
     editor_sources.extend(range.then_some("apple/swift/FieldRangeUIKit.swift"));
+    if selection_results {
+        editor_sources.push("apple/selection/SelectionResult.swift");
+        editor_sources.push("apple/selection/AnswerSelection.swift");
+    }
     if text_ranges {
         editor_sources.push("apple/selection/EditorText.swift");
         editor_sources.push("apple/selection/RangeCommits.swift");
@@ -101,11 +110,14 @@ pub(super) fn select(
         share,
         share_html: captured || exact_core_plan::share_html_required(plan),
         reveal_results: captured || reveal_results,
+        selection_results,
         text_ranges,
         open_url,
         player: exact_core_plan::any_command(plan, |name, _| {
             name == "fastSeek" || name.ends_with("PictureInPicture")
         }),
+        documents: exact_core_link::reader::selected(plan)
+            && exact_core_plan::document_commands_required(plan),
         key_surface: exact_core_link::plan_uses_field_commands(plan)
             && (crate::selection::key_box(plan) || crate::selection::key_canvas(plan)),
         ..Default::default()
@@ -179,10 +191,13 @@ pub(super) struct Commands {
     pub share_html: bool,
     pub reveal: bool,
     pub reveal_results: bool,
+    pub selection_results: bool,
     pub text_ranges: bool,
     pub scheme: bool,
     pub open_url: bool,
     pub player: bool,
+    /// An action has a command for a document in an `iframe`.
+    pub documents: bool,
     /// A focus command can name a canvas or box that hears keys.
     pub key_surface: bool,
 }
@@ -216,6 +231,7 @@ pub(super) fn emit(
             || commands.scheme
             || commands.open_url
             || commands.player
+            || commands.documents
             || commands.key_surface)
     {
         emit_drain(inputs, commands.companion, sources, header, swift);
@@ -243,6 +259,7 @@ pub(super) fn emit(
         sources.swift(!commands.share_html, "excerpt/Plain");
     }
     sources.swift(commands.reveal, "swift/Reveal");
+    sources.swift(commands.reveal, "reveal/RevealOffset");
     let results = commands.reveal && commands.reveal_results;
     sources.swift(results, "scene/RevealResults");
     sources.swift(results, "swift/RevealFollowing");

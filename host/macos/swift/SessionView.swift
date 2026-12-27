@@ -45,6 +45,7 @@ final class SessionView: SessionViewBase {
   var identifierCursor: OpaquePointer?
   var keyViewLoopDirty = true
   var nativeKeyViews = MacNativeKeyViews()
+  var keyGroups = MacKeyGroups()
   weak var firstContentStop: NSView?
   weak var lastContentStop: NSView?
   var fieldFocus: (node: UInt32, generation: UInt32, ending: Bool)?
@@ -53,6 +54,9 @@ final class SessionView: SessionViewBase {
   var liveRegions = MacLiveRegions()
   var defaultFocus = MacDefaultFocus()
   var accessActions = MacAccessActions()
+  var accessDetails = MacAccessDetails()
+  var spokenText = MacSpokenText()
+  var press = MacPress()
   var hoverPath = MacHoverPath()
   var currentCursor: NSCursor = .arrow
   let pointerInput = AppPointerInput()
@@ -69,6 +73,7 @@ final class SessionView: SessionViewBase {
   let routeRoots = AppRouteRoots()
   var routeOwners = AppRouteOwners()
   let routeDividers = AppRouteDividers()
+  let paneChoice = AppPaneChoice()
   let scrollGeometry = MacScrollGeometry()
   var deferredWrites = MacDeferredWrites()
   var swipePresentation = MacSwipe.Presentation()
@@ -80,6 +85,7 @@ final class SessionView: SessionViewBase {
   let protocolOpens = AppProtocolOpens()
   var openingKeys = AppOpeningKeys()
   var shortcutInput = AppShortcutInput()
+  let heldKeys = MacHeldKeys()
   let readerPreparation = AppReaderPreparation()
   var externalLinks = AppExternalLinks()
   var installedColourScopes: Set<UInt32> = []
@@ -100,7 +106,7 @@ final class SessionView: SessionViewBase {
         editorIdle = AppEditorIdle()
         interest.update(self, nil, keyboard: true)
         openingKeys.cancel()
-        shortcutInput.cancel()
+        cancelQueuedKeys()
         if pointerRoot === self {
           pointerInput.end(self)
           // A popover that takes the keyboard on a click keeps the pointer it holds.
@@ -170,6 +176,7 @@ final class SessionView: SessionViewBase {
     retired = true
     closeMacWakelock(self)
     closeSounds(self)
+    closeEventStreams(self)
     retirePointerAndSheets()
     retireMacStatusItems(self)
     callsStorage = nil
@@ -188,6 +195,7 @@ final class SessionView: SessionViewBase {
     importedFiles.close()
     closeMacWakelock(self)
     closeSounds(self)
+    closeEventStreams(self)
     retirePointerAndSheets()
     openingKeys.stop()
     shortcutInput.cancel()
@@ -222,25 +230,42 @@ final class SessionView: SessionViewBase {
   }
 
   private func installInputMonitor() {
-    // Dispatch the pending blur before a keystroke can reach the next responder.
     localEventMonitor = NSEvent.addLocalMonitorForEvents(
-      matching: [.keyDown, .leftMouseDown, .rightMouseDown]
+      matching: macInputEvents
     ) { [weak self] event in
       guard let self else { return event }
-      pendingContextMenu = nil
-      if event.window === window { editorIdle.activity() }
-      flushPendingFocusOut()
-      prepareMacNativeTab(self, event)
-      // Only AppKit-supplied windows lack our sendEvent override.
-      if let owner = event.window, owner !== window, owner !== routeSheets.front,
-        owner === macInputWindow(self)
-      {
-        if shortcutInput.hold(event, self) || routeAppEditorKey(self, owner, event) {
-          return nil
-        }
-      }
+      return monitorInput(event)
+    }
+  }
+
+  /// Returns the event for AppKit to dispatch, or nil if the page has taken it.
+  func monitorInput(_ event: NSEvent) -> NSEvent? {
+    if event.type == .keyUp {
+      heldKeys.release(event, self)
       return event
     }
+    if event.type == .flagsChanged {
+      hearModifier(event)
+      return event
+    }
+    pendingContextMenu = nil
+    if event.type == .leftMouseDown { cueMacPress(self, event) }
+    if event.window === window { editorIdle.activity() }
+    // Dispatch the pending blur before a keystroke can reach the next responder.
+    flushPendingFocusOut()
+    prepareMacNativeTab(self, event)
+    guard let owner = event.window, owner !== window, macHearsKeys(self, owner) else {
+      return event
+    }
+    // The menu bar would hear a chord before the window of a sheet does.
+    if dispatchAppChord(self, event) { return nil }
+    // Only AppKit-supplied windows lack our sendEvent override.
+    if owner !== routeSheets.front, owner === macInputWindow(self),
+      shortcutInput.hold(event, self) || routeAppEditorKey(self, owner, event)
+    {
+      return nil
+    }
+    return event
   }
 
   override var isFlipped: Bool { true }
@@ -330,6 +355,7 @@ final class SessionView: SessionViewBase {
       }
     guard let raw else { return presentRefusal("exact_session_create returned null") }
     session = raw
+    attachRangeReader(self, raw)
     updateWindowTextScale()
     enableAppListPlacement(self, raw)
     guard startMacCalls(self, planData) else { return }
@@ -355,6 +381,7 @@ final class SessionView: SessionViewBase {
 
   func mountPreparedOriginSession(_ raw: UnsafeMutableRawPointer) {
     session = raw
+    attachRangeReader(self, raw)
     updateWindowTextScale()
     viewport.start(self, raw)
     installAppClock(self, raw)
@@ -444,6 +471,7 @@ final class SessionView: SessionViewBase {
           pendingCompletions.retry(self)
           routeOwners.retry(self)
           routeDividers.retry()
+          paneChoice.retry(self)
           routeSheets.retry(self)
           scrollGeometry.retry(self)
         }
@@ -462,6 +490,8 @@ final class SessionView: SessionViewBase {
       drainAppHostCommands(self, session)
       drainClipboardWrites(self)
       drainSounds(self)
+      drainEventStreams(self)
+      drainHapticCommands(self)
       let err = sessionError()
       completeModuleCommands(self, err.isEmpty)
       if err.isEmpty {
@@ -510,10 +540,11 @@ final class SessionView: SessionViewBase {
         if accepted {
           liveRegions.applied(self, revision)
           accessActions.applied(self, revision)
+          accessDetails.applied(self, revision)
+          spokenText.applied(self, revision)
           defaultFocus.offer(self)
           scrollGeometry.schedule(self)
           drainAppHostCommands(self, session, ack)
-          refreshAppSelection(self)
           pendingContextMenu?.retry?()
           // Apply the first measured split in this transaction. Nested takes cannot repeat it.
           if fit { take() }
@@ -521,6 +552,8 @@ final class SessionView: SessionViewBase {
       }
       drainClipboardWrites(self)
       drainSounds(self)
+      drainEventStreams(self)
+      drainHapticCommands(self)
       drainAppWindowIntents(self)
       guard !retired else { return }
       rearmAppClock(self)
@@ -603,7 +636,7 @@ final class SessionView: SessionViewBase {
     case 60: selectMacFieldText(self, arg)
     case 66: clearMacDocumentSelection(self)
     case 80...85: videoSeek.apply(self, kind, arg)
-    case 86...89: frameCommands.apply(self, kind, arg)
+    case 86...89, 103: frameCommands.apply(self, kind, arg)
     case 3: blurMacNode(activeFocusedMacNodeId())
     default: applyMacWindowCommand(self, kind, arg)
     }
@@ -616,6 +649,7 @@ final class SessionView: SessionViewBase {
       if let cid = macFormControlNodeId(v) { return cid }
       if let tab = macTabFocusNode(v) { return tab }
       if let box = v as? SceneBoxView { return box.nodeId }
+      if macNativeKeyView(v) != nil { return views.first { $0.value === v }?.key }
       cur = v.superview
     }
     return nil
@@ -632,7 +666,8 @@ final class SessionView: SessionViewBase {
     guard let snapshot, let node = snapshot.node(nodeId),
       acceptsMacEditor(node, snapshot), let v = views[nodeId]
     else { return false }
-    let responderView = macTabKeyView(v.superview) ?? macFocusTargetView(v)
+    let responderView =
+      macTabKeyView(v.superview) ?? macNativeKeyView(v) ?? macFocusTargetView(v)
     guard responderView.acceptsFirstResponder, !responderView.isHiddenOrHasHiddenAncestor,
       let owner = responderView.window, owner === macInputWindow(self)
     else { return false }
@@ -1009,6 +1044,43 @@ final class SessionView: SessionViewBase {
       "range", "toggle", "scroll", "scroll-settle", "contextmenu",
     ]
 
+    func revision() -> Int { Int(snapshot?.header.revision ?? 0) }
+
+    /// Sends the mouse events of a drag to the window. The pointer stays where it is.
+    func drag(_ hit: NSView, _ window: NSWindow, _ start: NSPoint, _ by: [Double]) {
+      let (release, key) = (13, window.isKeyWindow)
+      let slider = sequence(first: hit, next: \.superview).first { $0 is NSSlider } as? NSSlider
+      func send(_ step: Int) {
+        guard step <= release else { return executeNext() }
+        let part = Double(min(step, release - 1)) / Double(release - 1)
+        let event = NSEvent.mouseEvent(
+          with: step == 0 ? .leftMouseDown : step < release ? .leftMouseDragged : .leftMouseUp,
+          location: NSPoint(x: start.x + by[0] * part, y: start.y - by[1] * part),
+          modifierFlags: [],
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+          context: nil, eventNumber: 0, clickCount: 1, pressure: step < release ? 0.5 : 0)!
+        // A control reads `NSApp.currentEvent`, which AppKit sets as it takes an event from the queue.
+        NSApp.postEvent(event, atStart: false)
+        _ = NSApp.nextEvent(
+          matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp],
+          until: Date(timeIntervalSinceNow: 0.2), inMode: .default, dequeue: true)
+        if key {
+          window.sendEvent(event)
+        } else if routePointer(event, from: window) {
+          // AppKit sends no mouse events to the views of a hidden window, so the rest is up to us.
+        } else if let slider, slider.isEnabled, let cell = slider.cell {
+          let at = slider.convert(event.locationInWindow, from: nil)
+          _ = cell.continueTracking(last: at, current: at, in: slider)
+          slider.sendAction(slider.action, to: slider.target)
+        } else if !(hit is NSText || hit is NSControl) {
+          // Text and controls would wait inside `mouseDown` for events that never come.
+          (step == 0 ? hit.mouseDown : step < release ? hit.mouseDragged : hit.mouseUp)(event)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60) { send(step + 1) }
+      }
+      send(0)
+    }
+
     func executeNext(_ deadline: DispatchTime? = nil) {
       var localDeadline = deadline
       while true {
@@ -1161,8 +1233,42 @@ final class SessionView: SessionViewBase {
             miss("Write resize:<width>:<height> in points.")
             continue
           }
-          window.setContentSize(NSSize(width: w, height: h))
+          let size = NSSize(width: w, height: h).atLeast(window.contentMinSize)
+          window.setContentSize(size)
           layoutSubtreeIfNeeded()
+          if size.width > w || size.height > h {
+            miss("The window stops at its minimum, \(Int(size.width)) by \(Int(size.height)).")
+            continue
+          }
+        case "drag":
+          if let sent = burst {
+            burst = nil
+            if sent.ran != revision() { break }
+            miss("The drag changed nothing on the page. Check which element takes it.")
+            continue
+          }
+          let by = (value ?? "").split(separator: ",").compactMap { Double($0) }.filter(\.isFinite)
+          guard by.count == 2 else {
+            miss("Write drag:<testId>:<dx>,<dy> in points.")
+            continue
+          }
+          guard let view = targetId().flatMap({ views[$0] }), let window = view.window else {
+            miss("No element with this testId is mounted.")
+            continue
+          }
+          let middle = NSPoint(x: view.bounds.midX, y: view.bounds.midY)
+          let start = view.convert(middle, to: nil)
+          // A menu would hold the script until a person closes it.
+          guard view.visibleContentBounds.contains(middle), let hit = contentHit(at: start),
+            hit.isDescendant(of: view) || view.isDescendant(of: hit), !(hit is NSPopUpButton)
+          else {
+            miss("The middle of this element is out of view, behind another element or a menu.")
+            continue
+          }
+          // A game draws what it does with a drag outside the scene.
+          burst = (rawStep, 0, isMacWorldView(hit) ? -1 : revision())
+          drag(hit, window, start, by)
+          return
         case "scheme":
           guard parts.count >= 2 else {
             miss("Write scheme:light, scheme:dark or scheme:system.")
@@ -1178,6 +1284,10 @@ final class SessionView: SessionViewBase {
           let mid = NSPoint(x: v.bounds.midX, y: v.bounds.midY)
           updatePointerTarget(windowPoint: v.convert(mid, to: nil))
         case "key":
+          if parts.count >= 2, parts[1].count > 1, parts[1].contains("+") {
+            miss("A key step sends one key without modifiers. Write shortcut:\(parts[1]).")
+            continue
+          }
           guard parts.count >= 2,
             let event = NSEvent.keyEvent(
               with: .keyDown, location: .zero, modifierFlags: [],
@@ -1193,7 +1303,17 @@ final class SessionView: SessionViewBase {
             _ = dispatchMacKeyEvent(event)
             return true
           }
-        case "tab": window?.selectNextKeyView(nil)
+        case "tab":
+          let (owner, back) = (macInputWindow(self), parts.last == "back")
+          // A field's editor leaves the field only by its own command. The window finds no next stop.
+          if let editor = owner?.firstResponder as? NSTextView, editor.isFieldEditor {
+            editor.doCommand(
+              by: back ? #selector(insertBacktab(_:)) : #selector(insertTab(_:)))
+          } else if back {
+            owner?.selectPreviousKeyView(nil)
+          } else {
+            owner?.selectNextKeyView(nil)
+          }
         case "back":
           guard routeRoots.showBack || routeSheets.front != nil, performNavigationBack() else {
             miss("The page has nothing to go back to.")

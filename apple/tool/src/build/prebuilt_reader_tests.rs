@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// Swift that an app's own build links and the device template leaves out, for an app that the
 /// template accepts. Each row says why the app does not need it there, or what it goes without.
-const OWN_BUILD_ONLY: [(&str, &str); 19] = [
+const OWN_BUILD_ONLY: [(&str, &str); 20] = [
     ("apple/row-raster/", "draws rows ahead of a fast scroll"),
     (
         "apple/controls/SwitchHolder",
@@ -33,6 +33,7 @@ const OWN_BUILD_ONLY: [(&str, &str); 19] = [
         "apple/selection/GlyphLayout",
         "draws Tier-2 text (LLP 1186.003 D4)",
     ),
+    ("apple/selection/GlyphInks", "colours Tier-2 text"),
     ("apple/selection/MeasuredParagraph", "selects Tier-2 text"),
     ("apple/swift/GlyphTextView", "draws Tier-2 text"),
     (
@@ -63,11 +64,12 @@ const OWN_BUILD_ONLY: [(&str, &str); 19] = [
 ];
 
 /// Files that stand in for a reader the app does not use.
-const STAND_INS: [&str; 6] = [
+const STAND_INS: [&str; 7] = [
     "apple/excerpt/Plain.swift",
     "apple/motion/NoReorder.swift",
     "apple/scene/PastePlain.swift",
     "apple/selection/NoParagraphLinks.swift",
+    "apple/swift/NoLeftwardScrolls.swift",
     "apple/swift/NoTestIdentifiers.swift",
     "apple/swift/TextMeasureLabel.swift",
 ];
@@ -118,7 +120,7 @@ impl Linked {
         Ok(())
     }
 
-    fn of(
+    pub(super) fn of(
         build: BuildAction<'_>,
         options: Options,
         source: &Path,
@@ -167,7 +169,7 @@ fn hooks(links: &str) -> BTreeSet<&str> {
 }
 
 /// The names and texts of the Swift files, by their longest line.
-type Included = BTreeMap<String, Vec<(String, String)>>;
+pub(super) type Included = BTreeMap<String, Vec<(String, String)>>;
 
 fn files(dir: &str, extension: &str) -> Vec<PathBuf> {
     let (mut dirs, mut found) = (vec![root().join(dir)], Vec::new());
@@ -224,6 +226,7 @@ fn the_device_template_links_the_readers_of_every_app_it_accepts() {
                 manifest: &host,
                 part_pin: None,
             }),
+            keeps_secrets: false,
         });
         if !stamp.is_ok_and(|plan| plan.stampable) {
             continue;
@@ -262,7 +265,7 @@ fn the_module_sdk_links_the_hooks_of_the_device_template() {
     let template = BuildAction::LinkOwn(Own::DynamicCore);
     let development = Options::development(false);
     let template = link(template, development, "apple/development/app.contract");
-    let kit = BuildAction::ModuleHost(Path::new("kit"));
+    let kit = BuildAction::ModuleHost(Path::new("kit"), false);
     let kit = link(kit, Options::release(false), "apps/frame/app.contract");
     let (filled, in_kit) = (hooks(&template.links), hooks(&kit.links));
     let mut left_out = Vec::from_iter(filled.difference(&in_kit).copied());
@@ -299,6 +302,68 @@ fn each_control_alone_links_the_input_that_it_sends() {
         assert!(
             own.names.contains("apple/swift/NativeInput.swift"),
             "{control}"
+        );
+    }
+}
+
+/// A file that the build adds to every app belongs in the list whose lines are limited.
+#[test]
+fn unrelated_apps_share_only_the_files_that_every_app_links() {
+    let link = |app| {
+        let own = BuildAction::LinkOwn(Own::Core);
+        let options = Options::release(false);
+        let own = Linked::of(own, options, &root().join(app), &Included::new()).unwrap();
+        let files = own
+            .names
+            .into_iter()
+            .filter(|name| name.ends_with(".swift"));
+        files.collect::<BTreeSet<_>>()
+    };
+    let shared = &link("apps/hello/app.contract") & &link("apps/notes/app.contract");
+    let every = crate::ratchets::LINKED.map(|file| format!("apple/{file}"));
+    assert_eq!(shared, BTreeSet::from(every));
+}
+
+#[test]
+fn tab_menu_readers_follow_the_presentation_and_action() {
+    let app = tempfile::tempdir().unwrap();
+    let source = app.path().join("app.contract");
+    let readers = |contract: &str| {
+        fs::write(&source, contract).unwrap();
+        let build = BuildAction::LinkOwn(Own::Core);
+        let linked = Linked::of(build, Options::release(false), &source, &Included::new()).unwrap();
+        ["swift/ButtonMenu", "swift/LinkMenu", "tabs/TabMenus"]
+            .map(|file| linked.names.contains(&format!("apple/{file}.swift")))
+    };
+    let native = include_str!("../../tests/navigation/tab_menu.contract");
+    let drawn = native.replace(
+        r#"toolbarPlacement="sidebar-adaptable""#,
+        r#"appearance="none""#,
+    );
+    let both = drawn.replace("contextPopover=", "contextmenu=settings contextPopover=");
+    assert_eq!(readers(native), [true; 3]);
+    assert_eq!(readers(&drawn), [true, false, false]);
+    assert_eq!(readers(&both), [true, true, false]);
+
+    let empty = native
+        .replace(r#"contextPopover="options""#, r#"contextPopover="""#)
+        .lines()
+        .filter(|line| !line.contains("popover"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(readers(&empty), [false; 3]);
+
+    let template = Linked::of(
+        BuildAction::LinkOwn(Own::DynamicCore),
+        Options::development(false),
+        &root().join("apple/development/app.contract"),
+        &Included::new(),
+    )
+    .unwrap();
+    for file in ["swift/ButtonMenu", "swift/LinkMenu", "tabs/TabMenus"] {
+        assert!(
+            template.names.contains(&format!("apple/{file}.swift")),
+            "{file}"
         );
     }
 }

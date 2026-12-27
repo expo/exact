@@ -21,6 +21,87 @@ fn timelines_without_keyframes_still_select_native_admission() {
 }
 
 #[test]
+fn a_drag_timeline_needs_a_drag_and_a_range_in_points() {
+    let source = r#"keyframes fade:
+  from opacity=0
+  to opacity=1
+component App:
+  view:
+    box gesture="swipe(right)" -exact-drag-timeline="--grade x":
+      text "Good" animation="fade 1s linear both" animation-timeline="--grade" animation-range="0px 64px"
+"#;
+    let refused = |source: &str| {
+        let plan = contract::compile(source).unwrap();
+        crate::admit::admit_ios_plan(&plan, &crate::root(), false)
+            .err()
+            .map(|refusals| format!("{refusals:?}"))
+            .unwrap_or_default()
+    };
+    let without = |text: &str, with: &str| {
+        assert!(source.contains(text));
+        refused(&source.replace(text, with))
+    };
+    assert_eq!(refused(source), "");
+    assert_eq!(without("0px 64px", "0px -64px"), "");
+    assert_eq!(
+        without(
+            r#"gesture="swipe(right)" -exact-drag-timeline="--grade x""#,
+            r#"-exact-drag-timeline="none""#
+        ),
+        ""
+    );
+    for (text, with) in [
+        (r#" gesture="swipe(right)""#, ""),
+        ("box gesture", r#"box scroll-timeline="--page" gesture"#),
+        ("box gesture", r#"box transformDragFor="photo" gesture"#),
+        ("swipe(right)", "tap(taps=2)"),
+        ("swipe(right)", "long-press(duration=0.4)"),
+        (
+            "swipe(right)",
+            "height-drag(min=100, max=300, detents=100 300)",
+        ),
+        ("--grade x", "--grade"),
+        (
+            r#"gesture="swipe(right)""#,
+            r#"data-card=(1 + 1) gesture="tap(taps=2)""#,
+        ),
+    ] {
+        let error = without(text, with);
+        assert!(error.contains("would stand still"), "{with}: {error}");
+    }
+    for range in [
+        "",
+        r#" animation-range="0px""#,
+        r#" animation-range="0% 50%""#,
+    ] {
+        let error = without(r#" animation-range="0px 64px""#, range);
+        assert!(error.contains("two lengths"), "{range}: {error}");
+    }
+    for (gesture, axis) in [
+        ("detents(translate, 0, 200)", "y"),
+        ("photo-transform()", "x"),
+        ("tap(taps=2); swipe(right)", "x"),
+    ] {
+        let moved = source.replace("swipe(right)", gesture);
+        let moved = moved.replace("--grade x", &format!("--grade {axis}"));
+        assert_eq!(refused(&moved), "", "{gesture}");
+    }
+    let own = without(
+        " -exact-drag",
+        r#" animation="fade 1s linear both" animation-timeline="--grade" animation-range="0px 64px" -exact-drag"#,
+    );
+    assert!(own.contains("on its own drag"), "{own}");
+    // A scroller elsewhere takes the same name.
+    let shared = source.replace(
+        "  view:\n",
+        "  view:\n   column:\n    scroll height=100 scroll-timeline=\"--grade y\":\n      text \"Row\"\n",
+    );
+    let shared_error = refused(&shared);
+    assert!(shared_error.contains("the same name"), "{shared_error}");
+    assert!(refused(&shared.replace("0px 64px", "0% 50%")).contains("two lengths"));
+}
+
+#[test]
 fn scroll_drag_start_selects_only_the_uikit_delegate_and_shown_input() {
     let source = r#"component App:
   state moving = false
@@ -227,6 +308,31 @@ fn refresh_hooks_are_opt_in_and_ios_admission_accepts_refresh_on_scroll_and_list
 }
 
 #[test]
+fn page_pairing_links_only_with_snap_areas_and_recycling() {
+    let plan =
+        contract::compile(include_str!("../../tests/list/row_recycle/pager.contract")).unwrap();
+    for (snap, row_recycle, appearance) in [
+        (true, true, true),
+        (false, true, true),
+        (true, false, true),
+        (true, true, false),
+    ] {
+        let mut hooks = SwiftHooks {
+            snap,
+            row_recycle,
+            appearance,
+            ..Default::default()
+        };
+        let mut sources = vec![];
+        hooks.select_list_paint(&plan, false, &mut sources);
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("PageReuse.swift")),
+            snap && row_recycle && appearance
+        );
+    }
+}
+
+#[test]
 fn only_grouped_cards_link_the_row_separator_painter() {
     for (list, expected) in [("none", false), ("inset-grouped", true)] {
         let source = format!("component App:\n  view:\n    list listStyle=\"{list}\":\n      section:\n        row:\n          text \"Trail\"\n");
@@ -323,6 +429,8 @@ func suppressLayerActions(_ layer: CALayer) {}
         let out = swiftc
             .arg(root.join("apple/scene/SceneReads.swift"))
             .arg(root.join("apple/panes/SidebarList.swift"))
+            .arg(root.join("apple/image-pipeline/SymbolVariantStub.swift"))
+            .arg(root.join("apple/list-placement/GroupedTitle.swift"))
             .args(["Snapshot", "GroupedLines"].map(|n| root.join(format!("apple/swift/{n}.swift"))))
             .args(["Scene.swift", "Links.swift"].map(|n| dir.path().join(n)))
             .output()
@@ -396,11 +504,14 @@ fn only_generated_grouped_deletes_claim_the_next_swipe() {
         "swipeTrailing=\"exact-swipe-delete\"",
         "swipeTrailing=SwipeActions(ids=[\"exact-swipe-delete\"])",
     );
+    let card = "component App:\n  state read = false\n  action remove:\n    read = true\n  view:\n    scroll height=400:\n      column delete=remove:\n        text \"A short story\"\n";
     let pin = 256 | 512 | (1 << 11);
     for (source, flags) in [
         (generated, vec![16, pin, pin, pin]),
         (authored, vec![0]),
         (&groups, vec![256]),
+        // A card is no grouped row. Its Delete is a group that a full swipe presses.
+        (card, vec![256 | 1024]),
     ] {
         let plan = contract::compile(source).unwrap();
         let plan = exact_plan::Plan::decode(&plan.encode()).unwrap();
@@ -409,7 +520,7 @@ fn only_generated_grouped_deletes_claim_the_next_swipe() {
         let rows: Vec<_> = policies
             .iter()
             .map(|(_, p)| p)
-            .filter(|p| p.grouped_edges & 1 != 0)
+            .filter(|p| p.grouped_edges & (1 | 256) != 0)
             .map(|p| p.grouped_edges & !15)
             .collect();
         assert_eq!(rows, flags);
@@ -628,7 +739,7 @@ fn only_smooth_element_reveals_at_the_end_link_the_display_link() {
             links
                 .matches("extension SessionView: UIScrollViewDelegate")
                 .count(),
-            usize::from(enabled && container == "scroll"),
+            usize::from(container == "scroll"),
             "{container} {options}"
         );
     }

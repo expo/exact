@@ -26,6 +26,8 @@ use exact_scene::{flag, text::StyledPlatform, ClipRect, Kind, Snapshot};
 use std::collections::HashMap;
 use std::sync::Arc;
 
+#[cfg(any(feature = "headless", feature = "frames"))]
+mod admit;
 #[cfg(feature = "artwork")]
 pub mod artwork;
 #[cfg(any(feature = "pages", feature = "reader"))]
@@ -38,12 +40,16 @@ mod dialogs;
 mod fields;
 mod focus;
 mod follow;
+#[cfg(all(target_os = "linux", feature = "frames"))]
+pub mod frames;
 mod gestures;
 #[cfg(feature = "headless")]
 pub mod headless;
 pub mod height;
 mod menus;
 mod mount;
+#[cfg(feature = "pointer-events")]
+mod mouse;
 #[cfg(feature = "pages")]
 pub mod pages;
 #[cfg(feature = "pointing")]
@@ -62,6 +68,8 @@ pub mod status;
 use stage::Aim;
 mod typing;
 
+#[cfg(feature = "pointer-events")]
+pub use mouse::{Button, DRAG};
 pub use pointer::TOUCH_SLOP;
 
 /// Committed form state and the increments used by the keyboard.
@@ -102,6 +110,12 @@ pub trait Calls {
     }
 
     fn cancel(&mut self, _key: u64) {}
+
+    /// The streams that the app's package declares.
+    #[cfg(feature = "event-streams")]
+    fn event_streams(&self) -> Option<crate::event_streams::Declared> {
+        None
+    }
 
     /// A person picked a file, and `name` is these bytes of the window's `copy`.
     #[cfg(feature = "app-http")]
@@ -260,11 +274,39 @@ pub(crate) fn editor_node(scene: &TerminalCompanion, id: &str) -> Option<u32> {
 /// direction.
 pub type Search = fn(Direction, Rect, &[(u32, Rect)]) -> Option<u32>;
 
+/// What the images and drawings of the applied scene show.
 #[cfg(all(target_os = "linux", feature = "desktop"))]
-pub(crate) type Media = (
-    Vec<exact_core_engine::ImageNodeRow>,
-    Vec<exact_core_engine::VectorNodeRow>,
-);
+#[derive(Default)]
+pub(crate) struct Media {
+    pub images: Vec<exact_core_engine::ImageNodeRow>,
+    pub drawings: Vec<exact_core_engine::VectorNodeRow>,
+    /// The engine's turn when they were read.
+    turn: u64,
+}
+
+#[cfg(all(target_os = "linux", feature = "desktop"))]
+impl Media {
+    /// Reads the applied revision, and says whether anything changed.
+    pub(crate) fn read<const D: bool, const E: bool, const R: bool, const S: u32>(
+        &mut self,
+        engine: &CoreEngine<D, E, R, S>,
+    ) -> Result<bool, String> {
+        self.turn = engine.next_turn_index();
+        let (images, drawings) = engine.image_and_vector_rows()?;
+        let changed = images != self.images || drawings != self.drawings;
+        (self.images, self.drawings) = (images, drawings);
+        Ok(changed)
+    }
+
+    /// Reads again after a turn that published no revision, as a change of a drawing alone does.
+    pub(crate) fn follow<const D: bool, const E: bool, const R: bool, const S: u32>(
+        media: &mut Option<Box<Self>>,
+        engine: &CoreEngine<D, E, R, S>,
+    ) -> Result<bool, String> {
+        let Some(media) = media else { return Ok(false) };
+        Ok(media.turn != engine.next_turn_index() && media.read(engine)?)
+    }
+}
 
 #[cfg(all(target_os = "linux", feature = "desktop"))]
 pub(crate) fn media_for(plan: &exact_plan::Plan) -> Option<Box<Media>> {
@@ -318,8 +360,10 @@ pub struct Host<
     http: H,
     #[cfg(feature = "loopback")]
     loopback: Option<Box<crate::Loopback>>,
+    #[cfg(feature = "event-streams")]
+    pub(crate) streams: Option<Box<crate::event_streams::Connections>>,
     /// What reaches the session from other threads, until a pass delivers it.
-    mailbox: Arc<Mailbox>,
+    pub(crate) mailbox: Arc<Mailbox>,
     #[cfg(feature = "paired-arrows")]
     defer_replies: bool,
     /// The calls asked and not yet answered, by the number each answer carries.
@@ -347,11 +391,14 @@ pub struct Host<
     presented: Option<Painted>,
     focus: Option<u32>,
     scroll: HashMap<u32, f32>,
-    /// Each scroller's offset across its content. The engine reads only the other axis.
+    /// Each scroller's distance across from the start of its content. The engine reads only the
+    /// other axis.
     #[cfg(feature = "pointing")]
     across: HashMap<u32, f32>,
     #[cfg(feature = "pointing")]
     pointing: pointing::Pointing,
+    #[cfg(feature = "pointer-events")]
+    mouse: mouse::Mouse,
     #[cfg(feature = "follow-end")]
     follow: follow::Follow,
     typed: HashMap<u32, String>,
@@ -377,6 +424,9 @@ pub struct Host<
     /// Whether the app last asked to show its window or to hide it.
     #[cfg(feature = "kept-window")]
     asked_window: Option<bool>,
+    /// Whether the app last asked to fill the display or to leave it.
+    #[cfg(feature = "full-screen")]
+    asked_screen: Option<bool>,
     /// What is presented no longer shows the session: a new frame is due.
     stale: bool,
     pub(crate) deliveries: u64,
@@ -616,6 +666,18 @@ impl<
         self.stale = true;
     }
 
+    /// Answer `prefers-reduced-motion` in the app's styles.
+    pub fn reduce_motion(&mut self, reduced: bool) -> Result<(), String> {
+        let preferences = self.engine.viewport_sample().preferences;
+        if (preferences & 1 != 0) == reduced {
+            return Ok(());
+        }
+        self.engine
+            .resize_preferences(preferences & !1 | u32::from(reduced));
+        self.stale = true;
+        self.settle()
+    }
+
     /// Run every turn that is ready, answer the calls and the HTTP work they release, do
     /// what their actions ask of the host, and apply the revision they publish, which is
     /// acknowledged when its frame is presented ([`Host::present`]). This is the one place
@@ -657,7 +719,12 @@ impl<
                 Some(s) => s.release(&mut self.engine),
                 None => self.engine.take_work(),
             };
-            if C::cancellable() {
+            // The engine stops a retired stream when it hands out the cancelled work.
+            #[cfg(feature = "event-streams")]
+            let streams_run = self.streams.is_some();
+            #[cfg(not(feature = "event-streams"))]
+            let streams_run = false;
+            if C::cancellable() || streams_run {
                 for retired in self.engine.take_cancelled() {
                     // An action can cancel the call that it has just sent.
                     calls.retain(|call| call.capability.ticket() != retired);
@@ -670,7 +737,22 @@ impl<
                     });
                 }
             }
-            #[cfg(any(feature = "clipboard", feature = "copy-output"))]
+            let called = !calls.is_empty();
+            #[cfg(feature = "event-streams")]
+            let called = self.run_streams() || called;
+            #[cfg(all(feature = "clipboard", feature = "clipboard-read"))]
+            if press && turn == 0 {
+                for (earlier, text) in self.engine.take_ordered_clipboard_writes(&mut calls) {
+                    for call in &earlier {
+                        self.ask(call, true);
+                    }
+                    self.calls.write_text(&text);
+                }
+            }
+            #[cfg(any(
+                all(feature = "clipboard", not(feature = "clipboard-read")),
+                feature = "copy-output"
+            ))]
             if press && turn == 0 {
                 self.engine.take_clipboard_writes(|text| {
                     #[cfg(feature = "copy-output")]
@@ -693,8 +775,7 @@ impl<
             // values once.
             let mail = self.take_mail(streams && turn == 0);
             self.deliveries += mail.len() as u64;
-            let quiet =
-                calls.is_empty() && work.is_empty() && commands.is_empty() && mail.is_empty();
+            let quiet = !called && work.is_empty() && commands.is_empty() && mail.is_empty();
             for arrived in mail {
                 match arrived {
                     #[cfg(feature = "loopback-stream")]
@@ -703,6 +784,8 @@ impl<
                             _resume = s.deliver(&mut self.engine, batch);
                         }
                     }
+                    #[cfg(feature = "event-streams")]
+                    Mail::Streamed(id, heard) => self.hear_stream(id, heard),
                     Mail::Called(call, reply) => {
                         if let Some(capability) = self.asked.remove(&call) {
                             self.engine.deliver(&capability, Reply::Called(reply));
@@ -771,9 +854,7 @@ impl<
                 #[cfg(feature = "dialogs")]
                 {
                     self.follow_dialogs();
-                    if self.report_closed()? {
-                        continue;
-                    }
+                    self.dialogs.closed.clear();
                 }
                 let gone = |focus: u32| self.snapshot.item(focus).is_none();
                 if self.focus.is_some_and(gone) {
@@ -825,7 +906,7 @@ impl<
                 // A later turn can replace a route before GTK paints this revision.
                 #[cfg(all(target_os = "linux", feature = "desktop"))]
                 if let Some(media) = self.media.as_deref_mut() {
-                    *media = self.engine.image_and_vector_rows()?;
+                    media.read(&self.engine)?;
                 }
                 if let Some(node) = held {
                     self.click_canceled = self.snapshot.item(node).map(|item| item.node.generation)
@@ -862,6 +943,10 @@ impl<
         } else {
             #[cfg(feature = "artwork")]
             self.repaint_artwork()?;
+            #[cfg(all(target_os = "linux", feature = "desktop"))]
+            {
+                self.stale |= Media::follow(&mut self.media, &self.engine)?;
+            }
         }
         self.apply_aims();
         Ok(())
@@ -907,13 +992,17 @@ impl<
             return;
         };
         #[cfg(feature = "providers")]
-        if let Some(cmd) = self.calls.view_command(&call.source, args) {
+        if let Some(mut cmd) = self.calls.view_command(&call.source, args) {
             if self.view_commands.len() >= 32 {
                 return answer.give(Err("too many pending Linux view commands".into()));
             }
+            let unit = cmd.hold(answer);
             self.view_commands.push(cmd);
             self.stale = true;
-            return answer.give(Ok(Value::Unit));
+            if let Some(answer) = unit {
+                answer.give(Ok(Value::Unit));
+            }
+            return;
         }
         self.calls.call(&call.source, args, answer);
     }
@@ -1123,6 +1212,12 @@ impl<
         self.refresh();
     }
 
+    /// The video moved to a native surface, or the decoder was replaced.
+    #[cfg(feature = "desktop-video")]
+    pub fn forget_picture(&mut self, source: &str) {
+        self.stale |= self.given.remove(source).is_some();
+    }
+
     /// Ask the app for the picture of each image source the scene holds, and forget the
     /// pictures of sources it no longer holds.
     fn refresh(&mut self) {
@@ -1280,6 +1375,25 @@ impl<
     pub fn follow_kept(&mut self, focused: bool, kept: bool, restores: u16) -> Result<(), String> {
         let changed = self.engine.keep_window(focused, false, kept, restores);
         self.follow_page(changed)
+    }
+
+    /// Tell the app whether its window fills the display.
+    #[cfg(feature = "full-screen")]
+    pub fn follow_screen(&mut self, full: bool) -> Result<(), String> {
+        use exact_engine_api::{InsetViewport, WindowInsets};
+        let now = self.engine.viewport_sample();
+        let told = WindowInsets {
+            fullscreen: Some(full),
+            ..Default::default()
+        };
+        let told = self
+            .engine
+            .resize_with_window_insets(now.viewport(), now.safe_area, told);
+        match told {
+            Verdict::Idle => Ok(()),
+            Verdict::Accepted => self.settle(),
+            refused => Err(format!("full screen: {refused:?}")),
+        }
     }
 
     #[cfg(any(feature = "place", feature = "kept-window"))]

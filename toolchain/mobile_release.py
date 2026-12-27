@@ -25,11 +25,16 @@ SERVICES = "root/META-INF/services/"
 MODULE = r"lib/arm64-v8a/(libexact_module_[a-z0-9_]+)\.so"
 ANDROID = "{http://schemas.android.com/apk/res/android}"
 DOMAINS = "com.apple.developer.associated-domains"
+APP_GROUPS = "com.apple.security.application-groups"
 APPLE_SIGN_IN = "com.apple.developer.applesignin"
+MAIL_CLIENT = "com.apple.developer.mail-client"
 HEALTH = "com.apple.developer.healthkit"
+HEALTH_BACKGROUND = HEALTH + ".background-delivery"
 ICLOUD_CONTAINERS = "com.apple.developer.icloud-container-identifiers"
 ICLOUD_ENVIRONMENT = "com.apple.developer.icloud-container-environment"
 ICLOUD_SERVICES = "com.apple.developer.icloud-services"
+ICLOUD_UBIQUITY = "com.apple.developer.ubiquity-container-identifiers"
+ICLOUD = (ICLOUD_SERVICES, ICLOUD_CONTAINERS, ICLOUD_ENVIRONMENT, ICLOUD_UBIQUITY)
 KEYCHAIN = "keychain-access-groups"
 APP_PREFIX = "$(AppIdentifierPrefix)"
 IOS_IDENTIFIER = r"[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+"
@@ -71,19 +76,21 @@ def encode(value):
     return (json.dumps(value, sort_keys=True, separators=(",", ":")) + "\n").encode()
 
 
+def exclude_source(root, path):
+    return path.name in (".git", ".exact", ".DS_Store") or (
+        path == root / ".exact3/feedback" and not path.is_symlink() and path.is_dir())
+
+
 def inventory(root, source=False):
     check(root.is_dir() and not root.is_symlink(), "expected a directory without links")
     result = {}
-    feedback = root / ".exact3/feedback"
 
     def walk(folder):
         for path in sorted(folder.iterdir()):
-            if source and path.name in (".git", ".exact", ".DS_Store"):
+            if source and exclude_source(root, path):
                 continue
             check(not path.is_symlink(), f"links are not allowed in inputs ({path.name})")
             if path.is_dir():
-                if source and path == feedback:
-                    continue
                 walk(path)
             else:
                 check(path.is_file(), "expected regular files")
@@ -392,10 +399,18 @@ def check_updates(base, own):
         check(field(own, key) == field(packaged, key), f"{key} in the bundle's delivery.json is not the app's")
 
 
+def android_minimum(value, world):
+    lowest = 30 if world else 29
+    check(type(value) is int and lowest <= value <= 36,
+          f"Set host.android.minSdkVersion to an integer from {lowest} to 36.")
+    return value
+
+
 def android_manifest(xml, meta):
     manifest = XML.fromstring(xml)
     app = manifest.find("application")
-    minimum = 33 if meta.get("world") else meta.get("minSdkVersion", 29)
+    world = meta.get("world")
+    minimum = android_minimum(meta.get("minSdkVersion", 33 if world else 29), world)
     sdks = manifest.findall("uses-sdk")
     check(len(sdks) == 1 and sdks[0].get(ANDROID + "minSdkVersion") == str(minimum)
           and sdks[0].get(ANDROID + "targetSdkVersion") == "36",
@@ -583,19 +598,19 @@ def allows(allowed, value):
                for v in (value if isinstance(value, list) else [value]))
 
 
-def icloud_container(grants, identifier):
-    """The rule of cloudkit_container in plan/analysis/src/device.rs, held to the same cases."""
+def icloud_container(grant, grants, identifier):
+    """The rule of icloud_container in plan/analysis/src/device.rs, held to the same cases."""
     named = []
     for line in grants:
         words = line.split() if isinstance(line, str) else []
-        if words[:1] == ["device.cloudkit"]:
+        if words[:1] == [grant]:
             name = " ".join(words[1:])
             check(not name or name.startswith("iCloud.") and re.fullmatch(IOS_IDENTIFIER, name),
-                  f"app.json grants: `{line}`: write `device.cloudkit`, or `device.cloudkit iCloud.<name>` "
+                  f"app.json grants: `{line}`: write `{grant}`, or `{grant} iCloud.<name>` "
                   "for a container other than `iCloud.<bundle ID>`, and rebuild.")
             named.append(name)
-    check(named, "Approve device.cloudkit in app.json grants or remove the provider and rebuild.")
-    check(len(named) == 1, "app.json grants: `device.cloudkit` is granted twice: keep one line and rebuild.")
+    check(named, f"Approve {grant} in app.json grants or remove the provider and rebuild.")
+    check(len(named) == 1, f"app.json grants: `{grant}` is granted twice: keep one line and rebuild.")
     return named.pop() or "iCloud." + identifier
 
 
@@ -616,6 +631,17 @@ def profile_grants(profile, meta):
               and all("*" in allowed or v in allowed for v in domains),
               "Enable Associated Domains for the App ID and regenerate the distribution "
               "profile to cover every domain in host.ios.associatedDomains and passkeys.rpId.")
+    app_groups = meta.get("app_groups")
+    if app_groups:
+        allowed = permissions.get(APP_GROUPS)
+        check(isinstance(allowed, list) and all(group in allowed for group in app_groups),
+              "Enable App Groups for the App ID, assign it every group in host.ios.appGroups "
+              "and regenerate the distribution profile.")
+    if meta.get("mail_client"):
+        check(permissions.get(MAIL_CLIENT) is True,
+              f"The profile lacks {MAIL_CLIENT}, which Apple grants on request. Ask Apple for the "
+              "default mail app entitlement for the App ID, add it to the distribution profile and "
+              "regenerate the profile, or remove host.ios.mailClient.")
     requested = signed_groups(meta, team)
     if requested:
         groups = permissions.get(KEYCHAIN)
@@ -631,6 +657,10 @@ def profile_grants(profile, meta):
               "com.apple.developer.team-identifier": team, "get-task-allow": False}
     if domains:
         grants[DOMAINS] = domains
+    if app_groups:
+        grants[APP_GROUPS] = app_groups
+    if meta.get("mail_client"):
+        grants[MAIL_CLIENT] = True
     if meta.get("push"):
         check(permissions.get("aps-environment") == "production",
               "push requires a production aps-environment in the distribution profile")
@@ -640,18 +670,25 @@ def profile_grants(profile, meta):
               "Enable Sign in with Apple for the App ID. Regenerate the distribution "
               f'provisioning profile with {APPLE_SIGN_IN} = ["Default"] and build again.')
         grants[APPLE_SIGN_IN] = ["Default"]
-    if meta.get("healthkit"):
-        check(permissions.get(HEALTH) is True,
-              "Enable HealthKit for the App ID and regenerate the distribution profile.")
-        grants[HEALTH] = True
-    container = meta.get("icloud_container")
-    if container:
+    for field, key, name in (("healthkit", HEALTH, "HealthKit"),
+                             ("healthkit_background", HEALTH_BACKGROUND, "HealthKit Background Delivery")):
+        if meta.get(field):
+            check(permissions.get(key) is True,
+                  f"Enable {name} for the App ID and regenerate the distribution profile.")
+            grants[key] = True
+    icloud = {service: meta[field] for service, field in
+              (("CloudDocuments", "icloud_documents"), ("CloudKit", "icloud_container")) if meta.get(field)}
+    if icloud:
+        containers = sorted(set(icloud.values()))
         # App Store Connect refuses a CloudKit app without the Production environment.
-        for key, value in ((ICLOUD_SERVICES, ["CloudKit"]), (ICLOUD_CONTAINERS, [container]),
-                           (ICLOUD_ENVIRONMENT, "Production")):
+        requests = {ICLOUD_SERVICES: list(icloud), ICLOUD_CONTAINERS: containers,
+                    ICLOUD_ENVIRONMENT: "Production"}
+        if "CloudDocuments" in icloud:
+            requests[ICLOUD_UBIQUITY] = [icloud["CloudDocuments"]]
+        for key, value in requests.items():
             check(allows(permissions.get(key), value),
-                  "Turn on iCloud with CloudKit for the App ID, assign it the container "
-                  f"{container} and regenerate the distribution profile. "
+                  "Turn on iCloud for the App ID, assign it the container "
+                  f"{' and '.join(containers)} and regenerate the distribution profile. "
                   f"It must allow {key} = {json.dumps(value)}.")
             grants[key] = value
     if permissions.get("beta-reports-active"):
@@ -730,12 +767,17 @@ def distribution(app, meta):
     if meta.get("associated_domains"):
         check(ent.get(DOMAINS) == meta["associated_domains"],
               f"Rebuild the archive with {DOMAINS} matching host.ios.associatedDomains and passkeys.rpId.")
+    # An imported app can also belong to groups that app.json does not name.
+    check(set(meta.get("app_groups", [])) <= set(ent.get(APP_GROUPS, [])),
+          f"Rebuild the archive with every group in host.ios.appGroups in {APP_GROUPS}.")
+    check(not meta.get("mail_client") or ent.get(MAIL_CLIENT) is True,
+          f"Rebuild the archive with {MAIL_CLIENT} as requested in host.ios.mailClient.")
     if allowed is not None or meta.get(KEYCHAIN):
         check(ent.get(KEYCHAIN, []) == signed_groups(meta, team),
               f"Rebuild with the approved {KEYCHAIN} entitlement.")
     if allowed is not None:
         check(ent.get(HEALTH) is allowed.get(HEALTH), f"Rebuild with the approved {HEALTH} entitlement.")
-        for key in ("aps-environment", APPLE_SIGN_IN, ICLOUD_SERVICES, ICLOUD_CONTAINERS, ICLOUD_ENVIRONMENT):
+        for key in ("aps-environment", APPLE_SIGN_IN, *ICLOUD):
             check(ent.get(key) == allowed.get(key), f"Rebuild with the approved {key} entitlement.")
         check(all(k in allowed and value == allowed[k] for k, value in ent.items()),
               "unexpected entitlement on signed application")
@@ -789,11 +831,20 @@ def require_simple_app(info, signed, entries, selected=()):
           "missing compiled device metadata or AppIcon")
 
 
+def has_mailto(schemes):
+    return isinstance(schemes, list) and any(isinstance(s, str) and s.lower() == "mailto" for s in schemes)
+
+
 def apple_files(app, meta, signed):
     info = plistlib.loads((app / "Info.plist").read_bytes())
     check(info["CFBundleIdentifier"] == meta["id"] and info["CFBundleVersion"] == meta["build"]
           and info["CFBundleShortVersionString"] == meta["version"] and info["CFBundlePackageType"] == "APPL",
           "Apple product identity mismatch")
+    if meta.get("mail_client"):
+        types = info.get("CFBundleURLTypes", [])
+        check(isinstance(types, list) and any(isinstance(t, dict) and has_mailto(t.get("CFBundleURLSchemes"))
+                                              for t in types),
+              "Rebuild the mail app with CFBundleURLTypes registering mailto in Info.plist.")
     executable = info["CFBundleExecutable"]
     check(executable and executable == Path(executable).name, "invalid bundle executable")
     binary = app / executable
@@ -920,7 +971,7 @@ def sign_apple(root, meta, work, out):
                    provisioningProfiles={meta["id"]: profile},
                    signingCertificate=identity,
                    manageAppVersionAndBuildNumber=False, uploadSymbols=False)
-    if meta.get("icloud_container"):
+    if meta.get("icloud_container") or meta.get("icloud_documents"):
         options["iCloudContainerEnvironment"] = "Production"
     plist = work / "options.plist"
     plist.write_bytes(plistlib.dumps(options))
@@ -981,12 +1032,7 @@ def approve(app, root, approval, platform, version, build):
             meta["delivery"] = json.loads((app / "delivery.json").read_bytes())
         android = config.get("host", {}).get("android", {})
         if "minSdkVersion" in android:
-            minimum = android["minSdkVersion"]
-            check(type(minimum) is int and 29 <= minimum <= 36,
-                  "Set host.android.minSdkVersion to an integer from 29 to 36.")
-            check(not world or minimum == 33,
-                  "Set host.android.minSdkVersion to 33 for an embedded world.")
-            meta["minSdkVersion"] = minimum
+            meta["minSdkVersion"] = android_minimum(android["minSdkVersion"], world)
     if platform == "ios":
         extra = {name for name in meta["files"] if not name.startswith("App.xcarchive/")}
         if meta["product"] == "ios":
@@ -997,6 +1043,24 @@ def approve(app, root, approval, platform, version, build):
         check_apple_declarations(root / "App.xcarchive", config, meta["product"])
         ios = config.get("host", {}).get("ios", {})
         approve_keychain(ios, meta)
+        app_groups = ios.get("appGroups", [])
+        check(isinstance(app_groups, list)
+              and all(isinstance(name, str) and name.startswith("group.")
+                      and re.fullmatch(IOS_IDENTIFIER, name) for name in app_groups)
+              and len(set(app_groups)) == len(app_groups),
+              "Set host.ios.appGroups to distinct names like group.org.example.shared.")
+        if app_groups:
+            meta["app_groups"] = app_groups
+        mail_client = ios.get("mailClient", False)
+        check(isinstance(mail_client, bool), "Set host.ios.mailClient to true or false.")
+        if mail_client:
+            handlers = config.get("protocol_handlers", [])
+            routes = isinstance(handlers, list) and [h.get("protocol") for h in handlers
+                                                     if isinstance(h, dict) and not h.get("distribution_only")]
+            check(has_mailto(ios.get("urlSchemes")) or has_mailto(routes),
+                  "host.ios.mailClient needs mailto in host.ios.urlSchemes or a protocol_handlers "
+                  "entry without distribution_only. Register it and rebuild.")
+            meta["mail_client"] = True
         domains = ios.get("associatedDomains", False)
         if not isinstance(domains, bool):
             check(isinstance(domains, list) and all(isinstance(v, str) and v for v in domains),
@@ -1017,14 +1081,17 @@ def approve(app, root, approval, platform, version, build):
             if "notifications.push" in grants:
                 meta["push"] = True
             for name, flag in (("signin.apple", "apple_sign_in"), ("device.health-read", "healthkit"),
-                               ("device.health-write", "healthkit")):
+                               ("device.health-write", "healthkit"),
+                               ("device.health-background", "healthkit_background")):
                 if name in selected:
                     check(isinstance(grants, list) and name in grants,
                           f"Approve {name} in app.json grants or remove the provider and rebuild.")
                     meta[flag] = True
-            if "device.cloudkit" in selected:
-                check(isinstance(grants, list), "List device.cloudkit in app.json grants and rebuild.")
-                meta["icloud_container"] = icloud_container(grants, meta["id"])
+            for name, field in (("device.cloudkit", "icloud_container"),
+                                ("device.icloud-documents", "icloud_documents")):
+                if name in selected:
+                    check(isinstance(grants, list), f"List {name} in app.json grants and rebuild.")
+                    meta[field] = icloud_container(name, grants, meta["id"])
             if "device.calls" in selected or "device.calls" in grants:
                 check(isinstance(grants, list) and "device.calls" in selected
                       and "device.calls" in grants and "media.microphone" in grants,

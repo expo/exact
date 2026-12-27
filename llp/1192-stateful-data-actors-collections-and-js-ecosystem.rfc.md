@@ -57,8 +57,8 @@ a retired actor's result with a source-named failure. Ordinary replies pass
 through unchanged. The engine decides whether the caller can still receive
 the answer. A provider operation belongs to the actor instance so that losing
 one caller does not strand others waiting on the same promise. The same
-ownership covers the actor's outstanding HTTP request. A reset cancels
-the task and retires its promise even if the network reply is in transit.
+ownership covers the actor's outstanding HTTP requests. A reset cancels
+their tasks and retires their promises even if a network reply is in transit.
 
 `exact test` runs the actor too, on the one thread of the session's
 TypeScript functions. A test step plays the network, so a held request leaves
@@ -174,7 +174,7 @@ named `Intl` and a bare `typeof Intl` probe need no catalogue. Reading
 
 The `timers` grant is for stateful actors (LLP 1209.001 D1). Native builds and `exact test` reject it on a stateless app entry even if the code never calls `setTimeout`. Mobile and strict preview checks point to the grant declaration. A Contract task can schedule a delayed action with `after(ms, action)`.
 
-A `net.fetch` grant cannot enable a global `fetch`. Check and build warn at an unused `app.ts` grant and direct the author to a Contract `source` with a `url` (LLP 1162.001). Omit the warning when the grant covers a declared source's origin, a native operation in use requires it, or the entry or a relative dependency imports `exact:http` as a value (LLP 1209.001 D1).
+A `net.fetch` grant cannot enable a global `fetch`. Check and build warn at an unused `app.ts` grant and direct the author to a Contract `source` with a `url` (LLP 1162.001). Omit the warning when the grant covers a declared source's origin, a native operation in use requires it, or the entry or a relative dependency imports `exact:http` or `exact:fetch` as a value (LLP 1209.001 D1).
 
 The Ibex host also provides `crypto.subtle.digest`. A direct call (including optional chaining and static member chains, matching `crypto.randomUUID()`) under the `crypto.random` grant uses the same classification as `crypto.randomUUID()`. The grant leaves aliases of `crypto.subtle` and other methods unavailable.
 

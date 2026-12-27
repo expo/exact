@@ -12,6 +12,8 @@ use std::sync::Arc;
 pub(crate) mod settings;
 
 pub struct AndroidApp {
+    #[cfg(any(test, exact_android_delivery))]
+    pub(crate) release_sequence: u64,
     #[cfg(any(test, exact_root_settings))]
     pub(crate) settings: Option<Arc<dyn exact_core_plan::RootSettings>>,
     pub app: Arc<exact_core_engine::ExactApp>,
@@ -22,6 +24,8 @@ impl AndroidApp {
         let plan = crate::core_engine::decode(plan_bytes)?;
         Ok(Self {
             app: exact_core_engine::ExactApp::new(plan),
+            #[cfg(any(test, exact_android_delivery))]
+            release_sequence: 0,
             #[cfg(any(test, exact_root_settings))]
             settings: None,
         })
@@ -132,12 +136,30 @@ impl Session {
         true
     }
 
+    /// Report the display's corner radius in dp, or that the display has none.
+    #[cfg(any(test, exact_display_corner))]
+    pub(crate) fn set_display_corner(&mut self, radius: Option<f32>, now_ms: u64) {
+        match self.engine.set_display_corner(radius) {
+            exact_engine_api::Verdict::Idle => {}
+            exact_engine_api::Verdict::Accepted => self.pump_loader(now_ms),
+            verdict => self.error = format!("display corner refused: {verdict:?} {radius:?}"),
+        }
+    }
+
     // A reused task can receive its URL while the activity is still stopped.
     #[cfg(any(test, exact_reduced_motion))]
     pub(crate) fn open_with_motion(&mut self, url: &str, reduced: bool, now_ms: u64) -> bool {
         self.set_reduced_motion(reduced, now_ms);
         (self.engine.viewport_sample().preferences & 1 != 0) == reduced
             && self.open_url_at(url, now_ms)
+    }
+
+    // The safe-area resize can repeat an inset refusal before the host reads the
+    // launch error, which may also report a damaged navigation snapshot.
+    pub(crate) fn record_resize_error(&mut self, error: String) {
+        if self.error.is_empty() {
+            self.error = error;
+        }
     }
 
     /// Apply one window sample and return the padding used by the native view.
@@ -152,7 +174,6 @@ impl Session {
         now_ms: u64,
     ) -> Option<f32> {
         use exact_core_engine::KeyboardPolicy;
-        use exact_engine_api::Verdict;
         let policy = self.engine().keyboard_policy();
         let bottom = match policy {
             Some(KeyboardPolicy::ResizeVisual | KeyboardPolicy::Overlay) => bars.bottom,
@@ -188,8 +209,10 @@ impl Session {
                 window.height - viewport.height
             };
             let verdict = self.engine_mut().resize_placed(sample, gap);
+            let refused = crate::resize_error(&self.engine, "resize", verdict);
             self.pump_loader(now_ms);
-            if !matches!(verdict, Verdict::Accepted | Verdict::Idle) {
+            if let Some(error) = refused {
+                self.record_resize_error(error);
                 return None;
             }
         }
@@ -236,7 +259,7 @@ impl Session {
         before_open: impl FnOnce(&mut crate::core_engine::CoreEngine) -> Result<(), String>,
     ) -> Result<Self, String> {
         let mut engine = crate::core_engine::boot_in_app(
-            app.app.clone(),
+            app,
             session_id,
             is_primary,
             rooted,
@@ -245,10 +268,6 @@ impl Session {
             wake,
         )
         .map_err(|r| format!("the session refused the plan: {r}"))?;
-        #[cfg(any(test, exact_root_settings))]
-        if let Some(settings) = &app.settings {
-            engine.set_root_settings(settings.clone());
-        }
         before_open(&mut engine)?;
         if !is_primary || rooted {
             inputs.kept = None;
@@ -325,6 +344,17 @@ impl Session {
             self.pump_loader(now_ms);
         }
         changed
+    }
+
+    /// Take what the app's other windows did: a sign-out or a saved setting (`LLP 1172.009` E7).
+    /// When this is true, the host drains the session.
+    pub fn wake_window(&mut self, now_ms: u64) -> bool {
+        let fenced = self.sync_auth_fence_at(now_ms);
+        let adopted = self.engine.take_adopted_settings();
+        if adopted {
+            self.pump_loader(now_ms);
+        }
+        fenced || adopted
     }
 
     /// Drain pending outbound multi-window intents (`Open` / `Close`).

@@ -15,7 +15,7 @@
       "host": {
         "properties": {
           "android": {
-            "properties": { "minSdkVersion": { "const": 33 } }
+            "properties": { "minSdkVersion": { "minimum": 30, "default": 33 } }
           }
         }
       }
@@ -264,7 +264,9 @@
     },
     "permissions": {
       "description": "Android permission names and their usage descriptions. iOS and macOS read apple.permissions.",
-      "$ref": "#/$defs/packageUsageDescriptions",
+      "type": "object",
+      "additionalProperties": { "type": "string", "pattern": "\\S" },
+      "x-hint": "Write an object of permission names and usage text, for the standard packages. The array of names that approves what a module of the app's own requests goes in `android.permissions`.",
       "x-ios-impact": "metadata-only"
     },
     "config": {
@@ -289,6 +291,7 @@
             "type": "string",
             "pattern": "^[a-zA-Z_][a-zA-Z_0-9.]+$"
           },
+          "x-hint": "Write an array of the permission names that a module of the app's own requests. The object of names and usage text, which a standard package such as `@exact/location` needs, goes in the top-level `permissions`.",
           "description": "Android permissions the app approves for selected module manifests (LLP 1172.008.003 D3)."
         },
         "contributions": {
@@ -494,7 +497,7 @@
     },
     "event_streams": {
       "type": "object",
-      "description": "Declared event streams require a capable publication target (LLP 1016.000).",
+      "description": "Declared event streams, which web, iOS and macOS read (LLP 1016.000).",
       "minProperties": 1,
       "additionalProperties": {
         "type": "object",
@@ -508,7 +511,7 @@
           "reconnect": {"type":"boolean"}
         }
       },
-      "x-ios-impact": "metadata-only"
+      "x-ios-impact": "native-binary"
     },
     "web_styled_markdown": {
       "type": "boolean",
@@ -684,7 +687,7 @@
         "type": "string",
         "pattern": "^[A-Za-z_][A-Za-z0-9_]*(::[A-Za-z_][A-Za-z0-9_]*)+$"
       },
-      "description": "Canvases that the app's own Rust draws on iOS and macOS (LLP 1009): maps each Contract canvas surface name to its crate and type, such as meter_view::Meter.",
+      "description": "Canvases that the app's own Rust draws on iOS, macOS, Linux and the web (LLP 1009): maps each Contract canvas surface name to its crate and type, such as meter_view::Meter.",
       "x-ios-impact": "native-binary"
     },
     "worlds": {
@@ -698,6 +701,13 @@
         "minLength": 1
       },
       "description": "Named 3D game world surfaces mounted through the iOS UIKit World Host link unit (LLP 1187.000): maps each Contract canvas surface name to its Rust world crate.",
+      "x-ios-impact": "native-binary"
+    },
+    "multiTouchWorlds": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 1 },
+      "description": "Surfaces of `worlds` whose game receives every finger, up to sixteen, each in a slot it keeps until it lifts. Android. A web page opts in with `multiTouch: true` in its page.mjs.",
       "x-ios-impact": "native-binary"
     },
     "$schema": {
@@ -883,10 +893,10 @@
       "x-ios-impact": "stamp-payload"
     },
     "lang": {
-      "description": "BCP 47 tag for the page's initial <html lang> and the macOS bundle's development region. The web page defaults to the base strings table's language, or en without tables. A live page with a setLocale picker always starts in the base language.",
+      "description": "BCP 47 tag for the page's initial <html lang> and, without string tables, the language of the iOS and macOS bundles. The web page defaults to the base strings table's language, or en without tables. A live page with a setLocale picker always starts in the base language.",
       "type": "string",
       "pattern": "^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*$",
-      "x-ios-impact": "metadata-only"
+      "x-ios-impact": "stamp-plist"
     },
     "link": {
       "type": "array",
@@ -1193,8 +1203,7 @@
                   "required": [
                     "name",
                     "title",
-                    "type",
-                    "values"
+                    "type"
                   ],
                   "properties": {
                     "name": {
@@ -1209,9 +1218,14 @@
                     "type": {
                       "type": "string",
                       "enum": [
-                        "enum"
+                        "enum",
+                        "entity"
                       ],
-                      "description": "A fixed list of choices; data-backed options are not supported."
+                      "description": "`enum` offers the fixed list in values. `entity` offers the rows of a kind of intents.entities, and the component reads the chosen row's id as `string?`."
+                    },
+                    "entity": {
+                      "type": "string",
+                      "description": "For the type `entity`: a kind of intents.entities that has `rows`."
                     },
                     "values": {
                       "type": "array",
@@ -1268,7 +1282,7 @@
     "background_tasks": {
       "type": "array",
       "uniqueItems": true,
-      "description": "Declared background tasks (LLP 1266.003). Each entry binds a logical task id to its exported handler, task kind (`refresh` or `processing`), and fixed platform constraints. iOS derives `UIBackgroundModes`, deduplicated physical `BGTaskSchedulerPermittedIdentifiers` slots, and pre-scene launch registration from this single declaration.",
+      "description": "Declared background tasks (LLP 1266.003). Each entry binds a logical task id to its exported handler, task kind (`refresh`, `processing` or `module`), and fixed platform constraints. iOS derives `UIBackgroundModes`, deduplicated physical `BGTaskSchedulerPermittedIdentifiers` slots, and pre-scene launch registration from this single declaration.",
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -1283,8 +1297,8 @@
           },
           "kind": {
             "type": "string",
-            "enum": ["refresh", "processing"],
-            "description": "Task class: `refresh` for short periodic checks (`BGAppRefreshTask` on iOS) or `processing` for longer maintenance (`BGProcessingTask` on iOS)."
+            "enum": ["refresh", "processing", "module"],
+            "description": "Task class: `refresh` for short periodic checks (`BGAppRefreshTask` on iOS), `processing` for longer maintenance (`BGProcessingTask` on iOS), or `module` for a handler that the app's own iOS module runs with `runBackgroundTask`, which the system never schedules and which takes no `constraints`."
           },
           "handler": {
             "type": "string",
@@ -1496,6 +1510,19 @@
               "title": {
                 "type": "string",
                 "minLength": 1
+              },
+              "search": {
+                "type": "boolean",
+                "const": false,
+                "description": "Keep these rows out of Spotlight. Widget rows stay in the App Group by default."
+              },
+              "rows": {
+                "type": "string",
+                "description": "The derive, state or resource of the root component with the rows that an iPhone widget offers, `{ id: string, title: string, description: string?, within: string? }[]`."
+              },
+              "within": {
+                "type": "string",
+                "description": "Another kind. In a widget that offers both, only the rows whose `within` is the chosen row of that kind are listed."
               }
             }
           }
@@ -1625,6 +1652,10 @@
           "type": "string",
           "pattern": "^/",
           "description": "A path one of the app's routes matches, as the router matches a location: `/share/` matches no route `/share`."
+        },
+        "claim": {
+          "enum": ["delivered", "acknowledged"],
+          "description": "By default the inbox removes a share when its route opens. Use acknowledged in a standalone iOS app to keep it until a Swift provider acknowledges its shareId."
         },
         "handle": {
           "type": "string",
@@ -1838,6 +1869,9 @@
           "additionalProperties": false,
           "properties": {
             "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
+            "appGroups": { "$ref": "#/$defs/appGroupsOutsideIos" },
+            "mailClient": { "$ref": "#/$defs/mailClientOutsideIos" },
+            "mcpHttp": { "$ref": "#/$defs/mcpHttpOnWeb" },
             "head": {
               "description": "Extra script, style, link and meta tags in every web document, in order after Exact's tags. Use text for script and style content.",
               "type": "array",
@@ -1850,8 +1884,26 @@
               "$ref": "#/$defs/webCsp"
             },
             "offline": {
-              "description": "Store the whole site on the first visit, so that every page opens without a connection.",
-              "type": "boolean"
+              "description": "Store the whole site on the first visit, so that every page opens without a connection. An object's `except` lists files and folders of the app that are stored once a page has loaded them.",
+              "oneOf": [
+                { "type": "boolean" },
+                {
+                  "type": "object",
+                  "required": ["except"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "except": {
+                      "type": "array",
+                      "minItems": 1,
+                      "items": {
+                        "type": "string",
+                        "pattern": "^(assets|modules/web)(/[^./\\\\][^/\\\\]*)*$",
+                        "x-hint": "Name a file or folder of the app under modules/web or assets, such as \"modules/web/words\"."
+                      }
+                    }
+                  }
+                }
+              ]
             },
             "cspReportOnly": {
               "not": {},
@@ -2002,6 +2054,7 @@
               ],
               "x-ios-impact": "stamp-payload"
             },
+            "mcpHttp": { "$ref": "#/$defs/mcpHttpOnMobile", "x-ios-impact": "metadata-only" },
             "keychainGroups": {
               "description": "Additional Keychain access groups for the iOS app and its extensions, in order after each bundle's own group.",
               "type": "array",
@@ -2012,6 +2065,28 @@
                 "x-hint": "Use a name such as org.example.signin without the App ID prefix or a wildcard."
               },
               "x-ios-impact": "stamp-entitlements"
+            },
+            "appGroups": {
+              "description": "App Groups of the iOS app and its share and widget extensions. Apps of one team that name the same group share its container.",
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^group(\\.[A-Za-z0-9-]+)+$",
+                "x-hint": "Use the group's full identifier, such as group.org.example.shared, without a wildcard."
+              },
+              "x-ios-impact": "stamp-entitlements"
+            },
+            "mailClient": {
+              "type": "boolean",
+              "description": "Let a person choose the app as their default mail app (`com.apple.developer.mail-client`). Apple grants this entitlement on request. Register mailto in every build through protocol_handlers or host.ios.urlSchemes.",
+              "x-ios-impact": "stamp-entitlements"
+            },
+            "widgetBundle": {
+              "description": "Folder beside app.json with the Swift files and resources of the app's own WidgetKit extension.",
+              "type": "string",
+              "minLength": 1,
+              "x-ios-impact": "native-binary"
             },
             "associatedDomains": {
               "description": "Associated domains entitlement (`com.apple.developer.associated-domains`), or false.",
@@ -2035,7 +2110,7 @@
                 "type": "string",
                 "minLength": 1
               },
-              "description": "UIBackgroundModes entries; non-empty modes require native background delegates.",
+              "description": "Only `audio`, for playback in the background. `background_tasks` and grants add the other UIBackgroundModes entries.",
               "x-ios-impact": "native-binary"
             },
             "icon": {
@@ -2089,6 +2164,14 @@
               "x-ios-impact": "metadata-only"
             },
             "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
+            "appGroups": { "$ref": "#/$defs/appGroupsOutsideIos" },
+            "mailClient": { "$ref": "#/$defs/mailClientOutsideIos" },
+            "mcpHttp": {
+              "description": "Let the native store serve local MCP clients over HTTP at this URL.",
+              "type": "string",
+              "pattern": "^http://localhost:(102[4-9]|10[3-9][0-9]|1[1-9][0-9]{2}|[2-9][0-9]{3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])/mcp$",
+              "x-hint": "Name the listener with a port from 1024 to 65535, such as http://localhost:7391/mcp."
+            },
             "infoPlist": {
               "type": "object",
               "description": "Literal Info.plist keys, such as the ones a native SDK asks for. A key that a setting or a grant decides is refused with its name."
@@ -2142,6 +2225,9 @@
           "description": "The Android host's settings.",
           "properties": {
             "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
+            "appGroups": { "$ref": "#/$defs/appGroupsOutsideIos" },
+            "mailClient": { "$ref": "#/$defs/mailClientOutsideIos" },
+            "mcpHttp": { "$ref": "#/$defs/mcpHttpOnMobile" },
             "applicationId": {
               "type": "string",
               "pattern": "^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+$",
@@ -2157,7 +2243,7 @@
               "type": "integer",
               "minimum": 29,
               "maximum": 36,
-              "description": "Write the minimum Android API as an integer without a decimal point. The default is 29. Choose a level supported by the installed NDK. Embedded worlds require exactly 33."
+              "description": "Write the minimum Android API as an integer without a decimal point. The default is 29. Choose a level supported by the installed NDK. An app with an embedded world requires at least 30 and defaults to 33."
             },
             "notificationChannels": {
               "type": "array",
@@ -2190,25 +2276,45 @@
         "linux": {
           "type": "object",
           "description": "The linux host's settings.",
-          "properties": { "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" } },
+          "properties": {
+            "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
+            "appGroups": { "$ref": "#/$defs/appGroupsOutsideIos" },
+            "mailClient": { "$ref": "#/$defs/mailClientOutsideIos" },
+            "mcpHttp": { "$ref": "#/$defs/mcpHttpOnDesktop" }
+          },
           "x-ios-impact": "metadata-only"
         },
         "windows": {
           "type": "object",
           "description": "The windows host's settings.",
-          "properties": { "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" } },
+          "properties": {
+            "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
+            "appGroups": { "$ref": "#/$defs/appGroupsOutsideIos" },
+            "mailClient": { "$ref": "#/$defs/mailClientOutsideIos" },
+            "mcpHttp": { "$ref": "#/$defs/mcpHttpOnDesktop" }
+          },
           "x-ios-impact": "metadata-only"
         },
         "tvos": {
           "type": "object",
           "description": "The tvos host's settings.",
-          "properties": { "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" } },
+          "properties": {
+            "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
+            "appGroups": { "$ref": "#/$defs/appGroupsOutsideIos" },
+            "mailClient": { "$ref": "#/$defs/mailClientOutsideIos" },
+            "mcpHttp": { "$ref": "#/$defs/mcpHttpOnMobile" }
+          },
           "x-ios-impact": "metadata-only"
         },
         "watchos": {
           "type": "object",
           "description": "The watchos host's settings.",
-          "properties": { "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" } },
+          "properties": {
+            "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
+            "appGroups": { "$ref": "#/$defs/appGroupsOutsideIos" },
+            "mailClient": { "$ref": "#/$defs/mailClientOutsideIos" },
+            "mcpHttp": { "$ref": "#/$defs/mcpHttpOnMobile" }
+          },
           "x-ios-impact": "metadata-only"
         }
       },
@@ -2506,6 +2612,21 @@
             }
           },
           "additionalProperties": false
+        },
+        {
+          "description": "The host asks for the user name and password and exchanges them at the token endpoint (RFC 6749 section 4.3). Linux only.",
+          "type": "object",
+          "required": ["kind", "issuer", "tokenEndpoint", "clientId", "secret"],
+          "properties": {
+            "kind": { "enum": ["password"] },
+            "issuer": { "$ref": "#/$defs/pkceEndpoint" },
+            "tokenEndpoint": { "$ref": "#/$defs/pkceEndpoint" },
+            "clientId": { "type": "string", "minLength": 1 },
+            "scopes": { "$ref": "#/properties/auth/oneOf/1/properties/scopes" },
+            "secret": { "$ref": "#/properties/auth/oneOf/1/properties/secret" },
+            "web": { "$ref": "#/$defs/webCookieSession" }
+          },
+          "additionalProperties": false
         }
       ],
       "x-ios-impact": "native-binary"
@@ -2673,9 +2794,29 @@
   },
   "additionalProperties": false,
   "$defs": {
+    "mcpHttpOnWeb": {
+      "not": {},
+      "x-hint": "Remove mcpHttp from this host. Only a macOS app with a native store can serve local MCP clients over HTTP, with host.macos.mcpHttp. A site can offer its tools to the browser's assistant with intents."
+    },
+    "mcpHttpOnDesktop": {
+      "not": {},
+      "x-hint": "Remove mcpHttp from this host. Only a macOS app with a native store can serve local MCP clients over HTTP, with host.macos.mcpHttp. Here a Rust program of your own can serve an McpSession over stdio."
+    },
+    "mcpHttpOnMobile": {
+      "not": {},
+      "x-hint": "Remove mcpHttp from this host. Only a macOS app with a native store can serve local MCP clients over HTTP, with host.macos.mcpHttp. This host has no local MCP server."
+    },
     "keychainGroupsOutsideIos": {
       "not": {},
       "x-hint": "Remove keychainGroups from this host. Only host.ios.keychainGroups configures Keychain sharing."
+    },
+    "mailClientOutsideIos": {
+      "not": {},
+      "x-hint": "Remove mailClient from this host. Only host.ios.mailClient asks for the default mail app entitlement. On other hosts, handle mailto in protocol_handlers."
+    },
+    "appGroupsOutsideIos": {
+      "not": {},
+      "x-hint": "Remove appGroups from this host. Only host.ios.appGroups joins App Groups."
     },
     "spokenAppName": {
       "type": "string",

@@ -161,6 +161,30 @@ extension ExactMacAppDelegate {
     swipe("inner", -90, at: 150)
     logs("L")
 
+    // With `cancel-press=knee` the button keeps its press until the drag reaches the knee.
+    let flashcard = view("flashcard")
+    let show = point(view("show"), 150)
+    func review(_ stops: [CGFloat], _ more: String, line: Int = #line) {
+      send(.leftMouseDown, show)
+      for x in stops {
+        RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        send(.leftMouseDragged, NSPoint(x: show.x + x, y: show.y))
+      }
+      end(show, stops.last ?? 0)
+      logs(more, line: line)
+      until("the flashcard back") { flashcard.frame.minX == home }
+    }
+    review([], "A")
+    review([20, 40], "A")
+    review([20, 40, 0], "A")
+    for side: CGFloat in [1, -1] {
+      review([20, 90, 20].map { $0 * side }, "")
+      review([20, 90].map { $0 * side }, side > 0 ? "R" : "L")
+      review([90 * side], side > 0 ? "R" : "L")
+    }
+    // Nothing is left of a drag that crossed the knee.
+    review([], "A")
+
     // `commit` leaves the card away. It takes clicks where it is shown.
     let stay = view("stay")
     let origin = stay.frame.minX

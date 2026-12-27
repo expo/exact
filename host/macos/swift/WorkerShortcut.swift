@@ -15,6 +15,13 @@ struct AppShortcutInput {
   }
   private var events: ArraySlice<Input> = []
 
+  func queues(_ matches: (NSEvent) -> Bool) -> Bool {
+    events.contains {
+      guard case .key(let event) = $0 else { return false }
+      return matches(event)
+    }
+  }
+
   private mutating func waiting(_ session: UnsafeMutableRawPointer) -> Bool {
     guard let request = pending else { return false }
     if exact_worker_key_needs_wake(session, request) { return !late }
@@ -151,8 +158,13 @@ struct AppShortcutInput {
       guard waiting(session) else { return false }
       queue(.key(event), host)
       return true
+    case .flagsChanged:
+      guard !events.isEmpty, waiting(session) else { return false }
+      queue(.key(event), host)
+      return true
     case .leftMouseDown, .rightMouseDown, .otherMouseDown:
       if macFocusEvents && focusPending { events.removeAll() } else { cancel() }
+      host.heldKeys.queueMoved(host)
     default:
       break
     }
@@ -164,6 +176,7 @@ struct AppShortcutInput {
     guard pending == request else { return }
     guard !events.isEmpty, let window = Self.keyWindow(host) else {
       cancel()
+      host.heldKeys.queueMoved(host)
       return
     }
     DispatchQueue.main.async { [weak host, weak window] in
@@ -186,10 +199,12 @@ struct AppShortcutInput {
       } else if !host.shortcutInput.events.isEmpty {
         host.shortcutInput.limitWait(host)
       }
+      host.heldKeys.queueMoved(host)
     }
     while !blocked, let input = host.shortcutInput.events.popFirst() {
       guard !host.retired, keyWindow(host) === window else { return }
       switch input {
+      case .key(let event) where event.type == .flagsChanged: host.hearModifier(event)
       case .action(let event, let owner, let target, let key):
         // AppKit can share a single field editor between two controls.
         guard key == request, !prevented, host.editorData.delivered === event,
@@ -208,6 +223,7 @@ struct AppShortcutInput {
         sender.sendEvent(event)
       case .key(let event), .equivalent(let event):
         guard let sender = macKeyRecipient(host, window, event) else { return }
+        if sender !== host.window && dispatchAppChord(host, event) { continue }
         if replayMacEdit(host, window, event) { continue }
         if macFocusEvents, case .equivalent = input,
           window.performKeyEquivalent(with: event)

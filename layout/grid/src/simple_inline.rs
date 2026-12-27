@@ -15,7 +15,7 @@ use support::{
     accumulate_simple_col, can_reuse_prebuilt, check_auto_min_col, col_span_area_x, fits_unwrapped,
     grid_columns, init_simple_cols, insert_or_reuse_childless, is_simple_space,
     positioned_item_offset, record_grid_child_obs, room_for_only_column, simple_item_geometry,
-    solve_childless_item, ItemNat, PlacedGridItem, Placer, PrebuiltGuard,
+    solve_childless_item, widths_read, ItemNat, PlacedGridItem, Placer, PrebuiltGuard,
 };
 
 const MAX_SIMPLE_COLS: usize = 32;
@@ -91,7 +91,7 @@ pub(crate) fn plain_item(info: &NodeInfo<'_>) -> bool {
 
 /// Whether the ratio of a leaf gives it a height from a width of its own, and nothing else.
 fn ratio_gives_height(style: &BoxStyle) -> bool {
-    style.size[0] != LengthValue::Auto
+    !style.size[0].is_auto()
         && !style.uses_intrinsic_keyword(0)
         && !style.leaf_sizing.is_replaced()
         && [style.size[1], style.min_size[1], style.max_size[1]] == [LengthValue::Auto; 3]
@@ -168,7 +168,7 @@ impl ItemSolvers {
             || style.grid_container.projected_subgrid
             || style.uses_intrinsic_keyword(0)
             || style.has_intrinsic_bounds(1)
-            || (self.sizes_columns || style.size[0] == LengthValue::Auto)
+            || (self.sizes_columns || style.size[0].is_auto())
                 && row_dependent_ratio(style, calc).ok()?.is_some()
             || info.hints.intrinsic_depends_on_block != 0
                 && stretches_a_ratio(tree, arena, node, false)
@@ -282,9 +282,6 @@ fn try_answer_cold_grid_intrinsic(
             return None;
         }
         let (_, col_start, col_end) = placer.next(&cs.grid_item)?;
-        if placer.names_rows() && cold.declines_for_edit() {
-            return None;
-        }
         if any_auto_col {
             accumulate_simple_col(
                 ctx,
@@ -323,7 +320,10 @@ pub(crate) fn try_answer_cold_grid(
     cold: &mut ColdContext<'_>,
     budget: &mut Budget,
 ) -> Option<Result<FrameAnswer, LayoutRefusal>> {
-    if ctx.provisional.is_some() || !cold.has_builtin(Solver::Grid) || cold.is_declined(ctx.node) {
+    if ctx.provisional.is_some()
+        || !cold.has_builtin(Solver::Grid)
+        || cold.is_declined(ctx.node, || gives_height(kind))
+    {
         return None;
     }
     let sp = match kind {
@@ -358,7 +358,7 @@ pub(crate) fn try_answer_cold_grid(
         || s.grid_container.auto_flow.axis != GridFlowAxis::Row
         || s.grid.columns.len() > MAX_SIMPLE_COLS
         // The general solver's records of the items let later edits stop at more of them.
-        || s.grid.columns.is_empty() && cold.recording_obs()
+        || s.grid.columns.is_empty() && cold.edits()
     {
         cold.note_misfit(node);
         return None;
@@ -425,10 +425,6 @@ pub(crate) fn try_answer_cold_grid(
             cold.note_misfit(node);
             return None;
         };
-        // As without columns, an edit stops at more of the items that the general solver records.
-        if placer.names_rows() && cold.edits() {
-            return None;
-        }
         max_row = max_row.max(row);
         has_containers |= has_kids;
         ordered |= cs.order != 0;
@@ -482,15 +478,17 @@ pub(crate) fn try_answer_cold_grid(
     };
 
     // Asked only now that no item is declined: the general solver would ask them again.
-    let mut ask = |cols: &mut [Track], items: &[PlacedGridItem], enough| {
+    let mut ask = |cols: &mut [Track], items: &mut [PlacedGridItem], enough| {
         for it in items {
             let cols = &mut cols[usize::from(it.col_start)..usize::from(it.col_end)];
             let cs = tree.style(it.node);
-            if accumulate_simple_col(ctx, it.node, cs, sp.env, enough, cold, budget, cols).is_none()
-            {
+            let Some(read) =
+                accumulate_simple_col(ctx, it.node, cs, sp.env, enough, cold, budget, cols)
+            else {
                 cold.note_misfit(node);
                 return None;
-            }
+            };
+            it.widths = read.map(|sizes| (sizes, enough));
         }
         Some(())
     };
@@ -500,7 +498,7 @@ pub(crate) fn try_answer_cold_grid(
             ask(cols, items, room)?;
         } else {
             // The rows after one that does not fit are asked only once.
-            for row in items.chunk_by(|a, b| a.row == b.row) {
+            for row in items.chunk_by_mut(|a, b| a.row == b.row) {
                 ask(cols, row, LayoutUnit::MAX)?;
                 (fits, held) = fits_unwrapped(cols, col_gap, basis_x);
                 if !fits {
@@ -563,7 +561,7 @@ pub(crate) fn try_answer_cold_grid(
         let cinfo = tree.node_info(it.node);
         let cs = cinfo.style;
         let nat_suffices = row_track.min != Breadth::Auto || geom.natural_height_suffices(cs, calc);
-        if !nat_suffices && cs.size[1] != LengthValue::Auto {
+        if !nat_suffices && !cs.size[1].is_auto() {
             return None;
         }
         let (c0, c1) = (usize::from(it.col_start), usize::from(it.col_end));
@@ -723,6 +721,7 @@ pub(crate) fn try_answer_cold_grid(
                     let (child, space) = ((it.node, &cinfo), fgeo.space);
                     let (id, run, in_slot) = match guard.ids[idx] {
                         Some(first) => {
+                            cold.note_measured(first, it.obs_serial);
                             let first = (first, cold.answers_taken != taken);
                             cold.layout_child_again(ctx, child, space, slot, first, budget)?
                         }
@@ -739,7 +738,7 @@ pub(crate) fn try_answer_cold_grid(
                     fixed_x,
                     ..
                 } if fgeo.space.fixed[1].is_none()
-                    && cs.size[1] == LengthValue::Auto
+                    && cs.size[1].is_auto()
                     && (it.is_leaf || cs.aspect_ratio.is_none())
                     && row_basis_independent(cinfo.deps) =>
                 {
@@ -787,14 +786,15 @@ pub(crate) fn try_answer_cold_grid(
         if rec_obs {
             let row_auto = rows[row_i].min == Breadth::Auto || rows[row_i].max == Breadth::Auto;
             record_grid_child_obs(
-                ctx.arena,
+                ctx,
                 cold,
                 (node, my_serial),
-                (it.node, cs.display),
+                it.node,
                 cols,
                 (c0, c1, row_auto),
                 (cid, child_run),
                 (fitted, keeps_run && in_slot),
+                widths_read(it.widths, cs, col_w, calc),
             );
         }
         placed.push_retained(

@@ -61,7 +61,7 @@ open class ShadowHost : StatusHost() {
             var n = box
             while (branches.add(n)) {
                 n = nodeById(n.parentId) ?: break
-                if (n.isScrollable) break
+                if (n.isScrollable && (!SCROLL_CLIP || n.clipPastX + n.clipPastY == 0f)) break
             }
         }
     }
@@ -73,7 +73,7 @@ open class ShadowHost : StatusHost() {
         inset: Boolean = false,
     ) {
         val layers = shadows[n] ?: return
-        val opacity = if (overlay == null) 1f else n.opacity * (overlay.transformFor(n.id)?.opacity ?: 1f)
+        val opacity = if (overlay == null) 1f else overlay.transformFor(n.id).drawnOpacity(n.opacity)
         // The first layer is on top.
         for (i in layers.indices.reversed()) if (layers[i].inset == inset) drawLayer(canvas, p, n, layers[i], w, h, opacity)
     }

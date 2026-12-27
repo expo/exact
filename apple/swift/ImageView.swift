@@ -256,7 +256,9 @@ final class SceneImageView: UIImageView {
     if kind == 2, !source.isEmpty, changed || self.symbolFont != symbolFont {
       self.symbolFont = symbolFont
       let configuration = symbolFont.map { UIImage.SymbolConfiguration(font: $0) }
-      func symbol() -> UIImage? { UIImage(systemName: source, withConfiguration: configuration) }
+      func symbol() -> UIImage? {
+        symbolNamed(source) { UIImage(systemName: $0, withConfiguration: configuration) }
+      }
       #if VECTORS
         displayedImage = template(initialSize ?? bounds.size) ?? symbol()
       #else
@@ -265,9 +267,14 @@ final class SceneImageView: UIImageView {
       if displayedImage == nil {
         NSLog(
           "Exact refused image: unknown system symbol %@; choose an installed system symbol",
-          source)
+          plainSymbol(source))
       }
-      let size = displayedImage?.size ?? .zero
+      var size = displayedImage?.size ?? .zero
+      // Symbols of one font share its line height, so labels below a row of them line up.
+      if let image = displayedImage, image.isSymbolImage {
+        let line = (symbolFont ?? .systemFont(ofSize: UIFont.labelFontSize)).lineHeight
+        size.height = max(size.height, ceil(line * image.scale) / image.scale)
+      }
       if changed || size != natural {
         natural = size
         onNatural?(displayedImage == nil ? nil : natural)
@@ -305,7 +312,7 @@ final class SceneImageView: UIImageView {
     case 5:
       mode =
         natural.width <= bounds.width && natural.height <= bounds.height ? .center : .scaleAspectFit
-    default: mode = .scaleToFill
+    default: mode = displayedImage?.isSymbolImage == true ? .scaleAspectFit : .scaleToFill
     }
     let changed = contentMode != mode
     if changed { contentMode = mode }

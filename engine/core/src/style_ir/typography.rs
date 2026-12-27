@@ -106,6 +106,7 @@ pub struct TypographyRows {
     pub text_box: u8,
     /// `0` = `none`, `1` = `uppercase`, `2` = `lowercase`, `3` = `capitalize`.
     pub text_transform: u8,
+    pub language: super::Language,
 }
 
 impl TypographyRows {
@@ -188,6 +189,7 @@ impl ComputedStyle {
                 (P::TEXT_BOX_TRIM, Some(V::Keyword(n))) => rows.text_box |= n as u8,
                 (P::TEXT_BOX_EDGE, Some(V::Keyword(n))) => rows.text_box |= (n as u8) << 2,
                 (P::TEXT_TRANSFORM, Some(V::Keyword(n))) => rows.text_transform = n as u8,
+                (P::LANGUAGE, Some(V::Language(n))) => rows.language = n,
                 _ => continue,
             }
         }
@@ -246,6 +248,11 @@ impl ComputedStyle {
             P::WRITING_MODE,
             P::TEXT_TRANSFORM,
             P::TEXT_BOX_EDGE,
+            P::LANGUAGE,
+            #[cfg(exact_face_options)]
+            P::FONT_VARIANT_CAPS,
+            #[cfg(exact_face_options)]
+            P::SYMBOL_VARIANT,
         ]
         .iter()
         .any(|&p| self.extension(p) != other.extension(p))
@@ -256,8 +263,6 @@ impl ComputedStyle {
         parent: Option<&Self>,
         kind: crate::layout_seam::LayoutKind,
     ) -> Result<(), CoreFault> {
-        use crate::layout_seam::LayoutKind::{Field, TextArea};
-
         const _: () = assert!(
             P::WHITE_SPACE.0 >= P::LETTER_SPACING.0
                 && P::TEXT_DECORATION.0 >= P::LETTER_SPACING.0
@@ -267,11 +272,38 @@ impl ComputedStyle {
                 && P::WRITING_MODE.0 >= P::LETTER_SPACING.0
                 && P::TEXT_TRANSFORM.0 >= P::LETTER_SPACING.0
                 && P::TEXT_BOX_EDGE.0 >= P::LETTER_SPACING.0
+                && P::LANGUAGE.0 >= P::LETTER_SPACING.0
         );
-        let Some(parent) = parent else { return Ok(()) };
-        if !parent.may_have_typography() {
-            return Ok(());
+        self.inherit_typography(parent, kind)?;
+        #[cfg(exact_face_options)]
+        {
+            use crate::layout_seam::LayoutKind::Image;
+            let set = |prop| match self.extension(prop) {
+                Some(V::Keyword(value)) => value as u8,
+                _ => 0,
+            };
+            let options = match kind {
+                Image => set(P::SYMBOL_VARIANT) << 3,
+                _ => set(P::FONT_VARIANT_CAPS) << 1 | set(P::ALLOWS_TIGHTENING) << 4,
+            };
+            // An inherited face brings its parent's options.
+            self.text.face.numeric = self.text.face.numeric & 1 | options;
         }
+        Ok(())
+    }
+
+    fn inherit_typography(
+        &mut self,
+        parent: Option<&Self>,
+        kind: crate::layout_seam::LayoutKind,
+    ) -> Result<(), CoreFault> {
+        #[cfg(exact_face_options)]
+        use crate::layout_seam::LayoutKind::Button;
+        use crate::layout_seam::LayoutKind::{Field, TextArea};
+
+        let Some(parent) = parent.filter(|p| p.may_have_typography()) else {
+            return Ok(());
+        };
         let start = parent
             .tokens
             .partition_point(|(id, _)| *id < FIRST_TYPOGRAPHY);
@@ -282,6 +314,15 @@ impl ComputedStyle {
             match (prop, value) {
                 // Browsers start each text control with `letter-spacing: normal`.
                 (P::LETTER_SPACING, _) if matches!(kind, Field | TextArea) => {}
+                // A native control starts with the platform's font.
+                #[cfg(exact_face_options)]
+                (P::FONT_VARIANT_CAPS, _) if matches!(kind, Button | Field | TextArea) => {}
+                #[cfg(exact_face_options)]
+                (P::FONT_VARIANT_CAPS | P::SYMBOL_VARIANT, Some(v)) => {
+                    if self.extension(prop).is_none() {
+                        self.set_extension(prop, v)?;
+                    }
+                }
                 (
                     P::LETTER_SPACING
                     | P::WHITE_SPACE
@@ -290,7 +331,8 @@ impl ComputedStyle {
                     | P::TEXT_WRAP_STYLE
                     | P::WRITING_MODE
                     | P::TEXT_TRANSFORM
-                    | P::TEXT_BOX_EDGE,
+                    | P::TEXT_BOX_EDGE
+                    | P::LANGUAGE,
                     Some(v),
                 ) => {
                     if self.extension(prop).is_none() {

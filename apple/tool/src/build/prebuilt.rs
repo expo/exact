@@ -125,17 +125,25 @@ pub(super) struct Recipe {
     /// Sends HTTP requests, runs `app.ts` and keeps `persist` state itself. In a session, the
     /// client answers requests and calls, and nothing outlives the launch.
     pub(super) live: bool,
+    /// For this machine alone. A host that a toolchain carries is optimized as a whole, which
+    /// makes it two fifths smaller.
+    pub(super) quick: bool,
 }
 
 impl Recipe {
     pub(super) fn new(kind: ResidentKind) -> Self {
-        Self { kind, live: false }
+        Self {
+            kind,
+            live: false,
+            quick: true,
+        }
     }
 
     /// The host a person runs (LLP 1199 D3).
     pub(super) const LIVE: Self = Self {
         kind: ResidentKind::Core,
         live: true,
+        quick: true,
     };
 
     pub(super) fn archive(&self) -> &'static str {
@@ -170,7 +178,7 @@ impl Recipe {
             ResidentKind::CanvasCalls => "resident-canvas-calls-v1",
         };
         let features = self.rust_features().unwrap_or_default();
-        format!("{TRIPLE};{version};{features}")
+        format!("{TRIPLE};{version};{features};{}", self.quick)
     }
 
     fn key(&self, read: impl Fn(&Path) -> std::io::Result<Vec<u8>>) -> Result<Identity> {
@@ -190,10 +198,13 @@ impl Recipe {
             (true, "exact_typography"),
             (true, "exact_native"),
             (shared || app.button_hints, "exact_advisory"),
+            (shared || app.access_options, "exact_access_options"),
+            (shared || app.access_focus, "exact_access_focus"),
             (shared || app.press_detail, "exact_press_detail"),
             (shared || app.popover_side, "exact_popover_side"),
             (shared || app.popover_anchor, "exact_popover_anchor"),
             (shared || app.background_layers, "exact_background_layers"),
+            (shared || app.text_language, "exact_text_language"),
             (true, "exact_scene_admission"),
             (canvas, "exact_canvas_draw"),
             (canvas, "exact_apple_canvas"),
@@ -208,6 +219,7 @@ impl Recipe {
             (!canvas, "exact_context_events"),
             (!canvas || app.localized, "exact_wall_clock"),
             (shared || app.page, "exact_page"),
+            (app.activities, "exact_activities"),
             (!canvas || app.localized, "exact_localized"),
             (self.kind.calls(), "exact_app_calls"),
             (shared || app.markdown, "exact_apple_markdown"),
@@ -215,7 +227,10 @@ impl Recipe {
             (development, IOS_DEVELOPMENT),
             (app.app_http || self.live, "exact_app_http"),
             (app.app_upload || self.live, "exact_app_upload"),
+            (app.app_download || self.live, "exact_app_download"),
+            (app.app_secrets, "exact_app_secrets"),
             (self.live, "exact_root_settings"),
+            (self.live, "exact_sounds"),
             (app.images, "exact_canvas_images"),
             (app.field_events, "exact_canvas_field_events"),
             (app.field_keys, "exact_key_routes"),
@@ -262,6 +277,8 @@ impl Recipe {
             (ordinary, "REMOTE_TAB_ICONS"),
             (ordinary, "IMAGE_CONTROL_HIT"),
             (ordinary, "VECTORS"),
+            (ordinary, "VECTOR_MOTION"),
+            (ordinary, "VECTOR_LOOPS"),
             (true, "ACCESSIBILITY"),
             (true, "TEST_IDENTIFIERS"),
             (ordinary, "ACCEPTANCE"),
@@ -429,9 +446,28 @@ pub(super) fn input_key(
     }
     let files = run("git", &args)?;
     hash_files(&mut hash, workspace, &files, &read)?;
+    let sdk = hash_toolchain(&mut hash, workspace, sdk_name, &read)?;
+    catalogue::frame(&mut hash, recipe.as_bytes());
+    Ok(Identity {
+        key: format!("{:x}", hash.finalize()),
+        sdk: Path::new(&sdk)
+            .file_name()
+            .ok_or("SDK path has no name; repair the selected Xcode SDK")?
+            .to_string_lossy()
+            .into_owned(),
+    })
+}
+
+/// Hash the environment, the Cargo configuration, the compilers and the SDK, whose path it returns.
+pub(super) fn hash_toolchain(
+    hash: &mut Sha256,
+    workspace: &Path,
+    sdk_name: &str,
+    read: impl Fn(&Path) -> std::io::Result<Vec<u8>>,
+) -> Result<String> {
     let env: BTreeMap<std::ffi::OsString, std::ffi::OsString> = std::env::vars_os().collect();
     let cargo_home = cargo_home(workspace, &env);
-    hash_build_inputs(&mut hash, workspace, &env, cargo_home.as_deref(), &read)?;
+    hash_build_inputs(hash, workspace, &env, cargo_home.as_deref(), read)?;
     let sdk = sdk_tool("xcrun", &strings(&["--sdk", sdk_name, "--show-sdk-path"]))?;
     for identity in [
         run("cargo", &strings(&["-V"]))?,
@@ -442,19 +478,10 @@ pub(super) fn input_key(
         )?,
         sdk.clone(),
         fs::read_to_string(Path::new(&sdk).join("SDKSettings.json"))?,
-        recipe.into(),
     ] {
-        hash.update((identity.len() as u64).to_le_bytes());
-        hash.update(identity.as_bytes());
+        catalogue::frame(hash, identity.as_bytes());
     }
-    Ok(Identity {
-        key: format!("{:x}", hash.finalize()),
-        sdk: Path::new(&sdk)
-            .file_name()
-            .ok_or("SDK path has no name; repair the selected Xcode SDK")?
-            .to_string_lossy()
-            .into_owned(),
-    })
+    Ok(sdk)
 }
 
 fn hash_build_inputs(
@@ -601,7 +628,7 @@ pub(super) fn stamp_with<'a>(
     }
     resident::check_swift(app, &manifest, &plan, &map)?;
     let haptics = haptics::Patterns::for_plan(app, &manifest.json, &plan)?;
-    let (surfaces, vector_data) = resident::admit(&plan, &map, app, data_app, None)?;
+    let (surfaces, vector_data) = resident::admit(&plan, &map, app, data_app, None, interactive)?;
     let output = output()?;
     let drawers = surfaces.drawers;
     let bytes = plan.encode();
@@ -702,11 +729,13 @@ pub(super) fn stamp_with<'a>(
     let mut opts = publication::plist_options(
         &identifier,
         &manifest.name,
-        false,
+        crate::selection::frame_timers(&plan),
         publication::supports_multiple_scenes(&plan),
         app_fonts,
         &manifest,
     )?
+    .with_languages(app, &manifest)
+    .map_err(|error| Failure::check(error.message))?
     .with_protocol_routes(exact_module_schema::local::protocol_routes(app)?);
     opts.app_accent = exact_core_link::app_accent(&plan);
     opts.start_location = opts.start_location.filter(|_| plan.router.is_some());
@@ -722,6 +751,7 @@ pub(super) fn stamp_with<'a>(
         )?;
     }
     fs::write(bundle.join("vectors.bin"), vector_data)?;
+    sounds::stage(&bundle, &plan, &manifest.json)?;
     if let Some(code) = app_code {
         fs::write(bundle.join("app.ibc"), code)?;
     }

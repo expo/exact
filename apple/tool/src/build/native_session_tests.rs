@@ -79,6 +79,11 @@ fn letter_spacing_links_only_the_editor_that_draws_it() {
             r#"textarea aria-label="Note" letter-spacing=2"#,
             (false, true),
         ),
+        // A named font can have a line gap, which the control's own lines leave out.
+        (
+            r#"textarea aria-label="Note" font-family="Georgia, serif""#,
+            (false, true),
+        ),
         // A control takes no spacing from its parents.
         (
             "column letter-spacing=2:\n      input aria-label=\"Code\"",
@@ -110,7 +115,7 @@ fn only_a_plan_with_room_between_lines_links_it() {
     for (height, linked) in [("1.5", false), ("\"-exact-gap(4px)\"", true)] {
         let plan = plan(&format!("text \"One\" line-height={height}"));
         let mut sources = Vec::new();
-        super::super::swift_link::text_sources(&mut sources, true, true, &plan, false);
+        super::super::swift_link::text_sources(&mut sources, true, true, &plan, None);
         for files in [
             sources,
             host_without("").emit(&plan).unwrap().required_sources,
@@ -118,6 +123,31 @@ fn only_a_plan_with_room_between_lines_links_it() {
             let room = files.iter().any(|path| path.ends_with("LineRoom.swift"));
             assert_eq!(room, linked, "{height}: {files:?}");
         }
+    }
+}
+
+#[test]
+fn only_a_plan_with_type_options_links_them() {
+    for (style, options, variants) in [
+        ("font-variant-numeric=\"tabular-nums\"", false, false),
+        ("font-variant-caps=\"small-caps\"", true, false),
+        ("-exact-allows-tightening=\"true\"", true, false),
+        ("-exact-symbol-variant=\"fill\"", false, true),
+    ] {
+        let swift = host_without("")
+            .emit(&plan(&format!("text \"One\" {style}")))
+            .unwrap()
+            .swift;
+        assert_eq!(
+            swift.contains("kLowerCaseSmallCapsSelector"),
+            options,
+            "{style}"
+        );
+        assert_eq!(
+            swift.contains("name.hasSuffix(\"+fill\")"),
+            variants,
+            "{style}"
+        );
     }
 }
 
@@ -322,6 +352,26 @@ fn seeded_a_presenter_without_its_companion_is_refused_by_name() {
 }
 
 #[test]
+fn only_field_hosts_link_keyboard_dismissal_on_removal() {
+    for (host, view, linked) in [
+        (Host::default(), r#"text "Ready""#, false),
+        (
+            Host::default().field().native_hints().command_drain(),
+            r#"input aria-label="Name""#,
+            true,
+        ),
+    ] {
+        let files = host.emit(&plan(view)).unwrap().required_sources;
+        assert_eq!(
+            files
+                .iter()
+                .any(|file| file.ends_with("keyboard/LeavingField.swift")),
+            linked
+        );
+    }
+}
+
+#[test]
 fn seeded_a_field_without_submit_keeps_the_delivery_stubs() {
     let plan = plan("input aria-label=\"Name\" value=text input=edit");
     let field = || Host::default().field().field_input().command_drain();
@@ -347,6 +397,17 @@ fn seeded_button_hosts_link_the_configuration_and_read_overrides_with_native_hin
         let b = host.emit(&plan).unwrap();
         assert!(b.required_sources.contains(&config));
         assert_eq!(b.swift.contains("func sceneButtonFace("), face);
+    }
+}
+
+#[test]
+fn seeded_button_hosts_link_the_ink_of_prominent_glass_only_for_that_style() {
+    let ink = crate::root().join("apple/glass/ButtonInk.swift");
+    for (style, linked) in [("glass", false), ("prominent-glass", true)] {
+        let plan = plan(&format!("button \"Save\" buttonStyle=\"{style}\""));
+        let host = Host::default().button().heading().native_hints();
+        let sources = host.emit(&plan).unwrap().required_sources;
+        assert_eq!(sources.contains(&ink), linked, "{style}");
     }
 }
 
@@ -380,6 +441,24 @@ fn seeded_host_commands_work_with_a_plan_that_has_no_commands_yet() {
         let file = crate::root().join("apple/swift/FieldCommands.swift");
         assert_eq!(bindings.required_sources.contains(&file), command_drain);
     }
+}
+
+#[test]
+fn reloading_a_document_needs_the_command_drain() {
+    let plan = contract::compile(
+        r#"component App:
+  action again:
+    reload("chapter")
+  view:
+    column:
+      button "Again" press=again
+      iframe "/chapter.html" id="chapter" sandbox=""
+"#,
+    )
+    .unwrap();
+    let missing = refusals(host_without("command_drain"), &plan);
+    assert_eq!(missing.len(), 1, "{missing:?}");
+    assert_eq!(missing[0].0, "command_drain");
 }
 
 #[test]
@@ -497,6 +576,17 @@ fn seeded_only_a_plan_with_aria_expanded_links_the_state_of_a_disclosure() {
             let path = crate::root().join(format!("apple/swift/{file}.swift"));
             assert_eq!(bindings.required_sources.contains(&path), linked, "{file}");
         }
+    }
+    // A box that hears keys keeps them as a field does.
+    let button = "column:\n      button \"More\" aria-expanded=open press=go";
+    let keys =
+        format!("{button}\n      view tabindex=0 keydown=edit role=\"group\" aria-label=\"Keys\"");
+    for (body, linked) in [(button, false), (&keys, true)] {
+        let host = Host::default().appearance().text_styles().button();
+        let host = host.native_hints().accessibility().heading();
+        let bindings = host.field_keys().command_drain().emit(&plan(body)).unwrap();
+        let path = crate::root().join("apple/swift/HiddenEditor.swift");
+        assert_eq!(bindings.required_sources.contains(&path), linked, "{body}");
     }
 }
 
@@ -668,4 +758,17 @@ fn a_field_that_can_cut_or_refuse_an_edit_inserts_its_own_paste() {
             "{attributes}"
         );
     }
+}
+
+#[test]
+fn custom_hosts_refuse_accessibility_focus_without_an_observer() {
+    let plan = plan(r#"text "Page" accessibilityfocuschange=over"#);
+    let error = host_without("")
+        .emit(&plan)
+        .err()
+        .expect("missing observer");
+    assert!(
+        error.to_string().contains("accessibilityfocuschange"),
+        "{error}"
+    );
 }

@@ -93,6 +93,13 @@ fn sort(plan: &Plan) -> Presses {
     presses
 }
 
+/// How a large page keeps an early choice of this control, unless the start can give its element
+/// to another item, value or use.
+pub(crate) fn picks(plan: &Plan, node: &NodesRow) -> Option<super::Picks> {
+    let still = presses(plan).still;
+    (still || !held(plan, node)).then_some(super::Picks { still })
+}
+
 /// The handlers as the source has them. A projection can turn a field's into a press.
 fn authored<'a>(plan: &'a Plan, node: &NodesRow) -> impl Iterator<Item = &'a HandlersRow> + 'a {
     let handlers = node.handlers.iter();
@@ -180,11 +187,8 @@ fn settled(plan: &Plan, codes: Vec<Code>, moving: &BTreeSet<u32>) -> bool {
 pub(crate) fn late_presses(plan: &Plan) -> [String; 3] {
     let modules = &plan.facts.modules;
     let needs = |i: &Instruction| match i.op {
-        Opcode::Command => {
-            crate::commands::needs_activation(plan, plan.str(StrId(i.args[0] as u32)))
-        }
-        Opcode::Send => modules.needs_press(plan, plan.str(StrId(i.args[1] as u32))),
-        _ => false,
+        Opcode::Send if modules.needs_press(plan, plan.str(StrId(i.args[1] as u32))) => true,
+        _ => crate::commands::gated(plan, i),
     };
     let sites = |event, late| {
         let sites = plan.nodes.iter().enumerate().filter(move |(_, node)| {
@@ -278,6 +282,31 @@ pub(super) fn drain(plan: &Plan, cold: ColdControls) -> String {
     format!(
         "function drain(refused){{const log=r._log||[],site=k=>/^n?({kept})(?!\\d)/.exec(k)?.[1];{declared}r._log=r.onclick=r.oninput=null;for(const [n,e,k] of log){{{media}if(refused||log.off||!n)continue;const at=site(n._k??n.dataset.k??n.dataset.x);if(at{same}&&{open}&&n.onclick{first}){{{ran}n.onclick(e);}}}}}}"
     )
+}
+
+/// The places in the source of the controls whose early choice a large page keeps.
+pub(crate) fn chosen(plan: &Plan) -> String {
+    let sites = plan.nodes.iter().enumerate().filter(|(site, node)| {
+        super::row_kind(plan, *site, node) == 1
+            && plan
+                .events(node)
+                .any(|event| matches!(event, EventKind::Input | EventKind::Change))
+            && picks(plan, node).is_some()
+    });
+    places(&sites.map(|(site, _)| site).collect())
+}
+
+/// Delivers the last choice of each control, and the text typed beside them, in the order in which
+/// a person left the controls. The first turn has put the values of the state back, and so does
+/// the action of an `input` before the `change`. A styled field shares the entry of the field that
+/// it replaced, so an entry's text runs once.
+pub(super) fn deliver(picks: super::Picks) -> String {
+    let same = pick(
+        !picks.still,
+        "&&p.at===picks.site(n._k??n.dataset.k??n.dataset.x)",
+    );
+    let script = include_str!("deliver-picks.js").replace("/*control.same*/", same);
+    script.lines().map(str::trim).collect()
 }
 
 /// What a page outside admission does with a press before its script runs.
@@ -676,6 +705,69 @@ component App:
         let queued = projected(COPY, true);
         assert!(queued.contains("const q=r._log=[];"));
         assert!(queued != projected(COPY, false));
+    }
+
+    #[test]
+    fn only_a_large_page_with_a_choice_outside_admission_keeps_choices() {
+        let choice = r#"component App:
+  state looks = 0 persist
+  state kind = "a"
+  state log = ""
+  action pick(value: string):
+    kind = value
+    log = log + value
+  view:
+    column:
+      select value=kind change=pick aria-label="Kind":
+        option "A" value="a"
+        option "B" value="b"
+      LOOP
+        select value=kind change=pick aria-label="Row":
+          option "A" value="a"
+          option "B" value="b"
+      text log
+"#;
+        let still = choice.replace("LOOP", "for row in range(2) key=row:");
+        let moving = choice.replace("LOOP", "for row in range(looks) key=row:");
+        for source in [&still, &moving] {
+            assert!(!projected(source, false).contains("_picks"));
+        }
+        let kept = projected(&still, true);
+        let sites = |html: &str| {
+            let sites = html.split_once("picks.site=k=>/^n?(").unwrap().1;
+            sites.split_once(')').unwrap().0.split('|').count()
+        };
+        assert!(sites(&kept) == 2 && !kept.contains("p.at==="));
+        // The start can give the select of a row to another row.
+        let kept = projected(&moving, true);
+        assert!(sites(&kept) == 1 && kept.contains("p.at===picks.site("));
+        // A choice that no action reads has nothing to run, so it is not kept.
+        let unread = still.replacen(" change=pick", "", 1);
+        assert_eq!(sites(&projected(&unread, true)), 1);
+        let unread = still.replace(" change=pick", "");
+        assert!(!projected(&unread, true).contains("_picks"));
+        assert!(!projected(COPY, true).contains("_picks"));
+    }
+
+    #[test]
+    fn the_buttons_share_one_table_of_component_arguments() {
+        let mut source = String::from(
+            r#"component App:
+  state n = 0
+  action add:
+    n = n + 1
+  view:
+    column:
+"#,
+        );
+        for i in 0..20 {
+            source += &format!("      button \"Add {i}\" press=add\n      Label(value=`${{n}}`)\n");
+        }
+        source += "component Label(value: string):\n  view:\n    text value\n";
+        let compiled = contract::compile_inline(&source).unwrap();
+        let plan = crate::plan::Plan::new(&compiled);
+        assert_eq!(super::sort(&plan).kept.len(), 20);
+        assert_eq!(plan.facts.publication_work.argument_tables.get(), 1);
     }
 
     #[test]

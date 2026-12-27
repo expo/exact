@@ -88,7 +88,7 @@ impl CoreLayoutDriver {
         }
         let old = meta.style.insets;
         for (from, to) in old.into_iter().zip(style.insets) {
-            if from != to && !matches!((from, to), (StyleValue::Length(_), StyleValue::Length(_))) {
+            if from != to && !(from.is_pixels() && to.is_pixels()) {
                 return Ok(None);
             }
         }
@@ -115,6 +115,13 @@ impl CoreLayoutDriver {
         let (fallback, inset) = match value {
             StyleValue::ControllerMargin(x) => (x, 0),
             StyleValue::ControllerPadding(x, y) => (x, y),
+            StyleValue::ReadableInset(least) => {
+                let (slot, _) = self.math_slot.ok_or(CoreFault::MalformedStyle)?;
+                self.observe_query(slot);
+                let [left, right] = self.observations.as_ref().unwrap().queries[&slot].readable;
+                let units = least.max(mounted([left, right, 0]));
+                return Ok(LengthValue::Px(units as f32 / 64.));
+            }
             _ => return self.box_length(value, true, LengthValue::Px(0.)),
         };
         let (slot, _) = self.math_slot.ok_or(CoreFault::MalformedStyle)?;
@@ -141,7 +148,10 @@ impl CoreLayoutDriver {
             if let Some(input) = value.math_input() {
                 (padding[edge], limits[edge]) =
                     self.resolve_before_extension(input, false, initial, Some(edge), [0; 4])?;
-            } else if matches!(value, StyleValue::ControllerPadding(..)) {
+            } else if matches!(
+                value,
+                StyleValue::ControllerPadding(..) | StyleValue::ReadableInset(_)
+            ) {
                 padding[edge] = self.grouped_length(value, |m| m[usize::from(edge == 1)])?;
             } else {
                 padding[edge] = self.box_length(value, false, initial)?;
@@ -210,7 +220,9 @@ impl CoreLayoutDriver {
             LayoutKind::Text | LayoutKind::AbsentText | LayoutKind::ProgressBar => {
                 LeafSizing::BlockText
             }
-            LayoutKind::TextArea if style.content_sized_field() => LeafSizing::BlockText,
+            LayoutKind::Field | LayoutKind::TextArea if style.content_sized_field() => {
+                LeafSizing::BlockText
+            }
             LayoutKind::NativeView if position == Position::Absolute => LeafSizing::Intrinsic,
             LayoutKind::Image
             | LayoutKind::Svg
@@ -374,9 +386,11 @@ impl CoreLayoutDriver {
                 out.min_size[0] = Px(width.min(max).min(300.));
             }
         }
-        // No automatic minimum: a `textarea` scrolls and an `svg` clips.
-        let clips = kind == LayoutKind::TextArea
-            || kind == LayoutKind::Svg && !style.written(StylePropId::OVERFLOW_X);
+        // Admission passes content sizing only for an `input` that wraps its value.
+        let editor = kind == LayoutKind::TextArea
+            || kind == LayoutKind::Field && style.content_sized_field();
+        // No automatic minimum: an editor with lines scrolls and an `svg` clips.
+        let clips = editor || kind == LayoutKind::Svg && !style.written(StylePropId::OVERFLOW_X);
         for (axis, min) in out.min_size.iter_mut().enumerate() {
             if *min == LengthValue::Auto && (clips || axis == 0 && kind == LayoutKind::ProgressBar)
             {
@@ -396,6 +410,7 @@ impl CoreLayoutDriver {
                 | LayoutKind::Time
                 | LayoutKind::Date
                 | LayoutKind::DateTimeLocal
+                | LayoutKind::Color
                     if native && !style.written(StylePropId::BOX_SIZING) =>
                 {
                     out.box_sizing = BoxSizing::BorderBox;
@@ -406,7 +421,7 @@ impl CoreLayoutDriver {
         if kind == LayoutKind::TableCell {
             crate::table::apply_cell_padding(style, self.terminal_tables, &mut out);
         }
-        if self.math.is_some() && (out.is_scroll_container() || kind == LayoutKind::TextArea) {
+        if self.math.is_some() && (out.is_scroll_container() || editor) {
             if let Some((slot, _)) = self.math_slot {
                 self.record_padding(slot, limits);
             }

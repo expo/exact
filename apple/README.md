@@ -145,7 +145,7 @@ An iOS app can bind haptic cues to custom AHAP files under `apple.haptics` in
 ## Two-finger game input
 
 A world surface can read two independent contacts in one UIKit view. See
-[Two-finger input on iOS](../game/guide/TWO-FINGER.md).
+[Two-finger and multi-touch input](../game/guide/TWO-FINGER.md).
 
 ## Build and checks
 
@@ -308,16 +308,14 @@ captures also wait up to 30 seconds for two identical consecutive external image
 animation can continue beyond the app's own display callbacks. The unchanged
 pixel check still refuses an incorrect settled image.
 
-See `pieces.toml` for Apple source ceilings and `apple/ratchets.toml` for
-the measured product limits.
+See `pieces.toml` for Apple source ceilings, `apple/ratchets.toml` for the limits on
+Swift lines and `apple/ledger.toml` for the measured product limits.
 Release builds retain unwind information and omit unused Swift reflection metadata
 and the function-start debug index. Development builds retain those indices.
 A route-free plan omits the navigation source, entry-work scopes and common hooks at build time.
 The build derives this selection from the same engine admission as the link selection.
 Authored appearance is selected from the plan bindings and kernel style table.
 Heading projection is selected for a role binding or the router's not-found page.
-`applier-measurements.toml` records the common instrument: selection counts 58 and 156
-choose A. Its applier is retained in `swift/`; there is one production implementation.
 Hello omits its source; native paths and layers project backgrounds, borders,
 radii, clips and paint ranks without allocating full-size paint bitmaps.
 The release device build strips the executable, leaves it unsigned and retains the

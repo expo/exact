@@ -65,12 +65,13 @@ struct MacDialogSpec {
   let title, detents, message: String
   let size: NSSize
   let actions: [MacDialogActionSpec]
+  var critical = false
 
   func makeAlert() -> NSAlert {
     let alert = NSAlert()
     alert.messageText = title.isEmpty ? "Alert" : title
     alert.informativeText = message
-    alert.alertStyle = .informational
+    alert.alertStyle = critical ? .critical : .informational
     for action in actions {
       let button = alert.addButton(withTitle: action.title)
       button.isEnabled = action.enabled
@@ -96,6 +97,7 @@ class MacAlertPresentation {
   final weak var alert: NSAlert?
   final var window: NSWindow? { alert?.window }
   final var suppression = MacAlertSuppression()
+  final var icon = MacAlertIcon()
   init(target: ExactSceneTarget, actions: [MacDialogActionSpec]) {
     (self.target, self.actions) = (target, actions)
   }
@@ -172,11 +174,49 @@ final class MacDialogHost {
     openSheets[id] != nil || openAlerts[id] != nil || openPopovers[id] != nil
   }
   var inputWindow: NSWindow? {
-    stack.last { $0.node != host?.interest.shown }.flatMap {
-      openAlerts[$0.node]?.window ?? host?.views[$0.node]?.window
+    stack.last { $0.node != host?.interest.shown }.flatMap { window(of: $0.node) }
+  }
+  private func window(of dialog: UInt32) -> NSWindow? {
+    openAlerts[dialog]?.window ?? host?.views[dialog]?.window
+  }
+  /// A popover leaves the window behind it in use, so that window can have the focus.
+  func hearsKeys(_ window: NSWindow) -> Bool {
+    for opening in stack.reversed() where opening.node != host?.interest.shown {
+      if self.window(of: opening.node) === window { return true }
+      if opening.kind != 3 { return false }
     }
+    return host?.routeSheets.hearsKeys(window) == true
   }
   var modal: UInt32? { stack.last { $0.kind != 3 }?.node }
+
+  /// The buttons that hear a key, in the order that they hear it: those in the open popovers, then
+  /// those in the dialog behind them. The page hears a key only while no dialog is open.
+  func keyOwners(_ nodes: [UInt32], in snapshot: Snapshot) -> [UInt32] {
+    var (heard, rest): ([UInt32], [UInt32]) = ([], nodes)
+    for opening in stack.reversed() {
+      func inside(_ id: UInt32) -> Bool {
+        sequence(first: id) { UInt32(exactly: snapshot.parent($0)) }.contains(opening.node)
+      }
+      heard += rest.filter(inside)
+      if opening.kind != 3 { return heard }
+      rest.removeAll(where: inside)
+    }
+    return heard + rest
+  }
+
+  /// An alert shows native buttons for its actions. A press on one also takes the alert's field
+  /// and checkbox, and closes the alert.
+  func pressAlertButton(_ id: UInt32) -> Bool {
+    for presentation in openAlerts.values {
+      if let index = presentation.actions.firstIndex(where: { $0.node == id }),
+        let alert = presentation.alert, alert.buttons.indices.contains(index)
+      {
+        alert.buttons[index].performClick(nil)
+        return true
+      }
+    }
+    return false
+  }
   func requestCloseTopmost() {
     if let top = stack.last { requestCloseDialog(top.node) }
   }
@@ -311,7 +351,10 @@ final class MacDialogHost {
         dismissDialog(id, notifyClose: false)
         continue
       }
-      openAlerts[id]?.syncButtons(in: snapshot)
+      if let alert = openAlerts[id] {
+        alert.syncButtons(in: snapshot)
+        alert.icon.sync(alert.alert, id, snapshot, host)
+      }
       if opening.kind == 3 {
         // The scene applier skips externally hosted views.
         nativePopovers.resize(id, to: node.frame.size)
@@ -471,8 +514,10 @@ final class MacDialogHost {
       guard !background, let window = presenter else { return }
       let alert = spec.makeAlert()
       presentation.suppression.mount(alert, dialogId, snapshot)
+      presentation.icon.sync(alert, dialogId, snapshot, host)
       mountPrompt(alert, opening, host)
       presentation.alert = alert
+      _ = MacPresentedKeys(host, alert.window)
       transitions.enqueue(on: window) { [weak self, weak window] done in
         guard let self, let window, self.ownsAlert(presentation) else { return done() }
         alert.beginSheetModal(for: window) { response in
@@ -623,6 +668,7 @@ final class MacDialogHost {
     (content.isHidden, content.frame, content.autoresizingMask) = (false, frame, [.width, .height])
     container.addSubview(content)
     sheetWin.contentView = container
+    _ = MacPresentedKeys(host, sheetWin)
     if !background { host.interest.track(host, container) }
     host.resnapDescendants(dialogId, in: snapshot)
     refreshSheetSubtreeDisplay(content)

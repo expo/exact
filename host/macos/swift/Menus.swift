@@ -4,6 +4,7 @@ import Foundation
 /// Menu key equivalents and event dispatch use the same logical key and modifiers (LLP 1253.001).
 struct MacKeyChord: Hashable {
   static let settings = MacKeyChord(key: ",", modifiers: .command)
+  static let sidebar = MacKeyChord(key: "s", modifiers: [.command, .control])
   let key: String
   let modifiers: NSEvent.ModifierFlags
 
@@ -17,7 +18,7 @@ struct MacKeyChord: Hashable {
     return table
   }()
 
-  private init(key: String, modifiers: NSEvent.ModifierFlags) {
+  fileprivate init(key: String, modifiers: NSEvent.ModifierFlags) {
     let shifted = modifiers.contains(.shift)
     if shifted, key.utf8.count == 1, let b = key.utf8.first, (33...126).contains(b) {
       self.key = (97...122).contains(b) ? String(UnicodeScalar(b - 32)) : key
@@ -122,7 +123,7 @@ struct MacKeyChord: Hashable {
     default:
       guard name.first == "f", let n = Int(name.dropFirst()), (1...35).contains(n),
         name == "f\(n)"
-      else { return nil }
+      else { return macPadKey(name) }
       code = NSF1FunctionKey + n - 1
     }
     return UnicodeScalar(code).map(String.init)
@@ -233,6 +234,7 @@ final class MacMainMenuController: NSObject {
     if activeHost !== menuHost {
       activeHost?.removeProjectedMenusFromMainMenu()
       activeHost = menuHost
+      menuHost.offerSidebarKey(main)
       activateMacDock(self, menuHost)
     }
     menuHost.syncMountedProjection()
@@ -375,6 +377,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
   @MainActor private func installProjectionOnMainMenu() {
     guard let mainMenu = NSApp?.mainMenu else { return }
     removeProjectedMenusFromMainMenu()
+    offerSidebarKey(mainMenu)
     guard !projectedItems.isEmpty else { return }
     // Only a command with a shortcut can take one from a standard item.
     var standard: [NSMenuItem] = []
@@ -432,6 +435,9 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
         item.isEnabled = entry.enabled
         item.state = entry.checked ? .on : .off
         item.toolTip = entry.toolTip
+        if macMenuAlternates, let snapshot = host?.snapshot {
+          item.isAlternate = macMenuAlternate(snapshot, entry.nodeId)
+        }
         mounted[entry.nodeId] = item
         insert(item)
       }
@@ -457,6 +463,13 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     syncEditorKeys(refresh: true)
   }
 
+  // A command of the app takes the sidebar's shortcut also when it has no menu item.
+  @MainActor func offerSidebarKey(_ mainMenu: NSMenu) {
+    guard let item = macSidebarItem(mainMenu) else { return }
+    keyItems[.sidebar] = KeyItems(standard: item)
+    syncKey(.sidebar)
+  }
+
   // The menus stay in the bar while the app is inactive and the window is not key.
   @MainActor func remountProjection() {
     if !inserted.isEmpty { installProjectionOnMainMenu() }
@@ -466,23 +479,38 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
   // document order may take the key, even when its binding is an alternate.
   @MainActor private func syncKey(_ chord: MacKeyChord) {
     guard let items = keyItems[chord] else { return }
-    let reserved =
-      (editorOwnsKeys && chord.belongsToEditor)
-      || (markdownOwnsKeys && chord.formatsMarkdown)
-      || (pageOwnsKeys && chord.typesCharacter)
+    let reserved = reserves(chord)
     let owner = shortcutIndex[chord]?.first
-    // Retain one disabled hint only when no native command needs the key.
     for item in items.commands {
-      let chosen =
-        owner.map { Int($0) == item.tag }
-        ?? (items.standard == nil && item === items.commands.first)
-      let key = !reserved && chosen ? chord.key : ""
+      var key = !reserved && chosen(item, items, owner) ? chord.key : ""
+      // AppKit unfolds the pair if just one command has a key equivalent.
+      if macMenuAlternates, let other = item.rowPartner {
+        let held = MacKeyChord(key: chord.key, modifiers: other.keyEquivalentModifierMask)
+        if let pair = keyItems[held],
+          reserves(held) || !chosen(other, pair, shortcutIndex[held]?.first)
+        {
+          key = ""
+        }
+        if other.keyEquivalent != key { other.keyEquivalent = key }
+      }
       if item.keyEquivalent != key { item.keyEquivalent = key }
     }
     if let standard = items.standard {
       let key = reserved || owner == nil ? chord.key : ""
       if standard.keyEquivalent != key { standard.keyEquivalent = key }
     }
+  }
+
+  private func reserves(_ chord: MacKeyChord) -> Bool {
+    (editorOwnsKeys && chord.belongsToEditor)
+      || (markdownOwnsKeys && chord.formatsMarkdown)
+      || (pageOwnsKeys && chord.typesCharacter)
+  }
+
+  // Retain one disabled hint only when no native command needs the key.
+  private func chosen(_ item: NSMenuItem, _ items: KeyItems, _ owner: UInt32?) -> Bool {
+    owner.map { Int($0) == item.tag }
+      ?? (items.standard == nil && item === items.commands.first)
   }
 
   // A module can host a web view without linking WebKit into the app host.
@@ -566,17 +594,18 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
   }
 
   func dispatchKeyEquivalent(_ event: NSEvent) -> Bool {
-    guard let host, host.isWindowKey, event.window == nil || event.window === host.window,
+    guard let host, let window = event.window ?? host.window,
+      window === host.window ? host.isWindowKey : macHearsKeys(host, window),
       let chord = MacKeyChord.from(event)
     else { return false }
     if macFocusEvents && holdFocusEquivalent(host, event) { return true }
-    return dispatchShortcut(chord)
+    return dispatchShortcut(chord, in: window)
   }
 
-  func dispatchShortcut(_ chord: MacKeyChord) -> Bool {
+  func dispatchShortcut(_ chord: MacKeyChord, in window: NSWindow? = nil) -> Bool {
     guard let nodes = shortcutIndex[chord], let host, let snapshot = host.snapshot
     else { return false }
-    let responder = macInputWindow(host)?.firstResponder
+    let responder = (window ?? macInputWindow(host))?.firstResponder
     if let editor = responder as? NSTextView,
       chord.belongsToEditor || (chord.formatsMarkdown && macEditsMarkdown(editor))
     {
@@ -584,7 +613,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     }
     let typing = chord.typesCharacter
     if typing && pageHasFocus(responder) { return false }
-    return nodes.contains { id in
+    return macKeyOwners(host, nodes, snapshot).contains { id in
       guard let node = snapshot.node(id), !snapshot.inert(id) || macBarShortcut(snapshot, node),
         (node.flags & SceneFlag.disabled) == 0
       else { return false }
@@ -596,7 +625,9 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
           at = snapshot.parent(UInt32(at))
         }
       }
-      return host.performAccessiblePress(id, shortcut: host.isWindowKey)
+      return pressMacAlertButton(host, id)
+        || host.performAccessiblePress(
+          id, shortcut: host.isWindowKey || macInputWindow(host) !== host.window)
     }
   }
 
@@ -639,7 +670,9 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     if macContextEvents {
       let location = event?.locationInWindow ?? host.convert(point, to: nil)
       let client = host.pointerRoot.convert(location, from: nil)
-      let offset = host.views[target]?.convert(location, from: nil) ?? client
+      let offset =
+        macSidebarOffset(host, target, location)
+        ?? host.views[target]?.convert(location, from: nil) ?? client
       // As in a browser, a Control-click presses the first button. Neither click has a pressure.
       let buttons = event?.type == .leftMouseDown ? 1 : 2
       value =
@@ -823,12 +856,25 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
   }
 }
 
-// AppKit chains a popover's window to the one it was shown from, which for a status item
-// belongs to the menu bar. Take the keys that this popover's own chain declined.
-private final class MacPopoverKeys: NSResponder {
-  weak var host: SessionView?
+// The page is outside the responder chain of a sheet, an alert or a popover. AppKit chains a
+// popover's window to the one it was shown from, which for a status item belongs to the menu bar.
+// Take the keys that the window's own chain declined.
+final class MacPresentedKeys: NSResponder {
+  private weak var host: SessionView?
 
-  // A game behind the popover does not have the focus.
+  init(_ host: SessionView, _ window: NSWindow) {
+    self.host = host
+    super.init()
+    nextResponder = window.nextResponder
+    window.nextResponder = self
+    // A window does not retain its next responder.
+    let key = unsafeBitCast(MacPresentedKeys.self, to: UnsafeRawPointer.self)
+    objc_setAssociatedObject(window, key, self, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+  }
+
+  required init?(coder: NSCoder) { nil }
+
+  // A game behind the window does not have the focus.
   override func keyDown(with event: NSEvent) {
     guard let host, !host.retired, host.dispatchMacKeyEvent(event, toWorld: false) else {
       return super.keyDown(with: event)
@@ -862,12 +908,7 @@ final class MacPopoverHost: NSObject, NSPopoverDelegate {
       pop.show(relativeTo: anchor.rect, of: anchor.view, preferredEdge: edge)
     }
     guard pop.isShown else { return false }
-    let keys = MacPopoverKeys()
-    keys.host = host
-    keys.nextResponder = content.window?.nextResponder
-    content.window?.nextResponder = keys
-    // The window does not retain its next responder.
-    vc.representedObject = keys
+    if let window = content.window { _ = MacPresentedKeys(host, window) }
     active[id] = (pop, onClose)
     return true
   }
@@ -893,5 +934,16 @@ final class MacPopoverHost: NSObject, NSPopoverDelegate {
       let id = active.first(where: { $0.value.popover === pop })?.key
     else { return }
     active.removeValue(forKey: id)?.onClose(id)
+  }
+}
+
+extension NSMenuItem {
+  fileprivate var rowPartner: NSMenuItem? {
+    guard let menu else { return nil }
+    let index = menu.index(of: self) + (isAlternate ? -1 : 1)
+    guard index >= 0, index < menu.numberOfItems, let other = menu.item(at: index),
+      other.action == action, other.isAlternate != isAlternate
+    else { return nil }
+    return other
   }
 }

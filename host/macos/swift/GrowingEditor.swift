@@ -41,25 +41,31 @@ class MacGrowingArea: MacGrowingBase {
 
   // Layout already owns the frame. TextKit owns the document and scrolls
   // inside it when the author limits the available height. An editor of a fixed height takes
-  // only its letter spacing here.
+  // only its letter spacing here, and the lines of a font with a line gap.
   func applyGrowingEditor(_ style: ExactSceneTextStyle?, grows: Bool = true) {
     guard !hasMarkedText() else { return }
     defer { selectionWatch.refresh() }
     let authored = style.flatMap { $0.line_height_set == 0 ? nil : CGFloat($0.line_height) }
-    let height = fixedLine(authored) ?? 0
+    // The fonts of formatted text can have lines of different heights.
+    let own = formatting == nil ? (authoredStyle?.font).flatMap { normalLine($0) } : nil
+    let line = fixedLine(authored) == nil && (grows || authored == nil) ? own : nil
+    let height = fixedLine(authored) ?? line?.height ?? 0
+    omitsLineGap(self, own != nil && height > 0)
     let paragraph = NSMutableParagraphStyle()
     paragraph.lineSpacing = lineRoom(authored)
     paragraph.minimumLineHeight = height
     // A Markdown heading can be taller than a body line.
     if formatting == nil { paragraph.maximumLineHeight = height }
     paragraph.alignment = alignment
-    if grows, defaultParagraphStyle != paragraph {
+    let styled = grows || line != nil
+    if styled, defaultParagraphStyle != paragraph {
       defaultParagraphStyle = paragraph
     }
     // A zero kern disables the font's own kerning, which layout counts.
     let kern = style.flatMap { $0.spacing == 0 ? nil : CGFloat($0.spacing) as NSNumber }
     let attributes: [(NSAttributedString.Key, NSObject?)] =
-      (grows ? [(.paragraphStyle, paragraph)] : []) + [(.kern, kern)]
+      (styled ? [(.paragraphStyle, paragraph)] : [])
+      + [(.kern, kern), (.baselineOffset, line.map { $0.offset as NSNumber })]
     func apply(
       _ key: NSAttributedString.Key, _ value: NSObject?, to text: NSMutableAttributedString
     ) {

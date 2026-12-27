@@ -98,7 +98,7 @@ private fun hitVirtualNode(
     }
     if (node.inert && !hasActiveModal) return hostId
     val gt = transformFor(node.id)
-    val effAlpha = parentAlpha * node.opacity * (gt?.opacity ?: 1f)
+    val effAlpha = parentAlpha * node.foundOpacity(gt)
     if (effAlpha <= 0f) return hostId
     val column = scene.columnOf(node.id)
     val colX = column?.colX ?: 0f
@@ -169,7 +169,7 @@ private fun hitVirtualNode(
             }
             if (childHit == CanvasAccessibility.NATIVE_VIEW_PASSTHROUGH_SENTINEL) {
                 return if (paintedOverlaySeen) {
-                    if (inOwnBounds && !node.inert && !node.isPointerNone && CanvasAccessibility.isExposableNode(node)) {
+                    if (inOwnBounds && !node.inert && !node.isPointerNone && CanvasAccessibility.exposes(scene, node)) {
                         node.id
                     } else {
                         CanvasAccessibility.OPAQUE_BARRIER_SENTINEL
@@ -180,7 +180,7 @@ private fun hitVirtualNode(
             }
             if (childHit != hostId) {
                 return if (childHit == CanvasAccessibility.OPAQUE_BARRIER_SENTINEL &&
-                    inOwnBounds && !node.inert && !node.isPointerNone && CanvasAccessibility.isExposableNode(node)
+                    inOwnBounds && !node.inert && !node.isPointerNone && CanvasAccessibility.exposes(scene, node)
                 ) {
                     node.id
                 } else {
@@ -203,7 +203,7 @@ private fun hitVirtualNode(
             CanvasAccessibility.NATIVE_VIEW_PASSTHROUGH_SENTINEL
         }
     }
-    if (CanvasAccessibility.isExposableNode(node)) return node.id
+    if (CanvasAccessibility.exposes(scene, node)) return node.id
     val insideRounded = !nativeViewsEnabled || pointInsideRoundedNativeNode(node, nx, ny, h)
     val opaqueBarrier = scene.hasOpaqueBackground(node, OPAQUE_ALPHA_THRESHOLD) &&
         effAlpha >= OPAQUE_OPACITY_THRESHOLD && insideRounded

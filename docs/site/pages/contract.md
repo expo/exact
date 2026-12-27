@@ -82,7 +82,7 @@ Start the local server.
 bun web/serve/serve.mjs --publication target/site/counter
 ```
 
-Bun runs the server script `web/serve/serve.mjs`. The `--publication` option tells it which folder to serve. The server reads the matching `counter.json` to find the files.
+Bun runs the server script `web/serve/serve.mjs`. The `--publication` option tells it which folder to serve. The server reads the matching `counter.json` to find the files. To serve the site from another folder, copy both there.
 
 Open the address the server prints. You should see **A static page**. Change the path from `/` to `/counter`, for example `http://127.0.0.1:8765/counter`. Press **Add one fold** twice and watch the number go from **0** to **1** to **2**. Press Ctrl+C in the terminal to stop the server.
 
@@ -112,7 +112,7 @@ target/debug/exact check web apps/web-fixture/counter/app.contract
 To check another host, replace `web` with `ios`, `android`, `macos`, `linux` or `windows`. Keep the same file path. The check runs without launching the app. Try the app on each platform you plan to ship to as well.
 
 - iOS refuses a plain checkbox (`input(type="checkbox", ...)`), while accepting a switch (`input(type="checkbox", switch, ...)`) or `button(role="checkbox", aria-checked=...)`.
-- `exact check` accepts [translated text](#translated-text) with `t` on every host. Native apps and live standalone web pages support switching languages with `setLocale`.
+- `exact check` accepts [translated text](#translated-text) with `t` on every host. On iOS, and on macOS with an account, an app with a collection needs a language picker to change its language. Native apps and live standalone web pages support switching languages with `setLocale`.
 
 ## Files, indentation and literals
 
@@ -214,6 +214,29 @@ component App:
 ```
 
 `use A, B from "./file.contract"` is the same import without braces. Import every name the file uses: a file that builds a `Station` without importing it is refused (`contract-use-missing`). `target/debug/contract fmt --uses app.contract` (on the `contract` binary) writes the missing names into the `use` line.
+
+### Use another file on one platform
+
+For a few lines, a condition is enough. In a view or an action, a build for another platform leaves out what stands under `if page.platform == "ios":`, with `page` from [`exactPage()`](../../@main/modules/BUILTINS.md).
+
+End a `use` line with `by platform` to give one platform its own version of a component or another declaration:
+
+```text
+use Hint from "./hint.contract" by platform
+
+component App:
+  view:
+    column padding=16:
+      Hint(name="Notes")
+```
+
+A build for iOS reads `hint.ios.contract` if it exists beside `hint.contract`. A build for a platform without its own file reads `hint.contract`.
+
+- The name before `.contract` can end in `.ios`, `.macos`, `.android`, `.web`, `.linux` or `.windows`. The compiler also reads `.tvos` with `contract build --target tvos`, but no `exact` command builds for tvOS.
+- `hint.contract` must exist. `exact check` without a host reads it, so run `exact check ios app.contract` to check the iOS file.
+- Declare the component with the same props, callbacks and slots in both files (`contract-use-interface`). A prop with a default in `hint.contract` needs a default in the platform's file too. The platform's file can add a prop that has a default.
+- A `by platform` line loads only the chosen file and that file's own imports, so an iOS file can use a `local/` module that has no web version.
+- The line can also name styles, functions, types, enums, data and keyframes. See [Give a platform its own styles](styles.md#give-a-platform-its-own-styles).
 
 ## Values and types
 
@@ -373,7 +396,7 @@ To check a function each time the app compiles, add an [assertion](testing.md#ch
 
 ### Lists and strings
 
-Lists and strings have a `length` property (`xs.length`) and methods with the web's names: `map`, `filter`, `find`, `some`, `every`, `concat`, `slice`, `join`, `includes`, `indexOf`, `at`, `isEmpty`, `toLowerCase`, `toUpperCase`, `startsWith`, `endsWith`, `trim`, `split` and `replaceAll`. A callback is written `x => expr`.
+Lists and strings have a `length` property (`xs.length`) and methods with the web's names: `map`, `filter`, `find`, `some`, `every`, `concat`, `slice`, `join`, `includes`, `indexOf`, `at`, `isEmpty`, `toLowerCase`, `toUpperCase`, `normalize`, `startsWith`, `endsWith`, `trim`, `split` and `replaceAll`. A callback is written `x => expr`.
 
 `slice` counts UTF-16 code units, so `word.slice(0, 1)` can separate a letter from its accent or break an emoji. To take the first characters as people see them, write `firstGraphemes(word, 1)`.
 
@@ -463,7 +486,21 @@ component App:
 
 One evaluation, such as one action or the update of one derive, may take at most 65,536 list steps. Past that, iOS, macOS, Android, Linux and Windows refuse the update and the page keeps what it showed, or a text that needed the value is left empty. If the update came from a reply, `failed(x)` becomes true for that resource, although the network worked, and `exact test` warns with the derive or list and its line. A development page on the web refuses it too and prints `IterationLimit` in the browser console. A published web page usually finishes the work and only gets slow.
 
-Steps multiply when a list is read for each item of another. `items.filter(i => items.some(j => j.id == i.id))` passes the limit at 181 items. A component's derive that is read inside such a function is charged again for each item:
+Steps multiply when a list is read for each item of another. `items.filter(i => items.some(j => j.id == i.id))` passes the limit at 181 items, and so does a lookup in a list of ids, `items.filter(i => !gone.includes(i.id))`, at 256 items and as many ids when none is found. A search in a text takes no list steps, so look the ids up in one text, with a mark around each:
+
+```contract
+type Item = { id: string, replaces: string }
+
+fn without(items: Item[], gone: string) -> Item[] = items.filter(i => !gone.includes(`|${i.id}|`))
+
+component Changes:
+  state items: Item[2000] = []
+  derive current = without(items, `|${items.map(i => i.replaces).join("|")}|`)
+  view:
+    text `${current.length}`
+```
+
+A component's derive that is read inside such a function is charged again for each item:
 
 ```contract
 fn among(terms: string[], text: string) -> string[] = terms.filter(t => text.includes(t))
@@ -480,7 +517,7 @@ component Glossary(rows: string[], terms: string[]):
     text `${found.length}`
 ```
 
-The compiler warns (`lower-termination-bound`) when it cannot prove that a derive or an action stays within the limit, for example when a state list has no maximum length. The warning says at about how many rows the page can stop, or how many times over the limit the worst case is, and names a derive that is charged for each item. Pass that derive's value as an argument of a `fn`, or cap the list. To cap it, give the state a bounded type, as in `state items: Item[256] = []`, or limit the list with `slice` before you iterate over it. `exact check` gives one warning for each such input, with every place it reaches, so one edit can clear many of them. `split` can make a piece of each character, so give its text an end too, as in `text.slice(0, 1024).split(" ")`. When the text is split once for each row, the warning gives an end that fits the rows.
+The compiler warns (`lower-termination-bound`) when it cannot prove that a derive or an action stays within the limit, for example when a state list has no maximum length. The warning says at about how many rows the page can stop, or how many list steps the worst case takes, and names a derive that is charged for each item. A component's derive is also charged once for each time that one expression reads it, as in `${total} ${total == 1 ? "label" : "labels"}`. Pass that derive's value as an argument of a `fn`, or cap the list. To cap it, give the state a bounded type, as in `state items: Item[256] = []`, or limit the list with `slice` before you iterate over it. `exact check` gives one warning for each such input, with every place it reaches, so one edit can clear many of them. `split` can make a piece of each character, so give its text an end too, as in `text.slice(0, 1024).split(" ")`. When the text is split once for each row, the warning gives an end that fits the rows.
 
 At run time, a derive that reads another derive nests one level, and the nesting stops at 64 levels.
 
@@ -585,13 +622,13 @@ component App:
 
 - `style B = A with:` starts from `A` and adds or replaces properties.
 - A style with parameters, such as `tone(urgent: bool)`, computes its values.
-- `-exact-label`, `-exact-secondary-background` and `-exact-system-red` are color roles: each host draws its own color for the role, in light and dark mode. A fixed hex color stays the same in dark mode, so the compiler warns about it (`lower-colour-one-scheme`).
+- `-exact-label`, `-exact-secondary-background` and `-exact-system-red` are color roles: each host draws its own color for the role, in light and dark mode. A fixed hex color stays the same in dark mode, so the compiler warns about it (`lower-colour-one-scheme`), also as `light-dark(white, white)`. To keep one color on purpose, [mark a token `scheme=fixed`](forma.md#tokens) in `app.forma` and write its name.
 
 [Styles, fonts and icons](styles.md) covers style states, parts, fonts and symbols on each host. [Elements and styles](../../@main/web/ELEMENTS-AND-STYLES.md) lists the tags, attributes and styles that the web compiler accepts.
 
 ### Long lists
 
-`list virtualized=true` creates rows in and around the visible area. Limit its height with `height`, `max-height` or `flex` (`lower-collection-unbounded`). `height="auto"` and `height="max-content"` follow the content and don't count as a limit, so give the list one such as `height=400`. It holds exactly one `for` and nothing beside it (`lower-collection-template`), so a header or a loading row is an item of the list. `estimated-item-height` tells the list how tall a row is before it is drawn.
+`list virtualized=true` creates rows in and around the visible area. Limit its height with `height`, `max-height` or `flex` (`lower-collection-unbounded`). `height="auto"` and `height="max-content"` follow the content and don't count as a limit, so give the list one such as `height=400`. It holds exactly one `for` and nothing beside it (`lower-collection-template`), so a header or a loading row is an item of the list. Before a row is drawn, the list takes its height from the numeric `height`, `min-height` and `max-height` of the element under the `for`. When the content decides the height, write a typical one as `estimated-item-height`, which the list uses instead. A list that reads a declared collection always needs it written.
 
 Start with one page of rows so there is a last row to scroll to. Here `range(24)` gives the numbers 0 through 23. As you scroll near the end, `reachend=more` calls `more` to append the next 24 numbers, up to 1,000 rows.
 
@@ -601,7 +638,7 @@ component App:
   action more:
     rows = rows.concat(range(24).map(i => rows.length + i)).slice(0, 1000)
   view:
-    list(virtualized=true, height=400, estimated-item-height=48, reachend=more):
+    list(virtualized=true, height=400, reachend=more):
       for r in rows key=r:
         row(height=48):
           text(`Row ${r}`)
@@ -651,7 +688,7 @@ component ContactRow(contact: Contact, toggle: action(string), compact: bool = f
 
 ### provide and inject
 
-`provide` makes a value available to every component in the providing component's view, without a prop at each use. A component reads it with `inject` and its type. The nearest providing component wins.
+`provide` makes a value available to every component in the providing component's view, without a prop at each use. A component reads it with `inject` and its type. Repeat a list's maximum there, as in `rows: Row[50]`. With `rows: Row[]` the component's actions read a list without a limit, which [`lower-termination-bound`](../../@main/diag/REFERENCE.md#lower-termination-bound) warns about. The nearest providing component wins.
 
 ```contract
 component App:
@@ -775,9 +812,9 @@ component Recipe(name: string):
 - `when signedIn else redirect login` under a route shows it, and the routes indented under it, [only to signed-in people](sign-in.md#show-screens-only-to-signed-in-people).
 - Tab and a screen reader still reach a screen that you cover, for example with a lock drawn over the `outlet`. Neither an `if` nor an element with `inert` can hold the `outlet`, so [each screen turns itself off](sign-in.md#cover-the-screens-until-someone-signs-in).
 - Keep what a person types in the state of its screen, so that [a reload keeps it and the next person does not see it](forms.md).
-- A screen can own `state`, a `mutation` and a `resource` that reads its parameters, its own state or the root's. To handle a save after the visit ends, declare the mutation in the root and [`provide` the action](#provide-and-inject) for the screen to `inject`. Keep tasks and resources that read another resource in the root (`syntax-child-request-place`, `syntax-child-request-state`).
+- A screen can own `state`, a `mutation` and a `resource` that reads its parameters, its own state or the root's. To handle a save after the visit ends, declare the mutation in the root and [`provide` the action](#provide-and-inject) for the screen to `inject`. Keep [tasks](#timers) and resources that read another resource in the root (`syntax-child-request-place`, `syntax-child-request-state`).
 - `redirect "/old" -> route` sends an old path to a route. It is a `302` unless it says `status = 301`.
-- `notfound` is the screen for a path that no route matches (`notfound render=build MyNotFound` uses a custom component; without `notfound`, the compiler adds a "Page not found" screen). On the web, a `notfound` line needs `render=build`.
+- `notfound render=build` shows a "Page not found" screen for a path that no route matches. `notfound render=build MyNotFound` shows your own component. The web needs `render=build` on this line. Without the line, the app opens no screen for such a path, and the web answers with a plain "Not found".
 - `render=build` on a route prerenders it as a static HTML page on the web (see [Resources and mutations](#resources-and-mutations) for `pages=`).
 
 ### Move between screens
@@ -786,13 +823,23 @@ A router is a value. An action moves to another screen by assigning a new router
 
 | Function | Result |
 | --- | --- |
-| `push(nav, location)` | Adds a screen unless its URL is already on top. |
-| `back(nav)` | Removes the top screen if there is a screen below it. |
+| `push(nav, location)` | Adds a screen unless its URL is already on top. `push(nav, path(...), result=action)` names the action that receives a choice from `back(nav, result=value)`. |
+| `back(nav)` | Removes the top screen if there is a screen below it. `back(nav, result=value)` can also [return a choice](navigation.md#return-a-choice-from-a-sheet) to the screen that opened it. |
 | `replace(nav, location)` | Changes the top screen. A different route, path parameter or query value marked `identity` gives it a new visit ID. At the root, the location must match the root route. |
 | `reset(nav, location)` | Replaces the whole stack with the screens that lead to `location`. |
 | `go(nav, location)` | Goes to an open screen, or else pushes one. Use it for links and `navigate`. |
 | `open(nav, location)` | Opens `location` in the tab that declares its route. |
 | `select(nav, tab)` | Shows a tab. |
+
+Use `reset` when a person signs in or out. In an app without `partition account`, it deletes every answer that a resource with [`keep`](contract-grammar.md#resources-and-mutations) stored. A `keep` resource that the same action refreshes can store its new answer.
+
+`reset` also ends every visit. On the web, an older page that loads again after it opens as a new visit with empty fields. That includes a draft that the same person has in another tab.
+
+To move inside the app, use these instead. They leave the answers that `keep` stored:
+
+- `go(nav, location)` returns to a screen that is open under the current one, such as the first one. If another tab shows the screen, that tab opens. Otherwise it adds the screen on top of the open tab.
+- `open(nav, location)` shows a screen in the tab that declares it, over the screens that lead to it. So `open(nav, path("home"))` returns to the first screen from any tab.
+- `select(nav, tab)` shows a tab as the person left it. If that tab is already open, it returns to the tab's first screen.
 
 On the web, use `replace` to change a filter in the current visit. If the visit ID and tab stay the same, the router leaves the window and each scroller alone. The browser stops at the end of shorter results. A virtual list follows its first visible row when that row moves. To show a particular result, call `scrollIntoView` on it in the same action. If the app reads `fragment(top(nav))`, a new fragment can scroll to an element with the matching `id`. A new visit resets positions, even when only an `identity` query changed.
 
@@ -800,7 +847,7 @@ On the web, use `replace` to change a filter in the current visit. If the visit 
 
 On the web, iOS, macOS and Linux, and in an app with [its own Windows host](platforms/windows.md#build-an-app-with-its-own-windows-host), use `splitCollapsed(nav, "home")` to tell whether the panes share one column. The second argument must be the literal name of a split route. For example, with `home "/" split Shortcuts width=320 minWidth=700 empty=Inbox:`, show the list in `Shortcuts` when the result is true. When the panes are side by side, `empty=Inbox` supplies the detail before selection.
 
-Read the value in the view or write `derive collapsed = splitCollapsed(nav, "home")`. Root state initializers and route guards run too early to read it, even through a function or a derive. The value follows changes in window width, size class and display segments. Dragging the divider or hiding the sidebar leaves it unchanged. On iOS, build a standalone app so UIKit links the split presenter.
+Read the value in the view or write `derive collapsed = splitCollapsed(nav, "home")`. Root state initializers and route guards run too early to read it, even through a function or a derive. The value follows changes in window width, size class and display segments. Dragging the divider or hiding the list leaves it unchanged. On iOS and macOS, `paneHidden(nav, "home")` tells whether the person has [hidden the list](navigation.md#hide-the-list), and an action changes that with `showPane("home")` and `hidePane("home")`. On iOS, run `exact dev ios` with a CLI built from an Exact checkout or build a standalone app so UIKit links the split presenter.
 
 On the web, each document or embedded app measures its own split outlet. In this example, on a single display segment, the value becomes false when the outlet reaches 700 CSS pixels. If the published HTML shows one column, it keeps that layout until the script can update both panes together. A fragment has no split outlet.
 
@@ -1010,7 +1057,8 @@ component App:
 
 - The limit covers the whole request, from when it leaves until the last byte of the answer arrives. The smallest is 100.
 - At the limit the request fails with the code `timeout`. The last answer stays, and a reply that comes later is ignored.
-- `failure(names).code` is one of these, or the server's own code: `offline` (no server was reached), `timeout`, `refused` (the host did not allow the request, or the answer was too large), `shape` (the answer does not match the declared type, and in a native app `failure(names).message` says where), `storage` (saving or reading on the device failed) or `error` (anything else). End a `match` on it with `case _`.
+- The `code` of `failure(names)` (read with `match failure(names)` or `failure(names)?.code`) is one of these, or the server's own code: `offline` (no server was reached), `timeout`, `refused` (the host did not allow the request, or the answer was too large), `shape` (the answer does not match the declared type), `storage` (saving or reading on the device failed) or `error` (anything else). End a `match` on it with `case _`.
+- After a `shape` failure, the `message` of `failure(names)` says where the answer differs in a native app. On the web it says so on a page that also uses a mutation, a resource with `pages` or an event stream, but it is empty when a server rendered the page with that answer. On any other page the web build can refuse to read `message` from `failure(names)`, so show `code` there.
 - Exact does not ask again by itself, except for a [`live`](#keep-a-resource-up-to-date) source.
 - On an `api`, `timeout` applies to every source in it. A source can set its own. Give a large upload or download `timeout none`, which leaves it to the host.
 - An app that comes back from the background after the limit waits one more second for a reply that has already arrived.
@@ -1055,11 +1103,18 @@ component App:
 
 - Exact asks again one second after an answer that changed nothing, and 250 ms after one that did. Only a different answer redraws the screen. These asks never set `pending(feed)`.
 - Your server can show a change sooner, with fewer requests. See [Hold a live request](#hold-a-live-request).
-- An answer that may be older than the user's own write is dropped, and Exact asks again when the write settles. To show a write before its answer, keep its row on screen while the mutation or a read in its `refreshes` is pending, as above.
+- When a `send` to a declared `source` settles, every live resource on screen asks again. If a request for the resource is already out, its answer may be older than the write, so Exact drops it and asks once more when that request ends. If [your server holds the request](#hold-a-live-request), Exact replaces it once it has been out for a second. To replace either as soon as the write settles, name the resource in the mutation's `refreshes`, as above.
+- A write does not restart a resource that is waiting after a failure or has stopped after a refusal, as described below, unless the mutation names it in `refreshes`.
+- A `send` to a module or to a function in `app.ts` does not make a live resource ask again. If the call changes the resource's answer, name the resource in the mutation's `refreshes`.
+- To show a write before its answer, keep its row on screen while the mutation or a read in its `refreshes` is pending, as above.
 - After a lost connection, a timeout or a 408, 429 or 5xx status, the last answer stays. Exact asks again after 1, 2, 4 and up to 30 seconds. `failed(feed)` becomes true at the second failure in a row and false at the next answer. After an argument changes it becomes true at the first, while `feed` still reads the answer for the earlier argument and `current(feed)` is false.
 - Any other 4xx status sets `failed(feed)` and stops the asks until an argument or token changes or something refreshes the resource.
 - Exact stops asking when the resource leaves the screen, its `when` turns false or the page is hidden. It asks at once when the page returns.
-- After several failures, a resource need not wait out its 30 seconds. It asks at once when another request to the same server succeeds, when the browser is back online, when the app returns to the front on iOS, or when its window gets the focus on macOS or Android. If that fails too, the waits start again at 1 second.
+- After several failures, a resource need not wait out its 30 seconds. If the early ask fails too, the waits start again at 1 second. The resource asks at once when:
+  - Another resource gets an answer from the same server. A write does not count, and neither do the repeat answers of another live resource that is working.
+  - The browser is back online.
+  - The app returns to the front on iOS.
+  - The app's window gets the focus on macOS, Android or Windows, or on Linux if the app reads `exactPage()`.
 - Native hosts do not notice that the connection is back while the app stays in front. A button that runs `refresh` asks at once.
 
 Every screen that shows a live resource sends about one request a second unless your server holds the requests, so give each one an answer that is cheap to compute. Writes sent more often than the server can answer delay other people's changes until a pause.
@@ -1259,7 +1314,8 @@ resource feed = articles(cursor ?? 0)
   limit 10
 ```
 
-- Changing another input, such as a search query, clears the pages and starts again at the first page. When a `when` condition turns false, the list clears and waits for the condition to become true again.
+- Changing another argument, such as a search query, clears the pages and starts again at the first page. An answer or a record that the arguments or `next` read counts as a whole: with `articles(floor(latest.revision / 100), cursor)`, every new answer of `latest` starts the list again. Read the value through a derive, as in `derive cutoff = floor(latest.revision / 100)`. Then only a new `cutoff` starts it again.
+- When a `when` condition turns false, the list clears and waits for the condition to become true again. A change that leaves the condition true keeps the pages.
 - If a later page returns the same token that asked for it, the request fails with the code `pagination`.
 - A paginated resource takes no `else`, `with`, `keep` or `for`.
 - A route's screen cannot declare one (`syntax-resource-pages-for`). Declare it in the root component, and pass its pages and actions to the screen as props.
@@ -1311,7 +1367,15 @@ component DishRow(dish: Dish, busy: bool, failed: bool, take: action(string)):
 
 - `refreshes items` asks the named resources again after a reply or a failure.
 - `then act` calls an action after a reply with a 2xx status and the declared shape. If the reply says that the server did nothing, as in `{"kind":"Busy"}`, `then` still runs, so test the reply there. An action such as `action act(r: Reply):` receives that reply.
+- Give each mutation its own action after `then` when the action has to know which of them answered, and put what they share in another action that both call. Each mutation keeps its last reply, so in one action with `if accepted(added)` and `elif accepted(removed)`, the first branch stays true after the first addition and later removals take it too (`lower-shared-then`).
 - `on failed(e):` runs its actions when the request fails, such as after a lost connection or a 503 status. `then` does not run. So say there that it failed, and set back what the action set before the send, such as a state that turns buttons off. A "could not" message in the action of `then` is not shown after a lost connection. In a chain, where each `then` sends the next request, every mutation needs its own `on failed`. `exact check` names the requests that a person starts and whose failure nothing reads (`lower-unheard-failure`).
+- A server that limits the bytes of a text refuses a longer one every time, so "Try again" does not help. `maxlength` counts UTF-16 code units, and one can take 3 bytes in UTF-8. Set `maxlength` to a third of the limit, or count the bytes before the send:
+
+  ```text
+  fn byteLength(text: string) -> number = 2 * encodeURIComponent(text).replaceAll("%", "").length - encodeURIComponent(text).length
+  ```
+
+  A generated client can write the limit after a field, as in `title: string, // 1 to 120 bytes.`. `exact check` then names each field whose typed text can pass that limit (`lower-byte-bound`).
 - The mutation keeps its last reply while a new request is in flight. Test `pending(saved)` before an action or a timer reads the reply.
 - By default, a second `send` replaces the request that is in flight, and one path through an action can send that mutation only once (`analyze-send-twice`). `mutation saved as shape Reply queue` sends requests one at a time in order, and `mutation saved as shape Reply parallel` runs sends together without cancelling earlier ones; both are exempt from `analyze-send-twice`.
 - When several rows send one `parallel` mutation, add a key to each send: `send archived = archive(id) key=id`. `pending(archived, id)` is then true only for the rows that are waiting, and `on failed(e, id):` receives the key of the send that failed. The key is not part of the request.
@@ -1401,6 +1465,49 @@ Both forms pass `exact check` without a host. The host checks differ.
 
 Declare a timer with `task`. Each use of a child component gets its own timer. In an `if` or view `match` arm, hiding an unkeyed child stops the timer and preserves the child's state. The task and state initializers can only use values available at the root.
 
+A route's screen, a tab panel and an optional `match` arm cannot own a task (`syntax-child-request-place`). The timer runs in the root, which cannot read the state of one screen in the stack. Declare the task and the state that it uses in the root. Pass them to a tab panel or an arm as props, and to a screen with [`provide` and `inject`](#provide-and-inject). Here the root saves a note half a second after the last edit on its screen:
+
+```contract
+routes nav:
+  notes "/" Notes:
+    note "/note" Note
+
+component App:
+  state draft = ""
+  state saved = ""
+  provide:
+    draft = draft
+    saved = saved
+    edit = edit
+  task autosave when draft != saved key=draft:
+    after(500, save)
+  action edit(text: string):
+    draft = text
+  action save:
+    saved = draft
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main(navigationKey=`${top(nav).id}`, navigate=follow, width="100%", height="100%"):
+      outlet
+
+component Notes:
+  view:
+    column(position="absolute", inset=0, padding=16):
+      link(href="/note"):
+        text("Open the note")
+
+component Note:
+  inject:
+    draft: string
+    saved: string
+    edit: action(string)
+  view:
+    column(position="absolute", inset=0, gap=8, padding=16):
+      input(value=draft, aria-label="Note", input=edit)
+      text(draft == saved ? "Saved" : "Not saved yet", role="status")
+```
+
 A keyed child owns its state and timers until its key changes or it leaves the view. A child with local state can use `after`, `every`, `every(frame)` or `change`, without scheduling options. It cannot also own a mutation or a data resource. If the compiler refuses the component frame, keep the task in the parent with `key=selected` and put the display inside `for id in [selected] key=id:`.
 
 A keyed `for` row can call a timed child directly in a `column` or a virtualized list. For a non-virtualized list, set `listStyle="none"` and wrap the call in a `column`, `row` or `view` so the child can keep its own frame. Windows refuses that list style. Use a `column` or a virtualized list when targeting all six hosts.
@@ -1409,7 +1516,7 @@ Moving a row or editing a prop preserves a `mount` deadline. Removing the row ca
 
 A row can follow a value from its parent. In `task follow key=selected:` with the body `change(sync)`, each row runs `sync` when it mounts and after `selected` changes. Moving a row does not run it.
 
-For an optional `match` arm, a tab panel or a route screen, declare the task in the root and pass values and actions as props.
+A `change` task does not run in the same step as the action that changed its key. The app runs it right after. In a test, write `clock settle` after the `tap`, because [`clock data`](testing.md) lands replies and runs no timers.
 
 `every(ms, action)` calls the action again and again, and `after(ms, action)` calls it once. A `mount` task starts at launch or when its arm appears. `when cond` runs the task only while the condition is true, so you start and stop it with a state.
 
@@ -1435,7 +1542,7 @@ component App:
         text("Saved", role="status")
 ```
 
-`performanceNow()` is the time in milliseconds since the app started, so a timer stores it in state, and a derive that reads that state updates on each tick. Run `contract vocab timers` for timer options such as `wait=idle`.
+`performanceNow()` is the time in milliseconds since the app started, so a timer stores it in state, and a derive that reads that state updates on each tick. Run `contract vocab timers` for timer options, and `exact check` to see whether a host runs them.
 
 ### The date
 
@@ -1486,11 +1593,12 @@ An app without [strings tables](#translated-text) writes dates, times and number
 | `formatDate(msOrDayKey, offsetOrZone, style)` | A timestamp uses the offset, or the zone's offset at that time. A `YYYY-MM-DD` key keeps its day. Choose `"medium"`, `"month-year"`, `"month-day"` or `"iso"` (the day key). For a month menu, `formatDate("2026-12-24", 0, "month")` gives `December` in en-US and `prosinec` in Czech. Use `"month-short"` for `Dec` in en-US. For the same key, `"weekday"`, `"weekday-short"` and `"weekday-narrow"` give `Thursday`, `Thu` and `T` in en-US. Use `"full"` for the whole date with its weekday, `Thursday, December 24, 2026` in en-US. The app chooses the language. The offset is in minutes, and a zone is a name such as `"America/New_York"`. An unknown zone gives an empty text. |
 | `formatDateRange(start, end, style)` | Two day keys as one text: `"medium"` gives `Sep 3 – 9, 2026` in en-US and `2026/09/03～2026/09/09` with a `ja` table. Equal keys give one date. Styles: `"medium"`, `"month-year"` and `"month-day"`. |
 | `formatDuration(ms, style, units)` | A length of time in whole units. In en-US, `formatDuration(3660000, "short")` gives `1 hr 1 min` and `"long"` gives `1 hour, 1 minute`. Set `aria-label` to the long form of a short text. The optional units are `"hours-minutes"` (the default), `"hours-minutes-seconds"` and `"minutes"`. |
+| `relativeTime(ms, unit)` | How far a time is from now. `relativeTime(due - now)` gives `in 5 minutes`, `now` or `5 minutes ago`, and `5 分後`, `今` or `5 分前` with a `ja` table. It uses the largest unit that fits, and rounds. Set the optional unit to `"seconds"`, `"minutes"`, `"hours"`, `"days"`, `"months"` or `"years"` to keep one. |
 | `formatDay(then, now, offsetOrZone, style)` | "Today", "Yesterday", "Tomorrow" or the date. With `time.timeZone`, each time gets its own offset, so a day before a clock change keeps its own day. Styles: `"day"`, `"day-time"`, `"list"` and `"section"`. |
 | `formatTime(ms, offsetOrZone, style)` | The time of day. Pass `time.utcOffset` for the current time and `time.timeZone` for any other. Styles: `"short"` and `"2-digit"`. |
 | `formatNumber(n, style, ...)` | `formatNumber(n, "decimal", 1)`, `formatNumber(n, "percent")`, `formatNumber(n, "compact")` or `formatNumber(n, "currency", "USD")`. `formatNumber(bytes, "file")` gives a file size: `42 bytes`, `1.5 MB`, and `1,5 Mo` with an `fr` table. Decimal and percent take an optional literal digit count from 0 to 100. In en-US, `formatNumber(249 / 250, "percent", 1)` gives `99.6%`. |
 
-In an app with [strings tables](#translated-text), every host writes dates, date ranges, times, lengths of time, day labels and numbers for the selected table.
+In an app with [strings tables](#translated-text), every host writes dates, date ranges, times, lengths of time, relative times, day labels and numbers for the selected table.
 
 ### Translated text
 
@@ -1516,15 +1624,19 @@ component App:
     text(t("greeting", name="Exact"))
 ```
 
-If the first language is `de-AT`, Exact tries `de-AT` and then `de`, so the app shows “Hallo, Exact”. For `en-US` it shows “Hello, Exact”. If no table matches a language, Exact goes on to the next one in the person’s list of preferred languages. On macOS, this list is separate from the regional settings.
+If the first language is `de-AT`, Exact tries `de-AT` and then `de`, so the app shows “Hallo, Exact”. For `en-US` it shows “Hello, Exact”. If no table matches a language, Exact goes on to the next one in the person’s list of preferred languages. On macOS, this list is separate from the regional settings. On Linux, it is `LANGUAGE`, or the locale of `LC_ALL`, `LC_MESSAGES` or `LANG` when `LANGUAGE` is not set.
 
-Call `setLocale("de")` in an action to choose German. A native app keeps the choice [where it keeps persisted state](data.md#save-a-small-value) and draws its first frame in German at the next launch. On Linux and Windows, `exact check` asks for an `app.id` first. Where the app cannot save persisted state, such as on iOS and macOS without an `app.id`, the choice lasts for the session. Call `setLocale("")` to follow the current system language again. Live labels, localized dates, times, numbers and `exactTime().resolvedLocale` change together, in every window of the app. The layout direction and the texts that the system draws, such as its share sheet, stay in the system language. On iOS, macOS and Windows, an explicit 24-hour clock setting still applies when you switch to English. Text saved in a state initializer keeps its original language.
+An iOS app with a [collection](data.md) does not read this list yet, nor does a macOS app with an account collection. It starts in the same language for everyone, and `exact check` warns about a second table unless an action calls `setLocale`, which works there.
+
+The iOS and macOS builds [declare the languages of the tables](../../@main/contract/reference/APP-JSON.md#languages-of-an-apple-app), so the system can offer them in the app’s settings and uses them for its own texts in the app.
+
+Call `setLocale("de")` in an action to choose German. A native app keeps the choice [where it keeps persisted state](data.md#save-a-small-value) and draws its first frame in German at the next launch. On Linux and Windows, `exact check` asks for an `app.id` first. Where the app cannot save persisted state, such as on iOS and macOS without an `app.id`, the choice lasts for the session. Call `setLocale("")` to follow the current system language again. Live labels, localized dates, times, numbers and `exactTime().resolvedLocale` change together, in every window of the app. The layout direction and the texts that the system draws, such as its share sheet, stay in the system language. On iOS and macOS, an explicit 24-hour clock setting still applies when you switch to English. Text saved in a state initializer keeps its original language.
 
 If no table matches or the chosen table lacks a key, Exact uses the base text. The base is `en` unless `app.json` names another with `"strings": { "base": "de" }`. The compiler checks each `t` call against the base table. It rejects translations that add an unknown key (`strings-unknown-key`) or placeholder (`strings-placeholder`).
 
 A web page carries the base table and shows its text first. If the selected table differs from the base, the page fetches `exact-texts/<locale>.json`. The labels, `exactTime().resolvedLocale` and the document’s `lang` change together when the page accepts the table. If any table reads right to left, `dir` follows the selected table. Use `t` in the view. A root state initializer cannot read the browser locale at startup.
 
-`formatDate`, `formatDateRange`, `formatDay`, `formatDuration`, `formatTime` and `formatNumber` write in the language of the selected table. With a `ja` table, `formatDate("2026-12-24", 0, "weekday")` gives `木曜日`. A table can be empty: `{}` in `strings/ja.json` is enough for the formats. On iOS and macOS, times also follow the person’s 24-hour setting.
+`formatDate`, `formatDateRange`, `formatDay`, `formatDuration`, `formatTime`, `formatNumber` and `relativeTime` write in the language of the selected table. With a `ja` table, `formatDate("2026-12-24", 0, "weekday")` gives `木曜日`. A table can be empty: `{}` in `strings/ja.json` is enough for the formats. On iOS and macOS, times also follow the person’s 24-hour setting.
 
 If `strings/en.json` is the only table and the message has no placeholders, the compiler replaces a call such as `t("title")` with the text at build time.
 
@@ -1543,9 +1655,35 @@ component App:
       button("Use system language", press=system)
 ```
 
-When an action succeeds, a web page saves its last choice. The tab keeps its language when it reloads, whatever other tabs choose. A new tab starts in the language last chosen in this app. The document’s `lang` uses the matching table’s name even when the page has no live `t` calls. A page that ships without a script keeps the manifest language. A saved choice takes precedence over the browser language. If storage is blocked, the choice lasts until the page reloads. An empty string clears the choice and follows the browser again. If a table fails to load, choose the language again to retry.
+When an action succeeds, a web page saves its last choice. The tab keeps its language when it reloads, whatever other tabs choose. A new tab normally starts in the language last chosen in this app. A new window that `openWindow` can reuse starts in the language of the tab that opened it. The document’s `lang` uses the matching table’s name even when the page has no live `t` calls. A page that ships without a script keeps the manifest language. A saved choice takes precedence over the browser language. If storage is blocked, the choice lasts until the page reloads. An empty string clears the choice and follows the browser again. If a table fails to load, choose the language again to retry.
 
 If the page reads `clock.resolvedLocale` or `clock.direction`, keep `resource clock = exactTime()` active. When all clocks are idle, the language switch waits for one to open.
+
+#### The language of a section
+
+Give a part of the page its own `lang` when its text is in another language. A browser and a screen reader then treat it as that language. An action reads the language around an element with `langOf(id)`:
+
+```contract
+component App:
+  state quote = ""
+  state page = ""
+  action look:
+    quote = canonicalLocale(langOf("quote"))
+    page = langOf("title")
+  view:
+    column gap=8:
+      text "Words" id="title"
+      column lang="JA-jp":
+        text "ことば" id="quote"
+      button "Languages" press=look
+      text `${quote}, ${page}`
+```
+
+This shows `ja-JP, en`. `langOf` gives the nearest `lang` on the element or around it, as it is written. Without one it gives the page’s language: the tag of the strings table that `t` reads. `lang` in `app.json` takes the place of the base table’s tag, and an app with neither is `en`.
+
+A component finds its own place with `localId`: `derive own = localId("own")`, `column id=own` and `langOf(own)`. Give each row of a list an `id` of its own too. `canonicalLocale` writes a tag in its usual form and gives `""` for text that is no language tag.
+
+The web, Android and Linux accept `lang` and also [choose glyphs and line breaks by it](contract-grammar.md#the-language-of-a-text). `exact check` refuses `lang` for iOS, macOS and Windows. Leave it out for those hosts, where `langOf` then gives the page’s language. If the app also runs on a host that accepts `lang`, put the section in a component and [use another file on one platform](#use-another-file-on-one-platform).
 
 #### Plural forms
 

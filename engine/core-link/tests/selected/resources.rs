@@ -217,6 +217,43 @@ fn a_keyed_send_alone_selects_the_code_that_tracks_keys() {
 }
 
 #[test]
+fn a_product_links_the_code_for_moving_rows_only_if_its_plan_can_use_it() {
+    use exact_plan::code_links::{LIST_REFRESH, MOVED_ROWS};
+    let app = |view: &str, task: &str| {
+        format!("component App:\n  state x = 0\n  action move:\n    x = x + 1\n{task}  view:\n    column:\n      button \"Move\" press=move\n      {view}\n")
+    };
+    let timer = "  task pulse mount:\n    every(frame, move)\n";
+    let row = |attrs: &str| format!("for n in range(3) key=n:\n        view height=4 {attrs}");
+    for (view, refreshes, moves) in [
+        (row("opacity=(n > x ? 1 : 0.5)"), true, false),
+        (row("translate=`${n + x}px 0px`"), true, true),
+        ("view height=4 translate=`${x}px 0px`".into(), false, true),
+        (row("translate=\"4px 0px\""), false, false),
+        (
+            row("width=8").replace(
+                "view height",
+                "button \"Go\" press=move opacity=(n > x ? 1 : 0.5) height",
+            ),
+            false,
+            false,
+        ),
+        (
+            row("opacity=(n > x ? 1 : 0.5):\n          text n"),
+            false,
+            false,
+        ),
+        ("text x".into(), false, false),
+    ] {
+        for (task, wanted) in [(timer, [refreshes, moves]), ("", [false; 2])] {
+            let plan = contract::compile(&app(&view, task)).unwrap();
+            let links = exact_core_link::emit(&plan).unwrap();
+            let linked = [LIST_REFRESH, MOVED_ROWS].map(|marker| links.contains(marker));
+            assert_eq!(linked, wanted, "{view}{task}");
+        }
+    }
+}
+
+#[test]
 fn padding_of_an_inline_element_alone_selects_the_room_beside_its_text() {
     let marker = exact_plan::code_links::RUN_ROOM;
     for (paragraph, run, selected) in [
@@ -468,5 +505,91 @@ component Editor:
             missing.contains_key("mutations.owner-unlinked"),
             conditional
         );
+    }
+}
+
+#[test]
+fn an_inline_element_takes_a_solid_border_and_only_apple_hosts_send_its_hover_box() {
+    type Emit = fn(&exact_plan::Plan) -> Result<String, String>;
+    let uikit: Emit = |p| exact_core_link::emit_uikit(p, false, false, true, false);
+    let appkit: Emit = |p| exact_core_link::emit_appkit(p, false, false, true, false);
+    let source = |run: &str| {
+        // The type exists only in an app that takes the event.
+        let action = match run {
+            "hover=boxed" => "boxed(inside: bool, e: HoverEvent):\n    box = e.x",
+            _ => "over(inside: bool):\n    box = 0",
+        };
+        format!(
+            "component App:\n  state box = 0\n  action {action}\n  view:\n    text:\n      text \"Run \"\n      text \"npm\" {run}\n"
+        )
+    };
+    for (run, apple, others) in [
+        ("border=\"1px solid red\"", None, None),
+        ("border=\"1px dashed red\"", Some("border_style"), None),
+        (
+            "border=(box == 0 ? \"1px solid red\" : \"none\")",
+            Some("border_style"),
+            None,
+        ),
+        ("hover=over", None, None),
+        ("hover=boxed", None, Some("handlers.hover-event")),
+    ] {
+        let plan = contract::compile(&source(run)).unwrap();
+        for (emit, refusal) in [
+            (uikit, apple),
+            (appkit, apple),
+            (exact_core_link::emit_android as Emit, others),
+            (exact_core_link::emit_terminal as Emit, others),
+        ] {
+            let result = emit(&plan);
+            match refusal {
+                None => assert!(result.is_ok(), "{run}: {:?}", result.err()),
+                Some(key) => assert!(result.unwrap_err().contains(key), "{run}"),
+            }
+        }
+    }
+}
+
+#[test]
+fn a_symbol_with_a_size_stands_among_the_runs_of_a_paragraph_on_apple_hosts() {
+    let source = |image: &str| {
+        format!(
+            "component App:\n  state on = true\n  action go:\n    on = false\n  view:\n    text:\n      text \"Uses \"\n      text padding-left=4:\n        {image}\n        text \"chip\"\n"
+        )
+    };
+    for (image, placed) in [
+        (
+            "image \"symbol:star\" width=12 height=12 color=\"red\" aria-label=\"Star\"",
+            true,
+        ),
+        (
+            "if on:\n          text:\n            image \"symbol:star\" width=\"12px\" height=12",
+            true,
+        ),
+        (
+            "if on:\n          image \"symbol:star\" width=12 height=12",
+            false,
+        ),
+        ("image \"symbol:star\" width=12", false),
+        (
+            "image \"symbol:star\" width=(on ? 12 : 20) height=12",
+            false,
+        ),
+        (
+            "image \"symbol:star\" width=12 height=12 margin-right=4",
+            false,
+        ),
+        (
+            "image \"symbol:star\" width=12 height=12 press=go role=\"button\"",
+            false,
+        ),
+        ("image \"photo.png\" width=12 height=12", false),
+    ] {
+        let plan = contract::compile(&source(image)).unwrap();
+        for emit in [exact_core_link::emit_uikit, exact_core_link::emit_appkit] {
+            let product = emit(&plan, true, false, true, false);
+            assert_eq!(product.is_ok(), placed, "{image}: {:?}", product.err());
+        }
+        assert!(exact_core_link::emit_android(&plan).is_err(), "{image}");
     }
 }

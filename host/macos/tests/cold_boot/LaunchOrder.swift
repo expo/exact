@@ -30,6 +30,8 @@ let readsScreen = false
 let readsNativeChain = false
 let readsFullscreen = false
 let readsScreenReader = false
+let readsColorScheme = true
+extension WindowSource { func followDisplay() {} }
 let readsAuxiliary = false
 let macosHasScroll = false
 let macosHasTypography = false
@@ -79,11 +81,14 @@ struct ExactSceneMeasureRun {
   var style = ExactSceneTextStyle()
   var text_offset: UInt32 = 0, text_count: UInt32 = 0
 }
+typealias ExactSceneResolvedStyle = ExactSceneTextStyle
 struct ExactSceneMeasureParagraph {
   var strut = ExactSceneTextStyle()
-  var whitespace: UInt32 = 0, clamp: UInt32 = 0, box_trim: UInt32 = 0, wrap: UInt32 = 0
+  var whitespace: UInt32 = 0, clamp: UInt32 = 0, box_trim: UInt32 = 0, wrap: UInt32 = 0,
+    field: UInt32 = 0
 }
 struct MacSmoothing: Hashable { func apply(to _: CGContext?) {} }
+struct TextLanguage: Hashable {}
 struct MacInlineRuns: Hashable {
   static let enabled = false
   var joined: String? { nil }
@@ -177,6 +182,7 @@ func macBitmapContext(_ width: Int, _ height: Int, _ scale: CGFloat, _ space: CG
 typealias AppMenuBar = NSMenu
 func macMenuTitle(_ name: String) -> String { name }
 func macAppMenuTitle(_ verb: String) -> String { verb }
+@MainActor func addMacListDelete(to menu: NSMenu) {}
 @MainActor func addMacPlainPaste(to menu: NSMenu) {
   let paste = menu.addItem(
     withTitle: "Paste and Match Style", action: #selector(NSTextView.pasteAsPlainText(_:)),
@@ -204,7 +210,7 @@ func loadBundledPlan(_ data: NSData) -> NSData? { data }
   _ insets: ExactSafeAreaInsets, _ hasContent: Bool, _ content: ExactSafeAreaInsets,
   _ hasScreen: Bool, _ screen: ExactSafeAreaInsets, _ frames: UnsafePointer<ExactWindowFrames>?,
   _ hasScheme: Bool, _ dark: Bool, _ hasReader: Bool, _ reader: Bool,
-  _ fullscreen: Bool
+  _ fullscreen: Bool, _ display: UInt32
 ) -> Int32 { 1 }
 
 final class ExactWindow: NSWindow {

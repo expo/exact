@@ -137,8 +137,13 @@ fn closed_clock(firing: exact_engine_api::ClockFiring) {
         live,
         arrival,
     } = firing;
-    if let Some(exact_engine_api::LiveClockStep { cutoff_ms, samples }) = live {
-        let _ = (cutoff_ms, samples, arrival);
+    if let Some(exact_engine_api::LiveClockStep {
+        cutoff_ms,
+        samples,
+        frame_ms,
+    }) = live
+    {
+        let _ = (cutoff_ms, samples, frame_ms, arrival);
     }
     let exact_engine_api::ArmedDeadline {
         time,
@@ -347,6 +352,9 @@ fn drawing_reply_selection_matches_the_build_configuration() {
     );
 }
 
+#[cfg(exact_native)]
+#[path = "completions/bound_dialogs.rs"]
+mod bound_dialogs;
 #[cfg(exact_native)]
 #[path = "completions/dialogs.rs"]
 mod dialogs;

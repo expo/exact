@@ -505,6 +505,7 @@ const FONT_LONGHANDS: &[StyleId] = &[
     StyleId::FontOpticalSizing,
     StyleId::FontFeatureSettings,
     StyleId::FontVariantNumeric,
+    StyleId::FontVariantCaps,
     StyleId::FontVariantLigatures,
 ];
 
@@ -773,6 +774,14 @@ fn may_clamp(value: &Expr) -> bool {
         }
         _ => crate::values::numeric_literal(v) != Some(0.),
     })
+}
+
+/// Whether a text is cut after some lines and does not say how the last one ends.
+pub(crate) fn clamped(tag: &str, attrs: &[Attr]) -> bool {
+    let clamp = attrs.iter().rfind(|a| a.name == "line-clamp");
+    crate::tags::paragraph(tag)
+        && clamp.is_some_and(|a| may_clamp(&a.value))
+        && !attrs.iter().any(|a| a.name == "text-overflow")
 }
 
 fn mode_conflict<T>(a: &Attr) -> Result<T, LowerError> {

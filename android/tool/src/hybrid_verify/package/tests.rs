@@ -3,6 +3,7 @@ use crate::windows_host as android;
 use std::cell::RefCell;
 use std::process::Command;
 
+mod features;
 mod images;
 mod interactive;
 
@@ -67,20 +68,21 @@ fn align_hybrid_stores_only_selected_payloads_and_rejects_dex_gaps() {
     let config = r#"{"app":{"id":"com.exact.test","name":"Test","version":"2.4","buildNumber":"17"},
         "host":{"android":{"minSdkVersion":30}}}"#;
     fs::write(stage.join("app.json"), config).unwrap();
-    check_resource_plan(Some(&stage), &Plan::decode(bytes).unwrap()).unwrap();
+    let plan = Plan::decode(bytes).unwrap();
+    check_resource_plan(Some(&stage), &plan).unwrap();
     let jar = std::mem::replace(&mut sdk.jar, stage.join("missing.jar"));
     let opts = HybridVerifyOptions {
         app_dir: Some(stage.clone()),
         ..Default::default()
     };
     let expected = resolve_expectations(&opts).unwrap();
-    let error = link(&sdk, dir.path(), &expected, &opts).unwrap_err();
+    let error = link(&sdk, dir.path(), &expected, &opts, &plan).unwrap_err();
     assert!(
         error.starts_with("link Android resources failed"),
         "{error}"
     );
     sdk.jar = jar;
-    link(&sdk, dir.path(), &expected, &opts).unwrap();
+    link(&sdk, dir.path(), &expected, &opts, &plan).unwrap();
     let resources = stage.join("resources");
     let images = ["icons", "_shared", "CVS"].map(|dir| format!("assets/app_assets/{dir}/card.png"));
     for image in &images {
@@ -208,95 +210,11 @@ const PARAGRAPH: &str = r##"column padding=24 background-color="#ffffff":
         text "Red " color="#d02020" font-size=24 font-weight=700
         text "Blue" color="#2040d0" font-size=36 font-style="italic""##;
 
-const VISUALS: &str = r##"column padding=24 background-color="#ffffff" gap=16:
+const VISUALS: &str = r##"column padding=24 background-color="#ffffff" gap=16 status-bar-style="dark-content" box-shadow="0 2px 4px #000000":
       view height=96 background-image="linear-gradient(to right, #ff0000, #0000ff)"
       text "A balanced heading for a narrow screen" width=240 font-size=24 text-wrap="balance"
       text "These words should reach both edges of the first line and wrap onto the next." width=240 font-size=18 text-align="justify"
       text "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789" width=180 font-size=18 overflow-wrap="anywhere""##;
-
-#[test]
-fn only_translucent_glass_selects_the_backdrop_renderer() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = crate::workspace().unwrap().join(android::KOTLIN);
-    for (body, expected) in [
-        (r#"text "Hello""#, false),
-        (r#"box backgroundMaterial="glass""#, false),
-        (
-            r##"box backgroundMaterial="glass" -exact-glass-tint="#345678""##,
-            false,
-        ),
-        (
-            r##"box backgroundMaterial="glass" -exact-glass-tint="#34567880""##,
-            true,
-        ),
-        (
-            r##"box backgroundMaterial="glass-clear" -exact-glass-tint="light-dark(#345678, #34567880)""##,
-            true,
-        ),
-    ] {
-        let plan = hello_plan(dir.path(), body);
-        let sources = Features::for_plan(&plan)
-            .kotlin_sources(&root, dir.path())
-            .unwrap();
-        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
-        assert_eq!(has("MaterialBackdrop.kt"), expected, "{body}");
-        assert_eq!(has("MaterialBackdropStub.kt"), !expected, "{body}");
-    }
-}
-
-#[test]
-fn seeded_source_selects_visuals_independently() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = crate::workspace().unwrap().join(android::KOTLIN);
-    for (body, gradient, tier2) in [
-        (r#"text "Hello""#, false, false),
-        (
-            r##"view background-image="linear-gradient(#fff, #000)""##,
-            true,
-            false,
-        ),
-        (r#"text "Title" text-wrap="balance""#, false, true),
-        (r#"text "Words" text-align="justify""#, false, true),
-        (r#"text "Long" overflow-wrap="anywhere""#, false, true),
-        (VISUALS, true, true),
-    ] {
-        let plan = hello_plan(dir.path(), body);
-        check_resource_plan(None, &plan).unwrap();
-        let features = Features::for_plan(&plan);
-        let sources = features.kotlin_sources(&root, dir.path()).unwrap();
-        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
-        assert_eq!(has("ExactGradientsStub.kt"), !gradient);
-        assert_eq!(has("gradients/ExactGradients.kt"), gradient);
-        assert_eq!(has("Tier2HostStub.kt"), !tier2);
-        for name in [
-            "Tier2Shaper.kt",
-            "tier2/Tier2Host.kt",
-            "tier2/ExglWire.kt",
-            "tier2/GlyphTextRenderer.kt",
-        ] {
-            assert_eq!(has(name), tier2, "{body}: {name}");
-        }
-        for flag in ["--cfg=exact_tier2_text", "--cfg=exact_typography"] {
-            assert_eq!(features.link_flags.contains(&flag), tier2, "{body}");
-        }
-    }
-    for body in [
-        format!("{PARAGRAPH}\n      text \"Title\" text-wrap=\"balance\""),
-        format!("{PARAGRAPH} background-image=\"linear-gradient(#fff, #000)\""),
-        r##"text "Title" background-image="linear-gradient(#fff, #000)""##.into(),
-        r##"view background-image="radial-gradient(#fff, #000)""##.into(),
-    ] {
-        check_resource_plan(None, &hello_plan(dir.path(), &body)).unwrap_err();
-    }
-    for image in [
-        "radial-gradient(#fff, #000)",
-        "linear-gradient(#fff, #000), linear-gradient(#000, #fff)",
-    ] {
-        let body = format!("view background-image=\"{image}\"");
-        let refusal = check_resource_plan(None, &hello_plan(dir.path(), &body)).unwrap_err();
-        assert!(refusal.contains("one linear gradient"), "{refusal}");
-    }
-}
 
 #[test]
 #[ignore = "requires Android SDK, JDK, Kotlin, pinned Android Rust target and offline Cargo dependencies"]
@@ -334,6 +252,20 @@ fn seeded_source_build_admits_static_views_and_refuses_optional_features() {
         );
     }
     check(r#"text "Label" color="CanvasText" color-scheme="dark""#).unwrap();
+    check(
+        r##"column status-bar-style="light-content" box-shadow="0 2px 4px #000000":
+      text "Card""##,
+    )
+    .unwrap();
+    // No native host draws a shadow that a state sets.
+    let error = check(
+        r##"column width=80:
+      :hover:
+        box-shadow="0 2px 4px #000000"
+      text "Card""##,
+    )
+    .unwrap_err();
+    assert!(error.contains("box-shadow in a state block"), "{error}");
     check(r#"text "Body" line-height=24 font-size=16 font-weight=500"#).unwrap();
     for body in [
         r#"column:
@@ -395,6 +327,8 @@ fn build_source_fixture(body: &str, export: &str) {
     for marker in [
         b"Lexact/android/ExactGradients$Entry;".as_slice(),
         b"Lexact/android/Tier2Shaper;",
+        b"Lexact/android/StatusProjection;",
+        b"Lexact/android/ShadowHost$Shadow;",
         b"Java_exact_android_Native_invalidateTier2Env",
     ] {
         assert_eq!(
@@ -687,20 +621,19 @@ fn windows_prepares_dex_from_host_jars_in_private_storage() {
 
 #[test]
 fn seeded_kotlin_omissions_match_the_plain_hybrid_builder() {
-    let build = include_str!("../../../../hybrid/build.sh")
-        .replace('\r', "")
-        .replace("\\\n", " ");
-    let expected: HashSet<_> = build
-        .lines()
-        .filter_map(|line| line.trim_start().strip_prefix("rm -f "))
-        .flat_map(str::split_whitespace)
-        .filter_map(|arg| {
-            let path = arg.trim_matches('"');
-            path.strip_prefix("$stage/classes/exact/android/")
-                .unwrap_or(path)
-                .strip_suffix(".class")
-        })
-        .collect();
+    let common = include_str!("../../../../hybrid/compile/compile-only.txt");
+    let mut previous = "";
+    for path in common.lines() {
+        assert!(path > previous, "duplicate or out of order: {path}");
+        previous = path;
+        let stem = path.strip_suffix(".class").unwrap();
+        for part in stem.split('/') {
+            assert!(
+                !part.is_empty() && part.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_'),
+                "{path}"
+            );
+        }
+    }
     let tmp = tempfile::tempdir().unwrap();
     let src = tmp.path();
     let field = src.join("FieldCommandsStub.kt");
@@ -713,7 +646,78 @@ fn seeded_kotlin_omissions_match_the_plain_hybrid_builder() {
     let staged = Features::default().kotlin_sources(src, src).unwrap();
     assert!(staged.iter().all(|path| path.is_file()));
     let omitted = || compile_only_classes(src).collect::<HashSet<_>>();
+    // Read the shell's literal paths even on hosts without a shell. An
+    // additional removal must be noticed even if no fixture emits that class.
+    let build = include_str!("../../../../hybrid/build.sh");
+    let products = include_str!("../../../../hybrid/host-products.sh");
+    let commands = [build, products]
+        .join("\n")
+        .replace('\r', "")
+        .replace("\\\n", " ");
+    let conditional: HashSet<_> = commands
+        .lines()
+        .map(str::trim_start)
+        .filter(|line| line.starts_with("rm -f ") || line.starts_with("set -- "))
+        .flat_map(str::split_whitespace)
+        .filter_map(|arg| {
+            let path = arg.trim_matches('"');
+            path.strip_prefix("$stage/classes/exact/android/")
+                .unwrap_or(path)
+                .strip_suffix(".class")
+        })
+        .collect();
+    let expected: HashSet<_> = common
+        .lines()
+        .map(|path| path.strip_suffix(".class").unwrap())
+        .chain(conditional.iter().copied())
+        .collect();
     assert_eq!(omitted(), expected);
+    #[cfg(unix)]
+    for enabled in [false, true] {
+        let stage = tempfile::tempdir().unwrap();
+        let classes = stage.path().join("classes/exact/android");
+        let keep = ["ExactActivity", "TextLanguageKt", "images/ImageSizes"];
+        for name in expected.iter().copied().chain(keep) {
+            let path = classes.join(format!("{name}.class"));
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, []).unwrap();
+        }
+        let start = build
+            .find(r#". "$root/android/hybrid/host-products.sh""#)
+            .unwrap();
+        let (host, _) = build[start..].split_once("\nif host_dex load;").unwrap();
+        let bit = u8::from(enabled);
+        let probe = format!(
+            r#"root=$1 stage=$2 nv_stage=$2/modules
+world_game="" android_jar="" kotlin_stdlib=""
+has_frame_tabs=0 has_local_calls=0
+has_image_sizes={bit} has_frames={bit} has_placement={bit}
+has_field_commands={bit} has_list_reveals={bit} has_native_views={bit}
+{host}
+compile_kotlin() {{ :; }}
+compile_host
+unzip -q "$stage/app-classes.jar" -d "$stage/archive"
+"#
+        );
+        let result = Command::new("/bin/sh")
+            .args(["-eu", "-c", &probe, "sh"])
+            .arg(crate::workspace().unwrap())
+            .arg(stage.path())
+            .status()
+            .unwrap();
+        assert!(result.success());
+        let classes = stage.path().join("archive/exact/android");
+        for name in &expected {
+            assert_eq!(
+                classes.join(format!("{name}.class")).try_exists().unwrap(),
+                enabled && conditional.contains(name),
+                "{name}, features enabled = {enabled}"
+            );
+        }
+        for name in keep {
+            assert!(classes.join(format!("{name}.class")).is_file(), "{name}");
+        }
+    }
 
     fs::remove_file(frame).unwrap();
     assert!(!omitted().contains("ExactFrameHost"));
@@ -725,8 +729,13 @@ fn seeded_kotlin_omissions_match_the_plain_hybrid_builder() {
     assert!(plain.contains("ImageBlurStubKt"));
     assert!(plain.contains("HitSlopStubKt"));
     assert!(plain.contains("PressFeedbackStubKt"));
+    assert!(plain.contains("KeyframesStubKt"));
+    assert!(plain.contains("HoverLookStubKt"));
     assert!(plain.contains("ContextPressStubKt"));
     assert!(plain.contains("ElementActionsStubKt"));
+    assert!(plain.contains("AccessSetsStubKt"));
+    assert!(plain.contains("ButtonValueStubKt"));
+    assert!(plain.contains("DescriptionStubKt"));
     assert!(!plain.contains("PlacementNative"));
     assert!(!plain.contains("PlacementStub"));
     for file in [field, list] {
@@ -873,290 +882,6 @@ fn android_images_keep_nested_paths_and_skip_private_files() {
 }
 
 #[test]
-fn seeded_source_selects_link_flags_independently() {
-    let dir = tempfile::tempdir().unwrap();
-    for (body, typography, scene, colours) in [
-        (r#"text "Hello""#, false, false, false),
-        (CARD, true, false, false),
-        (
-            r#"text:
-      text "Plain "
-      text "runs""#,
-            true,
-            false,
-            false,
-        ),
-        (TITLE, true, false, false),
-        (r#"text "Code" font-family="monospace""#, true, false, false),
-        (ROLE, false, false, true),
-        (r#"text "Scheme" color-scheme="dark""#, false, true, false),
-        (THEME, true, true, true),
-    ] {
-        let plan = hello_plan(dir.path(), body);
-        check_resource_plan(None, &plan).unwrap();
-        let features = Features::for_plan(&plan);
-        let map = features.jni_map();
-        assert!(!map.contains("Java_exact_android_images_ImageNative_report;"));
-        assert_eq!(
-            map.contains("Java_exact_android_DynamicPaletteNative_*;"),
-            colours
-        );
-        let flags = features.link_flags;
-        assert_eq!(
-            flags.contains(&"--cfg=exact_typography"),
-            typography,
-            "{body}"
-        );
-        assert_eq!(
-            flags.contains(&"--cfg=exact_scene_admission"),
-            scene,
-            "{body}"
-        );
-        assert_eq!(
-            flags.contains(&"--cfg=exact_no_scene_colours"),
-            !colours,
-            "{body}"
-        );
-        assert_eq!(flags.contains(&"--cfg=exact_canvas_images"), body == CARD);
-    }
-}
-
-#[test]
-fn decorations_select_the_encoder_and_drawing_paint_together() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = crate::workspace().unwrap().join(android::KOTLIN);
-    for (body, selected) in [
-        (r#"text "Price" text-decoration="line-through""#, true),
-        (
-            "text:\n      text \"Detail\" text-decoration=\"underline\"",
-            true,
-        ),
-        (r#"text "Price" line-height=24"#, false),
-        (r#"text "Price" text-decoration="none""#, false),
-        (r#"text "Price" user-select="text""#, false),
-        (PARAGRAPH, false),
-    ] {
-        let features = Features::for_plan(&hello_plan(dir.path(), body));
-        let sources = features.kotlin_sources(&root, dir.path()).unwrap();
-        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
-        assert_eq!(
-            features.link_flags.contains(&"--cfg=exact_text_decoration"),
-            selected,
-            "{body}"
-        );
-        assert_eq!(has("TextDecoration.kt"), selected, "{body}");
-        assert_eq!(has("TextDecorationStub.kt"), !selected, "{body}");
-        let selects = body.contains("user-select");
-        assert_eq!(
-            features
-                .link_flags
-                .contains(&"--cfg=exact_android_selection"),
-            selects,
-            "{body}"
-        );
-        assert_eq!(has("TextSelection.kt"), selects, "{body}");
-        assert_eq!(has("TextSelectionStub.kt"), !selects, "{body}");
-    }
-}
-
-#[test]
-fn set_scheme_selects_its_bridge_in_kotlin_and_rust() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = crate::workspace().unwrap().join(android::KOTLIN);
-    for (command, selected) in [("setScheme(\"dark\")", true), ("focus(\"name\")", false)] {
-        let plan = contract::compile(&format!(
-            "component App:\n  action go:\n    {command}\n  view:\n    button press=go:\n      text \"Go\"\n"
-        ))
-        .unwrap();
-        let features = Features::for_plan(&plan);
-        let sources = features.kotlin_sources(&root, dir.path()).unwrap();
-        let has = |name: &str| sources.contains(&root.join(name));
-        assert_eq!(has("scheme/AppScheme.kt"), selected);
-        assert_eq!(has("AppSchemeStub.kt"), !selected);
-        assert_eq!(features.jni_map().contains("SchemeNative_take;"), selected);
-    }
-}
-
-#[test]
-fn a_context_menu_selects_the_long_press_and_the_place_it_reports() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = crate::workspace().unwrap().join(android::KOTLIN);
-    for (event, selected) in [("contextmenu", true), ("press", false)] {
-        let plan = contract::compile(&format!(
-            "component App:\n  state n = 0\n  action go:\n    n = n + 1\n  view:\n    button `${{n}}` {event}=go\n"
-        ))
-        .unwrap();
-        let features = Features::for_plan(&plan);
-        let flag = features.link_flags.contains(&"--cfg=exact_context_events");
-        assert_eq!(flag, selected, "{event}");
-        let sources = features.kotlin_sources(&root, dir.path()).unwrap();
-        let has = |name: &str| sources.contains(&root.join(name));
-        assert_eq!(has("press/ContextPress.kt"), selected);
-        assert_eq!(has("ContextPressStub.kt"), !selected);
-        assert_eq!(has("gestures/TapPositions.kt"), selected);
-    }
-}
-
-#[test]
-fn a_button_that_names_its_titles_selects_their_layout() {
-    let dir = tempfile::tempdir().unwrap();
-    for (titles, selected) in [("", false), (r#" -exact-sizing-titles=["Hide"]"#, true)] {
-        let plan = hello_plan(dir.path(), &format!(r#"button "Show"{titles}"#));
-        let flags = Features::for_plan(&plan).link_flags;
-        assert_eq!(flags.contains(&"--cfg=exact_sizing_titles"), selected);
-    }
-}
-
-#[test]
-fn a_document_head_selects_the_scene_that_admits_it() {
-    let dir = tempfile::tempdir().unwrap();
-    for (body, selected) in [(r#"text "Cart""#, false), (r#"head title="Cart""#, true)] {
-        let flags = Features::for_plan(&hello_plan(dir.path(), body)).link_flags;
-        assert_eq!(flags.contains(&"--cfg=exact_scene_admission"), selected);
-    }
-}
-
-#[test]
-fn caret_selects_the_scope_and_cursor_but_only_a_role_needs_the_palette() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = crate::workspace().unwrap().join(android::KOTLIN);
-    for (style, caret, dynamic) in [
-        ("", false, false),
-        (r##" caret-color="#123456""##, true, false),
-        (r#" caret-color="AccentColor""#, true, true),
-    ] {
-        let body = format!(r#"input aria-label="Name"{style}"#);
-        let features = Features::for_plan(&hello_plan(dir.path(), &body));
-        let sources = features.kotlin_sources(&root, dir.path()).unwrap();
-        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
-        assert_eq!(has("fields/Caret.kt"), caret, "{body}");
-        assert_eq!(has("CaretStub.kt"), !caret, "{body}");
-        assert_eq!(has("colours/ExactDynamicPalette.kt"), dynamic, "{body}");
-        for flag in ["--cfg=exact_caret_color", "--cfg=exact_scene_admission"] {
-            assert_eq!(features.link_flags.contains(&flag), caret, "{body}");
-        }
-    }
-}
-
-#[test]
-fn a_link_selects_inline_geometry_only_inside_the_paragraph() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = crate::workspace().unwrap().join(android::KOTLIN);
-    for (indent, inline) in [(6, false), (8, true)] {
-        let body = format!("{PARAGRAPH}\n{:indent$}text \"Next\" href=\"/next\"", "");
-        let plan = hello_plan(dir.path(), &body);
-        let sources = Features::for_plan(&plan)
-            .kotlin_sources(&root, dir.path())
-            .unwrap();
-        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
-        assert!(has("Paragraph.kt"));
-        assert!(has("links/LinkRole.kt"));
-        assert!(!has("LinkRoleStub.kt"));
-        for name in ["InlineControls", "VirtualHitTest"] {
-            assert_eq!(has(&format!("{name}.kt")), inline, "{body}");
-            assert_eq!(has(&format!("{name}Stub.kt")), !inline, "{body}");
-        }
-    }
-}
-
-#[test]
-fn seeded_source_selects_kotlin_sources_by_plan() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = crate::workspace().unwrap().join(android::KOTLIN);
-    let scroll = r#"scroll height=72:
-      text "Row" height=144"#;
-    let list = r#"list listStyle="none":
-      for label in ["One", "Two"] key=label:
-        text label"#;
-    let overflow = r#"column height=72 overflow-y="auto":
-      text "Row" height=144"#;
-    let snap = r#"scroll height=72 scroll-snap-type="y mandatory":
-      text "Row" height=144 scroll-snap-align="start""#;
-    let rounded = r#"column border-radius=12 overflow="hidden":
-      text "Row""#;
-    let mixed = format!("{PARAGRAPH}\n      image \"assets/sample.png\" width=96 height=48");
-    for body in [
-        r#"text "Card""#,
-        r#"input aria-label="Name""#,
-        r#"textarea aria-label="Notes""#,
-        r#"textarea aria-label="Limited notes" maxlength=0"#,
-        r#"input aria-label="Code" maxlength=4"#,
-        CARD,
-        THEME,
-        TITLE,
-        ROLE,
-        PARAGRAPH,
-        rounded,
-        scroll,
-        list,
-        overflow,
-        snap,
-        &mixed,
-    ] {
-        let images = body == CARD || body == mixed;
-        let paragraphs = body == PARAGRAPH || body == mixed;
-        let colours = matches!(body, THEME | ROLE);
-        let named = matches!(body, THEME | TITLE);
-        let plan = hello_plan(dir.path(), body);
-        let sources = Features::for_plan(&plan)
-            .kotlin_sources(&root, dir.path())
-            .unwrap();
-        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
-        let input = body.starts_with("input ");
-        assert!(has("LinkRoleStub.kt"), "{body}");
-        assert!(!has("links/LinkRole.kt"), "{body}");
-        let limited = body.contains("maxlength=");
-        assert_eq!(has("FieldLength.kt"), limited);
-        assert_eq!(has("FieldLengthStub.kt"), !limited);
-        assert_eq!(has("InputEditText.kt"), input);
-        assert_eq!(has("InputEditTextStub.kt"), !input);
-        let scrollable = [scroll, list, overflow, snap].contains(&body);
-        for (name, selected) in [
-            ("TapPositions", false),
-            ("ScrollSnap", body == snap),
-            ("WheelScroll", scrollable),
-            ("SceneOverflow", scrollable),
-            ("RoundedClips", body == rounded),
-            ("VirtualHitTest", body == rounded),
-        ] {
-            assert_eq!(has(&format!("{name}.kt")), selected, "{name} for {body}");
-            assert_eq!(
-                has(&format!("{name}Stub.kt")),
-                !selected,
-                "{name} for {body}"
-            );
-        }
-        assert_eq!(has("Paragraph.kt"), paragraphs);
-        assert_eq!(has("ParagraphStub.kt"), !paragraphs);
-        for name in [
-            "ImageStore.kt",
-            "AppFiles.kt",
-            "AppImages.kt",
-            "ImageDiskCache.kt",
-            "ExactSymbolRenderer.kt",
-            "ImageResultsStub.kt",
-        ] {
-            assert_eq!(has(name), images, "{name}");
-        }
-        for name in ["ImageStoreStub.kt", "ExactSymbolStub.kt"] {
-            assert_eq!(has(name), !images, "{name}");
-        }
-        assert_eq!(has("ExactDynamicPalette.kt"), colours);
-        assert_eq!(has("ExactDynamicPaletteStub.kt"), !colours);
-        let generated = dir.path().join("WindowFont.kt");
-        assert_eq!(sources.contains(&generated), named);
-        assert_eq!(sources.contains(&root.join("WindowFont.kt")), !named);
-        if named {
-            let font = fs::read_to_string(generated).unwrap();
-            let samples = exact_core_link::material_sp(&plan).unwrap();
-            assert!(font.contains(&format!("intArrayOf({samples})")));
-        }
-        assert!(!has("ImageEvents.kt") && !has("ImageResults.kt"));
-        assert!(sources.iter().all(|p| p.is_file()));
-    }
-}
-
-#[test]
 fn seeded_source_and_relink_require_exact_nonempty_paths_at_staging() {
     use crate::hybrid_fixture::build_zip;
     let temp = tempfile::tempdir().unwrap();
@@ -1228,7 +953,7 @@ fn source_pack(app: &Path, pack: &Path) {
         ..HybridVerifyOptions::for_host_pack(Some(&plan))
     };
     let expected = resolve_expectations(&opts).unwrap();
-    link(&sdk, pack, &expected, &opts).unwrap();
+    link(&sdk, pack, &expected, &opts, &plan).unwrap();
     run(
         sdk.command(&sdk.zip)
             .current_dir(pack)
@@ -1318,152 +1043,61 @@ fn relinking_hello_requires_restage_when_the_minimum_changes() {
     assert!(stale_calls.is_empty(), "{stale_calls:?}");
 }
 
-#[test]
-fn each_box_feature_ships_only_its_own_reader() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = crate::workspace().unwrap().join(android::KOTLIN);
-    let solid = r#" border="1px solid red""#;
-    let dashed = r#" border="1px solid red" border-top-style="dashed""#;
-    let shadow = r#" box-shadow="0 1px 2px red""#;
-    let slop = r#" -exact-hit-slop="0 0 0 4px""#;
-    let features = [
-        ("geometry/HitSlop.kt", "HitSlopStub.kt"),
-        ("paint/BorderPattern.kt", "BorderPatternStub.kt"),
-        ("paint/BoxShadow.kt", "BoxShadowStub.kt"),
-        ("press/PressFeedback.kt", "PressFeedbackStub.kt"),
-        ("paint/ImageBlur.kt", "ImageBlurStub.kt"),
-    ];
-    for (style, selected) in [
-        ("", None),
-        (solid, None),
-        (slop, Some(0)),
-        (dashed, Some(1)),
-        (shadow, Some(2)),
-        (" -exact-press-opacity=0.5", Some(3)),
-        (
-            "\n      image \"assets/a.png\" filter=\"blur(4px)\"",
-            Some(4),
-        ),
-    ] {
-        let body = format!("button \"Add\"{style}");
-        let sources = Features::for_plan(&hello_plan(dir.path(), &body))
-            .kotlin_sources(&root, dir.path())
-            .unwrap();
-        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
-        for (i, (source, stub)) in features.into_iter().enumerate() {
-            assert_eq!(has(source), selected == Some(i), "{source}{style}");
-            assert_eq!(has(stub), selected != Some(i), "{stub}{style}");
-        }
+fn arabic_app(app: &Path) -> Plan {
+    fs::create_dir(app.join("strings")).unwrap();
+    for lang in ["en", "ar"] {
+        fs::write(app.join(format!("strings/{lang}.json")), r#"{"hi":"Hi"}"#).unwrap();
     }
+    hello_plan(app, r#"text "Hi""#)
 }
 
 #[test]
-fn only_aria_actions_ship_the_actions_of_an_element() {
-    let dir = tempfile::tempdir().unwrap();
-    let app = dir.path();
-    let root = crate::workspace().unwrap().join(android::KOTLIN);
-    for (actions, ships) in [("", false), (r#" aria-actions="reset""#, true)] {
-        let source = format!(
-            r#"component App:
-  state quantity = 2
-  action reset:
-    quantity = 2
-  view:
-    column:
-      text `${{quantity}} boxes`{actions}
-      button "Reset" id="reset" press=reset
-"#
-        );
-        write_contract(app, &source);
-        let plan = android::compile(app, Some(app), false).unwrap();
-        let sources = Features::for_plan(&plan)
-            .kotlin_sources(&root, app)
-            .unwrap();
-        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
-        assert_eq!(has("press/ElementActions.kt"), ships);
-        assert_eq!(has("ElementActionsStub.kt"), !ships);
+fn relink_accepts_an_arabic_table_without_providers() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path();
+    let plan = arabic_app(app);
+    assert!(rtl_locale(&plan));
+    let pack = crate::hybrid_fixture::build_zip(&[(HYBRID_PLAN, &plan.encode(), 0)], false);
+    fs::write(app.join("unsigned.apk"), pack).unwrap();
+    for pack in [None, Some(app)] {
+        android::compile(app, pack, true).unwrap();
     }
+    let config = app.join("app.json");
+    let json = fs::read_to_string(&config).unwrap();
+    fs::write(
+        config,
+        json.replacen('{', r#"{"orientation":"portrait","#, 1),
+    )
+    .unwrap();
+    let reason = android::compile(app, None, true).err().unwrap();
+    assert!(reason.contains("generated host providers"), "{reason}");
 }
 
 #[test]
-fn only_a_select_ships_its_menu() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = crate::workspace().unwrap().join(android::KOTLIN);
-    let select = r#"select aria-label="Size":
-      option "Small" value="s""#;
-    for (body, opens) in [(r#"text "Hello""#, false), (select, true)] {
-        let sources = Features::for_plan(&hello_plan(dir.path(), body))
-            .kotlin_sources(&root, dir.path())
-            .unwrap();
-        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
-        assert_eq!(has("SelectMenuStub.kt"), !opens);
-        assert_eq!(has("pickers/SelectMenu.kt"), opens);
-    }
-}
-
-#[test]
-fn only_a_field_selects_keyboard_motion() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = crate::workspace().unwrap().join(android::KOTLIN);
-    let drag = r#"scroll keyboardDismissMode="on-drag" height=200:
-      text "Hello""#;
-    let chat = r#"column:
-      scroll keyboardDismissMode="on-drag" height=200:
-        text "Hello"
-      input value="" aria-label="Name""#;
-    for (body, moves, scheme) in [
-        (r#"text "Hello""#, false, false),
-        (r#"text "Hello" color-scheme="dark""#, false, false),
-        (r#"input value="" aria-label="Name""#, true, false),
-        (drag, false, false),
-        (chat, true, false),
-        (
-            r#"textarea aria-label="Note" color-scheme="dark""#,
-            true,
-            true,
-        ),
-    ] {
-        let sources = Features::for_plan(&hello_plan(dir.path(), body))
-            .kotlin_sources(&root, dir.path())
-            .unwrap();
-        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
-        assert_eq!(has("KeyboardMotionStub.kt"), !moves);
-        assert_eq!(has("keyboard/KeyboardMotion.kt"), moves);
-        assert_eq!(has("KeyboardDismissalStub.kt"), body != chat);
-        assert_eq!(has("keyboard/KeyboardDismissal.kt"), body == chat);
-        assert_eq!(has("FieldSchemeStub.kt"), !scheme);
-        assert_eq!(has("fields/FieldScheme.kt"), scheme);
-    }
-}
-
-#[test]
-fn source_catalog_selects_the_clock_and_language_list() {
-    let root = crate::workspace().unwrap();
-    let src = root.join(android::KOTLIN);
-    let dir = tempfile::tempdir().unwrap();
-    let file = root.join("semantics/corpus/localized/texts.contract");
-    let app = "component App:\n  view:\n    text \"Hello\"\n";
-    for plan in [
-        contract::compile(app).unwrap(),
-        contract::compile_path_source(&file, app).unwrap(),
-    ] {
-        check_resource_plan(None, &plan).unwrap();
-        let features = Features::for_plan(&plan);
-        let sources = features.kotlin_sources(&src, dir.path()).unwrap();
-        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
-        let localized = plan.locale.is_some();
-        assert_eq!(
-            features.link_flags.contains(&"--cfg=exact_localized"),
-            localized
-        );
-        assert_eq!(
-            features.link_flags.contains(&"--cfg=exact_wall_clock"),
-            localized
-        );
-        assert_eq!(features.jni_map().contains("WallClockNative"), localized);
-        assert_eq!(has("clock/ExactWallClock.kt"), localized);
-        assert_eq!(has("ExactWallClockStub.kt"), !localized);
-        assert_eq!(has("clock/PreferredLanguages.kt"), localized);
-    }
-    assert!(compile_only_classes(&src).any(|name| name == "PreferredLanguagesStubKt"));
+#[ignore = "requires the Android SDK and aapt2"]
+fn relink_writes_the_arabic_layout_flag() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path();
+    let plan = arabic_app(app);
+    let opts = HybridVerifyOptions {
+        app_dir: Some(app.into()),
+        ..HybridVerifyOptions::for_host_pack(Some(&plan))
+    };
+    let sdk = Sdk::for_verification(None).unwrap();
+    link(
+        &sdk,
+        app,
+        &resolve_expectations(&opts).unwrap(),
+        &opts,
+        &plan,
+    )
+    .unwrap();
+    let tree = run(
+        sdk.command(&sdk.aapt2)
+            .args(["dump", "xmltree", "--file", "AndroidManifest.xml"])
+            .arg(app.join("unsigned.apk")),
+        "read linked manifest",
+    )
+    .unwrap();
+    rtl_tree(&tree).unwrap();
 }

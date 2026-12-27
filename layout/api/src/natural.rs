@@ -24,16 +24,16 @@ fn row_track_independent(track: &GridTrackSize, calc: &CalcTable) -> bool {
 #[inline(always)]
 fn automatic_height(s: &BoxStyle, calc: &CalcTable, allow_fixed_min: bool) -> bool {
     s.aspect_ratio.is_none()
-        && s.size[1] == LengthValue::Auto
+        && s.size[1].is_auto()
         && (min_block_is_zero_or_unresolved(s, calc)
             || (allow_fixed_min
                 && matches!(resolve_minimum(s.min_size[1], None, calc), Ok(Some(v)) if v >= LayoutUnit::ZERO)))
-        && s.max_size[1] == LengthValue::Auto
+        && s.max_size[1].is_auto()
 }
 
 #[inline]
 fn length_reads_block(l: LengthValue, calc: &CalcTable) -> bool {
-    l != LengthValue::Auto && !l.is_nonneg_finite_px() && (l.reads_basis(calc) || l.is_stretch())
+    !l.is_auto() && !l.is_nonneg_finite_px() && (l.reads_basis(calc) || l.is_stretch())
 }
 
 fn track_reads_block(track: &GridTrackSize, calc: &CalcTable) -> bool {
@@ -78,7 +78,7 @@ pub fn fills_column(s: &BoxStyle, calc: &CalcTable) -> bool {
 /// Whether the only item of a column that is as tall as its content (`keeps_item_full`) has the
 /// same height from its `height: 100%` as without it, and nothing else of it reads the column's.
 pub fn is_full_height(s: &BoxStyle) -> bool {
-    let given = |v: &LengthValue| *v == LengthValue::Auto || v.is_nonneg_finite_px();
+    let given = |v: &LengthValue| v.is_auto() || v.is_nonneg_finite_px();
     let no_edges = s.padding[0].is_zero_px()
         && s.padding[2].is_zero_px()
         && [s.border.top, s.border.bottom] == [LayoutUnit::ZERO; 2];
@@ -98,7 +98,7 @@ pub fn is_full_height(s: &BoxStyle) -> bool {
 /// Whether nothing makes the column `s` taller than its content: one that grows in its own
 /// column can be.
 pub fn keeps_item_full(s: &BoxStyle) -> bool {
-    s.flex_grow == 0. && (s.min_size[1] == LengthValue::Auto || s.min_size[1].is_zero_px())
+    s.flex_grow == 0. && (s.min_size[1].is_auto() || s.min_size[1].is_zero_px())
 }
 
 /// Whether `s`'s own block-axis properties read its parent's block percentage/calc basis,
@@ -226,10 +226,10 @@ pub(crate) fn style_natural_ok(s: &BoxStyle, calc: &CalcTable, deps: &SubtreeDep
         && s.writing.mode == WritingMode::HorizontalTb
         && matches!(s.leaf_sizing, LeafSizing::Intrinsic | LeafSizing::BlockText)
         && !s.uses_ratio()
-        && (s.size[1] == LengthValue::Auto || s.size[1].is_nonneg_finite_px())
-        && (s.min_size[1] == LengthValue::Auto || s.min_size[1].is_nonneg_finite_px())
-        && (s.max_size[1] == LengthValue::Auto || s.max_size[1].is_nonneg_finite_px())
-        && (s.flex_basis == LengthValue::Auto || s.flex_basis.is_nonneg_finite_px())
+        && (s.size[1].is_auto() || s.size[1].is_nonneg_finite_px())
+        && (s.min_size[1].is_auto() || s.min_size[1].is_nonneg_finite_px())
+        && (s.max_size[1].is_auto() || s.max_size[1].is_nonneg_finite_px())
+        && (s.flex_basis.is_auto() || s.flex_basis.is_nonneg_finite_px())
         && s.flex_item_keywords == FlexItemKeywords::default()
         && !s.has_gutter()
         && s.block.is_none()
@@ -240,9 +240,9 @@ pub(crate) fn style_natural_ok(s: &BoxStyle, calc: &CalcTable, deps: &SubtreeDep
 
 fn descendant_auto_height(s: &BoxStyle) -> bool {
     s.aspect_ratio.is_none()
-        && s.size[1] == LengthValue::Auto
-        && (s.min_size[1] == LengthValue::Auto || s.min_size[1].is_nonneg_finite_px())
-        && (s.max_size[1] == LengthValue::Auto || s.max_size[1].is_nonneg_finite_px())
+        && s.size[1].is_auto()
+        && (s.min_size[1].is_auto() || s.min_size[1].is_nonneg_finite_px())
+        && (s.max_size[1].is_auto() || s.max_size[1].is_nonneg_finite_px())
 }
 
 #[inline(always)]
@@ -259,7 +259,7 @@ fn reusable(
     let allow_min = matches!(parent, Parent::Grid(_)) && s.display != Display::Grid;
     let root_ok = if allow_own_bounds {
         s.aspect_ratio.is_none()
-            && s.size[1] == LengthValue::Auto
+            && s.size[1].is_auto()
             && !s.has_intrinsic_bounds(1)
             && tree.deps(node).nan_lengths == 0
             && !s.gap[1].reads_basis(calc)
@@ -419,7 +419,7 @@ fn natural_box(
             return false;
         }
         let col_px_basis = col_flex && cs.flex_basis.is_nonneg_finite_px();
-        if col_flex && cs.flex_basis != LengthValue::Auto && !col_px_basis {
+        if col_flex && !cs.flex_basis.is_auto() && !col_px_basis {
             return false;
         }
         let fixed_block_isolated = !cs.uses_ratio()
@@ -440,15 +440,15 @@ fn natural_box(
             tree.leaf_source(c).flatten().is_some_and(|src| {
                 !own_reads_block_basis(cs, col_flex, calc)
                     && !cs.uses_ratio()
-                    && (cs.size[1] == LengthValue::Auto
+                    && (cs.size[1].is_auto()
                         || matches!(resolve_length(cs.size[1], None, calc), Ok(Some(v)) if v >= LayoutUnit::ZERO))
-                    && (cs.min_size[1] == LengthValue::Auto
+                    && (cs.min_size[1].is_auto()
                         || if wide {
                             cs.min_size[1].is_nonneg_finite_px()
                         } else {
                             cs.min_size[1].is_zero_px()
                         })
-                    && (cs.max_size[1] == LengthValue::Auto
+                    && (cs.max_size[1].is_auto()
                         || (wide && cs.max_size[1].is_nonneg_finite_px()))
                     && (src.natural_block_is_final()
                         || cs.leaf_sizing.is_replaced() && cs.has_given_sizes())
@@ -462,12 +462,12 @@ fn natural_box(
                 && matches!(cs.display, Display::Block | Display::Flex | Display::Grid)
                 && (!cs.uses_ratio()
                     || (col_flex
-                        && cs.size[0] != LengthValue::Auto
-                        && cs.size[1] == LengthValue::Auto
+                        && !cs.size[0].is_auto()
+                        && cs.size[1].is_auto()
                         && min_block_is_zero_or_unresolved(cs, calc)))
         } else if fixed_block_isolated {
             true
-        } else if cs.size[1] == LengthValue::Auto && tree.hints(c).unproven_natural_height == 0 {
+        } else if cs.size[1].is_auto() && tree.hints(c).unproven_natural_height == 0 {
             true
         } else if !if wide {
             descendant_auto_height(cs)
@@ -570,7 +570,7 @@ fn finds_breaking_column(
         return true;
     }
     *left -= 1;
-    capped |= info.style.max_size[1] != LengthValue::Auto;
+    capped |= !info.style.max_size[1].is_auto();
     let mut kids = info.children.iter();
     kids.any(|&ch| in_flow(tree.style(ch)) && finds_breaking_column(tree, ch, left, capped))
 }
@@ -626,9 +626,10 @@ pub fn breaks_at_content_height(
     tree.hints(node).intrinsic_depends_on_block != 0 && arena.known(tree, node, 7, find)
 }
 
-/// Whether the height of `node`, once definite, can widen a box with a ratio in it. Rows, grids
-/// and columns pass their height on, a column only to its rows and grids. A block passes on none.
-/// With `laid_out`, in the layout of `node`, where a grid's width can be given. `arena` keeps the
+/// Whether the height of `node`, once definite, can widen a box with a ratio in it, or give a grid
+/// more rows and so fewer columns. Rows, grids and columns pass their height on, a column only to
+/// its rows and grids and to an item whose own height reads it. A block passes on none. With
+/// `laid_out`, in the layout of `node`, where a grid's width can be given. `arena` keeps the
 /// answers.
 pub fn stretches_a_ratio(
     tree: &dyn LayoutTree,
@@ -647,7 +648,7 @@ pub fn stretches_a_ratio(
     // the content width of `node` at its height.
     if laid_out
         && s.display == Display::Grid
-        && s.size[0] != LengthValue::Auto
+        && !s.size[0].is_auto()
         && !s.uses_intrinsic_keyword(0)
         && !s.has_intrinsic_bounds(0)
     {
@@ -656,29 +657,76 @@ pub fn stretches_a_ratio(
             return false;
         }
     }
+    // As many rows as fill a height stand above each other in fewer columns.
+    if !flex && s.grid_container.auto_repeat[1].is_some() {
+        return true;
+    }
     let column = flex && s.flex_direction.is_column();
     // An item keeps a width of its own, unless its flex basis or a minimum that follows its ratio
-    // gives it another. A percentage gives none while the content width of `node` is found.
+    // gives it another. A percentage or `stretch` gives none while the content width of `node` is
+    // found.
     let keeps_width = |cs: &BoxStyle| {
-        cs.size[0] != LengthValue::Auto
+        !cs.size[0].is_auto()
             && !cs.size[0].reads_basis(tree.calc_table())
             && !cs.uses_intrinsic_keyword(0)
+            && !cs.uses_stretch(0)
             && !(flex
-                && (cs.flex_basis != LengthValue::Auto
+                && (!cs.flex_basis.is_auto()
                     || cs.flex_shrink != 0. && cs.automatic_content_minimum(0)))
     };
     let widens = |&child: &NodeKey| {
         let cs = tree.style(child);
         let ratio = || cs.aspect_ratio.is_some() || cs.leaf_sizing.is_replaced();
+        let reads = || own_reads_block_basis(cs, column, tree.calc_table());
         in_flow(cs)
             && cs.display != Display::None
-            && (cs.size[1] == LengthValue::Auto
-                || own_reads_block_basis(cs, column, tree.calc_table()))
-            && (!column && ratio() && !keeps_width(cs)
+            && (cs.size[1].is_auto() || reads())
+            && (ratio() && !keeps_width(cs) && (!column || reads())
                 || stretches_a_ratio(tree, arena, child, false))
     };
     let find = || info.children.iter().any(widens);
     arena.known(tree, node, 8, find)
+}
+
+/// Whether a box of these styles is of a kind whose layout is known to stay at a height that is
+/// given once it is laid out, but for what [`stretches_a_ratio`] and [`breaks_at_content_height`]
+/// look for and for lengths that read that height. Every other
+/// kind counts as one that can change.
+fn stays_at_its_height(s: &BoxStyle) -> bool {
+    use Display::*;
+    let kind = match s.display {
+        None | Block | InlineBlock | Flex | InlineFlex => true,
+        Grid | InlineGrid | GridLanes | InlineGridLanes => {
+            s.grid_container.auto_repeat[1].is_none()
+        }
+        _ => false,
+    };
+    kind && s.writing.mode == WritingMode::HorizontalTb
+        && s.block.is_none()
+        && s.float == FloatSide::None
+        && s.position != Position::Fixed
+        && !s.uses_intrinsic_keyword(1)
+        && !s.uses_stretch(1)
+        && s.flex_item_keywords == FlexItemKeywords::default()
+        && !matches!(s.leaf_sizing, LeafSizing::Block { .. })
+}
+
+/// Whether the general solver may lay out `node`, or a box in it, in another way once its content
+/// height is definite, for a reason that [`stands_at_content_height`] does not look for: `node` is
+/// or holds a box that can change ([`stays_at_its_height`]), or a text with properties of its own.
+/// `style_natural_ok` allows none of these.
+pub(crate) fn may_change_at_content_height(
+    tree: &dyn LayoutTree,
+    arena: &FragmentArena,
+    node: NodeKey,
+) -> bool {
+    let find = || {
+        !stays_at_its_height(tree.style(node))
+            || tree.text_style(node).properties.is_some()
+            || (tree.children(node).iter())
+                .any(|&child| may_change_at_content_height(tree, arena, child))
+    };
+    tree.hints(node).unproven_natural_height != 0 && arena.known(tree, node, 9, find)
 }
 
 /// Whether the content of `node`, laid out at its content height, is the same once that height
@@ -696,22 +744,77 @@ pub fn stands_at_content_height(
             && !breaks_at_content_height(tree, arena, node)
 }
 
+/// Whether the content width of `node` is the same whatever height it is given.
+pub(crate) fn keeps_content_width(
+    tree: &dyn LayoutTree,
+    arena: &FragmentArena,
+    node: NodeKey,
+) -> bool {
+    tree.hints(node).intrinsic_depends_on_block == 0
+        || !may_read_basis(tree, node, 1)
+            && !stretches_a_ratio(tree, arena, node, false)
+            && !holds_wrapping_column(tree, arena, node)
+            && !may_change_at_content_height(tree, arena, node)
+        || passes_on_no_height(tree, arena, node)
+}
+
+/// Whether no item of the column `node` is given a height, or a basis for one, by the column's
+/// own while its content width is found: that width is the widest item's, each at the height it
+/// has by itself (CSS Flexbox 1 §9.9.2), before the column grows or shrinks any.
+fn passes_on_no_height(tree: &dyn LayoutTree, arena: &FragmentArena, node: NodeKey) -> bool {
+    let info = tree.node_info(node);
+    let s = info.style;
+    let plain = |s: &BoxStyle| s.writing == Writing::default() && s.block.is_none();
+    let reads_none = |&item: &NodeKey| {
+        let style = tree.style(item);
+        let kind = matches!(
+            style.display,
+            Display::Block | Display::Flex | Display::Grid
+        );
+        !in_flow(style)
+            || style.display == Display::None
+            || kind && plain(style) && !own_reads_block_basis(style, true, tree.calc_table())
+    };
+    s.display == Display::Flex
+        && s.flex_direction.is_column()
+        && s.flex_wrap == FlexWrap::Nowrap
+        && s.aspect_ratio.is_none()
+        && plain(s)
+        && arena.known(tree, node, 10, || info.children.iter().all(reads_none))
+}
+
 /// Whether an item can be shorter in its layout than while its content width is found, which
 /// counts percentages as nothing. A minimum of its own can widen it. As in Chromium, an item
-/// whose own width is a percentage also counts where a box inside that gets less than its
-/// content width, by a percentage or a flex basis, can make another taller. A margin of a negative
-/// percentage takes from the height too.
+/// whose own width or maximum width is a percentage also counts where a box inside that gets less
+/// than its content width, by a percentage or a flex basis, or grows from a width of its own, can
+/// make another taller, or itself by a percentage padding. So does every item that is lower by a
+/// ratio where it gets less than its content width. A margin of a negative percentage takes from
+/// the height too.
 pub fn percentages_shorten_items(tree: &dyn LayoutTree, items: &[NodeKey]) -> bool {
-    /// `found`: a box that can get less than its content width, and one whose height follows.
+    /// `found`: a box that can get less than its content width or grow, and one whose height follows.
     fn squeezes(tree: &dyn LayoutTree, kids: &[NodeKey], found: &mut [bool; 2]) -> bool {
+        let calc = tree.calc_table();
         kids.iter().any(|&ch| {
             let info = tree.node_info(ch);
             let s = info.style;
             let plain = matches!(s.display, Display::Block | Display::Flex | Display::None);
-            found[0] |= s.flex_basis != LengthValue::Auto || info_may_read_basis(&info, 0);
+            found[0] |= !s.flex_basis.is_auto() || info_may_read_basis(&info, 0);
+            found[0] |= s.flex_grow > 0. && !s.size[0].is_auto();
             found[1] |= info.has_leaf || info.has_text || !plain || s.flex_wrap != FlexWrap::Nowrap;
+            let edges = [s.padding[0], s.padding[2], s.margin[0], s.margin[2]];
+            found[1] |= edges.iter().any(|edge| edge.reads_basis(calc));
             *found == [true; 2] || squeezes(tree, info.children, found)
         })
+    }
+    /// Whether `node` is or holds an image or a box with a ratio.
+    fn holds_a_ratio(tree: &dyn LayoutTree, node: NodeKey) -> bool {
+        let info = tree.node_info(node);
+        let s = info.style;
+        let mut kids = info.children.iter();
+        s.display != Display::None
+            && (s.aspect_ratio.is_some()
+                || s.leaf_sizing.is_replaced()
+                || kids.any(|&ch| holds_a_ratio(tree, ch)))
     }
     let calc = tree.calc_table();
     items.len() > 1
@@ -724,9 +827,11 @@ pub fn percentages_shorten_items(tree: &dyn LayoutTree, items: &[NodeKey]) -> bo
             };
             s.margin.iter().any(shortens)
                 || s.min_size[0].reads_basis(calc)
-                // A text that shrinks to its box is lower in a narrower one.
-                || info.has_leaf && s.max_size[0].reads_basis(calc)
-                || s.size[0].reads_basis(calc)
+                // The hint includes every ratio, and every image but one with a width in pixels.
+                || (info.hints.intrinsic_depends_on_block != 0 || info_may_read_basis(&info, 0))
+                    && holds_a_ratio(tree, item)
+                // A text that shrinks to its box is lower at a smaller width.
+                || (s.size[0].reads_basis(calc) || s.max_size[0].reads_basis(calc))
                     && (info.has_leaf || squeezes(tree, info.children, &mut [false; 2]))
         })
 }

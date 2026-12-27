@@ -337,16 +337,16 @@ fn seeded_canvas_field_events_follow_the_current_edit() {
         ..field
     };
     for action in [
-        Action::Editor(stale, 1, true),
+        Action::Editor(stale, 1, true, None),
         Action::FieldKey(field, "wrong".into()),
-        Action::Editor(field, 2, true),
-        Action::Editor(field, 2, true),
-        Action::Editor(field, 1, true),
-        Action::Editor(field, 1, false),
+        Action::Editor(field, 2, true, None),
+        Action::Editor(field, 2, true, None),
+        Action::Editor(field, 1, true, None),
+        Action::Editor(field, 1, false, None),
         Action::FieldKey(field, "A".into()),
         Action::Hover(button, true),
         Action::Hover(button, false),
-        Action::Editor(field, 2, false),
+        Action::Editor(field, 2, false, None),
         Action::FieldKey(field, "late".into()),
     ] {
         edit.apply(&mut engine, &display, action).unwrap();
@@ -567,7 +567,7 @@ fn seeded_canvas_reports_the_displayed_image_and_reflows_once() {
     let mut cache = raster::Cache::new(inputs, mpsc::channel().0);
     for frame in 0..2 {
         let surface = app.surface();
-        let rows = &surface.media.unwrap().0;
+        let rows = &surface.media.unwrap().images;
         let (photos, sizes) = cache.resolve(app.provider(), &app.scene, rows, 16.);
         assert!(photos.contains_key(&logo));
         assert_eq!((sizes[0].width, sizes[0].height), (320., 120.));

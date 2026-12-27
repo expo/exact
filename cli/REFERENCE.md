@@ -66,7 +66,7 @@ Verbs:
   symbolicate      Resolve a release fault record offline against a sidecar symbol archive.
   migrate          Inspect an Exact 2 project or migrate one Contract file.
   feedback         Capture, audit, stage, and submit Authoring Diaries v2 feedback.
-  module           Manage app-owned native modules.
+  module           Manage app-owned modules.
 
 Hosts: web, ios, macos, android, linux, windows, watchos, tvos. Each verb's help names the hosts it runs on.
 
@@ -1010,7 +1010,7 @@ Arguments:
   --trust-root <path>  optional. Root trust file or enrolled directory for read-only --releases verification.
 Flags:
   --check      Report the qualified pin without changing app.json.
-  --releases   Verify and list qualified releases from the signed release catalog (read-only; requires --check).
+  --releases   With --check, verify and list the releases of the signed catalog.
   --all-pages  Walk hash-chained catalog history pages back to sequence 1 (requires --releases).
 Global flags: --json, --strict, --help.
 Side effects: writes-files.
@@ -1299,23 +1299,23 @@ Its result, when it passes:
 ### `module`
 
 ```text
-exact module: Manage app-owned native modules.
+exact module: Manage app-owned modules.
 
 Usage: exact module <action> <name> [--receipt <string>] [--app <string>]
 
-`exact module new barcode` writes modules/barcode and adds it to app.json.
-`exact module install NAME` adds Apple camera, contacts, reminders, scanner or
-speech, Apple/Android storage, web camera or maps, Windows global-shortcuts or
-screen-capture, Mac/Windows desktop-window, audio or midi on standalone iOS,
-Android, web, or speech-synthesis on those and macOS.
-`exact module inspect ios` lists members and grants.
---receipt FILE saves a push candidate.
+`new NAME` creates modules/NAME and updates app.json.
+`install NAME` adds Apple camera, contacts, reminders, scanner or speech,
+Apple/Android storage, Android documents, web camera, maps or reading-text,
+Windows global-shortcuts or screen-capture, Linux process, Mac/Windows
+desktop-window or window-capture, Android/web microphone, audio or midi
+there and on standalone iOS, or speech-synthesis also on macOS.
+`inspect ios` lists members and grants.
 
 Hosts: none; it takes no host.
 Target: <action>, required. Use new, install or inspect.
 Arguments:
   <name>  required. Module name, or ios, android, macos or web for inspect.
-  --receipt <string>  optional. Write the candidate to a new file.
+  --receipt <string>  optional. New file for inspect's push candidate.
   --app <string>  optional. The app directory.
 Global flags: --json, --strict, --help.
 Side effects: writes-files.
@@ -1432,7 +1432,7 @@ Target: <path>, optional. Contract file or app folder (default app.contract).
 Arguments:
   --sdk <string>  optional. iOS SDK for dataActor.
   --profile <string>  optional. Distribution profile for dataActor.
-  --host-pack <string>  optional. Host pack for dataActor.
+  --host-pack <string>  optional. Host pack that has to hold the app.
   --stdin-as <string>  optional. Virtual path for relative imports.
 Flags:
   --release             Check dataActor release eligibility.
@@ -3454,10 +3454,17 @@ Its result, when it passes:
     },
     "presentation": {
       "additionalProperties": false,
-      "description": "Grouped row or header layout, its presenter and the first incompatible declaration.",
+      "description": "Grouped row, header or list layout, its presenter and the first incompatible declaration.",
       "properties": {
         "accessibility_size": {
           "type": "boolean"
+        },
+        "disclosure": {
+          "enum": [
+            "automatic",
+            "authored",
+            "none"
+          ]
         },
         "incompatible": {
           "additionalProperties": false,
@@ -3490,6 +3497,9 @@ Its result, when it passes:
           "enum": [
             "value-row",
             "navigation-bar",
+            "inset-grouped compact",
+            "grouped compact",
+            "plain readable",
             "custom"
           ]
         },
@@ -4888,12 +4898,14 @@ Its result, when it passes:
 ```text
 exact test: Run Contract tests in fresh sessions.
 
-Usage: exact test [host] [file]...
+Usage: exact test [host] [file]... [--target <string>]...
 
 Reports failures, replies and checkpoints.
 
 Hosts: web; optional (with none, runs hostless).
 Target: <file>, optional. Test or component files or folders (default app.test.contract).
+Arguments:
+  --target <string>  optional. Run as ios, macos, tvos, android, web, linux or windows. Repeatable.
 Global flags: --json, --strict, --help.
 Side effects: writes-files, spawns.
 Progress: none. Cancellation: instant.
@@ -4952,6 +4964,10 @@ Its result, when it passes:
             "type": "array"
           },
           "name": {
+            "type": "string"
+          },
+          "platform": {
+            "description": "The platform that --target names.",
             "type": "string"
           },
           "unknown": {
@@ -5257,7 +5273,7 @@ For play or app-store use --release, --store-input, --expect and a fresh --out.
 --plan checks offline without signing and exits zero even if blocked.
 Linux emits a portable GTK 4 app. --release adds an unsigned x86-64 .deb
 with --version. Windows emits an x64 folder. --release adds a zip of it.
-Xcode links Swift modules. For IPA or APK use --profile app-drop.
+Xcode links Swift modules. Share IPA or APK: --profile app-drop.
 
 Hosts: web, ios, android, macos, windows, linux; optional (with none, builds for the web).
 Target: none.

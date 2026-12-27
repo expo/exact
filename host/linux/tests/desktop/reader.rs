@@ -46,7 +46,7 @@ fn seeded_a_window_opens_with_the_documents_and_pages_it_can_show() {
     for (handlers, files) in [
         (r#""/note.html" sandbox="" load=loaded"#.to_owned(), 1),
         (
-            r#""/note.html" sandbox="allow-scripts" message=received"#.into(),
+            r#""/note.html" sandbox="allow-scripts" message=received close=loaded"#.into(),
             1,
         ),
         (format!(r#""{data}" sandbox="""#), 0),
@@ -60,6 +60,10 @@ fn seeded_a_window_opens_with_the_documents_and_pages_it_can_show() {
         ),
         (
             r#""https://example.invalid/" sandbox="allow-scripts allow-same-origin""#.into(),
+            0,
+        ),
+        (
+            r#""https://example.invalid/" sandbox="allow-popups allow-forms""#.into(),
             0,
         ),
     ] {
@@ -100,10 +104,14 @@ fn seeded_a_window_refuses_a_page_it_cannot_show() {
         refused(&frame(src, ""), "local HTML");
     }
     let web = "https://example.invalid/";
-    refused(&frame(web, "allow-popups"), "with a web page needs");
+    refused(&frame(web, "allow-modals"), "with a web page needs");
     // Without an id, two apps would share the cookies that their pages keep.
     refused(&frame(web, "allow-same-origin"), "set app.id");
-    for handler in ["message=received", "navigate=moved"] {
+    refused(
+        &check(r#""note.html" sandbox="" close=moved"#),
+        "sandbox=\"\"",
+    );
+    for handler in ["message=received", "close=moved", "navigate=moved"] {
         let plan = check(&format!(r#""{web}" sandbox="allow-scripts" {handler}"#));
         refused(&plan, handler.split('=').next().unwrap());
     }

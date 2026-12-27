@@ -33,6 +33,7 @@ mod section;
 #[cfg(exact_list_selection)]
 mod selection;
 mod tall;
+mod visible;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Child {
@@ -55,7 +56,7 @@ struct RowFacts {
 pub(crate) struct List {
     site: Rc<SoleSite>,
     options: Options,
-    following_top: Option<f64>,
+    section_space: Option<crate::lists::cells::SectionSpace>,
     #[cfg(all(target_os = "ios", exact_list_selection))]
     editing: bool,
     #[cfg(not(exact_core_product))]
@@ -109,7 +110,7 @@ pub(crate) struct List {
     remeasure: bool,
     mounts: Rc<generations::Mounts>,
     /// Pending native reorder drop for scroll-anchor preservation (`LLP 1215.004`).
-    pending_reorder_drop: Option<(String, Option<String>)>,
+    pending_reorder_drop: Option<BTreeSet<String>>,
     /// An opening edge can cover consecutive clip movements before any velocity is known.
     opening_reserve: Option<u8>,
     /// Discontinuous jumps use a smaller buffer until movement resumes (LLP 1250.001 D4).
@@ -407,6 +408,7 @@ pub(super) fn select(
     link
 }
 const FNS: rows::Fns = rows::Fns {
+    around: false,
     whole: |program, p, region, scope, previous, writes, live| {
         let site = SoleSite::root(region);
         let (nodes, list) = List::new(
@@ -427,7 +429,7 @@ const FNS: rows::Fns = rows::Fns {
             list(stored).stage(program, p, turn, parent, scope, changed, previous, writes)?;
         Ok(Some(Box::new(patch)))
     },
-    install: |stored, patch, live| {
+    install: |stored, patch, live, _| {
         (*patch.downcast::<Patch>().expect("window patch")).install(list_mut(stored), live);
     },
     staged: |patch| patch.downcast_ref::<Patch>().map(|p| &p.live),
@@ -534,7 +536,7 @@ impl List {
         let index = SizeIndex::new(options.estimate).map_err(corrupt)?;
         let placement = placement::Placement::new(&options);
         let mut list = List {
-            following_top: crate::lists::cells::section_top(program.program, parent),
+            section_space: crate::lists::cells::section_spacing(program.program, parent),
             site,
             options,
             #[cfg(all(target_os = "ios", exact_list_selection))]
@@ -933,9 +935,14 @@ impl List {
                     || front && (program.positions || !self.measured_reads.rows.is_empty())
                 {
                     self.invalidate(&mut index).map_err(corrupt)?;
-                } else if count > 0 && self.changed_opening(old_start, new_start) {
-                    self.invalidate_row(&mut index, &self.row(new_start).identity)
-                        .map_err(corrupt)?;
+                } else if count > 0 {
+                    for at in [0, count - 1] {
+                        if self.changed_edge((old_start + at, old_len), (new_start + at, found.len))
+                        {
+                            self.invalidate_row(&mut index, &self.row(new_start + at).identity)
+                                .map_err(corrupt)?;
+                        }
+                    }
                 }
                 if let (Some(anchor), Some((port, ..))) = (anchor, self.port) {
                     let resolve = |i: usize| (count > 0).then(|| new_start + (i - old_start));
@@ -1020,7 +1027,7 @@ impl List {
         } else if !summary.survived_measured.is_empty() {
             for (old_idx, new_idx) in summary.survived_measured {
                 let old = self.row(old_idx);
-                if self.changed_opening(old_idx, new_idx)
+                if self.changed_edge((old_idx, old_len), (new_idx, items.len()))
                     || !exact_core_eval::equivalent(&old.item, &items[new_idx].item)
                 {
                     self.invalidate_row(&mut index, &old.identity)
@@ -1032,9 +1039,12 @@ impl List {
             }
         }
         if let (Some(anchor), Some((port, ..))) = (anchor, self.port) {
-            let moved = self.pending_reorder_drop.take().is_some_and(|(source, _)| {
-                (0..old_len).position(|i| self.row(i).identity == source)
-                    != items.iter().position(|r| r.identity == source)
+            let moved = self.pending_reorder_drop.take().is_some_and(|mut rows| {
+                let left = (0..old_len).any(|i| {
+                    let key = &self.row(i).identity;
+                    rows.remove(key) && index.position(key) != Some(i)
+                });
+                left || rows.iter().any(|key| index.position(key).is_some())
             });
             if moved {
                 self.placement.shown = None;
@@ -1231,7 +1241,7 @@ impl List {
                         (self.compare_unchanged && !self.fresh.is_empty()).then(|| self.row(b))
                     });
                     a != b && program.positions
-                        || self.changed_opening(a, b)
+                        || self.changed_edge((a, old.len()), (b, self.len()))
                         || incoming.is_some_and(|row| {
                             #[cfg(debug_assertions)]
                             {

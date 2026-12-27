@@ -103,7 +103,7 @@ To supply a separate web implementation, export `implementation()` from `modules
 
 To receive each choice, bind `change=receive` to an `input type="file"` and declare `action receive(files: Picked[])`. The picker clears after each choice so a person can choose the same file twice. The browser then says that no file is chosen. Show the file name in the app.
 
-For a file drop, bind `drop=receive` to the target and declare `action receive(e: DragEvent)`. The browser passes the dropped files to `pickFiles` as an array of `File` objects. Return one picked record per file in order. The action receives each record’s `path` in `e.files`. If the action takes no event, it needs no picker. Text drops keep their browser behavior.
+For a file drop, bind `drop=receive` to the target and declare `action receive(e: DragEvent)`. The browser passes the dropped files to `pickFiles` as an array of `File` objects. Return one picked record per file in order. The action receives these records in `e.files`, as `change` does from a file input. If the action takes no event, or `dropAccept` names only `text/plain` or `text/uri-list`, it needs no picker.
 
 For pasted files and pictures, bind `paste=pasted` to a `textarea`, a text `input` or an element with `tabindex`, and declare `action pasted(e: ClipboardEvent)`. The files go to `pickFiles` as dropped files do, and their paths arrive in `e.files`. An action that reads only `e.text` or `e.html` needs no picker.
 
@@ -114,6 +114,38 @@ Set `fn.pure = true` on a source method only if it computes its result from its 
 Methods take positional arguments and may return promises. Contract checks the reply shape. An ordinary read may also return a `ReadableStream` of replies. Its reader stays live until the stream ends, the request changes, its gate closes or the page retires. Implement `cancel()` to release the underlying connection. `current(read)` stays true while refreshing the same arguments, including changes to trailing `with` values.
 
 A committed reply can feed a new read, even when the two reads change roles after navigation. Exact checks each key again before dispatch. Include the team or grant in the request key and check `current(read)` and the grant in the reply before using private data. Keep each chain of requests finite. A cycle through pending flags, page gates or derives still fails the order check. See [the stream and file tests](tests/app-data-browser.test.mjs).
+
+### Read how a share ended
+
+Send `share` to a mutation of a string when the app has something to do afterwards. It takes the same arguments as the command, by name.
+
+```contract
+type Page = { canShare: bool }
+component App:
+  state link = "https://example.com/word"
+  resource page = exactPage() as shape Page
+  mutation outcome as shape string
+  action send:
+    send outcome = share(title="Word of the day", url=link)
+  view:
+    column:
+      if page.canShare:
+        button "Share" press=send disabled=pending(outcome)
+      if failed(outcome):
+        text "The link was not shared."
+      elif (outcome ?? "") == "cancelled":
+        text "You closed the share sheet."
+```
+
+| Answer | Meaning |
+| --- | --- |
+| `"handoff"` | The browser gave the data to an app that the person picked. It does not say whether that app sent it. |
+| `"cancelled"` | The browser said that the person closed the sheet. |
+| `failed(outcome)` | The browser has no share sheet, refused the address or the data, or did not say why the share ended. A share sent outside a press fails too. |
+
+A browser reports a closed sheet and some of its own failures as the same [`AbortError`](https://www.w3.org/TR/web-share/#share-method). Exact answers `"cancelled"` only when the error's message says that the share was cancelled, so a browser that words it otherwise gives a failure. Firefox can translate that message, and a closed sheet then counts as a failure. The web never answers `"completed"`, which is for a host that knows the share was finished.
+
+Keep `disabled=pending(outcome)` on the button: a second share fails while a sheet is open, and the mutation then follows the second. In a test, `answer call "share" with "cancelled"` stands for the person, and `fail call "share" as unavailable` for a browser that refuses. iOS, macOS, Android, Linux and Windows refuse the app when it sends `share` to a mutation.
 
 ### Share a file
 
@@ -228,7 +260,9 @@ For an editor buffer, `exact check --strict --stdin` checks preview admission ag
 
 For a feed that needs a subscription on open, [declare a WebSocket source](../contract/reference/docs/recipes/socket-ticket.md) and send a JSON message from the opening action.
 
-The [reply viewer](tests/fixtures/live-replies/app.contract) follows a same-origin GET. In [app.json](tests/fixtures/live-replies/app.json), `event_streams.event.on_event` names the root action that runs once per decoded event. Set `idle_ms` to the longest expected gap between bytes. Send a comment heartbeat to keep an otherwise quiet connection open. Read the stream in a root resource of a standalone page without routes. The source is a GET without a body or its own `Accept` header. Optional `on_open` and `on_end` callbacks take no arguments. Callbacks cannot refresh resources. To fetch paginated history alongside a stream, declare a separate resource with `pages`.
+The web, iOS, macOS, Android, Linux and Windows read server-sent events and [NDJSON](#read-a-json-value-from-each-line). All of them except Android also read WebSocket streams. An app with a stream needs its own [Linux presenters](../docs/site/pages/platforms/linux.md#install-the-tools) or [Windows program](../docs/site/pages/platforms/windows.md#install-the-tools).
+
+The [reply viewer](tests/fixtures/live-replies/app.contract) follows a same-origin GET. In an iOS or macOS app, use a full URL and a standalone build. In an Android app, use a full URL and build from an Exact checkout on macOS or Linux. In a Linux or Windows app, use a full `https:` URL, or `http://127.0.0.1` with a port for a server on the same computer. `exact check` refuses a stream with `origin serving` for all of these apps. If only the web page of an iOS, macOS or Android app follows the stream, keep the path and gate the resource with `when page.platform == "web"`. In [app.json](tests/fixtures/live-replies/app.json), `event_streams.event.on_event` names the root action that runs once per decoded event. Set `idle_ms` to the longest expected gap between bytes. Send a comment heartbeat to keep an otherwise quiet connection open. Read the stream in a root resource of a standalone page without routes. The source is a GET without a body. It sets an `Accept` header only to read NDJSON. Optional `on_open` and `on_end` callbacks take no arguments. Callbacks cannot refresh resources. To fetch paginated history alongside a stream, declare a separate resource with `pages`.
 
 For the example, send HTTP 200 with Content-Type `text/event-stream`. End each record with a blank line.
 
@@ -297,7 +331,71 @@ Without `reconnect`, a stream that ends stays closed. For another schedule, set 
 
 An `on_end` action that changes an argument opens the next connection at once, so do not count tries in an argument.
 
-A malformed event stops this reader. Earlier commits remain visible. Refresh the resource to open the stream again. Use a new snapshot or a separate history request to recover a gap. The example preserves order within one connection. It offers no replay guarantee. Other targets refuse the stream declaration. Use the static web build to check this entry.
+A malformed event stops this reader. Earlier commits remain visible. Refresh the resource to open the stream again. Use a new snapshot or a separate history request to recover a gap. The example preserves order within one connection. It offers no replay guarantee.
+
+On iOS and Android, the system can suspend an app in the background and close its connections. If the app returns after `idle_ms`, the stream has ended with `failure(event).code` equal to `timeout`, or `reconnect` opens the next connection.
+
+On Android, when the app returns to the foreground or the default network becomes available, Exact starts a pending retry immediately. The time to connect still depends on the network and server. If the attempt fails, the next delay follows the same growing schedule.
+
+On Linux and Windows, a stream follows no redirect and sends no cookies. Its source can set literal headers and headers from arguments, but no `{secret:NAME}`. A Linux app with a stream cannot also have sample rows, `app.ts`, a collection, an account, Rust packages or queries, live activities, build facts, signed updates, server regions or a game. A Windows app with a stream cannot have sample rows.
+
+### Read a JSON value from each line
+
+Some servers answer with one JSON value on each line, as [NDJSON](https://github.com/ndjson/ndjson-spec), in place of server-sent events. Name that format in the source, and declare the resource in `event_streams` as before:
+
+```contract
+type Part = { type: string, text: string? }
+type Line = { n: number?, ev: Part?, end: string? }
+source events(run: string, from: number, token: string) -> Line:
+  url "https://api.example.com/runs/{run}/events?from={from}"
+  header "Authorization" "Bearer {token}"
+  header "Accept" "application/x-ndjson"
+component App:
+  state run = "a"
+  state token = "example"
+  state from = 1
+  state next = 1
+  state open = true
+  state down = false
+  state tries = 0
+  state reply = ""
+  resource line = events(run) with from, token when open && !down as shape Line?
+  action record:
+    tries = 0
+    match line:
+      case some(l):
+        reply = reply + (match l.ev { case some(e) => e.text ?? "", case none => "" })
+        next = match l.n { case some(n) => n + 1, case none => next }
+        open = l.end == none
+      case none:
+        reply = ""
+  action closed:
+    down = true
+  action again:
+    tries = tries + 1
+    from = next
+    down = false
+  task retry when down key=tries:
+    after(min(30000, 1000 * pow(2, tries)), again)
+  action stop:
+    open = false
+  view:
+    column:
+      text reply
+      button "Stop" press=stop
+```
+
+```json
+{"event_streams": {"line": {"on_event": "record", "on_end": "closed"}}}
+```
+
+`record` runs once for each line, in order, also when one read brings several. The server must send HTTP 200 with `Content-Type: application/x-ndjson`, because iOS and macOS can hold back an answer of another type until the connection closes. End each line with LF or CRLF, and keep it within 64 KiB. Send an empty line to keep a quiet connection open.
+
+In this example, each line has a number and the server can start from any of them. When a connection drops, `closed` closes the gate, and `again` opens the next connection after the last line that arrived. A line that the connection cut in half fails the stream, so the next connection asks for it again. `reconnect` repeats the same request instead, with the old `from`, so with it the app would have to skip the lines that it has.
+
+`stop`, a change to `run` and leaving the page close the connection.
+
+The token is an argument, because `event_streams` takes no `auth` block on iOS and macOS, and a `{secret:…}` header needs one there. Do not write a real token in the source, which a site publishes.
 
 ## Preview a selected Markdown document
 
@@ -327,7 +425,7 @@ A button takes one row field as its action argument. Its label, `aria-expanded` 
 
 A client-routed page can read a transcript from a serving source, even with no buttons or editor. Use a resource gate to wait for startup. An event stream needs an app without routes, or one whose pages are [documents of their own](AUTHORING.md#when-a-page-ships-script). There, each page that shows what the stream changes opens its own connection. Snapshots and fragments exclude both the live reader and event streams.
 
-The publisher includes the shared Rust reader only for a changing binding. The bundled server uses the recorded script digests and `'wasm-unsafe-eval'` on this page. On an external host use its recorded `reader_policies` header. If the reader is unavailable the original text stays visible. Links, images and values above 16 KiB or 512 pieces also stay literal. Use typed runs for feeds.
+The publisher includes the shared Rust reader only for a changing binding. The bundled server uses the recorded script digests and `'wasm-unsafe-eval'` on this page. On an external host use its recorded `reader_policies` header. If the reader is unavailable the original text stays visible. The reader formats up to 16 KiB of UTF-8. In a longer text, the lines after the last one that fits show their source. A link or an image in the part that fits keeps the whole text literal. Use typed runs for feeds.
 
 ### Quote across a Markdown preview
 
@@ -433,9 +531,13 @@ component App:
 
 Each shortcut or menu action swaps the block containing the caret or selection with one neighbor. Lists, quotes and fenced code move whole. The selection follows the block, and one Undo restores the previous text. Nothing moves during composition, across multiple selected blocks, on a blank separator or past either end of the document.
 
-On iOS and macOS every `format` command edits the native text area, and VoiceOver hears which block a move passed or why nothing moved. On iOS a result longer than `maxlength` leaves the field unchanged. With `-exact-block-handles=true`, VoiceOver offers both moves as actions, and the menu of the text has a Move Block submenu. macOS also shows the handle at the left of the text, with the same menu and drag as on the web. It keeps 28 points free for it. If the field has `field-sizing="content"`, set that padding yourself. iOS shows no handle.
+On iOS and macOS every `format` command edits the native text area, and VoiceOver hears which block a move passed or why nothing moved. On both, a result longer than `maxlength` leaves the field unchanged. If a block move does not fit, only iOS announces that the limit stopped it.
 
-Set `"web_styled_markdown": true` to hide Markdown syntax in fields mounted on the client. Each field uses the reader's styles, keeps Markdown in its value and reports source offsets. Undo and redo stay with that field and reset when a new value replaces the draft. Server-rendered fields and browsers without plaintext editing support retain a native textarea.
+With `-exact-block-handles=true` on iOS and macOS, VoiceOver offers both moves as actions, and the menu of the text has a Move Block submenu. macOS also shows the handle at the left of the text, with the same menu and drag as on the web. It keeps 28 points free for it. If the field has `field-sizing="content"`, set that padding yourself. iOS shows no handle.
+
+Set `"web_styled_markdown": true` to hide Markdown syntax in fields mounted on the client. Each field uses the reader's styles, keeps Markdown in its value and reports source offsets. The field formats up to 64 KiB of UTF-8. The lines after the last one that fits show their source and stay editable. Undo and redo stay with that field and reset when a new value replaces the draft. Server-rendered fields and browsers without plaintext editing support retain a native textarea.
+
+A press on the box of a task, or beside it before the words of its first line, ticks or clears it. The field sends one `input` and keeps the focus, the caret and any word being composed. The press is one step of Undo. If the field does not have the focus and the action keeps the edit, a `change` follows at once. A `readonly` or `disabled` field ignores the press. While the field has the focus, a swipe that starts on the box does not scroll. From the keyboard or a screen reader, edit the character between the brackets.
 
 List items hang and nest in this field. It dims each paragraph of a quotation beside a bar for each level, strikes through a done task, shades fenced code and draws a divider as a line. Each paragraph is an element with these attributes, which a style sheet on the page can select:
 
@@ -450,7 +552,7 @@ A styled field with `maxlength` refuses an edit, `format` or `setRangeText` comm
 
 Declare `markdown-paragraphs` in the manifest's `data` list and set `data-markdown-paragraphs="true"` on the field to start a new paragraph with Enter. Shift+Enter inserts a line break. In a list or quote, both keys continue the block.
 
-With `web_live_markdown` enabled and no static page enumeration, an editor page can also preview changing text in keyed rows and routes. The reader accepts up to 64 KiB and 512 pieces when one of the options below is active. Its `selectionchange` handler receives UTF-16 source offsets, even inside a table cell.
+With `web_live_markdown` enabled and no static page enumeration, an editor page can also preview changing text in keyed rows and routes. The reader formats up to 64 KiB when the links, tables or plain preview below are active, and 16 KiB otherwise. Its `selectionchange` handler receives UTF-16 source offsets, even inside a table cell.
 
 Declare any of the following data keys in the app manifest and set the attribute to `"true"` on the Markdown text.
 

@@ -1,6 +1,6 @@
-use crate::{sources::Sources, CompileError, Manifest, SourceMap};
+use crate::{sources::Sources, CompileError, CompileSession, Manifest, SourceMap};
 use contract_lower::{
-    termination::{Check, Coverage, Finding, Stop, OUTLET_VISITS},
+    termination::{grouped, Check, Coverage, Finding, Stop, OUTLET_VISITS},
     Bound, CaptureSites, Site, Sites, LIST_STEP_LIMIT,
 };
 use exact_plan::{Plan, RegionKind};
@@ -36,10 +36,13 @@ struct Open<'a> {
     places: BTreeMap<PlaceKey, &'a CompileError>,
     advice: Vec<&'static str>,
     /// Where it takes the fewest rows to pass the limit.
-    stop: Option<&'a Stop>,
+    stop: Option<(&'a Stop, String)>,
     /// Other inputs without a limit, each at some of these places and at no other.
     also: Vec<&'a str>,
 }
+
+/// Why some hundreds of rows pass the limit, and the lookup that takes one step for each row.
+const NESTED: &str = "It goes through a list again for each item, as `rows.filter(r => !ids.includes(r.id))` does. To look up ids, pass them as one text to a `fn`: `without(rows, `|${ids.join(\"|\")}|`)` with `fn without(rows: Row[], ids: string) -> Row[] = rows.filter(r => !ids.includes(`|${r.id}|`))`.";
 
 /// How many places, or other inputs, a warning names. An edit is most often at the first.
 const PLACES: usize = 6;
@@ -108,11 +111,12 @@ fn join<'a>(open: Vec<(&'a str, Open<'a>)>) -> Vec<(&'a str, Open<'a>)> {
 }
 
 /// One warning for the findings over the limit that repeat the same derive and need the same
-/// edit, in full at the worst place. The other places follow with how many times the limit each takes.
+/// edit, in full at the worst place. The other places follow with the list steps each takes.
 fn worst(findings: &[Finding<CompileError>], source: &str, app: &Path) -> Vec<CompileError> {
-    let times = |f: &Finding<_>| f.stop.as_ref().and_then(|stop| stop.times);
-    let mut over: Vec<_> = findings.iter().filter(|f| times(f).is_some()).collect();
-    // Of two equal ones, a derive or an action has a name to look for.
+    let steps = |f: &Finding<_>| f.stop.as_ref().and_then(|stop| stop.steps);
+    let mut over: Vec<_> = findings.iter().filter(|f| steps(f).is_some()).collect();
+    // Of two about equal ones, a derive or an action has a name to look for.
+    let times = |f: &Finding<_>| steps(f).map(|n| n.div_ceil(LIST_STEP_LIMIT));
     over.sort_by_key(|f| (std::cmp::Reverse(times(f)), f.site.starts_with("render")));
     let mut groups: Vec<(&Finding<_>, Vec<String>)> = Vec::new();
     for finding in over {
@@ -131,8 +135,8 @@ fn worst(findings: &[Finding<CompileError>], source: &str, app: &Path) -> Vec<Co
         };
         let span = finding.error.span;
         let place = place(&file(&finding.error, source, app), span.line, span.col);
-        let times = times(finding).unwrap_or_default();
-        others.push(format!("{place} {} ({times} times)", finding.site));
+        let steps = grouped(steps(finding).unwrap_or_default());
+        others.push(format!("{place} {} ({steps} steps)", finding.site));
     }
     let message = |(first, others): (&Finding<CompileError>, Vec<String>)| {
         let mut error = first.error.clone();
@@ -250,8 +254,9 @@ impl Termination {
                     .insert(((line == 0, unnamed), file.clone(), line, col, site), error);
                 let rows = |stop: &Stop| stop.rows.unwrap_or(u64::MAX);
                 if let Some(stop) = &finding.stop {
-                    if entry.stop.is_none_or(|known| rows(stop) < rows(known)) {
-                        entry.stop = Some(stop);
+                    if (entry.stop.as_ref()).is_none_or(|(known, _)| rows(stop) < rows(known)) {
+                        let site = format!("{} {}", place(&file, line, col), finding.site);
+                        entry.stop = Some((stop, site));
                     }
                 }
                 if own || entry.advice.is_empty() {
@@ -270,7 +275,13 @@ impl Termination {
                 1 => String::new(),
                 n => format!("{n} places: "),
             };
-            let stop = open.stop.map(|stop| format!("{} ", stop.sentence));
+            let stop = open.stop.map(|(stop, site)| match stop.rows {
+                Some(..1000) => format!(
+                    "{} The first to get there is {site}. {NESTED} ",
+                    stop.sentence
+                ),
+                _ => format!("{} ", stop.sentence),
+            });
             let limit = self.outlet_visits && !open.editable;
             let advice = match limit {
                 true => format!("{OUTLET_VISITS} No edit of the app bounds their number."),
@@ -464,17 +475,19 @@ fn warnings(check: Check<'_>, (sites, sources): (&Sites, &Sources)) -> Vec<Findi
 }
 
 fn source_map(path: &Path, plan: &Plan) -> Result<SourceMap, String> {
-    let (mapped, map) = crate::compile_path_for_verification(path).map_err(|error| {
-        format!(
-            "The mapped compile failed. Resolve the diagnostic and run exact verify again. {error}"
-        )
-    })?;
-    if mapped.encode() != plan.encode() {
-        return Err(
-            "the app changed while locating termination warnings. Run exact verify again.".into(),
-        );
+    let encoded = plan.encode();
+    // The walked plan is the session's, which runs without a host, or that of a host's engine.
+    for mut session in [CompileSession::for_target(None), CompileSession::new()] {
+        let (mapped, map) = session.compile_path_for_verification(path).map_err(|error| {
+            format!(
+                "The mapped compile failed. Resolve the diagnostic and run exact verify again. {error}"
+            )
+        })?;
+        if mapped.encode() == encoded {
+            return Ok(map);
+        }
     }
-    Ok(map)
+    Err("the app changed while locating termination warnings. Run exact verify again.".into())
 }
 
 /// Request a source map if an unmapped list-step diagnostic fell back to

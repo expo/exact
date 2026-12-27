@@ -152,24 +152,27 @@ fn assert_missing_extension(source: &Path, key: &str, extension: &str) {
 }
 
 #[test]
-fn seeded_widgets_stop_standalone_ios_builds_before_prebuild() {
+fn a_widget_that_the_extension_cannot_draw_stops_the_build_before_prebuild() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("app.contract");
-    fs::write(
-        &source,
-        r#"component App:
+    let write_view = |view: &str| {
+        let app = format!(
+            r#"component App:
   view:
     text "Ready"
 
-type SummaryProps = { note: string }
+type SummaryProps = {{ note: string }}
 component Summary:
   props:
     note: string
   view:
-    text note
-"#,
-    )
-    .unwrap();
+    column:
+      {view}
+"#
+        );
+        fs::write(&source, app).unwrap();
+    };
+    write_view("text note");
     let write_widgets = |widgets: serde_json::Value| {
         let app =
             json!({"app": {"id": "org.example.sample", "name": "Sample"}, "widgets": widgets});
@@ -183,7 +186,29 @@ component Summary:
         "props": "SummaryProps", "refresh": "refreshSummary", "preview": {"note": "Sample"}
     });
     write_widgets(json!([widget]));
-    assert_missing_extension(&source, "widgets", "WidgetKit extension");
+    assert_eq!(prepare_simulator(&source).to_string(), "reached prebuild");
+    for (view, place, said) in [
+        (
+            r#"video "clip.mp4""#,
+            ":11:7",
+            "`video` has no snapshot drawing",
+        ),
+        (
+            "text note opacity=0.5",
+            ":11:17",
+            "the iPhone widget does not draw it",
+        ),
+    ] {
+        write_view(view);
+        let refusal = prepare_simulator(&source);
+        assert_eq!(refusal.class(), exact_diag::Class::Finding, "{refusal}");
+        let message = refusal.to_string();
+        assert!(
+            message.contains(place) && message.contains(said),
+            "{message}"
+        );
+    }
+    write_view("text note");
 
     widget.as_object_mut().unwrap().remove("refresh");
     write_widgets(json!([widget]));
@@ -380,12 +405,14 @@ fn unsigned_product_separates_app_and_extension_grants() {
     let id = "org.example.receiver";
     let mut manifest = contract::Manifest::default();
     manifest.json = json!({"share_target":{"action":"/","params":{"text":"body"}},
-        "host":{"ios":{"keychainGroups":["org.example.signin"]}}});
+        "host":{"ios":{"keychainGroups":["org.example.signin"],"appGroups":["group.org.example.shared"]}}});
     let mut app = Entitlements::new(&manifest, id, SdkTarget::Device, true, true, true);
     app.enable_push(true);
     app.enable_apple_sign_in();
     app.associated_domains.push("applinks:example.org".into());
-    let opts = publication::plist_options(id, "Sample", false, false, vec![], &manifest).unwrap();
+    let mut opts =
+        publication::plist_options(id, "Sample", false, false, vec![], &manifest).unwrap();
+    opts.languages = vec!["en".into(), "ja".into()];
     let info = |params| share_target::info(&json!({"params": params}), &opts, &app);
     let rule = |info: &serde_json::Value| {
         info["NSExtension"]["NSExtensionAttributes"]["NSExtensionActivationRule"].clone()
@@ -422,8 +449,11 @@ fn unsigned_product_separates_app_and_extension_grants() {
             &info["NSExtension"]["NSExtensionAttributes"]["NSExtensionJavaScriptPreprocessingFile"];
         assert_eq!(script, "Page");
     }
-    let link = |params| {
-        let manifest = json!({"share_target": {"action": "/inbox", "params": params}});
+    let link = |params, claim: bool| {
+        let mut manifest = json!({"share_target": {"action": "/inbox", "params": params}});
+        if claim {
+            manifest["share_target"]["claim"] = json!("acknowledged");
+        }
         let (mut registry, mut sources) = (String::new(), Vec::new());
         share_target::link(&manifest, id, &mut registry, &mut sources);
         let names: Vec<_> = (sources.iter().map(|path| path.file_stem().unwrap()))
@@ -432,22 +462,26 @@ fn unsigned_product_separates_app_and_extension_grants() {
         (registry, names)
     };
     let group = "let shareGroup = \"group.org.example.receiver.share\"\n";
-    let (registry, names) = link(json!({"text": "body"}));
+    let (registry, names) = link(json!({"text": "body"}), false);
     assert_eq!(names, ["Inbox", "Receive"]);
     assert_eq!(
         registry,
         format!("{group}let sharePrefix = \"/inbox?body=\"\n")
     );
-    let (registry, names) = link(json!({"text": "b", "url": "u"}));
+    let (registry, names) = link(json!({"text": "b", "url": "u"}), false);
     assert_eq!(names, ["Inbox", "Receive", "Query"]);
     assert_eq!(
         registry,
         format!("let shareNames = [\"u\", \"\", \"b\"]\n{group}let sharePrefix = \"/inbox\"\n")
     );
+    let (_, names) = link(json!({"url": "u"}), true);
+    assert_eq!(names, ["Inbox", "Receive", "Claim", "Query"]);
     let info = info(json!({"text": "body"}));
     assert!(info.get("ExactShareParts").is_none());
     assert_eq!(rule(&info), json!({text: true}));
     assert_eq!(info["CFBundleIdentifier"], "org.example.receiver.share");
+    assert_eq!(info["CFBundleDevelopmentRegion"], "en");
+    assert_eq!(info["CFBundleLocalizations"], json!(["en", "ja"]));
     assert_eq!(info["ExactShareGroup"], "group.org.example.receiver.share");
     assert_eq!(
         info["NSExtension"]["NSExtensionPointIdentifier"],
@@ -473,7 +507,8 @@ fn unsigned_product_separates_app_and_extension_grants() {
         false,
     );
     let plain = expected.clone();
-    expected.application_groups = vec!["group.org.example.receiver.share".into()];
+    let shared = "group.org.example.shared".to_owned();
+    expected.application_groups = vec!["group.org.example.receiver.share".into(), shared.clone()];
     let groups = |suffix: &str| {
         [&format!("{id}.{suffix}"), "org.example.signin"]
             .map(|group| format!("$(AppIdentifierPrefix){group}"))
@@ -486,7 +521,7 @@ fn unsigned_product_separates_app_and_extension_grants() {
         widget.application_identifier,
         format!("{}.widgets", app.application_identifier)
     );
-    assert!(widget.application_groups.is_empty());
+    assert_eq!(widget.application_groups, [shared]);
     assert_eq!(widget.keychain_access_groups, groups("widgets"));
     let watch = app.watch_app(&manifest);
     assert_eq!(
@@ -587,6 +622,7 @@ fn simulator_extensions_link_the_declared_keychain_groups() {
         probe: None,
         selected_inputs: None,
         app_worlds: &BTreeMap::new(),
+        given: &Default::default(),
         two_contacts: false,
         delivery_json: None,
         auth: None,
@@ -608,6 +644,8 @@ fn simulator_extensions_link_the_declared_keychain_groups() {
     ] {
         let (args, sections) = link_arguments(&inputs, &opts, &app).unwrap();
         let args: Vec<_> = args.iter().filter(|arg| *arg != "-Xlinker").collect();
+        let entry = args.iter().position(|arg| *arg == "-e").unwrap();
+        assert_eq!(args[entry + 1], "_NSExtensionMain", "{suffix}");
         let section = |name: &str| {
             let at = args.iter().position(|arg| *arg == name);
             let at = at.unwrap_or_else(|| panic!("{suffix} links no {name}"));
@@ -680,7 +718,15 @@ component App:
         );
 
         write("app.contract", plain);
-        let refusal = Resident::preflight_interactive("dev", app.path()).unwrap_err();
+        let preview = Resident::preflight_interactive("dev", app.path());
+        if cfg!(target_os = "macos") {
+            assert!(matches!(
+                preview.unwrap().host,
+                InteractiveHost::Standalone(_)
+            ));
+            continue;
+        }
+        let refusal = preview.unwrap_err();
         let refusal = refusal.to_string();
         assert!(
             refusal.contains(&format!("host.ios.{field}"))
@@ -776,18 +822,20 @@ fn worlds_manifest_plist_and_swift_hooks_add_zero_cost_to_hello() {
         out
     };
     let hello_hooks = emit(swift_hooks::SwiftHooks::default());
-    assert!(hello_hooks.contains("func canvasViewType() -> UIView.Type? { nil }"));
+    assert!(hello_hooks.contains("func canvasViewType(_ id: UInt32) -> UIView.Type? { nil }"));
     let canvas_hooks = emit(swift_hooks::SwiftHooks {
         canvas: true,
         ..swift_hooks::SwiftHooks::default()
     });
-    assert!(canvas_hooks.contains("func canvasViewType() -> UIView.Type? { SceneCanvas.self }"));
+    assert!(canvas_hooks
+        .contains("func canvasViewType(_ id: UInt32) -> UIView.Type? { SceneCanvas.self }"));
     let world_hooks = emit(swift_hooks::SwiftHooks {
         canvas: true,
         worlds: true,
         ..swift_hooks::SwiftHooks::default()
     });
-    assert!(world_hooks.contains("func canvasViewType() -> UIView.Type? { WorldView.self }"));
+    assert!(world_hooks
+        .contains("func canvasViewType(_ id: UInt32) -> UIView.Type? { WorldView.self }"));
 
     // LLP 1212.003 D2 / P9: UIApplicationSupportsMultipleScenes flips true ONLY on multi-window plans.
     assert!(hello_plist.contains("<key>UIApplicationSupportsMultipleScenes</key><false/>"));

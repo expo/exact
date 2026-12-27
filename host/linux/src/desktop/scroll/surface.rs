@@ -121,9 +121,10 @@ fn plain(c: &Control) -> bool {
         && c.meta.popover.is_none()
         && c.meta.interest.is_none()
         && c.meta.described_by.is_none()
+        && c.meta.widget.is_none()
         && !c.meta.toggle
         && !c.meta.pointer_ignored
-        && !c.meta.negative_tab_index
+        && !c.meta.negative_tab_index()
         && !c.meta.retain_focus
         && c.meta.href.is_none()
         && c.meta.translation.is_none()

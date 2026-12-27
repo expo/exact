@@ -20,8 +20,9 @@ import { registerRoots, rootSelections, rootSource } from './support/list-window
 import { registerListImages } from './support/list-window-images.mjs';
 import { registerGlides } from './support/list-window-glides.mjs';
 import { registerSplitLists } from './support/list-window-split.mjs';
+import { registerVisibleKeys } from './support/list-window-visible-keys.mjs';
 import { registerVisibleReports } from './support/list-window-reports.mjs';
-import { registerChangingHeights } from './support/list-window-changing-heights.mjs';
+import { registerChangingHeights, rowNoteSource } from './support/list-window-changing-heights.mjs';
 import { brotliCompressSync, constants } from 'node:zlib';
 const root = resolve(import.meta.dir, '../..');
 const engine = process.env.EXACT_WINDOW_BROWSER ?? 'chromium';
@@ -56,7 +57,7 @@ function published(key) {
 beforeAll(async () => {
   work = mkdtempSync(join(tmpdir(), 'list-window-'));
   const source = readFileSync(join(fixture, 'app.contract'), 'utf8');
-  for (const selection of ['', '-platform', '-network', '-baked', '-tabs', '-estimate', '-variable', '-variable-baked', '-plain-rows', '-row-input', '-unsupported', '-anchor', '-constrained', '-zero', '-tall', '-tall-baked', '-shape-baked', '-new-shape-baked', '-fragment-baked', '-fragment-stable-baked', '-sibling-baked', '-sibling-measured-baked', '-fragment-cold-baked', '-no-ids', '-visibility-events', ...measuredSelections, ...keptHeightSelections, ...capturePorts.keys(), ...journeys.keys(), ...routeReadings.keys(), ...rootSelections]) for (const port of ['document', 'element']) {
+  for (const selection of ['', '-platform', '-network', '-baked', '-tabs', '-estimate', '-variable', '-variable-baked', '-row-note', '-row-note-drawn', '-row-note-words', '-row-note-words-drawn', '-row-note-shared-words', '-row-note-caption', '-row-note-derives', '-row-note-static', '-plain-rows', '-row-input', '-unsupported', '-anchor', '-constrained', '-zero', '-tall', '-tall-baked', '-shape-baked', '-new-shape-baked', '-fragment-baked', '-fragment-stable-baked', '-sibling-baked', '-sibling-measured-baked', '-fragment-cold-baked', '-no-ids', '-visibility-events', ...measuredSelections, ...keptHeightSelections, ...capturePorts.keys(), ...journeys.keys(), ...routeReadings.keys(), ...rootSelections]) for (const port of ['document', 'element']) {
     if (captureOnly && !journeys.has(selection) && !routeReadings.has(selection) && selection !== '-kept-write-sequence') continue;
     if (routeReadings.has(selection) && routeReadings.get(selection) !== port) continue;
     const tabs = selection === '-tabs' || selection === '-kept-tab';
@@ -121,6 +122,7 @@ beforeAll(async () => {
         'row height=(position == 0 && metrics.width < 400 ? 96 : (growRow && position == 6 ? 108 : (position % 3 == 0 ? 72 : (position % 3 == 1 ? 96 : 120)))) gap=8');
       authored = once(authored, 'height=96 flex=1', 'height="100%" flex=1');
     }
+    if (selection.startsWith('-row-note')) authored = rowNoteSource(authored, selection);
     if (selection === '-variable-baked' || selection === '-sibling-measured-baked') {
       authored = once(authored,'row height=96 gap=8',
         'row height=(position % 3 == 0 ? 72 : (position % 3 == 1 ? 96 : 120)) gap=8');
@@ -369,6 +371,7 @@ registerMeasuredCases({ withPage, seed, frames, changeDocument, engine, replyUrl
 registerMountedControls({ cli, engine });
 registerListImages({ cli, engine });
 registerGlides({ cli, engine });
+registerVisibleKeys({ cli, engine });
 registerSplitLists({ cli, root, frames, browser: () => browser });
 async function layoutsDuringCrossing(page, port) {
   const cdp = await page.context().newCDPSession(page);
@@ -597,7 +600,7 @@ test('an estimate used as edge geometry fails the measured paging acceptance', a
 });
 
 registerChangingHeights({
-  withPage, measuredSeed, fill, frames, mounted, scroll, click, snapshot, sizes, pitch, height, engine,
+  withPage, changeDocument, seed, measuredSeed, fill, frames, mounted, scroll, click, snapshot, sizes, pitch, height, engine,
 });
 
 test('using the whole spacer for the edge fails the same paging acceptance', async () => {
@@ -1062,7 +1065,10 @@ async function appendCost(page, size) {
   await click(page,'append');
   await frames(page);
   const after = await read();
-  expect(after.reads - scrolled.reads,'an append discovers the next array once').toBeLessThanOrEqual(size + 12 + 96);
+  // Each measured row is read once more, to compare its inputs.
+  expect(after.reads - scrolled.reads,'an append discovers the next array once')
+    .toBeLessThanOrEqual(size + 12 + 96 + scrolled.signatures);
+  expect(after.signatures,'an append draws no measured row again').toBe(scrolled.signatures);
   const steps = 1 + Math.ceil(Math.log2(size + 13));
   expect(after.prefix - scrolled.prefix,'append prefix work does not revisit retained measurements').toBeLessThanOrEqual(steps * 28);
   expect(after.discovered-scrolled.discovered,'the append performs one key discovery').toBe(size+12);
@@ -1227,9 +1233,26 @@ async function laidOutVisibility(page, port = 'element') {
   else await scroll(page,port,0);
   await frames(page);
   expect(await page.getByTestId('starts').textContent(),'the same leading edge does not report a second time').toBe('1');
+  const top=()=>page.getByTestId('row-0').evaluateAll(([row])=>row?.getBoundingClientRect().top??NaN);
+  const stood=await top();
   await click(page,'prepend');
   await frames(page);
+  // The page port shows part of the row before too, and its height was 36 px short.
+  expect(Math.abs(await top()-stood),'a page at the start leaves the reader on their row').toBeLessThan(port==='document'?37:1);
+  expect(await page.getByTestId('starts').textContent(),'the page moved the start away').toBe('1');
+  if(port==='document')await page.evaluate(()=>window.scrollTo(0,0));
+  else await scroll(page,port,0);
+  await frames(page);
+  expect(await page.getByTestId('row--12').count()).toBe(1);
   expect(await page.getByTestId('starts').textContent(),'a prepend re-arms the leading edge').toBe('2');
+  if(port==='element')return;
+  // The reader is at the content above a list that begins further down the page.
+  await page.addStyleTag({content:'[data-testid=list]{margin-top:2000px !important}'});
+  await page.evaluate(()=>window.scrollTo(0,0));
+  await frames(page);
+  await click(page,'prepend');
+  await frames(page);
+  expect(await page.evaluate(()=>scrollY),'a page below the reader leaves the document in place').toBe(0);
 }
 
 for(const port of ['document','element'])for(const mode of ['release','development'])
@@ -1246,6 +1269,7 @@ test.serial('seed leaves an unchanged window tail spent after exit',async()=>{
 
 for(const [name,anchor,replacement,failure] of [
   ['start-uses-tail','w.slots.get(start?0:len-1)','w.slots.get(len-1)','the leading laid-out edge reports once'],
+  ['page-at-start','if(now>i&&','if(false&&','leaves the reader on their row'],
   ['indexed-first','||rect.bottom<=top','','the first visible key comes from its rect'],
   ['unseen-is-visible','target.run({isIntersecting,','target.run({isIntersecting:true,','an off-port tail does not intersect'],
 ])test('seed refuses '+name,async()=>{

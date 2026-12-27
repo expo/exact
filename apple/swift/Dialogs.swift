@@ -113,19 +113,91 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       let hit = super.hitTest(point, with: event)
       return hit === self ? nil : hit
     }
+    /// The page, sheet or dialog lists the banner’s elements after its own.
+    override var accessibilityElements: [Any]? {
+      get { [] }
+      set {}
+    }
+    @available(iOS 17.0, *)
+    override var automationElements: [Any]? {
+      get { [] }
+      set {}
+    }
   }
   func bannerOwner(_ banner: Banner, starting: Bool) -> UIViewController? {
     guard let host, let container = banner.superview else { return nil }
     if container === host { return hostController() }
+    if let (_, dialog) = dialog(around: container) {
+      return starting && isRetiring(dialog) ? nil : dialog
+    }
     return routePresentationOwner(host, container, starting)
+  }
+  /// The dialog that UIKit presents in this view.
+  private func dialog(around container: UIView) -> (UInt32, UIViewController)? {
+    rawChain().first { $1.presentationController?.containerView === container }
+  }
+  /// UIKit asks the page for the whole document and each presented view for its own subtree.
+  func banners(over root: UInt32?) -> [UInt32] {
+    banners().filter { id in
+      guard let container = controllers[id]?.viewIfLoaded?.superview, container.window != nil
+      else { return false }
+      if let (dialog, _) = dialog(around: container) { return dialog == root }
+      guard let root else { return container === host }
+      return container !== host && container.tag == Int(root)
+    }
+  }
+  private func bannerPlacement(_ id: UInt32, in host: SessionView, on owner: UIViewController)
+    -> (UIView, CGRect)?
+  {
+    var parent = host.snapshot?.parent(id) ?? -1
+    while let node = UInt32(exactly: parent) {
+      // A queued show can outlive its dialog. Never move that banner onto the page.
+      if let panel = controllers[node], !(panel.viewIfLoaded is Banner) {
+        guard stands(node), let surface = panel.presentationController?.containerView else {
+          return nil
+        }
+        // The sheet clips its content. Its presentation container spans the document.
+        return (surface, host.convert(host.contentRect, to: surface))
+      }
+      parent = host.snapshot?.parent(node) ?? -1
+    }
+    if let page = (owner as? UINavigationController)?.topViewController?.viewIfLoaded
+      as? SceneContent, page.host === host
+    {
+      return (page, page.bounds)
+    }
+    return (host, host.bounds)
+  }
+  /// A rotation moves the document in the window. The scene for its new size comes after that.
+  private func placeBanners(_ host: SessionView) {
+    for id in presented.keys {
+      guard let banner = controllers[id]?.viewIfLoaded as? Banner, let container = banner.superview,
+        dialog(around: container) != nil
+      else { continue }
+      banner.frame = host.convert(host.contentRect, to: container)
+    }
   }
   private func banners() -> [UInt32] {
     presented.filter { controllers[$0.key]?.viewIfLoaded is Banner }
       .sorted { $0.value.seq < $1.value.seq }.map(\.key)
   }
-  func presentedChain() -> [UInt32] {
-    banners()
-      + rawChain().compactMap { id, vc in !vc.isBeingDismissed && presented[id] != nil ? id : nil }
+  private func presentedDialogs() -> [UInt32] {
+    rawChain().compactMap { id, vc in !vc.isBeingDismissed && presented[id] != nil ? id : nil }
+  }
+  func presentedChain() -> [UInt32] { banners() + presentedDialogs() }
+  /// A banner shares shortcuts with its enclosing dialog or page. A dialog above blocks both.
+  func hearsShortcuts(_ dialog: UInt32?) -> Bool {
+    let top = presentedDialogs().last
+    if dialog == top { return true }
+    guard let dialog, presented[dialog] != nil,
+      let banner = controllers[dialog]?.viewIfLoaded as? Banner, banner.window != nil
+    else { return false }
+    return frontmost(banner)
+  }
+  private func frontmost(_ banner: Banner) -> Bool {
+    guard let front = owner() else { return false }
+    let page = (front as? UINavigationController)?.topViewController ?? front
+    return bannerOwner(banner, starting: false) === page
   }
   @discardableResult private func detach(_ id: UInt32, retiring: Bool = false) -> Presentation? {
     guard let item = presented.removeValue(forKey: id) else { return nil }
@@ -244,21 +316,13 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
             source == 0 || host?.snapshot?.node(source)?.generation == mount
           else { continue }
         }
-        let opens =
-          code == 1 || code == 4
-          || (code == 6 && pendingShows[node] == nil
-            && (presented[node] == nil || controllers[node].map(isRetiring) == true))
-        if opens {
-          guard presented[node] == nil || controllers[node].map(isRetiring) == true else {
-            continue
-          }
+        if code == 1 || code == 4 || code == 6 && pendingShows[node] == nil && !stands(node) {
+          if stands(node) { continue }
           if code == 1 && !beforeModal(node) { return true }
           if source == 0 { show(node) } else { show(node, invoker: source, invokerGen: mount) }
         } else {
           removePendingShow(node)
-          if presented[node] != nil, controllers[node].map(isRetiring) != true {
-            close(node, timing: .afterPostedTurn)
-          }
+          if stands(node) { close(node, timing: .afterPostedTurn) }
         }
       }
       return true
@@ -295,6 +359,10 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     @inline(__always) func publishRetiredStack() {}
     @inline(__always) private func reportStack() {}
   #endif
+  /// The dialog is open, and is not one that an earlier close is taking away.
+  private func stands(_ id: UInt32) -> Bool {
+    presented[id] != nil && controllers[id].map(isRetiring) != true
+  }
   var waitingForRow: SheetOpener?
   var moving: Bool { controllers.values.contains { $0.isBeingPresented || $0.isBeingDismissed } }
   /// No dialog is opening, closing or waiting to do so.
@@ -315,12 +383,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   }
   func parts(_ id: UInt32) -> [ExactSceneDialogPart] {
     guard let s = host?.snapshot else { return [] }
-    #if DIALOG_COMMANDS
-      let nodes = s.subtree([id])
-    #else
-      let nodes = s.all
-    #endif
-    let parts: [ExactSceneDialogPart] = nodes.compactMap { s.row($0, .dialogpart) }
+    let parts: [ExactSceneDialogPart] = s.subtree([id]).compactMap { s.row($0, .dialogpart) }
     return parts.filter { $0.owner == id }
   }
   func parent(_ id: UInt32) -> UIView? {
@@ -332,12 +395,22 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     while responder != nil && !(responder is UIViewController) { responder = responder?.next }
     return responder as? UIViewController
   }
+  func presents(_ controller: UIViewController) -> Bool {
+    controllerIDs[ObjectIdentifier(controller)] != nil
+  }
   func coversAccessibility(of presenter: UIViewController?) -> Bool {
     guard let presented = presenter?.presentedViewController, !presented.isBeingDismissed,
       controllerIDs[ObjectIdentifier(presented)] != nil
     else { return false }
     return presented is UIAlertController
       || presented.viewIfLoaded?.accessibilityViewIsModal == true
+  }
+  func exposesLiveText(_ id: UInt32) -> Bool {
+    guard let controller = controllers[id], !(controller is UIAlertController),
+      let view = controller.viewIfLoaded, view.window != nil
+    else { return false }
+    if let banner = view as? Banner { return frontmost(banner) }
+    return controller.presentingViewController != nil && !controller.isBeingDismissed
   }
   private func hasActiveDismiss(_ controller: UIViewController) -> Bool {
     sequence(first: controller, next: \.presentingViewController).contains {
@@ -441,8 +514,11 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
         else { return false }
         return touch.view === content && !card.bounds.contains(touch.location(in: card))
       }
-      guard let sheet = configuredSheet?.presentedView else { return false }
-      return touch.view?.isDescendant(of: sheet) == false
+      guard let sheet = configuredSheet?.presentedView, let touched = touch.view else {
+        return false
+      }
+      return !touched.isDescendant(of: sheet)
+        && !sequence(first: touched, next: \.superview).contains { $0 is Banner }
     }
     func gestureRecognizer(
       _ tap: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
@@ -542,8 +618,9 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
         }
       #endif
       for part in alertActions(id) where !add(part, to: alert, in: s) { return nil }
+      let closes = alert.actions.contains { r.kind == 0 || $0.style == .cancel }
+      if !closes { addCancel(id, to: alert) }
       if r.kind == 2 {
-        if !alert.actions.contains(where: { $0.style == .cancel }) { addCancel(id, to: alert) }
         configurePopoverAnchor(for: alert, in: host, container: host)
       }
       return alert
@@ -602,28 +679,28 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     }
     return true
   }
-  /// The part of `box` that shows in `container`, and whether that is all of it.
+  /// The part of `box` that shows in `container`, and whether that is all of it. A scroll view
+  /// clips even if its content may show outside it, except when `scrolls` is false.
   static func visibleRect(
-    _ box: CGRect, of anchor: UIView, in container: UIView
+    _ box: CGRect, of anchor: UIView, in container: UIView, scrolls: Bool = true
   ) -> (CGRect, Bool)? {
-    if anchor.window === container.window {
-      var visible = box
-      var wasClipped = false
-      for view in sequence(first: anchor, next: \.superview) {
-        if view.isHidden || view.alpha <= 0 || visible.isEmpty { break }
-        if view.clipsToBounds || view is UIScrollView {
-          let next = visible.intersection(view.bounds)
-          if next != visible { wasClipped = true }
-          visible = next
-        }
-        if view === container || view.superview == nil {
-          let rect = view.convert(visible, to: container)
-          let clipped = rect.intersection(container.bounds)
-          if clipped.isEmpty { break }
-          return (clipped, !wasClipped && clipped == rect)
-        }
-        visible = view.convert(visible, to: view.superview)
+    guard anchor.window === (container as? UIWindow ?? container.window) else { return nil }
+    var visible = box
+    var wasClipped = false
+    for view in sequence(first: anchor, next: \.superview) {
+      if view.isHidden || view.alpha <= 0 || visible.isEmpty { break }
+      if view.clipsToBounds || scrolls && view is UIScrollView {
+        let next = visible.intersection(view.bounds)
+        if next != visible { wasClipped = true }
+        visible = next
       }
+      if view === container || view.superview == nil {
+        let rect = view.convert(visible, to: container)
+        let clipped = rect.intersection(container.bounds)
+        if clipped.isEmpty { break }
+        return (clipped, !wasClipped && clipped == rect)
+      }
+      visible = view.convert(visible, to: view.superview)
     }
     return nil
   }
@@ -686,6 +763,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       return live
     }
     reconcilePresented()
+    placeBanners(host)
     let active = Set(ids).subtracting(replaced)
     let retired = Set(controllers.keys).subtracting(active)
     let order = retired.isEmpty ? [] : rawChain().map(\.0)
@@ -757,13 +835,10 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       }
       actionShapes[id] = nil
     }
-    for vc in retiredContent {
-      if vc.presentingViewController == nil {
-        clearRetiredContent([vc])
-      } else {
-        vc.transitionCoordinator?.animate(alongsideTransition: nil) { _ in
-          DispatchQueue.main.async { clearRetiredContent([vc]) }
-        }
+    clearRetiredContent(retiredContent)
+    for vc in retiredContent where vc.presentingViewController != nil {
+      vc.transitionCoordinator?.animate(alongsideTransition: nil) { _ in
+        DispatchQueue.main.async { clearRetiredContent([vc]) }
       }
     }
     for id in retired.subtracting(cascade).sorted(by: {
@@ -853,6 +928,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     reconcilePresented()
     let requestedAnimated = animated ?? UIView.areAnimationsEnabled
     guard var controller = controllers[id],
+      !(controller.viewIfLoaded is Banner && stands(id)),
       controller.presentingViewController == nil || isRetiring(controller)
         || presented[id] == nil,
       let host, let presentedTarget = host.snapshot?.nativeTarget(id)
@@ -923,14 +999,16 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     clearDismissEpoch(for: ObjectIdentifier(controller))
     let animate = shouldAnimateTransition(requestedAnimated, in: owner.viewIfLoaded)
     if let banner = controller.viewIfLoaded as? Banner {
-      let page =
-        (owner as? UINavigationController)?.topViewController?.viewIfLoaded as? SceneContent
-      let container: UIView = page.flatMap { $0.host === host ? $0 : nil } ?? host
-      // Page controls can rank as high as twice a signed 32-bit z-index.
-      banner.layer.zPosition = container === host ? 0 : CGFloat(1 << 34)
-      banner.frame = container.bounds
+      guard let (container, frame) = bannerPlacement(id, in: host, on: owner) else {
+        removePendingShow(id)
+        return publishRetiredStack()
+      }
+      banner.frame = frame
+      // A page and its controls can rank as high as twice a signed 32-bit z-index.
+      banner.layer.zPosition = CGFloat(1 << 34)
       banner.autoresizingMask = [.flexibleWidth, .flexibleHeight]
       container.addSubview(banner)
+      announceBanner(host, id)
     } else if let controller = controller as? ContentController {
       withAnimationsEnabled(animate) {
         owner.present(controller, animated: animate) { [weak self, weak controller, weak owner] in
@@ -952,10 +1030,6 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
         }
       }
       DialogHost.scheduleAlertActionDeduplication(alert)
-    } else {
-      withAnimationsEnabled(animate) {
-        owner.present(controller, animated: animate)
-      }
     }
     if controller.presentingViewController != nil || controller.viewIfLoaded is Banner {
       removePendingShow(id)
@@ -980,6 +1054,17 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     UIAccessibility.post(notification: .screenChanged, argument: target)
     auditDialogFocus(phase, target?.accessibilityLabel.map { [$0] } ?? [])
   }
+  /// Dismissing a dialog also closes the banners of every sheet it presents.
+  private func closeBanners(over controller: UIViewController) {
+    let closing = Array(sequence(first: controller, next: \.presentedViewController))
+    for id in banners() {
+      if let over = controllers[id]?.viewIfLoaded?.superview.flatMap(dialog(around:)),
+        closing.contains(over.1)
+      {
+        close(id, timing: .afterPostedTurn)
+      }
+    }
+  }
   private func dismiss(
     _ id: UInt32, _ controller: UIViewController, throughPresenter: Bool = true,
     animated: Bool? = nil, closeMaxSeq: UInt64? = nil,
@@ -1001,6 +1086,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       return epoch
     }
     let activeEpoch = epoch ?? beginDismissal()
+    closeBanners(over: controller)
     var finished = false
     let finishOnce: @MainActor () -> Void = { [weak self, weak sheet] in
       guard !finished else { return }
@@ -1169,12 +1255,10 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     case 6:
       if pendingShows[i.target] != nil {
         removePendingShow(i.target)
-      } else if controllers[i.target].map(isRetiring) == true
-        || presented[i.target] == nil
-      {
-        show(i.target, invoker: id)
-      } else {
+      } else if stands(i.target) {
         close(i.target)
+      } else {
+        show(i.target, invoker: id)
       }
     default: host.refuse("unknown invoker command; regenerate scene")
     }
@@ -1350,6 +1434,7 @@ func retainDepartingDialogLayers(_ view: SessionView, replaced: [UInt32], animat
 }
 
 @MainActor private func dialogMenuChanged(_: some AnyObject) {}
+@MainActor private func announceBanner(_: some UIView, _: UInt32) {}
 
 @MainActor private func routePresentationOwner(_: some UIView, _: UIView, _: Bool)
   -> UIViewController?

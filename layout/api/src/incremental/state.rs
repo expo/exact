@@ -34,6 +34,7 @@ impl LayoutJob {
             arena,
             caches,
             leaf_memos: _, // Non-owning epoch-keyed host-leaf memo hints.
+            memos_from: _, // As conservative: says which hints to trust.
             accepted_roots,
             patched_live,
             placed: _, // Read again from the accepted layout.
@@ -41,6 +42,8 @@ impl LayoutJob {
             txn,
             bookmarks: _, // Non-owning solver cache hints, stamped by the accepted fragment.
             pass_serial: _,
+            #[cfg(debug_assertions)]
+                handed_over_until: _,
             last_root_run_serial: _,
             current,
             spare_work: _,      // Non-owning reusable scratch frame pool.
@@ -55,9 +58,15 @@ impl LayoutJob {
             inline_cache: _, // Non-owning epoch/version-keyed plain-text PreparedCore LRU cache.
             caches_peak: _, // Non-owning high-water mark for post-burst cache eviction.
             deferred,
-            any_standing: _, // As conservative: only ever set.
-            declined: _,     // Says which solver tries first, not what it answers.
+            any_standing: _,    // As conservative: only ever set.
+            any_general: _,     // Likewise.
+            any_handed_over: _, // Likewise.
+            declined_under: _,  // As `declined`.
+            unchanging: _,      // A hint, for one generation of the tree.
+            declined: _,        // Says which solver tries first, not what it answers.
             refused: _,
+            #[cfg(debug_assertions)]
+                widths_asked_alone: _,
             any_patched_descendant: _, // Conservative hint: false implies no box has `Held::Below`.
         } = state;
         let mut out = format!("session {session} generation {generation}\n");
@@ -207,6 +216,9 @@ fn txn_text(txn: &TxnState, out: &mut String) {
         removed_on_commit,
         calculations: _,
         initial_slots: _,
+        first_made: _,
+        #[cfg(debug_assertions)]
+            undone: _,
         recycled,
         retired,
         retiring: _, // Walked or dropped before the turn ends.
@@ -215,8 +227,11 @@ fn txn_text(txn: &TxnState, out: &mut String) {
         scratch_heap,
         scratch_answers: _, // Empty between replays.
         scratch_queued,
-        walked: _, // Read by the next step of the revalidation that sets it.
+        walked: _,  // Read by the next step of the revalidation that sets it.
+        as_wide: _, // Set before the revalidation reads it.
+        spent_alone: _,
         moved,
+        framed: _, // Read by the turn's own edits and passes.
         pending_obs: _,
         run_before: _,
     } = txn;

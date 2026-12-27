@@ -10,7 +10,7 @@ use std::os::unix::fs::FileExt;
 use std::path::PathBuf;
 use std::time::Duration;
 
-const ORIGIN: &str = "net.fetch https://api.example.test";
+pub(super) const ORIGIN: &str = "net.fetch https://api.example.test";
 const FILES: &str = "fs.read app:/tmp";
 const URL: &str = "https://api.example.test/part";
 
@@ -117,7 +117,7 @@ impl HttpTransport for Files {
     }
 }
 
-fn session(grants: &[&str], max_request_bytes: Option<u64>) -> CapSecSession {
+pub(super) fn session(grants: &[&str], max_request_bytes: Option<u64>) -> CapSecSession {
     use exact_grants::policy::{AppGrantPolicy, CarrierBudgetSpec};
     let mut policy = AppGrantPolicy::empty();
     policy.app = exact_grants::GrantSet::parse(&grants.join("\n")).unwrap();
@@ -254,7 +254,7 @@ function send(name) {
 }
 export { send };"#;
 
-fn module(source: &str, grants: &[&str]) -> Vec<u8> {
+pub(super) fn module(source: &str, grants: &[&str]) -> Vec<u8> {
     let range = source.rfind("export {").unwrap()..source.len();
     let names = source[range.clone()]
         .trim_start_matches("export { ")
@@ -273,6 +273,15 @@ fn module(source: &str, grants: &[&str]) -> Vec<u8> {
 }
 
 fn app(transport: &Arc<impl HttpTransport + 'static>, config: EngineConfig) -> IbexAppCarrier {
+    app_of(module(SOURCE, &[ORIGIN, FILES]), transport, config)
+}
+
+/// An app whose action sends `sent` through the export `send`.
+pub(super) fn app_of(
+    bytecode: Vec<u8>,
+    transport: &Arc<impl HttpTransport + 'static>,
+    config: EngineConfig,
+) -> IbexAppCarrier {
     let mut b = PlanBuilder::new(0, 0);
     let text = b.primitive(TypeKind::String);
     b.source("send", &[text], text);
@@ -286,14 +295,10 @@ fn app(transport: &Arc<impl HttpTransport + 'static>, config: EngineConfig) -> I
         .send(target, source, 1);
     let code = b.code(asm);
     b.action("go", &[], &[], code);
-    IbexAppCarrier::from_plan(
-        b.finish().unwrap(),
-        module(SOURCE, &[ORIGIN, FILES]),
-        config,
-    )
-    .unwrap()
-    .with_http_transport(transport.clone())
-    .unwrap()
+    IbexAppCarrier::from_plan(b.finish().unwrap(), bytecode, config)
+        .unwrap()
+        .with_http_transport(transport.clone())
+        .unwrap()
 }
 
 #[test]
@@ -355,17 +360,22 @@ fn an_actor_reads_how_much_of_the_part_has_gone_out() {
     let text = plan.primitive(TypeKind::String);
     plan.source("send", &[text], text);
     plan.source("progress", &[text], text);
+    plan.source("open", &[text], text);
     let source = r#"import { fetch, uploadProgress } from "exact:http";
-async function send(path) {
+function open(path) { return send(path, true); }
+async function send(path, stream) {
     const exactBodyFrom = { path, start: 100, end: 350 };
-    try { return "" + (await fetch("https://api.example.test/part", { method: "PUT", exactBodyFrom })).status; }
+    try {
+        const response = await fetch("https://api.example.test/part", { method: "PUT", exactBodyFrom }, stream);
+        return "" + response.status;
+    }
     catch (e) { return e.message; }
 }
 function progress() {
     const p = uploadProgress();
     return p ? p.loaded + "/" + p.total + Object.isFrozen(p) : "none";
 }
-export { send, progress };"#;
+export { send, progress, open };"#;
     let files = Arc::new(Files::new("progress"));
     let code = module(source, &[ORIGIN, FILES]);
     let mut app = IbexAppCarrier::from_plan(plan.finish().unwrap(), code, Default::default())
@@ -375,7 +385,7 @@ export { send, progress };"#;
     let mode = ExecutionMode::StatefulActor;
     let mut actor = IbexActorRuntime::new(Default::default(), 0, mode, []).unwrap();
     actor.enable_http();
-    let mut start = |actor: &mut IbexActorRuntime, source: &str| {
+    let start = |actor: &mut IbexActorRuntime, source: &str| {
         let args = Value::list(vec![Value::str("app:/tmp/clip")]).to_bytes();
         actor
             .start_local_call(&actor.instance(), &app, source, &args)
@@ -392,14 +402,36 @@ export { send, progress };"#;
     let none = Some("none".to_owned());
     assert_eq!(start(&mut actor, "progress"), none);
     assert_eq!(start(&mut actor, "send"), None);
-    // The host has not opened the file yet.
+    assert_eq!(start(&mut actor, "send"), None);
+    // The host has not opened a file yet.
     assert_eq!(start(&mut actor, "progress"), none);
-    let reply = actor.take_fetch().unwrap().send(files.clone());
+    let first = actor.take_fetch().unwrap().send(files.clone());
     assert_eq!(start(&mut actor, "progress"), Some("250/250true".into()));
-    actor.complete_fetch(reply);
+    let second = actor.take_fetch().unwrap().send(files.clone());
+    assert_eq!(start(&mut actor, "progress"), Some("500/500true".into()));
+    actor.complete_fetch(first);
+    assert_eq!(actor.take_replies().len(), 1);
+    assert_eq!(start(&mut actor, "progress"), Some("250/250true".into()));
+    actor.complete_fetch(second);
     assert_eq!(actor.take_replies().len(), 1);
     assert_eq!(start(&mut actor, "progress"), none);
     assert_eq!(files.sent()[0].1, bytes(100..350));
+    assert_eq!(start(&mut actor, "open"), None);
+    let request = actor.take_fetch().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        request.dispatch(files, Arc::default(), |reply| tx.send(reply).unwrap())
+    });
+    actor.complete_fetch(rx.recv_timeout(Duration::from_secs(10)).unwrap());
+    let replies = actor.take_replies();
+    assert_eq!(replies.len(), 1);
+    assert_eq!(
+        replies[0].1,
+        Reply::Called(Ok(Value::str("200").to_bytes()))
+    );
+    assert_eq!(start(&mut actor, "progress"), none);
+    actor.retire();
+    worker.join().unwrap();
     // Outside the actor the module still loads, and an ordinary read may not send.
     let path = vec![Value::str("app:/tmp/clip")];
     let refused = call(&mut app, "read", "send", path);

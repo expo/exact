@@ -212,9 +212,9 @@ struct Prepared<'a> {
 }
 
 /// Inline a component use. The stack holds this frame once for each use
-/// being expanded, under every view site below it, so all the work done
-/// before the callee's view is inlined is in [`prepare_use`], whose frame
-/// (13 KiB in a debug build) is gone by then.
+/// being expanded, under every view site below it, so the work done before
+/// the callee's view is inlined is in [`prepare_use`], whose frame is gone by
+/// then, and the work after it in [`finish_use`].
 #[inline(never)]
 pub(super) fn inline_use(
     node: &Node,
@@ -247,17 +247,28 @@ pub(super) fn inline_use(
     ctx.provides.truncate(outer_provides);
     ctx.fill = outer_fill;
     ctx.instance = outer_instance;
-    let mut body = body?;
-    if let Some(resource) = prepared
-        .resources
-        .row_operation
-        .as_ref()
-        .and_then(|op| op.get())
-    {
+    Ok(finish_use(
+        name,
+        node.span(),
+        &prepared.resources,
+        body?,
+        ctx,
+    ))
+}
+
+#[inline(never)]
+fn finish_use(
+    name: &str,
+    span: crate::Span,
+    resources: &subst::Resources,
+    mut body: Vec<Node>,
+    ctx: &mut Ctx<'_>,
+) -> Vec<Node> {
+    if let Some(resource) = resources.row_operation.as_ref().and_then(|op| op.get()) {
         ctx.refuse(
             "syntax-child-request-place",
             format!("Status and refresh for `{resource}` would cover every row. Read its value in `{name}`, or declare a list resource in the root for shared status and refresh."),
-            node.span(),
+            span,
         );
     }
     if let Some(visit) = ctx
@@ -293,7 +304,7 @@ pub(super) fn inline_use(
             }
         }
     }
-    Ok(body)
+    body
 }
 
 /// The empty action of a use that omits `p`, whose default is `noop`. The caller declares it, so
@@ -957,18 +968,27 @@ fn prepare_use<'a>(
         child_subst.insert(derive.name.clone(), expr);
     }
     // A keyed mount runs its tasks in the frame that owns this state.
-    // Only lifted timers need slots that the root can reach.
     let row_task = !c.tasks.is_empty()
         && ctx.gates.iter().any(|g| matches!(g, Gate::Row))
-        && !ctx.gates.iter().any(|g| matches!(g, Gate::Local))
+        && !ctx
+            .gates
+            .iter()
+            .any(|g| matches!(g, Gate::Local | Gate::Panel))
         && c.supports_frame_tasks(true);
     if row_task || (!c.tasks.is_empty() && !c.mutations.is_empty() && owned::keyed_mount(ctx)) {
         ctx.task_frames.entry(c.name.clone()).or_insert(*span);
     }
     let lift_tasks = !c.tasks.is_empty() && !row_task && !owned::keyed_mount(ctx);
-    let state_owner = if lift_tasks { Owner::Instance } else { owner };
+    let panel_work = ctx.fixed_panel() && (lift_tasks || !data_resources.is_empty());
+    let state_owner = if lift_tasks || panel_work {
+        Owner::Instance
+    } else {
+        owner
+    };
+    let mutations = ctx.extra_mutations.len();
+    let mut callbacks = Vec::new();
     if !owned.is_empty() {
-        let thens = super::owned::lift(
+        callbacks = super::owned::lift(
             c,
             n,
             &owned,
@@ -979,18 +999,23 @@ fn prepare_use<'a>(
             state_owner,
             ctx,
         )?;
-        ctx.requests
-            .extend(owned.values().map(|r| (r.clone(), (owner, instance))));
-        ctx.extra_actions
-            .extend(thens.into_iter().map(|a| (a, instance)));
+        let request_owner = if panel_work { Owner::Instance } else { owner };
+        ctx.requests.extend(
+            owned
+                .values()
+                .map(|r| (r.clone(), (request_owner, instance))),
+        );
     }
     let mut child = Subst::new(&child_subst, records)
         .with_value_only(&value_names)
         .with_resources(&lifted_resources);
     if lift_tasks {
-        let wrappers = super::owned::lift_tasks(c, n, &mut child, *span, routed, ctx)?;
-        ctx.extra_actions
-            .extend(wrappers.into_iter().map(|a| (a, instance)));
+        let Some(wrappers) = super::owned::lift_tasks(c, n, &mut child, *span, routed, ctx) else {
+            // The actions that these mutations call are not lifted either.
+            ctx.extra_mutations.truncate(mutations);
+            return None;
+        };
+        callbacks.extend(wrappers);
     } else {
         for t in &c.tasks {
             if t.gate.is_some() || t.key.is_some() {
@@ -1005,6 +1030,8 @@ fn prepare_use<'a>(
             }
         }
     }
+    ctx.extra_actions
+        .extend(callbacks.into_iter().map(|a| (a, instance)));
     for st in &c.states {
         let expr = with_lets(subst_expr(&st.expr, &mut child), &ctx.lets);
         if state_owner != owner {

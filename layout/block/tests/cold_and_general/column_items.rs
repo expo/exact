@@ -166,6 +166,52 @@ fn a_negative_percentage_margin_breaks_a_wrapping_column() {
     }
 }
 
+/// An item is 36px high at its content's 40px and 26px in half of the column, since its padding
+/// is half of its width. A column with a percentage minimum height is measured again at those 26px,
+/// where its items need a line each: 48px, as in Chromium. Firefox keeps the 40px of one line.
+#[test]
+fn a_percentage_maximum_width_breaks_a_wrapping_column() {
+    let half = LengthValue::Percent(0.5);
+    let twenty = [300., 20., 20., 0., 20., 26.];
+    for (minimum, maximum, [x, width, first, at, second, height]) in [
+        (
+            LengthValue::Percent(0.4),
+            half,
+            [272., 48., 16., 16., 24., 28.],
+        ),
+        (LengthValue::Auto, half, [280., 40., 40., 0., 20., 26.]),
+        (LengthValue::Percent(0.4), px(20.), twenty),
+        (LengthValue::Auto, px(20.), twenty),
+    ] {
+        let mut low = style(Display::Block);
+        low.padding[3] = px(8.);
+        let mut content = style(Display::Block);
+        content.size = [px(40.), px(16.)];
+        let mut padded = style(Display::Block);
+        padded.padding[2] = half;
+        let mut item = style(Display::Block);
+        item.max_size[0] = maximum;
+        let mut root = style(Display::Flex);
+        root.flex_direction = FlexDirection::Column;
+        let mut wrapping = root.clone();
+        wrapping.flex_wrap = FlexWrap::Wrap;
+        wrapping.min_size[1] = minimum;
+        root.align_items = AlignItems::FlexEnd;
+        let item = node(item, vec![node(padded, vec![node(content, vec![])])]);
+        assert_boxes(
+            node(root, vec![node(wrapping, vec![node(low, vec![]), item])]),
+            &[
+                [0., 0., 320., 26.],
+                [x, 0., width, 26.],
+                [0., 0., first, 0.],
+                [at, 0., second, height],
+                [0., 0., second, height],
+                [0., 0., 40., 16.],
+            ],
+        );
+    }
+}
+
 /// A line of text shrinks from 200 by 16 to half of its wrapping column, 100 by 8. That makes the
 /// column 24px high, and one that cannot shrink is measured again at this height, with the text at
 /// its own size: it breaks into two lines. Chromium does the same (`text-fit: shrink`).
@@ -201,5 +247,51 @@ fn a_text_that_shrinks_to_half_its_column_breaks_it() {
                 ],
             );
         }
+    }
+}
+
+/// Five words need three lines at the 90px of their item and one where it grows with its row, which
+/// is as wide as a wrapping column. In a column with a height, the content height of 32px then
+/// breaks the wrapping column while its width is found: 200px and 90px, as in Chromium. Firefox
+/// keeps the 200px of one line.
+#[test]
+fn a_growing_item_that_gets_lower_breaks_a_wrapping_column() {
+    for (height, flex_grow, inner, row) in [
+        (px(400.), 1., [290., 32.], [290., 16.]),
+        (LengthValue::Auto, 1., [200., 32.], [200., 16.]),
+        (px(400.), 0., [200., 64.], [200., 48.]),
+    ] {
+        let mut root = style(Display::Flex);
+        root.flex_direction = FlexDirection::Column;
+        let mut column = root.clone();
+        column.flex_wrap = FlexWrap::Wrap;
+        let mut outer = column.clone();
+        outer.align_content = AlignContent::FlexStart;
+        root.size[1] = height;
+        let mut block = style(Display::Block);
+        block.size = [px(200.), px(16.)];
+        let mut full = style(Display::Flex);
+        full.size[0] = LengthValue::Percent(1.);
+        let mut words = style(Display::Block);
+        (words.size[0], words.flex_grow) = (px(90.), flex_grow);
+        let full = node(full, vec![text(words)]);
+        let column = node(column, vec![node(block, vec![]), full]);
+        let high = if height == LengthValue::Auto {
+            inner[1]
+        } else {
+            400.
+        };
+        let width = if flex_grow == 0. { 90. } else { row[0] };
+        assert_boxes(
+            node(root, vec![node(outer, vec![column])]),
+            &[
+                [0., 0., 320., high],
+                [0., 0., 320., inner[1]],
+                [0., 0., inner[0], inner[1]],
+                [0., 0., 200., 16.],
+                [0., 16., row[0], row[1]],
+                [0., 0., width, row[1]],
+            ],
+        );
     }
 }

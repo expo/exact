@@ -15,8 +15,9 @@ language.
 
 The probe also checks a revealed item painted outside its row and status icon
 choices during height changes, translation, clipping and predictive Back.
-It checks both bars before attachment, navigation alone after attachment and
-the status icons in an open dialog. It turns a mouse
+It checks both bars before attachment, navigation alone after attachment and an
+update of the window's attributes, the status icons in an open dialog and the
+contrast setting of a new dialog. It turns a mouse
 wheel over a nested list, a snapping rail, a native view and a multiline editor.
 It checks offset reports during row reveals and verifies that an aligned row
 cancels a pending snap. Back must block wheel input on the canvas of a page,
@@ -82,7 +83,7 @@ kotlinc -jvm-target 17 -no-stdlib -no-reflect -classpath "$sdk:$std" -d "$out/te
     "$host/paragraph/Paragraph.kt" "$host/paragraph/InlineControls.kt" "$host/geometry/VirtualHitTest.kt" \
     "$host/lists/ListReveals.kt" "$host/scroll/SceneOverflow.kt" "$host/scroll/RoundedClips.kt" \
     "$host/glass/MaterialBackdrop.kt" "$host/dialogs/SheetDetentState.kt" "$host/dialogs/SheetPredictiveBackState.kt" \
-    "$host/dialogs/ExactDialogHost.kt" "$host/dialogs/Alerts.kt" "$probe/CanvasProbe.kt" "$probe/BarProbe.kt" "$probe/FieldProbe.kt" "$probe/InkProbe.kt" "$host/images/ImageShrink.kt" "$probe/ImageProbe.kt" "$probe/FieldScrollProbe.kt" "$host/pickers/SelectMenu.kt" "$probe/SelectMenuProbe.kt" "$probe/WheelProbe.kt" android/hybrid/tests/jvm/AccessibilityScrollTest.kt
+    "$host/dialogs/ExactDialogHost.kt" "$host/dialogs/Alerts.kt" "$probe/CanvasProbe.kt" "$probe/BarProbe.kt" "$probe/FieldProbe.kt" "$probe/InkProbe.kt" "$host/images/ImageShrink.kt" "$probe/ImageProbe.kt" "$probe/FieldScrollProbe.kt" "$host/pickers/SelectMenu.kt" "$host/pickers/OptionGroups.kt" "$host/pickers/OptionLines.kt" "$probe/SelectMenuProbe.kt" "$probe/WheelProbe.kt" android/hybrid/tests/jvm/AccessibilityScrollTest.kt
 java -cp "$out/test.jar:$sdk:$std" exact.android.AccessibilityScrollTest
 d8 --lib "$sdk" --min-api 29 --output "$out" "$out/test.jar" "$std"
 aapt2 link -I "$sdk" --manifest "$probe/AndroidManifest.xml" -o "$out/probe.apk"

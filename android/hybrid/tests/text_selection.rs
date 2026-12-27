@@ -14,6 +14,9 @@ const NOTES: &str = r#"component App:
     column:
       text body user-select="text" testId="note"
       text "Plain" testId="plain"
+      text user-select="text" testId="runs":
+        text "Read "
+        text "the guide" font-weight=700
       button "more" press=append testId="more"
 "#;
 
@@ -37,6 +40,7 @@ fn a_text_says_that_it_can_be_selected() {
     };
     assert!(selectable(&scene, "note"));
     assert!(!selectable(&scene, "plain"));
+    assert!(selectable(&scene, "runs"));
 
     let more = scene.by_test_id("more").unwrap();
     assert!(session.press(scene.revision, more, scene.nodes[&more].generation, 0));
@@ -44,22 +48,32 @@ fn a_text_says_that_it_can_be_selected() {
     assert!(selectable(&scene, "note"));
 }
 
-/// The canvas can only select in the lines that it lays out for one plain text.
 #[test]
 fn other_selections_are_refused() {
+    let runs = "text user-select=\"text\":\n      text \"One\" font-weight=700";
     for (view, accepted) in [
         (r#"text "One" user-select="text" line-clamp=2"#, true),
         (r#"text "One" user-select="none""#, true),
-        (r#"text "One" user-select="all""#, false),
         (
             r#"text "One" user-select="text" overflow-wrap="anywhere""#,
-            false,
+            true,
         ),
-        ("column user-select=\"text\":\n      text \"One\"", false),
         (
-            "text user-select=\"text\":\n      text \"One\" font-weight=700",
-            false,
+            r#"text "One" user-select="text" text-align="justify""#,
+            true,
         ),
+        #[cfg(exact_context_events)]
+        (r#"text "One" user-select="text" contextmenu=flip"#, true),
+        (runs, true),
+        (
+            &runs.replace("user-select", "overflow-wrap=\"anywhere\" user-select"),
+            true,
+        ),
+        // A run cannot leave the selection of its paragraph, or have one of its own.
+        (&format!("{runs} user-select=\"none\""), false),
+        ("text:\n      text \"One\" user-select=\"text\"", false),
+        (r#"text "One" user-select="all""#, false),
+        ("column user-select=\"text\":\n      text \"One\"", true),
         (
             "button press=flip:\n      text \"One\" user-select=\"text\"",
             false,
@@ -70,4 +84,27 @@ fn other_selections_are_refused() {
         );
         assert_eq!(boot(&source).is_ok(), accepted, "{view}");
     }
+}
+
+#[test]
+fn a_group_marks_its_owner_and_exclusions() {
+    let mut session = boot(
+        r#"component App:
+  view:
+    column user-select="text" testId="owner":
+      text "One" testId="one"
+      row user-select="none" testId="omit":
+        text "Two"
+      text "Three" user-select="none" testId="skip"
+"#,
+    )
+    .unwrap();
+    let mut scene = wire::Mirror::default();
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    let flags = |name: &str| scene.nodes[&scene.by_test_id(name).unwrap()].flags;
+    assert_ne!(flags("owner") & FLAG_SELECTABLE, 0);
+    for name in ["omit", "skip"] {
+        assert_ne!(flags(name) & exact_android::FLAG_SELECTION_EXCLUDED, 0);
+    }
+    assert_eq!(flags("one") & FLAG_SELECTABLE, 0);
 }

@@ -249,7 +249,10 @@ pub(crate) fn region(
         navigation |= pane;
     }
     // A tab stack can change the pane even when the captured visit stays equal.
-    let deps = crate::bindings::subtree_inputs(plan, codes, scope, navigation)?;
+    let mut deps = crate::bindings::subtree_inputs(plan, codes, scope, navigation)?;
+    if navigation {
+        deps.extend(crate::bindings::split_revision(plan));
+    }
     let inputs = crate::shapes::inputs(plan, scope, deps);
     let rows = value
         .strip_prefix("...")
@@ -274,7 +277,9 @@ pub(crate) fn region(
     };
     let compute = format!("const {children};return {{group:true,key:'viewport-list:{id}'+k,inert:children.every(row=>{inert}){top}{metadata},children}};");
     if scope.flat {
-        let name = census.view_functions.compute(plan, scope, &compute);
+        let name = census
+            .view_functions
+            .compute(plan, scope, &census.css_sheet, &compute);
         Ok(format!("viewportList({id},k,{inputs},{name})"))
     } else {
         Ok(format!("viewportList({id},k,{inputs},()=>{{{compute}}})"))

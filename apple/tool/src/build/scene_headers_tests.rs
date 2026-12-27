@@ -208,7 +208,7 @@ fn shortcuts_and_hints_select_independent_rows_without_the_native_catalogue() {
         let mut own = Selected::of(&BuildAction::LinkOwn(mode));
         let [plain, keys, hints, both] = [0, 1, 2, 3].map(|mask| {
             let (shortcut, advisory) = (mask & 1 != 0, mask & 2 != 0);
-            own.config.shortcut_rows = shortcut;
+            own.config.uikit.shortcut_rows = shortcut;
             own.config.button_hints = advisory;
             let (header, swift) = own.scene_headers(false, vectors, false, typography, images);
             for (name, enabled) in [("Shortcut", shortcut), ("AdvisoryTitle", advisory)] {
@@ -264,7 +264,7 @@ fn hatches_changes_only_the_hatches_bit_of_each_native_schema_version() {
         let mode = if tier2 { Own::Tier2 } else { Own::Core };
         let mut own = Selected::of(&BuildAction::LinkOwn(mode));
         let [plain, hatches] = [false, true].map(|enabled| {
-            own.config.hatches = enabled;
+            own.config.uikit.hatches = enabled;
             let (header, swift) = own.scene_headers(admission, vectors, true, true, images);
             assert!(header.contains("drag_start"), "{flags:?}");
             assert_eq!(header.contains("ExactSceneHatch"), enabled, "{flags:?}");
@@ -288,11 +288,11 @@ fn only_decorated_fields_link_the_span_reader_and_scene_rows() {
         let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
         own.select_app_providers(&plan, &serde_json::Value::Null, true)
             .unwrap();
-        assert_eq!(own.config.field_decorations, decorated);
+        assert_eq!(own.config.uikit.field_decorations, decorated);
         let mut hooks = SwiftHooks {
             field: true,
             textarea: true,
-            field_decorations: own.config.field_decorations,
+            field_decorations: own.config.uikit.field_decorations,
             ..Default::default()
         };
         let mut sources = Vec::new();
@@ -317,7 +317,7 @@ fn only_decorated_fields_link_the_span_reader_and_scene_rows() {
         for audio in [false, true] {
             for hatches in [false, true] {
                 own.config.playback.audio = audio;
-                own.config.hatches = hatches;
+                own.config.uikit.hatches = hatches;
                 let (header, swift) = own.scene_headers(false, false, true, true, false);
                 assert_eq!(header.contains("ExactSceneFieldDecorations"), decorated);
                 assert_eq!(header.contains("ExactSceneFieldSpan"), decorated);
@@ -371,6 +371,7 @@ fn requires_a_per_app_reader(source: &str, prop: &str, reason: &str) {
             manifest: &HostPackManifest::default_for(sdk),
             part_pin: None,
         }),
+        keeps_secrets: false,
     })
     .unwrap();
     let refused = |p, path: &std::path::Path, origin| {
@@ -427,7 +428,7 @@ fn only_atom_faces_link_the_pill_and_the_image_loader() {
         own.select_app_providers(&plan, &serde_json::Value::Null, true)
             .unwrap();
         let mut sources = Vec::new();
-        crate::build::swift_link::text_sources(&mut sources, true, true, &plan, false);
+        crate::build::swift_link::text_sources(&mut sources, true, true, &plan, None);
         let copied = &mut SwiftHooks::default();
         crate::build::swift_hooks::window_hooks::attach_effect_hosts(
             copied,

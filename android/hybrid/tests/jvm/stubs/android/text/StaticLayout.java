@@ -2,11 +2,21 @@ package android.text;
 
 // Record only the requested spacing and alignment. This stub does not advance lines or lay out glyphs.
 public class StaticLayout {
+    private CharSequence text;
+    private TextPaint paint;
     private float extra;
     private Layout.Alignment alignment;
 
     public Layout.Alignment getAlignment() {
         return alignment;
+    }
+
+    public final TextPaint getPaint() {
+        return paint;
+    }
+
+    public CharSequence getText() {
+        return text;
     }
 
     public float getSpacingAdd() {
@@ -17,7 +27,10 @@ public class StaticLayout {
         private final StaticLayout layout = new StaticLayout();
 
         public static Builder obtain(CharSequence text, int start, int end, TextPaint paint, int width) {
-            return new Builder();
+            Builder builder = new Builder();
+            builder.layout.text = text;
+            builder.layout.paint = paint;
+            return builder;
         }
 
         public Builder setAlignment(Layout.Alignment alignment) {

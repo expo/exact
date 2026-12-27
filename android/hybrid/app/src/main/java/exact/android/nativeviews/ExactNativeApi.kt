@@ -16,7 +16,10 @@ import kotlin.math.max
 
 /** Platform view type exposed to app-owned Kotlin native views (`LLP 1024`). */
 typealias ExactNativeView = View
-typealias ExactCommand = suspend (String, String, String, Map<String, Any?>) -> Unit
+typealias ExactCommand = suspend (String, String, String, Map<String, Any?>) -> Any?
+
+/** No single visible view has the ID that a command names, or that view left before its delivery. */
+internal class ExactTargetGone : IllegalStateException("View command target is gone")
 
 /** Entry point generated in the app's isolated Kotlin module (`-module-name exact-app-modules`). */
 interface ExactModuleEntry {
@@ -149,6 +152,19 @@ class ExactTicket internal constructor(onStop: () -> Unit) {
 /** Frame tick delivered to [ExactModuleContext.frames]. */
 data class ExactFrameTick(val now: Double, val dt: Double)
 
+/** The person refused a permission. The app reads the code `PermissionDenied`. [message] stays private. */
+class ExactPermissionDenied(message: String) : SecurityException(message)
+
+/**
+ * A failure that the app can tell from others. The app reads [code], which is 1 to 64 printable ASCII
+ * characters without a space, and [reason]. Put no token, address or text of a library in either.
+ */
+class ExactCallFailure(val code: String, val reason: String, cause: Throwable? = null) : Exception(reason, cause) {
+    init {
+        require(code.length in 1..64 && code.all { it in '!'..'~' }) { "A failure code has 1 to 64 printable ASCII characters" }
+    }
+}
+
 /**
  * Session-scoped timing and scheduling surface passed to [ExactModule] (`P12`: zero
  * process-wide mutable state). Safe to invoke `frames()`, `after()`, and `ExactTicket.stop()`
@@ -193,7 +209,10 @@ class ExactModuleContext internal constructor(
     @Volatile internal var orphaned = false
     @Volatile internal var orphan: (() -> Unit)? = null
 
-    /** Only a foreground present operation can request an app-approved module permission. */
+    /**
+     * Asks for a permission the app declares. Throws SecurityException if no press in the foreground
+     * started the call, or if Android closed the dialog without an answer.
+     */
     suspend fun requestPermission(name: String): Boolean =
         checkNotNull(permission) { "No permission request slot" }(name)
 
@@ -215,6 +234,16 @@ class ExactModuleContext internal constructor(
     private var dispatchingFrame = false
     private var paused = false
     @Volatile private var closed = false
+    @Volatile private var hidden = false
+
+    /**
+     * Whether the activity of this call is stopped, as it is until `onStart`. What a call reads now, it
+     * reads in the background.
+     */
+    var stopped: Boolean
+        get() = (session ?: this).hidden
+        internal set(value) { hidden = value }
+
     private class CaptureScope {
         val lock = Any()
         val tickets = ArrayList<ExactTicket>(2)
@@ -496,9 +525,9 @@ class ExactModuleContext internal constructor(
         return ticket
     }
 
-    internal fun ifCurrent(id: Long, leases: Map<Long, ExactModuleContext>, deliver: () -> Unit) {
+    internal fun <T> ifCurrent(id: Long, leases: Map<Long, ExactModuleContext>, deliver: () -> T): T {
         check(leases[id] === this) { "Call retired" }
-        deliver()
+        return deliver()
     }
 
     internal fun postMain(block: () -> Unit) {
@@ -629,7 +658,7 @@ class ExactModuleContext internal constructor(
  */
 class ExactNativeEvents internal constructor(
     private val emit: (wireKind: Int, value: String) -> Unit,
-    private val onIntrinsicSize: (widthDp: Float, heightDp: Float) -> Unit,
+    private val onIntrinsicSize: (widthDp: Float, heightDp: Float, firstBaselineDp: Float?) -> Unit,
 ) {
     fun press() = emit(WIRE_ACTIVATE, "")
     fun change(value: String) = emit(WIRE_CONTROL_CHANGE, value)
@@ -647,7 +676,16 @@ class ExactNativeEvents internal constructor(
         for (arg in args) values.put(arg ?: org.json.JSONObject.NULL)
         message(org.json.JSONObject().put("exact:event", name).put("args", values).toString())
     }
-    fun intrinsicSize(widthDp: Float, heightDp: Float) = onIntrinsicSize(widthDp, heightDp)
+
+    /** The natural size of the view. It clears a first baseline that an earlier call gave. */
+    fun intrinsicSize(widthDp: Float, heightDp: Float) = onIntrinsicSize(widthDp, heightDp, null)
+
+    /**
+     * The natural size of the view and the distance from its top to the baseline of its first line
+     * of text. A row with `align-items="baseline"` puts that baseline on the one of its other text.
+     */
+    fun intrinsicSize(widthDp: Float, heightDp: Float, firstBaseline: Float) =
+        onIntrinsicSize(widthDp, heightDp, firstBaseline)
 
     internal companion object {
         const val WIRE_ACTIVATE = 0
@@ -668,11 +706,21 @@ class ExactNativeEvents internal constructor(
 
 /** Base class for an app-owned Android native view instance (`modules/<slug>/android/`). */
 abstract class ExactNativeInstance(val events: ExactNativeEvents) {
+    /**
+     * Marks an instance that draws above everything Exact draws in its window. Text, images and
+     * controls show through its transparent parts. Use it only for a view with nothing after it
+     * on the page, because it also covers what comes later.
+     */
+    interface WindowOverlay
+
     abstract val view: ExactNativeView
     abstract fun setProps(props: Map<String, String>)
 
-    /** Called on the main thread for this accepted mount only. */
-    open fun command(name: String, arguments: Map<String, Any?>) {
+    /**
+     * Called on the main thread for this accepted mount only. Return the value of the type that
+     * module.contract gives after `->`. The result of any other command is ignored.
+     */
+    open fun command(name: String, arguments: Map<String, Any?>): Any? {
         throw UnsupportedOperationException("Unimplemented view command")
     }
     open fun destroy() {}

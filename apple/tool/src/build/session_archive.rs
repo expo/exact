@@ -6,7 +6,7 @@ use crate::{root, Result};
 use exact_core_plan::host_facts::PRODUCTION;
 use std::path::{Path, PathBuf};
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) struct SessionArchive {
     pub field_defaults: bool,
     pub functions: bool,
@@ -23,6 +23,8 @@ pub(super) struct SessionArchive {
     pub ibex_carrier: bool,
     pub app_http: bool,
     pub app_upload: bool,
+    pub app_download: bool,
+    pub app_secrets: bool,
     pub select_control: bool,
     pub live_options: bool,
     pub switch_control: bool,
@@ -31,6 +33,8 @@ pub(super) struct SessionArchive {
     pub context_events: bool,
     pub shortcuts: bool,
     pub button_hints: bool,
+    pub access_options: bool,
+    pub access_focus: bool,
     pub press_detail: bool,
     pub popover_side: bool,
     pub popover_anchor: bool,
@@ -38,6 +42,7 @@ pub(super) struct SessionArchive {
     pub localized: bool,
     pub wall_clock: bool,
     pub page: bool,
+    pub activities: bool,
     pub markdown_runs: bool,
     pub bundle_version: bool,
     pub development: bool,
@@ -86,6 +91,8 @@ impl SessionArchive {
             ibex_carrier,
             app_http: false,
             app_upload: false,
+            app_download: false,
+            app_secrets: false,
             select_control: crate::selection::select_control(plan, false, false),
             live_options: exact_core_plan::select_mounts(plan).next().is_some(),
             switch_control: crate::selection::switch_control(plan, false, false),
@@ -94,6 +101,8 @@ impl SessionArchive {
             context_events: crate::selection::context_events(plan),
             shortcuts: crate::selection::shortcuts(plan),
             button_hints: crate::selection::control_hints(plan),
+            access_options: exact_core_plan::access_options(plan),
+            access_focus: crate::selection::accessibility_focus(plan),
             press_detail: plan.reads_mouse_record(),
             popover_side: crate::selection::popover_side(plan),
             popover_anchor: crate::selection::popover_anchor(plan),
@@ -103,6 +112,7 @@ impl SessionArchive {
             localized: exact_origin_state::time::reads_region(plan),
             wall_clock: exact_origin_state::time::reads_wall_clock(plan),
             page: exact_core_plan::host_facts::reads_window_visibility(plan),
+            activities: exact_core_plan::uses_activities(plan),
         };
         (archive != Self::default()).then_some(archive)
     }
@@ -188,6 +198,8 @@ impl SessionArchive {
         for (needed, suffix, flag) in [
             (shortcuts, "-shortcuts", "exact_shortcuts"),
             (self.button_hints, "-advisory", "exact_advisory"),
+            (self.access_options, "-access", "exact_access_options"),
+            (self.access_focus, "-access-focus", "exact_access_focus"),
             (self.press_detail, "-press-detail", "exact_press_detail"),
             (self.popover_side, "-popover-side", "exact_popover_side"),
             (
@@ -203,6 +215,8 @@ impl SessionArchive {
             (catalogue.ends_with("-images"), "", "exact_vector_images"),
             (self.app_http, "-http", "exact_app_http"),
             (self.app_upload, "-upload", "exact_app_upload"),
+            (self.app_download, "-download", "exact_app_download"),
+            (self.app_secrets, "-secrets", "exact_app_secrets"),
             (self.markdown_runs, "-markdown", "exact_apple_markdown"),
             (self.development, "-development", super::IOS_DEVELOPMENT),
             (self.key_routes, "-keys", "exact_key_routes"),
@@ -219,6 +233,7 @@ impl SessionArchive {
             (self.localized, "-localized", "exact_localized"),
             (self.wall_clock, "-wall-clock", "exact_wall_clock"),
             (self.page, "-page", "exact_page"),
+            (self.activities, "-activities", "exact_activities"),
         ] {
             if needed {
                 dir.push_str(suffix);

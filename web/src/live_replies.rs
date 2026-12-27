@@ -22,6 +22,9 @@ pub(crate) const AUTHOR_OPTIONS: [&str; 6] = [
 ];
 
 /// The lines of a styled Markdown field. An author's sheet overrides the layer.
+/// A tab needs room for its least width before a stop, which a fixed-width font leaves only after
+/// a narrower space. Firefox counts the stops of a right-to-left line from its left edge, so its
+/// marker is a box, in which the End key of Chromium would stop.
 const LINES: &str = "@layer{\
 [data-exact-editor]:empty::before{display:inline-block}\
 [data-exact-line]{--exact-bars:calc(14px*var(--exact-quote,0));\
@@ -31,7 +34,11 @@ var(--exact-rule,none) 0/100% 1px no-repeat content-box}\
 [data-exact-level]{--exact-hang:1.5em;text-indent:calc(-1*var(--exact-hang))}\
 [data-exact-line=ordered]{--exact-hang:2.5em}\
 [data-exact-line]:not([data-exact-quote])>[data-exact-marker]{opacity:.62}\
-[data-exact-marker]::after{content:'\\9';tab-size:var(--exact-hang)}\
+[data-exact-marker]{word-spacing:-.5ch}\
+[data-exact-marker]::after{content:'\\9';tab-size:var(--exact-hang);word-spacing:0}\
+@supports(-moz-appearance:none){[data-exact-marker]{display:inline-block;min-width:var(--exact-hang);text-indent:0;word-spacing:0}\
+[data-exact-marker]::after{content:none}}\
+[contenteditable=plaintext-only]>:is([data-exact-line=task],[data-exact-line=done])>[data-exact-marker]{cursor:pointer}\
 [data-exact-quote]{opacity:.62;--exact-bar:repeating-linear-gradient(90deg,currentColor 0 3px,transparent 3px 14px) 0}\
 [data-exact-quote]:dir(rtl){--exact-bar:repeating-linear-gradient(-90deg,currentColor 0 3px,transparent 3px 14px) 100%}\
 [data-exact-line=done]>:not([data-exact-marker]){text-decoration:line-through}\
@@ -159,6 +166,10 @@ impl Replies {
     pub fn has_streams(&self) -> bool {
         !self.streams.is_empty()
     }
+    /// Whether a stream reads a value from each line.
+    fn reads_ndjson(&self) -> bool {
+        self.streams.values().any(|s| s.ndjson)
+    }
     /// The first resource that follows a stream.
     pub fn stream(&self) -> Option<StrId> {
         self.streams.keys().next().copied()
@@ -254,29 +265,7 @@ impl Replies {
         result.sends = sends(plan);
         for (name, spec) in map.event_streams()? {
             let stream = spec.resolve(plan, name)?;
-            if let Some(url) = stream.socket_url {
-                let url = url::Url::parse(plan.str(url)).map_err(|e| e.to_string())?;
-                let loopback = match url.host() {
-                    Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
-                    Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
-                    host => host == Some(url::Host::Domain("localhost")),
-                };
-                if url.scheme() == "ws" && !(development && loopback) {
-                    return Err(format!(
-                        "{name} needs wss:// outside a loopback development build"
-                    ));
-                }
-                let grants = crate::modules::grant_lines(manifest)
-                    .filter(|g| g.split_whitespace().next() == Some("net.websocket"))
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                if exact_data_seam::grants::admitting(&grants, None, url.as_str()).is_none() {
-                    return Err(format!(
-                        "Add `net.websocket {}` to grants in app.json for `{name}`",
-                        url.origin().ascii_serialization()
-                    ));
-                }
-            }
+            stream.check_socket(plan, manifest, development)?;
             result.streams.insert(stream.resource, stream);
         }
         Ok(result)
@@ -367,6 +356,7 @@ pub fn stream_callbacks(plan: &Plan, census: &mut Census) -> String {
     let mut js = String::new();
     let replies = &plan.facts.replies;
     if !replies.streams.is_empty() {
+        let ndjson = replies.reads_ndjson();
         js.push_str("const eventStreams={");
         for (index, row) in plan.resources.iter().enumerate() {
             let Some(stream) = replies.streams.get(&row.name) else {
@@ -386,9 +376,15 @@ pub fn stream_callbacks(plan: &Plan, census: &mut Census) -> String {
                 })
             });
             js.push_str(&format!(
-                "{index}:{{{}{}idle:{},event:{event},open:{open},end:{end}}},",
+                "{index}:{{{}{}{}idle:{},event:{event},open:{open},end:{end}}},",
                 crate::control_emission::pick(stream.socket_url.is_some(), "socket:true,"),
                 crate::control_emission::pick(stream.reconnect, "reconnect:true,"),
+                if ndjson && stream.socket_url.is_none() {
+                    let lines = crate::control_emission::pick(stream.ndjson, "ndjson:true,");
+                    format!("{lines}media:{},", quote(stream.media()))
+                } else {
+                    String::new()
+                },
                 stream.idle
             ));
         }
@@ -463,7 +459,7 @@ fn theme_colors(plan: &Plan) -> String {
     out
 }
 
-pub fn emit(plan: &Plan, callbacks: &str, js: &mut String) {
+pub fn emit(plan: &Plan, picks: bool, callbacks: &str, development: bool, js: &mut String) {
     let replies = &plan.facts.replies;
     if !callbacks.is_empty() {
         js.push_str(callbacks);
@@ -491,6 +487,9 @@ pub fn emit(plan: &Plan, callbacks: &str, js: &mut String) {
         }
         let events = select(include_str!("event_stream.js"));
         let events = select_template(&events, "socket", sockets);
+        let events = select_template(&events, "ndjson", replies.reads_ndjson());
+        // `exact test web` holds requests, and only this mark tells it which ones stay open.
+        let events = select_template(&events, "development", development);
         js.push_str(&select_template(
             &events,
             "sse",
@@ -514,6 +513,8 @@ pub fn emit(plan: &Plan, callbacks: &str, js: &mut String) {
                 let editor =
                     select_template(include_str!("styled_editor.js"), "beforeinput", proposes);
                 let editor = select_template(&editor, "press", replies.field_press);
+                // It contains the `beforeinput` section, so it is chosen after it.
+                let editor = select_template(&editor, "task", replies.markdown_editor);
                 js.push_str(&select_template(
                     &select(&editor),
                     "upgrade",
@@ -584,7 +585,8 @@ pub fn emit(plan: &Plan, callbacks: &str, js: &mut String) {
                 (_, true) => "textarea[data-exact-block-handles]",
                 _ => "textarea[data-exact-atoms]",
             };
-            js.push_str(&include_str!("upgrade-editor.js").replace("/*fields*/", selector));
+            let upgrade = select_template(include_str!("upgrade-editor.js"), "picks", picks);
+            js.push_str(&upgrade.replace("/*fields*/", selector));
         }
         if replies.atoms {
             js.push_str(&select_template(

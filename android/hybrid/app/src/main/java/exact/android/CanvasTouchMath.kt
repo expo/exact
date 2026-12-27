@@ -31,16 +31,17 @@ internal fun isCanvasTargetLive(
     generation: Int,
     rootOverride: Int = 0,
     captured: Boolean = false,
+    released: Boolean = false,
 ): Boolean {
     if (nodeId == 0) return false
     var node = scene.nodes[nodeId] ?: return false
-    if (node.generation != generation || (!captured && node.inert)) return false
+    if (node.generation != generation || (!captured && !released && node.inert)) return false
     val maxSteps = scene.nodes.size
     var steps = 0
     while (steps <= maxSteps) {
         val allowDialogRoot = rootOverride != 0 && node.id == rootOverride
         if (node.isDialogRoot && !allowDialogRoot) return false
-        if (!captured && (node.isCovered || node.opacity <= 0f)) return false
+        if (!captured && (node.isCovered || node.unseen)) return false
         if (allowDialogRoot) return true
         val pid = node.parentId
         if (pid == 0) return rootOverride == 0 && node.id in scene.roots
@@ -91,7 +92,8 @@ internal inline fun MotionEvent.dispatchCancel(dispatch: (MotionEvent) -> Unit) 
 
 abstract class CanvasTouchOrigin internal constructor() {
     private var left = 0f
-    private var top = 0f
+    internal var top = 0f
+        private set
 
     // Use the canvas origin at touch-down even when a resizing sheet moves its window.
     internal fun rememberTouchOrigin(event: MotionEvent) {
@@ -282,6 +284,14 @@ internal fun SceneState.isWithin(id: Int, ancestor: Int): Boolean {
     return parent != 0 && parent == ancestor
 }
 
+/** Only a canvas with video needs to track which pictures its stretched rows drew. */
+internal class VideoPaint(
+    val inRow: (SceneNode, Canvas, Float, Float) -> Unit,
+    val endFrame: () -> Unit,
+    /** A null canvas asks whether this video has its own mask. */
+    val stacked: ((SceneNode, Canvas?, Float, Float) -> Boolean)?,
+)
+
 internal class ScrollEdges(context: Context) {
     val top = EdgeEffect(context)
     val bottom = EdgeEffect(context)
@@ -289,7 +299,7 @@ internal class ScrollEdges(context: Context) {
     val right = EdgeEffect(context)
     val active get() = !top.isFinished || !bottom.isFinished || !left.isFinished || !right.isFinished
 
-    /** Each tells whether a scroller shows a view that must stay behind the canvas, such as a video. */
+    /** Each tells whether a scroller shows a view that must stay behind the canvas, such as an iframe. */
     var behind: List<(Int) -> Boolean> = emptyList()
 
     /**
@@ -323,7 +333,8 @@ internal class ScrollEdges(context: Context) {
     }
 
     inline fun draw(
-        canvas: Canvas, owner: Int, wPx: Float, hPx: Float, content: (Canvas) -> Unit,
+        canvas: Canvas, owner: Int, wPx: Float, hPx: Float, pastX: Float = 0f, pastY: Float = 0f,
+        content: (Canvas) -> Unit,
     ): Boolean {
         if (owner == 0 || !active) {
             content(canvas)
@@ -341,8 +352,12 @@ internal class ScrollEdges(context: Context) {
         // Stretch affects the entire recording and accumulates on a reused
         // RenderNode. Only View can clear it. Isolate this frame's viewport.
         val layer = RenderNode("scroll")
-        layer.setPosition(0, 0, wPx.roundToInt(), hPx.roundToInt())
+        // The recording ends at its bounds, so it holds what the scroller draws past its edges.
+        val x = if (SCROLL_CLIP) pastX.roundToInt() else 0
+        val y = if (SCROLL_CLIP) pastY.roundToInt() else 0
+        layer.setPosition(-x, -y, wPx.roundToInt() + x, hPx.roundToInt() + y)
         val target = layer.beginRecording()
+        if (SCROLL_CLIP) target.translate(x.toFloat(), y.toFloat())
         val more = try {
             if (EXACT_HOLES_ENABLED) recording = true
             content(target)
@@ -406,6 +421,7 @@ internal inline fun isNodeOccludedByOpaqueChild(
         val child = scene.nodeById(cid) ?: continue
         if ((NATIVE_CONTROLS && child.nativeControl) || child.isCovered || child.isDialogRoot || child.opacity < 0.999f || scene.transforms.hasTransform(child.id)) continue
         if (nativeViewsEnabled && child.kind == KIND_NATIVE_VIEW) continue
+        if (SHARED_ELEMENTS && scene.shared.hides(child)) continue
         if (NODE_TRANSFORMS) {
             val cgt = transformFor(child.id)
             if (cgt != null && (cgt.opacity < 0.999f || cgt.hasNonIdentity() || !cgt.heightOverride.isNaN())) continue
@@ -584,7 +600,7 @@ internal fun shouldFirePressOnUp(
     if (EXACT_VIDEO_CONTROLS_ENABLED && videoTap != null) {
         return live.kind == KIND_VIDEO && scene.videoControls?.invoke(live.id) === videoTap
     }
-    return live.isPressable
+    return live.isPressable || INLINE_ATOMS && live.hearsAtoms
 }
 
 internal fun VelocityTracker?.scrollVelocity(owner: Int, index: Int, across: Boolean, maxFlingVel: Int): Float =
@@ -613,6 +629,8 @@ internal fun OverScroller.releaseScroll(
     if (maximum <= minimum || (!coast && !SCROLL_SNAP)) return false
     val x = (node.scrollX * density).roundToInt()
     val y = (node.scrollY * density).roundToInt()
+    if (!SCROLL_SNAP) node.glideX = 0f
+    var moves = false
     if (coast) {
         val limit = (maximum * density).roundToInt()
         if (across) {
@@ -620,8 +638,10 @@ internal fun OverScroller.releaseScroll(
         } else {
             fling(x, y, 0, velocity.roundToInt(), x, x, (minimum * density).roundToInt(), limit)
         }
+        // A fling against an edge ends where it starts.
+        moves = if (across) finalX != x else finalY != y
     }
-    if (!SCROLL_SNAP) return coast
+    if (!SCROLL_SNAP) return moves
 
     // Choose in document points before rounding the destination to a display pixel.
     val projected = when {
@@ -629,8 +649,9 @@ internal fun OverScroller.releaseScroll(
         across -> finalX / density
         else -> finalY / density
     }
-    val target = scene.keyboardMotion.settled { scene.snapTarget(node, across, projected) }
-    if (target == projected) return coast
+    val target = scene.keyboardMotion.settled { scene.snapTarget(node, across, projected, velocity / density) }
+    node.glideX = 0f
+    if (target == projected) return moves
     val delta = (target * density).roundToInt() - (if (across) x else y)
     if (delta == 0) {
         if (coast) forceFinished(true)
@@ -651,9 +672,10 @@ internal const val SCROLL_ENDED = 255
 
 internal class CanvasScrollReports(
     private val scene: SceneState, private val onEnd: (SceneNode, String) -> Unit = { _, _ -> },
-    private val onScrollReport: (Int, Float) -> Unit,
+    private val snaps: SnapChanges? = null, private val onScrollReport: (Int, Float) -> Unit,
 ) {
     private val moved = ArrayList<ScrollOwner>(1)
+    val owesEnd get() = moved.isNotEmpty() || SNAP_CHANGES && snaps?.owes == true
     private var deferred: ScrollOwner? = null
     private var pendingScrolls = if (LIST_REVEALS) LinkedHashMap<Int, ScrollOwner>() else null
     private var lastReported: ScrollOwner? = null
@@ -662,18 +684,29 @@ internal class CanvasScrollReports(
     private var writesQueuedAt = -1L
 
     /** Whether this movement is the first to owe a `scrollend`. A placed list reports its own. */
-    fun moved(node: SceneNode): Boolean = node.reportsScrollEnd &&
-        !(LIST_PLACEMENT && !node.reportsScrollX && scene.placements.owns(node)) &&
-        moved.none { it.matches(node) } && moved.add(ScrollOwner(node))
+    fun moved(node: SceneNode): Boolean {
+        if (SNAP_CHANGES) snaps?.moved(node)
+        return node.reportsScrollEnd &&
+            !(LIST_PLACEMENT && !node.reportsScrollX && scene.placements.owns(node)) &&
+            moved.none { it.matches(node) } && moved.add(ScrollOwner(node))
+    }
 
     /** The movement came to rest: `scrollend` runs once, however many frames it took. */
     fun end() {
+        if (SNAP_CHANGES) snaps?.rested()
         val rested = moved.mapNotNull { scene.nodes[it.id]?.takeIf(it::matches) }
         moved.clear()
-        for (node in rested) {
-            onEnd(node, "${node.reportOffset}/${if (node.reportsScrollX) node.maxScrollX else node.maxScrollY}")
-        }
+        rested.forEach(::sendEnd)
     }
+
+    /** A row that closes by itself owes its end apart from the scroller that the finger moves. */
+    fun slid(node: SceneNode, rested: Boolean) {
+        moved.removeAll { it.matches(node) }
+        if (rested && node.reportsScrollEnd) sendEnd(node)
+    }
+
+    private fun sendEnd(node: SceneNode) =
+        onEnd(node, "${node.reportOffset}/${if (node.reportsScrollX) node.maxScrollX else node.maxScrollY}")
 
     fun discardAuthored(root: Int = 0, captured: Int = 0) {
         fun lost(owner: ScrollOwner) = scene.nodes[owner.id]?.let {
@@ -695,7 +728,7 @@ internal class CanvasScrollReports(
     }
 
     fun queueWrites(root: Int) {
-        pendingScrolls = scene.queueScrollWrites(pendingScrolls, root)
+        pendingScrolls = scene.queueScrollWrites(pendingScrolls, root) { moved(it) }
         deferred = deferred?.takeUnless { pendingScrolls?.containsKey(it.id) == true }
         writesQueuedAt = scene.applyStamp
     }

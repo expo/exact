@@ -29,6 +29,13 @@ pub fn unlinked_split_reader(plan: &Plan) -> Option<(&'static str, &'static str)
     ))
 }
 
+pub fn unlinked_pane_choice(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    plan.pane_slots().next().is_some().then_some((
+        "paneHidden",
+        "To use showPane, hidePane or paneHidden, build a standalone UIKit app with the split presenter.",
+    ))
+}
+
 /// Element size and visibility need the geometry observer (LLP 1258.003 D4).
 pub fn unlinked_geometry(plan: &Plan) -> Option<(&'static str, &'static str)> {
     plan.handlers.iter().find_map(|h| match h.event {
@@ -82,6 +89,15 @@ pub fn unlinked_video_events(plan: &Plan) -> Option<(&'static str, &'static str)
     ))
 }
 
+/// A shared host plays whole files.
+pub fn unlinked_video_part(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    let (_, key) = exact_core_plan::native_tables::video_parts(plan).next()?;
+    Some((
+        key,
+        "Remove `startTime` and `endTime` from the video or build a standalone iOS app.",
+    ))
+}
+
 /// A shared host floats no video.
 pub fn unlinked_video_picture(plan: &Plan) -> Option<(&'static str, &'static str)> {
     exact_core_plan::native_tables::drives_picture(plan).then_some((
@@ -98,7 +114,7 @@ pub fn unlinked_wakelock(plan: &Plan) -> Option<(&'static str, &'static str)> {
     ))
 }
 
-/// A shared host has no sound player (LLP 1096 D8).
+/// Of the shared hosts, only that of `exact dev ios` has a sound player (LLP 1096 D8).
 pub fn unlinked_sounds(plan: &Plan) -> Option<(&'static str, &'static str)> {
     exact_core_plan::sounds_required(plan).then_some((
         "table.sounds",
@@ -126,6 +142,14 @@ pub fn tier2_atom_faces(plan: &Plan) -> Option<(&'static str, &'static str)> {
     exact_core_plan::atom_faces(plan).then_some((
         "prop.atomFaces",
         "Tier-2 text cannot draw `atomFaces`. Remove them, or the styles that need Tier-2 text.",
+    ))
+}
+
+/// A shared host has no bundle for the documents of an app (LLP 1253.002 D1).
+pub fn unlinked_reader(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    exact_core_link::reader::selected(plan).then_some((
+        "host.ios.unpresented-iframe",
+        "An `iframe` needs its own bundle for local documents. Build a standalone UIKit app without a collection, a `canvas` drawer or `worlds`.",
     ))
 }
 

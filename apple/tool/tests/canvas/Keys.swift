@@ -48,6 +48,23 @@ final class Observe: XCTestCase {
     app.typeKey(XCUIKeyboardKey.upArrow, modifierFlags: [])
     expect("Box x|y|ArrowUp|")
     expect("Log")
+    // An element that hears only the release takes the focus as well.
+    point("release-box").tap()
+    press("b")
+    expect("Up b|")
+    point("release-canvas").tap()
+    press("c")
+    expect("Up b|c|")
+    // A focused canvas leaves a shake to the button with Command-Z.
+    point("terminal").tap()
+    press("q")
+    expect("Log q|")
+    CFNotificationCenterPostNotification(
+      CFNotificationCenterGetDarwinNotifyCenter(),
+      CFNotificationName("com.apple.UIKit.SimulatorShake" as CFString), nil, nil, true)
+    XCTAssertTrue(app.alerts["Clear"].waitForExistence(timeout: 5), app.debugDescription)
+    app.alerts.buttons["Undo"].tap()
+    expect("Log")
   }
 
   @MainActor func testSoftwareKeys() {
@@ -110,6 +127,18 @@ final class Observe: XCTestCase {
     press("n")
     expect("Draft 7")
     expect("Log a|b|b|")
+  }
+
+  // A person would type into a picture that is out of sight.
+  @MainActor func testClosedSectionGivesUpKeyboard() {
+    point("inner").tap()
+    press("s")
+    let keyboard = app.keyboards.firstMatch
+    XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+    app.buttons["Section"].tap()
+    XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+    press("x")
+    expect("Log s|")
   }
 
   // This app has no field, so only the canvas can make the page shorter.

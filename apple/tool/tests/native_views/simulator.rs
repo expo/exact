@@ -109,6 +109,28 @@ fn check_product_on(
 }
 
 #[test]
+#[ignore = "reads the documents of an app in an owned iOS simulator"]
+fn a_reader_shows_the_documents_of_an_app() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "reader",
+        "reader/app.contract",
+        "testReader",
+        include_str!("../reader/Observe.swift"),
+    )
+}
+
+#[test]
+#[ignore = "opens the system dictionary of an owned iOS simulator"]
+fn the_system_dictionary_closes_with_its_route() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "dictionary",
+        "../../../modules/packages/dictionary/tests/words/app.contract",
+        "testLookUp",
+        include_str!("../../../../modules/packages/dictionary/tests/words/Observe.swift"),
+    )
+}
+
+#[test]
 #[ignore = "types into the fields of an account app on an owned iOS simulator"]
 fn an_app_with_an_origin_limits_its_fields() -> exact_apple_tool::Result<()> {
     use exact_apple_tool::build;
@@ -142,6 +164,28 @@ fn map_reports_a_pan_and_a_camera_change_across_the_date_line() -> exact_apple_t
 }
 
 #[test]
+#[ignore = "answers the paste prompts of an owned iOS simulator"]
+fn a_press_reads_the_clipboard_after_the_person_allows_it() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "clipboard-read",
+        "../../../modules/packages/clipboard/tests/paste/app.contract",
+        "testPaste",
+        include_str!("../../../../modules/packages/clipboard/tests/paste/Observe.swift"),
+    )
+}
+
+#[test]
+#[ignore = "copies addresses for a menu on an owned iOS simulator"]
+fn a_menu_finds_an_address_without_a_paste_prompt() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "clipboard-article",
+        "../../../modules/packages/clipboard/tests/article/app.contract",
+        "testArticle",
+        include_str!("../../../../modules/packages/clipboard/tests/article/Observe.swift"),
+    )
+}
+
+#[test]
 #[ignore = "answers Face ID prompts on an owned iOS simulator"]
 fn face_id_answers_reach_the_app() -> exact_apple_tool::Result<()> {
     check_native_fixture(
@@ -149,6 +193,17 @@ fn face_id_answers_reach_the_app() -> exact_apple_tool::Result<()> {
         "../../../modules/packages/local-auth/tests/unlock/app.contract",
         "testUnlock",
         include_str!("../../../../modules/packages/local-auth/tests/unlock/Unlock.swift"),
+    )
+}
+
+#[test]
+#[ignore = "plays a sound on an owned iOS simulator"]
+fn the_level_of_a_playing_sound_reaches_the_app() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "playback-level",
+        "../../../modules/packages/media/tests/playback/app.contract",
+        "testLevel",
+        include_str!("../../../../modules/packages/media/tests/playback/Observe.swift"),
     )
 }
 
@@ -176,9 +231,11 @@ fn seeded_map_registration_requires_a_placed_view_and_its_schema() {
             exact_pkg_media::schema,
             exact_pkg_notifications::schema,
             exact_pkg_in_app_browser::schema,
+            exact_pkg_clipboard::schema,
             exact_pkg_contacts::schema,
             exact_pkg_device::schema,
             exact_pkg_local_auth::schema,
+            exact_pkg_local_network::schema,
             exact_pkg_location::schema,
             exact_pkg_passkeys::schema,
         ),

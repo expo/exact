@@ -14,6 +14,8 @@ pub(crate) use children::Bookmarks;
 pub use children::{ChildAnswers, ChildResume, CompletedChildren, SavedChildren};
 pub(crate) use deferred::Deferred;
 mod observe;
+#[doc(hidden)]
+pub use observe::RENEWED_CHILDREN;
 pub(crate) use observe::{
     parent_summary_eq, within, Caller, Held, IntrinsicAnswer, Missed, ObservedEntry, ObservedNode,
     Reads,
@@ -104,7 +106,7 @@ pub(crate) enum TxnUndo {
     },
     AcceptedRoot {
         key: NodeKey,
-        old: Option<(SpaceId, Solver, FragmentId)>,
+        old: Option<Box<(SpaceId, Solver, FragmentId)>>,
     },
     PatchedLive {
         key: NodeKey,
@@ -118,6 +120,9 @@ pub(crate) enum TxnUndo {
     PatchedChain(Box<(NodeKey, Vec<NodeKey>)>),
     AcceptedLegacy(Option<FragmentId>),
     Calculation(CalcId, Use),
+    Cached(NodeKey),
+    /// A resize of an earlier turn, recorded in this one: it waits again.
+    Recorded(Box<deferred::Resize>),
 }
 
 const _: () = assert!(core::mem::size_of::<TxnUndo>() <= 40);
@@ -138,13 +143,14 @@ impl TxnUndo {
                 }
             }
             TxnUndo::AcceptedRoot {
-                old: Some((s, _, f)),
-                ..
+                old: Some(root), ..
             } => {
+                let (s, _, f) = *root;
                 arena.release_space(s);
                 arena.release(f);
             }
             TxnUndo::PatchedLive { old: Some(old), .. } => arena.release(old.0),
+            TxnUndo::Recorded(resize) => resize.release(arena),
             TxnUndo::AcceptedLegacy(Some(f)) | TxnUndo::PatchedFragment(_, f) => arena.release(f),
             _ => {}
         }
@@ -250,22 +256,42 @@ pub(crate) struct TxnState {
     /// A change that goes up a chain adds a box a level: the table grows a page at a
     /// time, and no poll moves what it holds.
     pub(crate) isolated: crate::pages::Pages<u64>,
-    scratch_heap: BinaryHeap<(usize, NodeKey)>,
+    pub(crate) scratch_heap: BinaryHeap<(usize, NodeKey)>,
     scratch_queued: NodeMarks,
     /// Empty between replays.
-    scratch_answers: Vec<ObservedEntry>,
+    pub(crate) scratch_answers: Vec<ObservedEntry>,
     /// A box known to be isolated, if it is the next one read. Its walk to the root is the
     /// rest of the walk made for the box below it. That box's run wrote no record above
     /// itself, and the epoch the edit gave this box is read only in the step from below.
     /// With `true` its height follows the box below, which changed its own: it is not laid
     /// out alone, and the box above it is next.
     walked: Option<(NodeKey, bool)>,
+    as_wide: AsWide,
+    /// The charges of the widths asked for `as_wide`.
+    pub(crate) spent_alone: u32,
     /// A box got another parent in this turn, or lost its own.
     moved: bool,
+    /// The turn's fragments begin here: each gets the next id, and none is used again.
+    first_made: FragmentId,
+    /// The fragments of the last turn, if a rollback undid it.
+    #[cfg(debug_assertions)]
+    pub(crate) undone: Option<core::ops::Range<FragmentId>>,
+    /// Frames of this turn recorded what they asked while the fast run around them waits.
+    pub(crate) framed: bool,
     /// Transient partial multi-question prefix matches during one revalidation pass.
     pub(crate) pending_obs: pending::PendingQuestions,
     /// The last run before the turn.
     pub(crate) run_before: u64,
+}
+
+/// Whether the boxes whose widths were read without records are as wide as before the edit.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum AsWide {
+    /// They are not, or the turn does not ask.
+    #[default]
+    No,
+    Ask,
+    Yes,
 }
 
 pub(crate) enum Retiring {
@@ -319,6 +345,14 @@ impl TxnState {
     fn inserted(&self, key: NodeKey) -> bool {
         key.index as usize >= self.initial_slots || self.recycled.contains(&key)
     }
+    /// The cache of `key` gets an answer that the turn may not record. A rollback has to empty the
+    /// cache: an edit that leaves a text's size changes no epoch above the text, so the answer
+    /// would still hold.
+    pub(crate) fn note_cached(&mut self, key: NodeKey) {
+        if self.active && !self.inserted(key) {
+            self.undo.push(TxnUndo::Cached(key));
+        }
+    }
     /// Whether a rollback needs the earlier fields of `key`. Not for a box of this turn, unless
     /// its parent went: that parent comes back with the counts the box gave it then.
     fn saves_fields(&self, key: NodeKey) -> bool {
@@ -367,6 +401,7 @@ impl TxnState {
         self.legacy_saved = false;
         self.active = false;
         self.moved = false;
+        self.framed = false;
         self.turn_begun = false;
         // A revalidation's end and a rollback's beginning gave the table to the arena.
         debug_assert!(self.isolated.is_empty());
@@ -436,7 +471,7 @@ impl LayoutJob {
         };
         let mut sum = match value.sum(calc) {
             Some(sum) => sum,
-            None if value == LengthValue::Auto => CalcExpression::default(),
+            None if value.is_auto() => CalcExpression::default(),
             None => return value,
         };
         sum.px = own.map_or(sum.px, |own| own.max(least).to_f64()) + added.to_f64();
@@ -481,7 +516,7 @@ impl LayoutJob {
             .map(|(s, sol, f)| {
                 self.state.arena.retain_space(s);
                 self.state.arena.retain(f);
-                (s, sol, f)
+                Box::new((s, sol, f))
             });
         self.state.txn.undo.push(TxnUndo::AcceptedRoot { key, old });
     }
@@ -602,7 +637,8 @@ impl LayoutJob {
 
     fn ensure_txn_turn(&mut self) {
         if !self.state.txn.turn_begun || self.state.txn.flushed_since_turn {
-            self.tree.begin_turn();
+            let turn = self.tree.begin_turn();
+            self.state.memos_from = self.state.memos_from.min(turn);
             self.state.txn.turn_begun = true;
             self.state.txn.flushed_since_turn = false;
         }
@@ -621,6 +657,8 @@ impl LayoutJob {
         finished!(self, "begin_txn", "layout");
         self.cancel();
         self.settle();
+        #[cfg(debug_assertions)]
+        self.assert_no_undone_layout();
         self.state.refused = None;
         self.state.txn.run_before = self.state.pass_serial;
         self.state.txn.active = true;
@@ -628,6 +666,7 @@ impl LayoutJob {
         self.state.txn.flushed_since_turn = false;
         self.state.txn.calculations = self.tree.calc.expressions.len();
         self.state.txn.initial_slots = self.tree.slot_count();
+        self.state.txn.first_made = self.state.arena.next_id();
     }
 
     /// Report every box of an accepted layout whose root is one no longer, reading
@@ -1118,6 +1157,24 @@ impl LayoutJob {
 }
 
 impl LayoutJob {
+    /// A turn that only gives `leaf` another source changes the content widths of no boxes but
+    /// those around it: the others keep those of the turn before.
+    fn keep_widths_beside(&mut self, leaf: NodeKey) {
+        let turn = self.tree.turn();
+        let Some(work) = &mut self.state.spare_work else {
+            return;
+        };
+        if work.memos_of.0 .0 + 1 < turn.0 {
+            return;
+        }
+        work.memos_of.0 = turn;
+        let mut around = Some(leaf);
+        while let Some(node) = around {
+            work.intrinsic_memos.set_aside(node);
+            around = self.tree.parent(node);
+        }
+    }
+
     /// Records the layout a root's last run accepted.
     fn record_root(&mut self, node: NodeKey, solver: Solver, space: SpaceId, id: FragmentId) {
         let input = CacheInput::Box(CacheKind::Layout, space, self.tree.epoch(node));
@@ -1162,7 +1219,8 @@ impl LayoutJob {
         let (made, made_env) = work.memos_of;
         // A turn that only resizes a root changes the content width of no other box.
         let resizes = self.state.deferred.collecting.is_some() && made.0 + 1 == turn.0;
-        let kept = env == made_env && (made == turn || resizes);
+        let settles = self.state.deferred.settling.is_some();
+        let kept = !settles && env == made_env && (made == turn || resizes);
         work.keep_memos(&self.state.arena, kept, (turn, env));
         if resizes {
             work.intrinsic_memos.remove(&node);
@@ -1195,6 +1253,13 @@ impl LayoutJob {
     /// The box whose solver refused last in this transaction, and why.
     pub fn refused(&self) -> Option<(NodeKey, LayoutRefusal)> {
         self.state.refused
+    }
+
+    /// How many boxes edits have asked for their widths to find that those stay.
+    #[cfg(debug_assertions)]
+    #[doc(hidden)]
+    pub fn widths_asked_alone(&self) -> u32 {
+        self.state.widths_asked_alone
     }
 
     /// Step an isolated `Work` until its root stack finishes and yields `FrameAnswer`.

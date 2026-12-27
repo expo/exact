@@ -129,6 +129,12 @@ pub(super) fn inline_each(
 }
 
 impl Ctx<'_> {
+    // A fixed panel has one place for the session. Selection only
+    // controls when its view is built. Never skip an enclosing owner.
+    pub(super) fn fixed_panel(&self) -> bool {
+        matches!(self.gates.as_slice(), [Gate::Panel])
+    }
+
     pub(super) fn request_row(&mut self, c: &Component) -> Option<&mut Row> {
         self.row
             .as_deref_mut()
@@ -408,6 +414,7 @@ pub(super) enum Gate {
     Option,
     Keyed,
     Row,
+    Panel,
     Local,
 }
 
@@ -417,11 +424,14 @@ pub(super) fn keyed_mount(ctx: &Ctx<'_>) -> bool {
         && !ctx
             .gates
             .iter()
-            .any(|g| matches!(g, Gate::Row | Gate::Local | Gate::Option))
+            .any(|g| matches!(g, Gate::Row | Gate::Local | Gate::Panel | Gate::Option))
 }
 
-/// A root row can only follow arms with a root expression.
+/// A fixed panel needs no gate. Other arms need a root expression.
 fn placement(ctx: &Ctx<'_>, span: crate::Span) -> Option<Option<Expr>> {
+    if ctx.fixed_panel() {
+        return Some(None);
+    }
     ctx.gates
         .iter()
         .try_fold(None, |shown: Option<Expr>, gate| {
@@ -572,7 +582,10 @@ pub(super) fn lift(
     }
     let mut wrappers = Vec::new();
     for m in &c.mutations {
-        if routed || ctx.gates.iter().any(|g| !matches!(g, Gate::Shown(_))) {
+        if routed
+            || (matches!(state_owner, Owner::Arm { .. })
+                && ctx.gates.iter().any(|g| !matches!(g, Gate::Shown(_))))
+        {
             ctx.instance_mutations.insert(owned[&m.name].clone());
         }
         let refreshes = (m.refreshes.iter())
@@ -714,7 +727,7 @@ pub(super) fn lift_tasks(
         ctx.refuse(
             "syntax-child-request-place",
             format!(
-                "`{name}` owns task `{task}`. A root timer cannot reach state in a `for` row, an optional `match` arm, a tab panel or a route screen. Move `{name}` outside these regions or declare the task in the root and pass state as props."
+                "`{name}` owns task `{task}`. A root timer cannot reach state in a `for` row, an optional `match` arm, a repeated or conditional tab panel or a route screen. Declare the task and the state that it uses in the root, and pass them to `{name}` as props. A route screen takes them with `inject` (`contract vocab task`)."
             ),
             span,
         );
@@ -799,7 +812,7 @@ pub(super) fn refuse_framed_state(c: &Component, expr: &Expr, st: &Binding, ctx:
         ctx.refuse(
             "syntax-child-request-state",
             format!(
-                "State `{}` in `{name}` starts from `{read}`, which belongs to an enclosing arm. A child with a task initializes its state at launch. Pass the initial value from outside the arm.",
+                "State `{}` in `{name}` starts from `{read}`, which belongs to an enclosing arm. This child initializes its state at launch. Pass the initial value from outside the arm.",
                 st.name
             ),
             st.span,

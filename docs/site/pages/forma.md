@@ -77,7 +77,7 @@ iOS refuses a `text-shadow` token but draws a `text-shadow` that you write on a 
 
 For a native release, the compiler clips each fixed colour to 8-bit sRGB after folding the expression. The web keeps its CSS colour space. Duration and easing tokens go in a `transition` or `animation`, as in `transition="opacity duration.fast easing.out"`: their names must contain a dot (`forma-motion-name`), and they cannot have `when` lines (`forma-motion-axis`).
 
-On iOS and Android, a number token can also set `-exact-press-opacity` or the `opacity` and `scale` of an `:active` block.
+On iOS, macOS and Android, a number token can also set `-exact-press-opacity` or the `opacity` and `scale` of an `:active` block. The `scale` of a child that the block names takes a number only.
 
 On iOS, `border-radius="corner.card"` uses the same scale as `border-radius="radius.lg"` when `corner.card` names `radius.lg`. If the app defines `radius.lg`, both use that definition. Keep the alias free of axes, `when` lines and role overrides. A token such as `card.inset: length = calc(space.xs * 2)` still fails `exact check ios`.
 
@@ -132,7 +132,7 @@ theme
   text.primary = light-dark(#0f1419, #e7e9ea)
 ```
 
-`setMode("dark-style", "dim")` sets the window's mode. `-exact-mode="dark-style=black"` pins a subtree to a mode. A pin sets the mode, not the scheme, so a preview that is always dark also needs `color-scheme="dark"`.
+`setMode("dark-style", "dim")` sets the window's mode. `-exact-mode="dark-style=black"` pins a subtree to a mode. The value can also come from state, a row or a component's prop, as in `-exact-mode=theme.pin`. A pin sets the mode, not the scheme, so a preview that is always dark also needs `color-scheme="dark"`.
 
 ```contract
 component App:
@@ -151,7 +151,7 @@ component App:
         text "Always Black"
 ```
 
-Modes run on the web only. `exact check` refuses `axes`, `setMode` and `-exact-mode` on iOS, Android, macOS and Linux. An axis cannot be named `scheme`, `contrast` or `color-scheme`, because the host sets those.
+`axes`, `setMode` and `-exact-mode` work on every host. In a native app, a mode changes only colour tokens. If a `when` line changes a length, a number or a shadow, `exact check` names the token and refuses the app on iOS, Android, macOS, Linux and Windows. It also refuses a token that is `AccentColor`, or another role drawn in the tint, in one of its modes. Give the token a colour of its own there. The app opens in the default modes. An axis cannot be named `scheme`, `contrast` or `color-scheme`, because the host sets those.
 
 ## Dials
 
@@ -170,6 +170,51 @@ theme
   control.accent = accent
   control.radius = roundness
 ```
+
+### Let a person change a dial
+
+A dial with `runtime` can change while the app runs, so a slider can set the hue of the whole design. Only a number dial takes the word. It needs a range, a step above 0 and a default on a step, and the range ends on a step. It can have at most 1,000 values.
+
+```forma
+forma appearance
+
+dials
+  hue: number = 295  in 0..360  step=1  runtime persist
+
+theme
+  bg.page = light-dark(oklch(0.985 0.005 hue), oklch(0.17 0.015 hue))
+  text.primary = light-dark(oklch(0.25 0.03 hue), oklch(0.93 0.015 hue))  pair=bg.page
+  primary.fill = light-dark(oklch(0.54 calc(0.11 + 0.1 * pow(max(0, cos((hue - 295) * 1deg)), 3)) hue), oklch(0.8 0.15 hue))
+  primary.on-fill = light-dark(#ffffff, oklch(0.2 0.03 hue))  pair=primary.fill
+```
+
+`dial("hue")` is the dial's number in any expression. `setDial("hue", value)` is a statement of an action. Every component can use both.
+
+```contract
+component App:
+  action pick(value: number):
+    setDial("hue", value)
+  view:
+    column background-color="bg.page" color="text.primary" padding=16 gap=12:
+      input type="range" min=0 max=360 step=1 value=dial("hue") input=pick aria-label="Hue" testId="hue"
+      row background-color="primary.fill" color="primary.on-fill" padding=12:
+        text `Hue ${dial("hue")}`
+```
+
+`setDial` keeps the value in the range and rounds it to a step. A value that is not a number changes nothing. An action reads the value from before it ran, so it cannot read `dial("hue")` after it sets it (`analyze-read-after-assign`).
+
+`persist` keeps the choice, by the rules of [`state … persist`](data.md#save-a-small-value): the web keeps it in the browser's `localStorage` under `app.id`, and each page opens in the saved colours from its first frame. Without the word the app opens with the default each time. A kept value stays when a later release has another default. To offer a reset, set the default again with `setDial`.
+
+Only colours can follow the dial, through the hue and the chroma of `oklch()`:
+
+- The hue is `hue`, `calc(hue + 60)` or `calc(hue - 60)`.
+- The chroma is a constant, or `calc(c0 + c1 * pow(max(0, cos((hue - peak) * 1deg)), n))`, which adds up to `c1` near the hue `peak`. `n` is a whole number from 1 to 8.
+
+A token, together with its `pair`, can follow one such dial. A token that replaces a colour role, such as `AccentColor`, cannot follow one yet. `contract forma check` checks the contrast of each `pair` at every value of the dial.
+
+A run-time dial runs on the web, Linux, Android and Windows. `exact check` refuses it on iOS and macOS. A native app saves a kept value with the app's own data, and its first frame has the saved colours.
+
+On Android two places keep one colour, so `exact check android` refuses a token that follows the dial in a `decoration` or an `atom`. The `color` and `backgroundColor` of an `AtomFace` take no such token either: the pill keeps the colours of its declaration. The handles and the highlight of a text selection keep the system's colours.
 
 ## Component parameters
 
@@ -230,7 +275,7 @@ For a stylesheet with `:root` and `.dark`, run `contract forma import shadcn the
 | `--destructive` | Keep the host's destructive action styling. Check a custom warning fill against its own label colour. |
 | `--accent` | Use it for a hover background. Keep the platform tint separate. |
 
-Run `contract forma check .` after merging. The host chooses the light or dark value. Reserve axes for extra modes the web app selects itself.
+Run `contract forma check .` after merging. The host chooses the light or dark value. Reserve axes for extra modes the app selects itself.
 
 ## Commands
 

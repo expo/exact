@@ -1,5 +1,5 @@
 //! A Mac store can use one local Cargo library on its existing call thread (LLP 1252 D1).
-use super::{catalogue, push_own_std, root, strings, CoreArchivePlan, Result};
+use super::{catalogue, root, strings, CoreArchivePlan, Result};
 use crate::tool_command;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -125,7 +125,6 @@ impl Package {
                 "--config",
                 "build.rustflags=['-Cmetadata=exact-mac-store']",
             ]));
-            push_own_std(&mut args, target, false);
             if debug_info {
                 args.extend(strings(&[
                     "--config",
@@ -169,14 +168,6 @@ impl Package {
                 .iter()
                 .map(|path| import_path(&directory, &imports, path))
                 .collect::<Result<_>>()?;
-            recipe.extend(strings(&[
-                "--config",
-                "profile.release.lto=\"off\"",
-                "--config",
-                "profile.release.package.exact-apple-session.codegen-units=16",
-                "--config",
-                "profile.release.package.exact-apple-inputs.codegen-units=16",
-            ]));
         }
         let mut flags = vec![
             "--extern".to_string(),

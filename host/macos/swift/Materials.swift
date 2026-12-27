@@ -234,7 +234,9 @@ func macHasMaterial(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
       removeAppMaterialFromBox(box)
       group = NSGlassEffectContainerView(frame: box.bounds)
       group.autoresizingMask = [.width, .height]
-      group.contentView = box.makeContent()
+      let content = box.makeContent()
+      content.translatesAutoresizingMaskIntoConstraints = true
+      group.contentView = content
       box.addSubview(group, positioned: .below, relativeTo: box.subviews.first)
     }
     let spacing = CGFloat(row.group_spacing)
@@ -281,9 +283,11 @@ func macHasMaterial(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
       fixed
       ? CGFloat(face.corner_radius)
       : paintRadius > 0 ? paintRadius : CGFloat([2: 4, 3: 8, 4: 12][face.corner_style] ?? 8)
+    var tint = (face.flags & (1 << 6)) != 0 ? (face.tint_light, face.tint_dark) : nil
+    if tint == nil, case .glass(_, true) = material { tint = macButtonAccent(snapshot, id) }
     background.configure(
-      material, tinted: (face.flags & (1 << 6)) != 0, tintLight: face.tint_light,
-      tintDark: face.tint_dark, interactive: 0, radius: background.corners == nil ? radius : 0,
+      material, tinted: tint != nil, tintLight: tint?.0 ?? 0, tintDark: tint?.1 ?? 0,
+      interactive: 0, radius: background.corners == nil ? radius : 0,
       capsule: background.corners == nil && !fixed && face.corner_style == 5, active: active)
   }
 }

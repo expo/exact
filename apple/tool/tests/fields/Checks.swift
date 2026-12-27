@@ -17,8 +17,16 @@ final class FieldChecks {
       Task { @MainActor in await checkMenus(host) }
       return
     }
+    if let host, CommandLine.arguments.contains("--selection-answers") {
+      Task { @MainActor in await checkSelections(host) }
+      return
+    }
     if let host, CommandLine.arguments.contains("--text-ranges") {
       Task { @MainActor in await checkRanges(host) }
+      return
+    }
+    if let host, CommandLine.arguments.contains("--composition-start") {
+      Task { @MainActor in await checkStarts(host) }
       return
     }
     if let host, CommandLine.arguments.contains("--composition") {
@@ -467,6 +475,35 @@ final class FieldChecks {
       }), let note = host.views.values.compactMap({ $0 as? UITextView & TextInputView }).first,
       word.becomeFirstResponder()
     else { return failures.append("missing editors") }
+    // "Edit Reading" has a button in the page. "Quote" and "Look Up" have only their menu items.
+    let buttons = host.views.values.filter { $0.bounds.size != .zero }.compactMap {
+      ($0 as? UIButton).flatMap { $0.accessibilityLabel ?? $0.currentTitle }
+    }
+    let rows = host.snapshot!.children(UInt32(exactly: host.snapshot!.parent(UInt32(word.tag)))!)
+      .compactMap { host.snapshot!.node($0) }.filter { $0.height > 0 }
+    let gaps = zip(rows, rows.dropFirst()).map { $1.y - $0.y - $0.height }
+    let spoken = (host.accessibilityElements ?? []).compactMap {
+      ($0 as? NSObject)?.accessibilityLabel
+    }
+    for shown in [buttons, spoken]
+    where !shown.contains("Edit Reading") || shown.contains("Quote") || shown.contains("Look Up") {
+      failures.append("page \(shown)")
+    }
+    if !gaps.allSatisfy({ $0 == 8 }) { failures.append("gaps \(gaps)") }
+    // UIKit would draw the controls without a box in the padding at the corner of the column.
+    var corner = [UInt32](repeating: 0, count: 78 * 78)
+    corner.withUnsafeMutableBytes {
+      let context = CGContext(
+        data: $0.baseAddress, width: 78, height: 78, bitsPerComponent: 8, bytesPerRow: 78 * 4,
+        space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+      let edge = word.convert(CGPoint.zero, to: host)
+      context.translateBy(x: 0, y: 78)
+      context.scaleBy(x: 1, y: -1)
+      context.translateBy(x: 80 - edge.x, y: 80 - edge.y)
+      host.layer.render(in: context)
+    }
+    if Set(corner).count != 1 { failures.append("a control without a box is drawn") }
     let second = NSRange(location: 2, length: 1)
     select(word, NSRange(location: 0, length: 1))
     await expect("first") { shows("asked 0 0:1") }
@@ -522,6 +559,12 @@ final class FieldChecks {
     if titles != ["Cut", "Copy", "Format", "Quote"] { failures.append("note menu \(titles)") }
     if let quote = menu(note).last as? UIAction { sender.sendAction(quote) }
     await expect("quoted") { shows("quoted 1 4:7") && shows("asked 2 2:3") }
+    let screen = host.window?.rootViewController as? ScreenController
+    guard let chord = screen?.keyCommands?.first(where: { $0.input == "y" }) else {
+      return failures.append("missing ⇧⌘Y")
+    }
+    _ = screen?.perform(chord.action, with: chord)
+    await expect("quoted by its shortcut") { shows("quoted 2 4:7") }
     // Neither a split selection nor a disabled editor has an action.
     guard let stale = menu(note).last as? UIAction else { return failures.append("missing Quote") }
     let last = note.selectedRange
@@ -548,7 +591,7 @@ final class FieldChecks {
     await expect("disabled") { disabled() }
     sender.sendAction(stale)
     press("Close")
-    await expect("no stale quote ran") { !disabled() && shows("quoted 1 4:7") }
+    await expect("no stale quote ran") { !disabled() && shows("quoted 2 4:7") }
   }
 
   /// Replaces the text of ranges that a menu, the page or a selection event gave to the app.
@@ -569,7 +612,7 @@ final class FieldChecks {
       await expect(name) { shows("\(asked) \(answer)") }
     }
     await expect("mount") { host.window?.isKeyWindow == true && shows("none") }
-    guard let note = host.views.values.compactMap({ $0 as? SceneTextArea }).first,
+    guard let note = host.views.values.compactMap({ $0 as? UITextView & TextInputView }).first,
       note.becomeFirstResponder()
     else { return failures.append("missing note") }
     let second = NSRange(location: 2, length: 1)
@@ -580,9 +623,9 @@ final class FieldChecks {
       await expect("kept") { shows("2:3") }
     }
     note.selectedRange = second
-    guard let edit = menu(note).last as? UIAction, edit.title == "Edit Reading"
+    guard let action = menu(note).last as? UIAction, action.title == "Keep"
     else { return failures.append("missing action") }
-    UIControl().sendAction(edit)
+    UIControl().sendAction(action)
     await expect("the menu gives the second occurrence") { shows("2:3") }
     ask("Check")
     await expect("check") { shows("\(asked) current 2:3") }
@@ -658,6 +701,147 @@ final class FieldChecks {
     await expect("selected again") { shows("1:3") }
     line.resignFirstResponder()
     await put("a line takes no newline", "applied 1:3")
+  }
+
+  @MainActor private func checkSelections(_ host: SessionView) async {
+    defer { finish() }
+    func check(_ holds: Bool, _ claim: String) { if !holds { failures.append(claim) } }
+    var asked = 0
+    /// `then` runs after the request.
+    func ask(_ button: String, _ answer: String, _ name: String, then change: () -> Void = {}) async
+    {
+      asked += 1
+      press(button)
+      change()
+      await expect(name) { shows("\(asked) \(answer)") }
+    }
+    let gone = "unavailable -1 -1"
+    await expect("mount") { host.window?.isKeyWindow == true && shows("none") }
+    guard let note = host.views.values.compactMap({ $0 as? UITextView & TextInputView }).first,
+      note.becomeFirstResponder()
+    else { return failures.append("missing note") }
+    await ask("Word", "selected 1 2", "the word")
+    check(note.selectedRange == NSRange(location: 1, length: 1), "word \(note.selectedRange)")
+    await ask("Word", "selected 1 2", "the same word")
+    let labels = host.views.values.compactMap { ($0 as? UILabel)?.text }
+    let changes = labels.first { $0.hasPrefix("changes ") } ?? "changes 0"
+    check(changes != "changes 0", "the first request changed nothing")
+    await ask("Word", "selected 1 2", "the same word again")
+    check(shows(changes), "the same range changed")
+    await ask("Rest", "selected 1 3", "an end past the text")
+    await expect("another change") { !shows(changes) }
+    await ask("Missing", gone, "a missing field")
+    await ask("Part", gone, "a line without the focus")
+
+    await ask("Word", gone, "a hidden note") { note.isHidden = true }
+    note.isHidden = false
+    // Between the first reading and the answer.
+    var heard = ""
+    let read = { @MainActor () -> FieldReading in
+      note.isHidden ? .unavailable : .holds(generation: 0, text: "", range: NSRange())
+    }
+    SelectionResult.answer("selected", read) {
+      heard = $0
+      return true
+    }
+    note.isHidden = true
+    await expect("a note hidden after the request") { heard == "unavailable" }
+    note.isHidden = false
+    note.becomeFirstResponder()
+    let mark = {
+      self.select(note, NSRange(location: 3, length: 0))
+      note.setMarkedText("せい", selectedRange: NSRange(location: 2, length: 0))
+    }
+    mark()
+    await ask("Word", "composing -1 -1", "marked text")
+    check(note.markedTextRange != nil && note.text == "A猫Bせい", "composing \(note.text ?? "")")
+    note.setMarkedText("", selectedRange: NSRange())
+    note.unmarkText()
+    await expect("canceled") { note.text == "A猫B" }
+    await ask("Word", "selected 1 2", "the word after the composition")
+
+    press("Lock")
+    await expect("locked") { !note.isEditable }
+    await ask("Word", gone, "a disabled note")
+    press("Lock")
+    await expect("unlocked") { note.isEditable }
+    note.becomeFirstResponder()
+    await ask("Cover", gone, "a note behind a dialog")
+    let kept = NSRange(location: 0, length: 1)
+    select(note, kept)
+    await ask("Word", gone, "a note under the open dialog")
+    check(note.selectedRange == kept, "moved \(note.selectedRange) under a dialog")
+  }
+
+  @MainActor private func checkStarts(_ host: SessionView) async {
+    defer { finish() }
+    var log = "Log:"
+    func hear(_ events: String, _ name: String) async {
+      log += events
+      if failures.isEmpty { await expect("\(name) hears \(events)") { shows(log) } }
+    }
+    await expect("mount") { host.window?.isKeyWindow == true && shows(log) }
+    for name in ["Word", "Notes"] {
+      let editor = host.views.values.compactMap { $0 as? TextInputView }.first {
+        $0.accessibilityLabel == name
+      }
+      guard let editor, editor.becomeFirstResponder() else {
+        return failures.append("missing \(name)")
+      }
+      func mark(_ kana: String) {
+        editor.setMarkedText(kana, selectedRange: NSRange(location: kana.utf16.count, length: 0))
+      }
+      editor.selectedTextRange = editor.textInputRange(
+        NSRange(location: 0, length: editor.textInputText.utf16.count))
+      editor.insertText("one two")
+      await hear("input one two;", name)
+      editor.selectedTextRange = editor.textInputRange(NSRange(location: 4, length: 3))
+      mark("か")
+      await hear("start one two|two;input one か;", "\(name) over a selection")
+      mark("かな")
+      await hear("input one かな;", "\(name) in the same composition")
+      editor.unmarkText()
+      await hear("end one かな|かな;", name)
+      mark("x")
+      await hear("start one かな|;input one かなx;", "\(name) in the next composition")
+      mark("")
+      editor.unmarkText()
+      await hear("input one かな;end one かな|;", "\(name) after a cancel")
+      // The start makes the field disabled, then another time read-only.
+      for word in ["Lock", "Hold"] {
+        press(word)
+        await expect("\(name) has \(word)") { editor.textInputText == word }
+        editor.becomeFirstResponder()
+        editor.selectedTextRange = editor.textInputRange(NSRange(location: 4, length: 0))
+        mark("か")
+        await hear("start \(word)|;end \(word)か|か;", "\(name) in \(word)")
+        if editor.markedTextRange != nil { failures.append("\(name) still composes in \(word)") }
+        log = "Log:"
+        press("Unlock")
+        await expect("unlocked") { shows(log) && editor.textInputIsEnabled }
+      }
+      let session = host.session
+      host.session = nil
+      let heard = host.beginComposition(editor, 0, 0, 8)
+      host.session = session
+      if heard { failures.append("\(name) counted a rejected start") }
+      // A reused view does not keep the text of its former field.
+      editor.selectedTextRange = editor.textInputRange(
+        NSRange(location: 0, length: editor.textInputText.utf16.count))
+      host.forgetMarkedRange(editor)
+      mark("か")
+      await hear("start |;input か;", "\(name) as another field")
+      editor.unmarkText()
+      await hear("end か|か;", "\(name) as another field")
+      if #available(iOS 18.0, *) {
+        let (typing, tools) = (editor.inlinePredictionType, editor.writingToolsBehavior)
+        let off = name == "Word"
+        if (typing == .no) != off || (tools == UIWritingToolsBehavior.none) != off {
+          failures.append(
+            "\(name) has \(typing?.rawValue ?? -9) and \(tools?.rawValue ?? -9)")
+        }
+      }
+    }
   }
 
   private func finish() {

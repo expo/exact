@@ -25,6 +25,7 @@ exact-pkg-device = { path = "../packages/device" }
 exact-pkg-in-app-browser = { path = "../packages/in-app-browser" }
 exact-pkg-keyboard = { path = "../packages/keyboard" }
 exact-pkg-local-auth = { path = "../packages/local-auth" }
+exact-pkg-local-network = { path = "../packages/local-network" }
 exact-pkg-local-server = { path = "../packages/local-server" }
 exact-pkg-location = { path = "../packages/location" }
 exact-pkg-maps = { path = "../packages/maps" }

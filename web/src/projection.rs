@@ -54,6 +54,8 @@ pub(crate) struct Page {
     pub html: String,
     pub root_mode: String,
     pub host_head: String,
+    /// The script `past-page.js`, before anything that the document requests.
+    pub(crate) past_page: String,
     pub app_head: String,
     pub activation: String,
     pub activation_view: Option<std::ops::Range<usize>>,
@@ -225,13 +227,14 @@ pub(crate) fn project(
 pub(crate) fn project_plan<'p>(
     mut plan: Plan<'p>,
     runner: &'p DevStyleSnapshot,
-    sources: Option<(&'p contract::SourceMap, &Path)>,
+    sources: Option<(&'p contract::SourceMap, &'p Path)>,
     routes: &[(String, String)],
     census: &mut crate::census::Census,
     (live, turn_candidate): (bool, bool),
 ) -> Result<Page, Box<Diagnostic>> {
     let _theme_tables = exact_plan_kernel_helpers::bridge::hold_theme_tables(runner.plan());
     plan.idref_sources = sources.map(|(map, _)| map);
+    plan.places = plan.places.or(sources);
     plan.event_fields = sources.map(|(map, _)| map.event_fields());
     plan.expansions = plan
         .expansions
@@ -322,7 +325,8 @@ pub(crate) fn project_plan<'p>(
         active,
         root_mode: crate::window_mode::initial(plan, runner),
         host_head: pick(census.prepare_requests, crate::head::METADATA_END).to_owned()
-            + &crate::commands::scheme_head(census.scheme_cookie.as_ref()),
+            + &crate::commands::scheme_head(census.scheme_cookie.as_ref())
+            + &crate::dial::head(plan, census).map_err(unsupported)?,
         ..Page::default()
     };
     if let Some(source) = page
@@ -346,7 +350,8 @@ pub(crate) fn project_plan<'p>(
     if crate::resource::sources::platforms(plan) {
         page.viewport_reads = Some(painted_viewport_reads(plan, runner));
     }
-    let literal_mode = if !live && census.fragment.is_none() {
+    // `innerHTML` runs no script beside a button.
+    let literal_mode = if !live && census.fragment.is_none() && census.embed.is_none() {
         crate::window_mode::bare(plan)
     } else {
         None
@@ -423,8 +428,8 @@ pub(crate) fn project_plan<'p>(
     // A page with web sign-in is refused live or baked, so no page settled at build publishes
     // an account value without the account runtime.
     let auth = crate::admission::auth::refusal(plan, context.census, live);
-    if let Some(why) = auth {
-        context.census.refuse("plan:script", why);
+    if let Some(why) = &auth {
+        context.census.refuse("plan:script", why.as_ref());
     }
     if live {
         context.census.unreachable_destructive =
@@ -482,12 +487,16 @@ pub(crate) fn project_plan<'p>(
     let pressed = optional(page.cold.queued, || {
         crate::control::large_presses::pressed(plan)
     });
+    let chosen = optional(page.cold.picks.is_some(), || {
+        crate::control::large_presses::chosen(plan)
+    });
     crate::control::cold_doors(
         &mut page.html,
         page.cold,
         &page.media,
         &page.cold_unread,
         &pressed,
+        &chosen,
         active,
         page.activation_module,
         crate::control::retain_focus(plan),
@@ -517,6 +526,8 @@ pub(crate) fn project_plan<'p>(
     }
     crate::tooltip::publish(plan, &mut page);
     let root = crate::embed_build::script_root(context.census.fragment.as_deref());
+    crate::css_sheet::speech(plan);
+    crate::css_sheet::window_regions(plan);
     if let Some(script) = crate::css_sheet::anchors(plan, &root) {
         if context.census.embed.is_none() {
             // The session adopts the page's boxes by their places, so it may not find a script there.
@@ -528,7 +539,9 @@ pub(crate) fn project_plan<'p>(
     let exits = motion.publish_closing(&mut page, plan, context.census);
     motion.publish_layouts(&mut page, plan, context.census);
     crate::page_scroll::publish(plan, &mut page);
-    crate::scroll_start::publish(plan, &mut page, context.census);
+    for script in [crate::scroll_start::SCRIPT, crate::scroll_zoom::SCRIPT] {
+        script.publish(plan, &mut page, context.census);
+    }
     page.press_haptic = plan.facts.emitted_press_haptic.get();
     if page.press_haptic && context.census.embed.is_none() {
         crate::press_haptic::publish(&mut page, plan.session_fieldset(context.census));

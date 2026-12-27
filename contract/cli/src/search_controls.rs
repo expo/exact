@@ -13,8 +13,9 @@ fn scope_options<'a>(nodes: &'a [Node], out: &mut Vec<(Option<&'a Expr>, &'a [At
             tag,
             positional,
             attrs,
+            children,
             ..
-        } if tag == "option" => {
+        } if tag == "option" && children.len() < 2 => {
             out.push((positional.first(), attrs));
             true
         }
@@ -79,7 +80,7 @@ fn uikit_only(root: &[Node], host: &str) -> Result<(), LowerError> {
                 "searchBarPlacement" | "searchScopeActivation" => {
                     "places a search field and its scopes itself"
                 }
-                "toggle" if tag == "input" && word(attrs, "popover").is_none() => {
+                "toggle" if tag == "input" && !attrs.iter().any(|a| a.name == "popover") => {
                     "has no search that stays open without its field"
                 }
                 _ => continue,
@@ -210,7 +211,7 @@ pub(crate) fn check(file: &File, host: Option<&str>) -> Result<(), LowerError> {
                             || !(options.iter())
                                 .all(|(_, attrs)| word(attrs, "value").is_some_and(|v| values.insert(v)))
                         {
-                            return Err(refuse("needs options with distinct literal values. Give each option its own value."));
+                            return Err(refuse("needs options with one title and distinct literal values. Give each option its own value."));
                         }
                     }
                     _ => return Err(refuse("needs a button with aria-pressed and press or a single select with value and change.")),

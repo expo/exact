@@ -42,9 +42,13 @@ admission! {
         NavigationInitialDetent,
         NavigationHistory,
         TypeSelect,
+        // Only the Apple hosts turn them off.
+        WritingSuggestions,
+        // Android wraps an `input` (`lookup_for`).
+        TextAxis,
     }
     native_readers {
-        (1, [Autocapitalize, Autocomplete, Autocorrect, EnterKeyHint, InputMode, Markup, Maxlength, Multiple, Spellcheck, SmartQuotes, SmartDashes, TextReplacement]),
+        (1, [Autocapitalize, Autocomplete, Autocorrect, EnterKeyHint, InputMode, Markup, Maxlength, Multiple, Spellcheck, SmartQuotes, SmartDashes, TextReplacement, WritingSuggestions]),
         (2, [ViewportFit, StatusBarStyle, SystemBarsHidden, ScrollInsetAdjustment, ScrollIndicatorAdjustment, ScrollContentInset, ScrollVerticalIndicatorInsets, ScrollHorizontalIndicatorInsets, LayoutMargins, DirectionalLayoutMargins, PreservesSuperviewLayoutMargins, InsetsLayoutMarginsFromSafeArea, RespectsSystemMinimumLayoutMargins]),
         (8, [DisabledStyled]),
         (16, [Closedby, NavigationDetent, NavigationGrabber]),
@@ -151,7 +155,7 @@ admission! {
         ("table.hatches", Metadata),
         ("table.icons", Metadata),
         ("table.keyframes", Metadata),
-        // A page's CSS draws a hover or focus look; every other host shows the resting style.
+        // A host that draws no hover or focus look shows the resting style.
         ("table.looks", Metadata),
         ("node.Control", Node(LayoutKind::Container)),
         ("node.Pressable", Node(LayoutKind::Link)),
@@ -259,8 +263,6 @@ admission! {
         ("style.safe_area", Style(P::SAFE_AREA)),
         ("style.stroke_linecap", Metadata),
         ("style.stroke_linejoin", Metadata),
-        ("style.stroke_dasharray", Metadata),
-        ("style.stroke_dashoffset", Metadata),
         ("style.stroke_miterlimit", Metadata),
         ("style.fill_rule", Metadata),
         ("style.clip_rule", Metadata),
@@ -270,6 +272,9 @@ admission! {
         ("style.line_clamp", Style(P::LINE_CLAMP)),
         ("style.white_space", Style(P::WHITE_SPACE)),
         ("style.fit", Style(P::TEXT_FIT)),
+        ("style.font_variant_caps", Style(P::FONT_VARIANT_CAPS)),
+        ("style.symbol_variant", Style(P::SYMBOL_VARIANT)),
+        ("style.allows_tightening", Style(P::ALLOWS_TIGHTENING)),
         ("style.text_overflow", Style(P::TEXT_OVERFLOW)),
         ("style.text_decoration_line", Style(P::TEXT_DECORATION)),
         ("style.overflow_wrap", Style(P::OVERFLOW_WRAP)),
@@ -322,6 +327,7 @@ admission! {
         ("resources.each", Metadata),
         ("routes.render.client", Metadata),
         ("routes.render.build", Metadata),
+        ("routes.render.cached", Metadata),
         ("routes.render.request", Metadata),
         ("routes.pages", Metadata),
         ("routes.pages_args", Metadata),
@@ -516,7 +522,6 @@ admission! {
         "command.setSelectionRange",
         "command.removeAllRanges",
         "handlers.event.selectionchange",
-        "stdlib.rangeFrame",
     }
     field_events {
     }

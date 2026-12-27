@@ -1,6 +1,7 @@
 //! A plan supplies each subject's compiled rule set. One immutable program can
 //! be shared by all instances of a row template.
 const INHERITS_COLOR: u16 = 1;
+const INHERITS_MODE: u16 = if cfg!(exact_theme_modes) { 1 << 15 } else { 0 };
 const INHERITS_INSET_VISIBILITY: u16 = 1 << 12;
 // Only an in-flow percentage subscribes. The adjacent bit records the result.
 const INHERITS_IMAGE_HEIGHT: u16 = 1 << 13;
@@ -11,6 +12,9 @@ pub use compute::BorderGrid;
 mod controls;
 mod face;
 mod inline;
+mod language;
+#[cfg(exact_theme_modes)]
+pub(crate) mod modes;
 use inline::copy_slice;
 pub(crate) use inline::{InlineStyle, SelectorState};
 mod presentation;
@@ -21,6 +25,7 @@ mod wire;
 use crate::CoreFault::{self, MalformedStyle};
 use alloc::{rc::Rc, sync::Arc, vec::Vec};
 pub use face::TextFace;
+pub use language::{Language, TEXT_LANGUAGE};
 pub use presentation::TextPresentation;
 pub use typography::{apply_text_transform, TypographyRows};
 use value::font_share;
@@ -125,6 +130,13 @@ impl StylePropId {
     pub const ORDER: Self = Self(101);
     pub const OVERSCROLL_BEHAVIOR_Y: Self = Self(102);
     pub const TEXT_FIT: Self = Self(103);
+    /// The inherited `lang` attribute, which a text is measured and drawn with.
+    pub const LANGUAGE: Self = Self(104);
+    /// The modes that a box pins, as [`modes::Modes::pin`] packs them.
+    pub const MODE: Self = Self(105);
+    pub const FONT_VARIANT_CAPS: Self = Self(106);
+    pub const SYMBOL_VARIANT: Self = Self(107);
+    pub const ALLOWS_TIGHTENING: Self = Self(108);
     const INLINE_MASK: u128 =
         (1u128 << Self::INSET_INLINE_END.0) - (1u128 << (Self::PAD_INLINE_START.0 - 1));
     const LAST_SHARED: Self = if cfg!(exact_item_order) {
@@ -138,7 +150,13 @@ impl StylePropId {
     };
 
     const OVERSCROLLS: bool = cfg!(any(not(exact_core_product), exact_host_appkit));
-    const LAST: Self = if cfg!(exact_text_fit) {
+    const LAST: Self = if cfg!(exact_face_options) {
+        Self::ALLOWS_TIGHTENING
+    } else if cfg!(exact_theme_modes) {
+        Self::MODE
+    } else if TEXT_LANGUAGE {
+        Self::LANGUAGE
+    } else if cfg!(exact_text_fit) {
         Self::TEXT_FIT
     } else if Self::OVERSCROLLS {
         Self::OVERSCROLL_BEHAVIOR_Y
@@ -151,6 +169,12 @@ impl StylePropId {
         match self {
             Self::OVERSCROLL_BEHAVIOR_Y => Self::OVERSCROLLS,
             Self::TEXT_FIT => cfg!(exact_text_fit),
+            Self::LANGUAGE => TEXT_LANGUAGE,
+            #[cfg(exact_theme_modes)]
+            Self::MODE => true,
+            Self::FONT_VARIANT_CAPS | Self::SYMBOL_VARIANT | Self::ALLOWS_TIGHTENING => {
+                cfg!(exact_face_options)
+            }
             _ => self.0 >= 0x8000 || (Self::WIDTH.0..=Self::LAST_SHARED.0).contains(&self.0),
         }
     }
@@ -262,11 +286,14 @@ impl StylePropId {
             && n.is_finite()
             && (n >= 0. || self.signed_inset() || self == Self::LETTER_SPACING)
     }
+    /// Whether a calculation on this property can hold the live number of a binding. A gap
+    /// takes no calculation.
     pub fn accepts_math_input(self) -> bool {
         self.offset()
             || self.padding_side().is_some()
-            || self.limit().is_some()
-            || matches!(self, Self::WIDTH | Self::HEIGHT | Self::FONT_SIZE)
+            || self.margin_side().is_some()
+            || self.sizing()
+            || self == Self::FONT_SIZE
     }
     fn accepts(self, v: StyleValue) -> bool {
         use StyleValue::*;
@@ -291,6 +318,7 @@ impl StylePropId {
         match self.physical(crate::style_ir::Direction::Ltr) {
             Self::FONT_STYLE | Self::FONT_VARIANT_NUMERIC => matches!(v, Keyword(0..=1)),
             Self::FONT_FAMILY => matches!(v, Keyword(_) | Auto),
+            Self::LANGUAGE => matches!(v, Language(_)),
             p if p.grid_template() => matches!(v, GridTracks(1..)),
             Self::GRID_COLUMN | Self::GRID_ROW => match v {
                 GridPlacement([start, end]) => {
@@ -356,10 +384,18 @@ impl StylePropId {
                 }
                 _ => false,
             },
+            #[cfg(exact_face_options)]
+            Self::FONT_VARIANT_CAPS => matches!(v, Keyword(0..=2)),
+            #[cfg(exact_face_options)]
+            Self::SYMBOL_VARIANT => matches!(v, Keyword(0..=1)),
+            #[cfg(exact_face_options)]
+            Self::ALLOWS_TIGHTENING => matches!(v, Keyword(0..=2)),
             #[cfg(exact_text_fit)]
             Self::TEXT_FIT => {
                 matches!(v, Factor(n) if f32::from_bits(n) > 0. && f32::from_bits(n) <= 100.)
             }
+            #[cfg(exact_theme_modes)]
+            Self::MODE => matches!(v, Keyword(_)),
             Self::OPACITY => matches!(
                 v,
                 Factor(bits) if f32::from_bits(bits).is_finite()
@@ -375,6 +411,11 @@ impl StylePropId {
                 _ => false,
             },
             Self::PAD_LEFT | Self::PAD_RIGHT if matches!(v, ControllerPadding(0.., 0..)) => true,
+            Self::PAD_LEFT | Self::PAD_RIGHT | Self::MARGIN_LEFT | Self::MARGIN_RIGHT
+                if matches!(v, ReadableInset(0..)) =>
+            {
+                true
+            }
             Self::MARGIN_TOP | Self::MARGIN_LEFT | Self::MARGIN_RIGHT
                 if matches!(v, ControllerMargin(0..)) =>
             {
@@ -397,13 +438,15 @@ impl StylePropId {
             Self::BORDER | Self::FONT_SIZE => {
                 matches!(v, Length(_) | Percent(_) | Calc(_) | Rem(_))
             }
+            #[cfg(exact_theme_modes)]
+            Self::COLOR if matches!(v, ModeColor(1.., _)) => true,
             Self::COLOR => matches!(v, Color(_) | ColorPair(_) | ColorRole(1..)),
             Self::DISPLAY => matches!(v, Display(_)),
             Self::FLEX_DIRECTION => matches!(v, FlexDirection(_)),
             Self::JUSTIFY | Self::ALIGN_CONTENT => matches!(v, Keyword(0..=9)),
             p if p.border_width_side().is_some() => {
                 matches!(v, Hairline)
-                    || matches!(v, Factor(bits) | OverlayWidth(bits) if f32::from_bits(bits).is_finite() && f32::from_bits(bits)>=0.)
+                    || matches!(v, Factor(bits) | OverlayWidth(bits) | Rem(bits) if f32::from_bits(bits).is_finite() && f32::from_bits(bits)>=0.)
             }
             p if p.border_style_side().is_some() => matches!(v, Keyword(0..=5)),
             Self::ALIGN_SELF => matches!(v, Keyword(0..=8)),
@@ -697,6 +740,12 @@ pub struct ComputedStyle {
     /// Literal RGBA or a one-based schema ordinal when the text has role ink.
     pub color: u32,
     pub dark: u32,
+    /// The modes in force on the box, packed as [`modes::Modes`] says.
+    #[cfg(exact_theme_modes)]
+    pub mode: u8,
+    /// The token `color` was read from, one-based, or zero for a colour no mode changes.
+    #[cfg(exact_theme_modes)]
+    pub(crate) ink: u16,
     pub font_size: i32,
     pub direction: Direction,
     pub display: Display,
@@ -741,6 +790,10 @@ impl Default for ComputedStyle {
             overlay_edges: 0,
             color: 0x000000ff,
             dark: 0,
+            #[cfg(exact_theme_modes)]
+            mode: 0,
+            #[cfg(exact_theme_modes)]
+            ink: 0,
             font_size: 16 * 64,
             direction: Direction::Ltr,
             display: Display::Block,
@@ -758,7 +811,7 @@ impl Default for ComputedStyle {
             text: Default::default(),
             appearance: 0,
             written: 0,
-            inherits: 4095,
+            inherits: 4095 | INHERITS_MODE,
             named: false,
             inset_hidden: false,
             system_line: Default::default(),
@@ -787,6 +840,14 @@ impl ComputedStyle {
             || matches!(self.margin[3], ControllerMargin(_))
             || matches!(self.padding[1], ControllerPadding(..))
             || matches!(self.padding[3], ControllerPadding(..))
+    }
+    /// Whether a side widens to the readable margin of the list around this box.
+    pub fn reads_list_margins(&self) -> bool {
+        [1, 3].into_iter().any(|side| {
+            [self.padding[side], self.margin[side]]
+                .iter()
+                .any(|v| matches!(v, StyleValue::ReadableInset(_)))
+        })
     }
     /// Padding that uses its own edge's window inset, in layout units.
     pub fn window_inset_padding(&self) -> [Option<i32>; 4] {
@@ -900,6 +961,16 @@ impl ComputedStyle {
                 1 << (StylePropId::FONT_SIZE.0 - 1)
             } else {
                 0
+            }
+            | if cfg!(any(
+                target_os = "ios",
+                exact_host_appkit,
+                not(exact_core_product)
+            )) {
+                // A native button asks which of its title's styles writes them.
+                (1 << (StylePropId::WHITE_SPACE.0 - 1)) | (1 << (StylePropId::LINE_CLAMP.0 - 1))
+            } else {
+                0
             };
         (self.written & LAYOUT_WRITTEN) == (other.written & LAYOUT_WRITTEN)
             && self.limits == other.limits
@@ -935,6 +1006,8 @@ impl ComputedStyle {
             && self.insets == other.insets
             && self.wrap == other.wrap
             && self.align == other.align
+            // The look of a field on AppKit decides whether its height holds the system's border.
+            && (!cfg!(exact_host_appkit) || self.appearance == other.appearance)
             && (self.tokens.0.as_ref().map(Arc::as_ptr) == other.tokens.0.as_ref().map(Arc::as_ptr)
                 || (self.extension(StylePropId::SAFE_AREA)
                     == other.extension(StylePropId::SAFE_AREA)
@@ -1044,6 +1117,11 @@ impl ComputedStyle {
             .ok()
             .and_then(|i| self.tokens[i].1)
     }
+    #[cfg(not(exact_theme_modes))]
+    #[inline(always)]
+    fn mode_changes(&self, _: &Self) -> u16 {
+        0
+    }
     pub(crate) fn inherited_changes(&self, other: &Self) -> u16 {
         u16::from(
             self.color != other.color
@@ -1090,6 +1168,7 @@ impl ComputedStyle {
             } else {
                 0
             })
+            | self.mode_changes(other)
     }
     /// Geometry declarations used by both the admission proof and the retained style.
     pub(crate) fn apply_box(&mut self, p: StylePropId, v: StyleValue) -> bool {
@@ -1163,6 +1242,10 @@ impl ComputedStyle {
             (P::COLOR, _) => {
                 self.text.presence |= 2;
                 self.inherits &= !INHERITS_COLOR;
+                #[cfg(exact_theme_modes)]
+                {
+                    self.ink = 0;
+                }
             }
             (P::TEXT_ALIGN, _) => self.inherits &= !16,
             (P::WEIGHT, _) => self.inherits &= !32,
@@ -1177,6 +1260,8 @@ impl ComputedStyle {
                 }
                 self.insets[usize::from(p.0 - P::TOP.0)] = value;
             }
+            #[cfg(exact_theme_modes)]
+            (P::COLOR, StyleValue::ModeColor(token, _)) => self.ink = token,
             (P::COLOR, StyleValue::Color(c)) => {
                 self.color = c;
                 self.dark = 0;
@@ -1223,6 +1308,12 @@ impl ComputedStyle {
             (p, v) if p.scroll_spacing() => self.set_extension(p, v)?,
             #[cfg(exact_text_fit)]
             (P::TEXT_FIT, v) => self.set_extension(p, v)?,
+            #[cfg(exact_theme_modes)]
+            (P::MODE, v) => self.set_extension(p, v)?,
+            #[cfg(exact_face_options)]
+            (P::FONT_VARIANT_CAPS | P::SYMBOL_VARIANT | P::ALLOWS_TIGHTENING, v) => {
+                self.set_extension(p, v)?
+            }
             #[cfg(exact_grid_rows)]
             (P::GRID_ROWS, v) => self.set_extension(p, v)?,
             #[cfg(exact_item_order)]
@@ -1257,7 +1348,8 @@ impl ComputedStyle {
                 | P::TEXT_BOX_EDGE
                 | P::FIXED_CONTAINER
                 | P::FIELD_SIZING
-                | P::TEXT_TRANSFORM,
+                | P::TEXT_TRANSFORM
+                | P::LANGUAGE,
                 v,
             ) => self.set_extension(p, v)?,
             // Resolve the share against the parent's binary32 size before rounding

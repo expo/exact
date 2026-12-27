@@ -810,7 +810,7 @@ component App
     for needle in [
         "node.isFieldMultiline",
         "InputType.TYPE_TEXT_FLAG_MULTI_LINE",
-        "if (multiline) Gravity.TOP else Gravity.CENTER_VERTICAL",
+        "if (node.isFieldMultiline) Gravity.TOP else Gravity.CENTER_VERTICAL",
         "Gravity.START",
         "edit.isSingleLine = !multiline",
     ] {
@@ -1306,6 +1306,10 @@ component App:
         format!(
             "const val ROLE_ALERT = {}",
             exact_android::wire_role(exact_scene::Role::Alert)
+        ),
+        format!(
+            "const val ROLE_GROUP = {}",
+            exact_android::wire_role(exact_scene::Role::Group)
         ),
         format!(
             "const val ROLE_LOG = {}",

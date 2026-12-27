@@ -13,11 +13,17 @@ fn conditional() -> (PlanBuilder, [ArmsId; 2]) {
 }
 
 #[test]
-fn a_region_requires_a_container_or_paragraph() {
+fn a_region_requires_a_node_that_holds_children() {
     let (builder, _) = conditional();
     let plan = builder.finish().unwrap();
     let admit = |kind| Template::check(&plan, Vec::new(), |_| kind, |_| Ok(None));
-    for kind in [LayoutKind::Dialog, LayoutKind::Text, LayoutKind::AbsentText] {
+    // Metadata is a group inside a drawing.
+    for kind in [
+        LayoutKind::Dialog,
+        LayoutKind::Text,
+        LayoutKind::AbsentText,
+        LayoutKind::Metadata,
+    ] {
         assert_eq!(admit(Some(kind)), Ok(()));
     }
     for kind in [
@@ -25,7 +31,6 @@ fn a_region_requires_a_container_or_paragraph() {
         Some(LayoutKind::Field),
         Some(LayoutKind::TextArea),
         Some(LayoutKind::Image),
-        Some(LayoutKind::Metadata),
     ] {
         assert_eq!(admit(kind), Err("regions.container"), "{kind:?}");
     }

@@ -139,6 +139,20 @@ unsafe fn create_app(
     }
 }
 
+/// # Safety
+/// The delivery host must own the new app exclusively and bind it before opening any window.
+#[cfg(exact_android_delivery)]
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_ExactDelivery_bindRelease(
+    _env: JNIEnv,
+    _delivery: JObject,
+    app: JLong,
+    sequence: JLong,
+) {
+    let app = &mut *(app as *mut crate::window::AndroidApp);
+    app.release_sequence = sequence as u64;
+}
+
 #[cfg(exact_root_settings)]
 #[no_mangle]
 pub unsafe extern "C" fn Java_exact_android_SettingsNative_createApp(
@@ -375,9 +389,9 @@ session_jni!(Java_exact_android_Native_restoreNav(
 });
 
 session_jni!(Java_exact_android_Native_syncAuthFence(
-    _env, session: &mut Session
+    _env, session: &mut Session, now_ms: JLong,
 ) -> JBoolean, fallback(0) {
-    u8::from(session.sync_auth_fence())
+    u8::from(session.wake_window(now_ms.max(0) as u64))
 });
 
 #[cfg(exact_rust_sources)]

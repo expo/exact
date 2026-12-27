@@ -38,6 +38,7 @@ impl WidgetAria {
     }
 }
 
+pub mod activation_point;
 pub mod bars;
 pub mod confirmation;
 pub mod control;
@@ -62,9 +63,11 @@ pub use control::ControlKind;
 pub use enums::{DialogAction, IdHasher, OverEdge, SnapAlign, UnderEdge};
 pub use font_features::FontFeatures;
 pub use font_variations::FontVariations;
-pub use symbols::{apple_symbol_name, symbol_path, symbol_path_in, Icon, SymbolPath, SymbolSet};
+pub use symbols::{
+    apple_symbol_name, symbol_path, symbol_path_in, Icon, SymbolPath, SymbolSet, BUTTON_SPINNER,
+};
 pub use text::{
     AxisOffer, ButtonFonts, ControlFont, ControlTextStyles, FontEdges, InlineBox, InlineEdges,
-    Markup, MarkupAtoms, Offer, Paragraph, SymbolRequest, TextEdges, TextMeasureRequest,
+    Language, Markup, MarkupAtoms, Offer, Paragraph, SymbolRequest, TextEdges, TextMeasureRequest,
     TextMetrics, TextRun, TextStyle, INLINE_BOX_TEXT,
 };

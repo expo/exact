@@ -1,4 +1,4 @@
-use super::{exercise_window, workspace_root};
+use super::{build_window_fixture, exercise_window, run_window, workspace_root, WindowMode};
 
 #[test]
 #[ignore = "builds a macOS app and checks the live AppKit menu bar offscreen"]
@@ -36,6 +36,46 @@ fn status_items_follow_the_primary_window() {
         include_str!("StatusWindow.swift"),
         false,
     );
+}
+
+/// Presses the alert's own buttons on a window.
+#[test]
+#[ignore = "opens alerts with and without a picture on an AppKit window"]
+fn an_alert_shows_its_picture_and_the_next_one_the_app_icon() {
+    let ws = workspace_root();
+    for (name, worker) in [("Icons", true), ("IconsDirect", false)] {
+        let app = tempfile::tempdir().unwrap();
+        let assets = app.path().join("assets");
+        std::fs::create_dir(&assets).unwrap();
+        std::fs::write(
+            app.path().join("app.contract"),
+            include_str!("alert-icon.contract"),
+        )
+        .unwrap();
+        let picture = ws.join("apple/tool/tests/list/measurement/card.png");
+        std::fs::copy(picture, assets.join("cover.png")).unwrap();
+        let back = ws.join("apple/tool/tests/list/row_recycle/assets/alternate.png");
+        std::fs::copy(back, assets.join("back.png")).unwrap();
+        std::fs::write(
+            app.path().join("app.json"),
+            serde_json::json!({
+                "app": {"name": name, "id": format!("org.example.{}", name.to_lowercase())},
+                "host": {"macos": {"workerEngine": worker}}
+            })
+            .to_string(),
+        )
+        .unwrap();
+        exercise_window(
+            app.path(),
+            &ws.join(format!("target/macos-{}", name.to_lowercase())),
+            name,
+            &format!(
+                "private let expectsWorker = {worker}\n{}",
+                include_str!("AlertIconWindow.swift")
+            ),
+            false,
+        );
+    }
 }
 
 #[test]
@@ -133,6 +173,113 @@ fn status_icons_follow_the_source_image() {
 }
 
 #[test]
+#[ignore = "presses the buttons of made game controllers in an offscreen AppKit window"]
+fn a_controller_button_presses_the_button_that_names_it() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        r#"component App:
+  state log = "-"
+  action add(text: string):
+    log = log + text
+  view:
+    column width=400 height=300:
+      button "Good" aria-keyshortcuts="3 GamepadA" press=add("G")
+      button "Again" aria-keyshortcuts="GamepadX GamepadDPadLeft" press=add("A")
+      button "Undo grade" -exact-menu="edit" aria-keyshortcuts="GamepadLeftShoulder Meta+U" press=add("U")
+      button "Later" aria-keyshortcuts="GamepadRightTrigger" disabled=true press=add("L")
+      input aria-label="Note" testId="note"
+      button "Options" testId="options" command="show-modal" commandfor="dialog"
+      dialog id="dialog" aria-label="Options":
+        button "Next deck" aria-keyshortcuts="GamepadB" press=add("D")
+      text(log, testId="log")
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"Pads","id":"org.example.pads"}}"#,
+    )
+    .unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-pads-window"),
+        "Pads",
+        include_str!("PadWindow.swift"),
+        false,
+    );
+}
+
+/// Opens real sheets, popovers and alerts over an offscreen window and sends keys to them.
+fn dialog_keys_window(name: &str, worker: bool, contract: &str, exercise: &str) {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(app.path().join("app.contract"), contract).unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        serde_json::json!({
+            "app":{"name":name,"id":"org.example.keys"},
+            "host":{"macos":{"workerEngine":worker}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join(format!("target/macos-{name}-{worker}")),
+        name,
+        &format!("{}\n{exercise}", include_str!("DialogKeys.swift")),
+        false,
+    );
+}
+
+#[test]
+#[ignore = "sends keys to AppKit sheets, popovers and alerts"]
+fn a_key_reaches_only_the_dialog_in_front() {
+    for worker in [false, true] {
+        dialog_keys_window(
+            "DialogKeys",
+            worker,
+            include_str!("dialog_keys.contract"),
+            include_str!("DialogKeysWindow.swift"),
+        );
+    }
+}
+
+#[test]
+#[ignore = "sends keys to a page, its inspector and its sheets"]
+fn a_key_reaches_only_the_page_in_front() {
+    dialog_keys_window(
+        "RouteKeys",
+        false,
+        include_str!("route_keys.contract"),
+        include_str!("RouteKeysWindow.swift"),
+    );
+}
+
+#[test]
+#[ignore = "presses the commands of the AppKit menu bar offscreen"]
+fn option_reveals_a_second_command_in_the_menu_bar() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        include_str!("placement.contract"),
+    )
+    .unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"Placement","id":"org.example.placement"}}"#,
+    )
+    .unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-placement-window"),
+        "Placement",
+        include_str!("PlacementWindow.swift"),
+        false,
+    );
+}
+
+#[test]
 fn menu_names_and_sections_keep_the_existing_placement_rules() {
     let source = include_str!("app.contract");
     contract::compile(source).expect("named menu with sections and a Dock command");
@@ -152,6 +299,8 @@ fn menu_names_and_sections_keep_the_existing_placement_rules() {
         "file separator separator",
         "dock dock menu(Message)",
         "dock search",
+        "icon dock",
+        "icon search",
         "search file",
     ] {
         let bad = source.replace("separator menu(Message)", invalid);
@@ -167,11 +316,16 @@ fn dock_callback_follows_the_placement_token() {
     };
     for (placement, dock) in [
         ("dock", true),
+        ("icon", true),
+        ("separator menu(Move icon here) icon", true),
+        ("menu(Move icon here)", false),
         ("file dock", true),
         ("dock menu(Move To…)", true),
         ("menu(Move To…) dock", true),
         ("menu(Move dock here)", false),
         ("menu(dock)", false),
+        ("menu(My alternate command)", false),
+        ("menu(Read only here)", false),
         ("status", false),
         ("menu(status)", false),
         ("menu(Show status)", false),
@@ -191,6 +345,10 @@ fn dock_callback_follows_the_placement_token() {
         .unwrap();
         let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("Menu"), true);
         let (_, links) = emit_links(&selected);
+        assert!(
+            !selected.menu_only && !selected.menu_alternates,
+            "{placement}"
+        );
         assert_eq!(links.contains("applicationDockMenu"), dock, "{placement}");
         assert_eq!(
             links.contains("NSStatusBar.system"),
@@ -453,8 +611,87 @@ fn only_a_japanese_app_or_the_shared_host_links_menu_titles() {
         assert_eq!(plist.contains("<string>編集</string>"), linked, "{lang}");
         assert!(plist.contains(&format!("<string>{lang}</string>")));
     }
+    // Several strings tables bring the titles of each, whatever the first one is.
+    let app = tempfile::tempdir().unwrap();
+    let strings = app.path().join("strings");
+    std::fs::create_dir(&strings).unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        "component App:\n  state count = 0 persist\n  view:\n    text t(\"hi\")\n",
+    )
+    .unwrap();
+    config.lang = "en".to_owned();
+    for (table, linked) in [("en", false), ("fr", false), ("ja", true)] {
+        std::fs::write(strings.join(format!("{table}.json")), r#"{"hi":"Hi"}"#).unwrap();
+        let (plan, _) = exact_macos::build::compile_app_plan(app.path()).unwrap();
+        let (_, links) = emit_links(&select_for_plan(&plan, &config, true));
+        assert_eq!(links.contains("ExactMenuTables"), linked, "{table}");
+        assert!(!links.contains("ExactLanguageChoice"));
+    }
     let shared = dynamic_dev_selection(DEFAULT_MIN_OS);
-    assert!(emit_links(&shared).1.contains("ExactMenuTitles"));
+    let (_, links) = emit_links(&shared);
+    assert!(links.contains("ExactMenuTitles") && links.contains("ExactLanguageChoice"));
+}
+
+#[test]
+#[ignore = "launches one app in several languages and reads its AppKit menu bar"]
+fn the_standard_menus_speak_the_language_of_the_app() {
+    let app = tempfile::tempdir().unwrap();
+    let strings = app.path().join("strings");
+    std::fs::create_dir(&strings).unwrap();
+    std::fs::write(strings.join("en.json"), r#"{"mark":"Mark"}"#).unwrap();
+    std::fs::write(strings.join("ja.json"), r#"{"mark":"既読"}"#).unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        r#"component App:
+  state marked = 0
+  action mark:
+    marked = marked + 1
+  action english:
+    setLocale("en")
+  view:
+    column width=400 height=300:
+      text t("mark") testId="shown"
+      button t("mark") -exact-menu="edit" press=mark
+      button "English" press=english testId="english"
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"Languages","id":"org.example.languages"}}"#,
+    )
+    .unwrap();
+    let home = build_window_fixture(
+        app.path(),
+        &workspace_root().join("target/macos-language-window"),
+        "Languages",
+        include_str!("LanguagesWindow.swift"),
+        WindowMode::Offscreen,
+    );
+    let launch = |languages, shown, step, extra: &[&str]| {
+        let args = ["-AppleLanguages", languages, "-Shown", shown, "-Step", step];
+        let args = std::iter::once("--exact-background")
+            .chain(args)
+            .chain(extra.iter().copied());
+        run_window(&home, "Languages", args);
+    };
+    // Finnish and French have no table. The probe keeps its choice apart from the app's.
+    launch("(ja-JP)", "ja", "", &[]);
+    launch("(en-GB, ja-JP)", "en", "", &[]);
+    launch("(fr-FR, ja-JP)", "ja", "", &[]);
+    launch("(fi-FI)", "en", "", &[]);
+    let probe = [
+        "--exact-probe",
+        "report.json",
+        "--exact-settings-dir",
+        "settings",
+    ];
+    launch("(ja-JP)", "ja", "english", &probe);
+    launch("(ja-JP)", "en", "", &probe);
+    launch("(ja-JP)", "ja", "english", &[]);
+    launch("(ja-JP)", "en", "malformed", &[]);
+    launch("(ja-JP)", "ja", "", &[]);
 }
 
 #[test]
@@ -729,5 +966,37 @@ fn tab_leaves_a_module_for_the_control_beside_it() {
         "macos-module-tab",
         include_str!("ModuleTabWindow.swift"),
         true,
+    );
+}
+
+#[test]
+#[ignore = "opens a second window of an app with a menu bar item offscreen"]
+fn a_status_button_takes_no_room_in_any_window() {
+    let app = tempfile::tempdir().unwrap();
+    let source = r#"routes nav:
+  home "/"
+  other "/other" window=new
+
+component App:
+  action another:
+    openWindow(path("other"))
+  view:
+    column gap=8:
+      text "First" height=20
+      button "Item" press=another -exact-menu="status" width=30 height=30 testId="item"
+      text "Next" height=20 testId="next"
+"#;
+    std::fs::write(app.path().join("app.contract"), source).unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"Room","id":"org.example.room"}}"#,
+    )
+    .unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-status-room"),
+        "Room",
+        include_str!("RoomWindow.swift"),
+        false,
     );
 }

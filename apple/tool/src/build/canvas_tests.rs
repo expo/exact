@@ -16,28 +16,51 @@ fn unreadable_caltrain_fixture_is_internal() {
 
 #[test]
 fn canvas_button_hints_follow_the_plan_or_reload_capability() {
-    for (attribute, hints) in [("", false), (r#"aria-description="Sends a copy""#, true)] {
-        let plan = contract::compile(&format!(
-            "component App:\n  view:\n    button \"Share\" {attribute}\n"
-        ))
-        .unwrap();
+    let app = tempfile::tempdir().unwrap();
+    let entry = app.path().join("app.contract");
+    for (attribute, hints) in [
+        ("", false),
+        (r#"aria-description="Sends a copy""#, true),
+        (r#"aria-describedby="note""#, true),
+    ] {
+        let source = format!(
+            r#"component App:
+  view:
+    column:
+      button "Share" {attribute}
+      text "Sends a copy" id="note"
+"#
+        );
+        fs::write(&entry, source).unwrap();
+        let compiled = contract::compile_path_ported_for_target(&entry, "ios").unwrap();
+        let contract::PortCompiled::Ordinary(plan, _) = compiled else {
+            panic!("expected an ordinary plan");
+        };
         let config = Configuration::for_plan(&plan, false);
-        for [ibex_carrier, app_http, app_upload] in [
-            [false; 3],
-            [true, false, false],
-            [true, true, false],
-            [true; 3],
+        for [ibex_carrier, app_http, app_upload, app_download, app_secrets] in [
+            [false; 5],
+            [true, false, false, false, false],
+            [true, true, false, false, false],
+            [true, true, true, false, false],
+            [true, true, true, true, false],
+            [true, false, false, false, true],
         ] {
             let fixed = Host::Standalone {
+                declares_activities: false,
                 ibex_carrier,
                 app_http,
                 app_upload,
+                app_download,
+                app_secrets,
             };
             let flags = config.rust_flags(fixed, false);
             assert_eq!(flags.contains("exact_advisory"), hints);
+            assert!(!flags.contains("exact_access_focus"));
             assert!(!flags.contains("exact_popover_"));
             assert_eq!(flags.contains("exact_app_http"), app_http);
             assert_eq!(flags.contains("exact_app_upload"), app_upload);
+            assert_eq!(flags.contains("exact_app_download"), app_download);
+            assert_eq!(flags.contains("exact_app_secrets"), app_secrets);
         }
         let flags = Configuration::for_plan(&plan, true)
             .rust_flags(Host::Resident(ResidentKind::Canvas), true);
@@ -48,15 +71,47 @@ fn canvas_button_hints_follow_the_plan_or_reload_capability() {
 }
 
 #[test]
+fn a_canvas_app_reads_languages_when_it_declares_one_and_the_shared_host_always() {
+    let source = "component App:\n  view:\n    column:\n      text \"One\"\n";
+    for (source, declared) in [
+        (source.to_owned(), false),
+        (source.replace("\"One\"", "\"One\" lang=\"ja\""), true),
+    ] {
+        let plan = contract::compile(&source).unwrap();
+        let fixed = Host::Standalone {
+            declares_activities: false,
+            ibex_carrier: false,
+            app_http: false,
+            app_upload: false,
+            app_download: false,
+            app_secrets: false,
+        };
+        for (host, reads) in [
+            (fixed, declared),
+            (Host::Resident(ResidentKind::Canvas), true),
+        ] {
+            let resident = matches!(host, Host::Resident(_));
+            let flags = Configuration::for_plan(&plan, resident).rust_flags(host, false);
+            assert_eq!(flags.contains("exact_text_language"), reads, "{flags}");
+        }
+    }
+    let shared = prebuilt::Recipe::new(ResidentKind::Core).rust_flags(true, None);
+    assert!(shared.contains("exact_text_language"));
+}
+
+#[test]
 fn canvas_links_the_systems_distances_for_its_gap_or_an_edit() {
     for (gap, links) in [("8", false), ("\"-exact-system\"", true)] {
         let source =
             format!("component App:\n  view:\n    column gap={gap}:\n      text \"One\"\n");
         let plan = contract::compile(&source).unwrap();
         let fixed = Host::Standalone {
+            declares_activities: false,
             ibex_carrier: false,
             app_http: false,
             app_upload: false,
+            app_download: false,
+            app_secrets: false,
         };
         let config = Configuration::for_plan(&plan, false);
         for (host, development, links) in [
@@ -81,18 +136,24 @@ fn canvas_shim_selects_the_call_provider_for_each_host() {
     for (host, session, development) in [
         (
             Host::Standalone {
+                declares_activities: false,
                 ibex_carrier: true,
                 app_http: false,
                 app_upload: false,
+                app_download: false,
+                app_secrets: false,
             },
             bundled,
             canvas,
         ),
         (
             Host::Standalone {
+                declares_activities: false,
                 ibex_carrier: false,
                 app_http: false,
                 app_upload: false,
+                app_download: false,
+                app_secrets: false,
             },
             canvas,
             canvas,
@@ -196,9 +257,12 @@ fn canvas_catalogs_select_the_reader_and_device_languages() {
         assert_eq!(plan.locale.is_some(), localized);
         for host in [
             Host::Standalone {
+                declares_activities: false,
                 ibex_carrier: false,
                 app_http: false,
                 app_upload: false,
+                app_download: false,
+                app_secrets: false,
             },
             Host::Resident(ResidentKind::Canvas),
         ] {
@@ -470,9 +534,12 @@ pub extern "C" fn canvas_source() -> *const u8 { file!().as_ptr() }
 fn resident_canvas_captures_presses_without_a_reader_in_the_initial_plan() {
     let plan = contract::compile(include_str!("../../tests/canvas/resident/app.contract")).unwrap();
     let standalone = Host::Standalone {
+        declares_activities: false,
         ibex_carrier: false,
         app_http: false,
         app_upload: false,
+        app_download: false,
+        app_secrets: false,
     };
     for host in [
         standalone,
@@ -547,9 +614,12 @@ fn canvas_composition_uses_the_shown_native_entry() {
         assert!(config
             .rust_flags(
                 Host::Standalone {
+                    declares_activities: false,
                     ibex_carrier: false,
                     app_http: false,
-                    app_upload: false
+                    app_upload: false,
+                    app_download: false,
+                    app_secrets: false,
                 },
                 false
             )
@@ -561,11 +631,72 @@ fn canvas_composition_uses_the_shown_native_entry() {
 fn popover_side_matches_the_resident_and_canvas_archive() {
     let plan = crate::build::scene_headers::panel(r#"position-anchor="--word""#);
     let fixed = Host::Standalone {
+        declares_activities: false,
         ibex_carrier: false,
         app_http: false,
         app_upload: false,
+        app_download: false,
+        app_secrets: false,
     };
     let flags = Configuration::for_plan(&plan, false).rust_flags(fixed, false);
     assert!(flags.contains("exact_popover_side"), "{flags}");
     assert!(flags.contains("exact_popover_anchor"), "{flags}");
+}
+
+#[test]
+fn canvas_focus_listener_selects_shown_input() {
+    let plan = contract::compile(
+        r#"component App:
+  state active = false
+  action visit(within: bool):
+    active = within
+  view:
+    column accessibilityfocuschange=visit:
+      text (active ? "On" : "Off")
+"#,
+    )
+    .unwrap();
+    let config = Configuration::for_plan(&plan, false);
+    let flags = config.rust_flags(
+        Host::Standalone {
+            declares_activities: false,
+            ibex_carrier: false,
+            app_http: false,
+            app_upload: false,
+            app_download: false,
+            app_secrets: false,
+        },
+        false,
+    );
+    assert!(flags.contains("exact_access_focus"));
+    assert!(config.field_events);
+}
+
+#[test]
+fn canvas_activities_need_a_declaration() {
+    let plan = contract::compile(
+        r#"type Facts = { linked: bool }
+component App:
+  resource facts = exactActivities() as shape Facts
+  view:
+    text `${facts.linked}`
+"#,
+    )
+    .unwrap();
+    for declares_activities in [false, true] {
+        let host = Host::Standalone {
+            declares_activities,
+            ibex_carrier: false,
+            app_http: false,
+            app_upload: false,
+            app_download: false,
+            app_secrets: false,
+        };
+        let config = Configuration::for_host(&plan, host);
+        assert_eq!(config.activities, declares_activities);
+        assert_eq!(
+            config.rust_flags(host, false).contains("exact_activities"),
+            declares_activities
+        );
+    }
 }

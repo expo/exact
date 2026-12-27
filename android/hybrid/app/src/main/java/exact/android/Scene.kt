@@ -46,6 +46,10 @@ const val FLAG_SELECTABLE = FLAG_FIELD_LITERAL
 /** On a scroller: its drag hides the software keyboard, or takes it along. */
 const val FLAG_KEYBOARD_ON_DRAG = FLAG_FIELD_LITERAL
 const val FLAG_KEYBOARD_FOLLOWS = FLAG_FIELD_COMPUTED
+/** On a scroller: it hears a finger begin and end a drag. */
+const val FLAG_SCROLL_DRAGS = FLAG_FIELD_FOCUS
+/** On a scroller: it shows a row and hides the row's Delete. */
+const val FLAG_SWIPE_ROW = FLAG_FIELD_MULTILINE
 const val FLAG_AX_SELECTED = 1 shl 20
 const val FLAG_AX_CHECKED = 1 shl 21
 const val FLAG_AX_PRESSED = 1 shl 22
@@ -92,6 +96,7 @@ const val ROLE_IMAGE = 6
 const val ROLE_ALERT = 7
 const val ROLE_CHECKBOX = 15
 const val ROLE_COMBOBOX = 18
+const val ROLE_GROUP = 37
 const val ROLE_LINK = 39
 const val ROLE_LISTBOX = 40
 const val ROLE_LOG = 42
@@ -119,7 +124,7 @@ const val MASK_CHILDREN = 1 shl 5
 const val MASK_TEXT_STR = 1 shl 6
 const val MASK_META_STR = 1 shl 7
 
-class SceneState : ElementActionOwner() {
+class SceneState : MotionOwner() {
     internal val layoutMotion = LayoutMotion(this)
     internal val transforms = ExactTransforms()
     internal val gradients = ExactGradients()
@@ -254,6 +259,8 @@ class SceneState : ElementActionOwner() {
     var vectorTailHook: ((ByteBuffer, (Int) -> Unit) -> Unit)? = null
     var vectorClearHook: (() -> Unit)? = null
     var vectorRemoveHook: ((Int) -> Unit)? = null
+    /** Called with the nodes that a change is about to remove. */
+    internal var beforeRemovals: ((IntArray) -> Unit)? = null
     var nativeViewTailHook: ((ByteBuffer, Boolean) -> Unit)? = null
     var nativeViewClearHook: ((Boolean) -> Unit)? = null
     var nativeViewLayoutSeq: Int = 0
@@ -298,7 +305,12 @@ class SceneState : ElementActionOwner() {
         if (IMAGE_BLUR) removeImageBlur(node)
         if (HIT_SLOP) removeHitSlop(node)
         if (PRESS_FEEDBACK) removePress(node)
+        if (HOVER_LOOK) removeHover(node)
+        if (INLINE_ATOMS) removeAtoms(node)
+        if (FIELD_DECORATIONS) node.removeDecorations()
         if (ELEMENT_ACTIONS) forgetElementActions(node)
+        if (SHORTCUTS) forgetShortcuts(node)
+        if (SCROLL_ZOOM) node.forgetZoom()
         if (nodePool.size < 512) {
             node.reset(0)
             node.renderNode = null
@@ -364,7 +376,11 @@ class SceneState : ElementActionOwner() {
         transforms.clear()
         if (hardReset) clearEffects()
         if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewClearHook?.invoke(hardReset)
-        if (hardReset) layoutMotion.clear()
+        if (hardReset) {
+            layoutMotion.clear()
+            if (SHARED_ELEMENTS) shared.clear()
+            if (EXIT_MOTION) exits.clear()
+        }
     }
 
     internal fun beginPositionsDelta(
@@ -407,13 +423,15 @@ class SceneState : ElementActionOwner() {
             applyPositionsDelta(buf, incomingRevision, incomingGeneration)
             return null
         }
+        check(frameKind < 2 || EXIT_MOTION && frameKind == 3) { "unknown frame kind" }
         revision = incomingRevision
         if (generation != incomingGeneration) {
             layoutMotion.clear()
             scrollRequests = null
         }
         generation = incomingGeneration
-        val whole = frameKind != 0
+        val whole = frameKind == 1
+        if (EXIT_MOTION && frameKind == 3) exits.read(this, buf)
 
         val rootCount = buf.int
         check(rootCount >= 0 && rootCount <= buf.remaining() / 4) {
@@ -448,6 +466,8 @@ class SceneState : ElementActionOwner() {
         }
         val renewedIds = if (renewedCount == 0) SceneNode.EMPTY_INTS else IntArray(renewedCount) { buf.int }
         if (LAYOUT_PANS) retireChangedPan(removedIds, renewedIds)
+        // Another document can use the same ids.
+        if (SCROLL_SNAP) holdStops(if (generation == previousGeneration) nodes else emptyMap(), renewedIds)
 
         editableChanged = whole
         gesturesChanged = whole
@@ -475,6 +495,11 @@ class SceneState : ElementActionOwner() {
         if (!whole && generation != previousGeneration) {
             for (node in nodes.values) node.inputToken = null
         }
+        if (ExactPredictiveBack.ENABLED && !whole) beforeRemovals?.invoke(removedIds)
+        if (SHARED_ELEMENTS && !whole) {
+            shared.leave(this, removedIds)
+            shared.leave(this, renewedIds)
+        }
         var savedScrolls: HashMap<Int, SavedScroll>? = null
         val priorFields = beginFieldMounts(whole)
         if (whole) {
@@ -483,9 +508,9 @@ class SceneState : ElementActionOwner() {
                 for (sid in scrollableIds) {
                     if (renewedSet != null && renewedSet.contains(sid)) continue
                     val prev = nodes[sid] ?: continue
-                    if (prev.scrollX != 0f || prev.scrollY != 0f) {
+                    if (prev.scrollX != 0f || prev.scrollY != 0f || prev.leftward) {
                         val map = savedScrolls ?: HashMap<Int, SavedScroll>(scrollableIds.size).also { savedScrolls = it }
-                        map[sid] = SavedScroll(prev.generation, prev.scrollX, prev.scrollY)
+                        map[sid] = SavedScroll(prev)
                     }
                 }
             }
@@ -538,8 +563,7 @@ class SceneState : ElementActionOwner() {
                         if (trackAx) axTopologyChanged = true
                         if (EXACT_NATIVE_VIEWS_ENABLED && trackNativeViews) nvLayoutTouched = true
                     }
-                    node.scrollX = 0f
-                    node.scrollY = 0f
+                    node.resetScroll()
                 }
                 node.renderDirty = true
                 dirtyVisual.add(id)
@@ -570,11 +594,12 @@ class SceneState : ElementActionOwner() {
 
             var request: ScrollRequest? = null
             val oldGen = node.generation
-            val oldExposable = if (touchedIds != null && !isNew) CanvasAccessibility.isExposableNode(node) else false
+            val oldExposable = if (touchedIds != null && !isNew) CanvasAccessibility.mayExpose(node) else false
             val oldExpandedState = if (stateChanged != null && !isNew) CanvasAccessibility.expandedStateOf(node) else 0
             val oldKind = node.kind
             val oldRole = node.role
             val oldFlags = node.flags
+            val oldHearsArrows = SPINBUTTONS && node.hearsArrows
             val oldParent = node.parentId
             val oldAxValue = node.axValue
             val oldX = node.x
@@ -603,6 +628,7 @@ class SceneState : ElementActionOwner() {
             val oldTextFlags = node.textFlags
             val oldMaxLines = node.maxLines
             val oldLetterSpacing = node.letterSpacing
+            val oldLanguage = if (TEXT_LANGUAGE) node.language else ""
             val oldLineHeight = node.lineHeight
             val oldTextAlign = node.textAlign
             val oldOpacity = node.opacity
@@ -718,14 +744,19 @@ class SceneState : ElementActionOwner() {
                 node.radiusBL = buf.float
             }
 
-            if (mask and MASK_TEXT_STYLE != 0) node.readTextStyle(buf)
+            if (mask and MASK_TEXT_STYLE != 0) {
+                node.readTextStyle(buf)
+                if (TEXT_LANGUAGE) node.readLanguage(buf, this)
+            }
 
             if ((mask and MASK_CLIP) != 0) {
-                node.clipEnabled = buf.get().toInt() != 0
+                val clip = buf.get().toInt()
+                node.clipEnabled = clip and 1 != 0
                 node.clipX = buf.float
                 node.clipY = buf.float
                 node.clipW = buf.float
                 node.clipH = buf.float
+                if (SCROLL_CLIP) node.readScrollClip(clip, buf)
             }
 
             if ((mask and MASK_SCROLL) != 0) {
@@ -733,6 +764,7 @@ class SceneState : ElementActionOwner() {
                 node.contentHeight = buf.float
                 node.quietLo = buf.float
                 node.quietHi = buf.float
+                if (SCROLL_ZOOM) readZoom(node, buf)
             }
 
             var childrenChanged = isNew
@@ -754,28 +786,41 @@ class SceneState : ElementActionOwner() {
 
             if ((mask and MASK_TEXT_STR) != 0) {
                 node.text = readUtf8(buf)
+                if (SPINBUTTONS && node.hearsArrows && !isNew && oldGen == node.generation && oldText != node.text) {
+                    stateChanged?.let { it[id] = (it[id] ?: 0) or AX_CHANGE_VALUE }
+                }
             }
             if ((mask and MASK_META_STR) != 0) {
                 node.label = readUtf8(buf)
                 node.testId = readUtf8(buf)
                 node.imageUrl = readUtf8(buf)
+                val oldPlaceholder = if (BUTTON_VALUES) node.placeholder else ""
                 node.placeholder = readUtf8(buf)
+                if (BUTTON_VALUES && !isNew && oldGen == node.generation && node.changesButtonValue(oldPlaceholder)) {
+                    stateChanged?.let { it[id] = (it[id] ?: 0) or AX_CHANGE_VALUE }
+                }
                 if (STATUS_BAR_STYLE) readStatus(node, buf)
                 if (BOX_SHADOWS) readShadow(node, buf)
                 if (BORDER_PATTERNS) readBorderPattern(node, buf)
                 if (IMAGE_BLUR) readImageBlur(node, buf)
                 if (HIT_SLOP) readHitSlop(node, buf)
                 if (CONTEXT_MENUS) node.readContext(buf)
+                if (POINTER_EVENTS) node.readPointer(buf)
                 if (PRESS_FEEDBACK) readPress(node, buf)
+                if (HOVER_LOOK) readHover(node, buf)
                 if (ELEMENT_ACTIONS) readElementActions(node, buf)
+                if (ACCESS_SETS) readAccessSet(node, buf)
+                if (DESCRIPTIONS) readDescription(node, buf)
+                if (SHARED_ELEMENTS) shared.read(this, node, buf)
+                if (SHORTCUTS) readShortcuts(node, buf)
                 if (DATE_PICKERS) removePicker(id)
                 if (SELECT_MENUS) removeSelect(id)
                 node.fieldHints = if (FIELD_LENGTH && buf.hasLimit()) buf.readLimitedField() else when (val tag = buf.get().toInt() and 0xFF) {
                     0 -> null
                     1, 3, 5, 6, 7 -> buf.readFieldHints(tag)
-                    2 -> {
+                    2, 12 -> {
                         check(DATE_PICKERS && mask and MASK_TEXT_STR != 0)
-                        readPicker(node, buf)
+                        readPicker(node, buf, tag == 12)
                         null
                     }
                     4 -> FieldHints(0, 0, buf.float, buf.float, buf.float, buf.float)
@@ -800,7 +845,8 @@ class SceneState : ElementActionOwner() {
                 if (!axTopologyChanged && (
                     isNew ||
                         oldGen != node.generation ||
-                        oldExposable != CanvasAccessibility.isExposableNode(node) ||
+                        oldExposable != CanvasAccessibility.mayExpose(node) ||
+                        SPINBUTTONS && oldHearsArrows != node.hearsArrows ||
                         oldParent != node.parentId ||
                         oldInert != node.inert ||
                         ((oldFlags xor node.flags) and (FLAG_COVERED or FLAG_DIALOG_ROOT or FLAG_AX_HIDDEN or FLAG_SCROLLS or INLINE_AX_FLAGS)) != 0 ||
@@ -905,6 +951,7 @@ class SceneState : ElementActionOwner() {
                 oldTextFlags != node.textFlags ||
                 oldMaxLines != node.maxLines ||
                 oldLetterSpacing != node.letterSpacing ||
+                (TEXT_LANGUAGE && oldLanguage != node.language) ||
                 oldLineHeight != node.lineHeight ||
                 oldTextAlign != node.textAlign
             if (isNew ||
@@ -984,6 +1031,12 @@ class SceneState : ElementActionOwner() {
             for (sid in scrollableIds) markAncestors(sid, scrollAncestors)
         }
 
+        if (SCROLL_SNAP) keepStops(nodes, { LIST_PLACEMENT && placements.owns(it) }) {
+            dirtyVisual.add(it.id)
+            if (trackAx) axTopologyChanged = true
+            if (EXACT_NATIVE_VIEWS_ENABLED && trackNativeViews) nvLayoutTouched = true
+        }
+
         for (i in 0 until dirtyVisual.size) {
             markEnclosingRowDirty(dirtyVisual[i])
         }
@@ -1024,8 +1077,11 @@ class SceneState : ElementActionOwner() {
         if (EXACT_GRADIENTS_ENABLED && gradients.applyTail(buf, this, whole)) {
             if (EXACT_NATIVE_VIEWS_ENABLED && trackNativeViews) nvLayoutTouched = true
         }
+        if (INLINE_ATOMS) readAtoms(buf)
+        if (FIELD_DECORATIONS) readDecorations(buf)
         applyEffectTails(buf, whole)
         dialogTailHook?.invoke(buf)
+        if (MOTION_TRANSACTION) readStill(buf)
         val commands = if (LIST_REVEALS || FIELD_COMMANDS) readSceneCommands(buf) else null
         if (LIST_PLACEMENT) placements.read(this, buf, renewedIds)
         if (EXACT_NATIVE_VIEWS_ENABLED) {
@@ -1043,7 +1099,10 @@ class SceneState : ElementActionOwner() {
         if (TRACK_OVERFLOW) {
             sceneOverflowFinishDelta(this, ovChildTouched, ovParentTouched, oldEntries)
         }
-        if (layoutMotion.commit(whole)) rebuildGestureAncestors()
+        if (SHARED_ELEMENTS) shared.commit(this, whole)
+        val left = EXIT_MOTION && exits.commit(this, whole)
+        if (layoutMotion.commit(whole) || left) rebuildGestureAncestors()
+        if (SHARED_ELEMENTS) shared.settle(this)
         check(buf.remaining() == 0) { "trailing ${buf.remaining()} unconsumed delta bytes" }
         if (DATE_PICKERS) reconcilePicker()
         if (SELECT_MENUS) reconcileMenu()
@@ -1086,7 +1145,7 @@ class SceneState : ElementActionOwner() {
         var depth = 0
         val maxSteps = nodes.size
         while (cur != null) {
-            if (cur.isAxHidden || cur.opacity <= 0f) return true
+            if (cur.isAxHidden || cur.unseen) return true
             val pid = cur.parentId
             if (pid == 0) return false
             if (pid == cur.id || depth >= maxSteps) return true
@@ -1155,17 +1214,26 @@ class SceneState : ElementActionOwner() {
         collectText(node, it.title, it)
     }
 
+    /**
+     * The words in `node`. As its `name`, a label inside stands for what it is on, and a control inside
+     * is left out, because it is a stop of its own. [said] hears of each text and where it starts, once
+     * `sb` ends with it.
+     */
     fun descendantText(
         node: SceneNode,
         sb: StringBuilder,
         skipNestedLive: Boolean = false,
+        name: Boolean = false,
         transformFor: ((Int) -> GestureController.TransformState?)? = null,
-    ) = collectText(node, sb, null, skipNestedLive, transformFor)
+        said: ((SceneNode, Int) -> Unit)? = null,
+    ) = collectText(node, sb, null, skipNestedLive, name, transformFor, said)
 
     private fun collectText(
         node: SceneNode, sb: StringBuilder, caption: ButtonCaption?,
         skipNestedLive: Boolean = false,
+        name: Boolean = false,
         transformFor: ((Int) -> GestureController.TransformState?)? = null,
+        said: ((SceneNode, Int) -> Unit)? = null,
     ) {
         if (node.kind == KIND_FIELD || node.isEditable) return
         // Inline runs share the paragraph start so they keep their authored spacing.
@@ -1179,13 +1247,16 @@ class SceneState : ElementActionOwner() {
                 caption.symbol = part
                 caption.leading = sb.isEmpty()
             }
-            val text = if (caption == null) part.text else part.text.trim()
+            val label = if (name && part !== node) part.label else ""
+            val text = if (caption == null) label.ifEmpty { part.text } else part.text.trim()
             val paragraphStart = if (start < 0) sb.length else start
             if (text.isNotEmpty()) {
                 if (caption != null && caption.face == null) caption.face = part
                 if (sb.isNotEmpty() && sb.length == paragraphStart) sb.append(' ')
                 sb.append(text)
+                said?.invoke(part, sb.length - text.length)
             }
+            if (label.isNotEmpty()) continue
             val children = if (PAINT_ORDER) part.readingChildren else part.children
             for (i in children.lastIndex downTo 0) {
                 val child = nodes[children[i]] ?: continue
@@ -1193,9 +1264,10 @@ class SceneState : ElementActionOwner() {
                 if (caption != null) {
                     if (child.shownWidth != 0f || child.shownHeight != 0f || child.opacity <= 0f) continue
                 } else {
-                    if (child.inert || child.isAxHidden) continue
+                    if (child.inert || child.isAxHidden || ACCESS_SETS && child.isTreeItem) continue
+                    if (name && child.isPressable && part.kind != KIND_TEXT) continue
                     if (skipNestedLive && (child.isAxLive || child.isAxLiveOff)) continue
-                    if (child.opacity * (transformFor?.invoke(child.id)?.opacity ?: 1f) <= 0f) continue
+                    if (child.foundOpacity(transformFor?.invoke(child.id)) <= 0f) continue
                 }
                 stack.add(child to if (caption == null && part.kind == KIND_TEXT) paragraphStart else -1)
             }

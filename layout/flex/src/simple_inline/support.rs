@@ -2,6 +2,7 @@
 //! CSS §9.7 distribution, read-only intrinsic probing, and simple `position: absolute`
 //! child placement.
 use super::abs::abs_child_is_simple;
+use super::images::image_child_is_simple;
 use crate::alignment::cross_offset;
 use crate::distribution::{factor, PhaseShares};
 use crate::geometry::*;
@@ -285,10 +286,13 @@ pub(super) struct SimpleLine {
     pub(super) extras: i64,
     pub(super) hyp_sum: i64,
     pub(super) grow_total: f64,
-    pub(super) grow_clamped: bool,
+    /// How many growing items a limit can hold, an item that its content widened counted again.
+    pub(super) grow_clamped: u32,
     pub(super) any_shrink: bool,
     /// Whether an item has `tried`.
     pub(super) unmeasured: bool,
+    /// Whether a height that the line gets later can give an image another width.
+    pub(super) reads_height: bool,
     pub(super) auto_main_margins: usize,
     pub(super) cross: U,
     /// Where the items that share a baseline have it.
@@ -318,7 +322,21 @@ pub(super) fn leaf_widths(
             return Some((min_w.unwrap_or(ZERO), max_w, h, b));
         }
     }
-    measure_leaf_cached(tree, it.node, src, env, [None, known_b], memos)
+    measure_item_leaf(tree, it.node, src, env, [None, known_b], memos)
+}
+
+/// [`measure_leaf_cached`] for an item, which can be an image with an automatic size.
+#[inline(always)]
+pub(super) fn measure_item_leaf(
+    tree: &dyn LayoutTree,
+    node: NodeKey,
+    src: &dyn MeasureLeaf,
+    env: EnvRevision,
+    known: [Option<U>; 2],
+    memos: &mut Pages<LeafMemo>,
+) -> Option<(U, U, U, Option<U>)> {
+    measure_leaf_cached(tree, node, src, env, known, memos)
+        .or_else(|| measure_open_image(tree.style(node), src, known))
 }
 
 /// The content-based minimum of an item whose min-content border box is `border`, without
@@ -337,7 +355,7 @@ pub(super) fn fill_minimum(
     memos: &mut Pages<LeafMemo>,
 ) -> Option<U> {
     let src = tree.leaf_source(it.node).flatten()?;
-    let (min_w, _, _, _) = measure_leaf_cached(tree, it.node, src.as_ref(), env, [None; 2], memos)?;
+    let (min_w, _, _, _) = measure_item_leaf(tree, it.node, src.as_ref(), env, [None; 2], memos)?;
     it.set_min_deferred(false);
     it.nat_min_w = min_w;
     Some(min_w)
@@ -360,11 +378,12 @@ pub(super) fn fill_deferred_minimums(
     Some(())
 }
 
-/// Reads the flex base sizes that minimums hide, where a shrinking line depends on them. An
-/// item whose base size is under its minimum takes no part in the shrinking (CSS Flexbox 1
-/// §9.7 step 2). With the minimum for a base size it does, which changes the other items only
-/// where factors sum to less than 1. Otherwise one ratio of shrinking fills the line, and the
-/// item ends at its minimum at any ratio.
+/// Reads the flex base sizes that limits hide, where a shrinking line depends on them. An item
+/// over its maximum shrinks from its base size. One whose base size is under its minimum takes
+/// no part in the shrinking (CSS Flexbox 1 §9.7 step 2). With the minimum for a base size it
+/// does, which changes the other items only where factors sum to less than 1. Otherwise one
+/// ratio of shrinking fills the line, and the item ends at its minimum at any ratio, and frozen
+/// unless its share rounds to nothing ([`resolve_line_flex`]).
 pub(super) fn reveal_held_bases(
     line: &mut [SimpleItem],
     m: &ContainerMetrics,
@@ -374,14 +393,17 @@ pub(super) fn reveal_held_bases(
     budget: &mut Budget,
 ) -> Option<()> {
     let held = |it: &SimpleItem| it.shrink > 0. && it.base_held_at_minimum(m.a);
-    if !(line.iter()).any(|it| 0. < it.shrink && it.shrink < 1. && !held(it)) {
-        return Some(());
-    }
-    for it in line.iter_mut().filter(|it| held(it)) {
-        if m.a == 1 {
-            return None;
+    let minimums = (line.iter()).any(|it| 0. < it.shrink && it.shrink < 1. && !held(it));
+    for it in line.iter_mut() {
+        let over = it.shrink > 0. && it.base_clamped();
+        if !over && !(minimums && held(it)) {
+            continue;
         }
         let info = ctx.tree.node_info(it.node);
+        // The offer of the row limits the base size of a `fit-content` item too.
+        if m.a == 1 || over && is_fit_content(info.style.size[0]) {
+            return None;
+        }
         let input = IntrinsicInput {
             epoch: info.epoch,
             env,
@@ -393,6 +415,7 @@ pub(super) fn reveal_held_bases(
         let child = ctx.cold_child(it.node);
         let sizes = cold.try_widths(info.style.display, input, U::MAX, &child, 0, budget)?;
         it.base = (sizes.max_content - it.edges[0]).max(ZERO);
+        it.set_base_clamped(false);
     }
     Some(())
 }
@@ -486,7 +509,10 @@ pub(super) fn resolve_line_flex(
             violations += viol;
         }
         if violations == 0 {
-            return Some(());
+            // A share that rounds to nothing leaves an item at the minimum that stands for its
+            // base size, whose weight then moved the rounding of the others.
+            let hidden = |it: &SimpleItem| !it.frozen && it.base_held_at_minimum(a);
+            return (growing || !line.iter().any(hidden)).then_some(());
         }
         let target_sign = violations.signum() as i8;
         for it in line.iter_mut() {
@@ -638,7 +664,7 @@ impl SimpleBox {
                 if !s.min_size[a].is_zero_px() {
                     self.min[a] = resolve(s.min_size[a], basis[a].or(Some(ZERO)))?.unwrap_or(edges);
                 }
-                if s.max_size[a] != LengthValue::Auto {
+                if !s.max_size[a].is_auto() {
                     core::hint::cold_path();
                     self.max[a] = resolve(s.max_size[a], basis[a])?;
                 }
@@ -672,6 +698,7 @@ pub(super) struct ContainerMetrics {
     pub(super) abs_count: usize,
     /// Whether the width of a box in it can depend on a height.
     pub(super) reads_height: bool,
+    pub(super) has_image: bool,
 }
 
 impl ContainerMetrics {
@@ -761,53 +788,75 @@ impl SimpleItem {
 /// Whether a container laid out at its content size on `axis` is laid out the same once
 /// that size is given. The cold solvers' own layouts are, unless one holds a grid at its
 /// maximum height, whose rows then share that height, or it [`stretches_a_ratio`]. One that
-/// holds an answer of the general solver needs that solver's natural-size proof, or to be a
-/// wrapping column in a column of indefinite height: its own is then indefinite too, and it
-/// keeps its single line.
+/// holds an answer of the general solver needs that solver's natural-size proof, for a height
+/// [`any_answer_stands`] in its place, or to be a wrapping column in a column of indefinite
+/// height: its own is then indefinite too, and it keeps its single line. `id` is its layout.
 #[inline(always)]
 pub(super) fn stands_at_its_size(
     it: &SimpleItem,
+    id: Option<FragmentId>,
     axis: usize,
     m: &ContainerMetrics,
     ctx: &StepContext<'_>,
-    cold: &ColdContext<'_>,
+    cold: &mut ColdContext<'_>,
 ) -> bool {
     if axis == 1 {
         if it.prebuilt_proof == HeightProof::Unproved {
             return false;
         }
-        // An edit does not tell a general answer it finds again from the cold solvers' own.
         if !cold.answers_generally() {
-            let s = ctx.tree.style(it.node);
-            return stands_at_content_height(ctx.tree, ctx.arena, it.node)
-                && !(it.child_display.child_solver() == Solver::Grid
-                    && own_reads_block_basis(s, false, ctx.tree.calc_table()));
+            return any_answer_stands(it, ctx, cold);
         }
         if m.reads_height && stretches_a_ratio(ctx.tree, ctx.arena, it.node, true) {
             return false;
         }
     }
-    !it.holds_taken_answer() || read_stands(it, axis, m, ctx, cold)
+    !it.holds_taken_answer() || read_stands(it, id, axis, m, ctx, cold)
+}
+
+/// [`stands_at_its_size`] for a height, whichever solver answered: an edit does not tell a general
+/// answer it finds again from the cold solvers' own. Out of line, as a first layout seldom asks.
+#[cold]
+#[inline(never)]
+fn any_answer_stands(it: &SimpleItem, ctx: &StepContext<'_>, cold: &ColdContext<'_>) -> bool {
+    let s = ctx.tree.style(it.node);
+    stands_at_content_height(ctx.tree, ctx.arena, it.node)
+        && !cold.may_change(ctx.tree, it.node)
+        && !(it.child_display.child_solver() == Solver::Grid
+            && own_reads_block_basis(s, false, ctx.tree.calc_table()))
 }
 
 #[inline(never)]
 fn read_stands(
     it: &SimpleItem,
+    id: Option<FragmentId>,
     axis: usize,
     m: &ContainerMetrics,
     ctx: &StepContext<'_>,
-    cold: &ColdContext<'_>,
+    cold: &mut ColdContext<'_>,
 ) -> bool {
     let node = it.node;
     let s = ctx.tree.style(node);
     if axis == 0 {
         // An edit takes answers from earlier runs, which need no proof without a column that
-        // its given width can break or fit.
-        !cold.answers_generally() && !holds_wrapping_column(ctx.tree, ctx.arena, node)
+        // its given width can break or fit, or an image or a ratio that can follow it.
+        !cold.answers_generally() && ctx.tree.hints(node).intrinsic_depends_on_block == 0
             || crate::item::natural_width_item(ctx.tree, ctx.arena, node, s)
     } else {
-        (m.a == 1 && !m.c_definite[1] && wraps_as_column(s))
+        // This proof looks at 64 boxes at most, and keeps what it finds for the larger items around
+        // this one. It is asked first, or a later resize has to do without it there.
+        if m.a == 1 && !m.c_definite[1] && wraps_as_column(s)
             || natural_height_item(ctx.tree, ctx.arena, node, s)
+        {
+            return true;
+        }
+        // Unlike it, this takes a minimum height inside and any number of boxes.
+        let stands = any_answer_stands(it, ctx, cold);
+        if let Some(id) = id.filter(|_| stands) {
+            // Boxes above that are laid out again ask for this layout again.
+            cold.keep_layout(node, it.child_display.child_solver(), id);
+        }
+        stands
     }
 }
 
@@ -860,8 +909,8 @@ fn keeps_content_height(
     let s = ctx.tree.style(m.node);
     // An edit can replay this layout without the question that found the content height.
     (!cold.recording_obs() || cold.prev_of_this_run)
-        && s.size[1] == LengthValue::Auto
-        && s.max_size[1] == LengthValue::Auto
+        && s.size[1].is_auto()
+        && s.max_size[1].is_auto()
         && ctx.arena.with(prev, |f| {
             f.key.1 == ctx.tree.epoch(m.node)
                 && f.size.width == width + m.c_edges[0]
@@ -880,7 +929,7 @@ pub(super) fn block_has_only_abs_children(tree: &dyn LayoutTree, kids: &[NodeKey
         })
 }
 
-#[inline]
+#[inline(always)]
 fn nested_child_unsolvable(
     tree: &dyn LayoutTree,
     a: usize,
@@ -892,12 +941,29 @@ fn nested_child_unsolvable(
     a == 0
         && cs.flex_grow > 0.
         && cs.size[a].is_auto_or_intrinsic()
-        && cs.flex_basis == LengthValue::Auto
+        && cs.flex_basis.is_auto()
         && cs.automatic_content_minimum(a)
         && !(cs.display == Display::Block && block_has_only_abs_children(tree, kids))
 }
 
-#[inline]
+/// Whether the fast path can lay out a child, which can be out of flow.
+#[inline(always)]
+fn item_is_simple(
+    tree: &dyn LayoutTree,
+    parent: &BoxStyle,
+    a: usize,
+    ch: NodeKey,
+    info: &NodeInfo<'_>,
+    allowed: u8,
+) -> bool {
+    if info.style.position == Position::Absolute {
+        parent.position != Position::Static && abs_child_is_simple(tree, ch, info, allowed)
+    } else {
+        !parent.uses_ratio() && child_is_simple(tree, parent, a, ch, info, allowed)
+    }
+}
+
+#[inline(always)]
 fn child_is_simple(
     tree: &dyn LayoutTree,
     parent: &BoxStyle,
@@ -938,11 +1004,11 @@ fn child_is_simple(
     if has_kids {
         let abs_ratio_ok = a == 1
             && cs.display == Display::Flex
-            && cs.size[0] != LengthValue::Auto
-            && cs.size[1] == LengthValue::Auto
-            && cs.flex_basis == LengthValue::Auto
-            && cs.min_size[1] == LengthValue::Auto
-            && cs.max_size[1] == LengthValue::Auto
+            && !cs.size[0].is_auto()
+            && cs.size[1].is_auto()
+            && cs.flex_basis.is_auto()
+            && cs.min_size[1].is_auto()
+            && cs.max_size[1].is_auto()
             && block_has_only_abs_children(tree, cinfo.children);
         if nested_child_unsolvable(tree, a, cs, cinfo.children)
             || cinfo.has_leaf
@@ -952,12 +1018,11 @@ fn child_is_simple(
             } else {
                 non_scrolling_overflow(cs)
             })
-            || (cs.flex_basis == LengthValue::Auto
+            || (cs.flex_basis.is_auto()
                 && cs.size[a].is_auto_or_intrinsic()
                 && cs.flex_grow == 0.
                 && a == 0
-                && !(cs.min_size[0] == LengthValue::Auto
-                    || matches!(cs.min_size[0], LengthValue::Px(_)))
+                && !(cs.min_size[0].is_auto() || matches!(cs.min_size[0], LengthValue::Px(_)))
                 && !(cs.display == Display::Block
                     && block_has_only_abs_children(tree, cinfo.children)))
         {
@@ -976,8 +1041,8 @@ fn child_is_simple(
                 }
                 let known_min = !cs.automatic_content_minimum(0);
                 a == 1
-                    || cs.size[0] != LengthValue::Auto
-                    || cs.flex_basis != LengthValue::Auto
+                    || !cs.size[0].is_auto()
+                    || !cs.flex_basis.is_auto()
                     || (cs.flex_grow >= 1. && cs.flex_shrink >= 1. && known_min)
                     || (cs.display == Display::Grid
                         && cs.flex_grow == 0.
@@ -1048,7 +1113,7 @@ pub(super) fn item_max_content_width(
     if height_sets_width(m, ctx, cold, node) {
         return None;
     }
-    if cold.width_refused(node) || cold.only_places(ctx.tree, node) {
+    if cold.width_refused(ctx.tree, node) || cold.only_places(ctx.tree, node) {
         return None;
     }
     let min = ctx.tree.style(node).min_size[0];
@@ -1056,9 +1121,12 @@ pub(super) fn item_max_content_width(
         return None;
     }
     let given = (env, m.item_basis[0]);
+    if let Some(width) = cold.recorded_width(ctx.tree, node, env, m.item_basis[0]) {
+        return Some(width);
+    }
     let width = content_width_over(node, given, U::MAX, ctx, cold, budget, depth);
     if width.is_none() {
-        cold.refuse_width(ctx.tree, node, budget);
+        cold.refuse_width(ctx.tree, node, false, budget);
     }
     width
 }
@@ -1083,7 +1151,7 @@ pub(super) fn breaks_at_new_width(
     cold: &ColdContext<'_>,
 ) -> bool {
     let style = ctx.tree.style(it.node);
-    style.display == Display::Grid && style.max_size[1] != LengthValue::Auto
+    style.display == Display::Grid && !style.max_size[1].is_auto()
         || it.holds_taken_answer() && cold.answers_generally()
         || breaks_at_content_height(ctx.tree, ctx.arena, it.node)
 }
@@ -1141,7 +1209,7 @@ pub(super) fn validate_flex_children(
     kids: &[NodeKey],
     allowed: u8,
     again: bool,
-) -> Option<(Option<NodeKey>, usize, usize, bool, bool)> {
+) -> Option<(Option<NodeKey>, usize, usize, bool, bool, bool)> {
     let gen = tree.natural_gen().filter(|_| again);
     let known = gen.and_then(|gen| arena.natural_flag(node, gen, SIMPLE_CHILDREN_SLOT));
     let keep = |simple| {
@@ -1157,6 +1225,7 @@ pub(super) fn validate_flex_children(
     let mut visible_kids = 0usize;
     let mut abs_count = 0usize;
     let mut has_container = false;
+    let mut has_image = false;
     let mut any_explicit_flex_basis = false;
     for &ch in kids {
         let cinfo = tree.node_info(ch);
@@ -1165,17 +1234,16 @@ pub(super) fn validate_flex_children(
             continue;
         }
         let absolute = cs.position == Position::Absolute;
-        let simple = || {
-            if absolute {
-                s.position != Position::Static && abs_child_is_simple(tree, ch, &cinfo, allowed)
-            } else {
-                !s.uses_ratio() && child_is_simple(tree, s, a, ch, &cinfo, allowed)
+        debug_assert!(
+            known.is_none() || item_is_simple(tree, s, a, ch, &cinfo, allowed),
+            "a wrong mark"
+        );
+        if known.is_none() && !item_is_simple(tree, s, a, ch, &cinfo, allowed) {
+            if absolute || !image_child_is_simple(tree, s, a, ch, &cinfo, allowed) {
+                keep(false);
+                return None;
             }
-        };
-        debug_assert!(known.is_none() || simple(), "a wrong mark");
-        if known.is_none() && !simple() {
-            keep(false);
-            return None;
+            has_image = true;
         }
         if absolute {
             abs_count += 1;
@@ -1183,18 +1251,22 @@ pub(super) fn validate_flex_children(
         }
         visible_kids += 1;
         has_container |= !cinfo.children.is_empty();
-        any_explicit_flex_basis |= cs.flex_basis != LengthValue::Auto;
+        any_explicit_flex_basis |= !cs.flex_basis.is_auto();
         if cs.flex_grow > 0. || cs.flex_shrink > 0. {
             flex_count = flex_count.saturating_add(1);
             sole_flex = (flex_count == 1).then_some(ch);
         }
     }
-    keep(true);
+    // Without a mark, each check finds the image again.
+    if !has_image {
+        keep(true);
+    }
     Some((
         sole_flex,
         visible_kids,
         abs_count,
         has_container,
+        has_image,
         any_explicit_flex_basis,
     ))
 }
@@ -1262,7 +1334,7 @@ pub(super) fn child_layout_space(
     if let Some(cb) = stretched_cross.or_else(|| it.cross_known.get()) {
         child_space.fixed[b] = Some((cb, Definite(true)));
         child_space.available[b] = Available::Definite(cb);
-    } else if let Some(v) = m.c_inner[b] {
+    } else if let Some(v) = m.c_inner[b].filter(|_| b == 0 || m.c_definite[1]) {
         child_space.ignore_own_size[b] = b == 0;
         child_space.available[b] = Available::Definite(unit(i64::from(v.raw()) - it.margin_sum(b)));
     } else if b == 0 {
@@ -1373,7 +1445,7 @@ fn reads_percent_inside(
         }
         // A flex basis replaces the height of a column's item.
         if cs.size[axis].is_nonneg_finite_px()
-            && (!col_flex || cs.flex_basis == LengthValue::Auto)
+            && (!col_flex || cs.flex_basis.is_auto())
             && matches!(
                 cs.display,
                 Display::Block | Display::Flex | Display::Grid | Display::GridLanes
@@ -1387,9 +1459,9 @@ fn reads_percent_inside(
         }
         // No sibling that shares the column's height reads it, so this one keeps its own.
         let same_height = keeps_height
-            && (fills || cs.flex_basis == LengthValue::Auto)
-            && (full || cs.size[1] == LengthValue::Auto)
-            && cs.max_size[1] == LengthValue::Auto;
+            && (fills || cs.flex_basis.is_auto())
+            && (full || cs.size[1].is_auto())
+            && cs.max_size[1].is_auto();
         if depth == 0 || reads_percent_inside(tree, &info, axis, same_height, depth - 1) {
             return true;
         }

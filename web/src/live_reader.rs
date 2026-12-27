@@ -35,6 +35,9 @@ pub extern "C" fn parse(
 ) -> *const u8 {
     #[cfg(not(any(editor, mapped)))]
     let mode = 0;
+    // An editor reads each table cell on its own and adds 4 to the mode.
+    #[cfg(editor)]
+    let (cell, mode) = (mode & 4 != 0, mode & 3);
     #[cfg(not(read))]
     let press = -1;
     OUTPUT.with_borrow_mut(|out| {
@@ -59,19 +62,25 @@ pub extern "C" fn parse(
             if (cfg!(mapped) || mode == 0) && text.contains('[') && !style(text).links.is_empty() {
                 return std::ptr::null();
             }
-            #[cfg(read)]
-            let pieces = exact_markdown::pieces_with(text, &atoms);
             #[cfg(not(read))]
-            let pieces = exact_markdown::pieces(text);
-            if pieces.len() > 512
-                || pieces.iter().any(|p| {
-                    if p.atom.is_some() {
-                        return !cfg!(read);
-                    }
-                    (cfg!(mapped) || mode == 0)
-                        && (!p.href.is_empty() || p.role == exact_markdown::Role::Link)
-                })
-            {
+            let atoms = exact_markdown::Atoms::default();
+            #[cfg(editor)]
+            let pieces = if cell {
+                exact_markdown::pieces_cell(text, &atoms)
+            } else {
+                exact_markdown::pieces_mapped(text, &atoms)
+            };
+            #[cfg(all(mapped, not(editor)))]
+            let pieces = exact_markdown::pieces_mapped(text, &atoms);
+            #[cfg(not(any(editor, mapped)))]
+            let pieces = exact_markdown::pieces_with(text, &atoms);
+            if pieces.iter().any(|p| {
+                if p.atom.is_some() {
+                    return !cfg!(read);
+                }
+                (cfg!(mapped) || mode == 0)
+                    && (!p.href.is_empty() || p.role == exact_markdown::Role::Link)
+            }) {
                 return std::ptr::null();
             }
             // A caption and a field read runs without elements.

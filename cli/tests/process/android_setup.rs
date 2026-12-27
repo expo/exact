@@ -106,6 +106,19 @@ fn android_setup_and_build_use_the_selected_sdk_platform() {
     assert!(terminal()
         .lines()
         .any(|line| line.trim() == "android ready (local-android-sdk)"));
+    let absent = scratch.path().join("absent.jar");
+    let output = command(&["setup", "--check", "--json"])
+        .env("KOTLIN_STDLIB", &absent)
+        .output()
+        .unwrap();
+    let setup: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let android = &setup["result"]["targets"]["android"];
+    let named = format!("KOTLIN_STDLIB names no file: {}", absent.display());
+    assert_eq!(android["ready"], false, "{android}");
+    assert!(
+        android["remedy"].as_str().unwrap().contains(&named),
+        "{android}"
+    );
     let prepared = || {
         let (status, build) = run(&["build", "android", "--plan"]);
         assert_eq!(status, 0);
@@ -114,6 +127,8 @@ fn android_setup_and_build_use_the_selected_sdk_platform() {
         build
     };
     prepared();
+    #[cfg(unix)]
+    plans_without_cargo(&mut command(&["build", "android"]), scratch.path());
     std::fs::rename(platform, sdk.join("platforms/android-37")).unwrap();
     assert_eq!(prepared()["findings"], serde_json::json!([]));
     // A newer NDK serves in place of the one that setup names. An older one does not.
@@ -127,6 +142,29 @@ fn android_setup_and_build_use_the_selected_sdk_platform() {
     assert_eq!(prepared()["findings"], serde_json::json!([]));
     #[cfg(unix)]
     assert!(direct_build_warnings(scratch.path()).is_empty());
+
+    // Without app.ts, the build above needed no TypeScript tools.
+    let entry = scratch.path().join("app.ts");
+    std::fs::write(&entry, "export const greet = () => \"Hi\";\n").unwrap();
+    let cache = scratch.path().join(".cache/exact/ts-tools");
+    let install = format!(
+        "This build compiles app.ts with exact-ts-build, which is not installed. Run this from the clone: cargo install --locked --path js/ts-build --root \"{}\"",
+        cache.display()
+    );
+    assert_android_blocked(&run, &install);
+    android::executable(&cache.join("bin/exact-ts-build"));
+    let tools = cache.join("esbuild-0.28.2-tsc-7.0.2");
+    let missing = |tool: &str| {
+        let plan = run(&["build", "android", "--plan"]).1;
+        let blockers = plan["result"]["blockers"].to_string();
+        assert!(blockers.contains(&format!("missing {tool}")), "{plan}");
+    };
+    missing("bin/esbuild");
+    android::executable(&tools.join("bin/esbuild"));
+    missing("lib/tsc");
+    android::executable(&tools.join("lib/tsc"));
+    prepared();
+    std::fs::remove_file(entry).unwrap();
 
     android_updates::left_out(scratch.path(), &command, &prepared);
 }
@@ -149,6 +187,21 @@ pub(super) fn direct_build_warnings(app: &std::path::Path) -> Vec<String> {
         .filter_map(|line| line.strip_prefix("warning: "))
         .map(str::to_owned)
         .collect()
+}
+
+/// The builder runs the compiler and its own programs from `exact`, so it learns the API level of
+/// the app without Cargo, which fails here.
+#[cfg(unix)]
+fn plans_without_cargo(build: &mut Command, root: &std::path::Path) {
+    let path = std::env::join_paths([root.join("bin"), "/usr/bin".into(), "/bin".into()]);
+    let output = build.env("PATH", path.unwrap()).output().unwrap();
+    assert!(!output.status.success());
+    let steps = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        steps.contains("The Android NDK lacks aarch64-linux-android29-clang."),
+        "{steps}"
+    );
+    std::fs::remove_dir_all(root.join(".exact")).unwrap();
 }
 
 /// Lays out what the Android builder resolves, as executables that fail if run.

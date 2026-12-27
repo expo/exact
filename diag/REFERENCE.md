@@ -699,11 +699,12 @@ usually only gets slow. A development page on the web stops at the same limit.
 A check gives one warning for each input whose size has no established bound,
 with the places it reaches and, where the plan shows it, about how many rows
 it takes. Where every list has a maximum, one warning gives the worst place
-and how many times over the limit it is, then the other places. It names a
-derive that is charged again for each item of a list: pass its value as an
-argument of a `fn`, so that it is charged once. Other warnings name the
-analysis limit that prevented a bound. Apply the named caps together when an
-evaluation combines several kinds of work. The plan is still emitted.
+and its list steps, then the other places. It names a derive that is charged
+again for each item of a list, or again at each reading in one expression:
+pass its value as an argument of a `fn`, so that it is charged once. Other
+warnings name the analysis limit that prevented a bound. Apply the named caps
+together when an evaluation combines several kinds of work. The plan is still
+emitted.
 
 Failing input:
   --- app.contract
@@ -1333,7 +1334,7 @@ Failing input:
 Its record:
   error[verify.incomplete] finding: Verification coverage is incomplete
     [verify.incomplete] verification coverage is incomplete (1 unknown)
-    actual    termination: main entry `app`: On iOS, macOS, Android, Linux and Windows the page can stop updating once a list is long enough; a published web page only gets slow. Carried state `items`: nothing limits the resulting rows or list steps at app.contract:10:3 timer `poll`. Cap each list before iterating, for example `items.slice(0, 100)`. Or declare a bounded list type on the state slot, for example `state items: Item[256] = ...`.
+    actual    termination: main entry `app`: On iOS, macOS, Android, Linux and Windows the page can stop updating at about 65,000 rows of `items`; a published web page only gets slow. Carried state `items`: nothing limits the resulting rows or list steps at app.contract:10:3 timer `poll`. Cap each list before iterating, for example `items.slice(0, 100)`. Or declare a bounded list type on the state slot, for example `state items: Item[256] = ...`.
     lost      The app is not verified until all open obligations are decided.
     fix       Read the rule for verify.incomplete: exact explain verify.incomplete [a step to complete]
     doc       diag/REFERENCE.md#verify.incomplete
@@ -2241,9 +2242,9 @@ Failing input:
 
 Its record:
   error[build.stamp-refused] finding: The app cannot be stamped onto the prebuilt iOS development host
-    [build.stamp-refused] app is not stampable onto prebuilt iOS development host: world_unlinked: build a standalone app on macOS to link the Rust crates in `worlds`
+    [build.stamp-refused] The prebuilt iOS host cannot run this app: build a standalone app on macOS to link the Rust crates in `worlds`
     lost      No iOS development bundle was stamped.
-    fix       Inspect structured blockers with --plan --json: exact build ios --plan --json [a step to complete]
+    fix       If `exact check ios` passes, link the app whole on a Mac with Xcode, from the root of the Exact checkout: python3 -B toolchain/mobile_worker.py ios-payload /app --version 1.0.0 --build-number 1 --out /app-ipa [a step to complete]
     doc       diag/REFERENCE.md#build.stamp-refused
 
 It has no machine-applicable fix: its fixes are steps to complete.

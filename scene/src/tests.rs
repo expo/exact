@@ -259,8 +259,9 @@ fn appkit_inherits_native_controls_and_adds_desktop_controls() {
     }
     assert!(Kind::Checkbox.presented(Host::Appkit));
     assert!(!Kind::Radio.presented(Host::Appkit));
-    assert!(!Kind::WebView.presented(Host::Uikit));
-    assert_eq!(Kind::WebView.presented(Host::Appkit), Kind::Video.presented(Host::Uikit));
+    for host in [Host::Uikit, Host::Appkit] {
+        assert_eq!(Kind::WebView.presented(host), Kind::Video.presented(Host::Uikit));
+    }
     assert!(Role::Dialog.presented(Host::Appkit) && !Role::Dialog.presented(Host::Uikit));
     assert!(Role::Listbox.presented(Host::Appkit));
     assert!(!Role::Listbox.presented(Host::Uikit));
@@ -665,6 +666,7 @@ fn motion_exka_wire_codec_roundtrips_and_rejects_malformed_payloads() {
         source: 3,
         consumer: 4,
         horizontal: true,
+        drag: false,
         percent_mask: 2,
         range: [16., 80.],
         scope: vec![3, 4],
@@ -674,7 +676,12 @@ fn motion_exka_wire_codec_roundtrips_and_rejects_malformed_payloads() {
     assert_eq!(decoded.timeline.as_ref(), Some(&binding));
     assert_eq!(decoded.enter, entries);
     assert!(decoded.exit.is_empty());
-    for (index, invalid) in [(15, 2), (16, 4), (27, 0)] {
+    for (horizontal, drag) in [(false, true), (true, true)] {
+        let moved = crate::motion::WireTimeline { horizontal, drag, ..binding.clone() };
+        let wire = crate::motion::encode_motion(&[], &[], Some(&moved)).unwrap();
+        assert_eq!(decode_wire(&wire).unwrap().timeline, Some(moved));
+    }
+    for (index, invalid) in [(15, 4), (16, 4), (27, 0)] {
         let mut broken = encoded.clone();
         broken[index] = invalid;
         assert!(decode_wire(&broken).is_err(), "accepted byte {index}");
@@ -767,13 +774,13 @@ fn snapshot_apply_refuses_invalid_press_feedback_and_keyframe_anim_rows() {
         };
         encode(header, &[1], &refs, sides, vec![]).unwrap()
     };
-    // Invalid PressFeedback: NaN opacity, negative scale, out-of-range flags (>15)
+    // Invalid PressFeedback: NaN opacity, negative scale, out-of-range flags (>65535)
     for pf in [
         PressFeedback::new(1, f32::NAN, 1.0, 0, 0, 1),
         PressFeedback::new(1, 1.5, 1.0, 0, 0, 1),
         PressFeedback::new(1, 0.8, -0.5, 0, 0, 4),
         PressFeedback::new(1, 0.8, f32::INFINITY, 0, 0, 4),
-        PressFeedback::new(1, 0.8, 0.95, 0, 0, 16),
+        PressFeedback::new(1, 0.8, 0.95, 0, 0, 65536),
     ] {
         let mut sides = Sides::default();
         sides.press_feedback.insert(1, (pf, String::new()));
@@ -867,7 +874,9 @@ fn motion_tables_append_after_glyph_lines_preserving_base_discriminants_across_c
     assert_eq!(pos("FieldDecorations"), 74);
     assert_eq!(pos("RouteSource"), 75);
     assert_eq!(pos("AccessActions"), 76);
-    assert_eq!(pos("ColourRoles"), 77);
+    assert_eq!(pos("AccessDetails"), 77);
+    assert_eq!(pos("AccessSet"), 78);
+    assert_eq!(pos("ColourRoles"), 79);
     assert_eq!(tables[pos("KeyframeAnim")]["text_codec"].as_str(), Some("exka"));
 
     // The runtime catalogue includes the selected tables. The vectors header always
@@ -890,6 +899,7 @@ fn motion_tables_append_after_glyph_lines_preserving_base_discriminants_across_c
                 "audioplayback" => cfg!(exact_audio),
                 "fielddecorations" => cfg!(exact_field_decorations),
                 "hatch" => cfg!(exact_hatches),
+                "accessset" => cfg!(exact_access_sets),
                 _ => true,
             };
             if !included {

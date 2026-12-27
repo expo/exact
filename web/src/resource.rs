@@ -36,7 +36,7 @@ pub(crate) fn link_color(plan: &Plan, b: &exact_plan::BindingsRow, tag: &str) ->
 pub(crate) fn live(plan: &Plan, snapshot: bool) -> bool {
     !snapshot
         && (independent_live(plan)
-            || crate::window_mode::enabled(plan)
+            || crate::window_mode::repaints(plan)
             || extended_events(plan) && !active::form(plan)
             || active::needs_turns(plan))
 }
@@ -52,6 +52,7 @@ fn independent_turns(plan: &Plan) -> bool {
         || plan.takes_mouse_record()
         || !plan.mutations.is_empty()
         || plan.facts.replies.enabled()
+        || crate::decorations::used(plan)
         || crate::live_reads::enabled(plan)
         || plan.has_timeouts()
         || !plan.resource_pages.is_empty()
@@ -101,17 +102,32 @@ pub(crate) fn transactional(plan: &Plan) -> bool {
         .transactional
         .get_or_init(|| transactional_fact(plan))
 }
-pub(crate) fn has_live_style(plan: &Plan) -> bool {
-    plan.view_bindings().any(|b| {
-        crate::bindings::styles::live_choice(plan, &b) || crate::bindings::live_length(plan, &b)
-    })
+/// Publication choices stay fixed when a route drops data or drawings.
+/// Ask about live bindings on the plan that will actually be emitted.
+pub(crate) struct Runtime {
+    pub(crate) drag: bool,
+    pub(crate) literal_mode: bool,
+    pub(crate) standalone: bool,
 }
+
+impl Runtime {
+    pub(crate) fn page_live(&self, plan: &Plan, snapshot: bool) -> bool {
+        (self.drag || live(plan, snapshot)) && !self.literal_mode
+    }
+
+    pub(crate) fn turn_candidate(&self, plan: &Plan) -> bool {
+        plan.view_bindings().any(|b| {
+            crate::bindings::styles::live_choice(plan, &b) || crate::bindings::live_length(plan, &b)
+        }) || self.standalone && crate::head::changing(plan)
+    }
+}
+
 fn transactional_fact(plan: &Plan) -> bool {
     // Components, mutations and page requests need turns without scanning command roots.
     independent_turns(plan)
         || crate::height_drag::releases(plan)
         || plan.facts.local_turn()
-        || crate::window_mode::enabled(plan)
+        || crate::window_mode::repaints(plan)
         || extended_events(plan)
         // A live page without turns gets the resource script, which has no writer for a control.
         // A list with `virtualized` makes a page live on its own.
@@ -271,7 +287,7 @@ impl<'a> NodeContext<'a> {
         });
         let mut editor = crate::live_replies::editor(plan, id, tag, &mut attrs);
         let mut style_parts = crate::bindings::styles::Parts::default();
-        let (mut split_key, mut split_width) = (None, None);
+        let (mut split_key, mut split_width, mut split_ask) = (None, None, String::new());
         let form = crate::active::events::form(plan, &node);
         let login = crate::control::submit::live(plan, id, census.fragment.as_deref(), &mut attrs);
         let mut form_attrs = (form && !plan.route_splits.is_empty()).then(Vec::new);
@@ -405,6 +421,9 @@ impl<'a> NodeContext<'a> {
         if crate::scroll_start::opens_at_end(plan, node_site, &node) {
             attrs.push(format!("'{}':''", crate::scroll_start::ATTRIBUTE));
         }
+        if crate::scroll_clip::margin(plan, &node).is_some() {
+            attrs.push(format!("'{}':{node_site}", crate::scroll_clip::ATTRIBUTE));
+        }
         let label = range_rows::plain_label(plan, node_id, tag);
         for id in node.bindings.iter().chain(label.map(|l| l.text)) {
             let b = plan.binding(id);
@@ -449,6 +468,10 @@ impl<'a> NodeContext<'a> {
                     {
                         let raw = read(census);
                         split_width = Some(keep(census, raw)?);
+                    }
+                    if split && prop == PropId::NavigationSplit && split::asks(plan, node_site) {
+                        let raw = read(census);
+                        split_ask = format!(",ask:{}", keep(census, raw)?);
                     }
                     split::push_placeholder_attr(split, plan, node_site, prop, &mut attrs);
                     if (prop == PropId::Destructive
@@ -512,6 +535,14 @@ impl<'a> NodeContext<'a> {
                     if atom && atom_field.is_none() {
                         return Ok(());
                     }
+                    if prop == PropId::DecorationStyles {
+                        let table = props::direct(plan, node_site, prop).unwrap_or("{}");
+                        match crate::decorations::paints(plan, census, node_site, table) {
+                            Ok(paints) => editor.push_str(&format!(",paints:{paints}")),
+                            Err(why) => census.refuse(&site, why),
+                        }
+                        return Ok(());
+                    }
                     let inert_prop =
                         matches!(props::disposition(prop), props::Disposition::Inert(_));
                     if props::dataset(&b) {
@@ -528,10 +559,13 @@ impl<'a> NodeContext<'a> {
                     let value = match (shape, prop) {
                         (_, PropId::AccessibilityRole) if tag == "select" => {
                             use crate::projection::nodes;
+                            let implicit = nodes::select_role(plan, node_site);
                             match split::literal_value(plan, b.expr) {
-                                Some(nodes::SELECT_ROLE) => return Ok(()),
+                                Some(role) if role == implicit => return Ok(()),
                                 Some(_) => read(census),
-                                None => nodes::live_select_role(plan, b.expr, inner_scope)?,
+                                None => {
+                                    nodes::live_select_role(plan, b.expr, implicit, inner_scope)?
+                                }
                             }
                         }
                         (Some(_), PropId::TestId) => "s[4]".into(),
@@ -601,6 +635,8 @@ impl<'a> NodeContext<'a> {
                         }
                     } else if let Some(field) = atom_field {
                         editor.push_str(&format!(",{field}:{}", keep(census, value)?));
+                    } else if prop == PropId::Decorations {
+                        editor.push_str(&format!(",decorations:{}", keep(census, value)?));
                     } else if prop == PropId::Text {
                         text = Some(keep(census, value)?);
                     } else if !(prop == PropId::AccessibilityRole
@@ -747,6 +783,9 @@ impl<'a> NodeContext<'a> {
                 &mut attrs,
             );
         }
+        if plan.facts.motion.scopes_drags(plan, node_id) {
+            attrs.push("'data-exact-scope':''".into());
+        }
         let mut handlers = Vec::new();
         let mut mounted_action = None;
         let mut within = String::new();
@@ -795,6 +834,9 @@ impl<'a> NodeContext<'a> {
                     census.media.recorded.player_event(event)
                 }
                 Ok(event) if node.node_type == NodeType::Text as u8 => events::on_text(plan, event),
+                Ok(event) if crate::projection::nodes::several(plan, node_site) => {
+                    events::on_control(event, "select multiple")
+                }
                 Ok(event) if node.node_type == NodeType::Control as u8 => {
                     let kind = props::literal(plan, node_site, PropId::Type).unwrap_or_default();
                     crate::active::events::on_control(event, &kind)
@@ -821,8 +863,9 @@ impl<'a> NodeContext<'a> {
             {
                 let (prefix, early) =
                     events::parameters(plan, &h, event, window.is_some(), read.as_deref())?;
-                capture = props::idref::field::read_authored(plan, &early);
-                body = props::idref::field::read_authored(plan, &prefix) + &body;
+                let authored = props::idref::field::authored(plan);
+                capture = props::idref::field::read_authored(authored.clone(), &early);
+                body = props::idref::field::read_authored(authored, &prefix) + &body;
             }
             let mode_arg = crate::window_mode::argument(plan);
             press = if let Some((shapes, _)) = shape {
@@ -845,10 +888,8 @@ impl<'a> NodeContext<'a> {
                 let stop = if focus && plan.focus_paths().contains(&id) {
                     pick(plan.shared_focus_path(), "stopFocus(e);")
                 } else {
-                    pick(
-                        !(transactional && crate::commands::handles_key(plan, &h)),
-                        "e.stopPropagation();",
-                    )
+                    let passes = transactional && crate::commands::handles_key(plan, &h);
+                    pick(!passes, events::stop(h.event))
                 };
                 if !transactional {
                     if scope.guarded_resource
@@ -913,6 +954,9 @@ impl<'a> NodeContext<'a> {
         } else if let Some(markup) = crate::static_pages::live_node_markup(plan, id, census)? {
             census.layout_defaults.markdown.include(&markup);
             Some(format!("children:{}", markup.rows(id)))
+        } else if crate::option_lines::has(plan, id) && tag != "select" {
+            plan.facts.live_rows.borrow_mut().lines = true;
+            text.map(|t| format!("...{}('{id}'+k,{t})", crate::option_lines::ROW))
         } else {
             text.map(|t| crate::live_replies::content(plan, id, t))
         };
@@ -924,9 +968,14 @@ impl<'a> NodeContext<'a> {
                 Content::Children(children) => {
                     let children =
                         crate::drawing::children(plan, &node, id, scope, census, children);
-                    let children = if tag == "select" {
+                    let blank = tag == "select" && !crate::projection::nodes::several(plan, id);
+                    let children = if blank {
+                        let button = crate::control_emission::optional(
+                            crate::option_lines::has(plan, id),
+                            || crate::option_lines::button_row(id) + ",",
+                        );
                         format!(
-                            "[{{tag:'option',key:'b{id}'+k,attrs:{{'data-control-blank':'',role:'none',hidden:'',disabled:''}},text:''}},...{children}]"
+                            "[{button}{{tag:'option',key:'b{id}'+k,attrs:{{'data-control-blank':'',role:'none',hidden:'',disabled:''}},text:''}},...{children}]"
                         )
                     } else {
                         children
@@ -1069,7 +1118,7 @@ impl<'a> NodeContext<'a> {
                 props::artwork::namespace(namespace, &node, census.defer_art)
             });
             let row = format!(
-                "{{tag:'{tag}'{namespace_field}{},{fields},{content}{interaction}{event}{within}{inert}{split_row}{scroll_frame}{choice}{pins}{pin}{window}{focus}{media}{native_view}{editor}}}",
+                "{{tag:'{tag}'{namespace_field}{},{fields},{content}{interaction}{event}{within}{inert}{split_row}{split_ask}{scroll_frame}{choice}{pins}{pin}{window}{focus}{media}{native_view}{editor}}}",
                 ["", ",control:1", ",control:2"][control as usize]
             );
             let row = props::artwork::wrap(plan, &node, row);

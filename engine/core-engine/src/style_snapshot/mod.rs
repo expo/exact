@@ -212,6 +212,8 @@ pub(super) struct EvalState {
     pub(super) mutation_failures: Vec<Value>,
     pub(super) routes: Option<Rc<Routes>>,
     pub(super) now_ms: f64,
+    /// The mode of the window, as the tuple that a token's slices count.
+    pub(super) mode: u32,
     pub(super) index: Rc<PlanIndex>,
     pub(super) cached_derives: RefCell<Vec<Option<Value>>>,
     scratch: RefCell<Vec<Scratch>>,
@@ -234,6 +236,7 @@ impl EvalState {
             mutation_failures: vec![Value::NONE; plan.mutations.len()],
             routes,
             now_ms,
+            mode: 0,
             index: Rc::clone(index),
             cached_derives: RefCell::new(vec![None; plan.derives.len()]),
             scratch: RefCell::new(Vec::new()),
@@ -255,6 +258,20 @@ impl EvalState {
                 .collect()
         };
         self.resource_is_placeholder = placeholders;
+    }
+
+    /// The published page shows the clock and the page's facts as pending until its script reads
+    /// them. The engine holds the same values, but as answers.
+    fn unread_host_facts(&mut self) {
+        let plan = &self.index.plan;
+        for (i, unread) in static_resources(plan).1.into_iter().enumerate() {
+            if unread && exact_plan::runner_owned_source(plan.str(plan.resources[i].source)) {
+                self.pending_resources[i] = true;
+                self.resource_is_placeholder[i] = true;
+                self.current_resources[i] = false;
+                self.cached_derives.get_mut().fill(None);
+            }
+        }
     }
 
     fn init_slots(&mut self, include: impl Fn(usize, &exact_plan::SlotsRow) -> bool) {
@@ -907,6 +924,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .then(|| Routes::for_window(authored, self.window.rooted).map(Rc::new))
             .transpose()?;
         let mut eval = EvalState::new(&index, routes, session.now());
+        eval.mode = session.mode();
         for (i, slot) in eval.slots.iter_mut().enumerate() {
             *slot = session.slot(SlotsId(i as u32)).cloned().unwrap_or_default();
         }
@@ -956,6 +974,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             if sending || waits {
                 return Err("The request still has pending work".into());
             }
+            eval.unread_host_facts();
             if eval.failed_resources.iter().any(Option::is_some) {
                 eval.cached_derives.get_mut().fill(None);
                 eval.failure_reads = Some(Box::new(FailureReads {
@@ -1126,6 +1145,7 @@ impl RequestPlan {
         column: exact_core_plan::StyleColumn,
     ) -> Result<Self, String> {
         let mut links = exact_core_link::development(&view.plan, column, false);
+        links.data = Some(&const { helpers::DOCUMENT_SOURCES });
         routing::link::<true>(&mut links);
         Ok(Self {
             graph: Admitted::document_graph(&view.plan, links)?,

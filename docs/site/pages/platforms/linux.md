@@ -10,13 +10,13 @@ The Linux host is an alpha. It shows an app in a window on Wayland or X11, for L
 exact check linux
 ```
 
-For example, a keyframe animation produces this message.
+For example, a sound produces this message.
 
 ```text
-Linux alpha supports static controls without tools, embedded surfaces, sounds or animations
+Linux alpha supports static controls without tools, embedded surfaces or sounds
 ```
 
-Linux also refuses `looks` declarations and radio buttons. The presenters below support text fields, buttons, progress bars, selects, checkboxes, switches, sliders and date, time and file inputs. See [forms and events](../interactions.md) for examples.
+Linux also refuses [`:active` looks](../styles.md#states) and radio buttons. The presenters below support text fields, buttons, progress bars, selects, checkboxes, switches, sliders and date, time and file inputs. See [forms and events](../interactions.md) for examples.
 
 ## Install the tools
 
@@ -42,6 +42,20 @@ An app with [translations](../contract.md#translated-text), `exactTime()` or a c
 cargo install --locked --profile linux --path host/linux --features commands,wall-clock --bin exact-linux-timed-facts --bin exact-linux-timed-commands
 ```
 
+An app with [drag and drop](../interactions.md#drag-and-drop) needs presenters with the `transfers` feature. Install the core presenters again with it:
+
+```sh
+cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,transfers,wayland-desktop --bins
+```
+
+An app that [follows a declared stream](../../../@main/web/DATA.md#follow-a-declared-stream) needs presenters with the `event-streams` feature. For a [WebSocket](../../../@main/contract/reference/docs/recipes/socket-ticket.md), write `socket-streams` in its place, which reads both. Install the core presenters again with it:
+
+```sh
+cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,event-streams,wayland-desktop --bins
+```
+
+The feature enlarges every app you build. Leave it out if none of your apps declares a stream.
+
 An app with an `app.ts` also needs the [TypeScript tools](../start.md#typescript-tools).
 
 ## Run and build the app
@@ -62,6 +76,8 @@ A built or installed app keeps its data, including root state declared with `per
 To [save a small value](../data.md#save-a-small-value) with `persist`, set `app.id` in `app.json`. If the window title warns that settings won’t be saved, use the first copy you opened. If only one copy is open, check the error in the terminal. Set `XDG_DATA_HOME` or `HOME` to an absolute path and make sure the app can open its private settings directory.
 
 Collections, canvas drawers, game trials and signed updates use separate runners that start with the declared value on each launch. With a collection, a language chosen with [`setLocale`](../contract.md#translated-text) lasts for the session. Canvas drawers, game trials and signed updates refuse that command.
+
+An app with [a canvas that its own Rust and shaders draw](../../../../contract/reference/docs/recipes/gpu-module.md#build-for-linux) needs presenters with the `surfaces` feature. `exact build linux` then writes `surface.so` beside `app`; keep the two together.
 
 ## Put an icon in the panel
 
@@ -108,6 +124,10 @@ For an app with a collection, add `origin` to the features, and for one with an 
 
 It adds about 85 KB to every app you build that opens a window with commands. Leave it out if none of your apps has a status item.
 
+## Start a command-line tool
+
+An app can run a program that is installed on the computer, such as `git`, and show its output line by line. Install the `process` module and [name the programs in `app.json`](../../../@main/modules/AUTHORING.md#run-a-command-line-tool).
+
 ## Show a page in an iframe
 
 An `iframe` shows an HTML file of the app, a `data:text/html` source or a page of the web between the native elements.
@@ -131,14 +151,15 @@ component App:
 ```
 
 - A document of the app needs `sandbox=""`, or `sandbox="allow-scripts"` with a `message` action. Without a `height`, the `iframe` is as tall as its document. The document loads nothing from the web. All HTML files together can have 4 MB.
-- A document sends a text to the app with `parent.postMessage(text, "*")`. A text from `postMessage` in the app arrives as a `message` event in the document. The limits are those [on Windows](windows.md#exchange-messages-with-a-document).
+- A document sends a text to the app with `parent.postMessage(text, "*")`. A text from `postMessage` in the app arrives as a `message` event in the document. `close` runs once, when the document calls `window.close()` or its process ends, and no message follows it. The limits are those [on Windows](windows.md#exchange-messages-with-a-document).
 - A page of the web needs an `https://` address. It runs scripts only with `allow-scripts`. Give the `iframe` a `height`.
 - `load` runs once each time the page has loaded.
-- A page of the web stays on its own site, which is the first one that answers. Its server can send the `iframe` on to another `https://` address, and not to an `http://` one. A link that the person presses and that leads elsewhere opens in their browser, also from a document of the app. A page opens no window, saves no file and reads no file of the computer.
+- A page of the web stays on its own site, which is the first one that answers. Its server can send the `iframe` on to another `https://` address, and not to an `http://` one. A link that the person presses and that leads elsewhere opens in their browser, also from a document of the app. A page saves no file and reads no file of the computer.
+- A page of the web sends a form only with `allow-forms` in its `sandbox`, and only to its own site. With `allow-popups`, a link with `target="_blank"` and a `window.open` that the person asked for open in their browser. The page gets no access to that window.
 - All pages of the app share one private session, which ends with the app. To keep the cookies and storage of a web page, add `allow-same-origin` to its `sandbox` and set `app.id` in `app.json`.
-- Tab goes into the page and out of it. The wheel scrolls the app while the pointer is over a document that shows in full.
+- Tab goes to each link and field of the page and then out of it, also with `sandbox=""`. Enter opens a link. The wheel scrolls the app while the pointer is over a document that shows in full.
 
-The check refuses `navigate`, the other events that report where a page goes, and `close`. An app with a collection, an account, Rust packages or queries, live activities, `exactDelivery()`, signed updates, server regions or a game cannot have an `iframe` on Linux.
+The check refuses `navigate` and the other events that report where a page goes. An app with a collection, an account, Rust packages or queries, live activities, `exactDelivery()`, signed updates, server regions or a game cannot have an `iframe` on Linux.
 
 An app with an `iframe` needs presenters with the `reader` feature. Install the core presenters again with it:
 
@@ -153,7 +174,46 @@ Pages appear through WebKitGTK, which the app opens with its first `iframe`. A `
 | Debian 13, Ubuntu 24.04 or later | `libwebkitgtk-6.0-4 bubblewrap xdg-dbus-proxy` |
 | Fedora | `webkitgtk6.0` |
 
-If WebKitGTK is not installed, the place of the `iframe` names the package, the terminal prints the same line once, and the rest of the app works. WebKitGTK runs pages in a sandbox. Where the system does not let bubblewrap start one, as on Ubuntu 24.04 with its usual AppArmor settings, the place of the `iframe` says so and shows no page.
+If WebKitGTK is not installed, the place of the `iframe` names the package, the terminal prints the same line once, and the rest of the app works.
+
+WebKitGTK runs pages in a sandbox. Ubuntu 24.04 lets a program start one only with an AppArmor profile. The `.deb` installs a profile for its app. Without one, as in an app that you copy to a folder or run with `exact dev linux`, the place of the `iframe` says that the system stops the sandbox, and shows no page. To allow it, save this as `/etc/apparmor.d/notes`, with the path of your app:
+
+```text
+abi <abi/4.0>,
+include <tunables/global>
+
+profile notes /opt/notes/app flags=(unconfined) {
+  userns,
+}
+```
+
+Then load it, and open the app again:
+
+```sh
+sudo apparmor_parser -r /etc/apparmor.d/notes
+```
+
+A new build is in a new folder. For the builds of a project in the folder `notes` of your home folder, write the path `@{HOME}/notes/target/exact-linux/*/*/app`. The profile restricts nothing, and other programs keep the rule of the system.
+
+## Draw an app into your own program's picture
+
+A Rust program can draw an app's pictures into a frame of its own, for example to lay graphics over live video. The `frames` feature of the `exact-linux` crate gives it the pixels in memory, with a clear background. No window, display server or GPU is needed.
+
+```rust
+use exact_linux::frames::{Frames, Size};
+use std::time::Duration;
+
+let app = contract::compile(source).map_err(|error| error.to_string())?;
+let mut frames = Frames::open(app, Size { width: 1920, height: 1080, scale: 1.0 })?;
+frames.advance(Duration::from_millis(20))?;
+let frame = frames.frame();
+```
+
+`frame.pixels` holds premultiplied BGRA in rows of `frame.stride` bytes, and what the app does not paint is clear. `frame.damage` is the rectangle that changed since the last call, or `None`. The app's clock moves only with `advance`, so the same steps give the same bytes on one computer.
+
+The CPU draws the picture. A program that composites on a GPU uploads it to a texture of its own. With a 900 by 140 pixel caption over a clear 1920 by 1080 frame, a step in which one number changes takes about 0.7 ms on one core of a laptop processor, and a step in which nothing changes takes less than 0.01 ms.
+
+Frames show boxes, text, images and buttons, and animate `opacity`, `translate` and `background-color`. `Frames::open` refuses an app that needs more, and names what to remove. [The host's README](https://github.com/expo/exact/blob/main/host/linux/README.md#draw-an-app-into-your-own-frame) has a complete program and the rest of the interface: presses, keys, routes, actions, images and data.
 
 ## Show large photos
 

@@ -44,7 +44,7 @@ pub const PROBES: &[Probe] = &[
         swift: "notifications.swift",
         support: &[],
         rust_core: None,
-        checks: 18,
+        checks: 33,
     },
     Probe {
         name: "background",
@@ -62,7 +62,7 @@ pub const PROBES: &[Probe] = &[
         swift: "photos.swift",
         support: &[],
         rust_core: None,
-        checks: 13,
+        checks: 20,
     },
 ];
 
@@ -410,10 +410,43 @@ pub const SEEDS: &[Seed] = &[
         dir: "notifications",
         file: "ExactNotifications.swift",
         edits: &[(
-            "    if destroyedMeanwhile {\n      targetCenter.removePendingNotificationRequests(withIdentifiers: [scopedId])\n",
-            "    if destroyedMeanwhile {\n",
+            "let owned = !destroyed || reminder.time != nil",
+            "let owned = true",
         )],
         message: "a post that passed its check outlived destroy",
+    },
+    // A session takes the reminder that it scheduled for a later day.
+    Seed {
+        tag: "notifications-lasting",
+        probe: "notifications",
+        dir: "notifications",
+        file: "ExactNotifications.swift",
+        edits: &[("if owned, reminder.time == nil {", "if owned {")],
+        message: "a reminder with a time left with its session",
+    },
+    // A window cancels only what it scheduled itself.
+    Seed {
+        tag: "notifications-cancel-window",
+        probe: "notifications",
+        dir: "notifications",
+        file: "ExactNotifications.swift",
+        edits: &[(
+            "targetCenter?.withdraw([own, exactAppReminder(id)])",
+            "targetCenter?.withdraw([own])",
+        )],
+        message: "another window could not cancel the reminder",
+    },
+    // A call that asked first does not see that the app cancelled it meanwhile.
+    Seed {
+        tag: "notifications-asked",
+        probe: "notifications",
+        dir: "notifications",
+        file: "ExactNotifications.swift",
+        edits: &[(
+            "claimed.map { newest[reminder.id]?.call != $0 } ?? false",
+            "false",
+        )],
+        message: "a reminder came back after the question",
     },
     Seed {
         tag: "notifications-host-allowlist",
@@ -507,6 +540,63 @@ pub const SEEDS: &[Seed] = &[
             "",
         )],
         message: "a second pick while one is pending was accepted",
+    },
+    Seed {
+        tag: "photos-selection",
+        probe: "photos",
+        dir: "photos",
+        file: "ExactPhotos.swift",
+        edits: &[("config.selection = .ordered", "config.selection = .default")],
+        message: "the picker did not request tap order",
+    },
+    Seed {
+        tag: "photos-single",
+        probe: "photos",
+        dir: "photos",
+        file: "ExactPhotos.swift",
+        edits: &[("if policy.maxCount > 1 {", "if policy.maxCount >= 1 {")],
+        message: "single selection requested tap order",
+    },
+    Seed {
+        tag: "photos-missing",
+        probe: "photos",
+        dir: "photos",
+        file: "ExactPhotos.swift",
+        edits: &[(
+            "if let error { throw error }",
+            "if let error { throw error }\n          if url == nil { return }",
+        )],
+        message: "the picker did not report the missing file",
+    },
+    Seed {
+        tag: "photos-partial",
+        probe: "photos",
+        dir: "photos",
+        file: "ExactPhotos.swift",
+        edits: &[(
+            "if let err {\n        self.unstage(items.map(\\.stagedFileUrl))",
+            "if let err {",
+        )],
+        message: "a failed pick left a staged page",
+    },
+    Seed {
+        tag: "photos-order",
+        probe: "photos",
+        dir: "photos",
+        file: "ExactPhotos.swift",
+        edits: &[(
+            "collected.picked[index] = staged",
+            "collected.picked.append(staged)",
+        )],
+        message: "the photos came back in the order they loaded",
+    },
+    Seed {
+        tag: "photos-off-main",
+        probe: "photos",
+        dir: "photos",
+        file: "ExactPhotos.swift",
+        edits: &[("{ @Sendable in", "{")],
+        message: "crashed during: returning the picked photos",
     },
     Seed {
         tag: "photos-destroy-settles",

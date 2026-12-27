@@ -205,6 +205,10 @@ final class SessionView: UIView {
       {
         ground = fill
       }
+      // As in the stack, a page's own fill wins over the root's.
+      let page = stackGround(self)
+      if let page { ground = page }
+      syncClock(screen, self, over: page)
       if host.backgroundColor != ground { host.backgroundColor = ground }
     }
     var objectIDs: Set<UInt32> { Set(views.keys).union(layers.keys) }
@@ -291,6 +295,12 @@ final class SessionView: UIView {
   #endif
   #if FIELD
     let textAreaSelections = TextAreaSelections()
+    var leavingField: LeavingField?
+    override func willMove(toWindow newWindow: UIWindow?) {
+      if newWindow == nil { endLeavingField() }
+      super.willMove(toWindow: newWindow)
+      moveContextClick(self, to: newWindow)
+    }
     var fieldValues: [UInt32: String] = [:]
     enum FieldUpdate { case input, assignment, composition }
     var dirtyFields: [UInt32: (text: String?, source: FieldUpdate)] = [:]
@@ -304,7 +314,7 @@ final class SessionView: UIView {
   #endif
   var applyingRevision = false, joinsLayout = false
   #if FIELD_KEYS
-    var heldKeys: [UIKeyboardHIDUsage: UInt32] = [:]
+    var heldKeys: [UIKeyboardHIDUsage: HeldKey] = [:]
   #endif
   #if REPORTS
     let reports = ScrollReports()
@@ -463,7 +473,8 @@ final class SessionView: UIView {
         return image
       }
     #endif
-    return key.isEmpty ? nil : UIImage(systemName: key, compatibleWith: traitCollection)
+    if key.isEmpty { return nil }
+    return symbolNamed(key) { UIImage(systemName: $0, compatibleWith: traitCollection) }
   }
   #if IMAGES
     let imageLoader = ImageLoader()
@@ -582,7 +593,9 @@ final class SessionView: UIView {
           }
         #endif
         (session, committed) = (raw, true)
+        followActivities(self)
         attachWorkerHost(self, raw)
+        attachRangeReader(self, raw)
         runTier2BenchIfNeeded(raw)
         #if !VIEWPORT
           if openAtCreation { take() }
@@ -605,6 +618,8 @@ final class SessionView: UIView {
             try Self.requireSession(raw, installAppInputs(raw))
             session = raw
             committed = true
+            followActivities(self)
+            attachRangeReader(self, raw)
             #if !VIEWPORT
               take()
             #endif
@@ -681,6 +696,14 @@ final class SessionView: UIView {
       }
     #endif
     refreshImages()
+    #if NAVIGATION
+      // UIKit keeps a bar's old height at a new text size. The page would then lie under the taller
+      // bar of the next transition, and UIKit lays the two out against each other forever.
+      for nav in Array(navigation.values) + modals.navigation.values {
+        nav.navigationBar.setNeedsLayout()
+        nav.view.setNeedsLayout()
+      }
+    #endif
     #if NAV_CHROME
       refreshChromeBadges(self, nil, nil)
       if previous?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
@@ -839,6 +862,7 @@ final class SessionView: UIView {
   }
   func dispose() {
     guard beginHatchDispose(self) else { return }
+    closeActivities(self)
     closeIntersections(self)
     radioGroups.dispose()
     acknowledgement.map(CFRunLoopObserverInvalidate)
@@ -889,29 +913,9 @@ final class SessionView: UIView {
     finishHatchDispose(self) { $0.disposeTail() }
   }
   private func disposeTail() {
-    closeDeliveryHost(self)
-    closeRowRasterHost(self)
-    closeWorkerHost(self)
-    closeHapticCommands(self)
-    closeContextClick(self)
-    closeClipboardWriter(self)
-    closeSounds(self)
-    closeScreenRequests(self)
-    closeFoldHost(self)
-    disposeVideoViews(self)
-    disposeNativeViews(self)
-    closeMaterialHost(self)
-    closeBoxShadowHost(self)
-    closeTransformHost(self)
-    closeScrollEdgeHost(self)
-    closeRefreshHost(self)
-    closeMotionHost(self)
-    closeArrangements(self)
-    closeTabBarHost(self)
-    closeCustomFontsHook(self)
-    closeIbexCarrierHost(self)
-    closeImageLoadHost(self)
+    closeLinkedHosts(self)
     #if FIELD
+      endLeavingField()
       for case (let id, let input as TextInputView) in views {
         input.textInputRetireDelegate()
         retireField(id, input)
@@ -957,6 +961,14 @@ final class SessionView: UIView {
       (interactiveReconcileOutlets, interactiveReconcileModals) = ([:], [:])
       (interactiveDivergedNavs, interactiveChromeCoords) = ([:], [:])
     #endif
+  }
+  /// A list, or another box or scroller whose role adds no stop. UIKit looks inside a view that is
+  /// no element, so VoiceOver would read the rows once in the view and once after it.
+  func isStructure(_ id: UInt32) -> Bool {
+    guard let view = views[id], !view.isAccessibilityElement, let node = snapshot?.node(id) else {
+      return false
+    }
+    return node.kind == SceneKind.box.rawValue || node.kind == SceneKind.scroll.rawValue
   }
   func accessibleContent(_ root: UInt32?, forAutomation: Bool = false) -> [Any] {
     #if ACCESSIBILITY
@@ -1018,6 +1030,79 @@ final class SessionView: UIView {
     parent.insertSublayer(layer, below: upper)
   }
   #if SCROLL || NOTES
+    func scrollPort(_ view: UIView?) -> UIScrollView? {
+      guard let scroll = view as? UIScrollView, !(scroll is UITextView) else { return nil }
+      return scroll
+    }
+    func scrollAncestor(_ id: UInt32) -> UInt32? {
+      guard let snapshot else { return nil }
+      var at = snapshot.parent(id)
+      while at >= 0 {
+        if scrollPort(views[UInt32(at)]) != nil { return UInt32(at) }
+        at = snapshot.parent(at)
+      }
+      return nil
+    }
+
+    struct ReadingPosition {
+      let scroll: UIScrollView
+      let rows: [(id: UInt32, top: CGFloat)]
+      let size: CGSize
+      let inset: UIEdgeInsets
+
+      @MainActor func restore(in host: SessionView) {
+        guard scroll.bounds.size == size, scroll.adjustedContentInset == inset,
+          let row = rows.first(where: { host.views[$0.id]?.isDescendant(of: scroll) == true }),
+          let view = host.views[row.id]
+        else { return }
+        let end = scroll.contentSize.height + inset.bottom - size.height
+        let y = view.convert(view.bounds, to: scroll).minY - row.top
+        let clamped = max(-inset.top, min(end, y))
+        if clamped != scroll.contentOffset.y { scroll.contentOffset.y = clamped }
+      }
+    }
+
+    // When the content shrinks to fit, UIKit clamps the offset to the start.
+    func readingPosition(_ extent: ExactSceneScrollExtent) -> ReadingPosition? {
+      guard let scroll = scrollPort(views[extent.node]),
+        extent.height > 0,
+        CGFloat(extent.height) - 2 * scrollBorder(scroll) != scroll.contentSize.height,
+        scroll.maximumZoomScale == 1, !scroll.isTracking, !scroll.isDragging,
+        !scroll.isDecelerating, !endRevealActive(scroll), !placesListRows(self, extent.node)
+      else { return nil }
+      if #available(iOS 17.4, *), scroll.isScrollAnimating { return nil }
+      let inset = scroll.adjustedContentInset
+      let port = scroll.bounds.inset(by: inset)
+      guard port.minY > 0, !port.isEmpty else { return nil }
+
+      // Descend through a row cut by the top edge. If all its children are
+      // above the port, only its padding remains. Keep looking among its siblings.
+      var rows: [(id: UInt32, top: CGFloat)] = []
+      func collect(in parent: UIView) {
+        var hasChildren = false
+        for view in materialMountTargetHook(self, parent).subviews {
+          guard let id = UInt32(exactly: view.tag), views[id] === view else { continue }
+          hasChildren = true
+          guard !view.isHidden, view.alpha > 0 else { continue }
+          let box = view.convert(view.bounds, to: scroll)
+          guard !box.intersection(port).isEmpty else { continue }
+          if box.minY < port.minY, !(view is UIScrollView) {
+            collect(in: view)
+          } else {
+            rows.append((id, box.minY - scroll.contentOffset.y))
+          }
+        }
+        if !hasChildren && parent !== scroll {
+          let y = parent.convert(parent.bounds, to: scroll).minY
+          rows.append((UInt32(parent.tag), y - scroll.contentOffset.y))
+        }
+      }
+      collect(in: scroll)
+      guard !rows.isEmpty else { return nil }
+      rows.sort { $0.top < $1.top }
+      return ReadingPosition(scroll: scroll, rows: rows, size: scroll.bounds.size, inset: inset)
+    }
+
     func preGrowScrollExtents<S: Sequence>(
       _ extents: S, frameSet: Set<UInt32>, scrolls: inout Set<UInt32>,
       resize: (UIScrollView, UInt32, CGSize) -> Void
@@ -1030,13 +1115,12 @@ final class SessionView: UIView {
           !(scroll is UITextView), scroll.contentSize != .zero
         else { continue }
         var size = scroll.contentSize
-        let edges = 2 * portBorder(scroll)
+        let edges = 2 * scrollBorder(scroll)
         size.width = max(size.width, CGFloat(extent.width) - edges)
         size.height = max(size.height, CGFloat(extent.height) - edges)
         resize(scroll, id, size)
       }
     }
-    fileprivate func portBorder<T>(_: T) -> CGFloat { 0 }
     // Fit a short document to the pixel-aligned port. Authored margins
     // extend travel even when the document fits before applying them.
     func fitScrollWidth(
@@ -1044,7 +1128,7 @@ final class SessionView: UIView {
       _ snapshot: Snapshot
     ) -> CGFloat? {
       guard scroll.maximumZoomScale == 1, let owner = snapshot.node(id),
-        width <= owner.frame.width - 2 * portBorder(scroll)
+        width <= owner.frame.width - 2 * scrollBorder(scroll)
       else { return nil }
       var port = scroll.bounds.width
       // A clipped axis publishes the owner's width and takes no side inset.
@@ -1068,14 +1152,14 @@ final class SessionView: UIView {
           (scroll as? ReportingScroll)?.reportAxis = scrollRow?.report_axis ?? 0
         #endif
         applyKeyboardDismissal(scroll, scrollRow, refresh: hasRefreshControl(self, scroll))
-        var size = snapshot.scrollExtent(id, inset: portBorder(scroll))
+        var size = snapshot.scrollExtent(id, inset: scrollBorder(scroll))
         size.width =
           fitScrollWidth(scroll, id, size.width, scrollRow?.width ?? 0, snapshot) ?? size.width
         // With no declared vertical travel, full-height cards and their
         // strip share one edge. Use its mounted height after pixel alignment.
         if scroll.maximumZoomScale == 1, let scrollRow, scrollRow.height == 0,
           scrollRow.width > 0, size.height != scroll.bounds.height,
-          snapshot.node(id)?.frame.height == size.height + 2 * portBorder(scroll)
+          snapshot.node(id)?.frame.height == size.height + 2 * scrollBorder(scroll)
         {
           size.height = scroll.bounds.height
         }
@@ -1169,14 +1253,19 @@ final class SessionView: UIView {
   // UIKit needs a drag even when the content fits.
   let bounce = mode != .none || refresh()
   if scroll.alwaysBounceVertical != bounce { scroll.alwaysBounceVertical = bounce }
+  followKeyboardDrag(scroll)
 }
+private func placesListRows(_: some UIView, _: UInt32) -> Bool { false }
+private func materialMountTargetHook(_: some UIView, _ view: UIView) -> UIView { view }
+private func endRevealActive(_: some UIScrollView) -> Bool { false }
+private func followKeyboardDrag<T: UIScrollView>(_: T) {}
 
 #if SCROLL && VIEWPORT
   @MainActor func refitScrollWidth(_ view: SessionView, _ scroll: UIScrollView, _ id: UInt32) {
     guard let snap = view.snapshot,
       (snap.row(id, .scrollextent) as ExactSceneScrollExtent?)?.width ?? 0 == 0,
       let width = view.fitScrollWidth(
-        scroll, id, snap.scrollExtent(id, inset: view.portBorder(scroll)).width, 0, snap),
+        scroll, id, snap.scrollExtent(id, inset: scrollBorder(scroll)).width, 0, snap),
       scroll.contentSize.width != width
     else { return }
     scroll.contentSize.width = width
@@ -1198,34 +1287,28 @@ private func prepareDeliveryHost(_: some UIView) {}
 
 private func loadDeliveryPlan(_: some UIView) -> Data? { nil }
 
-private func closeDeliveryHost(_: some UIView) {}
+/// `Moments.swift` has the functions of this kind for what an app links.
+private func closeLinkedHosts(_: some UIView) {}
 
 private func closeAuthHost(_: some UIView) {}
 
 private func closeIntersections(_: some UIView) {}
-private func closeRowRasterHost(_: some UIView) {}
 private func buttonOpening(_: some UIView, _ open: Bool) -> Bool { open }
 private func prepareButtonMetrics(_: some UIView, _: UnsafeMutableRawPointer, _: Bool) throws {}
 private func refreshButtonMetrics(_: some UIView) {}
 private func refreshRowRasterTraits(_: some UIView) {}
 private func attachWorkerHost(_: some UIView, _: UnsafeMutableRawPointer) {}
-private func closeWorkerHost(_: some UIView) {}
-private func closeHapticCommands(_: some UIView) {}
-private func closeSounds(_: some UIView) {}
-private func closeContextClick(_: some UIView) {}
+func attachRangeReader(_: some UIView, _: UnsafeMutableRawPointer) {}
 private func updateHapticWindow(_: some UIView) {}
-private func closeFoldHost(_: some UIView) {}
 private func hasMeasuredDialog(_: some UIView) -> Bool { false }
 typealias SceneAckHandler = (CFRunLoopObserver?, CFRunLoopActivity) -> Void
 func setViewportAck(_: some UIView, _: SceneAckHandler?) {}
 private func disposeAccess(_: some UIView) {}
-private func disposeVideoViews(_: some UIView) {}
 private func beginHatchDispose(_: some UIView) -> Bool { true }
 private func releaseHatchSession(_: some UIView, _ raw: UnsafeMutableRawPointer) {
   exact_session_free(raw)
 }
 private func finishHatchDispose<T: UIView>(_ v: T, _ tail: (T) -> Void) { tail(v) }
-private func disposeNativeViews(_: some UIView) {}
 private func hatchFace(_: some UIView, _: UInt32, replacing _: UIView? = nil) {}
 private func scheduleHatchAppearanceRefresh(_: some UIView) {}
 private func flushHatchAppearanceRefresh(_: some UIView) {}
@@ -1264,36 +1347,27 @@ private func flushHatchAppearanceRefresh(_: some UIView) {}
     host.updateHover(field, node)
   }
 #endif
-private func closeMaterialHost(_: some UIView) {}
-private func closeBoxShadowHost(_: some UIView) {}
 @inline(__always) func syncBoxShadowTransformHook<T: UIView>(
   _: T, _: UInt32, _: CATransform3D
 ) {}
-private func closeTransformHost(_: some UIView) {}
 private func inspectorAutomation(
   _: some UIView, _ content: [Any], container _: @MainActor (NSObject) -> UIView?
 ) -> [Any] { content }
-private func closeScrollEdgeHost(_: some UIView) {}
 private func enableListPlacement<T>(_: T) {}
-private func closeRefreshHost(_: some UIView) {}
-private func closeMotionHost(_: some UIView) {}
-private func closeArrangements(_: some UIView) {}
 @inline(__always) func settleBarSelection<T: UIView>(_: T, _: Bool) {}
-private func closeTabBarHost(_: some UIView) {}
 private func attachTabBarControllerHook(_: some UIView, _: UIViewController) {}
 private func prepareCustomFontsHook(_: some UIView) {}
-private func closeCustomFontsHook(_: some UIView) {}
 private func pumpIbexCarrier(_: some UIView) -> Bool { false }
-private func closeIbexCarrierHost(_: some UIView) {}
 private func usesOwnerViewport(_: some UIView) -> Bool { false }
-private func closeImageLoadHost(_: some UIView) {}
+private func stackGround(_: some UIView) -> UIColor? { nil }
+private func syncClock(_: some UIViewController, _: some UIView, over _: UIColor?) {}
 
-private func closeClipboardWriter(_: some UIView) {}
-@MainActor private func closeScreenRequests(_: some UIView) {}
 @MainActor private func updateScreenWindow(_: some UIView) {}
 private func refreshMountedOwners(_: some UIView) {}
 @MainActor private func isFixedCoverViewport(_: some UIView) -> Bool { false }
 private func resolveFontFamilyHook(_: some UIView, _: UInt32, _ f: UIFont) -> UIFont { f }
+/// `ContextClick` replaces this for an app that handles `contextmenu`.
+@inline(__always) private func moveContextClick(_: some UIView, to _: UIWindow?) {}
 @inline(__always) private func bodyTextFont<T: UIView>(_: T, _ body: UIFont, _ size: Float)
   -> UIFont
 {
@@ -1305,4 +1379,7 @@ private func resolveFontFamilyHook(_: some UIView, _: UInt32, _ f: UIFont) -> UI
   (.preferredFont(forTextStyle: .body).withSize(CGFloat(size)), nil)
 }
 
+@MainActor private func followActivities(_: some UIView) {}
+@MainActor private func closeActivities(_: some UIView) {}
 private func moveIntersections(_: some UIView, _: UInt32?) {}
+private func scrollBorder<T>(_: T?) -> CGFloat { 0 }

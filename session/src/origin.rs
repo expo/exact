@@ -41,6 +41,7 @@ use exact_origin_start::{Launched, Progress, StartRefused, Started, Why};
 use exact_partition_writer::{NotPosted, Posted, ProjectedOrigin, Worker};
 use exact_plan::collection::CollectionPlan;
 use exact_store_api::Refusal as ByteRefusal;
+#[cfg(unix)]
 use exact_store_file_host::{collection_partition, NativeDirectory};
 
 pub(crate) mod observed;
@@ -230,17 +231,10 @@ impl PreparedCollection {
         shared: Option<Arc<contract::CompiledCollection>>,
     ) -> Result<Self, String> {
         let entry = app.join("app.contract");
-        let compiled = match (shared, mode) {
-            (Some(app), _) => app,
-            (None, CompileMode::Development | CompileMode::Authored) => Arc::new(
-                contract::compile_path_collection_mapped(&entry).map_err(|why| why.to_string())?,
-            ),
-            (None, CompileMode::Verification) => {
-                let ported = contract::PortCompiled::captured(
-                    &entry,
-                    contract_lower::CaptureSites::Verification,
-                )
-                .map_err(|why| why.to_string())?;
+        let compiled = match shared {
+            Some(app) => app,
+            None => {
+                let ported = mode.compile_ported(&entry).map_err(|why| why.to_string())?;
                 let contract::PortCompiled::Collection(compiled) = ported else {
                     return Err("the app declares no origin collection; reopen it".into());
                 };
@@ -248,7 +242,7 @@ impl PreparedCollection {
             }
         };
         let mut prepared = Self::validate(app, compiled, data)?;
-        prepared.authored = matches!(mode, CompileMode::Authored);
+        prepared.authored = mode.is_authored();
         Ok(prepared)
     }
 
@@ -465,9 +459,17 @@ fn launch_in<D: Door>(
     launch_prepared(tell, app, prepared, prepare_session, door)
 }
 
+#[cfg(unix)]
 pub(super) fn collection_directory(app_id: &str, name: &str) -> impl FnOnce() -> NativeDirectory {
     let partition = collection_partition(app_id, name);
     move || NativeDirectory::new(partition, Default::default())
+}
+
+// Windows tests reopen their own temporary store on reload. The native
+// file host needs Unix, so the same writer uses the portable reference store.
+#[cfg(windows)]
+fn collection_directory(_: &str, _: &str) -> impl FnOnce() -> exact_store_sqlite::SqliteDirectory {
+    || exact_store_sqlite::SqliteDirectory
 }
 
 /// The identity the compile read. The authored manifest must still state it.
@@ -520,7 +522,9 @@ pub(crate) fn launch_prepared<D: Door>(
             path.display()
         )
     };
+    #[cfg(unix)]
     let root = app.join(".exact");
+    #[cfg(unix)]
     if default_path
         || crate::canonical_destination(&path)
             .is_ok_and(|path| crate::under_session_root(app, &path))
@@ -885,7 +889,7 @@ impl<D: Door> Carries for Collected<D> {
     fn test_stream(
         &mut self,
         _cap: &Self::Capability,
-        _event: &exact_core_engine::TestStream,
+        _event: &exact_core_engine::StreamTurn,
     ) -> Verdict {
         Verdict::AppRefused
     }

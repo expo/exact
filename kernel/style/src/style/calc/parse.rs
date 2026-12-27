@@ -19,7 +19,7 @@ pub(crate) mod refusal {
     pub(crate) const RELATIVE: &str =
         "em is not supported inside calc(), min(), max() or clamp(); write rem or px";
     pub(crate) const UNITLESS: &str = "a number where a length goes inside calc(), min(), max() or clamp() takes a unit, as CSS requires, zero too: 0px, 15px";
-    pub(crate) const NOT_A_LENGTH: &str = "calc(), min(), max() and clamp() take px (or rem, in, cm, mm, q, pt, pc, ch, lh) lengths, percentages, env(safe-area-inset-*), env(viewport-segment-* x y), env(titlebar-area-*), var(--exact-safe-area-inset-*), viewport lengths (vw, vh, vmin, vmax, svh, lvh, dvh, …), container lengths (cqw, cqh, cqi, cqb, cqmin, cqmax), numbers and e, pi, infinity and NaN";
+    pub(crate) const NOT_A_LENGTH: &str = "calc(), min(), max() and clamp() take px (or rem, in, cm, mm, q, pt, pc, ch, lh) lengths, percentages, env(safe-area-inset-*), env(viewport-segment-* x y), env(titlebar-area-*), env(-exact-display-corner-radius), var(--exact-safe-area-inset-*), viewport lengths (vw, vh, vmin, vmax, svh, lvh, dvh, …), container lengths (cqw, cqh, cqi, cqb, cqmin, cqmax), numbers and e, pi, infinity and NaN";
     pub(crate) const FUNCTION: &str =
         "inside a length the functions are calc(), min(), max(), clamp(), env() and var(--exact-safe-area-inset-*)";
     pub(crate) const VAR: &str = "a length reads one custom property, its content owner's safe-area inset: var(--exact-safe-area-inset-top), -right, -bottom or -left";
@@ -151,26 +151,29 @@ pub(crate) fn font_length(text: &str, id: crate::StyleId) -> Option<super::Compa
     font_tree(text, id, None).map(super::Comparison::intern)
 }
 
-/// Parse the complete box calculation so the live pixel token participates in
-/// dimensional checks and keeps its position through simplification.
+/// Parse the complete box length so the live number participates in dimensional
+/// checks and keeps its position through simplification.
 pub fn box_template(prefix: &str, suffix: &str) -> Option<Node> {
     let text = format!("{prefix}0{suffix}");
     let tree = parse_tree(&text, true, Mode::Owner, Some(prefix.len())).ok()?;
-    tree.any(&|n| matches!(n, Node::Env(EnvTerm::InputPx)))
+    tree.any(&|n| matches!(n, Node::Env(EnvTerm::Input(_))))
         .then(|| super::simplify::simplify(tree))
 }
 
 /// Parse a font size around one interpolated CSS number. Only a complete
-/// pixel token at the join can supply the input. Keep it live through folding.
+/// token at the join can supply the input. Keep it live through folding.
 pub fn font_size_template(prefix: &str, suffix: &str) -> Option<Node> {
     let text = format!("{prefix}0{suffix}");
     let tree = font_tree(&text, crate::StyleId::FontSize, Some(prefix.len()))?;
-    tree.any(&|n| matches!(n, Node::Env(EnvTerm::InputPx)))
+    tree.any(&|n| matches!(n, Node::Env(EnvTerm::Input(_))))
         .then_some(tree)
 }
 
 fn font_tree(text: &str, id: crate::StyleId, input: Option<usize>) -> Option<Node> {
-    math_function(text)?;
+    // A live amount needs a reader in every unit, a written one only in a function.
+    if input.is_none() {
+        math_function(text)?;
+    }
     let tree = parse_tree(text, true, Mode::Font, input).ok()?;
     tree.font_operands(id)
         .then(|| super::simplify::simplify(tree))
@@ -383,6 +386,8 @@ impl Calc {
         let start = p.position();
         let token = p.next()?.clone();
         let text = p.slice_from(start);
+        // The live number stands as `0` here. What follows it is its unit.
+        let input = (text.strip_prefix('0')).filter(|_| self.pixel == Some(start.byte_index()));
         if self.mode == Mode::Grid
             && matches!(&token, Token::Dimension { unit, .. }
                 if !unit.eq_ignore_ascii_case("px") && !unit.eq_ignore_ascii_case("rem"))
@@ -427,39 +432,54 @@ impl Calc {
             }
             Token::Number { .. } => {
                 self.count(p)?;
+                if input == Some("") {
+                    return Ok((Node::Env(EnvTerm::Input(Unit::Number)), Ty::Number));
+                }
                 Ok((Node::Value(number_of(text), Unit::Number), Ty::Number))
             }
             Token::Percentage { .. } => {
                 self.count(p)?;
+                if input == Some("%") {
+                    return Ok((Node::Env(EnvTerm::Input(Unit::Percent)), Ty::Length));
+                }
                 Ok((Node::Value(number_of(text), Unit::Percent), Ty::Length))
             }
             Token::Dimension { unit, .. } => {
                 self.count(p)?;
-                if self.pixel == Some(start.byte_index()) && text.eq_ignore_ascii_case("0px") {
-                    return Ok((Node::Env(EnvTerm::InputPx), Ty::Length));
-                }
+                let input = input.is_some_and(|rest| rest == &*unit);
                 let n = number_of(text);
                 let lower = unit.to_ascii_lowercase();
                 let px_per = match lower.as_str() {
                     "ch" => Some(f64::from(super::super::cells::COLUMN)),
                     _ => exact_svg_parse::pixels_per_unit(&lower),
                 };
-                if let Some(scale) = px_per {
-                    Ok((Node::Value(n * scale, Unit::Px), Ty::Length))
+                let (n, unit) = if let Some(scale) = px_per {
+                    if input && scale != 1. {
+                        let px = Node::Env(EnvTerm::Input(Unit::Px));
+                        let scale = Node::Value(scale, Unit::Number);
+                        return Ok((Node::Product(vec![px, scale]), Ty::Length));
+                    }
+                    (n * scale, Unit::Px)
                 } else if let Some(unit) = ViewportUnit::ALL.into_iter().find(|u| u.name() == lower)
                 {
-                    Ok((Node::Value(n, Unit::Viewport(unit)), Ty::Length))
+                    (n, Unit::Viewport(unit))
                 } else if let Some(unit) = super::ContainerUnit::parse(&lower) {
-                    Ok((Node::Value(n, Unit::Container(unit)), Ty::Length))
+                    (n, Unit::Container(unit))
                 } else if lower == "rem" {
-                    Ok((Node::Value(n, Unit::Rem), Ty::Length))
+                    (n, Unit::Rem)
                 } else if lower == "lh" {
-                    Ok((Node::Value(n, Unit::Lh), Ty::Length))
+                    (n, Unit::Lh)
                 } else if lower == "em" {
-                    why(p, refusal::RELATIVE)
+                    return why(p, refusal::RELATIVE);
                 } else {
-                    why(p, refusal::NOT_A_LENGTH)
-                }
+                    return why(p, refusal::NOT_A_LENGTH);
+                };
+                let node = if input {
+                    Node::Env(EnvTerm::Input(unit))
+                } else {
+                    Node::Value(n, unit)
+                };
+                Ok((node, Ty::Length))
             }
             Token::Ident(word) => {
                 self.count(p)?;
@@ -652,12 +672,16 @@ impl Calc {
         }
         self.owner_read = true;
         // Core always supplies the safe area. A missing region inherits
-        // that edge. Segments can be undefined. A title-bar area keeps a
-        // px or percentage fallback for a host that reports none.
+        // that edge. Segments can be undefined. A title-bar area and the
+        // display's corner keep a px or percentage fallback for a host that reports none.
         let term = match term {
             EnvTerm::Inset(_) | EnvTerm::Region(..) => term,
-            EnvTerm::TitleBar(var) => match title_bar_fallback(&fallback) {
+            EnvTerm::TitleBar(var) => match plain_fallback(&fallback) {
                 Some((percent, px)) => EnvTerm::TitleBarOr(var, percent.to_bits(), px.to_bits()),
+                None => return why(p, refusal::FALLBACK),
+            },
+            EnvTerm::DisplayCorner(_) => match plain_fallback(&fallback) {
+                Some(value) => EnvTerm::DisplayCorner(Some((value.0.to_bits(), value.1.to_bits()))),
                 None => return why(p, refusal::FALLBACK),
             },
             _ => return why(p, refusal::FALLBACK),
@@ -666,9 +690,9 @@ impl Calc {
     }
 }
 
-/// A title-bar fallback a host can read without a font, `0`, px or a
+/// A fallback a host can read without a font, `0`, px or a
 /// percentage, as `(percent, px)`.
-fn title_bar_fallback(text: &str) -> Option<(f32, f32)> {
+fn plain_fallback(text: &str) -> Option<(f32, f32)> {
     let mut input = ParserInput::new(text);
     let mut p = Parser::new(&mut input);
     let value = match p.next().ok()? {
@@ -769,6 +793,7 @@ pub(super) fn env_parts(
     let indices: Vec<&str> = indices.iter().map(String::as_str).collect();
     let term = match env::TitleBarVar::from_name(&name) {
         Some(var) if indices.is_empty() => EnvTerm::TitleBar(var),
+        _ if name == env::DISPLAY_CORNER && indices.is_empty() => EnvTerm::DisplayCorner(None),
         _ => match env::named(&name, &indices)? {
             Dimension::Env(edge, _) => EnvTerm::Inset(edge),
             Dimension::Segment(var, x, y, _) => EnvTerm::Segment(var, x, y),

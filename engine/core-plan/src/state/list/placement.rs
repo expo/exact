@@ -4,7 +4,7 @@ use super::*;
 use crate::lists::WindowTarget;
 use core::cell::Cell;
 use exact_scroll_placement::{
-    Ack, Geometry, Origin, Planner, Policy, Report, Request, Start, Turn,
+    visible_shift, Ack, Geometry, Origin, Planner, Policy, Report, Request, Start, Turn,
 };
 
 /// UIKit and AppKit consume scene requests. Android links the consumer for windowed products.
@@ -26,6 +26,9 @@ pub(super) struct Placement {
     pub(super) section: Option<Rc<str>>,
     /// Those rows moved inside the section, so its wrapper does not show the host how far.
     inside: bool,
+    /// The first of those rows, for a reader at the start of a longer list whose `reachstart` had
+    /// asked for rows there.
+    paging: Option<usize>,
     /// How far another of those rows moved beyond the reader's own shift.
     /// The host can settle there if the reader moved before delivery.
     other: Cell<f64>,
@@ -44,6 +47,8 @@ pub(super) struct Placement {
     /// The row that a smooth reveal is on its way to. It stays mounted, so the host can follow it
     /// when heights measured on the way move it.
     pub(super) goal: Option<Rc<str>>,
+    /// The host has reported a step towards that row.
+    gliding: bool,
     #[cfg(exact_host_appkit)]
     top: Option<f32>,
     /// The offset an acknowledgement observed: its echo starts nothing.
@@ -140,7 +145,7 @@ impl Placement {
         self.inside = false;
         self.revealed = true;
         self.directed = true;
-        self.goal = None;
+        (self.goal, self.gliding) = (None, false);
         self.nearest = cfg!(exact_host_appkit) && nearest;
     }
 }
@@ -172,7 +177,11 @@ impl List {
             let top = index.prefix(i)? - self.placement.staged();
             Some((index.held_key(i)?, top, visible.contains(&i)))
         });
-        self.placement.shown = Some(rows.collect());
+        let rows: Rc<[_]> = rows.collect();
+        let paging = !self.start_armed && at <= 0. && index.max_offset(port) > 0.;
+        let first = rows.first().filter(|_| paging);
+        self.placement.paging = first.and_then(|(key, ..)| index.position(key));
+        self.placement.shown = Some(rows);
     }
 
     pub(super) fn restore_edit(
@@ -198,14 +207,19 @@ impl List {
         let section = self.placement.section.as_ref();
         let section = rows.iter().find(|(key, ..)| Some(key) == section);
         let staged = self.placement.staged();
-        // A reader at the start stays there. The host decides for one who left.
-        let common = if at <= 0. {
+        // `reachstart` brings rows in front of the reader's, or behind one that leads the list.
+        let paged = self.placement.paging.is_some_and(|first| {
+            let mut leading = rows.iter().zip(first..first + 2);
+            leading.any(|((key, ..), was)| index.position(key) > Some(was))
+        });
+        // A reader at the start stays there otherwise. The host decides for one who left.
+        let common = if at <= 0. && !paged {
             staged
         } else if let Some((by, _)) = section.and_then(shift) {
             by
         } else {
             let visible = shifts.clone().filter(|&(_, visible)| visible);
-            exact_scroll_placement::visible_shift(visible.map(|(by, _)| by))
+            visible_shift(visible.map(|(by, _)| by))
         };
         if shifts.clone().any(|(by, _)| by.abs() > 1. / 64.) || shifts.clone().count() < rows.len()
         {
@@ -503,6 +517,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         };
         placement.nearest &= origin == Origin::Directed;
         if cfg!(exact_host_appkit) && live {
+            placement.goal = None;
+        }
+        // A reveal moves the list outside any gesture. Once the list rests, reached or not, the row
+        // can leave. A fling that the reveal stopped comes to rest before the first step.
+        if live {
+            placement.gliding |= placement.planner.gesture_epoch().is_none();
+        } else if placement.gliding {
             placement.goal = None;
         }
         placement.directed = false;

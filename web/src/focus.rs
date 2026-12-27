@@ -12,15 +12,15 @@ pub(crate) fn reachable(plan: &Plan, site: usize) -> bool {
         && enclosing(plan, site).all(|(region, arm)| may_show(plan, region, arm))
 }
 
-/// The arms that can show: [`reachable`] accepts them, and no constant condition leaves one out.
+/// The arms that can show: [`reachable`] accepts them, and no constant subject leaves one out.
 /// Published plans hold no arm of the second kind around drawn children, but the census also checks
 /// the plan with every arm.
 pub(crate) fn shown_arms(plan: &Plan) -> Vec<bool> {
     plan.arms_where(|arm, id| {
         let region = plan.region(id);
         may_show(plan, id, arm)
-            && crate::bindings::constant_condition(plan, region)
-                .is_none_or(|yes| region.arms.iter().nth(usize::from(!yes)) == Some(arm))
+            && crate::bindings::constant_arm(plan, region)
+                .is_none_or(|taken| region.arms.iter().nth(taken) == Some(arm))
     })
 }
 
@@ -185,6 +185,20 @@ pub(crate) fn pages(plan: &Plan) -> Option<Pages> {
     })
 }
 
+/// The elements of `group` that an action with row key `key` can mean.
+pub(crate) fn targets(covers: bool) -> &'static str {
+    choose(
+        covers,
+        "commandTargets(group,key)",
+        "focusRowTargets(group.rows,key)||group.nodes",
+    )
+}
+
+/// The reader of the language around an element. An element that cannot take focus has one too.
+pub(crate) fn language(covers: bool) -> String {
+    include_str!("lang-of.js").replace("/*lang.targets*/", targets(covers))
+}
+
 pub(crate) fn runtime(
     development: bool,
     select_text: bool,
@@ -192,16 +206,13 @@ pub(crate) fn runtime(
     geometry: bool,
     metrics: bool,
     target_action: bool,
+    claims: bool,
     pages: Option<Pages>,
     inert: Inert,
 ) -> Result<String, String> {
     const APPLY: &str = "if(apply)return apply(node);";
     let covers = pages.is_some();
-    let targets = choose(
-        covers,
-        "commandTargets(group,key)",
-        "focusRowTargets(group.rows,key)||group.nodes",
-    );
+    let targets = targets(covers);
     let ambiguous = choose(
         covers,
         "return warnFocus(id,nodes.size?'ambiguous':'inert');",
@@ -217,6 +228,7 @@ pub(crate) fn runtime(
     let missing = "const outside=r.ownerDocument.getElementById(id);return warnFocus(id,outside&&!r.contains(outside)?'outside the mount':'missing');";
     let mut target =
         crate::routes::select_template(include_str!("focus-target.js"), "covered", covers);
+    target = crate::routes::select_template(&target, "focus-claim", claims);
     if let Some(pages) = pages {
         target = target
             .replace("COVERED", pages.covered)
@@ -247,10 +259,12 @@ pub(crate) fn runtime(
     )?;
     script.push_if(geometry, include_str!("geometry.js"));
     script.push_if(reveal, "function revealById([id,block,inline,behavior],key){focusById(id,key,node=>node.scrollIntoView({block:block??undefined,inline:inline??undefined,behavior:behavior??undefined}));}\n");
-    script.push_if(
-        select_text,
-        "function selectTextById(id,key){focusById(id,key,node=>{node.select?.();});}\n",
-    );
+    if select_text {
+        let claim = choose(claims, "r._claim=true;", "");
+        script.push_str(&format!(
+            "function selectTextById(id,key){{focusById(id,key,node=>{{{claim}node.select?.();}});}}\n"
+        ));
+    }
     script.push_if(development, "function warnFocus(id,reason){console.warn('Focus target '+id+' is '+reason+'. Use a visible, unique id inside the mount.');}\n");
     Ok(script)
 }

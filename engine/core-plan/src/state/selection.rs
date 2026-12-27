@@ -12,14 +12,17 @@ pub(super) fn event_args(
     // Component arguments are bound first. Reorder always supplies item and
     // neighbour, and a pan its velocity.
     let count = match kind {
-        Pointerdown | Pointermove | Pointerup | Contextmenu | Wheel | Historyswipe
+        Pointerdown | Pointermove | Pointerup | Pointercancel | Contextmenu | Wheel
+        | Historyswipe
             if remaining == 0 =>
         {
             0
         }
         #[cfg(exact_geometry_observers)]
         Resize | Intersect => remaining,
-        Input | Change | Selectionchange | Compositionend | Dblclick => remaining,
+        Input | Change | Selectionchange | Compositionstart | Compositionend | Dblclick | Hover => {
+            remaining
+        }
         Reorderdrop | Panrelease => remaining.max(2),
         _ => args.len(),
     };

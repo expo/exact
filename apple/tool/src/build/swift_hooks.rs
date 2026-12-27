@@ -70,9 +70,13 @@ pub(super) mod background;
 #[path = "control_hooks.rs"]
 mod control_hooks;
 pub use control_hooks::{
-    length_override, standalone_search_hooks, text_input_hints, HEADER_SELECTION,
+    emit_slider_limits, length_override, standalone_search_hooks, text_input_hints,
+    HEADER_SELECTION,
 };
 pub(super) use control_hooks::{link_markdown, markdown_source, NO_SELECTION};
+#[path = "field_hooks.rs"]
+mod field_hooks;
+pub(super) use field_hooks::FieldScope;
 #[path = "hook_selection.rs"]
 mod hook_selection;
 #[path = "host_hooks.rs"]
@@ -219,7 +223,7 @@ pub(super) enum DeliveryHooks {
     Account,
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub(super) struct LayoutPan {
     axis: bool,
     selection: bool,
@@ -273,6 +277,7 @@ const LATER_ROWS_HOOK: &str = r#"@MainActor final class LaterRows: NSObject {
 }
 "#;
 
+#[derive(Debug)]
 /// Optional Swift host hooks emitted into generated `Links.swift`.
 ///
 /// Unselected features and acceptance suites compile to `@inline(__always)` empty
@@ -299,18 +304,31 @@ pub(super) struct SwiftHooks {
     pub spaced_fields: bool,
     pub field_input: bool,
     pub field_keys: bool,
+    pub key_releases: bool,
     /// A canvas opens the software keyboard.
     pub canvas_keyboard: bool,
     pub shortcuts: bool,
+    pub undo_button: bool,
+    pub pad_buttons: bool,
     pub press_detail: bool,
     pub popover_side: bool,
     pub popover_anchor: bool,
     pub background_layers: bool,
+    pub pane_choice: bool,
     pub menu_commands: bool,
+    /// The page lists rows in the menu of the app's icon.
+    pub icon_rows: bool,
+    /// `host.ios.infoPlist` gives that menu items of its own.
+    pub icon_items: bool,
     pub button_hints: bool,
+    pub access_options: bool,
+    pub access_focus: bool,
     pub textarea: bool,
     pub field_selection: bool,
     pub smart_typing: bool,
+    pub writing_suggestions: bool,
+    /// Buttons join the menu of selected text.
+    pub selection_actions: bool,
     pub field_decorations: bool,
     /// A field with a `paste` handler. `paste_html` also reads the HTML of the paste.
     pub paste: bool,
@@ -322,7 +340,11 @@ pub(super) struct SwiftHooks {
     pub field_atom_checks: bool,
     pub atom_press_checks: bool,
     pub run_checks: bool,
+    pub fit_checks: bool,
+    pub leaving_checks: bool,
+    pub language_checks: bool,
     pub selected_run_checks: bool,
+    pub measured_checks: bool,
     /// A label can own the selection of its paragraph.
     pub selected_labels: bool,
     pub growing_textarea: bool,
@@ -331,12 +353,16 @@ pub(super) struct SwiftHooks {
     pub vectors: bool,
     /// The system colours that the drawings name, as their records number them.
     pub vector_colours: std::collections::BTreeSet<u8>,
+    pub vector_motion: bool,
+    pub vector_loops: bool,
     /// The system colours that the backgrounds of boxes name.
     pub background_colours: std::collections::BTreeSet<u8>,
     pub hrefs: bool,
     pub spring_links: bool,
     /// A route names the element that its page grows out of.
     pub route_zoom: bool,
+    /// An element flies between a page and the page beneath it.
+    pub shared_elements: bool,
     pub drag_links: bool,
     pub local_drops: bool,
     pub images: bool,
@@ -347,6 +373,7 @@ pub(super) struct SwiftHooks {
     pub image_cache_only: bool,
     pub image_edges: bool,
     pub symbol_paint: bool,
+    pub reader: Option<super::reader::Reader>,
     pub video: bool,
     pub playback: crate::admit::Playback,
     pub native_views: bool,
@@ -356,10 +383,14 @@ pub(super) struct SwiftHooks {
     pub menu_interactions: bool,
     pub select_control: bool,
     pub live_options: bool,
+    pub option_groups: bool,
+    pub option_lines: bool,
     pub slider: bool,
     pub stepper: bool,
+    pub color_well: bool,
     pub slider_text: bool,
     pub slider_neutral: bool,
+    pub slider_limits: bool,
     pub switch_control: bool,
     pub control_label: bool,
     pub file_picker: bool,
@@ -377,10 +408,13 @@ pub(super) struct SwiftHooks {
     pub refresh: bool,
     pub motion: bool,
     pub scroll_timelines: bool,
+    pub drag_timelines: bool,
     pub native_tab_bar: bool,
     pub remote_tab_icons: bool,
     pub custom_fonts: bool,
     pub font_lines: bool,
+    pub face_options: bool,
+    pub symbol_variants: bool,
     pub app_fonts: Vec<String>,
     pub app_accent: Option<[u32; 2]>,
     pub window_tint: bool,
@@ -388,6 +422,7 @@ pub(super) struct SwiftHooks {
     pub context_events: bool,
     pub visual_effects: bool,
     pub snap: bool,
+    pub scrolls_left: bool,
     pub document_head: bool,
     pub test_identifiers: bool,
     pub scene_content: bool,
@@ -420,10 +455,13 @@ pub(super) struct SwiftHooks {
     pub alert_default: bool,
     pub captured_shown: bool,
     pub captured_clock: bool,
+    pub frame_timers: bool,
     pub canvas: bool,
     pub worlds: bool,
     pub world_selector: String,
     pub contact_surfaces: Vec<String>,
+    pub surfaces: bool,
+    pub surface_events: bool,
     pub sdui: bool,
     pub canvas_field_events: bool,
     pub resident: bool,
@@ -451,6 +489,7 @@ pub(super) struct SwiftHooks {
     pub ibex_carrier: bool,
     pub app_http: bool,
     pub app_upload: bool,
+    pub app_download: bool,
     pub delivery: DeliveryHooks,
     /// The sign-in hooks of an app whose manifest signs in, for its callback (`auth.rs`).
     pub auth: Option<String>,
@@ -464,10 +503,13 @@ pub(super) struct SwiftHooks {
     pub window_host: bool,
     pub back_history: bool,
     pub account_view: bool,
+    pub account_windows: bool,
     pub in_app_abi: bool,
     pub in_app_styled: bool,
     pub route_split: bool,
     pub modal_sheets: bool,
+    /// A page of a stack can continue its fill behind the bar and the safe areas.
+    pub page_grounds: bool,
     pub route_splits: Vec<(u32, u32, u32, u32)>,
     pub route_sheet_sizes: Vec<(exact_plan::RoutesId, bool, Option<f64>)>,
     pub route_detents: Vec<(u32, Vec<String>)>,
@@ -570,7 +612,11 @@ impl SwiftHooks {
             field_atom_checks, "field-atoms", "FieldAtomChecks";
             atom_press_checks, "press-atoms", "AtomPressChecks";
             run_checks, "runs", "RunChecks";
+            fit_checks, "fitting", "FitChecks";
+            leaving_checks, "leaving", "LeavingChecks";
+            language_checks, "languages", "LanguageChecks";
             selected_run_checks, "selected-runs", "SelectedRunChecks";
+            measured_checks, "measured", "MeasuredChecks";
             fields_acceptance, "fields", "FieldChecks";
             image_acceptance, "image", "ImageProductChecks";
             list_acceptance, "list", "ListChecks";
@@ -620,7 +666,7 @@ impl SwiftHooks {
             scroll = swift(row_reveal, "RowRevealScroll", "EndRevealScroll");
         }
         if !self.row_recycle {
-            if end_reveal {
+            if self.scroll && self.owner.element_scroll {
                 out.push_str(include_str!("../../../swift/ScrollInterruption.swift"));
             } else if self.snap {
                 *out += "extension SessionView: UIScrollViewDelegate {\n";
@@ -800,7 +846,8 @@ struct HistoryPop {
             self.vectors, "loadVectorsIfNeeded() throws";
             self.vectors, "vectorFace(_ id: UInt32)";
             self.vectors, "addVectorTouched(_ touched: inout Set<UInt32>, _ revision: Revision, _ snapshot: Snapshot)" =>
-                &format!("\n    touched.formUnion(vectorRoots(revision.vectors.map {{ $0.node }}))\n{}  ",
+                &format!("\n    touched.formUnion(vectorRoots(revision.vectors.map {{ $0.node }}))\n{}{}  ",
+                    swift(self.vector_loops, "    touched.formUnion(vectorRoots(revision.nodes.filter { $0.kind == SceneKind.svgpart.rawValue }.map { $0.node }))\n", ""),
                     swift(self.vector_acceptance, "    if seeded(\"vector-extra-work\") { touched.formUnion(vectorRoots(snapshot.all)) }\n", ""));
             self.vector_acceptance, "vectorAccessibilitySeed(_ view: UIView)";
             self.hrefs, "hrefFace(_ id: UInt32)";
@@ -811,22 +858,25 @@ struct HistoryPop {
             self.images, "refreshImages()";
             self.hover, "updateHover(_ view: UIView, _ node: ExactSceneNode)";
             self.visual_effects, "applyNativeAppearances(_ touched: Set<UInt32>, _ gates: Set<UInt32>)";
-            self.shortcuts, "updateShortcutMenu(_ revision: Revision, _ whole: Bool, _ generations: [UInt32], _ rootsChanged: Bool, _ reordered: [UInt32])" =>
-                swift(self.menu_commands, "updatePlacedCommands(self, revision, whole || rootsChanged || !reordered.isEmpty || !generations.isEmpty)",
-                    "if whole || !generations.isEmpty || revision.tableMask & (1 << SceneTable.shortcut.rawValue) != 0, usesShortcutMenu { UIMenuSystem.main.setNeedsRebuild() }");
+            self.shortcuts || self.icon_rows, "updateShortcutMenu(_ revision: Revision, _ whole: Bool, _ generations: [UInt32], _ rootsChanged: Bool, _ reordered: [UInt32])" =>
+                &[swift(self.menu_commands, "updatePlacedCommands(self, revision, whole || rootsChanged || !reordered.isEmpty || !generations.isEmpty)",
+                    swift(self.shortcuts, "if whole || !generations.isEmpty || revision.tableMask & (1 << SceneTable.shortcut.rawValue) != 0, usesShortcutMenu { UIMenuSystem.main.setNeedsRebuild() }", "")),
+                  swift(self.icon_rows, "\n    updateIconMenu(self, revision, whole)\n ", "")].concat();
             self.document_head, "presentDocumentTitle()";
             self.document_head, "updateDocumentTitle(contextChanged: Bool, revision: Revision)";
             self.accessibility, "presentAccess(_ view: UIView, _ id: UInt32, inert: @autoclosure () -> Bool? = nil)";
             self.accessibility, "retireAccess(_ id: UInt32)";
-            self.button_hints, "controlHint(_ id: UInt32, _ scene: Snapshot) -> String?" => r"
+            self.button_hints, "controlHint(_ id: UInt32, _ scene: Snapshot) -> String?" =>
+                swift(self.access_options, "accessAdvice(scene, id).hint", r"
     let hint = stringBytes { exact_snapshot_side_text(scene.raw, SceneTable.advisorytitle.rawValue, UInt64(id), $0) }
     return hint.isEmpty ? nil : hint
-  ", "nil";
-            self.button_hints, "applyControlHint(_ view: NSObject, _ node: ExactSceneNode, _ scene: Snapshot)" => r"
+  "), "nil";
+            self.button_hints, "applyControlHint(_ view: NSObject, _ node: ExactSceneNode, _ scene: Snapshot)" =>
+                swift(self.access_options, "applyAccessAdvice(view, node, scene)", r"
     if node.kind != SceneKind.nativeview.rawValue {
       view.accessibilityHint = controlHint(node.node, scene)
     }
-  ";
+  ");
             self.accessibility && self.button_hints, "applyViewlessHint(_ node: ExactSceneNode, _ scene: Snapshot)" => r"
     if let element = accessObjects[node.node]?.1 { applyControlHint(element, node, scene) }
   ";
@@ -843,6 +893,8 @@ struct HistoryPop {
             self.scroll && self.viewport, "rememberFloatingSearch(_ field: UITextField)";
             self.scene_admission_acceptance && self.viewport, "captureViewportFrame(_ revision: UInt64)";
         }
+        // A page can hear keys without a field.
+        out.when(self.field_keys && !self.key_releases, "  @inline(__always) func releaseKey(_ node: UInt32, _ generation: UInt32, _ record: @autoclosure () -> String) {}\n  @inline(__always) static func releaseKeysWhenInactive(_ window: KeyWindow) -> NSObjectProtocol? { nil }\n");
         if self.field {
             out.when(!self.spaced_fields, "  @inline(__always) func applyFieldSpacing(_ field: UITextField, _ id: UInt32) {}\n");
             let _ = writeln!(
@@ -869,7 +921,8 @@ struct HistoryPop {
     runPosted(activation: true)
   "#);
             }
-            out.when(self.field_keys, "  func clearTextInputHeldKeys(_ id: UInt32) { heldKeys = heldKeys.filter { $0.value != id } }\n");
+            // The release still belongs to a field that loses its focus while the key is down.
+            out.when(self.field_keys && !self.key_releases, "  func clearTextInputHeldKeys(_ id: UInt32) { heldKeys = heldKeys.filter { $0.value.node != id } }\n");
             if self.development {
                 out.push_str("  func clearTextInputPrivateCapture(_ id: UInt32) { privateFieldCaptures.remove(id) }\n");
                 swift_sources! { out;
@@ -878,7 +931,11 @@ struct HistoryPop {
                 }
             }
             if self.native_hints {
-                out.push_str(&text_input_hints(self.field_selection, self.smart_typing));
+                out.push_str(&text_input_hints(
+                    self.field_selection,
+                    self.smart_typing,
+                    self.writing_suggestions,
+                ));
             }
             out.when(self.text_styles, TEXT_INPUT_ALIGNMENT);
             out.when(self.typography, TEXT_INPUT_DIRECTION);

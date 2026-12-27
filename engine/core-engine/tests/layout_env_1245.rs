@@ -19,7 +19,11 @@ use exact_plan::Plan;
 use exact_scene::{Snapshot, Text};
 
 fn host(viewport: Viewport) -> exact_core_engine::HostInputs {
-    struct Grid;
+    grid_host(viewport, None)
+}
+
+fn grid_host(viewport: Viewport, line: Option<f32>) -> exact_core_engine::HostInputs {
+    struct Grid(Option<f32>);
     impl exact_engine_api::StyledPlatform for Grid {
         fn measure(&self, r: &exact_scene::text::Measurement<'_>) -> exact_engine_api::Metrics {
             let width = match r.width {
@@ -39,14 +43,16 @@ fn host(viewport: Viewport) -> exact_core_engine::HostInputs {
             }
             exact_engine_api::Metrics::new(
                 (advance * widest as f32).min(width),
-                size * lines as f32,
+                self.0
+                    .map_or(size, |normal| r.runs[0].style.line_height.unwrap_or(normal))
+                    * lines as f32,
                 size - size / 4.,
             )
         }
     }
     exact_core_engine::HostInputs {
         viewport,
-        platform: Box::new(Grid),
+        platform: Box::new(Grid(line)),
         column: exact_kernel_style::style::metrics::Column::Web,
     }
 }
@@ -1284,6 +1290,10 @@ fn duo_fold_tab_keeps_the_selected_detail_through_close_and_reopen() {
     }
 }
 
+#[path = "layout_env_1245/display_corner.rs"]
+mod display_corner;
+#[path = "layout_env_1245/pairs.rs"]
+mod pairs;
 #[path = "layout_env_1245/text_size.rs"]
 mod text_size;
 
@@ -1299,87 +1309,8 @@ mod window;
 #[path = "layout_env_1245/owners.rs"]
 mod owners;
 
-#[test]
-fn keyboard_geometry_only_on_root_main() {
-    for root in ["column", "main:\n      column", "column:\n      main"] {
-        let src = format!("component App:\n  action ping():\n    let x = 1\n  view:\n    {root} keyboardgeometrychange=ping\n");
-        let error = contract::compile(&src).err().expect("invalid subscription");
-        assert_eq!(error.id, "lower-keyboardgeometrychange-root", "{error}");
-    }
-}
-
-#[test]
-fn keyboard_geometry_follows_committed_overlap_only_at_rest() {
-    let plan = compile(
-        r#"type Viewport = { keyboardHeight: number }
-component App:
-  resource vp = exactViewport() as shape Viewport
-  state seen = "start:"
-  action rested(e: KeyboardGeometryEvent):
-    seen = `${seen}${e.height}/${vp.keyboardHeight};`
-  view:
-    main keyboardgeometrychange=rested:
-      text seen testId="seen"
-"#,
-    );
-    let mut sample = sample_at(402., 874.);
-    let mut engine = CoreEngine::new(&plan, 1, host(sample.viewport())).unwrap();
-    engine.open("/").unwrap();
-    let mut scene = Snapshot::default();
-    sync_snapshot(&mut engine, &mut scene);
-    assert_eq!(engine.keyboard_settled(0.), Verdict::Idle);
-    for bad in [-1., f32::NAN, f32::INFINITY] {
-        assert_eq!(engine.keyboard_settled(bad), Verdict::AppRefused);
-    }
-    for height in [100., 291.] {
-        sample.keyboard_height = height;
-        engine.resize_placed(sample, height);
-    }
-    assert_eq!(engine.keyboard_settled(100.), Verdict::Idle);
-    sync_snapshot(&mut engine, &mut scene);
-    assert_eq!(node_text(&mut engine, &scene, "seen"), "start:");
-    for height in [291., 336.5, 0.] {
-        sample.keyboard_height = height;
-        engine.resize_placed(sample, height);
-        assert_eq!(engine.keyboard_settled(height), Verdict::Accepted);
-        engine.resize_placed(sample, 0.);
-        assert_eq!(engine.keyboard_settled(height), Verdict::Idle);
-        sync_snapshot(&mut engine, &mut scene);
-    }
-    assert_eq!(
-        node_text(&mut engine, &scene, "seen"),
-        "start:291/291;336.5/336.5;0/0;"
-    );
-}
-
-#[test]
-fn keyboard_geometry_can_omit_event_and_cancel_dismissal() {
-    let plan = compile(
-        r#"component App:
-  state count = 0
-  action ping():
-    count = count + 1
-  view:
-    main keyboardgeometrychange=ping:
-      text `${count}` testId="count"
-"#,
-    );
-    let mut sample = sample_at(402., 874.);
-    let mut engine = CoreEngine::new(&plan, 1, host(sample.viewport())).unwrap();
-    engine.open("/").unwrap();
-    let mut scene = Snapshot::default();
-    sync_snapshot(&mut engine, &mut scene);
-    sample.keyboard_height = 291.;
-    engine.resize_placed(sample, 0.);
-    assert_eq!(engine.keyboard_settled(291.), Verdict::Accepted);
-    for height in [100., 0., 291.] {
-        sample.keyboard_height = height;
-        engine.resize_placed(sample, 0.);
-    }
-    assert_eq!(engine.keyboard_settled(291.), Verdict::Idle);
-    sync_snapshot(&mut engine, &mut scene);
-    assert_eq!(node_text(&mut engine, &scene, "count"), "1");
-}
+#[path = "layout_env_1245/keyboard_geometry.rs"]
+mod keyboard_geometry;
 
 #[test]
 fn keyed_root_split_uses_the_route_projection_across_fold_changes() {
@@ -1452,6 +1383,9 @@ mod container_units;
 
 #[path = "layout_env_1245/captions.rs"]
 mod captions;
+
+#[path = "layout_env_1245/face_options.rs"]
+mod face_options;
 
 #[test]
 fn fixed_window_padding_refreshes_credit_without_changing_rows() {

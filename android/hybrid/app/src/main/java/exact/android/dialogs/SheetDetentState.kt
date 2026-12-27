@@ -168,10 +168,7 @@ internal fun FrameLayout.applySheetBars(window: Window, bars: SheetBars) {
     window.applySystemBarAppearance(bars.lightStatusIcons)
     val lightIcons = bars.lightNavigationIcons
     if (Build.VERSION.SDK_INT < 30) {
-        val decor = window.decorView
-        val flags = decor.systemUiVisibility or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-        val navigation = View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
-        decor.systemUiVisibility = if (lightIcons) flags and navigation.inv() else flags or navigation
+        window.decorView.showDarkIcons(!lightIcons, View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR)
     } else if (lightIcons != bars.lightStatusIcons) {
         val navigation = WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
         window.insetsController?.setSystemBarsAppearance(if (lightIcons) 0 else navigation, navigation)
@@ -203,9 +200,10 @@ internal fun WindowInsets.sheetNavigationExtension(bottom: Int): Int {
     )
 }
 
-// A taller system bar can lift the content above navigation. Fill the entire gap to the edge.
+// A taller system bar can lift the content above navigation. Fill the entire gap to the edge, also while a
+// keyboard that leaves is lower than the bar.
 internal fun sheetNavigationExtension(bottom: Int, navigation: Int, ime: Int): Int =
-    if (navigation > 0 && ime == 0) bottom else 0
+    if (ime < navigation) bottom else 0
 
 // Extend only the card background into the backdrop's padding. Detents measure the content.
 internal fun FrameLayout.LayoutParams.setSheetHeight(contentHeight: Int, navigation: Int) {
@@ -447,6 +445,10 @@ internal class SheetDetentState {
     private var reportedWidth = 0
     private var reportedHeight = 0
     private var routed = false
+    // As the route lists them. [detents] then follow their heights.
+    private var declared: List<SheetDetent> = emptyList()
+    private var askedStop = 0
+    private var askedRequest = 0
     var detents: List<SheetDetent> = listOf(SheetDetent.FitContent)
         private set
     var implicitDefault: Boolean = true
@@ -487,17 +489,22 @@ internal class SheetDetentState {
         selectedIndex = detents.indexOf(shown)
     }
 
+    private val reservesHandleSpace get() = implicitDefault && grabberVisible
+
+    // A true result interrupts an active drag or settling animation. An overlay alone leaves both running.
     fun sync(detentsRaw: String, grabber: Int, canDismiss: Boolean = true, routed: Boolean = false): Boolean {
+        val couldDrag = canDrag
+        val hadInset = reservesHandleSpace
         this.routed = routed
-        val mode = grabber.coerceIn(GRABBER_AUTO, GRABBER_HIDDEN)
-        var changed = mode != grabberMode || this.canDismiss != canDismiss
-        grabberMode = mode
+        var changed = this.canDismiss != canDismiss
+        grabberMode = grabber.coerceIn(GRABBER_AUTO, GRABBER_HIDDEN)
         this.canDismiss = canDismiss
         if (appliedRaw != detentsRaw) {
             val prevSelected = detents.getOrNull(selectedIndex)
             val parsed = parseSheetDetents(detentsRaw, ordered = !routed)
             implicitDefault = detentsRaw.isBlank()
             detents = parsed
+            declared = parsed
             val preservedIdx = if (appliedRaw != null && prevSelected != null) {
                 parsed.indexOf(prevSelected)
             } else {
@@ -510,12 +517,24 @@ internal class SheetDetentState {
             selectedIndex = 0
             changed = true
         }
-        return changed
+        return changed || canDrag != couldDrag || reservesHandleSpace != hadInset
+    }
+
+    /**
+     * Select the height that a route asks for, counted from one as it lists them. Only a change of [stop] or
+     * [request] asks, so a height that the person dragged to outlives other writes.
+     */
+    fun follow(stop: Int, request: Int): Boolean {
+        if (stop == askedStop && request == askedRequest) return false
+        askedStop = stop
+        askedRequest = request
+        val asked = declared.getOrNull(stop - 1) ?: return false
+        return selectIndex(detents.indexOf(asked))
     }
 
     // Give the default handle its own space without pushing content below the window.
     fun handleInsetPx(contentHeightDp: Float, availHeightPx: Int, density: Float): Int {
-        if (!implicitDefault || !grabberVisible || contentHeightDp <= 0f || !contentHeightDp.isFinite()) return 0
+        if (!reservesHandleSpace || contentHeightDp <= 0f || !contentHeightDp.isFinite()) return 0
         val room = availHeightPx - ceil(contentHeightDp * density).toInt()
         return min((GRABBER_HEIGHT_DP * density).roundToInt(), room.coerceAtLeast(0))
     }

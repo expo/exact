@@ -108,9 +108,10 @@ use mutations::MutationChanges;
 pub use mutations::{Due, Send};
 pub use pages::projection;
 
-/// The failure value visible to Contract, with fields in declaration order.
+/// The failure value visible to Contract, with fields in declaration order. A `true` says that the
+/// server refuses the answer to this person, so the resource shows its placeholder again.
 #[derive(Clone, Debug)]
-pub struct Failure(Cause);
+pub struct Failure(Cause, pub bool);
 
 #[derive(Clone, Debug)]
 enum Cause {
@@ -122,11 +123,11 @@ enum Cause {
 impl Failure {
     /// A withdrawn mutation releases its pending slot without running either handler.
     pub fn retired() -> Self {
-        Self(Cause::Retired)
+        Self(Cause::Retired, false)
     }
 
     pub fn page_limit() -> Self {
-        Self(Cause::PageLimit)
+        Self(Cause::PageLimit, false)
     }
 
     pub fn new(code: &str, message: &str, reason: &str) -> Self {
@@ -136,11 +137,8 @@ impl Failure {
         } else {
             detail.clone()
         };
-        Self(Cause::Report(Value::Record(Items::from([
-            exposed,
-            Value::str(message),
-            detail,
-        ]))))
+        let fields = [exposed, Value::str(message), detail];
+        Self(Cause::Report(Value::Record(Items::from(fields))), false)
     }
 
     fn report(&self) -> Option<&Value> {
@@ -213,6 +211,8 @@ pub enum Target {
 #[cfg_attr(debug_assertions, derive(Debug))]
 pub struct Call {
     pub forced: bool,
+    /// A `refresh` asked for it. `forced` also holds for a resource that opens again.
+    pub refresh: bool,
     pub target: String,
     pub source: String,
     pub args: Vec<u8>,
@@ -233,6 +233,9 @@ enum SampleKind {
     Poll(usize),
     Account,
     Stream(core::cell::Cell<u64>),
+    /// The number of the WebSocket connection that opened last.
+    #[cfg(any(not(exact_core_product), exact_socket_streams))]
+    Socket(u64),
 }
 
 struct Resource {
@@ -367,13 +370,21 @@ impl Resource {
                 return Ok(Some(Question::Baked { args, value }));
             }
         }
-        Ok(Some(self.request(
+        let mut question = self.request(
             plan,
             args,
             held.in_flight_http.as_ref(),
             force || held.closed,
             seal,
-        )))
+        );
+        if let Question::Ask {
+            work: Work::Call(call),
+            ..
+        } = &mut question
+        {
+            call.refresh = force;
+        }
+        Ok(Some(question))
     }
     fn eval_args<'a>(
         &self,
@@ -441,6 +452,7 @@ impl Resource {
         } else {
             Work::Call(Call {
                 forced,
+                refresh: false,
                 target: self.name.clone(),
                 source: self.source.clone(),
                 args: encode_list(&args),
@@ -1131,9 +1143,9 @@ fn stand_in_fits_cached(
 }
 
 /// Whether a source of `source` answers a resource of `ty`. The compiler lets only a declared
-/// stream read `T` as `T?` (LLP 1016.000 D7), and only a test engine runs one.
+/// stream read `T` as `T?` (LLP 1016.000 D7).
 pub fn answers(plan: &Plan, source: TypesId, ty: TypesId) -> bool {
-    #[cfg(not(exact_core_product))]
+    #[cfg(any(not(exact_core_product), exact_event_streams))]
     if let (TypeKind::Option, Some(event)) = (plan.type_(ty).kind, plan.type_(ty).elem) {
         if same_type(plan, source, event) {
             return true;

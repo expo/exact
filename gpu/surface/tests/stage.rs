@@ -156,12 +156,7 @@ fn a_frame_uploads_the_bytes_written_and_no_others() {
 #[test]
 fn losing_focus_ends_what_is_held() {
     let mut stage = rested();
-    let pointer = |phase| {
-        Input::Pointer(Pointer {
-            phase,
-            at: [1.0; 2],
-        })
-    };
+    let pointer = |phase| Input::Pointer(Pointer::new(phase, [1.0; 2]));
     let key = |down| Input::Key(Key { code: "KeyA", down });
     for input in [
         pointer(Phase::Move),
@@ -213,4 +208,35 @@ fn a_shader_outside_pipelines_is_refused() {
     let why = Stage::<Raw>::new().unwrap().run(REST).unwrap_err();
     let expected = "Declare this shader in PIPELINES. Native release builds hold no WGSL.";
     assert_eq!(why.0, expected);
+}
+
+/// Keeps the glyphs that it takes at the start.
+struct Word(Box<dyn Glyphs>, Option<Bitmap>);
+impl Surface for Word {
+    const PIPELINES: &'static [Pipeline] = &[];
+    fn new(cx: &mut Cx) -> Result<Self, Refusal> {
+        Ok(Self(cx.glyphs(), None))
+    }
+    fn device(&mut self, _gpu: &mut Gpu<'_>) -> Result<(), Refusal> {
+        Ok(())
+    }
+    fn draw(&mut self, view: &View, _gpu: &mut Gpu<'_>) -> Result<Next, Refusal> {
+        let font = Font {
+            family: "ui-monospace",
+            weight: 400,
+            italic: false,
+            size: 10.0 * view.scale,
+        };
+        assert_eq!(self.0.metrics(&font).advance, 12.0);
+        self.1 = self.0.rasterize("a", &font);
+        Ok(Next::Rest)
+    }
+}
+#[test]
+fn a_stage_draws_a_cluster_as_a_box() {
+    let mut stage = Stage::<Word>::new().unwrap();
+    stage.run(Duration::ZERO).unwrap();
+    let drawn = stage.surface().1.as_ref().unwrap();
+    assert_eq!((drawn.size, drawn.top), ([12, 20], 20));
+    assert_eq!(drawn.pixels, Pixels::Alpha(vec![255; 240]));
 }

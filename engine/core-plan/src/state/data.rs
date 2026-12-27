@@ -273,7 +273,7 @@ pub(super) fn boot_question<const SELECT: u32>(
                 Question::Sample(_) | Question::Baked { .. } | Question::Rejected { .. }
             )
         {
-            state.settled_guard_resources.insert(resource);
+            state.settled.resources.insert(resource);
         }
         questions.insert(resource, question);
     }
@@ -466,7 +466,10 @@ impl Staging<'_> {
     }
 
     /// Settle an ended stream's flags and keep its last value.
-    #[cfg(all(feature = "app-modules", not(exact_core_product)))]
+    #[cfg(all(
+        feature = "app-modules",
+        any(not(exact_core_product), exact_event_streams)
+    ))]
     pub fn end(
         &mut self,
         turn: &mut Turn<'_>,
@@ -488,8 +491,9 @@ impl Staging<'_> {
         answer: Answer,
     ) -> Result<(), CoreFault> {
         let data = self.state.data.as_ref();
+        let refused = matches!(answer, Err(ref cause) if cause.1);
         let current = answer.is_ok()
-            || data.is_some_and(|d| {
+            || data.filter(|_| !refused).is_some_and(|d| {
                 #[cfg(feature = "app-modules")]
                 if d.stream_sequence(resource).is_some() {
                     return false;
@@ -510,7 +514,9 @@ impl Staging<'_> {
             let cause = Failure::option(answer.as_ref().err().filter(|_| !reread));
             self.stage(turn, index, cause)?;
         }
-        if let Ok(value) = answer {
+        let first = data.filter(|_| refused);
+        let first = first.and_then(|d| d.resources().stand_ins().nth(resource));
+        if let Some(value) = answer.ok().or(first.cloned()) {
             self.value(turn, resource, value)?;
         }
         Ok(())
@@ -523,12 +529,12 @@ impl Staging<'_> {
 pub(super) enum Sample {
     Value(Value),
     /// Show the placeholder. The request stays pending.
-    #[cfg(not(exact_core_product))]
+    #[cfg(any(not(exact_core_product), exact_event_streams))]
     Clear,
     /// Wait for another connection and keep the last value.
-    #[cfg(not(exact_core_product))]
+    #[cfg(any(not(exact_core_product), exact_event_streams))]
     Lost,
-    #[cfg(not(exact_core_product))]
+    #[cfg(any(not(exact_core_product), exact_event_streams))]
     End {
         failure: Option<Failure>,
         current: bool,
@@ -567,6 +573,29 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// The canonical asked arguments currently held for root resource `index`, if any.
     pub fn resource_asked(&self, index: usize) -> Option<&[Value]> {
         self.data()?.resource_asked(index)
+    }
+    /// After the server refused resource `index` to this person, no earlier answer comes back.
+    pub fn drop_kept(&mut self, index: usize) {
+        if let Some(state) = self.state.as_mut() {
+            if let Some(seed) = &mut state.kept_seed {
+                seed.remove_resource(&self.plan, index);
+            }
+            if let Some(data) = &mut state.data {
+                data.forget_answer(index);
+            }
+        }
+    }
+    /// Another window called `reset`.
+    pub fn end_kept(&mut self) {
+        if let Some(state) = self.state.as_mut() {
+            state.end_kept();
+            state.settled.clean = None;
+            state.settled.end_answers(&self.plan);
+        }
+    }
+    /// Whether the answer to `cap` may be kept: no `reset` came after its request.
+    pub fn keeps(&self, cap: Capability) -> bool {
+        (self.state.as_ref()).is_some_and(|state| cap.ticket() >= state.kept_from)
     }
     pub fn work_state(&self, cap: Capability) -> TicketState {
         self.data().map_or(TicketState::Unknown, |d| d.state(cap))

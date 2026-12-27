@@ -52,9 +52,7 @@ component Quote(points: number):
     let result = publish(source, &out);
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
     let html = std::fs::read_to_string(out.join("index.html")).unwrap();
-    assert!(
-        html.contains(".e1{display:flex;box-sizing:border-box;font-size:1.25rem;appearance:auto;}")
-    );
+    assert!(html.contains(r#"<button data-k="n1" type="button" style="font-size:1.25rem;">"#));
     let js = extract_scripts(&html);
     assert!(js.contains("function _c0("), "component factory");
     let style = |label: &str| {
@@ -480,6 +478,45 @@ component Box:
     }
     let mixed = page(&(only + &note));
     assert_eq!(mixed.matches("(p0,e)=>{e?.stopPropagation();").count(), 1);
+}
+
+/// A press goes on to the elements around a shared component from every use of it.
+#[test]
+fn a_component_passes_a_press_on_when_another_caller_acts_on_it() {
+    let page = |event: &str| {
+        let source = format!(
+            r#"component App:
+  state last = ""
+  action only(name: string):
+    last = name
+    preventDefault()
+  action note(name: string):
+    last = name
+  view:
+    column:
+      text last
+      Box(act=only)
+      Box(act=note)
+component Box:
+  props:
+    act: action(string)
+  view:
+    column {event}=act("box"):
+      text "box"
+"#
+        );
+        super::tests::component_page(CALLS, &source)
+    };
+    let passes = "(p0,e)=>{/r(down|up)$/.test(e?.type)||e?.stopPropagation();";
+    for (event, expected) in [("pointerdown", 1), ("pointerup", 1), ("contextmenu", 0)] {
+        let html = page(event);
+        assert_eq!(html.matches(passes).count(), expected, "{event}");
+        assert_eq!(
+            html.matches("(p0,e)=>{e?.stopPropagation();").count(),
+            1 - expected,
+            "{event}"
+        );
+    }
 }
 
 /// Neither a shared component nor one written in place takes an event that the commands

@@ -169,10 +169,7 @@ import UIKit
 
   /// A fullscreen presentation detaches the presenter's view from its window.
   var presentedWindow: UIWindow? {
-    for group in order.reversed() {
-      if let window = navigation[group]?.viewIfLoaded?.window { return window }
-    }
-    return nil
+    order.reversed().lazy.compactMap { self.navigation[$0]?.viewIfLoaded?.window }.first
   }
   var pendingAnimated = false
   var needsEntryReconcile = false
@@ -195,11 +192,8 @@ import UIKit
 
   /// The topmost visible window-attached modal view across active, retiring, and displaced chains.
   var windowedView: UIView? {
-    let isVisible: (UIView?) -> Bool = { $0?.window != nil && $0?.isHidden == false }
-    return order.last { isVisible(navigation[$0]?.viewIfLoaded) }
-      .flatMap { navigation[$0]?.viewIfLoaded }
-      ?? retiring.last { isVisible($0.viewIfLoaded) }?.viewIfLoaded
-      ?? displaced.last { isVisible($0.nav.viewIfLoaded) }?.nav.viewIfLoaded
+    let navs = displaced.map(\.nav) + retiring + order.compactMap { navigation[$0] }
+    return navs.compactMap(\.viewIfLoaded).last { $0.window != nil && !$0.isHidden }
   }
 
   /// Whether `controller` or an ancestor is a retiring or displaced modal waiting to dismiss.

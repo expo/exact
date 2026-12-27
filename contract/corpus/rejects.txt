@@ -321,6 +321,23 @@ component A:
   view:
     image src="picture.png"
 ---
+== lower-option-text
+component A:
+  view:
+    select aria-label="Type":
+      option value="listening":
+        text "Listening"
+        text "Audio on front"
+        text "Transcript on back"
+---
+== lower-option-value
+component A:
+  view:
+    select aria-label="Type":
+      option:
+        text "Listening"
+        text "Audio on front"
+---
 == lower-one-root
 component A:
   view:
@@ -463,11 +480,11 @@ component A:
       text "inside an input"
 ---
 == lower-leaf-children
-# LLP 1011.002 D1: an image in text is its paragraph's own child.
+# LLP 1011.002 D1: a text with a string of its own holds no image.
 component A
   view
     text
-      text
+      text "a"
         image "app:/a.png"
 ---
 == lower-css-shorthand
@@ -1091,6 +1108,16 @@ component A
   view
     text (page.focused ? "yes" : "no")
 ---
+== bake-activities-field
+# LLP 1126.001 WP9: a push-to-start token can be absent.
+type Activities = {
+  pushToStartToken: string,
+}
+component A
+  resource activities = exactActivities() as shape Activities
+  view
+    text activities.pushToStartToken
+---
 == lower-scheme-color
 # LLP 1069.000 D1: a colour branches on the system's scheme; `light-dark()` does it.
 type M = {
@@ -1416,6 +1443,16 @@ component Child
   state m = 0
   action go
     cb()
+  view
+    button press=go
+      text "a"
+---
+== type-share-outcome
+# `share` answers a word (LLP 1069.003).
+component A
+  mutation shared as shape bool
+  action go
+    send shared = share(url="https://example.com")
   view
     button press=go
       text "a"
@@ -1874,6 +1911,12 @@ component A:
 ---
 == type-geometry-outside-action
 component A:
+  view:
+    column lang="ja" id="quote":
+      text langOf("quote")
+---
+== type-geometry-outside-action
+component A:
   derive hits = elementsFromPoint(10, 10)
   view:
     text hits.length.toString()
@@ -2127,6 +2170,12 @@ component A:
   view:
     audio "assets/a.mp3" seekforward=skip
 ---
+== lower-media-source
+component A:
+  view:
+    video "assets/a.mp4":
+      source "assets/a.webm" type="video/webm"
+---
 == contract-sequence-body
 component A:
   state on = false
@@ -2377,7 +2426,7 @@ component A
     iframe "https://example.com" partition="persist:work" sandbox="allow-scripts"
 ---
 == lower-iframe-partition-message
-# LLP 1020.002 D1: a partitioned guest has no message bridge.
+# LLP 1020.002 D4: a partitioned guest reaches the app only from an origin it trusts.
 component A
   action got(data: string)
     let x = data
@@ -3681,6 +3730,16 @@ component App:
   view:
     text `${chats.length}`
 ---
+== type-motion
+component App:
+  state x = 0
+  action restore:
+    motion(transition="opacity 200ms")
+    x = 0
+  view:
+    button press=restore:
+      text `${x}`
+---
 == type-refreshes-not-resource
 component App:
   state page = 0
@@ -3786,6 +3845,12 @@ component App:
     column:
       button "Go" press=go
       text "Empty"
+---
+== type-dial
+component App:
+  state name = "hue"
+  view:
+    text `${dial(name)}`
 ---
 == type-set-mode
 component App:
@@ -5011,6 +5076,34 @@ component A:
     select bind=deck aria-label="Deck":
       option "Inbox"
 ---
+== lower-layout-pan-cancel
+component App:
+  state x = 0
+  action moved(dx: number, dy: number):
+    x = x + dx
+  action back:
+    x = 0
+  view:
+    box pan=moved:
+      box pancancel=back
+---
+== lower-layout-pan-start
+component App:
+  state x = 0
+  action moved(dx: number, dy: number):
+    x = x + dx
+  view:
+    box pan=moved:
+      box -exact-pan-start="inline-start 20px"
+---
+== lower-attr-value
+component App:
+  state x = 0
+  action moved(dx: number, dy: number):
+    x = x + dx
+  view:
+    box pan=moved -exact-pan-start="inline-start 5%"
+---
 == lower-hit-slop
 component App:
   state on = false
@@ -5070,3 +5163,63 @@ component App:
         saved = none
   view:
     button "Insert" press=insert
+---
+== type-geometry-argument
+type Port = { visibleKeys: string[] }
+type Seen = { scroll: Port? }
+component App:
+  resource seen = exactGeometry("words", 0.5) as shape Seen
+  view:
+    list id="words" virtualized=true height=120 estimated-item-height=40:
+      for word in ["A", "B"] key=word:
+        text word
+---
+== type-geometry-threshold
+type Port = { visibleKeys: string[] }
+type Seen = { scroll: Port? }
+component App:
+  resource seen = exactGeometry("words", threshold=50) as shape Seen
+  view:
+    list id="words" virtualized=true height=120 estimated-item-height=40:
+      for word in ["A", "B"] key=word:
+        text word
+---
+== lower-visible-keys
+type Port = { visibleKeys: number[] }
+type Seen = { scroll: Port? }
+component App:
+  resource seen = exactGeometry("words", threshold=0.5) as shape Seen
+  view:
+    list id="words" virtualized=true height=120 estimated-item-height=40:
+      for word in ["A", "B"] key=word:
+        text word
+---
+== lower-visible-keys
+type Port = { visibleKeys: string[] }
+type Seen = { scroll: Port? }
+component App:
+  resource seen = exactGeometry("words") as shape Seen
+  view:
+    column id="words":
+      for word in ["A", "B"] key=word:
+        text word
+---
+== lower-visible-keys
+type Box = { available: bool }
+component App:
+  resource box = exactGeometry("words", threshold=0.5) as shape Box
+  view:
+    list id="words" virtualized=true height=120 estimated-item-height=40:
+      for word in ["A", "B"] key=word:
+        text word
+---
+== lower-visible-keys
+type Edges = { top: number }
+type Port = { visibleKeys: string[], adjustedContentInset: Edges? }
+type Seen = { scroll: Port? }
+component App:
+  resource seen = exactGeometry("words") as shape Seen
+  view:
+    list id="words" virtualized=true height=120 estimated-item-height=40:
+      for word in ["A", "B"] key=word:
+        text word

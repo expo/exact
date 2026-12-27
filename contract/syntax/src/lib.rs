@@ -73,15 +73,17 @@ pub use midi::MidiStep;
 pub use module_decl::{ModuleDecl, ModuleKind, PlatformWords};
 pub use normalize_vnext::sizing::{check_style_name, sized_components};
 pub use normalize_vnext::{
-    normalize_merged, normalize_selected, BOUND_DIALOG_CLOSE, BOUND_DIALOG_SET, COMPUTED_SIZE,
-    EXACT_RM_RESOURCE, EXACT_RM_SHAPE, STYLE_PROPS, STYLE_SHORTHANDS,
+    normalize_merged, normalize_selected, BOUND_DIALOG_CLOSE, BOUND_DIALOG_SET, BOUND_DIALOG_VALUE,
+    COMPUTED_SIZE, EXACT_RM_RESOURCE, EXACT_RM_SHAPE, STYLE_PROPS, STYLE_SHORTHANDS,
 };
 pub use notfound::implicit_notfound;
 pub use parser::{
     is_launch, is_reserved, parse, parse_source, parse_source_all, parse_source_partial,
     parse_source_partial_raw, same_launch, Partial, SyntaxError,
 };
-pub use platform_arms::select_platform;
+pub use platform_arms::{
+    compares_platform, platform_closes, platform_view, select_platform, select_platform_files,
+};
 pub use sequence::Sequence;
 pub use share::share_calls;
 pub use spans::VisitSpans;
@@ -196,8 +198,15 @@ pub const HOST_COMMANDS: &[&str] = &[
     "format",
     // @ref LLP 1077 D14 — `haptic("success" | "warning" | "error" | …)`.
     "haptic",
+    // `motion(transition="none")`: the update that this action makes shows its new
+    // values without playing a transition.
+    "motion",
     "openURL",
     "openWindow",
+    // `showPane("library")`, `hidePane("library")`: the list of a declared
+    // split, as its `minPane` and `maxPane` name it.
+    "showPane",
+    "hidePane",
     "load",
     // The browser reports entry and exit on the requested element through
     // `fullscreenchange`, including when the user leaves with Escape.
@@ -225,12 +234,16 @@ pub const HOST_COMMANDS: &[&str] = &[
     "navigate",
     "traverseHistory",
     "stopLoading",
+    // `replyMessage(e.id, text)` answers the document that sent the `FrameMessage` `e`.
+    "replyMessage",
     // @ref LLP 1020.002 D7 — WebDriver BiDi's `browsingContext.captureScreenshot`:
     // a picture of the frame's guest into an `app:/` file, answered by `capture=`.
     "captureScreenshot",
     // @ref LLP 1020.002 D11 — `<webview>.openDevTools()`: the platform's inspector for the
     // frame's guest, in a window of its own.
     "openDevTools",
+    // `openFind(id)`: the system's Find bar over the frame's document (LLP 1253.002 D7).
+    "openFind",
     "relaunch",
     "removeAllRanges",
     "selectText",
@@ -388,8 +401,35 @@ pub fn typed_event<'a>(event: &'a str, control: Option<&str>) -> &'a str {
     match event {
         "selectionchange" if ast::edits_text(control) => "fieldselection",
         "press" if control == Some("selection") => "selectionpress",
-        "navigate" if control == Some("iframe") => "framenavigate",
+        "navigate" if matches!(control, Some("iframe" | "iframe origins")) => "framenavigate",
+        "message" if control == Some("iframe origins") => "framemessage",
         "load" if control == Some("image") => "imageload",
         _ => event,
     }
+}
+
+/// The action of the handler `name=value`, and the condition that turns it on and off.
+///
+/// `pan=(drawing ? none : move)` is `move` with [`HandlerSwitch`]. Every other handler is its
+/// own value (LLP 1215.003 D1).
+pub fn switched_handler<'a>(name: &str, value: &'a Expr) -> (&'a Expr, Option<HandlerSwitch<'a>>) {
+    let ("pan", Expr::Ternary(condition, yes, no, _)) = (name, value) else {
+        return (value, None);
+    };
+    let (action, off) = match (&**yes, &**no) {
+        (Expr::None(_), Expr::None(_)) => return (value, None),
+        (Expr::None(_), action) => (action, true),
+        (action, Expr::None(_)) => (action, false),
+        _ => return (value, None),
+    };
+    (action, Some(HandlerSwitch { condition, off }))
+}
+
+/// What turns a handler on and off.
+#[derive(Clone, Copy)]
+pub struct HandlerSwitch<'a> {
+    /// The boolean that the author wrote.
+    pub condition: &'a Expr,
+    /// The value of `condition` that turns the handler off.
+    pub off: bool,
 }

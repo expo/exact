@@ -18,9 +18,11 @@ macro_rules! declarations {
 pub(super) const DECLARATIONS: &[(&str, &str)] = declarations![
     "auth-session",
     "background",
+    "barcode-scanner",
     "clipboard",
     "contacts",
     "device",
+    "dictionary",
     "in-app-browser",
     "keyboard",
     "local-auth",
@@ -44,7 +46,9 @@ fn declaration(id: &str) -> Option<&'static str> {
 
 /// An option that TypeScript cannot use. The checks of each host read it from the Contract call.
 pub(super) fn contract_only(id: &str, field: &str) -> bool {
-    id == "@exact/notifications" && field == "tapUrl"
+    let reminder = field == local::REMINDER_PATH || local::REMINDER_TIMES.contains(&field);
+    id == local::NOTIFICATIONS && reminder
+        || id == local::clipboard::PACKAGE_ID && local::CLIPBOARD_OPTIONS.contains(&field)
 }
 
 /// Whether the build generates the module behind this import.
@@ -133,8 +137,15 @@ mod tests {
         };
         assert_eq!(
             names("@exact/clipboard"),
-            ["writeHtml", "writePng", "writeText"]
+            [
+                "hasProbableWebURL",
+                "writeHtml",
+                "writePng",
+                "writeText",
+                "writeUrl"
+            ]
         );
+        assert_eq!(names("@exact/dictionary"), ["hasDefinition"]);
         assert!(names("@exact/in-app-browser").is_empty());
         assert!(names("@exact/contacts").is_empty());
     }

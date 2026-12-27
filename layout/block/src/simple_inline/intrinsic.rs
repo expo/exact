@@ -1,6 +1,5 @@
 //! Synchronous cold `QuestionKind::Intrinsic` fast path for plain horizontal blocks.
 use super::super::geometry::*;
-use super::MAX_BLOCK_INLINE_DEPTH;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
@@ -18,7 +17,7 @@ pub(super) fn try_answer_cold_block_intrinsic(
     budget: &mut Budget,
     depth: u8,
 ) -> Option<MinMaxSizes> {
-    if depth >= MAX_BLOCK_INLINE_DEPTH {
+    if depth >= cold.depth() {
         return None;
     }
     if budget.remaining < (u32::from(depth) + 1) * 8 {
@@ -170,7 +169,7 @@ pub(super) fn try_answer_cold_block_intrinsic(
                 max_content_only: inp.max_content_only,
                 ..child_ask_sp.intrinsic_input(cinfo.epoch)
             };
-            let v = match cs.display {
+            let mut find = |cold: &mut ColdContext<'_>| match cs.display {
                 Display::Block => try_answer_cold_block_intrinsic(
                     ch,
                     &child_inp,
@@ -179,7 +178,7 @@ pub(super) fn try_answer_cold_block_intrinsic(
                     cold,
                     budget,
                     depth + 1,
-                )?,
+                ),
                 Display::Flex | Display::Grid | Display::GridLanes => cold.try_widths(
                     cs.display,
                     child_inp,
@@ -187,8 +186,13 @@ pub(super) fn try_answer_cold_block_intrinsic(
                     &ctx.cold_child(ch),
                     depth,
                     budget,
-                )?,
-                _ => return None,
+                ),
+                _ => None,
+            };
+            let v = if child_inp.percent_basis == [None; 2] && cold.edits() {
+                cold.kept_widths(ch, enough, inp.max_content_only, find)?
+            } else {
+                find(cold)?
             };
             cm.inline_contribution(MinMaxSizes {
                 min_content: v.min_content - cm.edges[0],

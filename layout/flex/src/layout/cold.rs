@@ -79,7 +79,7 @@ impl Layout {
             space.ignore_own_bounds[1] |= refitted
                 && stretch.is_some()
                 && style.display == Display::Grid
-                && style.max_size[1] != LengthValue::Auto;
+                && !style.max_size[1].is_auto();
             if item.quirks_bound {
                 // A preferred percentage keeps its original basis.
                 space.percent_basis[1] = Some(line_cross);
@@ -422,8 +422,14 @@ impl Layout {
                         self.phase = Phase::Resolve;
                     } else {
                         let item = &self.items[self.i];
+                        let style = ctx.tree.style(item.node);
+                        // A height given to the row later is the image's, and by its ratio another
+                        // least width (CSS Flexbox 1 §4.5).
+                        self.proved &= a != 0
+                            || !item.stretch
+                            || !style.leaf_sizing.is_replaced()
+                            || !style.automatic_content_minimum(0);
                         if item.minimum.is_none() && self.targets[self.i].css.shrink > 0. {
-                            let style = ctx.tree.style(item.node);
                             let env = self.space.env;
                             if let Some((offer, question, _)) =
                                 item.refit_question(style, &self.c, ctx, env).or_else(|| {

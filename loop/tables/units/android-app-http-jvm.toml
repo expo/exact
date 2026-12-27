@@ -9,10 +9,12 @@ paths = [
     "android/hybrid/app/src/main/java/exact/android/PlatformHttpEngineBackend.kt",
     "android/hybrid/app/src/main/java/exact/android/ibex/AppHttp.kt",
     "android/hybrid/app/src/main/java/exact/android/ibex/AppUploadStub.kt",
+    "android/hybrid/app/src/main/java/exact/android/ibex/AppDownloadStub.kt",
     "android/hybrid/tests/jvm/AppHttpTest.kt",
     "android/hybrid/tests/jvm/app_http.rs",
     "android/hybrid/tests/jvm/tools.rs",
     "android/hybrid/tests/jvm_regressions.rs",
+    "android/hybrid/tests/jvm/host_classes.rs",
 ]
 
 reason = "Send large and slow bodies of `exact:http` through the Android client to servers in the test process, and refuse each seeded client (LLP 1209.001 D1)."

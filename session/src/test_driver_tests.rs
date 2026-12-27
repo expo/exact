@@ -17,6 +17,8 @@ impl Drop for Dir {
     }
 }
 
+#[path = "test_driver_tests/activities_tests.rs"]
+mod activities_tests;
 #[path = "test_driver_tests/burst_tests.rs"]
 mod burst_tests;
 #[path = "test_driver_tests/clock_budget_tests.rs"]
@@ -34,6 +36,8 @@ mod defer_fetch_tests;
 mod date_input_tests;
 #[path = "test_driver_tests/defer_send_tests.rs"]
 mod defer_send_tests;
+#[path = "test_driver_tests/dialog_close_tests.rs"]
+mod dialog_close_tests;
 #[path = "test_driver_tests/emit_tests.rs"]
 mod emit_tests;
 #[path = "test_driver_tests/expect_no_failures_tests.rs"]
@@ -62,6 +66,8 @@ mod script_actor_tests;
 mod script_http_tests;
 #[path = "test_driver_tests/script_secrets_tests.rs"]
 mod script_secrets_tests;
+#[path = "test_driver_tests/shared_stream_tests.rs"]
+mod shared_stream_tests;
 #[path = "test_driver_tests/source_error_code_tests.rs"]
 mod source_error_code_tests;
 #[path = "test_driver_tests/state_literal_tests.rs"]
@@ -95,6 +101,8 @@ mod refusal_tests;
 mod select_text_tests;
 #[path = "test_driver_tests/setting_address_tests.rs"]
 mod setting_address_tests;
+#[path = "test_driver_tests/target_tests.rs"]
+mod target_tests;
 #[path = "test_driver_tests/timeout_tests.rs"]
 mod timeout_tests;
 #[path = "test_driver_tests/toggle_tap_tests.rs"]
@@ -595,11 +603,10 @@ fn the_failure_test_session_omits_callers_in_verification_mode() {
     };
     check(CompileMode::Development, 2);
     check(mode, 0);
-    // `exact test` asks for no declaration, so its sessions read no sources.
     let authored = CompileMode::Authored;
     let site = |client: &mut Client, _| call(client, Op::PublishedSite("a".into()));
     let (site, _) = run(&dir.0, crate::built_carrier(), &tests[0], authored, site).unwrap();
-    assert!(matches!(site, Answer::PublishedSite(Err(_))), "{site:?}");
+    assert!(matches!(site, Answer::PublishedSite(Ok(_))), "{site:?}");
 }
 
 /// A component file run standalone (LLP 1191 S4b): `Card` owns a resource
@@ -656,7 +663,7 @@ fn request(cwd: &Path, file: &str) -> exact_op::Request {
         target: Some(file.into()),
         more: vec![],
         flags: Default::default(),
-        args: Default::default(),
+        args: [("target", None)].into(),
         argv: vec![],
         cwd: cwd.into(),
     }
@@ -1246,6 +1253,7 @@ test "second"
     let build = crate::cli::AppBuilder {
         typescript: |input| build(input.app, input.declarations, input.sources),
         rust: |_, _| Ok(None),
+        web: |_| false,
     };
     let mode = CompileMode::Authored;
     let plan = crate::startup::suite_source(&dir.0, mode).unwrap();

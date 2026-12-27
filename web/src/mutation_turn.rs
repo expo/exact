@@ -20,7 +20,7 @@ pub(super) fn wire(
     instance_slots: &crate::routes::InstanceSlots,
     adoption_inputs: &crate::viewport_list::Adoption,
     derive_validation: &str,
-    runtime: String,
+    mut runtime: String,
 ) -> Checked<(String, Turn)> {
     let Build {
         development,
@@ -47,7 +47,7 @@ pub(super) fn wire(
         crate::resource::guarded(plan, None) || plan.facts.expr_finite.get(),
         include_str!("finite.js"),
     );
-    let forgets = has_kept && !crate::web_keep::guarded(plan).is_empty();
+    let forgets = has_kept && plan.facts.route_options.fresh.is_some();
     let guarded_turn = host::guarded_turn(plan, forgets)?;
     let mut pairs = vec![
         ("/*finite*/", finite),
@@ -63,6 +63,7 @@ pub(super) fn wire(
     ];
     let hooks = guarded_turn.iter();
     pairs.extend(hooks.map(|(hook, code)| (*hook, code.as_str())));
+    crate::route_results::wire(plan, &mut runtime)?;
     let mut runtime = host::replace_many(&runtime, &pairs, false).unwrap_or(runtime);
     let locals = instances
         && !cold_patch

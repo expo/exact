@@ -11,7 +11,11 @@ impl SwiftHooks {
                 exact_scene::state::DISPLAYNONE
             );
         }
+        // A fullscreen route takes the host out of the window. These still work above it.
+        let covered =
+            self.window_host && (self.menu_commands || self.undo_button || self.pad_buttons);
         swift_sources! { out;
+            self.surfaces => ["@MainActor @inline(__always) func isSpokenSurface(_ view: SessionView, _ child: UIView) -> Bool { (child as? SurfaceView)?.isSpoken == true }\n"];
             self.moving_mounts => [include_str!("../../../swift/MovingMounts.swift")];
             self.ordered_materials => [include_str!("../../../glass/MaterialMounts.swift")];
             self.recycled_glass_groups => [include_str!("../../../glass/GroupMounts.swift")];
@@ -20,14 +24,31 @@ impl SwiftHooks {
             self.shortcuts => [
                 include_str!("../../../keyboard/Shortcuts.swift"),
                 swift(self.menu_commands, include_str!("../../../system-bars/MenuCommands.swift"), ""),
+                swift(self.undo_button, include_str!("../../../keyboard/UndoButton.swift"), ""),
+                swift(self.pad_buttons, include_str!("../../../keyboard/PadKeys.swift"), ""),
+                swift(self.pad_buttons, include_str!("../../../keyboard/PadButtons.swift"), ""),
                 "private func shortcutBarItem(_ scene: Snapshot, _ id: UInt32) -> Bool { ",
                 swift(self.native_hints, "scene.row(id, .chromeitem) as ExactSceneChromeItem? != nil", "false"),
+                " }\nprivate func shortcutMenuOnly(_ scene: Snapshot, _ id: UInt32) -> Bool { ",
+                swift(self.selection_actions, "scene.isMenuOnly(id)", "false"),
                 " }\nextension ScreenController { fileprivate var shortcutWindow: UIWindow? { viewIfLoaded?.window",
-                swift(self.menu_commands && self.window_host, " ?? soleSession?.modals.presentedWindow", ""),
+                swift(covered, " ?? soleSession?.modals.presentedWindow", ""),
                 " } }\n@MainActor private func shortcutEditor(_ host: SessionView) -> UITextInput? { ",
-                swift(self.field, swift(self.menu_commands && self.window_host,
+                swift(self.field, swift(covered,
                     "KeyboardHost.firstResponder(in: host.window ?? host.modals.presentedWindow ?? host) as? UITextInput",
                     "KeyboardHost.firstResponder(in: host.window ?? host) as? UITextInput"), "nil"),
+                " }\n"
+            ];
+            self.icon_rows || self.icon_items => [include_str!("../../../quick-actions/Launch.swift")];
+            self.icon_items && !self.icon_rows => ["@MainActor private func holdIconRow(_: ScreenController, _: UIApplicationShortcutItem) {}\n@MainActor private func pressIconRow(_: ScreenController, _: UIApplicationShortcutItem) -> Bool { false }\n"];
+            self.icon_rows => [
+                include_str!("../../../quick-actions/IconMenu.swift"),
+                "@MainActor private func iconRowSymbol(_ host: SessionView, _ scene: Snapshot, _ id: UInt32) -> String? { ",
+                swift(self.images, "(scene.row(id, .imagesource) as ExactSceneImageSource?)?.kind == 2 ? host.currentImageSource(scene, id) : nil", "nil"),
+                " }\n@MainActor private func iconRowLink(_ host: SessionView, _ scene: Snapshot, _ id: UInt32) -> String? { ",
+                swift(self.hrefs, "(scene.row(id, .href) as ExactSceneHref?)?.external == 0 ? scene.hrefValue(id) : nil", "nil"),
+                " }\n@MainActor private func iconRowPage(_ host: SessionView, _ id: UInt32) -> Bool { ",
+                swift(self.window_host, "host.entryByNode[id] != nil", "false"),
                 " }\n"
             ];
             self.uses_menu_interactions() => ["@MainActor func hasMenuInteraction(_ view: UIView) -> Bool { view.interactions.contains { $0 is UIContextMenuInteraction || $0 is UIEditMenuInteraction } }\n"]
@@ -123,6 +144,16 @@ impl SwiftHooks {
         out.when(self.vectors, "@MainActor @inline(__always) func isVectorViewHook(_ view: SessionView, _ child: UIView) -> Bool { child is SceneVectorView }\n");
         out.when(self.tier2_text, "@MainActor @inline(__always) func isGlyphTextHook(_ view: SessionView, _ child: UIView) -> Bool { child is GlyphTextView }\n");
         self.emit_media_hooks(out);
+        // These views have content that the scene does not describe.
+        let contained = [
+            (self.native_views, "child is SceneNativeViewContainer"),
+            (self.reader.is_some(), "isReader(child)"),
+        ];
+        let contained: Vec<_> = contained.iter().filter(|c| c.0).map(|c| c.1).collect();
+        if !contained.is_empty() {
+            let contained = contained.join(" || ");
+            let _ = writeln!(out, "@MainActor @inline(__always) func isNativeViewHook(_ view: SessionView, _ child: UIView) -> Bool {{ {contained} }}");
+        }
         swift_sources! { out;
             self.header_default => [include_str!("../../../confirmation/BarConfirmation.swift")]
                 else "@MainActor @inline(__always) func applyBarConfirmation(_ item: UIBarButtonItem, _ scene: Snapshot, _ id: UInt32) -> Bool { false }\n\
@@ -185,7 +216,9 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         );
         swift_sources! { out;
             self.typography && self.middle_ellipsis => ["@inline(__always) func cutsMiddle(_ overflow: UInt32) -> Bool { overflow == SceneKernelTextOverflow.exactmiddle.rawValue }\n"];
-            self.native_tab_bar => ["@MainActor @inline(__always) func syncTabBarHostHook(_ view: SessionView) { view.syncTabBarHost() }\n\
+            // The tab host puts the shown stack in its place after the layout of the stacks.
+            self.native_tab_bar => ["@MainActor @inline(__always) func syncTabBarHostHook(_ view: SessionView) {\n  view.syncTabBarHost()\n",
+                super::swift(self.page_grounds, "  view.updateViewportGround()\n", ""), "}\n\
                  @MainActor @inline(__always) func layoutTabBarHostHook(_ view: SessionView) { view.layoutTabBarHost() }\n\
                  @MainActor @inline(__always) func attachTabBarControllerHook(_ view: SessionView, _ owner: UIViewController) { view.attachTabBarController(to: owner) }\n\
                  @MainActor @inline(__always) func tabBarOwnsOutletHook(_ view: SessionView, _ outlet: UInt32) -> Bool { view.tabBarOwnsOutlet(outlet) }\n\
@@ -202,6 +235,12 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         if self.custom_fonts {
             out.when(self.text_styles, "@inline(__always) func resolveCustomMeasureFontHook(_ measurer: StyledTextMeasurer, _ family: UInt32, _ size: CGFloat, _ weight: UInt32, _ slant: UInt32) -> UIFont? { measurerCustomFontsHost(for: measurer).resolveUIFont(family: family, size: size, weight: weight, slant: slant) }\n");
             out.when(self.worker_engine, "@inline(__always) func resolveWorkerCustomFontHook(_ measurer: WorkerCoreTextMeasurer, _ family: UInt32, _ size: CGFloat, _ weight: UInt32, _ slant: UInt32) -> CTFont? { family >= 3 ? workerCustomFontsHost(for: measurer).resolveCTFont(family: family, size: size, weight: weight, slant: slant) : nil }\n");
+        }
+        swift_sources! { out;
+            self.face_options => [include_str!("../../../fonts/FaceOptions.swift")]
+                else include_str!("../../../fonts/FaceOptionsStub.swift");
+            self.symbol_variants => [include_str!("../../../image-pipeline/SymbolVariant.swift")]
+                else include_str!("../../../image-pipeline/SymbolVariantStub.swift");
         }
         out.when(
             self.font_lines && self.worker_engine && self.typography,
@@ -269,7 +308,11 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             self.app_http && !self.app_upload,
             crate::build::APP_UPLOAD_STUB,
         );
-        out.when(self.app_upload, "func uploadFiles() -> ExactAppFiles { ExactAppFiles(home: NSHomeDirectory(), mac: nil) }\n");
+        out.when(
+            self.app_http && !self.app_download,
+            crate::build::APP_DOWNLOAD_STUB,
+        );
+        out.when(self.app_upload || self.app_download, "func requestFiles() -> ExactAppFiles { ExactAppFiles(home: NSHomeDirectory(), mac: nil) }\n");
         out.when(self.ibex_carrier,
             "func installIbexCarrier(_ screen: ScreenController, _ view: SessionView) { IbexCarrierHost.attach(screen.prepareIbexCarrier() as? IbexCarrierHost, to: view) }\n\
              func closeIbexCarrierHost(_ view: SessionView) { IbexCarrierHost.detach(from: view) }\n",
@@ -386,6 +429,13 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         if self.images {
             self.emit_image_loader(out);
         }
+        if self.captured_clock {
+            out.push_str(if self.frame_timers {
+                include_str!("../../../swift/FrameWake.swift")
+            } else {
+                "struct FrameWake {\n  @inline(__always) func present(_: SessionView, _: UnsafeMutableRawPointer) {}\n  @inline(__always) func wakes(_: SessionView, _: WakeArm, leeway: Double) -> Bool { false }\n}\n"
+            });
+        }
         if self.clock {
             out.push_str("extension Wake {\n");
             let capture = self.captured_clock && self.captured_input_acceptance;
@@ -461,6 +511,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             crate::build::selected([
                 (self.accessibility, "resetRecycledPresentation(id, view)"),
                 (self.button_hints, "view.accessibilityHint = nil"),
+                (self.access_options, "clearAccessOptions(view)"),
                 (self.swipe_actions, "view.accessibilityCustomActions = nil"),
             ]),
         );
@@ -468,7 +519,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         writeln!(out, "  @inline(__always) func isPoolableView(_ vt: UIView.Type) -> Bool {{ vt == {label}.self || vt == PlatformBox.self || vt == PlatformControl.self }}").unwrap();
         methods! { out, "@inline(__always) ";
             self.colour_scopes, "canPoolLayer(_ layer: CALayer) -> Bool" =>
-                "guard let s = layer as? ScopedPaintLayer else { return false }; s.traitOwner = nil; return true",
+                "guard let s = layer as? ScopedPaintLayer else { return false }; s.traitOwner = nil; s.paintedTraits = nil; return true",
                 "type(of: layer) == CALayer.self";
             self.appearance, "detachRecycledLayer(_ id: UInt32) -> CALayer?" => "layers.removeValue(forKey: id)", "nil";
             self.appearance, "adoptRecycledLayer(_ id: UInt32, _ layer: CALayer)" => "layers[id] = layer";

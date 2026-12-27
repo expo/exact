@@ -612,7 +612,11 @@ fn completions_follow_the_unsaved_view_and_expression_scope() {
     assert!(heads.contains(&"button".into()) && heads.contains(&"Tile".into()));
     assert!(!heads.contains(&"Row".into()));
     assert_eq!(complete(&format!("{view}but|")), ["button"]);
-    assert_eq!(complete(&format!("{view}select:\n      |")), ["option"]);
+    assert_eq!(
+        complete(&format!("{view}select:\n      |")),
+        ["optgroup", "option"]
+    );
+    assert_eq!(complete(&format!("{view}video:\n      |")), ["source"]);
     let bare = complete(&format!("{view}button | "));
     assert!(bare.contains(&"press".into()) && !bare.contains(&"href".into()));
     assert_eq!(complete(&format!("{view}input type=\"em|\"")), ["email"]);
@@ -733,7 +737,7 @@ fn completions_reach_wrapped_nested_broken_and_unused_sources() {
     ] {
         assert_eq!(
             complete(&format!("{view}select:\n      {block}|")),
-            ["option"],
+            ["optgroup", "option"],
             "{block}"
         );
     }

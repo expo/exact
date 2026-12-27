@@ -1,6 +1,7 @@
 package exact.android
 
 import android.content.Context
+import android.graphics.Canvas
 import android.view.Choreographer
 import android.view.MotionEvent
 import android.view.View
@@ -52,6 +53,7 @@ internal object NativeViewOcclusionAndLifecycleTest {
         CanvasMotion(0, 0, touch, 0f, 0f, 1f, timing = null)
 
     fun runAll() {
+        testSizesReportedDuringAnUpdate()
         testTraversalAnchorsExposedFilteringAndChaining()
         testScrollableAncestorTouchActionRestrictions()
         testCancelTicketsDuringDecodeFailureReset()
@@ -73,6 +75,66 @@ internal object NativeViewOcclusionAndLifecycleTest {
         testHiddenBindingAccessibilityModeStaysHidden()
         testWheelReachesCanvasOnlyWhenViewLeavesIt()
         testCoveredViewReportsAndTakesNoInput()
+        testWindowOverlayKeepsWhatItCovers()
+    }
+
+    private fun testSizesReportedDuringAnUpdate() {
+        val ctx = Context().apply { resources.displayMetrics.density = 1f }
+        val root = FrameLayout(ctx)
+        val canvas = ExactCanvasView(ctx).apply { setSizeForTest(200, 200) }
+        root.addView(canvas)
+        val scene = SceneState().apply { roots = intArrayOf(1); nativeViewIds = hashSetOf(2, 3); revision = 1L }
+        addNode(scene, 1, w = 200f, h = 200f, children = intArrayOf(2, 3))
+        for (id in 2..3) addNode(scene, id, parentId = 1, kind = KIND_NATIVE_VIEW)
+        val events = ArrayList<ExactNativeEvents>()
+        val host = ExactNativeViewHost(
+            context = ctx, packageName = "dev.exact.test", rootLayout = root, scene = scene, canvasView = canvas,
+            onNativeEvent = { _, _, _, _, _ -> },
+            moduleFactory = {
+                object : ExactModule(it) {
+                    override val views = mapOf("tile" to ExactNativeFactory { _, _, sender ->
+                        events.add(sender)
+                        object : ExactNativeInstance(sender) {
+                            override val view = View(ctx)
+                            override fun setProps(props: Map<String, String>) {}
+                        }
+                    })
+                }
+            },
+            moduleContext = ExactModuleContext(ctx, postDelayedHook = { _, _ -> }, removeCallbacksHook = {}, postMainHook = { it() }),
+        )
+        val tiles = listOf(Triple(2, "tile", "{}"), Triple(3, "tile", "{}"))
+        host.applyTail(NativeViewHardeningTest.encodeExnvTail(true, tiles), deltaWhole = true)
+        host.sync(failClosed = true)
+        // Like the engine, which takes no size while an update is on its way to the screen, and starts one with each size.
+        var updating = false
+        val taken = ArrayList<Triple<Long, Int, Float>>()
+        host.shared.sizes = NativeSizes { _, revision, size ->
+            val takes = !updating && revision == scene.revision
+            if (takes) taken.add(Triple(revision, size.node, size.width))
+            updating = updating || takes
+            takes
+        }
+        host.observeNativeUpdates(retry = {}, measure = { report -> report(7L) })
+        fun shown(): List<Triple<Long, Int, Float>> {
+            taken.clear()
+            updating = false
+            scene.revision++
+            host.sendWaitingSizes(7L, scene.revision)
+            return taken.toList()
+        }
+        val (first, second) = events
+        first.intrinsicSize(50f, 20f)
+        second.intrinsicSize(60f, 20f)
+        requireEquals(listOf(Triple(1L, 2, 50f)), taken, "the size of the first of two views starts an update")
+        second.intrinsicSize(61f, 20f)
+        requireEquals(listOf(Triple(2L, 3, 61f)), shown(), "the last size of the second goes with the scene after it")
+        requireEquals(emptyList<Any>(), shown(), "and goes once")
+        updating = true
+        first.intrinsicSize(70f, 20f)
+        updating = false
+        first.intrinsicSize(80f, 20f)
+        requireEquals(emptyList<Any>(), shown(), "a size that the engine took replaces one that waits")
     }
 
     private fun testCoveredViewReportsAndTakesNoInput() {
@@ -122,6 +184,74 @@ internal object NativeViewOcclusionAndLifecycleTest {
         requireEquals(4, sentWith(0, 0).size, "a shown view sends everything")
         requireEquals(reports, sentWith(FLAG_COVERED, 0), "a covered view sends its reports")
         requireEquals(emptyList<Int>(), sentWith(FLAG_COVERED, FLAG_DISABLED), "a disabled view sends nothing")
+        host.onDestroy()
+    }
+
+    private fun testWindowOverlayKeepsWhatItCovers() {
+        val ctx = Context().apply { resources.displayMetrics.density = 1f }
+        val root = FrameLayout(ctx)
+        val canvas = ExactCanvasView(ctx).apply { setSizeForTest(100, 100) }
+        root.addView(canvas)
+        val scene = SceneState()
+        val page = addNode(scene, 1, children = intArrayOf(2, 3, 4)).apply { bgColor = -1 }
+        addNode(scene, 2, parentId = 1, flags = FLAG_SCROLLS, children = intArrayOf(5))
+        addNode(scene, 3, parentId = 1, kind = KIND_TEXT).text = "Welcome"
+        addNode(scene, 4, parentId = 1, kind = KIND_NATIVE_VIEW, opacity = 0.5f)
+        addNode(scene, 5, parentId = 2, kind = KIND_NATIVE_VIEW, h = 40f)
+        scene.roots = intArrayOf(1)
+        scene.nativeViewIds = hashSetOf(4, 5)
+        open class Clear(events: ExactNativeEvents) : ExactNativeInstance(events) {
+            override val view = View(ctx)
+            override fun setProps(props: Map<String, String>) {}
+        }
+        class Cover(events: ExactNativeEvents) : Clear(events), ExactNativeInstance.WindowOverlay
+        val host = ExactNativeViewHost(
+            context = ctx, packageName = "dev.exact.test", rootLayout = root, scene = scene, canvasView = canvas,
+            onNativeEvent = { _, _, _, _, _ -> },
+            moduleFactory = {
+                object : ExactModule(it) {
+                    override val views = mapOf(
+                        "plain" to ExactNativeFactory { _, _, events -> Clear(events) },
+                        "cover" to ExactNativeFactory { _, _, events -> Cover(events) },
+                    )
+                }
+            },
+            moduleContext = ExactModuleContext(ctx, postDelayedHook = { _, _ -> }, removeCallbacksHook = {}, postMainHook = { it() }),
+        )
+        fun update(vararg tags: Pair<Int, String>) {
+            val specs = tags.map { (id, tag) -> Triple(id, tag, "{}") }
+            host.applyTail(NativeViewHardeningTest.encodeExnvTail(true, specs), deltaWhole = true)
+            host.sync(failClosed = true)
+        }
+        // The same nodes change their views, so an order, a hole or a clip kept from the last update shows.
+        val cases = listOf("plain" to "plain", "plain" to "cover", "cover" to "cover", "cover" to "plain", "plain" to "cover")
+        for ((rowTag, topTag) in cases) {
+            val case = "$rowTag row, $topTag top"
+            val rowCovers = rowTag == "cover"
+            val covers = topTag == "cover"
+            update(5 to rowTag, 4 to topTag)
+            val (row, top) = (0 until root.childCount).map(root::getChildAt).filterIsInstance<NativeViewport>()
+            requireEquals(rowCovers, row.z > canvas.z, "$case: row above the canvas")
+            requireEquals(covers, top.z > canvas.z, "$case: top above the canvas")
+            if (rowCovers == covers) requireTrue(row.z < top.z) { "$case: the views keep the order of the page" }
+            requireEquals(0.5f, top.container.alpha * top.container.contentAlpha, "$case: opacity")
+            val under = listOf(5 to rowCovers, 4 to covers).filter { !it.second }.map { it.first }
+            val punch = canvas.nativeViewPunchClipOut!!
+            val own = listOf(5, 4).filter { punch(Canvas(), it, 1f, 100f, 100f) != ExactCanvasView.PUNCH_SKIP_HIDDEN }
+            requireEquals(under, own, "$case: holes of their own")
+            requireTrue(!row.inRow && !top.inRow) { "$case: a view is still cut away for the list that stretched before" }
+            val holes = ArrayList<Int>()
+            host.punchNativeViewDescendants(Canvas(), page, 100f, 100f, 1f, 100f, 0, { null }) { _, node, _, _ -> holes.add(node.id) }
+            requireEquals(under, holes, "$case: holes in a translucent page")
+            requireEquals(if (under.isEmpty()) 0 else 1, canvas.hardwareLayerAcquireCount, "$case: canvas layers for holes")
+            requireEquals(under.size == 2, canvas.edges.behind.any { it(2) }, "$case: the list keeps still when pulled")
+            val drawn = Canvas().also { top.container.draw(it) }.ops
+            requireEquals(!covers, drawn.any { it.op == "drawRect" && it.color == -1 }, "$case: the page's background again")
+            requireEquals(under.size == 2, drawn.any { it.isClear }, "$case: the row's hole in that background")
+            canvas.edges.recording = true
+            punch(Canvas(), 5, 1f, 100f, 40f)
+            canvas.edges.recording = false
+        }
         host.onDestroy()
     }
 
@@ -237,6 +367,20 @@ internal object NativeViewOcclusionAndLifecycleTest {
         root.sourceChildren = root.children
         root.children = intArrayOf(2, 3, 5, 6, 7, 4)
         requireEquals(anchors, neighbors(), "raising native view 4 preserves its TalkBack neighbors")
+
+        // The canvas lists a field with its own nodes, and a native view stands next to it.
+        s.nodes.getValue(3).kind = KIND_FIELD
+        val besideField = computeNativeViewTraversalNeighbors(s, setOf(4), setOf(2, 3, 7)).getValue(4)
+        requireEquals(NativeViewProjection.TraversalAnchor(afterVirtualId = 3, beforeVirtualId = 7), besideField, "after the field")
+        val canvas = ExactCanvasView(Context())
+        val field = View(Context())
+        val native = View(Context())
+        SharedNativeModuleState.ChildAccessibilityDelegate(
+            null, "app", canvas, { "" }, { "" }, { false }, { besideField }, { if (it == 3) field else null },
+        ).let { native.accessibilityDelegate = it }
+        val info = native.createAccessibilityNodeInfo()
+        requireTrue(info.traversalAfterView === field) { "the field's own view" }
+        requireTrue(info.traversalBeforeView === canvas && info.traversalBeforeVirtualId == 7) { "a node of the canvas" }
     }
 
     private fun testScrollableAncestorTouchActionRestrictions() {

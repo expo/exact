@@ -24,6 +24,8 @@ pub struct ReleaseOptions<'a> {
     pub notary_profile: Option<&'a str>,
     pub host_pack: Option<&'a Path>,
     pub export_host_pack: bool,
+    /// Compile in the app's own build folder, also for a product that goes to another one.
+    pub shares_caches: bool,
 }
 
 impl ReleaseOptions<'_> {
@@ -39,6 +41,9 @@ impl ReleaseOptions<'_> {
         let signed = if product.signed { "signed" } else { "unsigned" };
         let bundle = product.bundle.display();
         let mut summary = format!("build macos ({flavor}, {signed}): {bundle}");
+        if flavor != "release" {
+            summary.push_str("\nThis app carries features that it does not use. Measure and share an app built with --release.");
+        }
         result["bundle"] = json!(bundle.to_string());
         result["signed"] = json!(product.signed);
         result["plan_digest"] = json!(product.plan_digest);

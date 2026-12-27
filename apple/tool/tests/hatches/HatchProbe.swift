@@ -86,7 +86,7 @@ final class Snapshot {
   }
 
   func node(_ id: UInt32) -> ExactSceneNode? { nodes[id] }
-  func name(_ id: UInt32) -> String? { names[id] }
+  func name(_ id: UInt32) -> String { names[id] ?? "" }
   func role(_ id: UInt32) -> SceneRole { .none }
   func inert(_ id: UInt32) -> Bool { inertNodes.contains(id) }
   func children(_ id: UInt32) -> [UInt32] { childMap[id] ?? [] }
@@ -162,7 +162,9 @@ func stringBytes(_ body: (UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?) -
 }
 
 final class DialogHost {
+  func exposesLiveText(_: UInt32) -> Bool { false }
   var controllers: [UInt32: UIViewController] = [:]
+  func banners(over _: UInt32?) -> [UInt32] { [] }
   var moving = false
   func setTestIdentifier(_ node: UInt32, _ identifier: String?) {}
   func activate(_ node: UInt32, value: String) -> Bool { false }
@@ -171,11 +173,12 @@ final class DialogHost {
 /// No keyboard opens in this harness.
 func openKeyboardMinY(in host: UIView) -> CGFloat? { nil }
 
-@MainActor func drainHapticCommands(_ view: SessionView) { view.hapticDrains += 1 }
+@MainActor func drainLinkedCommands(_ view: SessionView) { view.hapticDrains += 1 }
 
 func groupedPaint(_: SessionView, _: UInt32) -> Bool { false }
 func presentsTransforms(_: SessionView) -> Bool { true }
 func setViewportAck(_: SessionView, _: ((CFRunLoopObserver?, CFRunLoopActivity) -> Void)?) {}
+func settleLeavingField(_: SessionView, through: UInt64, next: Bool) {}
 
 func loadBundledPlan() throws -> Data { Data() }
 func exact_session_plan_flags(_ bytes: UnsafePointer<UInt8>?, _ count: Int) -> UInt32 { 16 }
@@ -297,7 +300,6 @@ final class SessionView: UIView {
   func resetRecycledButton(_ view: UIView) {}
   func resetRecycledVector(_ id: UInt32, _ view: UIView) {}
   func resetRecycledInput(_ id: UInt32, _ view: UIView) {}
-  func resetPooledLayerScope(_ layer: CALayer) {}
 
   func refuse(_ message: String) {
     failure = UILabel()

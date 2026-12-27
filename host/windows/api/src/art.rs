@@ -116,7 +116,7 @@ impl Art {
                 });
             }
             for item in records {
-                match record::try_encode(&item.record) {
+                match item.encode() {
                     Ok(bytes) => {
                         art.vectors.insert(item.site, bytes);
                     }
@@ -129,7 +129,7 @@ impl Art {
         }
         let events = &[EventKind::Load, EventKind::Message, EventKind::Close];
         let web = Some(exact_core_link::reader::Web {
-            keeps: false,
+            allows: &[],
             moves: true,
         });
         match exact_core_link::reader::documents(plan, root, false, "Windows", events, web) {

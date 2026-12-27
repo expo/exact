@@ -216,7 +216,7 @@ export function session(): Promise<number> {
 }
 ```
 
-The sources of an actor share one request at a time. Join its promise or await it before starting another. Use `await fetch(url, {})` for a GET. The options also accept string headers and a text or binary body. The reply contains `status`, lowercase `headers` and the complete `body` as an `ArrayBuffer`. The client can answer other calls while it waits. Resetting navigation, closing the session or replacing the code cancels the request. Losing one caller leaves a shared refresh running. A cancelled write may already have reached the server.
+Together, the sources of an actor can have eight requests out. A ninth `fetch` throws until one of them ends. Each promise settles when its own reply comes, so a later request can finish first. Every body is in memory as a whole, and one that does not fit beside the others is rejected with a `RangeError`, so load large files one after another. Use `await fetch(url, {})` for a GET. The options also accept string headers and a text or binary body. The reply contains `status`, lowercase `headers` and the complete `body` as an `ArrayBuffer`. The client can answer other calls while it waits. Resetting navigation, closing the session or replacing the code cancels its requests. Losing one caller leaves a shared refresh running. A cancelled write may already have reached the server.
 
 The actor returns one answer per call. It has no sockets or timers. Save anything you need after a restart separately.
 
@@ -226,7 +226,7 @@ Every reset discards the client, even when returning home for another reason. Ca
 
 A reset fails outstanding actor calls. Ordinary calls still deliver their replies. Clear any private values already displayed by your app. Closing the session or replacing code on reload, update or rollback also discards the client. A thrown error fails one call. A timeout or memory limit ends the actor and fails all its pending calls.
 
-Run `exact check ios` or `exact check macos` first. For the unsigned device build, run `exact check ios --sdk device --unsigned`. Add `--release` to check release eligibility. [Test the client](testing.md#test-a-session-actor) with `exact test`, then exercise it in the built app. `exact open`, `exact verify`, shared development hosts, account and collection apps, Canvas products, web, Android and `render=build` refuse this declaration.
+Run `exact check ios` or `exact check macos` first. For the unsigned device build, run `exact check ios --sdk device --unsigned`. Add `--release` to check release eligibility. [Test the client](testing.md#test-a-session-actor) with `exact test`, then exercise it in the built app. `exact open`, `exact verify`, shared development hosts, account and collection apps, Canvas products, web, Android, Linux, Windows and `render=build` refuse this declaration.
 
 ## Keep a client for one iOS session
 
@@ -337,7 +337,7 @@ For a web-only cache, queue or image, enable `"modules": ["app-sources"]` in `ap
 
 ## Split code into files
 
-`app.ts` imports other files of the app by relative path, with named imports, such as `import { words } from "./text"`.
+`app.ts` imports other files of the app by relative path, with named imports, such as `import { words } from "./text"`. The path can also end in `.ts`, as in `"./text.ts"`, on every host.
 
 - To run on every host, import only `.ts` files inside the app folder with named imports.
 - The web refuses packages from `node_modules`, default exports, re-exports and `import()`. Native builds can bundle pure packages from `node_modules` and accept default exports and re-exports inside imported files.
@@ -345,7 +345,7 @@ For a web-only cache, queue or image, enable `"modules": ["app-sources"]` in `ap
 - Linux and Windows builds, and builds of an app with `dataActor`, never try the `browser` condition and refuse a package that writes a key it computes, as `table[key] = value` does in Zod 4. `exact test` builds an app with `dataActor` the same way. For other apps, such a package can run in `exact test` and still fail on Linux or Windows. To avoid the difference, copy the function you need into a file beside `app.ts`.
 - A file that `app.ts` imports only for its types, with `import type`, is checked but not published.
 - On the web, each file can be at most 256 KiB.
-- Native hosts refuse an export of `app.ts` that Contract does not call, other than `grants` (`contract-ts-exports`). Keep helpers in another file, as `words` is in `text.ts`.
+- Native hosts refuse an export of `app.ts` that Contract does not call, other than `grants` (`contract-ts-exports`). Keep helpers in another file, as `words` is in `text.ts`. An app that exports `pickFiles`, `saveFile` or `shareFiles` builds only for the web, so [run its tests in a browser](testing.md#run-a-file-in-a-browser).
 - `app.ts` can import operations and types from an app-owned `local/<slug>` module listed in `app.json` (on the web, iOS, macOS and Android).
 - `app.ts` can also import operations and types from a [standard package](../../@main/modules/PACKAGES.md#call-a-package-from-typescript) listed in `app.json`, such as `import { getCurrentPosition } from "@exact/location"`. Operations that need a press stay in Contract.
 
@@ -367,7 +367,8 @@ export async function addKey(key: string): Promise<number> {
 
 - `read` runs in any call of an export, and `write` and `remove` only in an action's `send`. A value is at most 64 KiB in UTF-8. A call that is not allowed fails with `CAP_DENIED`, whatever its value is.
 - A write fails with `ECHANGED` when another writer changed the item after this call last read or wrote it, and the item keeps the other writer's value.
-- The entry must be `app.ts`. For now only [`exact test`](testing.md#steps) and `exact verify` run the import; `exact open` and every host build refuse it.
+- The entry must be `app.ts`. [`exact test`](testing.md#steps), `exact verify` and [`exact build ios`](platforms/ios.md#build-the-app) run the import. An iOS app keeps each value in the Keychain on this device only. After a restart, each call fails with `SecretUnavailable` until the device is first unlocked. `app.json` must name the app with an `app.id`, because iOS keeps each value under it. `exact dev ios` runs the import only [from an Exact checkout](platforms/ios.md#link-the-whole-app-from-a-checkout). `exact open` and the other hosts refuse it, and so does an iOS build of an app with an [account collection](sign-in.md#keep-records-per-account).
+- An iOS build does not apply presence policies yet, so `exact check ios` and `exact build ios` refuse a grant with one, such as `secret.keep totp.entries user-presence`. Under `exact test`, a call on such a name fails with `PresenceRequired` before the store is read.
 - An answer, a console line or an error that holds a string the call read or wrote fails instead, and the failure names the secret but not the value. In development the failure also says where the string lies in the value, as `[0].key`, with `*` for an object key of 8 or more characters. The console lines of a call that fails are dropped.
 
 Keep what the screen shows outside the secret. An authenticator app keeps issuer and account names in ordinary storage and only the keys in `totp.entries`, because an answer that held a name from the secret is refused.
@@ -384,7 +385,7 @@ The web and ibex give `app.ts` different sets of globals. This table lists what 
 | `Intl` | Yes | No |
 | `Date.now()`, `new Date()` | With the `clock` grant | With the `clock` grant |
 | `Date.parse()`, `Date.UTC()` | Yes | Yes |
-| `crypto.randomUUID()` | With `crypto.random` in a secure context | With `crypto.random` |
+| `crypto.randomUUID()` | With `crypto.random`, on a page from HTTPS or `localhost` | With `crypto.random` |
 | `crypto.getRandomValues()`, `crypto.subtle.digest()` | No | With the `crypto.random` grant |
 | `Math.random()` | No | No |
 | `fetch` and `setTimeout` | No | No |
@@ -392,7 +393,7 @@ The web and ibex give `app.ts` different sets of globals. This table lists what 
 
 The web refuses each "No" when it builds the app, with `web.static-required`. The native build refuses `Math.random()`, `setTimeout`, and `Date` and `crypto` without their grants, with `contract-ts-admission`, and `window`, `document`, `navigator` and `self` as forbidden globals. ibex has no global `fetch` or `Intl`. In an ordinary app a call that uses either fails. If the app declares `dataActor`, the build rejects global `fetch`. Use the [granted import](#share-typescript-state-across-calls) inside the actor.
 
-For HTTP reads, use a Contract source with a `url`. In `exact dev ios`, a standalone iOS or macOS app without a collection, or an Android, Linux or Windows app, you can use `import { fetch } from "exact:http"` for a mutation. On Linux the app cannot also have a collection, an account, a document store or `@exact/` packages, and it needs [a presenter with an HTTP client](platforms/linux.md#install-the-tools). In an app with `dataActor`, the [session actor](#share-typescript-state-across-calls) can also use it to answer a resource. In `exact test`, [the test answers the request](testing.md#answer-a-request-from-typescript).
+For HTTP reads, use a Contract source with a `url`. In `exact dev ios`, a standalone iOS or macOS app without a collection, or an Android, Linux or Windows app, you can use `import { fetch } from "exact:http"` for a mutation. On Linux the app cannot also have a collection, an account, a document store, `@exact/` packages or a Contract HTTP source, and it needs [a presenter with an HTTP client](platforms/linux.md#install-the-tools). In an app with `dataActor`, the [session actor](#share-typescript-state-across-calls) can also use it to answer a resource. In `exact test`, [the test answers the request](testing.md#answer-a-request-from-typescript).
 
 `exact:http` and [`exact:secrets`](#keep-a-secret) are the only `exact:` imports that `app.ts` can use. The build refuses every other one, including `exact:env`, `exact:fs` and `exact:mod/*`, with `Cannot find module`.
 
@@ -404,7 +405,7 @@ For HTTP reads, use a Contract source with a `url`. In `exact dev ios`, a standa
 | Show an empty state | [`use EmptyState from "exact:content"`](controls.md#content-helpers) in a Contract file |
 | Animate a loading indicator | [Contract keyframes](motion.md#play-a-sequence-with-keyframes). No host plays the shared clock from `exact:motion` yet. |
 
-The `fetch` URL must match a `net.fetch` grant in `app.ts`. Module initialization cannot send requests. In development builds, the sources that `dataActor` names can send one on any one-shot call. Any other function can send one only for a non-durable mutation that a Contract action issued with `send`. A resource read cannot, even when it calls the same function as the mutation.
+The `fetch` URL must match a `net.fetch` grant in `app.ts`. Module initialization cannot send requests. In standalone iOS and macOS development builds, the sources that `dataActor` names can send one on any one-shot call. Any other function can send one only for a non-durable mutation that a Contract action issued with `send`. A resource read cannot, even when it calls the same function as the mutation.
 
 Use `fetch(url, method?, body?)` to send text and read the response as text. To set headers, send bytes or read the status, pass an options object. An app with `dataActor` has only the options form, and every function in its `app.ts` must `await` the result.
 
@@ -428,19 +429,53 @@ The app worker checks the original URL and every redirect before connecting. Gra
 
 A 301 or 302 redirect changes POST to GET. A 303 changes every method to GET, including HEAD. When the method changes to GET, the worker drops the body. A 307 or 308 keeps the method and body. The grant for the destination must allow the resulting method.
 
-Use HTTPS. The host accepts the certificates that the system trusts, and iOS and macOS also apply App Transport Security. Only a granted loopback address can use plain HTTP, and only when the platform allows it. An app built with `exact build android` cannot. For local HTTPS on macOS, grant and use a loopback IP with a matching certificate. The worker refuses `https://localhost` there because the system can bypass the selected address.
+Use HTTPS. The host accepts the certificates that the system trusts, and iOS and macOS also apply App Transport Security. Plain HTTP reaches only a granted loopback address or a [device on the local network](#talk-to-a-device-on-the-local-network). For local HTTPS on macOS, grant and use a loopback IP with a matching certificate. The worker refuses `https://localhost` there because the system can bypass the selected address.
 
 The request headers you supply and the body must fit together in the VM's remaining heap budget. The response has one limit for the status, headers and body together. The worker counts three bytes for the status code and the UTF-8 bytes of every header name and value in the response, including `Location`. Only the remaining bytes can go to the body. The worker cancels the transfer if it exceeds the available heap or the grant’s response limit. Replacing the mutation or closing the session cancels its pending request.
 
 Exact opens at most one upstream connection per admitted hop. Each allowed redirect starts a new hop. If the connection is lost or times out, Exact never reconnects or resends the request. The app receives the error.
 
-Time spent waiting for `fetch` counts toward the TypeScript call’s default two-second deadline. The deadline does not interrupt the request. On Android, Linux and Windows, the request itself fails if no byte moves for 60 seconds, or if the server takes no connection for 30 seconds on Android and five on the others. When control returns to JavaScript, the call can fail with `[js:timeout]` even if the server completed the write.
+Time spent waiting for `fetch` does not count toward the TypeScript call’s default two-second limit. If your code runs too long after the reply arrives, the call can still fail with `[js:timeout]` even though the server completed the write.
+
+Each hop of the request has limits of its own, which depend on the host:
+
+- On iOS and macOS, it fails if no data arrives for 30 seconds, or after 35 seconds in total. A request that [sends an app file](#send-an-app-file) drops the 35-second limit and fails when no byte has moved for 60 seconds.
+- On Linux and Windows, it fails if connecting takes longer than five seconds, or if no byte moves for 60 seconds.
+- On Android, it fails if connecting takes longer than 30 seconds, or if no byte moves for 60 seconds.
 
 Android, Linux and Windows send HTTP/1.1. On iOS and macOS, with HTTP/2, the system may send the request again on the same connection when the server reports `REFUSED_STREAM`. A conforming server has not processed the first copy. Request bytes can therefore cross the wire twice on one connection. After receiving `GOAWAY`, the system cannot open another stream on that connection. A retry would require a new connection, which Exact does not open. See [RFC 9113 §8.7](https://www.rfc-editor.org/rfc/rfc9113.html#section-8.7) and [§6.8](https://www.rfc-editor.org/rfc/rfc9113.html#section-6.8).
 
 Exact does not guarantee exactly-once execution. After a lost reply, the app cannot know whether the server acted.
 
 Check what the server applied and reconcile your app’s state before retrying. For a two-step upload, make sure you can find or abandon a session the first request may have created, even if its reply never arrives.
+
+### Talk to a device on the local network
+
+Speakers, lamps and sensors at home often speak plain HTTP. Grant `net.fetch local-network` to reach them on iOS, macOS, Android, Linux and Windows. On iOS, macOS and Android, [`nearbyServices`](../../@main/modules/PACKAGES.md#exactlocal-network) finds the address and the port.
+
+```ts
+import { fetch } from "exact:http";
+
+export const grants = "net.fetch local-network";
+
+export function setVolume(host: string, port: number, volume: number): string {
+  const reply = fetch(`http://${host}:${port}/volume`, { method: "PUT", body: String(volume) });
+  if (reply.status !== 200) throw new Error(`The speaker answered ${reply.status}`);
+  return new TextDecoder().decode(new Uint8Array(reply.body));
+}
+```
+
+To allow a single device with a fixed address, grant its origin instead, such as `net.fetch http://[fd00::7]:1400`.
+
+- The URL needs a private or link-local address, or a name that ends in `.local`, and the name must lead to such an address. Anything else fails with `Use HTTPS for …`.
+- A redirect from the device to anything outside the local network fails, and so does one from outside to a device in plain HTTP.
+- The request carries the headers that you write and general ones such as `User-Agent`, but no cookies and no saved password. Anyone on the same network can read it, so do not send a password or a token of your service.
+- Exact adds no setting that opens plain HTTP to pictures, web views or modules.
+- iOS and macOS ask the person before the first connection. The request can fail while they ask, for example with `No route to host`. It fails the same way when they refuse. Send it again after a press.
+- The question shows the reason that you write for `@exact/local-network`. An iOS app without that package writes it in `host.ios.localNetworking`. That setting also opens plain HTTP to local hosts for the rest of the app, unless you set `host.ios.appTransportSecurity.allowsLocalNetworking` to `false`.
+- An Android update cannot add this grant to an app that was built without it. Build a new version of the app.
+
+On the web, a page from HTTPS cannot load plain HTTP, so it cannot talk to these devices.
 
 ### Send an app file
 
@@ -473,9 +508,35 @@ export function sendPart(url: string, path: string, start: number, end: number):
 
 While an ordinary function sends a file, the other functions in `app.ts` wait for it. Send a large file in parts of a few megabytes, each from its own `send`. Show progress by counting the finished parts, and send only the failed part again.
 
-In an app with `dataActor`, the other functions keep running. While `await fetch(…)` sends a file, `uploadProgress()` from `exact:http` returns `{ loaded, total }` in bytes of the part. Return it from another source of the actor, and refresh that resource from an [`every` task](contract.md#timers).
+In an app with `dataActor`, the other functions keep running. While `await fetch(…)` sends a file, `uploadProgress()` from `exact:http` returns `{ loaded, total }` in bytes of the part. When several files are on their way, it adds them up. Return it from another source of the actor, and refresh that resource from an [`every` task](contract.md#timers).
 
 `exact open` and `exact test` have no app files to send. On the web, slice the `File` in a page module.
+
+### Save a reply to an app file
+
+On iOS, macOS, Android, Linux and Windows, `exactBodyTo` writes the body of a reply to an app file as it arrives. The body never enters the function's memory, so a download can be larger than its 64 MiB.
+
+```ts
+import { fetch } from "exact:http";
+
+export const grants = `net.fetch https://media.example.com
+fs.write app:/data/videos`;
+
+export function save(url: string, path: string): number {
+  const reply = fetch(url, { exactBodyTo: path });
+  if (!reply.exactBodyTo) throw new Error(`The server answered ${reply.status}`);
+  return reply.exactBodyTo.bytes;
+}
+```
+
+- A path starts with `app:/data/`. `grants` needs an `fs.write` line that covers it, beside the `net.fetch` line for the URL. Exact makes the folders in the path.
+- A reply with a status from 200 to 299 replaces the file once its whole body has arrived. `reply.exactBodyTo` is then `{ path, bytes }`, and `reply.body` is empty.
+- Any other reply leaves the file as it was. `reply.exactBodyTo` is `undefined`, and `reply.body` holds the body.
+- If the connection is lost, the call throws and the file is as it was. A download runs only while the app runs, and Exact does not resume one. If the app ends in the middle, the next download into the same folder removes the part that arrived. On Windows that part stays, as `.exact-….partial`.
+- An ungranted path, a path outside `app:/data/` or a `HEAD` request throws and sends nothing.
+- The time limits are those of [an upload](#send-an-app-file), and other functions in `app.ts` wait in the same way.
+
+`exact open` and `exact test` refuse `exactBodyTo`. There, and on the web, read `body`.
 
 The native build admits one use of a forbidden global: a single property read directly behind a `typeof` test that the same name exists, joined by `&&` or `?`. Examples are `typeof navigator !== "undefined" ? navigator.userAgent : ""` and `typeof window === "object" && window.name`. The read can itself be under `typeof`, as in `typeof navigator !== "undefined" && typeof navigator.userAgent === "string"`. ibex defines none of these globals, so the read never runs and the expression gives its other value. Every other use is checked as before, including a call, a longer chain such as `navigator.userAgent.length`, a write, the reversed test `typeof navigator === "undefined" ? "" : navigator.userAgent`, and a read inside an `if` block. So is `typeof navigator.userAgent` with no test before it: unlike `typeof navigator`, it reads `navigator`, and the native build refuses it in app code.
 
@@ -490,17 +551,26 @@ export const grants = `clock
 crypto.random`;
 ```
 
+A build reads this value without running the file. It can come from strings, templates, `+`, a list joined in place such as `["clock", "crypto.random"].join("\n")`, and top-level `const` strings declared above it in `app.ts`. The build refuses a value that calls a function or comes from another file, and names the line.
+
+A `secret.keep` name needs a simpler value in two places:
+
+- A source in an iOS app with `auth` in `app.json` [uses the secret in a header](sign-in.md#use-another-secret-in-a-header).
+- A hostless test names the secret in `stored secret`, `expect stored secret` or `fail secret`.
+
+There, write all the grants in one plain string literal, such as `export const grants = "secret.keep device.key"`, or in one template without `${…}`. If you use `+`, `join` or a constant, or include a `clock` or `crypto.random` line, the compiler reports `app-auth-source-secret` for the header, and `exact test` refuses the test steps.
+
 Named sources receive no `Storage` object. Native builds and the hostless runner refuse `sqlite.open` in `grants`. For [data kept on the device](data.md), check which hosts support `persist` and `collection`. If your iOS app needs SQLite, [keep the connection on a Swift module](#keep-a-client-for-one-ios-session) and expose each transaction as one async operation.
 
 On the web, call the clock and UUID functions directly inside a function. The grants in `app.ts` apply to its imports too. Avoid generating IDs inside a resource that may refresh.
 
 The web also refuses state outside a function, including a top-level `let` or `var`, a top-level statement, and a top-level `const` whose value can change, unless it is wrapped in `Object.freeze`. A top-level `const` can use the ones declared above it in the same file, as in `const AREA = WIDTH * HEIGHT`. Write functions that use only their arguments and constants, so they behave the same on every host.
 
-ibex gives a call two seconds to run, with a [fresh deadline after a local operation](#keep-a-client-for-one-ios-session). Each runtime has 64 MiB of memory and 1 MiB of stack. ibex refuses `eval` and `Function`.
+ibex gives a call two seconds to run, with a [fresh deadline after a local operation](#keep-a-client-for-one-ios-session). Waiting for `fetch` from `exact:http` does not count. Each runtime has 64 MiB of memory and 1 MiB of stack. ibex refuses `eval` and `Function`.
 
 ## Check your code
 
-`exact check ios` and `exact check android` compile `app.ts` for named sources with the same compiler as a standalone build. If the compiler refuses a dynamic index such as `rows[i]`, use `rows.at(i)` for a nonnegative integer index. Negative indices count from the end with `.at()`. Plain `exact check` includes the iOS check when `app.json` declares `host.ios`.
+`exact check ios` and `exact check android` compile `app.ts` for named sources with the same compiler as a standalone build. The compiler accepts a key in brackets only if the code around it shows that the key is a number or a fixed name. A loop counter does, but a parameter does not, even with the type `number`. This also holds for typed arrays. Write `rows[+i]` instead of `rows[i]`, and `grid[+row * width + +column] = value` for a cell of a matrix. For a text key, use a `Map`. Plain `exact check` includes the iOS check when `app.json` declares `host.ios`.
 
 `exact check web`, `exact check macos`, `exact check linux` and `exact check windows` also compile `app.ts`. The preview check in `exact check --strict` validates the `grants` export and flags `sqlite.open` without compiling TypeScript.
 

@@ -264,6 +264,7 @@ class CanvasProbe : Instrumentation() {
         for (dark in listOf(false, true)) {
             controller.setSystemBarsAppearance(if (dark) both else 0, both)
             window.applySystemBarAppearance(dark)
+            if (attached) window.keepBarIcons { window.setAttributes(window.attributes) }
             val expected = if (attached) {
                 if (dark) status else navigation
             } else if (dark) 0 else both
@@ -1079,13 +1080,11 @@ private fun checkBoxClips(context: Context) {
         nodes[2] = SceneNode(2).apply {
             parentId = 1
             kind = KIND_TEXT
-            // The paragraph paints the inline button before clipping its children.
             width = 100f
             height = 100f
             clipEnabled = true
             clipW = width
             clipH = height
-            radiusTL = 50f
             fontSize = 9f
             children = intArrayOf(3)
         }
@@ -1109,10 +1108,10 @@ private fun checkBoxClips(context: Context) {
         check(changingAx.performAction(3, AccessibilityNodeInfo.ACTION_CLICK, null) == visible)
     }
     expectInline(true)
-    // A paint delta can reveal or hide a button without changing either box.
-    for (radius in listOf(50f, 0f)) {
+    // A paint delta can reveal or hide a button without changing a box. Its paragraph cuts it, as the outer box does.
+    for (id in 1..2) for (radius in listOf(50f, 0f)) {
         changing.enableAccessibilityTracking()
-        changing.paint(1, radius)
+        changing.paint(id, radius)
         check(changing.axTopologyChanged)
         changingView.onSceneUpdated()
         expectInline(radius == 0f)
@@ -1190,6 +1189,7 @@ private fun checkBoxClips(context: Context) {
 private fun checkSheetBars(context: Context) {
     val window = checkNotNull(android.app.Dialog(context).window)
     window.applyEdgeToEdge(Color.TRANSPARENT)
+    check(!window.isNavigationBarContrastEnforced)
     val backdrop = FrameLayout(context)
     val modern = Build.VERSION.SDK_INT >= 30
     val status = if (modern) WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS else View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR

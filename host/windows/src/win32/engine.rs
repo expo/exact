@@ -110,6 +110,7 @@ pub(super) fn engine<C: crate::Sources>(
             let publish = move |paused| transport::publish(handle, slot.as_deref(), paused);
             let playback = playback::Playback::start(
                 scope,
+                handle,
                 files,
                 C::MEDIA_TIME,
                 C::MEDIA_SEEK,
@@ -164,6 +165,8 @@ pub(super) fn engine<C: crate::Sources>(
         let mut input = targets.capture(Input::Tick);
         let mut pending = None;
         let mut minimized = false;
+        #[cfg(feature = "resident")]
+        let mut page = size;
         #[cfg(feature = "post-attention")]
         let mut minimized_at = 0;
         #[cfg(feature = "tray")]
@@ -209,6 +212,15 @@ pub(super) fn engine<C: crate::Sources>(
             if app.animation.is_none() {
                 input = display.sample(input, &mut pending, || rx.try_recv().ok())?;
             }
+            // `sample` can have taken a later size.
+            #[cfg(feature = "resident")]
+            {
+                match input.input {
+                    Input::Resize((w, h), _) if w != 0 && h != 0 => page = (w, h),
+                    _ => (),
+                }
+                display.host.follow_screen(targets.look.fills(page))?;
+            }
             #[cfg(feature = "text-drag")]
             let down = outgoing::receive(handle, &mut display, &mut input);
             #[cfg(feature = "copy-text")]
@@ -223,6 +235,10 @@ pub(super) fn engine<C: crate::Sources>(
             let requested = matches!(input.input, Input::Close);
             #[cfg(feature = "picker-result")]
             let accepts = input.picker_acceptance();
+            #[cfg(feature = "player")]
+            if let (Input::Expose, Some(player)) = (&input.input, &playback) {
+                player.expose();
+            }
             let running = if cfg!(feature = "quads") {
                 let animation = app.animation.as_mut().map(|a| (a, start.elapsed()));
                 display.composed_text(input, animation, &show)?
@@ -274,6 +290,10 @@ pub(super) fn engine<C: crate::Sources>(
             #[cfg(feature = "resident")]
             if let Some(show) = display.host.take_window() {
                 resident::ask(handle, show);
+            }
+            #[cfg(feature = "resident")]
+            if let Some(full) = display.host.take_screen() {
+                resident::fill(handle, full);
             }
             #[cfg(feature = "post-attention")]
             if let Some(slot) = &targets.attention {
@@ -332,13 +352,22 @@ pub(super) fn engine<C: crate::Sources>(
                 if tracks.next().is_some() {
                     return Err("Windows supports one active media element.".into());
                 }
-                let video = C::VIDEO
-                    && track.is_some_and(|t| {
-                        companion
-                            .nodes
-                            .get(&t.node)
-                            .is_some_and(|meta| meta.semantic_tag.as_deref() != Some("audio"))
-                    });
+                let video = track.map(|t| t.node).filter(|node| {
+                    let meta = companion.nodes.get(node);
+                    C::VIDEO && meta.is_some_and(|m| m.semantic_tag.as_deref() != Some("audio"))
+                });
+                let video = video.map(|node| {
+                    let room = display.box_size(node);
+                    let shown = display.host.presented().and_then(|p| p.video);
+                    let target = if room.0 == 0 || room.1 == 0 {
+                        playback::Target::Hidden
+                    } else {
+                        let grid =
+                            display::frame::Grid::new(display.host.size(), display.view.shown);
+                        playback::Target::for_video(shown.filter(|v| v.node == node), grid)
+                    };
+                    (room, target)
+                });
                 let timed = C::MEDIA_TIME || C::MEDIA_RATE;
                 let admission = targets.buttons.media().filter(|_| timed);
                 let pressed = display.host.pointer_pressed();
@@ -352,12 +381,19 @@ pub(super) fn engine<C: crate::Sources>(
                 let rate = track
                     .filter(|_| C::MEDIA_RATE)
                     .map(|t| companion.audio_rate.get(&t.node).copied().unwrap_or(1.));
-                if let (Some(track), Some(event)) = (
-                    track,
-                    player.update(track, volume, rate, video, minimized, admission, idle),
-                ) {
-                    display.host.audio_event(&track.clone(), event)?;
-                    pending.get_or_insert_with(|| targets.capture(Input::Tick));
+                let (event, clear) =
+                    player.update(track, volume, rate, video, minimized, admission, idle);
+                if let Some(track) = track.filter(|_| clear || event.is_some()).cloned() {
+                    if clear {
+                        display.host.forget_picture(&track.source);
+                    }
+                    let redraw = event.is_some() || display.host.stale();
+                    if let Some(event) = event {
+                        display.host.audio_event(&track, event)?;
+                    }
+                    if redraw {
+                        pending.get_or_insert_with(|| targets.capture(Input::Tick));
+                    }
                 }
             }
             let clock = start.elapsed();

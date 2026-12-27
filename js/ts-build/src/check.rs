@@ -44,7 +44,7 @@ pub fn types(
     let mut config = serde_json::json!({
         "compilerOptions": {
             "target": "ES2020", "module": "ESNext", "moduleResolution": "bundler", "strict": true,
-            "allowImportingTsExtensions": work.allow_ts_extensions,
+            "allowImportingTsExtensions": true,
             "noEmit": true, "skipLibCheck": true, "lib": [
                 "ES2020", "ES2021.String", "ES2022.Array", "ES2022.Object", "ES2022.String",
                 "ES2023.Array", "DOM"
@@ -215,7 +215,7 @@ fn diagnostic<'a>(
     error
 }
 
-fn export_position(source: &str, name: Option<&str>) -> (u32, u32) {
+pub(super) fn export_position(source: &str, name: Option<&str>) -> (u32, u32) {
     let arena = Allocator::default();
     let parsed = Parser::new(&arena, source, SourceType::ts()).parse();
     let offset = parsed
@@ -231,6 +231,14 @@ fn export_position(source: &str, name: Option<&str>) -> (u32, u32) {
         before.lines().count() as u32 + u32::from(before.is_empty() || before.ends_with('\n')),
         before.rsplit('\n').next().unwrap().len() as u32 + 1,
     )
+}
+
+/// Change the UTF-16 column of a source map to bytes, as every other location has it.
+pub(crate) fn column_in_bytes(at: &mut Location) {
+    let text = fs::read_to_string(&at.file).unwrap_or_default();
+    if let Some(row) = text.lines().nth(at.line.saturating_sub(1) as usize) {
+        at.col = byte_column(row, at.col);
+    }
 }
 
 fn byte_column(row: &str, utf16_column: u32) -> u32 {

@@ -95,8 +95,9 @@ struct StdlibEntry {
     /// The trailing parameters a call may omit, as the constant each
     /// defaults to (LLP 1088 D2), in JavaScript's spelling: for a `number`
     /// only `Number.MAX_VALUE`, an index past any end, since a plan's
-    /// number constants are finite; for a literal choice only `""`, which
-    /// no call can write (LLP 1116 D8: `formatNumber`'s currency code).
+    /// number constants are finite; for a literal choice one of the choices,
+    /// or `""`, which no call can write (LLP 1116 D8: `formatNumber`'s
+    /// currency code).
     #[serde(default)]
     optional: Vec<String>,
     /// Whether a call carries the format locale after its parameters, a
@@ -105,6 +106,8 @@ struct StdlibEntry {
     locale: bool,
     #[serde(default)]
     platform: bool,
+    #[serde(default)]
+    page: bool,
     returns: String,
 }
 
@@ -118,6 +121,7 @@ fn fixed_signature(f: &StdlibEntry) -> Option<(String, &'static str)> {
         "Router" => "(Record, router(plan)?)",
         "Entry" => "(Record, entry(plan)?)",
         "list<Entry>" => "(List, entry(plan)?)",
+        "list<Grapheme>" => "(List, grapheme(plan)?)",
         "list<number>" => "(List, Scalar(Number))",
         "list<string>" => "(List, Scalar(String))",
         "option<number>" => "(Optional, Scalar(Number))",
@@ -129,7 +133,7 @@ fn fixed_signature(f: &StdlibEntry) -> Option<(String, &'static str)> {
         .params
         .iter()
         .map(String::as_str)
-        .chain((f.locale || f.platform).then_some("string"));
+        .chain((f.locale || f.platform || f.page).then_some("string"));
     for param in params.rev() {
         let pattern = match param {
             "bool" => "(Bool, _)",
@@ -358,10 +362,10 @@ fn validate(schema: &Schema) {
                 i > base_len
                     && !matches!(
                         t.name.as_str(),
-                        "page_targets" | "time_zones" | "scalar_counts" | "date_styles" | "send_keys"
+                        "page_targets" | "time_zones" | "scalar_counts" | "date_styles" | "send_keys" | "dials"
                     )
             ),
-            "only list_maxima, page_targets, time_zones, scalar_counts, date_styles and send_keys extend the base decoder"
+            "only list_maxima, page_targets, time_zones, scalar_counts, date_styles, send_keys and dials extend the base decoder"
         );
         assert!(!t.component_frames_extension || t.component_extension);
         assert!(
@@ -485,6 +489,7 @@ fn validate(schema: &Schema) {
                             | "SharedFiles"
                             | "list<Router>"
                             | "list<Entry>"
+                            | "list<Grapheme>"
                             | "list<string>"
                             | "list<number>"
                             | "option<string>"
@@ -505,9 +510,9 @@ fn validate(schema: &Schema) {
                     .all(|(p, d)| match d.as_str() {
                         "Number.MAX_VALUE" => p == "number",
                         "\"\"" => p.starts_with('"'),
-                        _ => false,
+                        d => d.starts_with('"') && p.split(" | ").any(|choice| choice == d),
                     }),
-            "format: stdlib `{}` optional defaults must be trailing: `Number.MAX_VALUE` for a number, `\"\"` for a literal choice",
+            "format: stdlib `{}` optional defaults must be trailing: `Number.MAX_VALUE` for a number, `\"\"` or one of the choices for a literal choice",
             f.name
         );
     }
@@ -541,6 +546,7 @@ fn main() {
         dates,
         route_results,
         send_keys,
+        dials,
         ..
     } = product::selected(".");
     if flat {
@@ -608,6 +614,9 @@ fn main() {
     }
     if !send_keys {
         schema.tables.retain(|t| t.name != "send_keys");
+    }
+    if !dials {
+        schema.tables.retain(|t| t.name != "dials");
     }
     schema.opcodes.retain(|op| {
         op.format_extension
@@ -722,7 +731,7 @@ fn main() {
             let _ = writeln!(
                 w,
                 "    pub(crate) fn fixed_result(self, plan: &Plan, mut pop: impl FnMut() -> Option<crate::bytecode::stack::Operand>) -> Option<crate::bytecode::stack::Operand> {{
-        use crate::bytecode::stack::{{entry, router, Detail::{{Empty, Plain, Scalar}}}};
+        use crate::bytecode::stack::{{entry, grapheme, router, Detail::{{Empty, Plain, Scalar}}}};
         use TypeKind::{{Bool, List, Number, Option as Optional, Record, String}};
         match self {{"
             );
@@ -735,11 +744,11 @@ fn main() {
             let _ = writeln!(w, "            _ => None,\n        }}\n    }}");
             let _ = writeln!(
                 w,
-                "    /// The plan's argument count: the declared parameters, then the\n    /// format locale or platform when the compiler supplies one."
+                "    /// The plan's argument count: the declared parameters, then the\n    /// format locale, platform or page language when the compiler supplies one."
             );
             let _ = writeln!(
                 w,
-                "    pub fn arity(self) -> usize {{ self.params().len() + usize::from(self.localized() || self.platform()) }}"
+                "    pub fn arity(self) -> usize {{ self.params().len() + usize::from(self.localized() || self.platform() || self.paged()) }}"
             );
             for (method, argument, select) in [
                 (
@@ -748,6 +757,7 @@ fn main() {
                     (|f: &StdlibEntry| f.locale) as fn(&StdlibEntry) -> bool,
                 ),
                 ("platform", "platform", |f| f.platform),
+                ("paged", "page language", |f| f.page),
             ] {
                 let names: Vec<_> = schema
                     .stdlib
@@ -802,12 +812,12 @@ fn main() {
                 "    pub fn defaults(self) -> &'static [StdlibDefault] {{ match self {{"
             );
             for f in schema.stdlib.iter().filter(|f| !f.optional.is_empty()) {
-                let ds: Vec<&str> = f
+                let ds: Vec<String> = f
                     .optional
                     .iter()
                     .map(|d| match d.as_str() {
-                        "Number.MAX_VALUE" => "StdlibDefault::Number(f64::MAX)",
-                        _ => "StdlibDefault::Str(\"\")",
+                        "Number.MAX_VALUE" => "StdlibDefault::Number(f64::MAX)".into(),
+                        text => format!("StdlibDefault::Str({text})"),
                     })
                     .collect();
                 let _ = writeln!(
@@ -847,7 +857,7 @@ fn main() {
         if name == "Stdlib" {
             let _ = writeln!(
                 w,
-                "/// The constant a trailing optional parameter takes when a call omits it\n/// (LLP 1088 D2): a number, or the empty string no call can write for a\n/// literal choice (LLP 1116 D8).\n#[derive(Debug, Clone, Copy, PartialEq)]\npub enum StdlibDefault {{\n    /// A number constant.\n    Number(f64),\n    /// A string constant.\n    Str(&'static str),\n}}\n"
+                "/// The constant a trailing optional parameter takes when a call omits it\n/// (LLP 1088 D2): a number, or for a literal choice one of the choices or the\n/// empty string, which no call can write (LLP 1116 D8).\n#[derive(Debug, Clone, Copy, PartialEq)]\npub enum StdlibDefault {{\n    /// A number constant.\n    Number(f64),\n    /// A string constant.\n    Str(&'static str),\n}}\n"
             );
         }
     }

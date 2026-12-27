@@ -284,7 +284,62 @@ fn presents(source: &std::path::Path, text: &str) {
     assert!(!session.complete_local_call(ticket, None, 38));
 }
 
+/// The record that a press sends must match the one the generated Kotlin binding reads.
+#[test]
+fn clipboard_buttons_send_the_format_and_the_preview_flag() {
+    use exact_plan::Value;
+    let app = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/packages/clipboard/tests/sensitive/app.contract");
+    let plan = contract::compile_path_for_build(&app, Default::default(), Some("android"))
+        .unwrap()
+        .compiled
+        .0
+        .unwrap()
+        .0;
+    for (button, name, fields) in [
+        (
+            "total",
+            "writeHtml",
+            vec![
+                Value::NONE,
+                Value::str("<b>Total</b> 42<script>alert(1)</script>"),
+                Value::NONE,
+                Value::some(Value::str("Total 42")),
+            ],
+        ),
+        (
+            "code",
+            "writeText",
+            vec![
+                Value::NONE,
+                Value::some(Value::Bool(true)),
+                Value::str("Secret 314159"),
+            ],
+        ),
+    ] {
+        let mut session = Session::boot(
+            &plan.encode(),
+            77,
+            viewport(),
+            SafeAreaInsets::default(),
+            FixedMeasure,
+        )
+        .unwrap();
+        let mut mirror = Mirror::default();
+        mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+        let node = mirror.by_test_id(button).unwrap();
+        assert!(session.press(mirror.revision, node, mirror.nodes[&node].generation, 10));
+        super::wire::local_call(
+            &session.take_local_calls(),
+            "local/@exact/clipboard",
+            name,
+            Value::list(vec![Value::record(fields)]),
+        );
+    }
+}
+
 /// Kotlin answers with null for a call that failed, and with no bytes for one that it clears.
+/// A failure that has a code of its own reaches the app with it, and with what the module says about it.
 #[cfg(exact_android_open_url)]
 #[test]
 fn a_failed_call_reaches_the_app() {
@@ -297,33 +352,63 @@ fn a_failed_call_reaches_the_app() {
             session: i64,
             id: i64,
             reply: *const c_void,
+            failure: i32,
             now: i64,
         ) -> u8;
     }
+    // A `byte[]` is a `Vec` here. The table has the three JNI functions that read one.
+    extern "C" fn length(_env: *const c_void, array: &Vec<u8>) -> i32 {
+        array.len() as i32
+    }
+    extern "C" fn elements(_env: *const c_void, array: &Vec<u8>, _copied: *const u8) -> *const u8 {
+        array.as_ptr()
+    }
+    extern "C" fn release(_env: *const c_void, _array: &Vec<u8>, _data: *const u8, _mode: i32) {}
+    let mut functions = [null::<c_void>(); 193];
+    functions[171] = length as *const c_void;
+    functions[184] = elements as *const c_void;
+    functions[192] = release as *const c_void;
+    let table = functions.as_ptr();
+    let env = (&raw const table).cast::<c_void>();
     let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/native-calls-demo/app.contract");
     let greeting = r#"text (greeting ?? "Waiting")"#;
-    let problem = r#"text (match failure(greeting) { case some(f) => f.code, case none => "none" }) testId="problem""#;
+    let problem = r#"text (match failure(greeting) { case some(f) => `${f.code}: ${f.message}`, case none => "none" }) testId="problem""#;
     let text = std::fs::read_to_string(&source).unwrap();
     assert!(text.contains(greeting));
     let plan = contract::compile_path_source(&source, &text.replace(greeting, problem)).unwrap();
-    let inset = SafeAreaInsets::default();
-    let mut session = Session::boot(&plan.encode(), 77, viewport(), inset, FixedMeasure).unwrap();
-    let mut mirror = Mirror::default();
-    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
-    let open = mirror.by_test_id("open").unwrap();
-    assert!(session.press(mirror.revision, open, mirror.nodes[&open].generation, 10));
-    let frame = session.take_local_calls();
-    let ticket = i64::from_le_bytes(frame[4..12].try_into().unwrap());
-    let handle = &raw mut session as i64;
-    let none = null();
-    // SAFETY: the handle is a live session, and a null reply reads nothing from the environment.
-    let accepted =
-        unsafe { Java_exact_android_LocalCalls_complete(none, none, handle, ticket, none, 20) };
-    assert_eq!(accepted, 1);
-    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
-    let problem = mirror.by_test_id("problem").unwrap();
-    assert_eq!(mirror.nodes[&problem].text, "error");
+    let generic = "error: Android module operation failed";
+    for (failure, reply, shown) in [
+        (0, None, generic),
+        (1, None, "targetGone: View command target is gone"),
+        (2, None, "TooLarge: The call is too large for Android to pass on"),
+        (3, None, "PermissionDenied: The app has no permission for this call. The person can allow it in Settings"),
+        (4, Some("Unavailable Try the café later"), "Unavailable: Try the café later"),
+        (4, Some("Busy "), "Busy: Android module operation failed"),
+        (4, None, generic),
+    ] {
+        let inset = SafeAreaInsets::default();
+        let mut session =
+            Session::boot(&plan.encode(), 77, viewport(), inset, FixedMeasure).unwrap();
+        let mut mirror = Mirror::default();
+        mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+        let open = mirror.by_test_id("open").unwrap();
+        assert!(session.press(mirror.revision, open, mirror.nodes[&open].generation, 10));
+        let frame = session.take_local_calls();
+        let ticket = i64::from_le_bytes(frame[4..12].try_into().unwrap());
+        let handle = &raw mut session as i64;
+        let none = null();
+        let reply = reply.map(|text| text.as_bytes().to_vec());
+        let array = reply.as_ref().map_or(none, |bytes| (&raw const *bytes).cast());
+        // SAFETY: the handle is a live session, and `env` has the functions that read `array`.
+        let accepted = unsafe {
+            Java_exact_android_LocalCalls_complete(env, none, handle, ticket, array, failure, 20)
+        };
+        assert_eq!(accepted, 1);
+        mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+        let problem = mirror.by_test_id("problem").unwrap();
+        assert_eq!(mirror.nodes[&problem].text, shown);
+    }
 }
 
 #[cfg(feature = "app-modules")]
@@ -409,14 +494,16 @@ component App:
         Value::list(vec![]),
     );
     // The reader that opened the call leaves after the second sample. The other keeps the call.
-    for (sequence, value, press, shown) in [
-        (1, "heavy", "join", "heavy and heavy"),
-        (2, "light", "close", " and light"),
+    for (sequence, value, landed, press, shown) in [
+        (1, "heavy", "heavy and ", "join", "heavy and heavy"),
+        (2, "light", "light and light", "close", " and light"),
     ] {
         let bytes = Value::str(value).to_bytes();
         let verdict = session.publish_local_sample(ticket, sequence, &bytes, 10);
         assert_eq!(verdict, Some(Verdict::Accepted));
         mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+        let both = mirror.by_test_id("both").unwrap();
+        assert_eq!(mirror.nodes[&both].text, landed);
         let button = mirror.by_test_id(press).unwrap();
         let generation = mirror.nodes[&button].generation;
         assert!(session.press(mirror.revision, button, generation, 11));

@@ -15,7 +15,7 @@ pub use web_routes::{
     admit_external_paths, external_paths, separate_routes, shared_urls_refusal,
     WEB_OUTPUT_DIRECTORIES,
 };
-pub use widgets::{Configuration, Parameter, Widget};
+pub use widgets::{Configuration, EntityKind, Parameter, Widget};
 mod activities;
 mod channels;
 pub use activities::Activity;
@@ -118,6 +118,61 @@ pub struct ResolvedStream {
     pub idle: u64,
     /// Whether a dropped connection opens again.
     pub reconnect: bool,
+    /// Whether each line is a value, as the source's `Accept` header asks.
+    pub ndjson: bool,
+}
+
+/// The `Accept` header that makes a stream read a value from each line (LLP 1016.000 D10).
+const NDJSON: &str = "application/x-ndjson";
+
+impl ResolvedStream {
+    /// The media type that the request accepts and the answer must have.
+    pub fn media(&self) -> &'static str {
+        if self.ndjson {
+            NDJSON
+        } else {
+            "text/event-stream"
+        }
+    }
+}
+
+impl ResolvedStream {
+    /// Check the address of a WebSocket against `net.websocket` in the manifest's grants.
+    /// Only a development build opens `ws:`, and only on loopback.
+    pub fn check_socket(
+        &self,
+        plan: &exact_plan::Plan,
+        manifest: &serde_json::Value,
+        development: bool,
+    ) -> Result<(), String> {
+        let Some(url) = self.socket_url else {
+            return Ok(());
+        };
+        let name = plan.str(self.resource);
+        let url = url::Url::parse(plan.str(url)).map_err(|e| e.to_string())?;
+        let loopback = match url.host() {
+            Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+            Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+            host => host == Some(url::Host::Domain("localhost")),
+        };
+        if url.scheme() == "ws" && !(development && loopback) {
+            return Err(format!(
+                "{name} needs wss:// outside a loopback development build"
+            ));
+        }
+        let grants = manifest["grants"].as_array().into_iter().flatten();
+        let grants = (grants.filter_map(serde_json::Value::as_str))
+            .filter(|g| g.split_whitespace().next() == Some("net.websocket"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        if exact_data_seam::grants::admitting(&grants, None, url.as_str()).is_none() {
+            return Err(format!(
+                "Add `net.websocket {}` to grants in app.json for `{name}`",
+                url.origin().ascii_serialization()
+            ));
+        }
+        Ok(())
+    }
 }
 
 impl EventStream {
@@ -149,14 +204,17 @@ impl EventStream {
         let fetch = plan
             .fetch_named(plan.str(row.source))
             .ok_or_else(|| format!("{name} needs a declared source with a URL"))?;
-        if plan.str(fetch.method) != "GET"
-            || !plan.str(fetch.body).is_empty()
-            || plan
-                .fetch_parts(fetch.headers)
-                .any(|(n, _)| n.eq_ignore_ascii_case("accept"))
-        {
+        let origin = plan.str(fetch.origin);
+        let socket = origin.starts_with("wss://") || origin.starts_with("ws://");
+        let accept = (plan.fetch_parts(fetch.headers))
+            .find_map(|(n, value)| n.eq_ignore_ascii_case("accept").then_some(value));
+        let ndjson = accept.is_some_and(|value| value.trim().eq_ignore_ascii_case(NDJSON));
+        if plan.str(fetch.method) != "GET" || !plan.str(fetch.body).is_empty() {
+            return Err(format!("{name} needs a GET without a body"));
+        }
+        if accept.is_some() && (!ndjson || socket) {
             return Err(format!(
-                "{name} needs a GET without a body or an Accept override"
+                "Remove the Accept header from the source of {name} to read server-sent events, or set it to `{NDJSON}` over HTTP to read a JSON value from each line"
             ));
         }
         let callback = |name: &str| -> Result<ActionsId, String> {
@@ -181,16 +239,15 @@ impl EventStream {
         if !(100..=3600000).contains(&idle) {
             return Err(format!("{name} idle_ms must be between 100 and 3600000"));
         }
-        let origin = plan.str(fetch.origin);
         Ok(ResolvedStream {
             resource: row.name,
-            socket_url: (origin.starts_with("wss://") || origin.starts_with("ws://"))
-                .then_some(fetch.url),
+            socket_url: socket.then_some(fetch.url),
             on_event: callback(&self.on_event)?,
             on_open: self.on_open.as_deref().map(callback).transpose()?,
             on_end: self.on_end.as_deref().map(callback).transpose()?,
             idle,
             reconnect: self.reconnect,
+            ndjson,
         })
     }
 }
@@ -248,11 +305,15 @@ impl Manifest {
             Ok(m) => {
                 m.json.get("controls").is_some()
                     || !m.data_actor().is_empty()
-                    // The prebuilt iOS hosts link no sign-in, account collection, watch app or launch hook.
+                    // The prebuilt iOS hosts link no sign-in, account collection, widget, Live Activity, watch app or launch hook.
                     || (ios_development
                         && (m.frame_health_core()
                             || m.json.get("auth").is_some()
+                            || m.json.get("event_streams").is_some()
                             || m.json.get("watch").is_some()
+                            || m.json["widgets"].get(0).is_some()
+                            || m.json["live_activities"].get(0).is_some()
+                            || m.json.pointer("/host/ios/widgetBundle").is_some()
                             || m.runs_at_launch()))
                     || ((ios_development || matches!(host, "macos" | "linux" | "windows"))
                         && m.json.get("share_target").is_some())
@@ -286,7 +347,12 @@ impl Manifest {
 
     /// Whether a `canvas` can hold the app's own Rust, a game world or a surface.
     pub fn draws_in_rust(&self) -> bool {
-        ["worlds", "surfaces"].iter().any(|key| {
+        self.rust_drawing_keys().next().is_some()
+    }
+
+    /// Nonempty app.json tables that select a Rust renderer.
+    pub fn rust_drawing_keys(&self) -> impl Iterator<Item = &'static str> + '_ {
+        ["worlds", "surfaces"].into_iter().filter(|key| {
             let rows = self.json[*key].as_object();
             rows.is_some_and(|rows| !rows.is_empty())
         })
@@ -304,6 +370,46 @@ impl Manifest {
         Ok(())
     }
 
+    /// The declared streams as a native build gives them to its engine. One row for each:
+    /// the resource, `on_event`, `on_open`, `on_end`, `idle_ms`, `reconnect` and format
+    /// (`0` for SSE, `1` for NDJSON or `socket`). A missing action is `-`.
+    pub fn native_streams(
+        &self,
+        plan: &exact_plan::Plan,
+        standalone: bool,
+        development: bool,
+    ) -> Result<String, String> {
+        let Some(streams) = self.json["event_streams"].as_object() else {
+            return Ok(String::new());
+        };
+        if !standalone || self.draws_in_rust() || self.json.get("auth").is_some() {
+            return Err("event_streams needs a standalone app with no canvas, world, collection, sign-in or host pack. Remove those from this target, or read a separate source that answers once.".into());
+        }
+        let rows = streams.iter().map(|(name, options)| {
+            let stream = <EventStream as serde::Deserialize>::deserialize(options)
+                .map_err(|error| format!("event_streams.{name}: {error}"))?;
+            let bound = stream.resolve(plan, name)?;
+            bound.check_socket(plan, &self.json, development)?;
+            Ok(format!(
+                "{name} {} {} {} {} {} {}",
+                stream.on_event,
+                stream.on_open.as_deref().unwrap_or("-"),
+                stream.on_end.as_deref().unwrap_or("-"),
+                bound.idle,
+                u8::from(bound.reconnect),
+                if bound.socket_url.is_some() {
+                    "socket"
+                } else if bound.ndjson {
+                    "1"
+                } else {
+                    "0"
+                },
+            ))
+        });
+        rows.collect::<Result<Vec<_>, String>>()
+            .map(|rows| rows.join("\n"))
+    }
+
     /// App-owned packages linked ahead of use in the primary executable.
     pub fn linked_locals(&self) -> impl Iterator<Item = &str> {
         self.json["link"]
@@ -317,6 +423,7 @@ impl Manifest {
     pub(crate) fn check_sockets(
         &self,
         file: &contract_syntax::File,
+        host: Option<&str>,
         web: bool,
     ) -> Result<(), contract_lower::LowerError> {
         for source in &file.sources {
@@ -329,8 +436,20 @@ impl Manifest {
                 message,
                 span: source.span,
             };
-            if !web {
-                return Err(fail(format!("WebSocket source `{name}` requires the web publisher. Use a separate HTTP source on this target.")));
+            if !web && !matches!(host, Some("ios" | "macos" | "linux" | "windows")) {
+                return Err(fail(format!("WebSocket source `{name}` needs the web publisher or an iOS, macOS, Linux or Windows build. Use a separate HTTP source on this target.")));
+            }
+            // The browser's constructor takes a URL and subprotocols.
+            let mut headers = source.lines.iter().filter(|line| line.key == "header");
+            let refused = headers.find_map(|line| match line.words.first() {
+                Some(
+                    contract_syntax::SourceWord::Bare(field)
+                    | contract_syntax::SourceWord::Quoted(field),
+                ) if !field.eq_ignore_ascii_case("sec-websocket-protocol") => Some(field),
+                _ => None,
+            });
+            if let Some(field) = refused.filter(|_| host == Some("web")) {
+                return Err(fail(format!("A browser cannot set `{field}` on WebSocket source `{name}`. Use one Sec-WebSocket-Protocol token for a subprotocol or a single-use ticket in the URL for authentication.")));
             }
             let resources = file.components.iter().flat_map(|c| &c.resources);
             let one_shot = previews(file, name);
@@ -368,6 +487,16 @@ impl Manifest {
             }
         }
         Ok(())
+    }
+
+    /// The actions of the root component that app.json starts.
+    pub(crate) fn started_actions(&self) -> Vec<&str> {
+        let streams = self.json["event_streams"].as_object();
+        let streams = streams.into_iter().flat_map(|streams| streams.values());
+        streams
+            .flat_map(|stream| ["on_event", "on_open", "on_end"].map(|on| stream[on].as_str()))
+            .flatten()
+            .collect()
     }
 
     pub(crate) fn event_streams(
@@ -794,6 +923,7 @@ impl Manifest {
             ("/widgets", manifest.widgets().map(|_| ())),
             ("/live_activities", manifest.live_activities().map(|_| ())),
             ("/watch", manifest.watch().map(|_| ())),
+            ("/host/ios/mailClient", manifest.check_mail_client()),
         ] {
             if let Err(message) = result {
                 if !issues
@@ -814,6 +944,35 @@ impl Manifest {
             diagnostics,
             input.ok().flatten().unwrap_or_default(),
         )
+    }
+
+    /// The system opens the default mail app with `mailto` URLs, so it has to register the scheme.
+    fn check_mail_client(&self) -> Result<(), String> {
+        let ios = &self.json["host"]["ios"];
+        if ios["mailClient"] != true {
+            return Ok(());
+        }
+        let handlers = self.json["protocol_handlers"]
+            .as_array()
+            .into_iter()
+            .flatten();
+        let schemes = handlers
+            .filter(|handler| handler["distribution_only"] != true)
+            .map(|handler| &handler["protocol"]);
+        let registered = ios["urlSchemes"].as_array().into_iter().flatten();
+        let mailto = schemes
+            .chain(registered)
+            .filter_map(serde_json::Value::as_str)
+            .any(|scheme| scheme.eq_ignore_ascii_case("mailto"));
+        if !mailto {
+            return Err(
+                "host.ios.mailClient needs the mailto scheme in every build. \
+                 Remove distribution_only or add { \"protocol\": \"mailto\", \
+                 \"url\": \"/compose?to=%s\" } to protocol_handlers, with a route of your app."
+                    .into(),
+            );
+        }
+        Ok(())
     }
 
     /// Whether a generated manifest was resolved from another authored manifest.
@@ -1269,6 +1428,43 @@ mod windows_tests {
                 .painter("windows")
                 .unwrap_err()
                 .contains("host.windows.painter"));
+        }
+    }
+}
+
+#[cfg(test)]
+mod stream_tests {
+    use super::Manifest;
+
+    #[test]
+    fn only_a_development_build_streams_from_a_loopback_ws_address() {
+        for (origin, release) in [("wss://feed.example", true), ("ws://127.0.0.1", false)] {
+            let source = format!(
+                r#"source updates() -> string:
+  url "{origin}/updates"
+component App:
+  resource value = updates() as shape string?
+  action record:
+  view:
+    text "Hi"
+"#
+            );
+            let plan = crate::compile(&source).unwrap();
+            let manifest = Manifest {
+                json: serde_json::json!({
+                    "grants": [format!("net.websocket {origin}")],
+                    "event_streams": {"value": {"on_event": "record"}}
+                }),
+                id: "test.app".into(),
+                name: "Test".into(),
+                declared: true,
+            };
+            let rows = |development| manifest.native_streams(&plan, true, development);
+            assert_eq!(rows(true).unwrap(), "value record - - 60000 0 socket");
+            match rows(false) {
+                Ok(row) => assert!(release, "{row}"),
+                Err(why) => assert!(!release && why.contains("needs wss://"), "{why}"),
+            }
         }
     }
 }

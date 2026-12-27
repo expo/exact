@@ -1,4 +1,8 @@
 use super::*;
+#[cfg(exact_live_streams)]
+mod event_decoder;
+#[cfg(exact_live_streams)]
+pub(crate) mod events;
 #[cfg(not(exact_core_no_std))]
 pub mod stream;
 #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
@@ -25,6 +29,24 @@ impl Capability {
 
     pub fn info(&self) -> CapabilityInfo {
         self.info.clone()
+    }
+}
+
+/// The text of a committed clipboard command.
+pub(crate) fn clipboard_text<'a>(
+    plan: &exact_plan::Plan,
+    name: &str,
+    args: &'a [exact_plan::Value],
+) -> Option<&'a str> {
+    #[cfg(feature = "clipboard-order")]
+    let args = match args {
+        [text, exact_plan::Value::List(_)] => core::slice::from_ref(text),
+        args => args,
+    };
+    match (plan.module_named(name), args) {
+        (None, [value]) => value.as_str(),
+        (Some(_), [exact_plan::Value::Record(fields)]) if fields.len() == 1 => fields[0].as_str(),
+        _ => None,
     }
 }
 
@@ -86,6 +108,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let (verdict, writes) = self.land_reply(cap, Some(reply), None, false);
         self.record(Cause::Deliver(cap.record.ticket()), verdict, writes)
     }
+
+    /// Whether `body` gives the declared value to a request that is out. Nothing is kept of it.
+    #[cfg(feature = "ssr")]
+    pub fn reads_body(&self, cap: &Capability, body: &[u8]) -> bool {
+        let session = self.session.as_ref();
+        self.http_owner(cap).is_some() && session.is_some_and(|s| s.reads_http(cap.record, body))
+    }
+
     pub fn check_reply_admitted(&self, cap: &Capability) -> Result<(), Verdict> {
         #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
         let stream = if DATA { self.stream_state(cap) } else { None };
@@ -150,6 +180,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 forced: issued.work.forced,
                 cacheable: issued.work.cacheable,
             });
+            #[cfg(exact_live_streams)]
+            self.divert_stream(&mut out);
         }
         out
     }
@@ -163,7 +195,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let calls = self.take_module_calls(false).into_iter();
             return calls.map(|(call, ..)| call).collect();
         }
-        self.map_calls(|_, call, _| call)
+        self.map_calls(|_, call, _, _| call)
     }
     pub fn cancelled_work(&mut self) -> Vec<Ticket> {
         if !DATA {
@@ -175,6 +207,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .map_or_else(Vec::new, |s| s.take_cancelled());
         #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
         let cancelled = self.cancelled_streams(cancelled);
+        #[cfg(exact_live_streams)]
+        self.cancel_streams(&cancelled);
         if let Some(store) = self.kept.as_deref_mut() {
             for ticket in &cancelled {
                 store.conditional.remove(ticket);
@@ -270,7 +304,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 .update_host_facts(next.clone())
                 .map_err(|_| "host facts refused; check the observing resources")?;
             if changed {
-                self.view.status.changed(false);
+                self.publish_turn(false);
             }
         }
         self.host.facts = Some(Box::new(next));
@@ -351,7 +385,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let changed = if let Some(session) = self.session.as_mut() {
             let changed = session.set_window_page(page)?;
             if changed {
-                self.view.status.changed(false);
+                self.publish_turn(false);
             }
             changed
         } else {
@@ -397,18 +431,45 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let plan = &self.plan;
             let copy = |name: &str| exact_core_plan::clipboard_command(plan, name);
             for (name, args) in session.drain_matching_commands(copy) {
-                let text = match (plan.module_named(&name), args.as_slice()) {
-                    (None, [value]) => value.as_str(),
-                    (Some(_), [exact_plan::Value::Record(fields)]) if fields.len() == 1 => {
-                        fields[0].as_str()
-                    }
-                    _ => None,
-                };
-                if let Some(text) = text {
+                if let Some(text) = clipboard_text(plan, &name, &args) {
                     write(text);
                 }
             }
         }
+    }
+
+    /// Takes each committed clipboard text, with those of the released `calls` that its action
+    /// made before it. A call that waits for an earlier one is not among `calls` yet.
+    #[cfg(feature = "clipboard-order")]
+    pub fn take_ordered_clipboard_writes(
+        &mut self,
+        calls: &mut Vec<Call<Capability>>,
+    ) -> Vec<(Vec<Call<Capability>>, String)> {
+        let Some(session) = self.session.as_mut() else {
+            return Vec::new();
+        };
+        let plan = &self.plan;
+        let copy = |name: &str| exact_core_plan::clipboard_command(plan, name);
+        let writes = session.drain_matching_commands(copy).into_iter();
+        let ordered = writes.filter_map(|(name, args)| {
+            let text = clipboard_text(plan, &name, &args)?.to_owned();
+            let Some(exact_plan::Value::List(made)) = args.last() else {
+                return Some((Vec::new(), text));
+            };
+            let earlier = made.iter().filter_map(|call| {
+                let exact_plan::Value::Record(call) = call else {
+                    return None;
+                };
+                let at = calls.iter().position(|released| {
+                    let args = &mut exact_plan::bytes::Reader::new(&released.args);
+                    call[0].as_str() == Some(&released.source)
+                        && exact_plan::Value::decode(args).as_ref() == Ok(&call[1])
+                })?;
+                Some(calls.remove(at))
+            });
+            Some((earlier.collect(), text))
+        });
+        ordered.collect()
     }
 
     /// Whether an action has called `preventDefault()` since the last call.
@@ -439,6 +500,69 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// Drains queued `postMessage(text, target)` commands in FIFO order (`LLP 1221.000` D4.3).
     pub fn take_surface_messages(&mut self) -> Vec<crate::SurfaceMessage> {
         core::mem::take(&mut self.window.surface_messages)
+    }
+
+    /// The arguments that a mounted canvas passes its surface now: for each its name, its type
+    /// and its value, each a little-endian `u32` length and that many bytes.
+    #[cfg(not(exact_core_no_std))]
+    pub fn surface_args(&self, node: u32, generation: u32) -> Option<Vec<u8>> {
+        let session = self.session.as_ref()?;
+        let slot = session.shown_target(&self.view.numbers, node, generation)?;
+        let surfaces = self.plan.surfaces.iter();
+        let surfaces = surfaces.map(|s| self.plan.str(s.name).to_owned()).collect();
+        let shown = session.evaluate_canvas_surfaces(&[slot], &surfaces);
+        let (.., names, values) = shown.into_iter().find(|(canvas, ..)| *canvas == slot)?;
+        let mut out = Vec::new();
+        for (name, value) in names.iter().zip(&values) {
+            let number;
+            let (kind, value): (&str, &[u8]) = match value {
+                Value::Number(n) => {
+                    number = n.to_le_bytes();
+                    ("number", &number)
+                }
+                Value::Bool(_) => ("boolean", &[]),
+                Value::Option(_) => ("value that may be absent", &[]),
+                Value::List(_) => ("list", &[]),
+                Value::Record(_) => ("record", &[]),
+                value => match value.as_str() {
+                    Some(text) => ("string", text.as_bytes()),
+                    None => ("unit", &[]),
+                },
+            };
+            for field in [name.as_bytes(), kind.as_bytes(), value] {
+                out.extend((field.len() as u32).to_le_bytes());
+                out.extend(field);
+            }
+        }
+        Some(out)
+    }
+
+    /// The name that a mounted canvas gives its surface.
+    #[cfg(not(exact_core_no_std))]
+    pub fn surface_name(&self, node: u32, generation: u32) -> Option<&str> {
+        let session = self.session.as_ref()?;
+        let slot = session.shown_target(&self.view.numbers, node, generation)?;
+        let surface = self.plan.node(session.node_site(slot)?).surface?;
+        Some(self.plan.str(self.plan.surface(surface).name))
+    }
+
+    /// The directions of a scroll that `touch-action` leaves to the page when it starts on a
+    /// mounted canvas: 1 for left and right, plus 2 for up and down.
+    #[cfg(not(exact_core_no_std))]
+    pub fn surface_pans(&self, node: u32, generation: u32) -> Option<u32> {
+        let session = self.session.as_ref()?;
+        let slot = session.shown_target(&self.view.numbers, node, generation)?;
+        let bindings = self.plan.node(session.node_site(slot)?).bindings;
+        let action = bindings.iter().map(|id| self.plan.binding(id)).find(|b| {
+            b.kind == exact_plan::BindingKind::Style
+                && b.id == exact_core_plan::vocab::StyleId::TouchAction as u16
+        })?;
+        match exact_core_plan::literal_value(&self.plan, &action)?.as_str()? {
+            "auto" => Some(3),
+            "pan-x" => Some(1),
+            "pan-y" => Some(2),
+            _ => None,
+        }
     }
 
     /// Pops the oldest queued `postMessage(text, target)` command in FIFO order.
@@ -580,7 +704,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             Ok(slots) => {
                 windows.append(self.project_changes(&slots, false));
                 let mut writes = Vec::new();
-                self.append_writes(&slots, &mut writes);
+                #[cfg(not(exact_core_no_std))]
+                let held = exact_core::keyed::tree::REFRESHES && self.hold_writes(&slots);
+                #[cfg(exact_core_no_std)]
+                let held = false;
+                if !held {
+                    self.append_writes(&slots, &mut writes);
+                }
                 (Verdict::Accepted, writes)
             }
             Err(error) => {
@@ -612,6 +742,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             None
         };
         let cutoff = live_start.map_or(end, |sample| end.min(sample));
+        #[cfg(not(exact_core_no_std))]
+        let frame_ms = if live { self.log.frame_ms() } else { 0. };
+        #[cfg(exact_core_no_std)]
+        let frame_ms = 0.;
+        #[cfg(not(exact_core_no_std))]
+        self.meet_frame(armed.map(|(arm, _)| arm), cutoff, frame_ms);
         // A host presents once per batch. An authored test presents between firings.
         #[cfg(not(exact_core_no_std))]
         let mut refresh_frames = true;
@@ -670,6 +806,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                             live: live_start.map(|s| exact_engine_api::LiveClockStep {
                                 cutoff_ms: cutoff,
                                 samples: vec![s],
+                                frame_ms,
                             }),
                             arrival,
                         })),
@@ -713,7 +850,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 if let Some(session) = self.session.as_mut() {
                     clock_arm::advance_to(session, done);
                     for &(pos, due, at) in &live_fired {
-                        session.reschedule_live_due(due, at, done, cutoff);
+                        session.reschedule_live_due(due, at, done, cutoff, frame_ms);
                         if let Some(turn) = self.log.turns.get_mut(pos) {
                             if let Cause::ClockFired(firing) = &mut turn.cause {
                                 if let Some(live_info) = firing.live.as_mut() {
@@ -739,15 +876,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         step: ClockStep,
     ) -> Verdict {
         let live = firing.live.is_some();
-        let (cutoff, start_now, end_now) = match &firing.live {
+        let (cutoff, start_now, end_now, frame_ms) = match &firing.live {
             Some(info) => {
                 let [start, .., end] = info.samples.as_slice() else {
                     return Verdict::StaleGeneration;
                 };
-                (info.cutoff_ms, *start, *end)
+                (info.cutoff_ms, *start, *end, info.frame_ms)
             }
-            None => (firing.now_ms, firing.now_ms, firing.now_ms),
+            None => (firing.now_ms, firing.now_ms, firing.now_ms, 0.),
         };
+        self.meet_frame(Some(&firing.arm), cutoff, frame_ms);
         self.sync_geometry_frames();
         let session = self.session.as_mut().expect("open session");
         let scheduled = session.due_for_clock(live).filter(|(at, _)| *at <= cutoff);
@@ -764,7 +902,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let session = self.session.as_mut().unwrap();
             clock_arm::advance_to(session, end_now);
             if let Some((at, due)) = scheduled {
-                session.reschedule_live_due(due, at, end_now, cutoff);
+                session.reschedule_live_due(due, at, end_now, cutoff, frame_ms);
             }
         }
         let verdict = self.record_turn(
@@ -792,7 +930,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     /// `stream` is the state of a shared provider call, which no resource's ticket tells.
-    fn admit(&self, cap: &Capability, stream: Option<TicketState>) -> Result<(), Verdict> {
+    pub(crate) fn admit(
+        &self,
+        cap: &Capability,
+        stream: Option<TicketState>,
+    ) -> Result<(), Verdict> {
         if cap.info.session != self.view.scene.session() {
             return Err(Verdict::WrongSession);
         }
@@ -1000,6 +1142,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let asked_for_kept = resource
             .filter(|&i| http && kept::kept_declared(&self.plan, i))
             .and_then(|i| session.resource_asked(i).map(|a| (i, a.to_vec())));
+        let refused = asked_for_kept.is_some()
+            && matches!(&reply, Some(Reply::Response { status, .. }) if matches!(status, 401 | 403));
         let mut resolved_from_304 = None;
         let answer = match (http, reply) {
             (true, Some(Reply::Response { status, body, .. })) if (200..300).contains(&status) => {
@@ -1026,7 +1170,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                             (failure.http_reason)(&self.plan, row, &body)
                         });
                     let message = format!("{source}: HTTP {status} from {origin}");
-                    Err(WorkFailure::new("error", &message, &reason))
+                    let mut failure = WorkFailure::new("error", &message, &reason);
+                    failure.1 = refused;
+                    Err(failure)
                 }
             }
             (true, Some(Reply::Failed { kind, message })) => {
@@ -1116,6 +1262,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
         }
         let value = answer.as_ref().ok().cloned();
+        let landing = asked_for_kept
+            .as_ref()
+            .and_then(|_| session.decoded())
+            .cloned();
         let now = sampled_now.or_else(|| self.timing.clock.as_mut().map(|clock| clock()));
         let receipt = match if auto_land {
             session.deliver_answer_at(cap.record, answer, now)
@@ -1152,33 +1302,42 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         } else if http && committed.is_some() {
             session.heard(target, exact_core_plan::Heard::Answer(false, None));
         }
-        if let (Some(answer), Some((i, args))) = (committed, asked_for_kept) {
-            if forbids_keep {
+        if let Some((i, args)) = asked_for_kept {
+            if refused || forbids_keep && committed.is_some() {
                 // A no-store or Vary: * reply also scrubs any stale disk entry (LLP 1240.004 D2).
                 if let Some(store) = &mut self.kept {
+                    store.sizes.remove(&i);
                     store.dirty |= store.image.remove_resource(&self.plan, i);
                 }
-            } else if let Some(key) = resolved_from_304 {
+                if refused {
+                    session.drop_kept(i);
+                }
+            } else if let Some(key) = resolved_from_304.filter(|_| committed.is_some()) {
                 if let Some(store) = &mut self.kept {
                     store.dirty |= store
                         .image
                         .update_validators(&self.plan, i, key, &resp_headers);
                 }
-            } else {
+            } else if let Some(answer) = committed.filter(|_| session.keeps(cap.record)) {
                 let account = self
                     .kept
                     .as_ref()
                     .and_then(|s| s.image.account_key.as_deref());
                 if let Some(key) = kept::request_key_scoped(&self.plan, i, &args, account) {
-                    let (etag, modified) = kept::extract_validators(&resp_headers);
+                    let (etag, last_modified) = kept::extract_validators(&resp_headers);
+                    let entry = kept::KeptEntry {
+                        key,
+                        value: answer.clone(),
+                        etag,
+                        last_modified,
+                    };
                     let store = self.kept.get_or_insert_with(Default::default);
-                    store.dirty |= store.image.record_with_validators(
+                    store.dirty |= store.image.record_entry(
                         &self.plan,
                         i,
-                        key,
-                        answer.clone(),
-                        etag,
-                        modified,
+                        entry,
+                        &mut store.sizes,
+                        landing.as_ref(),
                     );
                 }
             }

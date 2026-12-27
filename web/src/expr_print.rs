@@ -543,6 +543,10 @@ fn counted_list_call(plan: &Plan, f: Stdlib, args: &[Entry], page: bool) -> Chec
         Concat => "$step(a.length+b.length);return a.concat(b)",
         Flat => "$step(a.length);for(const list of a)$step(list.length);return a.flat()",
         Split => "const parts=a.split(b,$left+1);$step(parts.length);return parts.map(p=>p.toWellFormed())",
+        Graphemes => {
+            Helper::Graphemes.require(plan);
+            "const parts=$segments(a);$step(parts.length);return parts"
+        }
         Slice => concat!(
             "if(typeof a==='string')return a.slice(b,c).toWellFormed();",
             "const index=n=>{n=Math.trunc(n)||0;return n<0?Math.max(a.length+n,0):Math.min(n,a.length)};",
@@ -563,7 +567,7 @@ fn counted_list_call(plan: &Plan, f: Stdlib, args: &[Entry], page: bool) -> Chec
         format!("((a,b,c)=>{{{body}}})({args})"),
         matches!(f, Sum | Includes | IndexOf),
     );
-    if page && matches!(f, Concat | Flat | Split) {
+    if page && matches!(f, Concat | Flat | Split | Graphemes) {
         value.js = format!("pageValue({})", value.js);
     }
     Ok(value)
@@ -630,11 +634,13 @@ pub(super) fn call(
         }
     }
     let text = |i: usize| args.get(i)?.value.as_ref()?.as_str();
-    use Stdlib::{At, Concat, ElementsFromPoint, First, Flat, Range, Slice, SortBy, Split};
+    use Stdlib::{
+        At, Concat, ElementsFromPoint, First, Flat, Graphemes, Range, Slice, SortBy, Split,
+    };
     let (disposition, helper) = call_form(f, |i| args[i].value.clone());
     let list = matches!(
         f,
-        Concat | Flat | Slice | Split | Range | SortBy | ElementsFromPoint
+        Concat | Flat | Slice | Split | Graphemes | Range | SortBy | ElementsFromPoint
     );
     let (style_type, empty) = match f {
         First | At => (args[0].selected_type(), false),

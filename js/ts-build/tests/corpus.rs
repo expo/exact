@@ -620,13 +620,50 @@ fn data_actor_requires_a_fetch_grant() {
             &Default::default(),
             actor,
         )
+        .map_err(String::from)
     };
     let actor = ["session".into()];
     let bytes = compile(source, &actor).unwrap();
     assert!(bytes.ends_with(b"net.fetch https://api.example.test"));
+    // `self` is a page's own origin. A native app has none, so the build leaves the line out.
+    let both = source.replace("net.fetch https", "net.fetch self\\nnet.fetch https");
+    assert_ne!(both, source);
+    let bytes = compile(&both, &actor).unwrap();
+    assert!(bytes.ends_with(b"net.fetch https://api.example.test"));
+    assert!(!bytes.windows(14).any(|part| part == b"net.fetch self"));
+    let types = r#"import type {fetch} from "exact:fetch"
+import {type Body} from "exact:fetch"
+import {} from "exact:fetch"
+type Result = Awaited<ReturnType<typeof fetch>>
+export async function session() { return 1 }"#;
+    compile(types, &[]).unwrap();
+    let stream = r#"import {fetch} from "exact:fetch"
+export const grants = "net.fetch https://api.example.test"
+export async function session() {
+    const { body } = await fetch("https://api.example.test/run")
+    const reader = body.getReader()
+    const part = await reader.read()
+    await reader.cancel()
+    return part.done ? 0 : part.value.length
+}"#;
+    let error = compile(stream, &[]).unwrap_err();
+    assert!(
+        error.contains("exact:fetch") && error.contains("dataActor"),
+        "{error}"
+    );
+    let bytes = compile(stream, &actor).unwrap();
+    assert!(bytes.ends_with(b"net.fetch https://api.example.test"));
+    let ungranted = stream.replace("net.fetch https://api.example.test", "");
+    assert!(compile(&ungranted, &actor)
+        .unwrap_err()
+        .contains("net.fetch"));
     let missing = compile(source, &["session".into(), "load".into()]).unwrap_err();
     assert!(missing.contains("app.ts to own `load`"), "{missing}");
-    for grant in ["", "net.fetch https://api.example.test/path"] {
+    for grant in [
+        "",
+        "net.fetch https://api.example.test/path",
+        "net.fetch self",
+    ] {
         let source = source.replace("net.fetch https://api.example.test", grant);
         for (actor, who) in [(&actor[..], "dataActor"), (&[], "app.ts")] {
             let message = compile(&source, actor).unwrap_err();

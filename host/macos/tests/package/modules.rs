@@ -167,6 +167,16 @@ component App:
 
 /// Build an app that owns one `dial` module, and report its probe after each script.
 fn probe_dial(module: &str, swift: &str, source: &str, scripts: &[&str]) -> Vec<serde_json::Value> {
+    probe_built_dial(false, module, swift, source, scripts)
+}
+
+fn probe_built_dial(
+    release: bool,
+    module: &str,
+    swift: &str,
+    source: &str,
+    scripts: &[&str],
+) -> Vec<serde_json::Value> {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path().join("app");
     let dial = app.join("modules/dial");
@@ -182,6 +192,8 @@ fn probe_dial(module: &str, swift: &str, source: &str, scripts: &[&str]) -> Vec<
     let host = build_app(
         &app,
         &MacosBuildOptions {
+            release,
+            unsigned: release,
             out_dir: Some(dir.path().join("out")),
             ..Default::default()
         },
@@ -250,6 +262,63 @@ component App:
     let texts = probe_texts(&probe[0]);
     assert!(texts.contains(&"Turned 90"), "{probe:?}");
     assert!(texts.contains(&"Version 2.4 (17)"), "{texts:?}");
+}
+
+#[test]
+#[ignore = "builds and launches a release and tabs onto a group around a native view"]
+fn tab_runs_the_focus_action_of_a_group_around_a_native_view() {
+    let probes = probe_built_dial(
+        true,
+        "module:\n  view dial-box:\n    event turned(degrees: number)\n",
+        r#"import AppKit
+import ExactAppModules
+
+final class DialModule: ExactModule {
+  override class var views: [String: ExactNativeFactory] {
+    [Dial.tag: Dial.factory { _, events in Dial(events: events) }]
+  }
+}
+
+final class Knob: NSView {
+  override var acceptsFirstResponder: Bool { true }
+  override var canBecomeKeyView: Bool { true }
+}
+
+final class Dial: LocalDial_DialBox {
+  private let knob = Knob()
+  override var view: ExactNativeView { knob }
+  override var keyView: NSView? { knob }
+}
+"#,
+        r#"use dial-box from "local/dial"
+component App:
+  state seen = ""
+  action enter:
+    seen = seen + "in "
+  action leave:
+    seen = seen + "out "
+  view:
+    column:
+      button "Last" testId="last"
+      column tabindex=0 focus=enter blur=leave aria-label="Results" testId="results":
+        dial-box testId="dial" width=40 height=40
+      if seen == "in ":
+        text "Entered" testId="entered"
+      if seen == "in out ":
+        text "Left" testId="left"
+      if seen == "in out in ":
+        text "Back" testId="back"
+"#,
+        &[
+            "focus:last;tab;wait-for:entered:3000",
+            "focus:last;tab;tab;wait-for:left:3000",
+            "focus:last;tab;focus:dial;focus:results;wait-for:back:3000",
+        ],
+    );
+    check_focus(&probes[0], "results", 3, &[]);
+    // The view inside is an element of its own, as on the web.
+    check_focus(&probes[1], "dial", 4, &[]);
+    check_focus(&probes[2], "results", 5, &[]);
 }
 
 #[test]
@@ -337,6 +406,115 @@ fn readers_of_one_stream_share_an_observation() {
         "Streams",
         &include_str!("StreamsWindow.swift").replace("STEPS", &steps),
         true,
+    );
+}
+
+#[test]
+#[ignore = "lays out native views beside a text in an AppKit window"]
+fn a_native_view_reports_its_size_and_first_baseline() {
+    let ws = workspace_root();
+    let app = tempfile::tempdir().unwrap();
+    let modules = app.path().join("modules/apple");
+    fs::create_dir_all(&modules).unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"dev.exact.size","name":"Size"},"modules":["measured-panel","split-word","busy-panel"]}"#,
+    )
+    .unwrap();
+    let fixture = ws.join("apple/tool/tests/appearance");
+    fs::copy(
+        fixture.join("NativeViewSize.swift"),
+        modules.join("Size.swift"),
+    )
+    .unwrap();
+    let source = fs::read_to_string(fixture.join("NativeViewSize.contract")).unwrap();
+    // A virtualized list moves the engine to its own thread.
+    let list = format!(
+        r#"{source}        list virtualized=true height=80 estimated-item-height=40:
+          for i in range(8) key=i:
+            text `row ${{i}}` height=40
+"#
+    );
+    for (source, out) in [(&source, "direct"), (&list, "worker")] {
+        fs::write(app.path().join("app.contract"), source).unwrap();
+        exercise_window(
+            app.path(),
+            &ws.join("target/macos-native-size").join(out),
+            "Size",
+            include_str!("SizeWindow.swift"),
+            false,
+        );
+    }
+}
+
+#[test]
+#[ignore = "shows system definitions over the words of an AppKit window"]
+fn a_definition_opens_at_the_baseline_of_its_word() {
+    let ws = workspace_root();
+    let page = ws.join("modules/packages/dictionary/tests/definitions");
+    let app = tempfile::tempdir().unwrap();
+    fs::copy(page.join("app.json"), app.path().join("app.json")).unwrap();
+    let source = &fs::read_to_string(page.join("app.contract")).unwrap();
+    // A virtualized list moves the engine to its own thread.
+    let rows = r#"        for row in ["far", "b", "c", "d", "e", "f", "g", "h"] key=row:
+          text (row == "far" ? "Far harbour" : row) id=row testId=row height=40"#;
+    let (head, rest) = source.split_once("        column:\n").unwrap();
+    let (_, tail) = rest.split_once("          box height=300").unwrap();
+    let list =
+        format!("{head}{rows}{tail}").replacen("scroll height", "list virtualized=true height", 1);
+    // Balanced lines are painted as glyphs.
+    let list = list.replace(
+        "line-height=\"26px\"",
+        "line-height=\"26px\" text-wrap=\"balance\"",
+    );
+    assert_eq!(list.matches("balance").count(), 2);
+    for (source, out) in [(source, "direct"), (&list, "worker")] {
+        fs::write(app.path().join("app.contract"), source).unwrap();
+        exercise_window(
+            app.path(),
+            &ws.join("target/macos-definitions").join(out),
+            "Definitions",
+            include_str!("DefinitionsWindow.swift"),
+            true,
+        );
+    }
+}
+
+#[test]
+#[ignore = "reads a named pasteboard from a menu command of an AppKit window"]
+fn a_menu_command_reads_what_another_app_copied() {
+    let ws = workspace_root();
+    let page = ws.join("modules/packages/clipboard/tests/paste");
+    let app = tempfile::tempdir().unwrap();
+    fs::copy(page.join("app.json"), app.path().join("app.json")).unwrap();
+    let source = fs::read_to_string(page.join("app.contract")).unwrap();
+    let button = "button \"Paste\" press=paste";
+    assert_eq!(source.matches(button).count(), 1);
+    let command = format!("{button} -exact-menu=\"file\" aria-keyshortcuts=\"Meta+Shift+V\"");
+    fs::write(
+        app.path().join("app.contract"),
+        source.replace(button, &command),
+    )
+    .unwrap();
+    exercise_window(
+        app.path(),
+        &ws.join("target/macos-pasteboard"),
+        "Pasteboard",
+        include_str!("PasteWindow.swift"),
+        false,
+    );
+}
+
+#[test]
+#[ignore = "asks the system about a named pasteboard from an AppKit window"]
+fn a_menu_offers_to_paste_only_an_address() {
+    let ws = workspace_root();
+    exercise_window(
+        &ws.join("modules/packages/clipboard/tests/article"),
+        &ws.join("target/macos-article"),
+        "Article",
+        include_str!("ArticleWindow.swift"),
+        false,
     );
 }
 

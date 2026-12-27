@@ -171,8 +171,9 @@ pub(super) fn host_fact_answer(
             for f in ty.fields.iter() {
                 let name = plan.str(plan.field(f).name);
                 let v = match name {
-                    "activities" => Value::list(Vec::new()),
+                    "activities" | "pushToStartActivities" => Value::list(Vec::new()),
                     "frequentPushesEnabled" | "linked" => Value::Bool(false),
+                    "pushToStartToken" => Value::NONE,
                     _ => return Err(missing(name)),
                 };
                 fields.push(v);
@@ -356,7 +357,11 @@ pub(super) fn resources_reading_clock(plan: &Plan, is_placeholder: &[bool]) -> V
         .enumerate()
         .map(|(index, row)| {
             if let Some(page) = plan.pagination(exact_plan::ResourcesId(index as u32)) {
-                return code_refs(plan, page.query_key_expr);
+                let gate = row.gate.iter().map(|id| plan.arg(id).expr);
+                return gate
+                    .chain([page.query_key_expr])
+                    .flat_map(|code| code_refs(plan, code))
+                    .collect();
             }
             row.args
                 .iter()

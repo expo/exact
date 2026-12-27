@@ -2,9 +2,9 @@
 
 use exact_fs::{
     open_data_file, resolve_sqlite, run, run_document, run_with_context, run_with_documents,
-    run_with_limits, AppDirectories, DocumentAccess, DocumentError, DocumentErrorKind,
-    DocumentLease, FsContext, FsError, FsOp, FsResult, FsRoots, LockTable, ResultLimits,
-    RESULT_LIMIT,
+    run_with_limits, stage_data_file, AppDirectories, DocumentAccess, DocumentError,
+    DocumentErrorKind, DocumentLease, FsContext, FsError, FsOp, FsResult, FsRoots, LockTable,
+    ResultLimits, RESULT_LIMIT,
 };
 use exact_grants::GrantSet;
 use std::fs::File;
@@ -101,6 +101,48 @@ fn seeded_a_data_file_is_a_regular_file_below_its_folder() {
         let moved = dir.path().join("moved");
         symlink(&folder, &moved).unwrap();
         assert!(open_data_file(&moved, "app:/data/clips/one").is_ok());
+    }
+}
+
+#[test]
+fn seeded_a_staged_data_file_replaces_its_target_only_when_published() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("app");
+    let stage = |name: &str| stage_data_file(&folder, name);
+    let clip = folder.join("clips/new/one");
+    // The folders above the file, and the app's own, are made on the way.
+    let mut staged = stage("app:/data/clips/new/one").unwrap();
+    staged.write_all(b"one").unwrap();
+    assert!(!clip.exists());
+    staged.publish().unwrap();
+    let mut dropped = stage("app:/data/clips/new/one").unwrap();
+    dropped.write_all(b"two").unwrap();
+    drop(dropped);
+    assert_eq!(std::fs::read(&clip).unwrap(), b"one");
+    assert_eq!(
+        std::fs::read_dir(clip.parent().unwrap()).unwrap().count(),
+        1
+    );
+    for name in [
+        "app:/data",
+        "app:/data/",
+        "app:/data/clips",
+        "app:/data/clips/new/one/two",
+        "app:/data/../secret",
+        "app:/data/a%2Fb",
+        "app:/cache/one",
+        "/one",
+    ] {
+        assert!(stage(name).is_err(), "{name}");
+    }
+    #[cfg(unix)]
+    {
+        let out = dir.path().join("out");
+        std::fs::create_dir(&out).unwrap();
+        std::os::unix::fs::symlink(&out, folder.join("link")).unwrap();
+        assert!(stage("app:/data/link/one").is_err());
+        assert!(stage("app:/data/link/new/one").is_err());
+        assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0);
     }
 }
 
@@ -564,6 +606,57 @@ fn windows_fs_sources_keep_cross_platform_contract() {
         clear_pos < sync_pos,
         "self.temp.clear() must precede self.parent.sync_all()"
     );
+}
+
+/// The system can end an app in the middle of a download.
+#[cfg(unix)]
+#[test]
+fn seeded_staging_removes_what_an_ended_process_left() {
+    const CHILD: &str = "EXACT_FS_ABANDONS_IN";
+    let name = "app:/data/clips/one";
+    if let Some(folder) = std::env::var_os(CHILD) {
+        let mut staged = stage_data_file(folder.as_ref(), name).unwrap();
+        staged.write_all(b"half").unwrap();
+        std::process::exit(9);
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let clips = dir.path().join("clips");
+    let abandon = || {
+        let ended = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "seeded_staging_removes_what_an_ended_process_left",
+            ])
+            .env(CHILD, dir.path())
+            .output()
+            .unwrap();
+        assert_eq!(ended.status.code(), Some(9), "{ended:?}");
+    };
+    let names = || {
+        let entries = std::fs::read_dir(&clips).unwrap();
+        let mut names: Vec<_> = entries.map(|e| e.unwrap().file_name()).collect();
+        names.sort();
+        names
+    };
+    abandon();
+    assert_eq!(names().len(), 1);
+    // An app can give its own files any name.
+    let own = [".exact-notes.partial", "mine.partial"];
+    for name in own {
+        std::fs::write(clips.join(name), b"kept").unwrap();
+    }
+    let mut first = stage_data_file(dir.path(), name).unwrap();
+    first.write_all(b"first").unwrap();
+    assert_eq!(names().len(), own.len() + 1);
+    abandon();
+    // A file that another writer still fills stays.
+    let mut second = stage_data_file(dir.path(), "app:/data/clips/two").unwrap();
+    second.write_all(b"second").unwrap();
+    assert_eq!(names().len(), own.len() + 2);
+    first.publish().unwrap();
+    second.publish().unwrap();
+    assert_eq!(names(), [own[0], own[1], "one", "two"]);
+    assert_eq!(std::fs::read(clips.join("one")).unwrap(), b"first");
 }
 
 #[cfg(unix)]

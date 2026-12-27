@@ -18,7 +18,7 @@ use crate::simple_inline::support::{
 use crate::simple_inline::{MAX_SIMPLE_COLS, MAX_SIMPLE_ITEMS};
 use crate::sizing::finalize_simple_tracks;
 use crate::style::ContentAlign;
-use crate::tracks::{unit, Breadth, SmallBuf, Track, ONE_FR};
+use crate::tracks::{track_reads_basis, unit, Breadth, SmallBuf, Track, ONE_FR};
 use exact_layout::*;
 
 const MAX_DIRTY: usize = 8;
@@ -259,7 +259,9 @@ fn verify_columns(
                 && cols[c].max == Breadth::Auto
         });
         if touches_auto {
-            if c1 - c0 != 1 {
+            // Columns wider than the grid are as wide as the least width of an item in each. The
+            // longest lines below do not show which item that is.
+            if c1 - c0 != 1 || settled_sum > i64::from(inner_x.raw()) {
                 return None;
             }
             let c = c0;
@@ -365,6 +367,25 @@ pub(super) fn try_patch_prev_grid(
     if is_dense && any_auto_col {
         return None;
     }
+    // A width that follows a height sizes the columns again once the rows are known. The rows then
+    // share what is left of the height that they had before (CSS Grid 2 §12.1), and an edit of one
+    // changes them all.
+    let columns_read_rows =
+        (any_auto_min_col || any_auto_col) && info.hints.intrinsic_depends_on_block != 0;
+    // In an automatic height, a row that is a percentage of it counts as `auto`, and flex factors
+    // that add up to less than 1 take a part (CSS Grid 2 §7.2.1, §12.7.1). The `auto` rows then
+    // stretch into the space that is left, and an edit of one changes them all.
+    let leaves_space = |row: &GridTrackSize| {
+        let largest = match row {
+            GridTrackSize::MinMax(pair) => &pair.1,
+            row => row,
+        };
+        matches!(largest, GridTrackSize::Fr(factor) if *factor < 1.) || track_reads_basis(row, calc)
+    };
+    let mut rows = s.grid.rows.iter().chain(&s.grid_container.auto_tracks[1]);
+    if geom.basis[1].is_none() && (columns_read_rows || rows.any(leaves_space)) {
+        return None;
+    }
     let [col_gap, row_gap] = geom.simple_gaps(s, calc)?;
 
     let norm = sp.normalize_for(info.deps, info.hints);
@@ -379,19 +400,18 @@ pub(super) fn try_patch_prev_grid(
             && f.scroll.is_none()
             && f.proof != HeightProof::Unproved
             && f.overflow == border_box(f.size);
-        (ok.then_some(f.key), f.size, f.baselines, f.proof)
+        (ok.then_some(f.key.0), f.size, f.baselines, f.proof)
     });
-    let (pf_sp, laid_out) = prev_ok?;
-    let pf_sp = ctx.arena.space(pf_sp);
+    let pf_sp = ctx.arena.space(prev_ok?);
     let mut relaxed_block_fixed = false;
     let mut required_fixed_h: Option<LayoutUnit> = None;
     if pf_sp != norm {
         // A flex column parent stores its Pass-2 grid fragment with
         // `fixed[1] = Some((natural_h, Definite(true)))`, then probes Pass 1 with
         // `fixed[1] = None` (or Pass 2 with the updated natural height).
-        let auto_block = s.size[1] == LengthValue::Auto
-            && s.min_size[1] == LengthValue::Auto
-            && s.max_size[1] == LengthValue::Auto
+        let auto_block = s.size[1].is_auto()
+            && s.min_size[1].is_auto()
+            && s.max_size[1].is_auto()
             && !s.gap[1].reads_basis(calc)
             && s.grid.rows.is_empty()
             && s.grid_container.auto_tracks[1].is_empty()
@@ -417,16 +437,11 @@ pub(super) fn try_patch_prev_grid(
 
     let mut dirty_buf = [0usize; MAX_DIRTY];
     let mut dirty_len = 0usize;
-    for (i, &ch) in kids.iter().enumerate() {
-        let (placed, _) = ctx.arena.prev_child_at(pf, i, ch)?;
-        if !cold.stands(ctx, ch, placed, laid_out) {
-            if dirty_len == MAX_DIRTY {
-                return None;
-            }
-            dirty_buf[dirty_len] = i;
-            dirty_len += 1;
-        }
-    }
+    cold.each_changed_child(ctx, pf, kids, |i| {
+        *dirty_buf.get_mut(dirty_len)? = i;
+        dirty_len += 1;
+        Some(())
+    })?;
     if dirty_len == 0 {
         return None;
     }

@@ -65,6 +65,8 @@ pub struct RegionLinks {
     pub descriptions: Option<&'static DescriptionMargins>,
     /// A plan whose regions are all conditional links no kept rows.
     pub kept: Option<crate::KeptLinks>,
+    /// A plan whose root has no list among other content links none.
+    pub beside: Option<crate::RootLists>,
 }
 
 /// The keyed forest also mounts static siblings between outer regions and their descendants.
@@ -194,6 +196,7 @@ fn classify_read<const LISTS: bool, const ROWS: u32>(
             Ok(None)
         }
         None if LISTS && crate::lists::owned_option(b) => Ok(None),
+        None if crate::support::noted(b) => Ok(None),
         None if const { ROWS & crate::CONTROLS != 0 }
             && !crate::visibility::declaration(b)
             && !crate::style_selection::outline_binding(b) =>
@@ -208,12 +211,46 @@ fn classify_read<const LISTS: bool, const ROWS: u32>(
 pub(super) const LIVE_OPTIONS: bool =
     cfg!(exact_live_options) || !cfg!(any(exact_core_product, target_os = "ios"));
 
-/// Selects whose options can change without replacing the control.
+/// Selects, and groups in them, whose options can change without replacing the control.
 pub fn select_mounts(p: &Plan) -> impl Iterator<Item = NodesId> + '_ {
     crate::mount_parents(p).filter(|&id| {
         crate::sites::form_control(p, &p.node(id))
             == Some(exact_core::layout_seam::LayoutKind::Select)
+            || option_group(p, &p.node(id))
     })
+}
+
+/// Headings over the options of a select's menu.
+pub fn option_groups(p: &Plan) -> impl Iterator<Item = NodesId> + '_ {
+    nodes(p, option_group)
+}
+
+/// Options whose text holds a title and the line under it.
+pub fn option_lines(p: &Plan) -> impl Iterator<Item = NodesId> + '_ {
+    nodes(p, |p, n| {
+        option(p, n)
+            && n.bindings
+                .iter()
+                .any(|id| p.binding(id).is_prop(crate::vocab::PropId::Rows))
+    })
+}
+
+fn nodes(
+    p: &Plan,
+    test: fn(&Plan, &exact_plan::NodesRow) -> bool,
+) -> impl Iterator<Item = NodesId> + '_ {
+    let rows = (0..).map(NodesId).zip(p.nodes.iter());
+    rows.filter(move |(_, n)| test(p, n)).map(|(id, _)| id)
+}
+
+fn option(p: &Plan, n: &exact_plan::NodesRow) -> bool {
+    n.node_type == crate::vocab::NodeType::Text as u8
+        && crate::sites::literal_text(p, n, crate::vocab::PropId::SemanticTag) == Some("option")
+}
+
+fn option_group(p: &Plan, n: &exact_plan::NodesRow) -> bool {
+    n.node_type == crate::vocab::NodeType::View as u8
+        && crate::sites::literal_text(p, n, crate::vocab::PropId::SemanticTag) == Some("optgroup")
 }
 
 pub(super) fn check_options(
@@ -222,18 +259,20 @@ pub(super) fn check_options(
     admission: &mut crate::Admission,
     site: &mut dyn FnMut(crate::AdmissionSite, &str),
 ) {
-    use crate::vocab::{NodeType, PropId};
-    let selects: alloc::collections::BTreeSet<_> = select_mounts(p).collect();
-    if selects.is_empty() {
-        return;
-    }
     let mut refuse = |id, key| {
         site(crate::AdmissionSite::Node(id), key);
         admission.count_str(key, 1, false);
     };
+    let selects: alloc::collections::BTreeSet<_> = select_mounts(p).collect();
+    if selects.is_empty() {
+        return;
+    }
     if !matches!(
         host.presenter(),
-        AdmissionHost::Portable | AdmissionHost::UIKit | AdmissionHost::AppKit
+        AdmissionHost::Portable
+            | AdmissionHost::UIKit
+            | AdmissionHost::AppKit
+            | AdmissionHost::AndroidCanvas
     ) {
         for id in selects {
             refuse(id, "select.options");
@@ -246,9 +285,7 @@ pub(super) fn check_options(
     crate::Mounts::<{ u32::MAX }>::new(p, &mut index).visit_child_sites(|child, parent, _| {
         if selects.contains(&parent) {
             let n = p.node(child);
-            if n.node_type != NodeType::Text as u8
-                || crate::sites::literal_text(p, &n, PropId::SemanticTag) != Some("option")
-            {
+            if !option(p, &n) && !option_group(p, &n) {
                 refuse(child, "select.child");
             }
         }
@@ -396,10 +433,17 @@ impl crate::RegionLinks {
         self
     }
 
+    /// Keep the rows of the root's lists that stand among other content.
+    pub const fn with_rows_beside(mut self) -> Self {
+        self.beside = Some(crate::links::ROOT_LISTS);
+        self
+    }
+
     /// Select the same regional features for admission and lowering.
     /// [`crate::tab_regions_with`] wraps the lowering to place panels.
     pub(crate) const fn with_rows<const ROWS: u32>(self) -> Self {
         Self {
+            beside: None,
             tree: crate::links::tree::<false, ROWS>(),
             shape: check::<false, ROWS>,
             lower: lower::<ROWS>,

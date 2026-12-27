@@ -1,6 +1,6 @@
 import UIKit
 
-// Linked for a canvas or box with `tabindex` and `keydown`. The key window delivers the first
+// Linked for a canvas or box with `tabindex` and a key handler. The key window delivers the first
 // press of a key. The surface takes the focus and repeats a held key.
 @MainActor
 protocol KeySurface: UIView {
@@ -26,8 +26,7 @@ final class SurfaceKeys: NSObject, UIGestureRecognizerDelegate {
 
   func update(_ session: SessionView, _ node: ExactSceneNode, enabled: Bool) {
     self.session = session
-    let takesKeys = SceneFlag.fieldKey | SceneFlag.focusable
-    self.enabled = enabled && node.flags & takesKeys == takesKeys
+    self.enabled = enabled && takesKeys(node)
     let opens = node.flags & SceneFlag.fieldEditable != 0
     defer { opensKeyboard = opens }
     guard let view, view.isFirstResponder else { return }
@@ -57,7 +56,9 @@ final class SurfaceKeys: NSObject, UIGestureRecognizerDelegate {
     guard enabled, let session, let view, let id = UInt32(exactly: view.tag),
       session.views[id] === view, let target = session.snapshot?.nativeTarget(id)
     else { return }
-    session.nativeInput(target, .key, value: "\(key)\n\nfalse\nfalse")
+    let record = "\(key)\n\nfalse\nfalse"
+    guard session.nativeInput(target, .key, value: record) else { return }
+    session.releaseKey(id, target.target.generation, record)
   }
 
   // UIKit repeats a key only for text that it inserts itself.
@@ -85,7 +86,8 @@ final class SurfaceKeys: NSObject, UIGestureRecognizerDelegate {
 
   private func repeatKey(_ key: UIKey) {
     guard enabled, let session, let view, view.isFirstResponder, view.window?.isKeyWindow == true,
-      let scene = session.snapshot, let id = UInt32(exactly: view.tag), session.views[id] === view
+      let scene = session.snapshot, let id = UInt32(exactly: view.tag), session.views[id] === view,
+      session.heldKeys[key.keyCode]?.node == id
     else { return release() }
     session.receiveKey(key, id, scene, composing: false)
   }
@@ -123,17 +125,23 @@ class KeyBox: PlatformBox, KeySurface {
   }
 }
 
-// Only a view can be the first responder. A plain box is a layer, or nothing.
-func keySurfaceView(_: SessionView, _ node: ExactSceneNode) -> Bool {
-  let takesKeys = SceneFlag.fieldKey | SceneFlag.focusable
-  return node.flags & takesKeys == takesKeys
+// An element that hears only a release has `keyCapture` alone.
+private func hearsKeys(_ node: ExactSceneNode) -> Bool {
+  node.flags & (SceneFlag.fieldKey | SceneFlag.keyCapture) != 0
 }
+
+private func takesKeys(_ node: ExactSceneNode) -> Bool {
+  hearsKeys(node) && node.flags & SceneFlag.focusable != 0
+}
+
+// Only a view can be the first responder. A plain box is a layer, or nothing.
+func keySurfaceView(_: SessionView, _ node: ExactSceneNode) -> Bool { takesKeys(node) }
 
 private func keyCanvasType(_: some Any) -> UIView.Type? { nil }
 
 @MainActor
 func keySurfaceType(_: SessionView, _ node: ExactSceneNode, _ type: UIView.Type) -> UIView.Type {
-  guard node.flags & SceneFlag.fieldKey != 0 else { return type }
+  guard hearsKeys(node) else { return type }
   if type == PlatformBox.self { return KeyBox.self }
   return node.kind == SceneKind.canvas.rawValue ? keyCanvasType(type) ?? type : type
 }

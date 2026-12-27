@@ -38,8 +38,9 @@ pub(in super::super) fn field(
         secure: u32::from(ty == "password"),
         editor_events: u32::from((is_textarea || Site::SELECTION) && site.selection_change)
             | (u32::from(site.composition_end) << 1)
-            | (u32::from(site.paste) << 2),
-        content_sizing: u32::from(is_textarea && site.content_sizing),
+            | (u32::from(site.paste) << 2)
+            | (u32::from(site.composition_start) << 3),
+        content_sizing: site.content_sizing.into(),
         coloured: site.placeholder_colour.is_some().into(),
         light,
         dark,
@@ -116,7 +117,8 @@ pub(in super::super) fn present<const SELECT: u32>(
     paint: Option<&PaintInputs<'_>>,
     presentation: Presentation,
 ) -> Result<(), String> {
-    if kind == Kind::Scroll {
+    // An `iframe` opens its document there.
+    if kind == Kind::Scroll || cfg!(exact_reader_place) && kind == Kind::WebView {
         use exact_core_plan::lists::scroll_offset;
         let left = scroll_offset(&row.properties, PropId::ScrollLeft);
         let top = scroll_offset(&row.properties, PropId::ScrollTop);
@@ -186,8 +188,39 @@ pub(in super::super) fn present<const SELECT: u32>(
         || presentation.depth != 0
         || !sides.gestures.contains_key(&u64::from(node))
     {
+        #[cfg_attr(exact_core_product, allow(unused_mut))]
+        let mut presentation = presentation;
+        // The release and cancellation bits stay, for a contact that is still down.
+        #[cfg(not(exact_core_product))]
+        if presentation.touch & 4 != 0 && crate::input::pan_off(&row.properties) {
+            presentation.touch &= !4;
+        }
         if let Some(tr) = crate::carried::transform_row(node, paint, presentation) {
             side(sides, tr);
+        }
+    } else if cfg!(exact_android_canvas) {
+        // The gesture's row has the values of this box, except the percentages of its translation.
+        // Send those and how the values change.
+        const TIMED: u32 = 1 | 4 | 128;
+        if let Some(tr) = crate::carried::transform_row(node, paint, presentation)
+            .filter(|tr| tr.transitions & TIMED != 0 || [tr.tx_pct, tr.ty_pct] != [0.; 2])
+        {
+            side(
+                sides,
+                exact_scene::Transform {
+                    node,
+                    tx_pct: tr.tx_pct,
+                    ty_pct: tr.ty_pct,
+                    scale: 1.,
+                    scale_y: 1.,
+                    axis_z: 1.,
+                    transitions: tr.transitions & TIMED,
+                    scale_timing: tr.scale_timing,
+                    translate_timing: tr.translate_timing,
+                    rotate_timing: tr.rotate_timing,
+                    ..Default::default()
+                },
+            );
         }
     }
     if let Some(press) = crate::carried::press_feedback_row(node, paint) {

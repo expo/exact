@@ -25,10 +25,30 @@ pub(crate) struct LocalCalls {
 }
 
 fn unavailable() -> Reply {
-    Reply::Called(Err(CallFailure::new(
+    Reply::Called(Err(failed(None)))
+}
+
+/// The app reads `code` from the failure, or `error` without one. A reason can follow the code
+/// after a space.
+fn failed(failure: Option<&str>) -> CallFailure {
+    let (code, reason) = match failure.map(|text| text.split_once(' ').unwrap_or((text, ""))) {
+        Some((code, reason)) => (Some(code), reason),
+        None => (None, ""),
+    };
+    let message = match code {
+        _ if !reason.is_empty() => reason,
+        Some("targetGone") => "View command target is gone",
+        Some("TooLarge") => "The call is too large for Android to pass on",
+        Some("PermissionDenied") => {
+            "The app has no permission for this call. The person can allow it in Settings"
+        }
+        _ => "Android module operation failed",
+    };
+    CallFailure::with_source_code(
         CallFailureKind::Unavailable,
-        "Android module operation failed",
-    )))
+        message,
+        code.map(str::to_owned),
+    )
 }
 
 impl LocalCalls {
@@ -297,6 +317,16 @@ impl Session {
     /// Consume the ticket before delivering, including cancellation and decoding failures.
     /// An empty reply clears the call without running a handler: its presenting screen is gone.
     pub fn complete_local_call(&mut self, id: u64, bytes: Option<Vec<u8>>, now_ms: u64) -> bool {
+        self.answer_local_call(id, bytes.ok_or(None), now_ms)
+    }
+
+    /// The error is the code of the failure, if the call has one, and can have a reason after a space.
+    pub fn answer_local_call(
+        &mut self,
+        id: u64,
+        bytes: Result<Vec<u8>, Option<&str>>,
+        now_ms: u64,
+    ) -> bool {
         let Some(cap) = self.local_calls.active.remove(&id) else {
             return false;
         };
@@ -306,14 +336,14 @@ impl Session {
             return false;
         }
         #[cfg(feature = "app-modules")]
-        if bytes.as_ref().is_some_and(Vec::is_empty) {
+        if bytes.as_ref().is_ok_and(Vec::is_empty) {
             let verdict = self.engine.retire_module_call(&cap);
             self.pump_loader(now_ms);
             return verdict == Verdict::Accepted;
         }
-        let reply = bytes.map_or_else(unavailable, |b| Reply::Called(Ok(b)));
+        let result = bytes.map_err(failed);
         #[cfg(exact_app_http)]
-        if self.complete_app_http(id, &reply) {
+        if self.complete_app_http(id, &result) {
             return true;
         }
         #[cfg(feature = "ibex-carrier")]
@@ -321,11 +351,7 @@ impl Session {
             let Some((_, mut call)) = self.local_calls.scripts.remove(&script) else {
                 return false;
             };
-            let result = match reply {
-                Reply::Called(Ok(bytes)) => Ok(bytes),
-                _ => Err("Android module operation failed".to_owned()),
-            };
-            if call.complete(request, result).is_err() {
+            if call.complete_reply(request, result).is_err() {
                 unavailable()
             } else if let Some(reply) = self.local_calls.advance(script, &cap, call, 0) {
                 reply
@@ -333,8 +359,10 @@ impl Session {
                 return true;
             }
         } else {
-            reply
+            Reply::Called(result)
         };
+        #[cfg(not(feature = "ibex-carrier"))]
+        let reply = Reply::Called(result);
         let verdict = self.engine.deliver(&cap, reply);
         if self.local_calls.account_change == Some(id) {
             self.local_calls.account_change = None;

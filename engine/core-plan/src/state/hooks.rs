@@ -9,8 +9,7 @@ use core::cell::RefCell;
 use exact_core_eval::ResourcePart;
 
 mod geometry;
-pub use geometry::geometry_record;
-pub(super) use geometry::Geometry;
+pub use geometry::{geometry_record, Geometry, RangeReader};
 
 /// A session's host preferences for declared root `state ... persist` values.
 /// Return `None` for absent or unreadable settings. Saves follow accepted turns.
@@ -86,8 +85,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// Open a modal dialog by `id` (for declarative `command="show-modal"` invoker buttons).
     pub fn open_modal(&mut self, id: &str) {
         if let Some(state) = self.state.as_mut() {
-            state.open_modals.retain(|m| m != id);
-            state.open_modals.push(id.to_owned());
+            state.modals.show(id);
         }
     }
 
@@ -98,23 +96,36 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         }
     }
 
-    /// A hook can evaluate write arguments outside the admitted plan.
-    pub fn needs_geometry(&self, used: &crate::Counts) -> bool {
-        let hooked = self.state.as_ref().is_some_and(|s| s.action_hook.is_some());
-        hooked || used.contains_key("stdlib.frame") || used.contains_key("stdlib.measure")
+    /// What this turn can read from the last layout. A hook can evaluate write arguments
+    /// outside the admitted plan, so it can read all of it.
+    pub fn layout_reads(&self) -> LayoutReads {
+        let Some(state) = self.state.as_ref() else {
+            return LayoutReads::default();
+        };
+        let hooked = state.action_hook.is_some();
+        LayoutReads {
+            any: state.layout_reads.any || hooked,
+            langs: state.layout_reads.langs || hooked,
+            #[cfg(any(exact_scroll_metrics, not(exact_core_product)))]
+            scrollers: state.layout_reads.scrollers || hooked,
+        }
     }
 
-    /// Install each element's border box `[x, y, width, height]` and viewport override
-    /// from one publication for `measure(id)` and `frame(id)` during action evaluation.
-    pub fn set_action_frames(
-        &mut self,
-        layout: BTreeMap<String, [f64; 4]>,
-        transformed: BTreeMap<String, [f64; 4]>,
-    ) {
+    /// Install what actions can measure in one publication.
+    pub fn set_action_geometry(&mut self, geometry: Geometry) {
         if let Some(state) = self.state.as_mut() {
-            state.geometry_frames.frames = layout;
-            state.geometry_frames.transformed = transformed;
+            state.action_geometry = Some(Box::new(geometry));
         }
+    }
+
+    /// Accept each selection of an editor once, in the host's order.
+    #[cfg(any(exact_selection_events, not(exact_core_product)))]
+    pub fn observe_selection(&mut self, revision: u64) -> bool {
+        self.state.as_mut().is_some_and(|state| {
+            let newer = revision > state.selection_revision;
+            state.selection_revision = state.selection_revision.max(revision);
+            newer
+        })
     }
 
     /// Enable account mode (`exactAccount` caching and sealed header handles) on this session.
@@ -468,14 +479,43 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         &self,
         slot: SlotId,
     ) -> Option<(exact_plan::NodesId, Option<&Context<Value>>)> {
-        if let Some((id, ctx)) = self.occurrence(slot) {
-            return Some((exact_plan::NodesId(*id), Some(ctx)));
+        let (id, ctx) = if let Some((id, ctx)) = self.occurrence(slot) {
+            (exact_plan::NodesId(*id), Some(ctx))
+        } else {
+            let id = self
+                .mounted
+                .node(slot)
+                .or_else(|| self.core.declaration(slot).map(exact_plan::NodesId))?;
+            (id, None)
+        };
+        (id.0 != crate::lists::VIEW).then_some((id, ctx))
+    }
+
+    fn evaluate_mounted(
+        &self,
+        ctx: Option<&Context<Value>>,
+        expr: exact_plan::Code,
+    ) -> Option<Value> {
+        let p = &*self.plan;
+        let Some(state) = self.state.as_ref() else {
+            return crate::computed::scalar_value(p, expr);
+        };
+        let steps = exact_core_eval::lower(&p.code_at(expr)).ok()?;
+        let changes = BTreeMap::new();
+        let mut image = Image::<DATA>::new(state, &changes);
+        if let Some(ctx) = ctx {
+            image.context = ctx.clone();
         }
-        let id = self
-            .mounted
-            .node(slot)
-            .or_else(|| self.core.declaration(slot).map(exact_plan::NodesId))?;
-        Some((id, None))
+        exact_core_eval::run(&steps, p, &mut image).ok()
+    }
+
+    /// The value now of the declaration that wins `style` on a mounted node.
+    pub fn mounted_style(&self, slot: SlotId, style: crate::vocab::StyleId) -> Option<Value> {
+        let (id, ctx) = self.mounted_context(slot)?;
+        let binding = node_bindings(&self.plan, &self.plan.node(id))
+            .filter(|b| b.is_style(style))
+            .last()?;
+        self.evaluate_mounted(ctx, binding.expr)
     }
 
     /// Evaluate all currently mounted `Canvas` nodes whose declared surface is in `drawers`,
@@ -489,7 +529,6 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         if p.surfaces.is_empty() || drawers.is_empty() {
             return Vec::new();
         }
-        let changes = BTreeMap::new();
         let reader = self.core.reader();
         preorder(&reader, roots)
             .filter_map(|(_, slot)| {
@@ -507,18 +546,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 let mut values = Vec::with_capacity(surface.args.len as usize);
                 for arg_id in surface.args.iter() {
                     let arg = p.surface_arg(arg_id);
-                    let value = if let Some(state) = self.state.as_ref() {
-                        let steps = exact_core_eval::lower(&p.code_at(arg.expr)).ok()?;
-                        let mut image = Image::<DATA>::new(state, &changes);
-                        if let Some(ctx) = ctx {
-                            image.context = ctx.clone();
-                        }
-                        exact_core_eval::run(&steps, p, &mut image).ok()?
-                    } else {
-                        crate::computed::scalar_value(p, arg.expr)?
-                    };
                     names.push(p.str(arg.name).to_owned());
-                    values.push(value);
+                    values.push(self.evaluate_mounted(ctx, arg.expr)?);
                 }
                 Some((slot, name.to_owned(), names, values))
             })
@@ -579,11 +608,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         // Stateless boots do not keep a Sites table. Their static slot numbers
         // follow the same order as the declaration lookup used by paint.
         let paint_link = next_paint.and_then(|p| p.link_body.map(|link| (p, link)));
-        let order = if !stateful || paint_link.is_some() {
+        let order = if !stateful || paint_link.is_some() || plan.has_dials() {
             translate::mount_order(&plan, links.regions)
         } else {
             Vec::new()
         };
+        #[cfg(exact_dials)]
+        let dial_paint = crate::dials::readers(&plan, &links, next_paint, &order);
         let mut mounted_slots = Vec::new();
         let p = &*plan;
         let lower = links.body.lower;
@@ -593,7 +624,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let mut dynamic = Vec::new();
         let mut prepared = BTreeMap::new();
         let mut rows = Vec::new();
-        let theme = crate::theme::SessionTheme::of(links.theme, p);
+        let theme = crate::theme::SessionTheme::of(&links, p);
         let datasets = core::cell::OnceCell::new();
         let mut labels = Vec::new();
         #[cfg(exact_positions)]
@@ -607,10 +638,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             }) {
                 continue;
             }
-            let resolved = self
-                .mounted_context(slot)
-                .filter(|(id, _)| id.0 != crate::lists::VIEW);
-            let (node_id, ctx) = match resolved {
+            let (node_id, ctx) = match self.mounted_context(slot) {
                 Some(site) => site,
                 None if !stateful && slot.generation == 0 => {
                     let Some(&id) = order.get(slot.slot as usize) else {
@@ -741,6 +769,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 .and_then(|s| s.region.as_ref()?.descriptions),
             &refused,
         );
+        #[cfg(exact_theme_modes)]
+        let modes = {
+            let window = self.core.modes().window;
+            let parse = links.styles.map(|unit| unit.parse);
+            crate::theme::in_batch(&links, p, || crate::modes::open(p, parse, window))
+        };
+        #[cfg(exact_dials)]
+        let (modes, inks) = crate::dials::carried(p, &links, modes, self.core.modes());
         let mounted = &mut self.mounted;
         let mut journal = Vec::new();
         #[cfg(exact_positions)]
@@ -748,7 +784,17 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         self.core
             .turn(|turn| {
                 turn.with_baked_styles(baked, |turn| {
+                    #[cfg(exact_theme_modes)]
+                    turn.set_modes(modes)?;
                     for (slot, id) in mounted_slots {
+                        #[cfg(exact_dials)]
+                        turn.set_dial_paint(
+                            slot,
+                            dial_paint
+                                .as_ref()
+                                .and_then(|reads| reads(slot.slot, Some(id.0)))
+                                .map_or(0, |(_, dials)| dials),
+                        )?;
                         turn.set_body_paint(
                             slot,
                             next_paint.is_some_and(|paint| paint.reads_body(p, id.0)),
@@ -831,10 +877,16 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         } else if next_styles.is_some() {
             self.core.clear_body_paint();
         }
+        #[cfg(exact_dials)]
+        if next_styles.is_some() {
+            self.core.link_dial_paint(dial_paint);
+        }
         self.plan = plan;
         if let Some(styles) = next_styles {
             self.styles = styles;
         }
+        #[cfg(exact_dials)]
+        crate::dials::refill(&mut self.styles, &self.core);
         if let Some(state) = self.state.as_mut() {
             // Install inactive alternatives too, but only after every write has committed.
             if !prepared.is_empty() {
@@ -847,6 +899,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 }
             }
             state.theme = theme;
+            #[cfg(exact_dials)]
+            {
+                state.dials = inks;
+            }
             if let Some(region) = &mut state.region {
                 #[cfg(exact_positions)]
                 if let Some(change) = replacement {
@@ -1081,8 +1137,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 } else {
                     out.push(0);
                 }
-                out.extend_from_slice(&(state.open_modals.len() as u64).to_le_bytes());
-                for id in &state.open_modals {
+                out.extend_from_slice(&(state.modals.open().len() as u64).to_le_bytes());
+                for id in state.modals.open() {
                     blob(out, id.as_bytes());
                 }
                 out.extend_from_slice(&(state.timers.len() as u64).to_le_bytes());

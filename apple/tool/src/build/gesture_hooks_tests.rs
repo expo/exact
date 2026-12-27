@@ -22,7 +22,7 @@ fn a_text_seed_links_the_gesture_readers_each_host_can_use_later() {
         (BuildAction::Compile, Some(&canvas), false, false),
         (BuildAction::Compile, Some(&canvas_calls), false, false),
         (
-            BuildAction::ModuleHost(std::path::Path::new("kit")),
+            BuildAction::ModuleHost(std::path::Path::new("kit"), false),
             None,
             true,
             true,
@@ -156,6 +156,8 @@ fn gesture_samples_and_motion_channels_link_only_together() {
             gestures && motion
         );
         assert_eq!(links.contains(".gestureVisual("), gestures && motion);
+        let stub = "func followDragTimeline(_: SessionView?";
+        assert_eq!(links.contains(stub), gestures);
     }
 }
 
@@ -228,13 +230,23 @@ fn only_reorder_and_reloadable_gestures_link_the_grip_host() {
             true,
             true,
         ),
+        (
+            r#"list id="cards" virtualized=true height=200 bind=chosen reorderdrop=grouped:
+      for card in cards key=card:
+        text card"#,
+            true,
+            true,
+        ),
     ] {
         let plan = contract::compile(&format!(
             r#"component App:
   state cards = ["a", "b"]
+  state chosen: string[] = []
   state last = ""
   action moved(item: string, before: string?):
     last = item
+  action grouped(keys: string[], before: string?):
+    last = keys.join(" ")
   view:
     {view}
 "#
@@ -261,6 +273,8 @@ fn only_reorder_and_reloadable_gestures_link_the_grip_host() {
             assert_eq!(linked("AppleReorder.swift"), grips);
             assert_eq!(linked("ReorderGesture.swift"), grips);
             assert_eq!(linked("NoReorder.swift"), gesture && !grips);
+            let group = grips && (reloadable || view.contains("bind="));
+            assert_eq!(linked("ReorderSelection.swift"), group);
         }
     }
 }
@@ -324,7 +338,7 @@ fn grouped_paint_changes_only_the_selected_reorder_and_sheet_hooks() {
         );
         assert!(
             links.contains(&format!(
-                "applyFitSheetGround(content, frame, host.{paint} ?? host.views[id]?.layer"
+                "let paint = host.{paint} ?? host.views[id]?.layer ?? comingPaint(host, id)"
             )),
             "{opacity}"
         );
@@ -332,17 +346,19 @@ fn grouped_paint_changes_only_the_selected_reorder_and_sheet_hooks() {
 }
 
 #[test]
-fn every_sheet_route_continues_its_page_colour_and_only_a_bar_follows_it() {
-    for (modal_sheets, appearance, chrome_badges, grouped_rows) in [
-        (true, true, true, true),
-        (true, true, true, false),
-        (true, true, false, false),
-        (true, false, false, false),
-        (false, true, true, false),
+fn every_page_continues_its_colour_and_only_a_bar_follows_it() {
+    for (modal_sheets, page_grounds, appearance, chrome_badges, grouped_rows) in [
+        (true, true, true, true, true),
+        (true, false, true, true, false),
+        (true, false, true, false, false),
+        (true, true, false, false, false),
+        (false, true, true, true, false),
+        (false, false, true, true, false),
     ] {
         let hooks = SwiftHooks {
             window_host: true,
             modal_sheets,
+            page_grounds,
             appearance,
             chrome_badges,
             grouped_rows,
@@ -351,14 +367,25 @@ fn every_sheet_route_continues_its_page_colour_and_only_a_bar_follows_it() {
         };
         let mut output = String::new();
         hooks.emit(&mut output);
-        let painted = modal_sheets && appearance;
+        let sheets = modal_sheets && appearance;
+        let pages = page_grounds && appearance;
+        let painted = sheets || pages;
         assert_eq!(output.contains("func applyFitSheetGround"), painted);
+        assert_eq!(output.contains("func routeGround(_ host"), painted);
+        assert_eq!(output.contains("func stackGround(_ host"), pages);
+        assert_eq!(output.contains("func syncClock(_ screen"), pages);
+        assert_eq!(output.contains("class ClockScreen: LaunchScreen"), pages);
+        assert_eq!(
+            output.contains("func barInk("),
+            pages || (sheets && chrome_badges)
+        );
+        assert_eq!(output.contains("if entry.modal_group == 0"), pages);
         assert_eq!(
             output.contains("root.presentation != ScenePresentation.inspector.rawValue\n  else"),
-            painted
+            sheets
         );
         assert_eq!(
-            output.contains("width: host.entryContent(entry).width"),
+            output.contains("var area = host.entryContent(entry)"),
             painted
         );
         assert_eq!(output.contains("func barGround("), painted && chrome_badges);
@@ -367,7 +394,7 @@ fn every_sheet_route_continues_its_page_colour_and_only_a_bar_follows_it() {
             painted && chrome_badges
         );
         assert_eq!(
-            output.contains("base: groupedSheetGround(host, id)"),
+            output.contains("(entry.modal_group == 0 ? nil : groupedSheetGround(host, id))"),
             painted && grouped_rows
         );
     }

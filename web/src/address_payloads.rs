@@ -65,7 +65,10 @@ pub(super) fn seeds(plan: &Plan, fields: Vec<usize>) -> Vec<(usize, Vec<Paramete
             // The second record can carry the key or the full field value.
             .flat_map(|(_, handler)| {
                 let detail = (events::keyboard(handler.event)
-                    || matches!(handler.event, Input | Change | Compositionend))
+                    || matches!(
+                        handler.event,
+                        Input | Change | Compositionstart | Compositionend
+                    ))
                 .then(|| parameter(plan, &handler, 1))
                 .flatten();
                 parameter(plan, &handler, 0).into_iter().chain(detail)
@@ -99,6 +102,7 @@ fn shown(
     for event in [
         EventKind::Input,
         EventKind::Change,
+        EventKind::Compositionstart,
         EventKind::Compositionend,
     ] {
         let Disposition::Lowered(row) = events::disposition(event) else {
@@ -190,10 +194,11 @@ pub(super) fn attach(graph: &mut Graph, plan: &Plan) -> Result<(), String> {
                 | Carried::Control
                 | Carried::Checked
                 | Carried::Files
+                | Carried::Choices
                 | Carried::Number
                 | Carried::Key
                 | Carried::ImageError
-                | Carried::Drag
+                | Carried::Drag(_)
                 | Carried::Paste(_) => {}
             }
         }

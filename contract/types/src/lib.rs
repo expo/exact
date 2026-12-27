@@ -83,7 +83,7 @@ use surface_arguments::SurfaceArguments;
 mod tagged_enums;
 mod tasks;
 pub use bounds::{free_type_name, MAX_TYPE_DEPTH};
-pub use exact_plan::TEXT_RANGE;
+pub use exact_plan::{SHARE_SEND, TEXT_RANGE};
 pub use holes::HoleInfo;
 pub use payload::{
     handler_accepts, handler_arity, handler_arity_message, handler_parameters, handler_payload,
@@ -198,6 +198,8 @@ pub struct Shapes {
     pub route_splits: BTreeMap<String, usize>,
     /// Components bound directly to declarative routes (`LLP 1212` D2).
     pub route_components: std::collections::BTreeSet<String>,
+    /// Components that `empty=` names. They read the router and do not assign it.
+    pub route_empties: std::collections::BTreeSet<String>,
     /// All route occurrences of a screen, when the table includes fragments.
     pub route_mounts: BTreeMap<String, Vec<usize>>,
     /// Declared typed path parameters `(route_name, param_name) -> kind` (`LLP 1209` D2).
@@ -284,6 +286,11 @@ pub struct Shapes {
 }
 
 impl Shapes {
+    /// Whether a view of this component reads the router by its declared name.
+    pub fn reads_router(&self, component: &str) -> bool {
+        self.route_components.contains(component) || self.route_empties.contains(component)
+    }
+
     /// Whether a style operand can share an inference result across source locations.
     /// Calls, field reads and conversions can also record facts at that location.
     pub fn site_independent(&self, expr: &Expr) -> bool {
@@ -647,7 +654,7 @@ impl Types {
                 ));
             }
         }
-        if self.shapes.route_components.contains(&c.name) {
+        if self.shapes.reads_router(&c.name) {
             if let Some(slot) = &self.shapes.route_slot {
                 if !names.iter().any(|(n, _, _)| n == slot) {
                     names.push((
@@ -677,6 +684,33 @@ impl Types {
     }
 }
 
+/// `exactGeometry("words", threshold=0.5)`: the share of a row that has to show before
+/// `scroll.visibleKeys` holds its key. Hosts read it from the plan before the first frame, so it
+/// is a literal.
+fn geometry_threshold(arg: &Expr, index: usize) -> Result<Ty, TypeError> {
+    let literal = match arg {
+        Expr::NamedArg(name, value, _) if index == 1 && name == "threshold" => match **value {
+            Expr::Number(share, _) => Some(share),
+            _ => None,
+        },
+        _ => {
+            return err(
+                "type-geometry-argument",
+                "after the element's id, `exactGeometry` takes one more argument, by its name: `threshold=0.5`, the share of a row that has to show before `scroll.visibleKeys` holds its key",
+                arg.span(),
+            )
+        }
+    };
+    if literal.is_some_and(|share| (0.0..=1.0).contains(&share)) {
+        return Ok(Ty::Number);
+    }
+    err(
+        "type-geometry-threshold",
+        "`threshold` is a number from 0 to 1 written in place, such as `threshold=0.5` for half of a row. Without it, any part of a row counts",
+        arg.span(),
+    )
+}
+
 /// A source's argument. The seam's signature (LLP 1027 D2) is built from
 /// the call sites, so a literal `[]` or `none` (or `some(…)` of one) passed
 /// to a source with no declared parameter to type it has nothing to complete
@@ -697,6 +731,18 @@ pub(crate) fn source_argument(
             Expr::List(items, _) => items.iter().all(untyped_literal),
             Expr::Some(inner, _) => untyped_literal(inner),
             _ => false,
+        }
+    }
+    if source == "exactGeometry" && index > 0 {
+        return geometry_threshold(arg, index);
+    }
+    if let Expr::NamedArg(_, _, span) = arg {
+        if !shapes.declared_sources.contains_key(source) {
+            return err(
+                "type-named-argument",
+                format!("`{source}` is not a name of this file, and only a module's operation takes named arguments here. If a module of the app declares `{source}`, add it to the names of that module's `use` line, as in `use {source} from \"local/name\"`. A function of the app's own code takes its arguments in order, without names"),
+                *span,
+            );
         }
     }
     let t = infer(arg, scope, shapes)?;
@@ -787,6 +833,7 @@ pub fn check_declarations(
     routes::declare(file, &mut shapes)?;
     selection::declare(file, &mut shapes);
     geometry::declare(file, &mut shapes);
+    geometry::declare_grapheme(file, &mut shapes);
     decorations::declare(&mut shapes);
     text_ranges::declare(file, &mut shapes);
     failure::declare(&mut shapes);

@@ -575,6 +575,9 @@ mod inset_work;
 #[path = "navigation/late_scroll.rs"]
 mod late_scroll;
 
+#[path = "navigation/title_growth.rs"]
+mod title_growth;
+
 #[test]
 #[ignore = "compares tab stacks and resource content on an owned simulator"]
 fn selected_tab_content_matches_independent_uikit_stacks() -> Result<()> {
@@ -659,8 +662,8 @@ const MODAL_PRESENT_SEEDS: &[(&str, &str, &str, &str)] = &[
 const MODAL_CHAIN_SEEDS: &[(&str, &str, &str, &str)] = &[
     (
         "chain-loses-fullscreen-window",
-        "      if let window = navigation[group]?.viewIfLoaded?.window { return window }\n",
-        "      if navigation[group] != nil { return nil }\n",
+        "    order.reversed().lazy.compactMap { self.navigation[$0]?.viewIfLoaded?.window }.first\n",
+        "    order.last.flatMap { navigation[$0]?.viewIfLoaded?.window }\n",
         "fullscreen feedback lost its session window",
     ),
     (

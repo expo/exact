@@ -8,13 +8,12 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.widget.EditText
-import android.widget.FrameLayout
 import exact.android.ExactFieldHost.ExactEditText
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** Whether a frame can scale, fade or move a node between two scenes. */
-internal const val NODE_TRANSFORMS = GESTURE_TRANSFORMS || PRESS_FEEDBACK
+internal const val NODE_TRANSFORMS = GESTURE_TRANSFORMS || PRESS_FEEDBACK || HOVER_LOOK || SCROLL_ZOOM
 
 /** Whether a frame can move an editor between two scenes. */
 internal const val FIELD_MOTION = NODE_TRANSFORMS || LAYOUT_MOTION
@@ -55,8 +54,7 @@ internal class FieldPlacement {
         for (depth in 0 until scene.nodes.size) {
             val sample = if (NODE_TRANSFORMS) transformFor(node.id) else null
             alpha *= sample.drawnOpacity(node.opacity)
-            if (node.id == root) return true
-            if (node.isDialogRoot) return false
+            if (node.isDialogRoot && node.id != root) return false
             if (sample != null) {
                 val (byX, byY) = sample.factors
                 x = x * byX + node.shownWidth * 0.5f * (1f - byX) + sample.tx
@@ -65,6 +63,8 @@ internal class FieldPlacement {
                 scaleY *= byY
                 if (scale == 0f || scaleY == 0f) return false
             }
+            // The canvas of a dialog has its origin where the layout put the root.
+            if (node.id == root) return true
             x += node.shownX + scene.transforms.dx(node) + (scene.columnOf(node.id)?.colX ?: 0f)
             y += node.shownY + scene.transforms.dy(node)
             if (node.parentId == 0) return root == 0
@@ -87,10 +87,6 @@ internal class FieldPlacement {
         }
         return false
     }
-
-    /** Whether the node still shows where, and as much of it as, it did at [other]. */
-    fun sameAs(other: FieldPlacement) = x == other.x && y == other.y && left == other.left &&
-        top == other.top && right == other.right && bottom == other.bottom
 
     private fun intersect(l: Float, t: Float, w: Float, h: Float) {
         // A negative factor swaps the edges.
@@ -191,7 +187,7 @@ internal class HandoffTarget(node: SceneNode) {
 
 // Keep the stream on the common parent once the canvas takes it. Scrolling can
 // move the original editor under a footer and remove it before the finger lifts.
-internal open class FieldScrollLayout(context: Context) : ControlLayout(context) {
+internal open class FieldScrollLayout(context: Context) : HoverLayout(context) {
     private var fields: SparseArray<ArrayList<ExactEditText>>? = null
 
     fun assignPort(edit: ExactEditText, port: Int) {
@@ -357,29 +353,6 @@ internal fun ExactFieldHost.collectPromptFieldsInOrder(nodeId: Int, out: Mutable
     }
     for (cid in if (PAINT_ORDER) node.readingChildren else node.children) {
         collectPromptFieldsInOrder(cid, out, depth + 1)
-    }
-}
-
-internal fun syncPromptGeometry(
-    binding: ExactFieldHost.FieldBinding,
-    topDp: Float,
-    heightDp: Float,
-    density: Float,
-) {
-    val hPx = (heightDp * density).roundToInt().coerceAtLeast(1)
-    val tPx = (topDp * density).roundToInt()
-    if (binding.leftPx != 0 || binding.topPx != tPx || binding.widthPx != FrameLayout.LayoutParams.MATCH_PARENT || binding.heightPx != hPx) {
-        binding.leftPx = 0
-        binding.topPx = tPx
-        binding.widthPx = FrameLayout.LayoutParams.MATCH_PARENT
-        binding.heightPx = hPx
-        val lp = (binding.view.layoutParams as? FrameLayout.LayoutParams)
-            ?: FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, hPx)
-        lp.width = FrameLayout.LayoutParams.MATCH_PARENT
-        lp.height = hPx
-        lp.leftMargin = 0
-        lp.topMargin = tPx
-        binding.view.layoutParams = lp
     }
 }
 

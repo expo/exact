@@ -41,7 +41,8 @@ pub(crate) fn container(
 }
 
 pub(crate) fn scroll_container(
-    ctx: &StepContext<'_>,
+    tree: &dyn LayoutTree,
+    node: NodeKey,
     metrics: &Metrics,
     s: &BoxStyle,
     space: &ConstraintSpace,
@@ -50,6 +51,8 @@ pub(crate) fn scroll_container(
     // trailing edge enters only at publication, once the port has a height.
     s.is_scroll_container()
         && plain_flow(s, space)
+        // In an orthogonal flow, percentage padding reads the basis of percentage heights.
+        && !space.orthogonal_flow
         && s.scrollbar_gutter == LayoutSides::default()
         && !space.content_block_limits(s).any()
         && metrics.definite == [true; 2]
@@ -57,13 +60,11 @@ pub(crate) fn scroll_container(
             space.fixed,
             [Some((_, Definite(true))), Some((_, Definite(true)))]
         )
-        && ctx.tree.children(ctx.node).len() <= CHUNK_SIZE * 64
-        && ctx.tree.deps(ctx.node).viewport == 0
-        && (!ctx.tree.deps(ctx.node).reads_basis(1, false) || {
-            // The parent has fixed the port's height. Check descendants at each row.
-            let own = s.dependencies(ctx.tree.calc_table());
-            own.percentage[1] == u32::from(s.size[1].is_percentage()) && own.calc[1] == 0
-        })
+        && tree.children(node).len() <= CHUNK_SIZE * 64
+        && tree.deps(node).viewport == 0
+        // The parent has fixed the port's height. Check descendants at each row.
+        && (!tree.deps(node).reads_basis(1, false)
+            || s.only_height_reads_block_basis(tree.calc_table()))
 }
 
 pub(crate) fn independent_height(
@@ -82,8 +83,8 @@ pub(crate) fn independent_height(
         && s.position == Position::Static
         && s.size == [LengthValue::Auto; 2]
         && !s.uses_intrinsic_keyword(0)
-        && s.min_size[1] == LengthValue::Auto
-        && s.max_size[1] == LengthValue::Auto
+        && s.min_size[1].is_auto()
+        && s.max_size[1].is_auto()
         && s.aspect_ratio.is_none()
         && s.block.is_none()
         && s.overflow == [Overflow::Visible; 2]
@@ -507,7 +508,7 @@ impl Resuming for Resume {
         let block = if cs.display == Display::Block
             && space.needs_orthogonal_fallback(ctx.tree.deps(key))
         {
-            space.available[1]
+            space.orthogonal_fallback()
         } else {
             Available::MaxContent
         };
@@ -607,7 +608,6 @@ impl super::MeasuredBlockFrame {
                 self.has_content = true;
                 self.adjoins = false;
                 self.independent = true;
-                self.measured = true;
                 self.phase = super::Phase::Publish;
                 FrameStep::Continue
             }
@@ -626,7 +626,6 @@ impl super::MeasuredBlockFrame {
                 self.baselines = Baselines::default();
                 self.overflow = LayoutRect::default();
                 self.independent = false;
-                self.measured = true;
                 self.phase = super::Phase::Children;
                 FrameStep::Continue
             }

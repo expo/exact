@@ -157,6 +157,17 @@ pub fn has_scroll_from_end(p: &Plan) -> bool {
     })
 }
 
+/// Whether the content of a horizontal scroll can continue to the left of its start: a table or a
+/// style sets the direction, or a column wraps back.
+pub fn scrolls_left(p: &Plan) -> bool {
+    use exact_schema::StyleId::{Direction, FlexWrap};
+    let turns = |b: BindingsRow| {
+        (b.is_style(Direction) && !every_value(p, &b, |v| v.as_str() == Some("ltr")))
+            || (b.is_style(FlexWrap) && !every_value(p, &b, |v| v.as_str() != Some("wrap-reverse")))
+    };
+    p.locales.iter().any(|table| table.rtl) || p.bindings.iter().any(turns)
+}
+
 /// Whether an ordinary horizontal scroll opens at its trailing edge.
 pub fn scroll_opens_at_end(props: &exact_core::scene_delta::Properties) -> bool {
     use exact_core::scene_delta::columns::Value;
@@ -180,6 +191,46 @@ pub fn selection(p: &Plan, node: &exact_plan::NodesRow) -> Option<exact_plan::Ac
         .find(|h| h.event == EventKind::Change)?;
     let action = p.action(h.action);
     (p.str(action.name).starts_with("@__bind_list_") && action.writes.len == 2).then_some(h.action)
+}
+
+/// Whether the state of this list's `selection` holds one optional key and not a list of keys.
+pub fn selects_one(p: &Plan, selection: exact_plan::ActionsId) -> bool {
+    use exact_plan::TypeKind::{List, Option};
+    let slot = p.action(selection).writes.iter().next();
+    let ty = slot.map(|write| p.type_(p.slot(p.write(write).slot).ty));
+    ty.filter(|ty| ty.kind == Option)
+        .and_then(|ty| ty.elem)
+        .is_some_and(|elem| p.type_(elem).kind != List)
+}
+
+/// Whether a grip of a selected row takes the other selected rows along: the list can select
+/// several, and its `reorderdrop` takes a list of keys.
+pub fn lifts_selection(p: &Plan, node: &exact_plan::NodesRow) -> bool {
+    drops_several(p, node) && selection(p, node).is_some_and(|bind| !selects_one(p, bind))
+}
+
+pub fn lifts_selections(p: &Plan) -> bool {
+    p.nodes.iter().any(|node| lifts_selection(p, &node))
+}
+
+/// Whether the action of this list's `reorderdrop` takes `string[]`, and not the key of one row.
+/// The place and perhaps a `ReorderEvent` follow the keys.
+pub fn drops_several(p: &Plan, node: &exact_plan::NodesRow) -> bool {
+    use exact_plan::TypeKind::{List, Record};
+    let kinds = |action| {
+        let params = p.action(action).params;
+        let kind = move |id| p.type_(p.param(id).ty).kind;
+        (params.len as usize, move |i| params.iter().nth(i).map(kind))
+    };
+    let keys = |action| {
+        let (len, kind) = kinds(action);
+        let last = len.checked_sub(1).and_then(&kind);
+        let after = 2 + usize::from(last == Some(Record));
+        len.checked_sub(after).and_then(kind) == Some(List)
+    };
+    let mut drops = (node.handlers.iter().map(|id| p.handler(id)))
+        .filter(|h| h.event == EventKind::Reorderdrop);
+    drops.any(|h| p.takes_record(core::iter::once(h), 0, keys))
 }
 
 /// Whether the row element of this loop can be disabled.
@@ -363,6 +414,20 @@ pub fn uses_section_reorder(plan: &Plan) -> bool {
         .any(|(id, _)| is_grouped(plan, &plan.node(id)))
 }
 
+/// Whether a build links the lists that drag their mounted tiles.
+pub const TILE_REORDER: bool = cfg!(any(not(exact_core_product), exact_tile_reorder));
+
+/// A list that takes a drop, keeps every row mounted and has no sections is a grid of tiles.
+pub(crate) fn is_tile_grid(plan: &Plan, id: NodesId) -> bool {
+    crate::handles(plan, &plan.node(id), EventKind::Reorderdrop)
+        && !enabled(plan, id)
+        && !is_grouped(plan, &plan.node(id))
+}
+
+pub fn uses_tile_reorder(plan: &Plan) -> bool {
+    (0..plan.nodes.len() as u32).any(|id| is_tile_grid(plan, NodesId(id)))
+}
+
 pub fn is_grouped(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
     matches!(
         crate::sites::literal_text(plan, node, PropId::ListStyle),
@@ -387,11 +452,38 @@ pub(crate) fn section_rows(p: &Plan, region: u32) -> Option<(u32, u32)> {
     Some((p.arm(arm).region.0, card.0))
 }
 
+/// Whether `region` repeats the rows of a section and its list windows them.
+pub(crate) fn windows_section(p: &Plan, region: u32) -> bool {
+    section_rows(p, region)
+        .and_then(|(list, _)| p.regions[list as usize].parent)
+        .is_some_and(|list| enabled(p, list) && has_style(p, list))
+}
+
 /// Whether a list of the plan windows the rows inside its sections.
 pub fn windows_sections(p: &Plan) -> bool {
-    (0..p.regions.len() as u32)
-        .filter_map(|region| p.regions[section_rows(p, region)?.0 as usize].parent)
-        .any(|list| enabled(p, list) && has_style(p, list))
+    (0..p.regions.len() as u32).any(|region| windows_section(p, region))
+}
+
+/// Whether each row of a list is one box with a computed style, which a render can refresh in
+/// place while the keys stand.
+pub fn refreshes_rows(p: &Plan) -> bool {
+    let node = |id| p.node(NodesId(id));
+    let lists = p.regions.iter().filter(|r| r.kind == RegionKind::Each);
+    lists.map(|list| list.arms.start).any(|arm| {
+        let mut roots = (0..p.nodes.len() as u32).filter(|&id| {
+            let row = node(id);
+            row.parent.is_none() && row.arm.is_some_and(|a| a.0 == arm)
+        });
+        let (Some(root), None) = (roots.next(), roots.next()) else {
+            return false;
+        };
+        let within = |parent: Option<NodesId>| parent.is_some_and(|id| id.0 == root);
+        node(root).handlers.is_empty()
+            && !(0..p.nodes.len() as u32).any(|id| within(node(id).parent))
+            && !p.regions.iter().any(|r| within(r.parent))
+            && bindings(p, NodesId(root))
+                .any(|b| b.kind == BindingKind::Style && crate::literal_value(p, &b).is_none())
+    })
 }
 
 /// Whether a page of the plan has a scroller that builds every row of a loop.
@@ -646,7 +738,9 @@ pub(super) fn inspect<const SELECT: u32>(
         let web =
             host == AdmissionHost::Portable && links.style_column == Some(crate::StyleColumn::Web);
         let section = || host.uikit_viewport(links.style_column) && is_grouped(p, &n);
-        if crate::handles(p, &n, EventKind::Reorderdrop) && !(SECTION_REORDER && (web || section()))
+        let tiles = || host.presenter() == AdmissionHost::AndroidCanvas && is_tile_grid(p, id);
+        if crate::handles(p, &n, EventKind::Reorderdrop)
+            && !(SECTION_REORDER && (web || section()) || TILE_REORDER && tiles())
         {
             count("list.section-reorder".into(), AdmissionSite::Node(id));
         }
@@ -727,7 +821,21 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
     const REPAIRS: &[(&str, &str)] = &[
         ("list.section-reorder", "Use a flat virtualized list, or remove reorderdrop and reorderFor"),
         #[cfg(not(exact_core_product))]
+        ("resources.repeated-stream", "Only the web can open a module stream for each row, or for each visit to a screen in an `outlet`. Declare this resource in the root component, without `pages`. `provide` its value there and `inject` it in the screen, or pass it to the row as a prop"),
+        #[cfg(not(exact_core_product))]
         ("prop.typeSelect", "Remove `-exact-type-select` and use visible search text outside macOS workspace tables"),
+        #[cfg(not(exact_core_product))]
+        ("prop.writingSuggestions", "Only the web, iOS and macOS read `writingsuggestions`. Omit it from this entry. `spellcheck` and `autocorrect` work here."),
+        #[cfg(not(exact_core_product))]
+        ("handlers.file-error", "Remove `error` from the `input type=\"file\"`. Only Linux reports a failed import to the app so far. iOS and macOS tell the person that the files could not be copied"),
+        #[cfg(not(exact_core_product))]
+        ("prop.textAxis", "Only Android wraps the text of an `input` so far. Omit `-exact-text-axis` and `field-sizing` from this entry. To show the whole value, put a `text` with the same value, `width=\"100%\"` and `overflow-wrap=\"break-word\"` below the input."),
+        #[cfg(not(exact_core_product))]
+        ("handlers.event.pointercancel", "The web, Android and Windows report `pointercancel`, and Linux on an `input` with `type=\"range\"`. On macOS a cancelled press ends with `pointerup`. To show a preview while a person drags a range on this host, compare the value from its `input` with the value from its last `change`"),
+        #[cfg(not(exact_core_product))]
+        ("handlers.pointer-target", "Linux reports `pointerdown`, `pointerup` and `pointercancel` only on an `input` with `type=\"range\"`. For a tap on another element use `press`, and for a hold use `longpress`"),
+        #[cfg(not(exact_core_product))]
+        ("handlers.pointer-source", "Android sends no pointer events from a text field, an `iframe`, a native view or a `text` inside another `text`. For a field use `focus`, `input` and `change`. For a word in a paragraph, put the handlers on the outer `text`"),
         #[cfg(not(exact_core_product))]
         (crate::support::LIST_SELECTION, "Remove `bind` and toggle selected IDs in app state, or build a virtualized list for iOS or macOS"),
         ("list.window-unlinked", "Regenerate the product links with the virtual-window entry"),

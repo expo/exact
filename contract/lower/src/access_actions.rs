@@ -1,5 +1,7 @@
-//! `aria-actions` names the buttons whose presses assistive technology offers on an element
-//! (LLP 1114.008). A host has no name for a button that is not mounted, so every id is checked here.
+//! `aria-actions` names the buttons whose presses assistive technology offers on an element, and
+//! `aria-details` the description lists that it offers there (LLP 1114.008). A host has no name for
+//! an element that is not mounted, so every id is checked here. HTML's `list` names the `datalist`
+//! of an `input` in the same way.
 
 use crate::menu_rows::{literal, HintIds};
 use crate::{err, LowerError};
@@ -7,7 +9,38 @@ use contract_syntax::{Attr, Expr, Node, Span};
 use exact_kernel_style::NodeType;
 use std::collections::BTreeMap;
 
-const NAME: &str = "aria-actions";
+/// An attribute that names elements.
+struct Names {
+    attr: &'static str,
+    /// The elements that it names, and what to do with one.
+    targets: &'static str,
+    target: &'static str,
+    example: &'static str,
+    /// Whether it takes a single id.
+    one: bool,
+}
+
+const ACTIONS: Names = Names {
+    attr: "aria-actions",
+    targets: "button",
+    target: "`button` with `press`",
+    example: "play share",
+    one: false,
+};
+const DETAILS: Names = Names {
+    attr: "aria-details",
+    targets: "list",
+    target: "`dl`",
+    example: "history",
+    one: false,
+};
+const SUGGESTIONS: Names = Names {
+    attr: "list",
+    targets: "datalist",
+    target: "`datalist`",
+    example: "goals",
+    one: true,
+};
 
 /// The conditions and loops around an element, outermost first.
 #[derive(Clone, PartialEq)]
@@ -19,22 +52,39 @@ struct Branch {
 
 struct Target {
     path: Vec<Branch>,
-    presses: bool,
+    /// The attribute that can name this element.
+    of: Option<&'static str>,
 }
 
 struct Owner<'a> {
+    names: &'static Names,
     path: Vec<Branch>,
     instance: u32,
     attr: &'a Attr,
 }
 
-/// Check every `aria-actions` in the expanded view and return the first. An id that several
+/// The first use of each attribute.
+#[derive(Default)]
+pub(crate) struct Uses {
+    pub actions: Option<Span>,
+    pub details: Option<Span>,
+    /// `list` on a range, whose host marks the suggestions along the track.
+    pub marks: Option<Span>,
+    /// `list` on a text field.
+    pub suggestions: Option<Span>,
+}
+
+/// Check every `aria-actions`, `aria-details` and `list` in the expanded view. An id that several
 /// component instances use is qualified by its instance.
-pub(crate) fn check(view: &[Node], ids: &mut HintIds) -> Result<Option<Span>, LowerError> {
-    let written =
-        |n: &Node| matches!(n, Node::Element { attrs, .. } if attrs.iter().any(|a| a.name == NAME));
+pub(crate) fn check(view: &[Node], ids: &mut HintIds) -> Result<Uses, LowerError> {
+    let mut uses = Uses::default();
+    let written = |n: &Node| {
+        matches!(n, Node::Element { tag, attrs, .. } if attrs.iter().any(|a| {
+            a.name == ACTIONS.attr || a.name == DETAILS.attr || suggests(tag, a)
+        }))
+    };
     if !Node::walk(view).any(written) {
-        return Ok(None);
+        return Ok(uses);
     }
     ids.declare(view);
     let mut targets = BTreeMap::<(u32, &str), Vec<Target>>::new();
@@ -52,9 +102,14 @@ pub(crate) fn check(view: &[Node], ids: &mut HintIds) -> Result<Option<Span>, Lo
         {
             let text = crate::tags::tag(tag).is_some_and(|t| t.node_type == NodeType::Text);
             if let Some(id) = literal(attrs, "id") {
+                let presses = tag == "button" && attrs.iter().any(|a| a.name == "press");
                 targets.entry((*instance, id)).or_default().push(Target {
                     path: path.clone(),
-                    presses: tag == "button" && attrs.iter().any(|a| a.name == "press"),
+                    of: match tag.as_str() {
+                        "dl" => Some(DETAILS.attr),
+                        "datalist" => Some(SUGGESTIONS.attr),
+                        _ => presses.then_some(ACTIONS.attr),
+                    },
                 });
             }
             references.extend(attrs.iter().filter_map(|a| match &a.value {
@@ -63,17 +118,41 @@ pub(crate) fn check(view: &[Node], ids: &mut HintIds) -> Result<Option<Span>, Lo
                 }
                 _ => None,
             }));
-            if let Some(attr) = attrs.iter().find(|a| a.name == NAME) {
+            for names in [&ACTIONS, &DETAILS] {
+                let Some(attr) = attrs.iter().find(|a| a.name == names.attr) else {
+                    continue;
+                };
                 let control = !matches!(tag.as_str(), "input" | "textarea" | "select" | "option")
                     && crate::warnings::names::kind(tag, attrs).is_some();
-                if inside || !(text || control) {
+                // `a11y-merge` has given a group its label, and its texts are hidden.
+                let merged = attrs.iter().any(|a| a.name == "aria-label" && !a.written)
+                    && literal(attrs, "role") == Some("group");
+                if inside || !(text || control || merged) {
                     return err(
                         "lower-attr-tag",
-                        "Put `aria-actions` on a `text` that stands on its own, a `button`, a `link` or an element with a widget role such as `role=\"spinbutton\"`. A screen reader does not stop on this element by itself.",
+                        format!("Put `{}` on a `text` that stands on its own, a `button`, a `link`, a box with `role=\"group\" a11y-merge=true` or an element with a widget role such as `role=\"spinbutton\"`. A screen reader does not stop on this element by itself.", names.attr),
                         attr.span,
                     );
                 }
                 owners.push(Owner {
+                    names,
+                    path: path.clone(),
+                    instance: *instance,
+                    attr,
+                });
+            }
+            if let Some(attr) = attrs.iter().find(|a| suggests(tag, a)) {
+                let control = contract_syntax::input_control(tag, attrs);
+                let stepper = contract_syntax::stepper(attrs).map(|_| "stepper");
+                // Before the id: a wrong kind of input needs no `datalist`.
+                crate::controls::check_suggestions(tag, stepper.or(control), attrs)?;
+                let first = match control {
+                    Some(_) => &mut uses.marks,
+                    None => &mut uses.suggestions,
+                };
+                *first = Some(first.map_or(attr.span, |span| span.min(attr.span)));
+                owners.push(Owner {
+                    names: &SUGGESTIONS,
                     path: path.clone(),
                     instance: *instance,
                     attr,
@@ -94,36 +173,48 @@ pub(crate) fn check(view: &[Node], ids: &mut HintIds) -> Result<Option<Span>, Lo
             pending.extend(list.iter().map(|n| (n, path.clone(), spoken)));
         }
     }
-    let mut first: Option<Span> = None;
     for Owner {
+        names,
         path,
         instance,
         attr,
     } in owners
     {
-        let names = match &attr.value {
+        let Names {
+            attr: written,
+            targets: kind,
+            target: wanted,
+            example,
+            one,
+        } = names;
+        let words = match &attr.value {
             Expr::Str(value, _) => value.as_str(),
             _ => "",
         };
-        if names.trim().is_empty() {
+        if words.trim().is_empty() || *one && words.split_ascii_whitespace().count() > 1 {
+            let takes = if *one {
+                format!("the literal id of one `{kind}`")
+            } else {
+                format!("one or more literal {kind} ids, separated by spaces")
+            };
             return err(
                 "lower-attr-value",
-                "`aria-actions` takes one or more literal button ids, separated by spaces, as in `aria-actions=\"play share\"`.",
+                format!("`{written}` takes {takes}, as in `{written}=\"{example}\"`."),
                 attr.span,
             );
         }
-        for name in names.split_ascii_whitespace() {
+        for name in words.split_ascii_whitespace() {
             let found = targets
                 .get(&(instance, name))
                 .map_or(&[][..], Vec::as_slice);
             let reachable = |t: &Target| {
                 let rows = t.path.iter().rposition(|b| b.repeats).map_or(0, |i| i + 1);
-                t.presses && path.starts_with(&t.path[..rows])
+                t.of == Some(*written) && path.starts_with(&t.path[..rows])
             };
             if found.is_empty() || !found.iter().all(reachable) {
                 return err(
                     "lower-attr-value",
-                    format!("`aria-actions` names `{name}`, and no `button` with `press` has `id=\"{name}\"` here. Put the button in the same component. A button in a `for` has to share the row with this element."),
+                    format!("`{written}` names `{name}`, and no {wanted} has `id=\"{name}\"` here. Put the {kind} in the same component. A {kind} in a `for` has to share the row with this element."),
                     attr.span,
                 );
             }
@@ -134,7 +225,7 @@ pub(crate) fn check(view: &[Node], ids: &mut HintIds) -> Result<Option<Span>, Lo
             if together {
                 return err(
                     "lower-attr-value",
-                    format!("`aria-actions` names `{name}`, and two buttons can have that id at once. Give each its own id."),
+                    format!("`{written}` names `{name}`, and two {kind}s can have that id at once. Give each its own id."),
                     attr.span,
                 );
             }
@@ -146,9 +237,19 @@ pub(crate) fn check(view: &[Node], ids: &mut HintIds) -> Result<Option<Span>, Lo
                 }
             }
         }
-        first = Some(first.map_or(attr.span, |span| span.min(attr.span)));
+        let first = match *written {
+            "aria-actions" => &mut uses.actions,
+            "aria-details" => &mut uses.details,
+            _ => continue,
+        };
+        *first = Some(first.map_or(attr.span, |span| span.min(attr.span)));
     }
-    Ok(first)
+    Ok(uses)
+}
+
+/// Whether the attribute names the suggestions of an `input`. A module's `list` is its own.
+fn suggests(tag: &str, a: &Attr) -> bool {
+    tag == "input" && a.name == SUGGESTIONS.attr
 }
 
 /// Two arms of one condition never show together.

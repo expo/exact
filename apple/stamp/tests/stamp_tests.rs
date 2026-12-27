@@ -77,6 +77,7 @@ fn seeded_world_and_canvas_block_stamping_independently() {
                 manifest: &host,
                 part_pin: None,
             }),
+            keeps_secrets: false,
         };
         for (worlds, declared) in [
             (serde_json::json!({}), false),
@@ -244,6 +245,7 @@ fn seeded_unknown_manifest_key_fails_closed_at_every_scope() {
                 manifest: &manifest,
                 part_pin: None,
             }),
+            keeps_secrets: false,
         });
         let res = match result {
             Ok(classified) => classified,
@@ -402,6 +404,20 @@ fn plan_grants_include_storage_for_a_chosen_language() {
     }
 }
 
+#[test]
+fn plan_grants_include_storage_for_a_kept_dial() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().join("app.contract");
+    let source = "component App:\n  view:\n    row background-color=\"accent.wash\":\n      text `${dial(\"hue\")}`\n";
+    for (words, stored) in [("runtime persist", true), ("runtime", false)] {
+        let design = format!("forma t\n\ndials\n  hue: number = 295  in 0..360  step=1  {words}\n\ntheme\n  accent.wash = oklch(0.5 0.1 hue)  scheme=fixed\n");
+        std::fs::write(temp.path().join("app.forma"), design).unwrap();
+        let plan = contract::compile_path_source(&app, source).unwrap();
+        let grants = exact_apple_stamp::plist::derive_plan_grants(&plan);
+        assert_eq!(grants.contains("storage.persist"), stored);
+    }
+}
+
 fn classify_template(
     app_dir: &Path,
     sdk: SdkTarget,
@@ -417,6 +433,7 @@ fn classify_template(
             manifest,
             part_pin: None,
         }),
+        keeps_secrets: false,
     })
     .unwrap()
 }
@@ -560,6 +577,8 @@ fn development_hosts_refuse_unlinked_features() {
         for (command, event, refusal) in [
             ("fastSeek(\"clip\", 3)", "", Some("video_seek_unlinked")),
             ("paused = true", "pause=back", Some("video_events_unlinked")),
+            ("paused = true", "startTime=2", Some("video_part_unlinked")),
+            ("paused = true", "endTime=2", Some("video_part_unlinked")),
             (
                 "requestPictureInPicture(\"clip\")",
                 "",
@@ -633,6 +652,7 @@ fn seeded_legacy_templates_refuse_gestures_but_allow_haptic_cues() {
                     manifest: &manifest,
                     part_pin: None,
                 }),
+                keeps_secrets: false,
             })
             .unwrap()
         };
@@ -706,6 +726,7 @@ fn seeded_release_flavor_always_refuses_stamping_on_minimal_app() {
         host_target: Target::LinuxX64,
         host_env: HostEnvironment::default(),
         development_host: None,
+        keeps_secrets: false,
     })
     .unwrap();
     assert!(!rel.stampable);
@@ -1225,6 +1246,7 @@ fn classify_app(
             manifest: &HostPackManifest::default_for(sdk),
             part_pin: None,
         }),
+        keeps_secrets: false,
     })
 }
 

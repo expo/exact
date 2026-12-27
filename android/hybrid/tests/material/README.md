@@ -11,7 +11,18 @@ gradle -p android/hybrid/tests/material \
     --project-cache-dir "$PWD/target/android/gradle" testDebugUnitTest
 ```
 
-`MinContentTest` measures text here too, because it needs Android's own line breaker.
+The hourly unit `android-hybrid-jvm` runs the same command.
+
+Run the command again with `-PplainHost` after changing field composition or dark mode.
+That build links the stubs for `maxlength` and colour schemes. No scheduled unit runs it.
+On API 29, `WindowEdgesTest` changes the mode of a paused activity. Both hosts wait for the
+scene in the new mode.
+
+`MinContentTest` and `LanguageTest` measure text here too, because they need Android's own line
+breaker and fonts.
+`DocumentsTest` runs the installed `documents` module here, because it needs Android's own document contract
+and URI grants.
+`WindowEdgesTest` runs here on API 29 because the window's own decor decides which insets reach the page.
 
 `build.sh` always uses the stub. A host that selects the controls also needs
 these inputs:

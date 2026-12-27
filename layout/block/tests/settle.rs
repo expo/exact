@@ -2,6 +2,8 @@
 //! until acknowledgement or the next edit (LLP 1186.006).
 #![forbid(unsafe_code)]
 mod common;
+#[path = "settle/framed.rs"]
+mod framed;
 use common::{block, px, registry, sized, space};
 use exact_layout::*;
 
@@ -143,6 +145,52 @@ fn a_text_that_grows_in_a_column_costs_the_same_in_a_longer_one() {
     };
     let cost = edit(8);
     assert_eq!([64, 512].map(edit), [cost; 2]);
+}
+
+/// The fast paths lay a root out again as it settles, so it asks what the first layout
+/// asked. The first edit then costs what the second does.
+#[test]
+fn a_root_settles_on_the_fast_path() {
+    let mut tree = SimpleTree::default();
+    let mut boxes = Vec::new();
+    for depth in 0..12 {
+        let style = BoxStyle {
+            display: Display::Flex,
+            flex_direction: match depth % 2 {
+                0 => FlexDirection::Column,
+                _ => FlexDirection::Row,
+            },
+            align_items: AlignItems::FlexStart,
+            ..block()
+        };
+        boxes.push(tree.insert(boxes.last().copied(), style));
+    }
+    let leaf = tree.insert(boxes.last().copied(), sized(100., 10.));
+    let root = boxes[0];
+    let calls = std::rc::Rc::new(std::cell::Cell::new(0));
+    let count = calls.clone();
+    let mut registry = SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
+    exact_layout_flex::register_flex(&mut registry);
+    let registry = registry.with_guarded_configured_factory(
+        move || {
+            count.set(count.get() + 1);
+            false
+        },
+        |_| None,
+    );
+    let mut job = LayoutReleases::default().into_job(1, 1, tree, registry);
+    turn(&mut job, root, 200);
+    let first = calls.take();
+    job.settle();
+    assert_eq!(calls.take(), first);
+    let edits = [90., 80.].map(|width| {
+        job.begin_txn();
+        job.txn_set_style(leaf, sized(width, 10.));
+        revalidated_at(&mut job, root, 200);
+        while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+        calls.take()
+    });
+    assert_eq!(edits[0], edits[1]);
 }
 
 /// Every box of a first layout answers, and the root settles to the same geometry
@@ -505,8 +553,8 @@ fn a_resize_keeps_content_widths_and_an_edit_does_not() {
             commit(&mut job);
         }
         job.begin_txn();
-        let read = if rolls_back { measured } else { 0 };
-        assert_eq!(lay_out(&mut job, 220), (px(after), read));
+        // A rollback restores the record from before the turn, and with it the width.
+        assert_eq!(lay_out(&mut job, 220), (px(after), 0));
         commit(&mut job);
     }
 }
@@ -550,6 +598,60 @@ fn a_resize_keeps_that_a_row_has_no_simple_content_width() {
     // The fourth turn edits the row.
     #[cfg(debug_assertions)]
     assert_eq!(read, [2, 0, 0, 2, 0]);
+}
+
+/// The pass that settles a root finds no content width for a grid of flexible columns, and cannot
+/// ask the general solver. The resizes after it can, so the fast path lays out all boxes.
+#[test]
+fn resizes_ask_again_for_a_width_that_settling_did_not_find() {
+    let resizes = |columns: Vec<GridTrackSize>| {
+        let column = BoxStyle {
+            display: Display::Flex,
+            flex_direction: FlexDirection::Column,
+            ..block()
+        };
+        let mut grid = BoxStyle {
+            display: Display::Grid,
+            align_self: AlignSelf::FlexStart,
+            ..block()
+        };
+        grid.grid.columns = columns;
+        // The height of the general solver's layout of this box is not known to stay as it is.
+        let ratio = BoxStyle {
+            size: [LengthValue::Px(20.), LengthValue::Auto],
+            aspect_ratio: Some(AspectRatio::new(1., 1.)),
+            ..block()
+        };
+        let mut tree = SimpleTree::default();
+        let root = tree.insert(None, column.clone());
+        let page = (0..6).fold(root, |page, _| {
+            let list = tree.insert(Some(page), block());
+            for _ in 0..10 {
+                tree.insert(Some(list), sized(30., 10.));
+            }
+            tree.insert(Some(page), column.clone())
+        });
+        let grid = tree.insert(Some(page), grid);
+        for _ in 0..3 {
+            tree.insert(Some(grid), sized(30., 10.));
+        }
+        tree.insert(Some(page), ratio);
+        let mut registry = registry_with_leaves();
+        exact_layout_grid::register_grid(&mut registry);
+        let mut job = LayoutReleases::default().into_job(1, 1, tree, registry);
+        turn(&mut job, root, 200);
+        job.settle();
+        [201, 202, 203, 204].map(|width| {
+            let mut budget = Budget::new(u32::MAX);
+            job.begin_txn();
+            laid_out(&mut job, root, width, &mut budget);
+            while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+            budget.spent
+        })
+    };
+    let flexible = [0.7, 1., 1.].map(GridTrackSize::Fr);
+    let fixed = [40.; 3].map(|w| GridTrackSize::Length(LengthValue::Px(w)));
+    assert_eq!(resizes(flexible.to_vec()), resizes(fixed.to_vec()));
 }
 
 /// A box whose column gives it its width is not laid out again while that stays the same,
@@ -840,4 +942,135 @@ fn an_item_asked_twice_shows_its_edit() {
         widths[edited] = px(20);
         assert_eq!(shown, widths, "{solver:?}");
     }
+}
+
+/// A wrapping column that its row squeezes makes an item lower that holds a box with a ratio. At the
+/// content height of the squeezed column its items then take two lines, which the first layout has to
+/// find like the one that records. The widths are Chromium's.
+#[test]
+fn a_first_layout_breaks_a_squeezed_column_around_a_box_with_a_ratio() {
+    let auto = LengthValue::Auto;
+    let percent = LengthValue::Percent;
+    let flex = |flex_direction, flex_wrap| BoxStyle {
+        display: Display::Flex,
+        flex_direction,
+        flex_wrap,
+        ..Default::default()
+    };
+    let row = || flex(FlexDirection::Row, FlexWrap::Nowrap);
+    let column = || flex(FlexDirection::Column, FlexWrap::Nowrap);
+    let limited = |width, limit| BoxStyle {
+        size: [width, auto],
+        max_size: [limit, auto],
+        ..block()
+    };
+    let mut narrow = column();
+    narrow.size[0] = percent(0.8);
+    let mut narrow_row = row();
+    narrow_row.size[0] = percent(0.8);
+    let shapes = [
+        // An image of 120px by 60px, in a column, a block, a row, and as the item itself.
+        (
+            true,
+            limited(percent(0.75), auto),
+            Some(column()),
+            [152, 152, 160],
+        ),
+        (
+            true,
+            limited(percent(0.75), auto),
+            Some(block()),
+            [152, 152, 160],
+        ),
+        (
+            true,
+            limited(percent(0.75), auto),
+            Some(row()),
+            [152, 152, 160],
+        ),
+        (
+            true,
+            limited(auto, percent(1.)),
+            Some(block()),
+            [152, 152, 160],
+        ),
+        (true, limited(percent(0.75), auto), None, [152, 152, 160]),
+        // Its column of 80% stretches it.
+        (true, limited(auto, auto), Some(narrow), [168, 168, 168]),
+        (true, limited(auto, auto), Some(block()), [120, 120, 120]),
+        // Given a width of 200px: held to its column, and shrunk in a row of 80%.
+        (
+            true,
+            limited(LengthValue::Px(200.), percent(1.)),
+            Some(column()),
+            [200, 200, 208],
+        ),
+        (
+            true,
+            limited(LengthValue::Px(200.), auto),
+            Some(narrow_row),
+            [248, 248, 248],
+        ),
+        // A box with a ratio around three words of 40px.
+        (false, limited(auto, auto), Some(block()), [152, 152, 160]),
+        (false, limited(auto, auto), Some(row()), [152, 152, 160]),
+        (false, limited(auto, auto), None, [152, 152, 160]),
+        (
+            false,
+            limited(percent(0.75), auto),
+            Some(block()),
+            [104, 104, 160],
+        ),
+    ];
+    for (is_image, mut style, around, expected) in shapes {
+        for (page, expected) in [0., 60., 100.].into_iter().zip(expected) {
+            let mut tree = SimpleTree::default();
+            let root = tree.insert(None, limited(LengthValue::Px(page), auto));
+            let outer = tree.insert(Some(root), row());
+            let inner = tree.insert(Some(outer), row());
+            let mut wraps = flex(FlexDirection::Column, FlexWrap::Wrap);
+            wraps.flex_shrink = 0.4;
+            let wraps = tree.insert(Some(inner), wraps);
+            tree.insert(Some(wraps), sized(80., 16.));
+            let item = around
+                .iter()
+                .fold(wraps, |at, s| tree.insert(Some(at), s.clone()));
+            if is_image {
+                style.leaf_sizing = LeafSizing::Replaced {
+                    ratio_from_host: true,
+                };
+            } else {
+                style.aspect_ratio = Some(AspectRatio::new(2., 1.));
+            }
+            let last = tree.insert(Some(item), style.clone());
+            if is_image {
+                let mut image = LeafMetrics::fixed([px(120), px(60)]);
+                image.ratio = Some(2.);
+                let epoch = tree.epoch(last);
+                let image = Some(std::rc::Rc::new(image) as std::rc::Rc<dyn MeasureLeaf>);
+                tree.set_measured_leaf(last, epoch, image).unwrap();
+            } else {
+                let line = tree.insert(Some(last), flex(FlexDirection::Row, FlexWrap::Wrap));
+                for _ in 0..3 {
+                    tree.insert(Some(line), sized(40., 16.));
+                }
+            }
+            let mut job = LayoutReleases::default().into_job(1, 1, tree, registry_with_leaves());
+            revalidated(&mut job, root, true);
+            let width = |job: &LayoutJob| {
+                let id = job.accepted_fragment(wraps).unwrap();
+                job.arena().get(id).size.width
+            };
+            assert_eq!(width(&job), px(expected));
+            job.settle();
+            assert_eq!(width(&job), px(expected));
+        }
+    }
+}
+
+fn registry_with_leaves() -> SolverRegistry {
+    let mut registry = SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
+    exact_layout_flex::register_flex(&mut registry);
+    registry.register_measured_leaves();
+    registry
 }

@@ -150,6 +150,14 @@ fn frame_origin(
     if props::binding(plan, site, PropId::Partition).is_some() {
         return Err("A partitioned browser tab requires a native browser host. Use a sandboxed preview on web.");
     }
+    if props::binding(plan, site, PropId::MessageOrigins).is_some() {
+        return Err("`messageOrigins` works on Android only. Remove it on the web.");
+    }
+    for prop in [PropId::ScrollLeft, PropId::ScrollTop] {
+        if props::binding(plan, site, prop).is_some() {
+            return Err("A preview opens at the start of its page. Remove `scrollLeft` and `scrollTop` from the iframe on the web.");
+        }
+    }
     if props::binding(plan, site, PropId::Src).is_none() {
         return Err("A preview needs a src URL.");
     }
@@ -167,6 +175,7 @@ fn frame_origin(
         match plan.handler(id).event {
             EventKind::Load => {}
             EventKind::Navigate => return Err("Web previews cannot report guest links. Remove `navigate=` from the iframe and use a link in the page."),
+            EventKind::Scroll => return Err("Web previews cannot report where their page is. Remove `scroll=` from the iframe."),
             EventKind::Message if tokens.contains("allow-scripts") && tokens.contains("allow-same-origin") => {}
             EventKind::Message => return Err("Preview readiness messages need allow-scripts and allow-same-origin on a separately hosted preview."),
             _ => return Err("A preview frame delivers load and message handlers."),

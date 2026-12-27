@@ -181,6 +181,32 @@ component App:
     expect(await ended()).toBe(before + 1);
   });
 
+// The browser that stops furthest from the end: 0.33 pixels before it with these rows.
+published('a scroller at its end has no more below', 'scroll-end', `component App:
+  state more = false
+  state looks = 0
+  action look:
+    more = (match scrollMetrics("feed") { case some(m) => m.scrollTop + m.clientHeight < m.scrollHeight, case none => false })
+    looks = looks + 1
+  view:
+    column:
+      scroll id="feed" height=300 scrollend=look:
+        for i in range(41) key=i:
+          text \`Row \${i}\` height=20.34
+      text \`\${more ? "More below" : "The end"} \${looks}\` testId="read"
+`, '/',
+  async page => {
+    const scroll = async (top, read) => {
+      await page.locator('#feed').evaluate((feed, top) => { feed.scrollTop = top; }, top);
+      await page.getByText(read, {exact: true}).waitFor();
+    };
+    await scroll(100, 'More below 1');
+    await scroll(9999, 'The end 2');
+    const short = await page.locator('#feed').evaluate(feed => feed.scrollHeight - feed.clientHeight - feed.scrollTop);
+    expect(short).toBeGreaterThan(0);
+    await scroll(530, 'More below 3');
+  }, [], {}, 'firefox');
+
 published('a list that the window scrolls answers with the window', 'scroll-window-list', `component App:
   state read = ""
   action look:
@@ -204,4 +230,70 @@ published('a list that the window scrolls answers with the window', 'scroll-wind
       const node = document.scrollingElement;
       return [node.scrollLeft, 1300, node.scrollWidth, node.scrollHeight, node.clientWidth, node.clientHeight].join(' ');
     }));
+  });
+
+published('an overlay that replaces another page shows the top of the page under it', 'page-replaced', `routes nav:
+  home "/" render=build:
+    search "/search" render=build
+    photo "/photo/:id" render=build pages=["1", "2"]
+  notfound render=build
+
+component App:
+  state drawer = false
+  action open:
+    drawer = true
+  action follow(url: string):
+    nav = go(nav, url)
+  action swap(url: string):
+    drawer = false
+    nav = replace(nav, url)
+  view:
+    view height="100%" navigationKey=\`\${top(nav).id}\` navigate=follow:
+      column position="fixed" top=0 right=0 z-index=2:
+        button "Photo 1" press=swap("/photo/1")
+        button "Photo 2" press=swap("/photo/2")
+        button "Drawer" press=open
+      scroll document height="100%" inert=(top(nav).name == "photo" || drawer):
+        link "Search" href="/search"
+        link "Photo" href="/photo/1"
+        for i in range(100) key=i:
+          text \`\${top(nav).name == "search" ? "Result" : "Feed"} \${i}\` height=20
+`, '/',
+  async page => {
+    const press = name => page.getByRole('button', {name}).click();
+    const link = name => page.getByRole('link', {name}).evaluate(node => node.click());
+    const wheel = async (by, to) => {
+      await page.mouse.move(300, 300);
+      await page.mouse.wheel(0, by);
+      await page.waitForFunction(top => scrollY === top, to);
+    };
+    const settled = async path => {
+      await page.waitForFunction(path => location.pathname === path, path);
+      return page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(scrollY)))));
+    };
+    // The results are covered by the photo, or already by their own drawer.
+    for (const drawer of [false, true]) {
+      await link('Search');
+      await page.getByText('Result 0', {exact: true}).waitFor();
+      await wheel(800, 800);
+      if (drawer) {
+        await press('Drawer');
+        await page.waitForFunction(() => document.querySelector('[inert]'));
+      }
+      await press('Photo 1');
+      expect(await settled('/photo/1')).toBe(0);
+      await page.goBack();
+      await page.waitForFunction(() => location.pathname === '/' && !document.querySelector('[inert]'));
+    }
+    // Another photo over the same feed leaves the feed where it is.
+    await wheel(500, 500);
+    await link('Photo');
+    expect(await settled('/photo/1')).toBe(500);
+    await press('Photo 2');
+    expect(await settled('/photo/2')).toBe(500);
+    // Also in a document that opened with the overlay.
+    await page.goto(new URL('/photo/1', page.url()).href);
+    await page.evaluate(() => scrollTo(0, 300));
+    await press('Photo 2');
+    expect(await settled('/photo/2')).toBe(300);
   });

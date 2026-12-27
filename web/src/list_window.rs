@@ -4,7 +4,9 @@ use crate::events::{reach::EdgeMargin, Template};
 use crate::plan::{descendants, first_prop, first_style, literal_string, scalar_literal, Plan};
 use exact_core_engine::{DevStyleSnapshot, SsrCollection};
 use exact_kernel_style::{Dimension, NodeType, PropId, RowValue, StyleId, StyleProps, StyleValue};
-use exact_plan::{BindingKind, EventKind, NodesId, NodesRow, Opcode, RegionKind, Value};
+use exact_plan::{
+    BindingKind, BindingsRow, EventKind, NodesId, NodesRow, Opcode, RegionKind, Value,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[path = "list_window_lazy.rs"]
@@ -22,6 +24,8 @@ pub(crate) struct Window {
     pub widget: Option<Widget>,
     pub pitch: f64,
     pub section_spacing: Option<(f64, f64)>,
+    /// Set where each section's footer chooses the margin below it.
+    pub section_gap: Option<SectionGap>,
     project_sections: bool,
     pub port: Option<f64>,
     pub document: bool,
@@ -51,6 +55,11 @@ pub(crate) struct Window {
 }
 
 impl Window {
+    /// Whether a row can change its height while it is out of view.
+    pub fn row_content(self) -> bool {
+        self.measured && (self.patch_items || self.section_gap.is_some())
+    }
+
     // Both the viewport and the snapshot limit the number of rows in the HTML.
     pub fn cold_count(self, list: &SsrCollection) -> usize {
         list.rows.len().min(cold_rows(self.port, self.pitch))
@@ -76,6 +85,9 @@ impl Window {
         }
         if let Some((top, inset)) = self.section_spacing {
             fields.push_str(&format!(",sectionTop:{top},sectionInset:{inset}"));
+        }
+        if let Some(gap) = self.section_gap {
+            fields.push_str(&format!(",sectionGap:{},sectionBare:{}", gap.top, gap.bare));
         }
         if let Some(code) = self.keep {
             fields.push_str(&format!(
@@ -260,10 +272,14 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         first_style(plan, &row, id)
             .is_none_or(|b| crate::list_hint::literal_length(plan, b.expr, id).is_some())
     };
+    let sectioned = prop(node, PropId::ListStyle)
+        .is_some_and(|value| matches!(value.as_str(), Some("plain" | "grouped" | "inset-grouped")));
+    let chosen_bottom = sectioned.then(|| chosen_bottom(plan, &row)).flatten();
     // A negative margin makes a slot shorter than its row, and a computed one can be negative.
     // Contract refuses both on this element, except in `margin-block`.
     let overlaps = |margin| {
         has_style(&row, margin)
+            && !(margin == MarginBottom && chosen_bottom.is_some())
             && !style(&row, margin).is_some_and(|value| match value.as_str() {
                 Some(text) => !text.contains('-'),
                 None => matches!(value, Value::Number(n) if n >= 0.),
@@ -356,17 +372,19 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
     };
     let parent = Some(NodesId(root as u32));
     let fragment_children = descendants(plan, parent, row.arm, 0, &row_id);
-    let changing = |node: &NodesRow, depth| {
-        depth != 0
-            || !node.handlers.is_empty()
+    let dynamic = |code| !exact_plan::bytecode::is_literal(plan, plan.code(code));
+    let changing = |site: usize, node: &NodesRow| {
+        !node.handlers.is_empty()
             || matches!(
                 NodeType::from_wire(node.node_type),
                 Some(NodeType::TextInput | NodeType::Control | NodeType::Video)
             )
-            || crate::plan::bindings(plan, node)
-                .any(|binding| !exact_plan::bytecode::is_literal(plan, plan.code(binding.expr)))
+            || crate::plan::bindings(plan, node).any(|binding| dynamic(binding.expr))
+            // A shared component's prop has a literal placeholder. Its caller supplies the value.
+            || plan.uses_at(Some(NodesId(site as u32)), node.arm).any(|(_, call)| {
+                call.args.iter().any(|arg| dynamic(plan.arg(arg).expr))
+            })
     };
-    let patch_items = changing(&row, 0) || descendants(plan, parent, row.arm, 0, &changing);
     let end = plan.events(node).any(|event| event == EventKind::Reachend);
     let margin = match prop(node, PropId::ReachMargin) {
         Some(value) => value.as_str().and_then(EdgeMargin::parse),
@@ -376,8 +394,12 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         None => None,
     };
     let mut image_rows = tag == "img";
-    let mut pins = keep.is_some() || can_pin(plan, &row);
-    reached(plan, vec![(parent, row.arm)], |node| {
+    let mut pins = keep.is_some();
+    let mut patch_items = false;
+    let mut special = false;
+    let regions = reached(plan, vec![(None, row.arm)], |site, node| {
+        patch_items = patch_items || changing(site, node);
+        special = special || lazy::special(plan, node);
         image_rows |= node.node_type == Image as u8
             && crate::projection::nodes::plan_element(plan, node)
                 .is_ok_and(|(tag, _)| tag == "img");
@@ -387,29 +409,25 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
     let edge_margin =
         end && fixed.is_none() || (start || end) && margin.is_none_or(EdgeMargin::nonzero);
     let fragments = fragment_children || row_id(&row, 0);
-    let (lazy, recycle, item_only_key) =
-        lazy::classify(plan, arm, &row, root, region, fragments, patch_items);
+    patch_items |= !regions.is_empty();
+    let (lazy, item_only_key) = lazy::classify(plan, arm, &row, root, region, fragments);
+    let recycle = lazy && patch_items && !special;
     let image = |node: &NodesRow, _| lazy::image(plan, node);
     // Section margins collapse in ordinary flow. An absolute slot already
     // includes the preceding section's full bottom margin in its measured height.
-    let section_spacing = if prop(node, PropId::ListStyle)
-        .is_some_and(|value| matches!(value.as_str(), Some("plain" | "grouped" | "inset-grouped")))
-    {
+    let (section_spacing, section_gap) = if sectioned {
         // Contract proves each margin is a fixed length across rows and modes.
-        let margin = |key| {
-            let binding = crate::mode::style(plan, &row, key)?;
-            let value = scalar_literal(plan, binding.expr)?;
-            let (style, _) = crate::mode::read(plan, &binding, &value, 0).ok()?;
-            let RowValue::Dimension(length) = style.get(key) else {
-                return None;
-            };
-            Some(f64::from(length.at_basis(&Default::default(), 0.)))
-        };
-        let top = margin(MarginTop)?;
-        let inset = top.min(margin(MarginBottom)?);
-        Some((top - inset, inset))
+        let top = fixed_margin(plan, &crate::mode::style(plan, &row, MarginTop)?)?;
+        if let Some((bare, bottom)) = chosen_bottom {
+            // The stylesheet collapses the chosen margin with the next section's top.
+            (Some((0., top)), Some(SectionGap { top, bare, bottom }))
+        } else {
+            let bottom = crate::mode::style(plan, &row, MarginBottom)?;
+            let inset = top.min(fixed_margin(plan, &bottom)?);
+            (Some((top - inset, inset)), None)
+        }
     } else {
-        None
+        (None, None)
     };
     let role = fixed_role(plan, id).filter(|_| section_spacing.is_none());
     let widget = match role.as_deref().and_then(crate::press_keys::applied) {
@@ -421,6 +439,7 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         widget,
         pitch,
         section_spacing,
+        section_gap,
         project_sections: lazy
             && section_spacing.is_some()
             && prop(node, PropId::AccessibilityRole).is_none(),
@@ -450,6 +469,50 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         images: lazy && (image(&row, 0) || descendants(plan, parent, row.arm, 0, &image)),
         row_root: root,
     })
+}
+
+fn margin_length(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<f64> {
+    let (style, _) = crate::mode::read(plan, binding, value, 0).ok()?;
+    let RowValue::Dimension(length) = style.get(StyleId::from_bit(binding.id.into())?) else {
+        return None;
+    };
+    Some(f64::from(length.at_basis(&Default::default(), 0.)))
+}
+
+fn fixed_margin(plan: &Plan, binding: &BindingsRow) -> Option<f64> {
+    margin_length(plan, binding, &scalar_literal(plan, binding.expr)?)
+}
+
+/// The margins around a section whose footer chooses the one below it.
+#[derive(Clone, Copy)]
+pub(crate) struct SectionGap {
+    pub top: f64,
+    /// The bottom margin without the footer.
+    bare: f64,
+    bottom: exact_plan::Code,
+}
+
+impl SectionGap {
+    /// Whether a section has its footer, as script inside its row's `scope`. The plan holds both
+    /// margins in pixels, and the one below a footer is the smaller.
+    pub fn footed(self, plan: &Plan, scope: &crate::expr::Scope) -> Result<String, String> {
+        let bottom = crate::expr::lower(plan, self.bottom, scope)?;
+        Ok(format!("({bottom})<{}", self.bare))
+    }
+}
+
+/// The bottom margin without a footer, where a section's footer chooses between two.
+fn chosen_bottom(plan: &Plan, row: &NodesRow) -> Option<(f64, exact_plan::Code)> {
+    let binding = crate::mode::style(plan, row, StyleId::MarginBottom)?;
+    if scalar_literal(plan, binding.expr).is_some() {
+        return None;
+    }
+    let mut bare = 0_f64;
+    exact_core_plan::binding_closed_values(plan, &binding, |value| {
+        bare = bare.max(margin_length(plan, &binding, &value).filter(|n| *n >= 0.)?);
+        Some(())
+    })?;
+    Some((bare, binding.expr))
 }
 
 fn can_pin(plan: &Plan, node: &NodesRow) -> bool {
@@ -543,7 +606,7 @@ fn window_regions(plan: &Plan) -> BTreeSet<usize> {
         .map(|&i| NodesId(i as u32))
         .map(|site| (Some(site), plan.node(site).arm))
         .collect();
-    reached(plan, lists, |node| {
+    reached(plan, lists, |_, node| {
         !matches!(
             NodeType::from_wire(node.node_type),
             Some(NodeType::List | NodeType::ScrollView)
@@ -551,19 +614,34 @@ fn window_regions(plan: &Plan) -> BTreeSet<usize> {
     })
 }
 
+/// Text in a measured row must invalidate the row even when a component draws it.
+pub(crate) fn measured_nodes(plan: &Plan) -> BTreeSet<usize> {
+    let mut nodes = BTreeSet::new();
+    let roots = windows(plan)
+        .values()
+        .filter(|window| window.row_content())
+        .map(|window| (None, plan.node(NodesId(window.row_root as u32)).arm))
+        .collect();
+    reached(plan, roots, |id, _| {
+        nodes.insert(id);
+        true
+    });
+    nodes
+}
+
 // A shared component has no lexical parent, so walk to it from its calls. `enter` sees each
 // node on the way and says whether to walk its children. The answer is the regions reached.
 fn reached(
     plan: &Plan,
     mut pending: Vec<(Option<NodesId>, Option<exact_plan::ArmsId>)>,
-    mut enter: impl FnMut(&NodesRow) -> bool,
+    mut enter: impl FnMut(usize, &NodesRow) -> bool,
 ) -> BTreeSet<usize> {
     let mut regions = BTreeSet::new();
     let mut seen = BTreeSet::new();
-    let scopes = exact_core_regions::template::component_scopes(plan);
+    let scopes = std::cell::LazyCell::new(|| exact_core_regions::template::component_scopes(plan));
     while let Some((parent, arm)) = pending.pop() {
         for (i, node) in plan.nodes_at(parent, arm) {
-            if enter(&node) {
+            if enter(i, &node) {
                 pending.push((Some(NodesId(i as u32)), arm));
             }
         }
@@ -748,6 +826,7 @@ window_flags! {
     window,
     widgets => window.widget.is_some(),
     sections => window.section_spacing.is_some(),
+    pub section_gaps => window.section_gap.is_some(),
     project_sections => window.project_sections,
     document => window.document,
     element => !window.document,
@@ -769,6 +848,7 @@ window_flags! {
     pub(crate) fragments => window.fragments,
     pub(crate) patch_items => window.patch_items,
     literal_items => !window.patch_items,
+    row_content => window.row_content(),
     glides => window.glides,
     fragment_children => window.fragment_children,
     images => window.images,
@@ -987,6 +1067,7 @@ pub(crate) fn runtime(
         &source,
         &[
             ("widgets", selection.widgets),
+            ("section-gaps", selection.section_gaps),
             ("sections", selection.sections),
             ("section-roles", selection.project_sections),
             ("work", development),
@@ -1007,10 +1088,16 @@ pub(crate) fn runtime(
             ("scoped-ids", scoped_ids),
             ("qualified", qualified_keys),
             ("indexed", selection.page_items_indexed == Some(true)),
-            ("pages", selection.page_items_indexed.is_some()),
-            ("discovers", !development && selection.lazy),
             ("lazy-scopes", selection.lazy && scoped),
             ("lazy", selection.lazy),
+            ("fresh", kept && selection.measured_reach),
+            (
+                "either-items",
+                selection.patch_items && selection.literal_items,
+            ),
+            ("row-content", selection.row_content),
+            ("pages", selection.page_items_indexed.is_some()),
+            ("discovers", !development && selection.lazy),
             ("document-port", selection.document),
             ("either-port", either_port),
             ("document-kept-port", selection.measured_document),
@@ -1026,7 +1113,6 @@ pub(crate) fn runtime(
                 "saves-height",
                 selection.reach || selection.measured_element,
             ),
-            ("fresh", kept && selection.measured_reach),
             ("fragment-children", selection.fragment_children),
             ("fragments", selection.fragments),
             ("either-images", images && selection.no_images),
@@ -1038,10 +1124,6 @@ pub(crate) fn runtime(
             ("window-image", selection.image_rows),
             ("window-element", selection.measured_element),
             ("either-recycle", selection.no_recycle),
-            (
-                "either-items",
-                selection.patch_items && selection.literal_items,
-            ),
             (
                 "literal-items",
                 selection.literal_items || !selection.patch_items,

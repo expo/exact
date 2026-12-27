@@ -91,9 +91,15 @@ public class View {
     public WindowInsetsController getWindowInsetsController() { return insetsControllerForTest; }
     public WindowInsets getRootWindowInsets() { return rootInsetsForTest; }
     public View getRootView() { return this; }
+    private int systemUiVisibility;
+    public int getSystemUiVisibility() { return systemUiVisibility; }
+    public void setSystemUiVisibility(int flags) { systemUiVisibility = flags; }
     public android.os.IBinder getWindowToken() { return null; }
     public void getLocationInWindow(int[] out) { getLocationOnScreen(out); }
-    public android.graphics.drawable.Drawable getBackground() { return null; }
+    private android.graphics.drawable.Drawable background;
+    public android.graphics.drawable.Drawable getBackground() { return background; }
+    public void setBackground(android.graphics.drawable.Drawable value) { background = value; }
+    public void setBackgroundColor(int color) {}
     void setParentInternal(ViewParent p) { this.parent = p; }
     public ViewGroup.LayoutParams getLayoutParams() { return layoutParams; }
     public void setLayoutParams(ViewGroup.LayoutParams lp) {
@@ -102,7 +108,15 @@ public class View {
             setSizeForTest(lp.width, lp.height);
         }
     }
-    public int getLayoutDirection() { return 0; }
+    private int layoutDirection;
+    public int getLayoutDirection() { return layoutDirection; }
+    public void setLayoutDirection(int value) { layoutDirection = value; }
+    private boolean accessibilityHeading;
+    public boolean isAccessibilityHeading() { return accessibilityHeading; }
+    public void setAccessibilityHeading(boolean value) { accessibilityHeading = value; }
+    private int minimumHeight;
+    public int getMinimumHeight() { return minimumHeight; }
+    public void setMinimumHeight(int value) { minimumHeight = value; }
     public int getWidth() { return width; }
     public int getHeight() { return height; }
     public void setPositionForTest(int x, int y) {
@@ -187,13 +201,19 @@ public class View {
     private java.util.List<Rect> gestureExclusions = java.util.List.of();
     public java.util.List<Rect> getSystemGestureExclusionRects() { return gestureExclusions; }
     public void setSystemGestureExclusionRects(java.util.List<Rect> rects) { gestureExclusions = rects; }
-    public void setTranslationX(float value) {}
-    public void setTranslationY(float value) {}
+    private float translationX, translationY;
+    public void setTranslationX(float value) { translationX = value; }
+    public void setTranslationY(float value) { translationY = value; }
+    public float getTranslationX() { return translationX; }
+    public float getTranslationY() { return translationY; }
     public void setLayerType(int type, android.graphics.Paint paint) {}
     public void layout(int l, int t, int r, int b) {
         setPositionForTest(l, t);
         setSizeForTest(r - l, b - t);
+        layoutForTest = false;
+        onLayout(true, l, t, r, b);
     }
+    protected void onLayout(boolean changed, int l, int t, int r, int b) {}
     public void setFocusableInTouchMode(boolean value) {}
     private boolean focusHighlight = true;
     public void setDefaultFocusHighlightEnabled(boolean value) { focusHighlight = value; }
@@ -203,10 +223,54 @@ public class View {
     public boolean isHardwareAccelerated() { return hardwareForTest; }
     public void postOnAnimation(Runnable task) { frameForTest = task; }
     public void invalidate() { invalidateCount++; }
-    public void requestLayout() {}
+    public boolean layoutForTest;
+    public void requestLayout() {
+        layoutForTest = true;
+        if (parent instanceof View) ((View) parent).requestLayout();
+    }
+    public static class MeasureSpec {
+        public static final int UNSPECIFIED = 0;
+        public static final int EXACTLY = 1 << 30;
+        public static int makeMeasureSpec(int size, int mode) { return size | mode; }
+        public static int getMode(int spec) { return spec & (3 << 30); }
+        public static int getSize(int spec) { return spec & ~(3 << 30); }
+    }
+    private int measuredWidth, measuredHeight;
+    public final void measure(int widthSpec, int heightSpec) { onMeasure(widthSpec, heightSpec); }
+    protected void onMeasure(int widthSpec, int heightSpec) {
+        setMeasuredDimension(MeasureSpec.getSize(widthSpec), MeasureSpec.getSize(heightSpec));
+    }
+    protected final void setMeasuredDimension(int width, int height) {
+        measuredWidth = width;
+        measuredHeight = height;
+    }
+    public final int getMeasuredWidth() { return measuredWidth; }
+    public final int getMeasuredHeight() { return measuredHeight; }
+    public boolean canScrollVertically(int direction) { return false; }
+    public boolean canScrollHorizontally(int direction) { return false; }
     public void clearFocus() { clearFocusCount++; }
+    private boolean focused;
+    public boolean isFocused() { return focused; }
+    public void setFocusedForTest(boolean value) {
+        if (focused == value) return;
+        focused = value;
+        onFocusChanged(value, 0, null);
+    }
+    public boolean requestFocus() {
+        setFocusedForTest(true);
+        return true;
+    }
+    public View findFocus() { return focused ? this : null; }
+    protected void onFocusChanged(boolean gained, int direction, Rect from) {}
+    public boolean windowFocusForTest = true;
+    public boolean hasWindowFocus() { return windowFocusForTest; }
+    public void onWindowFocusChanged(boolean value) { windowFocusForTest = value; }
+    public boolean onCheckIsTextEditor() { return false; }
+    /** Posts wait here if a test sets it. Otherwise they run at once. */
+    public java.util.List<Runnable> postsForTest;
     public boolean post(Runnable r) {
-        if (r != null) r.run();
+        if (postsForTest != null) postsForTest.add(r);
+        else if (r != null) r.run();
         return true;
     }
     public Runnable delayedForTest;
@@ -226,9 +290,18 @@ public class View {
     public void setAttachedToWindowForTest(boolean a) { attachedToWindow = a; }
     public boolean isShown() { return visibility == VISIBLE; }
     public int getWindowVisibility() { return windowVisibility; }
+    protected void onWindowVisibilityChanged(int visibility) {}
+    public void setWindowVisibilityForTest(int visibility) {
+        windowVisibility = visibility;
+        onWindowVisibilityChanged(visibility);
+    }
     public void sendAccessibilityEvent(int eventType) {}
-    public void sendAccessibilityEventUnchecked(AccessibilityEvent event) {}
-    public void announceForAccessibility(CharSequence text) {}
+    public int contentChangesForTest = 0;
+    public void sendAccessibilityEventUnchecked(AccessibilityEvent event) {
+        if (event.getEventType() == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) contentChangesForTest++;
+    }
+    public CharSequence announcedForTest;
+    public void announceForAccessibility(CharSequence text) { announcedForTest = text; }
     public void draw(Canvas canvas) { onDraw(canvas); }
     protected void onDraw(Canvas canvas) {}
     public void detachForTest() { onDetachedFromWindow(); }

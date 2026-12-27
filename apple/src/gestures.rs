@@ -178,9 +178,9 @@ impl AppleGestureSession {
         self.record_events(evs);
     }
 
-    /// Observes an authored style update when `property` is not currently held by a gesture,
-    /// returning `true` when the target changed and a display-link animation should wake (`LLP 1215.003` D4).
-    pub fn observe_when_idle(
+    /// Observes an authored style update (`LLP 1215.003` D4). Returns `true` when a display-link
+    /// animation to it should wake. A held property goes there when the gesture lets go.
+    pub fn observe_authored(
         &mut self,
         node: u64,
         property: Property,
@@ -188,9 +188,8 @@ impl AppleGestureSession {
         now_s: f64,
     ) -> bool {
         return_if!(property == Property::Height && !self.height_nodes.contains(&node) => false);
-        return_if!(self.engine.is_held(node, property) => false);
         return_if!(self.engine.target(node, property) == Some(value) => false);
-        self.observe(node, property, value, now_s)
+        self.observe(node, property, value, now_s) && !self.engine.is_held(node, property)
     }
 
     /// Takes all queued haptic cues in order.
@@ -642,6 +641,7 @@ pub unsafe extern "C" fn exact_gesture_reorder_sync_snapshot(
                         key: text.to_owned(),
                         y: f64::from(row.row_y),
                         height: f64::from(row.row_height),
+                        selected: row.flags & 2 != 0,
                     });
             }
             2 => out.handles.push(ReorderHandleDesc {
@@ -687,6 +687,8 @@ pub unsafe extern "C" fn exact_gesture_reorder_sync_snapshot(
                 content_extent: port.extent,
                 total_count: row.index as usize,
                 slots: rows,
+                several: row.flags & 2 != 0,
+                ..Default::default()
             }
         })
         .collect();
@@ -892,6 +894,25 @@ pub unsafe extern "C" fn exact_gesture_reorder_sibling_offsets(
     session.runtime.reorder().is_active() || session.engine.settle_time().is_some()
 }
 
+/// Emits each selected row that moves with the held one: its number in the high half, which it
+/// keeps for the whole lift, and its mounted row or zero in the low half, with its distance
+/// from the top of the held row.
+///
+/// # Safety
+/// `raw` must be a live handle; `ctx` is passed through untouched to `emit`.
+#[no_mangle]
+pub unsafe extern "C" fn exact_gesture_reorder_companions(
+    raw: *mut c_void,
+    ctx: *mut c_void,
+    emit: Option<ExactReorderOffsetEmit>,
+) {
+    let session = gesture_session!(raw);
+    let_or_return!(Some(emit) = emit => ());
+    for (id, row, y) in session.runtime.reorder().companions(&session.engine) {
+        emit(ctx, id << 32 | row.unwrap_or(0), y);
+    }
+}
+
 /// Queries available atomic screen-reader actions for `handle_node`.
 /// Returns bitmask (`bit 0 = can_move_up`, `bit 1 = can_move_down`) and invokes `emit_target`
 /// for each eligible cross-list destination.
@@ -947,7 +968,7 @@ pub unsafe extern "C" fn exact_gesture_reorder_step_action(
     true
 }
 
-/// Feeds an authored style change into the gesture engine when not held (`0=Translate,1=Scale,2=Rotate,3=Opacity,4=Height`).
+/// Feeds an authored style change into the gesture engine (`0=Translate,1=Scale,2=Rotate,3=Opacity,4=Height`).
 ///
 /// # Safety
 /// `raw` must be a live handle.
@@ -967,7 +988,7 @@ pub unsafe extern "C" fn exact_gesture_observe_style(
         return false;
     };
     let session = &mut *raw.cast::<AppleGestureSession>();
-    session.observe_when_idle(node, prop, Value::new(x, y), now_s)
+    session.observe_authored(node, prop, Value::new(x, y), now_s)
 }
 
 #[cfg(test)]

@@ -30,13 +30,14 @@ fn apply_and_texts(
     engine: &mut CoreEngine,
     scene: &mut exact_scene::Snapshot,
 ) -> (Vec<String>, Vec<u32>) {
-    let rev = engine.take_revision().unwrap().expect("revision");
-    scene.apply(&rev).expect("apply revision");
-    engine.acknowledge(Acknowledgement::new(
-        rev.header.session,
-        rev.header.revision,
-        rev.header.generation,
-    ));
+    while let Some(rev) = engine.take_revision().unwrap() {
+        scene.apply(&rev).expect("apply revision");
+        engine.acknowledge(Acknowledgement::new(
+            rev.header.session,
+            rev.header.revision,
+            rev.header.generation,
+        ));
+    }
     let tables = scene.tables();
     let texts: Vec<String> = tables
         .sides
@@ -462,10 +463,8 @@ fn kept_conditional_304_promotes_current_zero_rewrite_and_scrubs_vary_star_or_no
     let scrubbed = vary_engine
         .take_kept()
         .expect("Vary: * must emit scrubbed kept image removing stale entry");
-    let decoded_scrubbed =
-        exact_core_plan::kept::KeptImage::decode(&plan, &scrubbed).expect("valid empty EXKP");
     assert!(
-        decoded_scrubbed.entries.is_empty(),
+        scrubbed.is_empty(),
         "stale entry must be scrubbed on Vary: *"
     );
 
@@ -546,12 +545,7 @@ fn kept_conditional_304_promotes_current_zero_rewrite_and_scrubs_vary_star_or_no
     let scrubbed_304 = c
         .take_kept()
         .expect("304 with no-store must scrub kept image");
-    assert!(
-        exact_core_plan::kept::KeptImage::decode(&plan, &scrubbed_304)
-            .unwrap()
-            .entries
-            .is_empty()
-    );
+    assert!(scrubbed_304.is_empty());
 
     // 4. W1 seed: unexpected 304 on cold boot (without kept validator) fails cleanly!
     let mut cold = CoreEngine::new(&plan, 24, test_host(vp)).unwrap();
@@ -607,4 +601,365 @@ fn kept_conditional_304_promotes_current_zero_rewrite_and_scrubs_vary_star_or_no
         shop_work[0].cacheable,
         "apps/shop read-only GraphQL POST homeRaw must set Work.cacheable == true"
     );
+}
+
+/// A kept answer opens a guarded page without a connection. It ends with a refusal of the server.
+#[test]
+fn a_refusal_of_the_server_ends_a_kept_answer() {
+    const APP: &str = r#"type Session = {
+  signedIn: bool,
+}
+type News = {
+  title: string,
+}
+source getSession() -> Session:
+  url "https://notes.example/session"
+source getNews() -> News:
+  url "https://notes.example/news"
+routes nav:
+  home "/"
+  account "/account"
+    when session.signedIn else redirect login
+  login "/login"
+component App:
+  resource session = getSession() as shape Session else empty() keep
+  resource news = getNews() as shape News else empty(title="none") keep
+  action again():
+    refresh session
+    refresh news
+  view:
+    column:
+      text top(nav).name
+      text news.title
+      text current(session) || current(news) ? "current" : "stale"
+      button "Again" press=again
+"#;
+    let plan = contract::compile(APP).unwrap();
+    let vp = Viewport {
+        width: 390.,
+        height: 844.,
+        font: 16.,
+    };
+    let answer = |status: u16, body: &str| Reply::Response {
+        status,
+        headers: vec![],
+        body: body.into(),
+    };
+    let deliver = |engine: &mut CoreEngine, reply: &Reply| {
+        let work = engine.take_work();
+        assert_eq!(work.len(), 2);
+        for ask in work {
+            let verdict = engine.deliver(&ask.capability, reply.clone());
+            assert_eq!(verdict, Verdict::Accepted);
+        }
+    };
+    let ready = answer(200, r#"{"signedIn":true,"title":"first"}"#);
+    let opened = |image: &[u8]| {
+        let mut engine = CoreEngine::new(&plan, 1, test_host(vp)).unwrap();
+        engine.open_kept("/account", image).unwrap();
+        (engine, exact_scene::Snapshot::default())
+    };
+    let shows = |texts: &[String], wanted: &[&str]| {
+        for text in ["account", "login", "first", "none", "current", "stale"] {
+            let shown = texts.iter().any(|t| t == text);
+            assert_eq!(shown, wanted.contains(&text), "{text}: {texts:?}");
+        }
+    };
+    let (mut first, mut scene) = opened(&[]);
+    deliver(&mut first, &ready);
+    let (texts, _) = apply_and_texts(&mut first, &mut scene);
+    shows(&texts, &["account", "first", "current"]);
+    let image = first.take_kept().unwrap();
+
+    let offline = Reply::Failed {
+        kind: FailureKind::Network,
+        message: "offline".into(),
+    };
+    for failure in [offline, answer(500, "{}")] {
+        let (mut engine, mut scene) = opened(&image);
+        let (texts, _) = apply_and_texts(&mut engine, &mut scene);
+        shows(&texts, &[]);
+        deliver(&mut engine, &failure);
+        let (texts, _) = apply_and_texts(&mut engine, &mut scene);
+        shows(&texts, &["account", "first", "stale"]);
+        assert_eq!(engine.take_kept(), None);
+    }
+    for status in [401, 403] {
+        // A launch with the kept answers, and a session that has fresh ones.
+        let (launch, launched) = opened(&image);
+        let (mut session, mut shown) = opened(&[]);
+        deliver(&mut session, &ready);
+        session.take_kept().unwrap();
+        assert_eq!(session.kept.as_ref().unwrap().sizes.len(), 2);
+        let (_, buttons) = apply_and_texts(&mut session, &mut shown);
+        session.post(Event::Press { node: buttons[0] });
+        assert_eq!(session.run(), Verdict::Accepted);
+        for (mut engine, mut scene) in [(launch, launched), (session, shown)] {
+            deliver(&mut engine, &answer(status, "{}"));
+            let (texts, buttons) = apply_and_texts(&mut engine, &mut scene);
+            shows(&texts, &["login", "none", "stale"]);
+            let image = engine.take_kept().expect("the kept answers are gone");
+            assert!(image.is_empty());
+            assert!(engine.kept.as_ref().unwrap().sizes.is_empty());
+            // Asking again brings back nothing while the answer is on its way.
+            engine.post(Event::Press { node: buttons[0] });
+            assert_eq!(engine.run(), Verdict::Accepted);
+            let (texts, _) = apply_and_texts(&mut engine, &mut scene);
+            shows(&texts, &["login", "none", "stale"]);
+        }
+    }
+}
+
+/// `GUARD` and `REFUSED` stand for the guards, so that one app has them and another has none.
+const SIGN_OUT: &str = r#"type Session = {
+  admin: bool,
+  signedIn: bool,
+}
+type Orders = {
+  title: string,
+}
+source getSession() -> Session:
+  url "https://notes.example/session"
+source getOrders(of: string) -> Orders:
+  url "https://notes.example/orders/{of}"
+routes nav:
+  tab home "/"
+  tab account "/account"GUARD
+  tab admin "/admin"REFUSED
+  login "/login"
+component App:
+  resource session = getSession() as shape Session else empty() keep
+  resource orders = getOrders("now") as shape Orders else empty(title="none") keep
+  resource past = getOrders("past") when top(nav).name == "home" as shape Orders else empty(title="no past") keep
+  action out():
+    nav = reset(nav, "/login")
+  action again():
+    refresh session
+    refresh orders
+  action enter():
+    nav = reset(nav, "/")
+    refresh orders
+  action open():
+    nav = go(nav, "/")
+  view:
+    column navigationKey=`${top(nav).id}`:
+      text top(nav).name
+      text orders.title
+      text past.title
+      button "Out" press=out
+      button "Again" press=again
+      button "Enter" press=enter
+      button "Open" press=open
+"#;
+const OUT: usize = 0;
+const AGAIN: usize = 1;
+const ENTER: usize = 2;
+const OPEN: usize = 3;
+
+struct SignOut {
+    engine: CoreEngine,
+    scene: exact_scene::Snapshot,
+}
+
+impl SignOut {
+    fn plan(guards: bool) -> exact_plan::Plan {
+        let guard = |on: &str| match guards {
+            true => format!("\n    when session.{on} else redirect login"),
+            false => String::new(),
+        };
+        let app = SIGN_OUT.replace("GUARD", &guard("signedIn"));
+        contract::compile(&app.replace("REFUSED", &guard("admin"))).unwrap()
+    }
+
+    fn open(plan: &exact_plan::Plan, session: u64, image: &[u8]) -> Self {
+        let vp = Viewport {
+            width: 390.,
+            height: 844.,
+            font: 16.,
+        };
+        let mut engine = CoreEngine::new(plan, session, test_host(vp)).unwrap();
+        engine.open_kept("/account", image).unwrap();
+        let scene = exact_scene::Snapshot::default();
+        Self { engine, scene }
+    }
+
+    fn texts(&mut self) -> Vec<String> {
+        apply_and_texts(&mut self.engine, &mut self.scene).0
+    }
+
+    fn press(&mut self, button: usize) {
+        let (_, buttons) = apply_and_texts(&mut self.engine, &mut self.scene);
+        let node = buttons[button];
+        self.engine.post(Event::Press { node });
+        assert_eq!(self.engine.run(), Verdict::Accepted);
+    }
+
+    fn answer(&mut self, body: &str) {
+        for ask in self.engine.take_work() {
+            self.engine.deliver(&ask.capability, response(body));
+        }
+    }
+
+    /// The new image and the names of its answers, if the host has one to write.
+    fn kept(&mut self, plan: &exact_plan::Plan) -> Option<(Vec<u8>, Vec<String>)> {
+        let image = self.engine.take_kept()?;
+        if image.is_empty() {
+            return Some((image, Vec::new()));
+        }
+        let kept = exact_core_plan::kept::KeptImage::decode(plan, &image).unwrap();
+        Some((image, kept.entries.into_keys().collect()))
+    }
+}
+
+fn response(body: &str) -> Reply {
+    Reply::Response {
+        status: 200,
+        headers: vec![],
+        body: body.into(),
+    }
+}
+
+const FIRST: &str = r#"{"admin":true,"signedIn":true,"title":"first"}"#;
+
+#[test]
+fn a_reset_ends_every_kept_answer() {
+    for case in ["no guard", "the app", "a guard", "another window"] {
+        let plan = SignOut::plan(case != "no guard");
+        let mut window = SignOut::open(&plan, 1, &[]);
+        let app = ExactApp::new(&plan);
+        window.engine.attach_app(app.clone(), true, || {});
+        window.answer(FIRST);
+        let (image, names) = window.kept(&plan).unwrap();
+        assert_eq!(names, ["orders", "session"], "{case}");
+        let sizes = |window: &SignOut| window.engine.kept.as_ref().unwrap().sizes.len();
+        assert_ne!(sizes(&window), 0, "{case}");
+        match case {
+            // The guard of a tab that is not open refuses, and the engine resets the router.
+            "a guard" => {
+                window.press(AGAIN);
+                window.answer(r#"{"admin":false,"signedIn":true,"title":"second"}"#);
+            }
+            "another window" => {
+                let mut other = SignOut::open(&plan, 2, &image);
+                other.engine.attach_app(app, false, || {});
+                other.answer(FIRST);
+                other.press(OUT);
+                assert!(window.engine.sync_auth_fence());
+            }
+            _ => window.press(OUT),
+        }
+        assert_eq!(window.engine.url(), "/login", "{case}");
+        assert_eq!(sizes(&window), 0, "{case}");
+        let (image, names) = window.kept(&plan).expect("a changed image");
+        assert!(names.is_empty(), "{case}: {names:?}");
+
+        // The next launch has no connection.
+        let mut next = SignOut::open(&plan, 3, &image);
+        for ask in next.engine.take_work() {
+            let reply = Reply::Failed {
+                kind: FailureKind::Network,
+                message: "offline".into(),
+            };
+            next.engine.deliver(&ask.capability, reply);
+        }
+        let place = if case == "no guard" {
+            "account"
+        } else {
+            "login"
+        };
+        let texts = next.texts();
+        assert!(texts.iter().any(|t| t == place), "{case}: {texts:?}");
+        assert!(!texts.iter().any(|t| t == "first"), "{case}: {texts:?}");
+    }
+}
+
+#[test]
+fn an_answer_from_before_a_reset_is_not_kept() {
+    for guards in [false, true] {
+        let plan = SignOut::plan(guards);
+        let mut window = SignOut::open(&plan, 1, &[]);
+        window.answer(FIRST);
+        window.press(AGAIN);
+        let late = window.engine.take_work();
+        assert_eq!(late.len(), 2);
+        window.press(OUT);
+        window.kept(&plan);
+        for ask in late {
+            window.engine.deliver(&ask.capability, response(FIRST));
+        }
+        assert_eq!(window.kept(&plan), None, "guards: {guards}");
+
+        // A sign-in asks for the next person's answer in the action that resets.
+        window.press(ENTER);
+        window.answer(r#"{"admin":true,"signedIn":true,"title":"next"}"#);
+        let (_, names) = window.kept(&plan).expect("a changed image");
+        // The guards have asked for the session themselves.
+        let asked = &["orders", "past", "session"][..if guards { 3 } else { 2 }];
+        assert_eq!(names, asked, "guards: {guards}");
+    }
+}
+
+#[test]
+fn a_resource_that_opens_after_a_reset_starts_without_a_kept_answer() {
+    for case in ["no reset", "the app", "another window"] {
+        let plan = SignOut::plan(true);
+        let mut first = SignOut::open(&plan, 1, &[]);
+        first.answer(FIRST);
+        first.press(OPEN);
+        first.answer(r#"{"title":"old"}"#);
+        let (image, _) = first.kept(&plan).unwrap();
+
+        let mut window = SignOut::open(&plan, 2, &image);
+        let app = ExactApp::new(&plan);
+        window.engine.attach_app(app.clone(), true, || {});
+        window.answer(FIRST);
+        match case {
+            "the app" => window.press(OUT),
+            "another window" => {
+                let mut other = SignOut::open(&plan, 3, &image);
+                other.engine.attach_app(app, false, || {});
+                other.answer(FIRST);
+                other.press(OUT);
+                assert!(window.engine.sync_auth_fence());
+            }
+            _ => {}
+        }
+        window.press(OPEN);
+        let old = window.texts().iter().any(|t| t == "old");
+        assert_eq!(old, case == "no reset", "{case}");
+    }
+}
+
+/// Any window can be the last one, so the one that resets hands its host an empty image.
+#[test]
+fn a_reset_in_a_second_window_ends_the_kept_answers_of_the_app() {
+    for (guards, main_open) in [(false, true), (false, false), (true, true), (true, false)] {
+        let case = format!("guards: {guards}, main window open: {main_open}");
+        let plan = SignOut::plan(guards);
+        let app = ExactApp::new(&plan);
+        let mut main = SignOut::open(&plan, 1, &[]);
+        main.engine.attach_app(app.clone(), true, || {});
+        main.answer(FIRST);
+        let (image, _) = main.kept(&plan).unwrap();
+        let mut other = SignOut::open(&plan, 2, &[]);
+        other.engine.attach_app(app, false, || {});
+        other.answer(FIRST);
+        main.press(AGAIN);
+        let late = main.engine.take_work();
+        assert_eq!(late.len(), 2, "{case}");
+        let mut main = main_open.then_some(main);
+
+        other.press(OUT);
+        assert_eq!(other.engine.take_kept(), Some(vec![]), "{case}");
+        let Some(main) = &mut main else { continue };
+        for ask in late {
+            main.engine.deliver(&ask.capability, response(FIRST));
+        }
+        assert_eq!(main.engine.take_kept(), Some(vec![]), "{case}");
+        main.press(ENTER);
+        main.answer(r#"{"admin":true,"signedIn":true,"title":"next"}"#);
+        let (next, names) = main.kept(&plan).unwrap();
+        assert_eq!(names.iter().any(|name| name == "session"), guards, "{case}");
+        assert_ne!(next, image, "{case}");
+    }
 }

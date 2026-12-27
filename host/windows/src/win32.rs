@@ -312,7 +312,7 @@ struct Port {
     #[cfg(feature = "tray")]
     bar: Option<bar::Bar>,
     #[cfg(feature = "shell")]
-    moved: shell::Moved,
+    moved: shell::Moves,
     #[cfg(feature = "global-shortcuts")]
     hotkey: Option<hotkey::Hotkey>,
     #[cfg(feature = "full-screen")]
@@ -401,6 +401,11 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     }
     #[cfg(feature = "shell")]
     let place = app.shell.as_ref().and_then(|s| s.kept());
+    #[cfg(feature = "resident")]
+    let framed =
+        matches!(&app.shell, Some(s) if matches!(s.kind, shell::WindowKind::Framed { .. }));
+    #[cfg(all(feature = "full-screen", not(feature = "resident")))]
+    let framed = false;
     let handle = hwnd as usize;
     let targets = Targets {
         #[cfg(feature = "picker-result")]
@@ -479,7 +484,7 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
             })
             .transpose()?,
         #[cfg(feature = "full-screen")]
-        screen: C::FULL_SCREEN.then(screen::Screen::default),
+        screen: (C::FULL_SCREEN || framed).then(|| screen::Screen::new(C::FULL_SCREEN)),
         #[cfg(feature = "text-drag")]
         outgoing: C::DRAG_TEXT.then(outgoing::Window::default),
         #[cfg(feature = "button-access")]
@@ -574,6 +579,12 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
             _ if msg.hwnd == hwnd && msg.message == transport::UPDATE => {
                 transport::update(&mut panel, &port);
             }
+            // A field or a document can have the focus.
+            #[cfg(feature = "resident")]
+            _ if msg.message == WM_KEYDOWN
+                && msg.wParam == VK_ESCAPE as usize
+                && modifiers() == Held::default()
+                && resident::escape(&port.targets.look, hwnd, msg.lParam & (1 << 30) != 0) => {}
             _ => {
                 #[cfg(feature = "fields")]
                 match port.field_key(&msg) {
@@ -590,7 +601,11 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     drop(panel);
     #[cfg(feature = "shell")]
     if let Some(file) = &place {
-        shell::leave(hwnd, file);
+        #[cfg(feature = "resident")]
+        let before = port.screen.as_ref().and_then(|s| s.before());
+        #[cfg(not(feature = "resident"))]
+        let before = None;
+        shell::leave(hwnd, file, before);
     }
     drop(notifier);
     drop(port);
@@ -828,11 +843,15 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             if let (Input::Down(x, y), Some(window)) = (input, &(*sender).outgoing) {
                 event.lift = window.down(hwnd, x, y);
             }
-            if matches!(
+            #[cfg(feature = "tray")]
+            let typed = matches!(input, Input::Typed(_, _, false));
+            #[cfg(not(feature = "tray"))]
+            let typed = false;
+            let presses = matches!(
                 input,
                 Input::Up(..) | Input::MouseUp(..) | Input::Stroke(_, _, false)
-            ) && foreground()
-            {
+            );
+            if (typed || presses) && foreground() {
                 event.press = Some(targets.copies.lock().unwrap().interval());
             }
             event
@@ -905,10 +924,14 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
         WM_LBUTTONDOWN => {
             #[cfg(feature = "slider")]
             (*sender).drag.take();
+            #[cfg(feature = "pointers")]
+            post(Input::MouseDown(x, y, modifiers()));
+            #[cfg(not(feature = "pointers"))]
             post(Input::Down(x, y));
             SetCapture(hwnd);
         }
-        #[cfg(feature = "slider")]
+        // With `pointers`, a slider follows the moves that the elements hear.
+        #[cfg(all(feature = "slider", not(feature = "pointers")))]
         WM_MOUSEMOVE if GetCapture() == hwnd => {
             // One replaceable sample per capture. A release carries its own final position.
             let drag = (*sender).drag.borrow().clone();
@@ -989,10 +1012,19 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             #[cfg(feature = "full-screen")]
             if message == WM_KEYDOWN && held == Held::default() && hwnd == (*sender).hwnd {
                 if let Some(screen) = &(*sender).screen {
-                    if screen.key(hwnd, wparam as u16, repeat) {
+                    if screen.key(&*sender, wparam as u16, repeat) {
                         return 0;
                     }
                 }
+            }
+            #[cfg(feature = "tray")]
+            match keys::typed(hwnd, held) {
+                Some(keys::Typed::Character(typed)) => {
+                    post(Input::Typed(typed, held, repeat));
+                    return 0;
+                }
+                Some(keys::Typed::Accent) => return 0,
+                None => {}
             }
             let Some(name) = keys::name(message, wparam as u16, held) else {
                 return DefWindowProcW(hwnd, message, wparam, lparam);

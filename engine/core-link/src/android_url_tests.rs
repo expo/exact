@@ -30,14 +30,14 @@ fn origins_and_canvas_elements_cannot_request_the_hybrid_url_bridge() {
 }
 
 #[test]
-fn android_canvas_links_select_frame_commands_and_refuse_open_url_and_share_without_the_bridge() {
+fn android_canvas_links_select_commands_and_refuse_open_url_and_share_without_the_bridge() {
     let canvas = Some(super::NativeTarget {
         host: exact_core_plan::AdmissionHost::AndroidCanvas,
         scene_admission: None,
     });
     let emit = |body: &str| {
         let plan = contract::compile(&format!(
-            "component App:\n  state n = 0\n  action go:\n    {body}\n  view:\n    column:\n      iframe id=\"tab\" src=\"data:text/html,Hi\" height=100\n      button \"Open\" press=go\n"
+            "component App:\n  state n = 0\n  action go:\n    {body}\n  view:\n    column:\n      iframe id=\"tab\" src=\"data:text/html,Hi\" height=100\n      video \"clip.mp4\" id=\"clip\"\n      button \"Open\" press=go\n"
         ))
         .unwrap();
         super::emit_for(&plan, false, false, false, canvas, false, false).map(|(links, _)| links)
@@ -59,6 +59,8 @@ fn android_canvas_links_select_frame_commands_and_refuse_open_url_and_share_with
         r#"navigate("tab", "https://example.com/")"#,
         r#"traverseHistory("tab", -1)"#,
         r#"stopLoading("tab")"#,
+        r#"fastSeek("clip", 2)"#,
+        r#"motion(transition="none")"#,
     ] {
         assert!(drain(&emit(command).unwrap()), "{command}");
     }
@@ -71,4 +73,28 @@ fn android_canvas_links_select_frame_commands_and_refuse_open_url_and_share_with
             assert!(reason.contains("exact_android_open_url"), "{reason}");
         }
     }
+}
+
+#[test]
+fn android_canvas_links_the_faces_of_a_text_and_refuses_those_of_a_field() {
+    let canvas = Some(super::NativeTarget {
+        host: exact_core_plan::AdmissionHost::AndroidCanvas,
+        scene_admission: None,
+    });
+    let emit = |tag: &str, tier2| {
+        let plan = contract::compile(&format!(
+            "atom who link=\"who:\" gap=\"3px\"\ncomponent App:\n  view:\n    {tag} markup=\"markdown\" atoms=\"who\" atomFaces=[]\n"
+        ))
+        .unwrap();
+        super::emit_for(&plan, false, false, tier2, canvas, false, false).map(|(links, _)| links)
+    };
+    let links = emit("text \"Ask [Sam](who:1)\"", false).unwrap();
+    assert!(links.contains("atoms: "), "{links}");
+    let inner = "text:\n      text \"By [Sam](who:1)\"";
+    let nested = emit(inner, false).unwrap_err();
+    assert!(nested.contains("not inside another"), "{nested}");
+    let field = emit("textarea value=\"[Sam](who:1)\" aria-label=\"To\"", false).unwrap_err();
+    assert!(field.contains("not in a `textarea`"), "{field}");
+    let tier2 = emit("text \"Ask [Sam](who:1)\" text-align=\"justify\"", true).unwrap_err();
+    assert!(tier2.contains("Tier-2 text"), "{tier2}");
 }

@@ -6,117 +6,21 @@ use crate::gesture::commit::{GestureCommit, GestureCommitKind};
 use crate::gesture::dsl::{add_relations, parse_clauses, GestureClause, GestureDsl};
 use crate::gesture::program::{
     clamp_velocity, domain_floors, eval_scalar_bounds, mask_and_clamp_velocity, rubber_band_inv,
-    scale_rubber_band, scale_rubber_band_inv, select_detent, CommitDirection, CrossingDirection,
-    GestureProgram, GestureProgramEvent, HapticCue, HapticThreshold, InputChannel, ReleaseRule,
-    SingleProgram, TransferBounds, TransformProgram,
+    scale_rubber_band, scale_rubber_band_inv, select_detent, CommitDirection, GestureProgram,
+    GestureProgramEvent, InputChannel, ReleaseRule, SingleProgram, TransferBounds,
+    TransformProgram,
 };
 use crate::gesture::types::{
     GestureError, GestureEvent, GestureEventKind, GestureId, GesturePayload, GestureSpec, PanAxes,
-    PlatformFeel, PointerSample, ProgramId, ScrollPolicy, TouchAction, MAX_HAPTIC_THRESHOLDS,
+    PlatformFeel, PointerSample, ProgramId, ScrollPolicy, TouchAction,
 };
 use crate::property::{Property, Value};
 use std::collections::BTreeMap;
 
+mod haptics;
 mod measure;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum HapticSide {
-    Below,
-    Neutral,
-    Above,
-}
-
-#[derive(Debug, Clone)]
-struct SchmittTracker {
-    sides: [HapticSide; MAX_HAPTIC_THRESHOLDS],
-}
-
-impl SchmittTracker {
-    fn new(thresholds: &[HapticThreshold], start: f64) -> Self {
-        let mut sides = [HapticSide::Neutral; MAX_HAPTIC_THRESHOLDS];
-        for (side, t) in sides.iter_mut().zip(thresholds) {
-            if start < t.value - t.hysteresis {
-                *side = HapticSide::Below;
-            } else if start > t.value + t.hysteresis {
-                *side = HapticSide::Above;
-            }
-        }
-        Self { sides }
-    }
-
-    fn update(
-        &mut self,
-        thresholds: &[HapticThreshold],
-        prev: f64,
-        x: f64,
-        node: u64,
-        out: &mut Vec<GestureProgramEvent>,
-    ) {
-        if thresholds.is_empty() {
-            return;
-        }
-        // Registration bounds the threshold count. Sort indices so ties keep declaration order.
-        let mut crossed = [0usize; MAX_HAPTIC_THRESHOLDS];
-        let mut len = 0;
-        for (i, (t, side)) in thresholds.iter().zip(&mut self.sides).enumerate() {
-            let h = t.hysteresis;
-            match *side {
-                HapticSide::Below => {
-                    if x >= t.value {
-                        if matches!(
-                            t.direction,
-                            CrossingDirection::Rising | CrossingDirection::Both
-                        ) {
-                            crossed[len] = i;
-                            len += 1;
-                        }
-                        *side = if x > t.value + h {
-                            HapticSide::Above
-                        } else {
-                            HapticSide::Neutral
-                        };
-                    }
-                }
-                HapticSide::Above => {
-                    if x <= t.value {
-                        if matches!(
-                            t.direction,
-                            CrossingDirection::Falling | CrossingDirection::Both
-                        ) {
-                            crossed[len] = i;
-                            len += 1;
-                        }
-                        *side = if x < t.value - h {
-                            HapticSide::Below
-                        } else {
-                            HapticSide::Neutral
-                        };
-                    }
-                }
-                HapticSide::Neutral => {
-                    if x < t.value - h {
-                        *side = HapticSide::Below;
-                    } else if x > t.value + h {
-                        *side = HapticSide::Above;
-                    }
-                }
-            }
-        }
-        if len != 0 {
-            let crossed = &mut crossed[..len];
-            let distance = |i: usize| (thresholds[i].value - prev).abs();
-            crossed.sort_by(|&a, &b| distance(a).total_cmp(&distance(b)));
-            // The lifecycle and presentation events follow the haptics.
-            out.reserve(len + 2);
-            for &i in crossed.iter() {
-                out.push(GestureProgramEvent::Haptic(HapticCue {
-                    node,
-                    kind: thresholds[i].kind,
-                }));
-            }
-        }
-    }
-}
+use haptics::SchmittTracker;
 
 #[derive(Debug, Clone)]
 struct ActiveSingle {
@@ -212,7 +116,7 @@ impl GestureRuntime {
     }
 
     /// Whether a drag by `pid` takes the press under it as soon as it moves. A swipe takes the
-    /// press only when it commits.
+    /// press later: at its knee with `cancel-press=knee`, or else when it commits.
     pub fn drag_takes_press(&self, pid: ProgramId) -> bool {
         self.programs.get(&pid).is_some_and(|reg| match reg {
             RegisteredProgram::Single { program, .. } => {
@@ -220,6 +124,18 @@ impl GestureRuntime {
             }
             _ => true,
         })
+    }
+
+    /// Whether `pid` is a swipe with `cancel-press=knee` that commits if it is released at `x`.
+    pub(super) fn knee_takes_press(&self, pid: ProgramId, x: f64) -> bool {
+        matches!(self.programs.get(&pid), Some(RegisteredProgram::Single {
+            program: SingleProgram {
+                press_ends_at_knee: true,
+                release: ReleaseRule::CommitThreshold { threshold, direction, .. },
+                ..
+            },
+            ..
+        }) if direction.commits(x, *threshold))
     }
 
     /// Returns `(min_detent, max_detent)` when `node` declares a vertical detent sheet with
@@ -909,11 +825,7 @@ fn apply_single_event(
                     rest_target,
                 } => {
                     let projected = a.last_presented_scalar + scalar_v * *projection_tau_s;
-                    let did_commit = match direction {
-                        CommitDirection::Positive => projected >= *threshold,
-                        CommitDirection::Negative => projected <= -*threshold,
-                        CommitDirection::Either => projected.abs() >= *threshold,
-                    };
+                    let did_commit = direction.commits(projected, *threshold);
                     if did_commit {
                         let signed_target = match direction {
                             CommitDirection::Either => {

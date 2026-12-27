@@ -16,6 +16,8 @@ mod cx;
 mod session;
 pub use session::CompileSession;
 mod build_advice;
+#[cfg(feature = "ts-imports")]
+pub mod build_command;
 mod collection;
 pub use build_advice::{
     compile_path_advised, compile_path_for_build, resource_clock_warnings, surface_findings,
@@ -26,6 +28,7 @@ pub use collection::{
     has_mounted_reorder, CompiledCollection, PortCompiled,
 };
 mod activities;
+pub use exact_plan_kernel_helpers::drags;
 /// Build-time agent capability manifest and platform projections (LLP 1213.001).
 pub mod agent_manifest;
 mod assert_scenarios;
@@ -45,6 +48,7 @@ pub use formatting::format_source_at;
 pub mod testing;
 pub use excerpt::cap_diagnostics;
 mod declaration;
+mod dials;
 /// A faced tool's signature and digest (LLP 1133.023 D8).
 pub mod faces;
 pub mod functions;
@@ -59,7 +63,7 @@ pub mod lean;
 pub use exact_module_schema::local::{
     app_owned as app_owned_module, linked::module as module_folder, test_permission,
 };
-pub use lowered::{answers_in_tests, compile_native, compile_path_for_authored_test};
+pub use lowered::{answers_in_tests, compile_native};
 mod lowered;
 use lowered::{
     compile_file_inline, compile_file_once, compile_loaded, compile_path_warned,
@@ -70,7 +74,7 @@ mod migration;
 pub use contract_syntax::migrate::migrate as migrate_source;
 pub use migration::migration_refusals;
 mod preflight;
-pub use preflight::{module_findings, preflight, PreflightDiagnostic};
+pub use preflight::{module_findings, preflight, undeclared_host, PreflightDiagnostic};
 /// Multi-file preview listing and hostless layout + a11y verification (`LLP 1223.003` D3).
 pub mod previews;
 pub use previews::{previews_path_json, verify_previews_path_json};
@@ -83,6 +87,8 @@ pub use scrolling::target_links;
 mod midi;
 mod module_events;
 mod module_rust;
+#[cfg(feature = "ts-imports")]
+mod module_scripts;
 mod modules;
 pub mod native;
 mod orientationlock;
@@ -95,10 +101,13 @@ mod resolve;
 pub mod resolved_use;
 mod retained;
 pub mod root;
+mod ts_driver;
+pub use ts_driver::ts_driver;
 mod route_pages;
 mod shape_schema;
 mod shortcuts;
 pub mod stack;
+pub mod surfaces;
 pub use retained::{check_path_reusing, retention_build, Check, Kept, Retained, Stop};
 pub use shortcuts::shortcut_findings;
 use shortcuts::shortcut_warnings_with_manifest;
@@ -112,6 +121,7 @@ mod sources;
 mod strings;
 mod surface;
 pub use surface::SURFACE_ARGUMENTS_FILE;
+mod share;
 mod symbols;
 mod termination;
 mod text_ranges;
@@ -148,7 +158,7 @@ pub use exact_data_seam::DataSource;
 pub use image_sources::uses_image_data;
 pub use manifest::{
     admit_external_paths, external_paths, separate_routes, shared_urls_refusal, web_auth, Activity,
-    AuthManifest, CapturedManifest, Configuration, EventStream, Manifest, Parameter,
+    AuthManifest, CapturedManifest, Configuration, EntityKind, EventStream, Manifest, Parameter,
     ResolvedStream, TooltipPlacement, TooltipSettings, WatchEntry, WebAuth, Widget, WEB_FIX,
     WEB_OUTPUT_DIRECTORIES, WEB_PATHS,
 };
@@ -166,6 +176,7 @@ pub use rust::{
 pub use sources::{
     code_beside, design_path, environment_settings, GraphBase, Package, Source, SourceGraph,
 };
+pub use strings::languages;
 pub use symbols::{editor_symbols_json, symbols_json, PartialSymbols};
 pub use typescript::{design_exports, typescript, typescript_exporting};
 pub use vnext::{previews_json, why_json, why_path_json};
@@ -426,6 +437,7 @@ fn vars(file: &mut contract_syntax::File) -> Result<Vec<CompileError>, CompileEr
 pub fn compile(src: &str) -> Result<Plan, CompileError> {
     let mut file = contract_syntax::parse(src)?;
     contract_syntax::resolve_clock_timelines(&mut file)?;
+    share::name_sends(&mut file, |_| "app.contract".into()).map_err(first)?;
     params(&mut file)?;
     vars(&mut file)?;
     sources::check_text_inputs(&file)?;
@@ -443,6 +455,13 @@ pub fn compile(src: &str) -> Result<Plan, CompileError> {
             related: Box::new([]),
         });
     }
+    // Without a design no dial can follow, so each use of the two words is refused.
+    dials::expand(
+        &mut file,
+        &[Default::default()],
+        dials::named(&[src.into()]),
+    )
+    .map_err(|mut all| all.remove(0))?;
     compile_file(file, None)
 }
 
@@ -1279,7 +1298,7 @@ fn first_frame<D: DataSource>(
     fact_shape(
         plan,
         "exactActivities",
-        &["activities", "frequentPushesEnabled", "linked"],
+        exact_plan_analysis::activity::FIELDS,
         "bake-activities-field",
     )?;
     activities::shape(plan)?;
@@ -1417,6 +1436,14 @@ pub fn check_plan_target(
         }
     }
     if let Some(map) = map {
+        let password =
+            (map.admitted_manifest()).and_then(|(manifest, _)| manifest.password_refusal(target));
+        if let Some(refusal) = password {
+            return Err(vec![CompileError {
+                file: Some(input.into()),
+                ..refusal
+            }]);
+        }
         map.check_host_support(target, plan)?;
         module_targets::check_plan_target(plan, target, Some(map), input)?;
     } else {

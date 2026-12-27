@@ -6,7 +6,8 @@
 use std::borrow::Cow;
 
 use crate::block::{Block, BlockKind};
-use crate::inline::{angle_destination, decode_destination, titled_destination};
+use crate::inline::{angle_destination, titled_destination};
+use crate::reference::decode;
 use crate::style::Replacement;
 
 /// Who serves an embed.
@@ -41,8 +42,8 @@ pub struct Embed {
     pub provider: Provider,
     /// The provider's identifier for the content.
     pub id: String,
-    /// The URL passed to [`embed`]. For angle-bracket figure destinations,
-    /// Markdown escapes have already been decoded.
+    /// The URL passed to [`embed`]. For figure destinations, Markdown escapes
+    /// and character references have already been decoded.
     ///
     /// ```
     /// use exact_markdown::{segments, Segment};
@@ -119,7 +120,7 @@ pub(crate) fn figure(text: &str) -> Option<(&str, Cow<'_, str>, bool)> {
         (t.starts_with("https://") || t.starts_with("http://")) && !t.contains(char::is_whitespace)
     };
     if let Some(inner) = t.strip_prefix('<').and_then(|t| t.strip_suffix('>')) {
-        return url(inner).then_some(("", Cow::Borrowed(inner), false));
+        return url(inner).then(|| ("", decode(inner, false), false));
     }
     if url(t) {
         return Some(("", Cow::Borrowed(t), false));
@@ -135,7 +136,7 @@ pub(crate) fn figure(text: &str) -> Option<(&str, Cow<'_, str>, bool)> {
     let target = target.trim_start_matches([' ', '\t', '\n', '\r']);
     let bare = target.strip_suffix(')')?;
     let target = if !bare.starts_with('<') && !bare.contains(['(', ')', '\\']) {
-        Cow::Borrowed(bare.split_whitespace().next().unwrap_or(""))
+        decode(bare.split_whitespace().next().unwrap_or(""), true)
     } else {
         let cs: Vec<_> = target.char_indices().collect();
         if target.starts_with('<') {
@@ -143,7 +144,7 @@ pub(crate) fn figure(text: &str) -> Option<(&str, Cow<'_, str>, bool)> {
             if close + 1 != cs.len() {
                 return None;
             }
-            decode_destination(&target[range])
+            decode(&target[range], true)
         } else {
             let target = match titled_destination(&cs, 0, cs.len()) {
                 Some((close, _)) if close + 1 != cs.len() => return None,
@@ -153,7 +154,7 @@ pub(crate) fn figure(text: &str) -> Option<(&str, Cow<'_, str>, bool)> {
             if target.contains([')', '(']) {
                 return None;
             }
-            decode_destination(target.split_whitespace().next().unwrap_or(""))
+            decode(target.split_whitespace().next().unwrap_or(""), true)
         }
     };
     if !image
@@ -306,6 +307,8 @@ pub(crate) fn table_rows<'a, 'b>(
         .map(move |(_, r)| cells(&source[r.clone()]))
 }
 
+// A pipe directly after a backslash is text, even in code and after another
+// backslash (GFM §4.10).
 fn cells(line: &str) -> Vec<&str> {
     let t = line.trim();
     let t = t.strip_prefix('|').unwrap_or(t);
@@ -313,13 +316,12 @@ fn cells(line: &str) -> Vec<&str> {
         .strip_suffix('|')
         .filter(|s| !s.ends_with('\\'))
         .unwrap_or(t);
-    let (mut out, mut start, mut escaped) = (Vec::with_capacity(4), 0, false);
-    for (i, &b) in t.as_bytes().iter().enumerate() {
-        if b == b'|' && !escaped {
+    let (mut out, mut start) = (Vec::with_capacity(4), 0);
+    for (i, _) in t.match_indices('|') {
+        if !t[..i].ends_with('\\') {
             out.push(t[start..i].trim());
             start = i + 1;
         }
-        escaped = b == b'\\' && !escaped;
     }
     out.push(t[start..].trim());
     out
@@ -454,6 +456,14 @@ pub fn plain(source: &str) -> String {
     plain_with(source, &crate::Atoms::default())
 }
 
+/// The text a reader sees of a cell of [`Segment::Table`], where `\|` is a
+/// pipe even in a code span (GFM §4.10).
+pub fn plain_cell(cell: &str) -> String {
+    let atoms = crate::Atoms::default();
+    let analysis = crate::style::analyze_for_pieces(cell, &atoms, true);
+    plain_of(cell, 0..cell.len(), &atoms, &analysis)
+}
+
 /// The plain text of `range` (UTF-16) of `source`, each atom its label (⌘⇧C
 /// of a selection, LLP 1045.000 D5). The whole source decides what is
 /// syntax: a selection inside a code block keeps its `*` and `_`, and one
@@ -475,8 +485,22 @@ pub fn plain_with(source: &str, atoms: &crate::Atoms) -> String {
 /// replacement, or nothing.
 fn plain_in(source: &str, within: std::ops::Range<usize>, atoms: &crate::Atoms) -> String {
     let analysis = crate::style::analyze_with(source, None, atoms);
+    plain_of(source, within, atoms, &analysis)
+}
+
+fn plain_of(
+    source: &str,
+    within: std::ops::Range<usize>,
+    atoms: &crate::Atoms,
+    analysis: &crate::style::Analysis,
+) -> String {
+    let references = analysis.references.iter();
+    let read: Vec<_> = references
+        .map(|(r, c)| (r.clone(), c.to_string()))
+        .collect();
     let mut skips: Vec<(std::ops::Range<usize>, &str)> =
         Vec::with_capacity(analysis.hidden.len() + analysis.atoms.len() + analysis.replaced.len());
+    skips.extend(read.iter().map(|(r, c)| (r.clone(), c.as_str())));
     skips.extend(analysis.hidden.iter().map(|r| (r.clone(), "")));
     skips.extend(analysis.atoms.iter().map(|a| {
         let label = atoms

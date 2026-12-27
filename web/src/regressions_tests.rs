@@ -124,6 +124,9 @@ component App:
         missing.as_object_mut().unwrap().remove(key);
         refused(&missing, key);
     }
+    other["share_target"] =
+        json!({"action": "/", "params": {"text": "t"}, "claim": "acknowledged"});
+    refused(&other, "share_target.claim");
     other["share_target"] = json!({"action": "/", "params": {"text": "t"}, "handle": "read"});
     refused(&other, "share_target.handle");
     manifest["share_target"]["action"] = "/share/".into();
@@ -1231,8 +1234,22 @@ component App:
     assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
     let published = std::fs::read_to_string(req.out.join("index.html")).unwrap();
     assert!(published.contains("No measurement") && published.contains("No controller"));
-    let (_dir, bad) = fixture(&source.replace("top: number", "top: string"));
-    assert_ne!(build(&bad).verdict, Verdict::Pass);
+    // A field that nothing fills is refused, also when no expression reads the resource.
+    let unread = source.replace(
+        "match port.scroll { case some(x)",
+        "match owner.entries { case some(x)",
+    );
+    let mut variants = vec![source.replace("top: number", "top: string")];
+    for source in [source, &unread] {
+        variants.push(source.replace("Edges }\n", "Edges, openSwipe: Edges? }\n"));
+    }
+    for source in variants {
+        let (_dir, bad) = fixture(&source);
+        let result = build(&bad);
+        assert_ne!(result.verdict, Verdict::Pass, "{source}");
+        let findings = format!("{:?}", result.findings);
+        assert!(findings.contains("resources.geometry-fields"), "{findings}");
+    }
 }
 
 #[test]
@@ -1314,4 +1331,23 @@ fn css_keeps_missing_colour_components() {
         "{html}"
     );
     assert!(html.contains("hsl(none 30% 10%)"), "{html}");
+}
+
+#[test]
+fn a_web_preview_refuses_the_settings_of_a_browser_tab_by_name() {
+    for (settings, name) in [
+        (r#"partition="persist:work""#, "partitioned"),
+        (
+            r#"sandbox="allow-scripts allow-same-origin" messageOrigins="https://pay.example.com" message=heard"#,
+            "`messageOrigins`",
+        ),
+    ] {
+        let (_dir, request) = fixture(&format!(
+            "component App\n  state from = \"\"\n  action heard(e: FrameMessage)\n    from = e.origin\n  view\n    iframe src=\"https://example.com/\" title=\"Tab\" {settings}\n"
+        ));
+        let built = crate::build_unmeasured(&request);
+        assert_eq!(built.exit_code, 1, "{settings}");
+        let said = built.findings.iter().any(|f| f.message.contains(name));
+        assert!(said, "{:?}", built.findings);
+    }
 }

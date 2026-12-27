@@ -337,3 +337,204 @@ test('an embedded app ends its observers when it is destroyed', () => embedded('
   await frames(page);
   expect(await page.evaluate(() => watched())).toBe(0);
 }), 60000);
+
+published('a condition turns a pan off and leaves its children alone', 'pan-switch', `component App:
+  state drawing = false
+  state moved = 0
+  state grades = 0
+  state cancels = 0
+  state page = 0
+  state taps = 0
+  state ended = ""
+  action slide(dx: number, dy: number):
+    ended = "sliding"
+  action stop(vx: number, vy: number):
+    ended = \`released \${vx}\`
+  action move(dx: number, dy: number):
+    let next = moved + dx
+    moved = next
+    if next >= 200:
+      drawing = true
+  action grade(vx: number, vy: number):
+    grades = grades + 1
+  action cancel:
+    cancels = cancels + 1
+  action turn(dx: number, dy: number):
+    page = page + dx
+  action mode:
+    drawing = !drawing
+    moved = 0
+  action tap:
+    taps = taps + 1
+  view:
+    column:
+      column width=400 pan=turn:
+        Card(drawing=drawing, tap=tap, move=move, grade=grade, cancel=cancel)
+      text \`\${moved}|\${grades}|\${cancels}|\${page}|\${taps}\` testId="receipt"
+      button "Mode" press=mode
+      column testId="plain" height=40 pan=(drawing ? none : slide) panrelease=stop:
+        text ended testId="ended"
+component Card:
+  props:
+    drawing: bool
+    tap: action
+    move: action(dx: number, dy: number)
+    grade: action(vx: number, vy: number)
+    cancel: action
+  view:
+    column testId="card" height=200 pan=(drawing ? none : move) panrelease=grade pancancel=cancel:
+      input testId="note" aria-label="Note" height=30
+      button "Tap" press=tap height=100 width=380
+`, '/',
+  async page => {
+    const receipt = value => shows(page, 'receipt', value);
+    const mode = () => page.getByRole('button', {name:'Mode', exact:true}).press('Enter');
+    const card = page.getByTestId('card');
+    const {x, y} = await card.boundingBox();
+    const down = async () => {
+      await page.mouse.move(x + 20, y + 60);
+      await page.mouse.down();
+    };
+    const to = dx => page.mouse.move(x + 20 + dx, y + 60);
+    await page.getByTestId('note').fill('kept');
+    await card.evaluate(node => { window.card = node; });
+
+    // The change ends the drag at once. Its later moves and its lift report nothing.
+    await down();
+    await to(40);
+    await receipt('40|0|0|0|0');
+    await mode();
+    await receipt('0|0|1|0|0');
+    expect(await card.evaluate(node => node.hasPointerCapture(1))).toBe(false);
+    // Lifted below the card, the drag has no click that the card could take for its own.
+    await page.mouse.move(x + 20, y + 260);
+    await page.mouse.up();
+    // While the card is off, a press reaches the button and a drag belongs to the pan around it.
+    await press(page, 'Tap');
+    await receipt('0|0|1|0|1');
+    await down();
+    await to(30);
+    // A pan that comes back on waits for the next contact.
+    await mode();
+    await to(50);
+    await page.mouse.up();
+    await receipt('0|0|1|50|1');
+
+    // A contact that has not moved far enough to begin ends silently, and stays the button's.
+    await down();
+    await to(2);
+    await mode();
+    await to(60);
+    await page.mouse.up();
+    await mode();
+    await receipt('0|0|1|50|2');
+
+    // The action that a move runs can turn its own pan off.
+    await down();
+    await to(100);
+    await to(210);
+    await receipt('210|0|2|50|2');
+    await page.mouse.up();
+    await mode();
+    // So can the movement of the lift itself, which then releases nothing.
+    await down();
+    await to(100);
+    const devtools = await page.context().newCDPSession(page);
+    await devtools.send('Input.dispatchMouseEvent',
+      {type:'mouseReleased', x: x + 230, y: y + 60, button:'left', clickCount:1});
+    await receipt('210|0|3|50|2');
+    await page.mouse.up();
+    await mode();
+
+    // A drag with the pan on still ends in one release.
+    await down();
+    await to(40);
+    await page.mouse.up();
+    await receipt('40|1|3|50|2');
+    expect(await page.getByTestId('note').inputValue()).toBe('kept');
+    expect(await card.evaluate(node => node === window.card)).toBe(true);
+
+    // Without `pancancel`, turning the pan off releases it with no velocity.
+    const plain = await page.getByTestId('plain').boundingBox();
+    await page.mouse.move(plain.x + 20, plain.y + 20);
+    await page.mouse.down();
+    await page.mouse.move(plain.x + 90, plain.y + 20);
+    await shows(page, 'ended', 'sliding');
+    await mode();
+    await shows(page, 'ended', 'released 0');
+    await page.mouse.up();
+  });
+
+published('a pan starts only near the side it names', 'pan-start', `component App:
+  state drawer = 0
+  state released = 0
+  state sheet = 0
+  state page = 0
+  state open = false
+  action pull(dx: number, dy: number):
+    drawer = drawer + dx
+  action settle(vx: number, vy: number):
+    released = released + 1
+  action lift(dx: number, dy: number):
+    sheet = sheet + dy
+  action turn(dx: number, dy: number):
+    page = page + dx
+  action flip:
+    open = !open
+  view:
+    column width=300 pan=turn:
+      column testId="ltr" height=100 touch-action="pan-y" pan=pull panrelease=settle -exact-pan-start=(open ? "auto" : "inline-start 20px"):
+        text "Drawer"
+      column testId="rtl" direction="rtl" height=100 pan=pull panrelease=settle -exact-pan-start="inline-start 20px":
+        text "Drawer"
+      column testId="sheet" height=100 pan=lift -exact-pan-start="bottom 30px":
+        text "Sheet"
+      column testId="hung" position="relative" margin-left=60.4 height=60 pan=pull panrelease=settle -exact-pan-start="left 20px":
+        view testId="beside" position="absolute" top=0 left=-40 width=30 height=30
+        view testId="below" position="absolute" top=70 left=0 width=30 height=30
+      text \`\${drawer}|\${released}|\${sheet}|\${page}\` testId="receipt" margin-top=60
+      button "Flip" press=flip
+`, '/',
+  async page => {
+    const drag = async (id, x, y, dx, dy) => {
+      const box = await page.getByTestId(id).boundingBox();
+      box.x = Math.round(box.x);
+      await page.mouse.move(box.x + x, box.y + y);
+      await page.mouse.down();
+      await page.mouse.move(box.x + x + dx / 2, box.y + y + dy / 2);
+      await page.mouse.move(box.x + x + dx, box.y + y + dy);
+      await page.mouse.up();
+      return text(page, 'receipt');
+    };
+    // The pan continues after the pointer leaves the band. A contact outside it is the parent's.
+    expect(await drag('ltr', 6, 50, 84, 0)).toBe('84|1|0|0');
+    expect(await drag('ltr', 16, 50, 84, 0)).toBe('168|2|0|0');
+    expect(await drag('ltr', 24, 50, 84, 0)).toBe('168|2|0|84');
+    expect(await drag('ltr', 201, 50, 84, 0)).toBe('168|2|0|168');
+    expect(await drag('ltr', 6, 50, 2, 0)).toBe('168|2|0|168');
+    expect(await drag('rtl', 294, 50, -84, 0)).toBe('84|3|0|168');
+    expect(await drag('rtl', 6, 50, 84, 0)).toBe('84|3|0|252');
+    expect(await drag('sheet', 150, 80, 0, -40)).toBe('84|3|-40|252');
+    expect(await drag('sheet', 150, 60, 10, -40)).toBe('84|3|-40|262');
+    // A state that opens the drawer lets it close from any point.
+    await press(page, 'Flip');
+    expect(await drag('ltr', 201, 50, -84, 0)).toBe('0|4|-40|262');
+    await press(page, 'Flip');
+    expect(await drag('ltr', 201, 50, -84, 0)).toBe('0|4|-40|178');
+    // A child outside the box is outside the band, and the first pixel of a box between two pixels is inside.
+    expect(await drag('beside', 10, 10, 10, 0)).toBe('0|4|-40|188');
+    expect(await drag('below', 10, 10, -10, 0)).toBe('0|4|-40|178');
+    expect(await drag('hung', 0, 50, 84, 0)).toBe('84|5|-40|178');
+    expect(await drag('hung', 10, 50, -84, 0)).toBe('0|6|-40|178');
+    const ltr = await page.getByTestId('ltr').boundingBox();
+    const y = ltr.y + 50;
+    const touch = await page.context().newCDPSession(page);
+    const send = (type, ...touchPoints) => touch.send('Input.dispatchTouchEvent', {type, touchPoints});
+    for (const start of [ltr.x + 6, ltr.x + 201]) {
+      await send('touchStart', {x: start, y});
+      await send('touchMove', {x: start + 40, y});
+      await send('touchMove', {x: start + 84, y});
+      await send('touchEnd');
+    }
+    await shows(page, 'receipt', '84|7|-40|262');
+  });

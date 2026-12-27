@@ -136,18 +136,11 @@ impl Hand {
 
     pub async fn run(&self, args: &[&str]) {
         let title = self.0.title().unwrap();
-        let mut child = std::process::Command::new("xdotool")
-            .args(["search", "--onlyvisible", "--name", &title])
-            .args(args)
-            .spawn()
-            .unwrap();
-        while child.try_wait().unwrap().is_none() {
-            glib::timeout_future(Duration::from_millis(5)).await;
-        }
-        assert!(child.wait().unwrap().success(), "{args:?}");
+        let window = ["search", "--onlyvisible", "--name", &title];
+        xdotool(&[&window, args].concat()).await;
     }
 
-    async fn click(&self, button: &str, text: &str) {
+    pub async fn click(&self, button: &str, text: &str) {
         let widget = labelled(self.0.upcast_ref(), text).unwrap();
         self.click_in(button, &widget, 0.5).await;
     }
@@ -194,6 +187,16 @@ impl Hand {
     }
 }
 
+/// Without a window, a key goes through the X server, which repeats it while it is down.
+pub(in crate::desktop) async fn xdotool(args: &[&str]) {
+    let mut command = std::process::Command::new("xdotool");
+    let mut child = command.args(args).spawn().unwrap();
+    while child.try_wait().unwrap().is_none() {
+        glib::timeout_future(Duration::from_millis(5)).await;
+    }
+    assert!(child.wait().unwrap().success(), "{args:?}");
+}
+
 /// The shown label or field in `widget` that says `text`.
 pub(in crate::desktop) fn labelled(widget: &Widget, text: &str) -> Option<Widget> {
     let label = widget.downcast_ref::<Label>().map(|l| l.text());
@@ -236,10 +239,8 @@ async fn use_context_menus() {
     hand.shows("Paste").await;
     hand.key("Escape").await;
     hand.shows("none A B A B").await;
-    for (key, asked) in [
-        ("Menu", "none A B A B A"),
-        ("shift+F10", "none A B A B A A"),
-    ] {
+    // 76 is the F10 key. For its name, xdotool can hold Alt too, because Alt changes that key.
+    for (key, asked) in [("Menu", "none A B A B A"), ("shift+76", "none A B A B A A")] {
         let open = labelled(hand.0.upcast_ref(), "Open A").unwrap();
         open.parent().unwrap().grab_focus();
         hand.key(key).await;
@@ -328,6 +329,18 @@ pub(in crate::desktop) fn in_window(
     plan: exact_plan::Plan,
     hand: impl std::future::Future<Output = ()> + 'static,
 ) {
+    in_app(name, plan, hand, |app, plan| {
+        start::show::<false, ()>(app, plan, LaunchUrl::default(), false, |_| Ok(()))
+    });
+}
+
+/// Run an app in a process of its own, with `hand` beside it.
+pub(in crate::desktop) fn in_app(
+    name: &str,
+    plan: exact_plan::Plan,
+    hand: impl std::future::Future<Output = ()> + 'static,
+    run: impl FnOnce(api::App, exact_plan::Plan) -> Result<(), String>,
+) {
     // GTK belongs to one thread, and the window runs the main loop of its process.
     if std::env::var_os("EXACT_TEST_LAUNCH").is_none() {
         let status = std::process::Command::new(std::env::current_exe().unwrap())
@@ -348,5 +361,5 @@ pub(in crate::desktop) fn in_window(
     let mut app = api::describe(root.path(), &plan, false).unwrap();
     app.name = format!("Menus-{}", std::process::id());
     glib::MainContext::default().spawn_local(hand);
-    start::show::<false, ()>(app, plan, LaunchUrl::default(), false, |_| Ok(())).unwrap();
+    run(app, plan).unwrap();
 }

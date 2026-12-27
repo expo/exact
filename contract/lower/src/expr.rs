@@ -20,8 +20,8 @@ pub(crate) struct LocalScope<'a> {
 
 struct ValueScope<'a>(&'a Scope, &'a mut u16, bool);
 
-/// The action that a reveal names with `then=`, and the values to pass it before the result.
-pub fn reveal_then(args: &[Expr]) -> Option<(&str, &[Expr], Span)> {
+/// The action that a command names with `then=`, and the values to pass it before the result.
+pub fn command_then(args: &[Expr]) -> Option<(&str, &[Expr], Span)> {
     args.iter().find_map(|a| match a {
         Expr::NamedArg(n, callee, at) if n == "then" => {
             let (action, held) = crate::components_frames::split_action_arg(callee)?;
@@ -41,6 +41,15 @@ pub fn command_args<'e>(name: &str, args: &'e [Expr]) -> Vec<Option<&'e Expr>> {
             _ => None,
         })
     };
+    if name == "setSelectionRange" {
+        let positional = |a: &&Expr| !matches!(a, Expr::NamedArg(..));
+        return args.iter().filter(positional).map(Some).collect();
+    }
+    if let ("motion", [id, Expr::NamedArg(then, ..)]) = (name, args) {
+        if then == "then" {
+            return vec![Some(id)];
+        }
+    }
     // @ref LLP 1070.000 §1: the list, the key, then the options in a fixed
     // order, `none` where the author left the web's default: six, the
     // runner's own. An element's  is four, the id and the
@@ -112,6 +121,9 @@ pub fn command_args<'e>(name: &str, args: &'e [Expr]) -> Vec<Option<&'e Expr>> {
     let order: &[&str] = match name {
         "share" if named("html").is_some() => &["title", "text", "url", "files", "html"],
         "share" => &["title", "text", "url", "files"],
+        "motion" => &["transition"],
+        // One source has one signature, so a send always has the place of `html`.
+        exact_plan::SHARE_SEND => &["title", "text", "url", "files", "html"],
         "stopSounds" => &["group"],
         "setSounds" => &["group", "gain", "playbackRate", "pan", "ramp"],
         _ => return args.iter().map(Some).collect(),
@@ -169,6 +181,10 @@ pub(crate) fn compile_value(
 ) -> Result<Ty, LowerError> {
     if let Some(ty) = prepare_value(l, asm, e, scope)? {
         return Ok(ty);
+    }
+    // A chain of derives recurses through its operators, so they do without the emitter's frame.
+    if let Expr::Binary(op, a, b, _) = e {
+        return compile_binary(l, asm, *op, a, b, ValueScope(scope, locals, motion));
     }
     emit(l, asm, e, scope, locals, motion)
 }
@@ -253,7 +269,7 @@ fn emit(
         Expr::NamedArg(_, _, span) => {
             return err(
                 "lower-named-argument",
-                "named arguments go to a component use, a shape's call (`Row(title=…)`), `empty(…)`, `t(…)`, a canvas `surface=` binding and `share`, `scrollIntoView`; another call's arguments are positional",
+                "named arguments go to a component use, a shape's call (`Row(title=…)`), `empty(…)`, `t(…)`, a canvas `surface=` binding and `share`, `scrollIntoView`, `setSelectionRange`; another call's arguments are positional",
                 *span,
             )
         }
@@ -680,6 +696,10 @@ fn compile_call(
         asm.field(0);
         return Ok(Ty::Bool);
     }
+    if let ("paneHidden", false, [_, split]) = (name, l.fns.contains_key(name), args) {
+        asm.load_slot(l.pane_slot(name, split, span)?);
+        return Ok(Ty::Bool);
+    }
     if name == "path" && !l.fns.contains_key(name) {
         return l.compile_path(asm, args, span, scope, locals);
     }
@@ -914,14 +934,18 @@ fn compile_call(
         crate::formats::time_zones(&mut l.b, &args[f.arity() - 1]);
     }
     if f.platform() {
-        match l.cx.shortcut_platform {
-            Some("web") => {
-                asm.load_resource(l.keyboard()?).field(0);
-            }
-            host => {
-                asm.str(l.b.str(host.unwrap_or(exact_plan::page::HOST_PLATFORM)));
-            }
-        }
+        let platform = match l.cx.shortcut_platform {
+            Some("web") if !l.cx.hostless => None,
+            Some("web") | None if l.cx.hostless => Some(crate::HOSTLESS_KEYBOARD),
+            host => Some(host.unwrap_or(exact_plan::page::HOST_PLATFORM)),
+        };
+        match platform {
+            Some(name) => asm.str(l.b.str(name)),
+            None => asm.load_resource(l.keyboard()?).field(0),
+        };
+    }
+    if f.paged() {
+        l.push_page_language(asm)?;
     }
     if f.localized() {
         if let (Stdlib::FormatDate, Some(Expr::Str(style, _))) = (f, args.get(2)) {
@@ -929,9 +953,14 @@ fn compile_call(
         }
         l.format_fields.ranges |= f == Stdlib::FormatDateRange;
         l.format_fields.durations |= f == Stdlib::FormatDuration;
+        l.format_fields.relative_times |= f == Stdlib::RelativeTime;
         l.format_fields.file_sizes |= f == Stdlib::FormatNumber
             && matches!(args.get(1), Some(Expr::Str(style, _)) if style == "file");
         l.push_format_locale(asm)?;
+    }
+    if f == Stdlib::Graphemes {
+        // The plan's check of the call reads this row.
+        l.ty_id(&Ty::from_roster(f.returns()))?;
     }
     asm.call(f);
     while *locals > base {

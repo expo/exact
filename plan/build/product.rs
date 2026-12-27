@@ -22,6 +22,7 @@ pub struct Selection {
     pub dates: bool,
     pub route_results: bool,
     pub send_keys: bool,
+    pub dials: bool,
 }
 
 impl Selection {
@@ -48,6 +49,7 @@ impl Selection {
             dates: links.contains(code_links::DATE_STYLES),
             route_results: links.contains(code_links::ROUTE_RESULTS),
             send_keys: links.contains(code_links::SEND_KEYS),
+            dials: links.contains(code_links::DIALS),
         }
     }
 }
@@ -99,6 +101,10 @@ pub fn selected(plan: &str) -> Selection {
     if selection.send_keys {
         println!("cargo:rustc-cfg=exact_send_keys");
     }
+    println!("cargo:rustc-check-cfg=cfg(exact_dials)");
+    if selection.dials {
+        println!("cargo:rustc-cfg=exact_dials");
+    }
     selection
 }
 
@@ -122,6 +128,7 @@ fn readers(plan: &str) -> Selection {
         dates: code.dates,
         route_results: code.route_results,
         send_keys: code.send_keys,
+        dials: code.dials,
     };
     println!("cargo:rerun-if-env-changed=EXACT_ORIGIN_CODE");
     println!("cargo:rerun-if-env-changed=EXACT_CORE_LINKS");
@@ -133,19 +140,6 @@ fn readers(plan: &str) -> Selection {
         return whole(code, true);
     }
     let Some(path) = std::env::var_os("EXACT_CORE_LINKS") else {
-        // Hello emits its links in the final crate, after its plan dependencies build.
-        if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
-            println!("cargo:rerun-if-env-changed=EXACT_ANDROID_PLAN");
-            if std::env::var_os("EXACT_ANDROID_PLAN").is_some() {
-                return whole(
-                    Archive {
-                        paged: true,
-                        ..Default::default()
-                    },
-                    false,
-                );
-            }
-        }
         let defaults = std::env::var_os("CARGO_CFG_EXACT_NO_FIELD_DEFAULTS").is_none();
         let functions = std::env::var_os("CARGO_CFG_EXACT_NO_FUNCTIONS").is_none();
         let live = std::env::var_os("CARGO_CFG_EXACT_NO_LIVE_READS").is_none();
@@ -176,6 +170,10 @@ fn readers(plan: &str) -> Selection {
             send_keys,
             shared_derives: true,
             run_room: true,
+            text_language: true,
+            accent_roles: true,
+            theme_modes: true,
+            dials: general,
         };
         return whole(code, general);
     };
@@ -216,11 +214,12 @@ pub fn marked(flag: &str, marker: &str) -> bool {
 
 /// The cascade and the admission table must select the same properties.
 #[allow(dead_code)]
-pub fn style_readers() -> [bool; 4] {
+pub fn style_readers() -> [bool; 5] {
     [
         marked("exact_inline_sides", code_links::INLINE_SIDES),
         marked("exact_grid_rows", code_links::GRID_ROWS),
         marked("exact_item_order", code_links::ITEM_ORDER),
         marked("exact_text_fit", code_links::TEXT_FIT),
+        marked("exact_face_options", code_links::FACE_OPTIONS),
     ]
 }

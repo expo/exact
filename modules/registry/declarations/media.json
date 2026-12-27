@@ -4,6 +4,10 @@
       "rfc6716-voice",
       "aac",
       "pcm16"
+    ],
+    "VideoFacingMode": [
+      "user",
+      "environment"
     ]
   },
   "kind": "module-schema",
@@ -65,7 +69,52 @@
         }
       ],
       "name": "startVideoRecording",
-      "options": {},
+      "options": {
+        "facingMode": {
+          "optional": true,
+          "type": "option<enum<user|environment>>",
+          "wire": {
+            "kind": "named",
+            "name": "VideoFacingMode"
+          }
+        },
+        "frameRate": {
+          "optional": true,
+          "type": "option<number>",
+          "wire": {
+            "kind": "float",
+            "max": null,
+            "min": 1.0
+          }
+        },
+        "height": {
+          "optional": true,
+          "type": "option<number>",
+          "wire": {
+            "kind": "int",
+            "max": null,
+            "min": 1
+          }
+        },
+        "maxDuration": {
+          "optional": true,
+          "type": "option<number>",
+          "wire": {
+            "kind": "int",
+            "max": null,
+            "min": 1
+          }
+        },
+        "width": {
+          "optional": true,
+          "type": "option<number>",
+          "wire": {
+            "kind": "int",
+            "max": null,
+            "min": 1
+          }
+        }
+      },
       "result": {
         "kind": "unit"
       },
@@ -144,12 +193,48 @@
           "kind": "bool"
         }
       },
+      "frameRate": {
+        "optional": true,
+        "type": "option<number>",
+        "wire": {
+          "kind": "float",
+          "max": null,
+          "min": 0.0
+        }
+      },
+      "height": {
+        "optional": true,
+        "type": "option<number>",
+        "wire": {
+          "kind": "int",
+          "max": null,
+          "min": 1
+        }
+      },
       "path": {
         "optional": true,
         "type": "option<string>",
         "wire": {
           "kind": "string",
           "max_bytes": 128
+        }
+      },
+      "size": {
+        "optional": true,
+        "type": "option<number>",
+        "wire": {
+          "kind": "int",
+          "max": null,
+          "min": 1
+        }
+      },
+      "width": {
+        "optional": true,
+        "type": "option<number>",
+        "wire": {
+          "kind": "int",
+          "max": null,
+          "min": 1
         }
       }
     }
@@ -185,6 +270,13 @@
         "NSCameraUsageDescription"
       ]
     },
+    "playback": {
+      "grants": [],
+      "linkUnit": "exact_pkg_media_playback",
+      "targetRefusals": {
+        "macos": "Use startVideoRecording and stopVideoRecording only in an iOS or Android app, and setVideoRecordingMuted only in an iOS app. Use playbackLevel only in a web, iOS or Android app."
+      }
+    },
     "video": {
       "androidPermissions": [
         "android.permission.CAMERA",
@@ -202,9 +294,8 @@
       ],
       "linkUnit": "exact_pkg_media_video",
       "targetRefusals": {
-        "android": "Use startVideoRecording, setVideoRecordingMuted and stopVideoRecording only in an iOS app.",
-        "macos": "Use startVideoRecording, setVideoRecordingMuted and stopVideoRecording only in an iOS app.",
-        "web": "Use startVideoRecording, setVideoRecordingMuted and stopVideoRecording only in an iOS app."
+        "macos": "Use startVideoRecording and stopVideoRecording only in an iOS or Android app, and setVideoRecordingMuted only in an iOS app. Use playbackLevel only in a web, iOS or Android app.",
+        "web": "Use startVideoRecording and stopVideoRecording only in an iOS or Android app, and setVideoRecordingMuted only in an iOS app."
       },
       "usageDescriptions": [
         "NSCameraUsageDescription",
@@ -233,30 +324,47 @@
       "name": "audioLevel",
       "slice": "audio"
     },
-    "pcmTap": {
-      "contract": {
-        "capacity": 32,
-        "kind": "loss-tolerant"
-      },
-      "doc": "Zero-blocking raw PCM ring tap with explicit Gap records on overrun.",
-      "grants": [
+    "playbackLevel": {
+      "args": [
         {
-          "kind": "capability",
-          "name": "media.microphone"
+          "doc": "The `id` of an `audio`.",
+          "name": "id",
+          "optional": false,
+          "type": {
+            "kind": "string",
+            "max_bytes": 1024
+          }
         }
       ],
-      "item": {
-        "kind": "bytes",
-        "max_bytes": 65536
+      "contract": {
+        "kind": "latest-value",
+        "window_ms": 60
       },
-      "name": "pcmTap",
-      "slice": "audio"
+      "doc": "Linear peak amplitude of a playing `audio`, zero while it is silent.",
+      "grants": [],
+      "item": {
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "name": "playbackLevel",
+      "options": {
+        "id": {
+          "optional": false,
+          "type": "string",
+          "wire": {
+            "kind": "string",
+            "max_bytes": 1024
+          }
+        }
+      },
+      "slice": "playback"
     }
   },
   "targetRefusals": {
-    "linux": "No camera or microphone capture on this host. Record on iOS or take photos on the web.",
-    "tvos": "No camera or microphone capture on this host. Record on iOS or take photos on the web.",
-    "windows": "No camera or microphone capture on this host. Record on iOS or take photos on the web."
+    "linux": "No camera or microphone capture on this host. Record on iOS or take photos on the web. Use playbackLevel only in a web, iOS or Android app.",
+    "tvos": "No camera or microphone capture on this host. Record on iOS or take photos on the web. Use playbackLevel only in a web, iOS or Android app.",
+    "windows": "No camera or microphone capture on this host. Record on iOS or take photos on the web. Use playbackLevel only in a web, iOS or Android app."
   },
   "version": "0.1.0",
   "views": {

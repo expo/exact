@@ -203,6 +203,8 @@ fn hostless_select_accepts_only_an_enabled_option() {
         option "Inert" value="inert" inert=true
         option "  New \n Delhi "
         option "A\u{a0}B"
+        optgroup label="Away" disabled=true:
+          option "Paris" value="paris"
       select value=city disabled=true change=choose aria-label="Locked" testId="locked":
         option "sf"
         option "ny"
@@ -233,6 +235,7 @@ test "refuses a value no enabled option has":
   type "city" "A B" expect refusal
   type "city" "closed" expect refusal
   type "city" "inert" expect refusal
+  type "city" "paris" expect refusal
   type "locked" "ny" expect refusal
   expect state city == "sf"
   expect state log == ""
@@ -478,4 +481,40 @@ fn a_typed_control_records_that_a_refused_value_ran_no_action() {
             assert!(turn.contains(&refused), "{turn}");
         });
     }
+}
+
+#[test]
+fn hostless_type_adds_and_removes_an_option_of_a_multiple_select() {
+    check(
+        r#"component App:
+  state deck = true
+  state verbs = false
+  state got = ""
+  action choose(ids: string[]):
+    got = `${got}[${ids.join(",")}]`
+    verbs = ids.includes("verbs")
+  view:
+    select multiple change=choose aria-label="Filters" testId="filters":
+      option "Study" value="deck" selected=deck
+      option "Study" value="verbs" selected=verbs
+      option "Old  words" selected=false
+      option "Closed" value="closed" disabled=true selected=false
+      optgroup label="More":
+        option "Nouns" value="nouns" selected=false
+"#,
+        r#"test "reports every chosen value in the options' order":
+  type "filters" "verbs"
+  expect state got == "[deck,verbs]"
+  type "filters" "deck"
+  expect state got == "[deck,verbs][verbs]"
+  type "filters" "Old words"
+  expect state got == "[deck,verbs][verbs][deck,verbs,Old words]"
+  type "filters" "verbs"
+  expect state verbs == false
+  type "filters" "nouns"
+  expect state got == "[deck,verbs][verbs][deck,verbs,Old words][deck][deck,nouns]"
+  type "filters" "closed" expect refusal
+"#,
+        1,
+    );
 }

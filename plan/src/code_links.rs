@@ -22,6 +22,8 @@ pub const FILE_SIZES: &str = "// file sizes\n";
 
 /// Shared arithmetic in a generated registry or an archive built before its registry.
 pub const FUNCTIONS: &str = ".with_functions()";
+/// The kinds of the release's own plan, which bound an update that can bring any expression.
+pub const KINDS: &str = ".with_kinds(";
 /// Archive marker for the arithmetic table and opcode.
 pub const FUNCTION_SUFFIX: &str = "+functions";
 
@@ -106,10 +108,18 @@ pub struct Archive {
     pub shared_derives: bool,
     /// Keep room beside the text of an element inside a paragraph.
     pub run_room: bool,
+    /// Carry the language of a text.
+    pub text_language: bool,
+    /// Resolve the colour roles that follow `accent-color`.
+    pub accent_roles: bool,
+    /// Show the design in the modes of its axes.
+    pub theme_modes: bool,
+    /// Compute the colours that follow a dial while the app runs.
+    pub dials: bool,
 }
 
 impl Archive {
-    fn markers(&mut self) -> [(&mut bool, &'static str); 16] {
+    fn markers(&mut self) -> [(&mut bool, &'static str); 20] {
         [
             (&mut self.defaults, "+defaults"),
             (&mut self.functions, FUNCTION_SUFFIX),
@@ -127,6 +137,10 @@ impl Archive {
             (&mut self.send_keys, "+send-keys"),
             (&mut self.shared_derives, SHARED_SUFFIX),
             (&mut self.run_room, "+run-room"),
+            (&mut self.text_language, "+text-language"),
+            (&mut self.accent_roles, "+accent-roles"),
+            (&mut self.theme_modes, "+theme-modes"),
+            (&mut self.dials, "+dials"),
         ]
     }
 
@@ -154,6 +168,10 @@ impl Archive {
             FIRST_DAY => self.first_day,
             LOCALE_CHOICE => self.locale_choice,
             RUN_ROOM => self.run_room,
+            TEXT_LANGUAGE => self.text_language,
+            ACCENT_ROLES => self.accent_roles,
+            THEME_MODES => self.theme_modes || self.dials,
+            DIALS => self.dials,
             _ => true,
         }
     }
@@ -206,6 +224,10 @@ pub const NO_NORMALIZE: &str = "\n// Ibex prelude without normalize\n";
 /// it publishes the weight in the text style row. A replaceable program keeps it.
 pub const FAMILY_HEADINGS: &str = "// family headings\n";
 
+/// The engine's build input for a plan that sets `accent-color` and paints a colour role that
+/// follows it, on a host whose scene carries pairs of colours.
+pub const ACCENT_ROLES: &str = "// accent roles\n";
+
 /// A replaceable plan or one with a direction-dependent edge needs the inline cascade.
 pub const INLINE_SIDES: &str = "// logical inline sides\n";
 
@@ -224,8 +246,30 @@ pub const FIRST_DAY: &str = "// first day of the week\n";
 /// Fixed products only keep a size apart from the style when a text can shrink to its box.
 pub const TEXT_FIT: &str = "// shrinking text\n";
 
+/// Fixed products only read `font-variant-caps`, `-exact-symbol-variant` and
+/// `-exact-allows-tightening` when a style sets one of them.
+pub const FACE_OPTIONS: &str = "// face options\n";
+
+/// Fixed products only carry a text's language when an element declares `lang`.
+pub const TEXT_LANGUAGE: &str = "// text language\n";
+
 /// Fixed products only keep room beside a run when an element inside a paragraph has padding.
 pub const RUN_ROOM: &str = "// room beside runs\n";
 
+/// Fixed products only keep a mode on each box when the design has axes.
+pub const THEME_MODES: &str = "// theme modes\n";
+
+/// Fixed products only compute colours when the design has a dial that changes while the app
+/// runs. Its links have [`THEME_MODES`] too, whose code holds and applies those colours.
+pub const DIALS: &str = "// dials\n";
+
 /// A plan with `setLocale` changes its language and keeps the choice.
 pub const LOCALE_CHOICE: &str = "// language choice\n";
+
+/// A plan with a timer and a list that a render can refresh: each row is one box, and code
+/// computes a style.
+pub const LIST_REFRESH: &str = "// list refresh\n";
+
+/// A plan with a timer that computes a `translate`. A row that only moved then publishes just
+/// its offset.
+pub const MOVED_ROWS: &str = "// moved rows\n";

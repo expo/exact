@@ -163,7 +163,11 @@ fn call(
             panic!("expected a module reply")
         };
         assert_eq!(key, k);
-        result.map(|_| ()).map_err(|e| e.message)
+        result.map(|_| ()).map_err(|e| {
+            let denied = e.message.starts_with("PermissionDenied");
+            assert_eq!(e.failure_code() == "PermissionDenied", denied, "{e:?}");
+            e.message
+        })
     }
 }
 
@@ -211,11 +215,14 @@ component App:
         panic!()
     };
     let binding = |source: &[u8]| {
-        local::linux_providers(root, &plan, exact_pkg_notifications::schema, source).unwrap()
+        local::linux_providers(root, &plan, source, |_| {
+            Some(exact_pkg_notifications::schema())
+        })
+        .unwrap()
     };
     let (release, schema) = binding(include_bytes!("notifications.rs"));
     assert!(release.check(&binding(b"changed provider").0).is_err());
-    let schema = schema.unwrap();
+    let [schema] = schema.try_into().unwrap();
     let capabilities = release.linux_capabilities(&[&schema]).unwrap();
     let mut changed = release.clone();
     changed.grants.clear();

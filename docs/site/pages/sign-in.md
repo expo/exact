@@ -6,8 +6,8 @@ The sign-in flow depends on the host.
 
 - **iOS** signs in with OAuth 2.0 and PKCE, in an app that keeps its records per account (see [Keep records per account](#keep-records-per-account)). The host stores the tokens in the Keychain.
 - **The web** can use a public OAuth client on a static site or a server-managed cookie session. The page never sees a token (see [Sign in on the web](#sign-in-on-the-web)).
-- **Linux** supports a local provider for testing with an account-partitioned collection. Use `http://127.0.0.1:<port>` as the issuer, `/oauth/authorize` and `/oauth/token` on that issuer as the endpoints and `<app.id>:/oauth` as the callback. The only API request allowed is `GET <issuer>/api/me` with `Authorization: Bearer {secret:<auth.secret>}`.
-- **macOS** can build a [single-window account app](#try-sign-in-on-macos). The AppKit flow is **unverified for distribution**.
+- **Linux** supports a local provider for testing with an account-partitioned collection. Use `http://127.0.0.1:<port>` as the issuer, `/oauth/authorize` and `/oauth/token` on that issuer as the endpoints and `<app.id>:/oauth` as the callback. The only API request allowed is `GET <issuer>/api/me` with `Authorization: Bearer {secret:<auth.secret>}`. Linux can also [sign in with a user name and password](#sign-in-with-a-password-on-linux).
+- **macOS** can build an [account app](#try-sign-in-on-macos), whose [windows share the sign-in](windows.md#share-an-account-between-windows). The AppKit flow is **unverified for distribution**.
 - **Android** can [sign in and read an account](#sign-in-on-android) for the current activity using a browser Auth Tab.
 
 ## Show screens only to signed-in people
@@ -63,8 +63,12 @@ component Note(id: string):
 ```
 
 - A guard also covers the routes indented under its route.
-- A sign-out clears what the root holds about the person and calls `reset` in the same action. The browser's Back then opens none of the last person's screens.
+- A sign-out clears what the root holds about the person and calls `reset` in the same action. The browser's Back then opens none of the last person's screens. In an app without `partition account`, `reset` also deletes every answer that `keep` stored, and public content is stored again when it next loads. On iOS, macOS and Android it does so from any window, also without a connection.
+- Give every resource of the root that is asked with the person's token or ID a `when` that is false while nobody is signed in, as in `resource orders = getOrders(token) when token != ""`. Signing out then removes its answer at once. Without the `when`, the next person sees the last one's answer until a new one arrives. `exact check` names such resources (`lower-signed-out-answer`).
+- An action that switches from one person to another, with no moment signed out between them, shows the first one's answer until the new one arrives. If the request has the token or ID as an argument, `current(orders)` is false meanwhile.
+- Call `reset` only for a sign-in and a sign-out. [To move between screens](contract.md#move-between-screens), use `select`, `open` or `go`.
 - A guard chooses the screen and protects no data. The server must still check who asks before it answers.
+- If the guard reads a resource with `keep`, the last answer opens the guarded screen at the next launch and in a new window when the server cannot be reached. An answer 401 or 403 from the server deletes it, and the guard refuses. In an app without `partition account`, `reset` deletes it too. A state of the app, such as `locked`, does not: it starts at its declared value in the next window, which then opens the screen. Let the server or a sign-out with `reset` end the access.
 - Keep what a person types [where the next person cannot see it](forms.md).
 
 ## Configure sign-in
@@ -92,7 +96,7 @@ The `auth` block requires all the keys shown above and refuses unknown keys.
 
 | Key | Value |
 | --- | --- |
-| `kind` | `"oauth2-pkce"`, the only kind. |
+| `kind` | `"oauth2-pkce"`. On Linux, `"password"` [asks for a user name and password](#sign-in-with-a-password-on-linux) and takes fewer keys. |
 | `issuer` | The provider's HTTPS issuer URL (or loopback HTTP URL for `localhost` or `127.0.0.1`), with no user name, password or fragment. A provider-supplied issuer must match it exactly (see [What the token endpoint returns](#what-the-token-endpoint-returns)). |
 | `authorizationEndpoint`, `tokenEndpoint` | HTTPS URLs with no user name, password or fragment, and no reserved OAuth parameters in their query (`response_type`, `client_id`, `redirect_uri`, `scope`, `state`, `code_challenge`, `code_challenge_method` on the authorization URL; `grant_type`, `code`, `client_id`, `redirect_uri`, `code_verifier`, `refresh_token` on the token URL). HTTP is accepted for `localhost` and `127.0.0.1` (manifest checks also accept `[::1]`, which native OAuth rejects). |
 | `clientId` | The app's client ID at the provider. |
@@ -115,6 +119,32 @@ Public clients on iOS, macOS, Android and the web can set these fields in `auth`
 - `userInfoEndpoint` selects the provider's [UserInfo endpoint](https://openid.net/specs/openid-connect-core-1_0.html#UserInfo). Choose a provider that accepts this API's access token there. See [What the token endpoint returns](#what-the-token-endpoint-returns).
 
 An optional `web` entry adds sign-in on the web (see [Sign in on the web](#sign-in-on-the-web)). Using the account without an `auth` block is refused with `app-auth-required`.
+
+### Sign in with a password on Linux
+
+Use this for a service that already exchanges a user name and password for tokens. For a new service, use the browser flow above: [OAuth's current security guidance](https://www.rfc-editor.org/rfc/rfc9700#section-2.4) rules out the password grant.
+
+```json app.json
+{
+  "name": "Books",
+  "app": { "id": "com.example.books", "name": "Books" },
+  "auth": {
+    "kind": "password",
+    "issuer": "https://id.example.com",
+    "tokenEndpoint": "https://id.example.com/oauth/token",
+    "clientId": "books",
+    "secret": "auth.access_token"
+  }
+}
+```
+
+Contract stays the same as with a browser. `exactSignIn()` opens a dialog that asks for the user name and password and names the service that receives them. The app never sees the password. The host sends it once and does not store it. The access token fills the request header as usual, and the host uses the refresh token to replace it.
+
+- `scopes` is optional. `callback` and the other browser settings are refused.
+- A refused password answers with the code `invalid_credentials`. Each `exactSignIn()` asks again.
+- The host sends the [standard form request](https://www.rfc-editor.org/rfc/rfc6749#section-4.3.2) with `grant_type=password`, `client_id`, `username`, `password` and any `scope`. It cannot send JSON or extra headers. The service must accept `grant_type=refresh_token` at the same endpoint, and its answers must name the [issuer and subject](#what-the-token-endpoint-returns).
+- The other limits of Linux account apps apply: the token endpoint is `/oauth/token` at the issuer, and the only API request is `GET <issuer>/api/me`.
+- `exact check` refuses `"password"` for iOS, macOS, Android and Windows. A web build works if `auth.web` names a [cookie session](#use-an-account-server).
 
 ## Read the account
 
@@ -269,15 +299,15 @@ separately.
 
 ### Use another secret in a header
 
-On iOS, a request can use a second header such as `header "X-Device-Key" "{secret:device.key}"`. Declare `secret.keep device.key` in the app's data module. If you put the grant only in `app.json`, the compiler reports `app-auth-source-secret`. The grant lets the host read the secret. The value must already be in the Keychain when the request leaves.
+On iOS and macOS, a request can use a second header such as `header "X-Device-Key" "{secret:device.key}"`. Declare `secret.keep device.key` in the app's data module. If you put the grant only in `app.json`, the compiler reports `app-auth-source-secret`. The grant lets the host read the secret. The value must already be in the Keychain when the request leaves.
 
-In `app.ts`, export the grants as a single string literal, with one grant per line.
+On iOS, export the grants in `app.ts` as one plain string literal or one template without `${…}`, with one grant per line. The compiler also reports `app-auth-source-secret` if you build the value with `+`, `join` or a constant, or if it has a `clock` or `crypto.random` line.
 
 ```ts app.ts
 export const grants = "secret.keep device.key";
 ```
 
-If the app has no `app.ts` and uses a Rust data crate (`data/Cargo.toml`), return the literal from `grants()` in `data/src/lib.rs`.
+On macOS (which refuses `app.ts` in an account collection), or on iOS without `app.ts`, use a Rust data crate (`data/Cargo.toml`) and return the literal from `grants()` in `data/src/lib.rs`.
 
 ```rust data/src/lib.rs
 pub fn grants() -> &'static str {
@@ -425,7 +455,7 @@ have a provider session.
 
 Start with `apps/notes/release`. Its `host.macos` block sets the minimum system version and window size. The app uses the same account partition, callback and provider as on iOS. Configure [UserInfo or identity fields](#what-the-token-endpoint-returns) for both sign-in and refresh.
 
-Run `exact check macos` in the app directory. Use one window, plain fields with one `input` handler and a virtualized list. The checker refuses a second window and features the account archive cannot serve, including images, gestures, dialogs and bundled bytecode. Leave out `app.ts`, native stores and `delivery.json`.
+Run `exact check macos` in the app directory. Use plain fields with one `input` handler and a virtualized list. The app can [open several windows](windows.md#share-an-account-between-windows). The checker refuses document windows and features the account archive cannot serve, including images, gestures, dialogs and bundled bytecode. Leave out `app.ts`, native stores and `delivery.json`.
 
 Run one copy of the app. A second process launched with `open -n` shares the login and the account directory. Each account has a single writer. If the first copy has the collection open, the second cannot open it. Quit the first copy before reopening the app.
 
@@ -436,7 +466,7 @@ We tested Notes against the loopback provider with stand-ins for the system shee
 - Check a clean signed-out launch for an account directory and Keychain writes. The shared store currently writes a one-byte `lease.mark` to distinguish a locked Keychain from a storage error. It holds no credentials. The zero-item launch check is still open. Verify that the signature satisfies `anchor apple generic` and the embedded profile authorizes the app identifier. Check this device’s data protection Keychain after first unlock, the app’s private group, refusal without access, and no login Keychain item or prompt. An update with the same identity must retain access and a differently signed copy must fail.
 - Try the system sheet on the requesting window, close it to cancel, then sign in and fetch the profile. Test both loopback and a real HTTPS provider. Relaunch online and offline with a saved note. Offline, show the note without contacting the provider. Force a 401 and check for one refresh, a rotated token pair and one retry.
 - Sign out and relaunch. Check that the signed-out marker replaces the token slots, that drafts disappear and that another account cannot see the first account’s rows. Sign back in to recover those rows. Check a second process with `open -n` and scan files and logs for tokens, including after a failed request.
-- Recheck the size, launch time and absence of sign-in code in Hello and ordinary Notes on macOS and iOS. Keep second windows disabled until signing out refuses pending requests exactly once, blocks further use of the old token and clears both windows.
+- Recheck the size, launch time and absence of sign-in code in Hello and ordinary Notes on macOS and iOS. In an app with several windows, sign out in one while another waits for a request. Check that both clear, that the request is refused once and that no request uses the old token.
 
 ## Sign in on the web
 

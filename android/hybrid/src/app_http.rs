@@ -8,6 +8,7 @@ use crate::Session;
 use exact_core_engine::ibex_carrier::capsec_carriers::{
     CarrierError, HttpCalls, HttpRequest, HttpResponse, HttpTransport, PendingHop,
 };
+use exact_core_engine::ibex_carrier::download::Read as ReadDownload;
 use exact_core_engine::ibex_carrier::upload::Read as ReadUpload;
 use exact_core_engine::ibex_carrier::{IbexAppCarrier, LocalCall, LocalRequest};
 use exact_core_engine::Capability;
@@ -19,7 +20,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Weak};
 
 #[cfg(exact_app_upload)]
-mod upload;
+pub mod upload;
 
 #[cfg(not(all(feature = "ibex-carrier", exact_local_calls)))]
 compile_error!("exact_app_http needs ibex-carrier and exact_local_calls");
@@ -41,6 +42,9 @@ pub enum Step {
     /// Answers with the path on the device of the app file that the data names. It belongs to no
     /// request.
     File,
+    /// Answers with the path on the device of the folder that is `app:/data/`. It belongs to no
+    /// request.
+    Data,
 }
 
 /// The bytes of a body in one `Write`.
@@ -57,6 +61,13 @@ const FILE_BODIES: Result<ReadUpload, &str> = Ok(upload::READ);
 const FILE_BODIES: Result<ReadUpload, &str> =
     Err("exactBodyFrom needs an `fs.read` line for its path in `grants`");
 
+#[cfg(exact_app_download)]
+const FILE_REPLIES: Result<ReadDownload, &str> =
+    Ok(exact_core_engine::ibex_carrier::download::read);
+#[cfg(not(exact_app_download))]
+const FILE_REPLIES: Result<ReadDownload, &str> =
+    Err("exactBodyTo needs an `fs.write` line for its path in `grants`");
+
 /// The carrier of the owner thread. The import needs a transport, and no call there may send.
 pub(crate) struct NoRequests;
 
@@ -67,6 +78,10 @@ impl HttpTransport for NoRequests {
 
     fn file_bodies(&self) -> Result<ReadUpload, &'static str> {
         FILE_BODIES
+    }
+
+    fn file_replies(&self) -> Result<ReadDownload, &'static str> {
+        FILE_REPLIES
     }
 
     fn send_hop(
@@ -133,6 +148,21 @@ impl HttpTransport for Sender {
         upload::open(&self.client, path)
     }
 
+    fn file_replies(&self) -> Result<ReadDownload, &'static str> {
+        FILE_REPLIES
+    }
+
+    #[cfg(exact_app_download)]
+    fn stage_file(
+        &self,
+        path: &str,
+    ) -> Result<Box<dyn exact_core_engine::ibex_carrier::download::StagedFile>, String> {
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+        let folder = (self.client)(Step::Data, 0, &[]).ok_or("the app has no folder")?;
+        let folder = std::path::Path::new(OsStr::from_bytes(&folder));
+        exact_core_engine::ibex_carrier::download::stage(folder, path)
+    }
+
     fn send_hop(
         &self,
         request: &HttpRequest,
@@ -140,9 +170,6 @@ impl HttpTransport for Sender {
         _: &mut dyn FnMut(usize) -> Result<(), CarrierError>,
     ) -> Result<HttpResponse<Box<dyn Read>>, CarrierError> {
         let error = |message: &str| CarrierError::Transport(message.into());
-        if request.origin.scheme == "http" && !ip.is_loopback() {
-            return Err(error("Use HTTPS outside loopback"));
-        }
         let bytes = request.body.len() as u64;
         let length = request.file.as_ref().map_or(bytes, |file| file.len);
         let mut frame = length.to_be_bytes().to_vec();
@@ -204,7 +231,7 @@ impl HttpTransport for Sender {
 enum Job {
     Call(Call<Capability>),
     /// The answer to a request that a waiting call made of a module.
-    Complete(u64, u64, Result<Vec<u8>, String>),
+    Complete(u64, u64, Result<Vec<u8>, CallFailure>),
     Retire(u64),
 }
 
@@ -272,7 +299,8 @@ impl AppHttp {
                     next: AtomicU64::new(1),
                 };
                 let carrier = IbexAppCarrier::from_plan(plan, code, Default::default())
-                    .and_then(|carrier| carrier.with_http_transport(Arc::new(sender)));
+                    .and_then(|carrier| carrier.with_http_transport(Arc::new(sender)))
+                    .map(IbexAppCarrier::with_local_arrays);
                 let Ok(carrier) = carrier else {
                     drop(events);
                     return wake();
@@ -307,7 +335,7 @@ fn work(
                     continue;
                 };
                 Calls::enter(calls, ticket);
-                if call.complete(request, result).is_err() {
+                if call.complete_reply(request, result).is_err() {
                     post(Event::Reply(ticket, failed()));
                     continue;
                 }
@@ -424,15 +452,15 @@ impl Session {
     }
 
     /// Pass the answer of a module on if the worker asked for it.
-    pub(crate) fn complete_app_http(&mut self, module: u64, reply: &Reply) -> bool {
+    pub(crate) fn complete_app_http(
+        &mut self,
+        module: u64,
+        result: &Result<Vec<u8>, CallFailure>,
+    ) -> bool {
         let Some((ticket, request)) = self.app_http.modules.remove(&module) else {
             return false;
         };
-        let result = match reply {
-            Reply::Called(Ok(bytes)) => Ok(bytes.clone()),
-            _ => Err("Android module operation failed".to_owned()),
-        };
-        let _ = (self.app_http.jobs).send(Job::Complete(ticket, request, result));
+        let _ = (self.app_http.jobs).send(Job::Complete(ticket, request, result.clone()));
         true
     }
 }

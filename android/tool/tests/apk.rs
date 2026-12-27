@@ -714,16 +714,61 @@ fn hourly_refuses_another_plan_in_hellos_session() {
     let hello = stage("hello", &hello);
     // Settings for a named target stay out of the build scripts.
     let command = ["test", "--locked", "--target", "host-tuple"];
-    let output = std::process::Command::new(env!("CARGO"))
+    let build = |plan: &Path, code: Option<&str>| {
+        let mut cargo = std::process::Command::new(env!("CARGO"));
+        cargo
+            .current_dir(&workspace)
+            .env("EXACT_ANDROID_PLAN", plan)
+            .env("CARGO_ENCODED_RUSTFLAGS", build::FIXED_TEXT.join("\u{1f}"))
+            .env_remove("EXACT_ORIGIN_CODE")
+            .envs(code.map(|code| ("EXACT_ORIGIN_CODE", code)))
+            .args(command)
+            .args(["-p", "exact-android-hello", "--test", "fixed_text"])
+            .args(["--", "--nocapture"]);
+        cargo.output().unwrap()
+    };
+    // With other parts the engine would link, and refuse the plan at launch.
+    let defaults = "  state row = Row()\n  view:\n    text (row.pin ? \"yes\" : \"no\")\n\ntype Row = { pin: bool = false }\n";
+    let shared = "  state n = 2\n  view:\n    column:\n      let ids = range(n)\n      text `${ids.length}`\n      text `${ids.length}!`\n";
+    for (name, given, fix, body) in [
+        (
+            "defaults",
+            None,
+            "Set EXACT_ORIGIN_CODE to `paged+defaults`",
+            defaults,
+        ),
+        (
+            "undecodable",
+            Some("paged"),
+            "Unset EXACT_ORIGIN_CODE",
+            defaults,
+        ),
+        (
+            "shared",
+            Some("paged"),
+            "Set EXACT_ORIGIN_CODE to `paged+shared`",
+            shared,
+        ),
+    ] {
+        let refused = build(&stage(name, &app(body)), given);
+        let error = String::from_utf8_lossy(&refused.stderr);
+        assert!(!refused.status.success() && error.contains(fix), "{error}");
+    }
+    // The crates of an Android build must compile before the script can refuse the plan.
+    let refused = std::process::Command::new(env!("CARGO"))
         .current_dir(&workspace)
-        .env("EXACT_ANDROID_PLAN", hello)
-        .env("CARGO_ENCODED_RUSTFLAGS", build::FIXED_TEXT.join("\u{1f}"))
-        .env("EXACT_ORIGIN_CODE", "paged")
-        .args(command)
-        .args(["-p", "exact-android-hello", "--test", "fixed_text"])
-        .args(["--", "--nocapture"])
+        .env("EXACT_ANDROID_PLAN", stage("cross", &app(defaults)))
+        .env_remove("EXACT_ORIGIN_CODE")
+        .args(["check", "--locked", "--target", sdk::RUST_TARGET])
+        .args(["-p", "exact-android-hello"])
         .output()
         .unwrap();
+    let error = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        !refused.status.success() && error.contains("Set EXACT_ORIGIN_CODE to `paged+defaults`"),
+        "{error}"
+    );
+    let output = build(&hello, Some("paged"));
     let shown = String::from_utf8_lossy(&output.stdout);
     println!("{shown}{}", String::from_utf8_lossy(&output.stderr));
     // Without its settings the file holds no test.
@@ -840,6 +885,42 @@ fn refuses_checkout_output_before_sdk_lookup_or_creation() {
         );
     }
     assert!(!link.join("new-output").exists());
+}
+
+/// A module can declare a stream that the app does not read, and Android generates both calls.
+#[test]
+fn a_latest_value_stream_is_shared_only_if_the_app_reads_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path().join("app");
+    fs::create_dir_all(app.join("modules/meter/android")).unwrap();
+    let declaration = "module:\n  read count() -> number\n  stream level: number latest-value\n  stream steps: number lossless(2)\n";
+    for (path, text) in [
+        (
+            "app.json",
+            r#"{"app":{"id":"example.meter","name":"Meter"},"packages":["local/meter"]}"#,
+        ),
+        ("modules/meter/module.contract", declaration),
+        ("modules/meter/android/Meter.kt", ""),
+    ] {
+        fs::write(app.join(path), text).unwrap();
+    }
+    for (call, shares) in [("count", false), ("steps", false), ("level", true)] {
+        let source = format!("use {call} from \"local/meter\"\ncomponent App:\n  resource value = {call}() as shape number\n  view:\n    text `${{value}}`\n");
+        fs::write(app.join("app.contract"), source).unwrap();
+        let plan = contract::compile_path(&app.join("app.contract")).unwrap();
+        let file = tmp.path().join("app.plan");
+        fs::write(&file, plan.encode()).unwrap();
+        let result = std::process::Command::new(env!("CARGO_BIN_EXE_exact-android-tool"))
+            .arg("stage-native-views")
+            .args([&file, &app, &tmp.path().join(call)])
+            .output()
+            .unwrap();
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert!(result.status.success(), "{error}");
+        let flag = format!("shared_streams={}", u8::from(shares));
+        let flags = String::from_utf8(result.stdout).unwrap();
+        assert!(flags.lines().any(|line| line == flag), "{call}: {flags}");
+    }
 }
 
 #[test]

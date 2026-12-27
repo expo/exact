@@ -7,7 +7,7 @@ use exact_core_plan::{ActionError, RootSettings};
 use exact_engine_api::{Cause, Verdict};
 use exact_plan::{Plan, SlotsId, Value};
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// The saves of one app's windows, in the order the store took them.
@@ -27,6 +27,8 @@ pub(crate) struct Shared {
     seen: AtomicU64,
     /// Slots this window is taking from the store. Their turn saves nothing.
     adopting: Mutex<Vec<SlotsId>>,
+    /// This window took a value, and its host has not heard of it yet.
+    pub(crate) adopted: AtomicBool,
 }
 
 impl RootSettings for Shared {
@@ -54,9 +56,17 @@ impl RootSettings for Shared {
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     crate::CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
-    /// Route this window's saves through the app it attached to. The store is
-    /// installed first, and the session opens afterwards.
-    pub(crate) fn share_root_settings(&mut self) {
+    /// Share the root settings in `store` with the other windows of `app`, before the first
+    /// open. This is for a host that registers its windows with `app` and ends their login by
+    /// itself: unlike [`Self::attach_app`], it does not join the app's navigation fence.
+    pub fn share_settings(&mut self, app: Arc<ExactApp>, store: Arc<dyn RootSettings>) {
+        self.admitted.set_root_settings(store);
+        self.share_root_settings(app);
+    }
+
+    /// Route this window's saves through `app`. The store is installed first, and the
+    /// session opens afterwards.
+    pub(crate) fn share_root_settings(&mut self, app: Arc<ExactApp>) {
         let store = match self.shared_settings.take() {
             Some(previous) => previous.store.clone(),
             None => match self.admitted.root_settings() {
@@ -64,15 +74,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 None => return,
             },
         };
-        let Some(app) = self.window.app.clone() else {
-            return;
-        };
         let shared = Arc::new(Shared {
             store,
             seen: AtomicU64::new(app.saves.epoch.load(Ordering::Acquire)),
             app,
             session: self.view.scene.session(),
             adopting: Mutex::default(),
+            adopted: AtomicBool::default(),
         });
         self.admitted.set_root_settings(shared.clone());
         self.shared_settings = Some(shared);
@@ -125,7 +133,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let session = self.session.as_mut().expect("open session");
         let settled = session.write_slots(writes, Vec::new());
         shared.adopting.lock().unwrap().clear();
-        self.record_root_state(settled);
+        if self.record_root_state(settled) == Verdict::Accepted {
+            shared.adopted.store(true, Ordering::Relaxed);
+        }
     }
 
     /// Settle the `writes` that differ in one turn. A refused turn leaves every slot alone.

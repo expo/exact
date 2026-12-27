@@ -16,10 +16,13 @@ use contract_types::Checked;
 use exact_kernel_style::StyleId;
 use std::collections::BTreeSet;
 
+mod borders;
+mod byte_bound;
 mod clock;
 mod container;
 mod contrast;
 mod counts;
+pub(crate) mod described;
 pub(crate) mod first_page;
 mod fixed_beside;
 mod geometry;
@@ -33,12 +36,15 @@ mod nested_header;
 mod parts;
 mod plain_field;
 mod required_header;
-mod roles;
+pub(crate) mod roles;
 mod root_replace;
 mod routeless_header;
 mod rows;
+mod saved_size;
 mod screens;
 mod scroll_bound;
+mod shared_then;
+mod signed_out_answer;
 mod sounds;
 mod stale_answer;
 mod states;
@@ -51,7 +57,7 @@ mod transform_drag;
 mod unheard_failure;
 pub(crate) mod visits;
 mod width;
-pub(crate) use width::horizontal_flex;
+pub(crate) use width::{horizontal_flex, rows};
 
 /// At most this many warnings from one compile, and then a line that counts the rest. A blank
 /// SF Symbol's uses, `forma-unreachable` and colours that stay one scheme follow, each site
@@ -64,22 +70,34 @@ pub const MAX_WARNINGS: usize = 20;
 pub(crate) fn refusals_view(
     file: &contract_syntax::File,
     expanded: &contract_syntax::Expanded,
-) -> Vec<LowerError> {
-    let mut refused = names::refusals(file, expanded);
+    platform: Option<&str>,
+) -> (Vec<LowerError>, Vec<described::Finding>) {
+    let (mut refused, described) = names::refusals(file, expanded);
     refused.extend(required_header::refusals(&expanded.root.view, file));
-    refused
+    refused.extend(crate::grouped::count::refusals(expanded, file, platform));
+    (refused, described)
 }
 
 /// Every warning the checked file earns on `platform`, in source order of its checks.
 pub fn warnings(checked: &Checked<'_>, platform: Option<&'static str>) -> Vec<LowerError> {
     let cx = crate::cx::LowerCx {
         shortcut_platform: platform,
+        named_host: platform,
         ..Default::default()
     };
     with_text_styles(&cx, checked, &TextStyles::new(), Vec::new())
 }
 
-pub(crate) use text_styles::{TextStyle, TextStyles};
+/// An element's attributes over the rows of its class.
+pub(crate) fn class_rows(
+    attrs: &[contract_syntax::Attr],
+    styles: &[contract_syntax::StyleDecl],
+) -> Vec<contract_syntax::Attr> {
+    let rows = width::rows(attrs, styles).unwrap_or_default();
+    rows.into_iter().cloned().collect()
+}
+
+pub(crate) use text_styles::TextStyles;
 
 pub(crate) fn with_text_styles(
     cx: &crate::cx::LowerCx,
@@ -88,8 +106,11 @@ pub(crate) fn with_text_styles(
     mut out: Vec<LowerError>,
 ) -> Vec<LowerError> {
     let root = &checked.expanded.root;
-    let controlled = roles::controlled(checked);
-    routeless_header::check(checked, &mut out);
+    let controlled = roles::controlled(&root.view);
+    let ios = crate::icons::concerns_ios(cx);
+    if ios {
+        routeless_header::check(checked, &mut out);
+    }
     // Track the navigation root (the outermost `navigationKey`) and its `navigationBack`.
     crate::menu_rows::notes(&root.view, &mut out);
     crate::symbols::tints(&root.view, checked.file, lowered, &mut out);
@@ -98,9 +119,6 @@ pub(crate) fn with_text_styles(
     let (mut seen, mut platform) = (BTreeSet::new(), Vec::new());
     let mut symbols = crate::symbols::Seen::new();
     let mut transform_drag = false;
-    let shipped = crate::icons::shipped(cx);
-    // `fixed_beside` is about the bar that iOS draws. An app without a manifest can ship there.
-    let ios = shipped.is_empty() || shipped.iter().any(|t| t.name == "ios");
     while let Some((node, in_root, back)) = stack.pop() {
         match node {
             Node::Element {
@@ -120,6 +138,8 @@ pub(crate) fn with_text_styles(
                     let said = crate::symbols::aliases(cx, source, &mut platform, &mut symbols);
                     out.extend(said);
                 }
+                let variant = image.and_then(|source| crate::symbols::variant(source, attrs));
+                out.extend(variant.filter(|_| fresh));
                 out.extend(roles::button(tag, children).filter(|_| fresh));
                 out.extend(roles::dialog_role(tag, attrs, span).filter(|_| fresh));
                 out.extend(roles::level_without_heading(tag, attrs).filter(|_| fresh));
@@ -142,16 +162,17 @@ pub(crate) fn with_text_styles(
                 let route = in_root && keyed && !has(attrs, "navigationBack");
                 // A route that says it has no bar (LLP 1115.000 D5.2) draws its header as written.
                 let no_bar = literal(attrs, "navigationBar") == Some("none");
-                if route && !no_bar {
+                if ios && route && !no_bar {
                     let styles = &checked.file.styles;
                     header_bar::route_header(children, &[], styles, &mut out);
                     nested_header::nested_header(children, &mut out);
-                    if ios {
-                        fixed_beside::fixed_beside((tag, attrs), children, styles, &mut out);
-                    }
+                    fixed_beside::fixed_beside((tag, attrs), children, styles, &mut out);
                 }
-                if let (true, Some(name)) = (route, back) {
+                if let (true, Some(name)) = (ios && route, back) {
                     drawn_back(attrs, children, name, &mut out);
+                }
+                if ios && fresh {
+                    tabs::above_tabs(children, &checked.file.styles, &mut out);
                 }
                 if literal(attrs, "role") == Some("tablist") {
                     tabs::single_tab(node, &mut out);
@@ -207,14 +228,19 @@ pub(crate) fn with_text_styles(
     // @ref LLP 1240.002 D4 — gating a `keep` resource on `!pending(r)` / `r is Ok` hides commit 0.
     launch::keep_gated_by_pending(root, &mut out);
     stale_answer::check(checked, &mut out);
+    signed_out_answer::check(checked, &mut out);
     first_page::check(checked, &mut out);
+    saved_size::check(checked, &mut out);
     unheard_failure::check(checked, &mut out);
+    byte_bound::check(checked, &mut out);
+    shared_then::check(checked, &mut out);
     let styles = width::StyleIndex::new(&checked.file.styles);
     width::width_padding(&root.view, &styles, &mut out);
     scroll_bound::scroll_grows(&root.view, &checked.file.styles, &mut out);
     container::flex_on_block(&root.view, &checked.file.styles, &mut out);
     width::text_px_width(&root.view, &styles, lowered, &mut out);
     svg::use_foreign_object(&root.view, &mut out);
+    borders::check(&root.view, &checked.file.styles, &mut out);
     if cx.ios_target {
         plain_field::check(root, &checked.file.styles, &mut out);
     }
@@ -243,6 +269,7 @@ pub(crate) fn with_text_styles(
     out.extend(platform);
     crate::control_roles::unreachable(cx, &root.view, &checked.file.styles, &mut out);
     crate::style_hosts::undrawn(cx, &root.view, &checked.file.styles, &mut out);
+    crate::style_hosts::wrapped_text_fit(cx, &root.view, &checked.file.styles, &mut out);
     one_scheme(
         root,
         &checked.file.styles,
@@ -320,7 +347,7 @@ fn computed(attrs: &[Attr], name: &str) -> bool {
 }
 
 /// The plain boxes a bar's walk looks inside (LLP 1075.003 §9.10).
-const BOXES: &[&str] = &[
+pub(crate) const BOXES: &[&str] = &[
     "view", "box", "column", "row", "header", "nav", "section", "footer", "article", "aside",
     "main",
 ];
@@ -887,7 +914,7 @@ fn one_scheme(
             s.name.clone(),
         ))
     });
-    let why = "Leave the accent unsaid (the platform's; a brand is an `app.forma`), or write it as a role or one `light-dark(light, dark)` pair on `accent-color`. A forced `color-scheme` is no repair: the app then has no dark mode (docs/contract-for-agents.md, \"Colours: say a role, not a value\")";
+    let why = "Leave the accent unsaid (the platform's; a brand is an `app.forma`), or write it as a role or one `light-dark(light, dark)` pair on `accent-color`. For one colour on purpose, name an `app.forma` token such as `paper = #ffffff  scheme=fixed`. A forced `color-scheme` is no repair: the app then has no dark mode (docs/site/pages/styles.md)";
     // `#fff` on `color` stays; `#fff`, `#eee` on `background-color` stay.
     let shown = |s: &Site| {
         let mut shown: Vec<String> = s.colours.iter().take(3).map(|c| format!("`{c}`")).collect();

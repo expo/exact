@@ -169,6 +169,20 @@ fn view_member(
         }
         "command" => {
             let (name, args, end) = signature(raw)?;
+            let (result, end) = match end.strip_prefix("->") {
+                None => (TypeRef::Unit, end),
+                Some(answer) => match answer.trim().rsplit_once(char::is_whitespace) {
+                    Some((ty, "once")) if ty.trim() != "unit" => (result(ty.trim())?, "once"),
+                    Some((ty, _)) if ty.trim() == "unit" => {
+                        return Err(format!("omit `-> unit`: command {name}(…) once"));
+                    }
+                    _ => {
+                        return Err(format!(
+                            "a command that answers runs once. Write `command {name}(…) -> Type once`"
+                        ));
+                    }
+                },
+            };
             let replay = match end {
                 "once" => ViewReplayPolicy::Once,
                 "replay-safe" => ViewReplayPolicy::ReplaySafe,
@@ -178,6 +192,7 @@ fn view_member(
             view.commands.push(ViewCommandDecl {
                 name: name.into(),
                 args,
+                result,
                 replay,
                 doc: String::new(),
             });
@@ -271,7 +286,9 @@ fn member(schema: &mut ModuleSchema, line: &str) -> Result<Option<String>, Strin
             if text == apple::PUSH {
                 return Err(apple::NO_PUSH.into());
             }
-            if text.is_empty() || !text.split('.').all(|s| is_slug(s) || is_ident(s)) {
+            if install::group_id(text).is_none()
+                && (text.is_empty() || !text.split('.').all(|s| is_slug(s) || is_ident(s)))
+            {
                 return Err("expected a capability name".into());
             }
             schema.slices[0]

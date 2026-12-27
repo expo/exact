@@ -43,6 +43,16 @@ internal data class ListReport(
             PlacementNative.answer(h, revision, id, generation, sequence, epoch, run, applied, offset, cancelled)
         }
     }
+
+    /** The offsets between which core needs no report, or an empty range if it needs each. A new
+     * scene carries the interval of its lists, so there is none then. A report that waits for a
+     * scene on its way must take back the interval of an older offset. */
+    fun quiet(h: Long, outcome: DrainOutcome): FloatArray? {
+        if (outcome == DrainOutcome.DELTA) return null
+        val range = floatArrayOf(Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY)
+        Native.quietInterval(h, id, range)
+        return range
+    }
 }
 
 internal class ListPlacement {
@@ -211,22 +221,25 @@ internal class ListPlacement {
 
     // Core has already moved the rows and their quiet interval. Keep the gesture
     // and its reports in platform coordinates until the placement settles.
-    fun shownScrollY(scene: SceneState, node: SceneNode): Float {
-        val state = mounts[node.id] ?: return node.scrollY
-        if (!state.holding || state.generation != node.generation) return node.scrollY
+    fun shownScrollY(scene: SceneState, node: SceneNode) = shownScrollY(scene, node, node.scrollY)
+
+    /** The same for an [offset] that the gesture has yet to reach. */
+    fun shownScrollY(scene: SceneState, node: SceneNode, offset: Float): Float {
+        val state = mounts[node.id] ?: return offset
+        if (!state.holding || state.generation != node.generation) return offset
         // Native views project the incoming scene before commit.
         val rows = incoming
         val request = if (rows == null) state.request else {
-            if (sessionGeneration != scene.generation || node.id in renewals) return node.scrollY
+            if (sessionGeneration != scene.generation || node.id in renewals) return offset
             state.current(rows[node.id]?.second)
         }
-        if (request == null) return node.scrollY
+        if (request == null) return offset
         // A pinned End can supersede a translated prepend while its rest
         // report is in flight. Draw the destination until the native write.
         if (state.ends(request)) {
-            return if (state.restReport != null && request.epoch == state.epoch) node.maxScrollY else node.scrollY
+            return if (state.restReport != null && request.epoch == state.epoch) node.maxScrollY else offset
         }
-        return (node.scrollY + state.unapplied(request)).toFloat().coerceIn(0f, node.maxScrollY)
+        return (offset + state.unapplied(request)).toFloat().coerceIn(0f, node.maxScrollY)
     }
 
     private fun translating(node: SceneNode): Mount? = mounts[node.id]?.takeIf {
@@ -347,8 +360,14 @@ internal class ListPlacement {
         }
     }
 
-    fun delivered(scene: SceneState, report: ListReport) {
+    fun delivered(scene: SceneState, report: ListReport, quiet: FloatArray? = null) {
         val state = mounts[report.id] ?: return
+        if (quiet != null) {
+            scene.nodes[report.id]?.takeIf { it.generation == report.generation }?.let {
+                it.quietLo = quiet[0]
+                it.quietHi = quiet[1]
+            }
+        }
         when {
             state.restReport === report -> state.restReport = null
             state.liveReport === report -> state.liveReport = null

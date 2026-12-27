@@ -120,7 +120,7 @@ fn seeded_release_pngs_shrink_a_balanced_gradient() {
 
 #[test]
 fn presenter_verification_and_handoff_keep_their_scopes() {
-    use exact_linux_api::{MotionWindow as Window, Provider::*, World as Scene};
+    use exact_linux_api::{DataWindow, MotionWindow as Window, Provider::*, World as Scene};
     let handoff = [
         DrawingActivities,
         World(Scene::ChronoBounce),
@@ -131,6 +131,7 @@ fn presenter_verification_and_handoff_keep_their_scopes() {
         MotionWindow(Window::Script),
         ScriptHttp,
         MotionWindow(Window::ScriptHttp),
+        DataTransfer(DataWindow::ScriptHttp),
         Facts,
         TimedFacts,
         TimedCommands,
@@ -241,6 +242,180 @@ fn seeded_a_package_that_sends_from_typescript_needs_certificates() {
 }
 
 #[test]
+fn a_link_drags_only_the_app_files_that_app_ts_can_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |name, text: &str| std::fs::write(dir.path().join(name), text).unwrap();
+    let build = || super::compile(dir.path(), false, None);
+    write(
+        "app.json",
+        r#"{"app":{"id":"org.example.mail","name":"Mail"}}"#,
+    );
+    let source = r#"component App:
+  state saved = "a.pdf"
+  mutation reply as shape string
+  action go:
+    send reply = save()
+  view:
+    column:
+      button "Save" press=go
+      link href="/" draggable=true dataTransfer=DataTransfer(files=["app:/data/mail/a.pdf"], names=["Report.pdf"]):
+        text "Report"
+"#;
+    let bare = source
+        .replace("  mutation reply as shape string\n", "")
+        .replace("    send reply = save()", "    saved = \"b.pdf\"");
+    write("app.contract", &bare);
+    let error = build().err().unwrap();
+    assert!(
+        error.contains("app:/data/mail/a.pdf") && error.contains("exact:http"),
+        "{error}"
+    );
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let script = |grant: &str| {
+        write(
+            "app.ts",
+            &format!(
+                r#"import {{ fetch }} from "exact:http";
+export const grants = `net.fetch https://a.test{grant}`;
+export const save = (): string => String(fetch("https://a.test/", {{}}).status);"#
+            ),
+        );
+    };
+    let computed = source.replace(r#""app:/data/mail/a.pdf""#, "`app:/data/mail/${saved}`");
+    let anywhere = source.replace(r#""app:/data/mail/a.pdf""#, "`app:${saved}`");
+    let unknown = source.replace(r#""app:/data/mail/a.pdf""#, "saved");
+    for (source, grant, granted) in [
+        (source, "", false),
+        (source, "\nfs.read app:/data/other", false),
+        (source, "\nfs.read app:/data/mail", true),
+        (&computed, "", false),
+        (&computed, "\nfs.read app:/data/other", false),
+        (&computed, "\nfs.read app:/data/mail", true),
+        (&computed, "\nfs.read app:/data/mail/2026", true),
+        (&anywhere, "\nfs.read app:/tmp", false),
+        (&anywhere, "\nfs.read app:/data/mail", true),
+        // The window names the path when a drag starts without its grant.
+        (&unknown, "", true),
+    ] {
+        write("app.contract", source);
+        script(grant);
+        match build() {
+            Ok((app, plan, _)) => {
+                assert!(granted, "{grant}");
+                assert_eq!(
+                    app.provider(&plan).runner(),
+                    "exact-linux-script-http-transfer"
+                );
+                assert_eq!(app.drag_reads, grant.trim());
+            }
+            Err(error) => {
+                assert!(!granted, "{grant}: {error}");
+                assert!(error.contains("`fs.read app:/data`"), "{error}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_desktop_build_gives_its_package_the_declared_streams() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = r#"source edits() -> string:
+  url "https://example.test/edits"
+  header "X-Token" "one"
+component App:
+  state last = ""
+  resource event = edits() as shape string else empty()
+  action record:
+    last = event
+  view:
+    text last
+"#;
+    std::fs::write(dir.path().join("app.contract"), source).unwrap();
+    let write = |streams: &str| {
+        let manifest = format!(r#"{{"app":{{"id":"org.example.feed","name":"Feed"}}{streams}}}"#);
+        std::fs::write(dir.path().join("app.json"), manifest).unwrap();
+    };
+    write(r#","event_streams":{"event":{"on_event":"record","reconnect":true}}"#);
+    let (app, plan, _) = super::compile(dir.path(), false, None).unwrap();
+    assert_eq!(app.streams, "event record - - 60000 1 0");
+    assert!(super::debian_dependencies(&app, &plan, false).contains("ca-certificates"));
+    let parts = super::parts(&app, &plan);
+    assert_eq!(parts, [(super::api::STREAMS, super::api::STREAMS_REPAIR)]);
+    let package = super::super::windows::compile(dir.path(), false).unwrap();
+    assert_eq!(package.app.streams, app.streams);
+    assert_eq!(package.runner, exact_windows_api::Runner::Streams);
+    // `exact build` refuses a limit out of range.
+    write(r#","event_streams":{"event":{"on_event":"record","idle_ms":1}}"#);
+    let refused = super::compile(dir.path(), false, None).err().unwrap();
+    assert!(refused.contains("event/idle_ms"), "{refused}");
+    // Without the declaration no reader sends the header.
+    write("");
+    let refused = super::compile(dir.path(), false, None).err().unwrap();
+    assert!(refused.contains("custom headers"), "{refused}");
+}
+
+#[test]
+fn a_desktop_build_of_a_websocket_needs_the_programs_that_open_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |origin: &str| {
+        let source = format!(
+            r#"source feed() -> string:
+  url "{origin}/feed"
+  header "X-Token" "one"
+source say(text: string) -> bool:
+  socket feed
+  body json
+component App:
+  mutation said as shape bool
+  resource last = feed() as shape string?
+  action record:
+    send said = say("more")
+  view:
+    text last ?? ""
+"#
+        );
+        std::fs::write(dir.path().join("app.contract"), source).unwrap();
+        let manifest = format!(
+            r#"{{"app":{{"id":"org.example.feed","name":"Feed"}},"grants":["net.websocket {origin}"],"event_streams":{{"last":{{"on_event":"record"}}}}}}"#
+        );
+        std::fs::write(dir.path().join("app.json"), manifest).unwrap();
+    };
+    let linux = |dev| super::compile(dir.path(), dev, None);
+    let windows = |dev| super::super::windows::compile(dir.path(), dev);
+    write("wss://example.test");
+    let (app, plan, _) = linux(false).unwrap();
+    assert_eq!(app.streams, "last record - - 60000 0 socket");
+    assert!(super::debian_dependencies(&app, &plan, false).contains("ca-certificates"));
+    // A message is no submission, whose outcome a window keeps.
+    assert_eq!(app.provider(&plan), super::api::Provider::Reads);
+    let streams = (super::api::STREAMS, super::api::STREAMS_REPAIR);
+    let sockets = (super::api::SOCKETS, super::api::SOCKETS_REPAIR);
+    assert_eq!(super::parts(&app, &plan), [streams, sockets]);
+    let package = windows(false).unwrap();
+    assert_eq!(package.runner, exact_windows_api::Runner::Sockets);
+    // Only a development build opens `ws:`, at a numeric address.
+    write("ws://127.0.0.1:8080");
+    let (app, plan, _) = linux(true).unwrap();
+    assert!(!super::debian_dependencies(&app, &plan, false).contains("ca-certificates"));
+    assert!(windows(true).is_ok());
+    let refusals = [linux(false).err(), windows(false).err()];
+    for refused in refusals.map(Option::unwrap) {
+        assert!(refused.contains("needs wss://"), "{refused}");
+    }
+    write("ws://localhost:8080");
+    let refusals = [linux(true).err(), windows(true).err()];
+    let refusals = refusals.map(Option::unwrap);
+    assert!(
+        refusals.iter().all(|why| why.contains("numeric loopback")
+            && why.contains("ws://")
+            && why.contains("wss://")),
+        "{refusals:?}"
+    );
+}
+
+#[test]
 fn seeded_a_package_with_an_iframe_installs_its_library() {
     let dir = tempfile::tempdir().unwrap();
     for (view, page) in [
@@ -254,6 +429,86 @@ fn seeded_a_package_with_an_iframe_installs_its_library() {
         for package in ["libwebkitgtk-6.0-4", "bubblewrap", "xdg-dbus-proxy"] {
             assert_eq!(depends.contains(package), page, "{depends}");
         }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn seeded_only_a_package_with_an_iframe_lets_its_app_start_a_sandbox() {
+    use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+    let made = tempfile::tempdir().unwrap();
+    let made = made.path();
+    let manifest = r#"{"app":{"id":"org.example.notes","name":"Notes"}}"#;
+    fs::write(made.join("app.json"), manifest).unwrap();
+    for file in ["app", "app.exact"] {
+        fs::write(made.join(file), file).unwrap();
+    }
+    for (name, view, page) in [
+        ("plain", r#"text "Hello""#, false),
+        ("page", r#"iframe "data:text/html,Hello" sandbox="""#, true),
+    ] {
+        let source = format!("component App:\n  view:\n    column:\n      {view}\n");
+        fs::write(made.join("app.contract"), source).unwrap();
+        let (app, plan, _) = super::compile(made, false, None).unwrap();
+        let package = super::debian(made, &app, "1", "libc6", &plan).unwrap();
+        let root = made.join(name);
+        let mut unpack = Command::new("dpkg-deb");
+        let unpack = unpack.arg("--raw-extract").args([&package, &root]).status();
+        assert!(unpack.unwrap().success());
+        let load = root.join("DEBIAN/postinst");
+        assert_eq!((root.join("etc").exists(), load.exists()), (page, page));
+        if !page {
+            continue;
+        }
+        let read = |file: &str| fs::read_to_string(root.join(file)).unwrap();
+        // The kernel applies the profile to this program alone, and it only allows the namespace.
+        let program = "/usr/lib/org.example.notes/app";
+        assert!(root.join(&program[1..]).is_file());
+        let file = "/etc/apparmor.d/org.example.notes";
+        let profile = read(&file[1..]);
+        let rules =
+            format!("\nprofile org.example.notes {program} flags=(unconfined) {{\n  userns,\n}}\n");
+        assert!(profile.ends_with(&rules), "{profile}");
+        assert_eq!(read("DEBIAN/conffiles"), format!("{file}\n"));
+        assert!(read("DEBIAN/postinst").contains(&format!("apparmor_parser -r -T -W {file} ")));
+        assert_eq!(load.metadata().unwrap().permissions().mode() & 0o777, 0o755);
+        // Compile the profile where the system has AppArmor, without loading it.
+        let parsed = Command::new("/usr/sbin/apparmor_parser")
+            .args(["--skip-kernel-load", "--skip-cache", "--names"])
+            .arg(root.join(&file[1..]))
+            .output();
+        if let Ok(parsed) = parsed {
+            assert_eq!(parsed.stdout, b"org.example.notes\n", "{parsed:?}");
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn seeded_a_package_holds_the_library_of_its_surfaces() {
+    use std::{fs, process::Command};
+    let made = tempfile::tempdir().unwrap();
+    let made = made.path();
+    let manifest = r#"{"app":{"id":"org.example.meter","name":"Meter"}}"#;
+    fs::write(made.join("app.json"), manifest).unwrap();
+    let source = "component App:\n  view:\n    text \"Hello\"\n";
+    fs::write(made.join("app.contract"), source).unwrap();
+    for file in ["app", "app.exact", super::api::surfaces::FILE] {
+        fs::write(made.join(file), file).unwrap();
+    }
+    let (mut app, plan, _) = super::compile(made, false, None).unwrap();
+    for surfaces in [false, true] {
+        app.surfaces = surfaces.then(|| super::api::surfaces::Surfaces {
+            names: ["meter".to_owned()].into(),
+            sha256: String::new(),
+        });
+        let depends = super::debian_dependencies(&app, &plan, false);
+        assert_eq!(depends.contains("libvulkan1"), surfaces);
+        let package = super::debian(made, &app, "1", &depends, &plan).unwrap();
+        let list = Command::new("dpkg-deb").arg("-c").arg(package).output();
+        let list = String::from_utf8(list.unwrap().stdout).unwrap();
+        let held = list.contains("./usr/lib/org.example.meter/surface.so\n");
+        assert_eq!(held, surfaces, "{list}");
     }
 }
 
@@ -271,6 +526,7 @@ fn with(source: &str, extra: &str) -> String {
             "",
             "link href=\"/\" draggable=true dataTransfer=DataTransfer(text=\"Tea\"):\n@  text \"Tea\"\n",
         ),
+        "translation" => ("", "text t(\"probe\")\n"),
         "swipe" => (
             count,
             "column gesture=\"swipe(left, knee=56, commit=110, resistance=0.2)\" swipeleft=probe:\n@  text \"Swipe\"\n",
@@ -291,7 +547,7 @@ fn with(source: &str, extra: &str) -> String {
 
 /// Open a package as the program of its presenter does.
 fn open(app: &super::api::App, plan: &exact_plan::Plan, worker: &Path) -> Result<(), String> {
-    use super::api::{self, MotionWindow as Window, Provider::*};
+    use super::api::{self, DataWindow, MotionWindow as Window, Provider::*};
     use sha2::{Digest, Sha256};
     let bytes = api::encode(app, plan)?;
     let provider = app.provider(plan);
@@ -300,6 +556,9 @@ fn open(app: &super::api::App, plan: &exact_plan::Plan, worker: &Path) -> Result
         Plain | Commands | Transfer => api::decode_desktop::<false, false>(&bytes).map(drop),
         Motion | MotionWindow(Window::Commands) => {
             api::decode_desktop::<true, false>(&bytes).map(drop)
+        }
+        ScriptHttp | DataTransfer(DataWindow::ScriptHttp) => {
+            api::script::decode_sending::<false>(&bytes, provider).map(drop)
         }
         Local | Reads | Sends | LocalCommands | ReadsCommands | SendsCommands | DataTransfer(_) => {
             api::decode_desktop::<false, true>(&bytes).map(drop)
@@ -311,7 +570,6 @@ fn open(app: &super::api::App, plan: &exact_plan::Plan, worker: &Path) -> Result
         MotionWindow(Window::Script | Window::Documents) => {
             api::script::decode_window::<true>(&bytes, provider).map(drop)
         }
-        ScriptHttp => api::script::decode_sending::<false>(&bytes, provider).map(drop),
         MotionWindow(Window::ScriptHttp) => {
             api::script::decode_sending::<true>(&bytes, provider).map(drop)
         }
@@ -488,6 +746,7 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
             "drag",
             "swipe",
             "swipe and a text command",
+            "translation",
         ] {
             let dir = tempfile::tempdir().unwrap();
             let root = dir.path();
@@ -503,6 +762,11 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
                 },
             );
             write(api::live::FILE, "worker");
+            if extra == "translation" {
+                std::fs::create_dir(root.join("strings")).unwrap();
+                write("strings/en.json", r#"{"probe":"Hello"}"#);
+                write("strings/de.json", r#"{"probe":"Hallo"}"#);
+            }
             let files: &[&str] = match runner {
                 _ if sample.is_empty() => &[],
                 "exact-linux-documents" => &["app.json", "app.ts", "store.rs", "writing.ts"],
@@ -537,7 +801,9 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
                     }
                     "exact-linux-updates" => {
                         let p = plan()?;
+                        // `#locale` is the compiler's own.
                         let slots = p.slots.iter().map(|s| (p.str(s.name), "probe"));
+                        let slots = slots.filter(|(name, _)| !name.starts_with('#'));
                         let slots = slots.collect::<Vec<_>>();
                         (api::delivery::live_product(root, &p, release, &slots)?, p)
                     }
@@ -579,21 +845,27 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
     // A probe that no longer compiles would pass for one that the packager refuses.
     let opened = opened.into_inner().unwrap();
     for wanted in [
+        ("exact-linux-account", "translation"),
         ("exact-linux-commands", "context menu"),
         ("exact-linux-commands", "text command"),
         ("exact-linux-commands-motion", "swipe and a text command"),
         ("exact-linux-documents", "context menu"),
         ("exact-linux-documents", "text command"),
+        ("exact-linux-documents", "translation"),
         ("exact-linux-motion", "swipe"),
         ("exact-linux-origin", "field action"),
         ("exact-linux-origin-commands", "text command"),
         ("exact-linux-origin-script", "text command"),
+        ("exact-linux-provider", "translation"),
         ("exact-linux-reads-transfer", "drag"),
         ("exact-linux-script", "context menu"),
         ("exact-linux-script", "text command"),
+        ("exact-linux-script", "translation"),
         ("exact-linux-script-http", "context menu"),
         ("exact-linux-script-http", "text command"),
+        ("exact-linux-script-http-transfer", "drag"),
         ("exact-linux-script-motion", "swipe and a text command"),
+        ("exact-linux-updates", "translation"),
     ] {
         assert!(opened.contains(&wanted) || !runs(wanted.0), "{wanted:?}");
     }
@@ -884,6 +1156,25 @@ fn seeded_linux_reminder_presenters_match_the_sdk() {
                 "{lock} with {part} gave {reason:?}"
             );
         }
+        // A press reads the clipboard beside a reminder.
+        fs::write(
+            root.join("app.json"),
+            r#"{"app":{"id":"org.example.notes","name":"Notes"},"packages":["@exact/clipboard","@exact/notifications"],"grants":["notifications.deliver","clipboard.read","clipboard.write"]}"#,
+        )
+        .unwrap();
+        let reading = source
+            .replace("component Notes:", "component Notes:\n  mutation pasted as shape ClipboardText\n  action paste:\n    send pasted = readText()")
+            .replace("button \"Remind\"", "button \"Paste\" press=paste\n      button \"Remind\"");
+        let reading = format!("use readText, ClipboardText from \"@exact/clipboard\"\n{reading}");
+        match build(&reading).err() {
+            None => assert!(!collection && !script, "{lock} links a clipboard reader"),
+            Some(reason) => assert!(
+                reason.contains(
+                    "omit any clipboard call but writeText from an app with collections or app.ts"
+                ),
+                "{lock} gave {reason:?}"
+            ),
+        }
     }
 }
 
@@ -910,6 +1201,9 @@ fn seeded_the_debian_package_has_the_rust_providers() {
         name: "Meter".into(),
         dev: false,
         world: None,
+        surfaces: None,
+        streams: String::new(),
+        drag_reads: String::new(),
         regions: None,
         workspace: None,
         binding: None,
@@ -918,7 +1212,8 @@ fn seeded_the_debian_package_has_the_rust_providers() {
         vectors: Default::default(),
         hint_delays: Default::default(),
     };
-    let package = super::debian(made.path(), &app, "1", "libc6", false).unwrap();
+    let plan = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
+    let package = super::debian(made.path(), &app, "1", "libc6", &plan).unwrap();
     let list = std::process::Command::new("dpkg-deb")
         .arg("--contents")
         .arg(package)

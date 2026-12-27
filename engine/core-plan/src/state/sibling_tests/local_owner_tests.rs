@@ -55,18 +55,7 @@ component Hover:
         let branch = when.arms.iter().nth(1).unwrap();
         assert!(p.slots.iter().any(|s| s.owner == Some(branch)));
         let mut pair = pair(&p, crate::DYNAMIC);
-        assert_eq!(
-            pair[0]
-                .state
-                .as_ref()
-                .unwrap()
-                .region
-                .as_ref()
-                .unwrap()
-                .rows
-                .is_none(),
-            mixed
-        );
+        assert_eq!(pair[0].keeps_rows(), Some(!mixed));
         for _ in 0..2 {
             for session in &mut pair {
                 let t = session.target("hover").unwrap();

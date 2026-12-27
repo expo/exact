@@ -146,7 +146,8 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
         }
     }
     let mut directories = std::collections::BTreeSet::new();
-    for mask in 1..524288 {
+    // The last bit joins only the first 12, so that it does not double the loop.
+    for mask in (1..524288).chain(524288..528384) {
         let selected = SessionArchive {
             functions: mask & 4096 != 0,
             scalars: mask & 65536 != 0,
@@ -161,6 +162,8 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             send_keys: mask & 262144 != 0,
             app_http: mask & 1024 != 0,
             app_upload: mask & 32 != 0,
+            app_download: mask & 64 != 0,
+            app_secrets: mask & 524288 != 0,
             bundle_version: mask & 128 != 0,
             development: mask & 256 != 0,
             markdown_runs: mask & 512 != 0,
@@ -174,6 +177,8 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             context_events: mask & 4096 != 0,
             shortcuts: false,
             button_hints: false,
+            access_options: false,
+            access_focus: false,
             press_detail: mask & 2048 != 0,
             popover_side: false,
             popover_anchor: false,
@@ -181,6 +186,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             localized: mask & 8192 != 0,
             wall_clock: mask & 8 != 0,
             page: mask & 16 != 0,
+            activities: mask & 32 != 0,
         };
         let (_, _, args) = selected.recipe(
             "row/session",
@@ -208,6 +214,8 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             .unwrap();
         assert_eq!(flags.contains("exact_app_http"), selected.app_http);
         assert_eq!(flags.contains("exact_app_upload"), selected.app_upload);
+        assert_eq!(flags.contains("exact_app_download"), selected.app_download);
+        assert_eq!(flags.contains("exact_app_secrets"), selected.app_secrets);
         assert!(flags.contains("exact_literal_timers"), "{flags}");
         assert_eq!(flags.contains("exact_no_functions"), !selected.functions);
         assert_eq!(flags.contains("exact_no_count_scalars"), !selected.scalars);
@@ -266,6 +274,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
         assert_eq!(flags.contains("exact_localized"), selected.localized);
         assert_eq!(flags.contains("exact_wall_clock"), selected.wall_clock);
         assert_eq!(flags.contains("exact_page"), selected.page);
+        assert_eq!(flags.contains("exact_activities"), selected.activities);
         assert_eq!(
             flags.contains("exact_bundle_version"),
             selected.bundle_version
@@ -352,6 +361,7 @@ fn resident_rust_flags_match_the_uikit_host() {
             assert!(flags.contains("exact_popover_side"));
             assert!(flags.contains("exact_popover_anchor"));
             assert!(flags.contains("exact_advisory"));
+            assert!(flags.contains("exact_access_focus"));
             assert_eq!(flags.contains("exact_ios_development"), development);
             assert_eq!(flags.contains("'exact_app_calls'"), kind.calls());
             assert_eq!(
@@ -509,9 +519,11 @@ fn ink_overflow_is_linked_only_when_lines_can_be_tight() {
     ] {
         let plan =
             contract::compile(&format!("component App:\n  state tight = true\n{body}")).unwrap();
+        let hooks = crate::build::swift_hooks::SwiftHooks::default();
         for reloadable in [false, true] {
+            let reload = reloadable.then_some(&hooks);
             let mut sources = Vec::new();
-            crate::build::swift_link::text_sources(&mut sources, true, true, &plan, reloadable);
+            crate::build::swift_link::text_sources(&mut sources, true, true, &plan, reload);
             assert_eq!(
                 sources.iter().any(|p| p.ends_with("LineHeight.swift")),
                 expected || reloadable,
@@ -536,9 +548,11 @@ fn markdown_labels_select_native_run_records_and_the_reader() {
         let archive = SessionArchive::for_plan(&plan, false, None);
         assert_eq!(archive.is_some(), expected, "{markup}");
         assert_eq!(crate::selection::native_hints(&plan), expected, "{markup}");
+        let hooks = crate::build::swift_hooks::SwiftHooks::default();
         for reloadable in [false, true] {
+            let reload = reloadable.then_some(&hooks);
             let mut sources = Vec::new();
-            crate::build::swift_link::text_sources(&mut sources, true, true, &plan, reloadable);
+            crate::build::swift_link::text_sources(&mut sources, true, true, &plan, reload);
             for file in ["MarkdownWire.swift", "MarkdownText.swift"] {
                 assert_eq!(
                     sources.iter().any(|p| p.ends_with(file)),
@@ -677,5 +691,26 @@ fn a_context_click_links_only_what_the_app_reads() {
             .map(|path| path.file_stem().unwrap().to_str().unwrap())
             .collect();
         assert_eq!(names, expected, "{view}");
+    }
+}
+
+#[test]
+fn focus_listener_selects_a_session_archive() {
+    for (source, listens) in [
+        ("component App:\n  view:\n    text \"Page\"\n", false),
+        (
+            include_str!("../../tests/accessibility/access-focus.contract"),
+            true,
+        ),
+    ] {
+        let plan = contract::compile(source).unwrap();
+        let archive = SessionArchive::for_plan(&plan, false, None).unwrap_or_default();
+        for catalogue in ["rust-native", "rust-admission"] {
+            let (_, _, args) = archive.recipe("out", "aarch64-apple-ios", catalogue, "session");
+            assert_eq!(
+                args.iter().any(|a| a.contains("exact_access_focus")),
+                listens
+            );
+        }
     }
 }

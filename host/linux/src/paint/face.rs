@@ -88,7 +88,8 @@ pub(super) fn face<const HARDWARE: bool>(
                 let bar = Rect {
                     w: done as i32,
                     ..inside
-                };
+                }
+                .mirror(inside, flags & flag::LAYOUTRTL != 0);
                 frame.fill(bar, SQUARE, clip, ink);
             }
             SQUARE
@@ -185,7 +186,10 @@ pub(super) fn face<const HARDWARE: bool>(
             }
             // The symbol takes its part of the button.
             #[cfg(feature = "artwork")]
-            let rect = grid.rect(bounds);
+            let (rect, middle) = {
+                let rect = grid.rect(bounds);
+                (rect, rect.y + (rect.h - font::LINE as i32) / 2)
+            };
             let left = rect.x + (rect.w - font::width(&label) as i32) / 2;
             caption::<HARDWARE>(frame, batch, &label, (left, middle), 1, clip, ink);
             CONTROL_RADII

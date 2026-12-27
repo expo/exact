@@ -196,8 +196,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                 });
             } else {
                 if live {
-                    work.headers
-                        .push(("Accept".into(), "text/event-stream".into()));
+                    self.streams[&ticket].ask(&mut work.headers);
                 }
                 table.observe_fetch(&work);
             }
@@ -217,6 +216,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                     self.asked.push(ticket);
                 }
             }
+            self.check_joined(&mut table);
         }
     }
 
@@ -226,13 +226,20 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
 
     /// A second delivery can clear this failure before the driver reads the next step.
     pub(super) fn record_test_failure(&mut self, ticket: Ticket, verdict: Verdict) {
+        if matches!(verdict, Verdict::Accepted | Verdict::ReplyRefused) {
+            let target = self.books.held[&ticket].1.target.clone();
+            self.record_stream_failure(ticket, target);
+        }
+    }
+
+    /// Record the failure of `target`, one of the resources that read the call `ticket`.
+    pub(super) fn record_stream_failure(&mut self, ticket: Ticket, target: String) {
         let Some(Ok(events)) = &mut self.pending_failures else {
             return;
         };
-        if !matches!(verdict, Verdict::Accepted | Verdict::ReplyRefused) {
-            return;
-        }
-        match self.engine.test_failure(&self.books.held[&ticket].1) {
+        let mut work = self.books.held[&ticket].1.clone();
+        work.target = target;
+        match self.engine.test_failure(&work) {
             Ok(Some(failure)) => events.push(failure),
             Ok(None) => {}
             Err(why) => self.pending_failures = Some(Err(why)),

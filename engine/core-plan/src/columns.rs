@@ -27,8 +27,9 @@ pub struct ColumnLink {
     /// Write one node's column from a binding's value through the store given; `false`
     /// where the value was of another kind and the column is unset.
     pub publish: Publish,
+    /// What a name of a field's `decorationStyles` table paints.
     #[cfg(exact_field_decorations)]
-    pub decoration: fn(&str, &str) -> Option<[u32; 5]>,
+    pub decoration: fn(&Plan, &str, &str) -> Option<[u32; 5]>,
     #[cfg(exact_inline_atoms)]
     pub atoms: crate::AtomLink,
     /// An authored test leaves a style at its initial value while the core cannot read
@@ -69,7 +70,7 @@ pub const COLUMNS: ColumnLink = ColumnLink {
         ..link(exact_num::push_js)
     },
     #[cfg(exact_field_decorations)]
-    decoration: |_, _| None,
+    decoration: |_, _, _| None,
     #[cfg(exact_inline_atoms)]
     atoms: crate::AtomLink::NONE,
     #[cfg(not(exact_core_product))]
@@ -81,6 +82,7 @@ pub const COLUMNS: ColumnLink = ColumnLink {
         || support::VIDEO_POLICY
         || support::WAKE_ROWS
         || support::ORIENTATION_ROWS
+        || support::WRITING_SUGGESTIONS
         || (support::WHEEL_ROWS && cfg!(exact_host_appkit))
     {
         support::held_kind
@@ -195,6 +197,14 @@ fn publish(
             ordinal.map(|i| StyleOperand::Value(StyleValue::Keyword(i as u16 + 1))),
         )?;
     }
+    if exact_core::style_ir::TEXT_LANGUAGE && column == crate::vocab::PropId::Lang as u16 {
+        use exact_core::style_ir::{Language, StyleOperand, StylePropId, StyleValue};
+        let language = value.and_then(Value::as_str).map(|tag| {
+            let language = exact_schema::Language::parse(tag).bytes();
+            StyleOperand::Value(StyleValue::Language(Language::new(language)))
+        });
+        turn.set_style_value(id, StylePropId::LANGUAGE, language)?;
+    }
     // A view has the popover's own layout kind. Text keeps its kind and leaves the flow here.
     // Without the start edges, its place beside the button would limit its width.
     if cfg!(any(
@@ -205,16 +215,7 @@ fn publish(
     )) && column == crate::vocab::PropId::Popover as u16
         && turn.is_text(id)
     {
-        use exact_core::style_ir::{StyleOperand, StylePropId as P, StyleValue as V};
-        const ABSOLUTE: V = V::Keyword(2);
-        for (property, edge) in [
-            (P::POSITION, ABSOLUTE),
-            (P::TOP, V::Length(0)),
-            (P::LEFT, V::Length(0)),
-        ] {
-            let edge = value.map(|_| StyleOperand::Implied(edge));
-            turn.set_style_value(id, property, edge)?;
-        }
+        leave_flow(turn, id, value.is_some())?;
     }
     if exact_core::layout_seam::SIZING_TITLES
         && column == crate::vocab::PropId::TextReservation as u16
@@ -280,6 +281,25 @@ fn publish(
         turn.set_table_span(id, is_row, span)?;
     }
     Ok(ok)
+}
+
+/// The box takes no room among its siblings and keeps its own size.
+fn leave_flow(
+    turn: &mut exact_core::Turn<'_>,
+    id: exact_core::SlotId,
+    leaves: bool,
+) -> Result<(), exact_core::CoreFault> {
+    use exact_core::style_ir::{StyleOperand, StylePropId as P, StyleValue as V};
+    const ABSOLUTE: V = V::Keyword(2);
+    for (property, edge) in [
+        (P::POSITION, ABSOLUTE),
+        (P::TOP, V::Length(0)),
+        (P::LEFT, V::Length(0)),
+    ] {
+        let edge = leaves.then_some(StyleOperand::Implied(edge));
+        turn.set_style_value(id, property, edge)?;
+    }
+    Ok(())
 }
 
 fn parse_view_box(text: &str) -> Option<(f32, f32)> {
@@ -452,6 +472,35 @@ pub const TAB_COLUMNS: ColumnLink = ColumnLink {
     admit: admit_tabbed,
     ..COLUMNS
 };
+
+impl ColumnLink {
+    /// This link for a host that shows a button with `-exact-menu="status"` outside each of its
+    /// windows.
+    pub const fn with_status_items(self) -> Self {
+        Self {
+            publish: publish_status,
+            ..self
+        }
+    }
+}
+
+fn publish_status(
+    store: &'static Link,
+    turn: &mut exact_core::Turn<'_>,
+    id: exact_core::SlotId,
+    column: u16,
+    kind: Kind,
+    value: Option<&exact_plan::Value>,
+) -> Result<bool, exact_core::CoreFault> {
+    if column == crate::vocab::PropId::MenuPlacement as u16 {
+        // The host still reads the size of the button's picture. The placement is a literal,
+        // so it never changes.
+        if value.and_then(exact_plan::Value::as_str).map(str::trim) == Some("status") {
+            leave_flow(turn, id, true)?;
+        }
+    }
+    publish(store, turn, id, column, kind, value)
+}
 
 /// As [`COLUMNS`] admits, with the panels admitted whose contents are the one arm the
 /// expansion makes of a literal role's; any other panel is refused, whatever the plan

@@ -38,14 +38,32 @@ pub(super) fn range_text_args(
     )
 }
 
-/// `setSelectionRange("id", start, end[, direction])`: HTML's method, its
-/// field named first by `id`.
+/// `setSelectionRange("id", start, end[, direction][, then=action(values)])`: HTML's method, its
+/// field named first by `id`. `then=` runs once with what the field has selected.
 pub(super) fn selection_range_args(
     args: &[Expr],
     scope: &Scope,
     shapes: &Shapes,
     span: Span,
 ) -> Result<(), TypeError> {
+    const ID: &str = "type-set-selection-range";
+    let usage = || {
+        err(
+            ID,
+            "`setSelectionRange(\"id\", start, end)` or `setSelectionRange(\"id\", start, end, \"backward\")`: the node's `id`, the UTF-16 offsets, and optionally `forward`, `backward` or `none`. `then=action` comes last",
+            span,
+        )
+    };
+    let args = match args {
+        [args @ .., Expr::NamedArg(name, value, at)] if name == "then" => {
+            crate::checks::commands::then_option(ID, value, *at, scope, shapes)?;
+            args
+        }
+        _ => args,
+    };
+    if args.iter().any(|a| matches!(a, Expr::NamedArg(..))) {
+        return usage();
+    }
     let types: Vec<Ty> = args
         .iter()
         .map(|a| infer(a, scope, shapes))
@@ -55,11 +73,7 @@ pub(super) fn selection_range_args(
     {
         return Ok(());
     }
-    err(
-        "type-set-selection-range",
-        "`setSelectionRange(\"id\", start, end)` or `setSelectionRange(\"id\", start, end, \"backward\")`: the node's `id`, the UTF-16 offsets, and optionally `forward`, `backward` or `none`",
-        span,
-    )
+    usage()
 }
 
 /// The DOM event record a handler's event offers its action as an optional
@@ -73,17 +87,21 @@ pub fn event_record(attr: &str) -> Option<&'static str> {
     match attr {
         // A `contextmenu` is DOM's `PointerEvent` too (UI Events): where the secondary click
         // was.
-        "pointerdown" | "pointerup" | "pointermove" | "contextmenu" => Some("PointerEvent"),
+        "pointerdown" | "pointerup" | "pointercancel" | "pointermove" | "contextmenu" => {
+            Some("PointerEvent")
+        }
         "dblclick" => Some("TapEvent"),
         "panrelease" => Some("PanEvent"),
+        "hover" => Some("HoverEvent"),
         "wheel" => Some("WheelEvent"),
-        "drop" | "dragenter" | "dragover" | "dragleave" => Some("DragEvent"),
+        "drop" | "dragenter" | "dragover" | "dragleave" | "dragend" => Some("DragEvent"),
         "atompress" => Some("AtomEvent"),
         "keydown" | "key" | "keycapture" | "keyup" => Some("KeyboardEvent"),
         "scroll" => Some("ScrollEvent"),
         "keyboardgeometrychange" => Some("KeyboardGeometryEvent"),
         // A scroll drag's release, as UIKit's `scrollViewWillEndDragging` gives it (:value`).
         "scrolldragend" => Some("ScrollDragEvent"),
+        "scrollsnapchange" => Some("SnapEvent"),
         "toggle" => Some("ToggleEvent"),
         // @ref LLP 1115.000 D5.5 — the history swipe the host tracks.
         "historyswipe" => Some("HistorySwipeEvent"),
@@ -94,7 +112,7 @@ pub fn event_record(attr: &str) -> Option<&'static str> {
         "selectionchange" => Some("Selection"),
         // The target as HTML's `input` and `change` leave it: its value, checked state and selection.
         "input" | "change" | "beforeinput" | "fieldselection" => Some("InputEvent"),
-        "compositionend" => Some("CompositionEvent"),
+        "compositionstart" | "compositionend" => Some("CompositionEvent"),
         "focus" | "blur" | "focusin" | "focusout" => Some("FocusEvent"),
         "resize" => Some("DOMRectReadOnly"),
         "intersect" => Some("IntersectionObserverEntry"),
@@ -113,6 +131,8 @@ pub fn event_record(attr: &str) -> Option<&'static str> {
         "framenavigate" | "currententrychange" | "navigatesuccess" | "navigateerror" => {
             Some("FrameNavigation")
         }
+        // An iframe's `message` with `messageOrigins`.
+        "framemessage" => Some("FrameMessage"),
         // @ref LLP 1020.002 D5 — a guest's request for a window, by Chrome's `<webview>`
         // event and disposition names; and a download it started, by `DownloadItem` states.
         "newwindow" => Some("FrameNewWindow"),
@@ -155,6 +175,13 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) {
             ("message".into(), Ty::String),
             ("recovering".into(), Ty::Bool),
         ],
+    );
+    // The engine's `input::frames::message` builds it in this order.
+    shapes.map.insert(
+        "FrameMessage".into(),
+        ["data", "origin", "id"]
+            .map(|f| (f.into(), Ty::String))
+            .to_vec(),
     );
     // @ref LLP 1020.002 D7 — the runner's `frame_navigation::other` builds it
     // in this order: the `app:/` path the command named, the PNG's size in
@@ -253,9 +280,9 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) {
             ("clientY".into(), Ty::Number),
         ],
     );
-    // The runner's `ScrollDrag::value` builds it in this order: UIKit's release velocity, in
-    // CSS pixels per millisecond and signed as `scrollLeft` and `scrollTop` grow, then its
-    // `targetContentOffset` where the host knows it.
+    // The engine builds it in this order: the release velocity, in CSS pixels per millisecond
+    // and signed as `scrollLeft` and `scrollTop` grow, then the offsets where the scroller stops,
+    // where the host knows them, then whether it still moves after the release.
     let target = || Ty::Option(Box::new(Ty::Number));
     shapes.map.insert(
         "ScrollDragEvent".into(),
@@ -264,6 +291,24 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) {
             ("velocityY".into(), Ty::Number),
             ("targetLeft".into(), target()),
             ("targetTop".into(), target()),
+            ("settling".into(), Ty::Bool),
+        ],
+    );
+    // The snapped element's authored `id`, empty without one as the DOM's is, and the key of the
+    // innermost loop row around it.
+    shapes.map.insert(
+        "SnapTarget".into(),
+        vec![
+            ("id".into(), Ty::String),
+            ("key".into(), Ty::Option(Box::new(Ty::String))),
+        ],
+    );
+    let snapped = || Ty::Option(Box::new(Ty::Record("SnapTarget".into())));
+    shapes.map.insert(
+        "SnapEvent".into(),
+        vec![
+            ("snapTargetBlock".into(), snapped()),
+            ("snapTargetInline".into(), snapped()),
         ],
     );
     shapes.map.insert(
@@ -441,16 +486,17 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) {
             ("data".into(), Ty::String),
         ],
     );
-    // DOM's `DragEvent` at a `drop` of files, its `dataTransfer.files` as the `doc:` handles
-    // the host minted for them (LLP 1069.010 D1, as a picker's), in
-    // `exact_runner::DropEvent`'s order. A `dragenter` or `dragleave` has none: the DOM
-    // protects a drag's files until it drops.
+    // DOM's `DragEvent`. A `drop` of files has the record a file input hands for each file.
+    // A `dragenter` or `dragleave` has none: the DOM protects a drag's files until it drops.
     shapes.map.insert(
         "DragEvent".into(),
         [
             ("offsetX".into(), Ty::Number),
             ("offsetY".into(), Ty::Number),
-            ("files".into(), Ty::List(Box::new(Ty::String))),
+            (
+                "files".into(),
+                Ty::List(Box::new(Ty::Record("Picked".into()))),
+            ),
         ]
         .into_iter()
         .chain(modifiers)
@@ -462,6 +508,8 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) {
                 "items".into(),
                 Ty::List(Box::new(Ty::Record("DragDataItem".into()))),
             ),
+            // DOM's `dataTransfer.dropEffect`: what the drag does here, or did at its end.
+            ("dropEffect".into(), Ty::String),
         ])
         .collect(),
     );
@@ -633,6 +681,13 @@ pub(super) fn declare_host_shapes(file: &File, shapes: &mut Shapes) {
         ("dblclick", 0, "TapEvent", &["offsetX", "offsetY"][..]),
         // The order of `GestureCommitKind::PanRelease`'s wire payload.
         ("panrelease", 2, "PanEvent", &["dx", "dy", "clause"]),
+        // The box under the pointer, from the viewport as `clientX` is, and DOM's `pointerType`.
+        (
+            "hover",
+            1,
+            "HoverEvent",
+            &["x", "y", "width", "height", "pointerType"],
+        ),
         // The image's own `naturalWidth` and `naturalHeight`, in CSS pixels.
         (
             "load",
@@ -645,7 +700,10 @@ pub(super) fn declare_host_shapes(file: &File, shapes: &mut Shapes) {
             && !shapes.tagged_enums.contains_key(record)
             && takes_record(file, event, scalars)
         {
-            let fields = fields.iter().map(|f| (f.to_string(), Ty::Number));
+            let fields = fields.iter().map(|&field| {
+                let text = field == "pointerType";
+                (field.into(), if text { Ty::String } else { Ty::Number })
+            });
             shapes.map.insert(record.into(), fields.collect());
         }
     }

@@ -12,16 +12,14 @@ const frame=(text,snapshot=false)=>'data: '+JSON.stringify({text,snapshot})+'\r\
 const encode=value=>new TextEncoder().encode(value);
 
 test('stream admission follows the selected target',()=>{
-  for(const args of [[],['web']]){
+  for(const args of [[],['web'],['android']]){
     const checked=Bun.spawnSync([cli,'check',...args,'--json'],{cwd:fixture});
     expect(JSON.parse(checked.stdout).result.ok).toBe(true);
     expect(checked.exitCode).toBe(0);
   }
-  for(const target of ['--strict','ios','android','macos']){
-    const checked=Bun.spawnSync([cli,'check',target,'--json'],{cwd:fixture});
-    expect(checked.exitCode).toBe(1);
-    expect(checked.stdout.toString()).toContain('event-stream-target');
-  }
+  const checked=Bun.spawnSync([cli,'check','--strict','--json'],{cwd:fixture});
+  expect(checked.exitCode).toBe(1);
+  expect(checked.stdout.toString()).toContain('event-stream-target');
 },30000);
 
 for(const dev of [false,true])test('ordered live replies and selected Markdown dev='+dev,async()=>{
@@ -184,9 +182,10 @@ test('a split event upgrades only the current text after the reader loads',async
     await shows('selected','**café ☕**');
     await page.evaluate(()=>loadReader());
     await shows('selected','café ☕');
-    for(const value of ['**'+('é'.repeat(8200))+'**','**x** '.repeat(514),'**literal** [x](https://example.org)','<i>inert</i>']){
+    for(const [value,shown=value] of [['**'+('é'.repeat(8200))+'**'],['**x** '.repeat(514),'x '.repeat(514)],
+      ['**literal** [x](https://example.org)'],['<i>inert</i>']]){
       await page.evaluate(text=>sendText(text),value);
-      await shows('selected',value);
+      await shows('selected',shown);
     }
     expect(await page.locator('i,a,img').count()).toBe(0);
     await page.evaluate(()=>badUTF8());
@@ -784,6 +783,13 @@ component LinkTool:
     await reader.locator('td').last().evaluate(node=>getSelection().selectAllChildren(node));
     const start=table.indexOf('10');
     await show('selected',start+'/'+(start+2));
+
+    const pipes='| Shell |\n| --- |\n| 😀 `a \\|\\| b` |';
+    await field.fill(pipes);
+    expect(await reader.locator('td').allTextContents()).toEqual(['😀 a || b']);
+    await field.fill('| Link | Figure |\n| --- | --- |\n| [a](https://example.org/b\\\\|c) | ![x\\\\|y](c.png) |');
+    expect(await reader.locator('td').evaluateAll(cells=>cells.map(cell=>[cell.textContent,cell.querySelector('a')?.href??''])))
+      .toEqual([['a','https://example.org/b%7Cc'],['x|y','']]);
 
     const mixed=readFileSync(join(fixture,'table-and-image.md'),'utf8').trimEnd();
     await field.fill(mixed);

@@ -2,6 +2,7 @@
 mod drawing;
 mod live;
 mod providers;
+mod surface;
 #[cfg(test)]
 mod tests;
 mod updates;
@@ -46,10 +47,17 @@ pub(super) fn probe(provider: api::Provider, needs: &[Part]) -> Result<PathBuf, 
 /// The end of a protocol that names an optional part, and how to get it.
 type Part = (&'static str, &'static str);
 
-fn parts(plan: &exact_plan::Plan) -> Vec<Part> {
+fn parts(app: &api::App, plan: &exact_plan::Plan) -> Vec<Part> {
     let tray = api::status_item(plan).then_some((api::TRAY, api::TRAY_REPAIR));
     let reader = api::iframe(plan).then_some((api::READER, api::READER_REPAIR));
-    tray.into_iter().chain(reader).collect()
+    let surface = app.surfaces.is_some();
+    let surface = surface.then_some((api::surfaces::PART, api::surfaces::REPAIR));
+    let streams = !app.streams.is_empty();
+    let streams = streams.then_some((api::STREAMS, api::STREAMS_REPAIR));
+    let sockets = api::sockets(&app.streams);
+    let sockets = sockets.then_some((api::SOCKETS, api::SOCKETS_REPAIR));
+    let parts = tray.into_iter().chain(reader).chain(surface);
+    parts.chain(streams).chain(sockets).collect()
 }
 
 fn probe_runner(runner: &str, protocol: &str) -> Result<PathBuf, String> {
@@ -96,6 +104,7 @@ pub(super) fn collection(
         ));
     }
     let root = map.compiled_app_root();
+    contract::Manifest::read(root)?.native_streams(plan.plan(), false, false)?;
     if updates::setting(root, plan.plan())?.is_some() {
         return Err("Linux updates do not support collections.".into());
     }
@@ -132,9 +141,9 @@ pub(super) fn collection(
         let module = compile_script(calls::compile, map, plan.plan(), &[], release)?;
         return api::origin::describe_script(root, bytes, dev, module);
     }
-    let auth = contract::Manifest::read(root)?
-        .auth()?
-        .ok_or("A Linux account partition needs an oauth2-pkce auth block in app.json")?;
+    let auth = contract::Manifest::read(root)?.auth()?.ok_or(
+        "A Linux account partition needs an oauth2-pkce or password auth block in app.json",
+    )?;
     let kept = contract::kept_secret_names(root);
     if auth.user_info_endpoint.is_some()
         || root.join("app.ibc").exists()
@@ -143,6 +152,10 @@ pub(super) fn collection(
         return Err("Use only the declared sign-in secret and omit auth.userInfoEndpoint and bundled bytecode in a Linux account collection.".into());
     }
     let config = api::account::AuthConfig {
+        grant: match auth.password {
+            true => api::account::Grant::Password,
+            false => api::account::Grant::Code,
+        },
         issuer: auth.issuer,
         authorization_endpoint: auth.authorization_endpoint,
         token_endpoint: auth.token_endpoint,
@@ -168,7 +181,9 @@ pub(super) fn check(
     if let Some(setting) = updates::setting(map.compiled_app_root(), plan)? {
         return setting.prepare(map, plan, None).map(|(app, _)| app);
     }
-    ordinary(map, plan, false, None).map(|(app, _)| app)
+    let (app, _) = ordinary(map, plan, false, None)?;
+    surface::library(map, plan, &app)?;
+    Ok(app)
 }
 
 fn ordinary(
@@ -177,9 +192,72 @@ fn ordinary(
     dev: bool,
     release: Option<api::delivery::Release<'_>>,
 ) -> Result<(api::App, Option<exact_plan::Plan>), String> {
+    let manifest = contract::Manifest::read(map.compiled_app_root())?;
+    let streams = manifest.native_streams(plan, true, dev)?;
     let (mut app, folded) = described(map, plan, dev, release)?;
+    app.streams = streams;
+    app.drag_reads = drag_reads(map, plan, &app)?;
     live::pin(map.compiled_app_root(), &mut app)?;
     Ok((app, folded))
+}
+
+/// The `fs.read` lines that open the app files a link drags, or why a path in the source has none.
+fn drag_reads(
+    map: &contract::SourceMap,
+    plan: &exact_plan::Plan,
+    app: &api::App,
+) -> Result<String, String> {
+    use exact_core_plan::{vocab::PropId, BindingKey};
+    use exact_grants::{Grant, GrantSet, Operation};
+    if !plan
+        .bindings
+        .iter()
+        .any(|b| b.is_prop(PropId::TransferFiles))
+    {
+        return Ok(String::new());
+    }
+    let saves = app.provider(plan) == api::Provider::DataTransfer(api::DataWindow::ScriptHttp);
+    let lines = if saves {
+        let source = super::check_admit::read_entry(map.compiled_app_root());
+        let source = source.map_err(|e| format!("app.ts: {e}"))?;
+        let export = exact_js_ts_build::check_app_grants(&source).map_err(|e| e.message)?;
+        export.map_or(String::new(), |e| e.files.join("\n"))
+    } else {
+        String::new()
+    };
+    let grants = GrantSet::parse(&lines)?;
+    for path in map.drag_paths() {
+        let name = &path.text;
+        if !name.starts_with("app:") {
+            continue;
+        }
+        if !saves {
+            return Err(format!(
+                "Linux drags `{name}` only in an app whose app.ts uses `exact:http`, which can save a reply there."
+            ));
+        }
+        let granted = match path.whole {
+            true => grants.permits(&Operation::FsRead { path: name.clone() }),
+            // A line helps when it covers one of the paths below `app:/data/` that start so.
+            false => {
+                let data = "app:/data/";
+                let start = if data.starts_with(name) { data } else { name };
+                grants.iter().any(|grant| {
+                    let Grant::FsRead(prefix) = grant else {
+                        return false;
+                    };
+                    let folder = prefix.components().join("/") + "/";
+                    start.starts_with(&folder) || folder.starts_with(start)
+                })
+            }
+        };
+        if !granted {
+            return Err(format!(
+                "A link drags `{name}`, which app.ts does not let the app read. Add a line such as `fs.read app:/data` to its `grants`."
+            ));
+        }
+    }
+    Ok(lines)
 }
 
 fn described(
@@ -284,11 +362,18 @@ pub(super) fn compile_script(
     )
 }
 
+/// What a build adds to the presenter and the package.
+#[derive(Default)]
+struct Extras {
+    updates: Option<updates::Package>,
+    surfaces: Option<surface::Library>,
+}
+
 fn compile(
     root: &Path,
     dev: bool,
     release: Option<api::delivery::Release<'_>>,
-) -> Result<(api::App, exact_plan::Plan, Option<updates::Package>), String> {
+) -> Result<(api::App, exact_plan::Plan, Extras), String> {
     let compiled = contract::CompileSession::new()
         .compile_path_ported_for_target(&root.join("app.contract"), "linux")
         .map_err(|errors| contract::format_compile_errors(&errors))?;
@@ -300,14 +385,22 @@ fn compile(
                     return Err("Use exact build linux --release for an update-enabled app. Use a test channel for rehearsal.".into());
                 }
                 let (app, package) = setting.prepare(&map, &plan, release)?;
-                return Ok((app, plan, Some(package)));
+                let extras = Extras {
+                    updates: Some(package),
+                    ..Default::default()
+                };
+                return Ok((app, plan, extras));
             }
             let (app, folded) = ordinary(&map, &plan, dev, release)?;
-            Ok((app, folded.unwrap_or(plan), None))
+            let extras = Extras {
+                surfaces: surface::library(&map, &plan, &app)?,
+                ..Default::default()
+            };
+            Ok((app, folded.unwrap_or(plan), extras))
         }
         contract::PortCompiled::Collection(c) => {
             collection(&c.map, c.envelope, &c.plan, dev, release.is_some())
-                .map(|(app, plan)| (app, plan, None))
+                .map(|(app, plan)| (app, plan, Extras::default()))
         }
     }
 }
@@ -335,8 +428,9 @@ fn stamp(
     app: &api::App,
     plan: &exact_plan::Plan,
     release: Option<(&str, &str)>,
-    updates: Option<&mut updates::Package>,
+    Extras { updates, surfaces }: &mut Extras,
 ) -> Result<Product, String> {
+    let updates = updates.as_mut();
     let provider = app.provider(plan);
     let drawing = provider == api::Provider::DrawingActivities;
     let linked = drawing || provider == api::Provider::Providers;
@@ -348,7 +442,7 @@ fn stamp(
         )?)
     } else {
         (!linked)
-            .then(|| probe(provider, &parts(plan)))
+            .then(|| probe(provider, &parts(app, plan)))
             .transpose()?
     };
     let worker = if drawing {
@@ -399,6 +493,12 @@ fn stamp(
             bound = app.clone();
             api::live::seal(&mut bound, plan, &sibling).map_err(std::io::Error::other)?;
             &bound
+        } else if let Some(surfaces) = surfaces {
+            bound = app.clone();
+            read = surfaces
+                .build(root, dir.path(), &mut bound)
+                .map_err(std::io::Error::other)?;
+            &bound
         } else {
             app
         };
@@ -413,8 +513,10 @@ fn stamp(
     if signed
         || keeps
         || app.images.photos()
+        || app.surfaces.is_some()
         || needs_verification(provider, extended_origin)
         || api::field_groups(plan)
+        || plan.reads_focus_pairs()
     {
         let result = Command::new(dir.path().join("app"))
             .arg("--verify")
@@ -428,15 +530,7 @@ fn stamp(
         }
     }
     let package = release
-        .map(|(version, depends)| {
-            debian(
-                dir.path(),
-                app,
-                version,
-                depends,
-                exact_module_schema::local::routed_reminders(plan),
-            )
-        })
+        .map(|(version, depends)| debian(dir.path(), app, version, depends, plan))
         .transpose()
         .map_err(|e| format!("Debian package: {e}"))?;
     Ok(Product {
@@ -465,7 +559,11 @@ fn debian_dependencies(app: &api::App, plan: &exact_plan::Plan, camera: bool) ->
         ]);
     }
     let world = app.world;
-    if app.provider(plan).app_http() {
+    let secure_source = plan.fetches.iter().any(|request| {
+        let origin = plan.str(request.origin);
+        origin.starts_with("https://") || origin.starts_with("wss://")
+    });
+    if app.provider(plan).app_http() || secure_source {
         packages.push("ca-certificates");
     }
     if app.provider(plan).base() == api::Provider::Account {
@@ -477,7 +575,7 @@ fn debian_dependencies(app: &api::App, plan: &exact_plan::Plan, camera: bool) ->
     if api::iframe(plan) {
         packages.extend(["libwebkitgtk-6.0-4", "bubblewrap", "xdg-dbus-proxy"]);
     }
-    if world.is_some() {
+    if world.is_some() || app.surfaces.is_some() {
         packages.push("libvulkan1");
     }
     if world == Some(api::World::PlantLife) {
@@ -509,8 +607,9 @@ fn debian(
     app: &api::App,
     version: &str,
     dependencies: &str,
-    routed: bool,
+    plan: &exact_plan::Plan,
 ) -> std::io::Result<PathBuf> {
+    let routed = exact_module_schema::local::routed_reminders(plan);
     let temp = tempfile::tempdir_in(dir)?;
     let root = temp.path();
     let id = &app.id;
@@ -542,6 +641,11 @@ fn debian(
     }
     if api::live::receipt(app).is_some() {
         fs::copy(dir.join(api::live::FILE), lib.join(api::live::FILE))?;
+    }
+    if app.surfaces.is_some() {
+        let file = lib.join(api::surfaces::FILE);
+        fs::copy(dir.join(api::surfaces::FILE), &file)?;
+        modules.push((file, 0o644));
     }
     let (details, comment) = if let Some(profile) = app.regions {
         fs::copy(dir.join("regions.json"), lib.join("regions.json"))?;
@@ -587,6 +691,9 @@ fn debian(
             fs::set_permissions(item, fs::Permissions::from_mode(mode))?;
         }
     }
+    if api::iframe(plan) {
+        app_armor(root, id)?;
+    }
     let dest = dir.join(format!("{id}_{version}_amd64.deb"));
     let result = Command::new("dpkg-deb")
         .args(["--build", "--root-owner-group", "-Zgzip", "-z1"])
@@ -599,6 +706,32 @@ fn debian(
         ));
     }
     Ok(dest)
+}
+
+/// Let the app start the sandbox of WebKitGTK where AppArmor keeps user namespaces from programs
+/// without a profile. The profile restricts nothing else (LLP 1231.000 D20).
+fn app_armor(root: &Path, id: &str) -> std::io::Result<()> {
+    let folder = root.join("etc/apparmor.d");
+    fs::create_dir_all(&folder)?;
+    let profile = format!(
+        "abi <abi/4.0>,\ninclude <tunables/global>\n\nprofile {id} /usr/lib/{id}/app flags=(unconfined) {{\n  userns,\n}}\n"
+    );
+    fs::write(folder.join(id), profile)?;
+    let control = root.join("DEBIAN");
+    fs::write(control.join("conffiles"), format!("/etc/apparmor.d/{id}\n"))?;
+    let load = control.join("postinst");
+    // A system without AppArmor needs no profile, and the app installs where one does not load.
+    let script = format!(
+        "#!/bin/sh\nset -e\nif [ \"$1\" = configure ] && aa-enabled --quiet 2>/dev/null; then\n  apparmor_parser -r -T -W /etc/apparmor.d/{id} || true\nfi\n"
+    );
+    fs::write(&load, script)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(folder.join(id), fs::Permissions::from_mode(0o644))?;
+        fs::set_permissions(load, fs::Permissions::from_mode(0o755))?;
+    }
+    Ok(())
 }
 
 pub(super) fn build(request: &Request) -> Outcome {
@@ -704,7 +837,7 @@ fn build_inner(r: &Request) -> Result<Outcome, String> {
     }
     let build_number = r.string("build-number");
     platform()?;
-    let (mut app, plan, mut updates) = compile(
+    let (mut app, plan, mut extras) = compile(
         &r.cwd,
         false,
         release.then_some(api::delivery::Release {
@@ -712,6 +845,7 @@ fn build_inner(r: &Request) -> Result<Outcome, String> {
             build_number,
         }),
     )?;
+    let updates = &extras.updates;
     let installed = api::delivery::installed(&app);
     if build_number.is_some() && (!release || installed.and_then(|id| id.build_number()).is_none())
     {
@@ -725,14 +859,14 @@ fn build_inner(r: &Request) -> Result<Outcome, String> {
     let provider = app.provider(&plan);
     let camera = provider == api::Provider::Providers && providers::camera(&r.cwd, &plan, &app)?;
     let mut depends = debian_dependencies(&app, &plan, camera);
-    if updates.is_some() {
+    if updates.is_some() && !depends.contains("ca-certificates") {
         depends.push_str(", ca-certificates");
     }
     let mut result = json!({
         "target": "linux",
         "release": release,
         "profile": "direct",
-        "build_mode": if matches!(provider, api::Provider::Providers|api::Provider::DrawingActivities) {"local-cargo"} else {"local-stamp"},
+        "build_mode": if matches!(provider, api::Provider::Providers|api::Provider::DrawingActivities) || app.surfaces.is_some() {"local-cargo"} else {"local-stamp"},
         "signed": false,
         "permits_native_code_ota": false,
         "privacy_manifest": null,
@@ -748,7 +882,7 @@ fn build_inner(r: &Request) -> Result<Outcome, String> {
             "registration": if r.flag("plan") { "declared" } else { "verified" },
         });
     }
-    if let Some(package) = &updates {
+    if let Some(package) = updates {
         if provider != api::Provider::DrawingActivities {
             result["host"]["runner"] = json!(api::Provider::Live.runner());
             result["host"]["protocol"] = json!(api::delivery::package::protocol());
@@ -764,8 +898,11 @@ fn build_inner(r: &Request) -> Result<Outcome, String> {
         result["host"]["delivery"] = json!(identity);
     }
     let notice = if provider.base() == api::Provider::Account {
-        let requires = "Install the matching Debian package and select its handler for browser sign-in. Development and portable builds keep separate accounts.";
-        let callback = &api::account::get(&app)?.auth.callback_uri;
+        let auth = &api::account::get(&app)?.auth;
+        let (callback, requires) = match auth.grant {
+            api::account::Grant::Code => (Some(&auth.callback_uri), "Install the matching Debian package and select its handler for browser sign-in. Development and portable builds keep separate accounts."),
+            api::account::Grant::Password => (None, "The app asks for the user name and password. Development and portable builds keep separate accounts."),
+        };
         result["account"] = json!({"callback": callback, "requires": requires});
         Some(requires)
     } else if provider.has_activities() {
@@ -825,9 +962,9 @@ fn build_inner(r: &Request) -> Result<Outcome, String> {
         &app,
         &plan,
         release.then_some((version, depends.as_str())),
-        updates.as_mut(),
+        &mut extras,
     )?;
-    if let Some(package) = &updates {
+    if let Some(package) = &extras.updates {
         result["host"]["updates"] = package.report();
     }
     let executable = product.executable();
@@ -869,14 +1006,14 @@ fn develop(r: &Request) -> Result<(u64, Option<PathBuf>), String> {
     platform()?;
     let root = &r.cwd;
     let build = || {
-        let (app, plan, mut updates) = compile(root, true, None)?;
+        let (app, plan, mut extras) = compile(root, true, None)?;
         stamp(
             root,
             &root.join("target/exact-linux/dev"),
             &app,
             &plan,
             None,
-            updates.as_mut(),
+            &mut extras,
         )
     };
     let inputs = watch(root);

@@ -4,6 +4,26 @@ use super::*;
 mod sheets;
 
 #[test]
+fn only_a_stack_with_shared_elements_links_the_flight() {
+    for (attr, shared) in [("", false), (r#"sharedElement="photo""#, true)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    box {attr} width=40 height=40\n"
+        ))
+        .unwrap();
+        for (navigation, reloadable) in [(false, false), (true, false), (true, true)] {
+            let mut hooks = super::super::SwiftHooks::default();
+            hooks.configure_window_hosts(&plan, navigation, false, false, false, reloadable);
+            let mut source = String::new();
+            emit_owner_hooks(&mut source, &hooks);
+            assert_eq!(
+                source.contains("class SharedElements"),
+                navigation && (shared || reloadable)
+            );
+        }
+    }
+}
+
+#[test]
 fn placed_buttons_select_menu_commands_independently_of_shortcuts() {
     let app = |attr: &str| {
         contract::compile(&format!(
@@ -23,7 +43,11 @@ fn placed_buttons_select_menu_commands_independently_of_shortcuts() {
             source.contains("UIMenuSystem.main.setNeedsRebuild()"),
             commands
         );
-        (commands, source.contains("ExactSceneMenuCommand"))
+        assert_eq!(
+            source.contains("class IconMenu") && source.contains("updateIconMenu(self"),
+            reloadable || crate::selection::icon_rows(plan)
+        );
+        (commands, source.contains("class MenuBindings"))
     };
     assert!(!crate::selection::native_hints(&keys));
     assert!(!crate::selection::window_keys(&keys));
@@ -46,6 +70,63 @@ fn placed_buttons_select_menu_commands_independently_of_shortcuts() {
         assert_eq!(links(&study, navigation, false), (true, true));
         assert_eq!(links(&plain, navigation, true), (true, true));
     }
+}
+
+#[test]
+fn only_a_button_with_the_undo_chord_links_an_undo_manager() {
+    let links = |keys: &str, reloadable| {
+        let plan = contract::compile(&format!(
+            "component App:\n  state keys = \"\"\n  action undo:\n    keys = \"\"\n  view:\n    button \"Undo\" {keys} press=undo\n"
+        ))
+        .unwrap();
+        let mut hooks = super::super::SwiftHooks::default();
+        hooks.configure_window_hosts(&plan, false, false, false, false, reloadable);
+        let mut source = String::new();
+        hooks.emit(&mut source);
+        source.contains("class UndoButtons: UndoManager")
+    };
+    for (keys, linked) in [
+        ("", false),
+        (r#"aria-keyshortcuts="Meta+s""#, false),
+        (r#"aria-keyshortcuts="z Control+z Meta+Alt+z""#, false),
+        (r#"aria-keyshortcuts="Control+z Meta+z""#, true),
+        (r#"aria-keyshortcuts="Meta+Shift+Z""#, true),
+        ("aria-keyshortcuts=keys", true),
+    ] {
+        assert_eq!(links(keys, false), linked, "{keys}");
+    }
+    assert!(links("", true));
+}
+
+#[test]
+fn only_a_button_that_names_a_controller_links_its_reader() {
+    let links = |init: &str, keys: &str, reloadable| {
+        let plan = contract::compile(&format!(
+            "component App:\n  state keys = \"{init}\"\n  action press:\n    keys = \"\"\n  view:\n    button \"Gamepad settings\" {keys} press=press\n"
+        ))
+        .unwrap();
+        let mut hooks = super::super::SwiftHooks::default();
+        hooks.configure_window_hosts(&plan, false, false, false, false, reloadable);
+        hooks.window_host = true;
+        let mut source = String::new();
+        hooks.emit(&mut source);
+        let linked = source.contains("class PadKeys");
+        // A fullscreen route covers the first page.
+        let above = source.contains("soleSession?.modals.presentedWindow");
+        assert!(above || !linked, "{keys}");
+        linked
+    };
+    for (init, keys, linked) in [
+        ("GamepadA", "", false),
+        ("GamepadA", r#"aria-keyshortcuts="3""#, false),
+        ("", r#"aria-keyshortcuts="3""#, false),
+        ("", "aria-keyshortcuts=keys", false),
+        ("", r#"aria-keyshortcuts="3 GamepadA""#, true),
+        ("GamepadA", "aria-keyshortcuts=keys", true),
+    ] {
+        assert_eq!(links(init, keys, false), linked, "{init} {keys}");
+    }
+    assert!(links("", "", true));
 }
 
 #[test]
@@ -804,6 +885,7 @@ fn document_regions_follow_readers_even_without_a_mounted_controller() {
         ("env(safe-area-inset-top)", false),
         ("var(--exact-layout-margins-inset-top)", true),
         ("max(12px, env(-exact-readable-content-inset-top))", true),
+        ("var(--exact-container-margins-inset-start, 16px)", true),
     ] {
         let plan = contract::compile(&format!(
             "component App\n  view\n    main padding-top=\"{padding}\"\n      text \"Body\"\n"
@@ -840,6 +922,12 @@ fn loaded_insets_follow_style_bindings_without_a_native_chain() {
         ("env(safe-area-inset-top)", false, false, true),
         ("var(--exact-safe-area-inset-top, 100px)", true, false, true),
         ("var(--exact-layout-margins-inset-top)", true, true, true),
+        (
+            "var(--exact-container-margins-inset-end, 16px)",
+            true,
+            true,
+            true,
+        ),
     ] {
         let plan =
             contract::compile(&source.replace("max(140px, env(safe-area-inset-top))", value))
@@ -900,5 +988,29 @@ fn a_routed_account_does_not_export_navigation_or_read_an_ordinary_session() {
             !account_view
         );
         assert_eq!(code.contains("ensureWindowHost()"), !account_view);
+    }
+}
+
+#[test]
+fn the_scenes_of_an_account_open_the_windows_that_it_asks_for() {
+    use super::super::SwiftHooks;
+
+    for (account_view, account_windows, drains) in [
+        (false, false, "ensureWindowHost().drainIntents(self)"),
+        (true, false, "drainWindowIntents() {}"),
+        (true, true, "AccountScenes.open(askedBy: self)"),
+    ] {
+        let hooks = SwiftHooks {
+            window_host: true,
+            account_view,
+            account_windows,
+            ..Default::default()
+        };
+        let mut code = String::new();
+        emit_session_hooks(&mut code, &hooks);
+        let drain = code
+            .lines()
+            .find(|line| line.contains("func drainWindowIntents()"));
+        assert!(drain.is_some_and(|line| line.contains(drains)), "{drain:?}");
     }
 }

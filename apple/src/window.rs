@@ -56,6 +56,8 @@ pub struct WindowIo {
     pub intent_url: String,
     pub intent_target: String,
     pub nav_bytes: Vec<u8>,
+    #[cfg(exact_apple_world)]
+    pub surface_args: Vec<u8>,
     #[cfg(not(exact_core_product))]
     pub(crate) wake_guard: Option<WakeBox>,
 }
@@ -155,6 +157,25 @@ pub unsafe fn write_export_nav_out<E: Engine>(
         let io = s.window_io();
         io.nav_bytes = nav;
         io.nav_bytes.as_slice()
+    });
+    borrowed_bytes(value, len)
+}
+
+#[cfg(exact_apple_world)]
+#[doc(hidden)]
+pub unsafe fn write_surface_args_out<E: Engine>(
+    s: &mut SessionState<E>,
+    (args, pans): (Option<Vec<u8>>, Option<u32>),
+    len: *mut usize,
+    pans_out: *mut u32,
+) -> *const u8 {
+    if !pans_out.is_null() {
+        *pans_out = pans.unwrap_or(0);
+    }
+    let value = args.map(|args| {
+        let io = s.window_io();
+        io.surface_args = args;
+        io.surface_args.as_slice()
     });
     borrowed_bytes(value, len)
 }
@@ -430,7 +451,7 @@ fn prepare_window(
 pub use exact_core_engine::HostCommand;
 
 /// The bytes of a text, four to a word of the first kind, then their count in the last.
-#[cfg(any(exact_mac_text_export, exact_mac_frames))]
+#[cfg(any(exact_mac_text_export, exact_document_commands))]
 fn text_words(parts: &mut Vec<(u32, u32)>, kinds: RangeInclusive<u32>, text: &str) {
     parts.reserve(text.len().div_ceil(4) + 1);
     for chunk in text.as_bytes().chunks(4) {
@@ -469,6 +490,8 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
         HostCommand::SetPageZoom(bits) => fixed(74..=75, bits as u32, &[(bits >> 32) as u32]),
         #[cfg(any(not(exact_core_product), exact_reveal_results))]
         HostCommand::RevealTicket(ticket, target) => (kind_at(100..=101, target as u32), ticket),
+        #[cfg(exact_motion_results)]
+        HostCommand::AwaitMotion(..) => unreachable!("no Apple host admits `then=` of `motion`"),
         #[cfg(any(not(exact_core_product), exact_audio_reports))]
         HostCommand::SeekMedia(node, bits) => {
             fixed(80..=82, node, &[bits as u32, (bits >> 32) as u32])
@@ -491,30 +514,37 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
             text_words(&mut parts, 78..=79, &text);
             (76, token)
         }
-        #[cfg(exact_mac_frames)]
+        #[cfg(exact_document_commands)]
         HostCommand::Frame(node, command) => match command {
             exact_core_engine::FrameCommand::Post(text) => {
                 text_words(&mut parts, 87..=88, &text);
                 (86, node)
             }
             exact_core_engine::FrameCommand::Reload => (89, node),
+            exact_core_engine::FrameCommand::Find => (103, node),
         },
         HostCommand::SetScheme(v) => (1, u32::from(v)),
         HostCommand::Focus(node) => (2, node),
         HostCommand::SelectText(node) => (60, node),
         HostCommand::RemoveAllRanges => (66, 0),
-        HostCommand::TextRange(node, range) => fixed(
-            67..=73,
-            node,
-            &[
+        HostCommand::TextRange(node, range) => {
+            let words = [
+                node,
                 range.generation,
                 range.revision as u32,
                 (range.revision >> 32) as u32,
                 range.offsets[0],
                 range.offsets[1],
                 range.mode as u32,
-            ],
-        ),
+            ];
+            match range.ticket() {
+                0 => fixed(67..=73, node, &words[1..]),
+                ticket => {
+                    parts.extend((67..=73).zip(words));
+                    (102, ticket)
+                }
+            }
+        }
         #[cfg(any(not(exact_core_product), exact_text_ranges))]
         HostCommand::CommitRange(commit) => {
             let ([node, mount, edits], [start, end]) = (commit.text, commit.offsets);
@@ -549,6 +579,7 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
         // Kind 4 releases a context menu request on the worker.
         HostCommand::FocusWindow => (5, 0),
         HostCommand::HideWindow => (6, 0),
+        HostCommand::CloseWindow => (99, 0),
         HostCommand::SetWindowOpacity(bits) => (7, bits),
         HostCommand::Fullscreen(on) => (8, u32::from(on)),
         // Kind 9 releases a worker shortcut. Keep the full node id in the second word.
@@ -759,13 +790,15 @@ macro_rules! window_entries {
         );
 
         /// # Safety
-        /// The session is live and exclusive. Returns true after a cross-window reset.
+        /// The session is live and exclusive. Returns true after a cross-window reset, and
+        /// after this window took a setting that another one saved.
         #[cfg_attr($export, export_name = concat!($prefix, "sync_auth_fence"))]
         pub unsafe extern "C" fn exact_session_sync_auth_fence(raw: *mut c_void) -> bool {
             let s = &mut *raw.cast::<$session>();
             #[cfg(exact_core_product)]
             if let Ok(loaded) = s.engine() {
-                return loaded.engine.sync_auth_fence();
+                let fenced = loaded.engine.sync_auth_fence();
+                return loaded.engine.take_adopted_settings() || fenced;
             }
             #[cfg(not(exact_core_product))]
             let _ = s;
@@ -833,6 +866,38 @@ macro_rules! window_entries {
                 text_out,
                 text_len_out,
             )
+        }
+
+        /// The arguments that a shown canvas passes its surface, readable until the next call.
+        /// `pans` gets the scrolls that stay with the page: 1 for left and right, plus 2 for up
+        /// and down.
+        ///
+        /// # Safety
+        /// The session is exclusive. Non-null output pointers are writable.
+        #[cfg(exact_apple_world)]
+        #[cfg_attr($export, export_name = concat!($prefix, "surface_args"))]
+        pub unsafe extern "C" fn exact_session_surface_args(
+            raw: *mut c_void,
+            node: u32,
+            generation: u32,
+            len: *mut usize,
+            pans: *mut u32,
+        ) -> *const u8 {
+            let s = &mut *raw.cast::<$session>();
+            #[cfg(exact_core_product)]
+            let shown = s.engine().ok().map_or((None, None), |loaded| {
+                let engine = &loaded.engine;
+                (
+                    engine.surface_args(node, generation),
+                    engine.surface_pans(node, generation),
+                )
+            });
+            #[cfg(not(exact_core_product))]
+            let shown = {
+                let _ = (node, generation);
+                (None, None)
+            };
+            $crate::window::write_surface_args_out(s, shown, len, pans)
         }
 
         /// # Safety

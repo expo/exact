@@ -58,7 +58,7 @@ component App
 - To rest on a card or a page, use `scroll-snap-type` and `scroll-snap-align`
   (`contract vocab snap`).
 
-More: docs/contract-grammar.md#host-commands (`scrollIntoView`)
+More: docs/site/pages/contract-grammar.md#host-commands (`scrollIntoView`)
 
 ## snap: a scroller that comes to rest on a card or a page
 names: snapping, scroll-snap, paging, pager, carousel
@@ -79,6 +79,8 @@ component App
 - `scroll-snap-align` is `"start"`, `"center"` or `"end"`. `scroll-padding` moves the edges.
 - `scroll-snap-stop="always"` stops a flick at the next element: the web, iOS and Android.
   `exact check` refuses it for macOS, Linux and Windows, which take the other two.
+- `scrollsnapchange=settled` tells an action which element the scroll came to rest on:
+  `action settled(e: SnapEvent)` reads `e.snapTargetInline?.id`. The web and Android.
 
 ## rich-text: a highlighted or pressable word in a paragraph
 names: runs, highlight, attributed-string, inline-link
@@ -152,7 +154,7 @@ component App
 - A refresh keeps the last answer on screen (`pending(feed)` is true meanwhile): show the
   spinner only while nothing is loaded.
 
-More: docs/recipes/fetch-loading-error.md (typed HTTP reads, retained rows and retry)
+More: `contract vocab fetch-loading-error` (typed HTTP reads, retained rows and retry)
 
 ## plural: a count with its noun ("1 card", "2 cards")
 names: plurals, pluralize, count-noun
@@ -234,7 +236,7 @@ component App
           text item
 ```
 
-More: docs/recipes/persisted-setting.md
+More: `contract vocab persisted-setting`
 
 ## select: one value from six or more, or from long labels (a picker)
 names: picker, Picker, combobox, pop-up button, UIPickerView, NSPopUpButton
@@ -271,6 +273,9 @@ test "a course is picked"
 - In a test or a drive, `type` picks an option by its `value`; a tap does not open the menu.
 - An option whose `value` is `""` stands for none chosen ("None", "Choose…"). Two to five
   short options are a `choice` (a segmented control).
+- `optgroup label="Installed"` around some of the options puts them under a heading in the
+  menu, and its `disabled` disables them all. A second `text` in an option stands under its
+  title in the menu (on Windows, beside it), and the option then needs a `value`.
 - A `select` is no wider than what holds it (an implied `max-width: 100%`), however long its
   options. Beside a label in a row it keeps its width until the row is full: let the row
   wrap (`flex-wrap="wrap"`), or give the select `min-width=0` to shrink with the row.
@@ -312,8 +317,10 @@ component App
                     image "symbol:forward-chevron"
         if e.name == "recipe"
           column navigationKey=`${e.id}` position="absolute" inset=0
-            header padding="8px 16px"
-              text e.params.name role="heading" aria-level=2
+            header display="flex" align-items="center" gap=8 padding="8px 16px"
+              button id="back" press=back aria-label="Back"
+                image "symbol:back"
+              text e.params.name role="heading" aria-level=2 flex=1
             text "Two eggs, a cup of flour, a cup of milk." padding=16 testId="recipe-body"
 ```
 
@@ -340,7 +347,7 @@ component App
   leaves the web page in place. Native hosts fall back to the top and log a missing id.
   Back restores the reading position. A test opens there with `at "/recipe/Ramen#steps"`.
 - A welcome shown at first launch only is not a second route: the main screen is the root
-  route and shows the welcome while a `persist` flag is unset (docs/recipes/first-launch.md).
+  route and shows the welcome while a `persist` flag is unset (`contract vocab first-launch`).
   A stack's first visit keeps its root route: `replace` to another route is refused there.
 - A route's first child, a `header` holding one heading, is iOS's navigation bar: an
   `aria-level=1` heading is its large title, a lower level the inline title. A pushed route
@@ -348,25 +355,29 @@ component App
   is the root's `navigationBack` runs your action and titles the button. Android, Linux and
   the web add no Back button and draw that control in the `header`, so write one there:
   `button id="back" press=back aria-label="Back"` with `image "symbol:back"`.
+  They draw the `header` as an ordinary box: `display="flex" align-items="center"` on it and
+  `flex=1` on the heading, or on a `column` around the heading and its subtitle, put its
+  parts in one row.
 - The Back button's title: exact3 leaves UIKit's default back button, which on iOS 26 and
   later is a bare chevron. For "‹ Settings", put a
   `button id="back" press=back` with `text "Settings"` (no `‹`: iOS draws it) in the pushed
   route's `header`, with `navigationBack="back"` on the root.
-- A deep link (`protocol_handlers` in app.json, docs/recipes/app-json.md) arrives at `navigate`.
+- A deep link (`protocol_handlers` in app.json, `contract vocab app-json`) arrives at `navigate`.
   In a session, open or deliver one directly (e.g. `exact open ios /p/sample%3A%2F%2Fp%2Fabc`, or
   `type <root> sample://p/abc` against the `navigate=` root node in an authored test; a path such
   as `/recipe/Ramen` works on every host).
 
-More: docs/recipes/navigation-stack.md (a list, its detail, a create sheet, a delete alert)
+More: `contract vocab navigation-stack` (a list, its detail, a create sheet, a delete alert)
 
 ## notfound: a location no route matches (404, an unknown page)
 names: not-found, 404, unknown-route, unknown-url, missing-page
 
 A location no route matches (a mistyped link, a stale bookmark) keeps its URL and shows "Page not
 found" with a Go Home link: with no `notfound` line in `routes`, the compiler writes it and that
-screen into your `for e in stack(nav)`. Write `notfound` (last, no path) to draw your own, a
-route like any other. A detail whose id names nothing (`/recipe/999`) matches its route: say "No
-such recipe" there, with a way back (`pattern list-detail`).
+screen into your `for e in stack(nav)`. An `outlet` shows that screen with a `notfound` line (last,
+no path); `notfound MyNotFound` shows your own component. In a `for`, a `notfound` line lets you
+draw your own, a route like any other. A detail whose id names nothing (`/recipe/999`) matches its
+route: say "No such recipe" there, with a way back (`pattern list-detail`).
 
 ```contract
 routes nav
@@ -445,14 +456,15 @@ component App
   on the route is its corner radius (UIKit's `preferredCornerRadius`), which also runs a large sheet to the
   bottom edge.
 
-More: docs/recipes/navigation-stack.md (a list, its detail, a create sheet, a delete alert)
+More: `contract vocab navigation-stack` (a list, its detail, a create sheet, a delete alert)
 
 ## confirm: ask before what can't be undone (delete, close, cancel)
-names: confirmation, alert, alertdialog, delete-confirmation, Alert, showModal, prompt, rename, action sheet, action-sheet, actionSheet, ActionSheetIOS, showActionSheetWithOptions, UIAlertController
+names: confirmation, alert, alertdialog, delete-confirmation, Alert, showModal, prompt, rename, action sheet, action-sheet, actionSheet, ActionSheetIOS, showActionSheetWithOptions, UIAlertController, NSAlert.icon, dialogIcon
 
 A `dialog role="alertdialog"`: its `aria-label` the question, a `text` the message, each action
 a `button` with `press` that also closes it, and one Cancel (a closing button with no
-`press`). It is iOS's alert, the web's modal `dialog`, macOS's alert. Open it from an action
+`press`). It is iOS's alert, the web's modal `dialog`, macOS's alert, where one `image` in it
+replaces the app's icon. Open it from an action
 with `showModal(id)` (an action that asks first), or from a button with
 `commandfor=id command="show-modal"`. It takes no `open`: in HTML `open` alone shows a dialog
 non-modally, and a dialog that state holds open is not available yet.
@@ -506,7 +518,7 @@ component App
   write no Cancel, iOS and the Mac add one in the person's language; it runs `cancel`,
   then `close`, like a tap outside on the web.
 
-More: docs/recipes/navigation-stack.md, docs/recipes/error-alert.md
+More: `contract vocab navigation-stack error-alert`
 
 ## date: the date, the time and the day
 names: day, today, clock, time, Date, exactTime
@@ -550,7 +562,7 @@ component App
 - Without a `strings/<locale>.json` table, dates, times and numbers are as in American English
   on every device. `{}` in `strings/en.json` and `strings/en-GB.json` gives British devices theirs.
 
-More: docs/recipes/dates-and-days.md, docs/recipes/timers.md
+More: `contract vocab dates-and-days timers`
 
 ## persist: keep a setting across launches
 names: persisted, remember, localStorage, AsyncStorage, UserDefaults
@@ -572,12 +584,13 @@ component App
 ```
 
 - A number, string, bool or record of these, or an option or list of one. Changing a kept
-  record's fields starts the state from its declared value; keep data that must survive in
-  a source (docs/recipes/files-and-grants.md). Only the root's state
-  persists, keyed by its name. A test's `reload` relaunches on the same store; a drive
-  keeps it across runs with the same `--storage s1` (on the web, with `--keep-storage` too).
+  record's fields starts the state from its declared value. JSON over 256 KiB (64 KiB on the
+  web) is not saved, and only the log says so: bound a list. Keep data that must survive in
+  a source (`contract vocab files-and-grants`). Only the root's state persists. A test's
+  `reload` relaunches on the same store; so does a drive with `--storage s1` (on the web,
+  with `--keep-storage` too).
 
-More: docs/recipes/persisted-setting.md
+More: `contract vocab persisted-setting`
 
 ## form: keep what a person typed, and only for that person
 names: forms, draft, drafts, unsaved, wizard
@@ -674,6 +687,8 @@ names: delete, swipe-actions, swipeActions, swipe-to-delete, swipeleft, swipeCon
 swipe on a grouped row runs the action. Set `disabled=true` beside `delete=`
 to disable deletion while keeping the row available. If the action needs
 confirmation, open an alert in the handler (`contract vocab confirm`).
+On a `list` with `bind=selected`, `delete=ask` runs the action for the
+selected rows: on macOS Edit > Delete and the two Delete keys send it.
 In tests, `tap "item-Milk-delete"` presses the generated button. Its test
 identifier is the row's `testId` followed by `-delete`.
 
@@ -691,7 +706,8 @@ component App
 ```
 
 - Put `delete=` on a row in a list that runs down the page, including a grouped list's
-  `section` (warning `lower-delete-row` elsewhere). Use `listStyle` to choose their style
+  `section`, or on a card in a `column` or `scroll` (warning `lower-delete-row` in a `row`
+  or a grid). Use `listStyle` to choose their style
   (`"inset-grouped"`, `"grouped"`, or `"plain"`), as in the example; `listStyle="none"` keeps
   rows of your own drawing, which are no cells.
 - `swipeleft=action` and `swiperight=action` are not swipe actions: the node follows the
@@ -728,10 +744,15 @@ also waits for a choice. A string such as `swipeTrailing="reset delete"`
 keeps its reveal-only behavior. VoiceOver offers each enabled button as a
 custom action on the content.
 
-More: docs/recipes/list-rows.md (search, filter, the long-press menu)
+On iOS, Android and macOS, `toggle=` on a row with `delete=` says when Delete opens
+and closes: `toggle=swiped(item)` with `action swiped(item: string, event: ToggleEvent)`,
+where `event.newState` is `"open"` or `"closed"`. On iOS and macOS it also works on a
+`scroll` with `SwipeActions`. The other hosts refuse it on both.
+
+More: `contract vocab list-rows` (search, filter, the long-press menu)
 
 ## task: a timer, once or repeating (every, after)
-names: every, after, timer, interval, setInterval, setTimeout, debounce
+names: every, after, timer, interval, setInterval, setTimeout, debounce, autosave
 
 `every(ms, action)` repeats, `after(ms, action)` fires once and `every(frame, action)`
 ticks each frame. The action takes no parameters. A computed `ms` is read when the
@@ -751,12 +772,13 @@ component App
 
 - Store `performanceNow()` in state. A derive does not update as time passes.
   Missed ticks fire once on resume. In tests, advance time with `clock +N`.
-- A new key in `Card() key=x` restarts state and timers. A keyed `for` row keeps
-  a stateful child's timers when it moves. Omit scheduling options in rows.
-  Hiding an unkeyed child with `if` or view `match` stops its timer but keeps
-  its state. Keep tasks outside option arms, tabs and routes.
+- A new key in `Card() key=x` restarts state and timers. A keyed row keeps its
+  timers as it moves. An unkeyed child hidden by `if` or view `match` stops its
+  timer, not its state.
+- A route's screen, tab panel or option arm cannot own a task. Put task and
+  state in the root. A screen reads them by `inject`.
 
-More: docs/recipes/timers.md, docs/recipes/timer-in-a-component.md
+More: `contract vocab timers timer-in-a-component`
 
 ## mutation: send a write and observe its reply
 names: send, mutate, post, put, patch, request
@@ -795,7 +817,7 @@ component App:
 
 Send once per path unless queued or parallel.
 
-More: docs/recipes/after-a-write.md
+More: `contract vocab after-a-write`
 
 ## resource: a read from the data module
 names: sources, fetch, load, useEffect, useQuery, query, transient, no-store, volatile, ephemeral
@@ -819,10 +841,10 @@ component App
 ```
 
 - Ladder (`Contract → .ts → Rust`): prefer declared `source`/collections; export one named function
-  per source in `app.ts` for JS logic; use Rust only when necessary. Answers match the shape
+  per source in `app.ts` for JS logic; Rust only when necessary. Answers match the shape
   strictly. `transient` skips launch caching.
 
-More: docs/recipes/fetch-loading-error.md
+More: `contract vocab fetch-loading-error`
 
 ## source: one HTTP request declared in Contract (a GET, a GraphQL query), with no data module
 names: declared, http, get, rest, endpoint, url, api, graphql, json, pointer, refusal, live, timeout
@@ -873,7 +895,7 @@ component App
   exports in `app.ts`, or Rust when TypeScript cannot express the work well.
 - A `send` may use one with `method "POST"` and `body json`; rename a field in a `derive`.
 
-More: docs/recipes/declared-source.md
+More: `contract vocab declared-source`
 
 ## match: take an option apart (some, none)
 names: case, option, optional, null, undefined, nullable
@@ -1168,8 +1190,9 @@ names: UIStepper, NSStepper, -exact-stepper
 
 `appearance="-exact-stepper"` draws an `input type="range"` as `UIStepper` or
 `NSStepper`. Its value is a number from `min` to `max`. A press moves it by `step`,
-and holding a button repeats until the last step. VoiceOver reads the name and the
-value, and adjusts it. The control shows no number, so show it beside:
+and holding a button repeats until the last step. `input` runs for each step and
+`change` once, when the button is let go. VoiceOver reads the name and the value,
+and adjusts it. The control shows no number, so show it beside:
 
 ```contract
 component App:
@@ -1183,6 +1206,30 @@ component App:
 ```
 
 The web, Android, Linux and Windows refuse this `appearance`. Remove it there for a slider.
+
+## color-picker: the platform's own picker for a color
+names: color-well, colour-picker, UIColorWell, UIColorPickerViewController, NSColorWell, NSColorPanel
+
+`input type="color"` opens the picker of the browser, iOS or macOS. Its value is
+`#rrggbb` text without opacity. `input` runs for each color a person tries and
+`change` once, when the picker closes on another color:
+
+```contract
+component App:
+  state tint = "#336699"
+  state saved = "#336699"
+  action preview(value: string):
+    tint = value
+  action save(value: string):
+    saved = value
+  view:
+    column gap=12 padding=16 align-items="flex-start":
+      input type="color" value=tint input=preview change=save aria-label="Highlight color" testId="tint"
+      text "Highlighted text" background-color=tint
+```
+
+Android and Windows refuse it, and Linux shows a text field. Offer the colors as
+buttons or in a `select` there.
 
 ## gradients: CSS backgrounds and masks
 names: background-image, mask-image, repeating-linear-gradient
@@ -1281,7 +1328,7 @@ A test opens one with `tap "sort"`, a long-press one with `tap "row-1" contextme
 taps the item. A row whose `popovertarget` names another menu is its submenu.
 
 ## search: the bar's search field, filtering a list or querying a server, and a search tab
-names: searchable, searchbar, search-bar, UISearchBar, UISearchController, search bar, search field, hidesSearchBarWhenScrolling, hideWhenScrolling, sticky search, search tab, UISearchTab, Tab(role: .search), automaticallyActivatesSearch
+names: searchable, searchbar, search-bar, UISearchBar, UISearchController, search bar, search field, hidesSearchBarWhenScrolling, hideWhenScrolling, sticky search, search tab, UISearchTab, Tab(role: .search), automaticallyActivatesSearch, searchTabSelection
 
 An `input type="search"` in a route's `header` is the bar's search field: on iOS UIKit's
 search controller (a magnifier, a clear button, Cancel), on the web a field under the title.
@@ -1367,14 +1414,15 @@ component App
   the query, then `clock data` before it reads the answer; on the Search key, `type "search"
   key "Enter"`.
 
-More: docs/recipes/list-rows.md
+More: `contract vocab list-rows`
 
 **A search tab.** Add `rel="search"` to the last root tab and keep `role="tab"`. On iOS 18
 and later, UIKit shows a `UISearchTab` with the tab's own symbol and label.
 
 With no search field, iOS 26.5 sets the tab apart at the trailing end of the bar.
-iOS 27.0 and 27.2 group it with the other tabs. The web, the Mac's sidebar and the
-other hosts keep the tab where it is written.
+iOS 27.0 and 27.2 group it with the other tabs. The Mac's sidebar and Android keep the
+tab where it is written. The web, Linux and Windows refuse `rel` on a tab; leave it out
+in an app for them.
 
 To add a search field, put `input type="search"` in the `header` of the tab's root route.
 On iOS, `autofocus` only requests focus when the field appears. In the example below,
@@ -1419,13 +1467,16 @@ component App
           text "Speakers"
 ```
 
+- For Cancel to return to the tab the search was opened from, keep `nav.tab` in the action
+  that opens Search and give the field a `cancel` action that selects it again. Only iOS
+  sends `cancel`. The tabs recipe has the whole app.
 - A field on a list's own screen filters that list (`contract vocab search`); a search tab
   searches the app. Never push a route for the bar's search.
 - A tablist accepts only tabs, so `role="search"` on a tab is an error. A second
   `rel="search"`, or one before the last tab, triggers a warning.
 - A test taps the tab and types its field: `tap "tab-find"`, `type "speaker-search" "One"`.
 
-More: docs/recipes/tabs.md
+More: `contract vocab tabs`
 
 ## keyboard: close the keyboard after a submit, or keep it open
 names: dismiss keyboard, hide keyboard, close keyboard, keyboard dismiss, Keyboard.dismiss, resignFirstResponder, endEditing, hideSoftInputFromWindow, blurOnSubmit, submitBehavior
@@ -1454,10 +1505,10 @@ component App
       text sent
 ```
 
-More: docs/recipes/keyboard-and-focus.md, docs/recipes/chat-thread.md
+More: `contract vocab keyboard-and-focus chat-thread`
 
 ## menubar: adding commands to the Mac and iPad menu bars
-names: -exact-menu, -exact-menu-remove, -exact-menu-keys
+names: -exact-menu, -exact-menu-remove, -exact-menu-keys, Option menu item, alternate menu item, isAlternate, menu command without a button, menu bar language
 
 Use `-exact-menu` on a button to place a command in the menu bar on macOS and
 iPadOS 26 or later. The front window supplies the button and its state.
@@ -1495,11 +1546,34 @@ When Find Next owns ⌘G, Grade with `aria-keyshortcuts="Meta+G"` has no key
 equivalent. Earlier UIKit, iPhone and web keep the ordinary button and any
 supported shortcut.
 
-On Mac, the placement also accepts `dock` beside a menu id or alone. A `status` hint
-must stand alone (`lower-menu-status`, LLP 1133.025). iPad ignores these hints.
-Windows ignores `dock`. `status` puts the button in the notification area, and any
-menu adds the button to the window's menu bar, with `app` in File and `about` in Help
-(LLP 1271.005 D7, D8). Write `Mod` in the shortcut, because Windows keeps `Meta`.
+On Mac, `alternate` is for a second command that Option reveals in the place of the first.
+Write it directly after the first command, in the same menu, with the same shortcut plus Alt. Write
+`button "Copy Link" -exact-menu="edit" aria-keyshortcuts="Meta+Shift+C" press=copyLink`, then
+`button "Copy Clean Link" -exact-menu="edit alternate" aria-keyshortcuts="Meta+Alt+Shift+C" press=copyClean`.
+Both shortcuts work with the menu closed. Disabling one command leaves the other available.
+If an editor or a standard item takes one shortcut, the menu hides both shortcut labels
+to keep one row. The other shortcut still works. Other menu bars list both commands.
+
+On Mac, `only` gives the button's place to its menu item, as in
+`button "Increase Text Size" -exact-menu="view only" aria-keyshortcuts="Meta+Plus" press=grow disabled=(size == 36)`.
+The window has no button, no gap and no Tab stop for it. The item runs by click and by
+shortcut and follows `disabled`, and a Contract test taps the button by its `testId`. To
+remove the command, put the button inside `if`. A button that `display="none"` hides
+without `only` leaves a disabled item. iOS, Android and the web draw the button
+and ignore the word. Linux and Windows refuse it. For a button on the Mac alone, write it
+inside `if page.platform == "macos":`.
+
+On Mac, an app with several strings tables lists its languages in System Settings.
+At launch the standard menus use the language of the app's text. A later `setLocale`
+changes the menus at the next launch. With one table or none, set `lang` in `app.json`.
+Languages without titles in `host/macos/src/menu_titles.rs` use English menu titles.
+
+The placement also accepts `icon` beside a menu id or alone, for the menu of the app's
+icon (`icon-menu` below). A `status` hint must stand alone (`lower-menu-status`,
+LLP 1133.025), and iPad ignores it. On Windows `status` puts the button in the
+notification area, and any menu adds it to the window's menu bar, with `app` in File
+and `about` in Help (LLP 1271.005 D7, D8). Write `Mod` in the shortcut there, because
+Windows keeps `Meta`.
 The agent taps the button. On Mac a root
 `-exact-menu-remove="show-tab-bar autofill close-all"` removes selected
 standard items and their menu equivalents. The fixed ids are `close-all`, `autofill`, `show-tab-bar`, `show-all-tabs`, `enter-full-screen`,
@@ -1535,6 +1609,53 @@ component App
       text message
 ```
 
+## icon-menu: actions in the menu of the app's icon
+names: quick action, quick actions, Home Screen quick actions, UIApplicationShortcutItem, shortcutItems, performActionFor, 3D Touch, long press on the app icon, app shortcuts, Dock menu, applicationDockMenu, jump list
+
+`-exact-menu="icon"` lists a button or a link of the page in the menu of the app's icon: a long
+press on the Home Screen on iOS and iPadOS, and the menu of the Dock on macOS. `dock` is another
+spelling of `icon`. Linux lists the row in the application menu, where an app with collections can
+have only buttons. Windows, Android and the web show only the control in the page.
+
+```contract
+routes nav
+  home "/"
+  review "/review"
+
+component App
+  state decks = 0
+  derive due = 12 - decks
+  action follow(url: string)
+    nav = go(nav, url)
+  action addDeck
+    decks = decks + 1
+  view
+    main navigationKey=`${top(nav).id}` navigate=follow
+      if top(nav).name == "home"
+        link href="/review" -exact-menu="icon"
+          image "symbol:sf/clock"
+          text "Review"
+          text `${due} due`
+        button -exact-menu="icon" press=addDeck
+          text "New Deck"
+      text `Decks: ${decks}`
+```
+
+The first text is the row's title, unless the control has an `aria-label`, and on iOS the second
+text is its subtitle and an `image "symbol:sf/…"` its icon. The rows follow the page. iOS shows the
+first four, in document order, leaves out a `disabled` control and keeps the rows when the app
+ends. The Dock dims a `disabled` one.
+
+On iOS a link opens its `href`, as a URL would. A button runs its `press`. When its page is covered
+or the app has to start, the app opens the page first and presses the button once it is there. The
+title finds the button again, so put a count that changes in the second text. The press waits for a
+button that is not there yet until the app leaves the foreground. `exact check ios` refuses `icon`
+in an app with collections. Write `dock` there to list the row on the Mac.
+
+`host.ios.infoPlist` in app.json can list `UIApplicationShortcutItems`, which are there before the
+first launch. They come first, and one opens the path in its `UIApplicationShortcutItemUserInfo`
+under `url`.
+
 ## selection-menu: an app action beside Copy
 names: selection menu, edit menu, text selection menu, UIEditMenuInteraction, editMenuForTextIn
 
@@ -1543,6 +1664,13 @@ selected text. Write the button directly after its `input` or `textarea`, give t
 `id`, and name it with `aria-controls`. Several actions can follow one field. They come after the
 system's commands and Markdown's Format, in document order. The button also stays in the page, where
 the keyboard and assistive technology reach it.
+
+`-exact-menu="selection only"` shows the action in that menu alone. The page has no button and no
+gap for it, and Tab and VoiceOver do not find one there. VoiceOver reads the action in the menu.
+Give the button `aria-keyshortcuts` when a person with a hardware keyboard needs the action often.
+Set `disabled` to dim the action in the menu. To remove it, put the field and the button together
+inside `if`: an `if` around the button alone is refused. A Contract test taps the button by its
+`testId`. Without `only`, a button that `display="none"` hides is not in the menu either.
 
 The menu offers the action while the field has one unbroken selection and no input method is
 composing. Choosing it runs `press` if the field still has the same text and selection. The handler
@@ -1585,7 +1713,7 @@ component App
   view
     column
       input id="word" bind=word aria-label="Word"
-      button "Edit Reading" aria-controls="word" -exact-menu="selection" press=ask
+      button "Edit Reading" aria-controls="word" -exact-menu="selection only" press=ask
       match asked
         some(range)
           input submit=submit aria-label=`Reading of ${range.start}–${range.end}`
@@ -1596,8 +1724,8 @@ component App
 Other hosts refuse the value with `lower-menu-placement`. A search field, a password field, a
 field with `multiple` and a field whose `type` is not a literal take no action. Put an ordinary button beside the field there.
 
-## text-range: replace the text that a late answer belongs to
-names: TextRange, commitTextRange, RangeResult, dictation, transcript, stale selection
+## text-range: replace the text that a late answer belongs to, and learn what a field selected
+names: TextRange, commitTextRange, RangeResult, dictation, transcript, stale selection, setSelectionRange then, selection result, same selection, marked text
 
 On iOS and macOS a `TextRange` is a selection that belongs to one text in one field. It has `start`
 and `end`, in UTF-16 offsets. Only the host makes one: `selectionchange=act` on a plain field, or
@@ -1641,6 +1769,38 @@ component App
 - Two records with the same text look alike to the field. Give each record a field of its own, so
   that the other record ends the range: `for card in [current] key=card.id`, with the field in it.
 - A password field gives no range. Other hosts refuse the type with `lower-text-range`.
+
+`selectionchange` runs only when a selection changes. On the web, iOS and macOS, `then=` on
+`setSelectionRange` runs an action once for each call, also when the field already had the range.
+The action takes the values you pass, then `outcome: string, start: number, end: number`.
+
+```contract
+component App
+  state draft = "A猫B"
+  state request = 0
+  state ready = false
+  action selected(ticket: number, outcome: string, start: number, end: number)
+    if ticket == request
+      ready = outcome == "selected" && start == 1 && end == 2
+  action selectWord
+    let next = request + 1
+    request = next
+    ready = false
+    focus("draft")
+    setSelectionRange("draft", 1, 2, then=selected(next))
+  view
+    column
+      textarea id="draft" bind=draft aria-label="Draft"
+      button "Select word" press=selectWord
+      button "Next" disabled=!ready
+```
+
+- `selected`: the field has the range from `start` to `end`, in UTF-16 offsets. An offset past the
+  text moves to its end, so compare them with the ones you asked for.
+- `composing`: an input method has marked text, and that text stays. Ask again in `compositionend`.
+- `unavailable`: the field is missing, hidden, disabled or behind a dialog, has no focus on iOS, or
+  its text or selection changed first. The offsets of a refusal are -1.
+- On the web, an action cannot name itself with `then=`.
 
 ## ::placeholder: a text field's placeholder colour
 names: placeholder, placeholder-color, -exact-placeholder-color, placeholderTextColor, ::before, ::after
@@ -1764,7 +1924,7 @@ component App
 - A `popovertarget` button is the bar item's pull-down menu (`contract vocab menu`). Write the
   menu beside the header; one written in it is still its button's menu, never more bar buttons.
 
-More: docs/contract-for-agents.md, "Bar buttons, glass and the search field"
+More: docs/site/pages/navigation.md
 
 ## haptics: a tap the hand feels
 names: haptic, vibrate, vibration, Haptics, impactAsync, selectionAsync, notificationAsync, UIImpactFeedbackGenerator, UISelectionFeedbackGenerator, UINotificationFeedbackGenerator, sensoryFeedback,
@@ -1784,7 +1944,7 @@ component App:
       text `${n}`
 ```
 
-On iOS, Android and the web, call `haptic(kind)` to request feedback after the action commits.
+On the web, iOS, macOS and Android, call `haptic(kind)` to request feedback after the action commits.
 An action can also report an outcome with `"success"`, `"warning"` or `"error"`.
 Use `exact check web`, `exact check ios` or `exact check android` to check the app for its host.
 
@@ -1807,7 +1967,6 @@ control. Two more options apply only on iOS (LLP 1105).
 requests status bar hiding and home indicator auto-hiding. A descendant’s
 `false` requests visibility.
 
-More: docs/contract-for-agents.md (`status-bar-style`, `system-bars-hidden`)
 
 ## toast: a message that shows for a moment
 names: Toast, snackbar, Snackbar, burnt
@@ -1849,7 +2008,7 @@ component App
   commits, not by the clock.
 
 ## titlebar: a row beside the Mac's traffic lights
-names: titlebar-area, titlebar-area-x, titlebar-area-y, titlebar-area-width, titlebar-area-height, title-bar, traffic-lights, trafficLightPosition, window-controls-overlay, hiddenInset
+names: titlebar-area, titlebar-area-x, titlebar-area-y, titlebar-area-width, titlebar-area-height, title-bar, traffic-lights, trafficLightPosition, window-controls-overlay, hiddenInset, drag-window, drag-region, isMovableByWindowBackground, windowBackgroundDragBehavior
 
 Window Controls Overlay's `env(titlebar-area-x|y|width|height)` is the part of the title
 bar the page may draw in, beside the window's controls. On the Mac, under
@@ -1880,7 +2039,9 @@ component App
 ```
 
 - Nothing moves the traffic lights or sets the row's height: the title bar is AppKit's.
-- More: docs/contract-grammar.md (lengths).
+- `app-region="drag"` on a box below the title bar moves the Mac window by the box's empty
+  space. Its controls and selectable text keep their own drag.
+- More: docs/site/pages/contract-grammar.md (lengths).
 
 ## share: share text, a link or a picture of an element
 names: share-sheet, sharesheet, UIActivityViewController, NSSharingServicePicker, navigator.share, Share.share, Sharing.shareAsync, shareAsync, share-card, share-image, share-png
@@ -1910,6 +2071,10 @@ component App:
       button "Share Card" press=shareCard
       button "Share Link" press=shareLink
 ```
+
+On the web, `send outcome = share(url=link)` with `mutation outcome as shape string`
+gives the app `"handoff"` or `"cancelled"`, and `failed(outcome)` is true when the
+sheet did not open or its share failed. The other hosts refuse it.
 
 A browser can lack a share sheet. Show the button where the `canShare` field
 of `exactPage()` is true, and a `copyText` button elsewhere. When a host
@@ -1959,7 +2124,7 @@ its parameters and result, a type its fields and an enum its values; a style's r
 body and the content of `data` can differ. Put the types and functions that both files need in a
 third file that both `use`.
 
-More: docs/contract-grammar.md (`use`, its paths and packages)
+More: docs/site/pages/contract-grammar.md (`use`, its paths and packages)
 
 ## members: a component's members written in another file
 names: members file
@@ -1994,7 +2159,7 @@ component TypingRow
     text who
 ```
 
-More: docs/contract-grammar.md (members files)
+More: docs/site/pages/contract-grammar.md (members files)
 
 ## camera: the live camera, and reading a QR code or barcode
 names: qr, qr code, qr-code, qrcode, barcode, barcodes, scan, scanner, webcam, take a picture, getUserMedia, media.camera
@@ -2003,9 +2168,10 @@ Contract has no camera tag. A camera is a view of a package.
 
 - For a live picture on iOS, macOS and the web, run `exact module install camera`. It adds
   `requestCamera()` and the view `camera-preview` as `local/camera`.
-- To read a QR code or barcode from the live picture on iOS and the web, list
-  `@exact/barcode-scanner` in `packages` and import its view `barcode-scanner`.
-- To read one on more hosts, copy `modules/camera` from
+- To read a QR code or barcode from the live picture on iOS, Android and the web, list
+  `@exact/barcode-scanner` in `packages` and import its view `barcode-scanner`. `facing="user"`
+  scans with the front camera.
+- To read one on macOS and Linux too, copy `modules/camera` from
   `apps/stocktake`. It works on iOS, macOS, Android, the web and Linux, and also needs the
   libraries that the README there names.
 - To read codes from the bytes of a picture on iOS and macOS, run
@@ -2047,8 +2213,10 @@ names: Svg, vector, SvgXml, Path, Circle, Rect, drawing
 An `svg` is SVG's, children and attributes by SVG's names: `viewBox`, `path d=…`, `rect`,
 `circle`, `line`, `polyline`, `polygon`, `g transform=…`, `fill`, `stroke`, `stroke-width`,
 `stroke-linecap`. Any attribute may be computed (a path's `d` from a `fn`, a `fill` from
-state or a theme token), `if` and `for` work among its children, and keyframes animate its
-geometry.
+state or a theme token), and keyframes animate its geometry. On the web, `if` and `for` work
+anywhere in it. iOS and macOS also draw a `for`, but not in a `clipPath`, `mask` or gradient.
+Android, Linux and Windows refuse a `for`. Each host but the web takes one `if` on state,
+directly in the `svg` and beside plain shapes only, as below.
 
 ```contract
 component App
@@ -2065,8 +2233,11 @@ component App
           path d="M8 5v14l11-7z" fill="currentColor"
 ```
 
+- In place of another `if`, keep the shape and hide it with a value: `fill=(on ? "red" : "none")`,
+  or `r=(on ? 10 : 0)`. In place of a `for`, draw the list on Android, Linux and Windows as one
+  `path` whose `d` a `fn` computes.
 - An icon the platform has is `image "symbol:<role>"`, drawn from each host's own set; a one-colour
-  SVG file is an `app.forma` icon (docs/recipes/symbols.md), and an `.svg` asset is an
+  SVG file is an `app.forma` icon (`contract vocab symbols`), and an `.svg` asset is an
   `image` source too.
 - A `foreignObject` draws on the web only; on every host, place a box over the `svg`.
 
@@ -2095,7 +2266,6 @@ for the launch.
 - A native module is not the way to read one: this read holds the value before the module's
   first request.
 
-More: docs/reference.md ("A setting a launch gives")
 
 ## safe-area: the notch, the status bar and the home indicator
 names: env(), safe-area-inset, safe-area-inset-top, safe-area-inset-bottom, safe-area-inset-left, safe-area-inset-right, SafeAreaView, useSafeAreaInsets, safeAreaInsets, notch, home indicator, home-indicator, --exact-safe-area-inset-top, --exact-safe-area-inset-bottom, --exact-safe-area-inset-left, --exact-safe-area-inset-right, bar height, navigation bar height, headerHeight, useHeaderHeight, -exact-safe-area, ignoresSafeArea, contentInsetAdjustmentBehavior
@@ -2188,7 +2358,7 @@ component App
 - A token of another kind (`color="var(--space)"` for a length) is refused as its name is.
 - JavaScript's `var`, a name inside an action, is `let` (`contract vocab let`).
 
-More: docs/recipes/forma.md, docs/recipes/theme.md
+More: `contract vocab forma theme`
 
 ## media: a layout by width, where CSS has `@media`
 names: @media, responsive, media-query, media-queries, breakpoint, breakpoints, matchMedia, container-query
@@ -2225,7 +2395,7 @@ component App
         text "Stacked" testId="narrow"
 ```
 
-More: docs/recipes/responsive-columns.md
+More: `contract vocab responsive-columns`
 
 ## css: CSS without a stylesheet (a class, a global style, tokens.css)
 names: stylesheet, style-sheet, global-css, global-styles, app.css, index.css
@@ -2250,7 +2420,7 @@ component App
         text "Ivysaur"
 ```
 
-More: docs/recipes/web-look.md
+More: `contract vocab web-look`
 
 ## cache: keeping an API's answers (HTTP caching, memoizing)
 names: caching, http-cache, cache-control, max-age, memoize, memoization
@@ -2263,7 +2433,7 @@ module has no clock or timer to expire one, and on the server each render runs i
 module state lasts one render. An API that sends no `Cache-Control` is asked every time; to cache
 its answers, have it say how long they keep.
 
-More: docs/recipes/rest-backend.md
+More: `contract vocab rest-backend`
 
 ## rtl: an app in Arabic, Hebrew, Persian or Urdu (right to left)
 names: right-to-left, RTL, dir, bidi, I18nManager, isRTL, forceRTL, writing-direction, layout-direction
@@ -2286,7 +2456,7 @@ agent's `state` shows the page's as `language {"lang":"ur","dir":"rtl"}`.
 `lang` and `dir` alone. Use it for a run that reads against the page, as `direction="ltr"` on a
 phone number in Arabic text.
 
-More: docs/contract-for-agents.md (`t`, `setLocale`)
+More: docs/site/pages/contract.md (`t`, `setLocale`)
 
 ## data: typed build-time static data from `.json`, `.md`, or `.txt`
 names: static-data, from, fixture-data
@@ -2301,7 +2471,7 @@ JavaScript runtime (`LLP 1234`).
 - Combine with `render=build pages=items.map(i => i.slug)` to prerender 0-JS static web pages (`contract vocab pages`).
 - `.md` and `.txt` bind `string` (or `where !isEmpty` string); on `!live` static pages, `text(a.body, markup="markdown")` settles at build time with 0 B JS.
 
-More: docs/recipes/shipped-data.md (`web/AUTHORING.md`)
+More: `contract vocab shipped-data` (`web/AUTHORING.md`)
 
 ## pages: data-driven static route prerendering (`render=build pages=…`)
 names: prerender, static-pages, ssg, static-routes
@@ -2348,9 +2518,9 @@ component NotFoundPage:
 - Recorded builds with `--previous` enforce URL continuity (`web.url-continuity`): add a `redirect`
   before removing a previously published slug.
 
-More: web/AUTHORING.md (`docs/recipes/website.md`)
+More: web/AUTHORING.md (`contract vocab website`)
 
-## aria: describe a composite widget on the web
+## aria: describe a composite widget
 names: aria-multiselectable, aria-readonly, aria-posinset, aria-setsize, aria-rowcount, aria-colcount, aria-rowindex, aria-colindex, aria-roledescription
 
 Give an item its position and the full size even when only a few items are mounted.
@@ -2366,7 +2536,7 @@ component App:
 - `aria-multiselectable` and `aria-readonly` take `bool` or `bool?`. Use `readonly` on text, number, date and time inputs and on `textarea`. Checkboxes, switches and ranges take `aria-readonly`.
 - `aria-posinset`, `aria-rowindex` and `aria-colindex` start at 1. `aria-setsize`, `aria-rowcount` and `aria-colcount` start at 0 or take `-1` for an unknown total. All six take whole numbers up to 2147483647.
 - `aria-roledescription` takes a nonempty string on an element with a role, such as `role="region" aria-roledescription="carousel"`.
-- `none` omits the attribute. The web keeps `false`. Your app supplies the keys and actions. These attributes are silent on iOS, macOS and Android where the role is supported. Linux and Windows refuse them.
+- `none` omits the attribute. The web keeps `false`. Your app supplies the keys and actions. Android passes them to the screen reader, except `aria-readonly`. Linux passes them on, except the row and column numbers. They are silent on iOS and macOS where the role is supported. `exact check` warns about each silent one. Windows refuses them.
 
 ## aria-actions: offer a button's press on another element
 names: accessibilityActions, accessibilityCustomActions
@@ -2386,5 +2556,26 @@ component App:
 ```
 
 - The value is one or more literal ids, separated by spaces. Each belongs to a `button` with `press` in the same component and, in a `for`, in the same row.
-- Use it on a `text`, a `button`, a `link` or an element with a widget role.
+- Use it on a `text`, a `button`, a `link`, a box with `role="group" a11y-merge=true` or an element with a widget role.
 - VoiceOver on iOS and macOS and TalkBack on Android offer the press under the button's name, except while the button is disabled or not shown. The web writes the attribute for browsers that support it. Linux and Windows refuse it.
+
+## aria-details: more to hear on demand
+names: accessibilityCustomContent
+
+Keep a row's name short and offer the rest when a screen reader's user asks.
+
+```contract
+component App:
+  view:
+    column role="group" a11y-merge=true aria-details="history":
+      text "Cat"
+      dl id="history":
+        dt:
+          text "Seen"
+        dd:
+          text "12 times"
+```
+
+- The value is one or more literal ids of `dl` elements in the same component and, in a `for`, in the same row.
+- Use it on a box with `role="group" a11y-merge=true`, a `text`, a `button`, a `link` or an element with a widget role. A list inside a merged box stays out of its name.
+- VoiceOver on iOS and macOS has each term and its description under More Content. The web writes the attribute. Android, Linux and Windows refuse it.

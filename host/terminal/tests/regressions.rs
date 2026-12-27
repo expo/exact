@@ -793,6 +793,25 @@ fn mouse_targets_presented_rows_after_vertical_and_horizontal_scrolling() {
 }
 
 #[test]
+fn a_right_to_left_rail_shows_its_first_cards() {
+    let src = r#"
+component App
+  view
+    column width="100%" height="100%" direction="rtl"
+      scroll width="100%" height="1lh" overflow-x="auto" overflow-y="hidden"
+        row
+          for word in ["one", "two", "three"] key=word
+            column width="5ch" flex-shrink=0
+              text word
+"#;
+    // A terminal app reads from right to left by its table. The style stands in for one.
+    let plan = contract::compile(src).unwrap();
+    let host = Host::boot(plan, "/", (), (), Mode::Fullscreen, 10, 2).unwrap();
+    let screen = host.stage_frame().grid.text();
+    assert_eq!(screen.lines().next(), Some("two  one"));
+}
+
+#[test]
 fn extending_a_grapheme_in_the_middle_keeps_the_next_edit_before_the_suffix() {
     let mut host = editor("input", "az");
     host.handle_key(Key::Named("ArrowLeft")).unwrap();
@@ -1051,4 +1070,47 @@ component App
     // Without colours only faint text tells the hint from a value.
     let mono = hint(&mut host, 1, ColorDepth::Monochrome, true);
     assert_eq!(mono, (None, true));
+}
+
+/// No target names a terminal, so its compile accepts the dial and the frame follows it.
+#[test]
+fn a_dial_recolours_a_terminal_in_the_nearest_colour_it_has() {
+    use exact_terminal::{image::Protocol, ColorDepth, Rgb};
+    let app = tempfile::tempdir().unwrap();
+    let design = "forma dials\n\ndials\n  hue: number = 295  in 0..360  step=1  runtime\n\ntheme\n  ink = oklch(0.55 0.2 hue)\n";
+    std::fs::write(app.path().join("app.forma"), design).unwrap();
+    let entry = app.path().join("app.contract");
+    let source = r#"component App:
+  action pick:
+    setDial("hue", 25)
+  view:
+    column width="100%":
+      text "Hue" color="ink"
+      button "Pick" press=pick
+"#;
+    std::fs::write(&entry, source).unwrap();
+    let plan = contract::compile_path_terminal(&entry).unwrap();
+    let mut host = Host::boot(plan, "/", (), (), Mode::Fullscreen, 20, 4).unwrap();
+    let ink = |host: &mut Host, colors| {
+        host.set_capabilities(colors, Protocol::Blocks, (8, 16), false);
+        host.frame().grid.cell(0, 0).style.fg
+    };
+    let read = |host: &mut Host| {
+        [
+            ColorDepth::TrueColor,
+            ColorDepth::Ansi16,
+            ColorDepth::Monochrome,
+        ]
+        .map(|c| ink(host, c))
+    };
+    assert_eq!(
+        read(&mut host),
+        [Some(Rgb(126, 78, 215)), Some(Rgb(128, 128, 128)), None]
+    );
+    host.handle_key(Key::Named("Tab")).unwrap();
+    host.handle_key(Key::Named("Enter")).unwrap();
+    assert_eq!(
+        read(&mut host),
+        [Some(Rgb(204, 39, 46)), Some(Rgb(255, 0, 0)), None]
+    );
 }

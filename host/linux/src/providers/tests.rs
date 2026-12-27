@@ -184,6 +184,279 @@ fn seeded_clipboard_write_needs_a_grant_and_a_foreground_press() {
     assert_eq!(driver.reply(3).unwrap(), Value::Bool(true));
 }
 
+/// An app of `modules/packages/clipboard/tests`, its provider and the grants of its calls.
+#[cfg(feature = "clipboard-read")]
+pub(crate) fn clipboard_app(name: &str) -> (Plan, Vec<u8>, SessionGrants) {
+    let app = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/packages/clipboard/tests")
+        .join(name)
+        .join("app.contract");
+    let contract::PortCompiled::Ordinary(plan, _) =
+        contract::compile_path_ported_for_target(&app, "linux").unwrap()
+    else {
+        panic!()
+    };
+    let (release, schemas) =
+        local::linux_providers(app.parent().unwrap(), &plan, b"reader", |id| {
+            (id == exact_pkg_clipboard::PACKAGE_ID).then(exact_pkg_clipboard::schema)
+        })
+        .unwrap();
+    let [schema] = &schemas[..] else { panic!() };
+    let grants = SessionGrants {
+        capabilities: release.linux_capabilities(&[schema]).unwrap(),
+        ..Default::default()
+    };
+    (plan, serde_json::to_vec(schema).unwrap(), grants)
+}
+
+#[test]
+fn a_refused_permission_has_the_code_of_the_other_hosts() {
+    for (message, code) in [
+        ("PermissionDenied: Allow notifications.", "PermissionDenied"),
+        ("Unavailable: Check the session bus.", "error"),
+    ] {
+        let mail = Arc::new(Mailbox::default());
+        Answer::to(1, mail.clone()).give(Err(message.into()));
+        let Some(Mail::Called(1, Err(error))) = mail.take(true).pop() else {
+            panic!("expected a refusal")
+        };
+        assert_eq!((error.failure_code(), &*error.message), (code, message));
+    }
+}
+
+#[cfg(feature = "clipboard-rich")]
+#[test]
+fn rich_clipboard_writes_need_a_grant_and_the_foreground_and_kinds_neither() {
+    let (plan, bytes, grants) = clipboard_app("copy");
+    assert_eq!(grants.capabilities, ["clipboard.write".to_owned()].into());
+    let start = |grants| {
+        let package = Package::clipboard_reader(&bytes).unwrap();
+        let mut calls = Services::start(&plan, vec![package], grants, None, Target::Linux).unwrap();
+        let (tx, rx) = mpsc::channel();
+        calls.connect(Box::new(move |notice| tx.send(notice).is_ok()));
+        (calls, rx)
+    };
+    let link = Value::record(vec![Value::Option(None), Value::str("https://example.org")]);
+    let mail = Arc::new(Mailbox::default());
+    let refusal = || match mail.take(true).pop() {
+        Some(Mail::Called(1, Err(error))) => error.message,
+        _ => panic!("expected a refusal"),
+    };
+    let write = |calls: &mut Services| {
+        calls.call("writeUrl", &[link.clone()], Answer::to(1, mail.clone()));
+    };
+    let (mut denied, _) = start(Default::default());
+    denied.foreground.set(true);
+    write(&mut denied);
+    assert!(refusal().contains("GrantDenied"));
+
+    let (mut calls, rx) = start(grants);
+    write(&mut calls);
+    assert!(refusal().contains("ForegroundRequired"));
+    calls.call("clipboardKinds", &[], Answer::to(2, mail.clone()));
+    let Ok(Notice::Read(mut kinds)) = rx.try_recv() else {
+        panic!("the kinds were refused: {}", refusal())
+    };
+    assert_eq!(kinds.operation, "clipboardKinds");
+    assert!(kinds.sender().is_some());
+    calls.foreground.set(true);
+    write(&mut calls);
+    let Ok(Notice::Read(request)) = rx.try_recv() else {
+        panic!("the write was refused: {}", refusal())
+    };
+    assert_eq!(request.arguments["url"], "https://example.org");
+    assert_eq!(request.arguments["title"], Json::Null);
+}
+
+#[cfg(feature = "clipboard-read")]
+#[test]
+fn a_clipboard_read_needs_a_grant_and_a_foreground_press() {
+    let (plan, bytes, grants) = clipboard_app("paste");
+    assert_eq!(grants.capabilities, ["clipboard.read".to_owned()].into());
+    let start = |grants| {
+        let package = Package::clipboard_reader(&bytes).unwrap();
+        let mut calls = Services::start(&plan, vec![package], grants, None, Target::Linux).unwrap();
+        let (tx, rx) = mpsc::channel();
+        calls.connect(Box::new(move |notice| tx.send(notice).is_ok()));
+        (calls, rx)
+    };
+    let refused = |calls: &mut Services, activated| {
+        let mail = Arc::new(Mailbox::default());
+        let mut answer = Answer::to(1, mail.clone());
+        answer.activated = activated;
+        calls.call("readText", &[], answer);
+        match mail.take(true).pop() {
+            Some(Mail::Called(1, Err(error))) => error.message,
+            _ => panic!("expected a refusal"),
+        }
+    };
+    let (mut denied, _) = start(Default::default());
+    denied.foreground.set(true);
+    assert!(refused(&mut denied, true).contains("GrantDenied"));
+
+    let (mut calls, rx) = start(grants);
+    assert!(refused(&mut calls, true).contains("ForegroundRequired"));
+    calls.foreground.set(true);
+    // A timer's call has no press.
+    assert!(refused(&mut calls, false).contains("UserActivationRequired"));
+    assert!(rx.try_recv().is_err());
+
+    let links = exact_linux_api::providers::links(&plan);
+    let mut host =
+        crate::Host::<Services, ()>::boot_product(plan, "/", calls, (), (480, 360), links).unwrap();
+    host.frame().unwrap();
+    for (answer, shown) in [
+        (
+            serde_json::json!({"text": "npm run build"}),
+            "npm run build",
+        ),
+        (serde_json::json!({ "text": null }), "No text"),
+    ] {
+        host.press(host.find("paste").unwrap()).unwrap();
+        let Notice::Read(request) = rx.recv_timeout(LIMIT).unwrap() else {
+            panic!()
+        };
+        request.finish(Ok(answer));
+        host.settle().unwrap();
+        host.frame().unwrap();
+        assert_eq!(host.text("status").as_deref(), Some(shown));
+    }
+}
+
+/// An app that reads the clipboard beside a package that presents an editor.
+#[cfg(feature = "clipboard-read")]
+pub(crate) struct Pasting {
+    pub plan: Plan,
+    schemas: [ModuleSchema; 2],
+    capabilities: std::collections::BTreeSet<String>,
+}
+
+#[cfg(feature = "clipboard-read")]
+impl Pasting {
+    pub fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("modules/meter/linux")).unwrap();
+        for (file, text) in [
+            ("modules/meter/linux/lib.rs", "// boundary double"),
+            (
+                "modules/meter/module.contract",
+                "module:\n  async read(value: string, count: number) -> string\n",
+            ),
+            (
+                "app.json",
+                r#"{"app":{"id":"test.paste","name":"Paste"},"packages":["CLIPBOARD","local/meter"],"grants":["clipboard.read"]}"#,
+            ),
+            (
+                "app.contract",
+                r#"use readText, ClipboardText from "CLIPBOARD"
+use read from "local/meter"
+component App:
+  mutation pasted as shape ClipboardText
+  mutation edited as shape string
+  action paste:
+    send pasted = readText()
+  action edit:
+    send edited = read(value="sample", count=2)
+  view:
+    column:
+      button "Paste" press=paste
+      button "Edit" press=edit
+"#,
+            ),
+        ] {
+            let text = text.replace("CLIPBOARD", exact_pkg_clipboard::PACKAGE_ID);
+            fs::write(root.join(file), text).unwrap();
+        }
+        let entry = root.join("app.contract");
+        let contract::PortCompiled::Ordinary(plan, _) =
+            contract::compile_path_ported_for_target(&entry, "linux").unwrap()
+        else {
+            panic!()
+        };
+        let (release, reader) = local::linux_providers(root, &plan, b"reader", |id| {
+            (id == exact_pkg_clipboard::PACKAGE_ID).then(exact_pkg_clipboard::schema)
+        })
+        .unwrap();
+        let [reader] = <[_; 1]>::try_from(reader).unwrap();
+        let meter = local::load(root, "local/meter", Target::Linux).unwrap();
+        let capabilities = release.linux_capabilities(&[&reader, &meter]).unwrap();
+        let (plan, meter) = presented((plan, meter));
+        Self {
+            plan,
+            schemas: [reader, meter],
+            capabilities,
+        }
+    }
+
+    pub fn services(&self) -> Services {
+        let packages = self.schemas.iter().map(|schema| {
+            let bytes = serde_json::to_vec(schema).unwrap();
+            Package::linked(&bytes, || panic!("the window answers")).unwrap()
+        });
+        let grants = SessionGrants {
+            capabilities: self.capabilities.clone(),
+            ..Default::default()
+        };
+        Services::start(&self.plan, packages.collect(), grants, None, Target::Linux).unwrap()
+    }
+
+    pub fn press(&self, calls: &mut Services, key: u64, operation: &str, mail: &Arc<Mailbox>) {
+        let mut exports = calls.exports.iter();
+        let (source, _) = exports.find(|(_, e)| e.operation == operation).unwrap();
+        let args = Value::record(vec![Value::Number(2.), Value::str("sample")]);
+        let args = if operation == "read" {
+            vec![args]
+        } else {
+            vec![]
+        };
+        let mut answer = Answer::to(key, mail.clone());
+        answer.activated = true;
+        calls.call(&source.clone(), &args, answer);
+    }
+}
+
+#[cfg(feature = "clipboard-read")]
+#[test]
+fn a_waiting_clipboard_read_refuses_neither_an_editor_nor_another_read() {
+    let app = Pasting::new();
+    let mut calls = app.services();
+    let (tx, rx) = mpsc::channel();
+    calls.connect(Box::new(move |notice| tx.send(notice).is_ok()));
+    calls.foreground.set(true);
+    let mail = Arc::new(Mailbox::default());
+    let reply = || {
+        let [Mail::Called(key, reply)]: [Mail; 1] =
+            mail.take(true).try_into().ok().expect("one reply")
+        else {
+            panic!()
+        };
+        (key, reply.map_err(|e| e.message))
+    };
+    let mut read = |key| {
+        app.press(&mut calls, key, "readText", &mail);
+        match rx.try_recv() {
+            Ok(Notice::Read(request)) => request,
+            _ => panic!("read {key} was refused: {:?}", reply()),
+        }
+    };
+    let (first, second) = (read(1), read(2));
+    app.press(&mut calls, 3, "read", &mail);
+    let Ok(Notice::Open(editor)) = rx.try_recv() else {
+        panic!("the editor was refused: {:?}", reply())
+    };
+    second.finish(Ok(serde_json::json!({"text": "second"})));
+    assert!(matches!(reply(), (2, Ok(_))));
+    // A read that ends does not take the editor with it.
+    calls.cancel(1);
+    assert!(!first.live() && editor.live());
+    assert!(rx.try_recv().is_err());
+    app.press(&mut calls, 4, "read", &mail);
+    assert!(reply().1.unwrap_err().contains("editor busy"));
+    editor.finish(Ok("edited".into()));
+    assert!(matches!(reply(), (3, Ok(_))));
+}
+
 #[test]
 fn seeded_presentations_require_a_press_and_reserve_until_dismissal() {
     let (plan, schema) = presentation();
@@ -557,4 +830,104 @@ component App:
         assert!(cmd.targets(&replacement));
         assert_eq!(cmd.fields["delay"], true);
     }
+}
+
+/// The caller of a command that answers hears from the view, or that the view was gone.
+#[cfg(all(feature = "providers", exact_native))]
+#[test]
+fn seeded_view_command_answers_its_caller_once() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    let dir = root.join("modules/item-entry");
+    fs::create_dir_all(dir.join("linux")).unwrap();
+    fs::write(dir.join("linux/lib.rs"), "").unwrap();
+    fs::write(
+        dir.join("module.contract"),
+        "type Entry = { value: string, left: number }\nmodule:\n  view item-entry:\n    command take() -> Entry once\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("app.json"),
+        r#"{"app":{"id":"test.entry","name":"Entry"},"packages":["local/item-entry"]}"#,
+    )
+    .unwrap();
+    let entry = root.join("app.contract");
+    fs::write(
+        &entry,
+        r#"use { Entry, item-entry } from "local/item-entry"
+
+component App:
+  mutation taken as shape Entry
+  action press:
+    send taken = item-entry.take(target="field")
+  view:
+    column:
+      item-entry(id="field", width=120, height=100)
+      button "Take" press=press testId="take"
+      match failure(taken):
+        some(lost):
+          text lost.code testId="failure"
+        none:
+          text "Sent"
+      match taken:
+        some(entry):
+          text `${entry.value} ${entry.left}` testId="answer"
+        none:
+          text "Nothing"
+"#,
+    )
+    .unwrap();
+    let plan = contract::compile_path(&entry).unwrap();
+    let schema = local::load(root, "local/item-entry", Target::Linux).unwrap();
+    let package = Package {
+        schema,
+        open: Box::new(|| panic!("view commands do not call a service")),
+    };
+    let grants = SessionGrants::default();
+    let calls = Services::start(&plan, vec![package], grants, None, Target::Linux).unwrap();
+    let mounts = calls.mounts.clone();
+    calls.foreground.set(true);
+    let links = exact_linux_api::providers::links(&plan);
+    let mut host =
+        crate::Host::<Services, ()>::boot_product(plan, "/", calls, (), (480, 360), links).unwrap();
+    host.frame().unwrap();
+    let tag = local::view_tag("local/item-entry", "item-entry");
+    let field = mounts.register(&tag, "field");
+    let value = serde_json::json!({"value": "milk", "left": 2});
+    let answers = [
+        (Some(Ok(value)), None),
+        (Some(Err("no entry".to_string())), Some("error")),
+        (
+            Some(Ok(serde_json::json!({"value": "milk"}))),
+            Some("error"),
+        ),
+        // The view left before the command reached it.
+        (None, Some("targetGone")),
+    ];
+    let shared = std::cell::Cell::new(false);
+    let mut take = |answer: Option<Result<Json, String>>, failure: Option<&str>| {
+        host.frame().unwrap();
+        host.press(host.find("take").unwrap()).unwrap();
+        host.settle().unwrap();
+        let sent = std::mem::take(&mut host.view_commands);
+        assert_eq!(sent.len(), usize::from(!shared.get()));
+        for mut command in sent {
+            assert!(command.targets(&field));
+            if let Some(answer) = answer.clone() {
+                command.finish(answer);
+            }
+        }
+        host.settle().unwrap();
+        // The host holds the next revision until this one is presented.
+        host.frame().unwrap();
+        assert_eq!(host.text("failure").as_deref(), failure);
+        assert_eq!(host.text("answer").as_deref(), Some("milk 2"));
+    };
+    for (answer, failure) in answers {
+        take(answer, failure);
+    }
+    shared.set(true);
+    let duplicate = mounts.register(&tag, "field");
+    take(None, Some("targetGone"));
+    drop(duplicate);
 }

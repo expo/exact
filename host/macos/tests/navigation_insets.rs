@@ -8,6 +8,14 @@ use std::{path::Path, sync::LazyLock};
 #[path = "scroll/sources.rs"]
 mod scroll_sources;
 
+#[cfg(target_os = "macos")]
+#[path = "links/dashes.rs"]
+mod dashes;
+
+#[cfg(target_os = "macos")]
+#[path = "links/loops.rs"]
+mod loops;
+
 static NAVIGATION: LazyLock<exact_plan::Plan> = LazyLock::new(|| {
     let source =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/apple-navigation/app.contract");
@@ -106,6 +114,11 @@ fn vector_sources(full_text: bool) -> String {
         } else {
             ""
         },
+        if full_text {
+            include_str!("../../../apple/fonts/FaceOptionsStub.swift")
+        } else {
+            ""
+        },
         &zoom[zoom.find("@MainActor func macRasterScale(").unwrap()..],
         include_str!("../swift/IdentifiedView.swift"),
         include_str!("../../../apple/vectors/swift/VectorRecord.swift"),
@@ -136,6 +149,7 @@ fn appkit_reuses_unchanged_row_drawing_at_both_scales() {
         include_str!("../../../apple/selection/GlyphLayout.swift"),
         include_str!("../swift/GlyphText.swift"),
         "struct MacGlyphMark { var range: Range<Int>? { nil } }",
+        "func macMovesWindow(_ hit: NSView?) -> Bool? { nil }",
         include_str!("RowDrawing.swift"),
         include_str!("RowCacheIdle.swift"),
     ]
@@ -154,6 +168,7 @@ fn macos_appkit_idle_layer_memory_and_pixel_parity() {
         include_str!("../swift/Borders.swift"),
         include_str!("../swift/Controls.swift"),
         include_str!("../swift/Text.swift"),
+        include_str!("../../../apple/fonts/FaceOptionsStub.swift"),
         include_str!("../../../apple/swift/FittingWidth.swift"),
         include_str!("../../../apple/vectors/swift/VectorRecord.swift"),
         include_str!("../swift/Vectors.swift"),
@@ -165,6 +180,10 @@ fn macos_appkit_idle_layer_memory_and_pixel_parity() {
         include_str!("../../../modules/apple-runtime/ExactAppModules.swift"),
         include_str!("../swift/TextMark.swift"),
         include_str!("../../../apple/fonts/LineRoom.swift"),
+        include_str!("../../../apple/fonts/NormalBox.swift"),
+        include_str!("../swift/NormalLine.swift"),
+        include_str!("../swift/GrowingEditor.swift"),
+        include_str!("MixedLines.swift"),
         include_str!("IdleLayerParity.swift"),
     ]);
 }
@@ -173,6 +192,7 @@ fn macos_appkit_idle_layer_memory_and_pixel_parity() {
 #[test]
 fn grouped_card_lines_follow_visible_rows_and_author_edges() {
     run_appkit(&[
+        include_str!("../../../apple/list-placement/GroupedTitle.swift"),
         include_str!("../swift/GroupedLines.swift"),
         include_str!("GroupedLines.swift"),
     ]);
@@ -237,6 +257,7 @@ fn appkit_navigation_scroll_keeps_native_range_and_indicator_clearance() {
         include_str!("LineWheel.swift"),
         include_str!("SheetClearance.swift"),
         include_str!("ZoomScroll.swift"),
+        include_str!("LeftwardScroll.swift"),
         include_str!("ListPlacementRows.swift"),
         include_str!("RevealEnds.swift"),
     ];
@@ -266,6 +287,7 @@ fn spring_link_rechecks_the_window_hit_and_presented_destination() {
 fn held_keys_keep_their_order_and_pass_a_silent_worker() {
     run_appkit(&[
         include_str!("../swift/WorkerShortcut.swift"),
+        include_str!("../swift/KeyRelease.swift"),
         include_str!("KeyQueue.swift"),
     ]);
 }
@@ -279,6 +301,7 @@ fn layout_transitions_follow_the_scroll_clip() {
         include_str!("../../../apple/transform/TransitionTiming.swift"),
         include_str!("../swift/LayoutViewport.swift"),
         include_str!("../swift/Transform.swift"),
+        include_str!("../swift/Pose.swift"),
         include_str!("../swift/Transitions.swift"),
         include_str!("ClippedTransitions.swift"),
     ]
@@ -516,6 +539,7 @@ fn image_extension_follows_the_local_title_bar_with_one_bitmap() {
         include_str!("../../../modules/apple-runtime/ExactAppModules.swift"),
         include_str!("../swift/ImageOriginal.swift"),
         include_str!("../swift/Images.swift"),
+        include_str!("../../../apple/image-pipeline/SymbolVariantStub.swift"),
         include_str!("../../../apple/image-pipeline/ImageEdges.swift"),
         include_str!("ImageEdges.swift"),
         include_str!("images/AppImageFiles.swift"),

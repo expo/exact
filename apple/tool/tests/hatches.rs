@@ -213,7 +213,7 @@ void exact_identifier_cursor_free(struct ExactIdentifierCursor *cursor) {
         .find(prompt_anchor)
         .expect("prompt field restore hooks in Applier.swift");
     let prompt_end = applier_src[prompt_start..]
-        .find("\n#endif\nprivate func closeMaterialHost")
+        .find("\n#endif\n@inline(__always) func syncBoxShadowTransformHook")
         .expect("end of prompt field restore hooks in Applier.swift")
         + prompt_start
         + 8;
@@ -502,8 +502,8 @@ void exact_identifier_cursor_free(struct ExactIdentifierCursor *cursor) {
         ),
         (
             "take_own_refusal",
-            "        autofocus = try withHatchApply(self) { try apply(revision) }\n",
-            "        autofocus = try withHatchApply(self) { try apply(revision) }\n        clearFailure()\n",
+            "      #else\n        autofocus = try withHatchApply(self) { try apply(revision) }\n",
+            "      #else\n        autofocus = try withHatchApply(self) { try apply(revision) }\n        clearFailure()\n",
             "an applied frame must end the earlier refusal and keep its own",
         ),
         (
@@ -532,8 +532,8 @@ void exact_identifier_cursor_free(struct ExactIdentifierCursor *cursor) {
         ),
         (
             "take_rev_id_guard",
-            "    syncTestIdentifiers(session)\n    guard hatchSessionAlive(self, session) else { return }\n",
-            "    syncTestIdentifiers(session)\n",
+            "    guard hatchSessionAlive(self, session) else { return }\n",
+            "",
             "revision take must not synchronously register acknowledgement observer",
         ),
         (
@@ -543,12 +543,18 @@ void exact_identifier_cursor_free(struct ExactIdentifierCursor *cursor) {
             "a part of the frame was shown before the rest",
         ),
     ] {
-        assert!(
-            take_src.contains(needle),
-            "missing seeded anchor `{tag}` in ApplierTake.swift"
-        );
+        // The check that ends an accepted revision comes after a list of calls that grows.
+        let from = match tag {
+            "take_rev_id_guard" => "    observeLaunchCommit(self, revision.header.revision)\n",
+            _ => "",
+        };
+        let seeded = take_src
+            .split_once(from)
+            .filter(|(_, rest)| rest.contains(needle))
+            .map(|(head, rest)| format!("{head}{from}{}", rest.replacen(needle, replacement, 1)))
+            .unwrap_or_else(|| panic!("missing seeded anchor `{tag}` in ApplierTake.swift"));
         let seeded_take = temp.path().join(format!("SeededApplierTake_{tag}.swift"));
-        fs::write(&seeded_take, take_src.replacen(needle, replacement, 1)).unwrap();
+        fs::write(&seeded_take, seeded).unwrap();
         let seeded_bin = temp.path().join(format!("hatch_probe_seeded_{tag}"));
         let stb = compile_probe(
             &real_providers,

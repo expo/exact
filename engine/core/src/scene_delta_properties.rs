@@ -222,6 +222,11 @@ impl Properties {
     pub fn style_choice_pair(&self, field: u16) -> Option<[u32; 2]> {
         self.0.as_ref()?.read(|f| f.entry::<[u32; 2], 3>(field))
     }
+    #[cfg(exact_moved_rows)]
+    pub(super) fn moved(&self, was: &Self, field: u16) -> Option<[[u32; 2]; 2]> {
+        let (now, was) = (self.0.as_ref()?, was.0.as_ref()?);
+        now.read(|now| was.read(|was| now.moved(was, field)))
+    }
     pub fn carried(&self) -> Option<Rc<dyn columns::Set>> {
         self.0.as_ref()?.read(columns::held)
     }
@@ -521,6 +526,11 @@ impl Field {
         })
     }
 
+    /// Adjacent style bindings of a row settle its cascade once.
+    pub fn styles(self) -> bool {
+        matches!(self, Self::Style(..) | Self::Border { .. })
+    }
+
     /// A refused text or lookup-name binding clears the value. Any other
     /// binding refusal must abort the transaction.
     pub fn unsets_on_refusal(self) -> bool {
@@ -755,8 +765,13 @@ impl DisplayFields {
 }
 pub struct ImageFields {
     pub kind: u32,
+    /// A symbol's name ends in `+fill` when a style asks for its filled form.
     pub source: alloc::string::String,
     pub tint: Option<[u32; 2]>,
+}
+#[cfg(exact_face_options)]
+fn filled(symbol: &str) -> bool {
+    symbol.split('.').any(|part| part == "fill")
 }
 impl super::TextNode {
     pub fn image(&self, resolve: fn(&str) -> &str) -> Result<Option<ImageFields>, CoreFault> {
@@ -775,10 +790,19 @@ impl super::TextNode {
             .and(self.layout)
             .filter(|l| l.text.colour())
             .map(|l| l.text.ink(l.color, l.dark));
+        #[cfg(exact_face_options)]
+        let can_fill = symbol.is_some() && !source.starts_with(env!("EXACT_BUTTON_SPINNER"));
         let source = symbol
             .map(resolve)
             .map(alloc::string::String::from)
             .unwrap_or(source);
+        #[cfg(exact_face_options)]
+        let source = match self.layout {
+            Some(l) if can_fill && l.text.face.numeric & 8 != 0 && !filled(&source) => {
+                source + "+fill"
+            }
+            _ => source,
+        };
         Ok(Some(ImageFields { kind, source, tint }))
     }
     fn typography(&self, heading: bool) -> Option<Typography> {
@@ -793,9 +817,9 @@ impl super::TextNode {
                 .then(|| layout.text.ink(layout.color, layout.dark)),
             weight: layout.text.scene_weight(heading).into(),
             own_weight: layout.text.own_weight().into(),
-            alignment: layout.text.alignment(layout.direction),
+            alignment: layout.text.alignment(layout.direction()),
             direction: if layout.text.directed() {
-                layout.direction as u32 + 1
+                layout.direction() as u32 + 1
             } else {
                 0
             },
@@ -831,7 +855,7 @@ impl super::TextNode {
                     .properties
                     .string(StringProperty::ImageSource)
                     .is_some_and(|s| s.starts_with("symbol:")));
-        (l.relative || policy).then_some((l.relative, policy))
+        (l.relative() || policy).then_some((l.relative(), policy))
     }
 }
 
@@ -862,6 +886,19 @@ impl Turn<'_> {
         let mut keyed = BTreeMap::<SlotId, u64>::new();
         let mut presentations = BTreeMap::new();
         let mut placeholders = BTreeSet::<SlotId>::new();
+        let mut widths = BTreeMap::new();
+        let width = |value: Option<&ColValue>| {
+            let Some(ColValue::Str(text)) = value else {
+                return None;
+            };
+            text.with_str(|text| match text {
+                "collapsed" => Some(0),
+                "none" | "placeholder" => None,
+                _ => (text.trim().parse::<f64>().ok())
+                    .filter(|w| w.is_finite() && *w > 0.)
+                    .map(|w| ((w + 0.5) as u32).max(1)),
+            })
+        };
         let mut outlets = BTreeSet::<SlotId>::new();
         let mut read = |node: &super::TextNode| {
             if let Some(Ok(visit)) = node
@@ -876,6 +913,8 @@ impl Turn<'_> {
             if let Some(set) = node.properties.carried() {
                 if matches!(set.get(split_prop), Some(ColValue::Str(t)) if *t == "placeholder") {
                     placeholders.insert(node.id);
+                } else if let Some(points) = width(set.get(split_prop)) {
+                    widths.insert(node.id, points);
                 }
                 if let Some(ColValue::Str(text)) = set.get(presentation) {
                     presentations.insert(node.id, text.clone());
@@ -900,6 +939,7 @@ impl Turn<'_> {
                     keyed.remove(id);
                     presentations.remove(id);
                     placeholders.remove(id);
+                    widths.remove(id);
                     outlets.remove(id);
                 }
                 Write::Property(id, PropertyWrite::String(StringProperty::NavigationKey, text)) => {
@@ -934,6 +974,11 @@ impl Turn<'_> {
                                 presentations.remove(id);
                             }
                         } else if col == split_prop {
+                            if let Some(points) = width(value) {
+                                widths.insert(*id, points);
+                            } else {
+                                widths.remove(id);
+                            }
                             if matches!(value, Some(ColValue::Str(t)) if *t == "placeholder") {
                                 placeholders.insert(*id);
                             } else {
@@ -949,8 +994,19 @@ impl Turn<'_> {
             keyed: keyed.into_iter().collect(),
             presentations,
             placeholders: placeholders.into_iter().collect(),
+            widths,
             outlets: outlets.into_iter().collect(),
         }
+    }
+
+    /// Whether this turn removes a mounted element with this ID.
+    pub fn unmounts(&self, id: &str) -> bool {
+        let reader = &self.session.scene.reader;
+        self.session.scratch.writes.iter().any(|write| {
+            matches!(write, crate::journal::Write::Remove(slot) if reader
+                .get(*slot)
+                .is_some_and(|n| n.properties.string_eq(StringProperty::Id, id)))
+        })
     }
 
     /// Resolve the first matching ID in document order before checking its role.

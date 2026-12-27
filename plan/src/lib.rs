@@ -35,6 +35,7 @@ use alloc::{borrow::Cow, collections::BTreeMap, string::String, vec, vec::Vec};
 mod answers;
 mod components;
 mod defaults;
+mod dials;
 mod family_name;
 mod fetch_body;
 mod functions;
@@ -122,6 +123,21 @@ pub const STATIC_PAGES: &str = "@static";
 /// held values are its arguments (LLP 1070.000 §1).
 pub const REVEAL_THEN: &str = "@then/";
 
+/// Begins the command that follows a `setSelectionRange` with `then=` (LLP 1258.001 D3.3).
+pub const SELECTION_THEN: &str = "@selected/";
+
+/// Begins the command of `motion("id", then=action)`. The action's name completes it. Its arguments
+/// are the element's `id` and then the held values (LLP 1172.012 E13).
+pub const MOTION_THEN: &str = "@moved/";
+
+/// The action that takes the result of `command`, if it names one with `then=`.
+pub fn command_result(command: &str) -> Option<&str> {
+    let after = |prefix| command.strip_prefix(prefix);
+    [REVEAL_THEN, SELECTION_THEN, MOTION_THEN]
+        .into_iter()
+        .find_map(after)
+}
+
 /// The type of a range that a field's selection hands an action (LLP 1258.001 D3.2).
 pub const TEXT_RANGE: &str = "TextRange";
 
@@ -130,6 +146,10 @@ pub const TEXT_RANGE_TEXT: &str = "@text";
 
 /// The send that replaces a range only while the field still holds that text.
 pub const COMMIT_TEXT_RANGE: &str = "commitTextRange";
+
+/// The source of `send outcome = share(url=link)` (LLP 1069.003). An app can have a source of
+/// its own named `share`, and authored names exclude `@`.
+pub const SHARE_SEND: &str = "@share";
 
 /// Commands drained together after a successful turn (LLP 1096).
 pub const SOUND_COMMANDS: [&str; 4] = ["playSound", "playSounds", "stopSounds", "setSounds"];
@@ -363,6 +383,8 @@ impl Plan {
         self.validate_base_semantics_in(&mut code)?;
         #[cfg(exact_send_keys)]
         self.validate_send_keys_in(&mut code)?;
+        #[cfg(exact_dials)]
+        self.validate_dials()?;
         self.validate_mutation_failures()?;
         self.validate_resource_pages_in(&mut code)?;
         #[cfg(exact_functions)]
@@ -1175,22 +1197,37 @@ impl Plan {
             .map(|p| (self.str(p.name), self.str(p.value)))
     }
 
-    /// The action that a command following a reveal names ([`REVEAL_THEN`]).
-    pub fn reveal_action(&self, command: &str) -> Option<ActionsId> {
-        let name = command.strip_prefix(REVEAL_THEN)?;
+    /// The action that takes the result of a command ([`command_result`]).
+    pub fn result_action(&self, command: &str) -> Option<ActionsId> {
+        let name = command_result(command)?;
         let at = self.actions.iter().position(|a| self.str(a.name) == name)?;
         Some(ActionsId(at as u32))
     }
 
     /// Every action that a reveal's `then=` can run, once.
     pub fn reveal_actions(&self) -> Vec<ActionsId> {
+        self.actions_after(|command| command.starts_with(REVEAL_THEN))
+    }
+
+    /// Every action that the `then=` of a `setSelectionRange` can run, once.
+    pub fn selection_actions(&self) -> Vec<ActionsId> {
+        self.actions_after(|command| command.starts_with(SELECTION_THEN))
+    }
+
+    /// Every action that the `then=` of a command can run, once.
+    pub fn result_actions(&self) -> Vec<ActionsId> {
+        self.actions_after(|command| command_result(command).is_some())
+    }
+
+    fn actions_after(&self, then: impl Fn(&str) -> bool) -> Vec<ActionsId> {
         let mut found = Vec::new();
         // Without such a name there is no such command, and no need to read the code.
-        if self.strings.iter().any(|s| s.starts_with(REVEAL_THEN)) {
+        if self.strings.iter().any(|s| then(s)) {
             self.each_code(&mut |code| {
                 for op in bytecode::instructions(&self.code_at(code)).flatten() {
                     if op.op == Opcode::Command {
-                        found.extend(self.reveal_action(self.str(StrId(op.args[0] as u32))));
+                        let command = self.str(StrId(op.args[0] as u32));
+                        found.extend(then(command).then(|| self.result_action(command)).flatten());
                     }
                 }
             });

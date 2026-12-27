@@ -67,26 +67,42 @@ Linux and Windows refuse `target` and `window` on a link, so use `openWindow` in
 
 ## What each host does
 
-| Host | `openWindow(location)` |
-| --- | --- |
-| Web | Opens a browser tab or window. Call it directly from a press, or the browser may block it. |
-| macOS | Opens a window |
-| iPad | Opens a second scene in [an app built with the standalone `core` host](platforms/ios.md#build-the-app), and otherwise opens the route in place |
-| iPhone | Opens the route in place |
-| Android | Opens a second task |
-| Linux | Opens a window |
+| Host | `openWindow(location)` | `close()` |
+| --- | --- | --- |
+| Web | Opens a browser tab or window. Call it directly from a press, or the browser may block it. | Refused by `exact check web` |
+| macOS | Opens a window | Closes the window, as its close button does |
+| iPad | Opens a second scene in [an app built with the standalone `core` host](platforms/ios.md#build-the-app), and otherwise opens the route in place | Closes the scene |
+| iPhone | Opens the route in place | Does nothing |
+| Android | Opens a second task | Ends the task |
+| Linux | Opens a window | Closes the window |
+| Windows | Does not run in the preview | Closes the app's only window |
 
 - On an iPad, a link goes to the root's `navigate` action first, so `window="new"` opens in place. Call `openWindow` from a button to get a second scene.
-- An iOS app with account sign-in opens every route in place.
-- `close()` closes the window it is called in. On an iPhone it does nothing, and the web refuses it.
+- On an iPad and on macOS, the windows of an app with an account collection [share its rows and its sign-in](#share-an-account-between-windows).
+- `close()` closes the window whose action calls it, also from a dialog or a modal page, and in the action that takes an answer. On macOS, a document with unsaved edits stays open while a dialog covers it. `close(id)` closes a dialog and leaves the window open.
+- On an iPad and on Android, the app's only window stays open. On macOS, Linux and Windows, the app ends with its last window. On Linux, `exact check` refuses `close()` in a game and in an app with live activities.
+- On macOS, `keepRunning` or a status item keeps the app running, and `close()` then hides its first window as `hideWindow()` does.
 
 ## Share state between windows
 
-Each window has its own `nav`, state and tasks. A saved collection can have readers in several windows.
+Each window has its own `nav`, state and tasks. A [saved collection](data.md#read-records) works in one window only, except in a [Mac or iPad app with accounts](#share-an-account-between-windows).
 
-On macOS, changing a root `persist` setting updates the other windows. Web tabs share settings unless you scope them to a window. On iPad and Android, a scene or activity reads saved settings when it opens. An already open one can still show the old value.
+Changing a root `persist` setting updates the app's other windows. Web tabs do the same unless you scope the setting to a window.
 
 On the Mac, `exactPage().name` is the window's name: `main` for the first window, the link's `target` for a named one, and empty for the rest. It is empty on iOS. On the web it is the tab's [`window.name`](https://developer.mozilla.org/en-US/docs/Web/API/Window/name), which is empty in a tab that the reader opened.
+
+### Share an account between windows
+
+The windows of a Mac or iPad app with an [account collection](sign-in.md#keep-records-per-account) share one sign-in and the account's records. A record that one window saves appears in the others.
+
+- Two windows can show the same record. Change it with [`set`](data.md#change-records), which changes only the fields that you name. `put` replaces the whole record, so it can undo what another window saved.
+- When a person signs out in one window, every window drops the account's records and returns to `/`. The same happens when another account signs in, or when the server ends the login. Text that a window has not saved is lost, and so is a write that has not finished.
+- Text that a person is dragging to another app at that moment stays with the drag.
+- A root `persist` setting that one window changes reaches the others, which keep their place and their unsaved text. It [starts from its declared value](data.md#save-a-small-value) at each launch and each sign-in.
+- When its last window closes, the app waits for its writes to finish, for up to three seconds.
+- On an iPad, `openWindow(location, reuse=true)` brings back the window that shows that location.
+- On an iPad, a window that iPadOS closed in the background, or restores after a restart, opens at `/`.
+- On macOS, open a window with `openWindow` in the action of a button. `exact check macos` refuses a `link` and `close()` in an account app, with one window or with several, and `exactPage().name` in one that opens windows.
 
 ### Let one window do the shared work
 
@@ -145,7 +161,7 @@ component App:
 - `me` names the window. It needs `time.seed` because two windows can ask at the same instant. The seed is a random number that is new in each window.
 - `confirm` clears `unsent` only if the text is still the one that was sent.
 
-This works on macOS and in web tabs, where a change reaches the other windows at once. On an iPad and Android, a window that is already open does not see the change. Linux refuses `exactTime()` in an app that sends requests.
+A change reaches the other windows at once. Linux refuses `exactTime()` in an app that sends requests.
 
 A request that was slow or lost can still arrive late, for example when the keeper closes while it sends. If that matters, send a number that grows with each edit and let the server ignore a lower one. [Send text as a person types](data.md#send-text-as-a-person-types) covers several texts, failures and closed screens. To combine the two, add `keeps` to the conditions of its tasks.
 
@@ -155,7 +171,7 @@ A link with `aria-keyshortcuts="Meta+,"` becomes the **Settings** item in the ap
 
 ## Show the window full screen
 
-On the web and in a Mac app, `requestFullscreen()` shows the page or the window full screen, and `exitFullscreen()` takes it back. This button and the F key do both. A browser hears the key once `app.json` has [`"web_shortcuts": {}`](interactions.md#keyboard):
+On the web and in a Mac, Linux or Windows app, `requestFullscreen()` shows the page or the window full screen, and `exitFullscreen()` takes it back. This button and the F key do both. A browser hears the key once `app.json` has [`"web_shortcuts": {}`](interactions.md#keyboard):
 
 ```contract
 type Window = { fullscreen: bool }
@@ -171,11 +187,38 @@ component App:
     button (view.fullscreen ? "Leave full screen" : "Full screen") aria-keyshortcuts="F" press=toggle
 ```
 
-`fullscreen` changes once the system has made the change, and also when the person presses Escape in a browser or uses the green button on a Mac. If the request is refused, it stays `false`.
+`fullscreen` changes once the system has made the change, and also when the person presses Escape in a browser, on Linux or on Windows, or uses the green button on a Mac. If the request is refused, it stays `false`.
 
 - **Web:** call `requestFullscreen()` directly from a press or a key. A browser refuses it a few seconds after the last press, so do not wait for a timer or a reply. While one [element](migrate.md#keep-custom-video-controls-in-full-screen-on-the-web) has the screen, `fullscreen` is `true` as well. It stays `false` when the person puts the browser itself in full screen. Safari on iPhone refuses the request for a page.
 - **macOS:** the window moves to its own Space. A hidden or minimized window and Settings stay as they are.
-- **iOS, Android, Linux and Windows:** `exact check` refuses both commands. An iOS or Android app already fills the screen.
+- **Windows:** the window covers its display without its frame and its menu bar. The app does not hear the Escape that leaves full screen. A window that closes in full screen opens at its earlier size and place. A hidden or minimized window stays as it is, and so does one that [covers every display](platforms/windows.md#cover-every-display).
+- **Linux:** the window covers its display without its title bar and its menu bar, whose shortcuts still work. The app does not hear the Escape that leaves full screen. `fullscreen` is also `true` when the person or the desktop made the window full screen, and Escape then goes to the app. An app with a collection or an account can use both commands but cannot read `exactViewport()`. A game, an app with live activities and an app with live signed updates have neither command.
+- **iOS and Android:** `exact check` refuses both commands. The app already fills the screen.
+
+## Move a small window by its empty space
+
+A Mac window moves by its title bar. In a small one, such as a player whose [title is hidden](../../@main/contract/reference/APP-JSON.md#macos-window-size), `app-region="drag"` on a box lets a person move it by the empty space in that box too:
+
+```contract
+component Player:
+  state playing = false
+  state volume = 40
+  action toggle:
+    playing = !playing
+  view:
+    column app-region="drag" width="100%" height="100%" padding=16 gap=8:
+      text "Episode 12"
+      button (playing ? "Pause" : "Play") press=toggle
+      input type="range" min=0 max=100 bind=volume aria-label="Volume"
+      text "The first train leaves at dawn." user-select="text"
+```
+
+- Give it to the root of one route, and only the windows of that route move this way.
+- A control, a field, selectable text and a scroll bar inside keep their own drag. So does a box that can take the focus or that listens for a pointer, a swipe or a double-click. Other text moves the window.
+- `app-region="no-drag"` on a box inside takes that box out, such as the space between small buttons.
+- A box with `press` and a `label` take every press on them, so they cannot have the attribute. Write it on the box around them.
+- The value can change with state, such as `app-region=(locked ? "no-drag" : "drag")`.
+- `app-region` is a CSS property. On the web it works in an installed app that [covers its title bar](../../@main/contract/reference/APP-JSON.md) and does nothing in a tab. There the browser also takes a drag over selectable text, so put `app-region="no-drag"` on a box around it. iOS ignores it. `exact check` refuses it for Android, Linux and Windows.
 
 ## Window size and relaunch
 

@@ -3,8 +3,10 @@
 //! crate is linked. The capability's grant and address checks run before the sender.
 //!
 //! Each hop goes through a loopback relay that connects once to the checked address.
-//! SOCKS5 keeps the original URL for TLS. For destinations that bypass proxies,
-//! the sender uses the relay port in the URL and the original authority in Host.
+//! SOCKS5 keeps the original URL for TLS. For plain HTTP and for destinations that bypass
+//! proxies, the sender uses the relay's address in the URL and the original authority in Host.
+//! App Transport Security admits loopback, so a request to a device on the local network needs
+//! no exception that would also open the app's other requests (LLP 1133.036 D5).
 use exact_js_ibex::capsec_carriers::{
     CarrierError, HttpCalls, HttpEvent as Message, HttpRequest, HttpResponse, HttpTransport,
 };
@@ -13,7 +15,10 @@ use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::os::{fd::AsRawFd, unix::net::UnixStream};
 use std::sync::mpsc::{sync_channel, SyncSender};
+use std::time::Duration;
 
+#[cfg(any(exact_app_download, test))]
+pub(crate) mod download;
 #[cfg(any(exact_app_upload, test))]
 pub(crate) mod upload;
 
@@ -34,6 +39,8 @@ pub(crate) struct Sender<C> {
     pub(crate) control: Control,
     #[cfg(any(exact_app_upload, test))]
     pub(crate) upload: Option<upload::Upload>,
+    #[cfg(any(exact_app_download, test))]
+    pub(crate) download: Option<download::Download>,
 }
 
 #[cfg(feature = "data-actor")]
@@ -46,6 +53,8 @@ impl<C> Sender<C> {
             control: self.control,
             #[cfg(any(exact_app_upload, test))]
             upload: self.upload,
+            #[cfg(any(exact_app_download, test))]
+            download: self.download.clone(),
         }
     }
 }
@@ -196,6 +205,22 @@ impl<C: Send + 'static> HttpTransport for Sender<C> {
         exact_js_ibex::upload::whole(upload.open(path).map_err(|e| e.to_string())?)
     }
 
+    fn file_replies(&self) -> Result<exact_js_ibex::download::Read, &'static str> {
+        #[cfg(any(exact_app_download, test))]
+        return Ok(exact_js_ibex::download::read);
+        #[cfg(not(any(exact_app_download, test)))]
+        Err("exactBodyTo needs an `fs.write` line for its path in `grants`")
+    }
+
+    #[cfg(any(exact_app_download, test))]
+    fn stage_file(
+        &self,
+        path: &str,
+    ) -> Result<Box<dyn exact_js_ibex::download::StagedFile>, String> {
+        let to = (self.download.as_ref()).ok_or("the app has no folder")?;
+        exact_js_ibex::download::stage(&to.folder, path)
+    }
+
     fn send_hop(
         &self,
         req: &HttpRequest,
@@ -206,9 +231,6 @@ impl<C: Send + 'static> HttpTransport for Sender<C> {
         let target = SocketAddr::new(ip, req.origin.port);
         let host = req.origin.host.trim_end_matches('.');
         let plain = req.origin.scheme == "http";
-        if plain && !ip.is_loopback() {
-            return Err(error("Use HTTPS outside loopback"));
-        }
         if !plain && cfg!(target_os = "macos") && host == "localhost" {
             return Err(error(
                 "For HTTPS to localhost on macOS, grant and use a loopback IP",
@@ -219,7 +241,8 @@ impl<C: Send + 'static> HttpTransport for Sender<C> {
         let direct =
             plain || (ip.is_loopback() && host.trim_matches(['[', ']']).parse::<IpAddr>().is_ok());
         let io_error = |e: std::io::Error| CarrierError::Transport(e.to_string());
-        let bind = if direct {
+        // Nothing outside this device may connect to the relay.
+        let bind = if direct && ip.is_loopback() {
             ip
         } else {
             Ipv4Addr::LOCALHOST.into()
@@ -245,6 +268,15 @@ impl<C: Send + 'static> HttpTransport for Sender<C> {
         }
         let (events, received) = sync_channel(4);
         let (data, len) = (req.body.as_ptr(), req.body.len());
+        #[cfg(any(exact_app_download, test))]
+        let download = self
+            .download
+            .as_ref()
+            .filter(|_| req.streaming)
+            .map(|to| to.start);
+        #[cfg(not(any(exact_app_download, test)))]
+        let download: Option<Start> = None;
+        let start = download.unwrap_or(self.start);
         // The host reads through a descriptor of its own, which can outlive this call.
         #[cfg(any(exact_app_upload, test))]
         let upload = match (&req.file, self.upload) {
@@ -261,9 +293,12 @@ impl<C: Send + 'static> HttpTransport for Sender<C> {
                     let task = upload.start(&head, file, part, events);
                     return (Task(task, self.control), cancel);
                 }
+                #[cfg(feature = "data-actor")]
+                if req.streaming && download.is_none() {
+                    head.insert_str(0, "stream\n");
+                }
                 let out = Box::into_raw(Box::new(events)).cast::<c_void>();
-                let task =
-                    unsafe { (self.start)(head.as_ptr(), head.len(), data, len, out, event) };
+                let task = unsafe { start(head.as_ptr(), head.len(), data, len, out, event) };
                 (Task(task, self.control), cancel)
             },
             |(task, _)| unsafe { (task.1)(task.0, true) },
@@ -271,11 +306,22 @@ impl<C: Send + 'static> HttpTransport for Sender<C> {
         .map_err(CarrierError::Transport)?;
         // Only a resumed task may open an upstream connection. A URLSession
         // retry after a lost reply (QA1941) finds no second accept.
+        let (refused, refusal) = sync_channel(1);
         std::thread::Builder::new()
             .name("exact-http-relay".into())
-            .spawn(move || forward(listener, target, direct, stop))
+            .spawn(move || {
+                let error = forward(listener, target, direct, stop).err();
+                let _ = refused.send(error.filter(|e| e.raw_os_error().is_some()));
+            })
             .map_err(io_error)?;
-        task.response(received, reserve)
+        task.response(received, reserve).map_err(|failed| {
+            // URLSession knows only that the relay closed the connection.
+            let relay = || refusal.recv_timeout(Duration::from_secs(1)).ok().flatten();
+            match failed {
+                CarrierError::Transport(_) => relay().map_or(failed, io_error),
+                failed => failed,
+            }
+        })
     }
 }
 

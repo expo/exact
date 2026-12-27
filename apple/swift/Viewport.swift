@@ -176,7 +176,8 @@ import UIKit
         }
         var position = previous ?? .init(self)
         position.offset.x = saved.x - position.leading.x
-        position.left = false
+        // At the start, padding that grows stays in view.
+        position.left = saved.x <= halfPixel
         position.right = saved.end
         previous = position
       }
@@ -273,18 +274,19 @@ import UIKit
     // UIKit can clamp the offset as soon as the document shrinks. Record
     // edge attachment against the old extent, before assigning contentSize.
     struct Position {
-      var offset: CGPoint
-      let leading: CGPoint
-      let size: CGSize
-      let height, frameY: CGFloat
-      let atBottom, sameCardsAtEnd: Bool
-      var top, bottom, left, right: Bool
+      var offset, leading: CGPoint
+      var trailing: CGFloat
+      var size: CGSize
+      var height, frameY: CGFloat
+      let atBottom: Bool
+      var top, bottom, left, right, sameCardsAtEnd: Bool
       @MainActor init(
         _ scroll: UIScrollView, sameChildren: Bool = false, destination: CGPoint? = nil
       ) {
         offset = destination ?? scroll.contentOffset
         let inset = scroll.adjustedContentInset
         leading = CGPoint(x: inset.left, y: inset.top)
+        trailing = inset.right
         size = scroll.contentSize
         height = scroll.bounds.height
         frameY = scroll.frame.minY
@@ -302,17 +304,10 @@ import UIKit
       // UIKit may already have moved both axes. Keep the original reading
       // on the untouched axis, including its attachment to an edge.
       init(horizontal x: Self, vertical y: Self) {
-        offset = CGPoint(x: x.offset.x, y: y.offset.y)
-        leading = CGPoint(x: x.leading.x, y: y.leading.y)
-        size = CGSize(width: x.size.width, height: y.size.height)
-        height = y.height
-        frameY = y.frameY
-        atBottom = y.atBottom
-        top = y.top
-        bottom = y.bottom
-        left = x.left
-        right = x.right
-        sameCardsAtEnd = x.sameCardsAtEnd
+        self = y
+        (offset.x, leading.x, trailing) = (x.offset.x, x.leading.x, x.trailing)
+        size.width = x.size.width
+        (left, right, sameCardsAtEnd) = (x.left, x.right, x.sameCardsAtEnd)
       }
     }
     struct Policy: Equatable {
@@ -696,6 +691,7 @@ import UIKit
         let (route, results, page) = reconcileScrollRoute(id, scroll, registered)
         let updatePolicy =
           route != registered || scrollInsets.mounted[id] == false || policies.contains(id)
+          || turnsPager(id, scroll, route)
         let reported = scrollTermsHook(self, revision, id)
         if usesScrollTerms(self) && reported == nil { return }
         let terms = reported ?? ExactScrollTerms()
@@ -839,6 +835,9 @@ import UIKit
             bottom: credit(paid.bottom, bottom, native.bottom),
             right: credit(paid.right, overlap.right, native.right))
           content = ViewportScrollInsets.add(content, .zero, replacing: deducted)
+        }
+        if policy?.mode == nil, isPager(id, scroll) {
+          (content.left, content.right, deducted.left, deducted.right) = (0, 0, 0, 0)
         }
         #if NAV_CHROME
           // The named scroller starts under a clear bar. Count its top band
@@ -1004,6 +1003,14 @@ import UIKit
       {
         return applyReportedInsets(positions, policies: affected)
       }
+      if usesSnap(self) {
+        for (id, route) in scrollInsets.routes {
+          guard let scroll = views[id] as? UIScrollView, turnsPager(id, scroll, route) else {
+            continue
+          }
+          affected.insert(id)
+        }
+      }
       // A moved ancestor can leave a list outside the mount and bar sets.
       if checkRoutes {
         for (id, registered) in scrollInsets.routes {
@@ -1023,15 +1030,30 @@ import UIKit
       }
       scrollInsets.mounted.removeAll(keepingCapacity: true)
     }
+    // The pages of a full-width pager keep their own content clear of the sides. As insets, the
+    // sides would let the pager rest between two pages. A strip that extends past them needs both.
+    private func isPager(_ id: UInt32, _ scroll: UIScrollView) -> Bool {
+      (scroll as? ViewportScroll)?.stripInsets == .zero && snapPagesFill(self, id)
+    }
+    private func nativeAdjustment(_ id: UInt32, _ scroll: UIScrollView, _ route: UInt32?)
+      -> UIScrollView.ContentInsetAdjustmentBehavior
+    {
+      let cover = scrollInsets.cover
+      let never = cover && !hasScrollInsetBar(route)
+      return never || isPager(id, scroll) ? .never : .automatic
+    }
+    /// Whether a layout made a pager of this strip, or the other way round.
+    private func turnsPager(_ id: UInt32, _ scroll: UIScrollView, _ route: UInt32?) -> Bool {
+      usesSnap(self) && scrollPolicyHook(self, id)?.mode == nil
+        && scroll.contentInsetAdjustmentBehavior != nativeAdjustment(id, scroll, route)
+    }
     private func setScrollPolicy(
       _ scroll: UIScrollView, _ id: UInt32, _ route: UInt32?,
       _ saved: ViewportScrollInsets.Position?,
       _ authored: UIScrollView.ContentInsetAdjustmentBehavior? = nil, _ changed: Bool = false
     ) -> ViewportScrollInsets.Position? {
       defer { (scroll as? ViewportScroll)?.clearBar() }
-      let cover = scrollInsets.cover
-      let never = cover && !hasScrollInsetBar(route)
-      let policy = authored ?? (never ? .never : .automatic)
+      let policy = authored ?? nativeAdjustment(id, scroll, route)
       let mount = scrollInsets.mounted[id]
       let write = mount == true || scroll.contentInsetAdjustmentBehavior != policy
       // A route can change its leading clearance even with the same policy.
@@ -1065,7 +1087,10 @@ import UIKit
         // Where padding moves the document, keep only UIKit’s movement
         // before the exchange. Elsewhere keep the distance from rest.
         let before = beforeExchange ?? after
-        offset.x += position.leading.x - (shift.x == 0 ? after.left : before.left)
+        offset.x +=
+          scrollsLeft(self, UInt32(clamping: scroll.tag))
+          ? after.right - position.trailing
+          : position.leading.x - (shift.x == 0 ? after.left : before.left)
         offset.y += position.leading.y - (shift.y == 0 ? after.top : before.top)
       }
       // Moving clearance into the document shifts every row. Keep the
@@ -1186,7 +1211,7 @@ extension SessionView {
   }
 
   // An invalid observer means that its acknowledgement is running. Do not enter it again.
-  private func settleWaitingRevision() -> Bool {
+  @discardableResult func settleWaitingRevision() -> Bool {
     if let held = acknowledgement, CFRunLoopObserverIsValid(held) {
       UIView.performWithoutAnimation { acknowledgeViewport?(held, .beforeWaiting) }
     }
@@ -1270,6 +1295,8 @@ private func sendViewportSample<T: UIView>(
 
 @inline(__always) func refreshScrollTerms<T: UIView>(_: T, within: UIView? = nil) {}
 private func usesScrollTerms(_: some UIView) -> Bool { false }
+private func usesSnap(_: some UIView) -> Bool { false }
+private func snapPagesFill(_: some UIView, _: UInt32) -> Bool { false }
 private func scrollBorder<T>(_: T?) -> CGFloat { 0 }
 private func scrollTermsHook(_: some UIView, _: UInt64, _: UInt32) -> ExactScrollTerms? { nil }
 private func prepareEditorReveal(_: some UIView, _: UIScrollView, _: CGFloat?, _: CGFloat) -> (

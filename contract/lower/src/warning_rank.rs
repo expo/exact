@@ -28,20 +28,27 @@ pub fn rank(id: &str, message: &str) -> u8 {
         | "lower-level-without-heading"
         | "lower-role-keys"
         | "lower-scroll-grows"
+        | "lower-view-no-height"
         | "lower-flex-on-block"
+        | "lower-align-self-on-block"
         | "lower-button-stacks"
         | "lower-field-invisible"
+        | "lower-border-no-style"
         | "lower-width-padding"
         | "lower-swipe-wiring"
         | "lower-transform-drag-ineligible"
         | "lower-row-delete-button"
         | "lower-delete-row"
+        | "lower-byte-bound"
+        | "lower-saved-size"
+        | "lower-shared-then"
+        | "lower-signed-out-answer"
         | "lower-sound-undeclared"
         | "lower-stale-answer"
         | "lower-symbol-tint"
         | "lower-unheard-failure"
         | "lower-symbol-unknown" => 0,
-        "lower-symbol-alias" | MORE => 2,
+        "lower-symbol-alias" | "lower-dialog-unnamed" | "lower-image-unnamed" | MORE => 2,
         _ => 1,
     }
 }

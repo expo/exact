@@ -142,11 +142,18 @@ pub fn operations() -> Vec<Operation> {
         scroll_extents: _,
         headings: _,
         typography: _,
+        sparse,
+    } = Sides::default();
+    let SparseSides {
         colour_roles: _,
         row_templates: _,
+        text_languages: _,
+        scroll_clips: _,
+        hover_feedback: _,
+        scroll_zooms: _,
         runtime_vectors: _,
         vector_hit_targets: _,
-    } = Sides::default();
+    } = sparse.take();
     let Item {
         node: _,
         children: _,

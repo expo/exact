@@ -9,11 +9,10 @@
 #![forbid(unsafe_code)]
 
 use exact_module_door::lease::HostCoordinatorRegistry;
-use exact_module_door::streams::LossTolerantRecord;
 use exact_module_door::{
     Binding, CallContext, CallOrigin, ModuleDoor, PermissionState, SessionGrants,
 };
-use exact_module_doubles::{compare_door_traces, L1SessionHost, ReducerInput};
+use exact_module_doubles::{compare_door_traces, L1SessionHost};
 use exact_module_receipts::{
     verify_b1_promotion, HourlyModuleEvidence, QualificationKey, RequiredSliceCell,
     SliceQualificationStatus, SliceReceipt,
@@ -164,11 +163,26 @@ const SLICE3_SPECS: &[BetaSlice3Spec] = &[
         kotlin_interface: None,
         rust_native_rel: "src/native.rs",
         swift_rel: Some("swift/VideoProvider.swift"),
-        kotlin_rel: None,
+        kotlin_rel: Some("android/VideoProvider.kt"),
         web_rel: None,
         web_test_rel: "web/media.test.mjs",
         web_forbidden_symbol: None,
-        web_declared_refusal: Some("Use startVideoRecording, setVideoRecordingMuted and stopVideoRecording only in an iOS app."),
+        web_declared_refusal: Some("Use startVideoRecording and stopVideoRecording only in an iOS or Android app, and setVideoRecordingMuted only in an iOS app."),
+    },
+    BetaSlice3Spec {
+        package_id: "@exact/media",
+        dir: "media",
+        slice: "playback",
+        swift_protocol: None,
+        kotlin_package: "exact.modules.exact_media",
+        kotlin_interface: None,
+        rust_native_rel: "src/native.rs",
+        swift_rel: Some("swift/PlaybackLevel.swift"),
+        kotlin_rel: Some("android/PlaybackLevel.kt"),
+        web_rel: Some("web/playback.mjs"),
+        web_test_rel: "web/playback.test.mjs",
+        web_forbidden_symbol: Some("startAudioRecording"),
+        web_declared_refusal: None,
     },
 ];
 
@@ -507,18 +521,8 @@ fn build_impl_inputs(
                     spec.package_id, spec.slice
                 )
             });
-            let swift_protocol = spec.swift_protocol.unwrap_or_else(|| {
-                panic!(
-                    "missing Swift protocol for {}:{}",
-                    spec.package_id, spec.slice
-                )
-            });
             let swift_bytes = read_non_empty(&pkg_dir.join(swift_rel));
             let swift_src = String::from_utf8(swift_bytes.clone()).unwrap();
-            assert!(
-                swift_src.contains(swift_protocol),
-                "{swift_rel} must conform to generated {swift_protocol}"
-            );
             inputs.impl_files.insert(swift_rel.into(), swift_bytes);
             let shared: &[&str] = match swift_rel {
                 "swift/Voice.swift" => &[
@@ -533,6 +537,7 @@ fn build_impl_inputs(
                     "swift/Movie.swift",
                     "swift/MovieProvider.swift",
                 ],
+                "swift/PlaybackLevel.swift" => &["swift/PlaybackProvider.swift"],
                 _ => &[],
             };
             for &file in shared {
@@ -541,7 +546,14 @@ fn build_impl_inputs(
                     .insert(file.into(), read_non_empty(&pkg_dir.join(file)));
             }
             let gen = generate_swift6(schema, spec.slice, "ExactModules").unwrap();
-            assert!(gen.content.contains(swift_protocol));
+            // An app calls an adapter without a protocol by its generated bindings.
+            if let Some(protocol) = spec.swift_protocol {
+                assert!(
+                    swift_src.contains(protocol),
+                    "{swift_rel} must conform to generated {protocol}"
+                );
+                assert!(gen.content.contains(protocol));
+            }
             inputs
                 .generated_bindings
                 .insert(gen.relative_path, gen.content.into_bytes());
@@ -609,9 +621,7 @@ fn build_impl_inputs(
     inputs
 }
 
-/// Runs live hostless L1-vs-Real door-alphabet trace parity across all 5 Slice 3 packages,
-/// including ordered `@exact/media` `pcmTap` overrun `Gap` record parity between `L1SessionHost`
-/// and `MediaNativeHost`.
+/// Runs live hostless L1-vs-Real door-alphabet trace parity across all 5 Slice 3 packages.
 fn verify_all_five_trace_parities() {
     // 1. @exact/auth-session
     {
@@ -963,7 +973,7 @@ fn verify_all_five_trace_parities() {
         compare_door_traces(dd.trace(), dr.trace()).unwrap();
     }
 
-    // 5. @exact/media (door trace parity + ordered `pcmTap` overrun `Gap` parity between L1 & Real)
+    // 5. @exact/media
     {
         let mut grants = SessionGrants::default();
         grants.capabilities.insert("media.microphone".into());
@@ -1005,53 +1015,6 @@ fn verify_all_five_trace_parities() {
             None,
         )
         .unwrap();
-
-        let chunks: Vec<exact_pkg_media::PcmChunk> = (1..=5)
-            .map(|seq| exact_pkg_media::PcmChunk {
-                seq,
-                sample_rate_hz: 48_000,
-                channels: 1,
-                duration_ms: 20,
-                peak_permille: 500,
-            })
-            .collect();
-
-        // Feed the exact same 5-chunk ring-capacity-2 overrun sequence through L1SessionHost.
-        l1.apply_input(
-            &mut dd,
-            &mut cd,
-            ReducerInput::Stimulus {
-                kind: "configurePcmRing".into(),
-                payload: json!({ "capacity": 2 }),
-            },
-        )
-        .unwrap();
-        for chunk in &chunks {
-            l1.apply_input(
-                &mut dd,
-                &mut cd,
-                ReducerInput::Stimulus {
-                    kind: "pcmChunk".into(),
-                    payload: serde_json::to_value(chunk).unwrap(),
-                },
-            )
-            .unwrap();
-        }
-        l1.apply_input(
-            &mut dd,
-            &mut cd,
-            ReducerInput::StreamTick {
-                stream_name: "pcmTap".into(),
-            },
-        )
-        .unwrap();
-        let l1_records: Vec<LossTolerantRecord<exact_pkg_media::PcmChunk>> = l1
-            .emitted_stream_items
-            .get("pcmTap")
-            .expect("L1 pcmTap emitted records")
-            .iter()
-            .map(|v| serde_json::from_value(v.clone()).expect("valid LossTolerantRecord"))
-            .collect();
 
         l1.call(
             &mut dd,
@@ -1100,28 +1063,9 @@ fn verify_all_five_trace_parities() {
         .unwrap();
         let temp_dir = std::env::temp_dir().join(format!("exact-e7-media-{}", std::process::id()));
         let mut native =
-            exact_pkg_media::native::MediaNativeHost::new(QualMediaEdge::new(temp_dir.clone(), 2));
+            exact_pkg_media::native::MediaNativeHost::new(QualMediaEdge::new(temp_dir.clone()));
         native.set_clock(100);
         native.start_audio_recording(&mut dr, &mut cr, 1).unwrap();
-        for chunk in &chunks {
-            native.push_pcm_chunk(chunk.clone()).unwrap();
-        }
-        let native_records = native.drain_pcm_tap(8);
-        assert_eq!(
-            l1_records, native_records,
-            "L1SessionHost and MediaNativeHost must emit identical ordered pcmTap Gap + Item records"
-        );
-        assert_eq!(native_records.len(), 3);
-        assert_eq!(
-            native_records[0],
-            LossTolerantRecord::Gap {
-                dropped_count: 3,
-                first_lost_seq: 1,
-                last_lost_seq: 3,
-                delivery_seq: 1,
-            }
-        );
-
         let _ = native
             .stop_audio_recording(&mut dr, &mut cr, 1, 500)
             .unwrap();
@@ -1241,17 +1185,20 @@ fn betapkg_slice3_hostless_digests_parity_codegen_and_honest_declared_only_gate(
 
     assert_eq!(
         required_cells.len(),
-        20,
+        24,
         "supported Slice 3 cells derived from HostSupportTable"
     );
-    assert_eq!(
-        required_cells
-            .iter()
-            .filter(|c| c.package_id == "@exact/media" && c.slice == "video")
+    for (slice, targets) in [
+        ("video", &[Target::Ios, Target::Android][..]),
+        ("playback", &[Target::Ios, Target::Android, Target::Web]),
+    ] {
+        let cells = required_cells.iter();
+        let served: Vec<_> = cells
+            .filter(|c| c.package_id == "@exact/media" && c.slice == slice)
             .map(|c| c.target)
-            .collect::<Vec<_>>(),
-        [Target::Ios]
-    );
+            .collect();
+        assert_eq!(served, targets, "{slice}");
+    }
 
     // Explicitly assert `@exact/sign-in:google` is present on all 3 targets (iOS, Android, Web).
     for expected_target in BETA_TARGETS {

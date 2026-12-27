@@ -116,6 +116,52 @@ fn seeded_device_grants_reach_the_bundle_of_each_apple_host() {
     ]));
 }
 
+#[test]
+fn background_health_signs_its_own_entitlement_beside_healthkit() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    let dir = root.join("modules/sleep");
+    fs::create_dir_all(dir.join("ios")).unwrap();
+    fs::write(dir.join("ios/Provider.swift"), "").unwrap();
+    let entry = root.join("app.contract");
+    fs::write(
+        &entry,
+        "use nights from \"local/sleep\"\ncomponent App:\n  resource kept = nights() as shape string\n  view:\n    text kept\n",
+    )
+    .unwrap();
+    let health = "com.apple.developer.healthkit";
+    let read = "device.health-read";
+    for grants in [vec![read], vec![read, "device.health-background"]] {
+        let requires: String = (grants.iter())
+            .map(|grant| format!("  requires {grant}\n"))
+            .collect();
+        let module = format!("module:\n{requires}  read nights() -> string\n");
+        fs::write(dir.join("module.contract"), module).unwrap();
+        let manifest = serde_json::json!({
+            "app": {"name": "Sleep", "id": "org.example.sleep"},
+            "packages": ["local/sleep"],
+            "grants": grants,
+            "apple": {"permissions": {"NSHealthShareUsageDescription": "Read your sleep."}},
+        });
+        fs::write(root.join("app.json"), manifest.to_string()).unwrap();
+        let packages = ios(&contract::compile_path(&entry).unwrap(), root).unwrap();
+        for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+            let app = packages.ios_entitlements(
+                &Default::default(),
+                "org.example.sleep",
+                sdk,
+                false,
+                false,
+            );
+            let mut signed = serde_json::json!({ health: true });
+            if grants.len() == 2 {
+                signed[format!("{health}.background-delivery")] = true.into();
+            }
+            assert_eq!(serde_json::to_value(&app.devices).unwrap(), signed);
+        }
+    }
+}
+
 /// App Store Connect refuses a CloudKit app without the Production environment (90046).
 #[test]
 fn seeded_cloudkit_signs_its_container_and_the_environment_of_the_signature() {
@@ -185,6 +231,104 @@ fn seeded_cloudkit_signs_its_container_and_the_environment_of_the_signature() {
         let error = build(&grants).err().unwrap();
         assert!(error.contains(says), "{error}");
     }
+}
+
+#[test]
+fn seeded_icloud_documents_sign_four_keys_and_share_two_with_cloudkit() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    let dir = root.join("modules/books");
+    fs::create_dir_all(dir.join("ios")).unwrap();
+    fs::write(dir.join("ios/Provider.swift"), "").unwrap();
+    let entry = root.join("app.contract");
+    fs::write(
+        &entry,
+        "use list from \"local/books\"\ncomponent App:\n  mutation answer as shape string\n  action start:\n    send answer = list()\n  view:\n    button \"List\" press=start\n",
+    )
+    .unwrap();
+    let build = |requires: &[&str], grants: &[&str]| {
+        let requires: String = (requires.iter())
+            .map(|name| format!("  requires {name}\n"))
+            .collect();
+        fs::write(
+            dir.join("module.contract"),
+            format!("module:\n{requires}  async list() -> string\n"),
+        )
+        .unwrap();
+        let manifest = serde_json::json!({
+            "app": {"name": "Reader", "id": "org.example.reader"},
+            "packages": ["local/books"],
+            "grants": grants,
+        });
+        fs::write(root.join("app.json"), manifest.to_string()).unwrap();
+        ios(&contract::compile_path(&entry).unwrap(), root)
+    };
+    let signed = |packages: &Packages, development| {
+        let app = packages.ios_entitlements(
+            &Default::default(),
+            "org.example.reader",
+            SdkTarget::Device,
+            development,
+            false,
+        );
+        serde_json::to_value(&app.devices).unwrap()
+    };
+    let documents = "device.icloud-documents";
+    let cloudkit = "device.cloudkit";
+    let (own, shared) = ("iCloud.org.example.reader", "iCloud.org.example.shared");
+    let line = format!("{documents} {shared}");
+    for (requires, grants, services, containers, ubiquity) in [
+        (
+            vec![documents],
+            vec![documents],
+            vec!["CloudDocuments"],
+            vec![own],
+            own,
+        ),
+        (
+            vec![documents],
+            vec![&*line],
+            vec!["CloudDocuments"],
+            vec![shared],
+            shared,
+        ),
+        // Both grants: each service, and each container once.
+        (
+            vec![documents, cloudkit],
+            vec![documents, cloudkit],
+            vec!["CloudDocuments", "CloudKit"],
+            vec![own],
+            own,
+        ),
+        (
+            vec![documents, cloudkit],
+            vec![&*line, cloudkit],
+            vec!["CloudDocuments", "CloudKit"],
+            vec![own, shared],
+            shared,
+        ),
+    ] {
+        let packages = build(&requires, &grants).unwrap();
+        for (development, environment) in [(true, "Development"), (false, "Production")] {
+            assert_eq!(
+                signed(&packages, development),
+                serde_json::json!({
+                    "com.apple.developer.icloud-container-environment": environment,
+                    "com.apple.developer.icloud-container-identifiers": containers,
+                    "com.apple.developer.icloud-services": services,
+                    "com.apple.developer.ubiquity-container-identifiers": [ubiquity],
+                })
+            );
+        }
+    }
+    let error = build(&[documents], &[]).err().unwrap();
+    assert!(
+        error.contains("Add device.icloud-documents to app.json grants"),
+        "{error}"
+    );
+    // The grant alone signs nothing.
+    let plain = build(&[], &[documents]).unwrap();
+    assert_eq!(signed(&plain, false), serde_json::json!({}));
 }
 
 #[test]
@@ -304,6 +448,7 @@ component App:
             manifest: &HostPackManifest::default_for(sdk),
             part_pin: None,
         }),
+        keeps_secrets: false,
     })
     .unwrap();
     let fallback = resolve(&plan, root, Target::Macos).unwrap();
@@ -314,6 +459,44 @@ component App:
     let mac = resolve(&plan, root, Target::Macos).unwrap();
     assert_eq!(mac.url_schemes(), ios.url_schemes());
     assert_eq!(mac.routes, ios.routes);
+}
+
+#[test]
+fn the_granted_service_types_reach_the_property_list_and_are_pinned() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let speakers = root().join("modules/packages/local-network/tests/speakers");
+    let entry = app.join("app.contract");
+    fs::copy(speakers.join("app.contract"), &entry).unwrap();
+    let written = fs::read_to_string(speakers.join("app.json")).unwrap();
+    let mut manifest: serde_json::Value = serde_json::from_str(&written).unwrap();
+    fs::write(app.join("app.json"), &written).unwrap();
+    let contract::PortCompiled::Ordinary(plan, _) =
+        contract::compile_path_ported_for_target(&entry, "ios").unwrap()
+    else {
+        panic!()
+    };
+    let build = |manifest: &serde_json::Value| {
+        fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+        ios(&plan, app).unwrap()
+    };
+    let mut keys = std::collections::BTreeMap::from([(
+        "NSBonjourServices".to_string(),
+        serde_json::json!(["_own._tcp", "_speaker._tcp"]),
+    )]);
+    let first = build(&manifest);
+    first.list_service_types(&mut keys);
+    let all = serde_json::json!(["_light._udp", "_own._tcp", "_speaker._tcp"]);
+    assert_eq!(keys["NSBonjourServices"], all);
+    let text = &first.purposes["NSLocalNetworkUsageDescription"];
+    assert_eq!(text, "Finds the speakers in your home.");
+
+    manifest["grants"].as_array_mut().unwrap().pop();
+    let fewer = build(&manifest);
+    assert!(
+        first.receipt.is_some() && first.receipt != fewer.receipt,
+        "an update could add a type"
+    );
 }
 
 #[test]

@@ -579,7 +579,7 @@ component App:
   }
 }, 60000);
 
-async function withPhoto(source, check) {
+async function withPhoto(source, check, engine) {
   const app = mkdtempSync(resolve(tmpdir(), 'exact-photo-'));
   const out = resolve(app, 'out');
   let browser;
@@ -588,7 +588,7 @@ async function withPhoto(source, check) {
     writeFileSync(resolve(app,'app.contract'), source);
     const build = Bun.spawnSync([webPublisher(process.env.EXACT_BIN),'--static-web','build',app,'--out',out,'--json'], {cwd:root});
     expect(build.exitCode, build.stdout.toString()).toBe(0);
-    browser = await suiteBrowser();
+    browser = await suiteBrowser(engine, engine === 'firefox' && process.env.FIREFOX_BIN ? {executablePath:process.env.FIREFOX_BIN} : {});
     const page = await browser.newPage({hasTouch:true});
     await page.route('http://localhost/**', route => {
       const path = new URL(route.request().url()).pathname;
@@ -778,6 +778,102 @@ test('a sheet takes each finger drag after its release writes the style again', 
   });
 }, 60000);
 
+for (const engine of ['chromium', 'firefox']) test(engine + ' returns a released pan to the place in its style', async () => {
+  await withPhoto(`component App:
+  state place = 160
+  state size = 56
+  state count = 0
+  action move(to: number):
+    place = to
+  state kept = 160
+  action other:
+    count = count + 1
+  action drop(vx: number, vy: number, e: PanEvent):
+    kept = kept + e.dx
+  view:
+    column:
+      box width=\`\${size}px\` height=56 touch-action="pan-y pinch-zoom" gesture="pan(x)" translate=\`\${place}px 0px\`
+      box width=56 height=56 gesture="pan(x)" translate=\`\${kept}px 0px\` panrelease=drop testId="kept"
+      button "Near" press=move(40)
+      button "Held" press=move(90)
+      button "Far" press=move(160)
+      button "Other" press=other
+      text \`\${count} others\`
+`, async (page, box) => {
+    const left = () => box.evaluate(el => el.getBoundingClientRect().x);
+    // The mouse holds the box, so a script presses the buttons.
+    const press = name => page.getByRole('button', {name}).evaluate(el => el.click());
+    const drag = async (from, edit, to, springs = 1) => {
+      await page.mouse.move(from + 20, 20);
+      await page.mouse.down();
+      // The pan counts from the first move.
+      await page.mouse.move(from + 40, 20);
+      await page.mouse.move(from + 90, 20);
+      expect(await left()).toBe(from + 50);
+      if (edit) await press(edit);
+      expect(await left()).toBe(from + 50);
+      await page.mouse.up();
+      if (springs) expect(await box.evaluate(el => el.getAnimations().length)).toBe(1);
+      else expect(await left()).toBe(to);
+      await box.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+      expect(await left()).toBe(to);
+      await press('Other');
+      expect(await left()).toBe(to);
+    };
+    expect(await left()).toBe(160);
+    await drag(160, null, 160);
+    await press('Near');
+    await drag(40, null, 40);
+    await drag(40, 'Far', 160);
+    await drag(160, 'Near', 40);
+    // The page writes the style that the box already has under the mouse.
+    await drag(40, 'Held', 90, 0);
+    await page.emulateMedia({reducedMotion: 'reduce'});
+    await drag(90, null, 90, 0);
+    await page.emulateMedia({reducedMotion: 'no-preference'});
+    expect(await page.getByText('6 others').count()).toBe(1);
+    // The release action writes the place where the mouse lets go.
+    const kept = page.getByTestId('kept');
+    await page.mouse.move(180, 76);
+    await page.mouse.down();
+    await page.mouse.move(200, 76);
+    await page.mouse.move(250, 76);
+    await page.mouse.up();
+    expect(await kept.evaluate(el => [el.getBoundingClientRect().x, el.getAnimations().length])).toEqual([210, 0]);
+  }, engine);
+}, 60000);
+
+test('a page update leaves the height that a finger holds', async () => {
+  // The second finger ends the pan alone. The style has the touch-action that the gestures need.
+  await withPhoto(`component App:
+  state wide = 200
+  action widen:
+    wide = wide + 10
+  view:
+    column:
+      box width=\`\${wide}px\` height=100 touch-action="none" gesture="pan(x); height-drag(min=0, max=400, detents=60 400); pinch(min-delta=0); simultaneous(0,1); simultaneous(1,2); exclusive(2,0)"
+      button "Wider" press=widen
+`, async (page, box) => {
+    const cdp = await page.context().newCDPSession(page);
+    const touch = (type, ...at) => cdp.send('Input.dispatchTouchEvent', {
+      type, touchPoints: at.map(([x, y], id) => ({id, x, y})),
+    });
+    const place = () => box.evaluate(el => [el.offsetWidth, el.offsetHeight, el.getBoundingClientRect().x]);
+    const widen = () => page.getByRole('button', {name: 'Wider'}).evaluate(el => el.click());
+    await touch('touchStart', [80, 30]);
+    for (const at of [[90, 40], [100, 60]]) await touch('touchMove', at);
+    expect(await place()).toEqual([200, 80, 10]);
+    await widen();
+    expect(await place()).toEqual([210, 80, 10]);
+    await touch('touchStart', [100, 60], [150, 60]);
+    for (const width of [220, 230]) {
+      await widen();
+      expect(await place()).toEqual([width, 80, 0]);
+    }
+    await touch('touchEnd');
+  });
+}, 60000);
+
 const pan = ' gesture="pan" panrelease=pan', tap = ' gesture="tap(taps=2)" dblclick=tap';
 for (const [name, outer, inner] of [
   ['a button with a gesture of its own', pan, ''],
@@ -811,5 +907,157 @@ ${inner === tap ? '  action tap:\n    presses = presses + 10\n' : ''}  view:
     await button.focus();
     await page.keyboard.press('Enter');
     expect(await button.textContent()).toBe('2 presses, 2 drags');
+  });
+}, 60000);
+
+test('hover gives the box of an inline element in the line under the pointer', async () => {
+  await withPhoto(`component App:
+  state over = ""
+  action hear(inside: bool, e: HoverEvent):
+    over = \`\${inside} \${e.x} \${e.y} \${e.width} \${e.height} \${e.pointerType}\`
+  action tapped:
+    over = "tapped"
+  view:
+    column width=190 gesture="tap(taps=2)" dblclick=tapped:
+      text:
+        text "Run "
+        text "a command that goes on in a second line" border="2px solid #0000ff" hover=hear testId="run"
+      text over testId="over"
+`, async page => {
+    const lines = await page.getByTestId('run').evaluate(el =>
+      [...el.getClientRects()].map(q => [q.x, q.y, q.width, q.height]));
+    expect(lines.length).toBeGreaterThan(1);
+    const over = page.getByTestId('over');
+    for (const [x, y, width, height] of [lines[0], lines.at(-1)]) {
+      await page.mouse.move(x + width / 2, y + height / 2);
+      await over.getByText(`true ${x} ${y} ${width} ${height} mouse`).waitFor({timeout: 5000});
+      await page.mouse.move(350, 500);
+      await over.getByText('false 0 0 0 0 mouse').waitFor({timeout: 5000});
+    }
+  });
+}, 60000);
+
+for (const [name, outer, clauses] of [
+  ['around a button', true, 'swipe(both, knee=64, cancel-press=knee)'],
+  ['on a button', false, 'tap(taps=2); swipe(both, cancel-press=knee, knee=25%)'],
+]) {
+  test('a swipe ' + name + ' with cancel-press=knee takes the press at its knee', async () => {
+    const swipe = ` gesture="${clauses}"` + ' swipeleft=grade("Again") swiperight=grade("Good")';
+    await withPhoto(`component App:
+  state log = "-"
+  action show:
+    log = log + " Answer"
+  action grade(value: string):
+    log = log + " " + value
+  view:
+    column padding-left=100:
+      box width=300 height=120${outer ? swipe : ''}:
+        button "Show answer" press=show width=300 height=120${outer ? '' : swipe}
+      text log testId="log"
+`, async (page, card) => {
+      const {x, y} = await card.boundingBox();
+      const cdp = await page.context().newCDPSession(page);
+      const lift = (x, y) => cdp.send('Input.dispatchMouseEvent', {type: 'mouseReleased', x, y, button: 'left', clickCount: 1});
+      let log = '-';
+      // The drag counts from its first move past 4 px, which is 5 px on either side.
+      for (const [way, added, up] of [
+        [[], ' Answer'],
+        [[5, 45], ' Answer'],
+        // The release itself can be the first sample past the knee, or short of it.
+        [[5, 45], ' Good', 95],
+        [[-5, -45], ' Again', -95],
+        [[5, 95], '', 25],
+        [[5, 95, 25], ''],
+        [[-5, -95, -5], ''],
+        [[5, 95], ' Good'],
+        [[-5, -95], ' Again'],
+        [[], ' Answer'],
+      ]) {
+        await page.mouse.move(x + 150, y + 60);
+        await page.mouse.down();
+        for (const at of way) await page.mouse.move(x + 150 + at, y + 60);
+        await lift(x + 150 + (up ?? way.at(-1) ?? 0), y + 60);
+        log += added;
+        expect(await page.getByTestId('log').textContent(), way.join()).toBe(log);
+        await card.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+      }
+    });
+  }, 60000);
+}
+
+test('a page changes the cues of a swipe that is held', async () => {
+  await withPhoto(`component App:
+  state cues = false
+  state log = "-"
+  action toggle:
+    cues = !cues
+  action grade(value: string):
+    log = log + " " + value
+  view:
+    column padding-left=100:
+      box width=300 height=120 testId="card" gesture=(cues ? "swipe(both, knee=64, haptic=both)" : "swipe(both, knee=64, haptic=none)") swipeleft=grade("Again") swiperight=grade("Good"):
+        text "Card"
+      button "Cues" press=toggle
+      text log testId="log"
+`, async page => {
+    await page.evaluate(() => {
+      window.cues = [];
+      Object.defineProperty(navigator, 'vibrate', {value: pattern => { window.cues.push(pattern); return true; }});
+    });
+    const card = page.getByTestId('card');
+    const {x, y} = await card.boundingBox();
+    const to = at => page.mouse.move(x + 150 + at, y + 60);
+    const toggle = async () => { await page.getByRole('button').focus(); await page.keyboard.press('Enter'); };
+    const cues = () => page.evaluate(() => window.cues.splice(0));
+    const settled = () => card.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+    await to(0);
+    await page.mouse.down();
+    await to(5);
+    await to(95);
+    expect(await cues()).toEqual([]);
+    const held = await card.evaluate(el => el.style.translate);
+    await toggle();
+    expect(await cues()).toEqual([]);
+    expect(await card.evaluate(el => el.style.translate)).toBe(held);
+    await to(35);
+    expect(await cues()).toEqual([12]);
+    await page.mouse.up();
+    expect(await page.getByTestId('log').textContent()).toBe('-');
+    await settled();
+    await to(0);
+    await page.mouse.down();
+    await to(-5);
+    await to(-95);
+    await to(-35);
+    expect(await cues()).toEqual([12, 12]);
+    await toggle();
+    await to(-95);
+    expect(await cues()).toEqual([]);
+    await page.mouse.up();
+    expect(await page.getByTestId('log').textContent()).toBe('- Again');
+  });
+}, 60000);
+
+test('a change of cues keeps the place that the same update writes', async () => {
+  await withPhoto(`component App:
+  state cues = false
+  action toggle:
+    cues = !cues
+  view:
+    column padding-left=100:
+      box width=300 height=120 testId="card" translate=(cues ? "40px 0px" : "0px 0px") gesture=(cues ? "swipe(both, knee=64, haptic=both)" : "swipe(both, knee=64, haptic=none)"):
+        text "Card"
+      button "Cues" press=toggle
+`, async page => {
+    const card = page.getByTestId('card');
+    await page.getByRole('button').click();
+    const {x, y} = await card.boundingBox();
+    expect(x).toBe(140);
+    await page.mouse.move(x + 150, y + 60);
+    await page.mouse.down();
+    await page.mouse.move(x + 155, y + 60);
+    await page.mouse.move(x + 175, y + 60);
+    expect((await card.boundingBox()).x).toBe(160);
+    await page.mouse.up();
   });
 }, 60000);

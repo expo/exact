@@ -91,7 +91,7 @@ export function probe() { return typeof fetch; }"#,
         );
     }
     app.write("http.ts", r#"export { fetch } from "exact:http";"#);
-    for module in ["exact:http", "./http"] {
+    for module in ["exact:http", "./http", "exact:fetch"] {
         app.write(
             "app.ts",
             &format!(
@@ -468,8 +468,7 @@ component App:
             .iter()
             .any(|e| e.id == "contract-module-target-unsupported"
                 && e.message.contains("observeDeck")
-                && e.message.contains("read")
-                && e.message.contains("linux")),
+                && e.message.contains("modules/meter/linux/lib.rs")),
         "{errors:?}"
     );
     for (args, id, repair) in [
@@ -639,7 +638,7 @@ fn an_error_in_a_typescript_module_keeps_its_file_and_text() {
     let (file, text) = keys("totp.entries");
     let mut files = Default::default();
     let mut session = contract::CompileSession::default();
-    let refused = session.check_target(&path, Some("ios"), &mut files);
+    let refused = session.check_target(&path, Some("android"), &mut files);
     let e = &refused.err().unwrap()[0];
     assert_eq!((e.file.as_deref(), e.span.line), (Some(&*file), 4), "{e:?}");
     let name = file.to_str().unwrap();
@@ -648,7 +647,7 @@ fn an_error_in_a_typescript_module_keeps_its_file_and_text() {
     // An unsaved text of the report stays, and a refused Contract file is not read.
     files.insert(name.into(), "unsaved".into());
     assert!(session
-        .check_target(&path, Some("ios"), &mut files)
+        .check_target(&path, Some("android"), &mut files)
         .is_err());
     assert_eq!(files[name], "unsaved");
     #[cfg(unix)]
@@ -659,14 +658,14 @@ fn an_error_in_a_typescript_module_keeps_its_file_and_text() {
         std::os::unix::fs::symlink(outside, &link).unwrap();
         files.clear();
         assert!(session
-            .check_target(&link, Some("ios"), &mut files)
+            .check_target(&link, Some("android"), &mut files)
             .is_err());
         assert!(files.is_empty(), "{files:?}");
     }
 }
 
 #[test]
-fn secrets_are_refused_at_the_import_on_each_shipping_host() {
+fn secrets_are_refused_at_the_import_on_each_shipping_host_but_ios() {
     let app = crate::diagnostics::App::new("secret-target");
     let path = app.write("app.contract", "component App:\n  resource answer = probe() as shape string else empty()\n  view:\n    text answer\n");
     app.write(
@@ -686,7 +685,13 @@ export async function probe() { return await keys.read("totp.entries") ?? ""; }"
     assert!(session
         .check_target(&path, None, &mut Default::default())
         .is_ok());
-    for &host in contract::MODULE_TARGETS {
+    assert!(session
+        .check_target(&path, Some("ios"), &mut Default::default())
+        .is_ok());
+    for &host in contract::MODULE_TARGETS
+        .iter()
+        .filter(|&&host| host != "ios")
+    {
         let errors = session
             .check_target(&path, Some(host), &mut Default::default())
             .err()
@@ -701,6 +706,46 @@ export async function probe() { return await keys.read("totp.entries") ?? ""; }"
             "{e:?}"
         );
     }
+}
+
+#[test]
+fn ios_refuses_a_presence_policy_until_the_keychain_applies_one() {
+    let app = crate::diagnostics::App::new("secret-presence");
+    let path = app.write("app.contract", "component App:\n  resource answer = probe() as shape string else empty()\n  view:\n    text answer\n");
+    let source = |grants: &str| {
+        format!(
+            "import {{ read }} from \"exact:secrets\";\nexport const grants = '{grants}';\nexport async function probe() {{ return await read(\"totp.entries\") ?? \"\"; }}"
+        )
+    };
+    app.write("app.ts", &source("secret.keep totp.entries user-presence"));
+    let mut session = contract::CompileSession::default();
+    let errors = session
+        .check_target(&path, Some("ios"), &mut Default::default())
+        .err()
+        .expect("a presence policy on iOS");
+    let e = &errors[0];
+    assert!(
+        e.message.contains("user-presence") && e.message.contains("totp.entries"),
+        "{e:?}"
+    );
+    app.write("app.ts", &source("secret.keep totp.entries"));
+    let mut session = contract::CompileSession::default();
+    assert!(session
+        .check_target(&path, Some("ios"), &mut Default::default())
+        .is_ok());
+    // A `.mjs` name stands for the `.mts` file that it is emitted from.
+    app.write(
+        "vault.mts",
+        "import { read } from \"exact:secrets\";\nexport const kept = () => read(\"totp.entries\");",
+    );
+    app.write(
+        "app.ts",
+        "import { kept } from \"./vault.mjs\";\nexport const grants = 'secret.keep totp.entries user-presence';\nexport async function probe() { return await kept() ?? \"\"; }",
+    );
+    let mut session = contract::CompileSession::default();
+    let errors = session.check_target(&path, Some("ios"), &mut Default::default());
+    let errors = errors.err().expect("a presence policy beside a .mts file");
+    assert!(errors[0].message.contains("user-presence"), "{errors:?}");
 }
 
 const SECRET_CONTRACT: &str = r#"source profile() -> string:
@@ -866,7 +911,7 @@ fn secrets_follow_what_each_local_module_exports() {
         (
             "export const none = 0;",
             probe("", "(await import(\"exact:secrets\")).read(\"totp.entries\")"),
-            Some("ios"),
+            Some("android"),
             Some((import, "probe.ts", 3)),
         ),
     ] {
@@ -903,4 +948,39 @@ fn a_missing_secret_grant_is_reported_at_the_import() {
     );
     let refused = ("secret-name-missing".into(), "app.ts".into(), 2);
     assert_eq!(secret_site(&path, None), Some(refused));
+}
+
+/// Only a module's operation takes named arguments, so a call with one names what is missing.
+#[test]
+fn an_operation_that_no_use_names_is_reported_with_the_line_to_change() {
+    let app = crate::diagnostics::App::new("module-use-missing");
+    app.write(
+        "app.json",
+        r#"{"app":{"id":"com.example.meter","name":"Meter"},"packages":["local/meter"]}"#,
+    );
+    app.write(
+        "modules/meter/module.contract",
+        "module:\n  async readMeter() -> number\n  async keepFile(name: string) -> bool\n",
+    );
+    let view = "component App:\n  mutation read as shape number\n  mutation kept as shape bool\n  action keep:\n    send kept = keepFile(name=\"a\")\n  view:\n    button \"Keep\" press=keep\n";
+    let refused = |head: &str| {
+        let path = app.write("app.contract", &format!("{head}{view}"));
+        contract::compile_path(&path).unwrap_err()
+    };
+    let other = refused("use readMeter from \"local/meter\"\n");
+    assert_eq!(other.id, "contract-use-missing", "{other}");
+    assert!(
+        other
+            .message
+            .contains("change line 1 to `use readMeter, keepFile from \"local/meter\"`"),
+        "{other}"
+    );
+    let none = refused("");
+    assert_eq!(none.id, "type-named-argument", "{none}");
+    for part in [
+        "`keepFile` is not a name of this file",
+        "`use keepFile from \"local/name\"`",
+    ] {
+        assert!(none.message.contains(part), "missing {part:?}: {none}");
+    }
 }

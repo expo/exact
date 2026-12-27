@@ -64,7 +64,10 @@ fn seeded_account_open_observes_close_and_latest_size() {
     );
 }
 
-fn north(url: &str) -> Result<String, AuthError> {
+fn north(step: &SignInStep) -> Result<Proof, AuthError> {
+    let SignInStep::Authorize { url } = step else {
+        panic!("Notes signs in through the browser")
+    };
     let provider = ureq::Agent::config_builder()
         .max_redirects(0)
         .max_redirects_will_error(false)
@@ -73,7 +76,8 @@ fn north(url: &str) -> Result<String, AuthError> {
         .build()
         .new_agent();
     let reply = provider.get(url).query("account", "north").call().unwrap();
-    Ok(reply.headers()["Location"].to_str().unwrap().to_owned())
+    let callback = reply.headers()["Location"].to_str().unwrap();
+    Ok(Proof::Callback(callback.to_owned()))
 }
 
 fn signed_in(
@@ -86,6 +90,247 @@ fn signed_in(
         None,
         check,
     )
+}
+
+/// The manifest of Notes, signing in with a password.
+fn password_manifest() -> String {
+    let notes = include_str!("../../../../apps/notes/release/app.json");
+    let auth = include_str!("../../../../contract/tests/fixtures/account/password-auth.json");
+    let mut manifest: serde_json::Value = serde_json::from_str(notes).unwrap();
+    manifest["auth"] = serde_json::from_str(auth).unwrap();
+    manifest.to_string()
+}
+
+fn typed(username: &str, password: &str) -> Result<Proof, AuthError> {
+    Ok(Proof::Password(exact_auth_oauth::Credentials {
+        username: username.into(),
+        password: password.into(),
+    }))
+}
+
+/// A refused password leaves the person outside, a later one opens the account, and leaving
+/// the attempt closes its sheet.
+#[test]
+fn a_password_opens_the_account_and_its_sheet_ends_with_the_attempt() {
+    let fixture = fixture::notebook_with(fixture::NOTES, &password_manifest(), &[]).unwrap();
+    let store = SharedStore::new(OAuthMemoryStore::new());
+    let (channels, mut pages) = origin::tests::channels(
+        Default::default(),
+        #[cfg(feature = "commands")]
+        true,
+    );
+    let input = channels.input.clone();
+    let (opened, sheets) = mpsc::channel();
+    let (answer, answers) = mpsc::channel();
+    let answers = Mutex::new(answers);
+    let authorize: Authorize = Arc::new(move |step, cancel| {
+        assert!(matches!(step, SignInStep::Password));
+        opened.send(cancel.clone()).unwrap();
+        let answers = answers.lock().unwrap();
+        answers.recv_timeout(Duration::from_secs(8)).unwrap()
+    });
+    let config = fixture.config;
+    let worker = std::thread::spawn(move || {
+        let font = text::Font {
+            row: 20.,
+            round: true,
+            theme: Some(pango::FontDescription::from_string("Sans 12")),
+        };
+        run(
+            config,
+            &store,
+            authorize,
+            font,
+            channels,
+            (540, 480),
+            false,
+            #[cfg(feature = "script")]
+            None,
+        )
+    });
+    let send = |action| input.send(action).unwrap();
+    let mut shown = page(&mut pages);
+    let mut press = |shown: &mut Frame, name: &str, next: &str| {
+        send(Action::Presented(shown.receipt.id));
+        send(Action::Press(target(shown, name).unwrap()));
+        *shown = wait_for(&input, &mut pages, |f| target(f, next).is_some());
+    };
+    let sheet = || sheets.recv_timeout(Duration::from_secs(8)).unwrap();
+
+    press(&mut shown, "Sign in", "Cancel sign in");
+    let first = sheet();
+    assert!(!first.is_cancelled());
+    press(&mut shown, "Cancel sign in", "Sign in");
+    assert!(first.is_cancelled(), "the sheet outlived its attempt");
+    answer
+        .send(typed("north", exact_auth_test_idp::PASSWORD))
+        .unwrap();
+
+    answer.send(typed("north", "guess")).unwrap();
+    press(&mut shown, "Sign in", "Sign in");
+    assert!(target(&shown, "New note").is_none());
+    sheet();
+    answer
+        .send(typed("north", exact_auth_test_idp::PASSWORD))
+        .unwrap();
+    press(&mut shown, "Sign in", "Profile north");
+    sheet();
+    assert!(target(&shown, "New note").is_some());
+    let served = fixture.provider.served();
+    assert!(served.iter().all(|r| r.path != "/oauth/authorize"));
+    let grants = served.iter().filter(|r| r.path == "/oauth/token");
+    assert_eq!(grants.map(|r| r.status).collect::<Vec<_>>(), [400, 200]);
+    send(Action::End);
+    worker.join().unwrap().unwrap();
+}
+
+/// Notes with a greeting in the languages of `TABLES`.
+fn translated() -> fixture::Notebook {
+    let greeting = "    column gap=8:\n      button t(\"greeting\", name=\"Exact\")\n";
+    let source = fixture::NOTES.replacen("    column gap=8:\n", greeting, 1);
+    let manifest = include_str!("../../../../apps/notes/release/app.json");
+    fixture::notebook_with(&source, manifest, crate::desktop::language::tests::TABLES).unwrap()
+}
+
+/// Signing in opens a second engine, which takes the same languages as the page outside.
+#[test]
+fn an_account_opens_in_the_second_language() {
+    crate::desktop::language::tests::abroad(
+        "account::tests::an_account_opens_in_the_second_language",
+        || {
+            let fixture = translated();
+            let config = fixture.config;
+            let (channels, mut pages) = origin::tests::channels(
+                Default::default(),
+                #[cfg(feature = "commands")]
+                true,
+            );
+            let input = channels.input.clone();
+            let worker = std::thread::spawn(move || {
+                let font = text::Font {
+                    row: 20.,
+                    round: true,
+                    theme: None,
+                };
+                run(
+                    config,
+                    &SharedStore::new(OAuthMemoryStore::new()),
+                    Arc::new(|step, _| north(step)),
+                    font,
+                    channels,
+                    (540, 480),
+                    false,
+                    #[cfg(feature = "script")]
+                    None,
+                )
+            });
+            let outside = page(&mut pages);
+            assert!(target(&outside, "Hallo, Exact").is_some());
+            input.send(Action::Presented(outside.receipt.id)).unwrap();
+            let sign_in = Action::Press(target(&outside, "Sign in").unwrap());
+            input.send(sign_in).unwrap();
+            let inside = wait_for(&input, &mut pages, |f| target(f, "New note").is_some());
+            assert!(target(&inside, "Hallo, Exact").is_some());
+            input.send(Action::End).unwrap();
+            worker.join().unwrap().unwrap();
+        },
+    );
+}
+
+/// The sheet sends what was typed once both fields hold text, names the service that receives
+/// it, and answers that the person cancelled however else it ends.
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn the_password_sheet_answers_once_and_names_its_service() {
+    let parent = Window::new();
+    parent.present();
+    let open = || {
+        let (reply, answers) = mpsc::channel();
+        let cancel = Cancellable::new();
+        let service = "https://notes.example";
+        let sheet = password::show(&parent, "Notes", service, cancel.clone(), reply);
+        (sheet, cancel, answers)
+    };
+    fn find<T: IsA<gtk4::Widget>>(root: &gtk4::Widget, found: &mut Vec<T>) {
+        let mut child = root.first_child();
+        while let Some(widget) = child {
+            match widget.clone().downcast::<T>() {
+                Ok(widget) => found.push(widget),
+                Err(widget) => find(&widget, found),
+            }
+            child = widget.next_sibling();
+        }
+    }
+    fn all<T: IsA<gtk4::Widget>>(window: &Window) -> Vec<T> {
+        let mut found = Vec::new();
+        find(window.upcast_ref(), &mut found);
+        found
+    }
+    // Activating the default button shows the press before it clicks, so the loop runs until
+    // the answer arrives.
+    let answered = |answers: mpsc::Receiver<_>| {
+        let context = glib::MainContext::default();
+        let ended = Rc::new(Cell::new(false));
+        let end = ended.clone();
+        glib::timeout_add_local_once(Duration::from_secs(5), move || end.set(true));
+        loop {
+            if let Ok(answer) = answers.try_recv() {
+                return answer;
+            }
+            assert!(!ended.get(), "the sheet did not answer");
+            context.iteration(true);
+        }
+    };
+
+    let (sheet, _, answers) = open();
+    assert!(sheet.is_modal());
+    let labels = all::<gtk4::Label>(&sheet);
+    assert!(labels
+        .iter()
+        .any(|l| l.text() == "Sent to https://notes.example"));
+    let submit = sheet.default_widget().unwrap();
+    let user = all::<gtk4::Entry>(&sheet).remove(0);
+    let secret = all::<gtk4::PasswordEntry>(&sheet).remove(0);
+    for field in [user.upcast_ref::<gtk4::Widget>(), secret.upcast_ref()] {
+        assert!(gtk4::test_accessible_has_relation(
+            field,
+            gtk4::AccessibleRelation::LabelledBy
+        ));
+    }
+    user.set_text("alice");
+    assert!(!submit.is_sensitive());
+    secret.set_text("open sesame");
+    assert!(submit.is_sensitive());
+    // The Return key activates the text inside the entry.
+    let text = user.delegate().and_downcast::<gtk4::Text>().unwrap();
+    text.emit_activate();
+    let answer = answered(answers);
+    let Ok(Proof::Password(typed)) = answer else {
+        panic!("{answer:?}")
+    };
+    assert_eq!(
+        (typed.username, typed.password),
+        ("alice".into(), "open sesame".into())
+    );
+    assert!(!sheet.is_visible());
+
+    // The Cancel button, the window's own close and the end of the attempt.
+    for end in 0..3 {
+        let (sheet, cancel, answers) = open();
+        match end {
+            0 => all::<gtk4::Button>(&sheet)
+                .iter()
+                .find(|b| b.label().as_deref() == Some("Cancel"))
+                .unwrap()
+                .emit_clicked(),
+            1 => sheet.close(),
+            _ => cancel.cancel(),
+        }
+        let answer = answered(answers);
+        assert!(matches!(answer, Err(AuthError::AccessDenied)), "{answer:?}");
+        assert!(!sheet.is_visible());
+    }
+    parent.close();
 }
 
 fn session(
@@ -107,14 +352,14 @@ fn session(
     let (started, active) = mpsc::channel();
     let (allow, waiting) = mpsc::channel();
     let waiting = Mutex::new(waiting);
-    let authorize: Authorize = Arc::new(move |url| {
+    let authorize: Authorize = Arc::new(move |step, _| {
         started.send(()).unwrap();
         waiting
             .lock()
             .unwrap()
             .recv_timeout(Duration::from_secs(8))
             .unwrap();
-        north(url)
+        north(step)
     });
     let store = Arc::new(SharedStore::new(OAuthMemoryStore::new()));
     #[cfg(feature = "script")]
@@ -193,7 +438,7 @@ fn seeded_submit_only_writes_the_current_account_field() {
     signed_in(&source, |input, pages, list, retired, _| {
         let field = target(&list, "New note").unwrap();
         let send = |a| input.send(a).unwrap();
-        send(Action::Editor(field, 1, true));
+        send(Action::Editor(field, 1, true, None));
         send(Action::Edit(field, 1, "Birch".into()));
         send(Action::Submit(
             Target {
@@ -202,8 +447,8 @@ fn seeded_submit_only_writes_the_current_account_field() {
             },
             1,
         ));
-        send(Action::Editor(field, 1, false));
-        send(Action::Editor(field, 2, true));
+        send(Action::Editor(field, 1, false, None));
+        send(Action::Editor(field, 2, true, None));
         send(Action::Submit(field, 1));
         send(Action::Size(520, 460));
         let draft = wait_for(input, pages, |f| f.size == (520, 460));
@@ -433,7 +678,32 @@ fn seeded_a_status_item_leaves_with_the_account_and_returns() {
         send(Action::Presented(locked.receipt.id));
         let row = locked.status[0].status.menu[0].clone().unwrap();
         send(Action::Status(row.node, row.generation));
-        wait_for(input, pages, |f| f.asked == Some(tray::Ask::Close));
+        wait_for(input, pages, |f| f.closes);
+    });
+}
+
+#[test]
+fn seeded_an_account_app_asks_for_the_full_screen_and_closes_its_window() {
+    let source = fixture::NOTES
+        .replacen(
+            "column gap=8:",
+            "column gap=8:\n      button \"Fill\" press=fill\n      button \"Leave\" press=leave",
+            1,
+        )
+        .replacen(
+            "  view:",
+            "  action fill:\n    requestFullscreen()\n  action leave:\n    close()\n  view:",
+            1,
+        );
+    signed_in(&source, |input, pages, list, _, _| {
+        let press = |name| {
+            let press = Action::Press(target(&list, name).unwrap());
+            input.send(press).unwrap();
+        };
+        press("Fill");
+        wait_for(input, pages, |f| f.fill == Some(true));
+        press("Leave");
+        wait_for(input, pages, |f| f.closes);
     });
 }
 
@@ -522,7 +792,7 @@ fn seeded_collection_files_preview_and_retire_with_the_account() {
         let select = |pages: &mut Pages| {
             forms::files::tests::pick(input, picker, vec![file.clone(), file.clone()], Some(pages))
         };
-        assert_eq!(select(&mut *pages).unwrap(), "2 files selected");
+        assert_eq!(select(&mut *pages).unwrap().unwrap(), "2 files selected");
         let saved = wait_for(input, pages, |f| {
             target(f, "sample.png+sample.png").is_some()
                 && f.controls
@@ -699,7 +969,9 @@ fn seeded_field_group_only_sees_the_live_account_visit() {
             (field, 1, false),
             (field, 2, false),
         ] {
-            input.send(Action::Editor(target, serial, entered)).unwrap();
+            input
+                .send(Action::Editor(target, serial, entered, None))
+                .unwrap();
         }
         input.send(Action::Size(520, 460)).unwrap();
         let log = wait_for(input, pages, |f| f.size == (520, 460));
@@ -780,9 +1052,18 @@ fn seeded_account_script_restarts_for_the_same_login_and_keeps_the_saved_note() 
     });
 }
 
+/// A retry opens the partition, or the page outside once the person has signed out in another
+/// window. Both take the person's languages.
 #[test]
 fn seeded_retry_only_opens_the_refused_partition_after_release() {
-    let fixture = fixture::notebook(fixture::NOTES).unwrap();
+    crate::desktop::language::tests::abroad(
+        "account::tests::seeded_retry_only_opens_the_refused_partition_after_release",
+        retry_after_release,
+    );
+}
+
+fn retry_after_release() {
+    let fixture = translated();
     let store = Arc::new(SharedStore::new(OAuthMemoryStore::new()));
     let launch = |authorize: Authorize, dev: bool| {
         let cfg = &fixture.config;
@@ -829,7 +1110,7 @@ fn seeded_retry_only_opens_the_refused_partition_after_release() {
         };
         (input, pages, join)
     };
-    let (owner, mut first, running) = launch(Arc::new(north), false);
+    let (owner, mut first, running) = launch(Arc::new(|step, _| north(step)), false);
     let sign_in = page(&mut first);
     owner.send(Action::Presented(sign_in.receipt.id)).unwrap();
     owner
@@ -840,11 +1121,11 @@ fn seeded_retry_only_opens_the_refused_partition_after_release() {
     let detail = open_first(&owner, &mut first, &list);
     owner.send(Action::Presented(detail.receipt.id)).unwrap();
 
-    let no_login: Authorize = Arc::new(|_| panic!("repeated browser login"));
+    let no_login: Authorize = Arc::new(|_, _| panic!("repeated browser login"));
     let (_input, _pages, development) = launch(no_login.clone(), true);
     assert!(development().unwrap_err().contains("cannot open"));
 
-    let (other, mut pages, retrying) = launch(no_login, false);
+    let (other, mut pages, retrying) = launch(no_login.clone(), false);
     let prompt = |pages: &mut Pages| {
         let frame = page(pages);
         assert!(frame.controls.is_empty());
@@ -865,6 +1146,19 @@ fn seeded_retry_only_opens_the_refused_partition_after_release() {
     other.send(Action::Retry(next)).unwrap();
     let restored = wait_for(&other, &mut pages, |f| target(f, "first").is_some());
     assert_eq!(restored.size, (510, 470));
+    assert!(target(&restored, "Hallo, Exact").is_some());
+
+    let (late, mut refused, leaving) = launch(no_login, false);
+    let id = prompt(&mut refused);
+    other.send(Action::Presented(restored.receipt.id)).unwrap();
+    let sign_out = Action::Press(target(&restored, "Sign out").unwrap());
+    other.send(sign_out).unwrap();
+    wait_for(&other, &mut pages, |f| target(f, "Sign in").is_some());
+    late.send(Action::Retry(id)).unwrap();
+    let outside = wait_for(&late, &mut refused, |f| target(f, "Sign in").is_some());
+    assert!(target(&outside, "Hallo, Exact").is_some());
+    late.send(Action::End).unwrap();
+    leaving().unwrap();
     other.send(Action::End).unwrap();
     retrying().unwrap();
 }

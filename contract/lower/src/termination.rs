@@ -24,7 +24,9 @@ mod tests;
 mod values;
 mod warnings;
 pub(crate) use warnings::append as append_warnings;
-pub use warnings::{plan_warnings, plan_warnings_mapped, Cause, Finding, Stop, OUTLET_VISITS};
+pub use warnings::{
+    grouped, plan_warnings, plan_warnings_mapped, Cause, Finding, Stop, OUTLET_VISITS,
+};
 
 /// The runner's per-evaluation list-step limit, held to its VM in the compiler tests.
 pub const LIST_STEP_LIMIT: u64 = 65_536;
@@ -1107,12 +1109,14 @@ impl<'a> Pass<'a> {
     }
 
     /// A list of the viewport: at most two kinds of pointer, and the four segments a host samples.
+    /// Of the rows of a list, those on the screen: each takes a line of its pixels.
     fn sampled(&mut self, of: Input, field: &FieldsRow) -> Option<Value> {
         let Input::Reply(id) = of else { return None };
         let source = self.plan.str(self.plan.resources[id.0 as usize].source);
         let most = match (source, self.plan.str(field.name)) {
             ("exactViewport", "anyPointer") => 2,
             ("exactViewport", "segments") => 4,
+            ("exactGeometry", "visibleKeys") => 4096,
             _ => return None,
         };
         let size = self.graph.number(most);

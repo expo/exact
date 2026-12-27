@@ -41,6 +41,10 @@ fn run(contract: &str, script: &str) {
     let source = [
         part("import AppKit", "@MainActor func applyMacFieldBox"),
         part(
+            "private let macAreaInset",
+            "/// The height that the system's own field asks for",
+        ),
+        part(
             "private let macBareLight",
             "@MainActor final class MacFieldViews",
         ),
@@ -58,6 +62,8 @@ fn run(contract: &str, script: &str) {
         text_comparison(),
         include_str!("../../swift/ActualSize.swift"),
         include_str!("../FieldSelectionStub.swift"),
+        include_str!("../../swift/WritingSuggestionsStub.swift"),
+        include_str!("../../swift/CompositionStartStub.swift"),
         include_str!("../../swift/Composition.swift")
             .split("extension SessionView")
             .next()

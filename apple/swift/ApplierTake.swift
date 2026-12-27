@@ -1,8 +1,12 @@
 import UIKit
 
 private func finishSelectPicks(_: some UIView) {}
+@inline(__always) private func settleLeavingField(_: some UIView, through: UInt64, next: Bool) {}
 private func offerDefaultFocus(_: some UIView) {}
+private func watchAccessFocus(_: some UIView) {}
 private func refreshAccessActions(_: some UIView, _: Revision) {}
+private func refreshAccessDetails(_: some UIView, _: Revision) {}
+private func refreshSpokenText(_: some UIView, _: Revision?) {}
 private func flushOwnerLayout(_: some UIView, _: Revision) -> Bool { false }
 private func refreshUnpublishedPadding(_: some UIView) {}
 
@@ -35,12 +39,7 @@ extension SessionView {
     }
     failure = nil
   }
-  private func drainImmediateCommands() {
-    drainHapticCommands(self)
-    drainDeliveryChecks(self)
-    drainClipboardWrites(self)
-    drainSounds(self)
-  }
+  private func drainImmediateCommands() { drainLinkedCommands(self) }
   @discardableResult
   private func applyFieldCommands<T>(_ session: T, _ ack: ExactSceneAcknowledgement?) -> Bool {
     false
@@ -114,6 +113,8 @@ extension SessionView {
     let sequence = publication.sequence
     drainImmediateCommands()
     syncScreenRequests(self)
+    saveWidgetValues(self)
+    sendActivities(self)
     #if VIEWPORT
       let priorPlaced = placedViewport
       if error.isEmpty { placedViewport = viewport }
@@ -142,6 +143,9 @@ extension SessionView {
         refreshUnpublishedPadding(self)
         drainWorldCommands()
         guard sequence == publication.sequence else { return }
+        // An answer or a timer can open or close a window and change nothing on the screen.
+        drainWindowIntents()
+        guard hatchSessionAlive(self, session), sequence == publication.sequence else { return }
       }
       #if FIELD
         settleFields(queuedEdits)
@@ -240,6 +244,7 @@ extension SessionView {
       let detail = accepted ? "" : sessionError()
       let message = String(describing: error) + (detail.isEmpty ? "" : "; " + detail)
       publication.failure = message
+      settleLeavingField(self, through: sequence, next: false)
       let retry = accepted && !whole
       #if RESIDENT
         if let opening {
@@ -258,6 +263,8 @@ extension SessionView {
     markDeliveryFirstPixel(self)
     syncTestIdentifiers(session)
     refreshAccessActions(self, revision)
+    refreshAccessDetails(self, revision)
+    refreshSpokenText(self, revision)
     guard hatchSessionAlive(self, session) else { return }
     renewNearbyImagesHook(self)
     takeLaterRowsHook(self, revision)
@@ -354,6 +361,7 @@ extension SessionView {
       #endif
       if accepted { self.notifyCanvasImageMountAcknowledged() }
       if accepted { offerDefaultFocus(self) }
+      if accepted { watchAccessFocus(self) }
       let tookOwnerLayout = takePushLayout && accepted
       if tookOwnerLayout { self.take() }
       #if IMAGES
@@ -368,6 +376,7 @@ extension SessionView {
           if accepted { self.flushCanvasImageSizes() }
         #endif
         if !tookOwnerLayout && !flushedButtonFaces { self.take() }
+        settleLeavingField(self, through: sequence, next: self.acknowledgement != nil)
         resumeImageLoadHost(self)
         reconcileRefreshHost(self, 0)
         #if DEVELOPMENT
@@ -566,8 +575,7 @@ extension SessionView {
 // Without `delivery.json` there is no first-pixel hook; `Links.swift`'s outranks this one.
 private func markDeliveryFirstPixel(_: some UIView) {}
 private func pumpIbexCarrier(_: some UIView) -> Bool { false }
-private func drainDeliveryChecks(_: some UIView) {}
-private func drainHapticCommands(_: some UIView) {}
+private func drainLinkedCommands(_: some UIView) {}
 @MainActor private func resumeImageLoadHost(_: some UIView) {}
 @MainActor private func takeLaterRowsHook(_: some UIView, _: Revision) {}
 @MainActor private func beginRefreshPostedTurnHook(_: some UIView) -> UInt64 { 0 }
@@ -584,14 +592,13 @@ private func renewNearbyImagesHook(_: some UIView) {}
 func applyListPlacementsHook(_: some UIView) {}
 @MainActor private func finishListRestHook(_: some UIView) {}
 
-private func drainClipboardWrites(_: some UIView) {}
-private func drainSounds(_: some UIView) {}
-
 private func completeModuleCommands(_: some UIView, _: Bool) {}
 
 private func activateNativeModules(_: some UIView) {}
 
 @MainActor private func syncScreenRequests(_: some UIView) {}
+@MainActor private func saveWidgetValues(_: some UIView) {}
+@MainActor private func sendActivities(_: some UIView) {}
 private func sampleViewGeometry(_: some UIView) -> Bool { false }
 @MainActor @inline(__always) func settleFoldDisplay<T: UIView>(_: T) {}
 @inline(__always) private func beginHatchBorrow<T: UIView>(_: T) {}

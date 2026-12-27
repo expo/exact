@@ -714,8 +714,11 @@ fn native_products_refuse_a_partial_position_calculation() {
 component App:
   state gap = 12
   state suffix = ""
+  action pad:
+    suffix = suffix + " "
   view:
-    view position="absolute" top=`calc(env(safe-area-inset-top) + ${gap}px)${suffix}`
+    view position="absolute" top=`calc(env(safe-area-inset-top) + ${gap}px)${suffix}`:
+      button "Pad" press=pad
 "#;
     let plan = contract::compile(source).unwrap();
     for result in [
@@ -728,8 +731,7 @@ component App:
         assert!(
             problem.contains("top")
                 && problem.contains("calc()")
-                && problem.contains("px")
-                && problem.contains("pixel")
+                && problem.contains("one live number")
         );
     }
 }
@@ -1019,128 +1021,8 @@ component App:
     }
 }
 
-#[test]
-fn video_controls_predicate_and_cli_query_gate_opt_in_linking() {
-    let cases = [
-        ("component App\n  view\n    text \"hello\"\n", false, false),
-        (
-            "component App\n  view\n    video \"demo.mp4\" width=160 height=90\n",
-            true,
-            false,
-        ),
-        (
-            "component App\n  view\n    video \"demo.mp4\" controls=false width=160 height=90\n",
-            true,
-            false,
-        ),
-        (
-            "component App\n  view\n    video \"demo.mp4\" controls=true width=160 height=90\n",
-            true,
-            true,
-        ),
-        (
-            "component App\n  state shown = false\n  view\n    video \"demo.mp4\" controls=shown width=160 height=90\n",
-            true,
-            true,
-        ),
-        (
-            "component App\n  view\n    audio \"demo.mp3\" controls=true\n",
-            false,
-            false,
-        ),
-        (
-            "component App\n  view\n    column\n      audio \"demo.mp3\" controls=true\n      video \"demo.mp4\" controls=false width=160 height=90\n",
-            true,
-            false,
-        ),
-    ];
-    let dir =
-        std::env::temp_dir().join(format!("exact-core-video-controls-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    for (idx, (src, want_video, want_controls)) in cases.iter().enumerate() {
-        let plan = contract::compile(src).unwrap();
-        assert_eq!(
-            exact_core_link::plan_uses_video(&plan),
-            *want_video,
-            "{src}"
-        );
-        assert_eq!(
-            exact_core_link::plan_uses_video_controls(&plan),
-            *want_controls,
-            "{src}"
-        );
-        let path = dir.join(format!("case-{idx}.plan"));
-        std::fs::write(&path, plan.encode()).unwrap();
-        let out = std::process::Command::new(env!("CARGO_BIN_EXE_exact-core-link"))
-            .args(["--has-video", "--has-video-controls", "--has-audio"])
-            .arg(&path)
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{out:?}");
-        let sound = src.contains(" audio ");
-        let expected = [*want_video, *want_controls, sound].map(|on| if on { "1" } else { "0" });
-        let expected = expected.join(" ") + "\n";
-        assert_eq!(String::from_utf8(out.stdout).unwrap(), expected, "{src}");
-    }
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-#[test]
-fn only_a_continuing_video_selects_the_android_playback_service() {
-    use exact_core_link::android_background_playback;
-    let source = r#"
-component App:
-  state background = true
-  view:
-    video "assets/clip.mp4" audiovisualBackgroundPlaybackPolicy=(background ? "continuesIfPossible" : "pauses")
-"#;
-    let plan = contract::compile(source).unwrap();
-    assert_eq!(
-        android_background_playback(&plan, Some("playback")),
-        Ok(true)
-    );
-    for session in [None, Some("ambient"), Some("playback-mix")] {
-        let error = android_background_playback(&plan, session).unwrap_err();
-        assert!(
-            error.contains("audio_session")
-                && error.contains("audiovisualBackgroundPlaybackPolicy")
-        );
-    }
-    let foreground =
-        contract::compile(&source.replace("continuesIfPossible", "automatic")).unwrap();
-    assert_eq!(android_background_playback(&foreground, None), Ok(false));
-    assert_eq!(
-        android_background_playback(&foreground, Some("playback")),
-        Ok(false)
-    );
-}
-
-#[test]
-fn only_a_named_picture_links_the_artwork_of_the_system_controls() {
-    for (artwork, linked) in [("\"\"", false), ("\"assets/a.png\"", true), ("cover", true)] {
-        let plan = contract::compile(&format!(
-            "component App:\n  state cover = \"\"\n  view:\n    audio \"assets/a.mp3\" metadata=MediaMetadata(title=\"One\", artist=\"\", album=\"\", artwork={artwork})\n"
-        ))
-        .unwrap();
-        let uses = exact_core_link::plan_uses_media_artwork(&plan);
-        assert_eq!(uses, linked, "{artwork}");
-    }
-}
-
-#[test]
-fn an_audio_takes_the_android_playback_service_from_the_playback_session() {
-    use exact_core_link::android_background_playback;
-    let audio = "component App:\n  view:\n    audio \"assets/chapter.mp3\"\n";
-    let plan = contract::compile(audio).unwrap();
-    for (session, linked) in [
-        (Some("playback"), true),
-        (Some("playback-mix"), false),
-        (Some("ambient"), false),
-        (None, false),
-    ] {
-        assert_eq!(android_background_playback(&plan, session), Ok(linked));
-    }
-}
+#[path = "tier2_selected/playback.rs"]
+mod playback;
 
 #[test]
 fn logical_bar_lengths_emit_distinct_controller_operands() {
@@ -1193,8 +1075,31 @@ component App
     }
 }
 
+#[test]
+fn container_margins_emit_the_inline_side_and_the_fallback() {
+    let source = r#"
+component App
+  state gap = 4
+  view
+    column padding-inline-start="var(--exact-container-margins-inset-start, 16px)" padding-inline-end=`max(${gap}px, var(--exact-container-margins-inset-end, 8px))`
+"#;
+    let emitted = exact_core_link::emit(&contract::compile(source).unwrap()).unwrap();
+    for op in [
+        "Op::ContainerMargin(false, Some(16.0))",
+        "Op::ContainerMargin(true, Some(8.0))",
+    ] {
+        assert!(emitted.contains(op), "{op}");
+    }
+    for bad in ["inset-left, 16px", "inset-top, 16px", "inset-start"] {
+        let source = source.replace("inset-start, 16px", bad);
+        assert!(contract::compile(&source).is_err(), "{bad}");
+    }
+}
+
 #[path = "../../../layout/api/tests/support/allocations.rs"]
 mod allocations;
+#[path = "tier2_selected/display_corner.rs"]
+mod display_corner;
 #[path = "tier2_selected/title_bar.rs"]
 mod title_bar;
 
@@ -1265,6 +1170,39 @@ component App:
         }
         exact_core_link::emit(&plan).unwrap();
     }
+}
+
+/// The Mac takes `compact` with its ordinary spacing.
+#[test]
+fn a_compact_lists_top_space_in_a_class_choice_links_on_appkit() {
+    let source = r#"
+style Padded:
+  padding-top=50
+style Plain:
+  background-color="white"
+component App:
+  state padded = false
+  view:
+    list listStyle="inset-grouped compact" class=(padded ? Padded : Plain):
+      for day in range(3) key=day:
+        section:
+          row height=52
+"#;
+    let plan = contract::compile(source).unwrap();
+    let (code, _) = exact_core_link::emit_apple_with_sites(
+        &plan,
+        false,
+        true,
+        exact_core_plan::AdmissionHost::AppKit,
+        Some(true),
+        exact_core_link::Reach::Plan,
+        &mut exact_core_link::ProductGaps::default(),
+    )
+    .unwrap();
+    let padding =
+        r#"v.as_str() == Some("-exact-grouped-compact-list-top") => Some(Set(Length(0)))"#;
+    assert!(code.contains(padding), "missing {padding}");
+    exact_core_link::emit(&plan).unwrap();
 }
 
 #[test]
@@ -1362,6 +1300,51 @@ fn android_selects_each_paint_record_independently() {
         assert_eq!(
             String::from_utf8(out.stdout).unwrap().trim(),
             flags,
+            "{style}"
+        );
+    }
+}
+
+/// The flight of a shared element moves its box with the code of a layout transition.
+#[test]
+fn only_a_shared_element_ships_its_flight_on_android() {
+    let path = std::env::temp_dir().join(format!("exact-flight-{}.plan", std::process::id()));
+    for (attribute, flags) in [("", "0 0"), (r#"sharedElement="card""#, "1 1")] {
+        let source = format!(
+            "component App:\n  state open = false\n  action flip:\n    open = !open\n  view:\n    main:\n      button \"Flip\" press=flip\n      if open:\n        box height=200 {attribute}\n"
+        );
+        std::fs::write(&path, contract::compile(&source).unwrap().encode()).unwrap();
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_exact-core-link"))
+            .args(["--has-shared-elements", "--has-layout-motion"])
+            .arg(&path)
+            .output()
+            .unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), flags);
+    }
+}
+
+#[test]
+fn only_an_exit_ships_its_player_on_android() {
+    let path = std::env::temp_dir().join(format!("exact-exit-{}.plan", std::process::id()));
+    for (style, flag) in [
+        (r#"animation="leave 1s""#, "0"),
+        (r#"-exact-exit-animation="none""#, "0"),
+        (r#"-exact-exit-animation="leave 1s""#, "1"),
+    ] {
+        let source = format!("keyframes leave:\n  to opacity=0\n\ncomponent App:\n  view:\n    main:\n      box height=20 {style}\n");
+        std::fs::write(&path, contract::compile(&source).unwrap().encode()).unwrap();
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_exact-core-link"))
+            .arg("--has-exit-motion")
+            .arg(&path)
+            .output()
+            .unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(
+            String::from_utf8(out.stdout).unwrap().trim(),
+            flag,
             "{style}"
         );
     }

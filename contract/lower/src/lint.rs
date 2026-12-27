@@ -417,8 +417,8 @@ pub(crate) fn attr_refusal(tag: &str, a: &Attr, replacement: Option<&str>) -> Lo
             ": in HTML, `open` alone shows a dialog non-modally, which Exact does not support. For a \
              modal, give the dialog an `id` and call `showModal(\"id\")` in an action, or put \
              `commandfor=\"id\" command=\"show-modal\"` on a button; close it with `close(\"id\")` \
-             or `commandfor=\"id\" command=\"close\"`. To present an item on the web, \
-             bind the dialog to optional state with `bind=pending`"
+             or `commandfor=\"id\" command=\"close\"`. To present an item, bind the \
+             dialog to optional state with `bind=pending`"
                 .into()
         }
         None if a.name.starts_with("-exact-press-") => {
@@ -437,10 +437,11 @@ pub(crate) fn attr_refusal(tag: &str, a: &Attr, replacement: Option<&str>) -> Lo
              (`playsinline=true` plays inline instead of entering full screen)"
                 .into()
         }
-        // Every host ends a hold the system took (a scroll, an alert, the
-        // window losing focus) with the hold's `pointerup`.
-        None if matches!(a.name.as_str(), "pointercancel" | "touchcancel" | "lostpointercapture") => {
-            "; a cancelled pointer ends with `pointerup` (its `buttons` 0), so the `pointerup` handler that ends a hold covers it".into()
+        None if matches!(a.name.as_str(), "touchcancel" | "lostpointercapture") => {
+            "; a cancelled pointer ends with `pointercancel`, or with `pointerup` (its `buttons` 0) on an element without a `pointercancel` handler".into()
+        }
+        None if a.name == "compositionupdate" => {
+            "; each change during a composition is an `input` whose `InputEvent` has `isComposing` true. `compositionstart` and `compositionend` mark its two ends".into()
         }
         // LLP 1055.000 §8: the end of a motion is not an event.
         None if matches!(
@@ -448,7 +449,7 @@ pub(crate) fn attr_refusal(tag: &str, a: &Attr, replacement: Option<&str>) -> Lo
             "animationstart" | "animationiteration" | "animationend" | "animationcancel" | "transitionend"
         ) =>
         {
-            "; a motion tells no handler when it starts or ends: change state after one with a gated task's `after(ms, action)`, its length the one the motion declares (docs/recipes/timers.md)"
+            "; to run an action when a motion ends, write `motion(\"card\", then=advance)` in the action that starts it, with the element's `id`. It runs once, also when nothing plays, and never after another action turns the motion around. Web only. On another host use a gated task's `after(ms, action)`, its length the one the motion declares (docs/recipes/timers.md)"
                 .into()
         }
         None if css_hint(&a.name).is_some() => css_hint(&a.name).unwrap_or_default(),
@@ -766,6 +767,8 @@ fn lint_components(
                                 && !(tag == "dialog" && a.name == "bind")
                                 && a.name != "slot"
                                 && !(tag == "details" && a.name == "open")
+                                && !(tag == "optgroup" && a.name == "label")
+                                && !(tag == "button" && a.name == crate::menu_rows::INDICATOR)
                                 && a.name != crate::row_look::ROW_LOOK
                                 && a.name != crate::grouped::CARD_INSET
                                 && !native::leftover(tag, a)

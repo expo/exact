@@ -77,13 +77,15 @@ follow-end = ["display/follow-end"]
 forms = ["fields", "shell", "directwrite", "display/native-fields"]
 # A web view for each `iframe` of the page (LLP 1271.009).
 web = ["forms", "semantics", "display/pages", "dep:serde_json", "dep:webview2-com"]
+# `pointerdown`, `pointermove` and `pointerup` (LLP 1271.005 D12).
+pointers = ["appearance", "shell", "slider", "display/pointer-events"]
 # The hint that `interestfor` names, in a tooltip of the system (LLP 1271.005 D10).
 hints = ["appearance", "display/hints", "semantics", "windows-sys/Win32_UI_Controls"]
 # The page as assistive technology reads it (LLP 1271.006).
 semantics = [
     "shell",
     "directwrite",
-    "display/places",
+    "display/text-links",
     "dep:windows-core",
     "windows/Win32_System_Com",
     "windows/Win32_System_Ole",
@@ -96,6 +98,10 @@ local-stream = ["local-form", "display/loopback-stream", "windows-sys/Win32_Syst
 local-form = ["fields", "loopback", "display/loopback-post"]
 loopback = ["display/loopback", "dep:serde_json"]
 reads = ["display/web-reads", "dep:exact-linux-api"]
+# The streams that `event_streams` declares (LLP 1016.000 D11).
+event-streams = ["reads", "display/event-streams", "windows-sys/Win32_System_IO"]
+# Those that open a WebSocket (LLP 1016.000 D14).
+socket-streams = ["event-streams", "display/socket-streams"]
 web-pictures = ["reads", "picture-preview", "exact-linux-api/local-photos"]
 # Run the native modules that an app's own program links. A provider can call
 # these parts of `windows-sys` (LLP 1271.008).
@@ -144,7 +150,7 @@ artwork = ["web-pictures", "system-codecs", "display/artwork", "dep:exact-vector
 # Text scale, high contrast and the window's state (LLP 1271.005 D4).
 appearance = ["system-theme", "display/contrast", "windows-sys/Win32_UI_Accessibility"]
 # An app that goes on while its window is hidden (LLP 1271.005 D6).
-resident = ["appearance", "place", "shell", "display/kept-window"]
+resident = ["appearance", "full-screen", "place", "shell", "display/full-screen", "display/kept-window"]
 # Icons in the notification area and the menu bar (LLP 1271.005 D7 and D8).
 tray = ["artwork", "forms", "outside", "resident", "display/status-item", "windows-sys/Win32_Globalization"]
 bitmap-wrap = ["display/bitmap-wrap"]
@@ -207,7 +213,7 @@ player = [
     "system-theme",
     "list-seek",
     "windows-sys/Win32_System_SystemServices",
-    "display/desktop-audio",
+    "display/desktop-video",
     "directwrite",
     "baked",
     "dep:getrandom",
@@ -378,8 +384,14 @@ exact-windows-editor = { path = "editor" }
 exact-windows-password = { path = "password" }
 windows-core = "0.62.2"
 windows = { version = "0.62.2", features = [
+    "Graphics_Capture",
+    "Graphics_DirectX_Direct3D11",
     "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Gdi",
+    "Win32_Media_MediaFoundation",
     "Win32_Security",
     "Win32_Storage_Xps",
     "Win32_System_Com",
@@ -387,6 +399,8 @@ windows = { version = "0.62.2", features = [
     "Win32_System_JobObjects",
     "Win32_System_StationsAndDesktops",
     "Win32_System_LibraryLoader",
+    "Win32_System_Ole",
+    "Win32_System_WinRT_Direct3D11",
     "Win32_UI_Controls_RichEdit",
     "Win32_System_Threading",
     "Win32_UI_Shell",

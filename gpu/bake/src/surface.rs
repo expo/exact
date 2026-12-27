@@ -1,7 +1,7 @@
 //! The shaders of an app's surfaces, for the program that the build generates (LLP 1009).
 use crate::{GameTarget, ShaderRequest, bake_game, reflect_wgsl, rewrite::check_entry};
-use exact_gpu_device::Stages;
-use exact_gpu_manifest::{MetalMathMode, MetalTarget, binding_kind_compatible, sha256};
+use exact_gpu_device::{ShaderKey, Stages, VertexLayout};
+use exact_gpu_manifest::{binding_kind_compatible, sha256};
 use exact_gpu_surface::{Bundle, Pipeline, Surface};
 use std::process::ExitCode;
 
@@ -9,21 +9,47 @@ use std::process::ExitCode;
 /// Cargo answers 101 for a crate that does not build.
 pub const REFUSED: u8 = 3;
 
-/// Writes the [`Bundle`] of `S`, which `app.json` calls `name` and which is in `krate`.
+/// The name and the type of each argument that one `canvas` passes.
+pub type Call<'a> = &'a [(&'a str, &'a str)];
+
+/// Checks `S`, which `app.json` calls `name` and which is in `krate`, for a host that compiles
+/// the WGSL itself. Refuses it where one of the `calls` differs from what `S` declares.
+pub fn check_surface<S: Surface>(
+    name: &str,
+    krate: &str,
+    calls: &[Call<'_>],
+) -> Result<(), String> {
+    let layouts: Vec<_> = S::PIPELINES.iter().map(Pipeline::vertices).collect();
+    requests::<S>(name, krate, calls, &layouts).map(drop)
+}
+
+/// Writes the [`Bundle`] of `S` after the checks of [`check_surface`].
 pub fn bake_surface<S: Surface>(
     name: &str,
     krate: &str,
-    target: MetalTarget,
+    target: impl TryInto<GameTarget, Error: std::fmt::Display>,
+    calls: &[Call<'_>],
 ) -> Result<Vec<u8>, String> {
-    if !S::ARGS.is_empty() {
-        return Err(format!(
-            "surface {name:?} cannot take arguments yet. Send the setting with postMessage."
-        ));
-    }
     let layouts: Vec<_> = S::PIPELINES.iter().map(Pipeline::vertices).collect();
+    let (keys, requests) = requests::<S>(name, krate, calls, &layouts)?;
+    let target = target.try_into().map_err(|why| why.to_string())?;
+    let manifest = bake_game(&[(name, requests)].into(), name, &target)?;
+    let manifest = &manifest;
+    Ok(Bundle { keys, manifest }.encode())
+}
+
+fn requests<'a, S: Surface>(
+    name: &str,
+    krate: &str,
+    calls: &[Call<'_>],
+    layouts: &'a [Vec<VertexLayout>],
+) -> Result<(Vec<ShaderKey>, Vec<ShaderRequest<'a>>), String> {
+    for call in calls {
+        exact_gpu_surface::check(name, S::ARGS, call.iter().copied()).map_err(|why| why.0)?;
+    }
     let mut keys = Vec::new();
     let mut requests = Vec::new();
-    for (index, (pipeline, vertices)) in S::PIPELINES.iter().zip(&layouts).enumerate() {
+    for (index, (pipeline, vertices)) in S::PIPELINES.iter().zip(layouts).enumerate() {
         let file = pipeline.wgsl.file;
         let refuse =
             |line: &str, why: &str| format!("{krate} PIPELINES[{index}], {file}{line}: {why}");
@@ -70,10 +96,7 @@ pub fn bake_surface<S: Surface>(
             vertices,
         });
     }
-    let target = GameTarget::Metal(target, MetalMathMode::DefaultFast);
-    let manifest = bake_game(&[(name, requests)].into(), name, &target)?;
-    let manifest = &manifest;
-    Ok(Bundle { keys, manifest }.encode())
+    Ok((keys, requests))
 }
 
 /// Writes each `(file, bundle)`, or prints the first refusal.

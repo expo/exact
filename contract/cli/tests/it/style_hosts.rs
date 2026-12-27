@@ -102,6 +102,36 @@ fn best_effort_and_an_unset_value_say_nothing() {
 }
 
 #[test]
+fn the_web_says_once_that_it_shrinks_no_text_that_wraps() {
+    let said = |targets: &str, texts: &[&str]| {
+        let mut view = String::from("component App\n  view\n    column white-space=\"normal\"\n");
+        for text in texts {
+            view += &format!("      {text}\n");
+        }
+        undrawn(&app("fit", targets, &view))
+    };
+    let clamped = r#"text "A" line-clamp=2 text-fit="shrink 50%""#;
+    let high = r#"text "A" max-height="4rem" text-fit="shrink 50%""#;
+    let both = "\"ios\": {}, \"web\": {}";
+    let told = said(both, &[clamped, high]);
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(
+        told[0].contains("only a line that does not wrap")
+            && told[0].contains("set 2 times, the first at line 4"),
+        "{told:?}"
+    );
+    assert_eq!(said("\"ios\": {}", &[clamped, high]), [""; 0]);
+    for quiet in [
+        r#"text "A" line-clamp=2 text-fit="none""#,
+        r#"text "A" line-clamp=1 text-fit="shrink 50%""#,
+        r#"text "A" text-fit="shrink 50%""#,
+        r#"text "A" height=20 white-space="nowrap" text-fit="shrink 50%""#,
+    ] {
+        assert_eq!(said(both, &[quiet]), [""; 0], "{quiet}");
+    }
+}
+
+#[test]
 fn it_is_information_like_forma_unreachable() {
     assert!(contract_lower::warning_rank::information("style-undrawn"));
 }

@@ -68,6 +68,10 @@ pub(super) fn style_hash(s: &ComputedStyle) -> u64 {
     mix(&mut h, style_val_hash(s.padding[0]));
     mix(&mut h, style_val_hash(s.margin[0]));
     mix(&mut h, style_val_hash(s.gap[0]));
+    // Often all that tells one placed row from another.
+    if crate::keyed::tree::REFRESHES {
+        (s.insets.iter()).for_each(|&inset| mix(&mut h, style_val_hash(inset)));
+    }
     mix(
         &mut h,
         u64::from(s.border_width[0]) ^ (u64::from(s.border_width[2]) << 32),
@@ -123,124 +127,6 @@ impl LayoutRow {
             atoms: self.atoms.clone(),
             ..*self
         })
-    }
-    pub(super) fn output(&self) -> LayoutOutput {
-        self.output_with_style(&self.style.get())
-    }
-    fn sticky_flags(&self, style: &ComputedStyle) -> u8 {
-        use StyleValue::{Auto, Calc, Length, Percent, Points};
-        if style.position != 3 {
-            0
-        } else if matches!(style.insets, [Length(0), Auto, Auto, Auto])
-            && matches!(style.margin, [Length(0), _, Length(0), _])
-        {
-            LayoutOutput::STICKY_BOX_TOP
-        } else if cfg!(exact_native)
-            && self.kind == LayoutKind::Field
-            && match style.insets[0] {
-                Length(0) | Percent(0) => true,
-                Points(bits) => f32::from_bits(bits) == 0.,
-                Calc(c) => c.length == 0 && c.basis_points == 0,
-                _ => false,
-            }
-        {
-            LayoutOutput::STICKY_FIELD_TOP
-        } else {
-            LayoutOutput::STICKY
-        }
-    }
-    pub(super) fn output_with_style(&self, style: &ComputedStyle) -> LayoutOutput {
-        use StyleValue::Auto;
-        let pinned_bottom = cfg!(exact_native)
-            && style.position == 2
-            && style.insets[0] == Auto
-            && style.insets[2] != Auto;
-        let measure = ANDROID_IMAGE_SIZES && self.kind == LayoutKind::Image;
-        let (text, font_size) = (style.text, style.font_size);
-        #[cfg(exact_text_fit)]
-        let (text, font_size) = match self.shrunk {
-            0 => (text, font_size),
-            shrunk => (text.resized(), shrunk),
-        };
-        LayoutOutput {
-            precise: None,
-            #[cfg(exact_typography)]
-            content_baseline: self.content_baseline,
-            #[cfg(exact_item_order)]
-            order: match style.position {
-                2 | 4 => 0,
-                _ => style.order(),
-            },
-            text,
-            appearance: style.appearance
-                | (u8::from(style.appearance != 0 && style.written(StylePropId::APPEARANCE)) << 3)
-                | self.sticky_flags(style)
-                | (u8::from(pinned_bottom) * LayoutOutput::PINNED_BOTTOM)
-                | (u8::from(measure && style.needs_image_size()) * LayoutOutput::IMAGE_SIZE),
-            relative: style.relative,
-            parent: self.parent,
-            rect: self.rect,
-            baseline: self.baseline,
-            color: style.color,
-            dark: style.dark,
-            font_size,
-            direction: style.direction,
-            display: style.display,
-        }
-    }
-    pub(super) fn extended(
-        &self,
-        borders: Option<BorderReader>,
-        body: BodyFont,
-    ) -> Option<Extended> {
-        self.extended_with_style(&self.style.get(), borders, body)
-    }
-    pub(super) fn extended_with_style(
-        &self,
-        style: &ComputedStyle,
-        borders: Option<BorderReader>,
-        body: BodyFont,
-    ) -> Option<Extended> {
-        let (waivers, _, route) = if cfg!(exact_native) {
-            style.safe_area_policy()
-        } else {
-            Default::default()
-        };
-        let e = Extended {
-            paint_body: if self.reads_body {
-                body.points().to_bits()
-            } else {
-                0
-            },
-            border: borders.map_or_else(Default::default, |read| read(style)),
-            bounds: match self.interior.as_deref() {
-                Some([LayoutInterior::Scroll(bounds)]) => *bounds,
-                interior => {
-                    let mut bounds = ScrollBounds::default();
-                    if let Some([LayoutInterior::FieldInsets(edges)]) = interior {
-                        bounds.padding = *edges;
-                    } else {
-                        bounds.padding = route.map(i32::from);
-                    }
-                    #[cfg(exact_run_room)]
-                    if self.room != [0; 2] {
-                        bounds.padding = [0, self.room[1], 0, self.room[0]];
-                    }
-                    #[cfg(all(exact_native, exact_android_canvas))]
-                    if matches!(self.kind, LayoutKind::Field | LayoutKind::TextArea) {
-                        [bounds.top, _, bounds.overflow_bottom, _] = style.scroll_margins();
-                    }
-                    bounds
-                }
-            },
-            typography: style.typography(),
-            interactive: style.interactive(),
-            #[cfg(exact_typography)]
-            decoration: style.effective_decoration(),
-            snap: style.snap(),
-            edge_flags: self.edge_flags(style) | u8::from(waivers & 4 != 0) * IGNORES_BOTTOM,
-        };
-        (e.bits() != 0 || e.has_extra()).then_some(e)
     }
 }
 
@@ -604,6 +490,16 @@ impl SessionInputs {
     }
 }
 impl CoreSession {
+    /// Give a session its design's modes before anything is mounted.
+    #[cfg(exact_theme_modes)]
+    pub fn link_modes(&mut self, modes: crate::layout_seam::Modes) {
+        self.layout.modes.modes = modes;
+    }
+    #[cfg(exact_theme_modes)]
+    pub fn modes(&self) -> &crate::layout_seam::Modes {
+        &self.layout.modes
+    }
+
     /// Link the declarations whose paint reads the body, including repeated mounts.
     pub fn link_body_paint(&mut self, reads: impl Fn(u32, Option<u32>) -> bool + 'static) {
         let held = self
@@ -855,8 +751,10 @@ impl CoreSession {
         let Some(row) = self.layout.rows.get(id) else {
             return Ok(());
         };
-        let parent = row.parent.and_then(|p| self.layout.rows.get(p));
-        if !parent.is_some_and(|p| p.kind == LayoutKind::Select) {
+        // An option stands in the select or in one of its groups.
+        let holder = |row: &LayoutRow| row.parent.and_then(|p| self.layout.rows.get(p));
+        let select = |row: &LayoutRow| row.kind == LayoutKind::Select;
+        if !holder(row).is_some_and(|p| select(p) || holder(p).is_some_and(select)) {
             return Ok(());
         }
         if let Some(driver) = self.layout_links.driver.as_mut() {
@@ -935,6 +833,20 @@ impl Turn<'_> {
             }
             s.layout.needs_flush = true;
             Ok(())
+        })
+    }
+    /// Replace what a native view reported: its natural size and its first baseline in points.
+    #[cfg(any(not(exact_core_product), exact_native))]
+    pub fn set_native_measurement(
+        &mut self,
+        id: SlotId,
+        size: Option<(f32, f32)>,
+        baseline: Option<f32>,
+    ) -> Result<(), CoreFault> {
+        self.set_intrinsic_size(id, size)?;
+        self.stage(|s| match s.layout_links.driver.as_mut() {
+            Some(driver) => driver.set_native_baseline(id, baseline),
+            None => Ok(()),
         })
     }
     /// Set or clear the other titles of a native button, `\n`-separated, on its caption.
@@ -1224,6 +1136,8 @@ impl Turn<'_> {
         id: SlotId,
         declaration: Option<u32>,
     ) -> Result<(), CoreFault> {
+        #[cfg(exact_dials)]
+        self.dial_paint(id, declaration)?;
         let layout = &mut self.session.layout;
         let Some(reads) = layout.named.as_deref().and_then(|held| held.paint.as_ref()) else {
             return Ok(());
@@ -1280,8 +1194,7 @@ impl Turn<'_> {
                 return Ok(InlineChanges::Clean);
             }
             let row = s.layout.edit(id, &mut s.scratch.journal)?;
-            let pixel =
-                |operand| matches!(operand, Some(StyleOperand::Value(StyleValue::Length(_))));
+            let pixel = |operand| matches!(operand, Some(StyleOperand::Value(v)) if v.is_pixels());
             let offset = run.is_some()
                 && matches!(
                     property,
@@ -1376,6 +1289,20 @@ impl Turn<'_> {
                 &mut s.layout_links.driver,
             )
         })
+    }
+    /// Show the design in `modes`, whose tokens are those of the modes in force unless the
+    /// design itself changed.
+    #[cfg(exact_theme_modes)]
+    pub fn set_modes(&mut self, modes: crate::layout_seam::Modes) -> Result<(), CoreFault> {
+        self.stage(|s| {
+            let journal = &mut s.scratch.journal;
+            s.layout
+                .set_modes(modes, journal, &mut s.layout_links.driver)
+        })
+    }
+    #[cfg(exact_theme_modes)]
+    pub fn modes(&self) -> &crate::layout_seam::Modes {
+        self.session.modes()
     }
     pub fn is_text(&self, id: SlotId) -> bool {
         self.session.layout.is_text_paragraph(id)

@@ -22,6 +22,8 @@ mod live;
 mod menus;
 #[path = "desktop/metadata.rs"]
 mod metadata;
+#[path = "desktop/moving_boxes.rs"]
+mod moving_boxes;
 
 #[path = "desktop/reader.rs"]
 mod reader;
@@ -140,7 +142,7 @@ fn seeded_mixed_package_cannot_launch() {
     assert_eq!(info.id, copy.id);
     assert_eq!(plan.encode(), restored.encode());
     let mut obsolete = bytes.clone();
-    let marker = b"gtk4-v15";
+    let marker = b"gtk4-v19";
     let at = obsolete
         .windows(marker.len())
         .position(|chunk| chunk == marker)
@@ -518,17 +520,23 @@ fn seeded_vector_catalogue_requires_bound_geometry_and_paint() {
     info.vectors.clear();
     assert!(decode(&encode(&info, &plan).unwrap()).is_err());
 
-    let bound = contract::compile(
-        r#"component App:
-  state label = "Food"
-  view:
-    svg width=30 height=30 aria-label=label:
-      circle cx=15 cy=15 r=10
-"#,
-    )
-    .unwrap();
-    let error = describe(&root, &bound, false).unwrap_err();
-    assert!(error.contains("accessible name"), "{error}");
+    let ring = |circle: &str| {
+        let app = format!(
+            "component App:\n  state part = 25\n  view:\n    svg width=30 height=30 aria-label=`${{part}} percent`:\n      circle cx=15 cy=15 r=10 stroke=\"red\" {circle}\n"
+        );
+        contract::compile(&app).unwrap()
+    };
+    let bound = ring("pathLength=100 stroke-dasharray=`${part} 100`");
+    let mut info = describe(&root, &bound, false).unwrap();
+    decode(&encode(&info, &bound).unwrap()).unwrap();
+    // A runner without this reader keeps the installed release.
+    let drawing = info.vectors.values_mut().next().unwrap();
+    assert!(exact_vector::record::decode_runtime(drawing).is_err());
+    drawing.pop();
+    assert!(decode(&encode(&info, &bound).unwrap()).is_err());
+    let moving = ring("transition=\"r 1s\"");
+    let error = describe(&root, &moving, false).unwrap_err();
+    assert!(error.contains("transition"), "{error}");
 }
 
 #[test]
@@ -954,6 +962,15 @@ fn seeded_game_hud_edits_preserve_the_provider_contract() {
     let edited = edit("button press=say(\"fire\")",
         "button press=say(\"fire\"):\n            text \"Launch\"\n          button press=say(\"fire\")");
     describe(&root, &edited, true).unwrap();
+    let leave = source
+        .replacen("  view:", "  action leave:\n    close()\n  view:", 1)
+        .replacen(
+            "button press=say(\"fire\")",
+            "button press=leave:\n            text \"Leave\"\n          button press=say(\"fire\")",
+            1,
+        );
+    let refused = describe(&root, &contract::compile(&leave).unwrap(), true);
+    assert!(refused.unwrap_err().contains("Remove `close()`"));
     assert!(contract::compile(&source.replace(
         r#"postMessage(cmd, "world")"#,
         r#"postMessage(cmd, "other")"#

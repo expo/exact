@@ -46,7 +46,7 @@ impl CoreLayoutDriver {
                 continue;
             }
             #[cfg(exact_button_metrics)]
-            if leaf::button::has_custom_caption_style(&meta.style) {
+            if leaf::has_custom_caption_style(&meta.style) {
                 *custom_caption = true;
             }
             if matches!(meta.kind, LayoutKind::Text | LayoutKind::AbsentText) {
@@ -121,6 +121,7 @@ impl CoreLayoutDriver {
         if viewport.is_some() {
             meta.root_mut().viewport = viewport;
             if !self.roots.contains(&slot) {
+                self.top_layer.extend(parent.map(|_| slot));
                 self.roots.push(slot);
                 if self.txn_active {
                     self.undo.push(DriverUndo::RootAdded(slot));

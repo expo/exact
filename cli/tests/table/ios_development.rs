@@ -57,7 +57,11 @@ fn ios_warns_about_the_styles_its_development_app_refuses() {
         .iter()
         .filter(|f| f.message.contains("The iOS development app cannot present"))
         .map(|f| {
-            assert!(f.message.contains("build simulator --app"), "{}", f.message);
+            assert!(
+                f.message.contains("On a Mac with an Exact checkout"),
+                "{}",
+                f.message
+            );
             let range = f.range.as_ref().unwrap();
             (f.id.as_str(), range.line, &app[range.start..range.end])
         })
@@ -69,6 +73,16 @@ fn ios_warns_about_the_styles_its_development_app_refuses() {
             ("check.warning", 5, b"text-wrap-style".as_slice()),
         ]
     );
+    // A build with a host pack refuses them by the same lines.
+    let plan = run("exact build ios --plan", &[("app.contract", app)]).0;
+    let refused = plan.result["native_reasons"].to_string();
+    for part in [
+        "app.contract:3:12: The prebuilt iOS host cannot present `overflow-wrap` here.",
+        "on the outermost `text` of the paragraph",
+        "app.contract:5:29: The prebuilt iOS host cannot present `text-wrap-style` here.",
+    ] {
+        assert!(refused.contains(part), "{refused}");
+    }
     let out = run("exact check ios --strict", &[("app.contract", app)]).0;
     assert_eq!(
         (out.exit_code, out.findings.len()),
@@ -89,6 +103,13 @@ fn phone_checks_compile_app_ts_for_named_sources() {
     assert!(preview.findings.is_empty(), "{:?}", preview.findings);
     let good =
         b"const rows = [\"a\", \"b\"];\nexport function pick(n: number) { return rows.at(n)!; }\n";
+    let saves = b"import { fetch } from 'exact:http';
+export const grants = `net.fetch https://a.test
+fs.write app:/data`;
+export function pick(_: number) {
+    return String(fetch('https://a.test', { exactBodyTo: 'app:/data/a' }).status);
+}
+";
     for cmd in ["exact check ios", "exact check android"] {
         let refused = check(cmd, bad);
         if exact_js_ts_build::Tools::resolve().is_err() {
@@ -104,12 +125,51 @@ fn phone_checks_compile_app_ts_for_named_sources() {
             error.message.contains("contract-ts-admission") && error.message.contains("app.ts:2:"),
             "{cmd}: {error:?}"
         );
-        let admitted = check(cmd, good);
-        assert_eq!(admitted.exit_code, 0, "{cmd}: {:?}", admitted.findings);
-        assert!(
-            admitted.findings.is_empty(),
-            "{cmd}: {:?}",
-            admitted.findings
-        );
+        for source in [&good[..], &saves[..]] {
+            let admitted = check(cmd, source);
+            assert_eq!(admitted.exit_code, 0, "{cmd}: {:?}", admitted.findings);
+            assert!(
+                admitted.findings.is_empty(),
+                "{cmd}: {:?}",
+                admitted.findings
+            );
+        }
+    }
+}
+
+#[test]
+fn the_ios_build_and_check_warn_once_about_an_unrecognized_arrangement() {
+    let app = br#"routes nav:
+  home "/"
+component App:
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          column hatch="arranged-panes" data-pane-layout="overaly" flex=1:
+            scroll flex=1:
+              text "Transcript"
+            scroll flex=1:
+              text "Player"
+"#;
+    let manifest = br#"{"app":{"id":"org.example.panes","name":"Panes"},"host":{"ios":{}},"hatches":{"arranged-panes":["ios"]},"data":["pane-layout"]}"#;
+    let files: &[(&str, &[u8])] = &[("app.json", manifest), ("app.contract", app)];
+    for command in [
+        "exact check ios",
+        "exact build ios --plan",
+        "exact build ios --release --plan",
+    ] {
+        let (out, _scratch) = run(command, files);
+        let panes: Vec<_> = out
+            .findings
+            .iter()
+            .filter(|d| d.actual.as_deref() == Some("[analyze-arranged-panes]"))
+            .collect();
+        let [warning] = panes.as_slice() else {
+            panic!("{command}: {:?}", out.findings)
+        };
+        assert_eq!(warning.severity, exact_diag::Severity::Warning);
+        assert!(warning.message.contains("Did you mean `overlay`?"));
+        assert_eq!(warning.range.as_ref().unwrap().line, 8);
     }
 }

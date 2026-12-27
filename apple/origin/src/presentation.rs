@@ -329,8 +329,12 @@ impl Presentation {
         engine.forget_turns(engine.next_turn_index());
     }
 
+    fn shown(&mut self) -> Result<&mut ViewEngine, String> {
+        Ok(&mut self.started.engine.0)
+    }
+
     fn call<T>(&mut self, f: impl FnOnce(&mut ViewEngine) -> Result<T, String>) -> Option<T> {
-        let result = f(&mut self.started.engine.0);
+        let result = self.shown().and_then(f);
         self.post_released();
         self.remember(result)
     }
@@ -351,6 +355,8 @@ macro_rules! entry {
 }
 
 include!("../../src/origin_view.rs");
+
+measured_entries!("exact_origin_view_");
 
 entry!(exact_origin_view_open(s, url: *const u8, len: usize) -> bool {
     s.call(|engine| super::clock::open_location(engine, &location(url, len)?)).is_some()
@@ -456,6 +462,12 @@ entry!(exact_origin_view_acknowledge(s, ack: *const Acknowledgement) -> bool {
 
 entry!(exact_origin_view_refuse(s, ack: *const Acknowledgement) -> bool {
     s.verdict("refuse the revision in flight", |engine| engine.refuse(*ack), &[Verdict::Accepted])
+});
+
+#[cfg(any(exact_range_frames, not(exact_core_product)))]
+entry!(exact_origin_view_read_ranges(s, host: *mut c_void, read: exact_apple_session::ReadRange, release: unsafe extern "C" fn(*mut c_void)) -> () {
+    let reader = exact_apple_session::range_reader(host, read, release);
+    s.started.engine.0.read_ranges(reader);
 });
 
 entry!(exact_origin_view_scroll_quiet(s, node: u32, min: *mut f64, max: *mut f64) -> bool {

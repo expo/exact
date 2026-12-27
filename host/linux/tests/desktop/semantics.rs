@@ -69,6 +69,36 @@ fn seeded_desktop_roles_keep_unpainted_parents_and_hidden_ancestors() {
     assert_eq!(find("Stop").state & mask, 0);
 }
 
+#[test]
+fn a_description_pair_in_a_grouped_list_is_one_stop() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    list listStyle="inset-grouped":
+      section:
+        dl:
+          dt:
+            text "Meaning"
+          dd:
+            text "Cat"
+"#,
+    )
+    .unwrap();
+    let host = Host::boot(plan, "/", (), (), (360, 380)).unwrap();
+    let controls = replies(host, [Action::End]).remove(0).controls;
+    let shown = controls.iter().filter(|c| !c.hidden && !c.name.is_empty());
+    let read: Vec<_> = shown
+        .map(|c| (native::structure(c.role), c.name.as_str()))
+        .collect();
+    assert_eq!(read, [(Some(Ar::Group), "Meaning, Cat")]);
+    for text in ["Meaning", "Cat"] {
+        assert!(
+            controls.iter().any(|c| c.title == text && c.hidden),
+            "{text}"
+        );
+    }
+}
+
 pub(super) fn mount(c: &Control) -> Native {
     mount_with(&Default::default(), c)
 }
@@ -86,6 +116,19 @@ fn mount_with(cache: &native::Mounts, c: &Control) -> Native {
     .unwrap();
     native.apply(c, 0, &mut Default::default());
     native
+}
+
+/// Waits for a frame with the keyboard focus. Wayland can map a window before it gives it the focus.
+pub(super) fn wait_for_focus(window: &Window) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    composition::wait_for_editor_frame(window);
+    while !window.is_active() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "window did not activate"
+        );
+        composition::wait_for_editor_frame(window);
+    }
 }
 
 #[gtk4::test]
@@ -204,6 +247,7 @@ fn seeded_scroll_content_follows_the_document_allocation() {
         port.apply(&Port {
             extent: (width, height),
             hide_bars: true,
+            leftward: false,
             joins_press: false,
             quiet: None,
             rows: None,
@@ -233,6 +277,7 @@ fn seeded_keyboard_focus_clears_pinned_controls_without_pulling_pointer_focus() 
     scroll.apply(&Port {
         extent: (320, 640),
         hide_bars: true,
+        leftward: false,
         joins_press: true,
         quiet: None,
         program: None,
@@ -268,15 +313,7 @@ fn seeded_keyboard_focus_clears_pinned_controls_without_pulling_pointer_focus() 
         .build();
     let _editors = native::Editors::watch(&window, tx);
     window.present();
-    // Wayland can map the window before granting keyboard focus.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while !window.is_active() {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "window did not activate"
-        );
-        composition::wait_for_editor_frame(&window);
-    }
+    wait_for_focus(&window);
     let axis = scroll.window.vadjustment();
     let settle = || {
         while glib::MainContext::default().iteration(false) {}
@@ -1063,7 +1100,7 @@ fn seeded_pressable_owns_its_face_and_keyboard_focus() {
     }
 }
 
-fn button_window(input: Sender<Action>) -> WindowState {
+pub(super) fn button_window(input: Sender<Action>) -> WindowState {
     let root = gtk4::Overlay::new();
     let window = Window::builder().child(&root).build();
     let fixed = Fixed::new();
@@ -1080,6 +1117,7 @@ fn button_window(input: Sender<Action>) -> WindowState {
         #[cfg(feature = "tray")]
         tray: None,
         gesture: None,
+        motion: None,
         reorder: None,
         receipt: Rc::default(),
         name: String::new(),

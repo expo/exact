@@ -121,8 +121,12 @@ pub(crate) fn node_styles(
             declaration(node.style, id, plan)
         };
         let mut declaration = match declaration {
-            Ok(css) if id == StyleId::Display => census.frame_sizing.display(site as usize, css),
+            Ok(css) if id == StyleId::Display => {
+                let css = census.frame_sizing.display(site as usize, css);
+                crate::native_caption::place(plan, site as usize, id, css)
+            }
             Ok(css) => {
+                let css = crate::native_caption::place(plan, site as usize, id, css);
                 let gutter =
                     gutter_side(id) && plan.facts.replies.handle_sites.contains(&(site as usize));
                 element_spacing(tag, id, css, gutter)
@@ -205,6 +209,11 @@ impl super::Page {
         };
         let dialog = dialog(plan, site);
         self.dialog_display |= dialog && display(true);
+        if dialog && props::literal(plan, site, AccessibilityRole).as_deref() == Some("alertdialog")
+        {
+            let rules = include_str!("alert.css").lines().skip(1).collect();
+            plan.facts.part_rules.borrow_mut().insert(rules);
+        }
         if !props::has_prop(plan, site, Popover) {
             return;
         }
@@ -526,11 +535,12 @@ pub(crate) const fn disposition(id: StyleId) -> Disposition {
         S::PositionTryFallbacks => Print(Text),
         S::Transition | S::Animation => Print(Text),
         S::ExitAnimation | S::LayoutTransition => RemovalOrLayout,
-        S::DragTimeline | S::TranslateVelocity => Behaviour(MOTION),
+        S::DragTimeline => Print(Text),
+        S::TranslateVelocity => Behaviour(MOTION),
         S::PressScale | S::PressOpacity | S::PressOpacityTo | S::PressBackgroundColor | S::PressColor | S::PressCursor => Behaviour(PRESS),
         S::PressHaptic => Print(Keyword),
         S::HoverEffect | S::ScrollEdgeEffect | S::ScrollEdgeEffectHidden | S::SmartInvert | S::ContentTransition | S::GlassTint | S::TintAdjustment
-        | S::ControlSize | S::ControlCornerStyle | S::SymbolRendering | S::SymbolPalette | S::SymbolValue
+        | S::ControlSize | S::ControlCornerStyle | S::SymbolRendering | S::SymbolPalette | S::SymbolVariant | S::AllowsTightening | S::SymbolValue
         | S::SymbolEffect | S::Mode | S::SafeArea => Behaviour(NATIVE),
         S::HitSlopTop | S::HitSlopRight | S::HitSlopBottom | S::HitSlopLeft => Behaviour("a button's symmetric hit target extends through its ::before box"),
         S::Fill | S::Stroke | S::StopColor | S::FloodColor | S::LightingColor
@@ -560,7 +570,7 @@ pub(crate) const fn disposition(id: StyleId) -> Disposition {
         | S::TextTransform | S::BackgroundClip | S::BackfaceVisibility | S::BackgroundAttachment
         | S::Cursor | S::Resize | S::UserSelect | S::ColumnFill | S::ColumnRuleStyle | S::BreakBefore
         | S::BreakAfter | S::BreakInside | S::DynamicRangeLimit | S::TextBoxTrim | S::TextBoxEdge
-        | S::OutlineStyle | S::WritingMode | S::TextWrapStyle | S::FontOpticalSizing
+        | S::OutlineStyle | S::WritingMode | S::FontVariantCaps | S::TextWrapStyle | S::FontOpticalSizing
         | S::ScrollTimelineAxis | S::ViewTimelineAxis | S::ScrollSnapStop | S::ImageRendering => Print(Keyword),
         S::WrapFlow => Behaviour("absolute exclusions need layout integration; Chrome does not implement wrap-flow"),
         S::Fit => Print(Text),
@@ -597,6 +607,7 @@ const fn printed() -> usize {
 pub(crate) const fn css_name(id: StyleId) -> &'static str {
     match id {
         StyleId::PressHaptic => return "--exact-press-haptic",
+        StyleId::DragTimeline => return "--exact-drag",
         StyleId::PlaceholderColor => return "--exact-placeholder",
         StyleId::FontSmoothing => return "-webkit-font-smoothing",
         StyleId::TintColor => return "color",
@@ -647,6 +658,13 @@ pub(crate) const STYLES: [(StyleId, &str, Printer); printed()] = {
 };
 
 pub(crate) fn unsupported(id: StyleId) -> String {
+    if matches!(id, StyleId::AllowsTightening | StyleId::SymbolVariant) {
+        for (name, _, target) in STYLE_NAMES {
+            if matches!(target, AttrTarget::Styles([row]) if *row == id) {
+                return format!("Remove {name} on the web. Only iOS and macOS support it.");
+            }
+        }
+    }
     format!("The web publisher cannot emit the {} style", id.name())
 }
 
@@ -717,6 +735,7 @@ pub(crate) fn own_declaration(
         return Ok(format!("display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden;-webkit-line-clamp:{text};"));
     }
     let mut css = format!("{}:{text};", css_name(id));
+    crate::motion::drags::declare(&plan.facts.motion.drags, style, id, &mut css);
     if id == StyleId::PositionArea && crate::css_sheet::named_positions(plan) {
         css.push_str(&format!("--exact-area:{text};"));
     }
@@ -873,6 +892,7 @@ pub(crate) fn value(
             v.css()
         }
         (Printer::Text, RowValue::AnimationRange(v)) => v.css(),
+        (Printer::Text, RowValue::DragTimeline(v)) => v.css(),
         (Printer::Text, RowValue::TimelineScope(v)) => v.css(),
         (Printer::Text, RowValue::TimelineName(v)) => v.css(),
         (Printer::Text, RowValue::ViewTimelineInset(v)) => v.css(),

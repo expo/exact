@@ -34,13 +34,15 @@ pub(super) struct Control {
     #[cfg(feature = "commands")]
     pub files: Option<exact_core_engine::forms::FileInput>,
     #[cfg(feature = "commands")]
-    pub form: Option<Box<exact_core_engine::forms::FormState>>,
+    pub form: Option<Box<forms::Form>>,
     #[cfg(feature = "commands")]
     pub choices: Option<std::sync::Arc<exact_core_engine::forms::Choices>>,
     #[cfg(feature = "transfers")]
     pub transfer: Option<Box<drag::Site>>,
     #[cfg(feature = "reader")]
     pub document: Option<Box<reader::Packet>>,
+    #[cfg(feature = "surfaces")]
+    pub drawn: Option<Box<surface::Packet>>,
     #[cfg(feature = "showcase")]
     pub region: Option<Box<regions::Packet>>,
     pub port: Option<Port>,
@@ -63,6 +65,12 @@ pub(super) struct Control {
     /// The text of the elements in `aria-describedby`.
     pub description: String,
     pub meta: exact_core_engine::TerminalNodeMeta,
+    pub motion: Option<Box<motion::Motion>>,
+    pub hover: Option<Box<native::hover::Hover>>,
+    /// What moves inside can leave this box without being cut off.
+    pub spills: bool,
+    /// Its opacity is below 1 or can change, so its widget draws it and its contents as one.
+    pub fades: bool,
     pub menu: Option<Box<layers::Command>>,
     #[cfg(all(feature = "commands", feature = "origin"))]
     pub link: Option<std::sync::Arc<origin::links::Link>>,
@@ -83,6 +91,7 @@ pub(super) struct Control {
     pub modal: bool,
     pub font: Option<f32>,
     pub ink: Option<u32>,
+    pub language: exact_schema::Language,
     pub style: Option<exact_scene::TextStyle>,
 }
 
@@ -131,10 +140,20 @@ pub(super) struct Frame {
     /// Such a frame carries nothing else.
     #[cfg(feature = "tray")]
     pub asked: Option<tray::Ask>,
+    /// An action called `close()`. Such a frame carries nothing else.
+    pub closes: bool,
+    /// The app asked for the full screen, or for its window back. Such a frame carries
+    /// nothing else.
+    pub fill: Option<bool>,
     #[cfg(feature = "reader")]
     pub asks: Vec<(u32, crate::host::asks::Ask)>,
+    /// Such a frame carries nothing else.
+    #[cfg(feature = "surfaces")]
+    pub drawn: Vec<surface::Pass>,
     pub title: Option<String>,
     pub url: String,
+    /// The visits of the page and of the dialog over it.
+    pub visits: [u64; 2],
     pub live: Vec<(Target, bool, String)>,
     // None retains the presented ground. One native-endian RGB24 word fills the viewport.
     pub background: Option<Background>,
@@ -179,6 +198,8 @@ pub(super) struct Channels {
     /// The presenter draws every box, so the ground stays one colour.
     pub whole: bool,
     pub drain_on_close: bool,
+    #[cfg(feature = "event-streams")]
+    pub streams: String,
     pub settings: Option<settings::Store>,
     pub system: appearance::System,
     pub entry: LaunchUrl,
@@ -212,6 +233,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         scale: _,
         whole,
         drain_on_close,
+        #[cfg(feature = "event-streams")]
+            streams: _,
         settings,
         entry: _,
         mut system,
@@ -229,6 +252,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
     let ticket = windows::Ticket::for_port(port.as_ref());
     let drain_on_close = drain_on_close || settings.is_some();
     let read_only = settings.is_some_and(|s| !s.writable());
+    let mut fills = false;
     let mut live = LiveRegions::default();
     #[cfg_attr(not(feature = "reader"), allow(unused_mut))]
     let mut images = images.into();
@@ -266,6 +290,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         let mut queued = std::collections::VecDeque::new();
         #[cfg(feature = "reader")]
         let mut asks = Vec::new();
+        #[cfg(feature = "surfaces")]
+        let mut drawn = surface::Told::default();
         let mut hold = None;
         let mut edit = 0;
         let mut previous = None;
@@ -319,6 +345,19 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     ..Default::default()
                 }));
             }
+            if host.take_close() {
+                let _ = frames.unbounded_send(Ok(Frame {
+                    closes: true,
+                    ..Default::default()
+                }));
+            }
+            host.follow_screen(fills)?;
+            if let fill @ Some(_) = host.take_screen() {
+                let _ = frames.unbounded_send(Ok(Frame {
+                    fill,
+                    ..Default::default()
+                }));
+            }
             #[cfg(feature = "account")]
             {
                 let current = host.screen();
@@ -355,6 +394,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     match account::wait(&events, &frames, host, clock()) {
                         Action::End => break,
                         Action::Appearance(current) => system = current,
+                        Action::Screen(full) => fills = full,
                         Action::Image(url, serial, image) => cache.finish(url, serial, image),
                         action @ (Action::Size(..) | Action::Retry(_)) => host.input(action)?,
                         _ => host.settle()?,
@@ -393,6 +433,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             let ground = if can_stage {
                 changed |= palette != displayed;
                 host.appearance(palette.dark, palette.system_accent)?;
+                host.reduce_motion(system.reduced)?;
                 host.picture(clock())?
             } else {
                 None
@@ -454,7 +495,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 let scene = surface.view.snapshot;
                 let (rows, vectors) = surface
                     .media
-                    .map(|(r, v)| (r.as_slice(), v.as_slice()))
+                    .map(|m| (m.images.as_slice(), m.drawings.as_slice()))
                     .unwrap_or_default();
                 // One item stands for the app, whatever its number of windows.
                 #[cfg(all(feature = "tray", feature = "commands"))]
@@ -551,6 +592,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 receipt.id += 1;
                 *serial = receipt.id;
                 receipt.hold = hold.take();
+                #[cfg(feature = "surfaces")]
+                drawn.stage(&controls);
                 let (background, next) = next_ground(&shown, &staged.frame, &surface, fills);
                 let frame = Frame {
                     #[cfg(feature = "origin")]
@@ -566,6 +609,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     status,
                     #[cfg(feature = "tray")]
                     asked: None,
+                    closes: false,
+                    fill: None,
                     #[cfg(feature = "account")]
                     screen: screen.clone(),
                     #[cfg(feature = "commands")]
@@ -576,9 +621,12 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     },
                     #[cfg(feature = "reader")]
                     asks: std::mem::take(&mut asks),
+                    #[cfg(feature = "surfaces")]
+                    drawn: Vec::new(),
                     parts,
                     folded: disclosure::folded(scene),
                     url: surface.engine.url(),
+                    visits: [visits.page, active],
                     title: if read_only {
                         Some("Settings won’t be saved in this window".into())
                     } else {
@@ -606,6 +654,12 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
                 host.hold();
                 pending = Some((staged, sizes, outcomes, palette, next));
+            }
+            #[cfg(feature = "surfaces")]
+            if let Some(frame) = drawn.turn(host) {
+                if frames.unbounded_send(Ok(frame)).is_err() {
+                    return Ok(());
+                }
             }
             let ready = if draining || flushing || pending.is_none() {
                 queued.pop_front()
@@ -683,6 +737,11 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     host.input(action)?;
                     continue;
                 }
+                #[cfg(feature = "surfaces")]
+                Action::Drawn(_) => {
+                    host.input(action)?;
+                    continue;
+                }
                 #[cfg(feature = "notifications")]
                 Action::Reminder(_) => {
                     host.input(action)?;
@@ -726,6 +785,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
                 Action::Appearance(current) => {
                     system = current;
+                    continue;
+                }
+                Action::Screen(full) => {
+                    fills = full;
                     continue;
                 }
                 Action::Presented(id) => {
@@ -910,6 +973,14 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     changed |= !matches!(edit, Adjust { commit: false, .. });
                 }
                 #[cfg(feature = "commands")]
+                Action::Contact(t, contact)
+                    if shown(*t) == Some(Kind::Range)
+                        // A press also ends on a slider that is disabled or covered by now.
+                        || contact.edge != exact_engine_api::ContactEdge::Down
+                            && surface.view.snapshot.item(t.node).is_some_and(|i| {
+                                i.node.generation == t.generation
+                            }) => {}
+                #[cfg(feature = "commands")]
                 Action::Pick(t, picker, text) => {
                     changed = true;
                     if shown(*t) != Some(picker.kind)
@@ -931,10 +1002,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     changed = true;
                     continue;
                 }
-                Action::Editor(t, _, true) | Action::Submit(t, _)
+                Action::Editor(t, _, true, _) | Action::Submit(t, _)
                     if shown(*t) == Some(Kind::Field) => {}
                 #[cfg(feature = "origin")]
-                Action::Editor(t, n, false) if shown(*t) == Some(Kind::Field) => {
+                Action::Editor(t, n, false, _) if shown(*t) == Some(Kind::Field) => {
                     if let Some(value) = host.take_change(*t, *n) {
                         // A change can retire the field. Check the blur against its result.
                         host.input(Action::Change(*t, value))?;
@@ -942,7 +1013,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                         continue;
                     }
                 }
-                Action::Editor(t, _, false) if live(*t) => {}
+                Action::Editor(t, _, false, _) if live(*t) => {}
                 Action::Edit(t, n, _) if t.visit == active || t.visit == visits.page => {
                     // A field may have become disabled or covered since GTK sent the edit.
                     edit = *n;

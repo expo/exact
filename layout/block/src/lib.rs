@@ -361,7 +361,6 @@ pub(crate) struct MeasuredBlockFrame {
     overflow: LayoutRect,
     #[cfg(debug_assertions)]
     unused_overflow_folds: u32,
-    pub(crate) measured: bool,
     pub(crate) independent: bool,
     /// Records translated by content alignment, counted where each moves.
     #[cfg(debug_assertions)]
@@ -466,7 +465,6 @@ impl MeasuredBlockFrame {
             QuestionKind::Layout(s) => (QuestionTag::Layout, *s),
             QuestionKind::Measure(s) => (QuestionTag::Measure, *s),
         };
-        frame.measured = true;
         frame
     }
     /// The part of the place rule this development frame's paragraphs leave
@@ -571,12 +569,34 @@ impl MeasuredBlockFrame {
             basis[1] = self.metrics.cell_height(parent, calc);
         }
         if orthogonal {
-            // CSS Writing Modes §7.3.1. Only calculations needing a definite
-            // inline basis use the fallback. Auto sizing still fits content.
-            if let (None, Available::Definite(limit)) = (basis[1], self.space.available[1]) {
-                let cap = self.metrics.clamp(1, U::MAX) - self.metrics.edges[1];
-                basis[1] = Some(limit.min(cap));
+            // CSS Writing Modes 4 §7.3.1. A definite height is the room for the lines, else a
+            // maximum. It holds also while the block is measured without its bounds. Browsers
+            // take no percentage as a bound here.
+            let mut bound = None;
+            if basis[1].is_none() {
+                let mut space = self.space;
+                space.percent_basis = [None; 2];
+                let edges = self.metrics.edges[1];
+                if let Ok([min, max]) = space.border_limits(parent, 1, edges, calc) {
+                    bound = (max != U::MAX).then(|| (max.max(min) - edges).max(Z));
+                }
+                if let Some(bound) = bound {
+                    available[1] = Available::Definite(bound);
+                }
             }
+            if let (Available::Definite(room), Ok(m)) =
+                (available[1], block_margins(child, basis[0], calc))
+            {
+                let m = logical::LogicalMargins::from_physical(parent.writing, m);
+                available[1] = Available::Definite((room - m.block_start - m.block_end).max(Z));
+            }
+            // Only calculations needing a definite inline basis use the root's offer.
+            // Auto sizing still fits content.
+            let offer = match self.space.orthogonal_fallback() {
+                Available::Definite(limit) => Some(limit.min(bound.unwrap_or(limit))),
+                _ => bound,
+            };
+            basis[1] = basis[1].or(offer);
             basis.swap(0, 1);
             available.swap(0, 1);
         } else if solver(child) == Solver::Block
@@ -584,7 +604,7 @@ impl MeasuredBlockFrame {
         {
             // Parallel blocks pass the root offer through independently of
             // the local percentage basis, even through fixed-height ancestors.
-            available[1] = self.space.available[1];
+            available[1] = self.space.orthogonal_fallback();
         }
         let mut space = ConstraintSpace {
             available,
@@ -602,7 +622,7 @@ impl MeasuredBlockFrame {
             && parent.writing.mode == WritingMode::HorizontalTb
             && parent.display == Display::Block
             && parent.position == Position::Static
-            && parent.size[1] == LengthValue::Auto
+            && parent.size[1].is_auto()
             && basis[1].is_none()
         {
             space.percent_basis[1] = self.space.percent_basis[1];
@@ -818,7 +838,7 @@ impl MeasuredBlockFrame {
             && !column_content
             && children_len > 0
             && (resume::container(&self.metrics, s, &self.space, self.separate)
-                || resume::scroll_container(ctx, &self.metrics, s, &self.space));
+                || resume::scroll_container(ctx.tree, ctx.node, &self.metrics, s, &self.space));
         #[cfg(debug_assertions)]
         let can_independent = can_independent && self.omitted.is_none();
         if self.extras.as_deref().is_some_and(|e| e.resume.is_some()) {
@@ -845,7 +865,7 @@ impl MeasuredBlockFrame {
             && matches!(self.kind, QuestionTag::Measure)
             && matches!(self.space.available[0], Available::Definite(_))
             && self.space.exclusions.is_none()
-            && s.size[0] == LengthValue::Auto
+            && s.size[0].is_auto()
             && self.space.fixed[0].is_none()
             && s.aspect_ratio.is_none()
         {

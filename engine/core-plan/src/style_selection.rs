@@ -321,7 +321,12 @@ pub fn selectable_text<const SELECT: u32>(p: &Plan, id: NodesId, host: Admission
         let node = p.node(id);
         node.node_type == NodeType::Text as u8
             && requests_text_selection(p, &node)
-            && paragraph_handlers(p, &node, host == AdmissionHost::AppKit && PARAGRAPH_MENUS)
+            && paragraph_handlers(
+                p,
+                &node,
+                host == AdmissionHost::AndroidCanvas
+                    || host == AdmissionHost::AppKit && PARAGRAPH_MENUS,
+            )
             && !(host == AdmissionHost::UIKit && labels_runs(p, id))
     }
 }
@@ -460,32 +465,6 @@ pub fn grid_track_count<const CHOICES: bool>(
     templates.try_fold(first, |count, (_, word)| Some(count.min(tracks(word)?)))
 }
 
-pub(super) fn centered_caption<'a>(
-    p: &Plan,
-    button: usize,
-    text: usize,
-    literal: impl Fn(exact_plan::BindingsId) -> Option<&'a crate::translate::Binding>,
-) -> bool {
-    use crate::translate::Binding;
-    use exact_core::style_ir::{StylePropId as P, StyleValue as V};
-
-    let caption = p.node(NodesId(text as u32));
-    caption.parent == Some(NodesId(button as u32))
-        && caption.node_type == NodeType::Text as u8
-        && caption
-            .bindings
-            .iter()
-            .filter(|&id| p.binding(id).is_style(StyleId::TextAlign))
-            .last()
-            .is_some_and(|id| {
-                p.binding(id).written
-                    && matches!(
-                        literal(id),
-                        Some(Binding::Style(P::TEXT_ALIGN, V::Keyword(2)))
-                    )
-            })
-}
-
 pub fn position_choices(p: &Plan) -> u32 {
     let bound = p
         .bindings
@@ -571,21 +550,22 @@ pub fn measures_typography(plan: &Plan) -> bool {
 
 pub fn typography_style(b: &BindingsRow) -> bool {
     use StyleId::*;
-    matches!(
-        b.style_id(),
-        Some(
-            LetterSpacing
-                | LineClamp
-                | WhiteSpace
-                | TextOverflow
-                | OverflowWrap
-                | Hyphens
-                | TextWrapStyle
-                | WritingMode
-                | TextBoxTrim
-                | TextBoxEdge
+    b.is_prop(PropId::Lang)
+        || matches!(
+            b.style_id(),
+            Some(
+                LetterSpacing
+                    | LineClamp
+                    | WhiteSpace
+                    | TextOverflow
+                    | OverflowWrap
+                    | Hyphens
+                    | TextWrapStyle
+                    | WritingMode
+                    | TextBoxTrim
+                    | TextBoxEdge
+            )
         )
-    )
 }
 
 pub(super) fn stacking_style(b: &BindingsRow) -> bool {

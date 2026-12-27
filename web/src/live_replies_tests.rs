@@ -102,3 +102,80 @@ component Tokens:
         );
     }
 }
+
+/// Only Markdown draws the box of a task, so a field with atoms alone does not listen for a press on it.
+#[test]
+fn a_plain_atom_field_links_no_task_box() {
+    for (markup, linked) in [(" markup=\"markdown\"", true), ("", false)] {
+        let (_temp, request) = crate::regressions_tests::fixture(&format!(
+            "atom mention prefix=\"@\"
+component Tokens:
+  state draft = \"\"
+  view:
+    textarea bind=draft atoms=\"mention\"{markup} aria-label=\"Draft\"
+"
+        ));
+        let result = crate::build(&request);
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        let page: String = std::fs::read_dir(&request.out)
+            .unwrap()
+            .map(|file| {
+                String::from_utf8_lossy(&std::fs::read(file.unwrap().path()).unwrap()).into_owned()
+            })
+            .collect();
+        assert!(page.contains("function styledEditor("));
+        assert_eq!(page.contains("function boxAt("), linked);
+        assert_eq!(page.contains("'mousedown'"), linked);
+    }
+}
+
+#[test]
+fn a_page_names_the_format_of_each_http_stream_and_of_no_socket() {
+    let app = tempfile::tempdir().unwrap();
+    let manifest = serde_json::json!({
+        "app": {"id": "dev.exact.mixed", "name": "Mixed"},
+        "grants": ["net.websocket wss://stream.example"],
+        "event_streams": {
+            "line": {"on_event": "record"},
+            "event": {"on_event": "record"},
+            "message": {"on_event": "record"}
+        }
+    });
+    std::fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+    let entry = app.path().join("app.contract");
+    let source = r#"source lines() -> string:
+  url "https://api.example/lines"
+  header "Accept" "application/x-ndjson"
+source events() -> string:
+  url "https://api.example/events"
+source book() -> string:
+  url "wss://stream.example/ws"
+component App:
+  state count = 0
+  resource line = lines() as shape string else empty()
+  resource event = events() as shape string else empty()
+  resource message = book() as shape string else empty()
+  action record:
+    count = count + 1
+  view:
+    text `${count} ${line} ${event} ${message}`
+"#;
+    std::fs::write(&entry, source).unwrap();
+    let (compiled, map) = contract::compile_path_mapped_with_omissions(&entry, false).unwrap();
+    let mut plan = Plan::new(&compiled);
+    plan.facts.replies = Replies::read(&manifest, &plan, &map, false).unwrap();
+    let js = stream_callbacks(&plan, &mut Census::default());
+    let fields: Vec<_> = js
+        .split("idle:")
+        .map(|row| row.rsplit(":{").next().unwrap())
+        .collect();
+    assert_eq!(
+        fields[..3],
+        [
+            "ndjson:true,media:\"application/x-ndjson\",",
+            "media:\"text/event-stream\",",
+            "socket:true,"
+        ],
+        "{js}"
+    );
+}

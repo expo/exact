@@ -80,6 +80,10 @@ impl HybridTools for MockTools {
         Ok((self.badge.clone(), self.tree.clone()))
     }
 
+    fn compiled_xml(&self, file: &str) -> Result<String> {
+        Err(format!("no test reads {file}"))
+    }
+
     fn needed(&self, entry_name: &str, _library: &[u8]) -> Result<String> {
         if entry_name.contains("surface") {
             Ok(self.surface_needed.clone())
@@ -196,7 +200,7 @@ fn hybrid_verify_accepts_plain_and_asset_backed_world_apks() {
         allow_cleartext: false,
     };
     let tools = MockTools::plain(&exp.package, false);
-    let verify = |descriptor, plan: &[u8]| {
+    let verify_as = |opts: &_, descriptor, plan: &[u8]| {
         let apk = build_zip(
             &[
                 ("AndroidManifest.xml", b"manifest", 0),
@@ -207,8 +211,20 @@ fn hybrid_verify_accepts_plain_and_asset_backed_world_apks() {
             ],
             true,
         );
-        verify_hybrid_with(&apk, &opts, &exp, &tools)
+        verify_hybrid_with(&apk, opts, &exp, &tools)
     };
+    let verify = |descriptor, plan: &[u8]| verify_as(&opts, descriptor, plan);
+    // Only a development host has features that its plan does not use.
+    let mut development = opts.clone();
+    development.all_features = true;
+    for (unused, name) in [
+        ("Lexact/android/HapticNative;", "HapticNative"),
+        ("Lexact/android/SceneOverflowIndex;", "SceneOverflowIndex"),
+    ] {
+        let refused = verify(unused, minimal_plan_bytes()).unwrap_err();
+        assert!(refused.contains(name), "{refused}");
+        verify_as(&development, unused, minimal_plan_bytes()).unwrap();
+    }
     let overflow = "Lexact/android/SceneOverflowIndex$Child;";
     assert!(verify(overflow, minimal_plan_bytes())
         .unwrap_err()
@@ -302,11 +318,11 @@ fn hybrid_verify_package_override_preserves_the_declared_world_and_minimum() {
     assert_eq!(exp_override.package, "com.custom.plant_demo");
     assert_eq!(exp_override.world, exp.world);
 
-    manifest["host"]["android"]["minSdkVersion"] = 33.into();
-    assert_eq!(resolve(&manifest, None).unwrap().min_sdk, 33);
-    for bad in [30, 34] {
-        manifest["host"]["android"]["minSdkVersion"] = bad.into();
-        assert!(resolve(&manifest, None).unwrap_err().contains("33"));
+    manifest["host"]["android"]["minSdkVersion"] = 29.into();
+    assert!(resolve(&manifest, None).unwrap_err().contains("30"));
+    for api in [30, 33, 34] {
+        manifest["host"]["android"]["minSdkVersion"] = api.into();
+        assert_eq!(resolve(&manifest, None).unwrap().min_sdk, api);
     }
     manifest["host"]["android"]["minSdkVersion"] = 30.into();
     manifest.as_object_mut().unwrap().remove("worlds");
@@ -812,5 +828,8 @@ fn hybrid_entry_diagnostics() {
 
 #[path = "hybrid_verify/bundled_tests.rs"]
 mod bundled_tests;
+#[path = "hybrid_verify/rtl_tests.rs"]
+mod rtl_tests;
+
 #[path = "hybrid_verify/playback_tests.rs"]
 mod playback_tests;

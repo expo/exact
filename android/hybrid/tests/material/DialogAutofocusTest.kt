@@ -1,15 +1,34 @@
 package exact.android
 
+import android.app.AlertDialog
+import android.content.DialogInterface
+import android.graphics.Insets
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
+import android.os.CancellationSignal
+import android.os.IBinder
 import android.os.Looper
+import android.view.MotionEvent
 import android.view.View
+import android.view.WindowInsets
+import android.view.WindowInsetsAnimationControlListener
+import android.view.WindowInsetsAnimationController
+import android.view.animation.Interpolator
+import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import exact.android.images.ImageStore
+import java.lang.reflect.Proxy
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.time.Duration
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -17,9 +36,60 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.annotation.RealObject
 import org.robolectric.shadow.api.Shadow
+import org.robolectric.shadows.ShadowChoreographer
+import org.robolectric.shadows.ShadowInputMethodManager
 import org.robolectric.shadows.ShadowViewRootImpl
 import org.robolectric.util.ReflectionHelpers
+import org.robolectric.util.ReflectionHelpers.ClassParameter
+
+/** Android closes the keyboard only for a window that is still there. */
+@Implements(InputMethodManager::class)
+class WindowKeyboard : ShadowInputMethodManager() {
+    @Implementation override fun hideSoftInputFromWindow(token: IBinder?, flags: Int): Boolean =
+        token != null && super.hideSoftInputFromWindow(token, flags)
+}
+
+/** A window whose keyboard the test shows, and moves in place of the system. */
+@Implements(className = "android.view.ViewRootImpl", isInAndroidSdk = false)
+class KeyboardWindow : ShadowViewRootImpl() {
+    @RealObject private lateinit var window: Any
+
+    @Implementation fun getWindowInsets(force: Boolean): WindowInsets? = insets ?: Shadow.directlyOn(
+        window, "android.view.ViewRootImpl", "getWindowInsets", ClassParameter.from(Boolean::class.javaPrimitiveType, force),
+    )
+
+    companion object {
+        var insets: WindowInsets? = null
+
+        fun show(keyboard: Int) = WindowInsets.Builder().apply {
+            if (Build.VERSION.SDK_INT < 30) {
+                @Suppress("DEPRECATION")
+                setSystemWindowInsets(Insets.of(0, 24, 0, maxOf(48, keyboard))).setStableInsets(Insets.of(0, 24, 0, 48))
+            } else {
+                setInsets(WindowInsets.Type.statusBars(), Insets.of(0, 24, 0, 0))
+                setInsets(WindowInsets.Type.navigationBars(), Insets.of(0, 0, 0, 48))
+                setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, keyboard))
+                setVisible(WindowInsets.Type.ime(), keyboard > 0)
+            }
+        }.build().also { insets = it }
+    }
+}
+
+/** Hands a request to move the keyboard to the test. */
+@Implements(className = "android.view.InsetsController", isInAndroidSdk = false, minSdk = 30)
+class KeyboardControl {
+    @Implementation fun controlWindowInsetsAnimation(
+        types: Int, duration: Long, curve: Interpolator?, cancel: CancellationSignal?, listener: WindowInsetsAnimationControlListener,
+    ) = asked(listener)
+
+    companion object {
+        var asked: (WindowInsetsAnimationControlListener) -> Unit = {}
+    }
+}
 
 /** The fields of a dialog mount with the page. Their `autofocus` counts when the dialog opens. */
 @RunWith(RobolectricTestRunner::class)
@@ -36,14 +106,23 @@ class DialogAutofocusTest {
         activity, scene, measurer, images, vectors, theme,
         { _, _, _ -> }, { _, _ -> }, { _, _, _, _, _ -> }, {},
     )
+    /** How often the host asked the app to close a dialog. */
+    private val closes = AtomicInteger()
+    private val typed = mutableListOf<String>()
+    private val owner = OwnerGate("DialogAutofocusTest")
     private val dialogs = ExactDialogHost(
-        activity, scene, measurer, images, vectors, theme, OwnerGate("DialogAutofocusTest"),
-        handleProvider = { 0L }, nowMsProvider = { 0L }, onDrainOwner = {}, onPress = { _, _, _ -> },
+        activity, scene, measurer, images, vectors, theme, owner,
+        handleProvider = { closes.incrementAndGet(); 0L }, nowMsProvider = { 0L }, onDrainOwner = {}, onPress = { _, _, _ -> },
         onScrollReport = { _, _, _ -> }, onGestureCommit = { _, _, _, _, _, _ -> },
         onCreateSheetFieldHost = { root, canvas, active ->
             ExactFieldHost(
                 activity, activity.packageName, root, scene, canvas, isSurfaceActive = active,
-                onDispatchText = { _, _, _, _, _, _ -> }, onDispatchEnd = { _, _, _, _, _, _ -> },
+                onDispatchText = { id, _, gen, text, _, settled ->
+                    typed += text
+                    scene.nodes.getValue(id).text = text.uppercase()
+                    settled(gen, true, false)
+                },
+                onDispatchEnd = { _, _, _, _, _, _ -> },
                 onDispatchFocus = { _, _, _, _ -> },
             )
         },
@@ -75,12 +154,13 @@ class DialogAutofocusTest {
             .setSoftInputVisibilityHandler { keyboard = it }
     }
 
-    private fun show(kind: Int, open: Int, dark: Boolean = false) {
+    private fun show(kind: Int, open: Int, dark: Boolean = false, closedby: Int = 2, action: String? = null, detents: String = "") {
         val tail = ByteBuffer.allocate(128).order(ByteOrder.LITTLE_ENDIAN)
         tail.putInt(ExactDialogHost.DIALOG_TAIL_MAGIC).putInt(1).putInt(10).putInt(1)
-        tail.put(kind.toByte()).put(1).put(2).put(open.toByte()).put(GRABBER_AUTO.toByte()).putInt(0)
-        repeat(3) { tail.putInt(0) }
-        tail.putInt(0)
+        tail.put(kind.toByte()).put(1).put(closedby.toByte()).put(open.toByte()).put(GRABBER_AUTO.toByte()).putInt(0)
+        for (words in listOf("", detents, "")) tail.putInt(words.length).put(words.toByteArray())
+        tail.putInt(if (action == null) 0 else 1)
+        if (action != null) tail.putInt(14).putInt(1).put(0).put(1).putInt(action.length).put(action.toByteArray()).putInt(0)
         if (open != 0) tail.putInt(1).putInt(10) else tail.putInt(0)
         tail.flip()
         dialogs.applyTail(tail)
@@ -95,6 +175,8 @@ class DialogAutofocusTest {
     private fun focused() = dialogs.topFields()?.focusedField()?.nodeId
 
     @After fun close() {
+        KeyboardControl.asked = {}
+        KeyboardWindow.insets = null
         show(1, open = 0)
         images.shutdown()
     }
@@ -119,6 +201,24 @@ class DialogAutofocusTest {
         }
     }
 
+    @Test @Config(shadows = [WindowKeyboard::class]) fun theKeyboardClosesWithTheDialog() {
+        for (kind in 0..1) {
+            show(kind, open = 1)
+            assertTrue("no keyboard", keyboard)
+            show(kind, open = 0)
+            assertFalse("the keyboard stays", keyboard)
+        }
+        show(0, open = 1, action = "Send")
+        // A button takes the focus off the field before the app closes the alert.
+        (dialogs.presented.getValue(10).dialog as AlertDialog).getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+        show(0, open = 0)
+        assertFalse("the keyboard stays", keyboard)
+        // The theme builds an open alert again, which keeps its keyboard.
+        show(0, open = 1)
+        show(0, open = 1, dark = true)
+        assertTrue("no keyboard", keyboard)
+    }
+
     @Test fun anAlertThatTheThemeBuildsAgainKeepsItsFocus() {
         show(0, open = 1)
         val first = dialogs.topFields()!!
@@ -126,6 +226,39 @@ class DialogAutofocusTest {
         show(0, open = 1, dark = true)
         assertNotSame(first, dialogs.topFields())
         assertEquals(13, focused())
+    }
+
+    /** The next scene can open another sheet, whose field then takes the focus. */
+    @Test fun aThemeChangeRepaintsASheetAndLeavesItsFieldsToTheNextScene() {
+        show(1, open = 1)
+        val request = arrayListOf(13)
+        scene.autofocusRequests = request
+        dialogs.onThemeChanged(true, syncingDialogs = false)
+        val sheet = dialogs.presented.getValue(10)
+        assertTrue(sheet.sheetCanvas!!.isDarkMode)
+        assertEquals(theme.sheetSurfaceArgb(true), (sheet.sheetCard!!.background as GradientDrawable).color!!.defaultColor)
+        assertSame(request, scene.autofocusRequests)
+        show(1, open = 1, dark = true)
+        assertNull(scene.autofocusRequests)
+    }
+
+    /** Its buttons are Android's own, so no canvas hears the press. */
+    @Test fun aButtonOfAnAlertEndsTheCompositionFirst() {
+        val node = scene.nodes.getValue(12)
+        node.flags = FLAG_EDITABLE or FLAG_FIELD_POLICY or FLAG_FIELD_INPUT or FLAG_FIELD_COMPUTED
+        show(0, open = 1, action = "Send")
+        val edit = dialogs.topFields()!!.bindings.getValue(12).view
+        val keyboard = edit.onCreateInputConnection(EditorInfo())!!
+        keyboard.setComposingText("yes", 1)
+        show(0, open = 1, action = "Send")
+        assertEquals("yes", edit.text.toString())
+        val before = closes.get()
+        val alert = dialogs.presented.getValue(10).dialog as AlertDialog
+        alert.getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+        assertEquals("YES", edit.text.toString())
+        assertEquals(listOf("yes"), typed)
+        CountDownLatch(1).run { owner.post(::countDown); await() }
+        assertEquals(1, closes.get() - before)
     }
 
     @Test fun accessibilityServicesReachTheFieldOfAnAlertWhileItIsInFront() {
@@ -136,6 +269,237 @@ class DialogAutofocusTest {
         assertFalse(field.createAccessibilityNodeInfo().isEditable)
         dialogs.onActivityActiveChanged(true)
         assertTrue(field.createAccessibilityNodeInfo().isEditable)
+    }
+
+    /** TalkBack passes a text by if a layout around it says that it takes a press. */
+    @Test fun aPressBesideASheetClosesItAndNoLayoutAroundItIsAButton() {
+        for (closedby in listOf(2, 1)) {
+            show(1, open = 1, closedby = closedby)
+            val field = dialogs.topFields()!!.bindings.getValue(12).view
+            val around = generateSequence(field.parent) { it.parent }.filterIsInstance<View>().toList()
+            for (layout in around) layout.createAccessibilityNodeInfo().let {
+                assertFalse("$layout", it.isClickable || it.isFocusable)
+            }
+            val before = closes.get()
+            for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                val touch = MotionEvent.obtain(0, 0, action, 1f, 1f, 0)
+                around.last().dispatchTouchEvent(touch)
+                touch.recycle()
+            }
+            CountDownLatch(1).run { owner.post(::countDown); await() }
+            assertEquals(if (closedby == 2) 1 else 0, closes.get() - before)
+            show(1, open = 0)
+        }
+    }
+
+    /** The card, the keyboard and the rows of a list in it move with one finger, and nothing jumps at the ends. */
+    @Test @Config(sdk = [36], shadows = [KeyboardWindow::class, KeyboardControl::class])
+    fun aSheetFollowsTheFingerThatMovesItsKeyboard() = follows(1)
+
+    /** This one keeps its top and grows. */
+    @Test @Config(sdk = [36], shadows = [KeyboardWindow::class, KeyboardControl::class])
+    fun aSheetOfFullHeightDoesToo() = follows(1, detents = "large")
+
+    /** It moves half as far as the keyboard, and its rows scroll by the other half. */
+    @Test @Config(sdk = [36], shadows = [KeyboardWindow::class, KeyboardControl::class])
+    fun aCentredDialogDoesToo() = follows(3)
+
+    /** The open keyboard leaves this one less than its height, so it grows before it moves. */
+    @Test @Config(sdk = [36], shadows = [KeyboardWindow::class, KeyboardControl::class])
+    fun aTallCentredDialogDoesToo() = follows(3, high = 300)
+
+    /** A dialog with a list under a finger, and a system whose keyboard is 200 pixels high. */
+    private inner class Drag(private val kind: Int, detents: String, private val high: Int) {
+        val list = SceneNode(14).apply {
+            parentId = 10
+            kind = KIND_SCROLL
+            flags = FLAG_SCROLLS or FLAG_KEYBOARD_FOLLOWS
+            width = 200f
+            height = high.toFloat()
+            contentHeight = 1000f
+            scrollY = 500f
+        }
+        private val sheet: ExactDialogHost.PresentedDialog
+        val backdrop: KeyboardBackdrop
+        val edge: Int
+        val moves = mutableListOf<Int>()
+        private var now = 0L
+
+        init {
+            scene.editableIds.clear()
+            scene.nodes.getValue(10).run {
+                height = high.toFloat()
+                children = intArrayOf(14)
+            }
+            scene.nodes[14] = list
+            show(kind, open = 1, detents = detents)
+            sheet = dialogs.presented.getValue(10)
+            backdrop = sheet.sheetBackdrop as KeyboardBackdrop
+            edge = backdrop.height
+            KeyboardControl.asked = ::ready
+        }
+
+        private val keyboard = Proxy.newProxyInstance(
+            javaClass.classLoader, arrayOf(WindowInsetsAnimationController::class.java),
+        ) { _, call, values ->
+            when (call.name) {
+                "getShownStateInsets" -> Insets.of(0, 0, 0, 200)
+                "getHiddenStateInsets" -> Insets.NONE
+                "setInsetsAndAlpha" -> { moves += (values[0] as Insets).bottom; null }
+                else -> null
+            }
+        } as WindowInsetsAnimationController
+
+        fun ready(listener: WindowInsetsAnimationControlListener) {
+            // The system lays the window out for the end of the way that the keyboard can go.
+            report(0)
+            listener.onReady(keyboard, WindowInsets.Type.ime())
+        }
+
+        fun report(keyboard: Int) {
+            backdrop.dispatchApplyWindowInsets(KeyboardWindow.show(keyboard))
+            idle(0)
+        }
+
+        fun idle(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
+
+        fun touch(action: Int, y: Int, after: Long = 20) {
+            now += after
+            val event = MotionEvent.obtain(0, now, action, 160f, y.toFloat(), 0)
+            dialogs.topWindow()!!.superDispatchTouchEvent(event)
+            event.recycle()
+            idle(0)
+        }
+
+        /** The card's content ends where a keyboard of this height, or the bar, puts it. The card itself extends behind the bar. */
+        fun assertRests(what: String, keyboard: Int) {
+            val inset = keyboard.coerceIn(48, 200)
+            val space = edge - 24 - inset
+            val below = if (kind == 3) (space - minOf(high, space)) / 2 else 0
+            assertEquals(what, inset + below, edge - sheet.sheetCard!!.run { bottom - paddingBottom })
+        }
+
+        fun rows() = IntArray(2).also(sheet.sheetCanvas!!::getLocationInWindow)[1] - list.scrollY
+    }
+
+    private fun follows(kind: Int, detents: String = "", high: Int = 200) = Drag(kind, detents, high).run {
+        for ((lift, end) in listOf(edge - 180 to 200, edge - 60 to 48)) {
+            report(200)
+            list.scrollY = 500f
+            moves.clear()
+            assertRests("before", 200)
+            touch(MotionEvent.ACTION_DOWN, edge - 340)
+            touch(MotionEvent.ACTION_MOVE, edge - 300)
+            assertRests("above the keyboard", 200)
+            val held = rows() - (edge - 300)
+            for (y in listOf(edge - 220, edge - 150, edge - 90, edge - 120, edge - 20, lift)) {
+                touch(MotionEvent.ACTION_MOVE, y)
+                assertRests("the card at $y", edge - y)
+                assertEquals("the rows at $y", held, rows() - y, 1f)
+                if (y != edge - 220) assertEquals("the keyboard at $y", (edge - y).coerceAtMost(200), moves.last())
+            }
+            // It rests before it leaves, so the keyboard goes to the nearer end.
+            touch(MotionEvent.ACTION_MOVE, lift, after = 320)
+            touch(MotionEvent.ACTION_UP, lift)
+            idle(300)
+            assertRests("after the finger left at $lift", end)
+            report(if (end == 200) 200 else 0)
+            idle(1000)
+            assertRests("once the system agrees", end)
+        }
+        // The person taps the field again.
+        report(200)
+        assertRests("open again", 200)
+    }
+
+    /** The system can take a moment to hand the keyboard over. */
+    @Test @Config(sdk = [36], shadows = [KeyboardWindow::class, KeyboardControl::class])
+    fun aSecondDragTakesTheKeyboardThatTheFirstStillWaitsFor() = Drag(1, "", 200).run {
+        for (late in listOf(false, true)) {
+            var waits: WindowInsetsAnimationControlListener? = null
+            KeyboardControl.asked = { listener ->
+                // A new request ends the one before it.
+                waits?.onCancelled(null)
+                if (waits == null) waits = listener else ready(listener)
+            }
+            report(200)
+            list.scrollY = 500f
+            touch(MotionEvent.ACTION_DOWN, edge - 340)
+            touch(MotionEvent.ACTION_MOVE, edge - 300)
+            touch(MotionEvent.ACTION_MOVE, edge - 190)
+            touch(MotionEvent.ACTION_MOVE, edge - 190, after = 320)
+            touch(MotionEvent.ACTION_UP, edge - 190)
+            assertRests("while it waits", 200)
+            list.scrollY = 500f
+            touch(MotionEvent.ACTION_DOWN, edge - 340, after = 400)
+            touch(MotionEvent.ACTION_MOVE, edge - 300)
+            val held = rows() - (edge - 300)
+            if (late) {
+                val first = waits!!
+                waits = null
+                ready(first)
+                idle(300)
+                // The first drag ended near the top, so the keyboard returns.
+                report(200)
+                KeyboardControl.asked = ::ready
+                assertRests("after the late answer", 200)
+            }
+            for (y in listOf(edge - 220, edge - 150, edge - 90, edge - 60)) {
+                touch(MotionEvent.ACTION_MOVE, y)
+                assertRests("the card at $y", edge - y)
+                assertEquals("the rows at $y", held, rows() - y, 1f)
+            }
+            touch(MotionEvent.ACTION_MOVE, edge - 60, after = 320)
+            touch(MotionEvent.ACTION_UP, edge - 60)
+            idle(300)
+            report(0)
+            idle(1000)
+            assertRests("at the end", 0)
+        }
+    }
+
+    @Test @Config(sdk = [36], shadows = [KeyboardWindow::class, KeyboardControl::class])
+    fun aCardThatLandedIsNotLaidOutAgain() = Drag(1, "", 200).run {
+        report(200)
+        touch(MotionEvent.ACTION_DOWN, edge - 340)
+        touch(MotionEvent.ACTION_MOVE, edge - 300)
+        touch(MotionEvent.ACTION_MOVE, edge - 150)
+        touch(MotionEvent.ACTION_MOVE, edge - 150, after = 320)
+        touch(MotionEvent.ACTION_UP, edge - 150)
+        idle(300)
+        report(200)
+        var passes = 0
+        backdrop.getChildAt(0).setOnApplyWindowInsetsListener { _, insets -> insets.also { passes++ } }
+        idle(1000)
+        assertEquals(0, passes)
+    }
+
+    /** The next touch can land on a card that still moves to its end. */
+    @Test @Config(sdk = [36], shadows = [KeyboardWindow::class, KeyboardControl::class])
+    fun aDragFromACardOnItsWayMovesTheKeyboardWithTheFinger() = Drag(1, "", 200).run {
+        report(200)
+        touch(MotionEvent.ACTION_DOWN, edge - 340)
+        touch(MotionEvent.ACTION_MOVE, edge - 300)
+        touch(MotionEvent.ACTION_MOVE, edge - 110)
+        touch(MotionEvent.ACTION_MOVE, edge - 110, after = 320)
+        // Show one frame at a time.
+        ShadowChoreographer.setPaused(true)
+        ShadowChoreographer.setFrameDelay(Duration.ofMillis(16))
+        touch(MotionEvent.ACTION_UP, edge - 110)
+        idle(20)
+        touch(MotionEvent.ACTION_DOWN, edge - 300)
+        val under = rows()
+        repeat(3) { idle(20) }
+        assertTrue("the card moved under the finger", rows() < under - 50)
+        touch(MotionEvent.ACTION_MOVE, edge - 260)
+        ShadowChoreographer.setPaused(false)
+        idle(100)
+        report(200)
+        for (y in listOf(edge - 190, edge - 150, edge - 90)) {
+            touch(MotionEvent.ACTION_MOVE, y)
+            assertEquals("the keyboard at $y", edge - y, moves.last())
+            assertRests("the card at $y", edge - y)
+        }
     }
 
     @Test fun aFieldThatTakesNoTextIsPassedBy() {

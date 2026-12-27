@@ -82,6 +82,7 @@ fn run_probe(host: &str, probe: &str, versions: &[(String, i32)]) {
             ])
             .arg(path.join("Scene.h"))
             .arg(path.join("Scene.swift"))
+            .arg(here.join("../swift/RangeSteps.swift"))
             .arg(path.join(host))
             .arg(here.join("tests/slider").join(probe))
             .arg("-o")
@@ -130,23 +131,56 @@ fn slider_delivers_snapped_input_then_one_change() {
     let versions = [
         (source.clone(), 0),
         seed(&source, "send(.controlchange)", "send(.controlinput)", 42),
+        seed(&source, "#selector(cancel)", "#selector(end)", 47),
+        seed(&source, "!matchesLastValue(next)", "next != lastValue", 46),
+        seed(
+            &source,
+            "!matchesLastValue(ended.start)",
+            "ended.start != lastValue",
+            46,
+        ),
+        seed(
+            &source,
+            "sliderLimits(host?.snapshot,",
+            "sliderLimits(nil,",
+            49,
+        ),
+        seed(&source, "host?.syncSliderFace(identity.node)", "", 48),
         seed(&source, "slider.fill(form)", "", 43),
+        seed(
+            &source,
+            "slider.semanticContentAttribute =",
+            "_ = slider.semanticContentAttribute; let _: UISemanticContentAttribute =",
+            44,
+        ),
     ];
     run_probe("Slider.swift", "Probe.swift", &versions);
 }
 
 #[test]
 #[ignore = "runs the production UIStepper on an iOS Simulator"]
-fn stepper_keeps_a_held_step_and_stops_at_the_last() {
+fn stepper_previews_while_held_and_saves_on_release() {
     let source = host_source("Stepper.swift");
     let versions = [
         (source.clone(), 0),
-        seed(&source, "guard unanswered == 0 else { return }", "", 42),
         seed(
             &source,
-            "max(steps, 1) * step",
-            "Double(form.max) - low",
+            "guard unanswered == 0, held == nil else { return }",
+            "",
+            42,
+        ),
+        seed(&source, "held = value", "held = nil", 42),
+        seed(
+            &source,
+            "max(steps, 1) * range.step",
+            "Double(form.max) - range.low",
             43,
+        ),
+        seed(
+            &source,
+            "? .rightToLeft : .leftToRight",
+            "? .leftToRight : .rightToLeft",
+            44,
         ),
     ];
     run_probe("Stepper.swift", "StepperProbe.swift", &versions);

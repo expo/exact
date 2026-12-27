@@ -526,8 +526,13 @@ pub(crate) struct Transport {
     pub bare: bool,
     pub direct: bool,
     pub app_mutations: bool,
+    pub misfit: &'static str,
     pub account: bool,
     pub modules: bool,
+    /// Whether a mutation takes the answer of a view command.
+    pub command_answers: bool,
+    /// Whether a mutation takes the outcome of a `share`.
+    pub shares: bool,
     pub timeouts: bool,
 }
 
@@ -655,11 +660,25 @@ pub(crate) fn opening_views(plan: &crate::plan::Plan, startup: bool) -> String {
     format!("{OPENING}{{{open}{ask}{waits}return {visits}{allowed}.map(e=>e[1]);}}routeAfBc=routeAfOpenBc();turn.listen();")
 }
 
+macro_rules! hides {
+    () => {
+        "{const s=document.documentElement.style;s.opacity=0;addEventListener('load',async()=>{await document.body.exactStart;setTimeout(()=>s.opacity='')})}</script>"
+    };
+}
+
 /// Keeps a guarded page out of sight until its guard is asked. It keeps its layout, for the scroll
 /// position and `autofocus`. After a failed start the page shows when nothing of it is left to run:
 /// after the window's `load` event, the modules of a split document (`exactStart`) and the timer of
 /// `startupBoundary`.
-pub(crate) const GUARDED_HEAD: &str = "<script>{const s=document.documentElement.style;s.opacity=0;addEventListener('load',async()=>{await document.body.exactStart;setTimeout(()=>s.opacity='')})}</script>";
+pub(crate) const GUARDED_HEAD: &str = concat!("<script>", hides!());
+
+/// `GUARDED_HEAD` of a page that a server renders for a request. The server has asked the guard for
+/// the address that it writes into `data-exact-at`, so the page shows there at once. Only the
+/// attribute differs from the published page, whose policy then allows the script.
+pub(crate) const GUARDED_REQUEST_HEAD: &str = concat!(
+    "<script>if(document.currentScript.dataset.exactAt!==location.pathname+location.search)",
+    hides!()
+);
 
 /// The adoption of a published view, which a refused page has lost (`guard_opening`).
 pub(crate) fn unless_refused(adoption: &str, development: bool) -> String {
@@ -850,6 +869,18 @@ pub(crate) fn wire_transport(
     } else {
         factory
     };
+    let share_factory;
+    let factory = if transport.shares {
+        let request = if transport.account {
+            "accountSend({share:args,gen:accountGen})"
+        } else {
+            "{share:args}"
+        };
+        share_factory = format!("source==='{}'?{request}:{factory}", exact_plan::SHARE_SEND);
+        &share_factory
+    } else {
+        factory
+    };
     let prepare = if launch {
         format!("const requestFor=(source,args)=>{{const request={factory};if(launch)request[requestArgs]=args;return request;}};")
     } else if transport.direct {
@@ -936,10 +967,22 @@ pub(crate) fn wire_transport(
     } else {
         send
     };
+    let decode = if transport.command_answers {
+        format!("if(reply.kind==='targetGone')return {{failure:[reply.kind,reply.message,'']}};{decode}")
+    } else {
+        decode
+    };
+    let (send, decode) = if transport.shares {
+        (format!("if(entry.request.share){{shareStart(entry);continue;}}{send}"),
+         format!("if(entry.request.share)return reply.kind?{{failure:['refused','share: '+reply.message,'']}}:{{value:reply.value}};{decode}"))
+    } else {
+        (send, decode)
+    };
     let mut carrier = carrier + "\n";
     if transport.app_mutations {
         let mut app = include_str!("app-mutation.js").to_owned();
         // Rollback can restore an active entry after its login has ended.
+        app.patch("/*misfit*/", transport.misfit)?;
         app.patch(
             "/*login.current*/",
             pick(transport.account, "entry.request.gen === accountGen && "),

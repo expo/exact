@@ -3,24 +3,40 @@ use super::*;
 use exact_kernel_style::PropId;
 use serde_json::{json, Map, Value};
 
-/// Refuse `decorations` on any field but a plain `textarea`, even when its
-/// `markup` is computed.
-pub(super) fn check_field(tag: &str, attrs: &[Attr]) -> Result<(), LowerError> {
+/// The `type` of an `input` whose text a decoration can range over, as `rangeFrame` reads it.
+const TEXT_TYPES: [&str; 5] = ["text", "search", "email", "url", "tel"];
+
+/// The `decorations` of a plain `textarea` or a text `input`. Any other field is refused, even
+/// when its `markup` or `type` is computed.
+pub(super) fn check_field(tag: &str, attrs: &[Attr]) -> Result<Option<Span>, LowerError> {
     let Some(decoration) = attrs.iter().find(|a| a.name == "decorations") else {
-        return Ok(());
+        return Ok(None);
     };
-    if tag != "textarea"
-        || attrs.iter().any(|a| {
-            a.name == "markup" && !matches!(&a.value, Expr::Str(word, _) if word == "none")
+    let only = |name: &str, words: &[&str]| {
+        attrs.iter().all(|a| {
+            a.name != name || matches!(&a.value, Expr::Str(word, _) if words.contains(&&**word))
         })
-    {
+    };
+    let plain = match tag {
+        "textarea" => only("markup", &["none"]),
+        "input" => only("type", &TEXT_TYPES),
+        _ => false,
+    };
+    if !plain {
         return err(
             "lower-decoration-field",
-            "`decorations` paints a plain `textarea`; an `input` takes none, and a `markup=\"markdown\"` field's paint is its Markdown editor's",
+            "`decorations` paints a plain `textarea` or an `input` whose `type` is `text`, `search`, `email`, `url` or `tel`. A `markup=\"markdown\"` field's paint is its Markdown editor's",
             decoration.span,
         );
     }
-    Ok(())
+    if let Some(atoms) = attrs.iter().find(|a| a.name == "atoms") {
+        return err(
+            "lower-decoration-field",
+            "A field draws either `atoms` or `decorations`. Remove one",
+            atoms.span,
+        );
+    }
+    Ok(Some(decoration.span))
 }
 
 impl Lowerer<'_> {
@@ -90,19 +106,11 @@ impl Lowerer<'_> {
 
     pub(super) fn bind_decorations(
         &mut self,
-        tag: &str,
         attr: &Attr,
         scope: &Scope,
         locals: u16,
         bindings: &mut Vec<BindingsRow>,
     ) -> Result<(), LowerError> {
-        if tag != "textarea" {
-            return err(
-                "lower-decoration-field",
-                "`decorations` paints a plain `textarea`",
-                attr.span,
-            );
-        }
         let (code, ty) = self.typed_code(&attr.value, scope, locals)?;
         if ty != Ty::Record("TextDecorations".into()) {
             return err(

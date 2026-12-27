@@ -15,7 +15,22 @@ const SMART_TYPING: &str = r"  private func applySmartTyping(_ input: TextInputV
   }
 ";
 
-pub fn text_input_hints(selection: bool, smart_typing: bool) -> String {
+/// Neither setting reaches spelling, correction or the suggestions above the keyboard.
+const WRITING_SUGGESTIONS: &str = r"  private func applyWritingSuggestions(_ input: TextInputView, _ off: Bool) -> Bool {
+    guard #available(iOS 17.0, *), (input.inlinePredictionType == .no) != off else { return false }
+    let predictions: UITextInlinePredictionType = off ? .no : .default
+    if let field = input as? UITextField {
+      field.inlinePredictionType = predictions
+      if #available(iOS 18.0, *) { field.writingToolsBehavior = off ? .none : .default }
+    } else if let area = input as? UITextView {
+      area.inlinePredictionType = predictions
+      if #available(iOS 18.0, *) { area.writingToolsBehavior = off ? .none : .default }
+    }
+    return input.isFirstResponder
+  }
+";
+
+pub fn text_input_hints(selection: bool, smart_typing: bool, writing: bool) -> String {
     let mut out = r#"  func applyTextInputHints(_ id: UInt32, _ input: TextInputView) -> Bool {
     guard let snapshot, let r: ExactSceneFieldHints = snapshot.row(id, .fieldhints) else { return false }
 "#.to_owned();
@@ -31,19 +46,28 @@ pub fn text_input_hints(selection: bool, smart_typing: bool) -> String {
     var correction: UITextAutocorrectionType = r.correction_off != 0 ? .no : .default
     if let field = input as? UITextField { searchKeyboardDefaults(field, &keyboard, &correction) }
 ";
+    // UIKit turns these off when a secure field takes focus.
     out += swift(
         smart_typing,
-        "    let typing = applySmartTyping(input, r.substitutions_off)\n    return ",
-        "    return ",
+        "    let typing = applySmartTyping(input, r.secure != 0 ? 3 : r.substitutions_off)\n",
+        "",
     );
+    out.when(
+        writing,
+        "    let writing = applyWritingSuggestions(input, r.secure != 0 || r.substitutions_off & 8 != 0)\n",
+    );
+    out += "    return ";
     out += r"input.textInputApplyTraits(
       field_capitalization(r.capitalization),
       r.keyboard == 1 ? UIView(frame: .zero) : nil, keyboard,
       field_returnkey(r.returnkey), fieldContent(r.content),
       correction, r.spelling_off != 0 ? .no : .default,
       r.secure != 0)";
-    out += swift(smart_typing, " || typing\n  }\n", "\n  }\n");
+    out.when(smart_typing, " || typing");
+    out.when(writing, " || writing");
+    out += "\n  }\n";
     out.when(smart_typing, SMART_TYPING);
+    out.when(writing, WRITING_SUGGESTIONS);
     out
 }
 
@@ -80,13 +104,31 @@ pub fn standalone_search_hooks(padded_fields: bool) -> String {
         alerts: true,
         ..SwiftHooks::default()
     };
-    let hints = text_input_hints(false, false);
+    let hints = text_input_hints(false, false, false);
     let mut out = format!("import UIKit\nextension SessionView {{\n{hints}}}\n{NO_SELECTION}");
     hooks.emit_control_hooks(&mut out);
     out
 }
 
 impl SwiftHooks {
+    /// Link the field checks, and the reader that they name where the app does not link it itself.
+    pub(crate) fn add_field_checks(&self, sources: &mut Vec<std::path::PathBuf>, reader: bool) {
+        sources.swift(self.fields_acceptance, "tool/tests/fields/Checks");
+        sources.swift(
+            self.fields_acceptance && !reader,
+            "selection/SelectionResult",
+        );
+    }
+
+    /// Link the typing settings that a field of the app names. Returns whether the core carries
+    /// `writingsuggestions`.
+    pub(crate) fn select_typing(&mut self, plan: &exact_plan::Plan, all: bool) -> bool {
+        self.smart_typing = self.field && (all || crate::selection::smart_typing(plan));
+        self.writing_suggestions =
+            self.field && (all || crate::selection::writing_suggestions(plan));
+        self.writing_suggestions
+    }
+
     /// Link the paste report, whose event goes through `NativeInput.swift`.
     pub(crate) fn select_paste(
         &mut self,
@@ -194,7 +236,11 @@ impl SwiftHooks {
             self.file_picker => [&flag("FileCancel", self.file_cancel)];
             self.slider || self.stepper => [&flag("SliderText", self.slider_text)];
             self.slider => [&flag("SliderNeutral", self.slider_neutral)];
-            self.select_control => [&flag("LiveOptions", self.live_options)];
+            self.select_control => [
+                &flag("LiveOptions", self.live_options),
+                &flag("OptionGroups", self.option_groups),
+                &flag("OptionLines", self.option_lines)
+            ];
             self.radio_segments && self.scroll_touch => ["extension RadioSegments: SceneTapTarget {}\n"];
             !self.radio_segments => [r#"struct RadioGroups {
   @inline(__always) func dispose() {}
@@ -245,7 +291,7 @@ impl SwiftHooks {
             };
             let _ = writeln!(
                 out,
-                "@MainActor @inline(__always) func resetRecycledSelectHook(_ view: SessionView, _ child: UIView) {{ view.resetRecycledSelect(child)\n{reset} }}\n                 extension SessionView {{ @discardableResult func deliverSelectValue(_ id: UInt32, _ value: String, completion: ((Bool) -> Void)? = nil) -> Bool {{ guard let session, let snapshot, let n = snapshot.node(id), snapshot.acceptsTarget(id, generation: n.generation), n.flags & SceneFlag.disabled == 0 else {{ return false }}; let target = ExactSceneTarget(revision: snapshot.header.revision, node: n.node, generation: n.generation); {deliver}\n  }} }}"
+                "@MainActor @inline(__always) func resetRecycledSelectHook(_ view: SessionView, _ child: UIView) {{ (child as? SceneSelect)?.removeOptions()\n{reset} }}\n                 extension SessionView {{ @discardableResult func deliverSelectValue(_ id: UInt32, _ value: String, completion: ((Bool) -> Void)? = nil) -> Bool {{ guard let session, let snapshot, let n = snapshot.node(id), snapshot.acceptsTarget(id, generation: n.generation), n.flags & SceneFlag.disabled == 0 else {{ return false }}; let target = ExactSceneTarget(revision: snapshot.header.revision, node: n.node, generation: n.generation); {deliver}\n  }} }}"
             );
         }
         enum Face {
@@ -264,6 +310,7 @@ impl SwiftHooks {
             (self.select_control, "select", "Select", system, Control),
             (self.switch_control, "switch", "Switch", Some(""), Control),
             (self.file_picker, "file", "FilePicker", None, Picker),
+            (self.color_well, "color", "ColorWell", None, Picker),
             (self.date_picker.day, "date", "DatePicker", None, Picker),
             (self.date_picker.time, "time", "TimePicker", None, Picker),
             (
@@ -305,6 +352,10 @@ impl SwiftHooks {
                 View => continue,
             };
             let _ = writeln!(faces, "{case} {call}");
+        }
+        if self.reader.is_some() {
+            types.push_str("  case SceneKind.webview.rawValue: return ExactWebViewReader.self\n");
+            faces.push_str("  case SceneKind.webview.rawValue: syncReaderFace(view, id)\n");
         }
         if self.control_label {
             types.push_str("  case SceneKind.box.rawValue: return (view.snapshot?.row(node.node, .formcontrol) as ExactSceneFormControl?) == nil ? nil : SceneControlLabel.self\n");
@@ -419,3 +470,25 @@ pub(crate) fn link_markdown(
 #[cfg(test)]
 #[path = "control_hooks/tests.rs"]
 mod tests;
+
+/// Sparse table numbers depend on the other features of the archive.
+pub fn emit_slider_limits(enabled: bool, images: bool, header: &mut String, swift: &mut String) {
+    if !enabled {
+        swift.push_str("@inline(__always) func sliderLimits(_: Snapshot?, _: UInt32) -> (min: Float, max: Float)? { nil }\n");
+        return;
+    }
+    let prefix = if images { "exact_images_" } else { "exact_" };
+    *header += &format!(
+        "bool {prefix}snapshot_slider_limits(const void *, uint32_t, float *, float *);\n"
+    );
+    *swift += &format!(
+        r#"
+func sliderLimits(_ scene: Snapshot?, _ id: UInt32) -> (min: Float, max: Float)? {{
+  var low: Float = 0
+  var high: Float = 0
+  guard let scene, {prefix}snapshot_slider_limits(scene.raw, id, &low, &high) else {{ return nil }}
+  return (low, high)
+}}
+"#
+    );
+}

@@ -1,5 +1,6 @@
 //! Selection in a list whose rows stay unmounted outside its window.
 use super::super::section_tests::Dice;
+use super::super::selection::keys;
 use super::*;
 
 #[test]
@@ -107,6 +108,300 @@ fn selection_normalizes_initial_keys_and_leaves_unbound_presses_alone() {
             assert_eq!(s.slot(SlotsId(1)), Some(&Value::Number(1.)));
         }
     }
+}
+
+/// What an `NSTableView` of thirty rows selected on macOS 27.2 after the same clicks and keys.
+/// A number is a click, with `^` for Command and `+` for Shift; a key in capitals has Shift; `far`
+/// has Option; `!` takes rows out of the selection's reach; `=` is a selection that the app sets.
+#[test]
+fn clicks_and_keys_select_what_appkits_table_selects() {
+    let source = r#"component App:
+  state selected: number[] = []
+  state locked: number[] = []
+  action set(ids: number[]):
+    selected = ids
+  action lock(ids: number[]):
+    locked = ids
+  view:
+    list virtualized=true bind=selected height=100 testId="rows":
+      for i in range(30) key=i:
+        button `${i}` disabled=locked.includes(i) height=20 testId=`row-${i}`
+"#;
+    let one = &source.replace("selected: number[] = []", "selected: number? = none");
+    let one = &one.replace("set(ids: number[])", "set(ids: number?)");
+    let all: Vec<_> = (0..30).collect();
+    let but = |off: &[usize]| all.iter().copied().filter(|i| !off.contains(i)).collect();
+    let from = |i: usize| all[i..].to_vec();
+    for (steps, selected) in [
+        ("down", vec![0]),
+        ("DOWN", vec![0]),
+        ("up", vec![29]),
+        ("UP", vec![29]),
+        ("28 down down", vec![29]),
+        ("29 DOWN UP UP", vec![27, 28, 29]),
+        ("0 up", vec![0]),
+        ("5 DOWN DOWN UP", vec![5, 6]),
+        ("5 DOWN DOWN UP UP UP", vec![4, 5]),
+        ("5 +8 down", vec![9]),
+        ("5 +8 up", vec![7]),
+        ("8 +5 down", vec![6]),
+        ("8 +5 up", vec![4]),
+        ("3 ^9 ^6 down", vec![7]),
+        ("3 ^9 ^6 DOWN", vec![3, 6, 7, 9]),
+        ("3 ^9 ^6 DOWN DOWN", vec![3, 6, 7, 8, 9]),
+        ("3 ^9 ^6 DOWN DOWN UP UP", vec![3, 6, 7]),
+        ("3 ^9 ^6 UP UP UP", vec![2, 3, 4, 5, 6, 9]),
+        ("3 ^9 ^6 ^6 DOWN", vec![3, 9, 10]),
+        ("3 ^9 ^6 ^9 UP", vec![3, 5, 6]),
+        ("5 +7 ^3 DOWN down", vec![8]),
+        ("5 +7 ^3 DOWN DOWN", vec![3, 4, 5, 6, 7, 8]),
+        ("5 +8 ^6 UP", vec![5, 7]),
+        ("5 ^6 DOWN", vec![5, 6, 7]),
+        ("5 ^6 UP", vec![5]),
+        ("6 ^5 DOWN", vec![6]),
+        ("5 ^7 ^6 DOWN DOWN", vec![5, 6, 7, 8]),
+        ("=4,10 down", vec![11]),
+        ("=4,10 UP", vec![4, 9, 10]),
+        ("9 =4,10 DOWN", vec![4, 10, 11]),
+        ("!1 0 DOWN", vec![0, 2]),
+        ("!1 0 DOWN UP", vec![0]),
+        ("!1 0 down up", vec![0]),
+        ("!0 1 up", vec![1]),
+        ("!6,7 5 down", vec![8]),
+        ("!6 4 DOWN DOWN DOWN UP", vec![4, 5, 7]),
+        ("!6 4 DOWN DOWN DOWN UP UP UP UP", vec![3, 4]),
+        ("10 far-down", vec![29]),
+        ("10 far-up", vec![0]),
+        ("10 far-DOWN", from(10)),
+        ("5 +8 far-UP", (0..9).collect()),
+        ("8 +5 far-DOWN", from(5)),
+        ("3 ^6 far-DOWN", from(6)),
+        ("!2,20 all", but(&[2, 20])),
+        ("all down", vec![29]),
+        ("all up", vec![28]),
+        ("all UP UP", but(&[28, 29])),
+        ("9 all +5", vec![5, 6, 7, 8, 9]),
+        ("2 ^4 +6", vec![2, 4, 5, 6]),
+        ("2 ^8 +6", vec![2, 6, 7, 8]),
+        ("8 ^2 +6", vec![2, 3, 4, 5, 6, 8]),
+        ("5 ^6 +9", vec![6, 7, 8, 9]),
+        ("2 ^5 +7 +4", vec![2, 4, 5]),
+        ("4 DOWN DOWN DOWN +2", vec![2, 3, 4]),
+        ("4 down down +9", vec![6, 7, 8, 9]),
+        ("5 ^6 UP +9", vec![5, 6, 7, 8, 9]),
+        ("=4,10 +13", vec![4, 10, 11, 12, 13]),
+        ("=4,10 DOWN +13", vec![4, 11, 12, 13]),
+        ("3 ^6 ^9 ^9 +11", vec![3, 6, 7, 8, 9, 10, 11]),
+        ("+5", vec![0, 1, 2, 3, 4, 5]),
+        ("2 ^5 ^+8", vec![2, 5, 8]),
+        ("one 10 +12", vec![12]),
+        ("one 10 ^14", vec![14]),
+        ("one 14 ^14", vec![]),
+        ("one 5 DOWN down UP", vec![6]),
+        ("one 5 all", vec![5]),
+        ("one 4 4", vec![4]),
+    ] {
+        let single = steps.starts_with("one");
+        let mut s = selection_session(if single { one } else { source });
+        let list = s.target("rows").unwrap();
+        for step in steps.split(' ').filter(|step| *step != "one") {
+            let far = step.starts_with("far-");
+            let word = step.trim_start_matches("far-");
+            let rows = |ids: &str| {
+                let ids = ids.split(',').map(|i| Value::Number(i.parse().unwrap()));
+                [Value::list(ids.collect())]
+            };
+            let key = match word {
+                "all" => keys::ALL,
+                "down" => 0,
+                "up" => keys::UP,
+                "DOWN" => keys::EXTEND,
+                "UP" => keys::UP | keys::EXTEND,
+                word if word.starts_with('=') => {
+                    s.action(ActionsId(0), &rows(&word[1..])).unwrap();
+                    continue;
+                }
+                word if word.starts_with('!') => {
+                    s.action(ActionsId(1), &rows(&word[1..])).unwrap();
+                    continue;
+                }
+                word => {
+                    let flags = u8::from(word.contains('+')) | u8::from(word.contains('^')) * 8;
+                    let row = word.trim_start_matches(['^', '+']);
+                    let row = format!("row-{row}");
+                    show(&mut s, list, &row);
+                    select_row(&mut s, &row, flags);
+                    continue;
+                }
+            };
+            let key = key | if far { keys::TO_END } else { 0 };
+            let (changed, reached) = s.move_selection(list, key, None).unwrap();
+            changed.unwrap();
+            assert_eq!(reached.is_some(), word != "all", "{steps}");
+        }
+        let kept = match s.slot(SlotsId(0)).unwrap() {
+            Value::List(keys) => keys.iter().map(|k| k.as_number().unwrap()).collect(),
+            Value::Option(key) => key.iter().map(|k| k.as_number().unwrap()).collect(),
+            other => panic!("{other:?}"),
+        };
+        let selected: Vec<_> = selected.into_iter().map(|i: usize| i as f64).collect();
+        let kept: Vec<f64> = kept;
+        assert_eq!(kept, selected, "{steps}");
+    }
+}
+
+/// The hosts read from the rows whether the list selects, so they offer nothing at `none`.
+#[test]
+fn a_key_is_no_error_while_the_selection_is_none() {
+    let mut s = selection_session(
+        r#"component App:
+  state selected: string[]? = none
+  action choose:
+    selected = some([])
+  view:
+    list virtualized=true bind=selected height=100 testId="rows":
+      for id in ["A", "B"] key=id:
+        button id height=20 testId=id
+"#,
+    );
+    let list = s.target("rows").unwrap();
+    for key in [0, keys::UP, keys::EXTEND, keys::ALL] {
+        let (changed, reached) = s.move_selection(list, key, None).unwrap();
+        assert_eq!((changed.unwrap(), reached), (vec![], None));
+        assert_eq!(s.slot(SlotsId(0)), Some(&Value::NONE));
+    }
+    let offered = |s: &Session| {
+        let row = s.reader().get(s.target("A").unwrap()).unwrap();
+        let selected = crate::vocab::PropId::AccessibilitySelected as u16;
+        row.properties.flag(selected)
+    };
+    assert_eq!(offered(&s), None);
+    s.action(ActionsId(0), &[]).unwrap();
+    assert_eq!(offered(&s), Some(false));
+}
+
+/// The list tells its host whether `delete=` has a row, also when that row is not built.
+#[test]
+fn a_list_with_delete_says_whether_a_row_is_selected() {
+    for (kind, last, none) in [
+        ("string[] = []", r#"["deck-39"]"#, r#"["gone"]"#),
+        (
+            "string[]? = none",
+            r#"some(["deck-39"])"#,
+            r#"some(["gone"])"#,
+        ),
+        ("string? = none", r#"some("deck-39")"#, r#"some("gone")"#),
+    ] {
+        let source = format!(
+            r#"component App:
+  state selected: {kind}
+  state asked = 0
+  action choose:
+    selected = {last}
+  action lose:
+    selected = {none}
+  action ask:
+    asked = asked + 1
+  view:
+    list virtualized=true bind=selected delete=ask height=100 estimated-item-height=20 testId="rows":
+      for i in range(40) key=`deck-${{i}}`:
+        button `Deck ${{i}}` height=20
+"#
+        );
+        let mut links = crate::DYNAMIC;
+        links.native = Some(&crate::native_tables::NativeTables::UIKIT_TEST);
+        let space = Constraints::new(120 * 64, 160 * 64);
+        let mut s = boot_selected(&plan(&source), 1, space, "/", 0., links).unwrap();
+        let list = s.target("rows").unwrap();
+        for (action, deletes) in [(None, false), (Some(0), true), (Some(1), false)] {
+            if let Some(action) = action {
+                s.action(ActionsId(action), &[]).unwrap();
+            }
+            let selected = crate::vocab::PropId::AccessibilitySelected as u16;
+            let said = s.reader().get(list).unwrap().properties.flag(selected);
+            assert_eq!(said, Some(deletes), "{kind}");
+            assert_eq!(s.deletes_selection(list, keys::DELETE), Some(deletes));
+            assert_eq!(s.deletes_selection(list, keys::EXTEND), None);
+        }
+    }
+}
+
+/// The clicks do what AppKit's table with `allowsMultipleSelection = false` does.
+#[test]
+fn one_optional_key_selects_one_row() {
+    let source = r#"component App:
+  state destination: string? = some("gone")
+  state decks = range(40).map(i => i == 1 ? "A" : i == 2 ? "B" : i == 3 ? "C" : `deck-${i}`)
+  state opened = ""
+  derive chosen = destination ?? "-"
+  action open(id: string):
+    opened = id
+  action insert:
+    decks = ["new"].concat(decks)
+  action drop:
+    decks = decks.filter(id => id != "B")
+  action clear:
+    destination = none
+  action point(id: string):
+    destination = some(id)
+  view:
+    list virtualized=true bind=destination height=100 estimated-item-height=20 testId="decks":
+      for id in decks key=id:
+        button id press=open(id) testId=id height=20
+"#;
+    let mut s = selection_session(source);
+    let check = |s: &Session, key: &str| {
+        assert_eq!(s.derive(DerivesId(0)), Some(&Value::str(key)));
+        for row in ["A", "B", "C"].iter().filter(|id| s.target(id).is_some()) {
+            let props = s.reader().get(s.target(row).unwrap()).unwrap().properties;
+            let selected = props.flag(crate::vocab::PropId::AccessibilitySelected as u16);
+            assert_eq!(selected, Some(*row == key), "{row} while {key}");
+        }
+    };
+    // In the order of the source.
+    let [insert, drop, clear, point] = [1, 2, 3, 4].map(ActionsId);
+    let act = |s: &mut Session, id: ActionsId, args: &[Value]| {
+        s.action(id, args).unwrap();
+    };
+    let (shift, command) = (1, 8);
+    // A key that names no row selects nothing.
+    check(&s, "-");
+    for (row, flags, chosen) in [
+        ("A", 0, "A"),
+        ("B", 0, "B"),
+        ("B", 0, "B"),
+        ("C", shift, "C"),
+        ("A", command, "A"),
+        ("A", command, "-"),
+        ("B", 0, "B"),
+    ] {
+        select_row(&mut s, row, flags);
+        check(&s, chosen);
+    }
+    act(&mut s, insert, &[]);
+    check(&s, "B");
+    let list = s.target("decks").unwrap();
+    settle(&mut s, list, 600.);
+    assert!(s.target("B").is_none());
+    act(&mut s, insert, &[]);
+    check(&s, "B");
+    act(&mut s, drop, &[]);
+    check(&s, "-");
+    settle(&mut s, list, 0.);
+    act(&mut s, point, &[Value::str("C")]);
+    check(&s, "C");
+    act(&mut s, point, &[Value::str("nobody")]);
+    check(&s, "-");
+    let a = s.target("A").unwrap();
+    s.set_row_selected(a, true, None).unwrap().unwrap();
+    check(&s, "A");
+    act(&mut s, clear, &[]);
+    check(&s, "-");
+    assert_eq!(
+        s.slot(SlotsId(2)),
+        Some(&Value::str("")),
+        "a row was opened"
+    );
 }
 
 fn selection_session(source: &str) -> Session {
@@ -222,16 +517,15 @@ fn selection_rejects_an_oversized_gesture_without_moving_the_anchor() {
 
 #[test]
 fn selection_forgets_a_deleted_anchor() {
-    let mut s = selection_session(LETTERS);
+    let mut s = selection_session(&LETTERS.replace("string[2]", "string[]"));
     select_row(&mut s, "A", 0);
     select_row(&mut s, "C", 8);
     s.action(ActionsId(0), &[]).unwrap();
     s.action(ActionsId(1), &[]).unwrap();
-    select_row(&mut s, "D", 1);
-    assert_eq!(
-        s.slot(SlotsId(0)),
-        Some(&Value::list(vec![Value::str("D")]))
-    );
+    // The range starts at the last row that is still selected.
+    select_row(&mut s, "B", 1);
+    let rows = ["A", "B"].map(Value::str);
+    assert_eq!(s.slot(SlotsId(0)), Some(&Value::list(rows.into())));
 }
 
 #[test]
@@ -737,4 +1031,116 @@ component Cards(visitId: string, deck: string):
         select_row(&mut s, row, flags);
         asked(&mut s, deck, keys);
     }
+}
+
+const SHELF: &str = r#"component App:
+  state selected = [2, 4].map(i => `${i}`)
+  state items = range(100).map(i => `${i}`)
+  action set(ids: string[]):
+    selected = ids
+  action move(keys: string[], before: string?):
+    let rest = items.filter(id => !keys.includes(id))
+    let at = match before { case some(id) => rest.indexOf(id), case none => rest.length }
+    items = rest.slice(0, at).concat(keys).concat(rest.slice(at, rest.length))
+  view:
+    column:
+      list virtualized=true bind=selected reorderdrop=move height=100 estimated-item-height=20 testId="shelf":
+        for id in items key=id:
+          text id height=20 testId=id
+      list virtualized=true reorderdrop=move height=40 testId="done":
+        for id in ["x", "y"] key=id:
+          text id height=20
+"#;
+
+/// A drop of the row `item`, which is written as the moved rows and the row that follows them.
+fn drop_of(s: &Session, lists: [SlotId; 2], item: &str, before: Option<&str>) -> Option<String> {
+    let several = s.drops_several(lists[1]);
+    let ident = |key: &str| format!("s:{key}");
+    let before = before.map(ident);
+    let (rows, before) =
+        s.reorder_drop(lists[0], lists[1], &ident(item), before.as_deref(), several)?;
+    let rows: Vec<_> = rows.iter().map(|key| &key[2..]).collect();
+    let before = before.as_deref().map_or("end", |key| &key[2..]);
+    Some(format!("{} | {before}", rows.join(" ")))
+}
+
+#[test]
+fn a_drop_moves_the_selected_rows_in_the_order_of_the_list() {
+    for (selected, item, before, moved) in [
+        // Rows apart come together, whichever of them is held.
+        (&["2", "4"][..], "2", Some("1"), Some("2 4 | 1")),
+        (&["4", "2"], "4", Some("1"), Some("2 4 | 1")),
+        (&["2", "4"], "4", Some("5"), Some("2 4 | 5")),
+        // The rows land in front of one that stays.
+        (&["2", "4"], "2", Some("4"), Some("2 4 | 5")),
+        (&["98", "99"], "98", Some("99"), None),
+        // Rows out of the window go along.
+        (&["2", "90"], "2", None, Some("2 90 | end")),
+        // A row that is not selected moves alone.
+        (&["2", "4"], "3", Some("1"), Some("3 | 1")),
+        (&[], "3", Some("1"), Some("3 | 1")),
+        // Nothing moves.
+        (&["2", "3"], "3", Some("4"), None),
+        (&["2", "3"], "3", Some("2"), None),
+        (&["2"], "2", Some("3"), None),
+        (&["2"], "2", Some("gone"), None),
+        (&["2"], "gone", Some("2"), None),
+    ] {
+        let mut s = selection_session(SHELF);
+        let shelf = s.target("shelf").unwrap();
+        let ids = selected.iter().map(|&id| Value::str(id)).collect();
+        s.action(ActionsId(0), &[Value::list(ids)]).unwrap();
+        let drop = drop_of(&s, [shelf; 2], item, before);
+        assert_eq!(drop.as_deref(), moved, "{selected:?}: {item} to {before:?}");
+        // An action that takes the key of one row gets one row.
+        let one = s.reorder_drop(shelf, shelf, &format!("s:{item}"), None, false);
+        assert!(one.is_none_or(|(rows, _)| rows == [format!("s:{item}")]));
+    }
+    let s = selection_session(SHELF);
+    let [shelf, done] = ["shelf", "done"].map(|list| s.target(list).unwrap());
+    let drop = |item, before| drop_of(&s, [shelf, done], item, before);
+    assert_eq!(drop("4", Some("y")).as_deref(), Some("2 4 | y"));
+    assert_eq!(drop("4", None).as_deref(), Some("2 4 | end"));
+    assert_eq!(drop("4", Some("3")), None);
+    assert_eq!(drop_of(&s, [shelf; 2], "x", None), None);
+    // A list whose own action takes one key gives one row away.
+    let one = SHELF
+        .replacen("reorderdrop=move", "reorderdrop=one", 1)
+        .replace(
+            "  view:",
+            "  action one(key: string, before: string?):\n    selected = [key]\n  view:",
+        );
+    let s = selection_session(&one);
+    let lists = ["shelf", "done"].map(|list| s.target(list).unwrap());
+    assert_eq!(drop_of(&s, lists, "4", Some("y")).as_deref(), Some("4 | y"));
+}
+
+#[test]
+fn a_dropped_selection_leaves_the_held_row_where_it_was_dropped() {
+    let mut s = selection_session(SHELF);
+    let shelf = s.target("shelf").unwrap();
+    let ids = ["1", "2", "52"].map(Value::str);
+    s.action(ActionsId(0), &[Value::list(ids.to_vec())])
+        .unwrap();
+    settle(&mut s, shelf, 960.);
+    let place = |s: &Session| {
+        let list = s.list(shelf).unwrap();
+        let index = list.index.borrow();
+        let row = index.position("s:52").unwrap();
+        (
+            row,
+            index.prefix(row).unwrap() - s.window_position(shelf).unwrap().0,
+        )
+    };
+    assert_eq!(place(&s), (52, 80.));
+    // Two rows above the window join the held one in front of the row that follows it.
+    let (rows, before) = s
+        .reorder_drop(shelf, shelf, "s:52", Some("s:53"), true)
+        .unwrap();
+    assert_eq!((rows.len(), before.as_deref()), (3, Some("s:53")));
+    s.list_remember_reorder_drop(shelf, rows.into_iter().collect());
+    let ids = Value::list(ids.to_vec());
+    s.action(ActionsId(1), &[ids, Value::some(Value::str("53"))])
+        .unwrap();
+    assert_eq!(place(&s), (52, 80.));
 }

@@ -65,14 +65,22 @@ pub(super) fn mount_view_reader(
 
 impl<const SELECT: u32> Sites<SELECT> {
     #[cfg(all(exact_native, exact_list_selection))]
+    pub(super) fn list_selection(&self, declaration: u32) -> Option<exact_plan::ActionsId> {
+        let apple = self.uikit || cfg!(exact_host_appkit);
+        if !apple || declaration == exact_core_plan::lists::VIEW {
+            return None;
+        }
+        let list = self.plan.node(exact_plan::NodesId(declaration));
+        exact_core_plan::lists::selection(&self.plan, &list)
+    }
+
+    /// A list that answers keys on macOS, or that can select several rows with UIKit's circles
+    /// and its two-finger drag.
+    #[cfg(all(exact_native, exact_list_selection))]
     pub(super) fn bound_list(&self, declaration: u32) -> bool {
-        self.uikit
-            && declaration != exact_core_plan::lists::VIEW
-            && exact_core_plan::lists::selection(
-                &self.plan,
-                &self.plan.node(exact_plan::NodesId(declaration)),
-            )
-            .is_some()
+        self.list_selection(declaration).is_some_and(|action| {
+            cfg!(exact_host_appkit) || !exact_core_plan::lists::selects_one(&self.plan, action)
+        })
     }
 
     #[cfg(all(exact_native, exact_list_selection))]
@@ -82,7 +90,29 @@ impl<const SELECT: u32> Sites<SELECT> {
             .filter(|&wrapper| core.declaration(wrapper) == Some(exact_core_plan::lists::VIEW))
             .and_then(|wrapper| core.layout_output(wrapper)?.parent)
             .and_then(|list| self.site(core, list).map(|(_, site)| site.declaration))
-            .is_some_and(|declaration| self.bound_list(declaration))
+            .is_some_and(|declaration| self.list_selection(declaration).is_some())
+    }
+
+    /// Say how far above the box `id` the control is whose press its row shows.
+    #[cfg(exact_native)]
+    pub(super) fn place_press(
+        &self,
+        sides: &mut exact_scene::Sides,
+        node: u32,
+        core: &exact_core::CoreSession,
+        id: SlotId,
+        owner: u32,
+    ) {
+        let above = |&id: &SlotId| core.layout_output(id)?.parent;
+        let mut boxes = core::iter::successors(Some(id), above);
+        let owns = |id| {
+            let site = self.site(core, id);
+            site.is_some_and(|(_, site)| site.declaration == owner)
+        };
+        let row = sides.press_feedback.get_mut(&node.into());
+        if let Some(((press, _), up)) = row.zip(boxes.position(owns)) {
+            press.flags |= (up as u32) << exact_scene::motion::press_flag::UP_SHIFT;
+        }
     }
 
     #[cfg(exact_native)]
@@ -136,7 +166,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         let cache = {
             let enabled = SELECT & exact_core_plan::WINDOWS != 0;
             #[cfg(exact_native)]
-            let enabled = enabled || self.scene_wide();
+            let enabled = enabled || !self.plan.regions.is_empty();
             enabled.then_some(&self.repeated)
         };
         #[cfg(all(exact_native, not(any(exact_host_appkit, target_os = "linux"))))]
@@ -349,7 +379,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         Some(changed)
     }
 
-    /// Keep ranks when updated inputs agree, no edited parent held a stacking
+    /// Once the updated inputs agree, keep ranks when no edited parent held a stacking
     /// descendant and all new inputs are neutral. Retain new dynamic inputs.
     pub(crate) fn structure_keeps_stacking(
         &self,
@@ -361,7 +391,6 @@ impl<const SELECT: u32> Sites<SELECT> {
         if !(const { SELECT & exact_core_plan::PAINT_ORDER != 0 } && self.stacking) {
             return Some(Vec::new());
         }
-        self.check_stacking_updates(core, None, last, &change.updated)?;
         // A positioned descendant can isolate a later sibling of its wrapper.
         // Each such source has a paint row even if its wrapper has none. The old
         // subtree includes any removed or moved child. New children are checked below.
@@ -477,21 +506,30 @@ impl<const SELECT: u32> Sites<SELECT> {
         let (code, boxes) = &mut *held;
         let (last, changed) = change.unzip();
         let declared = |id| Some(self.site(core, id)?.1.declaration);
-        let shown = |id| {
+        let differ = |id, corners: &exact_core_plan::paint::Corners| {
             // A node can have its number before it is published.
-            last?.rows.index(id)?;
-            let node = u64::from(numbers.held(id)?);
-            let paint = last?.tables.sides.paints.get(&node);
-            Some(paint.map_or([[0.; 2]; 4], |(p, _)| {
-                [
-                    [p.top_left_x, p.top_left_y],
-                    [p.top_right_x, p.top_right_y],
-                    [p.bottom_right_x, p.bottom_right_y],
-                    [p.bottom_left_x, p.bottom_left_y],
-                ]
-            }))
+            let held = last.filter(|last| last.rows.index(id).is_some());
+            let Some((last, node)) = held.zip(numbers.held(id).map(u64::from)) else {
+                return false;
+            };
+            let sides = &last.tables.sides;
+            let Some((p, _)) = sides.paints.get(&node) else {
+                // A native button without a fill or a border has its one radius in its face.
+                #[cfg(exact_native)]
+                if let Some((face, _)) = sides.button_faces.get(&node) {
+                    return face.corner_radius != corners[0][0];
+                }
+                return *corners != [[0.; 2]; 4];
+            };
+            let shown = [
+                [p.top_left_x, p.top_left_y],
+                [p.top_right_x, p.top_right_y],
+                [p.bottom_right_x, p.bottom_right_y],
+                [p.bottom_left_x, p.bottom_left_y],
+            ];
+            shown != *corners
         };
-        (code.refresh)(core, &declared, &shown, boxes, changed);
+        (code.refresh)(core, &declared, &differ, boxes, changed);
         self.concentric.set(Some(held));
     }
 }
@@ -586,7 +624,9 @@ impl<const SELECT: u32> Sites<SELECT> {
                 let (kind, _) = self.site(core, at)?;
                 if kind.flags() & exact_scene::flag::SCROLLS != 0 {
                     let bits = reader.extended(at).map_or(0, |e| e.snap);
-                    return Some((reader.number(at)?, bits & 0x0f, [x, y]));
+                    let rtl =
+                        reader.get(at)?.layout?.direction() == exact_core_plan::Direction::Rtl;
+                    return Some((reader.number(at)?, bits & 0x0f, rtl, [x, y]));
                 }
                 let parent = reader.get(at)?;
                 let [dx, dy, ..] = core.host_frame(&parent);
@@ -644,4 +684,29 @@ pub(super) fn fixed_label(host: &HostRow, sides: &mut exact_scene::Sides, text: 
         let size = layout.text.size(layout.font_size);
         side(sides, Font::new(host.node, size));
     }
+}
+
+/// The policy of a mounted row. An edge with a computed border is the author's only while the
+/// border has a value: with `none` the separator is back.
+#[cfg(all(exact_native, any(exact_host_appkit, target_os = "ios")))]
+pub(super) fn grouped_edges(
+    policy: u32,
+    style: Option<&exact_core::style_ir::ComputedStyle>,
+) -> u32 {
+    use exact_core::style_ir::StylePropId as P;
+    use exact_core_plan::presentation::GROUPED_ASKED;
+    let mut edges = policy;
+    for (edge, borders) in [
+        (2, [P::BORDER_WIDTH_TOP, P::BORDER_STYLE_TOP]),
+        (4, [P::BORDER_WIDTH_BOTTOM, P::BORDER_STYLE_BOTTOM]),
+    ] {
+        let asked = edge << GROUPED_ASKED;
+        if policy & asked != 0 {
+            edges &= !asked;
+            if style.is_some_and(|s| !borders.iter().any(|&b| s.written(b))) {
+                edges &= !edge;
+            }
+        }
+    }
+    edges
 }

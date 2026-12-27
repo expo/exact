@@ -395,8 +395,10 @@ use the extra space. The timeline, volume and playback controls
 stay together near the centre. Press Escape once
 to restore the window. Press it again or choose **Show queue**
 to return to the playing row.
-Changing tracks also brings the queue back. The picture scales
-from a frame of at most 960 by 540 pixels.
+Changing tracks also brings the queue back. With hardware Direct3D 11
+and DirectComposition, Player keeps the video at the file's resolution.
+Expanding or resizing the window scales the current frame, even while
+paused. Seek while paused to inspect a different frame.
 
 Choose **Mark** or press Ctrl+B to remember the position on the
 timeline. **Go to** shows the saved time. Press Ctrl+J or choose
@@ -554,9 +556,22 @@ video track.id paused=paused ended=finish error=reject width="100%" height=190 o
 
 Try a short H.264 clip on a PC with hardware Direct3D 11. The Windows
 decoder determines codec support. The preview accepts up to 8,192
-pixels on either axis and 8,388,608 pixels in total. It presents frames
-at up to 960 by 540 pixels. The video presenter uses the window's
-picture provider. Use a separate window for `PicturePreview`.
+pixels on either axis and 8,388,608 pixels in total. If the page draws
+over the video, the painter takes over until the video is clear again.
+It also handles video in `warp` and `quads` builds and when the hardware
+swap chain is unavailable. The painter copies up to 960 by 540 pixels
+while playing and fits a paused frame to its box. The video presenter
+reserves the window's picture provider. Use a separate window for
+`PicturePreview`.
+
+These checks use the same silent 1080p clip. The first checks the painter.
+Run the second from a signed-in Windows session with hardware acceleration.
+It creates a private desktop and reads the video's own back buffer.
+
+```powershell
+cargo test -p exact-windows --features player --lib seeded_a_paused_clip -- --ignored
+cargo test -p exact-windows --features player --lib seeded_video_retains_one_pixel_lines -- --ignored
+```
 
 ## Retry a document request
 
@@ -1750,8 +1765,10 @@ to bind the same action on buttons inside the root.
 In [Files](../../apps/files/app.contract) the root binds `keydown=navigate(-1)` and each row button binds
 `keydown=navigate(i)`. In `navigate(rowIndex: number, key: string,
 event: KeyboardEvent)`, a negative index means the key reached
-the root. Tab moves focus without requiring a second cursor in
-application state. A button listener gets one key at a time.
+the root. A row calls `stopPropagation()`, because the key would
+go on to the root and act twice. Tab moves focus without
+requiring a second cursor in application state. A button listener
+gets one key at a time.
 Leave this option off for grids.
 
 For a grid, enable `paired-arrows` and set `Sources::ROOT_GRID` to

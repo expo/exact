@@ -251,7 +251,7 @@ impl Model {
                 if self.frame.folded.contains_key(&edit.target.node) {
                     let _ = self
                         .input
-                        .send(Action::Editor(edit.target, edit.session, false));
+                        .send(Action::Editor(edit.target, edit.session, false, None));
                     edit.leave();
                     self.drafts.insert(edit.target, edit);
                 }
@@ -355,6 +355,7 @@ impl Model {
             root.port = Some(worker::Port {
                 extent: (w, bottom),
                 hide_bars: false,
+                leftward: false,
                 joins_press: false,
                 quiet: None,
                 rows: None,
@@ -427,6 +428,10 @@ impl Model {
                 let parent: &Placed = &self.placed[at];
                 let owner = &self.frame.controls[parent.index];
                 origin = (parent.rect.x, parent.rect.y - parent.top);
+                // This display does not scroll sideways. Such content starts at its right end.
+                if let Some(port) = owner.port.as_ref().filter(|port| port.leftward) {
+                    origin.0 -= (port.extent.0 - owner.rect.w).max(0);
+                }
                 (within, round) = (parent.within, parent.round);
                 let edges = owner.inner.as_ref().and_then(|i| i.clip);
                 if let Some(edges) = edges.or(owner.port.as_ref().map(|_| [0; 4])) {
@@ -650,7 +655,9 @@ impl Model {
             return;
         }
         if let Some(mut e) = self.editor.take() {
-            let _ = self.input.send(Action::Editor(e.target, e.session, false));
+            let _ = self
+                .input
+                .send(Action::Editor(e.target, e.session, false, None));
             // Tab can return before the worker has seen the preceding keystroke.
             if e.history.retained()
                 || keep_draft(e.sent, self.frame.edit, self.suspended == Some(e.target))
@@ -669,7 +676,7 @@ impl Model {
             return;
         };
         self.serial += 1;
-        let _ = self.input.send(Action::Editor(t, self.serial, true));
+        let _ = self.input.send(Action::Editor(t, self.serial, true, None));
         if let Some(mut saved) = self.drafts.remove(&t) {
             saved.session = self.serial;
             saved.limit = c.meta.maxlength();

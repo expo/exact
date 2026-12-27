@@ -92,6 +92,13 @@ impl Snapshot {
                 walk(&path, &mut self.files);
             }
         }
+        // Every build writes to stderr. To watch a file that receives it would build without end.
+        #[cfg(unix)]
+        if let Ok(fd) = std::os::fd::AsFd::as_fd(&std::io::stderr()).try_clone_to_owned() {
+            let meta = fs::File::from(fd).metadata().ok();
+            let own = meta.map(|meta| stamp(root, meta, false).2);
+            self.files.retain(|(_, (_, _, id))| Some(*id) != own);
+        }
         self.files.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
         self.imports.clear();
         self.imports.extend(imports.map(|p| (p.clone(), probe(p))));
@@ -118,6 +125,13 @@ impl InputWatch {
             ts_imports: None,
             data: None,
             captured,
+        }
+    }
+
+    /// Watch what `exact dev` builds for `host`. The web build reports the files that it read.
+    pub fn opens(&mut self, host: Option<&str>) {
+        if matches!(host, Some("macos" | "ios")) {
+            self.watch_typescript();
         }
     }
 
@@ -342,6 +356,8 @@ fn walk(dir: &Path, entries: &mut Vec<(PathBuf, Stamp)>) {
         if !name
             .to_str()
             .is_some_and(|n| !matches!(n, "target" | "node_modules") && !n.starts_with('.'))
+            // A program can write to its log all the time. A log that the app reads is an import.
+            || name.to_string_lossy().ends_with(".log")
         {
             continue;
         }

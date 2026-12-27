@@ -6,7 +6,7 @@ use contract_syntax::{
 };
 use std::collections::BTreeMap;
 
-mod commands;
+pub(crate) mod commands;
 use commands::{into_view_args, picker_args, root_font_size_args, save_file_args, share_args};
 mod midi;
 mod observe;
@@ -582,11 +582,14 @@ pub(super) fn check_command(
             Some(owner) if owner != component => format!(
                 "`{name}` is an action of `{owner}`, not in `{component}`'s scope; pass it as an `action` prop or `provide` it"
             ),
-            None if matches!(name, "showNotification" | "closeNotification" | "setAppBadge" | "clearAppBadge") => format!(
+            None if matches!(name, "setAppBadge" | "clearAppBadge") => format!(
+                "`{name}` is an operation of a package; add `use {name} from \"@exact/notifications\"`"
+            ),
+            None if matches!(name, "showNotification" | "closeNotification") => format!(
                 "`{name}` is not a built-in host command; Exact's `@exact/notifications` package provides `scheduleLocal`, `subscribePush`, and `unsubscribePush` (`modules/registry/declarations/notifications.json`)"
             ),
             _ => format!(
-                "`{name}` is not a host command; the hosts answer {}",
+                "`{name}` is not a host command; the hosts answer {}; add a module's operation to its `use` line",
                 HOST_COMMANDS.join(", ")
             ),
         };
@@ -597,6 +600,27 @@ pub(super) fn check_command(
     }
     if name == "copyText" && args.len() != 1 {
         return err("type-arity", "`copyText(value)` takes one argument", span);
+    }
+    if name == "motion" {
+        let fits = match args {
+            [Expr::NamedArg(option, value, _)] => {
+                option == "transition" && matches!(&**value, Expr::Str(s, _) if s == "none")
+            }
+            [Expr::NamedArg(..), _] => false,
+            [id, Expr::NamedArg(option, action, at)] if option == "then" => {
+                commands::then_option("type-motion", action, *at, scope, shapes)?;
+                infer(id, scope, shapes)?.is_string()
+            }
+            _ => false,
+        };
+        if fits {
+            return Ok(());
+        }
+        return err(
+            "type-motion",
+            "`motion` has two forms: `motion(transition=\"none\")` shows the changes of this action at once, and `motion(\"card\", then=advance)` runs `action advance` when the element with that `id` has finished the motion that this action starts",
+            span,
+        );
     }
     if name == "relaunch" && !args.is_empty() {
         return err("type-relaunch", "`relaunch()` takes no arguments", span);
@@ -637,6 +661,18 @@ pub(super) fn check_command(
     }
     if name == "openWindow" {
         return super::routes::check_open_window(args, scope, shapes, span);
+    }
+    if matches!(name, "showPane" | "hidePane") {
+        let [route] = args else {
+            return err(
+                "type-argument",
+                format!(
+                    "{name} takes the literal name of a declared split, as in {name}(\"home\")"
+                ),
+                span,
+            );
+        };
+        return super::calls::split_name(route, name, shapes);
     }
     if name == "hideWindow" && !args.is_empty() {
         return err(
@@ -1031,15 +1067,7 @@ pub(super) fn check_attr(a: &Attr, scope: &Scope, shapes: &Shapes) -> Result<(),
         let mut conds = Vec::new();
         class::for_each_cond(&a.value, &mut |cond| conds.push(cond));
         for cond in conds {
-            let tc = infer(cond, scope, shapes)?;
-            if tc != Ty::Bool {
-                return crate::err_for_type(
-                    &tc,
-                    "type-condition",
-                    format!("a condition must be a bool, given `{tc}`"),
-                    cond.span(),
-                );
-            }
+            condition(cond, scope, shapes)?;
         }
         return Ok(());
     }
@@ -1052,11 +1080,42 @@ pub(super) fn check_attr(a: &Attr, scope: &Scope, shapes: &Shapes) -> Result<(),
         return glass_group_value(&a.value, scope, shapes).map(|_| ());
     }
     if super::component::handler_attr(&a.name) {
-        if let Some(checked) = handler_action(&a.name, &a.value, scope, shapes) {
-            return checked;
+        let (action, switch) = contract_syntax::switched_handler(&a.name, &a.value);
+        if let Some(switch) = switch {
+            condition(switch.condition, scope, shapes)?;
         }
+        let checked = handler_action(&a.name, action, scope, shapes)
+            .unwrap_or_else(|| infer(action, scope, shapes).map(|_| ()));
+        return checked.map_err(|error| only_a_pan_takes_none(a, error));
     }
     infer(&a.value, scope, shapes).map(|_| ())
+}
+
+/// `press=(off ? none : tap)`, which only `pan=` can have (LLP 1215.003 D1).
+fn only_a_pan_takes_none(a: &Attr, mut error: TypeError) -> TypeError {
+    if let (true, Expr::Ternary(_, yes, no, _)) = (a.name != "pan", &a.value) {
+        let none = |e: &Expr| matches!(e, Expr::None(_));
+        if error.id == "type-branches" && error.span == a.value.span() && none(yes) != none(no) {
+            error.message = format!(
+                "Only `pan=` takes `none`. Write one action that checks the condition, and name it in `{}=`",
+                a.name
+            );
+        }
+    }
+    error
+}
+
+fn condition(cond: &Expr, scope: &Scope, shapes: &Shapes) -> Result<(), TypeError> {
+    let tc = infer(cond, scope, shapes)?;
+    if tc != Ty::Bool {
+        return crate::err_for_type(
+            &tc,
+            "type-condition",
+            format!("a condition must be a bool, given `{tc}`"),
+            cond.span(),
+        );
+    }
+    Ok(())
 }
 
 /// A handler's value where `infer` would read it as something else. A

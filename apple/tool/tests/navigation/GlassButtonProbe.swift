@@ -110,6 +110,9 @@ final class SessionView: UIView {
   var platformFonts: [UInt32: UIFont] = [:]
 
   func controlFace(_ id: UInt32) { buttonFace(id) }
+  func buttonSymbolIdentity(_ button: SceneButton) -> (UInt32, UInt32, String)? {
+    (button.symbolKey as? String).map { (0, 0, $0) }
+  }
   func fittedCorners(_ id: UInt32) -> [CGFloat]? { nil }
   func platformFont(_ id: UInt32) -> UIFont {
     platformFonts[id] ?? .preferredFont(forTextStyle: .body, compatibleWith: traitCollection)
@@ -281,6 +284,174 @@ private func checkSubtitle(_ host: SessionView, _ snap: Snapshot) {
   check(texts() == ["Good", nil], "a reused button kept a subtitle")
   button.removeFromSuperview()
   host.views[20] = nil
+}
+
+/// A written colour reaches the title, the subtitle and the symbol of a prominent-glass button.
+@MainActor
+private func checkProminentGlassInk(_ host: SessionView, _ snap: Snapshot) {
+  let button = SceneButton(type: .system)
+  button.frame = CGRect(x: 20, y: 200, width: 300, height: 80)
+  host.addSubview(button)
+  host.views[30] = button
+  (button.host, button.tag) = (host, 30)
+  let star = UIImage(systemName: "star.fill")!
+  button.symbolImage = star
+  snap.subtrees[30] = [30, 31, 32]
+  snap.captions[31] = (first: 31, title: "Title")
+  let row = ButtonFaceOverride(
+    style: 10, flags: 1 << 6, tintLight: 0xFFF4_E4FF, tintDark: 0xFFF4_E4FF)
+  func present(_ face: ButtonFaceOverride, disabled: Bool = false) {
+    let flags = SceneFlag.pressable | (disabled ? SceneFlag.disabled : 0)
+    snap.nodes[30] = ExactSceneNode(node: 30, flags: flags)
+    snap.faces[30] = face
+    button.isEnabled = !disabled
+    host.buttonFace(30)
+    refreshButton(button)
+  }
+  // UIKit's filter passes over a text that has a background colour and over an original image.
+  func kept(_ line: UIConfigurationTextAttributesTransformer?) -> Bool {
+    line?(AttributeContainer()).uiKit.backgroundColor == .clear
+  }
+  func keepsTitle() -> Bool { kept(button.configuration?.titleTextAttributesTransformer) }
+  func keepsSymbol() -> Bool { button.configuration?.image?.renderingMode == .alwaysOriginal }
+  // UIKit wraps a view that it recolours in a layer with a filter.
+  func filtered(_ view: UIView?) -> Bool { view?.layer.superlayer?.filters?.isEmpty == false }
+
+  present(row)
+  check(!keepsTitle() && !keepsSymbol(), "a title without a written colour lost UIKit's contrast")
+  if #available(iOS 27.0, *) {
+    check(
+      filtered(button.titleLabel) && filtered(button.imageView),
+      "UIKit no longer recolours a prominent-glass title and symbol")
+  }
+  snap.inks[31] = (light: 0x120B_12FF, dark: 0x120B_12FF)
+  present(row)
+  check(keepsTitle(), "prominent glass recoloured a written title")
+  check(keepsSymbol(), "prominent glass recoloured the symbol beside a written title")
+  if #available(iOS 27.0, *) {
+    check(
+      !filtered(button.titleLabel) && !filtered(button.imageView),
+      "UIKit recoloured a written title or its symbol")
+  }
+
+  host.tintAdjustmentMode = .dimmed
+  check(
+    !keepsTitle() && button.configuration?.image === star,
+    "a prominent-glass button under a presentation kept its full colours")
+  host.tintAdjustmentMode = .automatic
+  check(keepsTitle() && keepsSymbol(), "a restored prominent-glass button lost its written colour")
+
+  button.symbolPainted = true
+  button.faceSignature = nil
+  present(row)
+  check(button.configuration?.image === star, "the title's colour replaced a symbol's own colours")
+  button.symbolPainted = false
+
+  present(row, disabled: true)
+  check(
+    !keepsTitle() && button.configuration?.image === star,
+    "a disabled prominent-glass button kept its full colours")
+  snap.effects[30] = ExactSceneEffect(node: 30, disabled_styled: 1)
+  present(row, disabled: true)
+  check(keepsTitle(), "prominent glass recoloured a styled disabled title")
+  snap.effects[30] = nil
+
+  var column = row
+  column.imagePlacement = 3
+  snap.captions[32] = (first: 32, title: "Subtitle")
+  snap.inks[32] = (light: 0x7A00_10FF, dark: 0x7A00_10FF)
+  present(column)
+  check(
+    keepsTitle() && kept(button.configuration?.subtitleTextAttributesTransformer),
+    "prominent glass recoloured two written lines")
+  button.removeFromSuperview()
+  host.views[30] = nil
+}
+
+/// A title is drawn in the font that layout measures, with all that its own font says.
+@MainActor
+private func checkTitleFont(_ host: SessionView, _ snap: Snapshot) {
+  let button = SceneButton(type: .system)
+  host.addSubview(button)
+  host.views[40] = button
+  snap.nodes[40] = ExactSceneNode(node: 40, flags: SceneFlag.pressable)
+  snap.captions[40] = (first: 41, title: "Save 11")
+  func title() -> UIFont {
+    host.buttonFace(40)
+    button.updateConfiguration()
+    button.layoutIfNeeded()
+    return button.titleLabel!.font
+  }
+  let words = NSAttributedString.Key.font
+  func width(_ font: UIFont) -> CGFloat {
+    ("Save 11" as NSString).size(withAttributes: [words: font]).width
+  }
+  let style = { (font: UIFont) in font.fontDescriptor.object(forKey: .textStyle) as? String }
+  let system = UIFont.systemFont(ofSize: 17)
+  check(style(title()) == style(system), "a title kept the font that UIKit hyphenates")
+
+  // A font of its own keeps its face and its figures.
+  let body = UIFont.preferredFont(forTextStyle: .body).fontDescriptor
+  let tabular: [UIFontDescriptor.FeatureKey: Int] = [
+    .type: kNumberSpacingType, .selector: kMonospacedNumbersSelector,
+  ]
+  snap.fonts[41] = 20
+  for descriptor in [
+    body.withDesign(.serif)!, body.withSymbolicTraits(.traitItalic)!,
+    body.addingAttributes([.featureSettings: [tabular]]),
+  ] {
+    let font = UIFont(descriptor: descriptor, size: 20)
+    host.platformFonts[41] = font
+    check(style(title()) != style(font), "a title kept the font that UIKit hyphenates")
+    check(abs(width(title()) - width(font)) < 0.01, "a title lost its face or its figures")
+  }
+  snap.fonts.removeValue(forKey: 41)
+  if #available(iOS 17.0, *) {
+    host.traitOverrides.legibilityWeight = .bold
+    host.layoutIfNeeded()
+    check(width(title()) > width(system) + 1, "a bold title became regular")
+    host.traitOverrides.legibilityWeight = .regular
+    host.layoutIfNeeded()
+  }
+  button.removeFromSuperview()
+  host.views.removeValue(forKey: 40)
+}
+
+/// A spinner stands beside the title in the place of the symbol, and says what it waits for.
+@MainActor
+private func checkSpinner(_ host: SessionView, _ snap: Snapshot) {
+  let button = SceneButton(type: .system)
+  host.addSubview(button)
+  host.views[30] = button
+  snap.nodes[30] = ExactSceneNode(node: 30, flags: SceneFlag.pressable)
+  snap.faces[30] = ButtonFaceOverride(style: 7)
+  snap.captions[30] = (first: 31, title: "Save")
+  func present(_ source: String) {
+    button.symbolImage = buttonSpinnerImage(source)?.image ?? UIImage(systemName: source)
+    button.symbolKey = source
+    host.buttonFace(30)
+  }
+  func says(_ busy: Bool, _ value: String?, _ message: String) {
+    let config = button.configuration
+    check(config?.title == "Save", "a spinner changed the title")
+    check(config?.showsActivityIndicator == busy, message)
+    check((config?.image == nil) == busy, "a spinner and a symbol share a button")
+    check(button.accessibilityValue == value, "the button says \(button.accessibilityValue ?? "-")")
+  }
+  present("checkmark")
+  says(false, nil, "a button without a progress shows a spinner")
+  present("-exact-progress|Saving")
+  says(true, "Saving", "a busy button shows no spinner")
+  present("-exact-progress|Almost done")
+  says(true, "Almost done", "new words removed the spinner")
+  present("-exact-progress")
+  let turning = UIActivityIndicatorView()
+  turning.startAnimating()
+  says(true, turning.accessibilityLabel, "a spinner needs words")
+  present("checkmark")
+  says(false, nil, "the spinner is left on the button")
+  host.views.removeValue(forKey: 30)
+  button.removeFromSuperview()
 }
 
 @main
@@ -482,6 +653,8 @@ struct GlassButtonProbeMain {
         "removing caption carried stale titleLabel.font into configuration")
 
       checkSubtitle(host, snap)
+      checkSpinner(host, snap)
+      checkTitleFont(host, snap)
 
       // 3. Hit slop updates alongside unified configuration.
       snap.captions[1] = (first: 2, title: "Configured")
@@ -806,6 +979,8 @@ struct GlassButtonProbeMain {
         "uncolored disabled_styled bordered button must resolve active tintColor")
       btn.isEnabled = true
       snap.effects.removeValue(forKey: 1)
+
+      checkProminentGlassInk(host, snap)
 
       host.detachMaterialHost()
       print("GLASS_BUTTON_PROBE_PASSED")

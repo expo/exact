@@ -23,6 +23,7 @@
 pub mod actor;
 mod artifact;
 use artifact::{check_profile, verified_module, VerifiedModule};
+pub use artifact::{fetch_grants, grants_plain_http, secret_grants, verify_ibc_bytes};
 pub mod capsec;
 pub mod capsec_carriers;
 mod capsec_disclosure;
@@ -35,6 +36,7 @@ pub use capsec::{
 };
 pub use carrier::{IbexAppCarrier, IbexCarrierWorker, LocalCall, LocalRequest};
 mod clock;
+pub mod download;
 mod faults;
 mod host;
 mod runtime;
@@ -139,17 +141,6 @@ struct CachedEntry {
     bytes: CachedBytes,
     grants: StatelessGrants,
     module: CachedModule,
-}
-
-/// Check the IBC header and every section's bounds before creating a VM.
-/// Only the optional Exact grant section may follow the Ibex sections.
-pub fn verify_ibc_bytes(bytes: &[u8]) -> Result<(), RuntimeFault> {
-    verified_module(bytes).map(drop)
-}
-
-/// The `net.fetch` grant lines a verified module carries for its HTTP capability.
-pub fn fetch_grants(bytes: &[u8]) -> Result<Vec<String>, RuntimeFault> {
-    verified_module(bytes).map(|module| module.fetch)
 }
 
 /// What a call may do through its capabilities: the `(mutation, source)` calls allowed to
