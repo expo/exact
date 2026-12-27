@@ -399,9 +399,10 @@ for (const declared of versionInputs) {
             const want = destAnchor || (anchor ? slugger()(anchor) : '');
             const resolved = resolveAnchor(destDoc.nav.path, !!destDoc.nav.split, destDoc.anchors, want, SKIPPED_SECTIONS);
             // A section that only the recipe has is read in the repository.
-            const inRecipe = !resolved.ok && !input.archived && repoLinkResolves(REPO, repoPath(source), anchor, plain, repoAnchors);
+            const rel = repoPath(source);
+            const inRecipe = !resolved.ok && (input.archived || repoLinkResolves(REPO, rel, anchor, plain, repoAnchors));
             if (record) links.push({ from: input.sourcePrefix + from, to: `${source}#${anchor}`, anchor, ok: resolved.ok || inRecipe });
-            return inRecipe ? repoLinkUrl(REPO, repoPath(source), anchor, SHA) : resolved.href;
+            return inRecipe ? repoLinkUrl(REPO, rel, anchor, input.archived ? input.commit : SHA) : resolved.href;
           }
           if (input.archived && docs.some(d => d.nav.split && d.sections.some(s => `${d.nav.path}/${s.anchor}` === lookupPath))) {
             return destAnchor ? `${lookupPath}#${destAnchor}` : lookupPath;
