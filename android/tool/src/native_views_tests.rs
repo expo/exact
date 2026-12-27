@@ -1365,3 +1365,26 @@ fn passkeys_false_does_not_link_immediate_sign_in() {
         );
     }
 }
+
+#[test]
+fn passkeys_release_pins_the_selected_sign_in_adapter_even_with_updates() {
+    let app = tempfile::tempdir().unwrap();
+    let details = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/packages/passkeys/tests/details");
+    std::fs::copy(details.join("app.json"), app.path().join("app.json")).unwrap();
+    let source = std::fs::read_to_string(details.join("app.contract")).unwrap()
+        .replace("use ", "use get, PasskeyResult, ")
+        .replace("  view:", "  mutation login as shape PasskeyResult\n  action enter:\n    send login = get(options=\"{}\")\n  view:")
+        .replace("    column:", "    column:\n      button \"Sign in\" press=enter");
+    let release = |text: &str| {
+        std::fs::write(app.path().join("app.contract"), text).unwrap();
+        super::native_views::inspect(app.path(), &android_plan(app.path())).unwrap()
+    };
+    let ordinary = release(&source);
+    let immediate = release(&source.replace(
+        "options=\"{}\"",
+        "options=\"{}\", preferImmediatelyAvailableCredentials=true",
+    ));
+    assert_ne!(ordinary.implementations, immediate.implementations);
+    assert!(ordinary.check(&immediate).is_err());
+}

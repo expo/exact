@@ -379,6 +379,32 @@ fn films(schema: &ModuleSchema) -> bool {
     schema.package_id == local::media::PACKAGE_ID && schema.slice(local::media::VIDEO).is_some()
 }
 
+fn passkey_sources(schema: &ModuleSchema) -> Result<BTreeMap<&str, &'static str>> {
+    let mut sources = BTreeMap::new();
+    for slice in &schema.slices {
+        let paths = slice
+            .adapter_sources(Target::Android)
+            .ok_or("Missing Android passkey sources")?;
+        for path in paths {
+            let name = path
+                .strip_prefix("android/")
+                .ok_or("Expected an Android source")?;
+            let source = match name {
+                "Details.kt" => passkeys::ANDROID_DETAILS,
+                "Request.kt" => passkeys::ANDROID_REQUEST,
+                "Passkeys.kt" => passkeys::ANDROID_SOURCE,
+                "Immediate.kt" => passkeys::ANDROID_IMMEDIATE,
+                "Standard.kt" => passkeys::ANDROID_STANDARD,
+                "Capabilities.kt" => passkeys::ANDROID_CAPABILITIES,
+                "Support.kt" => passkeys::ANDROID_SUPPORT,
+                _ => return Err(format!("Unknown passkey source {path}")),
+            };
+            sources.insert(name, source);
+        }
+    }
+    Ok(sources)
+}
+
 /// What the release record of an APK with this plan holds, for `exact module inspect`.
 pub fn inspect(app: &Path, plan: &exact_plan::Plan) -> Result<local::Release> {
     match push::release(app, plan)? {
@@ -706,28 +732,9 @@ pub(crate) fn stage_or_check(
             let shapes = types.shapes.into_iter().cloned().collect();
             schema.enums = types.enums.into_iter().cloned().collect();
             schema.shapes = shapes;
-            let mut written = BTreeSet::new();
-            for slice in &schema.slices {
-                let paths = slice
-                    .adapter_sources(Target::Android)
-                    .ok_or("Missing Android passkey sources")?;
-                for path in paths.iter().filter(|path| written.insert(*path)) {
-                    let name = path
-                        .strip_prefix("android/")
-                        .ok_or("Expected an Android source")?;
-                    let source = match name {
-                        "Details.kt" => passkeys::ANDROID_DETAILS,
-                        "Request.kt" => passkeys::ANDROID_REQUEST,
-                        "Passkeys.kt" => passkeys::ANDROID_SOURCE,
-                        "Immediate.kt" => passkeys::ANDROID_IMMEDIATE,
-                        "Standard.kt" => passkeys::ANDROID_STANDARD,
-                        "Capabilities.kt" => passkeys::ANDROID_CAPABILITIES,
-                        "Support.kt" => passkeys::ANDROID_SUPPORT,
-                        _ => return Err(format!("Unknown passkey source {path}")),
-                    };
-                    write(dir, name, source)?;
-                    sources += 1;
-                }
+            for (name, source) in passkey_sources(&schema)? {
+                write(dir, name, source)?;
+                sources += 1;
             }
             (schema, passkeys::KOTLIN_PACKAGE.into(), Vec::new())
         } else if id == local::SCANNER_PROVIDER {

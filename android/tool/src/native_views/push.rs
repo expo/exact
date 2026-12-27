@@ -120,6 +120,9 @@ pub(super) fn release(app: &Path, plan: &exact_plan::Plan) -> Result<Option<loca
         for (_, source) in project {
             hash.update(Sha256::digest(source));
         }
+        for source in super::passkey_sources(&schema)?.values() {
+            hash.update(Sha256::digest(source));
+        }
         let digest = format!("{:x}", hash.finalize());
         linked.push((schema, [(passkeys::PACKAGE_ID.into(), digest)].into()));
     }
