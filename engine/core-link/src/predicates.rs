@@ -64,7 +64,7 @@ pub fn native_tabs(p: &Plan, photos: bool) -> NativeTabs {
 }
 
 /// Follows the engine's projection. A bound value counts for every word it can take.
-fn select_tab_bars(p: &Plan, photos: bool, include: impl Fn(NodesId) -> bool) -> NativeTabs {
+pub fn select_tab_bars(p: &Plan, photos: bool, include: impl Fn(NodesId) -> bool) -> NativeTabs {
     use exact_core_plan::native_tables::{bundled_tab_icon, remote_tab_icon};
     let mut found = NativeTabs::default();
     if p.routes.iter().filter(|r| r.tab).nth(1).is_none() {

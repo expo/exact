@@ -340,6 +340,7 @@ pub(super) fn dynamic_archive(
     let dir = out.join(DYNAMIC_DIRECTORY);
     let target = catalogue::target(options.simulator);
     let mut args = ios_dynamic_recipe(archive_path(&dir)?, target, (catalogue, piece), host);
+    push_quick(&mut args, host.quick);
     let cargo = catalogue::device_cargo(&root(), &dir, &mut args)?;
     run_archive(cargo, &args, library)
 }
@@ -408,6 +409,8 @@ pub struct CoreArchivePlan {
     pub target: String,
     pub deployment_target: Option<String>,
     pub development: bool,
+    /// The build stays on this machine ([`push_quick`]).
+    pub quick: bool,
     pub catalogue: String,
     pub piece: String,
     pub images: bool,
@@ -809,6 +812,7 @@ pub(super) fn archive_command(
         eprintln!("{first}");
     }
     let mut args = core_archive_recipe(archive_path(&directory)?, plan, generated.as_deref())?;
+    push_quick(&mut args, plan.quick);
     let mut cargo = catalogue::device_cargo(&root(), &directory, &mut args)?;
     if let Some(store) = &plan.mac_store {
         if let Some(package) = &plan.mac_store_package {
