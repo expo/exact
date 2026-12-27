@@ -34,7 +34,10 @@ open class ExactActivity : PlaybackLevelActivity() {
         releaseShown()
     }
 
-    private val results = OwnerResults { presentations.post(it) }
+    private val results = OwnerResults(
+        undrawn = { activityResumed && deadlineWake.framed && ::canvasView.isInitialized && canvasView.isDirty },
+        afterFrame = { canvasView.postOnAnimation { presentations.post(it) } },
+    ) { presentations.post(it) }
     private var framePending = false
     private val presentInput = Runnable {
         framePending = false
@@ -53,7 +56,10 @@ open class ExactActivity : PlaybackLevelActivity() {
 
     internal val owner = OwnerGate("ExactOwner")
     private val restOwner = Runnable { owner.rest() }
-    private val deadlineWake = DeadlineWake(owner, { sessionHandle }, { nowMs() }) { drainOwner() }
+    private val deadlineWake = DeadlineWake(
+        this, owner, { sessionHandle }, { nowMs() }, { window.fastestRefreshRate() },
+        { runOnUiThread { updateRefreshRate() } },
+    ) { drainOwner() }
     private val fieldResults = FieldResults { activityDestroyed }
     private var ownerSettleWaiters: ArrayList<OwnerSettleWaiter>? = null
     private var lastIssuedFlightSeq: Long = 0L
@@ -103,6 +109,8 @@ open class ExactActivity : PlaybackLevelActivity() {
     } else null
     private val wallClock: WallClockSlot? =
         if (EXACT_WALL_CLOCK) wallClockHost(this, owner, { sessionHandle }, { nowMs() }) { drainOwner() } else null
+
+    private var streams: StreamSlot? = null
 
     private val themeState = ExactThemeState()
 
@@ -162,6 +170,7 @@ open class ExactActivity : PlaybackLevelActivity() {
         }
         keptStore = ExactKeptStore { cacheDir }
         preloadCache = ExactPreloadCache(assets::open)
+        if (EVENT_STREAMS) streams = eventStreams(this, preloadCache::rewriteOrigin)
         val reserved = preloadCache.startExlsPreload(httpTransport, keptStore::execute)
         postBoot {
             Native.ensureLoaded()
@@ -327,8 +336,11 @@ open class ExactActivity : PlaybackLevelActivity() {
                 if (report.resting) {
                     drainOwnerAndNotifyUi { scene.placements.delivered(scene, report) }
                 } else {
-                    drainOwner()
-                    if (report.live) postOwnerResult { scene.placements.delivered(scene, report) }
+                    val outcome = drainOwner()
+                    if (report.live) {
+                        val quiet = report.quiet(h, outcome)
+                        postOwnerResult { scene.placements.delivered(scene, report, quiet) }
+                    }
                 }
             }
         }) { node ->
@@ -554,6 +566,7 @@ open class ExactActivity : PlaybackLevelActivity() {
         targetCanvas: ExactCanvasView?,
         isSurfaceActive: () -> Boolean,
     ): ExactFieldHost {
+        val pairs = focusPairs(container, scene, targetCanvas)
         val host = ExactFieldHost(
             context = this,
             packageName = packageName,
@@ -588,11 +601,13 @@ open class ExactActivity : PlaybackLevelActivity() {
             },
             onDispatchFocus = { nodeId, rev, gen, hasFocus ->
                 val wireKind = if (hasFocus) NATIVE_EVENT_FOCUS else NATIVE_EVENT_BLUR
-                owner.execute {
-                    val h = sessionHandle
-                    if (h != 0L) {
-                        Native.nativeEvent(h, rev, nodeId, gen, wireKind, "", nowMs())
-                        drainOwner()
+                pairs.pair(nodeId, gen, hasFocus) { other ->
+                    owner.execute {
+                        val h = sessionHandle
+                        if (h != 0L) {
+                            Native.nativeEvent(h, rev, nodeId, gen, wireKind, other, nowMs())
+                            drainOwner()
+                        }
                     }
                 }
             },
@@ -612,6 +627,7 @@ open class ExactActivity : PlaybackLevelActivity() {
         super.onStart()
         if (EXACT_LOCAL_CALLS) localCalls?.stopCalls(false)
         worldHost.onStart()
+        if (EVENT_STREAMS) owner.execute { streams?.wake() }
         syncAuthFenceAsync()
     }
 
@@ -664,6 +680,7 @@ open class ExactActivity : PlaybackLevelActivity() {
         if (::dialogHost.isInitialized) dialogHost.onActivityActiveChanged(true)
         if (::canvasView.isInitialized) {
             canvasView.onSurfaceActivityChanged(isPageActive())
+            updateRefreshRate()
         }
         if (WEB_FRAMES) scene.frames?.pause(false)
         if (::videoHost.isInitialized) videoHost.onResume()
@@ -704,7 +721,7 @@ open class ExactActivity : PlaybackLevelActivity() {
     }
 
     private fun updateRefreshRate(displayChanged: Boolean = false) {
-        window.preferFastestRefresh(activityResumed && (touching || canvasView.inMotion), displayChanged)
+        window.preferFastestRefresh(activityResumed && (touching || canvasView.inMotion || deadlineWake.framed), displayChanged)
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
@@ -934,6 +951,7 @@ open class ExactActivity : PlaybackLevelActivity() {
         super.onConfigurationChanged(newConfig)
         // Its button moves.
         if (SELECT_MENUS) scene.dismissMenu()
+        deadlineWake.onDisplayChanged()
         updateRefreshRate(displayChanged = true)
         windowInsets.resample()
         requestTheme(isNightMode(newConfig), themeState.sampleFrom(this))
@@ -1055,6 +1073,7 @@ open class ExactActivity : PlaybackLevelActivity() {
     internal fun drainOwner(settledFlightSeq: Long = 0L, retry: Boolean = true): DrainOutcome {
         val h = sessionHandle
         if (h == 0L) return DrainOutcome.IDLE
+        if (EVENT_STREAMS) streams?.drain(h, nowMs())
         val delta = themeState.drainScheme({ themeState.setDark(h, it, nowMs()) }) {
             if (SCREEN_WAKE) takeWakeDelta(h) else Native.takeDelta(h)
         }
@@ -1445,6 +1464,7 @@ open class ExactActivity : PlaybackLevelActivity() {
         if (::fieldHost.isInitialized) fieldHost.clearPredictiveBackTransform()
         owner.close {
             ownerSettleWaiters?.clear()
+            if (EVENT_STREAMS) streams?.close()
             if (::preloadCache.isInitialized) preloadCache.finishLaunch()
             if (::httpCoordinator.isInitialized) httpCoordinator.tracker.clear()
             val h = sessionHandle

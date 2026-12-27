@@ -253,6 +253,13 @@ pub(super) fn asks_width(plan: &Plan) -> bool {
 }
 
 impl PaneStyleState {
+    /// The size a page is laid out in, where a native controller reports it, and whether another
+    /// page covers this one.
+    pub(super) fn pane(&self, id: SlotId) -> (Option<OwnerBlock>, bool) {
+        let pane = self.saved.get(&id);
+        (pane.and_then(|p| p.owner), pane.is_some_and(|p| p.covered))
+    }
+
     /// Whether this turn mounts, unmounts or presents anew a page that covers another.
     fn stack_changed(&self, turn: &Turn<'_>, geom: Option<ViewportGeometry>) -> bool {
         self.deep
