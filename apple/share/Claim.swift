@@ -4,7 +4,6 @@ import Foundation
   let file: URL
   let id: String
   var removing = false
-  var removed = false
 
   init?(_ file: URL) {
     // The sequence can restart when the inbox empties. The UUID belongs to the save.
@@ -22,37 +21,40 @@ extension SessionView: ExactShareReceiver {
   }
 
   func acknowledgeShare(_ id: String) async throws -> Bool {
-    guard let claim = shareClaim, !claim.removing, !claim.removed, id == claim.id else {
-      return false
-    }
+    guard let claim = shareClaim, !claim.removing, id == claim.id else { return false }
     claim.removing = true
     defer { claim.removing = false }
     let file = claim.file
     try await Task.detached { try FileManager.default.removeItem(at: file) }.value
-    claim.removed = true
+    shareClaim = nil
     return true
   }
 
   func openNextShare() async throws -> Bool? {
-    // The app can acknowledge the next share before the delivery returns, so compare the claims.
-    let last = shareClaim
-    await deliverShare(self).value
-    if shareClaim !== last { return true }
-    let empty = try await Task.detached {
-      try ShareInbox.shared(shareGroup).pending().isEmpty
+    guard shareClaim == nil else { return nil }
+    return try await Task.detached {
+      let inbox = try ShareInbox.shared(shareGroup)
+      var delivery: ShareDelivery?
+      try await inbox.deliver { text, file in
+        guard let value = shareValue(text) else { return false }
+        delivery = await self.presentShare(value, file)
+        return false
+      }
+      if let delivery { return delivery == .claimed ? true : nil }
+      // Another delivery can hold the oldest file's lock.
+      return try inbox.pending().isEmpty ? false : nil
     }.value
-    return empty ? false : nil
   }
 }
 
 @MainActor func awaitingShareAcknowledgement(_ view: SessionView) -> Bool {
-  view.shareClaim.map { !$0.removed } ?? false
+  view.shareClaim != nil
 }
 
-@MainActor func openShare(_ view: SessionView, _ location: String, _ file: URL) -> Bool {
-  guard let claim = ShareClaim(file) else { return false }
+@MainActor func openShare(_ view: SessionView, _ location: String, _ file: URL) -> ShareDelivery {
+  guard let claim = ShareClaim(file) else { return .retry }
   let separator = location.contains("?") ? "&" : "?"
   view.open(location + separator + "shareId=" + claim.id)
   if view.failure == nil { view.shareClaim = claim }
-  return false
+  return .claimed
 }

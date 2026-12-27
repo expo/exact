@@ -13,8 +13,9 @@ extension ExactModuleContext {
     return try await receiver.acknowledgeShare(id)
   }
 
-  /// Opens the oldest waiting share on the receiving route. False means that the inbox is empty.
-  /// Throws `busy` until the open share is acknowledged, or if the next one cannot open now.
+  /// True only when this call opens a share. False means that the inbox is empty.
+  /// Throws `busy` if the session has no receiving view, the open share still awaits
+  /// acknowledgement, or the next share cannot open. An expired call throws `cancelled`.
   public func openNextShare(for call: CallContext) async throws -> Bool {
     let receiver = try sdk(call).anchor as? ExactShareReceiver
     guard let opened = try await receiver?.openNextShare() else {

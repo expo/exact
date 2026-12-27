@@ -368,7 +368,9 @@ func next(context call: CallContext, args _: LocalReader_NextArgs) async throws 
 }
 ```
 
-`openNextShare` opens the oldest waiting share on the receiving route and returns `true`. It returns `false` when the inbox is empty. It throws `ModuleCallError.busy` until the open share is acknowledged, and when the next one cannot open, for example while another app is in front. After an acknowledgement, the next foreground entry also opens a share. Acknowledge a share that the user discards too, because later shares wait behind it.
+`openNextShare` returns `true` only when this call opens the oldest waiting share. It returns `false` when the inbox is empty. After an acknowledgement, the next foreground entry can also open a share. If another request or a foreground entry opens it first, the call throws `ModuleCallError.busy` until that share is acknowledged. Acknowledge a share the user discards too, because later shares wait behind it.
+
+The call also throws `busy` if a waiting share cannot open, for example while another app is in front. A live call from a headless background task gets `busy` because the task has no receiving view. An expired call throws `ModuleCallError.cancelled`.
 
 Each share arrives as a navigation to the route. To show it in place of the one before, give the root `navigate=` an action that calls `replace` on this route, and mark the parameter as `identity` so that each share starts a fresh screen.
 
