@@ -97,14 +97,52 @@ impl CoreLayoutDriver {
         if next != *style {
             return Ok(None);
         }
+        let solved = self.solved_at(key, old, style.insets)?;
+        Ok(Some((Rc::new(next), Rc::new(solved))))
+    }
+
+    /// The solver's style of a box whose insets, all pixels where they differ, become `to`.
+    pub(super) fn solved_at(
+        &mut self,
+        key: NodeKey,
+        from: [StyleValue; 4],
+        to: [StyleValue; 4],
+    ) -> Result<BoxStyle, CoreFault> {
         let mut solved = self.job.tree().style(key).clone();
-        for (i, from) in old.into_iter().enumerate() {
-            let to = style.insets[i];
-            if from != to {
-                solved.inset[i] = self.box_length(to, true, LengthValue::Auto)?;
+        for i in 0..4 {
+            if from[i] != to[i] {
+                solved.inset[i] = self.box_length(to[i], true, LengthValue::Auto)?;
             }
         }
-        Ok(Some((Rc::new(next), Rc::new(solved))))
+        Ok(solved)
+    }
+
+    /// The solver's box and new style where `to` moves a positioned container and nothing else
+    /// reads its insets. The rest of `to` is known to match only if the box still has `from`.
+    pub(super) fn moved(
+        &mut self,
+        id: exact_core::SlotId,
+        from: &ComputedStyle,
+        to: &ComputedStyle,
+    ) -> Option<(NodeKey, BoxStyle)> {
+        let meta = self.nodes.find(&super::slot_key(id))?;
+        let key = meta.key?;
+        let pixels = |(a, b): (StyleValue, StyleValue)| a == b || a.is_pixels() && b.is_pixels();
+        if meta.kind != LayoutKind::Container
+            || meta.is_caption
+            || !core::ptr::eq(&*meta.style, from)
+            || to.position != 2
+            || !from.insets.into_iter().zip(to.insets).all(pixels)
+            || self.tables.as_deref().is_some_and(|t| t.affects(id))
+            || self.observations.as_deref().is_some_and(|o| o.affects(id))
+        {
+            return None;
+        }
+        let special = self.solve_uncached(id, LayoutKind::Container, to, Default::default());
+        if !matches!(special, Ok(None)) {
+            return None;
+        }
+        Some((key, self.solved_at(key, from.insets, to.insets).ok()?))
     }
 
     fn grouped_length(

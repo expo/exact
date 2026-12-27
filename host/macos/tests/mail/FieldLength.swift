@@ -6,12 +6,15 @@ struct MacBorderLayers {
   func layout(_ view: NSView) {}
 }
 func macMenuTitle(_ name: String) -> String { name }
-struct ExactSceneFieldHints { let max_length_plus_one: UInt32 }
+struct ExactSceneFieldHints {
+  let max_length_plus_one, editor_events: UInt32
+}
 enum Row { case fieldhints }
 struct Scene {
   var limit: UInt32 = 0
+  var events: UInt32 = 0
   func row<T>(_ id: UInt32, _ row: Row) -> T? {
-    limit == 0 ? nil : ExactSceneFieldHints(max_length_plus_one: limit) as? T
+    limit == 0 ? nil : ExactSceneFieldHints(max_length_plus_one: limit, editor_events: events) as? T
   }
 }
 
@@ -95,6 +98,22 @@ window.contentView!.addSubview(other)
   expect("a12z", ["a12z"], "undid the paste")
   redo(editor)
   expect("aXYz", ["aXYz"], "redid the paste")
+
+  for (text, scalar, whole) in [
+    ("Aか\u{3099}", "Aか", "A"), ("👍🏽", "👍", ""), ("🇯🇵", "🇯", ""),
+    ("👩‍🔬", "👩", ""), ("か\u{3099}X", "か\u{3099}", "か\u{3099}"),
+  ] {
+    for (events, kept) in [(0, scalar), (32, whole)] {
+      host.snapshot!.events = UInt32(events)
+      editor = start("a12z", 4, 1..<3)
+      board.clearContents()
+      board.setString(text, forType: .string)
+      _ = editor.readSelection(from: board, type: .string)
+      let value = "a" + kept + "z"
+      expect(value, [value], "paste \(text) at \(events)", caret: 1 + kept.utf16.count)
+    }
+  }
+  host.snapshot!.events = 0
 
   editor = start("abc", 4)
   editor.insertText("😀", replacementRange: none)

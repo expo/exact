@@ -61,6 +61,8 @@ mod revision;
     not(exact_core_no_std)
 ))]
 mod settings;
+#[cfg(all(target_vendor = "apple", exact_root_settings, not(exact_core_product)))]
+pub use settings::account_settings;
 #[cfg(all(target_vendor = "apple", not(exact_core_product)))]
 #[doc(hidden)]
 pub use settings::store as root_settings;
@@ -1069,6 +1071,8 @@ use core_product as exact_engine_selected;
 pub use core_product::bundle_delivery;
 #[cfg(all(target_os = "macos", not(exact_core_product)))]
 pub use core_product::clock_place::{collection_place, device as device_place};
+#[cfg(all(target_vendor = "apple", exact_wall_clock, not(exact_core_product)))]
+pub use core_product::wall_clock;
 #[cfg(exact_apple_canvas)]
 #[path = "../canvas/session.rs"]
 pub mod canvas;
@@ -1304,8 +1308,8 @@ pub type ExactReorderVisit = unsafe extern "C" fn(
 pub mod gestures;
 #[cfg(feature = "ibex-carrier")]
 pub mod ibex_carrier;
-#[cfg(all(feature = "ibex-carrier", exact_app_secrets))]
-mod kept_secrets;
+#[cfg(exact_app_secrets)]
+pub mod kept_secrets;
 #[cfg(any(exact_mac_store, feature = "ibex-carrier"))]
 pub mod mac_calls;
 #[cfg(any(test, feature = "share-handler"))]

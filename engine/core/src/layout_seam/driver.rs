@@ -531,6 +531,16 @@ pub trait LayoutDriver: core::any::Any {
         self.set_style(id, style)?;
         Ok(None)
     }
+    /// Share `to`, which differs from `from` only in its insets, and move the box. `from` is the
+    /// value the session holds. `false` changes nothing: the box needs `set_and_retain_style`.
+    fn move_box(
+        &mut self,
+        _id: SlotId,
+        _from: &ComputedStyle,
+        _to: &alloc::rc::Rc<ComputedStyle>,
+    ) -> Result<bool, CoreFault> {
+        Ok(false)
+    }
     /// One part of the text edit. While it answers `false`, repeat with the same arguments.
     fn set_text(&mut self, id: SlotId, text: &str) -> Result<bool, CoreFault>;
     /// Whether the host measures a text leaf as rendered Markdown.

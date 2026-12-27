@@ -349,6 +349,13 @@ fn build_ios(
     }
 
     if !classification.stampable && !module_link {
+        // For what no iOS app can hold, the check gives the source line and the repair.
+        let mut target = request.clone();
+        target.host = Some("ios");
+        let (checked, _) = super::check::check_source(&target, "app.contract", false, None);
+        if Verdict::of(&checked.findings, request.flag("strict")) != Verdict::Pass {
+            return Outcome::refused(checked.findings);
+        }
         let (id, reasons) = (ids::BUILD_STAMP_REFUSED, &classification.native_reasons);
         let refusal = pack_refusal(id, reasons, &request.cwd, sdk.as_str());
         let lost = "No iOS development bundle was stamped.";
