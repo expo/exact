@@ -1,5 +1,5 @@
 //! One GPU of this machine, and a page drawn on it into bytes.
-use exact_canonical::{CANONICAL_WGSL, Page, Pictures, Renderer, vertex_layout};
+use exact_canonical::{CANONICAL_WGSL, Page, Picture, Renderer, vertex_layout};
 use exact_gpu_device::*;
 
 #[path = "../../../../gpu/measurements/readback.rs"]
@@ -70,7 +70,7 @@ impl Screen {
         [width, height]: [u32; 2],
         background: [u8; 3],
         page: &Page,
-        pictures: &Pictures,
+        pictures: &[Picture],
         scrolled: impl Fn(u32) -> [i32; 2],
     ) -> Vec<u8> {
         let (texture, view) = (Handle::new(self.next, 1), Handle::new(self.next, 1));
@@ -99,7 +99,8 @@ impl Screen {
         submit(&frame);
         self.renderer.show(page).unwrap();
         for key in self.renderer.wanted(size, &scrolled) {
-            self.renderer.give(key, key.resample(pictures).unwrap());
+            self.renderer
+                .give(key, key.resample(&pictures[key.picture as usize]));
         }
         frame = self.renderer.draw(view, size, background, scrolled);
         frame

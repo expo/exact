@@ -144,35 +144,38 @@ fn exact2(name: &str, scale: u32) -> Image {
 }
 
 fn page(list: &Read, scale: u32) -> Page {
+    let mut known = Pictures::default();
+    for (name, picture) in NAMES.iter().zip(pictures()) {
+        known.insert(name, picture.size);
+    }
     lower(
         &list.display,
         &list.clippers,
-        &pictures(),
+        &known,
         Scheme::Light,
         scale as f32,
     )
     .unwrap()
 }
 
-/// "photo", a gradient under rings, and "clear", which fades out to the right.
-fn pictures() -> Pictures {
-    let mut pictures = Pictures::default();
-    let mut add = |name: &str, [width, height]: [u32; 2], pixel: &dyn Fn(u32, u32) -> [u8; 4]| {
+/// The pictures' names, in the order of `pictures`.
+const NAMES: [&str; 2] = ["photo", "clear"];
+
+/// A gradient under rings, and one that fades out to the right.
+fn pictures() -> [Picture; 2] {
+    let picture = |[width, height]: [u32; 2], pixel: &dyn Fn(u32, u32) -> [u32; 4]| {
         let rows = (0..height).flat_map(|y| (0..width).map(move |x| (x, y)));
-        let picture = Picture {
+        let pixels = rows.flat_map(|(x, y)| pixel(x, y).map(|channel| channel as u8));
+        Picture {
             size: [width, height],
-            pixels: rows.flat_map(|(x, y)| pixel(x, y)).collect(),
-        };
-        pictures.insert(name, picture);
+            pixels: pixels.collect(),
+        }
     };
-    add("photo", [120, 150], &|x, y| {
-        let ring = (x * x + y * y) / 700 % 2;
-        [x * 2, y, 90 + ring * 120, 255].map(|channel| channel as u8)
-    });
-    add("clear", [44, 30], &|x, y| {
-        [230, y * 8, 40, 255 - x * 5].map(|channel| channel as u8)
-    });
-    pictures
+    let ring = |x, y| (x * x + y * y) / 700 % 2;
+    [
+        picture([120, 150], &|x, y| [x * 2, y, 90 + ring(x, y) * 120, 255]),
+        picture([44, 30], &|x, y| [230, y * 8, 40, 255 - x * 5]),
+    ]
 }
 
 /// The pixels that differ by more than `within` in some channel: where, and by how much.

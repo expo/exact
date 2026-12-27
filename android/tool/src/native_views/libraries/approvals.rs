@@ -30,6 +30,13 @@ pub(super) struct Approvals {
     pub(super) pending_sdk: bool,
     /// The slug of the local module whose manifest is read.
     pub(super) module: String,
+    /// The local module that records the location after the user leaves the app.
+    pub(super) recorder: Option<String>,
+}
+
+fn location_service(c: &Component) -> bool {
+    let types = c.attributes.get("foregroundServiceType");
+    c.element == "service" && types.is_some_and(|types| types.split('|').any(|t| t == "location"))
 }
 
 /// Whether a component is a service in the Kotlin of a local module or a standard package.
@@ -121,6 +128,15 @@ impl Approvals {
     }
 
     pub(super) fn check(&mut self, package: &str, errors: &mut Vec<String>) {
+        if let Some(id) = self.recorder.take().filter(|_| !self.pending_sdk) {
+            let unapproved = self.unapproved.values().map(|(element, _)| element);
+            if !self.shared.values().chain(unapproved).any(location_service) {
+                errors.push(format!(
+                    "{id} requires geolocation.background-updates, and Android stops the location updates of an app in the background without a foreground service. Declare a <service> with android:foregroundServiceType=\"location\" in modules/{}/android/AndroidManifest.xml and approve it in {APP}.",
+                    id.trim_start_matches("local/")
+                ));
+            }
+        }
         let shared = std::mem::take(&mut self.shared);
         self.selected
             .extend(shared.into_values().map(AndroidComponent));

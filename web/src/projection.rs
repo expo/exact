@@ -547,9 +547,9 @@ pub(crate) fn project_plan<'p>(
     let exits = motion.publish_closing(&mut page, plan, context.census);
     motion.publish_layouts(&mut page, plan, context.census);
     crate::page_scroll::publish(plan, &mut page);
-    for script in [crate::scroll_start::SCRIPT, crate::scroll_zoom::SCRIPT] {
-        script.publish(plan, &mut page, context.census);
-    }
+    crate::scroll_start::SCRIPT.publish(plan, &mut page, context.census);
+    crate::scroll_zoom::SCRIPT.publish(plan, &mut page, context.census);
+    let swipes = crate::swipes::SCRIPT.publish(plan, &mut page, context.census);
     page.press_haptic = plan.facts.emitted_press_haptic.get();
     if page.press_haptic && context.census.embed.is_none() {
         crate::press_haptic::publish(&mut page, plan.session_fieldset(context.census));
@@ -584,6 +584,7 @@ pub(crate) fn project_plan<'p>(
     }
     page.animation_style = crate::keyframes::stylesheet(plan, exits);
     page.part_style = plan.facts.part_rules.borrow().iter().cloned().collect();
+    page.part_style.push_if(swipes, crate::swipes::RULE);
     // Only the finished page tells us whether a hint can need ::after for a shortcut.
     for rule in plan.facts.materials.borrow().iter() {
         page.sides.system |= rule.contains("--exact-tint:light-dark(");

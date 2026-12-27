@@ -768,6 +768,39 @@ fn drawing(source: &str) -> (exact_plan::Plan, exact_delivery::BundleManifest) {
 }
 
 #[test]
+fn an_ios_update_needs_each_placed_widget_kind_it_reads() {
+    let source = r#"type Placed = { readAt: number? }
+component App:
+  resource first = placedWidgets(kind="forecast") as shape Placed
+  view:
+    text "Weather"
+"#;
+    let (before, installed) = drawing(source);
+    let (after, update) = drawing(&source.replace(
+        "  view:",
+        "  resource second = placedWidgets(kind=\"rain\") as shape Placed\n  view:",
+    ));
+    let mut fixture = signed::Fixture::new();
+    fixture.envelope.linked_capabilities = installed.linked_capabilities.clone();
+    let mut manifest = fixture.manifest(&[("hello.plan", &after.encode())]);
+    manifest.linked_capabilities = update.linked_capabilities.clone();
+    let candidate = fixture.signed(1, &manifest);
+    let staged = fixture
+        .open()
+        .stage_update(candidate.input(), signed::SCHEMA);
+    assert!(
+        matches!(staged, Err(exact_delivery::Error::Envelope(ref reason))
+        if reason == "capability host.ios.v1.placed:rain"),
+        "{staged:?}"
+    );
+
+    let error = check_ios_update(Some(&before), &after, &installed).unwrap_err();
+    assert!(error.contains("host.ios.v1.placed:rain"), "{error}");
+    check_ios_update(Some(&before), &after, &update).unwrap();
+    check_ios_update(Some(&after), &before, &installed).unwrap();
+}
+
+#[test]
 fn an_ios_update_brings_the_drawings_of_its_own_plan() {
     let source = "component App:\n  view:\n    column:\n      svg width=24 height=24 viewBox=\"0 0 24 24\":\n        path d=\"M5 12h14\"\n      svg width=24 height=24 viewBox=\"0 0 24 24\":\n        path d=\"M12 5v14\"\n";
     let (old, installed) = drawing(source);

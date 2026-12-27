@@ -57,6 +57,39 @@ fn lay_out(page: &Page) -> (CoreSession, Vec<SlotId>) {
     (s, ids)
 }
 
+/// A row of a grid is as high as the vertical text in it, not as that is wide, also after an
+/// edit of the text below: the boxes of Chromium and Firefox.
+#[test]
+fn an_edit_below_vertical_text_in_a_grid_keeps_its_row() {
+    use exact_core_layout::templates::{install, Breadth::Px, Track::Size};
+    let mut s = CoreSession::new(1);
+    let columns = [(1, vec![Size(Px(40.))])];
+    let driver = install(driver_all_without_inline(), columns.into()).unwrap();
+    s.set_layout_driver(Some(driver));
+    let ids = s
+        .turn(|t| {
+            let grid = site(&[
+                (StylePropId::DISPLAY, StyleValue::Display(Display::Grid)),
+                (StylePropId::GRID_COLUMNS, StyleValue::GridTracks(1)),
+            ]);
+            let space = Constraints::new(320 * 64, 480 * 64);
+            let page = t.layout_node("", None, LayoutKind::Container, space, css(""))?;
+            let grid = t.layout_node("", Some(page), LayoutKind::Container, NONE, grid)?;
+            let mut ids = vec![page];
+            for style in ["", "", "writing-mode: vertical-rl", ""] {
+                ids.push(t.layout_node("one", Some(grid), LayoutKind::Text, NONE, css(style))?);
+            }
+            Ok(ids)
+        })
+        .unwrap();
+    s.turn(|t| t.set_text(ids[4], "one two")).unwrap();
+    let rows = [(0, 16), (16, 16), (32, 24), (56, 32)].map(|(y, height)| in_px(0, y, 40, height));
+    assert_eq!(
+        boxes(&s, &ids),
+        [&[in_px(0, 0, 320, 88)], &rows[..]].concat()
+    );
+}
+
 /// The boxes of the page after `edits`, each a turn, which are those of a fresh layout.
 fn edited(mut page: Page, edits: &[(usize, &'static str, &'static str)]) -> Vec<Rect> {
     let (mut s, ids) = lay_out(&page);

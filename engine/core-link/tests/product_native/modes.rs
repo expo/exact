@@ -254,7 +254,7 @@ fn answers(plan: &exact_plan::Plan) -> Vec<(&'static str, String)> {
     let mut out = Vec::new();
     for (name, host, links) in [
         ("UIKit", UIKit, ios_target()),
-        ("AppKit", AppKit, appkit_development(true)),
+        ("AppKit", AppKit, apple_development(true, true)),
         ("Android", AndroidCanvas, android_target()),
         ("Gtk", Gtk, dynamic_window(StyleColumn::Neutral, true)),
     ] {

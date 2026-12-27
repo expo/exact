@@ -15,14 +15,18 @@ pub(super) fn shown(fit: u32) -> exact_painted::Picture {
     }
 }
 
-fn photo(size: [u32; 2], pixels: Vec<u8>) -> Pictures {
+fn photo(size: [u32; 2], pixels: Vec<u8>) -> Picture {
+    Picture { size, pixels }
+}
+
+fn having(photo: &Picture) -> Pictures {
     let mut pictures = Pictures::default();
-    pictures.insert("photo", Picture { size, pixels });
+    pictures.insert("photo", photo.size);
     pictures
 }
 
 /// The left half red and the right half blue.
-fn halves(width: u32, height: u32) -> Pictures {
+fn halves(width: u32, height: u32) -> Picture {
     let row = [RED, BLUE].map(|colour| colour.repeat(width as usize / 2));
     photo([width, height], row.concat().repeat(height as usize))
 }
@@ -37,13 +41,13 @@ fn image(rectangle: exact_painted::Frame, fit: u32) -> Drawing {
 }
 
 /// The picture's raster in a box of `size` that starts at `start`.
-fn raster(pictures: &Pictures, start: [f32; 2], size: [f32; 2], fit: u32) -> Vec<[u8; 4]> {
+fn raster(photo: &Picture, start: [f32; 2], size: [f32; 2], fit: u32) -> Vec<[u8; 4]> {
     let drawing = image((start[0], start[1], size[0], size[1]), fit);
-    let page = lower(&[drawing], &[], pictures, Scheme::Light, 1.).unwrap();
+    let page = lower(&[drawing], &[], &having(photo), Scheme::Light, 1.).unwrap();
     let [Item::Image(image)] = page.items[..] else {
         panic!("not one picture: {:?}", page.items)
     };
-    let pixels = image.key.resample(pictures).unwrap();
+    let pixels = image.key.resample(photo);
     let pixels: Vec<[u8; 4]> = pixels.as_chunks().0.to_vec();
     assert_eq!(pixels.len() as u32, image.key.size[0] * image.key.size[1]);
     pixels
@@ -115,9 +119,17 @@ fn album(count: usize) -> Page {
         node: 5,
         within: None,
         clip: (0., 0., 64., 64.),
+        content: Some((64., count as f32 * 40.)),
     };
     let pictures: Vec<_> = (0..count).map(picture).collect();
-    lower(&pictures, &[scroller], &halves(4, 2), Scheme::Light, 1.).unwrap()
+    lower(
+        &pictures,
+        &[scroller],
+        &having(&halves(4, 2)),
+        Scheme::Light,
+        1.,
+    )
+    .unwrap()
 }
 
 /// Gives the pictures wanted at this position, and says how wide each is.
@@ -129,7 +141,7 @@ fn give(host: &mut Host, scrolled: i32) -> Vec<u32> {
     let by = |node| [0, if node == 5 { scrolled } else { 0 }];
     let wanted = host.renderer.wanted(size, by);
     for key in &wanted {
-        let pixels = key.resample(&halves(4, 2)).unwrap();
+        let pixels = key.resample(&halves(4, 2));
         host.renderer.give(*key, pixels);
     }
     wanted.iter().map(|key| key.size[0]).collect()
@@ -188,7 +200,7 @@ fn a_picture_is_inside_the_borders_of_its_box() {
         top_left_y: 10.,
         ..bordered(4.)
     });
-    let page = lower(&[drawing], &[], &halves(4, 2), Scheme::Light, 1.).unwrap();
+    let page = lower(&[drawing], &[], &having(&halves(4, 2)), Scheme::Light, 1.).unwrap();
     let [Item::Quad(border), Item::Image(image)] = page.items[..] else {
         panic!("{:?}", page.items)
     };
