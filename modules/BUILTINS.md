@@ -116,7 +116,7 @@ account. Changes to those settings take effect on the next mount.
 |---|---|---|---|
 | `width`, `height` | `number` | All | |
 | `safeAreaTop`, `safeAreaRight`, `safeAreaBottom`, `safeAreaLeft` | `number` | Web, iOS, Android, macOS | 0 |
-| `keyboardHeight` | `number` | Web, iOS, Android | 0 |
+| [`keyboardHeight`](../docs/site/pages/styles.md#safe-areas-and-layout-regions) | `number` | Web, iOS, Android | 0 |
 | `prefersColorScheme` | `string` | Web, iOS, macOS, Linux | `"light"` |
 | `prefersReducedMotion` | `bool` | Web, iOS, macOS, Android, Linux | `false` |
 | `prefersReducedTransparency` | `bool` | Web, iOS, macOS | `false` |
@@ -145,6 +145,12 @@ account. Changes to those settings take effect on the next mount.
 On iOS, build with the iOS 27.1 SDK or later to read fold posture and
 viewport segments. With an older SDK, even on a newer device, the app
 reports `"continuous"`, one segment on each axis and an empty `segments` list.
+
+To know that the on-screen keyboard is up, test `keyboardHeight > 0`. On iOS
+and Android it is the height of the whole keyboard, also where the page
+already ends above the keys and `height` is smaller for it. On the web it is
+the part of the page that the keyboard covers. It stays 0 in a browser that
+makes the page shorter instead.
 
 `pointer` and `hover` describe the main input. `anyPointer` lists `"coarse"`,
 then `"fine"`, for each kind of pointer that is present, and `anyHover` is
@@ -203,8 +209,19 @@ On iOS, `visibilityState` is `"hidden"` while the window's
 is in the background: the person went to the Home Screen or another app, or
 locked the screen. `hasFocus` is `true` while the scene is active. A call or
 Control Center over the app makes it `false` and leaves the page `"visible"`.
+To hide private content in the app switcher, cover it while `hasFocus` is
+`false`. iOS sends that change before the app enters the background, and [takes
+the switcher's picture](https://developer.apple.com/documentation/uikit/preparing-your-ui-to-run-in-the-background)
+after it.
 An app with an account collection reads the scene state each time it mounts
 a view and follows that scene while the view is open.
+
+On Android, `visibilityState` is `"hidden"` after
+[`onStop`](https://developer.android.com/guide/components/activities/activity-lifecycle#onstop):
+the person went to the Home Screen or another app, or turned the screen off.
+`hasFocus` is also `false` while the notification shade covers the app. A
+`change` on either field runs at once, before Android can end the process, and
+a state with `persist` that its action sets is saved.
 
 On macOS, `visibilityState` is `"hidden"` and `hasFocus` is `false` in these
 cases:

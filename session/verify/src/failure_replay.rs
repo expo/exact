@@ -81,7 +81,7 @@ impl Candidate {
         steps.push(format!("expect tree has {}", replay::quote(&witness)));
         let source =
             format!("test \"the failed request is presented\"\n  {}\n", steps.join("\n  "));
-        let mode = test_driver::CompileMode::Verification;
+        let mode = app.verification();
         let entry = app.path.join("app.contract");
         let tests = contract::app_tests(&source, &entry).map_err(|error| error.to_string())?;
         test_driver::check_calls(&tests, app.path, mode, Some(ctx.plan))?;

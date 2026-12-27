@@ -72,20 +72,15 @@ pub(super) fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
     flags
 }
 
-/// Build the `exact-apple-origin` staticlib archive for a specific target triple (`aarch64-apple-darwin`
-/// on macOS) with the plan's selected scene catalogue (`vectors`, `images`, `native_hints`,
-/// `typography`, `scene_admission`) and return its path (`LLP 1252` Slice 2).
-pub fn build_target_origin_archive_with_options(
+pub(super) fn target_directory(
     out: &Path,
-    envelope: &[u8],
+    collection: OriginCollection,
     timer: bool,
     plan: &CoreArchivePlan,
-) -> Result<(PathBuf, String, String)> {
-    let selected = OriginArchive::for_envelope(envelope)?;
-    let mut flags = target_flags(plan);
+    flags: &[&str],
+) -> PathBuf {
     let private = std::env::var_os("EXACT_HOURLY_PRIVATE_TARGET").map(PathBuf::from);
-    let mut directory =
-        archive_directory(out, private.as_deref(), false, (selected.collection, timer));
+    let mut directory = archive_directory(out, private.as_deref(), false, (collection, timer));
     if !flags.is_empty() || plan.debug_info {
         // Each set of choices has a folder of its own, so a change of plan rebuilds nothing else.
         let choices = [
@@ -100,6 +95,24 @@ pub fn build_target_origin_archive_with_options(
             .as_mut_os_string()
             .push(format!("-{}-{}", plan.catalogue, &set[..12]));
     }
+    directory
+        .as_mut_os_string()
+        .push(super::streams::archive_suffix(&plan.event_streams));
+    directory
+}
+
+/// Build the `exact-apple-origin` staticlib archive for a specific target triple (`aarch64-apple-darwin`
+/// on macOS) with the plan's selected scene catalogue (`vectors`, `images`, `native_hints`,
+/// `typography`, `scene_admission`) and return its path (`LLP 1252` Slice 2).
+pub fn build_target_origin_archive_with_options(
+    out: &Path,
+    envelope: &[u8],
+    timer: bool,
+    plan: &CoreArchivePlan,
+) -> Result<(PathBuf, String, String)> {
+    let selected = OriginArchive::for_envelope(envelope)?;
+    let mut flags = target_flags(plan);
+    let directory = target_directory(out, selected.collection, timer, plan, &flags);
     let dir_str = directory
         .to_str()
         .ok_or("the origin output path is not UTF-8")?;
@@ -122,6 +135,7 @@ pub fn build_target_origin_archive_with_options(
             ]));
         }
     }
+    super::streams::archive(&plan.event_streams, &mut args, &mut flags);
     if plan.account_windows {
         args.extend(strings(&["--features", "windows"]));
     }

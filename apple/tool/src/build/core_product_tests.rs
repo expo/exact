@@ -1238,6 +1238,10 @@ fn ios_products_link_control_measurements_and_markdown_runs_independently() {
         (list, "exact_grouped_rows"),
         (markdown, "exact_apple_markdown"),
         (card, "exact_swipe_toggles"),
+        (
+            contract::compile("component App:\n  state held = true\n  action release:\n    held = false\n  view:\n    scroll height=80 scrolldragend=release\n").unwrap(),
+            "exact_scroll_drags",
+        ),
     ];
     let plain = native_archive_args(&hello, true);
     for (app, expected) in &cases {

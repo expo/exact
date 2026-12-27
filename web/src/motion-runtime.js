@@ -42,7 +42,6 @@ function tapPosition(el, e) {
 
 function touchActionCss(mask) {
   const m = mask & 0x3f;
-  if (m === 0) return 'none';
   if (m === 0x3f) return 'auto';
   if (m === 0x1f) return 'manipulation';
   const horizontal = ['', 'pan-left', 'pan-right', 'pan-x'][m & 3];
@@ -68,9 +67,7 @@ function translationAxis(px, percent) {
 function defaultController(views) {
   const active = new Map();
   function cancel(key) {
-    const anim = active.get(key);
-    if (!anim) return;
-    try { anim.cancel(); } catch {}
+    try { active.get(key)?.cancel(); } catch {}
     active.delete(key);
   }
   return {
@@ -165,7 +162,6 @@ export async function engine({
     visObserver.observe(el);
   };
   const unwatchVis = (id) => {
-    if (!visObserver) return;
     const el = views.get(id);
     if (el && observedEls.delete(el)) visObserver.unobserve(el);
     else for (const [k, v] of observedEls) if (v === id) { observedEls.delete(k); visObserver.unobserve(k); }

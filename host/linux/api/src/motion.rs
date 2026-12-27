@@ -5,9 +5,12 @@ use exact_core_plan::{
     presentation::transition_text,
     BindingKey, Declaration,
 };
-use exact_motion::{Property, Transition, TransitionProperty, Transitions};
+use exact_motion::{
+    transform::TransformList, Property, Transition, TransitionProperty, Transitions,
+};
+use exact_plan::NodesId;
 
-pub(super) const REFUSAL: &str = "This Linux window plays no transition, animation, exit animation or transform. An app has none with a collection, an account, Rust packages or queries, live activities, build facts, signed updates, server regions or a game. Remove transition, animation, -exact-exit-animation, scale, translate and rotate from its Linux entry.";
+pub(super) const REFUSAL: &str = "This Linux window plays no transition, animation, exit animation or transform. An app has none with a collection, an account, Rust packages or queries, live activities, build facts, signed updates, server regions or a game. Remove transition, animation, -exact-exit-animation, scale, translate, rotate, transform and transform-origin from its Linux entry.";
 
 /// Opacity comes first, because it is all that a dialog plays.
 const PLAYED: [Property; 5] = [
@@ -80,6 +83,8 @@ pub(super) fn moves(style: StyleId) -> bool {
             | TranslateZ
             | Rotate
             | RotateAxis
+            | Transform
+            | TransformOrigin
             | Transition
             | Animation
             | ExitAnimation
@@ -87,15 +92,23 @@ pub(super) fn moves(style: StyleId) -> bool {
 }
 
 /// The bindings that move a box outside a gesture and outside a sheet's own height.
-fn motions(p: &Plan) -> impl Iterator<Item = (exact_plan::NodesRow, exact_plan::BindingsRow)> + '_ {
+fn motions(
+    p: &Plan,
+) -> impl Iterator<Item = (NodesId, exact_plan::NodesRow, exact_plan::BindingsRow)> + '_ {
     let sheets = sheet_transitions(p).unwrap_or_default();
-    let boxes = p.nodes.iter().filter(|n| !gestured(p, n));
-    boxes.flat_map(move |n| {
+    let nodes = (0..).map(NodesId).zip(p.nodes.iter());
+    let boxes = nodes.filter(|(_, n)| !gestured(p, n));
+    boxes.flat_map(move |(id, n)| {
+        // A shape draws its own list.
+        let shape = NodeType::from_wire(n.node_type)
+            .is_some_and(|kind| kind == NodeType::SvgGroup || kind.is_svg_shape());
         let own = |id: &exact_plan::BindingsId| {
-            !sheets.contains(&id.0) && p.binding(*id).style_id().is_some_and(moves)
+            let style = p.binding(*id).style_id();
+            !sheets.contains(&id.0)
+                && style.is_some_and(|s| moves(s) && !(shape && s == StyleId::Transform))
         };
         let ids: Vec<_> = n.bindings.iter().filter(own).collect();
-        ids.into_iter().map(move |id| (n, p.binding(id)))
+        ids.into_iter().map(move |own| (id, n, p.binding(own)))
     })
 }
 
@@ -184,7 +197,7 @@ pub(super) fn check(p: &Plan) -> Result<(), String> {
             return Err("A Linux box with a gesture plays no transition or animation. Put them on a box around it or inside it".into());
         }
     }
-    for (n, b) in motions(p) {
+    for (id, n, b) in motions(p) {
         let changes = |style: StyleId| {
             let mut own = n.bindings.iter().map(|id| p.binding(id));
             own.any(|b| b.is_style(style) && exact_core_plan::literal_value(p, &b).is_none())
@@ -192,12 +205,38 @@ pub(super) fn check(p: &Plan) -> Result<(), String> {
         if let Some(kind) = never_moves(p, &n) {
             return Err(format!("{kind} takes no transition, animation or transform on Linux. Put them on a box inside or around it"));
         }
+        // The style sheet scales a box for a state, inside the box that the window moves.
+        let scaled = || {
+            let mut looks = p.looks.iter().filter(|look| look.node == id);
+            looks.any(|look| {
+                let mut own = look.bindings.iter().map(|row| p.binding(row));
+                own.any(|b| b.is_style(StyleId::Scale))
+            }) || n
+                .bindings
+                .iter()
+                .any(|own| p.binding(own).is_style(StyleId::PressScale))
+        };
+        let unscaled = |name| {
+            if scaled() {
+                return Err(format!("Linux does not scale for :hover, :active or :focus-visible a box that has a {name}. Put the {name} on a box around it"));
+            }
+            Ok(())
+        };
         let played = played(p, &n);
         let timed = b.is_style(StyleId::Transition) || b.is_style(StyleId::Animation);
         if played.len() == 1 && !timed {
             return Err("A dialog only fades on Linux, by a transition of opacity or by keyframes. Put an exit animation or a transform on a box inside it".into());
         }
-        if b.is_style(StyleId::Transition) {
+        if b.is_style(StyleId::TransformOrigin) {
+            unscaled("transform-origin")?;
+        } else if b.is_style(StyleId::Transform) {
+            unscaled("transform")?;
+            lists(p, &b, "transform", |text| {
+                TransformList::parse(text)
+                    .map(|_| ())
+                    .ok_or_else(|| format!("Linux cannot read the transform {text:?}"))
+            })?;
+        } else if b.is_style(StyleId::Transition) {
             lists(p, &b, "transition", |text| {
                 transitions(
                     &Transitions::parse(text).map_err(|e| e.to_string())?,
@@ -206,7 +245,12 @@ pub(super) fn check(p: &Plan) -> Result<(), String> {
                 )
             })?;
         } else if b.is_style(StyleId::Animation) || b.is_style(StyleId::ExitAnimation) {
-            lists(p, &b, "animation", |text| animations(p, text, played))?;
+            lists(p, &b, "animation", |text| {
+                if animations(p, text, played)? {
+                    unscaled("transform")?;
+                }
+                Ok(())
+            })?;
         } else if b.is_style(StyleId::Rotate) && !exact_core_plan::presentation::turns_flat(p, &b) {
             return Err(
                 "Linux turns a box about the z axis only. Remove the other axis from rotate".into(),
@@ -225,7 +269,7 @@ fn transitions(
         Err(if played.len() == 1 {
             format!("Linux plays no transition of {name} on a dialog. Name only opacity there, and put the rest on a box inside the dialog")
         } else {
-            format!("Linux plays no transition of {name}. Name the properties to animate: opacity, scale, translate, rotate or background-color")
+            format!("Linux plays no transition of {name}. Name the properties to animate: opacity, scale, translate, rotate, transform or background-color")
         })
     };
     let starts = |property| list.matching(property).is_some_and(|t| t.starts());
@@ -238,6 +282,7 @@ fn transitions(
                 let mut sides = AT_ONCE.iter().filter(|(_, p)| named.covers(*p));
                 ("border-color", sides.any(|(_, p)| starts(*p)))
             }
+            TransitionProperty::Transform if played.len() > 1 => continue,
             // The engine has no property for either.
             TransitionProperty::Filter | TransitionProperty::Transform => {
                 let covers =
@@ -259,13 +304,15 @@ fn transitions(
     }
 }
 
-fn animations(p: &Plan, text: &str, played: &[Property]) -> Result<(), String> {
+/// Whether the keyframes that the list names set `transform`.
+fn animations(p: &Plan, text: &str, played: &[Property]) -> Result<bool, String> {
     let list = exact_core_plan::named_animations(p, text)
         .ok_or_else(|| format!("Linux cannot read the animation {text:?}"))?;
     for animation in &list.0 {
         let mut named = animation.keyframes.properties().into_iter();
         let unplayed = named.find(|p| !played.contains(p)).map(Property::name);
-        let listed = animation.keyframes.0.iter().any(|f| f.transform.is_some());
+        let listed =
+            played.len() == 1 && animation.keyframes.0.iter().any(|f| f.transform.is_some());
         if let Some(name) = unplayed.or(listed.then_some("transform")) {
             return Err(format!(
                 "Linux plays no keyframes of {name}{}. Remove it from the keyframes {:?}",
@@ -278,5 +325,6 @@ fn animations(p: &Plan, text: &str, played: &[Property]) -> Result<(), String> {
             ));
         }
     }
-    Ok(())
+    let mut played = list.0.iter();
+    Ok(played.any(|a| a.keyframes.transforms().next().is_some()))
 }

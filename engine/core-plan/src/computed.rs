@@ -28,6 +28,9 @@ pub enum Declaration {
     #[cfg(not(exact_core_no_std))]
     Transition(crate::presentation::CssList),
     KeyframeAnims(crate::paint::AnimList),
+    /// The text of a box's `transform` list.
+    #[cfg(not(exact_core_product))]
+    TransformList(alloc::sync::Arc<str>),
     Timeline(crate::paint::Timeline),
     Paint(crate::paint::PaintOp),
     PlaceholderColour([u32; 2]),

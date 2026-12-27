@@ -538,7 +538,8 @@ fn compile_presented_app(
         crate::admit::check_macos_plan(full, app_dir, Some(sites), false, true)
             .map_err(|errors| presentation(full.clone(), sites.clone(), errors))?;
     }
-    let (refusals, _) = crate::admit::plan_refusals(&plan, app_dir, envelope.is_some());
+    let (refusals, _) =
+        crate::admit::plan_refusals(&plan, app_dir, envelope.is_some(), account.is_some());
     reject_if!(!refusals.is_empty() => presentation(plan, map, refusals));
     let used = contract::Manifest::read(app_dir)?.check_assets(app_dir, "macos", &plan);
     used.map_err(BuildError::Admission)?;
@@ -600,11 +601,13 @@ fn admit_manifest(
     app_dir: &Path,
     plan: &Plan,
     standalone: bool,
+    account: bool,
     release: bool,
 ) -> Result<(contract::Manifest, String), String> {
     let manifest = contract::Manifest::read(app_dir)?;
     manifest.admit_data_actor(standalone, !release)?;
-    let streams = manifest.native_streams(plan, standalone, !release)?;
+    let streams =
+        exact_apple_tool::build::streams::rows(&manifest, plan, standalone, account, !release)?;
     Ok((manifest, streams))
 }
 
@@ -664,7 +667,13 @@ fn build_compiled(
     }
     let launch_sources = crate::launch::sources(app_dir, &config.launch)?;
     let standalone = !use_pack && origin.is_none();
-    let (manifest, streams) = admit_manifest(app_dir, plan, standalone, options.release)?;
+    let (manifest, streams) = admit_manifest(
+        app_dir,
+        plan,
+        standalone,
+        !use_pack && compiled.account.is_some(),
+        options.release,
+    )?;
     let crate::calls::Provider { ibc, queries } = crate::calls::compile_mapped(
         plan,
         app_dir,
