@@ -615,7 +615,7 @@ pub use fields::{
 };
 pub(crate) use fields::{
     alert_nodes, caret_color, field_completion, field_handles, field_insets, field_policy,
-    field_refuses, markdown_menu, secure_field_text, suggestions, DatePickers,
+    field_refuses, secure_field_text, suggestions, DatePickers,
 };
 
 pub(crate) fn keyboard_accessory(plan: &Plan) -> bool {

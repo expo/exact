@@ -1061,7 +1061,7 @@ impl SourceMap {
             errors.push(refusal(
                 "lower-atom-field",
                 span,
-                "`android` draws the atoms of a plain `textarea`. Remove its `markup=\"markdown\"` and `atompress`, or remove `atoms` and `atomFaces`.".into(),
+                "`android` draws `atomFaces` in a plain `textarea`. Remove `markup=\"markdown\"` and `atompress` from the field.".into(),
             ));
         }
         if matches!(target, "ios" | "macos" | "android") {

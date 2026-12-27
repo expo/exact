@@ -784,7 +784,13 @@ fn build_at(
             &mut registry,
         )?;
         let moves = reloadable || crate::selection::block_moves(&plan);
-        swift_hooks::link_markdown(markdown, moves, &mut sources, &mut header);
+        swift_hooks::link_markdown(
+            markdown,
+            hooks.field_atoms,
+            moves,
+            &mut sources,
+            &mut header,
+        );
         sources.swift(
             textarea && (markdown || hooks.selection_actions),
             "selection/EditMenu",

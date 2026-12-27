@@ -1,4 +1,8 @@
-import Foundation
+#if canImport(UIKit)
+  import UIKit
+#else
+  import AppKit
+#endif
 
 typealias MarkdownEdit = (span: NSRange, text: NSAttributedString, selections: [NSRange])
 
@@ -104,5 +108,89 @@ func markdownEdit(_ storage: NSAttributedString, _ result: [String: Any]) -> Mar
       if manager?.isUndoing == undoing { select(view, ranges) }
       restoreMarkdown(manager, view, ranges, undoing: undoing, select)
     }
+  }
+}
+
+/// Paragraph kind 4 survives a selection revealing the syntax of the active line.
+/// The prefix includes the space before the first word.
+struct MarkdownTask: Sendable, Equatable {
+  let prefix: NSRange
+  let label: String
+  let checked: Bool
+
+  static func read(_ source: String, _ paragraphs: [[Int]], _ content: [Int]) -> [Self] {
+    let text = source as NSString
+    return zip(paragraphs, content).compactMap { p, word in
+      guard p.count == 6, p[2] == 4, p[0] < word, word <= p[1], p[1] <= text.length
+      else { return nil }
+      let label = text.substring(with: NSRange(word..<p[1]))
+      return Self(prefix: NSRange(p[0]..<word), label: label, checked: p[3] == 1)
+    }
+  }
+
+  func toggle(_ storage: NSAttributedString) -> MarkdownEdit? {
+    let at = NSRange(location: prefix.location, length: 0)
+    guard NSMaxRange(prefix) <= storage.length,
+      let edit = markdownEdit(storage, [at], "toggleTask"),
+      edit.span.length == 1, NSLocationInRange(edit.span.location, prefix),
+      edit.text.string == (checked ? " " : "x")
+    else { return nil }
+    return edit
+  }
+
+  @MainActor func frame(_ layout: NSTextLayoutManager, _ origin: CGPoint, _ width: CGFloat)
+    -> CGRect?
+  {
+    guard let content = layout.textContentManager,
+      let start = content.location(content.documentRange.location, offsetBy: prefix.location),
+      let end = content.location(start, offsetBy: prefix.length),
+      let range = NSTextRange(location: start, end: end)
+    else { return nil }
+    var first: CGRect?
+    layout.enumerateTextSegments(in: range, type: .standard, options: [.rangeNotRequired]) {
+      _, rect, _, _ in
+      first = rect
+      return false
+    }
+    guard var box = first, !box.isEmpty else { return nil }
+    // Alignment alone cannot tell us which side the words are on.
+    let line = layout.textLayoutFragment(for: start)?.textLineFragments.first
+    let rtl =
+      line.map {
+        $0.locationForCharacter(at: 0).x > $0.locationForCharacter(at: 1).x
+      } ?? false
+    if rtl {
+      box.size.width = width - box.minX
+    } else {
+      box = CGRect(x: 0, y: box.minY, width: box.maxX, height: box.height)
+    }
+    box.size.height = max(24, box.height)
+    return box.offsetBy(dx: origin.x, dy: origin.y)
+  }
+}
+
+extension NSMutableParagraphStyle {
+  func fitTask(_ prefix: NSAttributedString) {
+    minimumLineHeight = max(24, minimumLineHeight)
+    if maximumLineHeight > 0 { maximumLineHeight = max(24, maximumLineHeight) }
+    headIndent = firstLineHeadIndent + prefix.size().width
+  }
+}
+
+/// Each editor keeps its selection and any candidate across the one-unit replacement.
+/// Record the original character as well, since a checked box may use a capital X.
+@MainActor protocol MarkdownTaskEditor: AnyObject {
+  func replaceMark(_ range: NSRange, with value: String)
+}
+
+extension MarkdownTaskEditor {
+  func changeMark(_ storage: NSTextStorage, _ undo: UndoManager?, _ range: NSRange, _ value: String)
+  {
+    guard NSMaxRange(range) <= storage.length else { return }
+    let before = (storage.string as NSString).substring(with: range)
+    undo?.registerUndo(withTarget: self) { editor in
+      MainActor.assumeIsolated { editor.replaceMark(range, with: before) }
+    }
+    storage.replaceCharacters(in: range, with: value)
   }
 }

@@ -419,7 +419,7 @@ fn one_text(name: &str, shown: &mut Shown) -> bool {
             println!("  on an `input` a number of either sign is written as its text: `min=-40`, `step=0.5`, `max=1e6` (LLP 1116.010 D3); a decimal pad (`inputmode=\"decimal\"`) with a negative `min` has the ± key");
         }
         if name == "markup" {
-            println!("  \"markdown\" or \"none\" (the default): a `text` reads its string as Markdown, a `textarea` edits it (LLP 1045)");
+            println!("  Use \"markdown\" or \"none\" (the default). A `text` reads its string as Markdown. A `textarea` edits it on the web, iOS and macOS. On Android use a plain field and a Markdown `text` for the preview (LLP 1045).");
         }
         if matches!(name, "reachstart" | "reachend") {
             println!("  {}", vocab::collection_edge_refusal(name));
@@ -830,7 +830,7 @@ fn only_on(name: &str) -> Option<&'static str> {
         );
     }
     if name == "paragraphDirs" {
-        return Some("a `textarea` with `markup=\"markdown\"`: one HTML `dir` word per source line (a Markdown paragraph broken over three source lines takes three), in order, which the web, macOS and iOS draw as that line's base direction; a line past the last word takes the last, so one word sets every line. A list is bound to what the app derives from the value: a literal says one word (`lower-paragraph-dirs-literal`). Words stay with their lines through edits until the app's next words, and a line an edit adds takes the word above it. A line without a word takes the field's `direction`; `auto` is the line's first strong letter outside its syntax and atoms. Linux, Windows and Android show the source as a plain field and ignore it (LLP 1045 D11)");
+        return Some("a `textarea` with `markup=\"markdown\"`: one HTML `dir` word per source line (a Markdown paragraph broken over three source lines takes three), in order, which the web, macOS and iOS draw as that line's base direction; a line past the last word takes the last, so one word sets every line. A list is bound to what the app derives from the value: a literal says one word (`lower-paragraph-dirs-literal`). Words stay with their lines through edits until the app's next words, and a line an edit adds takes the word above it. A line without a word takes the field's `direction`; `auto` is the line's first strong letter outside its syntax and atoms. Linux and Windows show the source as a plain field and ignore it. Android refuses Markdown fields (LLP 1045 D11).");
     }
     if name == "decorations" {
         return Some("a plain `textarea` on the web, Android and iOS, or a text `input` on the web and Android, with `value` and an `input` handler: paint only, each span's name a `decoration` declaration (color, background-color, text-decoration-line); the web paints it where the browser has `createValueRange`; iOS and Android need a standalone app; other targets refuse it (LLP 1114.007)");
