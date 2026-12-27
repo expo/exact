@@ -7,6 +7,8 @@ component App:
   state locked = false
   action begin(value: string, e: CompositionEvent):
     log = `${log}start ${value}|${e.data};`
+    if word != "one two":
+      word = "server"
     locked = true
   action edit(value: string):
     word = value

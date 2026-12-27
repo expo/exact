@@ -361,7 +361,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         reached: bool,
     ) -> Option<SlotId> {
         use exact_scene::NativeEvent as E;
-        // Finishing a drag, hover or scroll needs the original mount, even under a modal.
+        // A drag, hover, scroll or composition ends on its original mount even under a modal.
         let finish = match kind {
             E::DragEnd | E::LocalLeave | E::HoverLeave | E::ScrollDragEnd | E::ScrollSnapChange => {
                 native_kind(kind)

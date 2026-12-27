@@ -31,6 +31,29 @@ extension ExactMacAppDelegate {
     // The field sends the text that it kept.
     until("the kept text") { page() == told + "input one か;" }
     if search()?.isEnabled != true { fatalError("the search is still disabled") }
+    guard host.focusMacNodeById(find("find")!, notifyEngine: true),
+      let search = search() as? MacHeaderSearch, let next = search.currentEditor() as? NSTextView
+    else { fatalError("the search did not resume editing") }
+    next.setSelectedRange(NSRange(location: 4, length: 1))
+    next.setMarkedText(
+      "字", selectedRange: NSRange(location: 1, length: 0),
+      replacementRange: NSRange(location: NSNotFound, length: 0))
+    until("the controlled search") {
+      page() == told + "input one か;start one か|か;end one 字|字;"
+        && !search.isEnabled && search.stringValue == "server"
+    }
+    if expectsWorker {
+      // Replay a completion that settled after the toolbar applied its last scene.
+      search.applyControlledValue("one 字")
+      host.pendingCompletions.fields[search.nodeId] = .init(
+        field: search, generation: search.generation)
+      search.owner = nil
+      host.pendingCompletions.retry(host)
+      if search.stringValue != "one 字" { fatalError("retry wrote without an owner") }
+      search.owner = host
+      host.pendingCompletions.retry(host)
+      if search.stringValue != "server" { fatalError("retry kept \(search.stringValue)") }
+    }
     window.orderOut(nil)
   }
 }

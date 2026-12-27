@@ -820,6 +820,11 @@ final class FieldChecks {
         press("Unlock")
         await expect("unlocked") { shows(log) && editor.textInputIsEnabled }
       }
+      let session = host.session
+      host.session = nil
+      let heard = host.beginComposition(editor, 0, 0, 8)
+      host.session = session
+      if heard { failures.append("\(name) counted a rejected start") }
       // A reused view does not keep the text of its former field.
       editor.selectedTextRange = editor.textInputRange(
         NSRange(location: 0, length: editor.textInputText.utf16.count))
