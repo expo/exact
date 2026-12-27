@@ -11,7 +11,7 @@ import enum ExactModules.ModuleCallError
   let double = "@2x.png"
   let folder = Bundle.main.resourceURL!.appendingPathComponent("assets")
   try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-  for name in ["shop\(double)", "shop-on\(double)"] {
+  for name in ["shop\(double)", "shop-on\(double)", "trial.png"] {
     let bitmap = NSBitmapImageRep(
       bitmapDataPlanes: nil, pixelsWide: 80, pixelsHigh: 120, bitsPerSample: 8, samplesPerPixel: 4,
       hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
@@ -382,7 +382,6 @@ import enum ExactModules.ModuleCallError
 
     let folder = Bundle.main.resourceURL!.appendingPathComponent("assets")
     let image = folder.appendingPathComponent("trial.png")
-    try Data(contentsOf: folder.appendingPathComponent("shop@2x.png")).write(to: image)
     let marker = MapMarker(
       id: "trial", coordinate: center, label: "Trial", image: "assets/trial.png")
     func trial(_ points: [MapPoints]) throws {
