@@ -402,7 +402,8 @@ fn build_at(
         )
         .map_err(|error| error.to_string())?;
     }
-    let mut sources = vec![root().join("apple/swift/App.swift")];
+    let [app_host, appliers @ ..] = crate::ratchets::LINKED;
+    let mut sources = vec![root().join("apple").join(app_host)];
     let mut launch_marks = false;
     let mut multiple_scenes = false;
     let audit_launch = match action {
@@ -1327,9 +1328,7 @@ fn build_at(
         );
         let wires = (own.is_tier2(), hooks.box_shadow, hooks.motion);
         scene_headers::write(&out, headers, wires, &mut sources)?;
-        let appliers = ["Applier", "ApplierTake", "ApplierApply", "Snapshot"];
-        sources.group("swift", &appliers);
-        sources.push(root().join("apple/scene/SceneReads.swift"));
+        sources.extend(appliers.map(|file| root().join("apple").join(file)));
         hooks.attach_window_sources(&mut sources);
         link_moments(&out, &mut sources).map_err(|e| e.to_string())?;
         if simulator_dev && own.packages.selected() && !own.packages.can_reuse_host() && !hooks.sdui
