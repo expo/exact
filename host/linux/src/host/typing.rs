@@ -489,13 +489,18 @@ impl<
         Ok(self.after())
     }
 
-    /// Tab: the focus moves to the next stop in the page's order, or with `back` to the
-    /// one before, and from the last around to the first. From a focus that is no stop it
-    /// goes on from that node's place in the page.
+    /// Tab: the focus moves to the next stop, or with `back` to the one before, and from
+    /// the last around to the first. The stops with a positive `tabindex` come first, from
+    /// the lowest, and the others follow in the page's order. From a focus that is no stop
+    /// it goes on from that node's place in the page.
     pub(super) fn tab(&mut self, back: bool) {
         let order = self.snapshot.all_reading_order();
-        let place = |node: u32| order.iter().position(|&other| other == node);
-        let mut stops: Vec<(usize, u32)> = self
+        let place = |node: u32| {
+            let rank = self.tab_index(node).filter(|&index| index > 0);
+            let at = order.iter().position(|&other| other == node)?;
+            Some((rank.unwrap_or(i64::MAX), at))
+        };
+        let mut stops: Vec<((i64, usize), u32)> = self
             .stops(true)
             .iter()
             .filter_map(|&(node, _)| Some((place(node)?, node)))

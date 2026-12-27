@@ -221,6 +221,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/tests/jvm/SliderTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/TextSelectionTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ContextPressTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/PointerInputTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/GlyphBackgroundTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/BackdropBlurTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ImageEventsTest.kt"));
@@ -300,6 +301,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     gestures.push(root.join("android/hybrid/tests/jvm/ScrollClipTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/ScrollZoomTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/KeySurfaceTest.java"));
+    gestures.push(root.join("android/hybrid/tests/jvm/CanvasDragTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/CanvasHandoffTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/CanvasContactTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/PressFeedbackTest.java"));
@@ -307,6 +309,9 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     gestures.push(root.join("android/hybrid/tests/jvm/PhotoTimingTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/HoverLookTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/WindowBarsTest.java"));
+    gestures.push(root.join("android/hybrid/tests/jvm/DisplayCornerTest.java"));
+    gestures
+        .push(root.join("android/hybrid/tests/jvm/gesture_stubs/exact/android/CornerNative.java"));
     let gesture_cp =
         std::env::join_paths([&full_classes, &android_jar, &shell_classes, &stdlib]).unwrap();
     run_checked(
@@ -643,7 +648,10 @@ object PlainStubParityTest {
         "ChildOrderStubKt.class",
         "CompositionStubKt.class",
         "ContextPressStubKt.class",
+        "DescriptionStubKt.class",
+        "DialPaintsStubKt.class",
         "DisclosureStubKt.class",
+        "DisplayCornerStubKt.class",
         "ElementActionsStubKt.class",
         "EventStreamsStubKt.class",
         "ExactControlsStubKt.class",
@@ -667,6 +675,7 @@ object PlainStubParityTest {
         "MaterialBackdropStubKt.class",
         "NodeViewsStubKt.class",
         "OpenUrlStubKt.class",
+        "PointerInputStubKt.class",
         "PressDetailStubKt.class",
         "PressFeedbackStubKt.class",
         "ProgressStubKt.class",
@@ -688,6 +697,7 @@ object PlainStubParityTest {
         "SliderStubKt.class",
         "SnapChangesStubKt.class",
         "SpinbuttonStubKt.class",
+        "StateWordsStubKt.class",
         "StatusBarStubKt.class",
         "TextDecorationStubKt.class",
         "TextGroupsStubKt.class",
@@ -752,11 +762,14 @@ object PlainStubParityTest {
                 "TextSelectionStubKt",
                 "ShapedSelectionStubKt",
                 "ContextPressStubKt",
+                "PointerInputStubKt",
                 "startActionMode",
                 "setOnKeyListener",
                 "setSystemGestureExclusionRects",
                 "ExactGradientsStubKt",
                 "StatusBarStubKt",
+                "CornerNative",
+                "getRoundedCorner",
                 "BorderPatternStubKt",
                 "BoxShadowStubKt",
                 "ImageBlurStubKt",
@@ -764,10 +777,14 @@ object PlainStubParityTest {
                 "ElementActionsStubKt",
                 "AccessSetsStubKt",
                 "ButtonValueStubKt",
+                "DescriptionStubKt",
                 "SharedElementsStub",
                 "ExitMotionStub",
                 "NodeViewsStubKt",
                 "SpinbuttonStubKt",
+                "StateWordsStubKt",
+                "android/widget/CompoundButton",
+                "android/widget/CheckBox",
                 "PressFeedbackStubKt",
                 "KeyframesStubKt",
                 "HoverLookStubKt",
@@ -793,6 +810,7 @@ object PlainStubParityTest {
                 // Only a class reference has the name's length before it.
                 "\0\u{19}exact/android/AtomsStubKt",
                 "\0\u{1e}exact/android/ScrollClipStubKt",
+                "\0\u{21}exact/android/DisplayCornerStubKt",
                 "\0\u{1e}exact/android/FocusPairsStubKt",
                 // An inlined call leaves its name inside a longer one.
                 "\0\u{b}takePalette",

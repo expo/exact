@@ -38,10 +38,13 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-composition", link::plan_uses_composition),
     ("--has-context-menus", link::plan_uses_context_menus),
     ("--has-date-picker", features::needs_date_picker),
+    ("--has-descriptions", features::descriptions),
     ("--has-dialogs", |plan| {
         link::plan_uses_dialogs(plan) || link::plan_uses_route_sheets(plan)
     }),
+    ("--has-dials", exact_plan::Plan::has_dials),
     ("--has-disclosures", features::disclosures),
+    ("--has-display-corner", features::uses_display_corner),
     ("--has-drag-timelines", link::plan_uses_drag_timelines),
     ("--has-exit-motion", link::plan_uses_exits),
     ("--has-field-commands", link::plan_uses_field_commands),
@@ -98,6 +101,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-pan", features::presentation::hears_pan),
     ("--has-paragraphs", link::plan_uses_paragraphs),
     ("--has-player-events", native_tables::uses_player_events),
+    ("--has-pointer-events", features::pointer_events),
     ("--has-popover-anchor", |plan| {
         // A context menu opens at a point, as another menu opens at its anchor.
         native_tables::popover_anchor(plan)
@@ -164,6 +168,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-time-picker", features::needs_time_picker),
     ("--has-toggles", features::needs_toggle),
     ("--has-transforms", link::plan_uses_android_transforms),
+    ("--has-two-states", features::two_states),
     ("--has-vectors", link::plan_uses_vectors),
     ("--has-vertical-input", link::plan_uses_vertical_input),
     ("--has-video", link::plan_uses_video),

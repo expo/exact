@@ -26,15 +26,18 @@ pub enum Runner {
     Web,
     /// Everything in `Web`, and the reader of `event_streams` (LLP 1016.000 D11).
     Streams,
+    /// Everything in `Streams`, and the client of WebSocket sources (LLP 1016.000 D14).
+    Sockets,
 }
 
 impl Runner {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Plain,
         Self::Standard,
         Self::Script,
         Self::Web,
         Self::Streams,
+        Self::Sockets,
     ];
 
     pub fn name(self) -> &'static str {
@@ -44,6 +47,7 @@ impl Runner {
             Self::Script => "script",
             Self::Web => "web",
             Self::Streams => "streams",
+            Self::Sockets => "sockets",
         }
     }
 
@@ -443,6 +447,7 @@ const STANDARD: &[&str] = &[
     "pointer targets",
     "groups and second lines in a select",
     "key targets",
+    "focus targets",
     "event streams",
 ];
 
@@ -507,30 +512,66 @@ impl Report<'_> {
         if kind == NodeType::TextInput {
             return Some(FIELD_POINTER);
         }
-        self.run(kind, node).then_some(RUN_POINTER)
+        let around = exact_core_plan::ancestor_nodes(self.plan, node.parent, node.arm);
+        self.run(kind, &around).then_some(RUN_POINTER)
     }
 
     /// Whether this is a `text` inside another one, which the painter draws as one paragraph.
-    fn run(&self, kind: NodeType, node: &NodesRow) -> bool {
-        let around = exact_core_plan::ancestor_nodes(self.plan, node.parent, node.arm);
+    fn run(&self, kind: NodeType, around: &[NodesId]) -> bool {
         let mut around = around.iter().map(|&id| self.plan.node(id).node_type);
         kind == NodeType::Text && around.any(|n| n == NodeType::Text as u8)
     }
 
-    /// Text admits key handlers on its own press action or href binding.
-    /// The value of a bound href may change at runtime.
+    /// Whether the element acts on a press of its own. The value of a bound href may
+    /// change at runtime.
+    fn acts(&self, node: &NodesRow) -> bool {
+        exact_core_plan::handles(self.plan, node, EventKind::Press)
+            || exact_core_plan::node_bindings(self.plan, node)
+                .any(|b| b.is_prop(PropId::Href) && b.direct_text(self.plan) != Some(""))
+    }
+
+    /// Why an element would not take the focus that its `tabindex` asks for.
+    fn unfocusable(&self, kind: NodeType, node: &NodesRow, tip: bool) -> Option<&'static str> {
+        if literal(self.plan, node, PropId::SemanticTag) == Some("option") {
+            return Some(OPTION_FOCUS);
+        }
+        // These take the focus without a `tabindex` too.
+        let control = match kind {
+            NodeType::Pressable | NodeType::TextInput | NodeType::WebView => true,
+            NodeType::Control => literal(self.plan, node, PropId::Type) != Some("progress"),
+            NodeType::Text | NodeType::View => self.acts(node),
+            _ => false,
+        };
+        if control && self.tips.is_empty() {
+            return None;
+        }
+        let around = exact_core_plan::ancestor_nodes(self.plan, node.parent, node.arm);
+        if tip || around.iter().any(|id| self.tips.contains(id)) {
+            return Some(HINT_FOCUS);
+        }
+        if control {
+            return None;
+        }
+        if self.run(kind, &around) {
+            return Some(RUN_FOCUS);
+        }
+        let presses = |id: &NodesId| {
+            let around = self.plan.node(*id);
+            around.node_type == NodeType::Pressable as u8 || self.acts(&around)
+        };
+        around.iter().any(presses).then_some(INNER_FOCUS)
+    }
+
+    /// Whether a key can come to an element: it, or one inside it, can have the focus.
     fn hears_keys(&self, kind: NodeType, node: &NodesRow) -> bool {
+        let mut bindings = node.bindings.iter().map(|id| self.plan.binding(id));
+        let stops = bindings.any(|b| b.is_prop(PropId::TabIndex));
         match kind {
-            NodeType::Text => {
-                node.handlers
-                    .iter()
-                    .any(|h| self.plan.handler(h).event == EventKind::Press)
-                    || node
-                        .bindings
-                        .iter()
-                        .any(|b| self.plan.binding(b).is_prop(PropId::Href))
-            }
-            NodeType::Image | NodeType::Svg | NodeType::WebView => false,
+            // The document in it takes the keys.
+            NodeType::WebView => false,
+            _ if stops => true,
+            NodeType::Text => exact_core_plan::has_press_action(self.plan, node),
+            NodeType::Image | NodeType::Svg => false,
             NodeType::Control => literal(self.plan, node, PropId::Type) != Some("progress"),
             _ => true,
         }
@@ -635,6 +676,11 @@ impl Report<'_> {
             }
             match STATUS.iter().find(|p| binding.is_prop(**p)) {
                 Some(prop) => self.status(node, *prop, site),
+                None if binding.is_prop(PropId::TabIndex) => {
+                    if let Some(why) = self.unfocusable(kind, node, tip) {
+                        self.refuse(why.into(), Some(site));
+                    }
+                }
                 None => self.binding(kind, &binding, site),
             }
         }
@@ -859,7 +905,19 @@ const HINT: &str =
     "Windows shows a hint as text in a tooltip of the system. Put only `text` in the element that `interestfor` names, or show a picture and a control in a `dialog`.";
 
 const UNFOCUSED: &str =
-    "Windows sends `keydown` from the element that has the focus and to those around it. This element never has the focus. Put `keydown` on a field, a button or the root of the page.";
+    "Windows sends `keydown` from the element that has the focus and to those around it. This element never has the focus. Put `keydown` on a field, a button or the root of the page, or give an element other than an `iframe` a `tabindex`.";
+
+const RUN_FOCUS: &str =
+    "Windows gives no focus to a `text` inside another `text` unless it has a `press` or a nonempty `href`. Put `tabindex` on the outer `text`, or put this `text` beside it in a `row`.";
+
+const HINT_FOCUS: &str =
+    "Windows shows the hint in a system tooltip that cannot take focus. Put `tabindex` on the element with `interestfor` instead.";
+
+const OPTION_FOCUS: &str =
+    "Windows gives no focus of its own to an `option`. Put `tabindex` on the `select` or the `input` that offers it.";
+
+const INNER_FOCUS: &str =
+    "Windows gives no focus of its own to a part of a button, a link or an element with `press`. A screen reader reads those as one. Put `tabindex` on the outer element, or put this element beside it.";
 
 const FIELD_POINTER: &str =
     "Windows does not send `pointerdown`, `pointermove`, `pointerup` or `pointercancel` from a text field, because the field takes the mouse while it has the focus. Use `input` and `change`.";
@@ -1015,11 +1073,6 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     if let Some(refusal) = exact_core_plan::modes::refusal(plan) {
         report.refuse(refusal, None);
     }
-    for dial in &plan.dials {
-        let name = plan.str(dial.name);
-        let message = format!("`{name}` changes while the app runs, which Windows does not show yet. Target the web, or remove `runtime` and `setDial`");
-        report.refuse(message, None);
-    }
     for resource in &plan.resources {
         let name = plan.str(resource.source);
         if exact_plan::host_owned_source(name)
@@ -1103,6 +1156,9 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     }
     for request in plan.fetches.iter().filter(|_| app.local.is_none()) {
         let (method, url) = (plan.str(request.method), plan.str(request.url));
+        if exact_linux_api::socket_message(&app.streams, plan, &request) {
+            continue;
+        }
         let sent = match (method, plan.str(request.body)) {
             ("GET", "") => {
                 request.headers.is_empty()
@@ -1113,8 +1169,12 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         };
         if !sent
             || plan.str(request.origin) == Plan::SERVING_ORIGIN
-            || !exact_linux_api::read_url(url)
+            || !exact_linux_api::declared_url(&app.streams, plan, &request)
         {
+            if let Some(why) = exact_linux_api::invalid_socket_url(url) {
+                report.refuse(format!("Windows cannot open `{url}`. {why}"), None);
+                continue;
+            }
             report.refuse(
                 format!("Windows cannot send `{method} {url}` yet. It sends GET, and POST or PATCH with a JSON body, over HTTPS or numeric loopback HTTP."),
                 None,
@@ -1171,6 +1231,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     }
     let links = exact_core_link::dynamic_desktop(StyleColumn::Neutral).with_clipboard_writer(true);
     match supported(links.admit_selected::<true>(plan)) {
+        Ok(()) if exact_linux_api::sockets(&app.streams) => Ok(Runner::Sockets),
         Ok(()) if !app.streams.is_empty() => Ok(Runner::Streams),
         Ok(()) if frames => Ok(Runner::Web),
         Ok(()) if calls => Ok(Runner::Script),

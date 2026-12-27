@@ -1,5 +1,6 @@
 package exact.android;
 
+import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.View.MeasureSpec;
@@ -41,8 +42,8 @@ final class FrameFitTest {
         });
         node.setKind(KIND_FRAME);
         node.setParentId(3);
-        node.setWidth(220);
-        node.setHeight(150);
+        node.setWidth(21);
+        node.setHeight(1);
         node.setBorderLeft(20);
         list.setChildren(new int[]{4});
         scene.getNodes().put(4, node);
@@ -65,7 +66,8 @@ final class FrameFitTest {
 
     private void layout() {
         host.sync();
-        var size = mount().getLayoutParams();
+        var size = (FrameLayout.LayoutParams) mount().getLayoutParams();
+        check(size.gravity == (Gravity.LEFT | Gravity.TOP), "a right-to-left window mirrors the frame's place");
         mount().measure(
                 MeasureSpec.makeMeasureSpec(size.width, MeasureSpec.EXACTLY),
                 MeasureSpec.makeMeasureSpec(size.height, MeasureSpec.EXACTLY));
@@ -163,7 +165,10 @@ final class FrameFitTest {
     }
 
     void run() {
-        show(128);
+        show(128); // The first inner size matches the 1 px mount.
+        node.setWidth(220);
+        node.setHeight(150);
+        layout();
         var web = web();
         web.documentForTest = 960;
         layout();

@@ -84,7 +84,10 @@ fn only_apps_with_a_drawn_control_ship_its_drawing() {
             ("TogglesStubKt", false),
             ("SliderStubKt", false),
         ] {
-            let dex = [format!("exact.android.{class}")].into();
+            let mut dex = std::collections::HashSet::from([format!("exact.android.{class}")]);
+            // A control that is on or off ships the words for its state too.
+            let words = toggle || control.contains("radio");
+            dex.extend(words.then(|| "exact.android.StateWordsKt".to_owned()));
             let verdict = verify(&plan, false, &dex, "");
             assert_eq!(verdict.is_ok(), ships, "{control}, {class}: {verdict:?}");
         }
@@ -100,6 +103,8 @@ fn a_release_build_keeps_the_class_of_each_drawn_control() {
         "TogglesKt",
         "SliderKt",
         "SpinbuttonKt",
+        "StateWordsKt",
+        "DescriptionKt",
         "TimePickerKt",
     ] {
         let rule = format!("-keep class exact.android.{class}");
@@ -363,6 +368,31 @@ fn seeded_motion_bridge_matches_the_viewport_fields() {
             "type Media = {{ {field} }}\ncomponent App:\n  resource media = exactViewport() as shape Media\n  view:\n    text \"Hello\"\n"
         ))
         .unwrap();
+        let empty = Default::default();
+        assert_eq!(verify(&plan, false, &empty, "").is_ok(), !required);
+        assert_eq!(verify(&plan, false, &dex, symbol).is_ok(), required);
+        assert!(verify(&plan, false, &dex, "").is_err());
+        assert!(verify(&plan, false, &empty, symbol).is_err());
+    }
+}
+
+#[test]
+fn corner_bridge_must_match_a_style_that_reads_the_display() {
+    let dex = ["exact.android.CornerNative".to_owned()].into();
+    let symbol = "00000100 T Java_exact_android_CornerNative_set";
+    for (style, required) in [
+        ("border-radius=8", false),
+        // The name as the text of an app reads nothing.
+        (r#"aria-label="env(-exact-display-corner-radius)""#, false),
+        (
+            r#"border-radius="max(8px, env(-exact-display-corner-radius, 0px))""#,
+            true,
+        ),
+        (r#"padding="env(-exact-display-corner-radius, 0px)""#, true),
+    ] {
+        let source =
+            format!("component App:\n  view:\n    column {style}:\n      text \"Hello\"\n");
+        let plan = contract::compile(&source).unwrap();
         let empty = Default::default();
         assert_eq!(verify(&plan, false, &empty, "").is_ok(), !required);
         assert_eq!(verify(&plan, false, &dex, symbol).is_ok(), required);

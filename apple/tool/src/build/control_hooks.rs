@@ -470,3 +470,25 @@ pub(crate) fn link_markdown(
 #[cfg(test)]
 #[path = "control_hooks/tests.rs"]
 mod tests;
+
+/// Sparse table numbers depend on the other features of the archive.
+pub fn emit_slider_limits(enabled: bool, images: bool, header: &mut String, swift: &mut String) {
+    if !enabled {
+        swift.push_str("@inline(__always) func sliderLimits(_: Snapshot?, _: UInt32) -> (min: Float, max: Float)? { nil }\n");
+        return;
+    }
+    let prefix = if images { "exact_images_" } else { "exact_" };
+    *header += &format!(
+        "bool {prefix}snapshot_slider_limits(const void *, uint32_t, float *, float *);\n"
+    );
+    *swift += &format!(
+        r#"
+func sliderLimits(_ scene: Snapshot?, _ id: UInt32) -> (min: Float, max: Float)? {{
+  var low: Float = 0
+  var high: Float = 0
+  guard let scene, {prefix}snapshot_slider_limits(scene.raw, id, &low, &high) else {{ return nil }}
+  return (low, high)
+}}
+"#
+    );
+}

@@ -171,9 +171,22 @@ impl<
         // A page behind a dialog has no box.
         let open = pages
             .iter()
-            .filter(|page| !page.rect.is_empty() && !self.inert(page.node));
+            .filter(|page| !page.rect.is_empty() && !self.inert(page.node))
+            .filter(|page| self.tab_index(page.node).is_none_or(|index| index >= 0));
         stops.extend(open.map(|page| (page.node, page.rect)));
         stops
+    }
+
+    /// Whether `node` is an `iframe` whose border leaves its document no room.
+    pub(super) fn no_room(&self, node: u32) -> bool {
+        let Some(item) = self.snapshot.item(node) else {
+            return false;
+        };
+        let paint = self.snapshot.row::<exact_scene::Paint>(node);
+        let edges = paint.map_or([0.; 4], |(p, _)| [p.top, p.right, p.bottom, p.left]);
+        let rect = Rect::snap(0., 0., item.node.width, item.node.height);
+        Kind::of(item.node.kind) == Some(Kind::WebView)
+            && rect.inset(edges.map(crate::frame::pixel)).is_empty()
     }
 
     /// The page has moved the focus. A document that has it now gets the keyboard.

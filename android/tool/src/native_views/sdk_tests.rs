@@ -1321,3 +1321,62 @@ fn playback_permissions_have_one_owner() {
         "(permission in preview, matching release class)"
     );
 }
+
+#[test]
+#[ignore = "requires the Android SDK and aapt2"]
+fn right_to_left_support_has_one_owner() {
+    use crate::hybrid_verify::{component_tree, rtl_tree};
+    let (tmp, plain) = resource_app();
+    let root = tmp.path().join("app");
+    let jar = component_jar(tmp.path(), "public");
+    let approve = |attributes: &str| {
+        let xml = format!(
+            r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application {attributes}/></manifest>"#
+        );
+        let entries = [
+            ("AndroidManifest.xml", xml.as_bytes(), 0),
+            ("classes.jar", &jar[..], 0),
+        ];
+        let aar = crate::hybrid_fixture::zip(&entries, false, None);
+        fs::write(root.join("modules/one/android/auth.aar"), aar).unwrap();
+        fs::create_dir_all(root.join("android")).unwrap();
+        fs::write(root.join("android/AndroidManifest.xml"), xml).unwrap();
+    };
+    fs::create_dir(root.join("strings")).unwrap();
+    for name in ["en", "ar"] {
+        fs::write(root.join(format!("strings/{name}.json")), r#"{"hi": "Hi"}"#).unwrap();
+    }
+    let path = root.join("app.contract");
+    let source = fs::read_to_string(&path).unwrap();
+    fs::write(&path, source.replace("\"SDK\"", "t(\"hi\")")).unwrap();
+    let arabic = contract::compile_path(&path).unwrap();
+    let flag = r#"android:supportsRtl="true""#;
+    let factory = r#"android:appComponentFactory="sdk.Init""#;
+    let both = format!("{flag} {factory}");
+    for (idx, (plan, attributes, turns, digests)) in [
+        (&plain, flag, false, true),
+        (&arabic, flag, true, false),
+        (&arabic, factory, true, true),
+        (&arabic, &both, true, true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        approve(attributes);
+        let out = tmp.path().join(format!("stage{idx}"));
+        stage_android_native_views(plan, &root, &out).unwrap();
+        let mut tree = linked_manifest(&out, &crate::hybrid_verify::build_package().unwrap());
+        assert_eq!(tree.matches("supportsRtl(").count(), 1, "{idx}");
+        if turns {
+            tree = rtl_tree(&tree).unwrap();
+        }
+        let digest = component_tree(&tree).0;
+        assert_eq!(digest.is_some(), digests, "{idx}");
+        let packaged = fs::read(out.join("component-digest")).ok();
+        assert_eq!(
+            packaged.as_deref(),
+            digest.as_ref().map(|d| &d[..]),
+            "{idx}"
+        );
+    }
+}

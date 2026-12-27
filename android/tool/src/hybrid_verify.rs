@@ -30,7 +30,7 @@ use exact_module_schema::{local, Target};
 use exact_toolchain_api::android_sdk;
 use manifest::playback_tree;
 pub(crate) use manifest::{
-    check_cleartext, component_tree, PLAYBACK_PERMISSIONS, WINDOW_EXTENSIONS,
+    check_cleartext, component_tree, rtl_locale, rtl_tree, PLAYBACK_PERMISSIONS, WINDOW_EXTENSIONS,
 };
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -429,6 +429,14 @@ pub(crate) fn hybrid_manifest(min_sdk: u32) -> String {
     )
 }
 
+pub(crate) fn with_rtl(manifest: &str) -> String {
+    manifest.replacen(
+        "<application",
+        r#"<application android:supportsRtl="true""#,
+        1,
+    )
+}
+
 pub(crate) fn hybrid_package(value: &serde_json::Value) -> Result<String> {
     if let Some(id) = value["host"]["android"]["applicationId"].as_str() {
         Ok(id.to_owned())
@@ -680,7 +688,8 @@ pub(crate) mod package;
 #[cfg(windows)]
 pub use package::{check_resource_plan, package_hybrid, package_hybrid_to};
 
-// Video, audio and font payloads have independent per-entry and total budgets in MiB.
+// Video and font payloads have independent per-entry and total budgets in MiB. A sound has none:
+// `sound` clips are at most 10 s, and an `audio` streams its file from the APK.
 pub(crate) fn check_media(item: &verify::Entry, [video, audio, font]: &mut [u64; 3]) -> Result<()> {
     let name = item.name;
     if is_bundled_asset(name, &BUNDLED_IMAGE_EXTS) {
@@ -689,11 +698,12 @@ pub(crate) fn check_media(item: &verify::Entry, [video, audio, font]: &mut [u64;
         return Ok(());
     }
     let len = item.data.len() as u64;
+    let any = u64::MAX / MIB;
     let (kind, unit, extensions, per_file, combined, total): (_, _, &[&str], _, _, _) =
         if is_bundled_asset(name, &BUNDLED_VIDEO_EXTS) {
             ("video", "clip", &BUNDLED_VIDEO_EXTS, 10, 32, video)
         } else if is_bundled_asset(name, &BUNDLED_AUDIO_EXTS) {
-            ("audio", "clip", &BUNDLED_AUDIO_EXTS, 10, 32, audio)
+            ("audio", "clip", &BUNDLED_AUDIO_EXTS, any, any, audio)
         } else if is_bundled_asset(name, &BUNDLED_FONT_EXTS) {
             // One face for Chinese, Japanese or Korean takes 9 to 24 MiB.
             ("font", "file", &BUNDLED_FONT_EXTS, 32, 128, font)
@@ -1236,6 +1246,7 @@ pub(crate) fn verify_hybrid_with(
                 | "exact.android.ExactModuleContext"
                 | "exact.android.ExactTicket"
                 | "exact.android.ExactFrameTick"
+                | "exact.android.ExactCallFailure"
                 | "exact.android.ExactPermissionDenied"
                 | "exact.android.ExactNativeFactory"
                 | "exact.android.ExactNativeApiKt" => !uses_calls,
@@ -1362,6 +1373,11 @@ pub(crate) fn verify_hybrid_with(
         "PlaybackService in DEX disagrees with the background playback of the plan. Rebuild the APK.");
     let tree = if playback {
         playback_tree(&tree)?
+    } else {
+        tree
+    };
+    let tree = if rtl_locale(&decoded_plan) {
+        rtl_tree(&tree)?
     } else {
         tree
     };

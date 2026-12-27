@@ -104,7 +104,7 @@ open class PlaybackLevelActivity : ShortcutActivity(), ExactPlaybackLevels {
                 heard = own
                 time = -1
             }
-            check(peaks?.failed != true) { "The sound has no level" }
+            peaks?.failure?.let { throw it }
             // A player that waits for its file plays on, but its time stands still.
             val now = sound?.player?.currentPosition ?: -1
             still = if (now == time) still + 1 else 0
@@ -132,7 +132,7 @@ open class PlaybackLevelActivity : ShortcutActivity(), ExactPlaybackLevels {
  * an app reads what its player sends out only with the permission to record.
  */
 internal class SoundPeaks(private val open: (MediaExtractor) -> Boolean) {
-    @Volatile var failed = false
+    @Volatile var failure: ExactCallFailure? = null
         private set
     @Volatile private var stopped = false
     // The peaks before `count` are complete and do not change any more.
@@ -167,8 +167,10 @@ internal class SoundPeaks(private val open: (MediaExtractor) -> Boolean) {
             val tracks = List(extractor.trackCount, extractor::getTrackFormat)
             val track = tracks.indexOfFirst { it.getString(MediaFormat.KEY_MIME).orEmpty().startsWith("audio/") }
             val format = tracks[track]
-            val length = format.getLong(MediaFormat.KEY_DURATION)
-            check(length in 1..MAX_US)
+            val length = if (format.containsKey(MediaFormat.KEY_DURATION)) format.getLong(MediaFormat.KEY_DURATION) else 0
+            if (length !in 1..MAX_US) {
+                throw ExactCallFailure("Unavailable", "Only a sound that ends within 10 minutes has a level")
+            }
             peaks = FloatArray((length / STEP_US).toInt() + 100)
             extractor.selectTrack(track)
             codec = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!)
@@ -178,8 +180,9 @@ internal class SoundPeaks(private val open: (MediaExtractor) -> Boolean) {
             count = peaks.size
         } catch (e: Exception) {
             // An address can hold a token, so the log does not name the file.
-            Log.w("Exact", "a sound has no level ${e.javaClass.simpleName}")
-            failed = true
+            val known = e as? ExactCallFailure
+            Log.w("Exact", "a sound has no level: ${known?.reason ?: e.javaClass.simpleName}")
+            failure = known ?: ExactCallFailure("Unavailable", "The file of the sound cannot be read. Check its address and format")
         } finally {
             codec?.release()
             extractor.release()
