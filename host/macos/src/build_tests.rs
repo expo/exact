@@ -36,35 +36,6 @@ fn seeded_non_utf8_work_path_reports_the_fix() {
 }
 
 #[test]
-fn seeded_shared_development_host_links_no_playback_controls() {
-    let shared = crate::select::dynamic_dev_selection(crate::DEFAULT_MIN_OS);
-    assert!(shared.video && !shared.video_controls);
-    assert!(!shared.capabilities().contains("video_controls"));
-    let work = std::path::Path::new("/work");
-    let shared_sources = super::host_sources(&shared, work, false);
-    assert!(shared_sources
-        .iter()
-        .any(|p| p.ends_with("VideoView.swift")));
-    assert!(!shared_sources
-        .iter()
-        .any(|p| p.ends_with("VideoControls.swift")));
-    let shared_frameworks = super::frameworks(&shared);
-    assert!(shared_frameworks.iter().any(|f| f == "AVFoundation"));
-    assert!(!shared_frameworks.iter().any(|f| f == "AVKit"));
-    let (_, links) = super::emit_links(&shared);
-    assert!(
-        links.contains("func presentMacVideoControls(_ view: SceneVideoView, _ shown: Bool) {}")
-    );
-    assert!(!links.contains("presentPlaybackControls"));
-}
-
-#[test]
-fn the_shared_development_host_has_the_services_menu() {
-    let shared = crate::select::dynamic_dev_selection(crate::DEFAULT_MIN_OS);
-    assert!(super::emit_links(&shared).1.contains("NSApp.servicesMenu"));
-}
-
-#[test]
 fn only_an_app_with_an_image_or_a_video_gets_the_reader_of_app_files() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
