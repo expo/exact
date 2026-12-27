@@ -25,6 +25,8 @@ public final class Window {
     public void setDecorFitsSystemWindows(boolean fits) {}
     public void setStatusBarColor(int color) {}
     public android.graphics.drawable.Drawable backgroundForTest;
+    public float elevationForTest = 24f;
+    public void setElevation(float elevation) { elevationForTest = elevation; }
     public int writesForTest;
     private WindowManager.LayoutParams attributes = new WindowManager.LayoutParams();
     public void setBackgroundDrawable(android.graphics.drawable.Drawable drawable) { backgroundForTest = drawable; }

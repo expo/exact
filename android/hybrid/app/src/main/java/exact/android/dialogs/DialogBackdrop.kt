@@ -27,6 +27,8 @@ internal fun readDialogBackdrop(buf: ByteBuffer): DialogBackdrop? {
  */
 internal fun Window.dim(amount: Float, spec: ExactDialogHost.DialogSpec) {
     val backdrop = spec.backdrop
+    // A floating window casts its shadow through a translucent background.
+    if (backdrop != null) setElevation(0f)
     val dim = if (backdrop == null) amount else 0f
     if (attributes.dimAmount != dim) setDimAmount(dim)
     val argb = backdrop?.argb ?: Color.TRANSPARENT

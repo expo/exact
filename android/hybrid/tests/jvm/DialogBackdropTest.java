@@ -25,6 +25,9 @@ final class DialogBackdropTest {
         if (shown != color || window.getAttributes().dimAmount != dim) {
             throw new AssertionError(label + ": " + Integer.toHexString(shown) + " over " + window.getAttributes().dimAmount);
         }
+        if (color != 0 && window.elevationForTest != 0f) {
+            throw new AssertionError(label + " casts a shadow over the page");
+        }
         if (android.os.Build.VERSION.SDK_INT < 31) return;
         WindowManager.LayoutParams attributes = window.getAttributes();
         boolean blurs = (attributes.flags & WindowManager.LayoutParams.FLAG_BLUR_BEHIND) != 0;
