@@ -1309,3 +1309,30 @@ fn an_edit_shows_where_boxes_further_up_kept_their_content_height() {
         assert_eq!(after[3][at + 1].2.width, units(100));
     }
 }
+
+/// In a column of unknown width, the least width of a text of `width: max-content` is that width
+/// too, by its record as when it is asked again.
+#[test]
+fn an_edit_shows_in_a_text_as_wide_as_all_its_words() {
+    let of_width = |keyword| {
+        let mut s = style(Display::Flex);
+        s.size[0] = LengthValue::Keyword(keyword);
+        s
+    };
+    let widest = || Edit::Style(3, of_width(SizeKeyword::MaxContent));
+    let column = BoxStyle {
+        flex_direction: FlexDirection::Column,
+        ..style(Display::Flex)
+    };
+    let words = text(of_width(SizeKeyword::MinContent), 4);
+    let tree = node(
+        style(Display::Block),
+        vec![block(vec![node(column, vec![words])])],
+    );
+    for edits in [
+        vec![widest(), Edit::Text(3, 6), Edit::Text(3, 2)],
+        vec![Edit::Text(3, 2), widest(), Edit::Text(3, 5)],
+    ] {
+        assert_fresh_in(ConstraintSpace::default(), tree.clone(), &edits);
+    }
+}

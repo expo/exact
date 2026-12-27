@@ -372,6 +372,34 @@ fn slider_neutral_value_follows_its_bounds_and_clears_without_moving_the_thumb()
     }
 }
 
+/// Bit 9 of a `select` says that its options open as a page of the navigation stack.
+#[test]
+fn a_select_says_that_its_options_open_as_a_page() {
+    use exact_scene::FormControl;
+    let path = std::path::Path::new("app.contract");
+    let mut session = contract::CompileSession::new();
+    session.set_contract_overlay(
+        path,
+        r#"component App:
+  state voice = "Alto"
+  view:
+    column:
+      select bind=voice navigationPresentation="push" aria-label="Voice" testId="page":
+        option "Alto" value="Alto"
+      select bind=voice aria-label="Voice" testId="menu":
+        option "Alto" value="Alto"
+"#,
+    );
+    let checked = session.check_target(path, Some("ios"), &mut Default::default());
+    let Ok(contract::PortCompiled::Ordinary(plan, _)) = checked else {
+        panic!("the app compiles for iOS")
+    };
+    let (_, scene, ids) = mount(plan, &["page", "menu"]);
+    let flags = |id| scene.row::<FormControl>(id).map(|row| row.0.flags);
+    assert_eq!(flags(ids[0]), Some(1 << 9));
+    assert_eq!(flags(ids[1]), None);
+}
+
 #[test]
 fn slider_value_text_follows_the_page_and_clears_without_moving_the_thumb() {
     use exact_scene::{FormControl, Text};

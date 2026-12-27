@@ -779,7 +779,7 @@ fn simple_flex_intrinsic(
                 writing: Writing::default(),
                 epoch: cinfo.epoch,
                 env,
-                ignore_preferred_inline_size: auto_min && csize.is_some(),
+                ignore_preferred_inline_size: auto_min && (csize.is_some() || cs.fits_content()),
                 ignore_inline_bounds: auto_min
                     && cbasis.is_none()
                     && (!cs.min_size[0].is_auto() || !cs.max_size[0].is_auto()),

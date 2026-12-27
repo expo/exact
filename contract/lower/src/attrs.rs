@@ -1255,7 +1255,21 @@ impl Lowerer<'_> {
                         ty = Ty::String;
                     }
                 }
-                values::check_prop_value(&self.cx, &a.name, value, a.span, prop, &ty)?;
+                if prop == PropId::NavigationDetent
+                    && matches!(value, Expr::Str(s, _) if s == "auto")
+                {
+                    if self.cx.named_host.is_some_and(|host| host != "ios")
+                        || !siblings.iter().any(|other| other.name == "popover")
+                    {
+                        return err(
+                            "lower-attr-value",
+                            r#"`navigationDetent="auto"` belongs on a named iOS popover. Remove it here or use `navigationDetent="large"` on a sheet."#,
+                            a.span,
+                        );
+                    }
+                } else {
+                    values::check_prop_value(&self.cx, &a.name, value, a.span, prop, &ty)?;
+                }
                 if let Some(key) = computed_keys {
                     self.computed_shortcuts(&mut asm, value, scope, depth, key)?;
                 }

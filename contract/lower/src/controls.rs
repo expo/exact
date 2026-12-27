@@ -268,6 +268,39 @@ pub(crate) fn check_slider_values(
     Ok(())
 }
 
+/// A `select` that asks for the pushed list, without the request where no host pushes one.
+pub(crate) fn pushed_select(
+    tag: &str,
+    attrs: &[contract_syntax::Attr],
+    ios_target: bool,
+) -> Result<Option<Vec<contract_syntax::Attr>>, LowerError> {
+    const REQUEST: &str = "navigationPresentation";
+    let Some(a) = attrs.iter().find(|a| tag == "select" && a.name == REQUEST) else {
+        return Ok(None);
+    };
+    if !matches!(&a.value, Expr::Str(word, _) if word == "push") {
+        return err(
+            "lower-attr-value",
+            "`navigationPresentation` on a `select` is `\"push\"`, which opens its options as a page of the navigation stack on iOS; leave it out for the pop-up menu",
+            a.span,
+        );
+    }
+    if let Some(bar) = attrs.iter().find(|a| a.name == "toolbarPlacement") {
+        return err(
+            "lower-attr-value",
+            "a `select` in the search bar shows its options as segments; remove `navigationPresentation` or `toolbarPlacement`",
+            bar.span,
+        );
+    }
+    Ok((!ios_target).then(|| {
+        attrs
+            .iter()
+            .filter(|a| a.name != REQUEST)
+            .cloned()
+            .collect()
+    }))
+}
+
 /// HTML's `list` does not apply to a password, a hidden input or a checkbox
 /// (<https://html.spec.whatwg.org/multipage/input.html#attr-input-list>).
 pub(crate) fn check_suggestions(
