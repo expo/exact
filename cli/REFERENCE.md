@@ -1213,7 +1213,7 @@ Flags:
 Global flags: --json, --strict, --help.
 Side effects: writes-files, network, spawns, device.
 Progress: events. Cancellation: instant.
-Refusals: dev.no-app, dev.refused, and the parser's.
+Refusals: dev.no-app, dev.refused, build.module-error, and the parser's.
 `exact explain <id>` explains a refusal.
 ```
 
@@ -5302,7 +5302,7 @@ Flags:
 Global flags: --json, --strict, --help.
 Side effects: writes-files, network, spawns.
 Progress: events. Cancellation: per-file.
-Refusals: build.release-requires-catalogue-link, build.android-refused, build.entitlements-conflict, build.producer-unavailable, build.signing-unavailable, build.host-unavailable, build.stamp-refused, check.finding, check.warning, and the parser's.
+Refusals: build.release-requires-catalogue-link, build.android-refused, build.module-error, build.entitlements-conflict, build.producer-unavailable, build.signing-unavailable, build.host-unavailable, build.stamp-refused, check.finding, check.warning, and the parser's.
 `exact explain <id>` explains a refusal.
 ```
 

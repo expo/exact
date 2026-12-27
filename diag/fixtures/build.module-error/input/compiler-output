@@ -1,0 +1,1 @@
+modules/reader/ios/Reader.swift:5:16: error: value of type 'String' has no member 'missingMethod'

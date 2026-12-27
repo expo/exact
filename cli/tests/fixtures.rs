@@ -20,6 +20,26 @@ use support::{validate, Scratch};
 fn run(line: &str, files: &[(&str, &[u8])]) -> Envelope {
     let scratch = Scratch::new(files);
     let args: Vec<String> = line.split_whitespace().skip(1).map(String::from).collect();
+    // Replay compiler output on hosts without that compiler. The module tests
+    // run the same bad call through the native tools.
+    if let Some((_, log)) = files.iter().find(|(file, _)| *file == "compiler-output") {
+        let (_, req) = exact_cli::parse::parse(&exact_cli::grammar(), &args, &scratch.0).unwrap();
+        let log = std::str::from_utf8(log).unwrap();
+        let finding = exact_cli::module_error(&scratch.0, log, &req.argv).unwrap();
+        let receipt = exact_op::Receipt {
+            tool: "exact".into(),
+            version: exact_cli::VERSION.into(),
+            input: req.input(),
+            argv: req.argv,
+            elapsed_ms: 0,
+        };
+        return Envelope::new(
+            Some(&args[0]),
+            exact_op::Outcome::refused(vec![finding]),
+            receipt,
+            false,
+        );
+    }
     let mut envelope = exact_cli::run(&args, &scratch.0);
     // A fix can name the app's folder, which differs in each run.
     let folder = scratch.0.to_string_lossy();

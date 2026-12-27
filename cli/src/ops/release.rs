@@ -434,11 +434,16 @@ fn build_ios(
         }
         Ok(res) => res,
         Err(e) => {
+            if e.code == "stamp.module-link" {
+                if let Some(d) = crate::module_error(&request.cwd, &e.message, &request.argv) {
+                    return Outcome::refused(vec![d]);
+                }
+            }
             return refuse(
                 e.to_string(),
                 "Inspect host pack and app plan with --plan --json",
                 &plan,
-            )
+            );
         }
     };
 
@@ -553,8 +558,14 @@ fn build_admitted(request: &Request) -> Outcome {
                     }
                 }
             } else {
-                exact_apple_tool::build::actor::link(request)
-                    .unwrap_or_else(|err| err.outcome_of(request.argv.clone()))
+                exact_apple_tool::build::actor::link(request).unwrap_or_else(|err| {
+                    if let exact_apple_tool::Failure::Internal(log) = &err {
+                        if let Some(d) = crate::module_error(&request.cwd, log, &request.argv) {
+                            return Outcome::refused(vec![d]);
+                        }
+                    }
+                    err.outcome_of(request.argv.clone())
+                })
             };
             result.findings.extend(checked.findings);
             if let (true, Some(m)) = (result.result.is_object(), packages) {
@@ -819,6 +830,9 @@ fn build_mobile(
     outcome.findings = check.findings;
     if !plan && blockers.is_empty() {
         return build_android(request, root.as_deref(), outcome).unwrap_or_else(|message| {
+            if let Some(d) = crate::module_error(&request.cwd, &message, &request.argv) {
+                return Outcome::refused(vec![d]);
+            }
             Outcome::refused(vec![Diagnostic::new(ids::BUILD_ANDROID_REFUSED, message)
                 .lost("No new Android APK was published.")
                 .fix(Fix::command(

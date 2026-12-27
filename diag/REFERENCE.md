@@ -2250,6 +2250,58 @@ Its record:
 It has no machine-applicable fix: its fixes are steps to complete.
 ```
 
+<a id="build.module-error"></a>
+### `build.module-error`
+
+An app module failed to compile. finding, error; emitted by cli.
+
+```text
+The platform compiler found an error in the app's Swift, Kotlin or Rust
+source. Correct the code at the reported line in `modules/` and run the
+command again. For a missing method, check the receiver's type and the
+method name and arguments.
+
+Failing input:
+  --- app.contract
+  use normalize from "local/reader"
+  component Reader:
+    mutation code as shape string
+    action scan:
+      send code = normalize(value="text")
+    view:
+      button "Read" press=scan
+  --- app.json
+  {
+    "app": { "name": "Reader", "id": "dev.exact.reader" },
+    "packages": ["local/reader"]
+  }
+  $ exact build ios --sdk simulator
+exact dev ios --once
+  --- compiler-output
+  modules/reader/ios/Reader.swift:5:16: error: value of type 'String' has no member 'missingMethod'
+  --- modules/reader/ios/Reader.swift
+  import ExactAppModules
+  import struct ExactModules.CallContext
+  final class ReaderModule: ExactModule {
+    func normalize(context: CallContext, args: LocalReader_NormalizeArgs) async throws -> String {
+      args.value.missingMethod()
+    }
+  }
+  --- modules/reader/module.contract
+  module:
+    async normalize(value: string) -> string
+
+Its record:
+  error[build.module-error] finding: An app module failed to compile
+    [build.module-error] value of type 'String' has no member 'missingMethod'
+    at        modules/reader/ios/Reader.swift:5:16 (bytes 214..214)
+    lost      The module did not compile.
+    fix       Correct the code at modules/reader/ios/Reader.swift:5 and try again: exact build ios --sdk simulator [a step to complete]
+    doc       diag/REFERENCE.md#build.module-error
+
+It has no machine-applicable fix: its fixes are steps to complete.
+```
+
 <a id="build.android-refused"></a>
 ### `build.android-refused`
 

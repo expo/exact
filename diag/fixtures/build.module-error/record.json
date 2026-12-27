@@ -1,0 +1,36 @@
+{
+  "id": "build.module-error",
+  "class": "finding",
+  "severity": "error",
+  "message": "value of type 'String' has no member 'missingMethod'",
+  "range": {
+    "file": "modules/reader/ios/Reader.swift",
+    "start": 214,
+    "end": 214,
+    "line": 5,
+    "column": 16
+  },
+  "lost": "The module did not compile.",
+  "expected": null,
+  "actual": null,
+  "related": [],
+  "host_fact": null,
+  "fixes": [
+    {
+      "title": "Correct the code at modules/reader/ios/Reader.swift:5 and try again",
+      "applicability": "none",
+      "action": {
+        "kind": "command",
+        "argv": [
+          "exact",
+          "build",
+          "ios",
+          "--sdk",
+          "simulator"
+        ]
+      }
+    }
+  ],
+  "doc": "diag/REFERENCE.md#build.module-error",
+  "consequences": []
+}

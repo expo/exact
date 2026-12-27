@@ -2342,7 +2342,7 @@ args = [
 side_effects = ["writes-files", "network", "spawns", "device"]
 progress = "events"
 cancellation = "instant"
-refusals = ["dev.no-app", "dev.refused"]
+refusals = ["dev.no-app", "dev.refused", "build.module-error"]
 output = '''
 {
   "type": "object",
@@ -2574,6 +2574,7 @@ cancellation = "per-file"
 refusals = [
   "build.release-requires-catalogue-link",
   "build.android-refused",
+  "build.module-error",
   "build.entitlements-conflict",
   "build.producer-unavailable",
   "build.signing-unavailable",

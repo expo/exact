@@ -761,9 +761,16 @@ impl Drop for MacosRunner {
     }
 }
 
+fn compiler_error(app: &Path, host: &str, log: &str) -> Option<Diagnostic> {
+    crate::module_error(app, log, ["exact", "dev", host, "--once"])
+}
+
 fn report_ios_error(app: &Path, error: exact_apple_tool::Failure) {
-    use exact_apple_tool::Failure::{DevelopmentHost, ResidentSwift};
-    if matches!(error, DevelopmentHost(_) | ResidentSwift { .. }) {
+    use exact_apple_tool::Failure::{DevelopmentHost, Internal, ResidentSwift};
+    if matches!(
+        error,
+        DevelopmentHost(_) | ResidentSwift { .. } | Internal(_)
+    ) {
         for refusal in ios_refusals(app, error) {
             eprint!("{}", exact_diag::render(&refusal));
         }
@@ -775,6 +782,11 @@ fn report_ios_error(app: &Path, error: exact_apple_tool::Failure) {
 /// For a construct that the host cannot run, print the findings of `exact check ios`. They name
 /// the line and the repair.
 fn ios_refusals(app: &Path, error: exact_apple_tool::Failure) -> Vec<Diagnostic> {
+    if let exact_apple_tool::Failure::Internal(log) = &error {
+        if let Some(d) = compiler_error(app, "ios", log) {
+            return vec![d];
+        }
+    }
     let exact_apple_tool::Failure::DevelopmentHost(named) = error else {
         return vec![launch_refusal(app, error)];
     };
@@ -790,7 +802,10 @@ fn ios_refusals(app: &Path, error: exact_apple_tool::Failure) -> Vec<Diagnostic>
 }
 
 fn report_macos_error(app: &Path, error: BuildError) {
-    if matches!(error, BuildError::Source(_) | BuildError::Presentation(_)) {
+    if matches!(
+        error,
+        BuildError::Source(_) | BuildError::Presentation(_) | BuildError::Tool(_)
+    ) {
         for refusal in macos_refusals(app, error) {
             eprint!("{}", exact_diag::render(&refusal));
         }
@@ -804,6 +819,9 @@ fn macos_refusals(app: &Path, error: BuildError) -> Vec<Diagnostic> {
         BuildError::Source(findings) => findings,
         BuildError::Presentation(failure) => {
             super::release::macos_build_refusal(app, *failure).findings
+        }
+        BuildError::Tool(log) => {
+            vec![compiler_error(app, "macos", &log).unwrap_or_else(|| refused(log, None))]
         }
         error => vec![refused(error.to_string(), None)],
     }
