@@ -169,6 +169,37 @@ fn seeded_record_reply_uses_field_name_order_and_refuses_wrong_fields() {
     assert!(driver.reply(3).is_err());
 }
 
+/// Only the interleaving of the two threads can show a gap, so the race runs many times.
+#[test]
+fn seeded_a_call_that_meets_the_end_of_its_session_is_cancelled() {
+    let (plan, schema) = fixture();
+    let mail = Arc::<Mailbox>::default();
+    for _ in 0..500 {
+        let package = Package {
+            schema: schema.clone(),
+            open: Box::new(|| unreachable!()),
+        };
+        let grants = SessionGrants::default();
+        let services = Services::start(&plan, vec![package], grants, None, Target::Linux).unwrap();
+        let gate = services.gate.clone();
+        let both = std::sync::Barrier::new(2);
+        thread::scope(|threads| {
+            let call = threads.spawn(|| {
+                let args = [Value::record(vec![Value::Number(1.), Value::str("late")])];
+                let export = gate.exports.values().next();
+                both.wait();
+                let admitted = gate.admit(export, &args, Answer::to(1, mail.clone()));
+                admitted.map(|(_, job)| job.context.cancelled)
+            });
+            both.wait();
+            drop(services);
+            if let Some(cancelled) = call.join().unwrap() {
+                assert!(cancelled.load(Ordering::Acquire));
+            }
+        });
+    }
+}
+
 fn presentation() -> (Plan, ModuleSchema) {
     presented(fixture())
 }

@@ -637,19 +637,14 @@ impl Gate {
             if export.package == NOTIFICATIONS {
                 notifications::validate(&fields, self.destinations.as_deref())?;
             }
-            self.shared
-                .lock()
-                .unwrap()
-                .admit(
-                    export,
-                    key,
-                    fields,
-                    answer.activated,
-                    self.foreground.active(),
-                )
-                .map(|job| (export, job))
+            // The lock stays until the call is in `pending`: the end of the session on another
+            // thread cancels only what it finds there.
+            let mut session = self.shared.lock().unwrap();
+            let active = self.foreground.active();
+            let job = session.admit(export, key, fields, answer.activated, active)?;
+            Ok((export, job, session))
         };
-        let (export, mut job) = match prepare() {
+        let (export, mut job, mut session) = match prepare() {
             Ok(request) => request,
             Err(e) => {
                 answer.give(Err(e));
@@ -667,7 +662,7 @@ impl Gate {
                 key,
             })
         });
-        self.shared.lock().unwrap().pending.insert(
+        session.pending.insert(
             key,
             Pending {
                 id: job.context.call.request_id,
@@ -678,6 +673,7 @@ impl Gate {
                 line,
             },
         );
+        drop(session);
         if export.present || export.reads_clipboard {
             let request = Presentation {
                 shared: self.shared.clone(),

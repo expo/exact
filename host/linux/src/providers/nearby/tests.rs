@@ -10,7 +10,7 @@ use gtk4::{
 };
 use std::{
     fs,
-    sync::{atomic::AtomicBool, mpsc::Receiver},
+    sync::{atomic::AtomicBool, mpsc::Receiver, Mutex},
     time::{Duration, Instant},
 };
 
@@ -32,6 +32,8 @@ struct Avahi {
     bus: DBusConnection,
     calls: Receiver<String>,
     refuse: Arc<AtomicBool>,
+    /// While a test holds it, a call for a resolver waits for its answer.
+    answers: Arc<Mutex<()>>,
 }
 
 fn resolver(name: &str, family: i32) -> String {
@@ -45,6 +47,8 @@ impl Avahi {
         let (ready, started) = mpsc::channel();
         let refuse = Arc::<AtomicBool>::default();
         let refused = refuse.clone();
+        let answers = Arc::<Mutex<()>>::default();
+        let held = answers.clone();
         thread::spawn(move || {
             let main = glib::MainContext::new();
             let run = main.with_thread_default(|| {
@@ -54,7 +58,8 @@ impl Avahi {
                     DBusConnection::for_address_sync(&address, flags, None, gio::Cancellable::NONE);
                 let bus = bus.unwrap();
                 let node = gio::DBusNodeInfo::for_xml(AVAHI).unwrap();
-                let speakers = ["Kitchen", "Hall"].map(|name| [V4, V6].map(|v| resolver(name, v)));
+                let speakers =
+                    ["Kitchen", "Hall", "Attic"].map(|name| [V4, V6].map(|v| resolver(name, v)));
                 let objects = speakers.into_iter().flatten();
                 let objects = objects.map(|path| (path, "ServiceResolver"));
                 let served = [
@@ -64,7 +69,7 @@ impl Avahi {
                 for (path, interface) in served.into_iter().chain(objects) {
                     let name = format!("org.freedesktop.Avahi.{interface}");
                     let info = node.lookup_interface(&name).unwrap();
-                    let (tell, refused) = (tell.clone(), refused.clone());
+                    let (tell, refused, held) = (tell.clone(), refused.clone(), held.clone());
                     let answer =
                         move |_,
                               _: Option<&str>,
@@ -93,6 +98,9 @@ impl Avahi {
                             }
                             tell.send(format!("{method} {}", args.print(false)))
                                 .unwrap();
+                            if method == "ServiceResolverNew" {
+                                drop(held.lock().unwrap());
+                            }
                             let made = glib::variant::ObjectPath::try_from(made).unwrap();
                             reply.return_value(Some(&(made,).to_variant()));
                         };
@@ -110,6 +118,7 @@ impl Avahi {
             bus: started.recv_timeout(LIMIT).unwrap(),
             calls,
             refuse,
+            answers,
         }
     }
 
@@ -268,6 +277,25 @@ fn seeded_a_search_follows_a_service_and_ends_with_its_page() {
         ("Kitchen", ""),
     ]);
 
+    // Avahi finds a service, and withdraws another, before the search knows their resolvers.
+    let held = avahi.answers.lock().unwrap();
+    avahi.browser("ItemNew", "Attic", V4);
+    avahi.call();
+    avahi.found("Attic", "192.0.2.23", 80, &[]);
+    drop(held);
+    window.shows(&[("Attic", "192.0.2.23:80")]);
+    let held = avahi.answers.lock().unwrap();
+    avahi.browser("ItemNew", "Attic", V6);
+    avahi.call();
+    for family in [V6, V4] {
+        avahi.browser("ItemRemove", "Attic", family);
+    }
+    drop(held);
+    for family in [V6, V4] {
+        assert_eq!(avahi.call(), format!("Free {}", resolver("Attic", family)));
+    }
+    window.shows(&[("Attic", "")]);
+
     window
         .host
         .press(window.host.find("leave").unwrap())
@@ -301,4 +329,11 @@ fn seeded_a_refused_search_and_a_missing_network_are_not_an_empty_list() {
     window.shows(&[("status", "unavailable")]);
     fs::write(&wifi, "up\n").unwrap();
     window.shows(&[("status", "searching")]);
+
+    // It leaves while a service is found, and Avahi withdraws the service.
+    avahi.found("Kitchen", "fd00::7", 80, &[]);
+    window.shows(&[("Kitchen", "[fd00::7]:80")]);
+    fs::write(&wifi, "down\n").unwrap();
+    avahi.browser("ItemRemove", "Kitchen", V6);
+    window.shows(&[("status", "unavailable"), ("Kitchen", "")]);
 }
