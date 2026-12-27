@@ -921,7 +921,19 @@ class ExactCanvasView(
             }
         }
 
-        if (poster != null) primitives.drawFittedBitmap(canvas, poster, node, wPx, hPx, hasRadius)
+        if (poster != null) {
+            val controls = if (EXACT_VIDEO_CONTROLS_ENABLED) scene.videoControls?.invoke(node.id) else null
+            if (controls == null) {
+                primitives.drawFittedBitmap(canvas, poster, node, wPx, hPx, hasRadius)
+            } else {
+                val save = canvas.save()
+                if (hasRadius) canvas.clipPath(primitives.roundPath(node, wPx, hPx))
+                else canvas.clipRect(0f, 0f, wPx, hPx)
+                primitives.drawFittedBitmap(canvas, poster, node, wPx, hPx, hasRadius = false)
+                controls.drawOverPoster(canvas)
+                canvas.restoreToCount(save)
+            }
+        }
         if (node.kind == KIND_SVG && wPx > 0f && hPx > 0f) vectors.draw(canvas, node.id, wPx, hPx, density, ink(false), ink(true))
         if (node.kind == KIND_BUTTON && wPx > 0f && hPx > 0f) {
             primitives.drawButtonCaption(canvas, scene, node, wPx, hPx, symbols, ink())
