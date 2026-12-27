@@ -1382,6 +1382,9 @@ mod container_units;
 #[path = "layout_env_1245/captions.rs"]
 mod captions;
 
+#[path = "layout_env_1245/face_options.rs"]
+mod face_options;
+
 #[test]
 fn fixed_window_padding_refreshes_credit_without_changing_rows() {
     use exact_engine_api::InsetViewport;

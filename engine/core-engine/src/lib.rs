@@ -134,6 +134,10 @@ mod range_commits;
     any(not(exact_core_product), exact_text_ranges)
 ))]
 pub use range_commits::RangeCommit;
+#[cfg(all(not(exact_core_no_std), any(not(exact_core_product), exact_activities)))]
+mod activity_sends;
+#[cfg(all(not(exact_core_no_std), any(not(exact_core_product), exact_activities)))]
+pub use activity_sends::ActivitySend;
 #[cfg(exact_motion_results)]
 mod motion_results;
 #[cfg(not(exact_native))]
@@ -257,6 +261,16 @@ pub type Counters = (
     exact_core::demand::DemandCounters,
 );
 
+#[cfg(all(exact_native, not(exact_core_no_std)))]
+#[derive(PartialEq)]
+enum NativeDelivery {
+    Ordinary,
+    /// Ends a use of a control that took input when this was posted.
+    Finish,
+    /// A later opening of the bound dialog reached the screen first.
+    RetiredClose,
+}
+
 struct QueuedInput {
     arrival_ms: Option<f64>,
     event: Event,
@@ -264,9 +278,8 @@ struct QueuedInput {
     secure: bool,
     #[cfg(not(exact_core_no_std))]
     captured: bool,
-    /// Ends a use of a control that took input when this was posted.
     #[cfg(all(exact_native, not(exact_core_no_std)))]
-    finishes: bool,
+    delivery: NativeDelivery,
     #[cfg(not(exact_core_no_std))]
     wake: Option<(ArmedDeadline, f64)>,
     #[cfg(not(exact_core_no_std))]
@@ -1068,7 +1081,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         #[cfg(not(exact_core_no_std))]
         let admitted = match queued.event {
             #[cfg(exact_native)]
-            Event::Shown { input, .. } if queued.finishes && self.finishes_use(&input) => {
+            _ if queued.delivery == NativeDelivery::RetiredClose => Err(Verdict::Dropped),
+            #[cfg(exact_native)]
+            Event::Shown { input, .. }
+                if queued.delivery == NativeDelivery::Finish && self.finishes_use(&input) =>
+            {
                 Ok(*input)
             }
             event => self.admit_shown_input(event, queued.captured),

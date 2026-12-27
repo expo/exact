@@ -129,7 +129,7 @@ impl Configuration {
             clock: crate::selection::clock(plan),
             localized: exact_origin_state::time::reads_region(plan),
             page: resident || exact_core_plan::host_facts::reads_window_visibility(plan),
-            activities: !resident && exact_core_plan::host_facts::reads_push_start(plan),
+            activities: !resident && exact_core_plan::uses_activities(plan),
             system_spacing: exact_core_plan::needs_system_spacing(plan),
             markdown: crate::selection::markdown_labels(plan),
             app_http: false,
@@ -140,6 +140,18 @@ impl Configuration {
             access_options: exact_core_plan::access_options(plan),
             access_focus,
         }
+    }
+
+    fn for_host(plan: &exact_plan::Plan, host: Host) -> Self {
+        let mut config = Self::for_plan(plan, matches!(host, Host::Resident(_)));
+        config.activities &= matches!(
+            host,
+            Host::Standalone {
+                declares_activities: true,
+                ..
+            }
+        );
+        config
     }
 
     fn rust_flags(mut self, host: Host, development: bool) -> String {
@@ -168,6 +180,7 @@ impl Configuration {
 #[derive(Clone, Copy)]
 pub(super) enum Host {
     Standalone {
+        declares_activities: bool,
         ibex_carrier: bool,
         app_http: bool,
         app_upload: bool,
@@ -200,7 +213,7 @@ pub(super) fn prepare(
         development,
         ..
     } = options;
-    let configuration = Configuration::for_plan(plan, matches!(host, Host::Resident(_)));
+    let configuration = Configuration::for_host(plan, host);
     let shim = Shim::write(app, out, host, has_undrawn)?;
     let target = catalogue::target(simulator);
     let flags = configuration.rust_flags(host, development);
@@ -232,6 +245,7 @@ pub(super) fn prepare(
         &flags,
     )?;
     push_own_std(&mut args, target, development);
+    push_quick(&mut args, development && simulator);
     // The Canvas product unwinds, so that a panic of the app's drawer does not end the app.
     for arg in args.iter_mut().filter(|arg| **arg == catalogue::OWN_STD[1]) {
         arg.push_str("panic-unwind");

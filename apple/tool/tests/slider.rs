@@ -131,6 +131,7 @@ fn slider_delivers_snapped_input_then_one_change() {
     let versions = [
         (source.clone(), 0),
         seed(&source, "send(.controlchange)", "send(.controlinput)", 42),
+        seed(&source, "#selector(cancel)", "#selector(end)", 47),
         seed(&source, "!matchesLastValue(next)", "next != lastValue", 46),
         seed(
             &source,

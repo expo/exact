@@ -684,6 +684,25 @@ fn seeded_collection_files_publish_only_accepted_selections() {
 
 #[cfg(feature = "commands")]
 #[test]
+fn seeded_collection_files_report_a_dismissal_to_the_cancel_action_alone() {
+    let saved = saved_by_controls(
+        r#"  action record(files: Picked[]):
+    write notes.add(Note(title="picked", updatedAt=1))
+  action failedImport(message: string):
+    write notes.add(Note(title=message, updatedAt=1))
+  action dismissed:
+    write notes.add(Note(title="dismissed", updatedAt=1))"#,
+        r#"input type="file" input=record change=record error=failedImport cancel=dismissed aria-label="Save""#,
+        |frame, input| {
+            let save = frame.controls.iter().find(|c| c.name == "Save").unwrap();
+            forms::files::tests::dismiss(input, save);
+        },
+    );
+    assert_eq!(saved, ["dismissed"]);
+}
+
+#[cfg(feature = "commands")]
+#[test]
 fn seeded_collection_files_report_a_failed_copy_to_the_error_action_alone() {
     let folder = tempfile::tempdir().unwrap();
     let one = folder.path().join("one.txt");

@@ -246,6 +246,10 @@ pub const FIRST_DAY: &str = "// first day of the week\n";
 /// Fixed products only keep a size apart from the style when a text can shrink to its box.
 pub const TEXT_FIT: &str = "// shrinking text\n";
 
+/// Fixed products only read `font-variant-caps`, `-exact-symbol-variant` and
+/// `-exact-allows-tightening` when a style sets one of them.
+pub const FACE_OPTIONS: &str = "// face options\n";
+
 /// Fixed products only carry a text's language when an element declares `lang`.
 pub const TEXT_LANGUAGE: &str = "// text language\n";
 

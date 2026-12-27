@@ -1205,6 +1205,24 @@ fn ios_products_link_control_measurements_and_markdown_runs_independently() {
 }
 
 #[test]
+fn the_activity_bridge_needs_the_standard_library_even_without_a_resource() {
+    let source = r#"type Started = { id: string }
+type Fast = { left: number }
+component App:
+  mutation sent as shape Started
+  action start:
+    send sent = startActivity("fast", Fast(left=3))
+  view:
+    button "Start" press=start
+"#;
+    let plan = contract::compile(source).unwrap();
+    let own = registered_product(&plan, Own::Core, false, false);
+    let archive = own.ios_plan(false, ("rust", "aarch64-apple-ios", "session"), false);
+    assert!(archive.uikit.activities);
+    assert!(!archive.uses_no_std());
+}
+
+#[test]
 fn standalone_uikit_links_root_settings_only_for_kept_values() {
     let tables = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../semantics/corpus/localized/texts.contract");
