@@ -296,6 +296,18 @@ fn a_native_button_shows_a_spinner_and_takes_taps_in_its_slop() -> Result<()> {
 }
 
 #[test]
+#[ignore = "compares buttons too narrow for their title with UIKit's own at three text sizes"]
+fn a_button_too_narrow_for_its_title_grows_to_the_lines_it_needs() -> Result<()> {
+    observe_controls(
+        "wrapped-title",
+        "apple/tool/tests/accessibility/wrapped-title.contract",
+        false,
+        include_str!("accessibility/WrappedTitle.swift"),
+        "WrappedTitle",
+    )
+}
+
+#[test]
 #[ignore = "turns a UIKit page from left to right while a field has the focus"]
 fn a_changed_direction_keeps_the_focus_the_words_and_the_scroll_place() -> Result<()> {
     observe_controls(
@@ -458,6 +470,29 @@ fn a_button_takes_other_spoken_names() -> Result<()> {
 }
 
 #[test]
+#[ignore = "reads the value of a button beside its name on a simulator"]
+fn a_button_has_a_value_beside_its_name() -> Result<()> {
+    let step = |edit: &str, meaning: &str, save: &str| {
+        serde_json::json!({
+            "values": [edit, meaning, save, "none", edit],
+            "names": ["Edit reading for 生", "Edit meaning", "Save", "Next", "Preview"],
+        })
+    };
+    assert_eq!(
+        accessibility_steps("button-value")?,
+        serde_json::json!([
+            step("せい", "raw", "Draft"),
+            step("なま, 100%", "none", "Draft"),
+            step("none", "none", "Draft"),
+            // The words of the spinner stand in for the value until it stops.
+            step("none", "none", "Saving"),
+            step("none", "none", "Draft"),
+        ])
+    );
+    Ok(())
+}
+
+#[test]
 #[ignore = "reads where VoiceOver's touch starts in a control on a simulator"]
 fn a_control_places_the_touch_of_voiceover() -> Result<()> {
     let step = |share: u32, width: u32, text: &str| {
@@ -465,7 +500,7 @@ fn a_control_places_the_touch_of_voiceover() -> Result<()> {
         let take = if share > 50 { [0, 20] } else { [50, 10] };
         serde_json::json!({
             "points": [[share, 24], [100, 8], take, [50, 22]],
-            "width": width, "text": text,
+            "width": width, "text": text, "route": [true, true],
         })
     };
     assert_eq!(

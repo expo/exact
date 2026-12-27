@@ -172,6 +172,7 @@ used	command.scrollIntoView	103
 used	command.setRangeText	3
 used	command.setScheme	1
 used	command.showModal	23
+used	command.stopPropagation	2
 used	completion.endActivity	2
 used	completion.exactActivities	1
 used	completion.exactDelivery	1
@@ -274,7 +275,7 @@ used	opcode.BindLocal	3755
 used	opcode.Bool	1283
 used	opcode.Call	3786
 used	opcode.CappedResource	1
-used	opcode.Command	390
+used	opcode.Command	392
 used	opcode.Concat	2545
 used	opcode.Div	468
 used	opcode.DropLocal	4919
@@ -286,11 +287,11 @@ used	opcode.FailureMutation	9
 used	opcode.FailureResource	7
 used	opcode.Field	4702
 used	opcode.Filter	137
-used	opcode.Ge	70
+used	opcode.Ge	72
 used	opcode.Gt	183
 used	opcode.HasMoreResource	2
-used	opcode.Jump	4118
-used	opcode.JumpIfFalse	3182
+used	opcode.Jump	4120
+used	opcode.JumpIfFalse	3184
 used	opcode.JumpIfNone	936
 used	opcode.Le	133
 used	opcode.List	319
@@ -299,7 +300,7 @@ used	opcode.LoadDerive	3303
 used	opcode.LoadIndex	112
 used	opcode.LoadItem	1610
 used	opcode.LoadLocal	6889
-used	opcode.LoadParam	737
+used	opcode.LoadParam	739
 used	opcode.LoadResource	877
 used	opcode.LoadSlot	3023
 used	opcode.Lt	121
@@ -311,7 +312,7 @@ used	opcode.Ne	391
 used	opcode.Neg	160
 used	opcode.None	742
 used	opcode.Not	865
-used	opcode.Number	13349
+used	opcode.Number	13354
 used	opcode.PendingMoreResource	2
 used	opcode.PendingMutation	25
 used	opcode.PendingResource	100
@@ -320,7 +321,7 @@ used	opcode.Record	332
 used	opcode.Refresh	29
 used	opcode.Rem	16
 used	opcode.RetryResource	2
-used	opcode.Return	37955
+used	opcode.Return	37958
 used	opcode.Send	80
 used	opcode.Some	127
 used	opcode.StoreSlot	2209
@@ -328,9 +329,9 @@ used	opcode.Str	27621
 used	opcode.Sub	432
 used	opcode.Unit	917
 used	opcode.Unwrap	936
-used	pool.code	277890
+used	pool.code	277950
 used	pool.data	834
-used	pool.strings	14049
+used	pool.strings	14051
 used	prop.accessibilityBusy	3
 used	prop.accessibilityChecked	24
 used	prop.accessibilityControls	25
@@ -368,7 +369,7 @@ used	prop.disabledStyled	30
 used	prop.draggable	1
 used	prop.editable	7
 used	prop.enterKeyHint	3
-used	prop.estimatedItemHeight	19
+used	prop.estimatedItemHeight	22
 used	prop.fetchpriority	2
 used	prop.focusGuide	6
 used	prop.fontShorthand	164
@@ -658,7 +659,7 @@ used	table.actions	849
 used	table.activity_slots	16
 used	table.args	899
 used	table.arms	1835
-used	table.bindings	32634
+used	table.bindings	32637
 used	table.component_def_frames	8
 used	table.component_defs	19
 used	table.component_use_actions	41
