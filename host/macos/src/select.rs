@@ -374,6 +374,8 @@ selection_flags! {
         image_cache_only: true from contract::cache_only_image(plan).is_some(),
         image_edges: true from selection::native_property(plan, &[PropId::SafeAreaExtend]),
         symbol_paint: true from has_style(plan, StyleId::SymbolRendering),
+        face_options: true from selection::face_options(plan),
+        symbol_variants: true from selection::symbol_variants(plan),
         item_order: true from has_style(plan, StyleId::Order),
         field: true from selection::native(plan, "Field"),
         // The engine's submit site is part of the native input layer.
@@ -420,7 +422,7 @@ selection_flags! {
         }),
         test_identifiers: true [standard_library] => "macosHasTestIdentifiers" from selection::test_identifiers(plan),
         router: true => "macosHasRouter" from plan.router.is_some(),
-        route_sheets: true derived(base.router && selection::route_sheets(plan)),
+        route_sheets: true [hint] derived(base.router && selection::route_sheets(plan)),
         route_inspectors: false [hint] from selection::attached_inspectors(plan),
         menus: true [hint] derived(base.shortcuts || selection::menu_commands(plan)
             || ["dock", "status", "search"].iter().any(|word| plan_uses_menu_placement(plan, word))

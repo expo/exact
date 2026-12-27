@@ -201,12 +201,14 @@ fn unlinked(files: &BTreeMap<String, String>, build: &str) -> Vec<String> {
     found
 }
 
-/// The build's own source, with the files that it copies for an app without test identifiers or
-/// without content that scrolls to the left.
+/// The build's own source, with the files that it copies for an app without test identifiers,
+/// without content that scrolls to the left or without symbol variants.
 fn build_source(root: &Path) -> String {
     let mut out = fs::read_to_string(root.join("tool/src/build.rs")).unwrap();
     out += &fs::read_to_string(root.join("swift/NoTestIdentifiers.swift")).unwrap();
     out += &fs::read_to_string(root.join("swift/NoLeftwardScrolls.swift")).unwrap();
+    out += &fs::read_to_string(root.join("fonts/FaceOptionsStub.swift")).unwrap();
+    out += &fs::read_to_string(root.join("image-pipeline/SymbolVariantStub.swift")).unwrap();
     for entry in fs::read_dir(root.join("tool/src/build")).unwrap() {
         let path = entry.unwrap().path();
         let name = path.file_name().unwrap().to_str().unwrap();

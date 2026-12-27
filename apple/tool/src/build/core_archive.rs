@@ -613,6 +613,7 @@ impl CoreArchivePlan {
             && !self.root_settings
             && !self.uikit.button_metrics
             && !self.uikit.widget_values
+            && !self.uikit.activities
             && !self.images
             && !self.worlds
             && !self.tier2

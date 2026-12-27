@@ -1065,16 +1065,21 @@ fn no_chrome_badges(out: &mut String) {
 }
 
 /// Give isolated fold tests the same hooks as a linked app.
-pub fn emit_fold_hooks(appearance: bool) -> String {
+pub fn emit_fold_hooks(appearance: bool, scroll: bool) -> String {
     let mut out = String::from("import UIKit\n");
     let hooks = super::SwiftHooks {
         fold_env: true,
+        scroll,
+        native_hints: scroll,
         typography: true,
         appearance,
         ..Default::default()
     };
     hooks.emit_fold_hooks_body(&mut out);
     hooks.emit_scroll_links(&mut out);
+    if scroll {
+        out += super::super::list_placement::WINDOWED;
+    }
     out
 }
 
