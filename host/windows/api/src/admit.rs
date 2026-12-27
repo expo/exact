@@ -762,7 +762,7 @@ impl Report<'_> {
                                 attr.name
                             )
                         }
-                        None if matches!(prop, PropId::WritingSuggestions | PropId::TextAxis) => {
+                        None if matches!(prop, PropId::WritingSuggestions | PropId::KeyboardAccessory | PropId::TextAxis) => {
                             exact_core_plan::lists::repair_for(&format!("prop.{}", prop.name()))
                                 .expect("a repair")
                                 .into()
