@@ -838,52 +838,27 @@ export { quote, __exactLocalPump };"#;
         let range = script.find("export").unwrap()..script.len();
         let names = ["quote", "__exactLocalPump"].map(|name| (name.into(), name.into()));
         let bundle = BundleInput::admit(script, range.clone(), &names).unwrap();
-        Ok(compile_bundle("app.ts", &bundle, Some(range))
-            .unwrap()
-            .bytes)
+        Ok(compile_bundle("app.ts", &bundle, Some(range)).unwrap().bytes)
     }
 
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
     let write = |path: &str, text: &str| std::fs::write(app.join(path), text).unwrap();
     std::fs::create_dir_all(app.join("modules/desk")).unwrap();
-    write(
-        "app.json",
-        r#"{"app":{"id":"test.desk","name":"Desk"},"packages":["local/desk"]}"#,
-    );
-    write(
-        "modules/desk/module.contract",
-        "module:\n  async ask() -> string\n",
-    );
+    write("app.json", r#"{"app":{"id":"test.desk","name":"Desk"},"packages":["local/desk"]}"#);
+    write("modules/desk/module.contract", "module:\n  async ask() -> string\n");
     write("app.ts", "import { ask } from \"local/desk\";\nexport const quote = async (): Promise<string> => await ask();\n");
     write("app.contract", "component App:\n  resource said = quote() as shape string else empty()\n  view:\n    text said\n");
     let (plan, map) = contract::CompileSession::for_target(None)
         .compile_path_for_verification(&app.join("app.contract"))
         .unwrap();
-    let builder = AppBuilder {
-        typescript: build,
-        rust: |_, _| Ok(None),
-        web: |_| false,
-    };
+    let builder = AppBuilder { typescript: build, rust: |_, _| Ok(None), web: |_| false };
     let suite = SuitePlan::verification(&plan, map, Some(builder), None);
     let ask = |worker: &exact_session::ModuleWorker| {
-        let capability = CapabilityInfo {
-            ticket: 1,
-            session: 1,
-            generation: 1,
-            owner: 1,
-            kind: Kind::OneShot,
-        };
-        let issued = Issued {
-            capability,
-            target: "said".into(),
-        };
-        worker(
-            issued,
-            "quote".into(),
-            exact_plan::Value::list(vec![]).to_bytes(),
-        )
-        .unwrap()
+        let capability =
+            CapabilityInfo { ticket: 1, session: 1, generation: 1, owner: 1, kind: Kind::OneShot };
+        let issued = Issued { capability, target: "said".into() };
+        worker(issued, "quote".into(), exact_plan::Value::list(vec![]).to_bytes()).unwrap()
     };
     let worker = suite.module_worker(app).unwrap().unwrap();
     assert!(
@@ -896,10 +871,7 @@ export { quote, __exactLocalPump };"#;
         let call = calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Ok(exact_plan::Value::str(if call == 0 { "open" } else { "closed" }).to_bytes())
     });
-    let modeled = suite
-        .module_worker_with_native(app, Some(provider))
-        .unwrap()
-        .unwrap();
+    let modeled = suite.module_worker_with_native(app, Some(provider)).unwrap().unwrap();
     for expected in ["open", "closed"] {
         let result = ask(&modeled);
         assert!(
