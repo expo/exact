@@ -4514,6 +4514,131 @@ Press **Change width** twice. The lower button should move down and
 then back up. Press **Shorten note** at the original width. The button
 should move up again as the new document fits on one line.
 
+### Show a sentence on the outer display of iPhone Duo
+
+Keep the camera controls and notes on the inner display. Pass only the
+current sentence to a [camera capture accessory](https://developer.apple.com/documentation/swiftui/cameracaptureaccessory).
+On iOS 27.1 or later, iOS decides when to show it and assigns its scene
+role automatically. Leave the scene manifest alone. The accessory needs
+no extra entitlement.
+
+Start with an iOS app and run `exact module install camera`. In
+`app.json`, add `"media.camera"` to `grants` and set
+`apple.permissions.NSCameraUsageDescription` to a reason such as
+“Show the rear camera during practice.” Add `prop sentence: string`
+under `view camera-preview:` in `modules/camera/module.contract`.
+
+Use this camera screen in `app.contract`. It starts a live preview after
+permission and stops it by removing the widget. It saves no recording.
+
+```contract
+use requestCamera, camera-preview from "local/camera"
+
+component App:
+  state active = false
+  state sentence = "Read this aloud."
+  mutation permission as shape bool then authorized
+  action authorized:
+    active = permission ?? false
+  action start:
+    send permission = requestCamera()
+  action advance:
+    sentence = "Try the next sentence."
+  action stop:
+    active = false
+  view:
+    column:
+      if active:
+        camera-preview sentence=sentence width="100%" height=320
+        text "Private notes"
+        button "Next" press=advance
+        button "Stop" press=stop
+      else:
+        button "Start" press=start
+```
+
+Make these edits in the installed `modules/camera/apple/Provider.swift`
+for an iOS-only app. In `Capture.start`, replace
+`AVCaptureDevice.default(for: .video)` with
+`AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)`.
+
+Add this view at file scope. The label reports availability to the
+operator. Only the content inside `CameraCaptureAccessory` goes outside.
+Keep the registration in place while unavailable so iOS can report when
+it becomes available again.
+
+```swift
+import SwiftUI
+
+private struct Prompt: View {
+  let sentence: String
+  @State private var available = false
+
+  var body: some View {
+    if #available(iOS 27.1, *) {
+      Text(available ? "Outer display available" : "Outer display unavailable")
+        .padding(6)
+        .background(.regularMaterial)
+        .sceneAccessory {
+          CameraCaptureAccessory {
+            Text(sentence).font(.largeTitle).padding()
+          }
+          .onAvailabilityChange { available = $0 }
+        }
+    }
+  }
+}
+```
+
+Add these members inside `Surface`. Attach the hosting controller to the
+camera view's nearest controller while the preview is in a window.
+
+```swift
+  let prompt = UIHostingController(rootView: Prompt(sentence: ""))
+
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    var node: UIResponder? = window == nil ? nil : next
+    while let current = node, !(current is UIViewController) { node = current.next }
+    let parent = node as? UIViewController
+    guard parent !== prompt.parent else { return }
+    if prompt.parent != nil {
+      prompt.willMove(toParent: nil)
+      prompt.view.removeFromSuperview()
+      prompt.removeFromParent()
+    }
+    if let parent {
+      parent.addChild(prompt)
+      prompt.view.backgroundColor = .clear
+      prompt.view.frame = bounds
+      prompt.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+      addSubview(prompt.view)
+      prompt.didMove(toParent: parent)
+    }
+  }
+```
+
+In `Feed`, add this method and put
+`surface.prompt.rootView = Prompt(sentence: "")` first in `destroy()`
+to clear the sentence before the camera stops asynchronously.
+
+```swift
+  override func update(_ props: Props) {
+    surface.prompt.rootView = Prompt(sentence: props.sentence)
+  }
+```
+
+If a router keeps the camera screen mounted, set `active` to false
+when leaving it. In a recorder, mount the accessory on the existing
+camera view so both use one session.
+
+Build with Xcode 27.3. The simulator can check the inner screen and the
+unavailable state. Verify presentation on a fully open iPhone Duo with
+the app full screen on the inner display. Start the rear camera, press
+**Next** and check that only the sentence changes outside. Check that
+the prompt disappears when availability ends, on **Stop** and on leaving
+the screen.
+
 ## Ask for access
 
 Add a line such as `requires media.camera` inside the module section.
