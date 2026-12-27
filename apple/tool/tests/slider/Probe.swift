@@ -1,6 +1,7 @@
 import UIKit
 
 func linksSliderText() -> Bool { true }
+func linksSliderThumbless() -> Bool { true }
 func linksSliderNeutral() -> Bool { true }
 
 final class Snapshot {
@@ -197,6 +198,50 @@ struct Probe {
     changeMaximum(from: 10, to: 5, step: 1, thumb: 5, text: "100 percent")
 
     if #available(iOS 26, *) {
+      let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 44))
+      slider.frame = window.bounds
+      window.addSubview(slider)
+      defer { slider.removeFromSuperview() }
+      snap.form = ExactSceneFormControl(node: 7, flags: 4, value: 30, min: 0, max: 120, step: 1)
+      snap.valueText = "30 seconds"
+      let start = host.events.count
+      host.syncSliderFace(7)
+      snap.form.flags |= 1 << 3
+      host.syncSliderFace(7)
+      guard slider.sliderStyle == .thumbless else { exit(48) }
+      snap.form.flags = 4
+      host.syncSliderFace(7)
+      guard slider.sliderStyle == .default else { exit(48) }
+      precondition(slider.value == 30 && host.events.count == start)
+      snap.form.flags |= 1 << 3
+      host.syncSliderFace(7)
+      snap.item.flags = SceneFlag.layoutRtl
+      host.syncSliderFace(7)
+      guard slider.sliderStyle == .thumbless else { exit(49) }
+      snap.form.flags |= 1 << 9 | 1_398_101 << 10
+      host.syncSliderFace(7)
+      guard slider.sliderStyle == .thumbless else { exit(49) }
+      precondition(slider.value == 30 && slider.accessibilityValue == "30 seconds")
+      precondition(slider.accessibilityTraits.contains(.adjustable))
+      slider.accessibilityIncrement()
+      slider.accessibilityDecrement()
+      fire(.touchDown)
+      slider.value = 42
+      fire(.valueChanged)
+      fire(.touchUpInside)
+      snap.form.value = 42
+      snap.valueText = "42 seconds"
+      snap.form.flags &= ~(1 << 3)
+      host.syncSliderFace(7)
+      guard slider.sliderStyle == .default else { exit(48) }
+      precondition(slider.value == 42 && slider.accessibilityValue == "42 seconds")
+      precondition(host.values[start...] == [31, 31, 30, 30, 42, 42])
+      precondition(
+        host.events[start...] == [
+          .controlinput, .controlchange, .controlinput, .controlchange, .controlinput,
+          .controlchange,
+        ])
+
       // Bits 10 to 31 place 1 a third of the way from 0.5 to 2.
       let plain = ExactSceneFormControl(
         node: 7, flags: 4, value: 0.75, min: 0.5, max: 2, step: 0.25)

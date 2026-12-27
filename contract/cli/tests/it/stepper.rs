@@ -65,3 +65,40 @@ fn a_stepper_needs_a_range() {
         "{error}"
     );
 }
+
+#[test]
+fn only_ios_draws_a_thumbless_slider() {
+    let path = std::path::Path::new("app.contract");
+    let source = DECK.replace("-exact-stepper", "-exact-thumbless");
+    let (plan, map) = contract::compile_path_source_mapped(path, &source).unwrap();
+    let mut session = contract::CompileSession::new();
+    session.set_contract_overlay(path, source.as_str());
+    for &host in contract::MODULE_TARGETS {
+        let built = contract::check_plan_target(&plan, host, Some(&map), path);
+        let saved = contract::check_plan_target(&plan, host, None, path);
+        let checked = session.check_target(path, Some(host), &mut Default::default());
+        if host == "ios" {
+            built.unwrap();
+            saved.unwrap();
+            checked.unwrap();
+        } else {
+            let refusal = &checked.err().unwrap()[0];
+            assert_eq!(refusal.span.line, 6);
+            assert!(refusal
+                .message
+                .contains("Replace `-exact-thumbless` with `auto`"));
+            assert_eq!(built.unwrap_err()[0].message, refusal.message);
+            assert_eq!(saved.unwrap_err()[0].message, refusal.message);
+        }
+    }
+    for bad in [
+        source.replace("text `", "text appearance=\"-exact-thumbless\" `"),
+        source.replace(
+            "\"-exact-thumbless\"",
+            "(perDay > 5 ? \"-exact-thumbless\" : \"slim\")",
+        ),
+    ] {
+        let error = contract::compile(&bad).unwrap_err().to_string();
+        assert!(error.contains("-exact-thumbless"), "{error}");
+    }
+}

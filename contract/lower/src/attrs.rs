@@ -103,6 +103,38 @@ fn result_arms(
     Ok(())
 }
 
+// Keep a range's native kind and bind just the choice of thumb (LLP 1258.001 D1).
+fn slider_thumbless(value: &Expr) -> Result<Option<Expr>, LowerError> {
+    let mut choice = value.clone();
+    let mut found = false;
+    let mut invalid = None;
+    result_arms(&mut choice, &mut |arm| {
+        let hide = match arm {
+            Expr::Str(word, _) if word == "-exact-thumbless" => true,
+            Expr::Str(word, _) if word == "auto" => false,
+            Expr::None(_) => false,
+            _ => {
+                invalid = Some(arm.span());
+                return Ok(());
+            }
+        };
+        found |= hide;
+        *arm = Expr::Bool(hide, arm.span());
+        Ok(())
+    })?;
+    if !found {
+        return Ok(None);
+    }
+    if let Some(span) = invalid {
+        return err(
+            "lower-appearance",
+            r#"Choose between "-exact-thumbless" and "auto" for a slider's `appearance`."#,
+            span,
+        );
+    }
+    Ok(Some(choice))
+}
+
 // Inlining leaves a typed `none` where an optional prop was omitted. Emit
 // the literal fallback alone for `??` and for a match that clears the row.
 // Keep the original attribute for validation and source locations.
@@ -719,6 +751,20 @@ impl Lowerer<'_> {
             }
             tags::AttrTarget::Styles(rows) => {
                 use values::StyleSyntax;
+                if a.name == "appearance" && control == Some("range") {
+                    if let Some(choice) = slider_thumbless(&a.value)? {
+                        if let Some(sites) = &mut self.sites {
+                            sites.slider_thumbless.get_or_insert(a.span);
+                        }
+                        let code = self.typed_code(&choice, scope, locals)?.0;
+                        bindings.push(prop_row(
+                            exact_kernel_style::PropId::SliderThumbless,
+                            code,
+                            a.written,
+                        ));
+                        return Ok(());
+                    }
+                }
                 let syntax = values::style_syntax(&target);
                 if syntax == StyleSyntax::FontFamily {
                     if self.family_token(a, scope, locals, bindings)? {

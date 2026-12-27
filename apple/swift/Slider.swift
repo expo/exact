@@ -80,8 +80,9 @@ final class SceneSlider: UISlider {
   /// A slider on screen keeps its old fill until its style or its size changes.
   private func redrawTrack() {
     guard #available(iOS 26, *) else { return }
-    sliderStyle = .thumbless
-    sliderStyle = .default
+    let style: UISlider.Style = linksSliderThumbless() ? sliderStyle : .default
+    sliderStyle = style == .thumbless ? .default : .thumbless
+    sliderStyle = style
   }
 
   @objc private func begin() { dragStart = lastValue }
@@ -131,6 +132,10 @@ extension SessionView {
     if !slider.isEnabled || slider.identity != (id, node.generation) { slider.dragStart = nil }
     slider.identity = (id, node.generation)
     slider.accessibilityLabel = snapshot.name(id)
+    if linksSliderThumbless(), #available(iOS 26, *) {
+      let style: UISlider.Style = form.flags & (1 << 3) != 0 ? .thumbless : .default
+      if slider.sliderStyle != style { slider.sliderStyle = style }
+    }
     // Without a direction, UIKit mirrors a control under a language read from the right.
     slider.semanticContentAttribute =
       node.flags & SceneFlag.layoutRtl != 0 ? .forceRightToLeft : .forceLeftToRight

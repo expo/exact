@@ -487,3 +487,34 @@ fn a_sibling_fence_forgets_the_accessibility_cursor() {
         }
     }
 }
+
+#[test]
+fn slider_appearance_changes_without_moving_the_playhead() {
+    use exact_scene::FormControl;
+    let plan = contract::compile(
+        r#"component Player:
+  state seconds = 30
+  state compact = false
+  action toggle:
+    compact = !compact
+  view:
+    column:
+      input type="range" max=120 bind=seconds aria-label="Playback" testId="seek" appearance=(compact ? "-exact-thumbless" : "auto")
+      button "Toggle" press=toggle testId="toggle"
+"#,
+    )
+    .unwrap();
+    let (mut engine, mut scene, ids) = mount(plan, &["seek", "toggle"]);
+    let plain = scene.row::<FormControl>(ids[0]).unwrap().0;
+    assert_eq!((plain.flags, plain.value), (4, 30.));
+    for flags in [4 | (1 << 3), 4] {
+        assert_eq!(engine.post(Event::Press { node: ids[1] }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        apply_next(&mut engine, &mut scene);
+        let row = scene.row::<FormControl>(ids[0]).unwrap().0;
+        assert_eq!(
+            (row.flags, row.value, row.max, row.step),
+            (flags, 30., 120., 1.)
+        );
+    }
+}

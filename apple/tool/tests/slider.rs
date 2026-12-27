@@ -140,6 +140,13 @@ fn slider_delivers_snapped_input_then_one_change() {
             46,
         ),
         seed(&source, "slider.fill(form)", "", 43),
+        seed(&source, "linksSliderThumbless()", "false", 48),
+        seed(
+            &source,
+            "sliderStyle = style\n",
+            "sliderStyle = .default\n",
+            49,
+        ),
         seed(
             &source,
             "slider.semanticContentAttribute =",

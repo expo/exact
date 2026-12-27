@@ -545,6 +545,11 @@ pub fn key_shortcuts(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityKeyShortcuts)
 }
 
+/// Whether a range can show its track without a thumb.
+pub fn slider_thumbless(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::SliderThumbless)
+}
+
 /// Whether a slider's fill starts at a neutral value.
 pub fn slider_neutral(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::NeutralValue)
