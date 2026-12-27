@@ -319,8 +319,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         value: &str,
         writes: &mut Vec<Write>,
     ) -> Verdict {
-        let Some(args) = parse_core_gesture_commit(kind, value, [0.; 2], self.pointer_names())
-        else {
+        let Some(args) = self.gesture_args(target, kind, value, [0.; 2]) else {
             return Verdict::AppRefused;
         };
         let Some(id) = self.navigable(target, kind) else {
