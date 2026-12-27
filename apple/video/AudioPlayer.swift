@@ -12,7 +12,7 @@ import AVFoundation
   private var observers: [NSKeyValueObservation] = []
   private var ticker: Any?
   private var source = ""
-  /// Counts the sources, so that a late callback of an earlier one is dropped.
+  /// A retry at the same address also retires the previous load’s callbacks.
   private var load = 0
   private var paused = true
   private var looping = false
@@ -68,15 +68,21 @@ import AVFoundation
     !player.isMuted && player.volume > 0
   }
 
+  /// A player without event handlers can fail without a status observer.
+  private var needsRetry: Bool {
+    guard let player else { return true }
+    return player.status == .failed || player.currentItem?.status == .failed
+  }
+
   func configure(
     source: String, flags: UInt32, volume: Float, rate: Float, position: Float = -1,
     bundle: URL = Bundle.main.bundleURL
   ) {
     let source = story.source(source, flags)
-    let changed = !self.source.utf8.elementsEqual(source.utf8)
     let (previousRate, previousPosition) = (self.rate, self.position)
     let wasPaused = paused
     let pressedPlay = wasPaused && flags & 1 == 0
+    let changed = !self.source.utf8.elementsEqual(source.utf8) || (pressedPlay && needsRetry)
     let stops = changed && !pressedPlay && (isStopped || owesPause)
     if changed { unload() }
     self.source = source
@@ -131,8 +137,8 @@ import AVFoundation
     self.player = player
     measure(item)
     observe(AVPlayerItem.didPlayToEndTimeNotification, item) { $0.reachedEnd() }
+    observe(AVPlayerItem.failedToPlayToEndTimeNotification, item) { $0.failed() }
     guard MediaPlayback.audioReports else { return }
-    observe(AVPlayerItem.failedToPlayToEndTimeNotification, item) { $0.send(.mediaerror) }
     let current = load
     observers = [
       player.observe(\.timeControlStatus) { [weak self] _, _ in
@@ -140,7 +146,7 @@ import AVFoundation
       },
       item.observe(\.status) { [weak self] item, _ in
         switch item.status {
-        case .failed: self?.later(current) { $0.send(.mediaerror) }
+        case .failed: self?.later(current) { $0.failed() }
         case .readyToPlay: self?.later(current) { $0.loaded() }
         default: break
         }
@@ -296,9 +302,16 @@ import AVFoundation
     }
   }
 
+  /// Keep the address so a redraw cannot start another load.
+  private func failed() {
+    unload()
+    send(.mediaerror)
+  }
+
   /// Forget the source and what the system did to it.
   func stop() {
     unload()
+    source = ""
     paused = true
     (held, owesPause) = (false, false)
   }
@@ -313,7 +326,6 @@ import AVFoundation
     player?.pause()
     player?.replaceCurrentItem(with: nil)
     player = nil
-    source = ""
     load += 1
     ended = false
     running = false
