@@ -163,18 +163,21 @@ class PressClipTest {
         lit(Triple(75, 30, true), Triple(85, 30, false))
     }
 
-    /** Draw the page at [factor] of its size about its middle, as the engine's sample does. */
-    private fun scalePage(factor: Float) {
+    /** Draw a box as the engine's sample of it says. */
+    private fun sample(id: Int, change: GestureController.TransformState.() -> Unit) {
         fun map(name: String) = GestureController::class.java.getDeclaredField(name).run {
             isAccessible = true
             @Suppress("UNCHECKED_CAST")
             get(page.gestures) as MutableMap<Int, Any>
         }
-        map("photos")[1] = 1
-        map("transforms")[1] = GestureController.TransformState().apply {
-            scale = factor
-            scaleY = factor
-        }
+        map("photos")[id] = id
+        map("transforms")[id] = GestureController.TransformState().apply(change)
+    }
+
+    /** Draw the page at [factor] of its size about its middle. */
+    private fun scalePage(factor: Float) = sample(1) {
+        scale = factor
+        scaleY = factor
     }
 
     @Test fun theHighlightShrinksWithItsPage() {
@@ -191,6 +194,52 @@ class PressClipTest {
         scene.nodes.getValue(2).clipEnabled = false
         tapThenMove(80f, 65f) { scalePage(1f) }
         lit(Triple(8, 30, false), Triple(12, 30, true), Triple(107, 30, true), Triple(112, 30, false), Triple(60, 52, false))
+    }
+
+    private fun showAsDialog() {
+        scene.nodes.getValue(1).flags = FLAG_DIALOG_ROOT or FLAG_PRESSABLE
+        page.renderRootOverride = 1
+    }
+
+    @Test fun theHighlightStaysOnAButtonOfADialogThatIsDrawnSmaller() {
+        showAsDialog()
+        scalePage(0.5f)
+        press(80f, 65f)
+        expect(page, Triple(53, 60, false), Triple(57, 70, true), Triple(103, 70, true), Triple(80, 77, false))
+    }
+
+    @Test fun theHighlightOfADialogMovesWithIt() {
+        showAsDialog()
+        sample(1) { tx = 40f }
+        press(180f, 100f)
+        expect(page, Triple(35, 100, false), Triple(45, 100, true), Triple(195, 100, true))
+    }
+
+    @Test fun aCoverOfAListThatAGestureMadeShorterEndsTheHighlight() {
+        scene.nodes.getValue(5).y = 0f
+        sample(4) { heightOverride = 20f }
+        tapThenMove(60f, 130f) {
+            node(6, 0, 0f, 0f, 200f, 145f).bgColor = Color.WHITE
+            scene.roots = intArrayOf(1, 6)
+        }
+        assertEquals(Color.WHITE, image.getPixel(60, 130))
+    }
+
+    @Test fun aCoverOfWhatARoundListShowsInsideItsBorderEndsTheHighlight() {
+        scene.nodes.getValue(5).y = 0f
+        scene.nodes.getValue(4).run {
+            clipEnabled = true
+            clipX = 10f
+            clipY = 10f
+            clipW = 80f
+            clipH = 30f
+            radiusTL = 12f
+        }
+        tapThenMove(60f, 145f) {
+            node(6, 0, 20f, 130f, 80f, 30f).bgColor = Color.WHITE
+            scene.roots = intArrayOf(1, 6)
+        }
+        assertEquals(Color.WHITE, image.getPixel(60, 145))
     }
 
     @Test fun theCircleOfAToggleStaysOnItWhenItsPageShrinks() {

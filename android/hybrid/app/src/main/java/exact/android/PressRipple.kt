@@ -274,10 +274,14 @@ internal class PressRipple(
             val pressed = id == targetId
             if (pressed || node.isScrollable || node.clipEnabled) {
                 if (!at.resolve(scene, node, root, density, transformFor)) return cancel()
+                val height = transformFor(id).heightOr(node.shownHeight)
                 val part = when {
                     pressed -> box
-                    node.isScrollable -> RectF(0f, 0f, node.shownWidth, node.shownHeight)
-                    else -> RectF(node.clipX, node.clipY, node.clipX + node.shownClipW, node.clipY + node.shownClipH)
+                    !node.cutsToClipBox -> RectF(0f, 0f, node.shownWidth, height)
+                    else -> {
+                        val end = node.clipY + node.shownClipH
+                        RectF(node.clipX, node.clipY, node.clipX + node.shownClipW, if (node.isScrollable) minOf(end, height) else end)
+                    }
                 }
                 // A negative factor swaps the edges.
                 val x1 = at.x + part.left * at.scale
@@ -291,7 +295,7 @@ internal class PressRipple(
                 if (pressed) {
                     moved = move(at)
                 } else {
-                    cuts.add(PressClip(id, at.x, at.y, at.scale, at.scaleY, transformFor(id).heightOr(node.shownHeight)))
+                    cuts.add(PressClip(id, at.x, at.y, at.scale, at.scaleY, height))
                 }
             }
             id = if (id == root) 0 else node.parentId
