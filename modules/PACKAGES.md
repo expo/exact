@@ -1451,10 +1451,10 @@ component App:
   `unavailable`. On iOS, macOS and the web, when you change `src`, the previous points
   stay on the map until the replacement file passes these checks. A late
   response from a file you no longer want cannot replace them.
-- `cluster` draws near points as one circle with their number. A press on it
-  moves in until it opens and then sends `onregionchange`, as a pan does.
-  On iOS and macOS, places at identical coordinates stay grouped even
-  at maximum zoom. Use a list to let people choose among them.
+- `cluster` draws near points as one circle with their number. Pressing it
+  zooms in to separate the places. The map sends `onregionchange` when
+  the camera settles. At zoom 22 on iOS and macOS, only places at the same
+  map position stay grouped. Use a list to let people choose among them.
 - `pointpress` receives the ID of a pressed point. With more than one
   `map-points`, use IDs that differ between the files.
 - `color` is `AccentColor`, which is the default, `#rrggbb`, `#rrggbbaa` or a

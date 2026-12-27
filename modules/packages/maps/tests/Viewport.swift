@@ -3,6 +3,35 @@ import MapKit
 
 import enum ExactModules.ModuleCallError
 
+private final class PlacesServer: URLProtocol, @unchecked Sendable {
+  static let started = DispatchSemaphore(value: 0)
+  static let stopped = DispatchSemaphore(value: 0)
+
+  override class func canInit(with request: URLRequest) -> Bool {
+    request.url?.host == "places.test"
+  }
+  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+  override func startLoading() {
+    let url = request.url!
+    if url.path == "/pending" {
+      Self.started.signal()
+      return
+    }
+    let folder = Bundle.main.resourceURL!.appendingPathComponent("assets")
+    let data = try? Data(contentsOf: folder.appendingPathComponent(url.lastPathComponent))
+    let response = HTTPURLResponse(
+      url: url, statusCode: data == nil ? 503 : 200, httpVersion: nil, headerFields: nil)!
+    client!.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+    // A valid body must still be refused on a server error.
+    client!.urlProtocol(
+      self, didLoad: data ?? Data(#"{"type":"FeatureCollection","features":[]}"#.utf8))
+    client!.urlProtocolDidFinishLoading(self)
+  }
+  override func stopLoading() {
+    if request.url?.path == "/pending" { Self.stopped.signal() }
+  }
+}
+
 /// One pin and one picture at the same place, moved apart and ranked.
 @MainActor private func pictures(
   _ map: MapInstance, _ camera: MKMapView, _ center: MapCenter, _ zoom: Double,
@@ -402,15 +431,39 @@ import enum ExactModules.ModuleCallError
     let atLimit = Group.visible(
       twins, rect: .world, scale: 0.125, cluster: true, property: nil, values: [])
     precondition(atLimit.map(\.count) == [2])
+    let near = Place(id: "near", x: places[0].x + 1, y: places[0].y, properties: [:])
+    let rounded = Group.visible(
+      twins + [near], rect: .world, scale: Group.minimumScale.nextUp, cluster: true,
+      property: nil, values: [])
+    precondition(rounded.map(\.count) == [2, 1])
+    for edge in [0.0, width] {
+      let across = [2.0, width - 6].map {
+        Place(id: String($0), x: $0, y: width / 2, properties: [:])
+      }
+      let rect = MKMapRect(x: edge - 100, y: 0, width: 200, height: width)
+      let joined = Group.visible(
+        across, rect: rect, scale: 1, cluster: true, property: nil, values: [])
+      precondition(joined.count == 1 && joined[0].count == 2 && joined[0].x == edge - 2)
+      let separate = Group.visible(
+        across, rect: rect, scale: 1, cluster: false, property: nil, values: [])
+      precondition(separate.count == 2)
+      for group in joined + separate {
+        precondition(CLLocationCoordinate2DIsValid(group.coordinate))
+        precondition(abs(group.coordinate.longitude) > 179.99)
+      }
+    }
     let remote = MKMapRect(x: 1e22, y: 0, width: 1e15, height: width)
     precondition(
       Group.visible(places, rect: remote, scale: 1, cluster: true, property: nil, values: [])
         .isEmpty)
 
-    func show(_ filter: MapFilter?, _ src: String = "places.geojson") throws {
+    func show(
+      _ filter: MapFilter?, _ src: String = "places.geojson", cluster: Bool = true,
+      color: String = "light-dark(#a92d21, #ff9b90)"
+    ) throws {
       let source = MapPoints(
-        src: "assets/" + src, cluster: true, color: "light-dark(#a92d21, #ff9b90)",
-        filter: filter)
+        src: src.hasPrefix("https:") ? src : "assets/" + src, cluster: cluster,
+        color: color, filter: filter)
       try map.update(
         .init(
           center: MapCenter(latitude: 37.795, longitude: -122.394), zoom: 12,
@@ -452,8 +505,19 @@ import enum ExactModules.ModuleCallError
     precondition(MKMapRectEqualToRect(camera.visibleMapRect, zoomed))
 
     try Data("{}".utf8).write(to: folder.appendingPathComponent("bad.json"))
-    try show(nil, "bad.json")
+    let original = (map.view as! MapSurface).files[0]
+    try show(MapFilter(property: "other", values: []), "bad.json")
     wait { events.contains { $0.contains("unavailable") && $0.contains("bad.json") } }
+    let failed = (map.view as! MapSurface).files[0]
+    var settled = false
+    Task {
+      await failed.draw?.value
+      settled = true
+    }
+    wait { settled }
+    precondition(placeView("ferry") != nil && placeView("pier") == nil)
+    try show(nil)
+    precondition((map.view as! MapSurface).files[0] === original)
     wait { placeView("pier") != nil }
     // The places are 45 points apart in the safe area, but over 50 in the full frame.
     camera.setVisibleMapRect(
@@ -480,9 +544,35 @@ import enum ExactModules.ModuleCallError
       completed = true
     }
     wait { completed }
-    precondition(superseded.places?.first?.id == "ferry" && superseded.places?[1].id == "pier")
+    precondition(superseded.places == nil)
     wait { placeView("second") != nil }
     precondition(placeView("late") == nil && placeView("ferry")?.annotation === old)
+    URLProtocol.registerClass(PlacesServer.self)
+    defer { URLProtocol.unregisterClass(PlacesServer.self) }
+    try show(nil, "https://places.test/pending", cluster: false, color: "#000000")
+    func received(_ signal: DispatchSemaphore) {
+      var done = false
+      wait {
+        done = done || signal.wait(timeout: .now()) == .success
+        return done
+      }
+    }
+    received(PlacesServer.started)
+    camera.setVisibleMapRect(
+      zoomed.insetBy(dx: -zoomed.width / 3, dy: -zoomed.height / 3), animated: false)
+    wait { placeView("2 places") != nil }
+    precondition(red() > 0.9)
+    camera.setVisibleMapRect(zoomed, animated: false)
+    wait { placeView("second") != nil }
+    let path = UUID().uuidString
+    let address = "https://places.test/" + path
+    try show(nil, address)
+    received(PlacesServer.stopped)
+    wait { events.contains { $0.contains("unavailable") && $0.contains(path) } }
+    precondition(placeView("second") != nil)
+    try file.write(to: folder.appendingPathComponent(path))
+    try show(MapFilter(property: "kind", values: ["bar"]), address)
+    wait { placeView("pier") != nil && placeView("ferry") == nil }
     window.contentView = nil
     map.destroy()
     map.view.layoutSubtreeIfNeeded()

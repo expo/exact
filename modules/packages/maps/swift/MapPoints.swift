@@ -62,6 +62,11 @@ struct Group: Sendable {
   var count = 1
   var extent = 0.0
 
+  var coordinate: CLLocationCoordinate2D {
+    let world = MKMapRect.world.width
+    return MKMapPoint(x: x - floor(x / world) * world, y: y).coordinate
+  }
+
   // Keep the first point as the search anchor. Neighboring cells can hold points
   // within the radius even when a grid boundary runs between them.
   static func visible(
@@ -74,19 +79,24 @@ struct Group: Sendable {
     let world = MKMapRect.world.size.width
     let center = rect.midX
     let search = rect.insetBy(dx: -2 * radius, dy: -2 * radius)
+    // MKMapRect.contains excludes unwrapped points across the date line.
+    func contains(_ bounds: MKMapRect, _ x: Double, _ y: Double) -> Bool {
+      x >= bounds.minX && x <= bounds.maxX && y >= bounds.minY && y <= bounds.maxY
+    }
     var cells = [Cell: [Int]]()
     var anchors = [MKMapPoint]()
     var groups = [Group]()
     for p in places {
       if let property, p.properties[property].map(values.contains) != true { continue }
       let x = p.x + ((center - p.x) / world).rounded() * world
-      guard search.contains(MKMapPoint(x: x, y: p.y)) else { continue }
+      guard contains(search, x, p.y) else { continue }
       if cluster {
         guard let a = Int(exactly: floor(x / radius)), let b = Int(exactly: floor(p.y / radius)),
           a > Int.min, a < Int.max, b > Int.min, b < Int.max
         else { continue }
         var nearest: Int?
-        var distance = scale > minimumScale ? radius : 0
+        // MapKit can round the requested span up at zoom 22.
+        var distance = scale > minimumScale * 1.000001 ? radius : 0
         for i in (a - 1)...(a + 1) {
           for j in (b - 1)...(b + 1) {
             for index in cells[Cell(x: i, y: j)] ?? [] {
@@ -112,7 +122,7 @@ struct Group: Sendable {
       }
       groups.append(Group(id: p.id, x: x, y: p.y))
     }
-    return groups.filter { rect.contains(MKMapPoint(x: $0.x, y: $0.y)) }
+    return groups.filter { contains(rect, $0.x, $0.y) }
   }
 }
 
@@ -123,7 +133,7 @@ private final class Dot: MKPointAnnotation {
     self.group = group
     self.color = color
     super.init()
-    coordinate = MKMapPoint(x: group.x, y: group.y).coordinate
+    coordinate = group.coordinate
     title = group.count == 1 ? group.id : "\(group.count) places"
   }
 }
@@ -221,6 +231,7 @@ private final class DotView: MKAnnotationView {
   var item: MapPoints
   var color: Paint?
   var places: [Place]?
+  var previous: PointFile?
   fileprivate var dots = [String: Dot]()
   var load: Task<Void, Never>?
   var draw: Task<Void, Never>?
@@ -257,10 +268,17 @@ private final class DotView: MKAnnotationView {
       do {
         let places = try await PointFile.read(url)
         guard let self, let surface, !Task.isCancelled else { return }
+        if let previous {
+          previous.stop()
+          dots = previous.dots
+          if previous.item.color == item.color { color = previous.color }
+          self.previous = nil
+        }
         self.places = places
         render(surface)
       } catch {
         guard let self, !Task.isCancelled else { return }
+        load = nil
         do {
           try surface?.owner?.emitUnavailable("\(item.src): \(error.localizedDescription)")
         } catch { NSLog("Cannot encode map error: %@", String(describing: error)) }
@@ -269,6 +287,7 @@ private final class DotView: MKAnnotationView {
   }
 
   func render(_ surface: MapSurface) {
+    if let previous { return previous.render(surface) }
     let map = surface.map
     guard let places, !surface.viewport.isEmpty else { return }
     let rect = map.visibleMapRect
@@ -289,7 +308,7 @@ private final class DotView: MKAnnotationView {
           if let old = self.dots[group.id], old.color === self.color, old.group.count == group.count
           {
             if old.group.x != group.x || old.group.y != group.y {
-              old.coordinate = MKMapPoint(x: group.x, y: group.y).coordinate
+              old.coordinate = group.coordinate
             }
             old.group = group
             next[group.id] = self.dots.removeValue(forKey: group.id)
@@ -307,6 +326,7 @@ private final class DotView: MKAnnotationView {
   }
 
   func stop() {
+    previous?.stop()
     load?.cancel()
     draw?.cancel()
   }
@@ -335,24 +355,33 @@ final class MapSurface: MapLayers {
       return nil
     }
     return { [self] in
-      var previous = files.reversed().filter { next[$0.item.src] == nil }
+      // Reclaim a displayed source by name before pairing replacements in order.
+      var retained = current
+      var unused = [PointFile]()
+      for file in files {
+        if let previous = file.previous, next[previous.item.src] != nil {
+          retained[previous.item.src] = previous
+          file.previous = nil
+        }
+        if next[file.item.src] == nil {
+          file.load?.cancel()
+          let displayed = file.previous ?? file
+          if displayed.places != nil { unused.append(displayed) }
+        }
+      }
+      var previous = unused.makeIterator()
       for item in items {
         let file = next[item.src]!
-        if let old = current[item.src] {
+        if let old = retained[item.src] {
           if old.item != item {
             if old.item.color != item.color { old.color = file.color }
             old.item = item
             old.render(self)
-            next[item.src] = old
           }
+          if old.places == nil && old.load == nil { old.start(self) }
+          next[item.src] = old
         } else {
-          if let prior = previous.popLast() {
-            prior.stop()
-            file.dots = prior.dots
-            file.places = prior.places
-            if prior.item.color == item.color { file.color = prior.color }
-            file.render(self)
-          }
+          file.previous = previous.next()
           file.start(self)
         }
       }
