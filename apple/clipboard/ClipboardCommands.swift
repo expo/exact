@@ -21,6 +21,11 @@ func drainClipboardWrites(_ view: SessionView) {
     guard argument("--host-socket") == nil else { return }
   #endif
   guard let session = view.session, let header = view.snapshot?.header else { return }
+  #if canImport(UIKit)
+    // A picture needs the views of the revision that copied it. The take after the pending
+    // acknowledgement drains the whole batch, so text keeps its place among the pictures.
+    if clipboardPicturesLinked(), view.applyingRevision || view.acknowledgement != nil { return }
+  #endif
   typealias Writes = [(String?, UInt32, UInt32)]
   var writes: Writes = []
   withUnsafeMutablePointer(to: &writes) { pointer in

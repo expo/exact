@@ -14,9 +14,10 @@ extension SessionView {
   }
 
   func clipboardPNG(_ id: UInt32) -> Data? {
-    guard let window, let view = mountedPictureView(id, in: window), pictureReady(view) else {
-      return nil
-    }
+    // A fullscreen route is in the window while this view is out of it.
+    guard let window = views[id]?.window, let view = mountedPictureView(id, in: window),
+      pictureReady(view)
+    else { return nil }
     return renderSharePicture(view).pngData()
   }
 }
