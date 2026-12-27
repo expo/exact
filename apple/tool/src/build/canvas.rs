@@ -30,6 +30,7 @@ pub(super) struct Configuration {
     pub(super) access_options: bool,
     pub(super) access_focus: bool,
     pub(super) press_detail: bool,
+    pub(super) apple_backdrop: bool,
     pub(super) popover_side: bool,
     pub(super) popover_anchor: bool,
     pub(super) background_layers: bool,
@@ -110,6 +111,7 @@ impl Configuration {
         Self {
             images: crate::selection::native(plan, "Image"),
             press_detail,
+            apple_backdrop: resident || exact_core_plan::backdrops::has_backdrops(plan),
             popover_side: resident || crate::selection::popover_side(plan),
             popover_anchor: resident || crate::selection::popover_anchor(plan),
             background_layers: resident || crate::selection::background_layers(plan),

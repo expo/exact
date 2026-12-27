@@ -180,6 +180,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             access_options: false,
             access_focus: false,
             press_detail: mask & 2048 != 0,
+            apple_backdrop: false,
             popover_side: false,
             popover_anchor: false,
             background_layers: false,

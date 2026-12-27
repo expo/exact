@@ -98,6 +98,8 @@ pub struct Backdrop {
     pub alert: bool,
     /// The dialog can also open as a popover.
     pub popover: bool,
+    /// UIKit can place a painted panel over the document.
+    pub painted_panel: bool,
 }
 
 impl Backdrop {
@@ -118,6 +120,12 @@ impl Backdrop {
             alert: last("role")
                 .is_some_and(|a| matches!(&a.value, Expr::Str(role, _) if role == "alertdialog")),
             popover: last("popover").is_some(),
+            painted_panel: last("background-color").is_some_and(|a| match &a.value {
+                Expr::Str(s, _) => matches!(exact_color::parse(s), Some(exact_color::Parsed::Legacy(c, _)) if c.a > 0.),
+                _ => false,
+            })
+                && last("navigationDetent").is_none()
+                && last("navigationGrabber").is_none_or(|a| matches!(&a.value, Expr::Str(s, _) if s == "auto")),
         })
     }
 }

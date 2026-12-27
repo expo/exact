@@ -355,7 +355,7 @@ fn check_says_what_linux_leaves_out_of_a_backdrop() {
             br#"{"app":{"id":"org.example.reader","name":"Reader"}}"#,
         ),
     ];
-    for (host, line) in [("linux", Some(6)), ("android", None)] {
+    for (host, line) in [("linux", Some(6)), ("ios", Some(5)), ("android", None)] {
         let (out, _) = run(&format!("exact check {host}"), files);
         assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
         let note = |f: &&exact_diag::Diagnostic| f.message.contains("::backdrop");

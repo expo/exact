@@ -408,6 +408,10 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             out.push_str("}\n");
         }
         if self.alerts {
+            out.when(
+                self.apple_backdrop,
+                include_str!("../../../backdrop/DialogBackdrop.swift"),
+            );
             if self.alert_default {
                 out.push_str(include_str!("../../../controls/AlertReturn.swift"));
             }

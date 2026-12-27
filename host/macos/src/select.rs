@@ -231,6 +231,7 @@ selection_flags! {
         scroll_metrics: true from exact_core_plan::uses_scroll_metrics(plan),
         swipe_toggles: true from presentation::has_swipe_toggles(plan),
         text_language: true from exact_core_plan::text_language(plan),
+        apple_backdrop: false,
         popover_side: true from selection::mac_popover_side(plan),
         text_popover: true from selection::text_popover(plan),
         popover_anchor: true from selection::mac_popover_anchor(plan),

@@ -404,8 +404,8 @@ than the beta still needs that reason answered.
   reusable style, so a scheme change preserves the open draft.
 
 - **Native dialog backdrops** (LLP 1172.011 E6). The owner waiver of 2026-12-23
-  releases `::backdrop` on Android, with its blur, and the color on Linux.
-  iOS, macOS and Windows still refuse the part.
+  releases `::backdrop` on iOS painted panels and Android with blur, and the color on Linux.
+  macOS and Windows still refuse the part.
 
 - **Sites sharing a web origin** (LLP 1172.011 E6). The panel granted a beta
   waiver on 2026-12-19 and extended it on 2026-12-20 pending owner

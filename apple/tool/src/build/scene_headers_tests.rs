@@ -9,12 +9,29 @@ use crate::build::{
 #[test]
 fn session_bridge_compiles_for_vectors_with_and_without_image_records() {
     let dir = tempfile::tempdir().unwrap();
-    for (images, area) in [
-        (false, ""),
-        (true, r#"position-area="right""#),
-        (false, r#"position-anchor="--word""#),
+    for (images, area, backdrop) in [
+        (false, "", false),
+        (true, r#"position-area="right""#, false),
+        (false, r#"position-anchor="--word""#, true),
+        (false, "", true),
     ] {
-        let plan = crate::build::scene_headers::panel(area);
+        let rows = if backdrop {
+            "        ::backdrop:\n          backdrop-filter=\"blur(8px)\"\n"
+        } else {
+            ""
+        };
+        let plan = contract::compile(&format!(
+            r#"component App:
+  view:
+    column:
+      button "Word" anchor-name="--word" popovertarget="definition"
+      column id="definition" popover="auto" {area}:
+        text "Definition"
+      dialog aria-label="Edit":
+{rows}        text "exact-backdrop-color"
+"#
+        ))
+        .unwrap();
         let side = !area.is_empty();
         let named = area.contains("position-anchor");
         let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
@@ -25,6 +42,7 @@ fn session_bridge_compiles_for_vectors_with_and_without_image_records() {
         own.config.piece = "session".into();
         let args = crate::build::core_archive_recipe("out", &own.config, Some("links.rs")).unwrap();
         for (flag, selected) in [
+            ("exact_apple_backdrop", backdrop),
             ("exact_popover_side", side),
             ("exact_popover_anchor", named),
         ] {
@@ -48,7 +66,7 @@ fn session_bridge_compiles_for_vectors_with_and_without_image_records() {
         hooks.alerts = crate::selection::alerts(&plan);
         // Swift chains the transport header before the host's bridging header.
         let mut bridge = String::from("#include \"Carrier.h\"\n");
-        hooks.link_popover_side(&mut bridge, &mut sources);
+        hooks.link_dialog_fields(&mut bridge, &mut sources);
         for (file, selected) in [("PopoverSide.swift", side), ("PopoverAnchor.swift", named)] {
             assert_eq!(
                 sources.iter().any(|p| p.ends_with(file)),
@@ -56,7 +74,13 @@ fn session_bridge_compiles_for_vectors_with_and_without_image_records() {
                 "{file}"
             );
         }
-        let bytes = if side { 36 } else { 32 };
+        let mut registry = String::new();
+        hooks.emit(&mut registry);
+        assert_eq!(
+            registry.contains("UIBlurEffect(style: .systemUltraThinMaterial)"),
+            backdrop
+        );
+        let bytes = 32 + 4 * u32::from(side) + 12 * u32::from(backdrop);
         let (h, _) = scene_headers(false, true, true, true, images, false);
         std::fs::write(dir.path().join("Scene.h"), h).unwrap();
         let source = dir.path().join("bridge.c");

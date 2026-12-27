@@ -498,7 +498,7 @@ component App:
     for &host in contract::MODULE_TARGETS {
         let built = contract::check_plan_target(&plan, host, Some(&map), path);
         let checked = session.check_target(path, Some(host), &mut Default::default());
-        if matches!(host, "web" | "android" | "linux") {
+        if matches!(host, "web" | "ios" | "android" | "linux") {
             built.unwrap();
             checked.unwrap();
             continue;
@@ -510,7 +510,7 @@ component App:
             "`{host}` cannot paint a dialog's `::backdrop` yet"
         )));
         assert!(
-            message.contains("target web, Android or Linux"),
+            message.contains("target web, iOS, Android or Linux"),
             "{message}"
         );
         let checked = checked
@@ -557,7 +557,7 @@ fn a_native_backdrop_takes_the_colours_that_the_host_reads() {
         }
         contract::check_plan_target(&plan, host, Some(&map), path).err()
     };
-    for host in ["android", "linux"] {
+    for host in ["ios", "android", "linux"] {
         for color in ["veil", "#0006", "rgb(0 0 0 / 40%)", "light-dark(red, blue)"] {
             assert_eq!(refused(color, host), None, "{host} {color}");
         }
@@ -583,6 +583,17 @@ fn each_backdrop_block_has_at_most_one_note() {
     let both = &format!("{color}        backdrop-filter=\"blur(8px)\"\n");
     for (attrs, rows, host, line, word) in [
         ("", both.as_str(), "linux", 6, "does not blur"),
+        ("background-color=\"#0000\"", both, "ios", 5, "page sheet"),
+        (
+            "background-color=\"white\" navigationDetent=\"medium\"",
+            both,
+            "ios",
+            5,
+            "page sheet",
+        ),
+        ("", both, "ios", 5, "page sheet"),
+        ("role=\"alertdialog\"", both, "ios", 5, "alert"),
+        ("popover=\"auto\"", both, "ios", 5, "popover"),
         ("role=\"alertdialog\"", both, "android", 5, "own dimming"),
         ("popover=\"auto\"", both, "android", 5, "popover"),
         ("popover=\"auto\"", both, "linux", 5, "does not blur"),
@@ -591,6 +602,7 @@ fn each_backdrop_block_has_at_most_one_note() {
         assert_eq!(found.len(), 1, "{host} {attrs}: {found:?}");
         assert!(found[0].0 == line && found[0].1.contains(word), "{found:?}");
     }
+    assert_eq!(notes("background-color=\"white\"", both, "ios"), []);
     for (rows, host) in [(color, "linux"), (both, "android"), (both, "web")] {
         assert_eq!(notes("", rows, host), [], "{host}");
     }
@@ -631,9 +643,9 @@ component Panel(shown: bool)
     );
     session.set_contract_overlay(path, dialog);
     let errors = session
-        .check_target(path, Some("ios"), &mut Default::default())
+        .check_target(path, Some("windows"), &mut Default::default())
         .err()
-        .expect("UIKit cannot paint a dialog backdrop");
+        .expect("Windows cannot paint a dialog backdrop");
     assert_eq!(errors[0].span.line, 10);
     assert!(errors[0].message.contains("::backdrop"));
 }

@@ -175,6 +175,7 @@ pub(super) fn product_archive(
                 access_focus: hooks.access_focus,
                 press_detail: hooks.press_detail,
                 context_events: hooks.context_events,
+                apple_backdrop: hooks.apple_backdrop,
                 popover_side: hooks.popover_side,
                 popover_anchor: hooks.popover_anchor,
                 background_layers: hooks.background_layers,
@@ -212,7 +213,7 @@ pub(super) fn command(
     let mut flags = Vec::new();
     let images = selected.list_selection && hooks.images;
     catalogue_flags(&mut flags, catalogue, images);
-    let supported = if selected.list_selection || selected.slider_limits {
+    let supported = if selected.list_selection || selected.slider_limits || hooks.apple_backdrop {
         flags.contains(&"exact_native")
     } else if hooks.press_detail || hooks.context_events || hooks.access_focus {
         catalogue == "rust-native"
@@ -234,6 +235,9 @@ pub(super) fn command(
     );
     if hooks.press_detail {
         directory.as_mut_os_string().push("-press-detail");
+    }
+    if hooks.apple_backdrop {
+        directory.as_mut_os_string().push("-apple-backdrop");
     }
     if hooks.popover_side {
         directory.as_mut_os_string().push("-popover-side");
@@ -292,6 +296,7 @@ pub(super) fn command(
     }
     flags.extend(cfgs([
         (hooks.press_detail, "exact_press_detail"),
+        (hooks.apple_backdrop, "exact_apple_backdrop"),
         (hooks.popover_side, "exact_popover_side"),
         (hooks.popover_anchor, "exact_popover_anchor"),
         (hooks.background_layers, "exact_background_layers"),
