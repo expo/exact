@@ -1091,13 +1091,10 @@ impl<'a> Visit<'a> for ModuleRefs {
         let id = literal_string(&it.source);
         let runtime = !it.import_kind.is_type()
             && it.specifiers.as_ref().is_none_or(|rows| {
-                rows.is_empty()
-                    || rows.iter().any(|s| match s {
-                        ImportDeclarationSpecifier::ImportSpecifier(row) => {
-                            !row.import_kind.is_type()
-                        }
-                        _ => true,
-                    })
+                rows.iter().any(|s| match s {
+                    ImportDeclarationSpecifier::ImportSpecifier(row) => !row.import_kind.is_type(),
+                    _ => true,
+                })
             });
         self.specifiers.push((id, runtime));
     }

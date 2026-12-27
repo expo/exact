@@ -879,6 +879,71 @@ export { get };"#;
 }
 
 #[test]
+fn seeded_actor_reader_iterates_and_cancels_through_exact_fetch() {
+    let fetch = include_str!("../../ts-build/src/exact-fetch.mjs").replacen("export ", "", 1);
+    let source = r#"
+async function get(mode) {
+    const { body } = await fetch("https://api.example.test/bytes-65537");
+    if (mode === "pending") {
+        const reader = body.getReader();
+        try { body.getReader(); return "two readers"; }
+        catch (e) { if (!(e instanceof TypeError)) throw e; }
+        const pending = reader.read();
+        await reader.cancel();
+        return (await pending).done && (await reader.read()).done ? "closed" : "late bytes";
+    }
+    if (mode === "cancel") {
+        await body.cancel();
+        return "closed";
+    }
+    if (mode === "return") {
+        const result = await body[Symbol.asyncIterator]().return();
+        return result.done && Object.hasOwn(result, "value") && result.value === undefined
+            ? "closed" : "missing return value";
+    }
+    const sizes = [];
+    for await (const chunk of body) {
+        if (!(chunk instanceof Uint8Array)) return "wrong chunk type";
+        sizes.push(chunk.length);
+        if (mode === "break") break;
+    }
+    return sizes.join(",");
+}
+export { get };"#;
+    let (mut actor, start) = actor_get(Default::default(), &format!("{fetch}{source}"));
+    for (mode, reads, expected) in [
+        ("all", 3, "65536,1"),
+        ("break", 1, "65536"),
+        ("pending", 0, "closed"),
+        ("cancel", 0, "closed"),
+        ("return", 0, "closed"),
+    ] {
+        let call = start(&mut actor, mode);
+        let request = actor.take_fetch().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let owner = Arc::new(HttpCalls::default());
+        let live = Arc::downgrade(&owner);
+        let worker = std::thread::spawn(move || {
+            request.dispatch(Arc::new(Echo), owner, |reply| tx.send(reply).unwrap())
+        });
+        // Deliver the head, then only the reads that finish before cancellation.
+        for _ in 0..=reads {
+            assert!(actor.take_replies().is_empty(), "{mode} finished early");
+            actor.complete_fetch(rx.recv_timeout(Duration::from_secs(10)).unwrap());
+        }
+        let reply = Reply::Called(Ok(Value::str(expected).to_bytes()));
+        assert_eq!(actor.take_replies(), [(call, reply)], "{mode}");
+        assert!(live.upgrade().is_none(), "{mode} kept the request open");
+        worker.join().unwrap();
+        if mode == "pending" {
+            actor.complete_fetch(rx.recv().expect("the cancelled read was in flight"));
+            assert!(actor.take_replies().is_empty());
+        }
+        assert!(rx.try_recv().is_err(), "{mode} pulled an extra chunk");
+    }
+}
+
+#[test]
 fn seeded_actor_reader_holds_a_slot_and_reads_only_on_demand() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     #[derive(Default)]

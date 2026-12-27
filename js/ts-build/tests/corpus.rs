@@ -633,6 +633,7 @@ fn data_actor_requires_a_fetch_grant() {
     assert!(!bytes.windows(14).any(|part| part == b"net.fetch self"));
     let types = r#"import type {fetch} from "exact:fetch"
 import {type Body} from "exact:fetch"
+import {} from "exact:fetch"
 type Result = Awaited<ReturnType<typeof fetch>>
 export async function session() { return 1 }"#;
     compile(types, &[]).unwrap();

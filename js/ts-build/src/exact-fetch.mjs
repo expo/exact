@@ -52,7 +52,7 @@ export async function fetch(url, options = {}) {
         next: reader.read,
         async return() {
           await cancel()
-          return { done: true }
+          return { done: true, value: undefined }
         }
       }
     }
