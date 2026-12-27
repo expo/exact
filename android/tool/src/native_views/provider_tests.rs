@@ -409,12 +409,14 @@ fn a_module_starts_with_the_app_only_when_both_ask_for_it() {
         std::fs::write(path, text).unwrap();
     };
     let grant = |grants: &str| {
-        write("app.json", &format!(r#"{{"app":{{"id":"dev.exact.crash","name":"Crash"}},"packages":["local/reporter","local/quiet"],"link":["local/reporter","local/quiet"],"grants":[{grants}]}}"#));
+        write(
+            "app.json",
+            &format!(
+                r#"{{"app":{{"id":"dev.exact.crash","name":"Crash"}},"packages":["local/reporter","local/quiet"],"link":["local/reporter","local/quiet"],"grants":[{grants}]}}"#
+            ),
+        );
     };
-    write(
-        "app.contract",
-        "component App:\n  view:\n    text \"Hi\"\n",
-    );
+    write("app.contract", "component App:\n  view:\n    text \"Hi\"\n");
     for (slug, requires) in [("reporter", "  requires app.launch\n"), ("quiet", "")] {
         write(
             &format!("modules/{slug}/module.contract"),

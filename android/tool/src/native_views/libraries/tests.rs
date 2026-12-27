@@ -546,7 +546,10 @@ with zipfile.ZipFile("store.aar", "w") as z:
     stage_android_native_views(&plan, &root, &tmp.path().join("unscoped")).unwrap();
 
     fs::write(&app, &approved).unwrap();
-    library(&xml.replace("<intent>", r#"<intent tools:node="merge" tools:ignore="All">"#));
+    library(&xml.replace(
+        "<intent>",
+        r#"<intent tools:node="merge" tools:ignore="All">"#,
+    ));
     crate::check_manifests(&plan, &root, 29).unwrap();
     stage_android_native_views(&plan, &root, &out).unwrap();
     let merged = fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
@@ -1360,7 +1363,9 @@ fn seeded_play_requires_the_module_release_and_its_service_and_kept_classes() {
     let keep = br#"["digest",["sdk.Bridge"],[]]"#;
     let release = |grants: &str| {
         let surface = r#"{"artifact_kind":"main-executable","artifact_id":"app","entries":[],"surface_digest":""}"#;
-        format!(r#"{{"target":"android","surface":{surface},"grants":[{grants}],"implementations":{{}}}}"#)
+        format!(
+            r#"{{"target":"android","surface":{surface},"grants":[{grants}],"implementations":{{}}}}"#
+        )
     };
     let classes = |release: &str| {
         let release = release.as_bytes();
@@ -1395,12 +1400,19 @@ fn seeded_play_requires_the_module_release_and_its_service_and_kept_classes() {
         fs::write(&record, text).unwrap();
         for present in [false, true] {
             let mut dex = classes(text);
-            dex.extend(starts.iter().filter(|_| present).map(|name| name.to_string()));
+            dex.extend(
+                starts
+                    .iter()
+                    .filter(|_| present)
+                    .map(|name| name.to_string()),
+            );
             let result = check_play_providers(dir, &dex);
             if present == wanted {
                 result.unwrap();
             } else {
-                assert!(result.unwrap_err().contains("modules that start with the app"));
+                assert!(result
+                    .unwrap_err()
+                    .contains("modules that start with the app"));
             }
         }
     }

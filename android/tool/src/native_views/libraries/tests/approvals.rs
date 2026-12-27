@@ -556,7 +556,12 @@ fn seeded_a_library_can_write_the_merge_that_is_the_default() {
     // The app cannot require what its libraries leave optional.
     let error = merged(&window(""), &optional).unwrap_err();
     assert!(error.contains("Approve application/uses-library sdk.window from one, two"));
-    for directive in [r#"node="remove""#, r#"node="replace""#, r#"replace="android:required""#, r#"later="1""#] {
+    for directive in [
+        r#"node="remove""#,
+        r#"node="replace""#,
+        r#"replace="android:required""#,
+        r#"later="1""#,
+    ] {
         let second = window(&format!(r#"android:required="false" tools:{directive}"#));
         let error = merged(&optional, &second).unwrap_err();
         let entry = format!("two: unsupported Android contribution application/uses-library sdk.window. Its tools:{directive} is not supported.");
