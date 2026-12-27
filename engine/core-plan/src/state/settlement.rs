@@ -557,6 +557,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             }
             last_writes(&mut writes);
             for (id, value) in writes {
+                #[cfg(exact_localized)]
+                if Some(id) == self.plan.locale && state.graph.slots[id.0 as usize].value != value {
+                    let tag = value.as_str().ok_or(CoreFault::TypeMismatch)?;
+                    locale::restyle(turn, &self.plan, &self.mounted, tag)?;
+                }
                 if self.plan.slot(id).owner.is_none() {
                     staging.stage(turn, id.0 as usize, value)?;
                 } else {

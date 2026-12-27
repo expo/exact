@@ -754,8 +754,13 @@ fn draws_look(plan: &Plan, held: u8) -> bool {
     })
 }
 
-/// Whether an element declares the language of the texts in it.
+/// Whether a catalog or a lang attribute sets the language of the text.
 pub fn text_language(plan: &Plan) -> bool {
+    plan.locale.is_some() || declares_text_language(plan)
+}
+
+/// Only an authored lang attribute requires a host that can typeset each run in its language.
+pub fn declares_text_language(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::Lang)
 }
 

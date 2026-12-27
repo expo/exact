@@ -335,16 +335,37 @@ fn the_week_starts_on_the_day_of_the_region_or_of_the_person() {
 }
 
 #[test]
+fn a_catalog_needs_no_explicit_language_attribute() {
+    let tables = [
+        ("en", r#"{"title":"Title"}"#),
+        ("ar", r#"{"title":"عنوان"}"#),
+    ];
+    let translated = compiled(&tables, "component App:\n  view:\n    text t(\"title\")\n");
+    assert!(exact_core_plan::text_language(&translated));
+    contract::check_plan_target(
+        &translated,
+        "windows",
+        None,
+        std::path::Path::new("app.contract"),
+    )
+    .unwrap();
+}
+
+#[test]
 fn direction_is_that_of_the_layout_and_turns_with_the_table() {
     let source = r#"component App:
   resource clock = exactTime()
   action english:
     setLocale("en")
+  action reset:
+    setLocale("")
   view:
     column:
       text clock.direction
-      text t("title")
+      text t("title") testId="greeting"
+      text "Example" lang="de" direction="ltr" testId="example"
       button "English" press=english
+      button "System" press=reset
 "#;
     let tables = [
         ("en", r#"{"title":"Title"}"#),
@@ -359,10 +380,39 @@ fn direction_is_that_of_the_layout_and_turns_with_the_table() {
             panic!("missing clock");
         };
         assert_eq!(clock.last(), Some(&Value::str(name)));
-        assert_eq!(session.locale().unwrap().1, layout);
+        let (tag, direction) = session.locale().unwrap();
+        assert_eq!(direction, layout);
+        let scene = session.reader();
+        for (id, expected, language) in [
+            ("greeting", layout, tag),
+            ("example", exact_core_plan::Direction::Ltr, "de"),
+        ] {
+            let slot = session.target(id).unwrap();
+            assert_eq!(
+                scene.get(slot).unwrap().layout.unwrap().direction(),
+                expected,
+                "{id}"
+            );
+            let bytes = scene.extended(slot).unwrap().typography.language.bytes();
+            assert_eq!(
+                bytes.split(|b| *b == 0).next().unwrap(),
+                language.as_bytes(),
+                "{id}"
+            );
+        }
     };
     read(&session, "rtl", exact_core_plan::Direction::Rtl);
     session.action(ActionsId(0), &[]).unwrap();
+    read(&session, "ltr", exact_core_plan::Direction::Ltr);
+
+    session.action(ActionsId(1), &[]).unwrap();
+    read(&session, "rtl", exact_core_plan::Direction::Rtl);
+    session
+        .update_host_facts(HostFacts {
+            locale: "en-GB".into(),
+            ..Default::default()
+        })
+        .unwrap();
     read(&session, "ltr", exact_core_plan::Direction::Ltr);
 
     // Without a table the layout runs from left to right in every language.

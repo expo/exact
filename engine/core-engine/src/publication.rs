@@ -699,17 +699,20 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         // An authored direction sets the inline start of text, progress and a button's caption, and
         // the side at which a slider, a stepper, a switch and a select begin.
-        let directed = matches!(
-            kind,
-            Kind::Text
-                | Kind::Field
-                | Kind::Progress
-                | Kind::Button
-                | Kind::Switch
-                | Kind::Range
-                | Kind::Stepper
-                | Kind::Select
-        );
+        let picker =
+            helpers::PICKERS && matches!(kind, Kind::Date | Kind::Time | Kind::DateTimeLocal);
+        let directed = picker
+            || matches!(
+                kind,
+                Kind::Text
+                    | Kind::Field
+                    | Kind::Progress
+                    | Kind::Button
+                    | Kind::Switch
+                    | Kind::Range
+                    | Kind::Stepper
+                    | Kind::Select
+            );
         // A symbol such as a chevron points along the line.
         #[cfg(any(exact_canvas_images, not(exact_core_no_std)))]
         let directed = directed || site.node_type == NodeType::Image as u8;
@@ -1364,7 +1367,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                     && carried_ref.is_some_and(|set| {
                         carried::column_text(set, PropId::AccessibilityHint).is_some()
                     });
-            if let Some(row) = extended.filter(|_| typeset || named) {
+            if let Some(row) = extended.filter(|_| typeset || named || picker) {
                 let language = exact_schema::Language::from_bytes(row.typography.language.bytes());
                 if !language.tag().is_empty() {
                     let row = exact_scene::TextLanguage::new(node);

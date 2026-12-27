@@ -150,6 +150,62 @@ pub(super) fn project(
     data.replace_resolved_locale(tag.to_owned())
 }
 
+/// The table supplies the defaults at each launch root. The cascade carries them to children
+/// and keeps an explicit language or direction independent of the other.
+pub(super) fn root_style(
+    turn: &mut Turn<'_>,
+    plan: &Plan,
+    site: SlotId,
+    node: &exact_plan::NodesRow,
+    tag: &str,
+) -> Result<(), CoreFault> {
+    use crate::sites::{node_bindings, BindingKey};
+    use crate::vocab::{PropId, StyleId};
+    use exact_core::style_ir::{Direction, Language, StyleOperand, StylePropId, StyleValue};
+
+    if !node_bindings(plan, node).any(|b| b.is_style(StyleId::Direction)) {
+        let direction = if plan.direction_in(tag) == "rtl" {
+            Direction::Rtl
+        } else {
+            Direction::Ltr
+        };
+        turn.set_style_value(
+            site,
+            StylePropId::DIRECTION,
+            Some(StyleOperand::Value(StyleValue::Direction(direction))),
+        )?;
+    }
+    if exact_core::style_ir::TEXT_LANGUAGE
+        && !node_bindings(plan, node).any(|b| b.is_prop(PropId::Lang))
+    {
+        let language = Language::new(exact_schema::Language::parse(tag).bytes());
+        turn.set_style_value(
+            site,
+            StylePropId::LANGUAGE,
+            Some(StyleOperand::Value(StyleValue::Language(language))),
+        )?;
+    }
+    Ok(())
+}
+
+/// Static sites are consecutive in launch order. Region members inherit from those sites.
+pub(super) fn restyle(
+    turn: &mut Turn<'_>,
+    plan: &Plan,
+    sites: &Sites,
+    tag: &str,
+) -> Result<(), CoreFault> {
+    for index in 0..plan.nodes.len() {
+        let site = SlotId::initial(index as u32);
+        let Some(id) = sites.node(site) else { break };
+        let node = plan.node(id);
+        if node.parent.is_none() {
+            root_style(turn, plan, site, &node, tag)?;
+        }
+    }
+    Ok(())
+}
+
 impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// The resolved table and its baked script direction.
     pub fn locale(&self) -> Option<(&str, crate::Direction)> {
