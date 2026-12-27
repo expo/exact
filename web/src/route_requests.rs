@@ -676,20 +676,40 @@ pub(crate) const EARLY_TRAVERSAL: (&str, &str) = (
     "traversing=false;if(traveled&&verdict==='Accepted'&&document.activeElement===document.body)routeRestore();",
 );
 
+/// An address of a pattern that no page has.
+pub(crate) fn sample(pattern: &str) -> String {
+    let part = |s| match str::starts_with(s, ':') {
+        true => "__exact_param",
+        false => s,
+    };
+    let parts: Vec<_> = pattern.split('/').map(part).collect();
+    parts.join("/")
+}
+
+/// An address of each route.
+pub(crate) fn samples<'a>(plan: &'a crate::plan::Plan) -> impl Iterator<Item = String> + 'a {
+    let rows = plan.routes.iter().filter(|row| !row.notfound);
+    rows.map(|row| sample(plan.str(row.pattern)))
+}
+
 /// Only the root URL has matching cold markup in a shared client shell.
 /// Other visits go through the keyed patch directly. Positional adoption
-/// would give a new pane attributes from unrelated elements of the same tag.
-pub(crate) fn adopt(plan: &crate::plan::Plan) -> &'static str {
+/// would give a new pane attributes from unrelated elements of the same tag. A page that a server
+/// rendered for a request has the markup of its own address (`answered`).
+pub(crate) fn adopt(plan: &crate::plan::Plan, answers: bool) -> String {
     if !plan.facts.route_options.client_shell {
-        return "adopt(r,view());";
+        return "adopt(r,view());".into();
     }
+    let own = pick(answers, "answered||");
     let slots = crate::resource::slots(plan);
     // The script holds the router only for a view or an action that reads it.
-    if plan.router.is_some_and(|nav| slots.contains(&nav.0)) {
-        "if(location.pathname==='/'&&!location.search&&!location.hash&&nav.stack.length===1)adopt(r,view());"
-    } else {
-        "if(location.pathname==='/'&&!location.search&&!location.hash)adopt(r,view());"
-    }
+    let alone = pick(
+        plan.router.is_some_and(|nav| slots.contains(&nav.0)),
+        "&&nav.stack.length===1",
+    );
+    format!(
+        "if({own}location.pathname==='/'&&!location.search&&!location.hash{alone})adopt(r,view());"
+    )
 }
 
 /// The fragment of an embedded app's own address, with its `#`. The document around the app has
@@ -733,8 +753,8 @@ pub(crate) const OPENING: &str = "if(arguments[2])";
 
 /// Answers with the routes that the page will draw, from what the guards say now. A page whose own
 /// guard waits for an answer draws none. The start that is asked is dropped, so its router can keep
-/// what the guards did to it.
-pub(crate) fn opening_views(plan: &crate::plan::Plan, startup: bool) -> String {
+/// what the guards did to it. The answers of the document can allow the page.
+pub(crate) fn opening_views(plan: &crate::plan::Plan, startup: bool, answers: bool) -> String {
     let ask = ask_guards("location.hash");
     let visits = if crate::regions::every_tab(plan) {
         "nav.tabs.flatMap(t=>t[1])"
@@ -752,12 +772,13 @@ pub(crate) fn opening_views(plan: &crate::plan::Plan, startup: bool) -> String {
         ("", "")
     };
     let open = pick(startup, "if(routeOpen())return[];");
-    format!("{OPENING}{{{open}{ask}{waits}return {visits}{allowed}.map(e=>e[1]);}}routeAfBc=routeAfOpenBc();turn.listen();")
+    let read = pick(answers, "readAnswers(true);");
+    format!("{OPENING}{{{open}{read}{ask}{waits}return {visits}{allowed}.map(e=>e[1]);}}routeAfBc=routeAfOpenBc();turn.listen();")
 }
 
 macro_rules! hides {
-    () => {
-        "{const s=document.documentElement.style;s.opacity=0;addEventListener('load',async()=>{await document.body.exactStart;setTimeout(()=>s.opacity='')})}</script>"
+    ($end:literal) => {
+        concat!("{const s=document.documentElement.style;s.opacity=0;addEventListener('load',async()=>{await document.body.exactStart;setTimeout(()=>s.opacity='')})}", $end, "</script>")
     };
 }
 
@@ -765,14 +786,24 @@ macro_rules! hides {
 /// position and `autofocus`. After a failed start the page shows when nothing of it is left to run:
 /// after the window's `load` event, the modules of a split document (`exactStart`) and the timer of
 /// `startupBoundary`.
-pub(crate) const GUARDED_HEAD: &str = concat!("<script>", hides!());
+pub(crate) const GUARDED_HEAD: &str = concat!("<script>", hides!(""));
 
 /// `GUARDED_HEAD` of a page that a server renders for a request. The server has asked the guard for
 /// the address that it writes into `data-exact-at`, so the page shows there at once. Only the
 /// attribute differs from the published page, whose policy then allows the script.
 pub(crate) const GUARDED_REQUEST_HEAD: &str = concat!(
     "<script>if(document.currentScript.dataset.exactAt!==location.pathname+location.search)",
-    hides!()
+    hides!("")
+);
+/// The scripts that can keep a document out of sight.
+pub(crate) const GUARDED_HEADS: [&str; 3] =
+    [GUARDED_HEAD, GUARDED_REQUEST_HEAD, GUARDED_SHELL_HEAD];
+
+/// `GUARDED_REQUEST_HEAD` of a client shell whose root page has no guard. The published document
+/// has no address and shows at once.
+pub(crate) const GUARDED_SHELL_HEAD: &str = concat!(
+    "<script>{const at=document.currentScript.dataset.exactAt;if(at!=null&&at!==location.pathname+location.search)",
+    hides!("}")
 );
 
 /// The adoption of a published view, which a refused page has lost (`guard_opening`).

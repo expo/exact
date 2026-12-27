@@ -177,13 +177,22 @@ impl Server {
         let recipe = Recipe::new(plan, census, shared, files);
         let mut policies = BTreeMap::new();
         let mut interactive = BTreeMap::new();
-        for (sample, file) in shared.routes {
-            if let Some(i) = plan.route_pattern(sample) {
-                if plan.routes[i].render == RenderPolicy::Request {
-                    policies.insert(i, policy(plan, &routes, sample, false));
+        // The one document of a client shell has the markup of its root page.
+        let one = (shared.client_shell.then(|| crate::routes::requests::samples(plan)))
+            .into_iter()
+            .flatten()
+            .map(|sample| (sample, "/", "index.html"));
+        let own = shared
+            .routes
+            .iter()
+            .map(|(sample, file)| (sample.clone(), sample.as_str(), file.as_str()));
+        for (sample, published, file) in own.chain(one) {
+            if let Some(i) = plan.route_pattern(&sample) {
+                if plan.routes[i].render == RenderPolicy::Request && !policies.contains_key(&i) {
+                    policies.insert(i, policy(plan, &routes, &sample, false));
                     let shell = |policy| {
                         let html = std::str::from_utf8(files.get(file)?).ok()?;
-                        let page = (sample.as_str(), file.as_str());
+                        let page = (published, file);
                         Some(
                             match Shell::new(plan, census, &recipe, shared, page, html) {
                                 Ok(shell) => (policy, Some(shell)),
@@ -191,7 +200,7 @@ impl Server {
                             },
                         )
                     };
-                    let row = match policy(plan, &routes, sample, true) {
+                    let row = match policy(plan, &routes, &sample, true) {
                         policy @ Policy::Render(_) => shell(policy),
                         policy => Some((policy, None)),
                     };

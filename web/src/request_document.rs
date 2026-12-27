@@ -1,7 +1,7 @@
 //! The interactive document of a request: the published page of its route, with the markup and
 //! the answers of the settled view (LLP 1153.004 §8).
 use super::*;
-use crate::routes::requests::GUARDED_REQUEST_HEAD;
+use crate::routes::requests::{GUARDED_REQUEST_HEAD, GUARDED_SHELL_HEAD};
 use crate::{plan::Facts, projection::Page, request_answers, route_documents};
 use exact_core_engine::DevStyleSnapshot;
 use exact_core_plan::WorkFailure;
@@ -32,18 +32,19 @@ pub(super) struct Shell {
     pub parts: [String; 5],
     classes: Vec<crate::css_sheet::Class>,
     pattern: bool,
-    guarded: bool,
+    /// The published script that hides a guarded page.
+    guarded: Option<&'static str>,
 }
 
-/// `GUARDED_REQUEST_HEAD` with the address that the server decided for, as the browser spells it:
+/// The script `head` with the address that the server decided for, as the browser spells it:
 /// `location.search` leaves out a lone `?`.
-fn hides_elsewhere(url: &str) -> String {
+fn hides_elsewhere(head: &str, url: &str) -> String {
     let at = match url.split_once('?') {
         Some((path, "")) => path,
         _ => url,
     };
     let tag = format!("<script data-exact-at=\"{}\">", projection::escape(at));
-    GUARDED_REQUEST_HEAD.replacen("<script>", &tag, 1)
+    head.replacen("<script>", &tag, 1)
 }
 
 impl Recipe {
@@ -127,8 +128,9 @@ impl Shell {
         if !recipe.reads {
             return Err(whole());
         }
-        let guarded = html.contains(GUARDED_REQUEST_HEAD);
-        let html = html.replacen(GUARDED_REQUEST_HEAD, "", 1);
+        let mut heads = [GUARDED_REQUEST_HEAD, GUARDED_SHELL_HEAD].into_iter();
+        let guarded = heads.find(|head| html.contains(head));
+        let html = html.replacen(guarded.unwrap_or_default(), "", 1);
         let (before, rest) = html.split_once("<title>").ok_or_else(whole)?;
         let (title, rest) = rest.split_once("</title>").ok_or_else(whole)?;
         let (head, body) = rest.split_once("</head><body").ok_or_else(whole)?;
@@ -178,7 +180,7 @@ impl Shell {
             .page(settled, documents, self, true)
             .map_err(Answer::refused)?;
         let [title, images, metadata, markup, scripts] = &self.parts;
-        let hides = self.guarded.then(|| hides_elsewhere(requested));
+        let hides = self.guarded.map(|head| hides_elsewhere(head, requested));
         let html: [&str; 11] = [
             title,
             &recipe.title(&page),
@@ -210,7 +212,8 @@ pub(super) struct Answers {
 }
 
 /// What the document says of `reply` if it gives a value ([`Answers::keep`]). For a `keep`
-/// resource it adds the headers that decide whether the browser may store the answer.
+/// resource it adds the headers that decide whether the browser may store the answer, and for a
+/// live one the tag that the next ask names.
 pub(super) fn sent(plan: &exact_plan::Plan, request: &Request, reply: &Reply) -> serde_json::Value {
     match reply {
         Reply::Response {
@@ -219,14 +222,21 @@ pub(super) fn sent(plan: &exact_plan::Plan, request: &Request, reply: &Reply) ->
             headers,
         } => {
             let mut sent = json!({"status": status, "body": String::from_utf8_lossy(body)});
+            let named = |header| {
+                let named = headers.iter();
+                let named = named.filter(|(name, _)| name.eq_ignore_ascii_case(header));
+                named.map(|(_, value)| value.as_str()).collect::<Vec<_>>()
+            };
             let mut rows = plan.resources.iter();
-            if rows.any(|row| row.keep && plan.str(row.name) == request.target) {
+            let row = rows.find(|row| plan.str(row.name) == request.target);
+            if row.is_some_and(|row| row.keep) {
                 for (key, header) in [("cc", "cache-control"), ("vary", "vary")] {
-                    let named = headers
-                        .iter()
-                        .filter(|(name, _)| name.eq_ignore_ascii_case(header));
-                    let values: Vec<_> = named.map(|(_, value)| value.as_str()).collect();
-                    sent[key] = json!(values.join(","));
+                    sent[key] = json!(named(header).join(","));
+                }
+            }
+            if row.is_some_and(|row| crate::live_reads::live(plan, plan.str(row.source))) {
+                if let Some(tag) = named("etag").first() {
+                    sent["etag"] = json!(tag.strip_prefix("W/").unwrap_or(tag));
                 }
             }
             sent
