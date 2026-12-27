@@ -12,6 +12,10 @@ const HOOKS: [&str; 4] = [
 ];
 const START: &str = "if(document.prerendering)document.addEventListener('prerenderingchange',startClock,{once:true});else startClock();";
 
+const ARM_TEST_FRAME: &str = "if(t.frame)armTestFrame(t,n);";
+/// The delay of the timer that `clock.js` sets.
+const WAIT: &str = "Math.min(2**31-1,Math.ceil(t.at-n))";
+
 /// The timer that a deadline of the app sets. A development session finds the next deadline by it.
 pub(crate) fn deadline(development: bool) -> &'static str {
     choose(
@@ -46,12 +50,20 @@ pub(crate) fn reads(plan: &Plan, body: exact_plan::Code) -> bool {
     })
 }
 
-pub(crate) fn action_sample(reads_clock: bool, frame: bool) -> &'static str {
-    if reads_clock && frame {
-        "const $clockAt=frameNow-$clockOrigin;"
+/// The time that a task reads. An interactive session keeps the reading for the next input.
+pub(crate) fn action_sample(plan: &Plan, reads_clock: bool, frame: bool) -> String {
+    let now = choose(frame, "frameNow", "c.now()");
+    let (origin, keep) = if plan.facts.development {
+        (
+            "r._exactClockOrigin",
+            "r._exactClockRead=[$clockAt,globalThis.exactSessionMoved?.()??0];",
+        )
     } else {
-        pick(reads_clock, "const $clockAt=c.now()-$clockOrigin;")
-    }
+        ("$clockOrigin", "")
+    };
+    optional(reads_clock, || {
+        format!("const $clockAt={now}-{origin};{keep}")
+    })
 }
 
 pub(crate) fn action_clock(plan: &Plan) -> bool {
@@ -140,6 +152,7 @@ pub(crate) fn wire(
         reads_clock |= timer_clock;
         let mut scope = Scope::default();
         scope.timer_clock = timer_clock;
+        scope.action = Some(t.action);
         rows.push(format!(
             "{{d:{},{}k:null,at:Infinity,f:({})=>{{{}{}}}}}",
             if t.frame {
@@ -155,7 +168,7 @@ pub(crate) fn wire(
                 "repeat:true,"
             },
             crate::window_mode::argument(plan),
-            action_sample(timer_clock, t.frame),
+            action_sample(plan, timer_clock, t.frame),
             crate::expr::lower(plan, body, &scope)?
         ));
         let gate = resource::expr(plan, t.gate)?;
@@ -219,8 +232,11 @@ pub(crate) fn wire(
     let mut helper = String::from(include_str!("clock.js"));
     helper.patch("setTimeout", deadline(plan.facts.development))?;
     if plan.facts.development {
-        const WAIT: &str = "Math.min(2**31-1,Math.ceil(t.at-n))";
-        helper.patch(WAIT, &format!("{WAIT},Math.ceil(t.at-n)"))?;
+        // The clock of a browser test runs each task at its exact time.
+        helper.patch(
+            WAIT,
+            &format!("{WAIT},globalThis.exactClock?t.at:Math.ceil(t.at-n)"),
+        )?;
     }
     if instances {
         helper.before("const t=T.reduce", "if(clockRunning)return;")?;
@@ -242,6 +258,20 @@ pub(crate) fn wire(
         helper.before("t.k=k;", "if(t.frame)t.epoch++;")?;
         helper.before("const t=T.reduce", "syncFrames();")?;
         let mut frame = String::from(include_str!("clock-frame.js"));
+        if plan.facts.development {
+            // The clock of a browser test has no display. A frame task runs on it at 60 Hz from
+            // the time it was armed, as on the engine.
+            helper.after(
+                "t.at=k===null?Infinity:t.at>n||t.d?n+t.d:t.at;",
+                ARM_TEST_FRAME,
+            )?;
+            helper.before("turn(t.f);", "if(t.frame)nextTestFrame(t);")?;
+            frame.before(
+                "if (hidden || !r.isConnected || document.hidden || !frameTasks",
+                "if (globalThis.exactClock) return;",
+            )?;
+            frame.push_str(include_str!("clock-frame-test.js"));
+        }
         if plan.timers.iter().skip(root).any(|t| t.frame) {
             frame.before("for (const [task, epoch] of due)", "let fired = 0;")?;
             frame.patch("turn(task.f);", "{clockLimit(task,fired++);turn(task.f);}")?;
@@ -255,6 +285,12 @@ pub(crate) fn wire(
     }
     if instances {
         let mut rows = String::from(include_str!("clock-instances.js"));
+        if frames && plan.facts.development {
+            rows.after(
+                "t.at = key === null ? Infinity : t.at > n || t.d ? n + t.d : t.at;",
+                ARM_TEST_FRAME,
+            )?;
+        }
         let own = || plan.timers.iter().skip(root);
         if own().any(|t| t.keyed) {
             rows.patch("JSON.stringify(k)", "clockKey(k)")?;
@@ -308,10 +344,16 @@ fn elapsed_runtime(plan: &Plan, mut runtime: String) -> Result<String, String> {
             return Ok(runtime);
         }
     }
-    // An interactive session counts only what `exact clock` moved, as the engine does.
+    // An input of an interactive session reads the last time that a task read, plus what
+    // `exact clock` moved since. The next task counts on from there. Until a task reads the
+    // time, an input reads what the engine does.
     let moved = pick(
         plan.facts.development,
-        "if(globalThis.exactSessionCold&&!globalThis.exactClock)return (globalThis.exactSessionMoved?.()??0)-$movedAtLoad;",
+        concat!(
+            "if(globalThis.exactSessionCold&&!globalThis.exactClock){",
+            "const moved=globalThis.exactSessionMoved?.()??0,[read,from]=r._exactClockRead??[0,$movedAtLoad],at=read+moved-from;",
+            "r._exactClockRead=[at,moved];r._exactClockOrigin=performance.now()-at;return at;}",
+        ),
     );
     runtime.push_if(
         plan.facts.development,

@@ -33,7 +33,12 @@ fn the_player_takes_each_handler_and_no_position() {
         ))
         .map(|_| ())
     };
-    for rest in ["playbackRate=1.5", "timeupdate=moved", "error=failed"] {
+    for rest in [
+        "playbackRate=1.5",
+        "preload=\"none\"",
+        "timeupdate=moved",
+        "error=failed",
+    ] {
         assert_eq!(app(rest), Ok(()), "{rest}");
     }
     let error = app("currentTime=at").unwrap_err();

@@ -13,6 +13,8 @@ pub fn hybrid_settings(app: &std::path::Path, play: bool) -> Result<String> {
         "Exact"
     };
     let fields = if play {
+        reject_if!(manifest.television() =>
+            "A Play build cannot package host.android.television yet. Remove it, or build a direct APK with exact build android.");
         ":".into()
     } else {
         let options = HybridVerifyOptions::default().with_version_env()?;
@@ -26,9 +28,20 @@ pub fn hybrid_settings(app: &std::path::Path, play: bool) -> Result<String> {
     Ok(format!("{package}:{fields}:{label}"))
 }
 
-/// Write the app's icon resources under `res`. Return whether `app.json` lists a PNG icon.
+/// Write the app's TV banner and icon resources under `res`. Return whether `app.json` lists a
+/// PNG icon.
 pub fn stage_icon(app: &std::path::Path, res: &std::path::Path) -> Result<bool> {
-    let Some(png) = super::app_manifest(app)?.png_icon(app, "maskable")? else {
+    let manifest = super::app_manifest(app)?;
+    let write = |folder: &str, name: &str, bytes: &[u8]| {
+        let folder = res.join(folder);
+        std::fs::create_dir_all(&folder)
+            .and_then(|()| std::fs::write(folder.join(name), bytes))
+            .map_err(|e| format!("stage {name}: {e}"))
+    };
+    if let Some(banner) = manifest.television_banner(app)? {
+        write("drawable-xhdpi", "exact_tv_banner.png", &banner)?;
+    }
+    let Some(png) = manifest.png_icon(app, "maskable")? else {
         return Ok(false);
     };
     // A launcher shows at least the middle 72 of an adaptive icon's 108 units, so the inset
@@ -41,9 +54,7 @@ pub fn stage_icon(app: &std::path::Path, res: &std::path::Path) -> Result<bool> 
         ("drawable-nodpi", "exact_app_icon.png", &png[..]),
         ("mipmap-anydpi-v26", "exact_app_icon.xml", adaptive),
     ] {
-        let write = std::fs::create_dir_all(res.join(folder))
-            .and_then(|()| std::fs::write(res.join(folder).join(name), bytes));
-        write.map_err(|e| format!("stage the app icon: {e}"))?;
+        write(folder, name, bytes)?;
     }
     Ok(true)
 }

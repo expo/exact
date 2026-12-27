@@ -128,6 +128,7 @@ pub(super) fn prune(plan: &mut Plan, sites: Option<&mut Sites>, instances: &[u32
         if let Some(calls) = &mut sites.commands {
             renumber(calls, &ids);
         }
+        renumber(&mut sites.dialog_commands, &ids);
         renumber(&mut sites.share_files, &ids);
     }
     compact(plan, &ids);

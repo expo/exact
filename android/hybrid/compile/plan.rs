@@ -125,6 +125,10 @@ pub(crate) fn check_scene_wire(
     if dashes != has("EXACT_BOUND_DASHES") || dashes != dex.contains("exact.android.BoundDashes") {
         return Err("Android plan, library and DEX disagree on bound SVG dashes. Rebuild the host for this plan.".into());
     }
+    let loops = exact_vector::has_loops(plan, exact_vector::Catalogue::Android);
+    if loops != has("EXACT_VECTOR_LOOPS") || loops != dex.contains("exact.android.VectorLoops") {
+        return Err("Android plan, library and DEX disagree on loops in an SVG. Rebuild the host for this plan.".into());
+    }
     Ok(())
 }
 

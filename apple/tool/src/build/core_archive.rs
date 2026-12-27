@@ -68,7 +68,9 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
     let catalogue = &plan.catalogue;
     let piece = plan.piece.as_str();
     let mut args = core_archive_args(directory, target, piece);
-    let text = if plan.tier2_stress_lab {
+    let text = if plan.canonical {
+        "canonical-text"
+    } else if plan.tier2_stress_lab {
         "tier2-stress-lab"
     } else {
         "tier2-text"
@@ -273,6 +275,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_color_input"),
         (true, "exact_field_length"),
         (true, "exact_field_graphemes"),
+        (true, "exact_apple_backdrop"),
         (true, "exact_popover_side"),
         (true, "exact_text_popover"),
         (true, "exact_popover_anchor"),
@@ -430,6 +433,8 @@ pub struct CoreArchivePlan {
     pub images: bool,
     pub worlds: bool,
     pub tier2: bool,
+    /// Whether the canonical renderer draws the page. The engine then lays text out in its font.
+    pub canonical: bool,
     /// Enable the `gestures` Cargo feature alongside `--cfg exact_apple_world` or
     /// `--cfg exact_tier2_text` when a world or Tier-2 product declares a gesture.
     pub gestures: bool,
@@ -465,6 +470,7 @@ pub struct CoreArchivePlan {
     pub composition: bool,
     pub field_length: bool,
     pub field_graphemes: bool,
+    pub apple_backdrop: bool,
     pub popover_side: bool,
     pub text_popover: bool,
     pub popover_anchor: bool,
@@ -703,6 +709,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.literal_colours, "exact_no_scene_colours"),
         (mac, "exact_host_appkit"),
         (mac && plan.interest, "exact_interest"),
+        (plan.apple_backdrop, "exact_apple_backdrop"),
         (plan.popover_side, "exact_popover_side"),
         (plan.text_popover, "exact_text_popover"),
         (plan.popover_anchor, "exact_popover_anchor"),

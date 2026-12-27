@@ -248,7 +248,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             | E::Ended
             | E::MediaError
             | E::TimeUpdate
-            | E::DurationChange => native_kind(kind),
+            | E::DurationChange
+            | E::RateChange => native_kind(kind),
             #[cfg(any(not(exact_core_product), exact_video_picture))]
             E::PictureEnter | E::PictureLeave | E::PictureError => native_kind(kind),
             // A disabled search still owes the end even though its native header covers it.
@@ -928,7 +929,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             | NativeEvent::TimeUpdate
             | NativeEvent::Waiting
             | NativeEvent::Playing
-            | NativeEvent::DurationChange => {
+            | NativeEvent::DurationChange
+            | NativeEvent::RateChange => {
                 self.dispatch_media(target, event_kind, request, value, writes)
             }
             #[cfg(any(not(exact_core_product), exact_video_picture))]

@@ -155,13 +155,9 @@ fn a_swipe_that_cancels_at_its_knee_takes_the_press_there_and_decides_on_release
 #[test]
 fn a_swipe_that_catches_its_element_past_the_knee_takes_the_press_at_once() {
     let mut host = Host::new(&["swipe(both, commit=110, cancel-press=knee)"]);
-    observe_val(
-        &mut host.engine,
-        1,
-        Property::Translate,
-        Value::new(110., 0.),
-        0.,
-    );
+    // The first swipe leaves it at 110, 110 past the place it was given.
+    across(&mut host, &[0., 10., 100., 100.]);
+    host.engine.advance(100.).unwrap();
     assert_eq!(across(&mut host, &[0., 0.]), [(false, false); 2]);
     let taken = across(&mut host, &[0., -10., -110., -110.]);
     assert_eq!(

@@ -1,6 +1,6 @@
 //! Items drawn on the CPU by the exact area each covers of a pixel, in f64: what the
 //! shader approximates. Nothing here is shared with the shader or the atlas.
-use exact_canonical::{Glyph, Item, Outlined, Page, Picture, Shape};
+use exact_canonical::{Corners, Glyph, Item, Outlined, Page, Picture, Shape};
 use exact_canonical_text::rasterize;
 
 /// Rows a pixel is cut into. Across a row the area is exact.
@@ -20,7 +20,7 @@ fn inset(y: f64, [top, bottom]: [f64; 2], above: [f32; 2], below: [f32; 2]) -> f
     curve(top + f64::from(above[1]) - y, above).max(curve(y - bottom + f64::from(below[1]), below))
 }
 
-fn covered(shape: &Shape, moved: [f64; 2], x: u32, y: u32) -> f64 {
+pub fn covered(shape: &Shape, moved: [f64; 2], x: u32, y: u32) -> f64 {
     let [left, top, right, bottom] =
         std::array::from_fn(|i| f64::from(shape.edges[i]) + moved[i % 2]);
     let (rx, ry) = (shape.corners.x, shape.corners.y);
@@ -60,6 +60,12 @@ fn covered(shape: &Shape, moved: [f64; 2], x: u32, y: u32) -> f64 {
 /// How far, in device pixels, each scroller's content has moved right and down.
 pub type Scrolled<'a> = &'a dyn Fn(u32) -> [i32; 2];
 
+/// A clip where it is on the screen: a box, or one with rounded corners and how far it has moved.
+enum Cut {
+    Box([f64; 4]),
+    Rounded(Shape, [f64; 2]),
+}
+
 /// A page at a scroll position.
 pub struct Seen<'a> {
     pub page: &'a Page,
@@ -70,14 +76,20 @@ pub struct Seen<'a> {
 
 impl Seen<'_> {
     /// How far a group has moved, and every clip it is inside, where each is on the screen.
-    fn placed(&self, group: u32) -> ([f64; 2], Vec<[f64; 4]>) {
+    fn placed(&self, group: u32) -> ([f64; 2], Vec<Cut>) {
         let group = self.page.groups[group as usize];
         if group.node == 0 {
             return ([0.; 2], vec![]);
         }
         let ([x, y], mut clips) = self.placed(group.within as u32);
         let clip = group.clip.map(f64::from);
-        clips.push([clip[0] + x, clip[1] + y, clip[2] + x, clip[3] + y]);
+        clips.push(match group.corners == Corners::default() {
+            true => Cut::Box([clip[0] + x, clip[1] + y, clip[2] + x, clip[3] + y]),
+            false => {
+                let (edges, corners) = (group.clip, group.corners);
+                Cut::Rounded(Shape { edges, corners }, [x, y])
+            }
+        });
         let [right, down] = (self.scrolled)(group.node).map(f64::from);
         ([x + right, y + down], clips)
     }
@@ -202,10 +214,19 @@ impl Seen<'_> {
     }
 }
 
-/// The part of a pixel inside all of these boxes.
-fn inside(clips: &[[f64; 4]], x: u32, y: u32) -> f64 {
+/// The part of a pixel inside all of these clips. Each rounded one cuts what the others leave.
+fn inside(clips: &[Cut], x: u32, y: u32) -> f64 {
+    let rounded = clips.iter().map(|clip| match clip {
+        Cut::Box(_) => 1.,
+        Cut::Rounded(shape, moved) => covered(shape, *moved, x, y),
+    });
+    let rounded: f64 = rounded.product();
+    let boxes = clips.iter().filter_map(|clip| match clip {
+        Cut::Box(edges) => Some(edges),
+        Cut::Rounded(..) => None,
+    });
     let (x, y) = (f64::from(x), f64::from(y));
-    let [left, top, right, bottom] = clips.iter().fold([x, y, x + 1., y + 1.], |all, clip| {
+    let [left, top, right, bottom] = boxes.fold([x, y, x + 1., y + 1.], |all, clip| {
         std::array::from_fn(|i| {
             if i < 2 {
                 all[i].max(clip[i])
@@ -214,5 +235,5 @@ fn inside(clips: &[[f64; 4]], x: u32, y: u32) -> f64 {
             }
         })
     });
-    (right - left).max(0.) * (bottom - top).max(0.)
+    (right - left).max(0.) * (bottom - top).max(0.) * rounded
 }

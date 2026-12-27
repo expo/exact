@@ -335,9 +335,11 @@ pub fn boot_and_raise(sim: &HumanSimulator) -> Result<()> {
         if let Err(err) = simulator::simctl(&["boot", &sim.udid]) {
             reject_if!(!err.to_string().contains("current state: Booted") => err);
         }
-        let boot = || simulator::simctl(&["bootstatus", &sim.udid, "-b"]);
-        crate::stage("starting the Simulator", boot)?;
     }
+    // A device counts as booted while its first start still moves data.
+    let boot = || simulator::simctl(&["bootstatus", &sim.udid, "-b"]);
+    let stage = "starting the Simulator, which takes minutes the first time";
+    crate::stage(stage, boot)?;
     if std::env::var_os("EXACT_SHOW_SIMULATOR").as_deref() != Some(std::ffi::OsStr::new("0")) {
         let opened = Command::new("open")
             .args(["-a", "Simulator", "--args", "-CurrentDeviceUDID", &sim.udid])

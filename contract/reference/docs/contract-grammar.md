@@ -502,11 +502,11 @@ Exact 3 runtimes do not yet execute all of them:
 - **Native core evaluator (`engine/core-eval/` and `engine/core-plan/`):**
   `elementFromPoint`, `elementsFromPoint`, `querySelectorAll` and `sharedFiles` are not yet
   wired into the core evaluator. `rangeFrame` and `scrollMetrics` answer on iOS and macOS.
-  `frame`, `measure` and `langOf` answer on every host. On the web, Android and Linux,
-  `langOf` reads the nearest
+  `frame`, `measure` and `langOf` answer on every host. On the web, iOS, macOS, Android
+  and Linux, `langOf` reads the nearest
   [`lang`](../../../docs/site/pages/contract-grammar.md#the-language-of-a-text). `exact check`
-  refuses `lang` for iOS, macOS and Windows. Leave it out for those hosts, where `langOf`
-  then gives the page's language.
+  refuses `lang` for Windows and tvOS. Leave it out for those hosts, where `langOf` then
+  gives the page's language.
   `formatTime`, `formatDate`, `formatDateRange`, `formatDuration`, `formatNumber`, `formatDay`
   and `relativeTime` use the selected table on every host.
 - **Static web compiler (`web/`)** — For expressions that run in the browser,
@@ -528,10 +528,9 @@ preferred languages, in order. Android tries its display language first. For
 each language, Exact tries the full tag and then shorter prefixes, so someone who
 prefers `de-AT` and then `fr` reads a `de` table before an `fr` one. The first
 match ends the search, even when it is the base table. If no language matches,
-Exact uses the base table. Some apps do not read this list yet: terminal apps,
-iOS apps with a collection, macOS and Linux apps with an account collection, and
-Linux apps with `app.ts`, HTTP data, native modules or signed updates. Their
-texts and formats use the base table.
+Exact uses the base table. Some apps do not read this list yet: terminal apps
+and macOS apps with an account collection. Their texts and formats use the base
+table.
 
 In native apps and live standalone web pages, `setLocale("de-AT")` chooses the
 first available table among `de-AT`, `de` and the base table. In a native app

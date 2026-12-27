@@ -519,6 +519,7 @@ component Item:
         menu: true,
         fieldset: false,
         inert: Default::default(),
+        dialogs: false,
         replace: false,
         menu_ends: true,
         widgets: false,
