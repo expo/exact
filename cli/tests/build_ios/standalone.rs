@@ -298,6 +298,15 @@ fn a_module_that_runs_at_launch_needs_a_standalone_ios_link() {
 }
 
 #[test]
+fn sleep_probe_confirms_a_silent_access_request() {
+    let probe =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../apple/tool/tests/fixtures/sleep-probe");
+    let run = exact_cli::run(&["test", "--target", "ios"].map(String::from), &probe);
+    assert_eq!(run.exit_code, 0, "{:?}", run.findings);
+    assert_eq!(run.result["tests"].as_array().unwrap().len(), 1);
+}
+
+#[test]
 fn an_app_with_its_own_widget_bundle_needs_a_standalone_ios_link() {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apple/tool/tests/fixtures");
     let shelf = fixtures.join("widget-bundle");
