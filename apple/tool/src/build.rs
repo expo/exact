@@ -448,6 +448,7 @@ fn build_at(
         let enabled = |test: fn(&exact_plan::Plan) -> bool| reloadable || test(&plan);
         own.config.button_subtitles = enabled(exact_core_plan::button_subtitles);
         button_metrics::link_faces(&plan, reloadable, &mut sources);
+        sources.swift(own.config.canonical, "swift/Canonical");
         sources.swift(hooks.visual_effects, "swift/NativeAppearance");
         sources.swift(hooks.snap, "swift/Snap");
         sources.swift(hooks.snap, "swift/SnapRests");
@@ -628,6 +629,7 @@ fn build_at(
             || image_events.any();
         let shortcuts = selection::shortcuts(&plan);
         native_hints |= main_thread_host
+            || own.config.canonical
             || selection::uikit_native_hints(&plan, origin.is_none() || account)
             || markdown
             || reloadable
@@ -1444,6 +1446,12 @@ fn build_at(
             selected_inputs,
             app_worlds: &app_worlds,
             world_archive: world::prepare(app_dir, drawing, &out, target, keep_world)?,
+            canonical: own.canonical_archive(
+                &out,
+                options,
+                (&catalogue, target, piece),
+                &minimum_os,
+            )?,
             two_contacts: !contact_surfaces.is_empty(),
             delivery_json: delivery_json.as_deref(),
             auth: auth.as_deref(),

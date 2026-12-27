@@ -691,7 +691,8 @@ To keep the tapped point under the finger when zooming from 1× to 2.6×, add 1.
 | `tap(taps=1, slop=4, max-duration=0.35, gap=0.30)` | `dblclick`, with `taps` of 2 to 5 | An optional `TapEvent` |
 | `long-press(duration=0.4, slop=10, scroll=block)` | `longpress` | Nothing |
 | `pan(x\|y\|any, slop=4, cross-slop=…, pointers=1)` | `panrelease` | Horizontal and vertical velocity, then an optional [`PanEvent`](#tell-one-pan-from-another) |
-| `pinch(min-delta=0.05)`, `rotate(min-deg=5)` | None yet | |
+| `pinch(min-delta=0.05)` | `pinch`, `pinchrelease` on [the web and Android](#pinch-a-grid-or-a-map) | Scale, x, y |
+| `rotate(min-deg=5)` | None yet | |
 
 On iOS and the web, a `long-press` on a button, or on an element inside one, takes the hold: `longpress` runs and the button's `press` does not. A shorter touch still presses the button. On the web, a gesture inside a button does not run when the button has a `gesture` of its own, so put the `long-press` on the button.
 
@@ -703,7 +704,7 @@ To let the distance follow the width of the element, write it as a percentage: w
 
 Omit `commit` to return to the starting position. On iOS, macOS, Android and the web, the element follows your finger or the mouse. With reduced motion on, it jumps directly to its target on release or cancellation. Turning on reduced motion during a return finishes it immediately. The threshold stays the same. A 40-point swipe calls neither handler and a 90-point swipe calls one. Linux restores the starting position on release regardless of `commit`.
 
-On iOS, Android and the web, a released `pan(...)` returns the element to its `translate`. To leave it where the finger let go, add the `dx` and `dy` of the [`PanEvent`](#tell-one-pan-from-another) to that position in `panrelease`.
+On iOS, Android, Linux and the web, a released `pan(...)` returns the element to its `translate`. To leave it where the finger let go, add the `dx` and `dy` of the [`PanEvent`](#tell-one-pan-from-another) to that position in `panrelease`.
 
 A drag that starts on a button moves the element without pressing the button. The button can be inside the element or around it. On iOS and the web, a finger or mouse that moves less than 10 pixels can still press the button, and the release action also runs once the drag has begun (after 4 pixels, or the clause's `slop`). On iOS, a short flick that sends the element 10 points or more away does not press it, and a `swipe(...)` that does not commit does. On Android, a finger that moves past the system's touch slop presses nothing. On macOS, neither does a mouse that moves more than 4 pixels. On Linux, a drag or a swipe takes the press as soon as it begins.
 
@@ -769,7 +770,7 @@ The web runs gestures in a WebAssembly runtime, `motion.wasm`. A release can sup
 
 On iOS, gestures require a standalone app build. The shared Simulator host omits them. Android runs every clause with the system's touch slop. macOS runs a mouse drag with `swipe(...)` or `pan(...)` and calls `swipeleft`, `swiperight` or `panrelease`. It sends [`dblclick`](interactions.md#gestures-and-pointer-events) on the second click and needs no `gesture` for it. If the element has a `gesture`, such as a `swipe(...)`, add `tap(taps=2)` to it. macOS refuses a `dblclick` action that takes a `TapEvent`. To read where the click was, take a `MouseEvent` in `press`. Its `detail` is 2 on the second click.
 
-Linux accepts five literal shapes on a container, and refuses others with "Linux needs a supported literal gesture on each target": `photo-transform(...); tap(taps=2); simultaneous(0, 1)`, `long-press(...); pan; sequence(0, 1)`, a single `swipe(...)`, `height-drag(...)` with block scrolling, and `detents(translate, ..., scroll=handoff)`.
+Linux accepts six literal shapes on a container, and refuses others with "Linux needs a supported literal gesture on each target": `photo-transform(...); tap(taps=2); simultaneous(0, 1)`, `long-press(...); pan; sequence(0, 1)`, a single `swipe(...)`, `height-drag(...)` with block scrolling, `detents(translate, ..., scroll=handoff)`, and one `pan(x)` with one `pan(y)`, alone or beside one `photo-transform(...)`, one `pinch(...)` and one `tap(taps=2)`. In the last shape every clause keeps its default `scroll`, and a pan starts with one or two fingers.
 
 ### Tell one pan from another
 
@@ -805,7 +806,48 @@ simultaneous(0, 2); simultaneous(1, 2); simultaneous(2, 3); exclusive(3, 0); exc
 
 A one-finger drag then runs `panrelease` before `transformrelease`. A pinch runs only `transformrelease`, even if it ends at the original scale.
 
-A `PanEvent` needs a literal `gesture` and no `pan` handler on the element. Linux accepts it only with `long-press(...); pan; sequence(0, 1)`. On macOS a mouse drag reports the winning pan and its travel. Windows refuses the record.
+A `PanEvent` needs a literal `gesture` and no `pan` handler on the element. Linux accepts it with `long-press(...); pan; sequence(0, 1)` and with a `pan(x)` beside a `pan(y)`, as in both examples. On macOS a mouse drag reports the winning pan and its travel. Windows refuses the record.
+
+### Pinch a grid or a map
+
+On the web and Android, `gesture="pinch(...)"` with a `pinch` action lets two fingers change something that your app draws: the columns of a photo grid, or the scale of a map or a chart. `pinch` runs while the fingers move, at most once per frame. `pinchrelease` runs once at the end. In this grid, spreading the fingers makes the photos larger:
+
+```contract
+component App:
+  state columns = 3
+  state held = 3
+  action zooming(scale: number, x: number, y: number):
+    columns = min(6, max(1, round(held / scale)))
+  action settled(scale: number, x: number, y: number):
+    let count = min(6, max(1, round(held / scale)))
+    columns = count
+    held = count
+  action show(count: number):
+    columns = count
+    held = count
+  view:
+    column width="100%" height="100%":
+      row gap=8 padding=8:
+        button "Larger photos" press=show(columns - 1) disabled=(columns == 1)
+        button "Smaller photos" press=show(columns + 1) disabled=(columns == 6)
+      scroll flex=1 aria-label="Photos" gesture="pinch(min-delta=0.05)" pinch=zooming pinchrelease=settled:
+        row flex-wrap="wrap":
+          for n in [10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21] key=n:
+            image `https://picsum.photos/id/${n}/600` width=`${100 / columns}%` aspect-ratio="1" object-fit="cover" alt=`Photo ${n}`
+```
+
+- Both actions receive three numbers: the distance between the fingers relative to the start, and the `x` and `y` of the point halfway between them. A `scale` of 1 is no change and 2 is twice as far apart. `x` and `y` are viewport coordinates, like `clientX` and `clientY`.
+- The element stays as it is. Your action decides what the scale changes. Keep the value from before the pinch, as `held` does here, and apply `scale` to it.
+- If the system takes the fingers away, `pinchrelease` receives a scale of 1. The grid then returns to the columns it had.
+- `min-delta` is the share by which the distance must change first. At the default 0.05, fingers 200 pixels apart pinch once they are 210 or 190 apart. The first `pinch` includes that change.
+- One finger still scrolls the grid. On Android, a second finger ends that scroll and can pinch at once. In a browser, lift the first finger before you pinch.
+- **Mouse and keyboard:** these have no two fingers. Put buttons beside the grid that make the same change, as above, for everyone who cannot pinch.
+- **Trackpads:** in a browser, a pinch on a trackpad and Control with the wheel run the same actions. A wheel has no lift, so `pinchrelease` runs a quarter of a second after it stops. The page's own zoom stays off over the element.
+- On Android, a pinch inside a sheet whose `detents(...)` has `scroll=handoff` runs neither action if it starts on the sheet's `scroll`.
+
+To zoom a single photo, use [`-exact-max-zoom`](interactions.md#zoom-a-photo) instead. The `scroll` then zooms around the fingers and moves over the enlarged photo by itself, and a double tap works too.
+
+`exact check` refuses `pinch` and `pinchrelease` for iOS, macOS, Linux and Windows. Keep the buttons there.
 
 ## Drag handles
 
@@ -898,7 +940,7 @@ A pattern is `Version` 1.0 with at least one event. Event types are `HapticTrans
 | --- | --- | --- |
 | `lower-attr-value` | All | A `transition` names a layout property, has more than 8 entries or gives a spring a duration, or an `animation` uses a spring. |
 | `lower-gesture-spec` | All | A `gesture` string, or one of the strings it chooses from, does not parse. |
-| `lower-gesture-handler` | All | A gesture handler has no matching clause, such as `swiperight` on `swipe(left)`, or `pan=` sits beside `detents(...)`. |
+| `lower-gesture-handler` | All | A gesture handler has no matching clause, such as `swiperight` on `swipe(left)` or `pinch` without a `pinch(...)`, or `pan=` sits beside `detents(...)`. |
 | `web.static-required` | Web | An `animation-timeline` with a custom clock. A `dblclick`, `longpress`, `swipeleft`, `swiperight` or `detentrelease` handler without `gesture` on the same element. A `transformgeometry` handler without `transformDragFor` or with `gesture` on the handle. |
 | `style.animation_timeline` | macOS, Linux | `animation-timeline` with any value. |
 | `value.style.animation_timeline` | iOS, Android | `scroll()` on either host, `view()` on Android or a length or percentage inside `view()` on iOS. |
