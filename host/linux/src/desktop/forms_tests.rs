@@ -118,6 +118,8 @@ async fn hide_slider() {
     point(&hand, 5., &[]).await;
     hand.shows("Heard begin cancel from 20").await;
     hand.shows("Page 2, saved 2").await;
+    // The tests after this one share the display, and its buttons.
+    hand.run(&["mouseup", "1"]).await;
     hand.0.close();
 }
 

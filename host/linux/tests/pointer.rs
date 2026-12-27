@@ -907,14 +907,15 @@ fn seeded_click_after_scrolling_sideways() {
 #[cfg(feature = "slider")]
 #[test]
 fn a_painted_slider_marks_its_suggestions() {
-    let source = |max, list: &str, width, rtl| {
+    let source = |max: i32, list: &str, width, rtl| {
+        let goal = max - 10;
         let turn = if rtl { r#" direction="rtl""# } else { "" };
         format!(
             r##"component App:
-  state goal = 15
+  state goal = {goal}
   view:
     column width=320 height=60 background-color="#ffffff"{turn}:
-      input type="range" min=5 max={max} step=5 bind=goal testId="goal" width={width} height=40{list}
+      input type="range" min=5 max={max} step=5 bind=goal testId="goal" aria-label="Minutes" width={width} height=40{list}
       datalist id="goals":
         option "5"
         option "10" disabled=true
@@ -948,9 +949,10 @@ fn a_painted_slider_marks_its_suggestions() {
     let seen: Vec<_> = columns.into_iter().filter(thumb(100)).collect();
     assert_eq!(seen, [-1, 0, 49, 50, 199, 200]);
     // Two marks would be closer than 8 pixels, and a slider without `list` has none.
-    for source in [source(500, list, 224, false), source(25, "", 224, false)] {
-        let (columns, _) = marks(source);
-        assert!(columns.windows(2).all(|x| x[1] == x[0] + 1), "{columns:?}");
+    for (max, list, at) in [(500, list, 196), (25, "", 100)] {
+        let (columns, _) = marks(source(max, list, 224, false));
+        let seen: Vec<_> = columns.into_iter().filter(thumb(at)).collect();
+        assert_eq!(seen, [0; 0], "{max}");
     }
 }
 
