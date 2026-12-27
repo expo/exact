@@ -5,6 +5,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 private const val NOTES = "/rest/v1/notes"
+private const val STORAGE = "/storage/v1"
 private const val BUCKET = "photos"
 private const val PAGE = 100
 private const val SLOW_REPLY = 60_000
@@ -61,7 +62,7 @@ internal fun Supabase.uploadPhoto(tokens: Tokens, photo: File) {
     val body = Body(PHOTO_TYPES.getValue(photo.extension), photo.length()) { output ->
         photo.inputStream().use { it.copyTo(output) }
     }
-    val path = "/storage/v1/object/$BUCKET/${tokens.user}/${photo.name}"
+    val path = "$STORAGE/object/$BUCKET/${tokens.user}/${photo.name}"
     send("POST", path, tokens.access, body, mapOf("x-upsert" to "true"), SLOW_REPLY)
 }
 
@@ -72,14 +73,23 @@ internal fun Supabase.listPhotos(tokens: Tokens): List<String> {
         "offset" to 0,
         "sortBy" to members("column" to "created_at", "order" to "desc"),
     )
-    return JSONArray(sendJson("POST", "/storage/v1/object/list/$BUCKET", tokens.access, query))
+    return JSONArray(sendJson("POST", "$STORAGE/object/list/$BUCKET", tokens.access, query))
         .items { it.getString("name") }
         .filter { it.matches(PHOTO_NAME) }
 }
 
+/** The bucket is private, so an image needs a signed address. It ends with `expiresIn`, in seconds. */
+internal fun Supabase.photoUrl(tokens: Tokens, photo: String): String {
+    val path = "/object/sign/$BUCKET/${tokens.user}/${photoName(photo)}"
+    val reply = JSONObject(sendJson("POST", "$STORAGE$path", tokens.access, members("expiresIn" to 3600)))
+    val signed = reply.getString("signedURL")
+    check(signed.startsWith("$path?token="))
+    return origin + STORAGE + signed
+}
+
 internal fun Supabase.removePhoto(tokens: Tokens, photo: String): Boolean {
     val paths = members("prefixes" to JSONArray().put("${tokens.user}/${photoName(photo)}"))
-    return JSONArray(sendJson("DELETE", "/storage/v1/object/$BUCKET", tokens.access, paths)).length() == 1
+    return JSONArray(sendJson("DELETE", "$STORAGE/object/$BUCKET", tokens.access, paths)).length() == 1
 }
 
 private fun Supabase.call(name: String, access: String, arguments: JSONObject): String {

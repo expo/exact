@@ -24,6 +24,22 @@ impl Shared<'_> {
 pub(crate) type Measured = HashSet<(FragmentId, FragmentId)>;
 
 impl ColdObs {
+    /// The record of a child as wide as its content within `room`, with what that width took from
+    /// the content's widths: `sizes`, whose minimum need not be exact where it is not over `room`.
+    pub fn fitted(mut self, sizes: MinMaxSizes, room: LayoutUnit) -> Self {
+        self.max_content_only = sizes.max_content <= room;
+        self.allows = !self.max_content_only && sizes.min_content <= room;
+        self.intrinsic_sizes = Some(match sizes {
+            _ if self.allows => MinMaxSizes::fixed(room),
+            _ if self.max_content_only => MinMaxSizes {
+                min_content: LayoutUnit::ZERO,
+                ..sizes
+            },
+            _ => sizes,
+        });
+        self
+    }
+
     /// The space in which the parent measured the height of the child's content.
     pub fn content_space(&self, arena: &FragmentArena) -> ConstraintSpace {
         let mut space = arena.with_space(self.fragment, |_, space| *space);

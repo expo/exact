@@ -652,9 +652,8 @@ component App
             !shaper_kt.contains("object Tier2Shaper"),
             "Tier2Shaper must be a session-scoped class, not a process-wide singleton object (P12)"
         );
-        assert!(shaper_kt
-            .contains("class Tier2Shaper(private val fontRegistry: ExactFontRegistry? = null)"));
-        assert!(host_kt.contains("fun createShaper(): Any = Tier2Shaper(fontRegistry)"));
+        assert!(shaper_kt.contains("private val fontRegistry: ExactFontRegistry?"));
+        assert!(host_kt.contains("Tier2Shaper(fontRegistry, density)"));
         assert!(text_jni.contains("FN_CALL_OBJECT_METHOD_A"));
 
         // Fail-closed tail decoding in Scene.kt (ENTR) and Tier2Host.kt (EXGL).

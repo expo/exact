@@ -11,6 +11,7 @@ module:
   present choosePhoto() -> string
   async uploadPhoto(login: string, photo: string) -> boolean
   read listPhotos(login: string) -> string[]
+  read photoUrl(login: string, photo: string) -> string
   async removePhoto(login: string, photo: string) -> boolean
   async summarizeNotes(login: string) -> string
   async describePhoto(login: string, photo: string) -> string

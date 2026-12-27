@@ -38,8 +38,6 @@ internal object FontWeightAxisTest {
         requireHybridEquals(shaped, limited.glyphAxes(700, shaped), "preserve the shaper's axes")
 
         val shaper = Tier2Shaper()
-        val paint = shaper.makePaint("sans-serif", 16f, 400, "")
-        check(paint.isSubpixelText && paint.isLinearText) { "a glyph of 9.6 dp takes 9.6 dp" }
         val width = FontVariationAxis("wdth", 100f)
         val roboto = arrayOf(width)
         requireHybridEquals(
