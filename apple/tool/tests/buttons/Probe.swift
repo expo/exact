@@ -77,7 +77,81 @@ struct Probe {
     }
   }
 
+  static func checkTextSizes() async {
+    let window = UIWindow(frame: UIScreen.main.bounds)
+    window.isHidden = false
+    defer { window.isHidden = true }
+    let session = SessionView(frame: window.bounds)
+    window.addSubview(session)
+    let startup = Startup()
+    session.session = startup.raw
+    defer { session.session = nil }
+    let player = UIView()
+    let nested = UIView()
+    session.addSubview(player)
+    player.addSubview(nested)
+    let speed = UIButton(type: .system)
+    let article = UIButton(type: .system)
+    player.addSubview(speed)
+    session.addSubview(article)
+    let face = ButtonFace(style: 4, size: 3)
+    let xxxl = UIContentSizeCategory.extraExtraExtraLarge
+    for reader in [UIContentSizeCategory.large, xxxl, .accessibilityMedium] {
+      window.traitOverrides.preferredContentSizeCategory = reader
+      player.traitOverrides.preferredContentSizeCategory = min(reader, xxxl)
+      nested.traitOverrides.preferredContentSizeCategory = .large
+      window.updateTraitsIfNeeded()
+      let before = captures.value
+      if startup.measurement == nil {
+        try! ButtonEnvironment.install(session, startup.raw, false)
+      } else {
+        ButtonEnvironment.refresh(session)
+      }
+      let snapshot = startup.measurement!
+      let count = captures.value
+      func check(_ button: UIButton, _ key: UInt32) async {
+        window.updateTraitsIfNeeded()
+        button.updateTraitsIfNeeded()
+        var config = reference(face)
+        config.title = "1×"
+        button.configuration = config
+        let expected = button.sizeThatFits(CGSize(width: 4096, height: 4096))
+        button.bounds.size = expected
+        button.layoutIfNeeded()
+        let label = button.titleLabel!
+        let baseline = label.convert(CGPoint.zero, to: button).y + label.font.ascender
+        let answer = await snapshot.read(key)
+        let scale = window.traitCollection.displayScale
+        print("button", reader.rawValue, key, answer.width, answer.height, "UIKit", expected)
+        for (measured, actual) in [
+          (answer.width, expected.width), (answer.height, expected.height),
+          (answer.baseline, baseline),
+        ] {
+          precondition(
+            abs(CGFloat(measured) - actual) * scale <= 1.00001,
+            "wrong face at \(reader.rawValue), key \(key): \(answer) vs \(expected)")
+        }
+      }
+      await check(speed, xxxlKey)
+      await check(article, readerKey)
+      nested.addSubview(speed)
+      await check(speed, largeKey)
+      session.addSubview(speed)
+      await check(speed, readerKey)
+      player.addSubview(speed)
+      await check(speed, xxxlKey)
+      player.traitOverrides.remove(UITraitPreferredContentSizeCategory.self)
+      await check(speed, readerKey)
+      await check(article, readerKey)
+      ButtonEnvironment.refresh(session)
+      precondition(startup.measurement === snapshot)
+      precondition(captures.value == count)
+      precondition(count - before == Set([reader, min(reader, xxxl), .large]).count)
+    }
+  }
+
   static func main() async {
+    await checkTextSizes()
     let toggle = UIButton(type: .system)
     toggle.setTitle("Indicators automatic", for: .normal)
     var face = UIButton.Configuration.bordered()

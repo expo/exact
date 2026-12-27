@@ -79,7 +79,7 @@ pub use canvas::typecheck_caltrain_canvas_inputs;
 pub(crate) use world::manifest_range;
 pub use world::{check_worlds, link_swift_product, world_surface_selector};
 pub use world_target::build_target_world_archive_with_options;
-pub(crate) mod button_metrics;
+pub mod button_metrics;
 mod captured_inputs;
 pub use captured_inputs::{emit_installers, CapturedInputs, LinkSelection};
 #[cfg_attr(not(unix), path = "build/catalogue_remote.rs")]
@@ -904,13 +904,8 @@ fn build_at(
             sources.push(root().join("apple/worker/CoreTextMeasure.swift"));
         }
         if own.config.uikit.button_metrics {
-            button_metrics::emit(
-                &plan,
-                worker_engine,
-                &mut sources,
-                &mut header,
-                &mut registry,
-            );
+            let buttons = button_metrics::content(&plan);
+            buttons.emit(worker_engine, &mut sources, &mut header, &mut registry);
         }
         own.emit_wall_clock(session_archive, worker_engine, &mut header, &mut registry);
         let account_page = account && origin.as_ref().is_some_and(|o| o.archive.page);
