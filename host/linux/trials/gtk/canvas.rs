@@ -1315,7 +1315,7 @@ impl<P: Into<Motion> + 'static> Backend for Session<P> {
         Ok(None)
     }
     #[cfg(feature = "commands")]
-    fn pick_files(&mut self, target: Target, wire: &str) -> Result<bool, String> {
+    fn pick_files(&mut self, target: Target, wire: Option<&str>) -> Result<bool, String> {
         let delivered = self.engine.pick_files(target.node, wire)?;
         if delivered {
             self.settle()?;

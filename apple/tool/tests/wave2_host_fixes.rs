@@ -944,6 +944,7 @@ fn grouped_row_lines_follow_the_label_and_card_lifetime() {
     let source = [
         "swift/GroupedLines",
         "image-pipeline/GroupedSymbol",
+        "image-pipeline/SymbolVariant",
         "list-placement/GroupedTitle",
         "list-placement/ReadableLines",
     ]

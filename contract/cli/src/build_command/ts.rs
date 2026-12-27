@@ -1,5 +1,5 @@
 use super::{error, parent, Options};
-use contract::CompileError;
+use crate::CompileError;
 use exact_js_api::CompiledModule;
 use serde_json::{json, Value};
 use std::io::Write;
@@ -86,11 +86,11 @@ fn decode_hex(hex: &str) -> Result<Vec<u8>, String> {
 pub(super) fn build(
     options: &Options<'_>,
     plan: &exact_plan::Plan,
-    map: &contract::SourceMap,
+    map: &crate::SourceMap,
     module: &Path,
     types: &str,
 ) -> Result<BuiltTs, CompileError> {
-    let driver = contract::ts_driver()
+    let driver = crate::ts_driver()
         .map_err(|missing| error(&missing.id, missing.message, module.to_str()))?;
     let stateless_native = matches!(options.target, Some("ios" | "android" | "macos"))
         && options.map.is_none()
@@ -211,7 +211,7 @@ pub(super) fn publish_ts(
 ) -> Result<(), CompileError> {
     let dir = parent(output);
     let bytecode = dir.join(BYTECODE);
-    contract::publish_plan(
+    crate::publish_plan(
         output,
         plan,
         [

@@ -98,6 +98,8 @@ host_tool() (
         exec "$root/bin/android/$name" "$@"
     fi
     export EXACT_ROOT="$root"
+    # `exact` holds the code of these programs and runs it itself.
+    [ -z "${EXACT_ANDROID_TOOLS:-}" ] || exec "$EXACT_ANDROID_TOOLS" --android-tool "$name" "$@"
     exec "${CARGO_TARGET_DIR:-$root/target}/host-dev/$name" "$@"
 )
 out_dir=$storage
@@ -105,7 +107,7 @@ if [ -n "$out_apk" ]; then out_dir=$(dirname -- "$out_apk"); fi
 mkdir -p "$out_dir" "$storage"
 
 # Built alone, each tool would select other features of the crates they share and compile them again.
-[ "$installed" = 1 ] || compile_tools -p exact-android-tool -p contract -p exact-core-link
+[ "$installed${EXACT_ANDROID_TOOLS:-}" != 0 ] || compile_tools -p exact-android-tool -p contract -p exact-core-link
 
 # The package and numeric fields cannot contain colons. The label can.
 format=apk
@@ -568,6 +570,7 @@ for option in \
     "$has_toggles:--cfg exact_android_toggles --cfg exact_control_label" \
     "$has_slider:--cfg exact_android_slider --cfg exact_slider_text" \
     "$has_own_spinbutton:--cfg exact_own_spinbutton --cfg exact_slider_text" \
+    "$has_text_groups:--cfg exact_android_groups" \
     "$has_text_selection:--cfg exact_android_selection" \
     "$has_sizing_titles:--cfg exact_sizing_titles" \
     "$has_popover_anchor:--cfg exact_popover_anchor" \
@@ -819,7 +822,7 @@ else
     (
         # Each selection builds its own copy of a tool that runs once per build and writes one file.
         # Keep that copy small and quick to build. An exported kit ships it optimized.
-        export CARGO_TARGET_DIR="$link_dir" RUSTFLAGS="$link_cfg" CARGO_INCREMENTAL=0
+        export CARGO_TARGET_DIR="$link_dir" RUSTFLAGS="$link_cfg" CARGO_INCREMENTAL=0 EXACT_ANDROID_TOOLS=
         [ -n "$export_kit" ] || export CARGO_PROFILE_HOST_DEV_OPT_LEVEL=0
         compile_tools -p exact-core-link
         host_tool exact-core-link "$stage/assets/app.plan" "$stage/core-links.rs" $link_extra_flags
@@ -1009,6 +1012,7 @@ for f in "$host_dir"/*.kt; do
         TextDecorationStub.kt) [ "$has_text_decoration" = 0 ] || f="$host_dir/text/TextDecoration.kt" ;;
         ScrollClipStub.kt) [ "$has_scroll_clip" = 0 ] || f="$host_dir/scroll/ScrollClip.kt" ;;
         TextLanguageStub.kt) [ "$has_text_language" = 0 ] || f="$host_dir/text/TextLanguage.kt" ;;
+        TextGroupsStub.kt) [ "$has_text_groups" = 0 ] || f="$host_dir/text/TextGroups.kt" ;;
         TextSelectionStub.kt) [ "$has_text_selection" = 0 ] || f="$host_dir/text/TextSelection.kt" ;;
         ShapedSelectionStub.kt) [ "$has_text_selection$has_tier2" != 11 ] || f="$host_dir/text/ShapedSelection.kt" ;;
         WheelScrollStub.kt)

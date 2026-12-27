@@ -805,6 +805,10 @@ generation can release a live page.
 Detach before ending the sheet if the page survives. Clearing a
 measurement alone leaves the page in place.
 
+Select the native scene header for a route sheet. Attaching its page
+reads `ControllerMargins` even when the route has no detents. A router
+without sheets or other native hints can use the minimal header.
+
 Use the displayed document’s fit for route sheets and inspector columns.
 The viewport supplies the same value to page placement and fitted
 height. An embedded document can change fit independently of the
@@ -2033,6 +2037,8 @@ A burst of scripted reveals inside the quiet range reports the final offset once
 ### D4. Staged Vertical Slices (`W4`, Hardware-Measured Between Every Slice)
 
 When a selected local provider has the app’s `signin.apple` grant, or the app calls `@exact/passkeys` (LLP 1133.011 D4), refuse ad hoc and Developer ID signing before staging. Use `--unsigned` and sign externally with a matching Mac development or Mac App Store profile because the builder cannot embed profiles and [Developer ID cannot authorize Sign in with Apple](https://developer.apple.com/help/account/reference/supported-capabilities-macos/).
+
+A selected provider with `device.icloud-documents` also requires `--unsigned` and an external signer. Write the four entitlements of LLP 1172.008.003 using the named container or `iCloud.` followed by the Mac bundle ID. The build uses `app.id` unless `--bundle-id` overrides it. Request `Production` for a release and `Development` otherwise. The signer verifies and embeds the matching profile.
 
 Replace or retire the generated entitlements plist only when its contents match the recorded digest. Never follow a symlink at either path. The build must generate the entitlements required by the selected providers.
 

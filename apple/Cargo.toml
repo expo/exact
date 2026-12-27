@@ -74,6 +74,9 @@ exact-plan-observe = { path = "../plan/observe" }
 [target.'cfg(all(target_vendor = "apple", exact_widget_values))'.dependencies]
 exact-plan-observe = { path = "../plan/observe" }
 
+[target.'cfg(exact_activities)'.dependencies]
+exact-js-value = { path = "../js/value" }
+
 [target.'cfg(any(exact_app_http, exact_wall_clock, target_os = "macos", all(exact_host_appkit, exact_root_settings)))'.dependencies]
 libc = { version = "0.2", default-features = false }
 

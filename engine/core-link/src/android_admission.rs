@@ -275,14 +275,14 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         .filter_map(|id| drag(p, NodesId(id), true))
         .flat_map(|(target, _)| p.node(target).bindings.iter())
         .collect();
-    // That engine does not know the percentages of a translation.
+    // The handle's engine knows only the pixels of the photo's translation.
     let percents: BTreeSet<_> = p
         .nodes
         .iter()
         .filter(|node| {
             node.bindings.iter().any(|id| {
-                (gestured.contains(&id) || photos.contains(&id))
-                    && crate::style::moves_by_percent(p, id.0 as usize, &p.binding(id))
+                photos.contains(&id)
+                    && crate::style::moves_by_percent(p, id.0 as usize, &p.binding(id), false)
             })
         })
         .flat_map(|node| node.bindings.iter())
@@ -314,12 +314,14 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                     && match property {
                         Property::Translate => !pivots.contains(&id) && !percents.contains(&id),
                         Property::Rotate => !photos.contains(&id),
+                        Property::Scale => true,
                         _ => !gestured.contains(&id) && !photos.contains(&id),
                     }
             };
             let known = binding_closed_values(p, &b, |value| {
                 let rows = Transitions::parse(transition_text(&value)?).ok()?;
-                for property in [Property::Translate, Property::Opacity, Property::Rotate] {
+                use Property::{Opacity, Rotate, Scale, Translate};
+                for property in [Translate, Opacity, Rotate, Scale] {
                     if !plays(property) && rows.matching(property).is_some_and(|row| row.starts()) {
                         record(Gap::Transition(property), site);
                     }
@@ -342,7 +344,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 (
                     format!("host.android.transition.{name}"),
                     format!("Android cannot animate `{name}` with this `transition`."),
-                    format!("Remove `{name}` from the `transition`. Android animates `opacity`, `rotate`, `scale` and `translate` with a keyword, `cubic-bezier()` or `-exact-spring()` easing, except `opacity` on a box with a `gesture`, `opacity` and `rotate` on a photo that `transformDragFor` moves, and `translate` beside `transform-origin`. On such a box or photo, write the lengths of `translate` in px, not as a percentage."),
+                    format!("Remove `{name}` from the `transition`, or give every entry an easing that Android plays: a keyword such as `linear`, `cubic-bezier()` or `-exact-spring()`. One entry with another easing or property stops the whole list. Android animates `opacity`, `rotate`, `scale` and `translate`, except `opacity` on a box with a `gesture`, `opacity` and `rotate` on a photo that `transformDragFor` moves, and `translate` beside `transform-origin`. On such a photo, write the lengths of `translate` in px, not as a percentage."),
                 )
             }
             Gap::OpenAnimation => (

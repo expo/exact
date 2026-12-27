@@ -146,6 +146,14 @@ impl Session {
         {
             wire_flags |= crate::FLAG_SELECTABLE;
         }
+        #[cfg(all(exact_native, any(exact_android_groups, not(target_os = "android"))))]
+        if let Some((boundary, _)) = self.snapshot.row::<exact_scene::TextSelection>(id) {
+            wire_flags |= if boundary.enabled != 0 {
+                crate::FLAG_SELECTABLE
+            } else {
+                crate::FLAG_SELECTION_EXCLUDED
+            };
+        }
         let wire_kind = if n.kind == Kind::Video as u32 {
             super::KIND_VIDEO
         } else {
