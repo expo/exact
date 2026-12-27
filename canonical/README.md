@@ -8,8 +8,9 @@ and draws it at any scroll position, and keeps each glyph it has drawn in an atl
 the device and submits the frames. The renderer draws boxes, solid borders, rectangular clips,
 upright text and pictures, and refuses a page with anything else.
 
-The host decodes pictures into `Pictures`. `Renderer::wanted` names those near the screen, and the
-host gives the pixels of each, made by `RasterKey::resample` on any thread.
+The host says in `Pictures` which pictures it has and how large they are, and keeps the pictures
+itself. `Renderer::wanted` names those near the screen, and the host gives the pixels of each, made
+by `RasterKey::resample` on any thread.
 
 `text/` holds the font (Inter 4.1 with its `ss01` and `ss03` letters, SIL Open Font License), the
 shaper that layout measures with and the rasterizer. The engine publishes glyph lines only when it
@@ -41,6 +42,9 @@ After a change to `canonical.wgsl`, the Linux tests name the new digest for
 `checks/tests/vulkan.sha256`. If the picture was meant to change, draw the stored ones again with the
 software driver: run `EXACT_CANONICAL_WRITE=1` with the filter `every_device`, and look at the
 difference before you commit it.
+
+`checks/scroll/` holds two programs that scroll one list in a Mac window, drawn by this renderer and
+by AppKit, to compare what each costs.
 
 `text/tests/widths.tsv` holds a browser's widths. To measure them again, open `text/tests/widths.html`
 in Chrome with `--allow-file-access-from-files --font-render-hinting=none

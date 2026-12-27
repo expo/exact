@@ -952,6 +952,16 @@ pub fn fits_document(plan: &Plan, node: &NodesRow) -> bool {
     sizing == Some(DatasetKey::Present)
 }
 
+/// A data value may spell the reserved key. Only fall back to the string pool
+/// when the other bindings make the dataset opaque.
+pub fn field_graphemes(plan: &Plan, node: &NodesRow) -> bool {
+    const KEY: &str = "exact-maxlength-boundary";
+    match dataset_key::<false>(plan, node, KEY, Some("grapheme")) {
+        Some(key) => key == DatasetKey::Present,
+        None => plan.strings.iter().any(|s| s == KEY),
+    }
+}
+
 pub fn uses_paragraph_links(plan: &Plan, host: AdmissionHost) -> bool {
     plan.nodes.iter().enumerate().any(|(i, node)| {
         crate::selectable_text::<{ u32::MAX }>(plan, NodesId(i as u32), host)
@@ -1029,9 +1039,6 @@ pub fn percent_knees(plan: &Plan) -> bool {
         })
     })
 }
-
-/// The admission key of `cancel-press` in a gesture.
-pub const CANCEL_PRESS: &str = "prop.gesture.cancel-press";
 
 /// The admission key of `haptic` in a gesture.
 pub const SWIPE_HAPTIC: &str = "prop.gesture.haptic";

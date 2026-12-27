@@ -73,7 +73,8 @@ mod terminal;
 pub mod tier2;
 
 pub use development::{
-    appkit_development, development, dynamic_window, split_readers, DATA as DEVELOPMENT_SOURCES,
+    apple_development, apple_window, development, dynamic_window, split_readers,
+    DATA as DEVELOPMENT_SOURCES,
 };
 pub use fonts::*;
 pub use predicates::*;
@@ -582,6 +583,7 @@ fn link_product<const EMIT: bool>(
         if has("resource.exactTime")
             || has("resource.exactDelivery")
             || has("resource.exactActivities")
+            || has("resource.placedWidgets")
             || (!terminal_surface && has("resource.exactSurface"))
             || activity
         {
@@ -730,6 +732,7 @@ fn link_product<const EMIT: bool>(
                 && (plan_uses_element_scroll(p)
                     || leaves_app
                     || has("command.fastSeek")
+                    || has("command.captureScreenshot")
                     || has("command.motion")
                     || has("command.requestPictureInPicture")
                     || has("command.exitPictureInPicture"))

@@ -291,6 +291,25 @@ fn a_widget_is_checked_for_the_iphone_and_other_hosts_name_the_build_that_has_it
         let args: Vec<_> = cmd.split_whitespace().map(str::to_string).collect();
         crate::run(&args, app.path()).findings
     };
+    write(
+        "app.contract",
+        r#"type Placement = { family: string }
+type Placed = { readAt: number?, placements: Placement[] }
+component Gym:
+  resource placed = placedWidgets(kind="next") as shape Placed
+  view:
+    text "${placed.placements.length}"
+"#,
+    );
+    for host in ["android", "web", "macos", "linux", "windows"] {
+        let findings = run(&format!("check {host}"));
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.message.contains("`placedWidgets` is unavailable")),
+            "{host}: {findings:?}"
+        );
+    }
     let next = "derive next = [Entry(date=0, props=NextProps(set=set))]";
     source(next, "text set");
     let findings = run("check ios --strict");

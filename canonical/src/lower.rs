@@ -79,6 +79,8 @@ pub struct Group {
     /// The index of the group that the clip moves with.
     pub within: usize,
     pub clip: [f32; 4],
+    /// Whether the content moves in the clip.
+    pub scrolls: bool,
 }
 
 /// Everything a page draws, in paint order, in device pixels.
@@ -292,6 +294,7 @@ pub fn lower(
         node: 0,
         within: 0,
         clip: UNCLIPPED,
+        scrolls: false,
     }];
     let mut indices = std::collections::HashMap::new();
     for clipper in clippers {
@@ -302,6 +305,7 @@ pub fn lower(
             node: clipper.node,
             within,
             clip: [x, y, x + w, y + h].map(|edge| edge * scale),
+            scrolls: clipper.content.is_some(),
         });
     }
     let mut out = Vec::new();

@@ -1095,6 +1095,8 @@ fn build_at(
             sources.swift(own.config.field_length, "controls/FieldLength");
             let refuses = own.config.field_length || enabled(selection::field_refuses);
             sources.swift(refuses, "controls/FieldPaste");
+            sources.swift(refuses, "controls/FieldLimit");
+            sources.swift(own.config.field_graphemes, "controls/FieldGraphemes");
             captured_inputs::emit_field_entries(
                 &mut sources,
                 &mut header,

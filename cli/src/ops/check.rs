@@ -498,6 +498,7 @@ fn widgets(
         exact_apple_tool::selection::app_drawers_requested(plan, app_dir, false)
             .then_some("canvas drawers")
     };
+    contract::placed_widgets(manifest, plan, product.is_none())?;
     let valued = |kind: &str| product.is_none() && timelines.iter().any(|t| t.kind == kind);
     let missing = entries.iter().filter(|(kind, _)| !valued(kind));
     Ok(missing
@@ -1184,6 +1185,11 @@ fn check_report(
                     None,
                     files,
                 );
+            }
+            if !is_origin {
+                if let Err(refusal) = exact_android_tool::canvas_capture(&plan, app_dir) {
+                    refuse(refusal.message, Some(refusal.key.into()), None, [].into());
+                }
             }
             if let Some((key, message)) = android_url {
                 if is_origin || key != "command.openURL.reply" {

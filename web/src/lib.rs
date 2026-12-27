@@ -129,6 +129,7 @@ pub mod sdui;
 mod shapes;
 pub(crate) mod snapshot;
 mod static_pages;
+mod swipes;
 mod tab_keys;
 pub(crate) mod test_hooks;
 mod texts;
@@ -1311,6 +1312,8 @@ mod many_routes_tests;
 pub(crate) mod regressions_tests;
 #[cfg(test)]
 pub(crate) mod tests;
+#[cfg(test)]
+mod unbound_tests;
 
 #[cfg(test)]
 pub(crate) mod route_tests;

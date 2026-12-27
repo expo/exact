@@ -9,7 +9,7 @@ import java.nio.ByteBuffer
 internal const val SHORTCUTS = false
 
 typealias ShortcutActivity = AudioActivity
-internal typealias ShortcutOwner = ExitOwner
+internal typealias ShortcutOwner = KeyOwner
 
 internal fun SceneState.readShortcuts(node: SceneNode, buf: ByteBuffer) {}
 internal fun SceneState.forgetShortcuts(node: SceneNode) {}

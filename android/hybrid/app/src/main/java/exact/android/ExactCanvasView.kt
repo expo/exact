@@ -1010,7 +1010,7 @@ class ExactCanvasView(
         if (alphaSave >= 0) canvas.restoreToCount(alphaSave)
     }
 
-    private fun drawChildren(
+    internal fun drawChildren(
         canvas: Canvas,
         children: IntArray,
         canCache: Boolean,
@@ -1090,6 +1090,7 @@ class ExactCanvasView(
         if (action == MotionEvent.ACTION_DOWN) {
             if (LAYOUT_PANS) gestures.cancelLayoutPan()
             gestures.rememberTouchOrigin(event)
+            gestures.pressWaits = false
         }
         if (ExactPredictiveBack.ENABLED && predictiveBackTakes(event)) return true
         if (SWIPE_ROWS && action == MotionEvent.ACTION_UP && !dragging) swipes?.rowLift(event.x - downX, event.y - downY)
@@ -1102,6 +1103,10 @@ class ExactCanvasView(
         val pan = LAYOUT_PANS && gestures.hasActivePan
         val route = action != MotionEvent.ACTION_DOWN && !pan && gestures.hasGestures()
         val owner = if (route) gestures.handoffPointerId else -1
+        // The swipe moved the control with the finger and can put it back during the lift.
+        val lifted = if (action == MotionEvent.ACTION_UP && gestures.pressWaits) {
+            hitTest(gestures.touchX(event) / density, gestures.touchY(event) / density).pressableId
+        } else 0
         val decision = if (route) {
             gestures.onTouchEvent(event, SceneNode.EMPTY_INTS, activeScrollId)
         } else TouchDecision.PASS_THROUGH
@@ -1130,7 +1135,12 @@ class ExactCanvasView(
             if (LAYOUT_PANS) downHit?.discardPans()
             if (draggingScroll) cancelScroll()
             dragging = false
-            cancelActivePress()
+            if (!gestures.pressWaits) cancelActivePress()
+            else if (action == MotionEvent.ACTION_UP) {
+                // The place of the moved control decides instead of the slop.
+                if (lifted != downTargetId) cancelActivePress()
+                releasePress(event, index, x, y, Float.MAX_VALUE)
+            }
             lastX = x
             lastY = y
             if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) finishTouch()
@@ -1280,41 +1290,7 @@ class ExactCanvasView(
                 if (KEY_SURFACES && !dragging &&
                     !exceededTouchSlop(abs(x - downX), abs(y - downY), touchSlop.toFloat())
                 ) downHit?.let { focusKeys(it.keysId) }
-                val video = if (EXACT_VIDEO_CONTROLS_ENABLED) downHit?.videoTap else null
-                if (draggingScroll) {
-                    releaseScroll(owner, index)
-                } else if (shouldFirePressOnUp(
-                        dragging = dragging,
-                        downTargetId = downTargetId,
-                        downTargetGen = downTargetGen,
-                        scene = scene,
-                        downX = downX,
-                        downY = downY,
-                        upX = x,
-                        upY = y,
-                        touchSlopPx = touchSlop.toFloat(),
-                        videoTap = video,
-                    )
-                ) {
-                    if (video != null) {
-                        video.tap()
-                    } else {
-                        ripple.release()
-                        if (PRESS_FEEDBACK) press?.release()
-                        val atom = if (INLINE_ATOMS) downHit?.atom else null
-                        if (INLINE_ATOMS && atom != null) {
-                            pressAtom(downTargetId, atom, event.metaState)
-                        } else if (PRESS_DETAIL && event.isFromSource(InputDevice.SOURCE_CLASS_POINTER) && scene.recordsPress(downTargetId)) {
-                            val detail = rippleLayer.releaseCount(event, downTargetId, downTargetGen)
-                            val sample = gestures.pressSample(this, event, index, downTargetId, detail)
-                            onGestureCommit(downTargetRev, downTargetId, downTargetGen, ACTIVATE, sample)
-                        } else {
-                            onPress(downTargetRev, downTargetId, downTargetGen)
-                        }
-                    }
-                } else if (downTargetId != 0) {
-                    cancelActivePress()
-                }
+                if (draggingScroll) releaseScroll(owner, index) else releasePress(event, index, x, y, touchSlop.toFloat())
                 finishTouch()
                 return true
             }
@@ -1326,6 +1302,27 @@ class ExactCanvasView(
             }
         }
         return super.onTouchEvent(event)
+    }
+
+    private fun releasePress(event: MotionEvent, index: Int, x: Float, y: Float, slop: Float) {
+        val video = if (EXACT_VIDEO_CONTROLS_ENABLED) downHit?.videoTap else null
+        if (!shouldFirePressOnUp(dragging, downTargetId, downTargetGen, scene, downX, downY, x, y, slop, video)) {
+            if (downTargetId != 0) cancelActivePress()
+            return
+        }
+        if (video != null) return video.tap()
+        ripple.release()
+        if (PRESS_FEEDBACK) press?.release()
+        val atom = if (INLINE_ATOMS) downHit?.atom else null
+        if (INLINE_ATOMS && atom != null) {
+            pressAtom(downTargetId, atom, event.metaState)
+        } else if (PRESS_DETAIL && event.isFromSource(InputDevice.SOURCE_CLASS_POINTER) && scene.recordsPress(downTargetId)) {
+            val detail = rippleLayer.releaseCount(event, downTargetId, downTargetGen)
+            val sample = gestures.pressSample(this, event, index, downTargetId, detail)
+            onGestureCommit(downTargetRev, downTargetId, downTargetGen, ACTIVATE, sample)
+        } else {
+            onPress(downTargetRev, downTargetId, downTargetGen)
+        }
     }
 
     internal val draggingScroll get() = dragging && activeScrollId != 0 && activeScrollAxis != SCROLL_AXIS_NONE

@@ -1,7 +1,7 @@
 //! An `if` on `exactPage().platform` in a build for one host (LLP 1258.003 D4).
 
 use super::android::run_app;
-use super::{finding, finding_sites, run};
+use super::{finding, finding_sites, run, Files};
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 
@@ -621,36 +621,6 @@ Frame():
 }
 
 #[test]
-fn android_and_linux_say_what_a_drag_does_to_a_press_when_they_refuse_cancel_press() {
-    let source = r#"component App:
-  state result = ""
-  action show:
-    result = "Answer"
-  action grade:
-    result = "Good"
-  view:
-    column gesture="swipe(right, cancel-press=knee)" swiperight=grade:
-      button "Show" press=show
-      text result
-"#;
-    let files = [("app.contract", source.as_bytes())];
-    let key = "prop.gesture.cancel-press";
-    for host in ["ios", "macos"] {
-        let (out, _) = run(&format!("exact check {host}"), &files);
-        assert!(finding(&out, key).is_none(), "{host}");
-    }
-    for host in ["android", "linux"] {
-        let (out, _) = run(&format!("exact check {host}"), &files);
-        assert_eq!(finding_sites(&out, key), [("app.contract", 8)], "{host}");
-        let hint = finding(&out, key).unwrap().expected.as_deref().unwrap();
-        assert!(
-            hint.starts_with("Omit `cancel-press`.") && hint.contains("after a few pixels"),
-            "{host}: {hint}"
-        );
-    }
-}
-
-#[test]
 fn a_host_without_a_swipe_cue_refuses_haptic_and_says_what_it_does() {
     let source = |choice: &str| {
         format!(
@@ -750,5 +720,63 @@ fn a_native_host_names_a_grid_template_that_changes_and_what_to_write() {
             let out = run_app(command, &source);
             assert_eq!(out.exit_code, 0, "{command}: {:?}", out.findings);
         }
+    }
+}
+
+#[test]
+fn only_android_saves_a_picture_of_a_canvas() {
+    let source = r#"component App:
+  state shot = ""
+  action save:
+    captureScreenshot("ink", "app:/tmp/picture.png")
+  action saved(e: FrameCapture):
+    shot = e.path
+  view:
+    column:
+      canvas id="ink" capture=saved width=200 height=100
+      button "Save" press=save
+      text shot
+"#;
+    let check = |host: &str, grants: &str| {
+        let app = r#"{"app":{"id":"org.example.ink","name":"Ink"},"grants":[GRANTS]}"#;
+        let app = app.replace("GRANTS", grants);
+        let files: Files = &[
+            ("app.contract", source.as_bytes()),
+            ("app.json", app.as_bytes()),
+        ];
+        run(&format!("exact check {host}"), files).0
+    };
+    let granted = r#""fs.write app:/tmp""#;
+    let out = check("android", granted);
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    let out = check("android", "");
+    let key = "command.captureScreenshot";
+    assert_eq!(finding_sites(&out, key), [("app.contract", 4)]);
+    for (host, says) in [
+        (
+            "web",
+            "the web does not run captureScreenshot. Call `toBlob`",
+        ),
+        (
+            "ios",
+            "Keep `captureScreenshot` and `capture` in an entry for Android",
+        ),
+        (
+            "macos",
+            "Keep `captureScreenshot` and `capture` in an entry for Android",
+        ),
+        (
+            "linux",
+            "Keep `captureScreenshot` and `capture` in an entry for Android",
+        ),
+        (
+            "windows",
+            "Windows does not run the command `captureScreenshot`",
+        ),
+    ] {
+        let out = check(host, granted);
+        assert_eq!(out.exit_code, 1, "{host}");
+        let said = out.findings.iter().any(|f| f.message.contains(says));
+        assert!(said, "{host}: {:?}", out.findings);
     }
 }
