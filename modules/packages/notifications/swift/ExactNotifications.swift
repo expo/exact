@@ -290,7 +290,7 @@ public final class ExactNotificationsCenterRouter: NSObject, UNUserNotificationC
 {
   fileprivate let lock = NSLock()
   fileprivate var nextCall: UInt64 = 0
-  fileprivate var newest: [String: UInt64] = [:]
+  fileprivate var pending: [String: [UInt64]] = [:]
   fileprivate var posting: [String: [CheckedContinuation<Void, Never>]] = [:]
   private weak var prior: UNUserNotificationCenterDelegate?
   private var routes: [String: ExactNotificationsDelegateProxy] = [:]
@@ -300,6 +300,18 @@ public final class ExactNotificationsCenterRouter: NSObject, UNUserNotificationC
   private init(prior: UNUserNotificationCenterDelegate?) {
     self.prior = prior
     super.init()
+  }
+
+  /// Only an accepted change supersedes earlier calls. A later call can still fail
+  /// or lose its window while it waits for permission or its turn to post.
+  fileprivate func commit(_ call: UInt64, for id: String) -> Bool {
+    guard let index = pending[id]?.firstIndex(of: call) else { return false }
+    pending[id]?.removeFirst(index)
+    return true
+  }
+
+  func hasWaitingPost(for id: String) -> Bool {
+    lock.withLock { posting[id]?.isEmpty == false }
   }
 
   /// Joins the center's router, installing one that chains to the current delegate. The member
@@ -424,7 +436,8 @@ public final class ExactNotificationsSession: ExactNotificationsLocalSlice, @unc
 
   /// Joins the center's router before returning, so a notification response the center
   /// delivers as soon as the session exists, such as the tap that cold-launched the app,
-  /// reaches `onTap`.
+  /// reaches `onTap`. Even without a tap handler the session joins to coordinate reminders.
+  /// Call `destroy()` when the session ends so the last one restores the prior delegate.
   @MainActor
   public init(
     sessionId: UInt64,
@@ -439,13 +452,14 @@ public final class ExactNotificationsSession: ExactNotificationsLocalSlice, @unc
     self.allowedSchemes = Set(allowedSchemes.map { $0.lowercased() })
     self.allowedHosts = Set(allowedHosts.map { $0.lowercased() })
     self.center = center
-    let proxy = onTap.map {
-      ExactNotificationsDelegateProxy(
+    var proxy: ExactNotificationsDelegateProxy?
+    if let onTap {
+      proxy = ExactNotificationsDelegateProxy(
         sessionId: sessionId,
         generation: generation,
-        allowedSchemes: allowedSchemes,
-        allowedHosts: allowedHosts,
-        onTap: $0
+        allowedSchemes: self.allowedSchemes,
+        allowedHosts: self.allowedHosts,
+        onTap: onTap
       )
     }
     self.delegateProxy = proxy
@@ -467,15 +481,17 @@ public final class ExactNotificationsSession: ExactNotificationsLocalSlice, @unc
   /// across windows. Another window can supersede the withdrawal alone.
   private func claim(_ ids: Identifiers) -> UInt64 {
     router.nextCall &+= 1
-    router.newest[ids.added] = router.nextCall
-    router.newest[ids.replaced] = router.nextCall
+    router.pending[ids.added, default: []].append(router.nextCall)
+    router.pending[ids.replaced, default: []].append(router.nextCall)
     return router.nextCall
   }
 
   private func release(_ ids: Identifiers, _ call: UInt64) {
     lock.withLock {
-      if router.newest[ids.added] == call { router.newest[ids.added] = nil }
-      if router.newest[ids.replaced] == call { router.newest[ids.replaced] = nil }
+      for id in [ids.added, ids.replaced] {
+        router.pending[id]?.removeAll { $0 == call }
+        if router.pending[id]?.isEmpty == true { router.pending[id] = nil }
+      }
     }
   }
 
@@ -527,12 +543,12 @@ public final class ExactNotificationsSession: ExactNotificationsLocalSlice, @unc
     try await targetCenter.add(request)
     try lock.withLock {
       let owned = !destroyed || reminder.time != nil
-      guard owned, router.newest[ids.added] == call else {
+      guard owned, router.commit(call, for: ids.added) else {
         targetCenter.withdraw([ids.added])
         throw ModuleCallError.cancelled(requestId: context.requestId)
       }
       if reminder.time == nil { scheduledIdentifiers.insert(ids.added) }
-      if router.newest[ids.replaced] == call { targetCenter.withdraw([ids.replaced]) }
+      if router.commit(call, for: ids.replaced) { targetCenter.withdraw([ids.replaced]) }
     }
   }
 
@@ -541,7 +557,7 @@ public final class ExactNotificationsSession: ExactNotificationsLocalSlice, @unc
   private func beginPost(_ id: String, call: UInt64, context: CallContext) async throws {
     while true {
       let ready = try lock.withLock {
-        guard !destroyed, router.newest[id] == call else {
+        guard !destroyed, router.pending[id]?.contains(call) == true else {
           throw ModuleCallError.cancelled(requestId: context.requestId)
         }
         guard router.posting[id] == nil else { return false }
@@ -593,8 +609,8 @@ public final class ExactNotificationsSession: ExactNotificationsLocalSlice, @unc
       guard let center else { throw ModuleCallError.cancelled(requestId: context.requestId) }
       scheduledIdentifiers.remove(own)
       let app = exactAppReminder(id)
-      router.newest[own] = nil
-      router.newest[app] = nil
+      router.pending[own] = nil
+      router.pending[app] = nil
       center.withdraw([own, app])
     }
   }
