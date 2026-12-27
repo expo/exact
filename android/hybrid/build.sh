@@ -389,7 +389,7 @@ if [ "$all_features$profile$installed$has_tier2$world_game$export_kit" = 1host-d
     for feature in $plan_variables; do
         case $feature in
             # These add a permission, a service or a declaration to the manifest, or another activity.
-            has_background_playback | has_frame_tabs | has_media_artwork | has_share | has_tier2) ;;
+            has_background_playback | has_frame_tabs | has_media_artwork | has_share | has_tier2 | has_video_picture) ;;
             has_*) eval "$feature=1" ;;
         esac
     done
@@ -538,15 +538,18 @@ for option in \
     "$has_audio:--cfg exact_audio" \
     "$has_player_events:--cfg exact_audio_reports" \
     "$has_media_seek:--cfg exact_media_seek" \
+    "$has_video_picture:--cfg exact_video_picture" \
     "$has_motion_transaction:--cfg exact_motion_transaction" \
     "$has_audio_level:--cfg exact_audio_level" \
     "$has_field_commands:--cfg exact_field_commands" \
+    "$has_focus_pairs:--cfg exact_focus_pairs" \
     "$has_list_reveals:--cfg exact_list_reveals" \
     "$has_invokers:--cfg exact_invokers" \
     "$has_key_routes:--cfg exact_key_routes" \
     "$has_key_shortcuts:--cfg exact_android_shortcuts" \
     "$has_access_actions:--cfg exact_access_actions" \
     "$has_access_sets:--cfg exact_access_sets" \
+    "$has_button_value:--cfg exact_access_options" \
     "$has_keyboard_dismissal:--cfg exact_keyboard_dismissal" \
     "$has_scroll_drags:--cfg exact_scroll_drags" \
     "$has_tile_reorder:--cfg exact_tile_reorder" \
@@ -609,6 +612,7 @@ for option in \
     "$has_drag_timelines:android_drag_timelines" \
     "$has_layout_motion:layout_motion" \
     "$has_open_url:android_open_url" \
+    "$has_delivery:android_delivery" \
     "$has_orientationlock:orientationlock" \
     "$has_share:android_share" \
     "$has_shared_elements:shared_elements" \
@@ -723,12 +727,14 @@ for option in \
     "$has_clipboard:clipboard:Java_exact_android_ClipboardNative_*;" \
     "$has_clipboard_html:html:Java_exact_modules_exact_1clipboard_ExactClipboardSanitizer_sanitizeHtml; Java_exact_modules_exact_1clipboard_ExactClipboardSanitizer_plainText;" \
     "$has_root_settings:settings:Java_exact_android_SettingsNative_createApp;" \
+    "$has_delivery:delivery:Java_exact_android_ExactDelivery_bindRelease;" \
     "$has_orientationlock:orientation:Java_exact_android_orientation_OrientationNative_observe;" \
     "$has_wakelock:wake:Java_exact_android_power_WakeNative_takeDelta;" \
     "$has_event_streams:streams:Java_exact_android_StreamNative_*;" \
     "$has_wall_clock:wall-clock:Java_exact_android_WallClockNative_*;" \
     "$has_page:page:Java_exact_android_PageNative_set;" \
     "$has_player_events:player:Java_exact_android_PlayerNative_report;" \
+    "$has_video_picture:picture:Java_exact_android_PictureNative_unavailable;" \
     "$has_reduced_motion:motion:Java_exact_android_MotionNative_set;" \
     "$has_set_scheme:scheme:Java_exact_android_SchemeNative_take;" \
     "$has_composition:composition:Java_exact_android_CompositionNative_report;" \
@@ -937,7 +943,8 @@ if [ -n "$world_game" ]; then
         export CARGO_TARGET_DIR="$root/target/android/world-target-$pkg"
         export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$clang"
         export CC_aarch64_linux_android="$clang"
-        export RUSTFLAGS="--cfg exact_baked_shaders$world_cfgs -C link-arg=-Wl,-z,max-page-size=16384"
+        # `-z defs` refuses a direct call to a platform function newer than the app's minimum API.
+        export RUSTFLAGS="--cfg exact_baked_shaders$world_cfgs -C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,defs"
         run_locked_cdylib_build "$world_lock" "$stage/unstripped/libexact_surface.so" "" "" \
             cargo build --offline --manifest-path "$stage/world-table/Cargo.toml" \
             --release --target aarch64-linux-android \
@@ -972,6 +979,7 @@ for f in "$host_dir"/*.kt; do
     case "$base" in
         FieldCommandsStub.kt) [ "$has_field_commands" = 0 ] || f="$host_dir/fields/FieldCommands.kt" ;;
         DisclosureStub.kt) [ "$has_disclosures" = 0 ] || f="$host_dir/fields/Disclosure.kt" ;;
+        FocusPairsStub.kt) [ "$has_focus_pairs" = 0 ] || f="$host_dir/fields/FocusPairs.kt" ;;
         CompositionStub.kt) [ "$has_composition" = 0 ] || f="$host_dir/fields/Composition.kt" ;;
         CaretStub.kt) [ "$has_caret_color" = 0 ] || f="$host_dir/fields/Caret.kt" ;;
         WindowSchemeStub.kt) [ "$viewport_scheme" = 0 ] || f="$host_dir/scheme/WindowScheme.kt" ;;
@@ -1015,6 +1023,7 @@ for f in "$host_dir"/*.kt; do
         RouteZoomStub.kt) [ "$has_route_zoom" = 0 ] || f="$host_dir/motion/RouteZoom.kt" ;;
         SoundsStub.kt) [ "$has_sounds" = 0 ] || { set -- "$@" "$stage/SoundSession.kt" "$host_dir/sounds/SoundOutput.kt"; f="$host_dir/sounds/Sounds.kt"; } ;;
         AccessSetsStub.kt) [ "$has_access_sets" = 0 ] || f="$host_dir/controls/AccessSets.kt" ;;
+        ButtonValueStub.kt) [ "$has_button_value" = 0 ] || f="$host_dir/controls/ButtonValue.kt" ;;
         ElementActionsStub.kt) [ "$has_access_actions" = 0 ] || f="$host_dir/press/ElementActions.kt" ;;
         NodeViewsStub.kt) [ "$has_keyboard$has_frames" = 00 ] || f="$host_dir/order/NodeViews.kt" ;;
         LinkRoleStub.kt) [ "$has_link_role" = 0 ] || f="$host_dir/links/LinkRole.kt" ;;
@@ -1145,6 +1154,7 @@ for f in "$host_dir"/*.kt; do
         "$has_motion_transaction:motion/MotionTransaction.kt" \
         "$has_audio_level:audio/PlaybackLevel.kt" \
         "$has_video_alpha:video/VideoAlpha.kt" \
+        "$has_video_picture:video/VideoPicture.kt" \
         "$has_dialogs:ExactDialogHostStub.kt" \
         "$has_routes:ExactPredictiveBackStub.kt" \
         "$has_local_calls:ExactLocalCallsStub.kt" \
@@ -1185,6 +1195,9 @@ if [ "$has_video" = "1" ]; then
     else
         set -- "$@" "$host_dir/video/ExactVideoControlsStub.kt"
     fi
+fi
+if [ "$has_video_picture" = 1 ]; then
+    set -- "$@" "$host_dir/video/PictureInsets.kt"
 fi
 if [ "$has_audio" = "1" ]; then
     set -- "$@" "$host_dir/audio/ExactAudioHost.kt"
@@ -1304,7 +1317,7 @@ compile_host() {
     if [ "$has_native_views$has_local_calls" != "00" ]; then
         mkdir -p "$nv_stage/api/exact/android" "$nv_stage/api/META-INF"
         for cls in \
-            ExactActivityResult ExactOperationEntry ExactPromptSlot ExactModule ExactModuleEntry ExactModuleContext ExactTicket ExactFrameTick \
+            ExactActivityResult ExactPermissionDenied ExactOperationEntry ExactPromptSlot ExactModule ExactModuleEntry ExactModuleContext ExactTicket ExactFrameTick \
             ExactNativeEvents ExactNativeInstance ExactNativeFactory ExactNativeApiKt ExactPlaybackLevels; do
             for cf in "$stage/classes/exact/android/${cls}.class" "$stage/classes/exact/android/${cls}"'$'*.class; do
                 if [ -f "$cf" ]; then

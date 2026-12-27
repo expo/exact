@@ -15,6 +15,7 @@ read_plan_features() {
         has_border_patterns:--has-border-patterns \
         has_shadows:--has-box-shadows \
         has_bundle_version:--has-bundle-version \
+        has_button_value:--has-button-value \
         has_caret_color:--has-caret-color \
         has_catalogs:--has-catalogs \
         has_clipboard:--has-clipboard-writer= \
@@ -31,6 +32,7 @@ read_plan_features() {
         has_field_commands:--has-field-commands \
         has_field_decorations:--has-field-decorations \
         has_field_sizing:--has-field-sizing \
+        has_focus_pairs:--has-focus-pairs \
         has_font_typography:--has-font-typography \
         has_fonts:--has-fonts \
         has_frame_tabs:--has-frame-tabs \
@@ -109,6 +111,7 @@ read_plan_features() {
         has_video:--has-video \
         has_video_alpha:--has-video-alpha \
         has_video_controls:--has-video-controls \
+        has_video_picture:--has-video-picture \
         has_video_policy:--has-video-policy \
         has_wakelock:--has-wakelock \
         has_wall_clock:--has-wall-clock \

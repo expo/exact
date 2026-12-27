@@ -38,6 +38,7 @@ fn check_standalone(
     // A check that names no host pack also serves the store build of such an app.
     let linked = request.verb == "build" || arg("host-pack").is_some();
     let widgets = |m: &contract::Manifest| m.json["widgets"].get(0).is_some();
+    let bundle = |m: &contract::Manifest| m.json.pointer("/host/ios/widgetBundle").is_some();
     let flag = |name| request.flags.get(name) == Some(&true);
     let standalone = matches!(host, "ios" | "macos" | "preview")
         && arg("host-pack").is_none()
@@ -68,7 +69,8 @@ fn check_standalone(
                         && (m.json.get("auth").is_some()
                             || m.json.get("event_streams").is_some()
                             || m.runs_at_launch()
-                            || widgets(m)))))
+                            || widgets(m)
+                            || bundle(m)))))
     }) else {
         return Ok(None);
     };
@@ -89,6 +91,7 @@ fn check_standalone(
             ),
             ("share_target", manifest.json.get("share_target").is_some()),
             ("widgets", widgets(manifest)),
+            ("host.ios.widgetBundle", bundle(manifest)),
             (LAUNCH, manifest.runs_at_launch()),
         ]
         .into_iter();
@@ -807,6 +810,19 @@ fn check_report(
             }
         }
         findings.extend(settings.and_then(|m| widgets_elsewhere(host, m)));
+        if let Some(message) =
+            exact_macos::admit::unsaved(&plan).filter(|_| host == "macos" && !is_origin)
+        {
+            findings.push(Diagnostic::new(ids::CHECK_WARNING, message).actual("app.id"));
+        }
+        let blank = |m: &Value| {
+            let icon = exact_apple_stamp::icons::catalog(app_dir, m, false);
+            m["icons"].get(0).is_some() && icon.is_ok_and(|sets| sets.is_empty())
+        };
+        if host == "ios" && settings.is_some_and(blank) {
+            let message = "No PNG in `icons` of app.json has `\"sizes\": \"1024x1024\"`, so the app that `exact build ios` links whole has a blank icon. List an opaque PNG of 1024 × 1024 pixels with that size.";
+            findings.push(Diagnostic::new(ids::CHECK_WARNING, message).actual("icons"));
+        }
         let instead = match host {
             "web" | "android" => None,
             "ios" => Some("A world on iOS receives two fingers: name it in `apple.twoFingerWorlds` instead."),
@@ -1054,8 +1070,9 @@ fn check_report(
                 );
             }
             let pack = request.args.get("host-pack").is_some_and(Option::is_some);
-            let streams = (map.admitted_manifest())
-                .map_or(Ok(String::new()), |(m, _)| m.native_streams(&plan, !pack));
+            let streams = (map.admitted_manifest()).map_or(Ok(String::new()), |(m, _)| {
+                m.native_streams(&plan, !pack, false)
+            });
             let installed = std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some();
             let streams = streams.and_then(|rows| match rows.is_empty() || !installed {
                 true => Ok(()),

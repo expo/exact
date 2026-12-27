@@ -57,10 +57,12 @@ pub(super) fn bridges(
 ) -> Result<()> {
     let placement = lists::places(plan);
     let settings = plan.root_settings_required();
+    let delivery = dex.contains(super::delivery::APPLICATION);
     let wall_clock = exact_origin_state::time::reads_wall_clock(plan)
         || exact_core_plan::host_facts::reads_bundle_version(plan);
     let sounds = exact_core_plan::sounds_required(plan);
     let page = exact_core_plan::host_facts::reads_window_visibility(plan);
+    let picture = exact_core_plan::native_tables::drives_picture(plan);
     let players = exact_core_plan::native_tables::uses_player_events(plan);
     let scheme = exact_core_link::plan_uses_set_scheme(plan);
     let motion = exact_core_link::plan_uses_reduced_motion(plan);
@@ -78,6 +80,8 @@ pub(super) fn bridges(
         ("SliderStubKt", false, &[]),
         ("SpinbuttonKt", exact_core_plan::own_spinbutton(plan), &[]),
         ("SpinbuttonStubKt", false, &[]),
+        ("ButtonValueKt", exact_core_plan::button_value(plan), &[]),
+        ("ButtonValueStubKt", false, &[]),
         ("ExactPickerHost", needs_date_picker(plan), &[]),
         ("ExactPickerHostStubKt", false, &[]),
         ("TimePickerKt", needs_time_picker(plan), &[]),
@@ -98,6 +102,7 @@ pub(super) fn bridges(
         ("ExitMotionStubKt", false, &[]),
         ("PlacementNative", placement, &["scale", "answer", "scroll"]),
         ("SettingsNative", settings, &["createApp"]),
+        ("ExactDelivery", delivery, &["bindRelease"]),
         ("LocalCalls", calls, &["take", "complete", "sample"]),
         ("app.GeneratedLocalCalls", calls, &[]),
         (
@@ -114,6 +119,8 @@ pub(super) fn bridges(
         ("MotionTransactionStubKt", false, &[]),
         ("PlaybackLevelStubKt", false, &[]),
         ("VideoAlphaStubKt", false, &[]),
+        ("PictureNative", picture, &["unavailable"]),
+        ("VideoPictureStubKt", false, &[]),
         ("SchemeNative", scheme, &["take"]),
         ("AppSchemeStubKt", false, &[]),
         ("MotionNative", motion, &["set"]),

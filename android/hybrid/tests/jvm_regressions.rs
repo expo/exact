@@ -290,6 +290,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     gestures.push(root.join("android/hybrid/tests/jvm/PullRefreshTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/TileReorderTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/ExitMotionTest.java"));
+    gestures.push(root.join("android/hybrid/tests/jvm/SlidingPagesTest.java"));
     gestures
         .push(root.join("android/hybrid/tests/jvm/gesture_stubs/exact/android/ExitNative.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/ScrollClipTest.java"));
@@ -608,6 +609,7 @@ object PlainStubParityTest {
             .arg(format!("-Xfriend-paths={}", stub_classes.display()))
             .arg(&plain_test_src)
             .arg(root.join("android/hybrid/app/src/main/java/exact/android/scroll/ScrollDrags.kt"))
+            .arg(root.join("android/hybrid/app/src/main/java/exact/android/fields/FocusPairs.kt"))
             .arg("-d")
             .arg(&plain_test_classes),
         "kotlinc PlainStubParityTest against stub_classes",
@@ -616,6 +618,10 @@ object PlainStubParityTest {
     let drags = fs::read(plain_test_classes.join("exact/android/ScrollDrags.class")).unwrap();
     let placement = b"exact/android/PlacementStub";
     assert!(!drags.windows(placement.len()).any(|w| w == placement));
+    // Nor need an app that names the other element of a focus move take keys outside its fields.
+    let pairs = fs::read(plain_test_classes.join("exact/android/FocusPairs.class")).unwrap();
+    let keys = b"\0\x1eexact/android/KeySurfaceStubKt";
+    assert!(!pairs.windows(keys.len()).any(|w| w == keys));
     let android = stub_classes.join("exact/android");
     let compile_only = include_str!("../compile/compile-only.txt");
     // Keep the scan independent. Adding a class to the packaging list must
@@ -626,6 +632,7 @@ object PlainStubParityTest {
         "AtomsStubKt.class",
         "BorderPatternStubKt.class",
         "BoxShadowStubKt.class",
+        "ButtonValueStubKt.class",
         "CaretStubKt.class",
         "ChildOrderStubKt.class",
         "CompositionStubKt.class",
@@ -643,6 +650,7 @@ object PlainStubParityTest {
         "FieldCommandsStubKt.class",
         "FieldDecorationsStubKt.class",
         "FieldSchemeStubKt.class",
+        "FocusPairsStubKt.class",
         "HapticsStubKt.class",
         "HitSlopStubKt.class",
         "HoverLookStubKt.class",
@@ -745,6 +753,7 @@ object PlainStubParityTest {
                 "HitSlopStubKt",
                 "ElementActionsStubKt",
                 "AccessSetsStubKt",
+                "ButtonValueStubKt",
                 "SharedElementsStub",
                 "ExitMotionStub",
                 "NodeViewsStubKt",
@@ -773,6 +782,7 @@ object PlainStubParityTest {
                 // Only a class reference has the name's length before it.
                 "\0\u{19}exact/android/AtomsStubKt",
                 "\0\u{1e}exact/android/ScrollClipStubKt",
+                "\0\u{1e}exact/android/FocusPairsStubKt",
                 // An inlined call leaves its name inside a longer one.
                 "\0\u{b}takePalette",
                 "\0\u{b}bootSession",
@@ -810,6 +820,7 @@ object PlainStubParityTest {
             "SelectionOwner.class",
             "ScrollDrags.class",
             "SnapChanges.class",
+            "FocusPairs.class",
         ] {
             assert_eq!(host.join(class).exists(), selected, "{class}");
         }
@@ -864,6 +875,8 @@ object PlainStubParityTest {
             "MotionActivity.class",
             "WindowScheme.class",
             "ExactDocumentActivity.class",
+            "PictureActivity.class",
+            "PictureInsets.class",
         ] {
             assert_eq!(host.join(name).exists(), selected, "{name} in {classes:?}");
         }
@@ -915,8 +928,9 @@ object PlainStubParityTest {
         assert!(!activity.contains("HapticsStubKt."));
         assert_eq!(activity.contains("OpenUrlKt.drainActions:"), selected);
         assert!(!activity.contains("OpenUrlStubKt."));
-        let level = "extends exact.android.PlaybackLevelActivity";
-        assert_eq!(activity.contains(level), selected);
+        let picture = "extends exact.android.PictureActivity";
+        assert_eq!(activity.contains(picture), selected);
+        assert!(!activity.contains("VideoPictureStubKt."));
         assert_eq!(activity.contains("Method bindAudio"), selected);
         assert!(!activity.contains("ExactAudioHostStubKt."));
         assert!(!activity.contains("java.lang.Object audio;"));
@@ -935,9 +949,11 @@ object PlainStubParityTest {
                     .arg(host.join("HapticActivity.class"))
                     .arg(host.join("MotionActivity.class"))
                     .arg(host.join("OpenUrlKt.class"))
-                    .arg(host.join("PlaybackLevelActivity.class")),
+                    .arg(host.join("PlaybackLevelActivity.class"))
+                    .arg(host.join("PictureActivity.class")),
                 "javap action and motion bridges",
             );
+            assert!(bases.contains("PictureActivity extends exact.android.PlaybackLevelActivity"));
             assert!(bases.contains("PlaybackLevelActivity extends exact.android.ShortcutActivity"));
             assert!(bases.contains("ShortcutActivity extends exact.android.AudioActivity"));
             assert!(bases.contains("AudioActivity extends exact.android.HapticActivity"));
@@ -1274,6 +1290,7 @@ object PlainStubParityTest {
         .unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/PlaybackLevelStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/VideoAlphaStubKt.class")).unwrap();
+    fs::remove_file(stub_video_classes.join("exact/android/VideoPictureStubKt.class")).unwrap();
     let plain_video = run_checked(
         jdk.command("javap")
             .args(["-p", "-c"])
@@ -1281,6 +1298,7 @@ object PlainStubParityTest {
         "javap ExactVideoHost",
     );
     assert!(!plain_video.contains("VideoAlphaStubKt."));
+    assert!(!plain_video.contains("VideoPictureStubKt."));
     fs::remove_file(stub_video_classes.join("exact/android/TogglesStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/KeySurfaceStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/ShortcutsStubKt.class")).unwrap();

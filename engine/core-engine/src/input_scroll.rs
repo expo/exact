@@ -72,7 +72,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return None;
         }
         // An action can ask for the position in the middle of a gesture.
-        if self.reads_scroll_metrics() {
+        if self.reads_scroll_metrics() || session.moves_visible_rows(id) {
             return None;
         }
         if const { SELECT & WINDOWS != 0 } && session.window_position(id).is_some() {
@@ -352,8 +352,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             session.core().computed_style(id)
         };
+        // A list inside a shelf shows other rows as the shelf moves.
+        let moves = || {
+            let (session, id) = self.mounted_node(node)?;
+            (session.moves_visible_rows(id) && !self.holds_window(node))
+                .then(|| session.core().computed_style(id))?
+        };
         SELECT & exact_core_plan::SCROLL_ACTIONS != 0
             && listener().is_some_and(|s| s.horizontal_scroll())
+            || moves().is_some_and(|s| s.horizontal_scroll())
     }
 
     /// The action that hears a row's swipe actions open and close.
@@ -652,6 +659,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.view.numbers.remember_offsets(id, offset, reported);
         if previous != offset {
             self.view.forget_frames();
+            if session.moves_visible_rows(id) {
+                self.view.status.scrolled(session.core());
+            }
         }
         let observed = ScrollPosition {
             offset: reported,
@@ -795,6 +805,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             // A window can move within the mounted rows without a scene edit.
             self.view.forget_frames();
             let session = self.session.as_ref().unwrap();
+            session.forget_quiet_rows(id);
             self.view.status.scrolled(session.core());
             if let Some(kind) = frame.edge {
                 if matches!(target, WindowTarget::NativeClip) {
