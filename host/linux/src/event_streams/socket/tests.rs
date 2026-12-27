@@ -616,9 +616,8 @@ mod pinned {
 
 #[test]
 fn a_secure_connection_carries_both_directions_at_once() {
-    const CERTIFICATE: &[u8] =
-        include_bytes!("../../../../windows/app/tests/fixtures/pages/cert.der");
-    const KEY: &[u8] = include_bytes!("../../../../windows/app/tests/fixtures/pages/key.der");
+    const CERTIFICATE: &[u8] = include_bytes!("../../../tests/fixtures/tls/cert.der");
+    const KEY: &[u8] = include_bytes!("../../../tests/fixtures/tls/key.der");
     #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let builder = rustls::ServerConfig::builder_with_provider(provider.clone());
