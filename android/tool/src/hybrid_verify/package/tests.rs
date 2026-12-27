@@ -629,25 +629,25 @@ fn seeded_kotlin_omissions_match_the_plain_hybrid_builder() {
     let staged = Features::default().kotlin_sources(src, src).unwrap();
     assert!(staged.iter().all(|path| path.is_file()));
     let omitted = || compile_only_classes(src).collect::<HashSet<_>>();
+    // Read the shell's literal paths even on hosts without a shell. An
+    // additional removal must be noticed even if no fixture emits that class.
+    let (_, cleanup) = include_str!("../../../../hybrid/host-products.sh")
+        .split_once("omit_compile_only() (")
+        .unwrap();
+    let conditional: HashSet<_> = cleanup
+        .split_whitespace()
+        .filter_map(|word| word.strip_suffix(".class"))
+        .collect();
     let expected: HashSet<_> = common
         .lines()
         .map(|path| path.strip_suffix(".class").unwrap())
-        .chain([
-            "images/ImageSizesStubKt",
-            "images/ImageSizesStub",
-            "ExactFrameHostStubKt",
-            "ExactFrameHost",
-            "PlacementStubKt",
-            "PlacementStub",
-            "PlacementNative",
-            "SceneCommandsKt",
-            "ExactNativeViewHostStubKt",
-        ])
+        .chain(conditional.iter().copied())
         .collect();
     assert_eq!(omitted(), expected);
     #[cfg(unix)]
-    {
-        let classes = src.join("classes/exact/android");
+    for enabled in [false, true] {
+        let stage = tempfile::tempdir().unwrap();
+        let classes = stage.path().join("classes/exact/android");
         let keep = ["ExactActivity", "TextLanguageKt", "images/ImageSizes"];
         for name in expected.iter().copied().chain(keep) {
             let path = classes.join(format!("{name}.class"));
@@ -659,12 +659,13 @@ fn seeded_kotlin_omissions_match_the_plain_hybrid_builder() {
             .find(r#". "$root/android/hybrid/host-products.sh""#)
             .unwrap();
         let (host, _) = build[start..].split_once("\nif host_dex load;").unwrap();
+        let bit = u8::from(enabled);
         let probe = format!(
-            r#"root=$1 stage=$2
+            r#"root=$1 stage=$2 nv_stage=$2/modules
 world_game="" android_jar="" kotlin_stdlib=""
 has_frame_tabs=0 has_local_calls=0
-has_image_sizes=0 has_frames=0 has_placement=0
-has_field_commands=0 has_list_reveals=0 has_native_views=0
+has_image_sizes={bit} has_frames={bit} has_placement={bit}
+has_field_commands={bit} has_list_reveals={bit} has_native_views={bit}
 {host}
 compile_kotlin() {{ :; }}
 compile_host
@@ -674,15 +675,16 @@ unzip -q "$stage/app-classes.jar" -d "$stage/archive"
         let result = Command::new("/bin/sh")
             .args(["-eu", "-c", &probe, "sh"])
             .arg(crate::workspace().unwrap())
-            .arg(src)
+            .arg(stage.path())
             .status()
             .unwrap();
         assert!(result.success());
-        let classes = src.join("archive/exact/android");
-        for name in expected {
-            assert!(
-                !classes.join(format!("{name}.class")).try_exists().unwrap(),
-                "{name}"
+        let classes = stage.path().join("archive/exact/android");
+        for name in &expected {
+            assert_eq!(
+                classes.join(format!("{name}.class")).try_exists().unwrap(),
+                enabled && conditional.contains(name),
+                "{name}, features enabled = {enabled}"
             );
         }
         for name in keep {
