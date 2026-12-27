@@ -57,7 +57,7 @@ fn rooms(s: &CoreSession, root: SlotId) -> Vec<(String, [f32; 2])> {
         assert_eq!(row.room, *units, "{}", run.text);
         assert_eq!(run.room, units.map(points));
         let [before, after] = row.room;
-        let extended = row.extended(None, Default::default());
+        let extended = row.extended(None, &s.layout);
         let padding = extended.map_or([0; 4], |e| e.bounds.padding);
         assert_eq!(padding, [0, after, 0, before]);
     }
@@ -205,11 +205,7 @@ fn an_image_in_a_paragraph_has_its_width_in_front_of_a_word_joiner() {
     };
     assert_eq!(runs(&s).last().unwrap(), &("\u{2060}".into(), [12., 0.]));
     let row = s.layout.row(image).unwrap();
-    let padding = row
-        .extended(None, Default::default())
-        .unwrap()
-        .bounds
-        .padding;
+    let padding = row.extended(None, &s.layout).unwrap().bounds.padding;
     assert_eq!(padding, [10 * 64, 0, 12 * 64, 12 * 64]);
     // The paragraph measures again when the image changes.
     let wide = Some(StyleOperand::Value(V::Length(20 * 64)));
