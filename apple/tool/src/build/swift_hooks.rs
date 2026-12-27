@@ -659,6 +659,14 @@ impl SwiftHooks {
             let _ = writeln!(out, "typealias SnapScrollBase = {scroll}");
             scroll = "SnapScroll";
         }
+        if self.scroll
+            && self.owner.element_scroll
+            && (self.owner.resize_end || self.owner.reloadable)
+        {
+            let _ = writeln!(out, "typealias ResizeScrollBase = {scroll}");
+            out.push_str(include_str!("../../../reveal/ResizeScroll.swift"));
+            scroll = "ResizeScroll";
+        }
         let row_reveal = self.owner.smooth_row || self.owner.reloadable;
         let end_reveal =
             self.scroll && self.owner.element_scroll && (self.owner.smooth_end || row_reveal);

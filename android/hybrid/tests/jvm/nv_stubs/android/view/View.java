@@ -23,6 +23,8 @@ public class View {
     public static final int ACCESSIBILITY_LIVE_REGION_POLITE = 1;
     public static final int ACCESSIBILITY_LIVE_REGION_ASSERTIVE = 2;
 
+    public void setOnClickListener(OnClickListener listener) {}
+    public void setPadding(int left, int top, int right, int bottom) {}
     public interface OnClickListener {
         void onClick(View v);
     }

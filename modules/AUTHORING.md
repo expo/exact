@@ -1952,8 +1952,8 @@ size. Keep a larger file under `context.data_dir()` and pass its name. On iOS an
 operations use `bytes` needs a provider in Swift. Linux and Windows refuse such
 a module, because `app.ts` cannot call a module there.
 
-A provider in Rust can [send a stream](#send-a-stream-from-rust) on Android,
-Linux and Windows. On iOS and macOS, streams need Swift. Views, published values and
+A provider in Rust can [send a stream](#send-a-stream-from-rust) on iOS, macOS,
+Android, Linux and Windows. Views, published values and
 `present` operations need a provider in the host’s own folder on every host.
 
 The build needs [Rust](https://rustup.rs) and the target
@@ -2039,9 +2039,10 @@ version of the library or raise the app minimum and rebuild.
 
 ### Send a stream from Rust
 
-On Android, Linux and Windows, a provider in `rust/` can keep one connection
-open and send what arrives to the page. On iOS and macOS, write the stream in
-Swift. The check names a stream that a host refuses.
+On iOS, macOS, Android, Linux and Windows, a provider in `rust/` can keep one
+connection open and send what arrives to the page. Each subscription gets its
+own sender. When a screen leaves, use that sender’s `on_close` hook to cancel
+the subscription while other screens keep using the connection.
 
 Declare the stream in `modules/room/module.contract`, with what happens when
 messages arrive faster than the page takes them:
@@ -2055,7 +2056,7 @@ module:
 
 | Policy | When the page has not taken the values before |
 |---|---|
-| `lossless(32)` | `send` waits while 32 values wait. On Android one more can be on its way to the page. |
+| `lossless(32)` | `send` waits while 32 values wait. On iOS, macOS and Android one more can be on its way to the page. |
 | `loss-tolerant(32)` | The oldest of 32 waiting values gives way. |
 | `latest-value` | Only the newest value waits. The page takes one for each frame at most. |
 
@@ -4446,12 +4447,12 @@ closed](#read-new-health-samples-while-the-app-is-closed) on iOS, add
 `device.health-background`.
 
 A Swift provider that uses
-[CloudKit](https://developer.apple.com/documentation/cloudkit) on iOS declares
+[CloudKit](https://developer.apple.com/documentation/cloudkit) on iOS or macOS declares
 `requires device.cloudkit`, and the app adds `"device.cloudkit"` to `grants`.
 This needs no purpose text. The builder requests the CloudKit
 [service](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.icloud-services)
-and one container. Its name is `iCloud.` and the iOS bundle ID, which is
-`app.id` unless `host.ios.bundleId` names another. For another container, name
+and one container. Its name is `iCloud.` and the bundle ID. This defaults to
+`app.id`. Override it with `host.ios.bundleId` on iOS or `--bundle-id` on macOS. For another container, name
 it in the app's grant:
 
 ```json
@@ -4466,9 +4467,11 @@ An app has one CloudKit container. The
 is `Production` in a distribution signature and `Development` in any other.
 Deploy the schema to production in the CloudKit Console before you ship.
 Turn on iCloud for the App ID, assign it the container and
-regenerate the provisioning profile. Signing refuses a profile that does not
-allow the service, the container and the environment. The grant adds no push
-notifications. No other host accepts it: there, select
+regenerate the provisioning profile. On iOS, signing refuses a profile that
+does not allow the service, the container and the environment. On macOS, run
+`exact build macos --unsigned` and sign externally with a matching embedded
+profile. Add `--release` for `Production`. The grant adds no push
+notifications. On other hosts, select
 a module without the grant, which can reach the container through
 [CloudKit Web Services](https://developer.apple.com/library/archive/documentation/DataManagement/Conceptual/CloudKitWebServicesReference/).
 A new container requires a new native release.
@@ -4509,7 +4512,7 @@ On the Mac, a build compares the key with the container of its own bundle ID, an
 satisfy both when you pass `--bundle-id`.
 
 The app is signed for the `CloudDocuments` service, the container and its
-environment. On iOS the environment follows the signature. An iOS app can use both
+environment. On iOS the environment follows the signature. Both platforms accept both
 grants, with the same container or with two. To see what the build requests, run
 `exact build ios --plan --json` and read `entitlements`. Before you sign, turn
 on iCloud for the App ID, assign it the container and regenerate the

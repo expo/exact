@@ -314,7 +314,7 @@ fn frame_sizing_names_the_targets_that_take_it() {
     assert_eq!(web.exit_code, 0, "{:?}", web.findings);
     for host in ["macos", "ios", "android", "linux", "windows"] {
         let (out, _) = run(&format!("exact check {host}"), files);
-        assert_eq!(out.exit_code, 1, "{host}");
+        assert_eq!(out.exit_code, i32::from(host != "android"), "{host}");
         let mut lines = Vec::new();
         for error in &out.findings {
             if error.message.contains("`frame-sizing`") {
@@ -331,11 +331,36 @@ fn frame_sizing_names_the_targets_that_take_it() {
         }
         let refused: &[usize] = if host == "android" { &[] } else { &[7, 8] };
         assert_eq!(lines, refused, "{host} {:?}", out.findings);
-        assert!(out
-            .findings
-            .iter()
-            .any(|e| e.message.contains("::backdrop")));
+        let backdrop = |e: &exact_diag::Diagnostic| e.message.contains("::backdrop");
+        let paints = matches!(host, "android" | "linux");
+        assert_eq!(out.findings.iter().any(backdrop), !paints, "{host}");
         assert!(finding(&out, "[mouse-detail-target]").is_none());
+    }
+}
+
+#[test]
+fn check_says_what_linux_leaves_out_of_a_backdrop() {
+    let source = r#"component App:
+  view:
+    dialog aria-label="Message":
+      ::backdrop:
+        background-color="light-dark(#00000066, #00000099)"
+        backdrop-filter="blur(8px)"
+      text "Sent"
+"#;
+    let files: Files = &[
+        ("app.contract", source.as_bytes()),
+        (
+            "app.json",
+            br#"{"app":{"id":"org.example.reader","name":"Reader"}}"#,
+        ),
+    ];
+    for (host, line) in [("linux", Some(6)), ("android", None)] {
+        let (out, _) = run(&format!("exact check {host}"), files);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+        let note = |f: &&exact_diag::Diagnostic| f.message.contains("::backdrop");
+        let note = out.findings.iter().find(note);
+        assert_eq!(note.map(|f| f.range.as_ref().unwrap().line), line, "{host}");
     }
 }
 
