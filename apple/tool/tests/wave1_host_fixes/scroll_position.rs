@@ -32,8 +32,10 @@ fn check_reveals(row: &str, probe: &str, passed: &str) {
         ..viewport.find("  class ViewportScroll:").unwrap()];
     let base = if row.is_empty() { "End" } else { "Row" };
     let links = format!(
-        "typealias EndRevealScrollBase = UIScrollView\n\
+        "typealias ResizeScrollBase = UIScrollView\n{}\n\
+         typealias EndRevealScrollBase = ResizeScroll\n\
          typealias ReportingScrollBase = {base}RevealScroll\n{}",
+        include_str!("../../../reveal/ResizeScroll.swift"),
         include_str!("../../../reveal/EndReveal.swift"),
     );
     check_simulator_sources(

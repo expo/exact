@@ -63,16 +63,20 @@ extension SessionView {
   // beyond the edge lands at once.
   private func joinResize(_ scroll: UIScrollView, from: CGPoint, end: Bool) {
     let layer = scroll.layer
-    let pending = EndResize.take(scroll)
     let resize = layer.animationKeys()?.lazy
       .compactMap { layer.animation(forKey: $0) as? CABasicAnimation }
       .last { $0.keyPath == "bounds.size" && $0.isAdditive && $0.fromValue as? CGSize != .zero }
     guard let edge = resize?.fromValue as? CGSize, let shown = layer.presentation()?.bounds.size,
       let travel = resize?.copy() as? CABasicAnimation
     else {
-      if end { pending?.join(scroll, from: from, owner: self) }
+      if end {
+        joinEndResize(scroll, from: from, owner: self)
+      } else {
+        clearEndResize(scroll)
+      }
       return
     }
+    clearEndResize(scroll)
     let key = revealTravel
     let earlier = (layer.animation(forKey: key) as? CABasicAnimation)?.fromValue as? CGPoint
     // The copy is as far along as the resize, so its start is the distance over the part of the
@@ -184,9 +188,9 @@ extension SessionView {
   }
 }
 
-private let revealTravel = "exact-reveal"
+let revealTravel = "exact-reveal"
 
-@MainActor private func showRevealTravel(
+@MainActor func showRevealTravel(
   _ scroll: UIScrollView, _ travel: CABasicAnimation, from start: CGPoint, owner: UIView?
 ) {
   travel.keyPath = "bounds.origin"
@@ -199,75 +203,16 @@ private let revealTravel = "exact-reveal"
   if scroll.delegate == nil { scroll.delegate = owner as? any UIScrollViewDelegate }
 }
 
-// UIKit clamps a growing port in the frame setter. A shrinking port can stay at its old
-// offset until the app answers the resize. Only that second case needs a pending distance.
-@MainActor private final class EndResize {
-  private static let key = unsafeBitCast(EndResize.self, to: UnsafeRawPointer.self)
-  private static let duration = 0.25
-  private let expires = CACurrentMediaTime() + duration
-  private let distance: CGFloat
+private func clearEndResize(_: some UIScrollView) {}
+private func joinEndResize(_: some UIScrollView, from: CGPoint, owner: SessionView) {}
 
-  init(_ scroll: UIScrollView, distance: CGFloat) {
-    self.distance = distance
-    objc_setAssociatedObject(scroll, Self.key, self, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-  }
-
-  @discardableResult static func take(_ scroll: UIScrollView) -> EndResize? {
-    guard let pending = objc_getAssociatedObject(scroll, key) as? EndResize else { return nil }
-    objc_setAssociatedObject(scroll, key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-    return pending
-  }
-
-  func join(_ scroll: UIScrollView, from: CGPoint, owner: SessionView) {
-    let delta = scroll.contentOffset.y - from.y
-    guard CACurrentMediaTime() < expires, delta > 0, delta <= distance + 1,
-      !scroll.isTracking, !scroll.isDragging, !scroll.isDecelerating,
-      !UIAccessibility.isReduceMotionEnabled
-    else { return }
-    Self.ease(scroll, from: from, owner: owner)
-  }
-
-  static func ease(_ scroll: UIScrollView, from: CGPoint, owner: SessionView?) {
-    let layer = scroll.layer
-    let to = scroll.contentOffset
-    guard from.x == to.x, from.y != to.y else { return }
-    let shown =
-      layer.animation(forKey: revealTravel) == nil
-      ? from.y : layer.presentation()?.bounds.origin.y ?? from.y
-    let travel = CABasicAnimation()
-    travel.isAdditive = true
-    travel.duration = duration
-    travel.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-    showRevealTravel(scroll, travel, from: CGPoint(x: 0, y: shown - to.y), owner: owner)
-  }
-}
-
-@MainActor func prepareEndResize(
-  _ scroll: UIScrollView, _ frame: CGRect, _ stationary: @autoclosure () -> Bool
-) -> ((SessionView?) -> Void)? {
-  let old = scroll.frame
-  guard old.size != frame.size else { return nil }
-  EndResize.take(scroll)
-  guard old.width == frame.width, old.minY == frame.minY, scroll.window != nil,
-    !scroll.isHidden, stationary(), UIView.inheritedAnimationDuration == 0,
-    !UIAccessibility.isReduceMotionEnabled
-  else { return nil }
-  let from = scroll.contentOffset
-  let inset = scroll.adjustedContentInset
-  let end = scroll.contentSize.height + inset.bottom - scroll.bounds.height
-  guard end > -inset.top, abs(from.y - end) <= 1 else { return nil }
-  return { owner in
-    if old.height > frame.height && scroll.contentOffset == from {
-      _ = EndResize(scroll, distance: old.height - frame.height)
-    } else {
-      EndResize.ease(scroll, from: from, owner: owner)
-    }
-  }
+@MainActor private func placeReveal(_ scroll: some UIScrollView, _ offset: CGPoint) {
+  scroll.contentOffset = offset
 }
 
 /// Ends the travel of a reveal with the content where the screen shows it.
 @MainActor func endRevealTravel(_ scroll: UIScrollView) {
-  EndResize.take(scroll)
+  clearEndResize(scroll)
   let layer = scroll.layer
   guard layer.animation(forKey: revealTravel) != nil else { return }
   let shown = layer.presentation()?.bounds.origin
@@ -278,9 +223,10 @@ private let revealTravel = "exact-reveal"
   let port = scroll.bounds.size
   // The caller can run inside an animation of UIKit's.
   UIView.performWithoutAnimation {
-    scroll.contentOffset = CGPoint(
+    let offset = CGPoint(
       x: max(-inset.left, min(shown.x, size.width + inset.right - port.width)),
       y: max(-inset.top, min(shown.y, size.height + inset.bottom - port.height)))
+    placeReveal(scroll, offset)
   }
 }
 

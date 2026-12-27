@@ -9,6 +9,7 @@ private final class Page: UIScrollView {
 
 @main struct GrowingEnd {
   @MainActor static func main() {
+    UserDefaults.standard.removeObject(forKey: "still")
     let host = SessionView()
     let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 200, height: 300))
     let scroll = Transcript(frame: window.bounds)
@@ -31,12 +32,6 @@ private final class Page: UIScrollView {
       precondition((0...8.001).contains(step), "jumped by \(step)")
     }
     grow(280)
-    if UIAccessibility.isReduceMotionEnabled {
-      grow(315)
-      precondition(scroll.contentOffset.y == 25 && !endRevealActive(scroll))
-      print("growing end passed")
-      return
-    }
     checkResize()
     for line in 1...100 {
       grow(280 + CGFloat(line) * 20)
@@ -181,12 +176,8 @@ private final class Page: UIScrollView {
     let clock = FoldClock(window.layer)
     defer { clock.resume() }
 
-    func resize(_ height: CGFloat) {
-      var frame = scroll.frame
-      frame.size.height = height
-      let follow = prepareEndResize(scroll, frame, scroll.canRestoreReader)
-      scroll.frame = frame
-      follow?(host)
+    func resize(_ height: CGFloat, width: CGFloat = 200, top: CGFloat = 0) {
+      scroll.frame = CGRect(x: 0, y: top, width: width, height: height)
       host.revealElement([(18, 2)])
       precondition(scroll.contentOffset.y == 900 - height, "the model must reach the end at once")
     }
@@ -208,10 +199,54 @@ private final class Page: UIScrollView {
     resize(300)
     travel(from: 678, to: 600)
 
-    scroll.coasting = true
+    func checkStill(_ reason: String) {
+      clock.step()
+      precondition(
+        scroll.layer.presentation()!.bounds.origin.y == scroll.contentOffset.y, reason)
+    }
+
+    resize(222, width: 210)
+    checkStill("eased a width change")
+    resize(300)
+    checkStill("eased a width change")
+    resize(222, top: 78)
+    checkStill("eased a moving top edge")
+    resize(300)
+    checkStill("eased the return of the top edge")
+    scroll.holding = true
+    resize(222)
+    checkStill("eased under a finger")
+    scroll.holding = false
+    UserDefaults.standard.set(true, forKey: "still")
+    resize(300)
+    checkStill("ignored Reduce Motion")
+    UserDefaults.standard.removeObject(forKey: "still")
+
+    for recycle in [true, false] {
+      func reset() {
+        if recycle { host.resetRecycledScroll(1, scroll) } else { discardRevealTravel(scroll) }
+      }
+      scroll.frame.size.height = 222
+      reset()
+      scroll.contentOffset.y = 600
+      host.revealElement([(18, 2)])
+      checkStill("kept a pending resize")
+      resize(300)
+      reset()
+      checkStill("kept a running resize")
+      scroll.contentOffset.y = 600
+    }
+
     resize(222)
     clock.step()
-    precondition(scroll.layer.presentation()!.bounds.origin.y == 678, "eased during a fling")
+    let touched = scroll.layer.presentation()!.bounds.origin.y
+    host.scrollViewWillBeginDragging(scroll)
+    precondition(abs(scroll.contentOffset.y - touched) < 0.5, "drag lost the displayed offset")
+    scroll.contentOffset.y = 600
+    scroll.frame.size.height = 300
+    scroll.coasting = true
+    resize(222)
+    checkStill("eased during a fling")
     scroll.coasting = false
 
     // Send empties the field before the new row arrives.
@@ -222,9 +257,16 @@ private final class Page: UIScrollView {
     scroll.contentSize.height += 100
     host.snapshot?.height = 1000
     host.revealElement([(46, 2)])
+    precondition(endRevealActive(scroll) && scroll.animatedTarget == nil, "UIKit took over Send")
     precondition(abs(scroll.contentOffset.y - drawn) < 0.5, "lost the displayed offset")
     scroll.advanceEndReveal(by: 1.0 / 60)
-    precondition(scroll.contentOffset.y > drawn, "the new row did not move up")
+    precondition(scroll.contentOffset.y > drawn + 1, "the new row did not move up")
     scroll.cancelEndReveal()
+    UserDefaults.standard.set(true, forKey: "still")
+    scroll.contentSize.height += 20
+    host.snapshot?.height = 1020
+    host.revealElement([(46, 2)])
+    precondition(scroll.contentOffset.y == 720 && !endRevealActive(scroll))
+    UserDefaults.standard.removeObject(forKey: "still")
   }
 }
