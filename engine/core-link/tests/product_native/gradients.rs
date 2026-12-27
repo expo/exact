@@ -25,7 +25,7 @@ fn linear_background_needs_a_native_box_and_its_paint_table() {
 }
 
 #[test]
-fn android_canvas_admits_published_linear_gradients_and_refuses_unsupported_forms() {
+fn android_canvas_admits_linear_and_radial_layers_and_refuses_other_forms() {
     let links = exact_core_link::dynamic_images(StyleColumn::Web);
     for (css, accepted, selected) in [
         ("linear-gradient(to bottom, #112233, #445566)", true, true),
@@ -46,12 +46,18 @@ fn android_canvas_admits_published_linear_gradients_and_refuses_unsupported_form
         ),
         ("linear-gradient(to top right, white, transparent)", true, true),
         ("none", true, false),
-        ("radial-gradient(red, green)", false, false),
+        ("radial-gradient(red, green)", true, true),
+        ("radial-gradient(red 5px, green)", false, false),
         ("conic-gradient(red, blue)", false, false),
         ("repeating-linear-gradient(red, blue)", false, false),
         ("linear-gradient(red 5px, green)", false, false),
         (
-            "linear-gradient(red, green), linear-gradient(red, blue)",
+            "linear-gradient(red, green), radial-gradient(red, blue)",
+            true,
+            true,
+        ),
+        (
+            "linear-gradient(red, green), conic-gradient(red, blue)",
             false,
             false,
         ),
@@ -166,7 +172,7 @@ fn apple_hosts_paint_radial_gradients_and_layers() {
 }
 
 #[test]
-fn layers_in_state_the_host_can_supply_are_linked_and_refused_like_any_other() {
+fn layers_in_state_the_host_can_supply_are_linked_like_any_other() {
     let app = |image: &str, persist: &str| {
         contract::compile(&format!(
             "component App:\n  state bg = \"linear-gradient(red, blue)\"{persist}\n  mutation saved as shape string\n  action go:\n    bg = \"{image}\"\n    send saved = save()\n  view:\n    column:\n      button \"Next\" press=go\n      view width=8 height=8 background-image=bg\n"
@@ -204,17 +210,9 @@ fn layers_in_state_the_host_can_supply_are_linked_and_refused_like_any_other() {
             let android = links
                 .admit_on(AdmissionHost::AndroidCanvas, &plan, |_, _| {})
                 .unwrap();
-            assert_eq!(
-                android.missing.contains_key("value.style.background_image"),
-                layered,
-                "{state}: {:?}",
-                android.missing
-            );
-            assert_eq!(
-                exact_core_link::emit_android(&plan).is_err(),
-                layered,
-                "{state}"
-            );
+            assert!(android.missing.is_empty(), "{state}: {:?}", android.missing);
+            let code = exact_core_link::emit_android(&plan).unwrap();
+            assert_eq!(code.contains("LinearFill::radial("), layered, "{state}");
         }
     }
 }

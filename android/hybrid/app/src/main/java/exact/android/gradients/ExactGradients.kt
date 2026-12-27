@@ -1,26 +1,75 @@
 package exact.android
 
 import android.graphics.Canvas
+import android.graphics.ComposeShader
 import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.RadialGradient
 import android.graphics.Shader
 import java.nio.ByteBuffer
+import kotlin.math.hypot
 
 internal const val EXACT_GRADIENTS_ENABLED: Boolean = true
 
-/** A scene keeps one shader per gradient at its last painted size. */
+/** A scene keeps one shader per gradient background at its last painted size. */
 internal class ExactGradients {
-    internal class Entry(
-        val startX: Float,
-        val startY: Float,
-        val endX: Float,
-        val endY: Float,
-        val positions: FloatArray,
-        val colors: IntArray,
-        val isOpaque: Boolean,
+    /**
+     * One layer, with its points as fractions of the box. A radial one starts at its centre and ends at the centre
+     * plus both radii.
+     */
+    internal class Layer(
+        private val radial: Boolean,
+        private val startX: Float,
+        private val startY: Float,
+        private val endX: Float,
+        private val endY: Float,
+        private val positions: FloatArray,
+        private val colors: IntArray,
     ) {
         val painted = colors.any { (it ushr 24) != 0 }
-        var cachedShader: LinearGradient? = null
+        val isOpaque = colors.all { (it ushr 24) == 0xFF }
+
+        fun sameSpec(other: Layer): Boolean =
+            radial == other.radial &&
+                startX == other.startX &&
+                startY == other.startY &&
+                endX == other.endX &&
+                endY == other.endY &&
+                positions.contentEquals(other.positions) &&
+                colors.contentEquals(other.colors)
+
+        fun shader(w: Float, h: Float): Shader {
+            if (!radial) return LinearGradient(startX * w, startY * h, endX * w, endY * h, colors, positions, Shader.TileMode.CLAMP)
+            // A circle of radius 1 becomes the ellipse. One without an area paints its last colour.
+            val place = Matrix().apply {
+                setScale(maxOf((endX - startX) * w, 1e-3f), maxOf((endY - startY) * h, 1e-3f))
+                postTranslate(startX * w, startY * h)
+            }
+            return RadialGradient(0f, 0f, 1f, colors, positions, Shader.TileMode.CLAMP).apply { setLocalMatrix(place) }
+        }
+
+        /** The colour at the middle of the bottom edge, or at the end of a line that runs up or down. */
+        fun bottomColor(): Int {
+            if (!radial) return if (endY < startY) colors.first() else colors.last()
+            val at = hypot((0.5f - startX) / (endX - startX), (1f - startY) / (endY - startY))
+            val next = positions.indexOfFirst { it >= at }
+            if (next <= 0) return if (next == 0) colors.first() else colors.last()
+            val part = (at - positions[next - 1]) / (positions[next] - positions[next - 1])
+            fun mix(shift: Int): Int {
+                val from = colors[next - 1] ushr shift and 0xFF
+                return (from + ((colors[next] ushr shift and 0xFF) - from) * part).toInt() shl shift
+            }
+            return mix(24) or mix(16) or mix(8) or mix(0)
+        }
+    }
+
+    /** The [layers] of a background, the bottom one first. */
+    internal class Entry(val layers: List<Layer>) {
+        val isOpaque = layers.any { it.isOpaque }
+        val painted = layers.any { it.painted }
+        var cachedShader: Shader? = null
         var cachedW: Float = -1f
         var cachedH: Float = -1f
 
@@ -28,25 +77,14 @@ internal class ExactGradients {
             isOpaque != (previous?.isOpaque == true) || painted != (previous?.painted == true)
 
         fun sameSpec(other: Entry): Boolean =
-            startX == other.startX &&
-                startY == other.startY &&
-                endX == other.endX &&
-                endY == other.endY &&
-                positions.contentEquals(other.positions) &&
-                colors.contentEquals(other.colors)
+            layers.size == other.layers.size && layers.indices.all { layers[it].sameSpec(other.layers[it]) }
 
-        fun shaderFor(wPx: Float, hPx: Float): LinearGradient {
+        fun shaderFor(wPx: Float, hPx: Float): Shader {
             val existing = cachedShader
             if (existing != null && cachedW == wPx && cachedH == hPx) return existing
-            val created = LinearGradient(
-                startX * wPx,
-                startY * hPx,
-                endX * wPx,
-                endY * hPx,
-                colors,
-                positions,
-                Shader.TileMode.CLAMP,
-            )
+            val created = layers.map { it.shader(wPx, hPx) }.reduce { below, above ->
+                ComposeShader(below, above, PorterDuff.Mode.SRC_OVER)
+            }
             cachedShader = created
             cachedW = wPx
             cachedH = hPx
@@ -78,11 +116,13 @@ internal class ExactGradients {
     fun bottomColor(id: Int, surface: Int): Int {
         val entry = entries[id] ?: return surface
         if (surface == 0 && !entry.isOpaque) return surface
-        val top = if (entry.endY < entry.startY) entry.colors.first() else entry.colors.last()
-        val alpha = top ushr 24
-        fun mix(shift: Int) =
-            (((top ushr shift and 0xFF) * alpha + (surface ushr shift and 0xFF) * (255 - alpha)) / 255) shl shift
-        return (0xFF shl 24) or mix(16) or mix(8) or mix(0)
+        return entry.layers.fold(surface) { below, layer ->
+            val top = layer.bottomColor()
+            val alpha = top ushr 24
+            fun mix(shift: Int) =
+                (((top ushr shift and 0xFF) * alpha + (below ushr shift and 0xFF) * (255 - alpha)) / 255) shl shift
+            (0xFF shl 24) or mix(16) or mix(8) or mix(0)
+        }
     }
 
     /** Goes on with the gradient of [node], from [above] pixels over it to [end], both from its top. */
@@ -130,31 +170,13 @@ internal class ExactGradients {
         val upsertIds = IntArray(upsertCount)
         val upsertEntries = arrayOfNulls<Entry>(upsertCount)
         for (i in 0 until upsertCount) {
-            check(buf.remaining() >= 21) { "truncated EXGR upsert header at index $i" }
+            check(buf.remaining() >= 4) { "truncated EXGR upsert at index $i" }
             upsertIds[i] = buf.int
-            val sx = readFinite(buf)
-            val sy = readFinite(buf)
-            val ex = readFinite(buf)
-            val ey = readFinite(buf)
-            val stopCount = buf.get().toInt() and 0xFF
-            check(stopCount in 2..MAX_STOPS) { "invalid EXGR stop count $stopCount" }
-            check(buf.remaining() >= stopCount * 8) {
-                "truncated EXGR stops: count=$stopCount remaining=${buf.remaining()}"
-            }
-            val positions = FloatArray(stopCount)
-            val colors = IntArray(stopCount)
-            var prevAt = 0f
-            var allOpaque = true
-            for (s in 0 until stopCount) {
-                val at = readFinite(buf)
-                check(at in 0f..1f && at >= prevAt) { "invalid EXGR stop position $at (prev=$prevAt)" }
-                prevAt = at
-                val argb = buf.int
-                positions[s] = at
-                colors[s] = argb
-                if ((argb ushr 24) != 0xFF) allOpaque = false
-            }
-            upsertEntries[i] = Entry(sx, sy, ex, ey, positions, colors, allOpaque)
+            val layers = ArrayList<Layer>(1)
+            do {
+                val more = readLayer(buf, layers)
+            } while (more)
+            upsertEntries[i] = Entry(layers)
         }
 
         val next = if (whole) HashMap<Int, Entry>(upsertCount) else entries
@@ -190,7 +212,38 @@ internal class ExactGradients {
     private companion object {
         const val GRADIENT_TAIL_MAGIC = 0x45584752
         const val MAX_STOPS = 16
+        const val MAX_LAYERS = 4
         const val MIN_UPSERT_BYTES = 4 + 16 + 1 + 2 * 8
+
+        /** Bits beside the stop count. */
+        const val RADIAL = 0x80
+        const val MORE = 0x40
+
+        /** Reads the next layer into [layers] and returns whether another one lies above it. */
+        fun readLayer(buf: ByteBuffer, layers: ArrayList<Layer>): Boolean {
+            check(layers.size < MAX_LAYERS && buf.remaining() >= 17) { "invalid EXGR layer ${layers.size}" }
+            val (sx, sy, ex, ey) = FloatArray(4) { readFinite(buf) }
+            val head = buf.get().toInt() and 0xFF
+            val radial = head and RADIAL != 0
+            check(!radial || ex >= sx && ey >= sy) { "invalid EXGR radii" }
+            val stopCount = head and (RADIAL or MORE).inv()
+            check(stopCount in 2..MAX_STOPS) { "invalid EXGR stop count $stopCount" }
+            check(buf.remaining() >= stopCount * 8) {
+                "truncated EXGR stops: count=$stopCount remaining=${buf.remaining()}"
+            }
+            val positions = FloatArray(stopCount)
+            val colors = IntArray(stopCount)
+            var prevAt = 0f
+            for (s in 0 until stopCount) {
+                val at = readFinite(buf)
+                check(at in 0f..1f && at >= prevAt) { "invalid EXGR stop position $at (prev=$prevAt)" }
+                prevAt = at
+                positions[s] = at
+                colors[s] = buf.int
+            }
+            layers.add(Layer(radial, sx, sy, ex, ey, positions, colors))
+            return head and MORE != 0
+        }
 
         fun readFinite(buf: ByteBuffer): Float {
             val v = buf.float

@@ -331,31 +331,15 @@ component App:
     view height=160 background-image="radial-gradient(circle at 25% 50%, #ffffff66, transparent 70%), linear-gradient(45deg, navy, teal)"
 ```
 
-This app passes `exact check` on the web, iOS and macOS. Each host takes different gradients:
+This app passes `exact check` on the web, iOS, macOS and Android. Each host takes different gradients:
 
-- **iOS and macOS** draw linear and radial layers.
-- **Android** draws one linear gradient. Keep only the `linear-gradient()` layer there. To ship both versions in one app, choose by platform as in the example below.
+- **iOS, macOS and Android** draw linear and radial layers.
 - **The web** also draws `conic-gradient()`, `repeating-linear-gradient()`, stops in `px`, system colors such as `AccentColor` in a stop, and an `in <space>` interpolation clause (such as `in oklch`) between plain sRGB colors.
 - **Linux, Windows and terminal apps** refuse `background-image`. Use `background-color` instead.
 
 On iOS, macOS and Android, each gradient can expand to at most 16 stops (stops after `0%` or before `100%`, `transparent` stops and transitions between different nonzero alphas add extra stops). Write stop positions as percentages or omit them, and use fixed colors or `light-dark()`. These hosts accept `background-image` only on box containers such as `view`, `column` or `row`, and refuse it on other elements such as `text`, `button` or `scroll`. Put it on a container around the element.
 
 Write each `background-image` as a complete literal. To switch gradients, choose between complete literals, as in `background-image=(on ? "linear-gradient(45deg, navy, teal)" : "linear-gradient(90deg, navy, teal)")`. `exact check` refuses an interpolated angle or color on the web and iOS, built macOS and Android apps cannot parse one at run time (see [Diagnose a style refusal](platforms/android.md#diagnose-a-style-refusal)), and the web also refuses a gradient read from a string state.
-
-This app reads the platform from [`exactPage()`](../../@main/modules/BUILTINS.md#read-the-time-the-screen-and-the-page) to draw one gradient on Android and both layers on the web, iOS and macOS:
-
-```contract
-type Page = { platform: string }
-
-component App:
-  resource page = exactPage() as shape Page
-  view:
-    column:
-      if page.platform == "android":
-        view height=160 background-image="linear-gradient(45deg, navy, teal)"
-      else:
-        view height=160 background-image="radial-gradient(circle at 25% 50%, #ffffff66, transparent 70%), linear-gradient(45deg, navy, teal)"
-```
 
 ## Give a platform its own styles
 

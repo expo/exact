@@ -1264,7 +1264,7 @@ object PlainStubParityTest {
         "java GradientCanvasTest",
     );
     assert!(
-        gradient_stdout.contains("GradientCanvasTest: all 7 suites passed"),
+        gradient_stdout.contains("GradientCanvasTest: all 8 suites passed"),
         "unexpected GradientCanvasTest output: {gradient_stdout}"
     );
     let shapes = stage.0.join("bound-shapes");

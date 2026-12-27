@@ -658,6 +658,9 @@ fi
 if [ "$has_gradients" = "1" ]; then
     rustflags="--cfg exact_gradients $rustflags"
 fi
+if [ "$has_background_layers" = "1" ]; then
+    rustflags="--cfg exact_background_layers $rustflags"
+fi
 if [ "$has_backdrop_blur" = "1" ]; then
     rustflags="--cfg exact_backdrop_blur $rustflags"
 fi

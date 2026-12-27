@@ -157,6 +157,8 @@ impl Features {
         flags.extend(keyframes.then_some("--cfg=exact_android_keyframes"));
         let drags = link::plan_uses_drag_timelines(plan);
         flags.extend(drags.then_some("--cfg=exact_android_drag_timelines"));
+        let layers = link::plan_uses_background_layers(plan);
+        flags.extend(layers.then_some("--cfg=exact_background_layers"));
         let exits = link::plan_uses_exits(plan);
         flags.extend(exits.then_some("--cfg=exact_exit_motion"));
         let live_options = exact_core_plan::select_mounts(plan).next().is_some();
