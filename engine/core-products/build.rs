@@ -114,6 +114,8 @@ fn main() {
             fs::write(output.join("grouped-button.mac.rs"), mac).unwrap();
             let mac = emit_appkit_development(&plan, false, false, true, false).unwrap();
             fs::write(output.join("grouped-button.mac-development.rs"), mac).unwrap();
+            let ios = emit_uikit_development(&plan, false, false, true, false).unwrap();
+            fs::write(output.join("grouped-button.ios-development.rs"), ios).unwrap();
         }
         write(name, "links", plan, native);
     }

@@ -709,6 +709,7 @@ open class ExactActivity : CaptureActivity() {
     }
 
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (KEY_SURFACES) scene.releaseKey(event)
         // A shortcut presses its button before a game hears the key, as on every host.
         if (SHORTCUTS && scene.pressShortcut(window, event, dialogHost, this::dispatchPressOnOwner)) {
             onUserInteraction()

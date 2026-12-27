@@ -197,7 +197,7 @@ fn seeded_picture_in_picture_requires_a_video_and_no_window_options() {
 }
 
 #[test]
-fn a_rows_toggle_is_refused_where_it_is_written() {
+fn a_rows_delete_is_refused_where_it_is_written() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join("app.json"),
@@ -216,8 +216,9 @@ fn a_rows_toggle_is_refused_where_it_is_written() {
         text `${shown}`
 "#;
     let findings = exact_static_web::check_source(&dir.path().join("app.contract"), source);
-    let refused =
-        |d: &exact_diag::Diagnostic| d.message.contains("reports no `toggle`") && d.range.is_some();
+    let refused = |d: &exact_diag::Diagnostic| {
+        d.message.contains("no swipe for `delete`") && d.range.is_some()
+    };
     assert!(findings.iter().any(refused), "{findings:?}");
 }
 
