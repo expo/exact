@@ -185,11 +185,27 @@ export function registerPressRoles(publish, visit, build) {
       await page.evaluate(() => getSelection().selectAllChildren(document.body));
       await page.getByText('Grace').click();
       await heard('ROOOOOG');
+      // Shift extends a selection from the log into the row. The next click and key are presses.
+      const selected = () => page.evaluate(() => String(getSelection()));
+      await page.evaluate(() => getSelection().removeAllRanges());
+      await page.getByTestId('log').click({position: {x: 12, y: 5}});
+      await name.click({modifiers: ['Shift'], position: {x: 20, y: 5}});
+      const short = await selected();
+      expect(short).toContain('d');
+      await name.click({modifiers: ['Shift'], position: {x: 5, y: 5}});
+      expect((await selected()).length).toBeGreaterThan(short.length);
+      await name.click();
+      await heard('ROOOOOGO');
+      await row.press('Enter');
+      await heard('ROOOOOGOO');
+      // Shift-click presses a row whose text cannot be selected.
+      await page.getByText('Grace').click({modifiers: ['Shift']});
+      await heard('ROOOOOGOOG');
     };
     try {
       await visit(html, check, undefined, host);
       if (!host && !dev) for (const [from, to] of [
-        ['selects=true', 'selects=false'], ['if(selects&&', 'if('], ['e.detail===1&&', ''],
+        ['selects=true', 'selects=false'], ['(selects||before!==null&&text!==before)&&', ''], ['e.detail===1&&', ''],
       ]) {
         const seeded = visit(once(html, from, to), check);
         expect(await seeded.then(() => 'accepted', () => 'refused'), from).toBe('refused');
