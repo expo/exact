@@ -292,7 +292,39 @@ component Reader(menu: action())
 "#;
     let refused = contract::compile(page).unwrap_err();
     assert_eq!(refused.id, "lower-component-key", "{refused}");
-    contract::compile(&page.replace(r#""text""#, r#""none""#)).unwrap();
+    assert_eq!(refused.span.line, 6, "{refused}");
+    for part in ["`Reader`", "selectable text", "`contextmenu=`", "`Card`"] {
+        assert!(refused.message.contains(part), "{part}: {refused}");
+    }
+    let plain = page.replace(r#""text""#, r#""none""#);
+    contract::compile(&plain).unwrap();
+    // Without a selection, the menu is not why a call loses its frame.
+    let scrolled = plain.replace("    column\n      Reader(", "    scroll\n      Reader(");
+    let refused = contract::compile(&scrolled).unwrap_err();
+    assert_eq!(refused.id, "lower-component-key", "{refused}");
+    assert!(!refused.message.contains("contextmenu"), "{refused}");
+    // Both ways to keep the menu that the message names.
+    contract::compile(&page.replace(
+        "      Card(menu=block) key=1",
+        "      for id in [1] key=id\n        Card(menu=block)",
+    ))
+    .unwrap();
+    contract::compile(
+        r#"component App
+  action block:
+    preventDefault()
+  view
+    column
+      Card() key=1
+        text "Book" user-select="text" contextmenu=block
+component Card
+  slot
+  view
+    column
+      children
+"#,
+    )
+    .unwrap();
 }
 
 /// The second compile starts from what the build held before the first. `assert` and previews
