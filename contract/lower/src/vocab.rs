@@ -135,6 +135,12 @@ pub const COMPILE_ATTRS: &[CompileAttr] = &[
         note: "A visible chevron follows the title and takes the button's symbol slot. Omit the attribute for the platform default.",
     },
     CompileAttr {
+        name: crate::dataset::MAXLENGTH_BOUNDARY,
+        accepts: r#"the literal "grapheme""#,
+        only: "a text input or textarea with `maxlength` on iOS and macOS",
+        note: "Cut inserted text at a whole grapheme. The limit still counts UTF-16 units. Without this attribute the cut can fall between Unicode scalars in one grapheme.",
+    },
+    CompileAttr {
         name: crate::dataset::BLOCK_HANDLES,
         accepts: "a literal `true` or `false`",
         only: r#"a `textarea` with `markup="markdown"` on web, iOS and macOS"#,

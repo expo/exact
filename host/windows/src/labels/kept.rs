@@ -1,7 +1,7 @@
 //! The drawn pixels of labels, kept while frames show them.
 use super::{lay, words, Ink, Software};
 use display::{Frame, Rect};
-use std::collections::HashMap;
+use std::{collections::HashMap, ops::Range};
 use windows::{
     core::{Interface, Result},
     Win32::Graphics::{Direct2D::Common::D2D1_COLOR_F, DirectWrite::IDWriteTextLayout},
@@ -17,6 +17,8 @@ pub(super) struct Drawn {
     area: Rect,
     /// Premultiplied `0xAARRGGBB`.
     pub pixels: Vec<u32>,
+    /// The line of `area` and the part of `pixels` that each run of ink takes, from the top.
+    runs: Vec<(i32, Range<usize>)>,
     frame: u64,
 }
 
@@ -77,6 +79,7 @@ impl Kept {
                     *kept = drawn;
                 }
             })?;
+            let runs = runs(&pixels, width);
             self.size += size;
             let drawn = Drawn {
                 _layout: ink.layout.clone(),
@@ -84,18 +87,40 @@ impl Kept {
                 transform,
                 area: level(ink.whole),
                 pixels,
+                runs,
                 frame: now,
             };
             self.labels.insert(place, drawn);
         }
         let drawn = self.labels.get_mut(&place).unwrap();
         drawn.frame = now;
-        let width = drawn.area.w as usize;
-        for y in seen.y..seen.y + seen.h {
-            let start = (y - drawn.area.y) as usize * width + (seen.x - drawn.area.x) as usize;
-            let row = &drawn.pixels[start..start + seen.w as usize];
-            lay(frame, ink, seen.x, y + top, row.iter().copied());
+        let area = drawn.area;
+        for (line, run) in &drawn.runs {
+            let x = area.x + run.start as i32 - line * area.w;
+            let row = drawn.pixels[run.clone()].iter().copied();
+            lay(frame, ink, x, area.y + top + line, row);
         }
         Ok(true)
     }
+}
+
+/// Where each line of `pixels` has ink, in blocks of eight, because a run costs more to start than
+/// a few clear pixels cost to blend.
+fn runs(pixels: &[u32], width: usize) -> Vec<(i32, Range<usize>)> {
+    let mut runs: Vec<(i32, Range<usize>)> = Vec::new();
+    for (line, row) in (0..).zip(pixels.chunks_exact(width)) {
+        let mut end = line as usize * width;
+        for block in row.chunks(8) {
+            let start = end;
+            end += block.len();
+            if block.iter().fold(0, |all, ink| all | ink) == 0 {
+                continue;
+            }
+            match runs.last_mut() {
+                Some((last, run)) if *last == line && run.end == start => run.end = end,
+                _ => runs.push((line, start..end)),
+            }
+        }
+    }
+    runs
 }

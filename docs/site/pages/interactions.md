@@ -73,7 +73,8 @@ component Search:
 
 - The web, iOS, Android, macOS and Linux send `focus` and `blur`, while Windows refuses both events. On iOS and Android only a text field sends them. Every host carries out `focus("id")` and `blur()`. On iOS and Android, `focus("id")` reaches a text field and the [canvases and boxes that take keys](#type-into-a-canvas).
 - On the web, iOS, macOS and Android, a field with `opacity=0` still takes focus and typing, so it can receive the keyboard for something you draw yourself. On iOS and Android a tap passes through it, so call `focus("id")` from the element behind it.
-- `maxlength` limits what a person can type or paste into an `input` or `textarea`, in UTF-16 code units. A server may count bytes instead: [set a third of its limit, or count them](contract.md#send-a-mutation). The web, iOS, Android, macOS, Linux and [terminal apps](platforms/terminal.md) cut a paste to fit and never keep half an emoji. Text that an input method composes is cut when it is committed. An action can still assign a longer value. Windows takes a limit from 1 to 4,096 and refuses a whole edit that does not fit. A field with `type="email" multiple` has no limit on iOS, Android or macOS.
+- `maxlength` limits what a person can type or paste into an `input` or `textarea`, in UTF-16 code units. If a server counts bytes, [set a third of its limit or count the bytes](contract.md#send-a-mutation). The web, iOS, Android, macOS, Linux and [terminal apps](platforms/terminal.md) cut a paste to fit. They keep both halves of a UTF-16 surrogate pair together, so a single scalar such as `😀` stays whole. A cut can still separate a letter from its accent, an emoji from its skin tone or the two parts of a flag. Text that an input method composes is cut when it is committed. An action can still assign a longer value. Windows takes a limit from 1 to 4,096 and refuses a whole edit that does not fit. A field with `type="email" multiple=true` has no limit on iOS, Android or macOS.
+- On iOS and macOS, write `textarea maxlength=2 -exact-maxlength-boundary="grapheme"` to keep only whole graphemes from each insertion. The budget stays at two UTF-16 units. Pasting `A` followed by `か` and its combining mark (U+3099) into an empty field inserts just `A`. Pasting `👍🏽` or `🇯🇵` inserts nothing. This also works on a text `input` with a fixed type and a single value.
 - The web, iOS, macOS and Linux accept [commands to select or replace text](contract-grammar.md#focus-and-selection). A field can report `selectionchange` on the web, iOS and macOS. The `select` event is web only. For text that arrives later, such as a transcript, [replace the range it was asked for](contract-grammar.md#replace-a-range-later).
 - Set `user-select="text"` on a `text` to let readers select and copy words on iOS, macOS, Android and the web. The `text` can hold elements with a background or a press. On Android, put it on a `column` to let readers drag between paragraphs. **Select all** takes the group and **Copy** puts a line break between paragraphs. Set `user-select="none"` on a text or box to skip it. A tap still opens a link. On Android, macOS and the web you can also [open a menu on that paragraph](#a-menu-on-selectable-text).
 
@@ -426,7 +427,7 @@ component App:
 
 On the web, press Enter or Down on Sort to open the menu at the first available item. Press Up to start at the last one. If you set `autofocus` on an item, it takes focus instead. If the items load later, the menu takes focus when an item becomes available.
 
-For an iOS page menu, give the menu an ID that nothing else on the page has. The ID is constant or contains fixed text. Mount the menu once, wherever its openers are mounted: beside them, elsewhere on the page or around all pages. Set `popovertarget` on each button that opens it and omit `popovertargetaction` and event handlers. An opener can have its own background, border or glass, except in the page's navigation bar or bottom toolbar. Give each item a `press` action or a [dialog to open](#open-a-dialog-from-a-menu), and a text label. You can put one `symbol:` image before the label, as in `image "symbol:star"`, and a second `text` after it as a subtitle. iOS refuses a menu whose image has a size, a color or `alt`.
+For an iOS page menu, give the menu an ID that nothing else on the page has. The ID is constant or contains fixed text. Mount the menu once, wherever its openers are mounted: beside them, elsewhere on the page or around all pages. Set `popovertarget` on each button that opens it and omit `popovertargetaction` and event handlers. An opener can have its own background, border or glass, except in the page's navigation bar or bottom toolbar. Give each item a `press` action or a [dialog to open](#open-a-dialog-from-a-menu), and a text label. You can put one `symbol:` image before the label, as in `image "symbol:star"`, and a second `text` after it as a subtitle. The menu sets the size of the image. iOS names the item by its text and does not read a name on the image, so write `alt=""` there. `exact check ios` warns about any other name.
 
 Divide items with `hr` or [titled sections](#title-and-group-an-ios-menu). For more choices, [open a submenu](#open-a-submenu).
 
@@ -1214,7 +1215,7 @@ component Groceries:
 - Write `scrollFollowEnd` as `true` or `false`. Only macOS also takes an expression.
 - On the web, a list with either setting needs a limited height of its own, such as `height=400`, or `flex=1 min-height=0` in a parent with a height. The build refuses both settings on a list that grows with its page or that keeps every row mounted.
 - Linux and Windows refuse both settings on a virtualized list. On Linux, call `scrollIntoView` with the list's `id` and the last row's key in an action. Windows refuses that call too, so put the newest row first there.
-- iOS, macOS and Android draw swipe to delete. The web, Linux and Windows refuse it.
+- iOS, macOS and Android draw swipe to delete, and their screen readers offer Delete as an action of the row. The web, Linux and Windows refuse it.
 - A web list can use a `link`, `image` or `button` as the whole row. Each starts a new line by default. Give images a width and height to reserve their space while they load. If every image fails and the rows collapse, they stay mounted. You can retry with new image addresses and keep the same row keys.
 - The web measures the list, so its `height` or `max-height` can be computed, as in `height=max(180, screen.height - 200)`, or a percentage of a parent that has a height. If the parent has no height, a percentage sets no limit and every row stays mounted.
 - The web keeps every row mounted if the list snaps or the row starts with a field, a video or an absolutely positioned element. A negative or computed `margin-block` also keeps every row mounted.
@@ -1267,7 +1268,7 @@ component Queue:
 ```
 
 - iOS, macOS and Android draw the swipe. The web, Linux and Windows refuse `delete` on a card, so give it a visible Delete button there instead.
-- Swipe a card a little to show Delete. Showing Delete on one card closes the other. On iOS and macOS, a full swipe deletes, and VoiceOver offers Delete as an action of the card.
+- Swipe a card a little to show Delete. Showing Delete on one card closes the other. On iOS and macOS, a full swipe deletes. VoiceOver and TalkBack offer Delete as an action of the card, without a swipe.
 - Put the card in a `column`, a `scroll` or another box whose children go down the page. In a `row` or a grid, `exact check` warns that `delete` does nothing.
 - A `width` or `height` of the card includes its padding, as with `box-sizing="border-box"`.
 - `disabled=true` beside `delete` turns only Delete off.
@@ -1924,7 +1925,7 @@ The second button does the opposite. It fills its row, so the empty space betwee
 
 ### Track one hold
 
-On the web and Android, Exact sends `pointerdown`, `pointermove` and `pointerup` only for the primary pointer. With two fingers down, lifting the first ends the hold. The second finger doesn't take over. `e.isPrimary` is therefore true in these three handlers.
+On the web and Android, Exact sends `pointerdown`, `pointermove` and `pointerup` only for the primary pointer. With two fingers down, lifting the first ends the hold. The second finger doesn't take over. On Android, `e.isPrimary` is therefore true in these three handlers. On the web, an action that reads `e.isPrimary` hears every finger instead, and the field is true only for the first one. Use `e.pointerId` to tell the others apart.
 
 An element with `pointerdown` and `pointerup` hears a press of the primary button and, once, the end of that press. On the web it hears the end wherever the pointer is by then, also when the browser cancels the press. These two handlers don't take the pointer: text inside can be selected, the controls inside keep their `press`, and the elements inside and around it hear the pointer too. To keep a press from the elements around this one, call `stopPropagation()` in the `pointerdown` action. On macOS, Windows and Android, only the innermost element with a pointer handler hears a press.
 

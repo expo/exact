@@ -248,6 +248,8 @@ pub struct ColdContext<'a> {
     pub prev_holds_taken: bool,
     /// Whether `prev` was made in this run, whose observations are not yet applied.
     pub prev_of_this_run: bool,
+    /// Whether the pass measures `root`: what that asked in the last layout is no record of it.
+    measures: bool,
     /// The width that is enough for the question being asked. An answer's min-content width
     /// over it is exact. One at or under it may be any from the exact one to `enough`, but
     /// never raises that answer's max-content width: a solver whose minimum would raise the
@@ -814,11 +816,12 @@ impl<'a> ColdContext<'a> {
     /// that a parent found again.
     #[inline]
     pub fn prev_serial(&self, node: NodeKey) -> Option<u64> {
-        if self.records_anew() {
+        let root = node == self.root;
+        if self.records_anew() || root && self.measures {
             return None;
         }
-        // Every child records anew what a run asks that shares another serial.
-        let joins = self.work.joins.filter(|_| self.work.stack.is_empty());
+        // The children of `root` record anew what a run asks that shares another serial.
+        let joins = (self.work.joins).filter(|_| root && self.work.stack.is_empty());
         self.state
             .caches
             .observation(&node)
@@ -1048,7 +1051,7 @@ impl<T: LayoutTree> Asking<'_, T> {
         let record_tx_cold = work.record_observations
             && budget.remaining > 1
             && match input {
-                CacheInput::Box(CacheKind::Layout, ..) => {
+                CacheInput::Box(..) => {
                     // An edit reached the box itself. Edits below a gap come back to it until the
                     // general solver has recorded what the fast path did not.
                     let edited = !self.state.deferred.resizes
@@ -1096,6 +1099,8 @@ impl<T: LayoutTree> Asking<'_, T> {
                 })
                 .flatten()
         };
+        let measures = record_tx_cold && matches!(input, CacheInput::Box(CacheKind::Measure, ..));
+        let around = work.set_measures(measures);
         let allow_cold = self.state.builtin_solvers[slot] == 2
             && work.cold_depth > 0
             && (!work.record_observations || record_tx_cold || own_widths)
@@ -1175,6 +1180,7 @@ impl<T: LayoutTree> Asking<'_, T> {
             enough: LayoutUnit::MIN,
             prev_holds_taken: !(record_tx_cold && allow_cold),
             prev_of_this_run: false,
+            measures,
         };
         let mut used_cold = false;
         let inline_res = frame.try_answer_inline(&q.kind, &ctx, budget).or_else(|| {
@@ -1191,7 +1197,7 @@ impl<T: LayoutTree> Asking<'_, T> {
                     used_cold = true;
                     // A box may be placed again as it was, whatever its styles.
                     if let Some(declined) = cold.state.declined.get_mut(&q.node) {
-                        (declined.streak, declined.left) = (0, 0);
+                        declined.answered(cold.measures);
                     }
                 }
                 None if own_widths && !transient => {
@@ -1203,11 +1209,12 @@ impl<T: LayoutTree> Asking<'_, T> {
                         cold.note_known(q.node, space);
                     }
                     if let Some(misfit) = cold.misfit {
-                        cold.state.note_misfit(self.tree, misfit, q.node);
+                        cold.state
+                            .note_misfit(self.tree, misfit, q.node, cold.measures);
                     }
                     // The pass that settles a root says nothing of the resizes after it.
                     if cold.recording && cold.state.deferred.settling.is_none() {
-                        cold.state.note_decline(q.node);
+                        cold.state.note_decline(q.node, cold.measures);
                     }
                 }
                 _ => {}
@@ -1216,6 +1223,7 @@ impl<T: LayoutTree> Asking<'_, T> {
         });
         self.state.leaf_memos = leaf_memos;
         work.intrinsic_memos = intrinsic_memos;
+        work.set_measures(around);
         if !used_cold {
             self.state.any_general = true;
             // The general solver counts on from the runs it numbered for this one.

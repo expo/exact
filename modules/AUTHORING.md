@@ -725,8 +725,8 @@ name. On macOS, start the program from Swift in a module of your own, with
 ## Highlight the spoken text
 
 Run `exact module install speech-synthesis`. Start speech from a button
-and pass the language of the text as a BCP 47 tag. A new call replaces
-the current utterance, even while the voice loads. The `speech` module
+and pass the language of the text as a BCP 47 tag. By default a call replaces
+all speech, even while the voice loads. The `speech` module
 is for microphone input.
 
 ```contract
@@ -747,15 +747,22 @@ component Reader:
         text `Start ${word.charIndex}, length ${word.charLength}`
 ```
 
-`speak` returns a fresh `id`. The latest sample gives that ID in
-`word.utterance`. Use `word.charIndex` and `word.charLength` to paint a
+To prepare the next sentence while the first plays, call
+`speak(text="本を読む", lang="ja-JP", queue=true)`. Each call returns a
+fresh `id`. Match `word.utterance` to that ID to highlight the sentence
+when the voice starts it, even if the voice gives no word ranges. The
+previous mark stays until the next sentence starts or the queue empties.
+`cancelSpeech()` stops the whole queue. A dictionary pronunciation can
+replace it by omitting `queue`.
+
+Use `word.charIndex` and `word.charLength` to paint a
 highlight over the original string without moving the selection. Both
 count UTF-16 code units. In `🍵を飲む`, start 2 and length 1 select `を`.
 
-Clear the highlight when the length is zero. Stop, completion and errors
-clear the ID too. The voice chooses the boundaries. Some browsers and
+Clear the word highlight when the length is zero. An empty ID means
+no sentence is highlighted. The voice chooses the boundaries. Some browsers and
 Android engines speak without reporting a usable range. On the web,
-canceling this module’s active utterance clears the window’s speech
+canceling this module’s pending speech clears the window’s speech
 queue. Calling `cancelSpeech()` while the module is idle leaves the
 queue alone.
 
@@ -818,7 +825,7 @@ starts from the normal speed again. A voice can have limits of its own:
 on iOS and macOS the slowest is about half the normal speed and the
 fastest about four times.
 
-A module installed before `rate` and `speechSynthesisEnd` were added needs
+A module installed before `queue` was added needs
 the new files. Take `local/speech-synthesis` out of `packages`, move
 `modules/speech-synthesis` away and install it again.
 
@@ -4439,12 +4446,12 @@ closed](#read-new-health-samples-while-the-app-is-closed) on iOS, add
 `device.health-background`.
 
 A Swift provider that uses
-[CloudKit](https://developer.apple.com/documentation/cloudkit) on iOS declares
+[CloudKit](https://developer.apple.com/documentation/cloudkit) on iOS or macOS declares
 `requires device.cloudkit`, and the app adds `"device.cloudkit"` to `grants`.
 This needs no purpose text. The builder requests the CloudKit
 [service](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.icloud-services)
-and one container. Its name is `iCloud.` and the iOS bundle ID, which is
-`app.id` unless `host.ios.bundleId` names another. For another container, name
+and one container. Its name is `iCloud.` and the bundle ID. This defaults to
+`app.id`. Override it with `host.ios.bundleId` on iOS or `--bundle-id` on macOS. For another container, name
 it in the app's grant:
 
 ```json
@@ -4459,9 +4466,11 @@ An app has one CloudKit container. The
 is `Production` in a distribution signature and `Development` in any other.
 Deploy the schema to production in the CloudKit Console before you ship.
 Turn on iCloud for the App ID, assign it the container and
-regenerate the provisioning profile. Signing refuses a profile that does not
-allow the service, the container and the environment. The grant adds no push
-notifications. No other host accepts it: there, select
+regenerate the provisioning profile. On iOS, signing refuses a profile that
+does not allow the service, the container and the environment. On macOS, run
+`exact build macos --unsigned` and sign externally with a matching embedded
+profile. Add `--release` for `Production`. The grant adds no push
+notifications. On other hosts, select
 a module without the grant, which can reach the container through
 [CloudKit Web Services](https://developer.apple.com/library/archive/documentation/DataManagement/Conceptual/CloudKitWebServicesReference/).
 A new container requires a new native release.
@@ -4502,7 +4511,7 @@ On the Mac, a build compares the key with the container of its own bundle ID, an
 satisfy both when you pass `--bundle-id`.
 
 The app is signed for the `CloudDocuments` service, the container and its
-environment. On iOS the environment follows the signature. An iOS app can use both
+environment. On iOS the environment follows the signature. Both platforms accept both
 grants, with the same container or with two. To see what the build requests, run
 `exact build ios --plan --json` and read `entitlements`. Before you sign, turn
 on iCloud for the App ID, assign it the container and regenerate the

@@ -344,6 +344,13 @@ struct StyleHitTestMain {
     menuHost.removeInteraction(contextMenu)
     withExtendedLifetime(menuDelegate) {}
 
+    let port = CGRect(x: 0, y: 0, width: 50, height: 50)
+    let field = SceneBox(frame: port)
+    for _ in 0..<3 { field.addSubview(SceneBox(frame: port)) }
+    check(field.focusItemContainer == nil, "empty boxes were searched for focus")
+    field.subviews[1].addSubview(UIButton(frame: port))
+    check(field.focusItemContainer === field, "a box hid a nested button from focus")
+
     checkPrunedHits()
     print("STYLE_ZPOSITION_HITTEST_PASSED")
     exit(0)

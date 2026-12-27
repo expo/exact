@@ -1,9 +1,13 @@
 use contract_types::check;
 
 fn fields(source: &str) -> Result<usize, String> {
+    count(source, "PointerEvent")
+}
+
+fn count(source: &str, record: &str) -> Result<usize, String> {
     let file = contract_syntax::parse(source).unwrap();
     let checked = check(&file, |_| false).map_err(|error| error.message)?;
-    Ok(checked.types.shapes.map["PointerEvent"].len())
+    Ok(checked.types.shapes.map[record].len())
 }
 
 /// A host sends the fields that the plan's type has, so the type must not grow for other apps.
@@ -30,4 +34,41 @@ fn a_pointer_event_has_the_optional_fields_that_the_app_reads() {
     let own_field = "type Mark = { characterRange: number }\n";
     let mark = "Mark(characterRange=3).characterRange";
     assert_eq!(fields(&(own_field.to_owned() + &app(mark))), Ok(13));
+}
+
+#[test]
+fn a_key_and_a_press_have_the_optional_fields_that_the_app_reads() {
+    for (record, always, handler) in [("KeyboardEvent", 8, "keydown"), ("MouseEvent", 9, "press")] {
+        let key = if record == "KeyboardEvent" {
+            "key: string, "
+        } else {
+            ""
+        };
+        let app = |value: &str| {
+            format!(
+                "component App:\n  state seen = \"\"\n  action hear({key}e: {record}):\n    seen = `${{{value}}}`\n  view:\n    button \"Go\" {handler}=hear\n"
+            )
+        };
+        let caps = r#"e.getModifierState("CapsLock")"#;
+        for (value, more) in [
+            ("e.shiftKey".to_owned(), 0),
+            (r#"e.getModifierState("Shift")"#.to_owned(), 0),
+            ("e.target".to_owned(), 1),
+            ("e.defaultPrevented".to_owned(), 1),
+            (caps.to_owned(), 1),
+            (format!(r#"{caps} != e.getModifierState("NumLock")"#), 2),
+        ] {
+            assert_eq!(
+                count(&app(&value), record),
+                Ok(always + more),
+                "{record} {value}"
+            );
+        }
+        for key in ["", "\"Caps\"", "e.target", "\"Shift\", \"Alt\""] {
+            let source = app(&format!("e.getModifierState({key})"));
+            let error = contract_syntax::parse(&source).unwrap_err();
+            assert_eq!(error.id, "syntax-method-call");
+            assert!(error.message.contains("`\"NumLock\"`"), "{}", error.message);
+        }
+    }
 }

@@ -853,9 +853,9 @@ test.each(engines)('%s: changing Markdown and its field keep the lists, quotes a
       const s=getComputedStyle(n);
       return [s.backgroundImage.match(/-?\d+deg/)?.[0],s.backgroundPositionX.split(',')[0]];
     }));
-    expect(await bars()).toEqual([['90deg','0px'],['90deg','0px']]);
+    expect(await bars()).toEqual(Array(3).fill(['90deg','0px']));
     await field.evaluate(n=>n.dir='rtl');
-    expect(await bars()).toEqual([['-90deg','100%'],['-90deg','100%']]);
+    expect(await bars()).toEqual(Array(3).fill(['-90deg','100%']));
     await field.evaluate(n=>n.removeAttribute('dir'));
     const cases=[
       ['a\n\nb',3,3,['ArrowUp'],['a\n\nb',2,2]],

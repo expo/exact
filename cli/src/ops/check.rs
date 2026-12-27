@@ -498,6 +498,7 @@ fn widgets(
         exact_apple_tool::selection::app_drawers_requested(plan, app_dir, false)
             .then_some("canvas drawers")
     };
+    contract::placed_widgets(manifest, plan, product.is_none())?;
     let valued = |kind: &str| product.is_none() && timelines.iter().any(|t| t.kind == kind);
     let missing = entries.iter().filter(|(kind, _)| !valued(kind));
     Ok(missing
@@ -1003,7 +1004,13 @@ fn check_report(
                     (_, "android", "prop.navigationDetent") => Some(ANDROID_DETENT.into()),
                     // The repair for every other host follows.
                     (_, "android", "value.style.fit") => None,
-                    _ => exact_macos::format_refusal_guidance(k).1,
+                    (_, "ios", _) => {
+                        ios::refusal_guidance(&plan, k, remaining.into_iter().flatten())
+                    }
+                    (_, "macos", _) => {
+                        exact_macos::refusal_guidance(&plan, k, remaining.into_iter().flatten())
+                    }
+                    _ => ios::format_refusal_guidance(k).1,
                 },
                 &mut findings,
             );
@@ -1263,6 +1270,7 @@ fn check_report(
                 warned.extend(ios::development_styles(&plan, false));
                 let manifest = map.admitted_manifest().map(|(m, _)| m);
                 warned.extend(ios::unplaced_tabs(&plan, manifest));
+                warned.extend(ios::unread_menu_images(&plan));
                 sources = exact_apple_tool::build::resident::unlinked_sources(&plan, app_dir);
             }
             let warned = contract::by_message(warned).into_iter();
@@ -1271,6 +1279,11 @@ fn check_report(
                 let mut warning = Diagnostic::new(ids::CHECK_WARNING, message);
                 warning.range = ranges.next();
                 findings.push(ranges.fold(warning, |w, range| w.related(range, "Here too.")));
+            }
+            for (range, message) in map.backdrop_notes(host) {
+                let mut note = Diagnostic::new(ids::CHECK_WARNING, message);
+                note.range = Some(range);
+                findings.push(note);
             }
         }
     }
