@@ -105,7 +105,7 @@ A form of several steps needs a route for each step, or the browser's Back leave
 
 ## Keep a form after the app closes
 
-A screen's state ends with the app. To bring a form back at the next launch, on every host, keep it in a [`persist`](data.md#save-a-small-value) state of the root. Such a state has no owner of its own, so write the person's name or ID into the record, and show the record only to that person:
+A screen's state ends with the app. To bring a form back at the next launch, on every host, keep it in a [`persist`](data.md#save-a-small-value) state of the root. Unless the app [saves its values for each account](data.md#save-a-small-value), such a state has no owner of its own. Write the person's name or ID into the record, and show the record only to that person:
 
 ```contract
 type Draft = {

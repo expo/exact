@@ -525,7 +525,7 @@ paste into a text field. To receive what a person pastes into a field, use its
 Android, Linux and the web support `writeHtml`. Linux and the web support
 `writeUrl`, and only Linux supports `clipboardKinds`. On the other hosts,
 `exact check` refuses each of these calls and says what to use instead. On
-Linux, an app with collections or `app.ts` can use only `writeText`.
+Linux, apps with a collection or `app.ts` refuse `@exact/clipboard` calls.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|

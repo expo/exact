@@ -582,9 +582,9 @@ The backdrop follows the dialog’s colour scheme. Switching to dark changes the
 Android and Linux draw the backdrop of a dialog that `showModal()` or `command="show-modal"` opens:
 
 - Android 12 and later blur the page by the radius. An older version, or a device that has window blurs turned off, shows the colour alone. A `backdrop-filter` without a colour goes over Android's own dimming.
-- Linux draws the colour and no blur. `exact check linux` accepts the `backdrop-filter` row and says so.
+- Linux draws the colour and no blur. `exact check linux` accepts the `backdrop-filter` row and says so. In high contrast, Linux draws no backdrop colour either.
 - An alert on Android and a popover on either host keep the system's look. `exact check` says so at the block.
-- Both read a hex, `rgb()` or `hsl()` colour, a `light-dark()` pair of them, or a token with such a value. `exact check` refuses any other, such as `oklch()`.
+- Both read a token that holds an `oklch()` colour or any colour that they read directly. Written directly in the block, that is a named colour such as `red`, a hex, `rgb()`, `hsl()` or `hwb()` colour, or a `light-dark()` pair of them. `exact check` refuses any other, such as `oklch()`.
 
 iOS, macOS and Windows open a dialog over their own dimming, and `exact check` refuses the block there.
 
@@ -873,9 +873,11 @@ component App:
 
 ## Calculated sizes, padding and offsets
 
-On iOS, macOS and Android, `space.xl` defaults to 32 points. The same scale applies to `gap`, `padding`, `width` and `border-radius`. Both `gap="calc(space.xl + 1px)"` and `gap=(wide ? "calc(space.xl + 1px)" : "4px")` give 33 points when `wide` is true. For `gap`, choose between complete lengths that resolve to points. A gap calculation cannot use a changing number, a percentage or a viewport unit.
+On iOS, macOS and Android, `space.xl` defaults to 32 points. The same scale applies to `gap`, `padding`, `width` and `border-radius`. Both `gap="calc(space.xl + 1px)"` and `gap=(wide ? "calc(space.xl + 1px)" : "4px")` give 33 points when `wide` is true. On those three hosts, `gap` cannot use a changing number, so choose between complete lengths that resolve to points. On every host, a literal `gap` calculation refuses percentages and viewport units.
 
-For sizes and offsets, use one changing number in a `calc()`, `min()` or `max()` template. The number can carry `px`, `%`, `rem`, a viewport unit or a container unit, or it can multiply or divide a length. This works for width, height, their minimum and maximum values, `flex-basis`, padding, margins and the four offsets. You can pass the result through a component prop, return it from a helper, or place it inside another calculation.
+The web, Linux and Windows accept several changing numbers in one `calc()`, `min()`, `max()` or `clamp()` template. On the web, each number there must [come before `px` or `%`, or be a factor or divisor](../../@main/web/REFERENCE.md#lengths-and-insets).
+
+For sizes and offsets on iOS, macOS and Android, use one changing number in the template. To use two numbers with the same unit, add them inside it, as in `` width=`calc(50% - ${a + b}px)` ``. The number can carry `px`, `%`, `rem`, a viewport unit or a container unit, or it can multiply or divide a length. This works for width, height, their minimum and maximum values, `flex-basis`, padding, margins and the four offsets. You can pass the result through a component prop, return it from a helper, or place it inside another calculation.
 
 ```contract
 component App:
@@ -889,7 +891,7 @@ The view is 158px wide. For a lower bound of zero, write `` width=`max(0px, ${ga
 
 To leave a changing gap below the safe area, write `` padding-top=`calc(env(safe-area-inset-top) + ${gap}px)` ``. With a 34px inset and a 7px gap, the scroll view has 41px of top padding. Only 34px counts toward safe-area clearance.
 
-**Limits.** A calculation holds one changing number. If two pixel values change, combine them inside one slot, as in `` width=`calc(50% - ${gap + inset}px)` ``. Return the template directly. A string operation such as `.trim()` on the result, or a copy kept in a record or a list, can hide the calculation from the native linker. The app can then pass `exact check` and fail to open.
+**Limits.** Return the template directly. A string operation such as `.trim()` on the result, or a copy kept in a record or a list, can hide the calculation from the native linker. The app can then pass `exact check` and fail to open.
 
 ## SwiftUI's spacing
 
