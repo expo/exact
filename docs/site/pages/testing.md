@@ -104,7 +104,8 @@ The [authored test reference](../../@main/contract/reference/docs/contract-gramm
 If a button uses `disabled=pending(saved)`, a local function can finish
 before the test gets to the second tap. Put `defer send saved` before the
 first tap. In `send saved = save()`, `saved` names the mutation and `save`
-names the function. The function runs as usual. The mutation can belong to
+names the function. `defer send` takes the mutation, and `expect sent` takes
+the function, source or package operation. The function runs as usual. The mutation can belong to
 any component. If the app uses that component several times, or two
 components have a mutation with that name, all of them wait.
 
