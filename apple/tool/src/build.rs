@@ -1,5 +1,6 @@
-use crate::selection;
-use crate::{artifact, ledger, root, run, run_swift, sdk_tool, strings, Failure, Result};
+use crate::{
+    artifact, ledger, root, run, run_swift, sdk_tool, selection, strings, Failure, Result,
+};
 use exact_op::Outcome;
 use exact_plan::EventKind;
 use prebuilt::ResidentKind;
