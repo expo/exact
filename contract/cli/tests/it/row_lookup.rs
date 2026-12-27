@@ -177,7 +177,13 @@ fn a_key_that_reads_the_position_is_named_and_one_that_shadows_it_is_not() {
 #[test]
 fn a_position_key_over_rows_that_hold_nothing_is_not_named() {
     let keyed = |view: &str| -> usize {
-        let src = format!("style moving\n  transition=\"opacity 0.2s\"\n{}", app(view));
+        let src = format!(
+            "style moving\n  transition=\"opacity 0.2s\"\nstyle pane\n  overflow-y=\"auto\"\n{}",
+            app(view).replace(
+                "  view\n",
+                "  state mode: enum<\"auto\", \"hidden\"> = \"auto\"\n  view\n"
+            )
+        );
         let (result, warnings) = contract::compile_warned(&src);
         assert!(result.is_ok(), "a warning never fails a build: {result:?}");
         warnings
@@ -198,15 +204,35 @@ fn a_position_key_over_rows_that_hold_nothing_is_not_named() {
         keyed("for p, i in posts key=i\n  row class=moving\n    text p.id"),
         1
     );
-    for overflow in ["overflow", "overflow-x", "overflow-y"] {
-        assert_eq!(
-            keyed(&format!(
-                "for p, i in posts key=i\n  row {overflow}=\"scroll\"\n    text p.id"
-            )),
-            1,
-            "{overflow}"
-        );
+    for (row, named) in [
+        ("overflow=\"scroll\"", 1),
+        ("overflow-x=\"scroll\"", 1),
+        ("overflow-y=\"scroll\"", 1),
+        ("overflow=\"hidden auto\"", 1),
+        ("overflow=(i > 1 ? \"auto\" : \"hidden\")", 1),
+        ("class=pane", 1),
+        ("class=(i > 1 ? pane : none)", 1),
+        // Beside a hidden axis, a visible one scrolls (CSS Overflow 3 §3.1).
+        ("overflow-x=\"hidden\"", 1),
+        // A value that the compiler cannot read may scroll.
+        ("overflow=mode", 1),
+        ("overflow-x=mode", 1),
+        ("overflow-y=mode", 1),
+        ("overflow-y=mode overflow=\"hidden\"", 0),
+        // A box that only cuts its content off keeps no offset.
+        ("overflow=\"hidden\"", 0),
+        ("overflow=\"clip\"", 0),
+        ("overflow-y=\"clip\"", 0),
+        ("overflow=(i > 1 ? \"visible\" : \"hidden\")", 0),
+        ("class=pane overflow=\"hidden\"", 0),
+        ("overflow=\"hidden\" transition=\"opacity 0.2s\"", 1),
+        ("overflow=\"hidden\" tabindex=0", 1),
+    ] {
+        let view = format!("for p, i in posts key=i\n  row {row}\n    text p.id");
+        assert_eq!(keyed(&view), named, "{row}");
     }
+    let field = "for p, i in posts key=i\n  row overflow=\"hidden\"\n    input value=p.id aria-label=\"Post\"";
+    assert_eq!(keyed(field), 1);
     // How text wraps is not a scroll offset, though its name starts the same.
     assert_eq!(
         keyed("for p, i in posts key=i\n  text p.id overflow-wrap=\"break-word\""),

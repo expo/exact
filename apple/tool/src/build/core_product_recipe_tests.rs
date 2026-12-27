@@ -57,6 +57,11 @@ fn stock_materials_link_for_loaded_plans_not_per_app_hello() {
             &own,
         )
         .unwrap();
+        assert_eq!(hooks.file_drops, linked);
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("motion/FileDrop.swift")),
+            linked
+        );
         assert_eq!(hooks.material, linked);
         assert_eq!(hooks.progressive_blur, linked);
         assert_eq!(
@@ -450,10 +455,16 @@ fn the_page_of_a_select_links_only_where_used_or_on_reload() {
     let dir = tempfile::tempdir().unwrap();
     let entry = dir.path().join("app.contract");
     let asking = include_str!("../../tests/navigation/pushed_select.contract");
-    for (source, asks) in [
-        (asking.to_owned(), true),
+    for (source, asks, wheel) in [
+        (asking.to_owned(), true, false),
+        (
+            include_str!("../../tests/select/wheel.contract").to_owned(),
+            false,
+            true,
+        ),
         (
             asking.replace(r#" navigationPresentation="push""#, ""),
+            false,
             false,
         ),
     ] {
@@ -476,9 +487,17 @@ fn the_page_of_a_select_links_only_where_used_or_on_reload() {
                 &own,
             )
             .unwrap();
-            own.config.select_push = hooks.select_push;
+            own.config.select_controls(&hooks);
             let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
             let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
+            assert_eq!(
+                sources.iter().any(|s| s.ends_with("WheelSelect.swift")),
+                wheel || reload
+            );
+            assert_eq!(
+                args.iter().any(|a| a.contains("exact_select_wheel")),
+                wheel || reload
+            );
             let expected = asks || reload;
             assert_eq!(
                 sources

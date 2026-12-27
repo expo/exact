@@ -114,9 +114,35 @@ impl Gradient {
 }
 
 impl Shadow {
-    /// Which cells repeat and how large a cell is are in place of the corners.
+    /// Which cells repeat and how large a cell is are in place of the corners of the mask's box, or
+    /// of the hole that a shadow inside its box does not have.
     fn quad(&self) -> Quad {
         let ([column, row], [across, down]) = (self.middle, self.again);
+        if self.inset {
+            let [x, y, ..] = self.of.edges;
+            let [right, down_to] = [
+                self.origin[0] - x.floor() as i32,
+                self.origin[1] - y.floor() as i32,
+            ];
+            let [width, height] = self.mask.size;
+            return Quad {
+                outer: self.of,
+                hole: Shape {
+                    edges: [0.; 4],
+                    corners: Corners {
+                        x: [column, row, across, down].map(|cells| cells as f32),
+                        y: [
+                            self.cell as f32,
+                            right as f32,
+                            down_to as f32,
+                            (width + height * 4096) as f32,
+                        ],
+                    },
+                },
+                group: self.group,
+                colour: self.colour,
+            };
+        }
         Quad {
             outer: Shape {
                 edges: self.edges(),
@@ -125,7 +151,7 @@ impl Shadow {
                     y: [self.cell as f32, 0., 0., 0.],
                 },
             },
-            hole: self.hole,
+            hole: self.of,
             group: self.group,
             colour: self.colour,
         }

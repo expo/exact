@@ -20,6 +20,7 @@ use crate::{
     CompileError, GraphBase, Kept, PortCompiled, PreflightDiagnostic, SourceGraph, SourceMap,
     WorkspacePolicy,
 };
+use contract_syntax::UndecidedPlatform;
 use exact_plan::Plan;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -503,6 +504,39 @@ impl CompileSession {
         self.with_cx(|cx| {
             cx.page_target = host.map(str::to_owned);
             crate::edits::check_path_source_in(cx, path, src)
+        })
+    }
+
+    /// Why each condition on the platform that `host` cannot decide keeps its alternatives
+    /// (LLP 1258.003 D4). A file is named by its full path.
+    pub fn undecided_platform(
+        &mut self,
+        path: &Path,
+        host: &str,
+    ) -> Result<Vec<UndecidedPlatform<exact_diag::Range>>, Vec<CompileError>> {
+        self.with_cx(|cx| {
+            cx.page_target = Some(host.to_owned());
+            let root = crate::app_root(path)?;
+            let entry = crate::sources::read_entry_source(cx, &root, path).map_err(|e| vec![e])?;
+            let (file, sources) = crate::sources::load_in(cx, path, &entry.text, &root)?;
+            let program = sources.selected.as_deref().unwrap_or(&file);
+            let known = &exact_plan::page::PLATFORMS;
+            let found = contract_syntax::undecided_platform(program, host, known);
+            let place = |span: contract_syntax::Span| {
+                let file = sources.path(span).to_string_lossy().into_owned();
+                let text = &sources.texts[span.source_id as usize];
+                crate::edits::diagnostic_ranges(file, text)(span)
+            };
+            let found = found.into_iter().filter_map(|undecided| {
+                Some(UndecidedPlatform {
+                    condition: place(undecided.condition)?,
+                    input: place(undecided.input)?,
+                    reason: undecided.reason,
+                    advice: undecided.advice,
+                    kept: undecided.kept.into_iter().filter_map(place).collect(),
+                })
+            });
+            Ok(found.collect())
         })
     }
 

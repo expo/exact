@@ -823,6 +823,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     #[cfg(any(exact_wall_clock, feature = "development"))]
     pub fn set_wall_clock(&mut self, sample: WallClock) {
         if self.plan.locale.is_some()
+            || self.admitted.used().contains_key("prop.datetime")
+            || self.admitted.used().contains_key("prop.start")
             || (DATA && self.admitted.used().contains_key("resource.exactTime"))
         {
             self.timing.wall_clock = Some(sample);
