@@ -8,17 +8,21 @@ use pangocairo::cairo;
 pub(crate) fn fit(
     layout: &pango::Layout,
     meta: &TerminalNodeMeta,
-    face: &ParagraphFacts,
+    (face, cut): (&ParagraphFacts, pango::EllipsizeMode),
     alignment: u32,
     width: f32,
 ) -> f32 {
-    let wrap = !matches!(meta.white_space, 1 | 2);
+    let wrap = wraps(meta);
     layout.set_wrap(pango::WrapMode::WordChar);
     let offer = exact_scene::text::line_offer((width * 64.).round() as i32);
-    layout.set_width(units(offer as f32 / 64.));
-    if face.clamp != 0 || !wrap {
-        layout.set_ellipsize(ellipsize(meta));
-    }
+    layout.set_ellipsize(cut);
+    // Pango wraps a line at a width that it cannot cut it to.
+    let bounded = wrap || cut != pango::EllipsizeMode::None;
+    layout.set_width(if bounded {
+        units(offer as f32 / 64.)
+    } else {
+        -1
+    });
     if face.clamp != 0 {
         layout.set_height(-(face.clamp.min(i32::MAX as u32) as i32));
     }
@@ -71,7 +75,12 @@ impl Caption {
             if let Some(line) = iter.line_readonly() {
                 let (ink, logical) = line.extents();
                 let free = span - px(logical.width());
-                let x = (free * f64::from(align)).round() - px(logical.x());
+                // A line that is too long runs past the end of its box, whatever its alignment.
+                let align = match free < 0. {
+                    true => f64::from(u8::from(face.rtl == Some(true))),
+                    false => f64::from(align),
+                };
+                let x = (free * align).round() - px(logical.x());
                 let y = px(iter.baseline());
                 let (left, top) = (x + px(ink.x()), y + px(ink.y()));
                 let (right, bottom) = (left + px(ink.width()), top + px(ink.height()));

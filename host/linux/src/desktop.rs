@@ -1,6 +1,7 @@
 //! GTK owns native editing and the display clock. The worker owns the session.
 #[cfg(feature = "account")]
 pub mod account;
+mod details;
 mod disclosure;
 #[cfg(feature = "documents")]
 mod documents;
@@ -33,6 +34,7 @@ mod drag;
 pub mod editor;
 #[cfg(feature = "facts")]
 mod facts;
+mod fonts;
 #[cfg(feature = "commands")]
 mod forms;
 #[cfg(feature = "notifications")]
@@ -52,6 +54,8 @@ mod layers;
 mod markdown;
 mod motion;
 mod native;
+#[cfg(feature = "commands")]
+mod pads;
 mod photo;
 mod raster;
 #[cfg(feature = "reader")]
@@ -69,6 +73,8 @@ pub mod updates;
 mod vector;
 #[cfg(feature = "providers")]
 pub mod views;
+#[cfg(all(test, any(feature = "origin", feature = "signed-live")))]
+mod wait_tests;
 #[cfg(feature = "showcase")]
 pub use vector::draw_static;
 mod entry;
@@ -195,6 +201,7 @@ struct WindowState {
     body: gtk4::ScrolledWindow,
     card: Rc<native::DialogSlot>,
     card_background: native::Background,
+    veil: native::veil::Veil,
     mounts: native::Mounts,
     return_to: Option<glib::WeakRef<Widget>>,
     back: Option<Button>,
@@ -204,6 +211,7 @@ struct WindowState {
     spare: Option<Widgets>,
     /// The editors in closed disclosures, with their selection and undo.
     parked: Widgets,
+    details: details::Details,
     sources: raster::Sources,
     #[cfg(feature = "providers")]
     views: views::Registry,
@@ -327,6 +335,9 @@ impl WindowState {
             }
             None => (),
         }
+        if frame.watch_focus {
+            native::hover::follow_focus(self.window.upcast_ref());
+        }
         self.visit.set(frame.back);
         if let Some(back) = &self.back {
             back.set_visible(frame.back.is_some());
@@ -362,6 +373,8 @@ impl WindowState {
             card.update_property(&[Property::Modal(true), Property::Label(&modal.title)]);
             dialog.content.set_size_request(modal.rect.w, modal.rect.h);
         }
+        let veil = frame.dialog.as_ref().and_then(|modal| modal.veil);
+        self.veil.set(&self.layers.root, &self.body, veil);
         let mut extent = (320, 360);
         let mut mounts = Vec::new();
         let mut order = Vec::new();
@@ -381,6 +394,7 @@ impl WindowState {
             .iter()
             .find_map(|(t, n)| n.widget.has_focus().then_some(*t));
         let mut focus = None;
+        let mut held = None;
         let mut autofocus = None;
         let mut siblings = native::Siblings::new();
         let mut headers = Vec::new();
@@ -466,10 +480,34 @@ impl WindowState {
                 }
                 new
             };
-            if reuse && native.widget.parent().is_none() {
-                self.editors.keep(&native);
-                self.container(c.parent, c.modal)
-                    .put(&native.widget, 0., 0.);
+            let mut joins = !reuse;
+            if reuse && !popup {
+                let home = self.container(c.parent, c.modal);
+                let away = native.widget.parent();
+                if away.as_ref() != Some(home.upcast_ref()) {
+                    // A box or button that changes its role gets a new widget, and what it
+                    // held moves there.
+                    if let Some(away) = away.and_downcast::<Fixed>() {
+                        held = held.or_else(|| {
+                            let inside =
+                                |w: &Widget| *w == native.widget || w.is_ancestor(&native.widget);
+                            gtk4::prelude::GtkWindowExt::focus(&self.window).filter(inside)
+                        });
+                        let shown = old.values().chain(self.widgets.values());
+                        let selected = disclosure::selections(shown.chain([&native]));
+                        away.remove(&native.widget);
+                        disclosure::reselect(selected);
+                    }
+                    self.editors.keep(&native);
+                    home.put(&native.widget, 0., 0.);
+                    // The controls in a box that moves into a button need their clicks too.
+                    for n in old.values() {
+                        if n.widget.is_ancestor(&native.widget) {
+                            disclosure::yield_clicks(&n.widget, n.kind);
+                        }
+                    }
+                    joins = true;
+                }
             }
             native.apply(&c, frame.edit, &mut self.sources);
             // GTK exposes buttons, including pickers, when they acquire a parent.
@@ -550,7 +588,7 @@ impl WindowState {
                 motion.place(&c, &native.widget);
             }
             native::record(&mut siblings, container, &native.widget);
-            if !reuse && c.parent.is_some() {
+            if joins && c.parent.is_some() {
                 disclosure::yield_clicks(&native.widget, c.kind);
             }
             if let Some(sticky) = c.sticky {
@@ -580,14 +618,14 @@ impl WindowState {
                         .map_or_else(|| native.widget.clone(), |view| view.upcast()),
                 );
             }
-            // A tab change gives the surviving buttons new input identities.
+            // A tab change gives the surviving buttons new input identities, and a button
+            // whose parent changes gets a new widget.
             // Restore the keyboard target when the authored node survives.
             if !modal_changed
                 && c.enabled
+                && !reuse
                 && focused.is_some_and(|old| {
-                    old.visit != target.visit
-                        && old.node == target.node
-                        && old.generation == target.generation
+                    old.node == target.node && old.generation == target.generation
                 })
             {
                 focus = Some(native.widget.clone());
@@ -619,6 +657,7 @@ impl WindowState {
                 }
             }
         }
+        details::relate(&mut self.details, frame.details, &self.widgets);
         let folded = frame.folded;
         // The focus in content that closes goes to the button that opens it again.
         let opener = gtk4::prelude::GtkWindowExt::focus(&self.window)
@@ -636,12 +675,13 @@ impl WindowState {
             .extract_if(|t, n| n.holds_text() && folded.contains_key(&t.node))
             .collect();
         self.leave(&mut old, frame.visits, &folded);
+        let selected = (!self.parked.is_empty())
+            .then(|| disclosure::selections(self.parked.values().chain(self.widgets.values())));
         let kept = self.parked.values().map(|n| &n.widget);
-        let selections: Vec<_> = kept.clone().map(disclosure::selection).collect();
         let retiring = old.values().map(|n| &n.widget).chain(kept);
         native::restack(siblings, retiring, &self.layers.root, &self.editors);
-        for restore in selections {
-            restore();
+        if let Some(selected) = selected {
+            disclosure::reselect(selected);
         }
         self.mounts.retire(&old, &self.widgets);
         if let Some(motion) = &self.motion {
@@ -656,12 +696,13 @@ impl WindowState {
         }
         if frame.blur.is_some_and(|field| self.editors.owns(field)) {
             gtk4::prelude::GtkWindowExt::set_focus(&self.window, None::<&Widget>);
+            held = None;
         }
         let menu_focus = self.layers.update(frame.layers, &self.widgets);
         if let Some(widget) = menu_focus {
             layers::refocus(&widget);
-        } else if let Some(widget) = autofocus.or(focus).or(opener) {
-            widget.grab_focus();
+        } else if let Some(widget) = autofocus.or(focus).or(opener).or(held) {
+            layers::refocus(&widget);
         } else if modal_changed && frame.dialog.is_none() {
             if let Some(widget) = self
                 .return_to
@@ -754,6 +795,8 @@ struct Options {
     entry: LaunchUrl,
     system_titlebar: bool,
     skip_theme_row: bool,
+    #[cfg(feature = "commands")]
+    slider: bool,
     #[cfg(feature = "signed-updates")]
     witness: Option<updates::Witness>,
     #[cfg(feature = "signed-live")]
@@ -861,6 +904,8 @@ impl Options {
             surfaces: surface::App::new(app),
             system_titlebar: entry::system_titlebar(plan),
             skip_theme_row: plan.nodes.iter().all(visual),
+            #[cfg(feature = "commands")]
+            slider: exact_core_plan::needs_slider(plan),
             drain_on_close: cfg!(feature = "local") && app.binding.is_some(),
             #[cfg(feature = "commands")]
             commands: (provider.base() == api::Provider::Commands || provider.data_commands())
@@ -1054,8 +1099,17 @@ async fn session(
         glib::Propagation::Stop
     });
     let context = window.pango_context();
+    let [row, edges] = text::theme_row(options.skip_theme_row);
     let font = text::Font {
-        row: text::theme_row(options.skip_theme_row),
+        row,
+        edges,
+        #[cfg(feature = "commands")]
+        slider: options
+            .slider
+            .then(forms::slider_height)
+            .unwrap_or_default(),
+        #[cfg(not(feature = "commands"))]
+        slider: 0.,
         round: context.is_round_glyph_positions(),
         theme: Some(context.font_description().unwrap_or_default()),
     };
@@ -1080,7 +1134,10 @@ async fn session(
         #[cfg(feature = "event-streams")]
         streams: options.streams,
         settings: options.settings,
-        system,
+        seen: appearance::Seen {
+            system,
+            ..Default::default()
+        },
         entry: options.entry,
         #[cfg(feature = "commands")]
         commands: commands.is_some(),
@@ -1135,6 +1192,7 @@ async fn session(
         body: scroll,
         card,
         card_background: native::Background::default(),
+        veil: Default::default(),
         mounts,
         return_to: None,
         back,
@@ -1143,6 +1201,7 @@ async fn session(
         widgets: HashMap::new(),
         spare: None,
         parked: Widgets::new(),
+        details: Default::default(),
         sources: raster::Sources::default(),
         #[cfg(feature = "providers")]
         views: options.views,
@@ -1272,6 +1331,20 @@ async fn session(
             tray::ask(state.tray.as_ref(), *ask);
             continue;
         }
+        #[cfg(feature = "signed-live")]
+        let event = match event {
+            Either::Right((
+                Some(Ok(Frame {
+                    fonts: Some(change),
+                    ..
+                })),
+                _,
+            )) => {
+                change.run();
+                continue;
+            }
+            event => event,
+        };
         if matches!(&event, Either::Right((Some(Ok(frame)), _)) if frame.closes) {
             #[cfg(feature = "tray")]
             if let Some(tray) = &state.tray {

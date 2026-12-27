@@ -1,7 +1,7 @@
 //! W1 integration and seeded refusal tests for `exact-text-android` (`AndroidShaper`).
 use exact_layout::{
     BidiLevel, Direction, FeatureSetId, FontId, FontMetrics, FontStyle, Lang, LayoutUnit, Rounding,
-    Script, ShapeRequest, Shaper, TextStyle,
+    Script, ShapeRequest, Shaper, TextStyle, WhiteSpace,
 };
 use exact_text::{
     items::Items,
@@ -17,6 +17,8 @@ struct ReferenceAndroidBridge {
     metric_calls: usize,
     /// Seeded fault: corrupt UTF-16 indices to verify W1 refusal.
     corrupt_surrogate_index: bool,
+    /// The height of the bold face beside the regular one.
+    bold: f32,
 }
 
 impl ReferenceAndroidBridge {
@@ -25,6 +27,7 @@ impl ReferenceAndroidBridge {
             shape_calls: 0,
             metric_calls: 0,
             corrupt_surrogate_index: false,
+            bold: 1.05,
         }
     }
 }
@@ -96,7 +99,7 @@ impl AndroidShaperBridge for ReferenceAndroidBridge {
     fn font_metrics(&mut self, face_key: &str, size: f32, weight: u16) -> FontMetrics {
         self.metric_calls += 1;
         let scale = if weight >= 600 || face_key == SYSTEM_BOLD_FACE {
-            1.05
+            self.bold
         } else {
             1.0
         };
@@ -554,4 +557,68 @@ fn decode_packed_run_rejects_unbounded_counts_and_truncated_buffers_without_allo
     assert_eq!(run.glyphs.len(), 1);
     assert_eq!(run.glyphs[0].face_key, "f");
     assert_eq!(run.glyphs[0].id, 7);
+}
+
+/// An empty line has only the strut, and a line with words has its glyphs too. Both stand on the
+/// metrics of the weight that the text asks for, whether the bold face is taller or shorter.
+#[test]
+fn an_empty_line_is_as_tall_as_a_line_of_the_same_weight() {
+    let style = |weight, line_height: Option<i32>| TextStyle {
+        font: FontStyle {
+            font: FontId(0).at_size(20.0),
+            size: 20.0,
+            weight,
+            features: FeatureSetId(0),
+        },
+        white_space: WhiteSpace::PreWrap,
+        line_height: line_height.map(|px| LayoutUnit::from_raw(px * 64)),
+        ..Default::default()
+    };
+    let lines = |bold: f32, items: &Items, styles: &[TextStyle]| {
+        let bridge = ReferenceAndroidBridge {
+            bold,
+            ..ReferenceAndroidBridge::new()
+        };
+        let settings = Settings {
+            width: LayoutUnit::from_raw(200 * 64),
+            direction: Direction::Ltr,
+            ..Default::default()
+        };
+        let mut shaper = AndroidShaper::new(bridge);
+        let prepared = Prepared::new(items, styles, settings, &mut shaper).unwrap();
+        let lines = prepared.layout(&mut shaper, None);
+        lines
+            .iter()
+            .map(|line| (line.height.to_f64(), line.baseline.to_f64()))
+            .collect::<Vec<_>>()
+    };
+    let near = |(height, baseline): (f64, f64), ascent: f64, descent: f64, gap: f64| {
+        (height - ascent - descent - gap).abs() <= 1.0
+            && (baseline - ascent - gap / 2.0).abs() <= 1.0
+    };
+    for bold in [1.5, 0.6] {
+        for (weight, scale) in [(400, 1.0), (700, f64::from(bold))] {
+            let found = lines(
+                bold,
+                &Items::plain("words that fill more than one line\n\nend"),
+                &[style(weight, None)],
+            );
+            assert!(found.len() > 3, "{found:?}");
+            for line in found {
+                let (ascent, descent) = (17.0 * scale, 5.0 * scale);
+                assert!(
+                    near(line, ascent, descent, 1.6),
+                    "{weight} at {bold}: {line:?}"
+                );
+            }
+        }
+        // A run with a line height of its own centres its own face in it.
+        let mut items = Items::default();
+        items.push_text("a", 0, 0);
+        items.push_text("b", 1, 1);
+        let run = lines(bold, &items, &[style(400, Some(10)), style(700, Some(60))]);
+        let (ascent, descent) = (17.0 * f64::from(bold), 5.0 * f64::from(bold));
+        let gap = 60.0 - ascent - descent;
+        assert!(near(run[0], ascent, descent, gap), "{bold}: {run:?}");
+    }
 }

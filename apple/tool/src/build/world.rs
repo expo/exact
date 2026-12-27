@@ -1,11 +1,11 @@
 #[path = "world_audit.rs"]
 pub(super) mod world_audit;
-use super::surface::crate_name;
 use super::*;
 use exact_diag::{ids, Diagnostic, Range};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::process::Command;
+use surface::{crate_name, dependency, package_name, patches};
 use world_audit::WorldRendererPolicy;
 
 pub(super) fn header() -> &'static str {
@@ -432,21 +432,6 @@ fn bake_and_verify_world_shaders(
     Ok((baked, baked_assets, bundles))
 }
 
-/// A path dependency's directory, read from a Cargo manifest's table, with a
-/// relative path taken from `base`.
-fn path_of(entry: &toml::Value, base: &Path) -> Option<PathBuf> {
-    let path = Path::new(entry.get("path")?.as_str()?);
-    Some(base.join(path))
-}
-
-pub(super) fn dependency(table: &toml::Value, base: &Path, name: &str) -> Option<PathBuf> {
-    path_of(table.get("dependencies")?.get(name)?, base)
-}
-
-pub(super) fn package_name(manifest: &toml::Value) -> Option<&str> {
-    manifest.get("package")?.get("name")?.as_str()
-}
-
 /// Writes the crate an app's world archive is built from under `out`: the
 /// world table, linking `exact-apple-world` and the packages the app's
 /// `worlds` names and nothing else (A8). Each package is found among the
@@ -555,23 +540,6 @@ pub(super) fn linked(
         dependencies.insert(package.clone(), toml::Value::Table(dep));
     }
     let engine = engine.unwrap_or_else(|| root.into());
-    let mut patches = toml::map::Map::new();
-    for (registry, table) in app
-        .get("patch")
-        .and_then(|p| p.as_table())
-        .into_iter()
-        .flatten()
-    {
-        let mut rebased = toml::map::Map::new();
-        for (name, patch) in table.as_table().into_iter().flatten() {
-            let mut patch = patch.clone();
-            if let (Some(dir), Some(fields)) = (path_of(&patch, app_dir), patch.as_table_mut()) {
-                fields.insert("path".into(), dir.display().to_string().into());
-            }
-            rebased.insert(name.clone(), patch);
-        }
-        patches.insert(registry.clone(), toml::Value::Table(rebased));
-    }
     let lock = [app_dir.join("Cargo.lock"), root.join("game/Cargo.lock")]
         .into_iter()
         .find(|p| p.is_file());
@@ -579,7 +547,7 @@ pub(super) fn linked(
         dirs: world_dirs,
         dependencies,
         engine,
-        patches,
+        patches: patches(&app, app_dir),
         lock,
     })
 }
@@ -646,9 +614,7 @@ fn table_crate_with_dirs(
     fs::write(dir.join("Cargo.toml"), written)?;
     fs::write(dir.join("lib.rs"), table_source(worlds)?)?;
     if let Some(lock) = lock {
-        if !dir.join("Cargo.lock").exists() {
-            fs::copy(&lock, dir.join("Cargo.lock"))?;
-        }
+        surface::refresh_lock(&lock, &dir)?;
     }
     Ok((dir.join("Cargo.toml"), world_dirs))
 }
@@ -820,7 +786,7 @@ pub(super) fn build_archive_with_options(
     let crate_dir = manifest.parent().unwrap();
     let (baked, baked_assets, mut verified_bundles) =
         bake_and_verify_world_shaders(root, worlds, &world_dirs, target, crate_dir)?;
-    let lock = crate_dir.join("Cargo.lock");
+    let lock = crate_dir.join(surface::APP_LOCK);
     let lock = lock.is_file().then_some(lock.as_path());
     let surfaces = surface::bake(
         root,

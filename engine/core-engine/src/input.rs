@@ -19,9 +19,13 @@ mod kinds;
 mod media;
 #[cfg(exact_geometry_observers)]
 pub(crate) mod observations;
+mod secure;
 mod windows;
 #[cfg(exact_native)]
 pub(crate) use kinds::native_kind;
+pub(crate) use secure::MASKED;
+#[cfg(any(exact_native, exact_engine_development))]
+pub(crate) use secure::{mask, SecureEdit};
 pub(crate) use windows::WindowCommit;
 
 #[cfg(not(exact_core_no_std))]
@@ -49,9 +53,6 @@ pub(super) fn field_kind(action: &FieldAction) -> EventKind {
     }
 }
 
-/// What a secure field's typed value is recorded as.
-pub(super) const MASKED: &str = "•••";
-
 /// Bound the key before decoding it, even in a session without a key receiver.
 #[cfg(exact_native)]
 fn check_key_bytes(kind: exact_scene::NativeEvent, len: usize) -> Result<(), &'static str> {
@@ -59,41 +60,6 @@ fn check_key_bytes(kind: exact_scene::NativeEvent, len: usize) -> Result<(), &'s
         return Err("key input exceeds 256 UTF-8 bytes; send one keyboard record");
     }
     Ok(())
-}
-
-#[cfg(any(exact_native, exact_engine_development))]
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SecureEdit {
-    Text,
-    Compound,
-}
-
-/// Compound key and composition payloads can supply several values.
-#[cfg(any(exact_native, exact_engine_development))]
-pub(super) fn mask(event: &mut Event) -> SecureEdit {
-    match event {
-        Event::Text { text, .. }
-        | Event::Paste { text, .. }
-        | Event::Field {
-            action: FieldAction::Change(text),
-            ..
-        } => {
-            text.clear();
-            return SecureEdit::Text;
-        }
-        #[cfg(not(any(exact_core_no_std, exact_core_product)))]
-        Event::Key { key, .. } => key.clear(),
-        Event::Shown { input, .. } => return mask(input),
-        Event::Observed { record, value } => {
-            record.value_offset = 0;
-            record.value_count = 0;
-            value.clear();
-        }
-        #[cfg(exact_native)]
-        Event::Native { value, .. } => value.clear(),
-        _ => {}
-    }
-    SecureEdit::Compound
 }
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
@@ -158,121 +124,25 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         Some((session, id))
     }
 
-    pub(super) fn is_secure_slot(
-        &self,
-        session: &Session<DATA, SELECT>,
-        id: SlotId,
-        site: exact_core_plan::Site,
-    ) -> bool {
-        let row = session.reader().get(id);
-        let textarea = row.as_ref().is_some_and(|row| {
-            row.properties
-                .string(StringProperty::SemanticTag)
-                .is_some_and(|tag| tag == "textarea")
-        }) || (site.declaration != exact_core_plan::lists::VIEW
-            && self
-                .plan
-                .node(exact_plan::NodesId(site.declaration))
-                .bindings
-                .iter()
-                .any(|b_id| {
-                    let b = self.plan.binding(b_id);
-                    b.kind == exact_plan::BindingKind::Prop
-                        && b.id == exact_core_plan::vocab::PropId::SemanticTag as u16
-                        && exact_core_plan::literal_value(&self.plan, &b)
-                            .is_some_and(|v| v.as_str() == Some("textarea"))
-                }));
-        if textarea {
-            return false;
-        }
-        let properties = row.as_ref().map(|row| &row.properties);
-        carried::control_is(properties, self.view.sites.control(site), "password")
-    }
-
-    /// The event types into a password field.
-    #[cfg(any(exact_native, exact_engine_development))]
-    pub(super) fn secure(&self, event: &Event) -> bool {
-        #[cfg(exact_native)]
-        use exact_scene::NativeEvent as E;
-        let node = match event {
-            Event::Text { node, .. }
-            | Event::Paste { node, .. }
-            | Event::Field {
-                node,
-                action: FieldAction::Change(_),
-            } => *node,
-            #[cfg(not(any(exact_core_no_std, exact_core_product)))]
-            Event::Key { node, .. } => *node,
-            Event::Shown { input, .. } => return self.secure(input),
-            #[cfg(exact_native)]
-            Event::Native {
-                kind: E::ControlChange | E::MarkedInput | E::CompositionStart | E::CompositionEnd,
-                request,
-                ..
-            } if *request & 1 != 0 => return true,
-            #[cfg(exact_native)]
-            Event::Native {
-                target,
-                kind:
-                    E::ControlChange
-                    | E::Key
-                    | E::SelectionChange
-                    | E::RangeReplacement
-                    | E::Paste
-                    | E::MarkedInput
-                    | E::CompositionStart
-                    | E::CompositionEnd,
-                ..
-            } => target.node,
-            #[cfg(exact_native)]
-            Event::Observed { record, .. }
-                if matches!(
-                    Observed::of(record.kind),
-                    Some(Observed::Value | Observed::Composition)
-                ) =>
-            {
-                if self
-                    .shown_node(record.node, record.node_generation)
-                    .is_none()
-                {
-                    return true;
-                }
-                record.node
-            }
-            _ => return false,
-        };
-        self.secure_node(node)
-    }
-
-    #[cfg(any(exact_native, exact_engine_development))]
-    pub(super) fn secure_node(&self, node: u32) -> bool {
-        let Some((session, id)) = self.mounted_node(node) else {
-            return false;
-        };
-        self.view
-            .sites
-            .site(session.core(), id)
-            .is_some_and(|(_, site)| self.is_secure_slot(session, id, site))
-    }
-
     pub(super) fn test_target(&self, name: &str) -> Option<SlotId> {
         let session = self.session.as_ref()?;
         let first = session.target(name)?;
         #[cfg(exact_engine_development)]
-        if self.authored_test() && self.visible_mount(first).is_none() {
-            // Visits can repeat an ID. Keep a covered match for inspection and
+        {
+            // Visits and tabs can repeat an ID. Keep a covered match for inspection and
             // explicit refusal when the active surface has no copy.
-            let mut active = None;
+            let mut named = Vec::new();
             session.for_each_test_identifier(|id, key| {
-                if active.is_none()
-                    && key == name
-                    && id != first
-                    && self.visible_mount(id).is_some()
-                {
-                    active = Some(id);
+                if key == name {
+                    named.push(id);
                 }
             });
-            return active.or(Some(first));
+            if named.len() > 1 && self.visible_mount(first).is_none() {
+                let active = named
+                    .into_iter()
+                    .find(|id| self.visible_mount(*id).is_some());
+                return active.or(Some(first));
+            }
         }
         Some(first)
     }
@@ -371,13 +241,21 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             // Sound goes on behind a modal.
             #[cfg(any(not(exact_core_product), exact_audio_reports))]
-            E::Play | E::Pause | E::Ended | E::MediaError | E::TimeUpdate | E::DurationChange => {
-                native_kind(kind)
-            }
+            E::Waiting
+            | E::Playing
+            | E::Play
+            | E::Pause
+            | E::Ended
+            | E::MediaError
+            | E::TimeUpdate
+            | E::DurationChange => native_kind(kind),
             #[cfg(any(not(exact_core_product), exact_video_picture))]
             E::PictureEnter | E::PictureLeave | E::PictureError => native_kind(kind),
             // A disabled search still owes the end even though its native header covers it.
             E::CompositionEnd if self.ends_composition(target, kind) => native_kind(kind),
+            // The file is ready after the app can have covered the canvas or made it inert.
+            #[cfg(exact_canvas_capture)]
+            E::Capture => native_kind(kind),
             _ => None,
         };
         // Which of its two handlers hears the end of a press is known at delivery.
@@ -441,7 +319,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             ) || cfg!(exact_selection_events)
                 && matches!(kind, E::SelectionChange | E::RangeReplacement);
             let chrome = kind == E::Activate
-                // A native tab opens the menu and takes the drop of the button that it covers.
+                // A native tab opens the menu of the button that it covers. It takes its drop and
+                // hears that the dropped files could not be copied.
                 || matches!(
                     kind,
                     E::Contextmenu
@@ -449,6 +328,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         | E::LocalOver
                         | E::LocalDrop
                         | E::LocalDropPreviewed
+                        | E::FileError
                 )
                 || kind == E::Navigate && scene.row::<exact_scene::Href>(t.node).is_some()
                 || field_event && node.kind == Kind::Field as u32;
@@ -460,7 +340,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     || matches!(kind, E::Load | E::Message)
                         && matches!(Kind::of(node.kind), Some(Kind::NativeView | Kind::WebView))
                         && !scene.authored_inert(t.node)
-                    || cfg!(any(not(exact_core_product), exact_apple_world))
+                    || exact_core_plan::SURFACES
                         && matches!(kind, E::ImageError | E::Message)
                         && node.kind == Kind::Canvas as u32
                         && !scene.authored_inert(t.node))
@@ -883,6 +763,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if kind == NativeEvent::RangeCommit {
             return self.finish_range_commit(request, value, writes);
         }
+        #[cfg(exact_canvas_capture)]
+        if kind == NativeEvent::Capture {
+            return self.finish_capture(target, value, writes);
+        }
         let Some(event_kind) = native_kind(kind) else {
             return self.dispatch_native_size(target, request, value);
         };
@@ -1024,8 +908,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 {
                     return Verdict::Dropped;
                 }
-                let surface = cfg!(any(not(exact_core_product), exact_apple_world))
-                    && node == Some(Kind::Canvas);
+                let surface = exact_core_plan::SURFACES && node == Some(Kind::Canvas);
                 if (kind == NativeEvent::ImageError && !image && !surface)
                     || node == Some(Kind::Field)
                     || (kind == NativeEvent::Submit && node != Some(Kind::NativeView))
@@ -1049,6 +932,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             | NativeEvent::Ended
             | NativeEvent::MediaError
             | NativeEvent::TimeUpdate
+            | NativeEvent::Waiting
+            | NativeEvent::Playing
             | NativeEvent::DurationChange => {
                 self.dispatch_media(target, event_kind, request, value, writes)
             }
@@ -1141,6 +1026,37 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         .unwrap()
                         .dispatch_marked(id, Value::str(value), sample);
                 self.finish_input(id, event_kind, None, result, writes)
+            }
+            #[cfg(all(
+                exact_host_appkit,
+                any(not(exact_core_product), exact_file_input, exact_mac_file_drops)
+            ))]
+            NativeEvent::FileError => {
+                if request != 0 || !value.is_empty() {
+                    return Verdict::AppRefused;
+                }
+                let Some(id) = listener(event_kind) else {
+                    return Verdict::Dropped;
+                };
+                let file = matches!(
+                    self.view.sites.site(session.core(), id),
+                    Some((Kind::File, _))
+                );
+                let finder = cfg!(exact_mac_file_drops)
+                    && session.reader().get(id).is_some_and(|row| {
+                        crate::transfer::with_drop_policy(&row.properties, |policy, _| {
+                            exact_core_plan::file_drop_filter(policy)
+                        }) == Some(true)
+                    });
+                if !file && !finder {
+                    return Verdict::Dropped;
+                }
+                self.deliver_action(
+                    id,
+                    event_kind,
+                    Some(Value::str(crate::forms::COPY_FAILED)),
+                    writes,
+                )
             }
             #[cfg(any(not(exact_core_product), exact_file_cancel))]
             NativeEvent::FileCancel => {
@@ -1235,13 +1151,22 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     return Verdict::Dropped;
                 };
                 let record = released.unwrap_or(value);
-                let Some(event) = crate::carried::parse_keyboard_event(record) else {
+                let (locks, record) = crate::carried::split_locks(record);
+                let Some(mut event) = crate::carried::parse_keyboard_event(record) else {
                     return Verdict::AppRefused;
                 };
                 value.clear();
                 // A veto belongs to the entire key route, including capture handlers.
                 #[cfg(any(exact_host_appkit, all(exact_android_canvas, exact_key_routes)))]
                 let prior = self.session.as_mut().unwrap().drain_commands();
+                if exact_core_plan::EVENT_FACTS {
+                    let session = self.session.as_mut().unwrap();
+                    // The answer to an earlier event says nothing about this key.
+                    session.drain_named_commands("preventDefault");
+                    let focused = session.reader().resolve(target.node);
+                    event.1 =
+                        exact_core_plan::with_facts(event.1, session.key_facts(focused, locks));
+                }
                 let deliver = |engine: &mut Self| {
                     #[cfg(any(exact_host_appkit, exact_key_routes))]
                     if engine.view.sites.key_capture
@@ -1353,7 +1278,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 if cfg!(any(exact_host_appkit, exact_press_detail)) && !value.is_empty() =>
             {
                 let edge = self.view.scene.snapshot().padding_edge(target.node);
-                let Some(record) = gesture_commit::mouse(value, edge) else {
+                let Some((record, _flags, _offset)) = gesture_commit::mouse(value, edge) else {
                     return Verdict::AppRefused;
                 };
                 // The host applies a published invocation. Links and other defaults still need Press.
@@ -1363,6 +1288,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         return self.dispatch(&mut Event::Press { node: target.node }, writes);
                     }
                 }
+                #[cfg(not(exact_core_no_std))]
+                let record =
+                    Self::press_facts(&self.view, session, target.node, _flags, _offset, record);
                 (Some(record), None, 0)
             }
             EventKind::Press | EventKind::Close => (None, None, 0),
@@ -1482,7 +1410,7 @@ pub(super) fn pointer_record(
     buttons: f64,
     pressure: f64,
     flags: u8,
-    [primary, character]: [Option<Value>; 2],
+    optional: impl IntoIterator<Item = Value>,
 ) -> Value {
     // PointerEvent fields follow the Contract declaration order.
     let mut fields = Vec::with_capacity(13);
@@ -1490,6 +1418,6 @@ pub(super) fn pointer_record(
     fields.push(Value::str(pointer));
     fields.extend([1., client_x, client_y].map(Value::Number));
     fields.extend([1, 2, 4, 8].map(|mask| Value::Bool(flags & mask != 0)));
-    fields.extend(primary.into_iter().chain(character));
+    fields.extend(optional);
     Value::record(fields)
 }

@@ -1,5 +1,5 @@
 //! The `MOTN` section: transforms, gesture handles and transition timings.
-use super::{push_floats, push_str, push_u32, MASK_ALL};
+use super::{push_floats, push_str, push_u32, MASK_ALL, MASK_PAINT};
 use exact_scene::{motion::anim_flag, Gesture, Revision, Snapshot, Table, Transform};
 use std::collections::BTreeSet;
 
@@ -10,6 +10,7 @@ pub(super) fn encode_motion(
     snapshot: &Snapshot,
     patch: Option<&Revision>,
     nodes: &[(u32, u8)],
+    dark: impl Fn(u32) -> bool,
 ) {
     use exact_scene::{KeyframeAnim, NativeEvent};
     const KEYFRAMES: bool = cfg!(exact_android_keyframes);
@@ -38,6 +39,10 @@ pub(super) fn encode_motion(
                     .row::<Gesture>(id)
                     .is_some_and(|(g, _)| g.target_depth > 0))
         {
+            keys.insert(id);
+        }
+        // The colour scheme of a box comes and goes with its paint.
+        if KEYFRAMES && mask & MASK_PAINT != 0 && snapshot.row::<KeyframeAnim>(id).is_some() {
             keys.insert(id);
         }
     }
@@ -136,9 +141,31 @@ pub(super) fn encode_motion(
             push_floats(buf, [if t.axis_z < 0. { -t.angle } else { t.angle }]);
         }
         if let Some((_, wire)) = keyframes {
-            push_str(buf, followers.get(&id).unwrap_or(wire));
+            let wire = followers.get(&id).map_or(wire.as_ref(), String::as_str);
+            #[cfg(any(test, exact_android_keyframes))]
+            let shaded = shaded(wire, dark(id));
+            #[cfg(any(test, exact_android_keyframes))]
+            let wire = shaded.as_deref().unwrap_or(wire);
+            push_str(buf, wire);
         }
     }
+}
+
+/// The keyframes with the colours of one scheme, if a box in the other one has different ones.
+#[cfg(any(test, exact_android_keyframes))]
+fn shaded(wire: &str, dark: bool) -> Option<String> {
+    use exact_scene::motion::{decode_base64_wire, encode_base64_motion};
+    let mut motion = decode_base64_wire(wire).ok()?;
+    let mut differs = false;
+    for stop in motion.enter.iter_mut().flat_map(|anim| &mut anim.stops) {
+        if let Some(pair) = &mut stop.background {
+            differs |= pair[0] != pair[1];
+            *pair = [pair[usize::from(dark)]; 2];
+        }
+    }
+    differs
+        .then(|| encode_base64_motion(&motion.enter, &motion.exit, motion.timeline.as_ref()))?
+        .ok()
 }
 
 /// Keyframes play over the resting values, so the canvas needs those that no transition brings.

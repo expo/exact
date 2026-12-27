@@ -47,7 +47,9 @@ pub(in crate::desktop) fn work_session<const MOTION: bool, H: Http>(
             Ok(Action::Size(w, h)) => break (w, h),
             // A sibling may finish a submission before this window maps.
             Ok(Action::Wake) => continue,
-            Ok(Action::Appearance(now)) => channels.system = now,
+            Ok(action @ (Action::Appearance(_) | Action::Screen(_))) => {
+                channels.seen.hear(&action);
+            }
             #[cfg(feature = "commands")]
             Ok(Action::Active(value)) => focused = value,
             #[cfg(feature = "commands")]
@@ -75,6 +77,11 @@ pub(in crate::desktop) fn work_session<const MOTION: bool, H: Http>(
         // Attach after installing the store so the engine can share it across windows.
         if let Some(store) = &channels.settings {
             engine.set_root_settings(store.clone());
+        }
+        // The first requests can depend on what the window reports.
+        let now = engine.viewport_sample().preferences;
+        if let Some(next) = channels.seen.facts().news(now) {
+            engine.resize_preferences(next);
         }
         attach(engine);
     });

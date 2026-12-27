@@ -5,16 +5,23 @@ pub(super) use crate::shaped::*;
 use exact_core_engine::ParagraphFacts;
 use exact_scene::{Role, Text};
 
-pub(super) fn theme_row(skip: bool) -> f32 {
+/// The least height of a control, and what an entry adds above and below its text.
+#[allow(deprecated)]
+pub(super) fn theme_row(skip: bool) -> [f32; 2] {
     // Only text, fields and symbols use the theme's row height.
     if skip {
-        return 0.;
+        return [0.; 2];
     }
     let vertical = gtk4::Orientation::Vertical;
-    Button::with_label("M")
+    let entry = Entry::new();
+    let row = Button::with_label("M")
         .measure(vertical, -1)
         .0
-        .max(Entry::new().measure(vertical, -1).0) as f32
+        .max(entry.measure(vertical, -1).0);
+    let style = entry.style_context();
+    let (border, padding) = (style.border(), style.padding());
+    let edges = border.top() + border.bottom() + padding.top() + padding.bottom();
+    [row, edges.into()].map(|n: i32| n as f32)
 }
 
 pub(super) fn runs(
@@ -24,7 +31,8 @@ pub(super) fn runs(
     node: u32,
     title: &mut String,
 ) -> Vec<Run> {
-    let hover = native::hover::ink_owner(scene, node);
+    let owners = |id| native::hover::ink_owners(scene, companion, id);
+    let own = owners(node);
     let mut runs = Vec::new();
     let mut first = Some((node, palette));
     let mut stack = Vec::new();
@@ -47,7 +55,7 @@ pub(super) fn runs(
         }
         exact_core_plan::presentation::append_caption(title, raw, m.white_space);
         // A run that changes with the whole text takes its colour from the widget.
-        let follows = hover.is_some() && native::hover::ink_owner(scene, id) == hover;
+        let follows = own != [None; 3] && owners(id) == own;
         runs.push(from_meta(
             m,
             title.len() as u32,
@@ -96,8 +104,15 @@ pub(super) fn fit(layout: &pango::Layout, c: &Control, width: f32) -> (f32, Para
         .or_else(|| c.runs.first().map(|r| r.face))
         .unwrap_or_default();
     let alignment = c.style.map_or(0, |s| s.alignment);
+    let cut = match ellipsize(&c.meta, face.clamp) {
+        // The title of a control has no `text-overflow` of its own.
+        pango::EllipsizeMode::None if c.kind != Kind::Text && !wraps(&c.meta) => {
+            pango::EllipsizeMode::End
+        }
+        cut => cut,
+    };
     (
-        crate::shaped::fit(layout, &c.meta, &face, alignment, width),
+        crate::shaped::fit(layout, &c.meta, (&face, cut), alignment, width),
         face,
     )
 }
@@ -119,6 +134,24 @@ pub(super) fn draw_caption(
     snapshot.restore();
 }
 
+/// The width of a label and the alignment of its lines. Halfway through a pixel, a box can be a
+/// pixel nearer than a line that fits it. A line that is too long keeps the edges of its box, and
+/// it runs on from the start of the box, as in CSS.
+fn placed(label: &Label, c: &Control, cut: pango::EllipsizeMode, alignment: u32) -> (i32, u32) {
+    let width = c.rect.w.max(offered(c.span));
+    if wraps(&c.meta) || (width == c.rect.w && alignment < 2) {
+        return (width, alignment);
+    }
+    let line = label.layout().copy();
+    line.set_ellipsize(pango::EllipsizeMode::None);
+    line.set_width(-1);
+    if line.size().0 <= units(width as f32) {
+        return (width, alignment);
+    }
+    let cut = cut != pango::EllipsizeMode::None;
+    (c.rect.w, if cut { alignment } else { 0 })
+}
+
 pub(super) fn apply(label: &Label, c: &Control) {
     let attrs = attrs(c);
     if label.attributes().as_ref() != Some(&attrs) {
@@ -128,29 +161,32 @@ pub(super) fn apply(label: &Label, c: &Control) {
         return;
     }
     let face = c.meta.paragraph.unwrap_or_default();
-    let wrap = !matches!(c.meta.white_space, 1 | 2);
-    label.set_wrap(wrap);
+    label.set_wrap(wraps(&c.meta));
     label.set_wrap_mode(pango::WrapMode::WordChar);
     label.set_lines(if face.clamp == 0 {
         -1
     } else {
         face.clamp.min(i32::MAX as u32) as i32
     });
-    label.set_ellipsize(if face.clamp != 0 || !wrap {
-        ellipsize(&c.meta)
+    let cut = ellipsize(&c.meta, face.clamp);
+    label.set_ellipsize(cut);
+    label.set_overflow(if c.spills {
+        gtk4::Overflow::Visible
     } else {
-        pango::EllipsizeMode::None
+        gtk4::Overflow::Hidden
     });
+    let alignment = c.style.map_or(0, |s| s.alignment);
+    let (width, alignment) = placed(label, c, cut, alignment);
+    label.set_width_request(width);
     label.set_max_width_chars(1);
     label.set_selectable(!c.meta.pointer_ignored);
     // A selectable label can trap Tab even when its focusable flag is off.
     label.set_can_focus(false);
-    let alignment = c.style.map_or(0, |s| s.alignment);
     label.set_xalign(crate::font::xalign(alignment, face.rtl == Some(true)));
     if face.balance {
         let layout = label.layout().copy();
-        layout.set_width(units(c.rect.w as f32));
-        label.set_width_request(balanced(&layout, c.rect.w));
+        layout.set_width(units(width as f32));
+        label.set_width_request(balanced(&layout, width));
     }
 }
 

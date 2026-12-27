@@ -9,6 +9,7 @@ BoundDashesStubKt.class
 BoundShapesStubKt.class
 BoxShadowStubKt.class
 ButtonValueStubKt.class
+CanvasCaptureStubKt.class
 CanvasEffectsKt.class
 CaretStubKt.class
 ChildOrderStubKt.class
@@ -18,9 +19,11 @@ DeliveryStubKt.class
 DescriptionStubKt.class
 DialPaintsKt.class
 DialPaintsStubKt.class
+DialogBackdropStubKt.class
 DisclosureStubKt.class
 DisplayCornerStubKt.class
 ElementActionsStubKt.class
+EventFactsStubKt.class
 EventStreamsStubKt.class
 ExactAudioHostStubKt.class
 ExactBackdropBlurStubKt.class
@@ -34,6 +37,8 @@ ExactPageStubKt.class
 ExactPickerHostStubKt.class
 ExactProtocolStubKt.class
 ExactWallClockStubKt.class
+ExactWorldHostKt.class
+ExactWorldHostStubKt.class
 ExitMotionStub.class
 ExitMotionStubKt.class
 FieldCommandsStubKt.class
@@ -41,6 +46,7 @@ FieldDecorationsStubKt.class
 FieldLengthStubKt.class
 FieldSchemeStubKt.class
 FocusPairsStubKt.class
+FocusStopsStubKt.class
 GrowingFieldStubKt.class
 HapticsStubKt.class
 HitSlopStubKt.class
@@ -49,11 +55,14 @@ ImageBlurStubKt.class
 ImageEventsStubKt.class
 InlineControlsStubKt.class
 InputEditTextStubKt.class
+KeptSecretsStubKt.class
 KeySurfaceStubKt.class
 KeyboardDismissalStubKt.class
 KeyboardMotionStubKt.class
 KeyframesStubKt.class
+LaunchingApplicationStubKt.class
 LayoutPanStubKt.class
+LineRoomStubKt.class
 LinkRoleStubKt.class
 ListRevealsStubKt.class
 MaterialBackdropStubKt.class
@@ -85,6 +94,7 @@ ScrollDragsStubKt.class
 ScrollSnapStubKt.class
 ScrollZoomStubKt.class
 SelectMenuStubKt.class
+SelectionEventsStubKt.class
 SettingsStubKt.class
 ShapedSelectionStubKt.class
 ShareStubKt.class

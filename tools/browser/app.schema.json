@@ -7,8 +7,10 @@
     "app"
   ],
   "if": {
-    "required": ["worlds"],
-    "properties": { "worlds": { "required": ["world"] } }
+    "anyOf": [
+      { "required": ["worlds"], "properties": { "worlds": { "required": ["world"] } } },
+      { "required": ["surfaces"], "properties": { "surfaces": { "minProperties": 1 } } }
+    ]
   },
   "then": {
     "properties": {
@@ -687,7 +689,7 @@
         "type": "string",
         "pattern": "^[A-Za-z_][A-Za-z0-9_]*(::[A-Za-z_][A-Za-z0-9_]*)+$"
       },
-      "description": "Canvases that the app's own Rust draws on iOS, macOS, Linux and the web (LLP 1009): maps each Contract canvas surface name to its crate and type, such as meter_view::Meter.",
+      "description": "Canvases that the app's own Rust draws on iOS, macOS, Android, Linux and the web (LLP 1009): maps each Contract canvas surface name to its crate and type, such as meter_view::Meter.",
       "x-ios-impact": "native-binary"
     },
     "worlds": {
@@ -1870,6 +1872,8 @@
           "properties": {
             "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
             "appGroups": { "$ref": "#/$defs/appGroupsOutsideIos" },
+            "extendedVirtualAddressing": { "$ref": "#/$defs/memoryOutsideIos" },
+            "increasedMemoryLimit": { "$ref": "#/$defs/memoryOutsideIos" },
             "mailClient": { "$ref": "#/$defs/mailClientOutsideIos" },
             "mcpHttp": { "$ref": "#/$defs/mcpHttpOnWeb" },
             "head": {
@@ -1884,7 +1888,7 @@
               "$ref": "#/$defs/webCsp"
             },
             "offline": {
-              "description": "Store the whole site on the first visit, so that every page opens without a connection. An object's `except` lists files and folders of the app that are stored once a page has loaded them.",
+              "description": "Store the whole site on the first visit, so that every page opens without a connection. An object's `except` lists files and folders of the app and its packages that are stored once a page has loaded them.",
               "oneOf": [
                 { "type": "boolean" },
                 {
@@ -1897,8 +1901,8 @@
                       "minItems": 1,
                       "items": {
                         "type": "string",
-                        "pattern": "^(assets|modules/web)(/[^./\\\\][^/\\\\]*)*$",
-                        "x-hint": "Name a file or folder of the app under modules/web or assets, such as \"modules/web/words\"."
+                        "pattern": "^(assets|modules/web|@exact/[a-z][a-z-]*)(/[^./\\\\][^/\\\\]*)*$",
+                        "x-hint": "Name a file or folder of the app under modules/web or assets, such as \"modules/web/words\", or a file of a package, such as \"@exact/barcode-scanner/decoder.mjs\"."
                       }
                     }
                   }
@@ -2077,6 +2081,16 @@
               },
               "x-ios-impact": "stamp-entitlements"
             },
+            "extendedVirtualAddressing": {
+              "type": "boolean",
+              "description": "Request a larger virtual address space for the iOS device app.",
+              "x-ios-impact": "stamp-entitlements"
+            },
+            "increasedMemoryLimit": {
+              "type": "boolean",
+              "description": "Request a higher memory limit for the iOS device app.",
+              "x-ios-impact": "stamp-entitlements"
+            },
             "mailClient": {
               "type": "boolean",
               "description": "Let a person choose the app as their default mail app (`com.apple.developer.mail-client`). Apple grants this entitlement on request. Register mailto in every build through protocol_handlers or host.ios.urlSchemes.",
@@ -2165,6 +2179,8 @@
             },
             "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
             "appGroups": { "$ref": "#/$defs/appGroupsOutsideIos" },
+            "extendedVirtualAddressing": { "$ref": "#/$defs/memoryOutsideIos" },
+            "increasedMemoryLimit": { "$ref": "#/$defs/memoryOutsideIos" },
             "mailClient": { "$ref": "#/$defs/mailClientOutsideIos" },
             "mcpHttp": {
               "description": "Let the native store serve local MCP clients over HTTP at this URL.",
@@ -2226,6 +2242,8 @@
           "properties": {
             "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
             "appGroups": { "$ref": "#/$defs/appGroupsOutsideIos" },
+            "extendedVirtualAddressing": { "$ref": "#/$defs/memoryOutsideIos" },
+            "increasedMemoryLimit": { "$ref": "#/$defs/memoryOutsideIos" },
             "mailClient": { "$ref": "#/$defs/mailClientOutsideIos" },
             "mcpHttp": { "$ref": "#/$defs/mcpHttpOnMobile" },
             "applicationId": {
@@ -2243,7 +2261,7 @@
               "type": "integer",
               "minimum": 29,
               "maximum": 36,
-              "description": "Write the minimum Android API as an integer without a decimal point. The default is 29. Choose a level supported by the installed NDK. An app with an embedded world requires at least 30 and defaults to 33."
+              "description": "Write the minimum Android API as an integer without a decimal point. The default is 29. Choose a level supported by the installed NDK. An app with an embedded world or app surfaces requires at least 30 and defaults to 33."
             },
             "notificationChannels": {
               "type": "array",
@@ -2265,6 +2283,12 @@
               },
               "description": "The channels on which scheduleLocal can post."
             },
+            "notificationIcon": {
+              "type": "string",
+              "pattern": "^assets/.+\\.(png|webp|xml)$",
+              "x-hint": "Name a .png or .webp picture or a vector drawable in .xml under assets/.",
+              "description": "The small icon of the app's notifications. Android draws its opaque parts in one color."
+            },
             "id": {
               "deprecated": true,
               "not": {},
@@ -2279,6 +2303,8 @@
           "properties": {
             "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
             "appGroups": { "$ref": "#/$defs/appGroupsOutsideIos" },
+            "extendedVirtualAddressing": { "$ref": "#/$defs/memoryOutsideIos" },
+            "increasedMemoryLimit": { "$ref": "#/$defs/memoryOutsideIos" },
             "mailClient": { "$ref": "#/$defs/mailClientOutsideIos" },
             "mcpHttp": { "$ref": "#/$defs/mcpHttpOnDesktop" }
           },
@@ -2290,6 +2316,8 @@
           "properties": {
             "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
             "appGroups": { "$ref": "#/$defs/appGroupsOutsideIos" },
+            "extendedVirtualAddressing": { "$ref": "#/$defs/memoryOutsideIos" },
+            "increasedMemoryLimit": { "$ref": "#/$defs/memoryOutsideIos" },
             "mailClient": { "$ref": "#/$defs/mailClientOutsideIos" },
             "mcpHttp": { "$ref": "#/$defs/mcpHttpOnDesktop" }
           },
@@ -2301,6 +2329,8 @@
           "properties": {
             "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
             "appGroups": { "$ref": "#/$defs/appGroupsOutsideIos" },
+            "extendedVirtualAddressing": { "$ref": "#/$defs/memoryOutsideIos" },
+            "increasedMemoryLimit": { "$ref": "#/$defs/memoryOutsideIos" },
             "mailClient": { "$ref": "#/$defs/mailClientOutsideIos" },
             "mcpHttp": { "$ref": "#/$defs/mcpHttpOnMobile" }
           },
@@ -2312,6 +2342,8 @@
           "properties": {
             "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
             "appGroups": { "$ref": "#/$defs/appGroupsOutsideIos" },
+            "extendedVirtualAddressing": { "$ref": "#/$defs/memoryOutsideIos" },
+            "increasedMemoryLimit": { "$ref": "#/$defs/memoryOutsideIos" },
             "mailClient": { "$ref": "#/$defs/mailClientOutsideIos" },
             "mcpHttp": { "$ref": "#/$defs/mcpHttpOnMobile" }
           },
@@ -2809,6 +2841,10 @@
     "keychainGroupsOutsideIos": {
       "not": {},
       "x-hint": "Remove keychainGroups from this host. Only host.ios.keychainGroups configures Keychain sharing."
+    },
+    "memoryOutsideIos": {
+      "not": {},
+      "x-hint": "Remove this setting from this host. Only host.ios accepts extendedVirtualAddressing and increasedMemoryLimit."
     },
     "mailClientOutsideIos": {
       "not": {},

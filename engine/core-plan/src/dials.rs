@@ -6,7 +6,7 @@ use crate::paint::{PaintField as F, PaintRows, PaintValue as V, ShadowColour};
 use crate::{baked::Operands, Declaration, Links, StyleLink};
 use alloc::{boxed::Box, collections::BTreeMap, vec::Vec};
 pub use exact_color::{
-    dial::{Formula, Hue},
+    dial::{Colour, Formula, Hue, Mix, MixSide},
     HueMethod, Interpolation, MixSpace, Space, Wide,
 };
 use exact_core::{
@@ -39,7 +39,7 @@ impl Eq for Dialed {}
 
 /// A formula and the dial it follows, by its row in the plan.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Dial(pub u8, pub Formula);
+pub struct Dial(pub u8, pub Colour);
 
 /// One appearance of a gradient's layer. Its samples depend on the colours at both sides of
 /// each, so a step bakes the whole ramp again.
@@ -189,6 +189,7 @@ pub fn colours(declaration: &mut Declaration, visit: &mut dyn FnMut(&mut u32)) {
             | V::Opacity(_)
             | V::Role(_)
             | V::AccentRole(_)
+            | V::RolePair(..)
             | V::Points(_)
             | V::Em(_)
             | V::Rem(_)
@@ -284,7 +285,7 @@ impl Inks {
     }
 }
 
-/// Empty on a host that draws no look under a pointer.
+/// Empty on a host that draws no look of a state.
 fn hovers(p: &Plan, links: &Links) -> BTreeMap<u32, DialSet> {
     #[cfg(any(
         exact_hover_look,
@@ -292,7 +293,7 @@ fn hovers(p: &Plan, links: &Links) -> BTreeMap<u32, DialSet> {
     ))]
     {
         let parse = links.styles.map(|unit| unit.parse);
-        let looks = parse.and_then(|parse| crate::paint::hover::Looks::new(p, parse));
+        let looks = parse.and_then(|parse| crate::paint::hover::StateLooks::new(p, parse));
         looks.map_or_else(BTreeMap::new, |looks| hovers::of(p, &looks))
     }
     #[cfg(not(any(

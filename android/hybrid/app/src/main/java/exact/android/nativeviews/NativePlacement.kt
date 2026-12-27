@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Outline
 import android.graphics.Path
 import android.graphics.Rect
+import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -21,6 +22,37 @@ private const val EDGE_DP = 1e-3f
 
 private val OUTSIDE = object : ViewOutlineProvider() {
     override fun getOutline(view: View, outline: Outline) = outline.setRect(-2, -2, -1, -1)
+}
+
+/**
+ * The canvas clears its ground along with the page where a native view shows through. Put the
+ * same colour below the entire stack so a transparent pixel can still show a lower view.
+ */
+internal class NativeGround(private val root: FrameLayout, private val page: ExactCanvasView) :
+    ViewTreeObserver.OnPreDrawListener {
+    // Padding the safe area gives the root its own background. A plain setBackgroundColor
+    // would let the insets code recolour our drawable in place and lose track of who owns it.
+    private val fill = GradientDrawable()
+    private var color = 0
+
+    init {
+        root.viewTreeObserver.addOnPreDrawListener(this)
+    }
+
+    override fun onPreDraw(): Boolean {
+        val next = page.primitives.themeState.surfaceArgb(page.isDarkMode)
+        if (next != color) {
+            fill.setColor(next)
+            color = next
+        }
+        if (root.background == null) root.background = fill
+        return true
+    }
+
+    fun detach() {
+        root.viewTreeObserver.removeOnPreDrawListener(this)
+        if (root.background === fill) root.background = null
+    }
 }
 
 // ViewRootImpl draws the focus outline of a real view using its ancestors' layout
@@ -161,10 +193,7 @@ internal class NativeBinding(
     var topPx: Int = Int.MIN_VALUE
     var widthPx: Int = -1
     var heightPx: Int = -1
-    var rTLPx: Float = -1f
-    var rTRPx: Float = -1f
-    var rBRPx: Float = -1f
-    var rBLPx: Float = -1f
+    var radiiPx: FloatArray? = null
     var alpha: Float = 1f
     var scale: Float = 1f
     var scaleY: Float = 1f
@@ -288,8 +317,8 @@ internal class NativeBinding(
         val h = heightPx.toFloat()
         val alpha = (opacity * 255f).roundToInt().coerceIn(0, 255)
         val save = if (alpha < 255) canvas.saveLayerAlpha(0f, 0f, w, h, alpha) else canvas.save()
-        if (maxOf(rTLPx, rTRPx, rBRPx, rBLPx) > 0.5f) {
-            val radii = floatArrayOf(rTLPx, rTLPx, rTRPx, rTRPx, rBRPx, rBRPx, rBLPx, rBLPx)
+        val radii = radiiPx
+        if (radii != null) {
             canvas.clipPath(Path().apply { addRoundRect(0f, 0f, w, h, radii, Path.Direction.CW) })
         } else {
             canvas.clipRect(0f, 0f, w, h)

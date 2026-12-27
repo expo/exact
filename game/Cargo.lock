@@ -550,6 +550,7 @@ name = "exact-android-shell"
 version = "0.1.0"
 dependencies = [
  "arc-swap",
+ "exact-gpu-surface",
  "jni",
  "libc",
  "ndk",
@@ -651,9 +652,11 @@ dependencies = [
  "exact-game-render-core",
  "exact-game-session",
  "exact-game-sound",
+ "exact-game-surface",
  "exact-gpu-bake",
  "exact-gpu-device",
  "exact-gpu-manifest",
+ "exact-gpu-surface",
  "exact-gpu-vulkan",
  "jni",
  "libc",
@@ -1711,6 +1714,7 @@ version = "0.1.0"
 dependencies = [
  "exact-game-host",
  "exact-game-mount",
+ "exact-game-session",
  "exact-gpu-device",
  "exact-gpu-surface",
 ]
@@ -1933,6 +1937,7 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-core-graphics",
  "objc2-foundation 0.3.2",
+ "objc2-io-surface",
  "objc2-metal 0.3.2",
  "objc2-metal-performance-shaders",
  "objc2-quartz-core 0.3.2",
@@ -2906,6 +2911,7 @@ dependencies = [
  "objc2 0.6.5",
  "objc2-core-foundation",
  "objc2-foundation 0.3.2",
+ "objc2-io-surface",
 ]
 
 [[package]]

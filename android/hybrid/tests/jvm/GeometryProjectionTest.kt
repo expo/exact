@@ -101,6 +101,8 @@ internal fun testRoundedBoxClips() {
         }
     }
     val box = SceneNode(1).apply {
+        width = 64f
+        height = 64f
         radiusTL = 32f
         radiusBL = 32f
         clipH = 64f
@@ -115,8 +117,42 @@ internal fun testRoundedBoxClips() {
             primitives.clipChildren(canvas, box, 64f, 64f, true)
             primitives.drawBorders(canvas, box, 64f, 64f, true)
         }
-        requireHybridEquals(if (right == 32f) 1 else 2, canvas.clips, "clip count for right border $right")
+        requireHybridEquals(1, canvas.clips, "clip count for right border $right")
         requireHybridEquals(1, canvas.borders, "draw count for right border $right")
+    }
+    // The inner corner is 46 by 44, though the box inside the border is only 26 wide.
+    val uneven = SceneNode(1).apply {
+        width = 60f
+        height = 120f
+        borderLeft = 4f
+        borderTop = 6f
+        borderRight = 30f
+        radiusTL = 50f
+        clipEnabled = true
+        clipX = borderLeft
+        clipY = borderTop
+        clipW = 26f
+        clipH = 114f
+        children = intArrayOf(2)
+    }
+    check(scene.outsideRoundedClip(uneven, 28f, 8f, 120f)) { "the child takes a press on the border" }
+    check(!scene.outsideRoundedClip(uneven, 28f, 13f, 120f)) { "the child misses a press inside the border" }
+    // A 30 by 10 corner beside a 10 by 30 one.
+    val ellipses = SceneNode(1).apply {
+        width = 80f
+        height = 60f
+        radiusTL = 30f
+        radiusTR = 10f
+        radiiY = floatArrayOf(10f, 30f, 0f, 0f)
+        clipEnabled = true
+        clipW = width
+        clipH = height
+        children = intArrayOf(2)
+    }
+    for ((x, y, outside) in listOf(
+        Triple(3f, 3f, true), Triple(8f, 4f, false), Triple(77f, 3f, true), Triple(76f, 8f, false),
+    )) {
+        requireHybridEquals(outside, scene.outsideRoundedClip(ellipses, x, y, 60f), "a press at ($x, $y)")
     }
 }
 
@@ -282,6 +318,17 @@ internal fun testWrappedLineSpacing() {
     requireHybridEquals(-11f, spacing(44f), "tight lines keep the gap in the spacing calculation")
     requireHybridEquals(0f, spacing(0f), "normal spacing stays with the platform")
     requireHybridEquals(0f, spacing(45f), "a rounded 129 px pitch needs no extra spacing")
+    // A line of 48 px (the high bits) or of its font, and 4 px of room before the next (the low bits).
+    for ((bits, line, extra) in listOf(
+        Triple((1 shl 31) or (48 * 64 shl 15) or 4 * 64, 48f, 20f),
+        Triple((1 shl 31) or 4 * 64, 0f, 11f),
+        Triple(48f.toRawBits(), 48f, 9f),
+    )) {
+        val height = Float.fromBits(bits)
+        requireHybridEquals(line, lineOf(height), "the height of a line")
+        val lines = measurer.layout("One two three four", paint, 317, lineOf(height), 0, room = lineRoom(height))
+        requireHybridEquals(extra, lines.spacingAdd, "the room between lines of $line px")
+    }
     val out = FloatArray(3)
     multilineMetrics(90f, 1055, 5f, 20, 36, -36f, 12f, 20f, false, 2.625f, out)
     requireHybridEquals(1055f / 2.625f, out[1], "keep the physical layout height")

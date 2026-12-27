@@ -10,7 +10,7 @@ mod widget_values;
 #[derive(Debug)]
 /// A product with a session archive of its own: Hello on the incremental core, the same
 /// build with the current engine in the core's place, or the stampable `dev-device` host
-/// linked against `exact_core_link::dynamic(StyleColumn::Web)` (LLP 1242 D2.2).
+/// linked against `exact_core_link::apple_window(false, images)` (LLP 1242 D2.2).
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Own {
     Core,
@@ -62,6 +62,8 @@ pub(super) struct Selected {
     pub(super) watch: Option<contract::WatchEntry>,
     /// The app's id and the states that it sends to its watch app.
     pub(super) watch_state: Option<(String, Vec<String>)>,
+    /// The Swift with which the app reads the choices of its placed widgets.
+    pub(super) placed_widgets: Option<String>,
     pub(super) links: Option<String>,
     pub(super) delivery: Option<delivery::LinkedValues>,
 }
@@ -162,7 +164,7 @@ pub fn build_app_core_seed(options: Options, app: &str) -> Result<Product> {
 }
 
 /// Build the stampable unsigned physical-device development host (`dev-device`,
-/// `PLATFORM_IOS = 2`) on `engine/core` with `StyleColumn::Web`, live clock, and
+/// `PLATFORM_IOS = 2`) on `engine/core` with `StyleColumn::Ios`, live clock, and
 /// unconditional `URLSession` transport, compiled without `-D RESIDENT` (LLP 1242 D2.2).
 pub fn build_dev_device() -> Result<Product> {
     hello(Options::development(false), Own::DynamicCore, false)

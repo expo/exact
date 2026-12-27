@@ -23,6 +23,28 @@ final class Observe: XCTestCase {
     hears("refused")
   }
 
+  func testReviewCues() {
+    let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    app.launchArguments = ["--review-suite"]
+    app.launch()
+    XCTAssertTrue(app.staticTexts["Done"].waitForExistence(timeout: 5))
+    app.terminate()
+    app.launchArguments = []
+    app.launch()
+    defer { app.terminate() }
+    let card = app.descendants(matching: .any).matching(identifier: "review-card").firstMatch
+    XCTAssertTrue(card.waitForExistence(timeout: 5))
+    func grade(_ distance: CGFloat, _ result: String) {
+      let center = card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+      center.press(forDuration: 0.05, thenDragTo: center.withOffset(CGVector(dx: distance, dy: 0)))
+      XCTAssertTrue(app.staticTexts[result].waitForExistence(timeout: 5))
+    }
+    grade(130, "Done")
+    app.buttons["Haptics: on"].tap()
+    XCTAssertTrue(app.buttons["Haptics: off"].waitForExistence(timeout: 5))
+    grade(-130, "Retry")
+  }
+
   func testSwipeBack() {
     let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
     app.launch()
@@ -760,9 +782,11 @@ final class Observe: XCTestCase {
     let editor = app.textViews.firstMatch
     let keyboard = app.keyboards.firstMatch
     XCTAssertTrue(editor.waitForExistence(timeout: 10))
+    let done = app.toolbars.buttons["Done"]
     for (lines, marker) in [(0, "7"), (48, "8")] {
       editor.tap()
       XCTAssertTrue(keyboard.waitForExistence(timeout: 10))
+      XCTAssertTrue(done.waitForExistence(timeout: 5))
       app.typeText(String(repeating: "1\n", count: lines) + marker)
       let value = try XCTUnwrap(editor.value as? String)
       XCTAssertEqual(value.filter { $0 == "\n" }.count, lines)
@@ -773,6 +797,7 @@ final class Observe: XCTestCase {
       let partial = CGPoint(x: start.x, y: frame.minY + frame.height * 0.42)
       try touches([[(start, 0), (partial, 0.45), (start, 0.9)]])
       XCTAssertTrue(keyboard.exists)
+      XCTAssertTrue(done.isHittable)
       app.typeText("2")
       XCTAssertEqual(
         editor.value as? String, value.replacingOccurrences(of: marker, with: marker + "2"))
@@ -780,8 +805,20 @@ final class Observe: XCTestCase {
       let end = CGPoint(x: start.x, y: frame.maxY - 14)
       try touches([[(start, 0), (end, 0.45)]])
       XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+      XCTAssertFalse(done.exists)
       print("UIKIT FIELD dismissal lines=\(lines + 1)")
     }
+    editor.tap()
+    XCTAssertTrue(done.waitForExistence(timeout: 5))
+    app.textFields.firstMatch.tap()
+    XCTAssertTrue(done.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(keyboard.exists)
+    editor.tap()
+    XCTAssertTrue(done.waitForExistence(timeout: 5))
+    let value = editor.value as? String
+    done.tap()
+    XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+    XCTAssertEqual(editor.value as? String, value)
   }
 
   func testOneKey() {

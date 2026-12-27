@@ -199,6 +199,43 @@ ${declares}  resource item = title(${argument}) when chosen != ""
     expect(titles.length).toBe(3);
   }),30000);
 
+test('a routed page with a blur action reads the window and a live answer',()=>
+  rows(`type Window = { width: number }
+${app}routes nav:
+  home "/"
+  other "/other"
+component App:
+  state id = "a"
+  state draft = ""
+  state left = 0
+  resource size = exactViewport() as shape Window
+  resource item = row(id, "one")
+  action edit(text: string):
+    draft = text
+  action leave:
+    left = left + 1
+  view:
+    column navigationKey=\`\${top(nav).id}\`:
+      text \`\${current(item) ? "current" : "old"} \${item.name}, left \${left}, \${size.width > 600 ? "wide" : "narrow"}\` testId="item"
+      input value=draft input=edit blur=leave aria-label="Draft"
+`,async({page,open,item})=>{
+    const asked=Promise.withResolvers();
+    await page.route('https://rows.example/**',route=>route.request().method()==='OPTIONS'
+      ?route.fulfill({status:204,headers:cors}):asked.resolve(route));
+    await page.setViewportSize({width:900,height:600});
+    await open();
+    await item('old , left 0, wide');
+    await (await asked.promise).fulfill({headers:cors,contentType:'application/json',body:'{"name":"Ann"}'});
+    await item('current Ann, left 0, wide');
+    await page.getByLabel('Draft').fill('x');
+    await page.setViewportSize({width:500,height:600});
+    await item('current Ann, left 0, narrow');
+    await page.getByLabel('Draft').blur();
+    await item('current Ann, left 1, narrow');
+    await page.setViewportSize({width:900,height:600});
+    await item('current Ann, left 1, wide');
+  }),30000);
+
 const filler=(name,n)=>Array.from({length:48},(_,i)=>`${' '.repeat(n)}text "${name} row ${i} holds some words"\n`).join('');
 const gated=(routes,view)=>`type Dish = { id: number, name: string }
 api server:

@@ -197,6 +197,7 @@ fn prop_literal_values(printer: props::Printer, id: P) -> Vec<(&'static str, &'s
             P::Command => vec![("\"show-popover\"", "show-popover")],
             P::Popovertargetaction => vec![("\"toggle\"", "toggle")],
             P::Closedby => vec![("\"any\"", "any")],
+            P::Orientationlock => vec![("\"portrait\"", "portrait"), ("\"none\"", "none")],
             P::Href => vec![("\"#target\"", "#target")],
             P::X1
             | P::Y1
@@ -787,9 +788,7 @@ fn chrome_properties_without_a_presenter_refuse_with_the_mechanism_and_fix() {
         P::ContextTarget,
         P::ContextMagnify,
         P::BackgroundMaterial,
-        P::SwipeContent,
         P::SwipeLeading,
-        P::SwipeTrailing,
         P::MenuRemove,
         P::MenuKeys,
     ] {

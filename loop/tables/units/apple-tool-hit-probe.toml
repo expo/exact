@@ -6,6 +6,6 @@ gate = false
 platform = "macos"
 package = "exact-apple-tool"
 paths = ["apple", "scene"]
-requires = ["xcrun --find simctl"]
+requires = ["xcrun --find simctl", "xcrun --find xcodebuild"]
 
-reason = "The hit probe runs the app’s UIKit presenters on routes and sheets and checks eight seeded faults."
+reason = "The hit probe runs the app’s UIKit presenters on routes and sheets and checks eight seeded faults and vertical pans."

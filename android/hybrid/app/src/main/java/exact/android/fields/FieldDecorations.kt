@@ -73,15 +73,24 @@ internal fun List<DecorationRange>.around(selected: IntRange?): List<DecorationR
     }
 }
 
-/** Paints without measuring. It is not a `ParcelableSpan`, so the clipboard and the keyboard receive the text alone. */
-internal class DecorationSpan(val range: DecorationRange) : CharacterStyle(), UpdateAppearance, NoCopySpan {
+/**
+ * Paints a part of [whole] without measuring. It is not a `ParcelableSpan`, so the clipboard and the keyboard
+ * receive the text alone.
+ */
+internal class DecorationSpan(val whole: DecorationRange, val flags: Int) : CharacterStyle(), UpdateAppearance, NoCopySpan {
     override fun updateDrawState(paint: TextPaint) {
-        if (range.flags and COLOUR != 0) paint.color = range.colour
-        if (range.flags and BACKGROUND != 0) paint.bgColor = range.background
-        if (range.flags and UNDERLINE != 0) paint.isUnderlineText = true
-        if (range.flags and LINE_THROUGH != 0) paint.isStrikeThruText = true
+        if (flags and COLOUR != 0) paint.color = whole.colour
+        if (flags and BACKGROUND != 0) paint.bgColor = whole.background
+        if (flags and UNDERLINE != 0) paint.isUnderlineText = true
+        if (flags and LINE_THROUGH != 0) paint.isStrikeThruText = true
     }
 }
+
+/** The app's ranges where their characters are now. A selection can have split one into several spans. */
+private fun Spanned.wholes(spans: Array<DecorationSpan>): List<DecorationRange> =
+    spans.groupBy { it.whole }.map { (whole, parts) ->
+        whole.copy(start = parts.minOf(::getSpanStart), end = parts.maxOf(::getSpanEnd))
+    }
 
 /**
  * Paint the ranges the app computed for the text in the editor. While the editor is ahead of the app, the ranges
@@ -96,12 +105,16 @@ internal fun ExactFieldHost.syncDecorations(binding: ExactFieldHost.FieldBinding
     val from = binding.view.selectionStart
     val to = binding.view.selectionEnd
     val selected = (minOf(from, to) until maxOf(from, to)).takeIf { !it.isEmpty() && binding.view.isFocused }
-    val wanted = ranges.orEmpty().around(selected)
-    val painted = spans.size == wanted.size && spans.indices.all {
-        val (span, range) = spans[it] to wanted[it]
-        span.range == range && text.getSpanStart(span) == range.start && text.getSpanEnd(span) == range.end
+    val held = text.wholes(spans)
+    val wholes = if (ranges != null && !TextUtils.equals(text, node.text)) held else ranges.orEmpty()
+    val wanted = wholes.flatMap { whole -> listOf(whole).around(selected).map { whole to it } }
+    val painted = held == wholes && spans.size == wanted.size && spans.indices.all {
+        val (span, part) = spans[it] to wanted[it].second
+        span.flags == part.flags && text.getSpanStart(span) == part.start && text.getSpanEnd(span) == part.end
     }
-    if (painted || ranges != null && !TextUtils.equals(text, node.text)) return
+    if (painted) return
     spans.forEach(text::removeSpan)
-    for (range in wanted) text.setSpan(DecorationSpan(range), range.start, range.end, Spanned.SPAN_INCLUSIVE_EXCLUSIVE)
+    for ((whole, part) in wanted) {
+        text.setSpan(DecorationSpan(whole, part.flags), part.start, part.end, Spanned.SPAN_INCLUSIVE_EXCLUSIVE)
+    }
 }

@@ -16,6 +16,8 @@ macro_rules! reject_if {
 
 mod activity;
 mod build;
+mod canvas_capture;
+pub use canvas_capture::canvas_capture;
 pub mod command;
 mod delivery;
 mod game;
@@ -24,7 +26,11 @@ mod game;
 mod hybrid_fixture;
 mod hybrid_verify;
 mod ledger;
+#[cfg(test)]
+#[path = "../tests/fixtures/links.rs"]
+mod link_fixture;
 mod native_views;
+pub use native_views::inspect;
 #[path = "../../hybrid/compile/plan.rs"]
 mod plan;
 pub use plan::{
@@ -134,14 +140,16 @@ pub use game::{
 #[cfg(windows)]
 pub use hybrid_verify::{bundled_image, check_resource_plan, package_hybrid, package_hybrid_to};
 pub use hybrid_verify::{
-    check_hybrid_entries, check_play_input, hybrid_settings, minimum_sdk, parse_verify_hybrid_args,
-    stage_icon, verify_hybrid_apk, HybridSizes, HybridVerifyOptions,
+    check_hybrid_entries, check_play_input, check_secret_owner, hybrid_settings, minimum_sdk,
+    parse_verify_hybrid_args, stage_icon, verify_hybrid_apk, HybridSizes, HybridVerifyOptions,
+    SECRET_OWNER,
 };
 pub use native_views::{
     check_manifests, library::build_rust_modules, stage_android_native_views, stage_hybrid,
 };
 pub use world_table::{
-    generate_world_table, parse_app_worlds, world_stem, Baker, GeneratedWorldTable, WorldSpec,
+    generate_world_table, parse_app_worlds, surfaces, world_stem, Baker, GeneratedWorldTable,
+    WorldSpec,
 };
 
 impl Sizes {

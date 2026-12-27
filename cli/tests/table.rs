@@ -4,6 +4,8 @@
 
 #[path = "table/android.rs"]
 mod android;
+#[path = "table/android_location.rs"]
+mod android_location;
 #[path = "table/android_pointer.rs"]
 mod android_pointer;
 #[path = "table/authored.rs"]
@@ -212,6 +214,16 @@ fn finding<'a>(out: &'a Envelope, key: &str) -> Option<&'a exact_diag::Diagnosti
     out.findings
         .iter()
         .find(|f| f.actual.as_deref() == Some(key))
+}
+
+/// `out` as on a machine with the Android build's own TypeScript driver.
+fn with_android_driver(mut out: Envelope) -> Envelope {
+    out.findings.retain(|found| {
+        !found
+            .message
+            .starts_with("An Android build of this app will stop.")
+    });
+    out
 }
 
 fn finding_sites<'a>(out: &'a Envelope, key: &str) -> Vec<(&'a str, usize)> {

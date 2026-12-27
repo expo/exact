@@ -178,6 +178,7 @@ fn compile_swift(files: &[&Path], out_bin: &Path) {
     for file in [
         "swift/FieldCommands.swift",
         "swift/ShareRequest.swift",
+        "clipboard/MountedPicture.swift",
         "swift/Share.swift",
         "excerpt/Excerpt.swift",
         "excerpt/Sheet.swift",
@@ -424,6 +425,8 @@ struct DialogPopoverAnchorMain {
       hero.isHidden = false
       host.applyFieldCommands(owner, ExactSceneAcknowledgement(revision: 3))
       check(child.shares.count == 2, "no partial request or stale delivery")
+      checkClipboardPicture(in: host, chart: hero, parent: child.view)
+      check(child.shares.count == 2, "copy without presenting a share sheet")
       checkExcerpt(in: host)
       host.views[77] = nil
       host.views[78] = nil
@@ -847,7 +850,7 @@ fn dialog_alert_skips_popover_and_action_sheet_uses_safe_anchor_with_w1_seed() {
 }
 
 const ALERT_POPOVER_LIFECYCLE_HARNESS: &str = r##"
-func stringBytes(_ read: (UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?) -> String { "medium large" }
+func stringBytes(_ read: (UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?) -> String { "auto" }
 
 final class Snapshot {
   let raw = UnsafeMutableRawPointer.allocate(byteCount: 1, alignment: 1)

@@ -19,12 +19,14 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 pub mod app_http;
 #[cfg(any(exact_app_scheme, not(exact_core_product)))]
 mod app_scheme;
-#[cfg(all(exact_native, exact_inline_atoms))]
+#[cfg(all(exact_native, exact_markdown_labels))]
 mod atoms;
 #[cfg(all(exact_native, exact_audio))]
 pub mod audio;
 #[cfg(all(exact_native, exact_backdrop_blur))]
 mod backdrop_blur;
+#[cfg(all(exact_native, exact_canvas_capture))]
+mod captures;
 #[cfg(all(exact_native, exact_context_events))]
 mod context;
 mod core_engine;
@@ -56,6 +58,8 @@ pub mod http;
 #[cfg(any(target_os = "android", exact_android_open_url))]
 mod jni;
 mod jni_measure;
+#[cfg(any(test, exact_app_secrets))]
+mod kept_secrets;
 #[cfg(any(test, exact_android_keyframes, exact_exit_motion))]
 mod keyframes;
 #[cfg(any(test, exact_layout_motion))]
@@ -76,7 +80,7 @@ mod placement;
 pub mod player;
 #[cfg(all(exact_native, exact_dialogs))]
 mod route_sheets;
-#[cfg(all(exact_native, any(exact_inline_atoms, exact_field_decorations)))]
+#[cfg(all(exact_native, any(exact_markdown_labels, exact_field_decorations)))]
 mod schemed_rows;
 #[cfg(exact_media_seek)]
 mod seeks;
@@ -90,6 +94,8 @@ pub mod sounds;
 mod sources;
 #[cfg(exact_event_streams)]
 mod streams;
+#[cfg(all(exact_native, any(exact_android_surfaces, test)))]
+mod surfaces;
 #[cfg(exact_canvas_images)]
 pub mod symbols;
 #[cfg(all(feature = "tier2-text", exact_tier2_text))]
@@ -241,8 +247,11 @@ pub const AX_VALUE_MAX: u32 = 1_000_000;
 #[cfg(any(test, all(target_os = "android", feature = "clipboard-writer")))]
 mod clipboard;
 
-/// The linked `writeHtml` calls the package's sanitizer through JNI.
-#[cfg(all(target_os = "android", feature = "clipboard-html"))]
+/// The linked `writeHtml` or `writePng` calls the package's sanitizer through JNI.
+#[cfg(all(
+    target_os = "android",
+    any(feature = "clipboard-html", feature = "clipboard-png")
+))]
 use exact_pkg_clipboard as _;
 
 type ActiveEngine = core_engine::CoreEngine;
@@ -331,7 +340,7 @@ pub struct Session {
     pub(crate) live_transforms: BTreeSet<u32>,
     #[cfg(all(exact_native, exact_gradients))]
     pub(crate) gradient_schemes: BTreeMap<u32, bool>,
-    #[cfg(all(exact_native, exact_inline_atoms))]
+    #[cfg(all(exact_native, exact_markdown_labels))]
     pub(crate) atom_schemes: schemed_rows::Schemes,
     #[cfg(all(exact_native, exact_field_decorations))]
     pub(crate) decoration_schemes: schemed_rows::Schemes,
@@ -346,6 +355,7 @@ pub struct Session {
         exact_field_commands,
         exact_android_frames,
         exact_media_seek,
+        exact_canvas_capture,
         exact_motion_transaction,
         exact_video_picture
     ))]
@@ -359,6 +369,9 @@ pub struct Session {
     pub(crate) live_native_view_flags: BTreeMap<u32, (bool, bool)>,
     #[cfg(all(exact_native, exact_geometry_observers))]
     sizes: sizes::Sizes,
+    /// The last answer of `take_shown_surfaces`.
+    #[cfg(all(exact_native, any(exact_android_surfaces, test)))]
+    shown_surfaces: Vec<u8>,
     #[cfg(test)]
     seed_drop_quiet_interval: bool,
     #[cfg(test)]
@@ -687,7 +700,7 @@ impl Session {
             live_transforms: BTreeSet::new(),
             #[cfg(all(exact_native, exact_gradients))]
             gradient_schemes: BTreeMap::new(),
-            #[cfg(all(exact_native, exact_inline_atoms))]
+            #[cfg(all(exact_native, exact_markdown_labels))]
             atom_schemes: BTreeMap::new(),
             #[cfg(all(exact_native, exact_field_decorations))]
             decoration_schemes: BTreeMap::new(),
@@ -700,6 +713,7 @@ impl Session {
                 exact_field_commands,
                 exact_android_frames,
                 exact_media_seek,
+                exact_canvas_capture,
                 exact_motion_transaction,
                 exact_video_picture
             ))]
@@ -717,6 +731,8 @@ impl Session {
             live_native_view_flags: BTreeMap::new(),
             #[cfg(all(exact_native, exact_geometry_observers))]
             sizes: Default::default(),
+            #[cfg(all(exact_native, any(exact_android_surfaces, test)))]
+            shown_surfaces: Vec::new(),
             #[cfg(test)]
             seed_drop_quiet_interval: false,
             #[cfg(test)]

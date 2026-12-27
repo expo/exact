@@ -1,0 +1,70 @@
+//! A drawing names what its other fields cannot hold.
+mod support;
+use exact_painted::read;
+#[cfg(exact_vectors)]
+use exact_painted::Figure;
+
+fn unread(element: &str) -> Vec<&'static str> {
+    let page = support::source(&format!(
+        "component Page:\n  view:\n    column width=200 height=200:\n      {element}\n"
+    ));
+    let read = read(page.snapshot()).unwrap();
+    read.display.iter().filter_map(|d| d.unread).collect()
+}
+
+const SVG: &str = "svg width=20 height=20 viewBox=\"0 0 20 20\":\n        path d=\"M0 0H20V20Z\" fill=\"#ff0000\"";
+
+#[cfg(not(exact_vectors))]
+#[test]
+fn a_scene_without_vector_rows_names_a_vector() {
+    assert_eq!(unread(SVG), ["a vector"; 2]);
+}
+
+#[cfg(exact_vectors)]
+#[test]
+fn a_vector_holds_its_parts() {
+    let page = support::source(&format!(
+        "component Page:\n  view:\n    column width=200 height=200:\n      {SVG}\n"
+    ));
+    let read = read(page.snapshot()).unwrap();
+    assert!(read.display.iter().all(|drawing| drawing.unread.is_none()));
+    let figures = read
+        .display
+        .iter()
+        .filter_map(|drawing| drawing.figure.as_deref());
+    let [Figure::Vector(vector)] = figures.collect::<Vec<_>>()[..] else {
+        panic!("not one vector");
+    };
+    let sites: Vec<u32> = vector.parts.iter().map(|part| part.site).collect();
+    assert_eq!(sites, [vector.site, vector.site + 1]);
+    assert_eq!(vector.parts[1].fill, [1, 0xff0000ff, 0xff0000ff]);
+    assert_eq!(read.owned.len(), 1);
+}
+
+#[test]
+fn a_drawing_names_the_kinds_it_cannot_hold() {
+    for (element, what) in [
+        ("iframe src=\"/page/index.html\"", "a web view"),
+        ("video src=\"/clip.mp4\" width=20 height=20", "a video"),
+    ] {
+        assert_eq!(unread(element).first(), Some(&what), "{element}");
+    }
+    let plain = "column width=20 height=20 background-color=\"#ff0000\" border-radius=4";
+    assert_eq!(unread(plain), [""; 0]);
+}
+
+#[cfg(exact_native)]
+#[test]
+fn a_drawing_names_the_effects_it_cannot_hold() {
+    for (style, what) in [
+        ("opacity=0.5", "an opacity"),
+        ("box-shadow=\"0 1px 2px #000000\"", "a shadow"),
+        ("translate=\"4px 0\"", "a transform"),
+    ] {
+        assert_eq!(
+            unread(&format!("column width=20 height=20 {style}")),
+            [what]
+        );
+    }
+    assert_eq!(unread("column width=20 height=20 opacity=1"), [""; 0]);
+}

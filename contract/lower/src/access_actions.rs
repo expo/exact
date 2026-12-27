@@ -72,6 +72,7 @@ pub(crate) struct Uses {
     pub marks: Option<Span>,
     /// `list` on a text field.
     pub suggestions: Option<Span>,
+    pub picker: Option<Span>,
 }
 
 /// Check every `aria-actions`, `aria-details` and `list` in the expanded view. An id that several
@@ -146,9 +147,11 @@ pub(crate) fn check(view: &[Node], ids: &mut HintIds) -> Result<Uses, LowerError
                 let stepper = contract_syntax::stepper(attrs).map(|_| "stepper");
                 // Before the id: a wrong kind of input needs no `datalist`.
                 crate::controls::check_suggestions(tag, stepper.or(control), attrs)?;
+                let color = literal(attrs, "type").is_some_and(|v| v.eq_ignore_ascii_case("color"));
                 let first = match control {
-                    Some(_) => &mut uses.marks,
-                    None => &mut uses.suggestions,
+                    Some("range") => &mut uses.marks,
+                    None if !color => &mut uses.suggestions,
+                    _ => &mut uses.picker,
                 };
                 *first = Some(first.map_or(attr.span, |span| span.min(attr.span)));
                 owners.push(Owner {

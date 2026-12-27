@@ -85,6 +85,43 @@ pub struct DragPath {
     pub span: Span,
 }
 
+/// The `::backdrop` rows of a dialog.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Backdrop {
+    /// The first of them.
+    pub span: Span,
+    /// The colour as written.
+    pub color: Option<(Span, String)>,
+    /// Where the block asks for a blur.
+    pub blur: Option<Span>,
+    /// The dialog is always an alert.
+    pub alert: bool,
+    /// The dialog can also open as a popover.
+    pub popover: bool,
+}
+
+impl Backdrop {
+    pub(crate) fn of(attrs: &[contract_syntax::Attr]) -> Option<Self> {
+        use contract_syntax::Expr;
+        // A later row replaces an earlier one, as in the plan.
+        let last = |name: &str| attrs.iter().rfind(|a| a.name == name);
+        let color = last("::backdrop background-color").and_then(|a| match &a.value {
+            Expr::Str(text, _) => Some((a.span, text.clone())),
+            _ => None,
+        });
+        let blur = last("::backdrop backdrop-filter").map(|a| a.span);
+        let spans = color.iter().map(|(span, _)| *span).chain(blur);
+        Some(Self {
+            span: spans.min()?,
+            color,
+            blur,
+            alert: last("role")
+                .is_some_and(|a| matches!(&a.value, Expr::Str(role, _) if role == "alertdialog")),
+            popover: last("popover").is_some(),
+        })
+    }
+}
+
 /// Where every row the map describes came from, in plan order.
 #[derive(Default, Debug, Clone)]
 pub struct Sites {
@@ -163,6 +200,8 @@ pub struct Sites {
     pub pane_choice: Option<(String, Span)>,
     /// First preferred width requested by a form sheet.
     pub form_width: Option<Span>,
+    /// First call that copies a mounted picture.
+    pub copy_image: Option<Span>,
     /// The `files=` of each share request and its literal file paths, keyed as `commands`, for
     /// hosts that share less.
     pub share_files: std::collections::BTreeMap<(exact_plan::ActionsId, usize), (Span, Vec<Span>)>,
@@ -176,12 +215,12 @@ pub struct Sites {
     pub atoms: Option<Span>,
     /// First node whose atoms no native host draws: those without `atomFaces`.
     pub undrawn_atoms: Option<Span>,
-    /// First node whose atoms no Android canvas draws: a `textarea`, or a `text` inside another.
+    /// First `textarea` with atoms and either Markdown or `atompress`, which Android refuses.
     pub apple_atoms: Option<Span>,
     /// First `input` with decorations, which iOS paints on a `textarea` alone.
     pub input_decorations: Option<Span>,
-    /// First applied dialog backdrop declaration.
-    pub backdrop: Option<Span>,
+    /// The `::backdrop` of each dialog that has one, for host admission.
+    pub backdrops: std::collections::BTreeSet<Backdrop>,
     /// First drop that needs a host with section-local row positions.
     pub section_reorder: Option<Span>,
     /// First keyboard dismissal request on a multiline editor.
@@ -195,7 +234,9 @@ pub struct Sites {
     /// First `list` on a range, whose suggestions a host marks along the track.
     pub slider_marks: Option<Span>,
     /// First `list` on a text field.
-    pub text_suggestions: Option<Span>,
+    pub field_suggestions: Option<Span>,
+    /// First `list` on a date, time or colour picker.
+    pub picker_suggestions: Option<Span>,
     /// First element that says where VoiceOver's touch starts.
     pub activation_point: Option<Span>,
     /// First button with other spoken names.
@@ -204,6 +245,8 @@ pub struct Sites {
     pub button_value: Option<Span>,
     /// First slider whose fill starts at a neutral value.
     pub neutral_value: Option<Span>,
+    /// First range that can hide its thumb.
+    pub slider_thumbless: Option<Span>,
     /// First slider with a limit on selectable values.
     pub slider_limits: Option<Span>,
     /// First range drawn as a stepper.
@@ -442,13 +485,15 @@ impl Sites {
             ("MouseEvent", "offsetX") => "MouseEvent.offsetX",
             ("MouseEvent", "offsetY") => "MouseEvent.offsetY",
             ("MouseEvent", "detail") => "MouseEvent.detail",
-            ("PointerEvent", "characterRange") => "PointerEvent.characterRange",
             ("FocusEvent", "within") => {
                 self.reads_saved_focus |= !matches!(source, Some((Expr::Ident(name, _), scope))
                     if matches!(scope.lookup(name), Some((Ref::Param(_), _))));
                 "FocusEvent.within"
             }
-            _ => return,
+            _ => match contract_types::optional_field(shape, field) {
+                Some(i) => contract_types::OPTIONAL_EVENT_FIELDS[i],
+                None => return,
+            },
         };
         let read = self.event_fields.entry(name).or_insert_with(|| EventField {
             first: span,
@@ -632,8 +677,9 @@ impl Sites {
                     | CaptureSites::Publication { omissions: true }
             ),
             capture_uses: capture != CaptureSites::Verification,
-            surface_signatures: for_host.then(Default::default),
-            needs_signatures: capture != CaptureSites::Admission,
+            surface_signatures: (for_host || capture == CaptureSites::WithOmissions)
+                .then(Default::default),
+            needs_signatures: matches!(capture, CaptureSites::Publication { .. }),
             binding_spans: for_host.then(|| BindingSpans {
                 literal_props: capture == CaptureSites::Admission,
                 ..Default::default()

@@ -1,8 +1,8 @@
 //! A hostless projection of the scene (LLP 1172.023.000).
 #![forbid(unsafe_code)]
 use exact_scene::{
-    exgl::ExglDocument, BorderPattern, Font, Heading, Kind, Paint, PaintOrder, Role, Snapshot,
-    Text, TextColour,
+    exgl::ExglDocument, BorderPattern, ClipRect, Font, Heading, Kind, Paint, PaintOrder, Role,
+    ScrollExtent, Snapshot, Text, TextColour,
 };
 use std::fmt::Write;
 
@@ -37,6 +37,51 @@ pub struct RoleDrawing {
     pub flags: u32,
 }
 
+/// What an image shows, as its node says it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Picture {
+    /// `ImageSource`'s kind: a URL, a bundled asset, a symbol or a URL read from a cache.
+    pub kind: u32,
+    pub source: String,
+    /// `ImageStyle`'s fit: 0 when unsaid, else CSS `object-fit` in the kernel's order from 1.
+    pub fit: u32,
+    pub tinted: bool,
+    /// The edges that the picture is painted beyond.
+    pub extend: u32,
+}
+
+/// What an `svg` element shows. Its shapes are in the drawing that the app's build made of the
+/// element; the scene holds the values that follow state.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Vector {
+    /// The element's place in the app, which names its drawing.
+    pub site: u32,
+    /// What the element says and then what each of its parts says.
+    pub parts: Vec<VectorPart>,
+}
+
+/// The values of an `svg` element or of a part of one. A colour is whether it is set (1) or is
+/// a platform colour (2), then its light and dark forms.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VectorPart {
+    pub site: u32,
+    /// The value of `currentColor`.
+    pub current: [u32; 3],
+    pub fill: [u32; 3],
+    pub stroke: [u32; 3],
+    /// Radius, stroke width, stroke opacity and dash offset.
+    pub metrics: [f32; 4],
+    /// The outline that follows state, in base64, then `;` and the dashes that do.
+    pub shape: String,
+}
+
+/// What an `image` or an `svg` element shows in its box.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Figure {
+    Picture(Picture),
+    Vector(Vector),
+}
+
 /// One node in paint order, including structural nodes with no drawing facts.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Drawing {
@@ -52,8 +97,26 @@ pub struct Drawing {
     /// Resolved heading style and semantic level; authored text style has already won.
     pub heading: Option<Heading>,
     pub colour: Option<TextColour>,
+    pub figure: Option<Box<Figure>>,
     pub drawn_by_role: Option<RoleDrawing>,
+    /// Something the node shows that no field here holds, such as a shadow. A painter that
+    /// draws from this list refuses the node by it.
+    pub unread: Option<&'static str>,
     pub clip: Clip,
+    /// The nearest box around the node that clips its content, in [`Read::clippers`].
+    pub within: Option<u32>,
+}
+
+/// A box that clips its content, and moves it when it scrolls.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Clipper {
+    pub node: u32,
+    /// The nearest clipper around this one.
+    pub within: Option<u32>,
+    /// Its own clip alone, in window space at offset zero.
+    pub clip: Frame,
+    /// The width and height of what a scroller scrolls, or `None` for a box that only clips.
+    pub content: Option<(f32, f32)>,
 }
 
 /// The two projections name the one revision they read.
@@ -62,10 +125,12 @@ pub struct Read {
     pub revision: u64,
     pub accessibility: Vec<Accessible>,
     pub display: Vec<Drawing>,
+    /// What the drawings are within, each after the clipper it is within.
+    pub clippers: Vec<Clipper>,
     /// Covered nodes omitted from `display`; only a transition may show them.
     pub covered: Vec<u32>,
     /// (node, owner) pairs omitted from `display`: the owner is the control that draws their
-    /// face, or the paragraph whose glyph lines hold their text.
+    /// face, the paragraph whose glyph lines hold their text, or the vector they are parts of.
     pub owned: Vec<(u32, u32)>,
 }
 
@@ -111,6 +176,9 @@ impl Accum {
             self.empty_text.get_or_insert(node);
         }
         let glyphs = self.glyphs(s, node);
+        let picture = picture(s, node).map(Figure::Picture);
+        let figure = picture.or_else(|| vector(s, node, kind).map(Figure::Vector));
+        let unread = unread(s, node, kind, figure.is_some());
         self.display.push(Drawing {
             node,
             rectangle,
@@ -124,13 +192,162 @@ impl Accum {
                 .or_else(|| heading.map(|h| Font::new(node, h.size))),
             heading,
             colour: s.row::<TextColour>(node).map(|(r, _)| *r),
+            figure: figure.map(Box::new),
             drawn_by_role: kind.drawn_by_role().then_some(RoleDrawing {
                 role: kind.role(),
                 flags: item.node.flags,
             }),
+            unread,
             clip: s.scroll_clip(node).map_or(Clip::Unclipped, Clip::Rectangle),
+            within: clipper(s, node),
         });
     }
+}
+
+fn unread(s: &Snapshot, node: u32, kind: Kind, held: bool) -> Option<&'static str> {
+    match kind {
+        Kind::Svg | Kind::SvgPart if !held => Some("a vector"),
+        Kind::Canvas => Some("a canvas"),
+        Kind::NativeView => Some("a native view"),
+        Kind::WebView => Some("a web view"),
+        Kind::Video => Some("a video"),
+        _ => effect(s, node),
+    }
+}
+
+/// Only a scene for a native host carries these.
+#[cfg(exact_native)]
+fn effect(s: &Snapshot, node: u32) -> Option<&'static str> {
+    use exact_scene::*;
+    let translucent = s
+        .row::<Effect>(node)
+        .is_some_and(|(row, _)| row.opacity != 1.);
+    [
+        (translucent, "an opacity"),
+        (s.row::<BoxShadow>(node).is_some(), "a shadow"),
+        (s.row::<ForegroundBlur>(node).is_some(), "a blur"),
+        (s.row::<KeyframeAnim>(node).is_some(), "an animation"),
+        (s.row::<LinearGradient>(node).is_some(), "a gradient"),
+        (s.row::<MarkdownRuns>(node).is_some(), "Markdown"),
+        (s.row::<Material>(node).is_some(), "a material"),
+        (s.row::<Transform>(node).is_some(), "a transform"),
+    ]
+    .into_iter()
+    .find_map(|(shown, what)| shown.then_some(what))
+}
+
+#[cfg(not(exact_native))]
+fn effect(_: &Snapshot, _: u32) -> Option<&'static str> {
+    None
+}
+
+#[cfg(exact_canvas_images)]
+fn picture(s: &Snapshot, node: u32) -> Option<Picture> {
+    let (row, source) = s.row::<exact_scene::ImageSource>(node)?;
+    let style = s.row::<exact_scene::ImageStyle>(node).map(|(r, _)| *r);
+    let style = style.unwrap_or_default();
+    Some(Picture {
+        kind: row.kind,
+        source: source.clone(),
+        fit: style.fit,
+        tinted: style.tint != 0,
+        extend: style.extend,
+    })
+}
+
+#[cfg(not(exact_canvas_images))]
+fn picture(_: &Snapshot, _: u32) -> Option<Picture> {
+    None
+}
+
+/// Only the scene of a build whose app has vectors carries these.
+#[cfg(exact_vectors)]
+fn vector(s: &Snapshot, node: u32, kind: Kind) -> Option<Vector> {
+    if kind != Kind::Svg {
+        return None;
+    }
+    let (root, _) = s.row::<exact_scene::VectorPaint>(node)?;
+    let mut parts = vec![];
+    let mut left = vec![node];
+    while let Some(node) = left.pop() {
+        let rows = s.row::<exact_scene::VectorPaint>(node);
+        parts.extend(rows.map(|(row, shape)| VectorPart {
+            site: row.site,
+            current: [row.current, row.light, row.dark],
+            fill: [row.fill, row.fill_light, row.fill_dark],
+            stroke: [row.stroke, row.stroke_light, row.stroke_dark],
+            metrics: [
+                row.radius,
+                row.stroke_width,
+                row.stroke_opacity,
+                row.dash_offset,
+            ],
+            shape: shape.clone(),
+        }));
+        left.extend(s.item(node)?.children.iter().rev());
+    }
+    let site = root.site;
+    Some(Vector { site, parts })
+}
+
+#[cfg(not(exact_vectors))]
+fn vector(_: &Snapshot, _: u32, _: Kind) -> Option<Vector> {
+    None
+}
+
+/// The vector that a part is drawn in.
+#[cfg(exact_vectors)]
+fn whole_vector(s: &Snapshot, node: u32) -> Option<u32> {
+    let kind = |node| s.item(node).and_then(|item| Kind::of(item.node.kind));
+    if kind(node) != Some(Kind::SvgPart) {
+        return None;
+    }
+    std::iter::successors(s.parent(node), |&node| s.parent(node))
+        .find(|&node| kind(node) == Some(Kind::Svg))
+        .filter(|&node| s.row::<exact_scene::VectorPaint>(node).is_some())
+}
+
+#[cfg(not(exact_vectors))]
+fn whole_vector(_: &Snapshot, _: u32) -> Option<u32> {
+    None
+}
+
+fn clipper(s: &Snapshot, node: u32) -> Option<u32> {
+    if s.rows::<ClipRect>().is_empty() {
+        return None;
+    }
+    std::iter::successors(s.parent(node), |&node| s.parent(node))
+        .find(|&node| s.row::<ClipRect>(node).is_some())
+}
+
+/// The clippers that `display` names, and those around them.
+fn clippers(s: &Snapshot, display: &[Drawing]) -> Vec<Clipper> {
+    let mut out: Vec<Clipper> = Vec::new();
+    let mut known = std::collections::HashSet::new();
+    let mut last = None;
+    for drawing in display {
+        if drawing.within == last {
+            continue;
+        }
+        last = drawing.within;
+        let new = std::iter::successors(last, |&node| clipper(s, node))
+            .take_while(|node| known.insert(*node));
+        let start = out.len();
+        out.extend(new.filter_map(|node| {
+            let (x, y, ..) = s.window_frame(node)?;
+            let (r, _) = s.row::<ClipRect>(node)?;
+            Some(Clipper {
+                node,
+                within: clipper(s, node),
+                clip: (x + r.x, y + r.y, r.width, r.height),
+                content: s
+                    .row::<ScrollExtent>(node)
+                    .map(|(r, _)| (r.width, r.height)),
+            })
+        }));
+        out[start..].reverse();
+    }
+    out
 }
 
 /// The paragraph whose glyph lines hold a run's text. A run with its own background keeps its
@@ -189,8 +406,8 @@ fn walk_node(
             acc.covered.push(node);
         } else if let Some(index) = owner {
             acc.owned.push((node, acc.display[index].node));
-        } else if let Some(paragraph) = paragraph(s, node) {
-            acc.owned.push((node, paragraph));
+        } else if let Some(whole) = paragraph(s, node).or_else(|| whole_vector(s, node)) {
+            acc.owned.push((node, whole));
         } else {
             if kind.drawn_by_role() {
                 control = Some(acc.display.len());
@@ -265,8 +482,8 @@ fn read_paint_ordered(s: &Snapshot, out: &mut Accum) -> Result<(), String> {
             out.owned.push((node, control));
             continue;
         }
-        if let Some(paragraph) = paragraph(s, node) {
-            out.owned.push((node, paragraph));
+        if let Some(whole) = paragraph(s, node).or_else(|| whole_vector(s, node)) {
+            out.owned.push((node, whole));
             continue;
         }
         let frame = s
@@ -330,6 +547,7 @@ pub fn read(s: &Snapshot) -> Result<Read, String> {
     Ok(Read {
         revision: s.header.revision,
         accessibility,
+        clippers: clippers(s, &acc.display),
         display: acc.display,
         covered: acc.covered,
         owned: acc.owned,
@@ -446,6 +664,9 @@ impl Read {
             }
             push_opt(&mut out, " font=", &d.font);
             push_opt(&mut out, " colour=", &d.colour);
+            if let Some(figure) = &d.figure {
+                write!(out, " figure={figure:?}").unwrap();
+            }
             push_opt(&mut out, " role=", &d.drawn_by_role);
             match d.clip {
                 Clip::Unclipped => out.push_str(" clip=Unclipped\n"),

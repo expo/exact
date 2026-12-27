@@ -322,6 +322,7 @@ impl Session {
             exact_field_commands,
             exact_android_frames,
             exact_media_seek,
+            exact_canvas_capture,
             exact_motion_transaction,
             exact_video_picture
         ))]
@@ -360,7 +361,7 @@ impl Session {
         if !_rev.gradients.is_empty() {
             return false;
         }
-        #[cfg(all(exact_native, exact_inline_atoms))]
+        #[cfg(all(exact_native, exact_markdown_labels))]
         if !_rev.markdown_runs.is_empty() {
             return false;
         }

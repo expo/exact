@@ -66,6 +66,12 @@ public class ViewGroup extends View implements ViewParent {
         }
     }
 
+    protected boolean addViewInLayout(View child, int index, LayoutParams lp, boolean still) {
+        addView(child, index < 0 ? children.size() : index, lp);
+        return true;
+    }
+    public void removeViewInLayout(View child) { removeView(child); }
+
     public void removeAllViews() {
         cancelTouchTarget(0, 0);
         for (View c : new ArrayList<>(children)) {

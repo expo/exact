@@ -18,6 +18,7 @@ mod product;
 mod refresh;
 mod shared;
 mod sign_in;
+mod streams;
 mod windows;
 mod work;
 
@@ -31,5 +32,6 @@ pub use product::Product;
 pub use refresh::{RefreshTicket, RefreshWork, Refreshing};
 pub use shared::{Committed, SharedStore, Unheld};
 pub use sign_in::{Exchanged, Proof, SignInStep, SignInTicket, SignInWork};
+pub use streams::Unopened;
 pub use windows::{Account, Asked, Engines, Many, One, Select, WindowOpener, Windows};
 pub use work::{DoorWork, Outgoing};

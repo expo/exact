@@ -50,6 +50,8 @@ pub(crate) struct Features {
     rounded_clips: bool,
     gradients: bool,
     atoms: bool,
+    markdown: bool,
+    line_room: bool,
     atom_press: bool,
     backdrop_blur: bool,
     material_backdrop: bool,
@@ -63,6 +65,7 @@ pub(crate) struct Features {
     own_spinbutton: bool,
     text_groups: bool,
     text_selection: bool,
+    selection_events: bool,
     context: bool,
     border_patterns: bool,
     box_shadows: bool,
@@ -73,6 +76,7 @@ pub(crate) struct Features {
     exits: bool,
     press: bool,
     hover: bool,
+    invokers: bool,
     access_actions: bool,
     access_sets: bool,
     button_value: bool,
@@ -99,6 +103,7 @@ fn kotlin_files(src: &Path) -> Result<Vec<PathBuf>> {
 impl Features {
     pub(crate) fn for_plan(plan: &Plan) -> Self {
         let atoms = exact_core_plan::atom_faces(plan);
+        let markdown = atoms || exact_core_plan::shows_markdown(plan);
         // An icon can be a picture that only the running app names.
         let images = atoms || link::plan_uses_images(plan);
         let image_sizes = exact_core_plan::native_tables::uses_image_sizes(plan);
@@ -120,6 +125,10 @@ impl Features {
         flags.extend(
             plan.reads_mouse_record()
                 .then_some("--cfg=exact_press_detail"),
+        );
+        flags.extend(
+            plan.reads_event_facts()
+                .then_some("--cfg=exact_event_facts"),
         );
         let swipe_rows = exact_core_plan::swipes::has_delete_rows(plan);
         flags.extend(swipe_rows.then_some("--cfg=exact_swipe_rows"));
@@ -144,6 +153,8 @@ impl Features {
         flags.extend(text_groups.then_some("--cfg=exact_android_groups"));
         let text_selection = exact_core_plan::uses_text_selection(plan);
         flags.extend(text_selection.then_some("--cfg=exact_android_selection"));
+        let selection_events = exact_core_plan::selection_events(plan);
+        flags.extend(selection_events.then_some("--cfg=exact_selection_events"));
         let context = link::plan_uses_context_menus(plan);
         flags.extend(context.then_some("--cfg=exact_context_events"));
         let sizing_titles = exact_core_plan::sizing_titles(plan);
@@ -152,6 +163,8 @@ impl Features {
         flags.extend(keyframes.then_some("--cfg=exact_android_keyframes"));
         let drags = link::plan_uses_drag_timelines(plan);
         flags.extend(drags.then_some("--cfg=exact_android_drag_timelines"));
+        let layers = link::plan_uses_background_layers(plan);
+        flags.extend(layers.then_some("--cfg=exact_background_layers"));
         let exits = link::plan_uses_exits(plan);
         flags.extend(exits.then_some("--cfg=exact_exit_motion"));
         let live_options = exact_core_plan::select_mounts(plan).next().is_some();
@@ -201,6 +214,8 @@ impl Features {
             tier2,
             gradients: link::plan_uses_gradient(plan),
             atoms,
+            markdown,
+            line_room: exact_core_plan::line_room(plan),
             atom_press: exact_core_plan::atom_press(plan),
             backdrop_blur: link::plan_uses_progressive_blur(plan),
             material_backdrop: crate::needs_material_backdrop(plan),
@@ -220,6 +235,7 @@ impl Features {
             own_spinbutton: exact_core_plan::own_spinbutton(plan),
             text_groups,
             text_selection,
+            selection_events,
             context,
             border_patterns: link::plan_uses_border_patterns(plan),
             box_shadows: link::plan_uses_box_shadow(plan),
@@ -230,12 +246,13 @@ impl Features {
             exits,
             press: link::plan_uses_press_feedback(plan),
             hover,
-            access_actions: exact_core_plan::access_actions(plan),
+            invokers: exact_core_plan::access_actions(plan),
+            access_actions: exact_core_plan::swipes::android_actions(plan),
             access_sets: exact_core_plan::access_sets(plan),
             button_value: exact_core_plan::button_value(plan),
             descriptions: exact_core_plan::descriptions(plan),
             // The paragraph's measurer takes the language of a plain text too.
-            paragraphs: atoms || language || link::plan_uses_paragraphs(plan),
+            paragraphs: markdown || language || link::plan_uses_paragraphs(plan),
             inline_controls: link::plan_uses_inline_controls(plan),
             link_role: link::plan_uses_link_role(plan),
             progress: link::plan_uses_android_progress(plan),
@@ -282,6 +299,9 @@ impl Features {
         if self.key_routes {
             map.push_str(" Java_exact_android_KeyNative_send;");
         }
+        if self.atoms {
+            map.push_str(" Java_exact_android_AtomNative_tokens;");
+        }
         if self.colours {
             map.push_str(" Java_exact_android_DynamicPaletteNative_*;");
         }
@@ -289,7 +309,7 @@ impl Features {
             map.push_str(" Java_exact_android_images_ImageNative_report;");
         }
         if self.keyframes {
-            map.push_str(" Java_exact_android_KeyframesNative_play;");
+            map.push_str(" Java_exact_android_KeyframesNative_*;");
         }
         if self.exits {
             map.push_str(" Java_exact_android_ExitNative_*;");
@@ -303,6 +323,10 @@ impl Features {
         if self.link_flags.contains(&"--cfg=exact_press_detail") {
             sources.retain(|p| !p.ends_with("PressDetailStub.kt"));
             sources.push(src.join("press/PressDetail.kt"));
+        }
+        if self.link_flags.contains(&"--cfg=exact_event_facts") {
+            sources.retain(|p| !p.ends_with("EventFactsStub.kt"));
+            sources.push(src.join("press/EventFacts.kt"));
         }
         if self.stub_inputs {
             sources.retain(|p| !p.ends_with("InputEditText.kt"));
@@ -354,6 +378,9 @@ impl Features {
             (self.descriptions, "controls", "Description"),
             (self.gradients, "gradients", "ExactGradients"),
             (self.atoms, "atoms", "Atoms"),
+            (self.atoms, "atoms", "FieldAtoms"),
+            (self.markdown, "atoms", "TextRuns"),
+            (self.line_room, "text", "LineRoom"),
             (self.material_backdrop, "glass", "MaterialBackdrop"),
             (self.progress, "controls", "Progress"),
             (self.toggles, "controls", "Toggles"),
@@ -380,10 +407,12 @@ impl Features {
             (self.language, "text", "TextLanguage"),
             (self.text_groups, "text", "TextGroups"),
             (self.text_selection, "text", "TextSelection"),
+            (self.selection_events, "text", "SelectionEvents"),
             (self.text_selection && self.tier2, "text", "ShapedSelection"),
             (self.keyboard, "keyboard", "KeyboardMotion"),
             (self.keyboard_dismissal, "keyboard", "KeyboardDismissal"),
             (self.key_routes, "keyboard", "KeySurface"),
+            (self.key_routes || self.slider, "keyboard", "FocusStops"),
             (self.key_shortcuts, "keyboard", "Shortcuts"),
             (
                 self.key_routes || self.key_shortcuts,
@@ -404,6 +433,15 @@ impl Features {
                 sources.retain(|p| !p.ends_with(&stub));
                 sources.push(src.join(directory).join(format!("{name}.kt")));
             }
+        }
+        if self.markdown && !self.atoms {
+            sources.retain(|p| !p.ends_with("AtomsStub.kt"));
+            sources.push(src.join("atoms/MarkdownLabels.kt"));
+        }
+        if self.gradients {
+            let layers = self.link_flags.contains(&"--cfg=exact_background_layers");
+            let suffix = if layers { "" } else { "Stub" };
+            sources.push(src.join(format!("gradients/BackgroundLayers{suffix}.kt")));
         }
         if self.select {
             for (selected, name) in [
@@ -570,6 +608,9 @@ pub(crate) fn check_source(root: &Path, sdk: &Sdk, app: Option<&Path>) -> Result
     if config.pointer("/worlds/world").is_some() {
         return Err("Windows Android builds do not support embedded worlds.".into());
     }
+    if !crate::surfaces::declared(&config)?.is_empty() {
+        return Err(crate::NO_SURFACES.into());
+    }
     linker(sdk, crate::minimum_sdk(&config, false)?)?;
     crate::kotlin_lib(&root.join(KOTLIN)).map(drop)
 }
@@ -617,7 +658,7 @@ pub(crate) fn compile_rust(
         (features.viewport_scheme, "--cfg=exact_viewport_scheme"),
         (features.set_scheme, "--cfg=exact_app_scheme"),
         (features.child_order, "--cfg=exact_android_child_order"),
-        (features.access_actions, "--cfg=exact_invokers"),
+        (features.invokers, "--cfg=exact_invokers"),
         (features.access_actions, "--cfg=exact_access_actions"),
         (features.access_sets, "--cfg=exact_access_sets"),
         (features.button_value, "--cfg=exact_access_options"),
@@ -638,7 +679,7 @@ pub(crate) fn compile_rust(
         (features.own_spinbutton, "--cfg=exact_own_spinbutton"),
         (features.gradients, "--cfg=exact_gradients"),
         (features.atoms, "--cfg=exact_inline_atoms"),
-        (features.atoms, "--cfg=exact_markdown_labels"),
+        (features.markdown, "--cfg=exact_markdown_labels"),
         (features.atom_press, "--cfg=exact_atom_press"),
         (features.material_backdrop, "--cfg=exact_material_backdrop"),
         (features.backdrop_blur, "--cfg=exact_backdrop_blur"),

@@ -37,6 +37,10 @@ pub(super) fn recover_extent(
     axis: usize,
     column: Option<LayoutUnit>,
 ) -> Option<LayoutUnit> {
+    // The axes of such a space are those of the vertical text in it.
+    if space.orthogonal_flow {
+        return None;
+    }
     if let Some(size) = space.percent_basis[axis] {
         return Some(size);
     }
@@ -345,6 +349,12 @@ impl<'a, 'b> PatchEnv<'a, 'b> {
         cold: &mut ColdContext<'_>,
         budget: &mut Budget,
     ) -> FragmentId {
+        debug_assert!(
+            !height_changed
+                || self.relaxed_block_fixed
+                || self.geom.limits[1][1] == LayoutUnit::MAX,
+            "rows that filled a maximum height, which proves them, keep their heights"
+        );
         let proof = match (
             self.relaxed_block_fixed,
             self.required_fixed_h,

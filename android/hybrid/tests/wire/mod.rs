@@ -83,6 +83,10 @@ pub struct Node {
     pub backdrop: f32,
     pub solid: u32,
     pub radii: [f32; 4],
+    /// The vertical radii, where a corner is not a circle.
+    pub radii_y: Option<[f32; 4]>,
+    /// The keyframes that the box plays.
+    pub keyframes: Option<String>,
     pub border_widths: [f32; 4],
     pub border_colors: [u32; 4],
     pub text_color: u32,
@@ -115,6 +119,9 @@ pub struct Node {
     pub choices: Option<(i32, Vec<(i64, String, String, bool)>)>,
     /// A slider's value, minimum, maximum and step.
     pub range: Option<[f32; 4]>,
+    /// The words of a slider's styled parts: the colours of its track, fill and thumb, the height
+    /// of the track and the width of the thumb.
+    pub slider_parts: [Option<u32>; 5],
     pub field_insets: [f32; 4],
     pub field_margins: [f32; 2],
     pub field_dark: bool,
@@ -162,11 +169,13 @@ pub struct Applied {
     pub seeks: Vec<(u32, u32)>,
     /// The node of the video that floats, or 0 to close its window.
     pub picture: Option<u32>,
+    /// The canvases to save, each with its file, its clip and whether it has a surface.
+    pub captures: Vec<(u32, String, Option<[f32; 4]>, bool)>,
     pub still: bool,
 }
 
 /// The node table built from every delta applied in order.
-#[cfg(all(exact_native, any(exact_inline_atoms, exact_field_decorations)))]
+#[cfg(all(exact_native, any(exact_markdown_labels, exact_field_decorations)))]
 pub type SchemedRows = (Vec<u32>, Vec<(u32, bool, String)>);
 
 #[derive(Clone, Debug, Default)]
@@ -182,7 +191,7 @@ pub struct Mirror {
     #[cfg(all(exact_native, exact_gradients))]
     pub gradients: Option<gradients::GradientTail>,
     /// The removals and the rows of the last `ATOM` tail: node, dark scheme and runs with pills.
-    #[cfg(all(exact_native, exact_inline_atoms))]
+    #[cfg(all(exact_native, exact_markdown_labels))]
     pub atoms: Option<SchemedRows>,
     /// The removals and the rows of the last `DECO` tail: node, dark scheme and painted ranges.
     #[cfg(all(exact_native, exact_field_decorations))]
@@ -243,7 +252,7 @@ impl Reader<'_> {
         let n = self.u32() as usize;
         String::from_utf8(self.take(n).to_vec()).expect("utf-8 string on the wire")
     }
-    #[cfg(all(exact_native, any(exact_inline_atoms, exact_field_decorations)))]
+    #[cfg(all(exact_native, any(exact_markdown_labels, exact_field_decorations)))]
     fn schemed_rows(&mut self, magic: &[u8; 4]) -> Option<SchemedRows> {
         if !self.bytes[self.at..].starts_with(magic) {
             return None;
@@ -318,6 +327,7 @@ impl Mirror {
                 audio: None,
                 seeks: Vec::new(),
                 picture: None,
+                captures: Vec::new(),
                 still: false,
             };
         }
@@ -396,6 +406,9 @@ impl Mirror {
                 node.border_widths = std::array::from_fn(|_| r.f32());
                 node.border_colors = [r.u32(), r.u32(), r.u32(), r.u32()];
                 node.radii = std::array::from_fn(|_| r.f32());
+                node.radii_y =
+                    (node.radii[0].is_sign_negative()).then(|| std::array::from_fn(|_| r.f32()));
+                node.radii[0] = node.radii[0].abs();
                 node.backdrop = 0.0;
                 node.solid = 0;
             }
@@ -577,6 +590,9 @@ impl Mirror {
                     }
                     10 => {
                         node.range = Some(std::array::from_fn(|_| r.f32()));
+                        let set = r.u8();
+                        node.slider_parts =
+                            std::array::from_fn(|i| (set & 1 << i != 0).then(|| r.u32()));
                         None
                     }
                     7 => {
@@ -601,7 +617,8 @@ impl Mirror {
             r.take(4);
             let count = r.u32() as usize;
             for _ in 0..count {
-                r.take(32);
+                let id = r.u32();
+                r.take(28);
                 let timing = r.u32();
                 for _ in 0..(1 + (timing & 14).count_ones()) {
                     let curve = r.u32();
@@ -617,8 +634,9 @@ impl Mirror {
                 if timing & (64 | 256) != 0 {
                     r.take(4);
                 }
-                if timing & 128 != 0 {
-                    let _ = r.string();
+                let keyframes = (timing & 128 != 0).then(|| r.string());
+                if let Some(node) = self.nodes.get_mut(&id) {
+                    node.keyframes = keyframes;
                 }
             }
         }
@@ -665,8 +683,10 @@ impl Mirror {
         {
             r.u32();
             for _ in 0..r.u32() {
-                let (page, _source) = (r.u32(), r.u32());
-                assert!(self.entries.iter().any(|entry| entry.node == page));
+                let (node, _source) = (r.u32(), r.u32());
+                // Without the Android canvas the engine pairs shared elements here too.
+                let page = self.entries.iter().any(|entry| entry.node == node);
+                assert!(page || !self.nodes[&node].shared_element.is_empty());
             }
         }
         let mut seen_valued: HashSet<u32> = HashSet::new();
@@ -792,6 +812,18 @@ impl Mirror {
             let _ = r.u32();
             r.u32()
         });
+        let mut captures = Vec::new();
+        if bytes[r.at..].starts_with(b"PCXE") {
+            let _ = r.u32();
+            let count = r.u32();
+            assert!(count > 0, "the EXCP tail has a request");
+            for _ in 0..count {
+                let (node, path) = (r.u32(), r.string());
+                let flags = r.u8();
+                let clip = (flags & 1 != 0).then(|| [(); 4].map(|()| r.f32()));
+                captures.push((node, path, clip, flags & 2 != 0));
+            }
+        }
         if r.at + 4 <= bytes.len()
             && u32::from_le_bytes(bytes[r.at..r.at + 4].try_into().unwrap()) == VECTOR_TAIL_MAGIC
         {
@@ -858,7 +890,7 @@ impl Mirror {
                 r.at += consumed;
             }
         }
-        #[cfg(all(exact_native, exact_inline_atoms))]
+        #[cfg(all(exact_native, exact_markdown_labels))]
         {
             self.atoms = r.schemed_rows(b"ATOM");
         }
@@ -929,6 +961,7 @@ impl Mirror {
             audio,
             seeks,
             picture,
+            captures,
             still,
         }
     }

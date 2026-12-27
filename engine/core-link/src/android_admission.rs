@@ -18,9 +18,6 @@ pub fn check_android_source_plan(plan: &Plan) -> Result<(), String> {
     }) {
         return Err("Set background-image on a view containing the text or image.".into());
     }
-    if crate::plan_uses_background_layers(plan) {
-        return Err("Android draws a background-image of one linear gradient. Replace the radial gradient or the extra layers, as in background-image=\"linear-gradient(white, black)\".".into());
-    }
     let looks = || plan.looks.iter().flat_map(|look| look.bindings.iter());
     if looks().any(|id| plan.binding(id).is_style(BoxShadow)) {
         return Err("Android draws no box-shadow in a state block such as :hover. Set box-shadow on the view itself.".into());
@@ -147,17 +144,21 @@ pub fn check_android_commands(
     plan: &Plan,
     fields: bool,
     reveals: bool,
+    captures: bool,
 ) -> Result<(), &'static str> {
     let mut check = Ok(());
     exact_core_plan::any_command(plan, |name, arity| {
         check = match (name, arity) {
-            ("focus", 1) | ("blur", 0 | 1) if fields => Ok(()),
-            ("focus" | "blur", _) => {
-                Err("Use focus(id), blur() or blur(id) with --cfg exact_field_commands")
+            ("focus", 1) | ("blur", 0 | 1) | ("setSelectionRange", _) if fields => Ok(()),
+            ("focus" | "blur" | "setSelectionRange", _) => {
+                Err("Use focus(id), blur(), blur(id) or setSelectionRange(id, start, end) with --cfg exact_field_commands")
             }
             ("scrollIntoView", 4 | 7) if reveals => Ok(()),
             ("scrollIntoView", _) => {
                 Err("Use element or keyed scrollIntoView with --cfg exact_list_reveals")
+            }
+            ("captureScreenshot", _) if !captures => {
+                Err("captureScreenshot requires --cfg exact_native --cfg exact_canvas_capture")
             }
             _ => Ok(()),
         };
@@ -180,6 +181,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         Transition(Property),
         OpenTransition,
         OpenAnimation,
+        OpenBackground,
         HitSlop,
         InitialColour,
         Input(String),
@@ -312,6 +314,14 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
             {
                 record(Gap::OpenAnimation, site);
             }
+        } else if b.is_style(StyleId::BackgroundImage) {
+            // Admission names a listed value that Android cannot draw.
+            let any = |_: &Plan, _: &BindingsRow, _: &_| Some(exact_core_plan::Declaration::Clear);
+            if crate::literal_value(p, &b).is_none()
+                && exact_core_plan::guarded_forms::<{ crate::STYLE_CHOICES }>(p, &b, any).is_none()
+            {
+                record(Gap::OpenBackground, site);
+            }
         } else if b.id == StyleId::Transition as u16 {
             // One entry the row cannot carry drops the whole list.
             let plays = |property| {
@@ -356,6 +366,11 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 "host.android.animation".into(),
                 "Android cannot read every value of this animation.".into(),
                 "Write a complete animation string as a literal or choose between complete literal strings.".into(),
+            ),
+            Gap::OpenBackground => (
+                "host.android.background-image".into(),
+                "Android cannot read every value of this `background-image`.".into(),
+                "Write one complete linear gradient as a literal, or choose between complete literals, as in `background-image=(on ? \"linear-gradient(red, blue)\" : \"none\")`.".into(),
             ),
             Gap::OpenTransition => (
                 "host.android.transition".into(),

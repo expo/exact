@@ -699,6 +699,7 @@ component App:
         &plan.encode(),
         &map.unwrap(),
         None,
+        Default::default(),
     ))
     .unwrap();
     assert_eq!(rows["packages"][0]["name"], "@exact/clipboard");
@@ -719,6 +720,24 @@ component App:
         errors.iter().any(|e| e.id == "manifest-grant-missing"),
         "{errors:?}"
     );
+}
+
+#[test]
+fn declared_clipboard_writer_is_reached_by_copy_image() {
+    let app = App::new();
+    app.write(
+        "app.contract",
+        r##"component App:
+  action copy:
+    copyImage("#chart")
+  view:
+    button "Copy" id="chart" press=copy
+"##,
+    );
+    app.manifest(&json!({"app":{"id":"example.copy","name":"Copy"},
+        "packages":["@exact/clipboard"], "grants":["clipboard.write"]}));
+    let issues = app.run(PREFLIGHT, 0);
+    assert!(issues.is_empty(), "{issues:?}");
 }
 
 #[test]

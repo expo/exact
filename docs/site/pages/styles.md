@@ -91,6 +91,10 @@ The first title fills the space beside the count and ends in an ellipsis when it
 - No style of the app can be named `style` (`syntax-sizing-name`).
 - `style` goes on one element that is always there (`syntax-sizing-place`). Put a `column` around a view that starts with an `if`, a loop or several elements.
 
+To end a long title with dots, put `white-space="nowrap" overflow="hidden" text-overflow="ellipsis"` on the same `text`. With the default visible overflow, a browser lets the line run past its box even when a native label shows dots. For `white-space="nowrap"` or `"pre"`, `exact check` points to the attribute or class that sets the ellipsis.
+
+For a wrapping paragraph, use `line-clamp=2` to show at most two lines. Exact supplies the clipping and ellipsis. Leave out `overflow="visible"` so the browser keeps that clipping.
+
 ### Keep the end of a long file name
 
 On iOS, macOS, Android and Linux, `-exact-middle` puts the ellipsis in the middle of a line that is too long, so names that differ at the end stay apart.
@@ -177,7 +181,7 @@ A bare number in `line-height` is a multiple that each element applies to its ow
 
 A number suits text of several sizes.
 
-On iOS and macOS, `line-height="-exact-gap(4px)"` puts room between lines and leaves each line the height that its text style or font gives.
+On iOS, macOS and Android, `line-height="-exact-gap(4px)"` puts room between lines and leaves each line the height that its text style or font gives.
 
 ```contract
 component App:
@@ -187,7 +191,9 @@ component App:
       text "山\n川\n海" white-space="pre-line"
 ```
 
-The first label is as high as without the gap, and the second is 8 points higher, at every text size. Lines that wrap get the same room. The elements inside inherit the gap. As with any `line-height`, an element with its own `font` or `line-height` starts anew. `1lh` is then the height of a line and the gap after it. `exact check` refuses the value for the other targets, where `line-height=1.5` gives every line a height.
+The first label is as high as without the gap, and the second is 8 px higher, at every text size. Lines that wrap get the same room. The elements inside inherit the gap. As with any `line-height`, an element with its own `font` or `line-height` starts anew. `1lh` is then the height of a line and the gap after it. `exact check` refuses the value for the other targets, where `line-height=1.5` gives every line a height.
+
+Android rounds the gap down to whole device pixels and keeps the remainder in the box. If you trim the end to the alphabetic baseline, the box ends at the last drawn baseline and drops that remainder.
 
 ### Reserve room for lines of text
 
@@ -222,11 +228,11 @@ component App:
 
 | Host | A line with `white-space="nowrap"` | A text that wraps |
 |---|---|---|
-| iOS, macOS | shrinks | shrinks |
+| iOS, macOS, Linux | shrinks | shrinks |
 | Web | shrinks | keeps its font size and is cut off |
-| Android, Linux, Windows | shrinks | `exact check` refuses `text-fit` |
+| Android, Windows | shrinks | `exact check` refuses `text-fit` |
 
-On iOS and macOS, a text that wraps shrinks until three things hold:
+On iOS, macOS and Linux, a text that wraps shrinks until three things hold:
 
 - It has no more lines than its `line-clamp`.
 - It is no higher than its box, if the box has a `height` or a `max-height`. In a `column` of a fixed height, `min-height=0` on the text lets the column bound it.
@@ -235,6 +241,8 @@ On iOS and macOS, a text that wraps shrinks until three things hold:
 A text that is still too large at the limit is cut off there. The `text` elements inside a paragraph shrink by the same share as the paragraph. `exact check` refuses `markup` and images in it. The size follows the words, the box and the reader's text size.
 
 The host measures a text that wraps 15 to 35 times to find its size, and again only when one of these changes. In a virtualized list, that happens for the rows near the screen.
+
+The title of a native button can shrink on iOS and macOS, and in part on the web: see [Buttons](controls.md#buttons).
 
 For a web app, choose a `font-size` that fits a text that wraps. `exact check web` names the first such text with a `line-clamp`, a `height` or a `max-height`.
 
@@ -252,7 +260,7 @@ component App:
 The inner radius is 16, the radius of the card less the 8 points between the two edges. It changes with the padding and with the card.
 
 - The nearest box around with a round corner counts, also the card of a grouped list. Boxes between the two only add distance.
-- Each corner has its own distance to the two sides that meet there. Where they differ, the corner is an ellipse; Android draws a circle there, with the horizontal radius.
+- Each corner has its own distance to the two sides that meet there. Where they differ, the corner is an ellipse.
 - A corner as far away as the radius is square. For a least radius, write `border-radius="max(6px, -exact-concentric)"`.
 - A `dialog` or a popover does not follow the box that declares it. Transforms and scrolling change no radius.
 - `exact check` refuses the value on the web and in the terminal. Write the difference there, such as `border-radius=16`.
@@ -331,31 +339,15 @@ component App:
     view height=160 background-image="radial-gradient(circle at 25% 50%, #ffffff66, transparent 70%), linear-gradient(45deg, navy, teal)"
 ```
 
-This app passes `exact check` on the web, iOS and macOS. Each host takes different gradients:
+This app passes `exact check` on the web, iOS, macOS and Android. Each host takes different gradients:
 
-- **iOS and macOS** draw linear and radial layers.
-- **Android** draws one linear gradient. Keep only the `linear-gradient()` layer there. To ship both versions in one app, choose by platform as in the example below.
+- **iOS, macOS and Android** draw linear and radial layers.
 - **The web** also draws `conic-gradient()`, `repeating-linear-gradient()`, stops in `px`, system colors such as `AccentColor` in a stop, and an `in <space>` interpolation clause (such as `in oklch`) between plain sRGB colors.
 - **Linux, Windows and terminal apps** refuse `background-image`. Use `background-color` instead.
 
 On iOS, macOS and Android, each gradient can expand to at most 16 stops (stops after `0%` or before `100%`, `transparent` stops and transitions between different nonzero alphas add extra stops). Write stop positions as percentages or omit them, and use fixed colors or `light-dark()`. These hosts accept `background-image` only on box containers such as `view`, `column` or `row`, and refuse it on other elements such as `text`, `button` or `scroll`. Put it on a container around the element.
 
-Write each `background-image` as a complete literal. To switch gradients, choose between complete literals, as in `background-image=(on ? "linear-gradient(45deg, navy, teal)" : "linear-gradient(90deg, navy, teal)")`. `exact check` refuses an interpolated angle or color on the web and iOS, built macOS and Android apps cannot parse one at run time (see [Diagnose a style refusal](platforms/android.md#diagnose-a-style-refusal)), and the web also refuses a gradient read from a string state.
-
-This app reads the platform from [`exactPage()`](../../@main/modules/BUILTINS.md#read-the-time-the-screen-and-the-page) to draw one gradient on Android and both layers on the web, iOS and macOS:
-
-```contract
-type Page = { platform: string }
-
-component App:
-  resource page = exactPage() as shape Page
-  view:
-    column:
-      if page.platform == "android":
-        view height=160 background-image="linear-gradient(45deg, navy, teal)"
-      else:
-        view height=160 background-image="radial-gradient(circle at 25% 50%, #ffffff66, transparent 70%), linear-gradient(45deg, navy, teal)"
-```
+Write each `background-image` as a complete literal. To switch gradients, choose between complete literals, as in `background-image=(on ? "linear-gradient(45deg, navy, teal)" : "linear-gradient(90deg, navy, teal)")`. `exact check` refuses an interpolated angle or color on the web, iOS and Android, a built macOS app cannot parse one at run time, and the web also refuses a gradient read from a string state. iOS and Android also refuse a `match` between gradients. Write a condition such as `saved == none` instead.
 
 ## Give a platform its own styles
 
@@ -457,22 +449,25 @@ component App:
       text "Cut"
 ```
 
-This app passes `exact check` on the web, iOS, macOS and Android, so one style serves all four. The web and Android draw the `:hover` look, and only the web draws the `:focus-visible` look. The other hosts accept both and show the resting style. To show a hover look on a Mac, set a state from the element's [`hover` event](interactions.md#gestures-and-pointer-events) and choose the colour from it. Linux draws a `:hover` look too, but refuses this app for its `:active` look.
+This app passes `exact check` on the web, iOS, macOS, Android and Linux, so one style serves all five. The web, Android and Linux draw the `:hover` look, and only the web draws this `:focus-visible` look, an outline. The other hosts accept both and show the resting style. To show a hover look on a Mac, set a state from the element's [`hover` event](interactions.md#gestures-and-pointer-events) and choose the colour from it. Linux draws a `:focus-visible` look of the rows in the table below, and shows GTK's own focus ring too.
 
-On Android and Linux, `:hover` shows while a pointer is over the element or anything inside it, and none of your app's code runs for it. On Android the pointer is a mouse, a trackpad or a stylus, so a tap never leaves the look on. The look follows the content: when a list scrolls under a still pointer, the row that arrives takes it. A disabled element doesn't show one. While the element is pressed on Android, its `:active` rows go over its `:hover` rows.
+On Android and Linux, `:hover` shows while a pointer is over the element or anything inside it, and none of your app's code runs for it. On Android the pointer is a mouse, a trackpad or a stylus, so a tap never leaves the look on. The look follows the content: when a list scrolls under a still pointer, the row that arrives takes it. A disabled element doesn't show one. While the element is pressed, its `:active` rows go over its `:hover` rows. On Linux, `:focus-visible` rows go between the two.
 
-A `:hover` look appears and goes away at once, unless the element has a [`transition`](motion.md#animate-a-change-with-transition) for that property. On Android that eases `opacity` and `scale` only, and the colours change at once. A `color` in `:hover` also reaches the text inside that inherits it. Android and Linux don't draw a `:hover` block on a `text` inside another `text`.
+On Linux, `:focus-visible` shows on an element that took the focus after a key, such as Tab, and not after a click. A text field shows it for any focus, as on the web.
+
+A `:hover` look appears and goes away at once, unless the element has a [`transition`](motion.md#animate-a-change-with-transition) for that property. On Android that eases `opacity` and `scale` only, and the colours change at once. A `color` in `:hover` also reaches the text inside that inherits it. Android and Linux don't draw a state block on a `text` inside another `text`.
 
 | State | Web | iOS | macOS | Android | Linux |
 | --- | --- | --- | --- | --- | --- |
 | `:hover` with `background-color`, `color`, `border-color`, `opacity` or `scale` | Yes | Not yet | Not yet | Yes | Yes |
 | `:hover` with `box-shadow` or `outline` | Yes | Not yet | Not yet | Not yet | Not yet |
 | `:hover` with `#name:`, a child's rows | Yes | Not yet | Not yet | Yes | Yes |
-| `:focus-visible` | Yes | Not yet | Not yet | Not yet | Not yet |
-| `:active` with `background-color` | Yes | Yes | Yes | Yes | Refused |
-| `:active` with `opacity` or `scale` | Yes | Yes | Yes | Yes | Refused |
+| `:focus-visible` with `background-color`, `color`, `border-color`, `opacity` or `scale`, or with `#name:` | Yes | Not yet | Not yet | Not yet | Yes |
+| `:focus-visible` with `box-shadow` or `outline` | Yes | Not yet | Not yet | Not yet | Not yet |
+| `:active` with `background-color` | Yes | Yes | Yes | Yes | Yes |
+| `:active` with `opacity` or `scale` | Yes | Yes | Yes | Yes | Yes |
 | `:active` with `color` or `cursor` | Yes | Refused | Refused | Refused | Refused |
-| `:active` with `#name:`, a child's rows | Yes | Yes | Not yet | Yes | Refused |
+| `:active` with `#name:`, a child's rows | Yes | Yes | Not yet | Yes | Yes |
 | `:disabled`, `:checked` | Yes | Yes | Yes | Yes | Yes |
 
 ### A child in its parent's state
@@ -501,13 +496,13 @@ component App:
 
 Each row restyles its own dot, and so does each use of a component. The child can be any depth inside the element, in an `if` too, but it is written in the same component and not in a `for` of its own. A name that isn't there is refused, with the names that are (`syntax-state`).
 
-A child takes the rows of `:hover`, `:focus-visible` and `:active` from the table above, as literals. `:disabled` and `:checked` are states your app knows, so choose the child's value there, as the dot's colour does here. If the child has the same state block itself, its own rows win on the web. On Android and Linux such a child takes only the rows of its own `:hover` block. A native control's states restyle no child, a list's row takes `:active` only, and a named child can't be a native control, a run inside a paragraph or a shape in an `svg` (`lower-state-target`). Put one of those in a `view` with the name.
+A child takes the rows of `:hover`, `:focus-visible` and `:active` from the table above, as literals. `:disabled` and `:checked` are states your app knows, so choose the child's value there, as the dot's colour does here. If the child has the same state block itself, its own rows win on the web. On Android and Linux such a child takes only the rows of its own block. A native control's states restyle no child, a list's row takes `:active` only, and a named child can't be a native control, a run inside a paragraph or a shape in an `svg` (`lower-state-target`). Put one of those in a `view` with the name.
 
 A component that you use more than once needs a name that nothing else refers to: an `id` that `aria-labelledby` or a link points at has to be the only one on the page.
 
-The child's `opacity` and `scale` replace the ones it rests at, so a dot with `scale=0` can appear when the row's `:active` says `scale=1`. iOS and Android play the press without running a line of your app. They show one press on an element, so `exact check` refuses `:active` rows of its own on a child that an element's `:active` names, and a child that two elements name. A child's pressed `scale` is one number from 0 up there.
+The child's `opacity` and `scale` replace the ones it rests at, so a dot with `scale=0` can appear when the row's `:active` says `scale=1`. iOS, Android and Linux play the press without running a line of your app. They show one press on an element, so `exact check` refuses `:active` rows of its own on a child that an element's `:active` names, and a child that two elements name. A child's pressed `scale` is one number from 0 up there.
 
-A press eases `opacity` and `scale` in and out over 120 ms, or changes them at once with reduced motion. On the web, a `transition` on the element replaces that timing.
+A press eases `opacity` and `scale` in and out over 120 ms, or changes them at once with reduced motion. On the web, a `transition` on the element replaces that timing. On Linux, only a `transition` eases a press.
 
 "Not yet" means that `exact check` accepts the look and the host shows the resting style. A native button, one without its own background, border or corner radius, keeps the platform's states: it takes `:active` only, and other states on it are refused with `lower-state-target`. So is `:checked` on `input type="checkbox"`. The [controls reference](controls.md) says when a button is native.
 
@@ -548,13 +543,14 @@ This app passes `exact check` on the web, iOS, Android and macOS. Linux refuses 
 | Part | Web | iOS | macOS | Android | Linux |
 | --- | --- | --- | --- | --- | --- |
 | `::placeholder` | Yes | Yes | Yes | Yes | Yes |
-| `::selection`, `::slider-*` | Yes | Not yet | Not yet | Not yet | Refused |
-| `::backdrop` | Yes | Refused | Refused | Refused | Refused |
+| `::selection` | Yes | Not yet | Not yet | Not yet | Refused |
+| `::slider-*` | Yes | Not yet | Not yet | All but `box-shadow` and `transition` | Refused |
+| `::backdrop` | Yes | Refused | Refused | Yes | The colour |
 | `::color-swatch` | Yes | Not yet | Not yet | Not yet | Refused |
 
 "Not yet" means that `exact check` accepts the part, but the host does not draw it. A terminal app draws a hint in its `::placeholder` colour, or the nearest one that the terminal has.
 
-### Dim the page behind a web dialog
+### Dim the page behind a dialog
 
 Set `background-color` in a `::backdrop` block on the dialog or in a reusable style. The same colours work as on the panel, including hex values, `light-dark()` pairs and [Forma colour tokens](forma.md). A row on the dialog overrides the same row in its style. For blur, set `backdrop-filter` to a single `blur()` from 0px to 64px.
 
@@ -575,6 +571,15 @@ component App:
 ```
 
 The backdrop follows the dialog’s colour scheme. Switching to dark changes the tint from 40% to 60% black while the field keeps focus and its draft. Set `color-scheme="dark"` on the dialog to keep the darker tint in both schemes.
+
+Android and Linux draw the backdrop of a dialog that `showModal()` or `command="show-modal"` opens:
+
+- Android 12 and later blur the page by the radius. An older version, or a device that has window blurs turned off, shows the colour alone. A `backdrop-filter` without a colour goes over Android's own dimming.
+- Linux draws the colour and no blur. `exact check linux` accepts the `backdrop-filter` row and says so.
+- An alert on Android and a popover on either host keep the system's look. `exact check` says so at the block.
+- Both read a hex, `rgb()` or `hsl()` colour, a `light-dark()` pair of them, or a token with such a value. `exact check` refuses any other, such as `oklch()`.
+
+iOS, macOS and Windows open a dialog over their own dimming, and `exact check` refuses the block there.
 
 ## Style or press words in a paragraph
 
@@ -692,7 +697,7 @@ This app passes `exact check` on the web, iOS, Android, macOS, Windows and Linux
 
 `exact check` refuses a path that is absolute, uses `..` or is outside `assets/` (`lower-font-path`), a file that is not TTF or OTF, such as WOFF2 (`lower-font-format`), a missing file (`lower-font-unreadable`), a family that repeats a generic or declared family (`lower-font-duplicate`), and a weight outside 1 to 1000 or a range that runs backwards (`syntax-font-weight`).
 
-Declare the TTF or OTF file even if you have a WOFF2 copy. The web build encodes each face as WOFF2 and loads it with `@font-face` and `font-display: swap`. iOS and macOS register the files with Core Text. Keep font files in `assets/fonts/` so macOS (`ATSApplicationFontsPath`) and Android bundle them. Android takes up to 32 MiB a face and 128 MiB in all. Windows reads the files from the app's package, installs nothing on the computer and takes up to 32 MiB a face. A list there has to start with a bundled family, `system-ui` or `sans-serif`. A character that the first font lacks comes from the next one that has it, and then from the system. Linux accepts the declaration, but does not load bundled font files yet.
+Declare the TTF or OTF file even if you have a WOFF2 copy. The web build encodes each face as WOFF2 and loads it with `@font-face` and `font-display: swap`. iOS and macOS register the files with Core Text. Keep font files in `assets/fonts/` so macOS (`ATSApplicationFontsPath`) and Android bundle them. Android takes up to 32 MiB a face and 128 MiB in all. Windows reads the files from the app's package, installs nothing on the computer and takes up to 32 MiB a face. A list there has to start with a bundled family, `system-ui` or `sans-serif`. A character that the first font lacks comes from the next one that has it, and then from the system. `exact build linux` puts the files beside the app, which gives them to Fontconfig when it opens.
 
 ## Reserve space for changing text
 
@@ -816,7 +821,7 @@ The inner column has 12px of padding and 8px of margin on the right, with 4px of
 
 An app can compute the value, as in `direction=(arabic ? "rtl" : "ltr")`. An open page then turns when `arabic` changes. On iOS and macOS the page keeps its scroll position, and a field that a person is editing keeps the focus and the text.
 
-On the web, iOS, macOS, Android, Linux and Windows, `direction="rtl"` also mirrors sliders, progress bars and switches. A slider then has its lowest value at the right, and a drag to the left raises the value. On iOS, macOS, Linux and Windows it mirrors selects too, and from iOS 17 on the two buttons of a stepper.
+On the web, iOS, macOS, Android, Linux and Windows, `direction="rtl"` also mirrors sliders, progress bars and switches. A slider then has its lowest value at the right, and a drag to the left raises the value. On iOS, macOS, Linux and Windows it mirrors selects too, and from iOS 17 on the two buttons of a stepper. In an Android app with a [strings table](contract.md#translated-text) for a right-to-left language, the menu of a right-to-left select opens from the right edge of its button when no option has a [second line](controls.md#explain-an-option-under-its-title).
 
 To set one side, use `padding-inline-start`, `padding-inline-end`, `margin-inline-start` or `margin-inline-end`. For a positioned element, use `inset-inline-start` or `inset-inline-end`. Keep each pair in one coordinate system. For example, `margin-inline-start` can share an element with `margin-top`, but either `margin-left` or `margin-right` could address the same edge.
 
@@ -861,7 +866,9 @@ component App:
 
 ## Calculated sizes, padding and offsets
 
-On iOS, macOS and Android, use one changing number in a `calc()`, `min()` or `max()` template. The number can carry `px`, `%`, `rem`, a viewport unit or a container unit, or it can multiply or divide a length. This works for width, height, their minimum and maximum values, `flex-basis`, padding, margins and the four offsets. You can pass the result through a component prop, return it from a helper, or place it inside another calculation.
+`space.xl` defaults to 35 points on iOS and 32 on macOS and Android. The same scale applies to `gap`, `padding`, `width` and `border-radius`. Both `gap="calc(space.xl + 1px)"` and `gap=(wide ? "calc(space.xl + 1px)" : "4px")` give 36 points on iOS and 33 on macOS and Android when `wide` is true. For `gap`, choose between complete lengths that resolve to points. A gap calculation cannot use a changing number, a percentage or a viewport unit.
+
+For sizes and offsets, use one changing number in a `calc()`, `min()` or `max()` template. The number can carry `px`, `%`, `rem`, a viewport unit or a container unit, or it can multiply or divide a length. This works for width, height, their minimum and maximum values, `flex-basis`, padding, margins and the four offsets. You can pass the result through a component prop, return it from a helper, or place it inside another calculation.
 
 ```contract
 component App:
@@ -1011,4 +1018,51 @@ component App:
         text `Posture: ${viewport.devicePosture}`
 ```
 
-This app passes `exact check` on the web, iOS, Android, macOS and Linux. iOS and Android report a fold, and on the web the browser reports it. macOS and Linux report one segment and a `continuous` posture.
+This app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows. Android reports a fold, iOS 27.1 and later reports it in an app built with Xcode 27.1 or later, and on the web the browser reports it. macOS, Linux and Windows report one segment and a `continuous` posture.
+
+### Let iOS arrange two panes
+
+On iOS 27.1 and later, UIKit can arrange two panes and move them apart when the device folds. Inside a route, give a `column` the `arranged-panes` hatch and exactly two direct `scroll` children, and choose a layout with `data-pane-layout`:
+
+```contract
+routes nav:
+  home "/" render=build
+  notfound render=build
+
+component App:
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` id="page" position="absolute" inset=0:
+          column hatch="arranged-panes" data-pane-layout="split" flex=1 min-height=0:
+            scroll id="transcript" flex=1 min-height=0 min-width=0:
+              text "Transcript"
+            scroll flex=1 min-height=0 min-width=0:
+              text "Player"
+```
+
+Declare the hatch and the data key in `app.json`:
+
+```json app.json
+{
+  "app": { "id": "com.example.transcript", "name": "Transcript" },
+  "hatches": { "arranged-panes": ["ios"] },
+  "data": ["pane-layout"]
+}
+```
+
+- `automatic` and `split` divide the box between the panes, and UIKit chooses the axis. Leaving out `data-pane-layout` does the same.
+- `horizontal` places the panes side by side, and `vertical` stacks them.
+- `split fit` and `vertical-fit` ask for the content height of the second pane where the panes are stacked. `split fit` lets UIKit choose the axis, and `vertical-fit` only stacks.
+- `overlay` places the first pane over the second, and separates them in a partial fold. `overlay horizontal` separates them only in a fold like a book, and `overlay vertical` only in a fold like a laptop. While the panes overlap, an opaque first pane hides the second.
+- `css` keeps the app's own layout.
+
+To adapt the transcript to its position, read `exactGeometry("transcript")`. When UIKit arranges the panes, `arrangement.inFront` tells you whether the transcript overlaps the player from above. In a split, `arrangement.axis` is `"horizontal"` or `"vertical"`. In an overlay the axis is `none`. Without a mounted arrangement, `arrangement` is `none`.
+
+To position a bar, read `exactGeometry("page")` on the route’s root. On iOS 27.1 and later, `chrome.verticalBarEdge` reports `"leading"`, `"trailing"` or `"unspecified"`. On iOS 27.2 and later, with the iOS 27.2 SDK or later, `observations.barGuide` gives the four insets from the page edges to the space UIKit reserves for the bar. The guide sits at the bottom when the side is unspecified. If the guide is absent, use the safe area.
+
+Build with Xcode 27.1 or later. The prebuilt iOS host cannot hold this hatch, so `exact build ios` stops with `build.stamp-refused`. Use `exact dev ios` with a CLI built from an Exact checkout, which [links the whole app](platforms/ios.md#link-the-whole-app-from-a-checkout), or [build a standalone Simulator app](platforms/ios.md#build-a-standalone-simulator-app).
+
+This app passes `exact check` on the web, iOS, Android, macOS and Linux. Earlier iOS versions and the other four hosts use the app's own layout. Windows refuses `hatch` and `data-pane-layout`. To support it too, put the panes in a component and [give Windows its own file](#give-a-platform-its-own-styles) without the two attributes.
+
+`exact check ios` warns (`analyze-arranged-panes`) about an unknown layout name written in the source, a direct child other than `scroll`, or a box that cannot have two panes. In those cases iOS uses the app's own layout. It does the same in an app without `routes`, without warning about the missing `routes`.

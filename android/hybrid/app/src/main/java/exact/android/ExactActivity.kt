@@ -22,7 +22,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 // Load libraries, decode the plan and run layout and network work off the UI thread (LLP 1207 Q2).
-open class ExactActivity : PictureActivity() {
+open class ExactActivity : CaptureActivity() {
     // One FIFO for every owner result. A pending traversal can still draw a ready scene.
     private val presentations = presentationHandler(Looper.getMainLooper())
 
@@ -117,7 +117,8 @@ open class ExactActivity : PictureActivity() {
     private val flushImagesRunnable = Runnable {
         if (scene.takeReadyImages(images, readyImageUrls)) {
             canvasView.invalidate()
-            if (::dialogHost.isInitialized) dialogHost.invalidateCanvases()
+            if (::dialogHost.isInitialized) dialogHost.invalidateCanvases(readyImageUrls)
+            if (INLINE_ATOMS && ::fieldHost.isInitialized) fieldHost.redrawPills(readyImageUrls)
         }
     }
 
@@ -174,7 +175,7 @@ open class ExactActivity : PictureActivity() {
         val density = resources.displayMetrics.density
         fonts = ExactFontRegistry(assets)
         scene.tier2.attachFonts(fonts)
-        measurer = PlanTextMeasurer(density, fonts, scene.tier2.createShaper())
+        measurer = PlanTextMeasurer(density, fonts, scene.tier2.createShaper(density))
 
         // Boot from a sample taken before the first inset callback.
         windowInsets = measureWindow(this, density, ::resizeWindow)
@@ -350,6 +351,7 @@ open class ExactActivity : PictureActivity() {
         if (ExactPredictiveBack.ENABLED) {
             canvasView.onPredictiveBackTransformChanged = { frame, outId, outX, outY ->
                 fieldHost.applyPredictiveBackTransform(frame, outId, outX, outY)
+                if (EXACT_VIDEO_CONTROLS_ENABLED && ::videoHost.isInitialized) videoHost.syncBars()
             }
         }
         worldHost.attach(
@@ -482,6 +484,7 @@ open class ExactActivity : PictureActivity() {
                 canvasView.videoSpecAncestorCheck = videoHost::isAnyVideoSpecAncestor
             }
         }
+        if (CANVAS_CAPTURE) captureCanvases()
         if (WEB_FRAMES) scene.videoTailHook = ExactFrameHost(rootLayout, scene, canvasView) { rev, id, gen, kind, value ->
             dispatchGestureCommitOnOwner(canvasView, rev, id, gen, kind, value)
         }
@@ -708,6 +711,7 @@ open class ExactActivity : PictureActivity() {
     }
 
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (KEY_SURFACES) scene.releaseKey(event)
         // A shortcut presses its button before a game hears the key, as on every host.
         if (SHORTCUTS && scene.pressShortcut(window, event, dialogHost, this::dispatchPressOnOwner)) {
             onUserInteraction()
@@ -897,12 +901,6 @@ open class ExactActivity : PictureActivity() {
         }
         if (darkChanged) window.applySystemBarAppearance(nextDark)
         windowInsets.padded?.let(::padSafeArea)
-    }
-
-    private fun namePickers() {
-        if (!scene.followReader(this)) return
-        canvasView.invalidate()
-        dialogHost.invalidateCanvases()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -1188,10 +1186,10 @@ open class ExactActivity : PictureActivity() {
                                 val sheet = ::dialogHost.isInitialized && dialogHost.hasOpenDialog()
                                 val sheetCanvas = if (sheet) dialogHost.topCanvas() else null
                                 if (FIELD_COMMANDS) {
+                                    val fields = if (sheet) dialogHost.topFields() else fieldHost
                                     commands.applyFieldCommands({ run, last ->
                                         run.revealOn(canvasView, sheetCanvas) { it.revealRows(run, last) }
-                                    }) { id, blur ->
-                                        val fields = if (sheet) dialogHost.topFields() else fieldHost
+                                    }, { id, anchor, edge -> fields?.selectRange(id, anchor, edge) }) { id, blur ->
                                         fields?.applyFieldCommand(id, blur)
                                         if (KEY_SURFACES) (if (sheet) sheetCanvas else canvasView)?.commandKeys(id, blur)
                                     }
@@ -1216,6 +1214,7 @@ open class ExactActivity : PictureActivity() {
                             }
                         },
                         finishAndAcknowledge = {
+                            if (CANVAS_CAPTURE) finishCaptures(true)
                             if (!isPosOnly && ExactPredictiveBack.ENABLED) {
                                 canvasView.onPredictiveBackSceneUpdated(
                                     ::dialogHost.isInitialized && dialogHost.hasOpenDialog(),
@@ -1255,6 +1254,7 @@ open class ExactActivity : PictureActivity() {
                         },
                     )
                 } else {
+                    if (CANVAS_CAPTURE) finishCaptures(false)
                     if (IMAGE_EVENTS && scene.revision == 0L) images.suspendImageEvents()
                     owner.post {
                         val cur = sessionHandle

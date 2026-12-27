@@ -263,3 +263,71 @@ export async function load(): Promise<string> { return (await listFiles({cache: 
         "{nameless}"
     );
 }
+
+/// Both keys declare an app's own drawer. Each needs its own refusal, before the canvas check
+/// reports a missing `data/Cargo.toml`.
+#[test]
+fn a_resident_session_refuses_worlds_and_surfaces_by_name() {
+    let source = "component App:\n  view:\n    canvas surface=terminal() width=9 height=9\n";
+    for (key, drawer) in [
+        ("worlds", "exact-game-greybox"),
+        ("surfaces", "meter_view::Meter"),
+    ] {
+        let app = tempfile::tempdir().unwrap();
+        let dir = app.path();
+        let json = serde_json::json!({
+            "app": {"id": "org.example.drawn", "name": "Drawn"},
+            key: {"terminal": drawer},
+        });
+        fs::write(dir.join("app.contract"), source).unwrap();
+        fs::write(dir.join("app.json"), json.to_string()).unwrap();
+        let manifest = contract::Manifest::read(dir).unwrap();
+
+        let action = BuildAction::LinkOwn(core_product::Own::Core);
+        let recipe = prebuilt::Recipe::new(prebuilt::ResidentKind::Core);
+        let admitted = admission::admit(
+            &mut core_product::Selected::of(&action),
+            &action,
+            admission::Request {
+                source: &dir.join("app.contract"),
+                app_dir: dir,
+                manifest: &manifest,
+                options: Options::development(true),
+                platform: catalogue::names(true).0,
+                compile_only: false,
+                qualify_origin: false,
+                shared_host: false,
+                resident: Some(("drawn", dir, &recipe)),
+                selected_canvas: None,
+                app_worlds: &publication::worlds(&manifest.json).unwrap(),
+            },
+        );
+        let refusals = [
+            ("preflight", Resident::preflight("drawn", dir).err()),
+            ("build", admitted.err()),
+        ];
+        for (step, refusal) in refusals {
+            let refusal = refusal.unwrap().to_string();
+            for part in [
+                "`worlds`",
+                "`surfaces`",
+                "standalone app",
+                "build simulator",
+            ] {
+                assert!(refusal.contains(part), "{step} {key}: {refusal}");
+            }
+        }
+    }
+}
+
+#[test]
+fn ios_packs_and_resident_admission_use_the_running_hosts_column() {
+    use exact_apple_stamp::{host_manifest::HostPackManifest, SdkTarget};
+    let running = exact_core_link::apple_window(false, true).style_column;
+    assert_eq!(running, Some(exact_core_plan::StyleColumn::Ios));
+    assert_eq!(resident_links().style_column, running);
+    for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+        let pack = HostPackManifest::default_for(sdk);
+        assert_eq!(Some(pack.hosts[0].parse_style_column().unwrap()), running);
+    }
+}

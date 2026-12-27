@@ -824,6 +824,36 @@ fn seeded_pointer_count_and_point_belong_to_the_pressed_button() {
     assert_eq!(text(&host, "result"), "1 10 15");
 }
 
+/// A display has no lock keys, so they are off.
+#[test]
+fn a_press_names_its_element_and_its_pointer() {
+    let mut host = support::boot(
+        r#"component App:
+  state result = ""
+  action pick(e: MouseEvent):
+    result = `${e.target} ${e.pointerType}${e.getModifierState("CapsLock") ? " caps" : ""}`
+  view:
+    column:
+      button press=pick testId="save" id="save" appearance="none" height=48 width=200:
+        text "Save" id="label" width=80 height=30
+      text result testId="result"
+"#,
+        (320, 200),
+    );
+    let save = shown(&host, "save");
+    let edge = (save.x as f32 + 1., save.y as f32 + 1.);
+    let label = (save.x as f32 + 20., save.y as f32 + 24.);
+    click(&mut host, label);
+    assert_eq!(text(&host, "result"), "label mouse");
+    finger(&mut host, label, &[]);
+    assert_eq!(text(&host, "result"), "label touch");
+    click(&mut host, edge);
+    assert_eq!(text(&host, "result"), "save mouse");
+    host.press(host.find("save").unwrap()).unwrap();
+    host.frame().unwrap();
+    assert_eq!(text(&host, "result"), "save ");
+}
+
 #[cfg(feature = "dialogs")]
 #[test]
 fn seeded_click_uses_the_centered_dialog() {
@@ -836,6 +866,55 @@ fn seeded_click_uses_the_centered_dialog() {
     let r = shown(&host, "yes");
     click(&mut host, ((r.x + 5) as f32, (r.y + 6) as f32));
     assert_eq!(text(&host, "log"), "5 6");
+}
+
+#[test]
+fn a_backdrop_covers_the_page_in_the_scheme_of_its_dialog() {
+    let source = |scheme: &str, rows: &str, id: &str| {
+        format!(
+            r##"theme:
+  veil="light-dark(#0000ff80, #00ff0080)"
+component App:
+  view:
+    column width="100%" height="100%" background-color="#ff0000":
+      button "Ask" command="show-modal" commandfor="{id}" testId="ask"
+      dialog id="sure" closedby="any" width=100 height=60 {scheme} aria-label="Sure":
+{rows}        text "Sure?" testId="sure-text"
+      dialog id="plain" width=100 height=60 aria-label="Plain":
+        text "Plain"
+"##
+        )
+    };
+    let block = |rows: &str| format!("        ::backdrop:\n          {rows}\n");
+    let color = block("background-color=\"veil\"");
+    let blur = block("backdrop-filter=\"blur(8px)\"");
+    // The page is red. What covers it is half blue, half green, or the 30% black of the host.
+    let (blue, green) = (0xff7f_0080, 0xff7f_8000);
+    let host_dim = if cfg!(feature = "dialogs") {
+        0xffb2_0000
+    } else {
+        0xffff_bfbf
+    };
+    for (scheme, rows, id, light, dark) in [
+        ("", color.as_str(), "sure", blue, green),
+        ("color-scheme=\"dark\"", &color, "sure", green, green),
+        ("color-scheme=\"light\"", &color, "sure", blue, blue),
+        ("", &blur, "sure", host_dim, host_dim),
+        ("", &color, "plain", host_dim, host_dim),
+    ] {
+        let mut host = support::boot(&source(scheme, rows, id), (300, 200));
+        let corner = |host: &mut Host| *host.stage().frame.pixels.last().unwrap();
+        assert_eq!(
+            corner(&mut host),
+            0xffff_0000,
+            "a closed dialog covers nothing"
+        );
+        click_on(&mut host, "ask");
+        assert_eq!(corner(&mut host), light, "{scheme} {rows} {id}");
+        host.set_dark(true);
+        host.frame().unwrap();
+        assert_eq!(corner(&mut host), dark, "{scheme} {rows} {id}, dark");
+    }
 }
 
 fn right_to_left_rail(snap: &str) -> Host {
@@ -900,6 +979,60 @@ fn seeded_click_after_scrolling_sideways() {
     assert_eq!(shown(&host, "chart").x, -45);
     click(&mut host, (30., 20.));
     assert_eq!(text(&host, "log"), "30 75");
+}
+
+/// A painted slider marks what a GTK slider marks: each enabled suggestion that it can hold,
+/// under the place of its thumb, while the marks have room.
+#[cfg(feature = "slider")]
+#[test]
+fn a_painted_slider_marks_its_suggestions() {
+    let source = |max: i32, list: &str, width, rtl| {
+        let goal = max - 10;
+        let turn = if rtl { r#" direction="rtl""# } else { "" };
+        format!(
+            r##"component App:
+  state goal = {goal}
+  view:
+    column width=320 height=60 background-color="#ffffff"{turn}:
+      input type="range" min=5 max={max} step=5 bind=goal testId="goal" aria-label="Minutes" width={width} height=40{list}
+      datalist id="goals":
+        option "5"
+        option "10" disabled=true
+        option "12"
+        option "20"
+        option "25"
+        option "900"
+"##
+        )
+    };
+    // The columns below the rail that the slider paints outside its thumb.
+    let marks = |source: String| {
+        let plan = contract::compile(&source).unwrap();
+        let mut host: Host = Host::boot(plan, "/", (), (), (320, 60)).unwrap();
+        host.frame().unwrap();
+        let slider = shown(&host, "goal");
+        // Half a thumb is left free at each end of the rail.
+        let (start, y) = (slider.x + 12, slider.y + slider.h / 2 + 6);
+        let frame = &host.presented().unwrap().frame;
+        let ink = |x: &i32| frame.pixel(*x, y) != frame.pixel(319, 59);
+        let columns: Vec<_> = (0..320).filter(ink).map(|x| x - start).collect();
+        (columns, slider.w - 24)
+    };
+    let list = r#" list="goals""#;
+    let thumb = |at: i32| move |x: &i32| (x - at).abs() > 9;
+    let (columns, w) = marks(source(25, list, 224, false));
+    assert_eq!(w, 200);
+    let seen: Vec<_> = columns.into_iter().filter(thumb(100)).collect();
+    assert_eq!(seen, [-1, 0, 149, 150, 199, 200]);
+    let (columns, _) = marks(source(25, list, 224, true));
+    let seen: Vec<_> = columns.into_iter().filter(thumb(100)).collect();
+    assert_eq!(seen, [-1, 0, 49, 50, 199, 200]);
+    // Two marks would be closer than 8 pixels, and a slider without `list` has none.
+    for (max, list, at) in [(500, list, 196), (25, "", 100)] {
+        let (columns, _) = marks(source(max, list, 224, false));
+        let seen: Vec<_> = columns.into_iter().filter(thumb(at)).collect();
+        assert_eq!(seen, [0; 0], "{max}");
+    }
 }
 
 /// A slider that sets a dial of the design draws the page in the colour of its value.

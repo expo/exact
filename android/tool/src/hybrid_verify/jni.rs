@@ -43,6 +43,28 @@ pub(super) fn product(
     Ok(())
 }
 
+/// The view and the calls of an app's own surfaces are in that app alone.
+pub(crate) fn surfaces(required: bool, dex: &HashSet<String>, symbols: &str) -> Result<()> {
+    let fix = if required { "add" } else { "remove" };
+    for class in [super::APP_SURFACE_CLASS, "exact.android.SurfaceNative"] {
+        if dex.contains(class) != required {
+            return Err(format!(
+                "{fix} DEX class {class} for the surfaces of app.json"
+            ));
+        }
+    }
+    for method in ["takeShown", "report"] {
+        let name = format!("Java_exact_android_SurfaceNative_{method}");
+        let mut exports = symbols.lines().filter_map(parse_nm_symbol_line);
+        if exports.any(super::exports(&name)) != required {
+            return Err(format!(
+                "{fix} JNI export {name} for the surfaces of app.json"
+            ));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 pub(crate) fn verify(plan: &Plan, calls: bool, dex: &HashSet<String>, symbols: &str) -> Result<()> {
     bridges(plan, calls, false, dex, symbols)
@@ -95,7 +117,7 @@ pub(super) fn bridges(
         (
             "KeyframesNative",
             exact_core_link::plan_uses_entry_keyframes(plan),
-            &["play"],
+            &["play", "fill"],
         ),
         ("KeyframesStubKt", false, &[]),
         (
@@ -120,6 +142,13 @@ pub(super) fn bridges(
         ("PlayerNative", players, &["report"]),
         ("PlayerReportsStubKt", false, &[]),
         ("MediaSeekStubKt", false, &[]),
+        // It holds the only PNG encoder of the host.
+        (
+            "CanvasCaptures",
+            exact_core_plan::uses_canvas_capture(plan),
+            &[],
+        ),
+        ("CanvasCaptureStubKt", false, &[]),
         ("MotionTransactionStubKt", false, &[]),
         ("PlaybackLevelStubKt", false, &[]),
         ("VideoAlphaStubKt", false, &[]),
@@ -173,22 +202,27 @@ pub(super) fn bridges(
             }
         }
     }
-    let html = exact_module_schema::local::writes_clipboard_html(plan);
+    let sanitizes = |call| exact_module_schema::local::sanitizes_clipboard(plan, call);
+    let html = sanitizes(exact_pkg_clipboard::WRITE_HTML);
+    let png = sanitizes(exact_pkg_clipboard::WRITE_PNG);
     let class = "exact.modules.exact_clipboard.ExactClipboardSanitizer";
-    let fix = if html { "add" } else { "remove" };
-    if dex.contains(class) != html {
+    let fix = |needed| if needed { "add" } else { "remove" };
+    if dex.contains(class) != (html || png) {
+        let fix = fix(html || png);
         return Err(format!("{fix} DEX class {class}"));
     }
-    if let Some(symbol) = exports.iter().find(|s| {
-        s.starts_with("exact_clipboard_")
-            || **s == "Java_exact_modules_exact_1clipboard_ExactClipboardSanitizer_sanitizePng"
-    }) {
+    if let Some(symbol) = exports.iter().find(|s| s.starts_with("exact_clipboard_")) {
         return Err(format!("remove unused clipboard export {symbol}"));
     }
-    for method in ["sanitizeHtml", "plainText"] {
+    for (method, needed) in [
+        ("sanitizeHtml", html),
+        ("plainText", html),
+        ("sanitizePng", png),
+    ] {
         let symbol =
             format!("Java_exact_modules_exact_1clipboard_ExactClipboardSanitizer_{method}");
-        if exports.contains(symbol.as_str()) != html {
+        if exports.contains(symbol.as_str()) != needed {
+            let fix = fix(needed);
             return Err(format!("{fix} JNI export {symbol}"));
         }
     }

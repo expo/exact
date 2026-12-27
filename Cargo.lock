@@ -1504,11 +1504,13 @@ dependencies = [
  "exact-core-link",
  "exact-core-plan",
  "exact-engine-api",
+ "exact-grants",
  "exact-js-api",
  "exact-js-ibex",
  "exact-js-ibex-compile",
  "exact-layout",
  "exact-loader",
+ "exact-markdown",
  "exact-motion",
  "exact-origin-state",
  "exact-pkg-clipboard",
@@ -1604,9 +1606,11 @@ version = "0.1.0"
 dependencies = [
  "contract",
  "dunce",
+ "exact-core-eval",
  "exact-core-link",
  "exact-core-plan",
  "exact-delivery",
+ "exact-grants",
  "exact-js-ibex",
  "exact-js-ibex-compile",
  "exact-loader",
@@ -1625,6 +1629,7 @@ dependencies = [
  "exact-pkg-passkeys",
  "exact-plan",
  "exact-schema",
+ "exact-surface-build",
  "exact-toolchain-api",
  "exact-vector",
  "flate2",
@@ -1645,6 +1650,8 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "contract",
+ "core-foundation",
+ "core-foundation-sys",
  "exact-apple-auth",
  "exact-apple-session",
  "exact-auth-door",
@@ -1946,6 +1953,7 @@ dependencies = [
  "exact-static-web",
  "exact-stdlib",
  "exact-store-file-host",
+ "exact-surface-build",
  "exact-toolchain-api",
  "exact-trust",
  "exact-vector",
@@ -2060,11 +2068,13 @@ dependencies = [
 name = "exact-canonical"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "exact-canonical-text",
  "exact-gpu-device",
  "exact-layout",
  "exact-painted",
  "exact-scene",
+ "exact-vector",
 ]
 
 [[package]]
@@ -2141,6 +2151,7 @@ dependencies = [
  "exact-native-cache",
  "exact-op",
  "exact-pkg-clipboard",
+ "exact-pkg-local-network",
  "exact-pkg-notifications",
  "exact-plan",
  "exact-schema",
@@ -3229,6 +3240,7 @@ dependencies = [
  "exact-painted",
  "exact-partition-writer",
  "exact-pkg-clipboard",
+ "exact-pkg-local-network",
  "exact-pkg-notifications",
  "exact-plan",
  "exact-plan-observe",
@@ -3238,6 +3250,7 @@ dependencies = [
  "exact-sdui-server",
  "exact-sdui-wire",
  "exact-secrets",
+ "exact-stdlib",
  "exact-store-api",
  "exact-store-file-host",
  "exact-store-sqlite",
@@ -4471,6 +4484,17 @@ version = "0.1.0"
 dependencies = [
  "p256",
  "ring",
+]
+
+[[package]]
+name = "exact-surface-build"
+version = "0.1.0"
+dependencies = [
+ "contract",
+ "exact-core-plan",
+ "exact-plan",
+ "exact-schema",
+ "toml",
 ]
 
 [[package]]

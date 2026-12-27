@@ -890,6 +890,20 @@ pub fn unkept_date_step(p: &Plan, node: &NodesRow) -> Option<BindingsId> {
     (closed.is_none() || !daily).then_some(id)
 }
 
+/// Lowering has checked each token. Finder takes file filters alone, without
+/// the web's text transfers or a local link type (LLP 1263.003).
+pub fn file_drop_filter(list: &str) -> bool {
+    list.split(',').map(str::trim).all(|token| {
+        !token.is_empty()
+            && !token.eq_ignore_ascii_case("text/plain")
+            && !token.eq_ignore_ascii_case("text/uri-list")
+            && (!token
+                .get(..8)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("x-exact/"))
+                || token.eq_ignore_ascii_case("x-exact/file"))
+    })
+}
+
 /// File inputs need a document picker on the target host.
 pub fn file_inputs(p: &Plan) -> impl Iterator<Item = NodesId> + '_ {
     controls_of_kind(p, LayoutKind::File)
@@ -911,6 +925,14 @@ pub fn needs_slider(p: &Plan) -> bool {
 
 pub fn needs_stepper(p: &Plan) -> bool {
     controls_of_kind(p, LayoutKind::Stepper).next().is_some()
+}
+
+/// Whether a `select` opens its options as a page of the navigation stack.
+pub fn pushes_select(p: &Plan) -> bool {
+    p.router.is_some()
+        && controls_of_kind(p, LayoutKind::Select).any(|id| {
+            node_bindings(p, &p.node(id)).any(|b| b.is_prop(PropId::NavigationPresentation))
+        })
 }
 
 pub fn needs_color_well(p: &Plan) -> bool {
@@ -991,6 +1013,13 @@ pub fn scroll_drags(p: &Plan) -> bool {
         .any(|h| matches!(h.event, Scrolldragstart | Scrolldragend))
 }
 
+/// Whether an element hears its selection change.
+pub fn selection_events(p: &Plan) -> bool {
+    p.handlers
+        .iter()
+        .any(|h| h.event == exact_plan::EventKind::Selectionchange)
+}
+
 /// Whether an element hears a pointer go down, move, lift or be taken away.
 pub fn pointer_events(p: &Plan) -> bool {
     use exact_plan::EventKind::{Pointercancel, Pointerdown, Pointermove, Pointerup};
@@ -1031,6 +1060,13 @@ pub fn key_surfaces<'a>(
             [NodeType::View as u8, NodeType::Canvas as u8].contains(&node.node_type)
                 && node_bindings(p, node).any(|b| b.is_prop(PropId::TabIndex))
         })
+}
+
+/// The fields that a person types in, and not the other controls that `input` writes.
+pub fn text_fields(p: &Plan) -> impl Iterator<Item = NodesRow> + '_ {
+    p.nodes.iter().filter(|node| {
+        node.node_type == NodeType::TextInput as u8 && form_control(p, node).is_none()
+    })
 }
 
 /// Whether a canvas that takes keys can open the software keyboard.

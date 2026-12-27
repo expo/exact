@@ -20,6 +20,8 @@ fn appending_tab_keys_does_not_double_a_large_document() {
         menu_ends: false,
         widgets: false,
         grid: false,
+        own_grid: false,
+        own_groups: false,
     };
     crate::tab_keys::emit(&mut html, None, script, None);
     html.extend_from_slice(super::DOCUMENT_END.as_bytes());

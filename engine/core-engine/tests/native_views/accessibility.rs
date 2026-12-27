@@ -372,6 +372,34 @@ fn slider_neutral_value_follows_its_bounds_and_clears_without_moving_the_thumb()
     }
 }
 
+/// Bit 9 of a `select` says that its options open as a page of the navigation stack.
+#[test]
+fn a_select_says_that_its_options_open_as_a_page() {
+    use exact_scene::FormControl;
+    let path = std::path::Path::new("app.contract");
+    let mut session = contract::CompileSession::new();
+    session.set_contract_overlay(
+        path,
+        r#"component App:
+  state voice = "Alto"
+  view:
+    column:
+      select bind=voice navigationPresentation="push" aria-label="Voice" testId="page":
+        option "Alto" value="Alto"
+      select bind=voice aria-label="Voice" testId="menu":
+        option "Alto" value="Alto"
+"#,
+    );
+    let checked = session.check_target(path, Some("ios"), &mut Default::default());
+    let Ok(contract::PortCompiled::Ordinary(plan, _)) = checked else {
+        panic!("the app compiles for iOS")
+    };
+    let (_, scene, ids) = mount(plan, &["page", "menu"]);
+    let flags = |id| scene.row::<FormControl>(id).map(|row| row.0.flags);
+    assert_eq!(flags(ids[0]), Some(1 << 9));
+    assert_eq!(flags(ids[1]), None);
+}
+
 #[test]
 fn slider_value_text_follows_the_page_and_clears_without_moving_the_thumb() {
     use exact_scene::{FormControl, Text};
@@ -485,6 +513,43 @@ fn a_sibling_fence_forgets_the_accessibility_cursor() {
             assert!(engine.sync_auth_fence());
             apply_next(&mut engine, &mut scene);
         }
+    }
+}
+
+#[test]
+fn slider_appearance_changes_without_moving_the_playhead() {
+    use exact_scene::FormControl;
+    let plan = contract::compile(
+        r#"component Player:
+  state seconds = 30
+  state compact = false
+  action toggle:
+    compact = !compact
+  view:
+    column:
+      input type="range" max=120 bind=seconds aria-label="Playback" testId="seek" appearance=(compact ? "-exact-thumbless" : "auto")
+      Seek(look=(compact ? some("-exact-thumbless") : none))
+      button "Toggle" press=toggle testId="toggle"
+component Seek(look: string?):
+  view:
+    input type="range" max=120 value=30 aria-label="Preview" testId="preview" appearance=(look ?? "auto")
+"#,
+    )
+    .unwrap();
+    let (mut engine, mut scene, ids) = mount(plan, &["seek", "toggle", "preview"]);
+    let plain = scene.row::<FormControl>(ids[0]).unwrap().0;
+    assert_eq!((plain.flags, plain.value), (4, 30.));
+    for flags in [4 | (1 << 3), 4] {
+        assert_eq!(engine.post(Event::Press { node: ids[1] }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        apply_next(&mut engine, &mut scene);
+        let row = scene.row::<FormControl>(ids[0]).unwrap().0;
+        let preview = scene.row::<FormControl>(ids[2]).unwrap().0;
+        assert_eq!((preview.flags, preview.value), (flags, 30.));
+        assert_eq!(
+            (row.flags, row.value, row.max, row.step),
+            (flags, 30., 120., 1.)
+        );
     }
 }
 

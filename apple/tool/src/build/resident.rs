@@ -207,14 +207,19 @@ pub(super) fn check_canvas(plan: &exact_plan::Plan) -> Result<()> {
         "`exact dev ios` cannot send requests for HTTP source `{name}` {app}. Remove the canvas or the source."
     )))
 }
-/// Refuse a page that the host's engine would not start. The window could only show the names of
-/// the missing constructs. The link options stated here have their own checks and messages.
-fn check_engine(app: &Path, plan: &exact_plan::Plan, map: &contract::SourceMap) -> Result<()> {
-    let mut links = exact_core_link::dynamic_window(exact_core_plan::StyleColumn::Web, true)
+fn resident_links() -> exact_core_plan::Links {
+    let mut links = exact_core_link::apple_window(false, true)
         .with_clipboard_writer(true)
         .with_wakelock(true)
         .with_orientationlock(true);
     links.native = Some(&exact_core_plan::native_tables::NativeTables::COMMAND_OBSERVER);
+    links
+}
+
+/// Refuse a page that the host's engine would not start. The window could only show the names of
+/// the missing constructs. The link options stated here have their own checks and messages.
+fn check_engine(app: &Path, plan: &exact_plan::Plan, map: &contract::SourceMap) -> Result<()> {
+    let links = resident_links();
     let mut sites = BTreeMap::<_, BTreeSet<_>>::new();
     let host = exact_core_plan::AdmissionHost::UIKit;
     let admission = links.admit_on(host, plan, |site, key| {
@@ -329,8 +334,12 @@ fn read_manifest(app: &Path) -> Result<contract::Manifest> {
     Ok(manifest)
 }
 
+/// Why a resident session refuses an app that draws with its own Rust.
+pub(super) const DRAWS_IN_RUST: &str = "The resident iOS host cannot mount the `worlds` or `surfaces` of app.json. Remove them, or build a standalone app from the root of an Exact checkout with `cargo run --locked -p exact-apple-tool -- build simulator --app PATH/app.contract core`.";
+
 /// What a host that is linked before it has seen the app cannot take from its manifest.
 fn check_manifest(manifest: &contract::Manifest) -> Result<()> {
+    reject_if!(manifest.draws_in_rust() => Failure::check(DRAWS_IN_RUST));
     reject_if!(manifest.json.pointer("/host/ios/widgetBundle").is_some() =>
         Failure::check("The resident host cannot embed host.ios.widgetBundle. Run `exact build ios --sdk simulator` for a standalone app."));
     reject_if!(manifest.json.get("controls").is_some() =>

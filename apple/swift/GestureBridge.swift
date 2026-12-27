@@ -218,7 +218,7 @@ final class GestureSessionHost {
     display(at: link.timestamp)
   }
 
-  fileprivate func display(at time: Double) {
+  func display(at time: Double) {
     setDisplayLink(sampleBridges(time, active: tickReorder(time)))
   }
 
@@ -226,8 +226,8 @@ final class GestureSessionHost {
     bridges.values.reduce(active) { $1.sampleAndApply(now: time) || $0 }
   }
 
-  func playHaptic(_ kind: UInt32, in view: SessionView) {
-    if let cue = HapticCue(gesture: kind) { HapticFeedback.forSession(view).play(cue, in: view) }
+  func playHaptic(_ kind: UInt32, in view: SessionView, swipe _: Bool) {
+    playGestureHaptic(kind, in: view)
   }
 
   func drainCommits() {
@@ -339,7 +339,7 @@ final class GestureSessionHost {
 final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate {
   private let hostSession: GestureSessionHost
   let nodeId: UInt64
-  let dsl: String
+  private(set) var dsl: String
   private var registration = ExactGestureRegistration()
   private var lastTime: Double = 0
   private var currentTy: Double = 0
@@ -429,9 +429,11 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
       ]
     let current = only as? ExactGestureBridge
     let bridge: ExactGestureBridge
-    if let current, current.hostSession === session, current.nodeId == id, current.dsl == dsl,
-      current.targetDepth == depth
+    if let current, current.hostSession === session, current.nodeId == id,
+      current.targetDepth == depth,
+      session.retune(id, from: current.dsl, to: dsl)
     {
+      current.dsl = dsl
       bridge = current
     } else {
       detach(view)

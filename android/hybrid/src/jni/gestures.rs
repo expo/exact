@@ -475,6 +475,15 @@ session_jni!(Java_exact_android_KeyframesNative_play(
     follows.map_or(0, |follows| 1 + JInt::from(follows))
 });
 
+#[cfg(exact_android_keyframes)]
+session_jni!(Java_exact_android_KeyframesNative_fill(
+    _env, session: &mut HybridGestureSession,
+    node: JLong,
+    resting: JInt,
+) -> JInt, fallback(resting) {
+    session.sample_fill(node as u64, resting as u32) as JInt
+});
+
 #[test]
 fn a_percent_knee_takes_the_width_from_kotlin() {
     let mut session = HybridGestureSession::new(8.);

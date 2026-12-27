@@ -6,6 +6,16 @@ extension ExactMacAppDelegate {
     guard let window, let host = sessionView, macCoreOffMain == expectsWorker else {
       fatalError("missing window or wrong session owner")
     }
+    let paused = SceneVideoView(nodeId: 0)
+    func load(_ path: String) -> AVPlayerItem {
+      paused.configure(source: "https://media.invalid/\(path).mp4", flags: 1, fit: 0, label: "")
+      return paused.player!.currentItem!
+    }
+    let first = load("が")
+    let second = load("か\u{3099}")
+    let url = (second.asset as! AVURLAsset).url.absoluteString
+    precondition(first !== second && url.hasSuffix("/%E3%81%8B%E3%82%99.mp4"), url)
+    precondition(load("か\u{3099}") === second)
     func find(_ name: String) -> UInt32? { host.testIds.first { $0.value == name }?.key }
     func log() -> [String] {
       let text = find("log").flatMap { host.snapshot?.text($0) } ?? ""

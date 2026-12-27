@@ -1174,6 +1174,18 @@ final class CanvasHandoffTest extends CanvasDragTest {
         public static void main(String[] args) {
             CanvasContactTest.plain();
             for (var change : FlingChange.values()) new CanvasHandoffTest(false).flingWithReportInFlight(change);
+            new CanvasHandoffTest(false).keepsNothingForALeavingPage();
+        }
+    }
+
+    /** Without routes no page leaves, so a press keeps no box for one. */
+    private void keepsNothingForALeavingPage() {
+        try {
+            var cut = PressRipple.class.getDeclaredField("cut");
+            cut.setAccessible(true);
+            expect(cut.get(canvas.getRipple$main()) == null, "a press without routes keeps a box for a leaving page");
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
         }
     }
 
@@ -1197,11 +1209,13 @@ final class CanvasHandoffTest extends CanvasDragTest {
         var board = new android.content.ClipboardManager();
         context.services.put(android.content.ClipboardManager.class, board);
         var presses = new ArrayList<Integer>();
+        var reports = new ArrayList<String>();
         var view = new ExactCanvasView(context, scene, new TextMeasurer(1, null, null),
                 new ImageStore(), new ExactVectorRenderer(new AssetManager()), new ExactThemeState(),
                 (r, i, g) -> Unit.INSTANCE, (i, y) -> Unit.INSTANCE,
                 (r, i, g, kind, value) -> {
-                    presses.add(i);
+                    if (kind == 44) reports.add(i + " " + value);
+                    else presses.add(i);
                     return Unit.INSTANCE;
                 }, () -> Unit.INSTANCE);
         view.setSizeForTest(400, 700);
@@ -1212,7 +1226,7 @@ final class CanvasHandoffTest extends CanvasDragTest {
                 return events.add(event);
             }
         }.addView(view);
-        return new SelectionDesk(view, () -> board.copied, presses, events);
+        return new SelectionDesk(view, () -> board.copied, presses, events, reports);
     }
 
     private static void selections() {
@@ -1258,7 +1272,7 @@ final class CanvasHandoffTest extends CanvasDragTest {
         var pending = new CanvasHandoffTest();
         pending.registerSheet(false);
         LayoutPanTestKt.testScrollFlagBeforeSlop(pending.canvas, pending.scene);
-        pending.expect(pending.presses.equals(List.of("80.0,312.0,0,1,80.0,312.0")), "lost tap or accidental press on scroll loss");
+        pending.expect(pending.presses.equals(List.of("80.0,312.0,16,1,80.0,312.0")), "lost tap or accidental press on scroll loss");
         pending.expect(pending.commits.equals(List.of(29, 37, 29, 16)), "lost layout pan " + pending.commits);
         new CanvasHandoffTest().topListRetiresBeforeSlop(false);
         new CanvasHandoffTest().topListRetiresBeforeSlop(true);
@@ -1286,6 +1300,7 @@ final class CanvasHandoffTest extends CanvasDragTest {
         new CanvasHandoffTest().horizontalSnap();
         new CanvasHandoffTest(false).interruptedHorizontalSnap();
         new CanvasHandoffTest(false).rowSwipe();
+        KneePressTest.run();
         for (var leftward : List.of(false, true)) new CanvasHandoffTest(false).openRowCloses(leftward);
         new CanvasHandoffTest(false).openRowClosesFromElsewhere();
         for (var wheel : List.of(false, true)) {

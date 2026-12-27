@@ -64,8 +64,10 @@ const OWN_BUILD_ONLY: [(&str, &str); 20] = [
 ];
 
 /// Files that stand in for a reader the app does not use.
-const STAND_INS: [&str; 7] = [
+const STAND_INS: [&str; 9] = [
     "apple/excerpt/Plain.swift",
+    "apple/fonts/FaceOptionsStub.swift",
+    "apple/image-pipeline/SymbolVariantStub.swift",
     "apple/motion/NoReorder.swift",
     "apple/scene/PastePlain.swift",
     "apple/selection/NoParagraphLinks.swift",
@@ -186,11 +188,7 @@ fn files(dir: &str, extension: &str) -> Vec<PathBuf> {
     found
 }
 
-/// Build each fixture that the device template accepts as an app of its own, up to its list of
-/// Swift files. The template must link the same readers. A reader that only a plan selects
-/// fails here: select it with `enabled`, or refuse its apps in `classify.rs`.
-#[test]
-fn the_device_template_links_the_readers_of_every_app_it_accepts() {
+pub(super) fn included_sources() -> Included {
     let mut included = Included::new();
     for path in files("apple", "swift") {
         let text = fs::read_to_string(&path).unwrap();
@@ -199,6 +197,15 @@ fn the_device_template_links_the_readers_of_every_app_it_accepts() {
         let same = included.entry(longest.to_owned()).or_default();
         same.push((name, text));
     }
+    included
+}
+
+/// Build each fixture that the device template accepts as an app of its own, up to its list of
+/// Swift files. The template must link the same readers. A reader that only a plan selects
+/// fails here: select it with `enabled`, or refuse its apps in `classify.rs`.
+#[test]
+fn the_device_template_links_the_readers_of_every_app_it_accepts() {
+    let included = included_sources();
     let placeholder = root().join("apple/development/app.contract");
     let options = Options::development(false);
     let template = BuildAction::LinkOwn(Own::DynamicCore);

@@ -965,7 +965,7 @@ pub fn is_portable_asset_path(source: &str) -> bool {
 
 pub use sources::{
     account_field, account_source, host_owned_source, is_account_source, runner_owned_source,
-    ResourceSource, RUNNER_OWNED_SOURCES,
+    ResourceSource, PLACED_WIDGETS, RUNNER_OWNED_SOURCES,
 };
 
 impl Plan {
@@ -1060,6 +1060,15 @@ impl Plan {
     /// The package view row of `tag`, if a package serves it.
     pub fn view_named(&self, tag: &str) -> Option<&ViewsRow> {
         self.views.iter().find(|v| self.str(v.tag) == tag)
+    }
+
+    /// Whether a token's value reads a custom property other than a run-time
+    /// dial's. What such a property holds is not in the plan, so the value is
+    /// part of the structure; a formula over a dial is a value like any other.
+    fn names_property(&self, value: StrId) -> bool {
+        self.str(value)
+            .split("(--exact-dial-")
+            .any(|part| part.contains("(--"))
     }
 
     /// Apply the values of a structurally equivalent design without renumbering

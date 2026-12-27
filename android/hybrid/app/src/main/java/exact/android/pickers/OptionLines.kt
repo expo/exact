@@ -78,7 +78,8 @@ private class OptionRows(
         )
         row.isEnabled = choice.enabled
         row.label.isEnabled = choice.enabled
-        row.label.text = twoLines(choice.title)
+        val title = twoLines(choice.title)
+        row.label.text = if (choice.enabled) title else context.disabledTitle(title, row.label.textColors)
         return row
     }
 

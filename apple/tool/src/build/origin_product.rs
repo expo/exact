@@ -55,12 +55,6 @@ fn link_notebook(options: Options, action: BuildAction<'_>) -> Result<Product> {
     options.link_standalone("notebook", &source, action)
 }
 
-/// Preferences belong to the app. A collection of a signed-in account would show one account's
-/// values to the next, so it gets none.
-fn keeps_settings(plan: &CoreArchivePlan) -> bool {
-    plan.root_settings && plan.piece != "account-origin"
-}
-
 pub(super) fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
     let mut flags = Vec::new();
     catalogue_flags(&mut flags, &plan.catalogue, plan.images);
@@ -71,7 +65,7 @@ pub(super) fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
             !(plan.system_spacing || plan.development),
             super::NO_SYSTEM_SPACING,
         ),
-        (keeps_settings(plan), "exact_root_settings"),
+        (plan.root_settings, "exact_root_settings"),
         (markdown, "exact_apple_markdown"),
         (plan.interest, "exact_invokers"),
     ]));
@@ -218,7 +212,7 @@ pub(super) fn command(
     let mut flags = Vec::new();
     let images = selected.list_selection && hooks.images;
     catalogue_flags(&mut flags, catalogue, images);
-    let supported = if selected.list_selection || selected.slider_limits {
+    let supported = if selected.list_selection || selected.slider_limits || selected.suggestions {
         flags.contains(&"exact_native")
     } else if hooks.press_detail || hooks.context_events || hooks.access_focus {
         catalogue == "rust-native"
@@ -276,6 +270,9 @@ pub(super) fn command(
     if selected.slider_limits {
         directory.as_mut_os_string().push("-slider-limits");
     }
+    if selected.suggestions {
+        directory.as_mut_os_string().push("-suggestions");
+    }
     if selected.text_language {
         directory.as_mut_os_string().push("-language");
     }
@@ -308,6 +305,7 @@ pub(super) fn command(
         (selected.localized, "exact_localized"),
         (selected.text_language, "exact_text_language"),
         (selected.slider_limits, "exact_slider_limits"),
+        (selected.suggestions, "exact_suggestions"),
         (selected.bundle_version, "exact_bundle_version"),
         (!selected.system_spacing, super::NO_SYSTEM_SPACING),
         (selected.list_selection, "exact_list_selection"),

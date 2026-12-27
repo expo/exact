@@ -268,8 +268,41 @@ pub(crate) fn check_slider_values(
     Ok(())
 }
 
-/// HTML's `list` names suggestions for a range or a text field, and does not apply to a password or
-/// a hidden input. A browser offers them for a date, a time or a colour too, which is not admitted.
+/// A `select` that asks for the pushed list, without the request where no host pushes one.
+pub(crate) fn pushed_select(
+    tag: &str,
+    attrs: &[contract_syntax::Attr],
+    ios_target: bool,
+) -> Result<Option<Vec<contract_syntax::Attr>>, LowerError> {
+    const REQUEST: &str = "navigationPresentation";
+    let Some(a) = attrs.iter().find(|a| tag == "select" && a.name == REQUEST) else {
+        return Ok(None);
+    };
+    if !matches!(&a.value, Expr::Str(word, _) if word == "push") {
+        return err(
+            "lower-attr-value",
+            "`navigationPresentation` on a `select` is `\"push\"`, which opens its options as a page of the navigation stack on iOS; leave it out for the pop-up menu",
+            a.span,
+        );
+    }
+    if let Some(bar) = attrs.iter().find(|a| a.name == "toolbarPlacement") {
+        return err(
+            "lower-attr-value",
+            "a `select` in the search bar shows its options as segments; remove `navigationPresentation` or `toolbarPlacement`",
+            bar.span,
+        );
+    }
+    Ok((!ios_target).then(|| {
+        attrs
+            .iter()
+            .filter(|a| a.name != REQUEST)
+            .cloned()
+            .collect()
+    }))
+}
+
+/// HTML's `list` does not apply to a password, a hidden input or a checkbox
+/// (<https://html.spec.whatwg.org/multipage/input.html#attr-input-list>).
 pub(crate) fn check_suggestions(
     tag: &str,
     control: Option<&str>,
@@ -278,7 +311,7 @@ pub(crate) fn check_suggestions(
     // `control` has no name for these: the compiler reads each as a text field.
     fn without(value: &Expr) -> Option<&str> {
         match value {
-            Expr::Str(kind, _) => ["password", "hidden", "color"]
+            Expr::Str(kind, _) => ["password", "hidden"]
                 .iter()
                 .any(|k| kind.eq_ignore_ascii_case(k))
                 .then_some(kind),
@@ -296,9 +329,9 @@ pub(crate) fn check_suggestions(
         _ if tag != "input" => {
             format!("`list` names the `datalist` of an `input`, not of `{tag}`")
         }
-        Some("range") => return Ok(()),
+        Some("range" | "date" | "time" | "datetime-local") => return Ok(()),
         Some("stepper") => "a stepper has no track to mark. Remove `list`, or remove `appearance=\"-exact-stepper\"` to show a slider".into(),
-        Some(kind) => format!("`list` works on a text field and on `input type=\"range\"`, not on `type=\"{kind}\"`"),
+        Some(kind) => format!("`list` works on a text, range, date, time or colour field, not on `type=\"{kind}\"`"),
         None => return Ok(()),
     };
     err("lower-attr-tag", why, a.span)
@@ -516,7 +549,7 @@ fn email_input(attrs: &[contract_syntax::Attr]) -> bool {
 /// A filter for this input only (LLP 1069.002 D1).
 pub const PICKER_ADMISSION: &str = "Use a comma-separated list of extensions (.zip), MIME types (application/zip), image/*, audio/* or video/*. Omit `accept` for any file.";
 
-const DROP_ADMISSION: &str = "Name one type of your app, such as `x-exact/landmark`. On the web, use a comma-separated list of extensions (`.zip`), MIME types (`application/zip`), `image/*`, `audio/*`, `video/*`, `files` for any file, `text/plain` and `text/uri-list`.";
+const DROP_ADMISSION: &str = "Name one type of your app, such as `x-exact/landmark`. On macOS and the web, list extensions (`.zip`), MIME types (`application/zip`), `image/*`, `audio/*`, `video/*` or `files` for any file, separated by commas. Only the web takes `text/plain` and `text/uri-list`.";
 
 pub(crate) fn drop_token(token: &str) -> bool {
     let token = token.to_ascii_lowercase();

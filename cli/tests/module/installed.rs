@@ -929,9 +929,13 @@ fn the_process_module_checks_for_linux_and_compares_each_program_with_the_grant(
     let guide = include_str!("../../../modules/AUTHORING.md");
     let (_, section) = guide.split_once("## Run a command-line tool\n").unwrap();
     let (_, page) = section.split_once("```contract\n").unwrap();
-    let (page, _) = page.split_once("```").unwrap();
+    let (page, rest) = page.split_once("```").unwrap();
     let ran = include_str!("../../../modules/schema/src/local/install/process/build.contract");
     assert_eq!(page, ran);
+    let (_, sums) = rest.split_once("```contract\n").unwrap();
+    let (sums, _) = sums.split_once("```").unwrap();
+    let ran = include_str!("../../../modules/schema/src/local/install/process/sums.contract");
+    assert_eq!(sums, ran);
     let check = |page: &str, host: &str| {
         fs::write(app.join("app.contract"), page).unwrap();
         let words = format!("check {host}");
@@ -956,6 +960,14 @@ fn the_process_module_checks_for_linux_and_compares_each_program_with_the_grant(
     write(r#""process.run git","process.run node""#);
     let (passed, said) = check(page, "linux");
     assert!(passed, "{said}");
+    // A write names the program too.
+    let other = sums.replacen(r#"command="bc""#, r#"command="git""#, 1);
+    let (passed, said) = check(&other, "linux");
+    assert!(!passed && said.contains("Add `bc` to"), "{said}");
+    write(r#""process.run bc""#);
+    let (passed, said) = check(sums, "linux");
+    assert!(passed, "{said}");
+    write(r#""process.run git","process.run node""#);
     let computed = page.replace(r#"command="git""#, r#"command=folder + "/git""#);
     assert_ne!(computed, page);
     let (passed, said) = check(&computed, "linux");

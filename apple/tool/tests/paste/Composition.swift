@@ -35,8 +35,10 @@ struct Snapshot {
     return true
   }
 }
-@MainActor func registerPickedFiles(_ host: SessionView, _ directory: URL, _ paths: [String]) {
-  host.registered = Set(paths)
+@MainActor func registerPickedFiles(
+  _ host: SessionView, _ directory: URL, _ paths: [(String, String)]
+) {
+  host.registered = Set(paths.map { $0.0 })
 }
 @MainActor func forgetPickedFiles(_ host: SessionView, _ directory: URL) { host.registered = [] }
 

@@ -203,7 +203,7 @@ pub(super) fn product_styles(
             column_links::<BOUND_ROWS, true>(exact_kernel_style::style::metrics::column())
         }
         (_, true, AdmissionHost::AppKit) => APPKIT_LITERAL_COLOURS,
-        (_, true, AdmissionHost::UIKit) => DYNAMIC_LITERAL_COLOURS.in_column(StyleColumn::Web),
+        (_, true, AdmissionHost::UIKit) => DYNAMIC_LITERAL_COLOURS.in_column(StyleColumn::Ios),
         _ => DYNAMIC_LITERAL_COLOURS,
     }
 }
@@ -352,16 +352,13 @@ pub(super) fn read_values(
     styles: &mut String,
     theme: &mut String,
 ) {
-    let links = match (host, images) {
-        (AdmissionHost::UIKit, false) => "dynamic(exact_core_plan::StyleColumn::Ios)",
-        (AdmissionHost::UIKit, true) => "dynamic_images(exact_core_plan::StyleColumn::Ios)",
-        (AdmissionHost::AppKit, false) => "appkit_development(false)",
-        (AdmissionHost::AppKit, true) => "appkit_development(true)",
-        _ => return,
-    };
+    let mac = host == AdmissionHost::AppKit;
+    if !mac && host != AdmissionHost::UIKit {
+        return;
+    }
     for (link, field) in [(styles, "styles"), (theme, "theme")] {
         if link != "None" {
-            *link = format!("exact_core_link::{links}.{field}");
+            *link = format!("exact_core_link::apple_development({mac}, {images}).{field}");
         }
     }
 }
@@ -519,9 +516,13 @@ pub(super) fn clipboard_admission_link(plan: &Plan) -> &'static str {
         .any(|row| exact_core_plan::clipboard_module(plan, row))
     {
         "Some(exact_core_plan::admit_clipboard::<true>)"
-    } else if plan.strings.iter().any(|name| name == "copyText")
-        && plan.module_named("copyText").is_none()
-        && exact_core_plan::any_command(plan, |name, argc| name == "copyText" && argc == 1)
+    } else if ["copyText", exact_core_plan::COPY_IMAGE]
+        .iter()
+        .any(|&command| {
+            plan.strings.iter().any(|name| name == command)
+                && plan.module_named(command).is_none()
+                && exact_core_plan::any_command(plan, |name, argc| name == command && argc == 1)
+        })
     {
         "Some(exact_core_plan::admit_clipboard::<false>)"
     } else {
@@ -549,7 +550,14 @@ pub fn clipboard_writer(
         .flatten()
         .any(|v| v.as_str() == Some("clipboard.write"));
     if !granted {
-        return Err("copyText(text) requires the clipboard.write grant in app.json".into());
+        let command = if exact_core_plan::copy_image_required(plan) {
+            "copyImage"
+        } else {
+            "copyText(text)"
+        };
+        return Err(format!(
+            "{command} requires the clipboard.write grant in app.json"
+        ));
     }
     Ok(true)
 }
@@ -857,7 +865,8 @@ pub fn length_refusals(p: &Plan, links: super::Links) -> impl Iterator<Item = Pr
                 .flatten();
             for (v, _) in known.map(|(values, _)| values).unwrap_or_default() {
                 let decl =
-                    super::style::metric(p, &b, &v, StyleColumn::Web).or_else(|| parse(p, &b, &v));
+                    super::style::metric(p, &b, &v, links.style_column.unwrap_or(StyleColumn::Web))
+                        .or_else(|| parse(p, &b, &v));
                 if let (Some(text), true) = (v.as_str(), decl.as_ref().is_some_and(lowers)) {
                     words.push((key, text.into(), String::new()));
                 }
@@ -1069,7 +1078,7 @@ pub(super) fn require_presenters(p: &Plan, target: Option<NativeTarget>) -> Resu
         if let Some(issue) = android_presenter_refusals(p).next() {
             return Err(format!("{} {}", issue.message, issue.repair));
         }
-        return check_android_commands(p, true, true).map_err(String::from);
+        return check_android_commands(p, true, true, true).map_err(String::from);
     } else if !apple_scene && super::plan_uses_gradient(p) {
         "linear backgrounds require a native LinearGradient presenter"
     } else if !apple_scene && p.bindings.iter().any(|b| rotates(&b)) {
@@ -1078,7 +1087,9 @@ pub(super) fn require_presenters(p: &Plan, target: Option<NativeTarget>) -> Resu
         return Ok(());
     } else if super::plan_uses_refresh(p) {
         "pull-to-refresh requires a native Table::Refresh presenter. Remove `refresh` and `refreshing`. Use a button to run the refresh action."
-    } else if host != Some(AdmissionHost::AppKit) && super::plan_uses_press_feedback(p) {
+    } else if !matches!(host, Some(AdmissionHost::AppKit | AdmissionHost::Gtk))
+        && super::plan_uses_press_feedback(p)
+    {
         "press feedback (`-exact-press-opacity` / `:active` press styles) requires a native target with `Table::PressFeedback`; fix: target iOS or remove press-feedback styles"
     } else if super::plan_uses_animations(p) {
         "CSS keyframe animations (`animation` / `-exact-exit-animation`) require a native target with `Table::KeyframeAnim`; fix: target iOS or remove animation declarations"

@@ -4,9 +4,9 @@ An app can draw a `canvas` in Rust with its own WGSL shaders: a meter, a wavefor
 terminal. You write a type that implements `Surface` and name it in `app.json`. The build
 compiles the shaders and links the type into the app.
 
-macOS, [Linux](#build-for-linux), [the web](#build-for-the-web) and
+macOS, Android, [Linux](#build-for-linux), [the web](#build-for-the-web) and
 [standalone iOS builds](../../../../docs/site/pages/platforms/ios.md#build-a-standalone-simulator-app)
-have this today. `exact check` refuses `surfaces` for Android and Windows.
+have this today. `exact check` refuses `surfaces` for Windows.
 
 For a game with a simulation, use `worlds` and the [game guide](../../../../game/GUIDE.md).
 
@@ -179,7 +179,7 @@ All methods run on the surface's own thread. The state lives as long as the `can
 including while it is hidden, and nothing saves it.
 
 An `Err` ends the surface and leaves the rest of the app running. The reason goes to the action
-that `error=` names on the `canvas`, to the system log on iOS and to standard error on macOS and Linux.
+that `error=` names on the `canvas`, to the system log on iOS and Android and to standard error on macOS and Linux.
 On the web a panic does the same:
 
 ```text
@@ -288,7 +288,6 @@ in its colours.
 - **Font:** set `grid.family`, `grid.size` in points and `grid.weight`. The family is `ui-monospace`,
   `system-ui`, the name of a [`font` declaration](../../../../docs/site/pages/styles.md#bundled-fonts)
   in your Contract, or a font that the device has. A name that is none of these draws in `system-ui`.
-  Linux does not load the files of `font` declarations yet, so such a name needs an installed font there.
 - **Bold and italic:** a family that has no such face draws them in the nearest one, so declare a file
   for each style that your text uses:
 
@@ -491,6 +490,20 @@ fn a_new_level_moves_the_bar_once() {
 `stage.message()` takes the oldest message that the surface sent, and `stage.description()` its last
 described text. Call `stage.lose()` to check
 that `device` makes everything again.
+
+## On Android
+
+- The default is Android 13 (API 33). For Android 11 or 12 set `host.android.minSdkVersion` to 30. The device needs Vulkan 1.1.
+- The surface fills the window behind the page, whatever the size of its `canvas`. Give the page
+  no background where the surface should show. Pixels that the surface leaves clear are black.
+- The surface gets its arguments and `postMessage`, and sends messages, errors and `exactSurface`
+  values. It gets no fingers and no keys, and no description reaches TalkBack.
+- `cx.glyphs()` draws each character as a box. Bring your own rasterizer for text.
+- The app can mount one surface at a time. A second one raises `error`.
+- Choose either `surfaces` or `worlds`. An app with surfaces cannot use Android signed updates.
+- `exact check android` checks the manifest and canvas names. The build links the surface crate
+  and checks the names and types of the arguments against `ARGS`.
+- The build needs SPIRV-Tools 2025.1. Set `EXACT_SPIRV_VAL` to its `spirv-val`.
 
 ## When the build refuses
 

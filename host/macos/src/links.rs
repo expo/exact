@@ -213,6 +213,14 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
         swift.push_str("struct MacPendingCompletions { @inline(__always) func retry(_ host: SessionView) {} }\n");
     }
     if selected.field {
+        if selected.archive_plan.suggestions {
+            header.push_str(
+                "const uint8_t *exact_snapshot_suggestion(const void *, uint32_t, size_t *);\n",
+            );
+            swift.push_str("func suggestion(_ scene: Snapshot, _ id: UInt32) -> String { stringBytes { exact_snapshot_suggestion(scene.raw, id, $0) } }\n");
+            swift.push_str(include_str!("../../../apple/scene/Suggestions.swift"));
+            swift.push_str(include_str!("../swift/MacSuggestions.swift"));
+        }
         swift_sources!(swift; selected.archive_plan.writing_suggestions => [include_str!("../swift/WritingSuggestions.swift")]
             else include_str!("../swift/WritingSuggestionsStub.swift"));
         swift_sources!(swift; selected.archive_plan.composition => [include_str!("../swift/Composition.swift")]
@@ -245,6 +253,10 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
         let area = if selected.archive_plan.field_length {
             writeln!(swift, "typealias MacLimitedBase = {area}").unwrap();
             swift.push_str(include_str!("../swift/FieldLength.swift"));
+            swift.push_str(include_str!("../../../apple/controls/FieldLimit.swift"));
+            if selected.archive_plan.field_graphemes {
+                swift.push_str(include_str!("../../../apple/controls/FieldGraphemes.swift"));
+            }
             swift.push_str(if selected.markdown_editor {
                 r#"/// The UTF-16 units of the source, in which a picture is Markdown.
 @MainActor func sourceUnits(_ text: NSAttributedString) -> Int {

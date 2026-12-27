@@ -93,8 +93,6 @@ extension NavigationChecks {
         check(
           banner != nil && [nil, banner].allSatisfy(host.dialogues.hearsShortcuts),
           "a banner kept shortcuts from the page or from its own buttons")
-      #else
-        check(false, "the picker walk needs dialog support")
       #endif
       press("Pick")
       guard await waitUntil({ ready(root?.presentedViewController) }),

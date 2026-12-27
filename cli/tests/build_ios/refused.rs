@@ -15,6 +15,46 @@ fn findings(app: &Path, host: &str) -> Vec<exact_diag::Diagnostic> {
 }
 
 #[test]
+fn seeded_the_check_and_the_build_give_one_minimum_ios() {
+    let app = TempDir::new().unwrap();
+    let source = "component App\n  view\n    text \"Old\"\n";
+    fs::write(app.path().join("app.contract"), source).unwrap();
+    let run = |args: &str| {
+        let args: Vec<_> = args.split(' ').map(str::to_owned).collect();
+        let found = exact_cli::run(&args, app.path()).findings;
+        let row =
+            |f: exact_diag::Diagnostic| (f.severity == exact_diag::Severity::Error, f.message);
+        found.into_iter().map(row).collect::<Vec<_>>()
+    };
+    for (version, stamped, linked) in [
+        ("17.0", true, true),
+        ("16.0", false, true),
+        ("15.9", false, false),
+    ] {
+        let manifest = format!(
+            r#"{{"app":{{"id":"org.example.old","name":"Old"}},"host":{{"ios":{{"minimumOS":"{version}"}}}}}}"#
+        );
+        fs::write(app.path().join("app.json"), manifest).unwrap();
+        let refusal = format!(
+            "host.ios.minimumOS {version:?} < host minimum 17.0. Set it to \"17.0\" or later."
+        );
+        let build = run("build ios --profile app-drop --plan");
+        let check = run("check ios --profile app-drop");
+        let plain = run("check ios");
+        if stamped {
+            assert!(build.is_empty() && check.is_empty() && plain.is_empty());
+            continue;
+        }
+        assert_eq!(build, [(true, refusal.clone())]);
+        assert_eq!(check, build);
+        assert_eq!(plain.len(), 1, "{plain:?}");
+        assert_eq!(plain[0].0, !linked, "{plain:?}");
+        assert!(plain[0].1.starts_with(&refusal), "{plain:?}");
+        assert_eq!(run("check ios --strict").is_empty(), linked);
+    }
+}
+
+#[test]
 fn seeded_background_modes_without_host_code_are_refused_at_their_lines() {
     let app = TempDir::new().unwrap();
     let write = |modes: &str| {
@@ -202,6 +242,77 @@ component App
                     names.iter().all(|name| finding.message.contains(name)),
                     "{host}: {finding:?}"
                 );
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+#[test]
+fn an_unsigned_build_gives_the_repair_of_the_check() {
+    let (app, pack) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    super::make_app(app.path());
+    super::make_host_pack(pack.path(), super::SdkTarget::Device);
+    let source = r#"component App
+  state row = "stay"
+  action grade
+    row = "done"
+  view
+    column refresh=grade
+      text row
+"#;
+    fs::write(app.path().join("app.contract"), source).unwrap();
+    let build = format!("build ios --unsigned --host-pack {}", pack.path().display());
+    let refused = &super::mobile(app.path(), &build, false)["findings"][0];
+    let checked = &findings(app.path(), "ios")[0];
+    assert_eq!(refused["message"], checked.message.as_str());
+    let message = &checked.message;
+    assert!(
+        message.contains("`handlers.refresh-target`") && message.contains("fix: attach `refresh=`"),
+        "{message}"
+    );
+    assert_eq!(refused["range"]["line"], 6);
+}
+
+#[test]
+fn a_check_and_a_plan_refuse_the_same_input_types() {
+    let app = TempDir::new().unwrap();
+    super::make_app(app.path());
+    for (ty, refused) in [
+        ("month", true),
+        ("week", true),
+        ("date", false),
+        ("color", false),
+        ("text", false),
+    ] {
+        let source = format!(
+            r#"component App
+  state due = ""
+  action set(next: string)
+    due = next
+  view
+    input type="{ty}" value=due change=set aria-label="Due"
+"#
+        );
+        fs::write(app.path().join("app.contract"), source).unwrap();
+        let checked = findings(app.path(), "ios");
+        let plan = super::mobile(app.path(), "build ios --plan", false);
+        let reasons = plan["result"]["native_reasons"].as_array().unwrap();
+        assert_eq!(reasons.len(), usize::from(refused), "{ty}: {plan}");
+        assert_eq!(checked.len(), usize::from(refused), "{ty}: {checked:?}");
+        if refused {
+            let (check, reason) = (&checked[0], &reasons[0]);
+            let key = format!("host.ios.unpresented-control.{ty}");
+            assert_eq!(check.actual.as_deref(), Some(key.as_str()));
+            assert_eq!(check.range.as_ref().unwrap().line, 6);
+            let detail = reason["detail"].as_str().unwrap();
+            assert_eq!(check.message, detail);
+            for part in [
+                format!("type=\"{ty}\"").as_str(),
+                "a `select`",
+                "a text field",
+            ] {
+                assert!(detail.contains(part), "{detail}");
             }
         }
     }

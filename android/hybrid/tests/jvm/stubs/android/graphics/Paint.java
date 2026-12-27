@@ -2,6 +2,8 @@ package android.graphics;
 
 public class Paint {
     public static final int ANTI_ALIAS_FLAG = 1;
+    public static final int LINEAR_TEXT_FLAG = 0x40;
+    public static final int SUBPIXEL_TEXT_FLAG = 0x80;
     public static final int FILTER_BITMAP_FLAG = 2;
 
     public static class FontMetricsInt {
@@ -38,6 +40,8 @@ public class Paint {
     }
 
     private boolean antiAlias;
+    private boolean subpixelText;
+    private boolean linearText;
     private boolean underline;
     private boolean strike;
     private int color;
@@ -73,6 +77,16 @@ public class Paint {
 
     public Paint(int flags) {
         antiAlias = (flags & ANTI_ALIAS_FLAG) != 0;
+        subpixelText = (flags & SUBPIXEL_TEXT_FLAG) != 0;
+        linearText = (flags & LINEAR_TEXT_FLAG) != 0;
+    }
+
+    public boolean isSubpixelText() {
+        return subpixelText;
+    }
+
+    public boolean isLinearText() {
+        return linearText;
     }
 
     public boolean isAntiAlias() {
@@ -100,6 +114,10 @@ public class Paint {
     }
 
     public void setTextSize(float size) {}
+
+    public Typeface setTypeface(Typeface face) {
+        return face;
+    }
 
     public void setColor(int color) {
         this.color = color;

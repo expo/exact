@@ -1,5 +1,5 @@
 use super::core_product::Own;
-use super::prebuilt_reader_tests::{Included, Linked};
+use super::prebuilt_reader_tests::{included_sources, Linked};
 use super::{BuildAction, Options};
 use crate::{build, root, simulator::Simulator, Result};
 use std::fs;
@@ -7,12 +7,17 @@ use std::fs;
 #[path = "gesture.rs"]
 mod gesture;
 
+mod ui {
+    use crate as exact_apple_tool;
+    include!("../support/ui.rs");
+}
+
 // The probe supplies its own session and snapshot so it can inject individual hit faults.
 // Keep the presenters and their Swift conditions from the app that exercises them.
 fn hit_inputs() -> Result<(Vec<String>, String)> {
     let app = root().join("apple/tool/tests/appearance/hit/app.contract");
     let build = BuildAction::LinkOwn(Own::Core);
-    let linked = Linked::of(build, Options::release(true), &app, &Included::new())?;
+    let linked = Linked::of(build, Options::release(true), &app, &included_sources())?;
     let mut args = Vec::new();
     let mut structure = None;
     for name in linked.names {
@@ -49,9 +54,11 @@ fn hit_inputs() -> Result<(Vec<String>, String)> {
             }
         }
         let presenter = match folder {
-            "controls" | "gradient" | "hover" | "selection" | "transform" | "glass" => true,
+            "scroll" | "controls" | "gradient" | "hover" | "selection" | "transform" | "glass" => {
+                true
+            }
             "swift" => {
-                file == "App"
+                matches!(file, "App" | "NoTestIdentifiers")
                     || [
                         "Button",
                         "Scroll",
@@ -146,7 +153,8 @@ const uint8_t *exact_snapshot_side_text(const void *s, uint32_t t, uint64_t k, s
 private func gestureMotionVisual(_: SessionView?, _: UInt64, _: GestureProbe.Sample) -> (CATransform3D, CGFloat)? { nil }
 private func followDragTimeline(_: SessionView?, _: UInt64, _: CGPoint) {}
 
-typealias SceneScrollBase = SceneTapScroll
+typealias ChainScrollBase = SceneTapScroll
+typealias SceneScrollBase = ChainScroll
 typealias SceneContentBase = UIView
 extension SceneBox { func refreshScopedPaint(after _: UITraitCollection?) {} }
 func bindLinkDestination(_: SessionView, _: UIView) {}
@@ -349,7 +357,6 @@ typealias PlatformLabel = UILabel
         "-import-objc-header".into(),
         dir.join("HitProbe.h").display().to_string(),
         dir.join("Scene.swift").display().to_string(),
-        source("swift/NoTestIdentifiers.swift"),
         source("tool/tests/appearance/Gradient.swift"),
         source("tool/tests/appearance/TransitionChoices.swift"),
         dir.join("Probe.swift").display().to_string(),
@@ -401,7 +408,11 @@ typealias PlatformLabel = UILabel
         device.stop(pid)?;
         assert_eq!(reports, expected);
         eprintln!("SceneContent hit-testing: {reports}");
-        Ok(())
+        ui::run_xctest(
+            &device,
+            "testVerticalPans",
+            include_str!("VerticalPans.swift"),
+        )
     })();
     let deleted = device.delete();
     let _ = fs::remove_dir_all(&dir);

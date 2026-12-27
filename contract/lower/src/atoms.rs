@@ -16,6 +16,12 @@ pub(crate) struct Declared {
 
 /// Where a node declares its `atoms`. Readers require Markdown. An editor can also recognize
 /// tokens in plain text.
+pub(super) fn is_markdown(attrs: &[Attr]) -> bool {
+    attrs
+        .iter()
+        .any(|a| a.name == "markup" && matches!(&a.value, Expr::Str(word, _) if word == "markdown"))
+}
+
 pub(super) fn check_field(tag: &str, attrs: &[Attr]) -> Result<Option<Span>, LowerError> {
     let Some(atom) = attrs
         .iter()
@@ -34,9 +40,7 @@ pub(super) fn check_field(tag: &str, attrs: &[Attr]) -> Result<Option<Span>, Low
             atom.span,
         );
     };
-    let markdown = attrs.iter().any(|a| {
-        a.name == "markup" && matches!(&a.value, Expr::Str(word, _) if word == "markdown")
-    });
+    let markdown = is_markdown(attrs);
     let plain = attrs
         .iter()
         .filter(|a| a.name == "markup")

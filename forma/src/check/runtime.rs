@@ -190,7 +190,7 @@ impl Checker<'_> {
                 format!("`{reader}` reads `{hue}`, which changes while the app runs. Only a colour can follow it")
             }
             Some(other) => two(reader, name(dial.min(other)), name(dial.max(other))),
-            None if mixed => format!("`{reader}` mixes `{hue}` in with `color-mix()`, which cannot follow a dial that changes while the app runs yet. Write `oklch(L C {hue})`"),
+            None if mixed => format!("`{reader}` mixes `{hue}` in with `color-mix()`, in a form that the hosts do not compute. Mix two colours that are each fixed or `oklch(L C {hue})`, with a share above 0%"),
             None => format!("`{reader}` uses `{hue}` in a form that the hosts do not compute. Write `oklch(L C {hue})`, with `calc(c0 + c1 * pow(max(0, cos(({hue} - peak) * 1deg)), n))` for a chroma that depends on it"),
         };
         FoldError { id: ID, message }

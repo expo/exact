@@ -79,7 +79,7 @@ pub(super) struct Sites<const SELECT: u32> {
         exact_hover_look,
         not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
     ))]
-    hovers: Option<Box<exact_core_plan::paint::hover::Looks>>,
+    hovers: Option<Box<exact_core_plan::paint::hover::StateLooks>>,
     #[cfg(exact_canvas_images)]
     pub portable_symbols: bool,
     #[cfg(exact_native)]
@@ -396,6 +396,28 @@ impl<const SELECT: u32> Sites<SELECT> {
             .then(|| row.properties.carried())
             .flatten();
         let carried_ref = carried.as_deref();
+        #[cfg(all(exact_native, exact_suggestions))]
+        {
+            let text = |key| {
+                carried_ref
+                    .and_then(|set| carried::column_text(set, key))
+                    .map(|s| s.try_string())
+                    .transpose()
+            };
+            let value = if kind == exact_scene::Kind::Field {
+                text(PropId::List)
+            } else {
+                match row.properties.string(StringProperty::SemanticTag) {
+                    Some(tag) if tag == "datalist" => row.properties.owned(StringProperty::Id),
+                    Some(tag) if tag == "option" => text(PropId::Title),
+                    _ => Ok(None),
+                }
+            }
+            .map_err(fault)?;
+            if let Some(value) = value {
+                insert(sides, exact_scene::Suggestion::new(node), value);
+            }
+        }
         let carried_flag = |id: PropId| {
             use exact_core::scene_delta::columns::Value;
             matches!(
@@ -695,9 +717,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         let directed = directed || site.node_type == NodeType::Image as u8;
         let rtl = directed
             && row.layout.is_some_and(|l| {
-                // `with style` gives a button a direction that does not count as written.
-                (kind == Kind::Button || l.text.directed())
-                    && l.direction() == exact_core_plan::Direction::Rtl
+                l.text.directed() && l.direction() == exact_core_plan::Direction::Rtl
             });
         #[cfg(all(exact_native, exact_list_selection))]
         let bound_list = kind == Kind::Scroll && self.bound_list(site.declaration);
@@ -831,18 +851,13 @@ impl<const SELECT: u32> Sites<SELECT> {
             }
             _ => (flags, (0, 0)),
         };
-        // Android gives keys to an element with `tabindex`, not to every button and link.
         #[cfg(all(exact_native, exact_android_canvas, exact_key_routes))]
         let flags = {
-            use exact_scene::flag::{DISABLED, FIELDKEY, FOCUSABLE};
             let own = carried_ref.and(self.columns).map_or(0, |columns| {
+                use exact_scene::flag::{DISABLED, FOCUSABLE};
                 (columns.flags)(&row.properties, 0, [FOCUSABLE, DISABLED])
             });
-            if own & FOCUSABLE == 0 {
-                flags & !FIELDKEY
-            } else {
-                flags
-            }
+            crate::submit::key_flags(self, core, row, flags, own)
         };
         #[cfg(exact_native)]
         let flags = if flags & exact_scene::flag::EDITABLE != 0
@@ -888,14 +903,25 @@ impl<const SELECT: u32> Sites<SELECT> {
                     &self.plan.node(exact_plan::NodesId(site.declaration)),
                     exact_plan::EventKind::Cancel,
                 );
+            let file_error = cfg!(all(
+                exact_host_appkit,
+                any(not(exact_core_product), exact_file_input)
+            )) && kind == Kind::File
+                && exact_core_plan::handles(
+                    &self.plan,
+                    &self.plan.node(exact_plan::NodesId(site.declaration)),
+                    exact_plan::EventKind::Error,
+                );
             let switch_press = cfg!(any(not(exact_core_product), exact_switch_control))
                 && kind == Kind::Switch
                 && site.press;
-            if SELECT & exact_core_plan::CARRIED != 0 || cancel || switch_press {
+            if SELECT & exact_core_plan::CARRIED != 0 || cancel || file_error || switch_press {
                 if let Some(mut fc) =
                     crate::carried::form_control_row(node, kind, &row.properties, &mut state)
                 {
-                    fc.flags |= (u32::from(cancel) << 6) | (u32::from(switch_press) << 7);
+                    fc.flags |= (u32::from(cancel) << 6)
+                        | (u32::from(switch_press) << 7)
+                        | (u32::from(file_error) << 8);
                     #[cfg(exact_slider_limits)]
                     if kind == Kind::Range {
                         if let Some((low, high)) = crate::carried::slider_limits(&row.properties) {
@@ -946,8 +972,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             exact_hover_look,
             not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
         ))]
-        if let Some(looks) = &self.hovers {
-            if let Some(hover) = self.hover_row(looks, core, row, site, node, paint.as_ref()) {
+        if let Some(looks) = self.hovers.as_ref().and_then(|looks| looks.hover.as_ref()) {
+            if let Some(hover) = self.look_row(looks, core, row, site, node, paint.as_ref()) {
                 side(sides, hover);
             }
         }
@@ -1320,7 +1346,9 @@ impl<const SELECT: u32> Sites<SELECT> {
             not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
         ))]
         {
-            let typeset = fields.typography.is_some() && kind != Kind::Field;
+            // UIKit and AppKit keep the text of an editor in the system's language.
+            let typeset = fields.typography.is_some()
+                && (kind != Kind::Field || cfg!(not(any(target_os = "ios", exact_host_appkit))));
             // A screen reader also reads the name, and on Android the description, of an element
             // that shows no text of its own.
             let named = cfg!(any(
@@ -1409,6 +1437,13 @@ pub(crate) mod helpers;
 mod hover;
 use helpers::fault;
 pub(super) use helpers::{is_split_placeholder, navigates, Keyed, Projection, Staged};
+#[cfg(not(any(
+    exact_core_no_std,
+    target_os = "android",
+    target_os = "ios",
+    exact_no_scene_colours
+)))]
+pub use hover::HeldLooks;
 
 #[cfg(test)]
 #[path = "publication_tests.rs"]

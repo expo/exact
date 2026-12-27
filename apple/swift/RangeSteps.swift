@@ -7,11 +7,14 @@ struct RangeSteps {
   let low: Double
   let high: Double
   let step: Double
+  /// With `step="any"`, every value between the bounds is legal and `step` is only the stride.
+  private let grid: Bool
 
   init(_ form: ExactSceneFormControl) {
     low = rangeDecimal(form.min)
     high = rangeDecimal(form.max)
-    step = form.step > 0 ? rangeDecimal(form.step) : 1
+    grid = form.step > 0
+    step = grid ? rangeDecimal(form.step) : 1
   }
 
   // Match sanitize_range_value at decimal ties and at the last whole step.
@@ -39,7 +42,11 @@ struct RangeSteps {
   }
 
   func snapped(_ value: Float) -> Float {
-    let position = min(tick(value), last)
-    return Float(min(high, max(low, tidy(low + position * step))))
+    Float(snapped(rangeDecimal(value)))
+  }
+
+  func snapped(_ value: Double) -> Double {
+    let legal = grid ? tidy(low + min(index(value), last) * step) : value
+    return min(high, max(low, legal))
   }
 }
