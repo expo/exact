@@ -657,27 +657,13 @@ pub fn require_no_helper(app_dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn build_config(app_dir: &Path, options: &MacosBuildOptions) -> Result<MacosAppConfig, String> {
-    let mut config = MacosAppConfig::load(app_dir)?;
-    if let Some(id) = &options.bundle_id_override {
-        // A literal NSUbiquitousContainers entry must still match the signing grant.
-        if id != &config.bundle_id && !config.info_keys.is_empty() {
-            let mut manifest = contract::Manifest::read(app_dir)?.json;
-            manifest["app"]["id"] = id.as_str().into();
-            crate::info_keys(&manifest, crate::Target::Macos)?;
-        }
-        config.bundle_id.clone_from(id);
-    }
-    Ok(config)
-}
-
 pub fn record_signing_plan(
     result: &mut serde_json::Value,
     app_dir: &Path,
     options: &MacosBuildOptions,
     blockers: &mut Vec<String>,
 ) -> Result<Option<&'static str>, String> {
-    let config = build_config(app_dir, options)?;
+    let config = options.config(app_dir)?;
     result["info_plist"] = serde_json::json!(config.info_keys);
     // Plans inspect destinations without opening any resource files.
     if crate::resources::declares_helper(app_dir)? && !permits_helper(options) {
@@ -696,7 +682,8 @@ pub fn record_signing_plan(
     let packages = local::macos(&plan, app_dir)?;
     if packages.needs_profile() {
         result["entitlements"] =
-            crate::plist::module_entitlements(&packages, &config.bundle_id, !options.release).into();
+            crate::plist::module_entitlements(&packages, &config.bundle_id, !options.release)
+                .into();
         if options.unsigned {
             result["steps"] = serde_json::json!([EXTERNAL_PROFILE]);
             return Ok(Some(EXTERNAL_PROFILE));
@@ -754,7 +741,7 @@ pub fn build_artifacts(
     reject_if!(!cfg!(target_os = "macos") =>
         "building a native macOS .app requires macOS with the Xcode macOS SDK");
     let app_dir = resolve(app_dir)?;
-    let mut config = build_config(&app_dir, options).map_err(|reason| {
+    let config = options.config(&app_dir).map_err(|reason| {
         let mut finding = Diagnostic::new(ids::CHECK_FINDING, reason);
         finding.range = fs::read_to_string(app_dir.join("app.json"))
             .ok()
@@ -763,14 +750,6 @@ pub fn build_artifacts(
             });
         BuildError::Source(vec![finding])
     })?;
-    if let Some(v) = &options.version_override {
-        config.version = v.clone();
-    }
-    if let Some(b) = &options.build_number_override {
-        config.build_number = b.clone();
-    }
-    config.validate()?;
-
     let compiled = compile_presented_app(&app_dir, None, permits_helper(options))?;
     let has_identity = options.signing_identity.is_some();
     reject_if!(compiled.packages.needs_profile() && (!options.unsigned || has_identity) =>

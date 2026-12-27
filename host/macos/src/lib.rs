@@ -414,6 +414,29 @@ pub struct MacosBuildOptions {
     pub signing_identity: Option<String>,
 }
 
+impl MacosBuildOptions {
+    fn config(&self, app_dir: &Path) -> Result<MacosAppConfig, String> {
+        let mut config = MacosAppConfig::load(app_dir)?;
+        if let Some(id) = &self.bundle_id_override {
+            // A literal NSUbiquitousContainers entry must still match the signing grant.
+            if id != &config.bundle_id && !config.info_keys.is_empty() {
+                let mut manifest = contract::Manifest::read(app_dir)?.json;
+                manifest["app"]["id"] = id.as_str().into();
+                info_keys(&manifest, Target::Macos)?;
+            }
+            config.bundle_id.clone_from(id);
+            config.validate()?;
+        }
+        if let Some(version) = &self.version_override {
+            config.version.clone_from(version);
+        }
+        if let Some(number) = &self.build_number_override {
+            config.build_number.clone_from(number);
+        }
+        Ok(config)
+    }
+}
+
 /// Output record of a completed macOS `.app` build.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct MacosProduct {
