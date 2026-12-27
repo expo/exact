@@ -118,7 +118,8 @@ pub use app_bytecode::admit_kept;
 pub mod actor;
 
 mod drag_files;
-pub use drag_files::{drag_reads, emit_drag_files, stage_drag_reads};
+pub use drag_files::emit_drag_files;
+pub use exact_apple_stamp::drag_files::{drag_reads, stage_drag_reads};
 mod http_links;
 pub use http_links::{
     app_download, app_http, app_upload, http_reader_link, APP_DOWNLOAD_HEADER, APP_DOWNLOAD_STUB,
@@ -678,7 +679,8 @@ fn build_at(
         let mut delivery_header = String::new();
         delivery_json =
             delivery::prepare(app_dir, &mut delivery_header, &mut sources, &own.packages)?;
-        delivery_json = delivery::record_ios_needs(delivery_json, &plan, app_dir, &manifest)?;
+        delivery_json =
+            delivery::record_ios_needs(&bundle, delivery_json, &plan, app_dir, &manifest)?;
         own.config.uikit.delivery_check = delivery_json.is_some();
         if let Some((_, message)) =
             delivery::check_ios(&plan, || Ok(own.config.uikit.delivery_check))

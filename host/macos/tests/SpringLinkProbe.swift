@@ -205,7 +205,24 @@ MainActor.assumeIsolated {
   let sibling = mail.deletingLastPathComponent().appendingPathComponent("mailbox")
   try! FileManager.default.createDirectory(at: sibling, withIntermediateDirectories: false)
   try! firstBytes.write(to: sibling.appendingPathComponent("b.pdf"))
-  precondition(album("app:/data/mailbox/b.pdf\n", name) == nil)
+  try! FileManager.default.createSymbolicLink(
+    at: mail.appendingPathComponent("alias"), withDestinationURL: sibling)
+  for other in ["mailbox", "mail/../mailbox", "mail/alias"] {
+    precondition(album("app:/data/\(other)/b.pdf\n", name) == nil)
+  }
+  let temporary = folder.appendingPathComponent("test.app")
+  try! FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: false)
+  let large = temporary.appendingPathComponent("large.pdf")
+  try! firstBytes.write(to: large)
+  let handle = try! FileHandle(forWritingTo: large)
+  try! handle.truncate(atOffset: 512 << 20)
+  try! handle.close()
+  let full = "app:/tmp/large.pdf\n"
+  precondition(album(full, name)?.files == true)
+  let contents = { try! FileManager.default.contentsOfDirectory(atPath: folder.path).sorted() }
+  let before = contents()
+  precondition(album(full + picture, name + "Photo.jpg\n") == nil)
+  precondition(contents() == before)
   precondition(album(path, "..%2Fbad\n") == nil)
   precondition(album(String(repeating: path, count: 21), String(repeating: name, count: 21)) == nil)
   let fileOffer = album(pair, titles)!

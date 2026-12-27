@@ -317,9 +317,11 @@ pub fn font_table(table: &[u8]) -> String {
     format!("file:font-stacks.json#{:x}", Sha256::digest(table))
 }
 
+const DRAG_READS: &str = "host.ios.v1.file:ExactDragReads.json#";
 const PLACED_KIND: &str = "host.ios.v1.placed:";
 
 pub(super) fn record_ios_needs(
+    bundle: &Path,
     bootstrap: Option<Vec<u8>>,
     plan: &exact_plan::Plan,
     app_dir: &Path,
@@ -328,6 +330,11 @@ pub(super) fn record_ios_needs(
     let_or_return!(Some(bytes) = bootstrap => Ok(None));
     let mut cfg: exact_delivery::DeliveryBootstrap = serde_json::from_slice(&bytes)?;
     cfg.linked_capabilities.extend(ios_needs(plan));
+    if crate::selection::drag_files(plan) {
+        let table = fs::read(bundle.join("ExactDragReads.json"))?;
+        cfg.linked_capabilities
+            .insert(format!("{DRAG_READS}{:x}", Sha256::digest(table)));
+    }
     let widgets = super::widgets::declared::digests(app_dir, manifest, plan)?;
     cfg.linked_capabilities.extend(widgets);
     let bytes = serde_json::to_vec(&cfg)?;
@@ -349,6 +356,10 @@ pub fn check_ios_update(
     const COPY: &str = "Copy linked_capabilities from delivery.json and the assets from delivery-assets.json, both in the app that the candidate was built as.";
     let needs = ios_needs(plan);
     let listed = &manifest.linked_capabilities;
+    if crate::selection::drag_files(plan) && !listed.iter().any(|name| name.starts_with(DRAG_READS))
+    {
+        return Err(format!("The update needs the installed app’s readable folders for file drags but lists no digest for ExactDragReads.json. {COPY}"));
+    }
     let vectors = needs
         .contains(IOS_VECTORS)
         .then(|| bake(plan))

@@ -816,6 +816,24 @@ enum Probe {
       try! FileManager.default.createDirectory(at: temp, withIntermediateDirectories: false)
       let downloaded = temp.appendingPathComponent("a81f.pdf")
       try! firstBytes.write(to: downloaded)
+      let data = folder.appendingPathComponent("Library/Application Support/data")
+      let mail = data.appendingPathComponent("mail")
+      let sibling = data.appendingPathComponent("mailbox")
+      for dir in [mail, sibling] {
+        try! FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try! firstBytes.write(to: dir.appendingPathComponent("a.pdf"))
+      }
+      let path = "app:/data/mail/a.pdf\n"
+      let name = "Report.pdf\n"
+      precondition(album(path, name) == nil)
+      try! JSONEncoder().encode(["app:/data/mail"]).write(
+        to: folder.appendingPathComponent("ExactDragReads.json"))
+      precondition(album(path, name)?.files == true)
+      try! FileManager.default.createSymbolicLink(
+        at: mail.appendingPathComponent("alias"), withDestinationURL: sibling)
+      for other in ["mailbox", "mail/../mailbox", "mail/alias"] {
+        precondition(album("app:/data/\(other)/a.pdf\n", name) == nil)
+      }
       let fileItems = album("app:/tmp/a81f.pdf\n", "Report.pdf\n")!.dragItems()
       try! FileManager.default.removeItem(at: downloaded)
       let local = HeldDrop()

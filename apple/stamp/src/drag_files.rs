@@ -1,0 +1,105 @@
+//! File offers are independent of uploads. The bytecode may omit their read grants.
+use exact_grants::{Grant, GrantSet, Operation};
+
+pub fn drag_files(plan: &exact_plan::Plan) -> bool {
+    crate::classify::uses_any_prop(plan, &[exact_schema::PropId::TransferFiles])
+}
+
+pub fn drag_reads(
+    plan: &exact_plan::Plan,
+    map: &contract::SourceMap,
+) -> Result<Vec<String>, String> {
+    if !drag_files(plan) {
+        return Ok(Vec::new());
+    }
+    let grants = read_grants(map.compiled_app_root())?;
+    let mut reads: Vec<_> = grants
+        .iter()
+        .filter_map(|g| match g {
+            Grant::FsRead(prefix) => Some(prefix.components().join("/")),
+            _ => None,
+        })
+        .collect();
+    reads.sort_unstable();
+    reads.dedup();
+    for path in map.drag_paths() {
+        let name = &path.text;
+        if !name.starts_with("app:")
+            || name.starts_with("app:/tmp/")
+            || (!path.whole && "app:/tmp/".starts_with(name))
+        {
+            continue;
+        }
+        let granted = if path.whole {
+            grants.permits(&Operation::FsRead { path: name.clone() })
+        } else {
+            let start = if "app:/data/".starts_with(name) {
+                "app:/data/"
+            } else {
+                name
+            };
+            reads.iter().any(|prefix| {
+                let folder = format!("{prefix}/");
+                start.starts_with(&folder) || prefix.starts_with(start)
+            })
+        };
+        if !granted {
+            return Err(format!("A link drags `{name}`, which app.ts does not let the app read. Add a line such as `fs.read app:/data` to its `grants`."));
+        }
+    }
+    Ok(reads)
+}
+
+/// Shared development hosts use the same executable for apps with different grants.
+pub fn stage_drag_reads(
+    bundle: &std::path::Path,
+    plan: &exact_plan::Plan,
+    map: &contract::SourceMap,
+) -> Result<(), String> {
+    let path = bundle.join("ExactDragReads.json");
+    if drag_files(plan) {
+        let reads = drag_reads(plan, map)?;
+        let data = serde_json::to_vec(&reads).map_err(|e| e.to_string())?;
+        crate::fs_confined::write_file_mode(&path, &data, false).map_err(|e| e.to_string())?;
+    } else if let Err(error) = std::fs::remove_file(path) {
+        if error.kind() != std::io::ErrorKind::NotFound {
+            return Err(error.to_string());
+        }
+    }
+    Ok(())
+}
+
+fn read_grants(root: &std::path::Path) -> Result<GrantSet, String> {
+    let entry = root.join("app.ts");
+    let lines = if entry.is_file() {
+        let file = entry.canonicalize().map_err(|e| e.to_string())?;
+        if !file.starts_with(root.canonicalize().map_err(|e| e.to_string())?) {
+            return Err("Keep app.ts inside the app directory.".into());
+        }
+        let source = std::fs::read_to_string(file).map_err(|e| e.to_string())?;
+        exact_js_admit::check_app_grants(&source)
+            .map_err(|e| e.message)?
+            .map_or(String::new(), |export| export.files.join("\n"))
+    } else {
+        String::new()
+    };
+    GrantSet::parse(&lines)
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn drag_grants_follow_the_project_alias_but_stay_in_the_project() {
+    use std::os::unix::fs::symlink;
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("project");
+    let alias = dir.path().join("alias");
+    std::fs::create_dir(&project).unwrap();
+    symlink(&project, &alias).unwrap();
+    let entry = project.join("app.ts");
+    std::fs::write(&entry, r#"export const grants = "fs.read app:/data/mail";"#).unwrap();
+    read_grants(&alias).unwrap();
+    let outside = dir.path().join("outside.ts");
+    std::fs::rename(&entry, &outside).unwrap();
+    symlink(outside, entry).unwrap();
+    assert!(matches!(read_grants(&alias), Err(message) if message.contains("inside the app")));
+}

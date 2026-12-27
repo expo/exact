@@ -197,13 +197,14 @@ fn reorder_reads_applied_credit_only_with_scroll_padding() {
 #[test]
 fn link_files_require_a_possible_read_grant_before_lift() {
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = dir.path();
     let entry = root.join("app.contract");
     for (file, allowed) in [
         (r#""app:/tmp/download""#, true),
         (r#""app:/data/mail/a""#, true),
         (r#""app:/data/mailbox/a""#, false),
         ("`app:/data/mail/${name}`", true),
+        ("`app:/data/m${name}`", true),
         ("`app:/data/other/${name}`", false),
     ] {
         std::fs::write(&entry, format!(r#"component App:
@@ -218,7 +219,7 @@ fn link_files_require_a_possible_read_grant_before_lift() {
         )
         .unwrap();
         let (plan, map) = contract::compile_path_mapped(&entry).unwrap();
-        let reads = crate::build::stage_drag_reads(&root, &plan, &map);
+        let reads = crate::build::stage_drag_reads(root, &plan, &map);
         if allowed {
             reads.unwrap();
             let staged = std::fs::read_to_string(root.join("ExactDragReads.json")).unwrap();
@@ -226,5 +227,25 @@ fn link_files_require_a_possible_read_grant_before_lift() {
         } else {
             assert!(reads.unwrap_err().contains("fs.read app:/data"));
         }
+    }
+}
+
+#[test]
+fn rebuilding_without_drag_files_removes_the_read_table() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let entry = root.join("app.contract");
+    for (link, expected) in [
+        (
+            r#"link href="/" draggable=true dataTransfer=DataTransfer(files=["app:/tmp/a"], names=["A"]):
+      text "Drag""#,
+            true,
+        ),
+        (r#"text "Plain""#, false),
+    ] {
+        std::fs::write(&entry, format!("component App:\n  view:\n    {link}\n")).unwrap();
+        let (plan, map) = contract::compile_path_mapped(&entry).unwrap();
+        crate::build::stage_drag_reads(root, &plan, &map).unwrap();
+        assert_eq!(root.join("ExactDragReads.json").exists(), expected);
     }
 }

@@ -56,7 +56,9 @@ extension LinkPhoto {
 
     // Clone the open descriptor. A download can replace the path during the drag.
     let manager = FileManager.default
-    let directory = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let temporary =
+      storage.mac.map { URL(fileURLWithPath: $0.temporary) } ?? manager.temporaryDirectory
+    let directory = temporary.appendingPathComponent(UUID().uuidString)
     let copy = directory.appendingPathComponent(name)
     do {
       try manager.createDirectory(

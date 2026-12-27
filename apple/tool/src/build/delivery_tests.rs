@@ -999,7 +999,8 @@ component Status
     let manifest = contract::Manifest::read(app.path()).unwrap();
     let plan = contract::compile_path(&app.path().join("app.contract")).unwrap();
     let bootstrap = bootstrap(&signed_root()).to_string().into_bytes();
-    let bytes = record_ios_needs(Some(bootstrap), &plan, app.path(), &manifest).unwrap();
+    let bytes =
+        record_ios_needs(app.path(), Some(bootstrap), &plan, app.path(), &manifest).unwrap();
     let list: exact_delivery::DeliveryBootstrap = serde_json::from_slice(&bytes.unwrap()).unwrap();
     let names = list.linked_capabilities.iter().filter_map(|name| {
         let (name, _digest) = name.split_once('#')?;
@@ -1086,4 +1087,64 @@ fn a_release_brings_every_file_that_a_plan_points_into() {
     {
         assert!(read.contains_key(name), "no host reads {name}");
     }
+}
+
+#[test]
+fn an_ios_update_keeps_the_installed_drag_read_folders() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    let entry = root.join("app.contract");
+    fs::write(
+        &entry,
+        r#"component App:
+  view:
+    link href="/" draggable=true dataTransfer=DataTransfer(files=["app:/tmp/a"], names=["A"]):
+      text "Drag"
+"#,
+    )
+    .unwrap();
+    let (plan, map) = contract::compile_path_mapped(&entry).unwrap();
+    let build = |folder| {
+        fs::write(
+            root.join("app.ts"),
+            format!(r#"export const grants = "fs.read app:/data/{folder}";"#),
+        )
+        .unwrap();
+        crate::build::stage_drag_reads(root, &plan, &map).unwrap();
+        let data = bootstrap(&signed_root()).to_string().into_bytes();
+        let bytes = record_ios_needs(
+            root,
+            Some(data),
+            &plan,
+            root,
+            &contract::Manifest::default(),
+        )
+        .unwrap()
+        .unwrap();
+        serde_json::from_slice::<exact_delivery::DeliveryBootstrap>(&bytes)
+            .unwrap()
+            .linked_capabilities
+    };
+    let mut fixture = signed::Fixture::new();
+    fixture.envelope.plan_format = exact_plan::FORMAT_VERSION;
+    fixture.envelope.linked_capabilities = build("mail");
+    let mut update = fixture.manifest(&[("hello.plan", &plan.encode())]);
+    update.linked_capabilities = build("other");
+    let result = fixture
+        .open()
+        .stage_update(fixture.signed(1, &update).input(), signed::SCHEMA);
+    assert!(result
+        .unwrap_err()
+        .to_string()
+        .contains("ExactDragReads.json"));
+    update.linked_capabilities = build("mail");
+    check_ios_update(None, &plan, &update).unwrap();
+    fixture
+        .open()
+        .stage_update(fixture.signed(2, &update).input(), signed::SCHEMA)
+        .unwrap();
+    update.linked_capabilities.clear();
+    assert!(check_ios_update(Some(&plan), &plan, &update)
+        .unwrap_err()
+        .contains("ExactDragReads.json"));
 }
