@@ -4013,7 +4013,7 @@
       "name": "AdvisoryTitle",
       "rows": "advisory_titles",
       "standalone": "advisory",
-      "source": "UIKit builds with control hints publish aria-description on buttons (including projected tabs), pressables, links, switches, text fields and images. AppKit builds with descriptions publish title, then a NUL and aria-description. Other native builds publish title.",
+      "source": "UIKit builds with control hints publish aria-description on buttons (including projected tabs), pressables, links, switches, text fields and images. AppKit builds with descriptions publish title, then a NUL and aria-description. Android builds with descriptions publish aria-description. Other native builds publish title.",
       "feature": "native",
       "presented": true,
       "key": [
@@ -5078,9 +5078,9 @@
           "u32",
           [
             0,
-            6
+            7
           ],
-          "0 omitted, 1 dynamic, 2 small, 3 medium, 4 large, 5 capsule, 6 fixed"
+          "0 omitted, 1 dynamic, 2 small, 3 medium, 4 large, 5 capsule, 6 fixed, 7 circle"
         ],
         [
           "corner_radius",
@@ -5451,6 +5451,18 @@
       "fields": [
         ["node", "u32"],
         ["max", "f32", "The most that a person can zoom the scroller's child, at least 1."]
+      ]
+    },
+    {
+      "name": "SliderLimits",
+      "rows": "slider_limits",
+      "feature": "native",
+      "sparse_extension": true,
+      "key": ["node"],
+      "fields": [
+        ["node", "u32"],
+        ["min", "f32", "finite"],
+        ["max", "f32", "finite"]
       ]
     }
   ],
@@ -6114,8 +6126,8 @@
   "field_decorations_version_bit": 2097152,
   "access_sets_version_bit": 4194304,
   "markdown_labels_version_bit": 1048576,
-  "native_version": 342,
-  "admission_version": 343,
+  "native_version": 346,
+  "admission_version": 347,
   "field_traits": {
     "content": [
       [
@@ -6880,8 +6892,8 @@
   },
   "vector_version": 338,
   "typography_vector_version": 339,
-  "native_vector_version": 344,
-  "admission_vector_version": 345,
+  "native_vector_version": 348,
+  "admission_vector_version": 349,
   "vector_kinds": [
     {
       "name": "Svg",

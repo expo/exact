@@ -196,6 +196,7 @@ fn hybrid_verify_accepts_plain_and_asset_backed_world_apks() {
         manifest: None,
         package: "com.exact.hello".into(),
         world: None,
+        surfaces: false,
         min_sdk: 29,
         allow_cleartext: false,
     };
@@ -364,6 +365,7 @@ fn seeded_hybrid_verify_refuses_every_packaging_p9_and_release_violation() {
         manifest: None,
         package: "com.exact.hello".into(),
         world: None,
+        surfaces: false,
         min_sdk: 29,
         allow_cleartext: false,
     };
@@ -828,5 +830,8 @@ fn hybrid_entry_diagnostics() {
 
 #[path = "hybrid_verify/bundled_tests.rs"]
 mod bundled_tests;
+#[path = "hybrid_verify/rtl_tests.rs"]
+mod rtl_tests;
+
 #[path = "hybrid_verify/playback_tests.rs"]
 mod playback_tests;

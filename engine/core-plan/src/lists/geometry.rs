@@ -1,5 +1,6 @@
 //! The extent of a row and of the boxes around it, as far as the plan fixes them.
 use super::*;
+use exact_core::SmallSort;
 
 fn fixed_height(p: &Plan, id: NodesId) -> bool {
     style(p, id, StyleId::Height).is_some_and(|b| every_value(p, &b, |v| fixed(v).is_some()))
@@ -75,7 +76,7 @@ fn exact_block_heights<const COMPONENTS: bool>(p: &Plan, id: NodesId) -> Option<
             _ => {}
         }
     }
-    heights.sort_unstable();
+    heights.small_sort();
     heights.dedup();
     (!heights.is_empty()).then_some(heights)
 }

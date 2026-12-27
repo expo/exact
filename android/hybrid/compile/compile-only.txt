@@ -15,9 +15,11 @@ ChildOrderStubKt.class
 CompositionStubKt.class
 ContextPressStubKt.class
 DeliveryStubKt.class
+DescriptionStubKt.class
 DialPaintsKt.class
 DialPaintsStubKt.class
 DisclosureStubKt.class
+DisplayCornerStubKt.class
 ElementActionsStubKt.class
 EventStreamsStubKt.class
 ExactAudioHostStubKt.class
@@ -32,6 +34,8 @@ ExactPageStubKt.class
 ExactPickerHostStubKt.class
 ExactProtocolStubKt.class
 ExactWallClockStubKt.class
+ExactWorldHostKt.class
+ExactWorldHostStubKt.class
 ExitMotionStub.class
 ExitMotionStubKt.class
 FieldCommandsStubKt.class
@@ -93,6 +97,7 @@ SliderStubKt.class
 SnapChangesStubKt.class
 SoundsStubKt.class
 SpinbuttonStubKt.class
+StateWordsStubKt.class
 StatusBarStubKt.class
 SwipeRowsStubKt.class
 TapPositionsStubKt.class

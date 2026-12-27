@@ -221,6 +221,7 @@ class SceneNode(var id: Int) : ZoomNode() {
         if (CONTEXT_MENUS) clearContext()
         if (POINTER_EVENTS) clearPointer()
         if (ACCESS_SETS) forgetAccessSet()
+        if (DESCRIPTIONS) forgetDescription()
         layoutSample = null
         id = newId
         generation = 0; kind = KIND_BOX; role = 0; flags = 0; parentId = 0

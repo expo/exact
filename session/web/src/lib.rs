@@ -1,6 +1,7 @@
 //! A page and its byte-stream carrier, owned by one session (LLP 1172.025 A2a, A7).
 #![forbid(unsafe_code)]
 use exact_session::authored::{Shift, Sources};
+use exact_session::cli::web_test::Unpublished;
 use exact_session_host::selection::Candidate as SelectionCandidate;
 use exact_session_host::{
     About, Answer, Answered, Diagnostic, Host, InPlaceStyle, JournalDisposition, JournalReceipt,
@@ -133,7 +134,7 @@ impl Web {
         Self::start(app, scratch, session_id, &installed_helper()?)
     }
     fn start(app: &Path, scratch: &Path, session_id: &str, helper: &Path) -> Result<Self, String> {
-        Self::start_with(app, scratch, session_id, helper, None)
+        Self::start_with(app, scratch, session_id, helper, None).map_err(|why| why.to_string())
     }
     fn start_with(
         app: &Path,
@@ -141,7 +142,7 @@ impl Web {
         session_id: &str,
         helper: &Path,
         test: Option<Arc<AtomicBool>>,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, Unpublished> {
         check_bun()?;
         let sources = Sources::read(app, Some("web"))?;
         let source = sources
@@ -192,7 +193,7 @@ impl Web {
         let (built, settings) = design.publish_session(&publication, test.is_some());
         if built.exit_code != 0 {
             let _ = std::fs::remove_dir_all(&dir);
-            return Err(format!("Development publication: {:?}", built.findings));
+            return Err(Unpublished::Refused(built.findings));
         }
         let build = build::launched(
             format!("{session_id}/publication"),
@@ -258,7 +259,7 @@ impl Web {
                     why.push_str(&format!(". Cleanup: {error}"));
                 }
             }
-            return Err(why);
+            return Err(why.into());
         }
         Ok(host)
     }
@@ -514,7 +515,7 @@ impl Web {
     ) -> Result<(exact_static_web::Design, String), String> {
         let built = design.publish(&publication.0);
         if built.exit_code != 0 {
-            return Err(format!("Publish the replacement: {:?}", built.findings));
+            return Err(Unpublished::Refused(built.findings).to_string());
         }
         Ok((design, build::key(&built.receipt.input["inputs_sha256"])?))
     }

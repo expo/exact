@@ -230,7 +230,7 @@ fn still_clean<const DATA: bool>(
             && clean.as_ref().is_none_or(|c| c.contains(&tab.name))
             && !matches!(check(&tab.stack), TabGuardVerdict::Allow)
     });
-    Some(tabs.map(|tab| tab.name.clone()).collect())
+    Some(exact_core::small_set(tabs.map(|tab| tab.name.clone())))
 }
 
 fn route_index(routes: &routes::Routes, name: &str) -> Option<usize> {

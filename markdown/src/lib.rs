@@ -54,7 +54,9 @@ pub use block::{
 };
 pub use block_move::BlockMove;
 pub use edit::{edit, edit_ranges, Command, Edit};
-pub use pieces::{pieces, pieces_cell, pieces_mapped, pieces_with, spoken, AtomPiece, Piece, Role};
+pub use pieces::{
+    link_runs, pieces, pieces_cell, pieces_mapped, pieces_with, spoken, AtomPiece, Piece, Role,
+};
 pub use reply::{reply_runs, ReplyRun};
 pub use segment::{
     embed, plain, plain_cell, plain_range, plain_with, segments, segments_with_fences,

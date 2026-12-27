@@ -327,6 +327,9 @@ impl WindowState {
             }
             None => (),
         }
+        if frame.watch_focus {
+            native::hover::follow_focus(self.window.upcast_ref());
+        }
         self.visit.set(frame.back);
         if let Some(back) = &self.back {
             back.set_visible(frame.back.is_some());
@@ -515,7 +518,7 @@ impl WindowState {
             if ordering
                 && c.enabled
                 && !c.hidden
-                && !c.meta.negative_tab_index
+                && !c.meta.negative_tab_index()
                 && (matches!(
                     parts.get(&target.node),
                     Some(exact_core_engine::ReorderPart::Handle {
