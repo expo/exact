@@ -709,6 +709,16 @@ fn a_drag_that_something_else_under_the_finger_takes_needs_a_host() {
         inside("box width=200 height=80 position=\"relative\"", &boxes)
     };
     needs_host(&cover(""), "0 -60");
+    let covered = cover(" role=\"group\"");
+    let names_the_cover = |by: &str| {
+        let test = dragged(&covered, by);
+        let said = test["unknown"].as_str().unwrap_or_default();
+        assert!(said.contains("needs a host"), "{by}\n{test:#}");
+        said.contains("because group node ") && said.contains("at the center")
+    };
+    assert!(names_the_cover("0 -60"));
+    // This touch does not start in the center.
+    assert!(!names_the_cover("0 -60 from 10 10"));
 
     // These do not hold the finger, as in a browser.
     let strip = "  scroll width=200 height=80 overflow-x=\"auto\" overflow-y=\"hidden\":\n    row:\n      column width=400 height=50 flex-shrink=0";

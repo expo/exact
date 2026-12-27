@@ -16,6 +16,7 @@ use contract_types::Checked;
 use exact_kernel_style::StyleId;
 use std::collections::BTreeSet;
 
+mod borders;
 mod byte_bound;
 mod clock;
 mod container;
@@ -237,6 +238,7 @@ pub(crate) fn with_text_styles(
     container::flex_on_block(&root.view, &checked.file.styles, &mut out);
     width::text_px_width(&root.view, &styles, lowered, &mut out);
     svg::use_foreign_object(&root.view, &mut out);
+    borders::check(&root.view, &checked.file.styles, &mut out);
     if cx.ios_target {
         plain_field::check(root, &checked.file.styles, &mut out);
     }
