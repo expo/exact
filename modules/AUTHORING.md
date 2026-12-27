@@ -156,6 +156,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | `contacts` | iOS, macOS | `contacts.read` | `NSContactsUsageDescription` |
 | [`desktop-window`](#move-the-window-and-hold-its-shape) | macOS, Windows | None | None |
 | [`documents`](#edit-documents-in-place-on-android) | Android | `storage.documents` | None |
+| `gallery` | iOS, Android | `device.photos-add` | `NSPhotoLibraryAddUsageDescription` |
 | [`global-shortcuts`](https://exact.expo.dev/docs/platforms/windows#hear-a-shortcut-in-any-program) | Windows | `device.global-shortcuts` | None |
 | [`maps`](#draw-routes-and-areas-on-the-web) | web | None | None |
 | [`microphone`](#hear-the-microphone) | Android, web | `media.microphone` | None |
@@ -178,6 +179,15 @@ call fails or the user declines.
 - Mount `camera-preview(width="100%", height=160, unavailable=onError)`
   after `requestCamera()` returns true. The error action takes a string.
   Removing the view stops the live feed. On the web use HTTPS or localhost.
+- To save an edited copy, run `exact module install gallery`. Import
+  `use saveImage from "local/gallery"` and declare `mutation result as shape string`.
+  In the Save button’s action, write
+  `send result = saveImage(path="app:/data/edit.png")`. Pass a finished JPEG
+  or PNG up to 32 MiB under `app:/data/`. Keep the file unchanged until the
+  call returns. Each save creates a new photo with the file’s metadata.
+  The result is `"saved"` after publication, `"refused"` if the system denies
+  access or `"failed"` if the image cannot be read or written. The module
+  never asks to read the library.
 - `findContacts(query="Lin")` returns up to 50 matching `AddressEntry`
   values with an identifier, name, first phone number and first email.
   An absent phone number or address is an empty string.

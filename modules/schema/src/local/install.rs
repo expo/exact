@@ -35,6 +35,11 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
             ("android/Audio.kt".into(), include_str!("install/audio/Audio.kt").into()),
             ("web/index.mjs".into(), include_str!("install/audio/index.mjs").into()),
         ],
+        "gallery" => vec![
+            ("module.contract".into(), include_str!("install/gallery/module.contract").into()),
+            ("ios/Provider.swift".into(), include_str!("install/gallery/Provider.swift").into()),
+            ("android/Gallery.kt".into(), include_str!("install/gallery/Gallery.kt").into()),
+        ],
         "midi" => vec![
             ("module.contract".into(), include_str!("install/midi/module.contract").into()),
             ("ios/Provider.swift".into(), include_str!("install/midi/Provider.swift").into()),
@@ -171,7 +176,7 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
         ],
         _ => {
             return Err(
-                "Choose audio, camera, contacts, desktop-window, documents, global-shortcuts, group-storage, maps, microphone, midi, process, reading-text, reminders, scanner, screen-capture, speech, speech-synthesis, storage or window-capture."
+                "Choose audio, camera, contacts, desktop-window, documents, gallery, global-shortcuts, group-storage, maps, microphone, midi, process, reading-text, reminders, scanner, screen-capture, speech, speech-synthesis, storage or window-capture."
                     .into(),
             )
         }
