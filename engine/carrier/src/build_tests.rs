@@ -363,7 +363,7 @@ fn seeded_crates_that_share_only_the_root_bring_none_of_the_computers_files() {
         "/Cargo.toml",
         "/app/.cargo/config.toml",
         "/common/Cargo.toml",
-        "/home/me/.cargo/config.toml",
+        "/srv/me/.cargo/config.toml",
     ]);
     let below_root = |inputs: &Inputs| -> Vec<String> {
         assert_eq!(inputs.home(), Ok(Path::new("/")));
