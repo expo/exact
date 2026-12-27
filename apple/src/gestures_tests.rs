@@ -3,6 +3,63 @@ use super::*;
 #[path = "../../layout/api/tests/support/allocations.rs"]
 mod allocations;
 
+#[cfg(exact_native)]
+#[test]
+fn a_pan_uses_the_authored_curve_for_edits_and_release() {
+    use exact_scene::{Transform, TransitionTiming};
+    let mut s = AppleGestureSession::new();
+    s.register_dsl(5, "pan(x)").unwrap();
+    let timing = TransitionTiming {
+        duration: 0.6,
+        ..Default::default()
+    };
+    let mut row = Transform {
+        transitions: 1 | 4 | 128,
+        translate_timing: timing,
+        scale_timing: timing,
+        rotate_timing: timing,
+        ..Default::default()
+    };
+    let set = |session: &mut AppleGestureSession, row: &Transform| {
+        assert!(unsafe {
+            exact_gesture_set_transitions(core::ptr::from_mut(session).cast(), 5, row)
+        });
+    };
+    let place = |x| Value::new(x, 0.);
+    set(&mut s, &row);
+    for (prop, value) in [
+        (Property::Translate, place(120.)),
+        (Property::Scale, Value::scalar(3.)),
+        (Property::Rotate, Value::scalar(90.)),
+    ] {
+        assert!(s.observe_authored(5, prop, value, 0.));
+    }
+    let (pose, active) = s.sample_transform(5, 0.3);
+    assert!(active);
+    for (sample, expected) in pose.iter().zip([60., 0., 2., 45.]) {
+        assert!((sample - expected).abs() < 0.001, "{pose:?}");
+    }
+    for (phase, x, time) in [
+        (PointerPhase::Down, 0., 1.),
+        (PointerPhase::Move, 20., 1.02),
+        (PointerPhase::Move, 80., 1.04),
+    ] {
+        s.step_pointer(PointerSample::new(1, phase, x, 0., time), &[5])
+            .unwrap();
+    }
+    assert!(!s.observe_authored(5, Property::Translate, place(40.), 1.05));
+    assert_eq!(s.sample_transform(5, 1.1).0[0], 180.);
+    s.step_pointer(PointerSample::new(1, PointerPhase::Up, 80., 0., 1.2), &[])
+        .unwrap();
+    let x = s.sample_transform(5, 1.5).0[0];
+    assert!((x - 110.).abs() < 0.001, "{x}");
+    row.scale_timing.curve = u32::MAX;
+    set(&mut s, &row);
+    assert_eq!(s.sample_transform(5, 1.5).0[0], 40.);
+    s.observe_authored(5, Property::Translate, place(80.), 1.5);
+    assert_eq!(s.sample_transform(5, 1.5).0[0], 80.);
+}
+
 #[test]
 fn seeded_a_released_pan_returns_to_a_style_written_during_the_drag() {
     let mut s = AppleGestureSession::new();

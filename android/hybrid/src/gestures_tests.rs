@@ -1159,19 +1159,14 @@ component App:
   view:
     column:
       button "Flip" press=flip
-      Badge(label="First")
-      Badge(label="Second")
       view gesture="pan" animation="fade 1s" translate="9px 0px" transition=(still ? "none" : "translate 1s linear")
       view gesture="pan" translate="9px 0px" scale=2 rotate="90deg" transition="translate 1s linear, scale 2s linear, rotate 3s linear"
       view gesture="pan" translate="9px 0px"
-
-component Badge(label: string):
-  view:
-    text label
 "#;
     let keyframes = cfg!(exact_android_keyframes);
     for (still, first) in [("false", 8), ("true", 32 | 512)] {
         let plan = contract::compile(&source.replace("STILL", still)).unwrap();
+        assert!(plan.component_defs.is_empty());
         let viewport = Viewport {
             width: 390.,
             height: 844.,

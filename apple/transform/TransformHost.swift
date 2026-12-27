@@ -12,6 +12,10 @@ private func resizeGradient<T: UIView>(_: T, _: UInt32, with _: CALayer) -> [CAL
 @inline(__always)
 private func stopGradientEnds(_: some Sequence<CALayer>) {}
 
+@MainActor private func applyGestureTransform(_: ExactSceneTransform, in _: some UIView) -> Bool {
+  false
+}
+
 /// Session-owned model transforms.
 @MainActor
 final class TransformHost {
@@ -58,6 +62,10 @@ final class TransformHost {
 
   private func applyRow(_ row: ExactSceneTransform, on session: SessionView) {
     let id = row.node
+    if row.transitions & (1 | 4 | 128) != 0 && applyGestureTransform(row, in: session) {
+      release(id)
+      return
+    }
     var dx = CGFloat(row.tx)
     var dy = CGFloat(row.ty)
     if row.tx_pct != 0 || row.ty_pct != 0 {

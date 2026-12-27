@@ -189,9 +189,16 @@ extension ExactMacAppDelegate {
     let stay = view("stay")
     let origin = stay.frame.minX
     let place = stay.accessibilityFrame().minX
-    swipe("stay", 90, at: 20)
-    logs("R")
+    let from = point(stay, 20)
+    drag(from, 90)
+    let lifted = stay.frame.minX - origin
+    let release = ProcessInfo.processInfo.systemUptime - 0.03
+    end(from, 90)
     var pose = [Double](repeating: 0, count: 6)
+    _ = exact_gesture_sample_transform(
+      host.pointerInput.raw, UInt64(find("stay")!), release + 0.3, &pose)
+    check(abs(pose[0] - (lifted + 110) / 2) < 3, "halfway from \(lifted) to 110 at \(pose[0])")
+    logs("R")
     until("the card to stay") {
       !exact_gesture_sample_transform(
         host.pointerInput.raw, UInt64(find("stay")!), 0, &pose)

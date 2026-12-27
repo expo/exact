@@ -46,7 +46,7 @@ component App:
         box testId="flashcard" width=320 height=40 gesture="swipe(both, knee=64, cancel-press=knee)" swipeleft=note("L") swiperight=note("R"):
           button "Show answer" press=note("A") testId="show" width=320 height=40
         box width=20 height=gap
-        button testId="stay" width=200 height=40 gesture="swipe(both, knee=64, commit=110)" swipeleft=note("L") swiperight=note("R") press=open translate=`${place}px 0px`:
+        button testId="stay" width=200 height=40 gesture="swipe(both, knee=64, commit=110)" swipeleft=note("L") swiperight=note("R") press=open transition="translate 600ms linear" translate=`${place}px 0px`:
           text "Stays"
         box testId="around" width=320 height=50 gesture="swipe(both)" swiperight=note("X"):
           box testId="pan" width=100 height=30 pan=moved:
