@@ -757,10 +757,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// input or landing any async reply (`LLP 1212.000` D4, P14). Returns `true` if a
     /// sibling auth-fence was applied.
     pub fn sync_auth_fence(&mut self) -> bool {
-        self.hear_reset();
+        let _reset = self.hear_reset();
         let fenced = self.apply_sibling_fence();
         #[cfg(any(not(exact_core_product), exact_shared_settings))]
-        self.adopt_saved_settings();
+        self.adopt_saved_settings(_reset);
         fenced
     }
 
@@ -778,16 +778,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     /// Another window called `reset`. This window's kept answers are from before it.
-    fn hear_reset(&mut self) {
+    pub(crate) fn hear_reset(&mut self) -> bool {
         let app = self.window.app.as_ref();
         let resets = app.map_or(0, |app| app.resets.load(Ordering::Acquire));
-        if resets != self.window.seen_resets {
+        let heard = resets != self.window.seen_resets;
+        if heard {
             self.window.seen_resets = resets;
             self.drop_kept();
             if let Some(session) = &mut self.session {
                 session.end_kept();
             }
         }
+        heard
     }
 
     fn apply_sibling_fence(&mut self) -> bool {

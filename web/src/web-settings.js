@@ -85,6 +85,17 @@ function persistOpen(name) {
     }
   } catch { return; }
   if (!updates.length) return;
+  /*sign-out{*/
+  // After a `reset` elsewhere, one person's token must not go straight to the next (LLP 1212.000 D4).
+  const reset = routeAfNum(routeAfRead()?.g);
+  for (const update of updates) {
+    const [row, , , saved] = update;
+    if ((row.reset ?? routeBorn) >= reset) continue;
+    update[3] = row.saved = persistSnapshot(row.initial);
+    if (turn(() => write(row[0], row.initial)) !== 'Accepted') return void (row.saved = saved);
+    row.reset = reset;
+  }
+  /*}else{*//*}sign-out*/
   // persistSave runs inside the turn. Stage its comparison value and undo it on refusal.
   const result = turn(() => {
     for (const [row, value, next] of updates) {

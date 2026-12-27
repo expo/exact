@@ -90,7 +90,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// differ in one turn. An absent or invalid stored value and a refused
     /// turn leave this window's value alone. No window removes a setting, so
     /// an absent value is a save the store did not keep.
-    pub(crate) fn adopt_saved_settings(&mut self) {
+    ///
+    /// After a `reset` in another window the store can already hold the token of the next
+    /// person. Set over the last one, it would leave every `when token != ""` open, with the
+    /// last person's answers on screen. An empty value goes first and closes them.
+    pub(crate) fn adopt_saved_settings(&mut self, reset: bool) {
         let Some(shared) = &self.shared_settings else {
             return;
         };
@@ -127,7 +131,20 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return;
         }
         let shared = shared.clone();
+        // Another window can reset between the check for one and the read of the store.
+        let reset = self.hear_reset() || reset;
         *shared.adopting.lock().unwrap() = writes.iter().map(|(id, _)| *id).collect();
+        if reset {
+            let empty = writes.iter().filter_map(|&(id, _)| {
+                let value = exact_core_plan::zero(&self.plan, self.plan.slot(id).ty)?;
+                (self.plan.locale != Some(id)).then_some((id, value))
+            });
+            let settled = self.settle_root_state(empty.collect());
+            if !matches!(settled, Verdict::Accepted | Verdict::Idle) {
+                shared.adopting.lock().unwrap().clear();
+                return;
+            }
+        }
         #[cfg(any(exact_native, exact_engine_development))]
         self.start_password_turn();
         let session = self.session.as_mut().expect("open session");

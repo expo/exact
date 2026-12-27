@@ -835,6 +835,8 @@ Use `reset` when a person signs in or out. In an app without `partition account`
 
 `reset` also ends every visit. On the web, an older page that loads again after it opens as a new visit with empty fields. That includes a draft that the same person has in another tab.
 
+A tab or window that is open during the `reset` stays as it is, except for its `persist` states. They are emptied before they take new values from another tab, so a resource with `when token != ""` drops the last person's rows. If the session is in a cookie, put a [guard](sign-in.md#show-screens-only-to-signed-in-people) on the route instead.
+
 To move inside the app, use these instead. They leave the answers that `keep` stored:
 
 - `go(nav, location)` returns to a screen that is open under the current one, such as the first one. If another tab shows the screen, that tab opens. Otherwise it adds the screen on top of the open tab.
