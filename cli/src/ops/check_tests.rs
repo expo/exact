@@ -376,7 +376,7 @@ fn region_repairs_distinguish_leaf_parents_from_paragraph_runs() {
 
 /// A collection's session hears the person's languages on Linux, and on a Mac unless it signs in.
 #[test]
-fn a_translated_collection_is_refused_where_it_would_open_in_its_base_language() {
+fn a_translated_collection_is_refused_where_it_cannot_follow_the_person() {
     let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/notes");
     let app = tempfile::tempdir().unwrap();
     let write = |name: &str, text: &str| std::fs::write(app.path().join(name), text).unwrap();

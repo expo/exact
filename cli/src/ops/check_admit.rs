@@ -548,15 +548,14 @@ pub(super) fn host_finding(
     diag
 }
 
-/// The refusal of a translated app whose session never hears the person's languages, so it
-/// opens in its base language. `app` names the kind of app. A language picker still works there.
+/// The refusal of a translated app whose session never hears the person's languages. `app` names
+/// the kind of app. A language picker still works there.
 pub(super) fn untold_languages(ctx: &AdmissionContext<'_>, app: &str) -> Option<Diagnostic> {
     let plan = ctx.plan;
     if plan.locale.is_none() || plan.locales.len() < 2 || plan.chooses_locale() {
         return None;
     }
-    let base = plan.str(plan.locales[0].name);
-    let message = format!("{app} does not read the person's languages, so it always starts with strings/{base}.json. An action that calls `setLocale` works there: add a language picker, or keep one table in strings/. On Linux, an app with a collection starts in the person's language.");
+    let message = format!("{app} does not read the person's languages, so it starts in the same language for everyone. An action that calls `setLocale` works there: add a language picker, or keep one table in strings/. On Linux, an app with a collection starts in the person's language.");
     let ranges = refusal_ranges(ctx, Some("table.locales"), &BTreeSet::new());
     Some(host_finding(message, Some("strings".into()), None, ranges))
 }
