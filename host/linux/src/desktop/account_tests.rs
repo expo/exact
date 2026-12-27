@@ -112,7 +112,7 @@ fn typed(username: &str, password: &str) -> Result<Proof, AuthError> {
 /// the attempt closes its sheet.
 #[test]
 fn a_password_opens_the_account_and_its_sheet_ends_with_the_attempt() {
-    let fixture = fixture::notebook_with(fixture::NOTES, &password_manifest()).unwrap();
+    let fixture = fixture::notebook_with(fixture::NOTES, &password_manifest(), &[]).unwrap();
     let store = SharedStore::new(OAuthMemoryStore::new());
     let (channels, mut pages) = origin::tests::channels(
         Default::default(),
@@ -182,6 +182,55 @@ fn a_password_opens_the_account_and_its_sheet_ends_with_the_attempt() {
     assert_eq!(grants.map(|r| r.status).collect::<Vec<_>>(), [400, 200]);
     send(Action::End);
     worker.join().unwrap().unwrap();
+}
+
+/// Signing in opens a second engine, which takes the same languages as the page outside.
+#[test]
+fn an_account_opens_in_the_second_language() {
+    use crate::desktop::language::tests::{abroad, TABLES};
+    abroad(
+        "account::tests::an_account_opens_in_the_second_language",
+        || {
+            let greeting = "    column gap=8:\n      button t(\"greeting\", name=\"Exact\")\n";
+            let source = fixture::NOTES.replacen("    column gap=8:\n", greeting, 1);
+            let manifest = include_str!("../../../../apps/notes/release/app.json");
+            let fixture = fixture::notebook_with(&source, manifest, TABLES).unwrap();
+            let config = fixture.config;
+            let (channels, mut pages) = origin::tests::channels(
+                Default::default(),
+                #[cfg(feature = "commands")]
+                true,
+            );
+            let input = channels.input.clone();
+            let worker = std::thread::spawn(move || {
+                let font = text::Font {
+                    row: 20.,
+                    round: true,
+                    theme: None,
+                };
+                run(
+                    config,
+                    &SharedStore::new(OAuthMemoryStore::new()),
+                    Arc::new(|step, _| north(step)),
+                    font,
+                    channels,
+                    (540, 480),
+                    false,
+                    #[cfg(feature = "script")]
+                    None,
+                )
+            });
+            let outside = page(&mut pages);
+            assert!(target(&outside, "Hallo, Exact").is_some());
+            input.send(Action::Presented(outside.receipt.id)).unwrap();
+            let sign_in = Action::Press(target(&outside, "Sign in").unwrap());
+            input.send(sign_in).unwrap();
+            let inside = wait_for(&input, &mut pages, |f| target(f, "New note").is_some());
+            assert!(target(&inside, "Hallo, Exact").is_some());
+            input.send(Action::End).unwrap();
+            worker.join().unwrap().unwrap();
+        },
+    );
 }
 
 /// The sheet sends what was typed once both fields hold text, names the service that receives

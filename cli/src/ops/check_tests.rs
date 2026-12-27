@@ -373,3 +373,64 @@ fn region_repairs_distinguish_leaf_parents_from_paragraph_runs() {
     });
     assert_eq!(repairs, [(8, false), (8, false), (8, false), (9, true)]);
 }
+
+/// A collection's session hears the person's languages on Linux, and on a Mac unless it signs in.
+#[test]
+fn a_translated_collection_is_refused_where_it_would_open_in_its_base_language() {
+    let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/notes");
+    let app = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(app.path().join(name), text).unwrap();
+    std::fs::create_dir(app.path().join("strings")).unwrap();
+    let said = |host: &str| {
+        let args = ["check".to_string(), host.to_string()];
+        let findings = crate::run(&args, app.path()).findings;
+        let findings = findings.into_iter().map(|f| {
+            let file = f.range.map(|range| range.file).unwrap_or_default();
+            format!("{file}: {}", f.message)
+        });
+        findings.collect::<Vec<_>>().join("\n")
+    };
+    // Each sample with the hosts that open it, and whether they refuse the second table.
+    for (sample, hosts) in [
+        ("fixtures/local", &[("macos", false), ("linux", false)][..]),
+        (
+            "release",
+            &[("ios", true), ("macos", true), ("linux", false)],
+        ),
+    ] {
+        let read = |name: &str| std::fs::read_to_string(samples.join(sample).join(name)).unwrap();
+        let source = read("app.contract");
+        let title = |text: &str| {
+            let (before, view) = source.split_once("  view:\n    column gap=8:\n").unwrap();
+            format!("{before}{text}  view:\n    column gap=8:\n      text t(\"title\")\n{view}")
+        };
+        write("app.json", &read("app.json"));
+        write("app.contract", &title(""));
+        write("strings/en.json", r#"{"title":"Notes"}"#);
+        write("strings/de.json", r#"{"title":"Notizen"}"#);
+        for (host, refused) in hosts {
+            let findings = said(host);
+            if *refused {
+                assert!(findings.starts_with("strings/"), "{sample}: {findings}");
+                assert!(findings.contains("`setLocale` works there"), "{findings}");
+            } else {
+                assert_eq!(findings, "", "{sample} on {host}");
+            }
+        }
+        let picker = title("  action german:\n    setLocale(\"de\")\n");
+        let button = "      button \"Deutsch\" press=german\n";
+        let heading = "      text t(\"title\")\n";
+        write(
+            "app.contract",
+            &picker.replacen(heading, &format!("{heading}{button}"), 1),
+        );
+        for (host, _) in hosts {
+            assert_eq!(said(host), "", "{sample} with a picker on {host}");
+        }
+        write("app.contract", &title(""));
+        std::fs::remove_file(app.path().join("strings/de.json")).unwrap();
+        for (host, _) in hosts {
+            assert_eq!(said(host), "", "{sample} with one table on {host}");
+        }
+    }
+}
