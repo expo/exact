@@ -606,6 +606,90 @@ component App:
   }
 }, 30000);
 
+for (const dev of [false, true]) test('a cancelled call reaches its package and does not hold back the next, dev=' + dev, async () => {
+  const app = mkdtempSync(join(tmpdir(), 'exact-package-cancel-')), site = join(app, 'site');
+  let browser, page;
+  try {
+    const name = '@fixture/uploads', pkg = join(app, 'node_modules', name);
+    mkdirSync(join(pkg, 'web'), {recursive: true});
+    writeFileSync(join(pkg, 'package.json'), JSON.stringify({
+      name, version: '1.0.0', exports: {'.': './exact.json', './web': './web/exact.json'},
+    }));
+    writeFileSync(join(pkg, 'exact.json'), JSON.stringify({
+      name, version: '1.0.0', kind: 'interface', names: [
+        {send: 'upload', options: {title: 'string'}, answers: 'string', permission: 'none', substitute: {default: ''}},
+      ],
+    }));
+    writeFileSync(join(pkg, 'web/exact.json'), JSON.stringify({
+      kind: 'implementation', implements: name + '@^1.0', platform: 'web',
+      targets: ['web'], sources: {javascript: ['index.js']},
+    }));
+    writeFileSync(join(pkg, 'web/index.js'), `const uploads = window.uploads = [];
+export function implementation() {
+  return {upload: ({title}, signal) => new Promise(answer => {
+    const one = {title, aborts: 0, answer};
+    signal?.addEventListener('abort', () => { one.aborts++; });
+    uploads.push(one);
+  })};
+}`);
+    writeFileSync(join(app, 'app.json'), JSON.stringify({app: {id: 'dev.example.uploads', name: 'Uploads'}, packages: [name]}));
+    writeFileSync(join(app, 'app.ts'), 'export function label() { return "ready"; }');
+    writeFileSync(join(app, 'app.contract'), `use upload from "${name}"
+component App:
+  resource local = label() as shape string
+  mutation sent as shape string then landed
+  state log = ""
+  action landed(reply):
+    log = log + reply + ";"
+  action start(title: string):
+    send sent = upload(title=title)
+  action cancel:
+    sent = none
+  view:
+    column:
+      button "First" press=start("first")
+      button "Second" press=start("second")
+      button "Third" press=start("third")
+      button "Cancel" press=cancel
+      text \`\${local} \${pending(sent)} \${match sent { case some(s) => s, case none => "none" }} \${log}\` testId="status"
+`);
+    browser = await suiteBrowser();
+    page = await publishedPage(app, site, browser, {flags: dev ? ['--dev'] : []});
+    const press = name => page.getByRole('button', {name, exact: true}).click();
+    const shows = text => page.getByTestId('status').and(page.getByText(text, {exact: true})).waitFor();
+    const uploads = seen => page.waitForFunction(seen => JSON.stringify(window.uploads?.map(
+      ({title, aborts}) => [title, aborts])) === seen, JSON.stringify(seen));
+    const answer = index => page.evaluate(async index => {
+      const {title, answer} = window.uploads[index];
+      answer(title);
+      await new Promise(done => setTimeout(done));
+    }, index);
+
+    await shows('ready false none ');
+    await press('First');
+    await uploads([['first', 0]]);
+    await press('Cancel');
+    await shows('ready false none ');
+    await uploads([['first', 1]]);
+    await press('Second');
+    await uploads([['first', 1], ['second', 0]]);
+    // The late answer of the cancelled call changes nothing.
+    await answer(0);
+    await shows('ready true none ');
+    await press('Third');
+    await uploads([['first', 1], ['second', 1], ['third', 0]]);
+    await answer(2);
+    await shows('ready false third third;');
+    await answer(1);
+    await shows('ready false third third;');
+    await uploads([['first', 1], ['second', 1], ['third', 0]]);
+  } finally {
+    await page?.close();
+    await browser?.close();
+    rmSync(app, {recursive: true, force: true});
+  }
+}, 60000);
+
 test('development test hooks read committed values and intercept reads, pages and saves', async () => {
   const app = mkdtempSync(join(tmpdir(), 'exact-test-hooks-'));
   let browser;

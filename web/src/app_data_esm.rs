@@ -1064,14 +1064,6 @@ pub(crate) fn resource_row(plan: &Plan, row: &ResourcesRow) -> Result<String, St
     ))
 }
 
-/// Whether this is an operation of a package whose calls wait for a person.
-fn waits(plan: &Plan, name: &str) -> bool {
-    plan.module_named(name).is_some_and(|row| {
-        let extension = crate::modules::row_name(plan, row);
-        plan.facts.modules.waits(extension)
-    })
-}
-
 /// Emit the lazy ESM dispatcher for app exports and typed package operations.
 pub(crate) fn runtime(plan: &Plan) -> String {
     if !enabled(plan) {
@@ -1096,13 +1088,8 @@ pub(crate) fn runtime(plan: &Plan) -> String {
         if let Some(row) = plan.module_named(name) {
             let extension = quote(crate::modules::row_name(plan, row));
             let operation = quote(plan.str(row.declared));
-            let (takes, args) = if waits(plan, name) {
-                ("a,signal", "[a],signal")
-            } else {
-                ("...a", "a")
-            };
             providers.push(format!(
-                "[{}]:({takes})=>$modHost.call({extension},{operation},{args}).then(answer)",
+                "[{}]:(a,signal)=>$modHost.call({extension},{operation},[a],signal).then(answer)",
                 quote(name)
             ));
         }
@@ -1335,15 +1322,13 @@ pub(crate) fn wire(plan: &Plan, mut runtime: String, delivery: bool) -> Result<S
             }
         }
         let exports = &plan.facts.app_module.exports;
-        let waiting: Vec<_> = exports.iter().filter(|name| waits(plan, name)).collect();
-        if !waiting.is_empty() && runtime.contains("async function appMutationStart(") {
-            // A cancelled mutation ends the call, which closes the package's window.
+        let packages = exports.iter().any(|name| plan.module_named(name).is_some());
+        if packages && runtime.contains("async function appMutationStart(") {
+            // A cancelled mutation aborts its package call.
             runtime.patch(
                 "const call = module[appSource];",
-                &format!(
-                    "const run=module[appSource],\
-                     call={waiting:?}.includes(appSource)?options=>run(options,(entry.controller??=new AbortController()).signal):run;"
-                ),
+                "const run=module[appSource],\
+                 call=Object.hasOwn($packageCalls,appSource)?options=>run(options,(entry.controller??=new AbortController()).signal):run;",
             )?;
         }
         if crate::resource::sources::keyed(plan) {
