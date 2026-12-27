@@ -257,7 +257,7 @@ private let scaleAxes: [String: CAValueFunctionName] = [
     let resting = path == "opacity" ? Double(layer.opacity) : (scaling || axis != nil ? 1 : 0)
     // AppKit anchors the layer at its origin. Measure the centre through the
     // transform it holds: its placement, and on exit the entry it interrupted.
-    func add(_ anim: CAKeyframeAnimation) {
+    func add(_ anim: CAKeyframeAnimation, key: String) {
       anim.isAdditive = path != "opacity"
       guard path == "transform" else { return layer.add(anim, forKey: key) }
       let c = CGPoint(x: layer.bounds.width / 2, y: layer.bounds.height / 2)
@@ -330,7 +330,7 @@ private let scaleAxes: [String: CAValueFunctionName] = [
         guard value != resting else { return }
         held.values = [value, value]
       }
-      return add(held)
+      return add(held, key: key)
     }
     guard
       let frames = buildTrack(
@@ -340,7 +340,30 @@ private let scaleAxes: [String: CAValueFunctionName] = [
     let (anim, _) = makeAppleKeyframe(
       spec, path, frames.times, frames.values, frames.timings, layer, delay, exit, now: now)
     if delay == 0 { anim.beginTime = now }
-    add(anim)
+    // Core Animation fills a stepped track with the last held interval.
+    // CSS samples the endpoint, which can be on the other side of a jump.
+    if !exit && !spec.infinite && spec.fillsAfter
+      && spec.stops.contains(where: {
+        if case .steps = $0.easing ?? spec.easing { return true }
+        return false
+      })
+    {
+      // Additive transforms would compose if both tracks owned the endpoint.
+      let end = anim.beginTime + active
+      anim.repeatCount = 0
+      anim.repeatDuration = end.nextDown - anim.beginTime
+      anim.fillMode = spec.fillsBefore ? .backwards : .removed
+      anim.isRemovedOnCompletion = true
+      let value = sample(Self.finalDirectedProgress(spec), before: spec.finalBefore)
+      let fill = CAKeyframeAnimation(keyPath: path)
+      fill.beginTime = end
+      fill.values = [value, value]
+      fill.duration = 0.0001
+      fill.fillMode = .forwards
+      fill.isRemovedOnCompletion = false
+      add(fill, key: key + ".fill")
+    }
+    add(anim, key: key)
   }
 
   // Only the image outlives the view. An exiting card neither receives
