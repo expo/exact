@@ -59,9 +59,10 @@ fn refusals(plan: &exact_plan::Plan) -> Vec<String> {
         .0
         .is_empty());
     exact_core_link::admit_ios(plan, false).unwrap();
-    assert!(sites
-        .iter()
-        .all(|site| matches!(site, AdmissionSite::NodeBinding(..))));
+    assert!(sites.iter().all(|site| matches!(
+        site,
+        AdmissionSite::NodeBinding(..) | AdmissionSite::Action(_)
+    )));
     mac.into_iter().map(|refusal| refusal.message).collect()
 }
 
@@ -678,59 +679,233 @@ component App:
     assert!(links.contains("WITH_LENGTHS") || links.contains("LENGTHS_ONLY"));
 }
 
-#[test]
-fn a_picker_result_must_have_a_length_reader_before_the_box_mounts() {
-    let source = r#"routes nav:
+/// Two pickers. The first returns to a length and the second to a label.
+fn pickers(view: &str, length: &str, label: &str) -> exact_plan::Plan {
+    contract::compile(&picker_source(view, length, label)).unwrap()
+}
+
+fn picker_source(view: &str, length: &str, label: &str) -> String {
+    format!(
+        r#"routes nav:
   home "/" Home:
     picker "/picker" Picker
+    money "/money" Money
 component App:
   view:
     main:
       outlet
 component Home:
   state edge = "0px"
+  state currency = "EUR"
   action choose(value: string):
     edge = value
+  action pay(value: string):
+    currency = value
   action pick:
     nav = push(nav, path("picker"), result=choose)
+  action coin:
+    nav = push(nav, path("money"), result=pay)
   view:
     column:
       button "Pick" press=pick
-      if edge != "0px":
-        view width=`calc(10vw + ${edge})`
-component Picker:
-  action choose:
-    nav = back(nav, result="4em")
+      button "Coin" press=coin
+      text currency
+{view}component Picker:
+  action give(value: string):
+    nav = back(nav, result=value)
   view:
-    button "Choose" press=choose
-"#;
-    let plan = contract::compile(source).unwrap();
-    assert_eq!(refusals(&plan).len(), 1);
-    let plan = contract::compile(&source.replace("4em", "4px").replace("0px", "")).unwrap();
+    column:
+      button "Small" press=give("4px")
+      button "Other" press=give({length})
+component Money:
+  action take:
+    nav = back(nav, result={label})
+  view:
+    button "Take" press=take
+"#
+    )
+}
+
+const JOINED: &str = "      if edge != \"0px\":\n        view width=`calc(10vw + ${edge})`\n";
+const DIRECT: &str = "      if edge != \"0px\":\n        view width=edge\n";
+
+#[test]
+fn a_picker_result_must_have_a_length_reader_before_the_box_mounts() {
+    const UNREAD: &str = "\"calc(1em + 3vw)\"";
+    for (view, text) in [(JOINED, "\"4em\""), (DIRECT, UNREAD)] {
+        let plan = pickers(view, text, "\"USD\"");
+        assert_eq!(refusals(&plan).len(), 1, "{text}");
+        let refusal = exact_core_link::android_presenter_refusals(&plan).next();
+        let refusal = refusal.unwrap();
+        let Some(&AdmissionSite::Action(action)) = refusal.sites.first() else {
+            panic!("{}", refusal.message);
+        };
+        let source = picker_source(view, text, "\"USD\"");
+        let path = std::path::Path::new("pickers.contract");
+        let (_, map) = contract::compile_path_source_mapped(path, &source).unwrap();
+        let (_, span) = map
+            .admission_source(&plan, AdmissionSite::Action(action))
+            .unwrap();
+        let line = source.lines().nth(span.line as usize - 1).unwrap();
+        assert_eq!(line, "  action give(value: string):");
+        assert!(refusal.message.contains("1em") || refusal.message.contains("4em"));
+    }
+    let plan = pickers(JOINED, "\"calc(1vw + 8px)\"", "\"USD\"");
     assert!(refusals(&plan).is_empty());
-    assert!(exact_core_link::emit(&plan)
-        .unwrap()
-        .contains("calc(10vw + 4px)"));
+    let links = exact_core_link::emit(&plan).unwrap();
+    for text in ["calc(10vw + 4px)", "calc(10vw + calc(1vw + 8px))"] {
+        assert!(links.contains(text), "{text}");
+    }
+    // The label's picker does not return a length, and a condition can exclude a text.
+    let rest = [
+        (JOINED, "\"5px\"", UNREAD),
+        (DIRECT, "\"5px\"", UNREAD),
+        (
+            "      if edge != \"calc(1em + 3vw)\":\n        view width=edge\n",
+            UNREAD,
+            UNREAD,
+        ),
+        (
+            "      if edge.endsWith(\"px\"):\n        view width=edge\n",
+            UNREAD,
+            UNREAD,
+        ),
+        (
+            "      if edge != \"0px\" && currency == \"EUR\":\n        view width=edge\n",
+            UNREAD,
+            "\"USD\"",
+        ),
+        (
+            "      view width=(edge == \"calc(1em + 3vw)\" ? \"0px\" : \"9px\")\n",
+            UNREAD,
+            UNREAD,
+        ),
+    ];
+    for (view, length, label) in rest {
+        assert!(
+            refusals(&pickers(view, length, label)).is_empty(),
+            "{view}{length}"
+        );
+    }
 }
 
 #[test]
-fn a_copied_field_uses_only_records_written_to_its_slot() {
-    let source = r#"type Size = { edge: string }
+fn a_picker_word_does_not_refuse_an_app() {
+    for word in [
+        "",
+        "0",
+        "USD",
+        "dark",
+        "space.sm",
+        "(none)",
+        "Auto (default)",
+        "4em",
+    ] {
+        for view in [JOINED, DIRECT] {
+            let returned = format!("{word:?}");
+            if (view, word) != (JOINED, "4em") {
+                let plan = pickers(view, &returned, "\"USD\"");
+                assert!(refusals(&plan).is_empty(), "{word}: {view}");
+            }
+        }
+    }
+    let many: Vec<_> = (0..40).map(|n| format!("give(\"{n}\")")).collect();
+    let buttons = many.join("\n      button \"Next\" press=");
+    let plan = pickers(
+        JOINED,
+        &format!(
+            "\"7\")\n      button \"Next\" press={}",
+            buttons.trim_end_matches(')')
+        ),
+        "\"USD\"",
+    );
+    assert!(refusals(&plan).is_empty());
+}
+
+fn sizes(rows: &str, actions: &str, view: &str) -> exact_plan::Plan {
+    contract::compile(&format!(
+        r#"type Size = {{ edge: string, note: string }}
 component App:
-  state box = Size(edge="12px")
-  state other = Size(edge="0px")
-  state width = "0px"
+  state wide = false
+  state box = Size(edge="12px", note="")
+  state other = Size(edge="calc(10vw + 1px)", note="")
+{rows}  state width = "0px"
   action copy:
-    width = box.edge
-    other = Size(edge="calc(1em + 3vw)")
-    box = Size(edge="calc(10vw + 2px)")
-  view:
+{actions}  view:
     column width=width:
       button "Copy" press=copy
-"#;
-    let plan = contract::compile(source).unwrap();
+{view}"#
+    ))
+    .unwrap()
+}
+
+#[test]
+fn a_copied_field_reads_the_record_that_its_slot_holds() {
+    const NEXT: &str = "    let was = wide\n    let next = Size(edge=\"calc(10vw + 2px)\", note=\"\")\n    let unused = Size(edge=\"calc(10vw + 9px)\", note=\"\")\n    width = box.edge\n    wide = unused.note == \"\"\n";
+    // The record passes through a local, a branch, an update and another slot.
+    for (store, texts) in [
+        ("    box = next\n", &["calc(10vw + 2px)"][..]),
+        (
+            "    let made = was ? next : other\n    box = made\n",
+            &["calc(10vw + 2px)", "calc(10vw + 1px)"],
+        ),
+        ("    box = other\n", &["calc(10vw + 1px)"]),
+        (
+            "    box = next with { note: \"b\" }\n",
+            &["calc(10vw + 2px)"],
+        ),
+    ] {
+        let plan = sizes("", &format!("{NEXT}{store}"), "");
+        assert!(refusals(&plan).is_empty());
+        let links = exact_core_link::emit(&plan).unwrap();
+        for text in ["calc(10vw + 1px)", "calc(10vw + 2px)", "calc(10vw + 9px)"] {
+            assert_eq!(links.contains(text), texts.contains(&text), "{store}{text}");
+        }
+    }
+}
+
+#[test]
+fn a_record_that_cannot_be_followed_links_each_length_of_its_type() {
+    let rows = "  state boxes = [Size(edge=\"calc(10vw + 3px)\", note=\"a\"), Size(edge=\"calc(1em + 3vw)\", note=\"b\")]\n";
+    let view = "      for row in boxes key=row.note:\n        view height=row.edge\n";
+    let copy = "    let found = boxes.at(0) ?? box\n    width = found.edge\n";
+    let plan = sizes(rows, copy, view);
     assert!(refusals(&plan).is_empty());
-    assert!(exact_core_link::emit(&plan)
-        .unwrap()
-        .contains("calc(10vw + 2px)"));
+    let links = exact_core_link::emit(&plan).unwrap();
+    assert!(links.contains("calc(10vw + 3px)"));
+}
+
+#[test]
+fn only_a_field_or_an_entry_that_is_applied_at_once_is_refused() {
+    const UNREAD: &str = "calc(1em + 3vw)";
+    let state = format!("  state first = Size(edge={UNREAD:?}, note=\"\")\n  state index = 0\n  state entries: string[2] = [\"4px\", {UNREAD:?}]\n");
+    let copy = "    width = first.edge\n";
+    let plan = sizes(&state, copy, "      view height=first.edge\n");
+    assert_eq!(refusals(&plan).len(), 1);
+    for (copy, view) in [
+        (
+            copy,
+            "      if first.note != \"\":\n        view height=first.edge\n",
+        ),
+        (copy, "      view height=(wide ? first.edge : \"4px\")\n"),
+        (
+            "    width = entries.at(index) ?? \"0px\"\n",
+            "      view height=(entries.at(index) ?? \"0px\")\n",
+        ),
+        (
+            "    width = \"1px\"\n    box = Size(edge=\"calc(1em + 3vw)\", note=\"\")\n",
+            "      view height=box.edge\n",
+        ),
+        (
+            "    let next = Size(edge=\"calc(1em + 3vw)\", note=\"\")\n    width = next.edge\n",
+            "      view height=`${entries.at(index) ?? \"\"}${box.note}`\n",
+        ),
+    ] {
+        assert!(
+            refusals(&sizes(&state, copy, view)).is_empty(),
+            "{copy}{view}"
+        );
+    } // The text around it already needs a reader.
+    let joined = "      view height=`calc(10vw + ${entries.at(index) ?? \"0px\"})`\n";
+    assert_eq!(refusals(&sizes(&state, copy, joined)).len(), 1);
 }

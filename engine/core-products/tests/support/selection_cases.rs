@@ -9,12 +9,15 @@ pub const UIKIT: &[(&str, &str, &str, &str)] = &[
         r#"type Box = { edge: string }
 component App:
   state box = Box(edge="calc(10vw + 1px)")
-  state entries: string[2] = ["calc(10vw + 3px)", "calc(10vw + 4px)"]
+  state entries: string[3] = ["calc(10vw + 3px)", "calc(10vw + 4px)", "calc(1em + 3vw)"]
   state index = 0
   state inset = "0px"
   action record:
-    inset = box.edge
-    box = Box(edge="calc(10vw + 2px)")
+    let next = Box(edge="calc(10vw + 2px)")
+    let current = box
+    inset = current.edge
+    index = 0
+    box = next
   action list:
     inset = entries.at(index) ?? "0px"
     index = index + 1

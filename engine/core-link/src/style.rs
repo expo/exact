@@ -1347,6 +1347,9 @@ mod lengths;
 pub use lengths::{loaded_input, record_texts};
 #[path = "open_lengths.rs"]
 mod open_lengths;
+#[cfg(exact_route_results)]
+#[path = "returned_lengths.rs"]
+mod returned_lengths;
 pub(super) use open_lengths::{lowers, moves_by_percent, open_lengths, Missing, Term};
 
 #[path = "open_colours.rs"]

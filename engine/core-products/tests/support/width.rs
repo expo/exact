@@ -403,19 +403,19 @@ fn a_sum_of_two_live_numbers_follows_both() {
     assert_eq!(trace(product, &presses, &ids, width), expected);
 }
 
-fn copied_length(mut engine: impl Engine, steps: &[(&[&str], f32)]) {
+fn copied_length(engine: &mut impl Engine, steps: &[(&[&str], f32)]) {
     engine.open("/").unwrap();
     let mut scene = Snapshot::default();
-    drain_scene(&mut engine, &mut scene);
+    drain_scene(engine, &mut scene);
     for &(presses, x) in steps {
         for id in presses {
-            let node = find(&mut engine, id);
+            let node = find(engine, id);
             assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
             assert_eq!(engine.run(), Verdict::Accepted, "{id}");
-            drain_scene(&mut engine, &mut scene);
+            drain_scene(engine, &mut scene);
         }
         let mut bounds = |id: &str| {
-            let b = scene.item(find(&mut engine, id)).unwrap().node;
+            let b = scene.item(find(engine, id)).unwrap().node;
             [b.x, b.y, b.width, b.height]
         };
         let literal = bounds(&format!("literal-{x}"));
@@ -424,30 +424,40 @@ fn copied_length(mut engine: impl Engine, steps: &[(&[&str], f32)]) {
     }
 }
 
-fn data_insets() -> impl Engine {
-    const L: Links = include!(concat!(env!("OUT_DIR"), "/copied-insets.with.rs"));
+const DATA: Links = include!(concat!(env!("OUT_DIR"), "/copied-insets.with.rs"));
+
+fn data_insets(
+) -> CoreEngine<{ DATA.data.is_some() }, { edits(&DATA) }, { routes(&DATA) }, { DATA.selection() }>
+{
     let plan = Plan::decode(include_bytes!(concat!(
         env!("OUT_DIR"),
         "/copied-insets.plan"
     )))
     .unwrap();
-    CoreEngine::<{ L.data.is_some() }, { edits(&L) }, { routes(&L) }, { L.selection() }>::product(
-        &plan,
-        7,
-        measured(),
-        L,
-    )
-    .unwrap()
+    CoreEngine::product(&plan, 7, measured(), DATA).unwrap()
 }
 
 #[test]
 fn copied_length_from_record() {
-    copied_length(data_insets(), &[(&["record"], 40.), (&["record"], 41.)]);
+    copied_length(
+        &mut data_insets(),
+        &[(&["record"], 40.), (&["record"], 41.)],
+    );
 }
 
 #[test]
 fn copied_length_from_list() {
-    copied_length(data_insets(), &[(&["list"], 42.), (&["list"], 43.)]);
+    let mut engine = data_insets();
+    copied_length(&mut engine, &[(&["list"], 42.), (&["list"], 43.)]);
+    // The build cannot tell that the action reaches the entry without a reader.
+    let node = find(&mut engine, "list");
+    assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::CommitRefused);
+    let error = engine.turn_error(Verdict::CommitRefused);
+    assert!(
+        error.contains("`left`") && error.contains("testId \"box\""),
+        "{error}"
+    );
 }
 
 #[test]
@@ -458,7 +468,7 @@ fn copied_length_from_picker() {
         "/picker-inset.plan"
     )))
     .unwrap();
-    let product = CoreEngine::<
+    let mut product = CoreEngine::<
         { L.data.is_some() },
         { edits(&L) },
         { routes(&L) },
@@ -466,7 +476,7 @@ fn copied_length_from_picker() {
     >::product(&plan, 7, measured(), L)
     .unwrap();
     copied_length(
-        product,
+        &mut product,
         &[(&["pick", "first"], 44.), (&["pick", "second"], 45.)],
     );
 }

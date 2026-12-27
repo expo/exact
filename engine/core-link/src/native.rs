@@ -838,6 +838,7 @@ pub fn length_refusals(p: &Plan, links: super::Links) -> impl Iterator<Item = Pr
     let mut readers = BTreeMap::<_, Vec<_>>::new();
     let mut pending = Vec::new();
     let mut unread = BTreeMap::new();
+    let mut returned = BTreeMap::new();
     for (index, b) in p.bindings.iter().enumerate() {
         let Some(id) = b.style_id().filter(|&id| is_length(id)) else {
             continue;
@@ -881,6 +882,10 @@ pub fn length_refusals(p: &Plan, links: super::Links) -> impl Iterator<Item = Pr
             for term in lengths.terms {
                 let (head, tails) = term.pieces.split_first().expect("a text before the number");
                 words.push((key, head.clone(), tails.join("0")));
+            }
+            if !by_platform {
+                let texts = lengths.returned.into_iter();
+                returned.extend(texts.map(|(text, action)| ((action, id.name()), text)));
             }
             if !by_platform && !lengths.unread.is_empty() {
                 pending.push((key, b, lengths.unread));
@@ -961,6 +966,17 @@ pub fn length_refusals(p: &Plan, links: super::Links) -> impl Iterator<Item = Pr
                 sites: [AdmissionSite::NodeBinding(exact_plan::NodesId(index), id)].into(),
             });
         }
+    }
+    for ((action, property), text) in returned {
+        let name = property.replace('_', "-");
+        refused.push(PresenterRefusal {
+            key: format!("style.{name}"),
+            message: format!(
+                "The product cannot read `{text}` for {name}, which this action gives to the screen that opened it."
+            ),
+            repair: "Return a length without `em`, such as `24px` or `calc(10vw + 4px)`.".into(),
+            sites: [AdmissionSite::Action(action)].into(),
+        });
     }
     refused.into_iter()
 }
