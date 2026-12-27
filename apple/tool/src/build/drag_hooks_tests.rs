@@ -14,6 +14,9 @@ fn check_drag_hooks(plan: &exact_plan::Plan, drag: bool, drop: bool) {
     if drop {
         assert!(hooks.direct_input() && hooks.needs_native_hints(plan));
     }
+    if hooks.file_drops {
+        assert!(hooks.needs_shown_input(false));
+    }
     hooks.emit(&mut links);
     assert_eq!(links.contains("UIDragInteractionDelegate"), drag);
     assert_eq!(links.contains("UIDropInteractionDelegate"), drop);
