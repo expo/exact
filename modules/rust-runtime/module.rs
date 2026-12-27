@@ -84,9 +84,13 @@ impl<'a> Context<'a> {
         &self,
         work: impl FnOnce(&dyn Fn() -> bool) -> Result<T, String> + Send + 'static,
     ) -> Result<T, String> {
+        #[cfg(exact_streams)]
+        if self.output.is_some() {
+            return Err("this call has no later answer to give".into());
+        }
         match self.program {
             Some(program) => later::answer(program.reply()?, work),
-            None => work(&|| self.cancelled()),
+            None => later::guarded(|| work(&|| self.cancelled())),
         }
     }
 }

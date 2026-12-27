@@ -67,13 +67,22 @@ impl Service for Provider {
                 let started = STARTED.lock().unwrap().take().unwrap();
                 started.send(()).unwrap();
                 self.started = Some(started);
-                while !context.cancelled() {
-                    std::thread::yield_now();
-                }
-                Err("stopped".into())
+                context.later(|cancelled| {
+                    while !cancelled() {
+                        std::thread::yield_now();
+                    }
+                    Err("stopped".into())
+                })
             }
             "list" => Ok(vec![Some(self.calls.to_string()), None].into()),
             "infinite" => Ok(f64::INFINITY.into()),
+            "later" => {
+                let caller = std::thread::current().id();
+                context.later(move |cancelled| {
+                    Ok((!cancelled() && std::thread::current().id() == caller).into())
+                })
+            }
+            "later panic" => context.later(|_| panic!("a call's bug")),
             "panic" => panic!("a provider's bug"),
             other => Err(format!("no {other}")),
         }
@@ -147,11 +156,17 @@ fn cancelled_calls_stop_and_a_dropped_worker_finishes_the_rest() {
 }
 
 #[test]
-fn a_panic_fails_its_call_and_every_later_one() {
+fn only_a_panic_outside_later_retires_the_provider() {
     let worker = Worker::open::<Provider>(PathBuf::new());
-    let panicked = send(&worker, 1, "panic", "{}").recv().unwrap();
+    let failed = send(&worker, 1, "later panic", "{}").recv().unwrap();
+    assert_eq!(failed, (worker::REFUSED, "provider panicked".into()));
+    assert_eq!(
+        send(&worker, 2, "later", "{}").recv().unwrap(),
+        (worker::ANSWERED, "true".into())
+    );
+    let panicked = send(&worker, 3, "panic", "{}").recv().unwrap();
     assert_eq!(panicked, (worker::REFUSED, "provider panicked".into()));
-    let later = send(&worker, 2, "count", "{}").recv().unwrap();
+    let later = send(&worker, 4, "count", "{}").recv().unwrap();
     assert_eq!(later, (worker::REFUSED, "provider retired".into()));
 }
 
