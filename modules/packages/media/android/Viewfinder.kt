@@ -87,28 +87,27 @@ private class Finder(
     override fun setProps(props: Map<String, String>) {
         active = props["active"] != "false"
         if (!active) denied = false
+        val previous = facing
         facing = props["facing"] ?: "environment"
         val src = props["src"].orEmpty()
-        if (src.isNotEmpty()) {
-            val image = photo?.takeIf { it.first == src }
-            if (image == null) {
-                active = false
-                sync()
-                return refuse("expired")
-            }
+        val image = photo?.takeIf { it.first == src }
+        val expired = src.isNotEmpty() && image == null
+        if (image != null) {
             still.setImageBitmap(image.second)
             if (still.parent == null) view.addView(still)
-        } else if (still.parent != null) {
+        } else if (still.parent != null || expired) {
             view.removeView(still)
             still.setImageBitmap(null)
             photo = null
         }
-        sync()
+        if (expired) active = false
+        sync(previous != facing)
+        if (expired) refuse("expired")
     }
 
     private fun allowed() = activity.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
 
-    private fun sync() {
+    private fun sync(switched: Boolean = false) {
         val wanted = active && shown && !stopped && still.parent == null
         if (wanted && live?.facing == facing) return
         live?.let {
@@ -121,7 +120,9 @@ private class Finder(
         if (shutter.active != null) return refuse("busy")
         shutter.active = this
         if (!allowed()) {
-            if (!denied && view.hasWindowFocus()) {
+            if (denied) {
+                if (switched) refuse("denied")
+            } else if (view.hasWindowFocus()) {
                 asking = true
                 activity.requestPermissions(arrayOf(Manifest.permission.CAMERA), 0)
             }
@@ -267,7 +268,8 @@ private class Preview(
 
     override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, w: Int, h: Int) = place()
     override fun onSurfaceTextureUpdated(texture: SurfaceTexture) {
-        if (rotation != display.rotation * 90) place()
+        val turn = (display?.rotation ?: return) * 90
+        if (rotation != turn) place()
         ready = target != null
     }
 
@@ -283,7 +285,8 @@ private class Preview(
 
     private fun place() {
         val picture = size ?: return
-        rotation = display.rotation * 90
+        if (width <= 0 || height <= 0) return
+        rotation = (display?.rotation ?: return) * 90
         val x = width / 2f
         val y = height / 2f
         val (w, h) = if (rotation % 180 == 0) picture.width to picture.height else picture.height to picture.width

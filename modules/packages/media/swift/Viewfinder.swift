@@ -22,6 +22,7 @@ final class PhotoProvider: PhotoBase {
 }
 
 private final class Picture: UIImageView {
+  private var geometry: NSKeyValueObservation?
   var moved: (() -> Void)?
   var preview: AVCaptureVideoPreviewLayer? {
     didSet {
@@ -36,14 +37,22 @@ private final class Picture: UIImageView {
 
   override func didMoveToWindow() {
     super.didMoveToWindow()
+    // A half turn changes the interface orientation without laying out the view.
+    geometry = window?.windowScene?.observe(\.effectiveGeometry) { [weak self] _, _ in
+      MainActor.assumeIsolated { self?.orient() }
+    }
     moved?()
   }
 
   override func layoutSubviews() {
     super.layoutSubviews()
     preview?.frame = bounds
+    orient()
+  }
+
+  private func orient() {
     guard let connection = preview?.connection else { return }
-    switch window?.windowScene?.interfaceOrientation {
+    switch window?.windowScene?.effectiveGeometry.interfaceOrientation {
     case .landscapeLeft: connection.videoOrientation = .landscapeLeft
     case .landscapeRight: connection.videoOrientation = .landscapeRight
     case .portraitUpsideDown: connection.videoOrientation = .portraitUpsideDown
@@ -55,7 +64,7 @@ private final class Picture: UIImageView {
 private final class Finder: ExactMedia_Viewfinder {
   private weak var owner: PhotoProvider?
   private let picture = Picture()
-  private let queue = DispatchQueue(label: "exact.viewfinder")
+  private let frames = FrameQueue()
   private var run: Lens?
   private var active = false
   private var front = false
@@ -81,6 +90,8 @@ private final class Finder: ExactMedia_Viewfinder {
     front = props.facing == .user
     if let src = props.src, !src.isEmpty {
       guard let photo, photo.id == src else {
+        picture.image = nil
+        self.photo = nil
         active = false
         sync()
         return try emitUnavailable("expired")
@@ -111,18 +122,18 @@ private final class Finder: ExactMedia_Viewfinder {
     run?.stop()
     run = nil
     guard wanted else { return }
-    let lens = Lens(front: front, queue: queue)
+    let lens = Lens(front: front, frames: frames)
     run = lens
     guard owner?.active == nil else { return refuse("busy") }
     owner?.active = self
-    Task { [weak self] in
+    Task { [weak self, lens] in
       let allowed = await AVCaptureDevice.requestAccess(for: .video)
       guard let self, run === lens else { return }
       denied = !allowed
       guard allowed else { return refuse("denied") }
-      picture.preview = AVCaptureVideoPreviewLayer(session: lens.session)
-      lens.start { [weak self, lens] reason in
-        guard let self, run === lens else { return }
+      picture.preview = lens.preview
+      lens.start { [weak self, weak lens] reason in
+        guard let self, let lens, run === lens, picture.preview != nil else { return }
         if let reason { return refuse(reason) }
         picture.setNeedsLayout()
       }
@@ -143,7 +154,8 @@ private final class Finder: ExactMedia_Viewfinder {
     let orientation = preview.videoOrientation
     let mirrored = preview.isVideoMirrored
     guard let image = await run.still(), self.run === run,
-      preview.videoOrientation == orientation, !Task.isCancelled
+      picture.preview?.connection === preview, preview.videoOrientation == orientation,
+      !Task.isCancelled
     else { throw unavailable }
     // Video data output delivers landscape-right pixels. Match the preview, including its mirror.
     let turn: UIImage.Orientation
@@ -159,18 +171,29 @@ private final class Finder: ExactMedia_Viewfinder {
   }
 }
 
+/// The camera queue creates the renderer on the first shot and reuses it across retakes.
+private final class FrameQueue: @unchecked Sendable {
+  let queue = DispatchQueue(label: "exact.viewfinder")
+  lazy var context = CIContext()
+}
+
 /// Each run owns its output and last frame on the camera queue. A switch retires both together.
 private final class Lens: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate,
   @unchecked Sendable
 {
   let front: Bool
-  let session = AVCaptureSession()
-  private let queue: DispatchQueue
+  private let session = AVCaptureSession()
+  // Releasing the layer reconfigures the session. Keep it until the camera queue has stopped.
+  @MainActor private(set) lazy var preview: AVCaptureVideoPreviewLayer? =
+    AVCaptureVideoPreviewLayer(session: session)
+  private let frames: FrameQueue
+  private var queue: DispatchQueue { frames.queue }
+  private var failure: NSObjectProtocol?
   private var latest: CVPixelBuffer?
 
-  init(front: Bool, queue: DispatchQueue) {
+  init(front: Bool, frames: FrameQueue) {
     self.front = front
-    self.queue = queue
+    self.frames = frames
   }
 
   func start(_ report: @escaping @MainActor @Sendable (String?) -> Void) {
@@ -195,6 +218,11 @@ private final class Lens: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
       }
       output.alwaysDiscardsLateVideoFrames = true
       output.setSampleBufferDelegate(self, queue: queue)
+      failure = NotificationCenter.default.addObserver(
+        forName: .AVCaptureSessionRuntimeError, object: session, queue: nil
+      ) { _ in
+        DispatchQueue.main.async { report("failed") }
+      }
       session.startRunning()
       let ready = session.isRunning
       DispatchQueue.main.async { report(ready ? nil : "failed") }
@@ -215,15 +243,20 @@ private final class Lens: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
           return reply.resume(returning: nil)
         }
         let image = CIImage(cvPixelBuffer: latest)
-        reply.resume(returning: CIContext().createCGImage(image, from: image.extent))
+        reply.resume(returning: frames.context.createCGImage(image, from: image.extent))
       }
     }
   }
 
   func stop() {
     queue.async { [self] in
-      session.stopRunning()
+      if let failure {
+        NotificationCenter.default.removeObserver(failure)
+        self.failure = nil
+      }
+      if session.isRunning || session.isInterrupted { session.stopRunning() }
       latest = nil
+      DispatchQueue.main.async { self.preview = nil }
     }
   }
 }
