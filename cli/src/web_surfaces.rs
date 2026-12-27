@@ -19,10 +19,10 @@ pub fn compile(
         // Cargo lists the sources of a build that passed. The app's own folder is watched anyway.
         Err(why) => SurfaceModule {
             files: Err(why.to_string()),
-            sources: build::surface_crates(&root, app, rows)
+            sources: build::surface_repairs(&root, app, rows)
                 .iter()
-                .filter(|dir| !dir.starts_with(app))
-                .flat_map(|dir| exact_engine_carrier::contents(dir))
+                .filter(|path| !path.starts_with(app))
+                .flat_map(|path| exact_engine_carrier::contents(path))
                 .collect(),
         },
     }

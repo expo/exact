@@ -700,9 +700,23 @@ pub(crate) fn stage_or_check(
             prompts.push_str(&prompt(id, location::POSITION, &permission));
             (schema, location::KOTLIN_PACKAGE.into(), vec![permission])
         } else if local::provider_interface(id) == passkeys::PACKAGE_ID {
-            write(dir, "Passkeys.kt", passkeys::ANDROID_SOURCE)?;
+            let (mut schema, _) = granted(plan, id, &root)?;
+            let slices: Vec<_> = schema.slices.iter().map(|s| s.name.as_str()).collect();
+            let types = exact_module_schema::codegen::reachable_types(&schema, &slices);
+            let shapes = types.shapes.into_iter().cloned().collect();
+            schema.enums = types.enums.into_iter().cloned().collect();
+            schema.shapes = shapes;
+            write(dir, "Request.kt", passkeys::ANDROID_REQUEST)?;
             sources += 1;
-            let (schema, _) = granted(plan, id, &root)?;
+            for slice in &schema.slices {
+                let (name, source) = match slice.name.as_str() {
+                    passkeys::CORE => ("Passkeys.kt", passkeys::ANDROID_SOURCE),
+                    passkeys::CAPABILITIES => ("Capabilities.kt", passkeys::ANDROID_CAPABILITIES),
+                    other => return Err(format!("Unknown passkey slice {other}")),
+                };
+                write(dir, name, source)?;
+                sources += 1;
+            }
             (schema, passkeys::KOTLIN_PACKAGE.into(), Vec::new())
         } else if id == local::SCANNER_PROVIDER {
             // The view and the calls are two extensions of the package.

@@ -460,6 +460,15 @@ fn stamp(
     let dir = (|| -> std::io::Result<_> {
         fs::create_dir_all(output)?;
         let dir = tempfile::Builder::new().prefix("app-").tempdir_in(output)?;
+        let mut drawn;
+        let app = if let Some(surfaces) = surfaces {
+            drawn = app.clone();
+            let sources = surfaces.build(root, dir.path(), &mut drawn);
+            read.extend(sources.map_err(std::io::Error::other)?);
+            &drawn
+        } else {
+            app
+        };
         let Some(host) = host else {
             if drawing {
                 let signed = updates
@@ -498,12 +507,6 @@ fn stamp(
             fs::copy(worker, &sibling)?;
             bound = app.clone();
             api::live::seal(&mut bound, plan, &sibling).map_err(std::io::Error::other)?;
-            &bound
-        } else if let Some(surfaces) = surfaces {
-            bound = app.clone();
-            read = surfaces
-                .build(root, dir.path(), &mut bound)
-                .map_err(std::io::Error::other)?;
             &bound
         } else {
             app

@@ -1,6 +1,11 @@
 //! The C interface of an app's `surface.so`, as `game/surface/linux/src/ffi.rs` defines it.
 use super::thread::Inbox;
-use std::{ffi::c_void, path::Path, ptr, sync::Arc};
+use std::{
+    ffi::{c_char, c_int, c_void, CStr, CString},
+    path::Path,
+    ptr,
+    sync::Arc,
+};
 
 type Handle = *mut c_void;
 
@@ -11,34 +16,57 @@ struct Host {
     release: extern "C" fn(*mut c_void),
 }
 
+// The C library of the system has these, so an app that links its own modules needs no crate more.
+unsafe extern "C" {
+    fn dlopen(file: *const c_char, flags: c_int) -> *mut c_void;
+    fn dlsym(library: *mut c_void, name: *const c_char) -> *mut c_void;
+    fn dlerror() -> *const c_char;
+}
+const RTLD_NOW: c_int = 2;
+
+/// What `dlopen` or `dlsym` found, or why it found nothing.
+fn found(address: *mut c_void) -> Result<*mut c_void, String> {
+    if !address.is_null() {
+        return Ok(address);
+    }
+    // SAFETY: The text stays until this thread's next call of these functions.
+    let reason = unsafe { dlerror().as_ref().map(|text| CStr::from_ptr(text)) };
+    Err(reason.map_or("the system gave no reason".into(), |text| {
+        text.to_string_lossy().into_owned()
+    }))
+}
+
 macro_rules! library {
     ($($name:ident = $symbol:literal($($arg:ty),*) $(-> $ret:ty)?;)*) => {
         struct Library {
             $($name: unsafe extern "C" fn($($arg),*) $(-> $ret)?,)*
         }
         impl Library {
-            fn open(file: &Path) -> Result<Self, libloading::Error> {
+            /// The library stays loaded, as a thread that the app started can still run its code.
+            fn open(file: &Path) -> Result<Self, String> {
+                let path = CString::new(file.as_os_str().as_encoded_bytes()).map_err(|e| e.to_string())?;
                 // SAFETY: The digest in the package says that the app's own build wrote this
                 // file, which exports these functions with these types.
                 unsafe {
-                    let library = libloading::Library::new(file)?;
-                    let read = Self { $($name: *library.get($symbol)?,)* };
-                    // A thread that the app started can still run its code.
-                    std::mem::forget(library);
-                    Ok(read)
+                    let library = found(dlopen(path.as_ptr(), RTLD_NOW))?;
+                    Ok(Self {
+                        $($name: std::mem::transmute::<*mut c_void, unsafe extern "C" fn($($arg),*) $(-> $ret)?>(
+                            found(dlsym(library, $symbol.as_ptr()))?,
+                        ),)*
+                    })
                 }
             }
         }
     };
 }
 library! {
-    open = b"exact_linux_surface_open_v1\0"(*const u8, usize, Host) -> Handle;
-    pass = b"exact_linux_surface_pass_v1\0"(Handle, u64, u8, *const u8, usize);
-    point = b"exact_linux_surface_point_v1\0"(Handle, u64, u8, u8, u8, u8, u8, f32, f32, f32, f32);
-    state = b"exact_linux_surface_state_v1\0"(Handle, u64, u8);
-    frame = b"exact_linux_surface_frame_v1\0"(Handle, u32, u32, f32, u64, u64, *mut *const u8) -> u64;
-    take = b"exact_linux_surface_take_v1\0"(Handle, u8, *mut *const u8, *mut usize) -> bool;
-    close = b"exact_linux_surface_close_v1\0"(Handle);
+    open = c"exact_linux_surface_open_v1"(*const u8, usize, Host) -> Handle;
+    pass = c"exact_linux_surface_pass_v1"(Handle, u64, u8, *const u8, usize);
+    point = c"exact_linux_surface_point_v1"(Handle, u64, u8, u8, u8, u8, u8, f32, f32, f32, f32);
+    state = c"exact_linux_surface_state_v1"(Handle, u64, u8);
+    frame = c"exact_linux_surface_frame_v1"(Handle, u32, u32, f32, u64, u64, *mut *const u8) -> u64;
+    take = c"exact_linux_surface_take_v1"(Handle, u8, *mut *const u8, *mut usize) -> bool;
+    close = c"exact_linux_surface_close_v1"(Handle);
 }
 
 /// What the library passes on, each with its number there.
@@ -95,7 +123,7 @@ pub(super) struct Session {
 // the thread that opened it. The library reads what a call lends only during that call.
 impl Session {
     pub fn open(file: &Path, name: &str, inbox: Arc<Inbox>) -> Result<Self, String> {
-        let library = Library::open(file).map_err(|e| e.to_string())?;
+        let library = Library::open(file)?;
         let host = Host {
             context: Arc::into_raw(inbox).cast_mut().cast(),
             signal,

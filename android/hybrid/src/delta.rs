@@ -242,23 +242,11 @@ impl Session {
             }
             // Only re-encode scrollables whose descendants changed, after removals, or when quiet
             // intervals shifted; avoids walking unchanged subtrees on unrelated single-node edits.
-            let mut touched_scrolls: BTreeSet<u32> = BTreeSet::new();
-            if removed.is_empty() {
-                for n in &rev.nodes {
-                    let mut cur = n.node;
-                    for _ in 0..MAX_SCENE_DEPTH {
-                        if let Some(item) = snapshot.item(cur) {
-                            if item.node.flags & flag::SCROLLS != 0 {
-                                touched_scrolls.insert(cur);
-                            }
-                        }
-                        match snapshot.parent(cur) {
-                            Some(parent) if parent != 0 => cur = parent,
-                            _ => break,
-                        }
-                    }
-                }
-            }
+            let mut touched_scrolls = if removed.is_empty() {
+                extent::scrolls_around(snapshot, rev)
+            } else {
+                BTreeSet::new()
+            };
             #[cfg(any(
                 exact_keyboard_dismissal,
                 exact_scroll_drags,
