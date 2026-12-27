@@ -183,7 +183,7 @@ pub(super) fn record_flex_child_obs(
         // that of a container than the base size. `U::MAX` stands for the item's own maximum,
         // which is then its target.
         let fits = (it.tried.get())
-            .or(it.is_container().then_some(it.base))
+            .or((it.is_container() && it.min_content_main <= it.base).then_some(it.base))
             .filter(|_| !it.obs_content_main() && !it.has_ratio());
         debug_assert!(fits.is_none() || it.basis_definite());
         // Where the item's own size or maximum is no more than that, its content can be over it.
