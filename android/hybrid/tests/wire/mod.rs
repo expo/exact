@@ -83,6 +83,8 @@ pub struct Node {
     pub backdrop: f32,
     pub solid: u32,
     pub radii: [f32; 4],
+    /// The vertical radii, where a corner is not a circle.
+    pub radii_y: Option<[f32; 4]>,
     pub border_widths: [f32; 4],
     pub border_colors: [u32; 4],
     pub text_color: u32,
@@ -399,6 +401,9 @@ impl Mirror {
                 node.border_widths = std::array::from_fn(|_| r.f32());
                 node.border_colors = [r.u32(), r.u32(), r.u32(), r.u32()];
                 node.radii = std::array::from_fn(|_| r.f32());
+                node.radii_y =
+                    (node.radii[0].is_sign_negative()).then(|| std::array::from_fn(|_| r.f32()));
+                node.radii[0] = node.radii[0].abs();
                 node.backdrop = 0.0;
                 node.solid = 0;
             }

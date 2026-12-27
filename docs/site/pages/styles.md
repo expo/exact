@@ -252,7 +252,7 @@ component App:
 The inner radius is 16, the radius of the card less the 8 points between the two edges. It changes with the padding and with the card.
 
 - The nearest box around with a round corner counts, also the card of a grouped list. Boxes between the two only add distance.
-- Each corner has its own distance to the two sides that meet there. Where they differ, the corner is an ellipse; Android draws a circle there, with the horizontal radius.
+- Each corner has its own distance to the two sides that meet there. Where they differ, the corner is an ellipse.
 - A corner as far away as the radius is square. For a least radius, write `border-radius="max(6px, -exact-concentric)"`.
 - A `dialog` or a popover does not follow the box that declares it. Transforms and scrolling change no radius.
 - `exact check` refuses the value on the web and in the terminal. Write the difference there, such as `border-radius=16`.

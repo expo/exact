@@ -897,6 +897,7 @@ impl Session {
                     p.bottom_right_x,
                     p.bottom_left_x,
                 ];
+                let across = corners;
                 #[cfg(exact_dynamic_colours)]
                 {
                     let mut channels = dynamic_colours::PaintChannels { bg, borders };
@@ -954,7 +955,22 @@ impl Session {
                 for color in borders {
                     push_u32(&mut buf, rgba_to_argb(color));
                 }
+                let down = [
+                    p.top_left_y,
+                    p.top_right_y,
+                    p.bottom_right_y,
+                    p.bottom_left_y,
+                ];
+                // A platform look has round corners. The sign of the first radius says that the
+                // vertical radii follow.
+                let ellipses = corners == across && down != across;
+                if ellipses {
+                    corners[0] = -corners[0];
+                }
                 push_floats(&mut buf, corners);
+                if ellipses {
+                    push_floats(&mut buf, down);
+                }
             }
 
             if mask & MASK_TEXT_STYLE != 0 {

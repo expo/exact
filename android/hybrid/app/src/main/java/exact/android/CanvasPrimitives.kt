@@ -773,18 +773,9 @@ internal class CanvasPrimitives(
     }
 
     private fun uniformRadius(n: SceneNode): Boolean =
-        n.radiusTL == n.radiusTR && n.radiusTR == n.radiusBR && n.radiusBR == n.radiusBL
+        n.radiiY == null && n.radiusTL == n.radiusTR && n.radiusTR == n.radiusBR && n.radiusBR == n.radiusBL
 
-    fun outerRadii(n: SceneNode): FloatArray {
-        // Android squares every corner when one radius is infinite.
-        fun corner(index: Int, radius: Float) =
-            tmpRadii.fill(minOf(radius * density, Float.MAX_VALUE), index, index + 2)
-        corner(0, n.radiusTL)
-        corner(2, n.radiusTR)
-        corner(4, n.radiusBR)
-        corner(6, n.radiusBL)
-        return tmpRadii
-    }
+    fun outerRadii(n: SceneNode): FloatArray = n.radii(tmpRadii, density)
 
     fun clipCorners(canvas: Canvas, node: SceneNode, wPx: Float, hPx: Float) {
         canvas.clipPath(roundPath(node, wPx, hPx))

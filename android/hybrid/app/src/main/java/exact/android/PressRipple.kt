@@ -136,7 +136,7 @@ internal class PressRipple(
 
     /**
      * Press a node at ([x], [y]) whose box is ([left], [top], [width], [height]) with corner radii
-     * [corners] (top left, top right, bottom right, bottom left), all in px, in [content].
+     * [corners] (x and y, clockwise from the top left), all in px, in [content].
      * [inScroller] defers the wave by the tap timeout.
      */
     fun press(
@@ -160,14 +160,8 @@ internal class PressRipple(
         touchX = x
         touchY = y
         rect.set(left, top, left + width, top + height)
-        var anyRadius = false
-        for (i in 0 until 4) {
-            val r = corners[i].coerceAtLeast(0f)
-            if (r > 0f) anyRadius = true
-            radii[i * 2] = r
-            radii[i * 2 + 1] = r
-        }
-        hasRadius = anyRadius
+        corners.copyInto(radii)
+        hasRadius = radii.any { it > 0f }
         colour = content
         // Keep the fractional centre when the layer rounds out to whole pixels.
         rect.roundOut(bounds)
@@ -186,12 +180,7 @@ internal class PressRipple(
         content: Int,
         transform: GestureController.TransformState?,
     ) {
-        val corners = floatArrayOf(
-            pressed.radiusTL * density,
-            pressed.radiusTR * density,
-            pressed.radiusBR * density,
-            pressed.radiusBL * density,
-        )
+        val corners = pressed.radii(FloatArray(8), density)
         rectX = hits.pressableBoxX
         rectY = hits.pressableBoxY
         box.set(rectX, rectY, rectX + hits.pressableW, rectY + hits.pressableH)

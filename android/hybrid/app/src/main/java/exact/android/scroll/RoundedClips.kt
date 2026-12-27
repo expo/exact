@@ -16,36 +16,18 @@ internal class SceneNodes<K, V>(capacity: Int) : HashMap<K, V>(capacity) {
 private val SceneNode.roundedClip: Boolean
     get() = clipEnabled && (radiusTL > 0f || radiusTR > 0f || radiusBR > 0f || radiusBL > 0f)
 
-private fun FloatArray.outerRadii(n: SceneNode) {
-    fill(n.radiusTL, 0, 2)
-    fill(n.radiusTR, 2, 4)
-    fill(n.radiusBR, 4, 6)
-    fill(n.radiusBL, 6, 8)
-}
-
 /** The corners of the padding edge, in the scratch buffer of the scene. */
 private fun SceneState.clipRadii(n: SceneNode, h: Float) = (nodes as SceneNodes).clipRadii.also {
-    it.outerRadii(n)
+    n.radii(it)
     insetRadii(it, n.shownWidth, h, n.borderTop, n.borderRight, n.borderBottom, n.borderLeft)
 }
 
 internal fun SceneState.outsideRoundedClip(n: SceneNode, x: Float, y: Float, h: Float): Boolean {
     if (!n.roundedClip || n.children.isEmpty()) return false
-    val r = clipRadii(n, h)
     val u = x - n.clipX
     val v = y - n.clipY
     if (n.shownClipW <= 0f || n.shownClipH <= 0f || u < 0f || u > n.shownClipW || v < 0f || v > n.shownClipH) return true
-    for (i in 0..6 step 2) {
-        val dx = if (i == 0 || i == 6) u else n.shownClipW - u
-        val dy = if (i < 4) v else n.shownClipH - v
-        // A corner with a radius of zero is square.
-        if (dx < r[i] && dy < r[i + 1]) {
-            val a = 1f - dx / r[i]
-            val b = 1f - dy / r[i + 1]
-            if (a * a + b * b > 1f) return true
-        }
-    }
-    return false
+    return pointOutsideClosedRoundedCorners(u, v, n.shownClipW, n.shownClipH, clipRadii(n, h))
 }
 
 // The transform follows the content. Its clip stays in screen pixels when the content scrolls.

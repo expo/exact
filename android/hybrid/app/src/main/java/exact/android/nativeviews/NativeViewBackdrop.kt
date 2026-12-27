@@ -337,12 +337,7 @@ internal fun resolveNativeBackdropPlan(
                     bg = 0
                     gradient = null
                 } else {
-                    val maxR = min(pW, pH) * 0.5f
-                    val rTL = anc.radiusTL.coerceIn(0f, maxR)
-                    val rTR = anc.radiusTR.coerceIn(0f, maxR)
-                    val rBR = anc.radiusBR.coerceIn(0f, maxR)
-                    val rBL = anc.radiusBL.coerceIn(0f, maxR)
-                    val hasRadius = maxOf(rTL, rTR, rBR, rBL) > 0.01f
+                    val radii = anc.fittedRadii(pW, pH)
                     // A ramp needs the original box and matrix even when it fills the native view.
                     fullCoverage = if (gradient == null && rel.invertTo(invRel)) {
                         var coversAll = true
@@ -352,15 +347,8 @@ internal fun resolveNativeBackdropPlan(
                             val px = invRel.mapX(cx, cy)
                             val py = invRel.mapY(cx, cy)
                             if (px < -1e-3f || px > pW + 1e-3f || py < -1e-3f || py > pH + 1e-3f ||
-                                (hasRadius && pointOutsideClosedRoundedCorners(
-                                    px.coerceIn(0f, pW),
-                                    py.coerceIn(0f, pH),
-                                    pW,
-                                    pH,
-                                    rTL,
-                                    rTR,
-                                    rBR,
-                                    rBL,
+                                (radii != null && pointOutsideClosedRoundedCorners(
+                                    px.coerceIn(0f, pW), py.coerceIn(0f, pH), pW, pH, radii,
                                 ))
                             ) {
                                 coversAll = false
@@ -378,22 +366,13 @@ internal fun resolveNativeBackdropPlan(
                             topDp = rel.ty
                             rightDp = rel.tx + rel.a * pW
                             bottomDp = rel.ty + rel.d * pH
-                            if (hasRadius) {
-                                radiiDp = floatArrayOf(
-                                    rTL * rel.a, rTL * rel.d,
-                                    rTR * rel.a, rTR * rel.d,
-                                    rBR * rel.a, rBR * rel.d,
-                                    rBL * rel.a, rBL * rel.d,
-                                )
-                            }
+                            radiiDp = radii?.scaled(rel.a, rel.d)
                         } else {
                             leftDp = 0f
                             topDp = 0f
                             rightDp = pW
                             bottomDp = pH
-                            if (hasRadius) {
-                                radiiDp = floatArrayOf(rTL, rTL, rTR, rTR, rBR, rBR, rBL, rBL)
-                            }
+                            radiiDp = radii
                             relMatrix = floatArrayOf(rel.a, rel.c, rel.tx, rel.b, rel.d, rel.ty, 0f, 0f, 1f)
                         }
                     }
@@ -773,12 +752,7 @@ private fun collectSubtreeBackdropShapes(
         val effR = if (clipped) min(b[2], clipR) else b[2]
         val effB = if (clipped) min(b[3], clipB) else b[3]
         if (effR > effL && effB > effT && effR > 0f && effL < nodeW && effB > 0f && effT < nodeH) {
-            val maxR = min(n.shownWidth, effH) * 0.5f
-            val rTL = n.radiusTL.coerceIn(0f, maxR)
-            val rTR = n.radiusTR.coerceIn(0f, maxR)
-            val rBR = n.radiusBR.coerceIn(0f, maxR)
-            val rBL = n.radiusBL.coerceIn(0f, maxR)
-            val hasRadius = maxOf(rTL, rTR, rBR, rBL) > 0.01f
+            val radii = n.fittedRadii(n.shownWidth, effH)
             val emitColor = if (opaqueOnly || emitClear) 0 else background
             val emitted = if (axisAlignedPos && gradient == null) {
                 val rawL = rel.tx
@@ -787,7 +761,7 @@ private fun collectSubtreeBackdropShapes(
                 val rawB = rel.ty + rel.d * effH
                 val edgeClipped = clipped &&
                     (effL > rawL + 1e-3f || effT > rawT + 1e-3f || effR < rawR - 1e-3f || effB < rawB - 1e-3f)
-                if (hasRadius) {
+                if (radii != null) {
                     NativeViewProjection.BackdropLayer(
                         alpha = 1f,
                         color = emitColor,
@@ -796,12 +770,7 @@ private fun collectSubtreeBackdropShapes(
                         topDp = rawT,
                         rightDp = rawR,
                         bottomDp = rawB,
-                        radiiDp = floatArrayOf(
-                            rTL * rel.a, rTL * rel.d,
-                            rTR * rel.a, rTR * rel.d,
-                            rBR * rel.a, rBR * rel.d,
-                            rBL * rel.a, rBL * rel.d,
-                        ),
+                        radiiDp = radii.scaled(rel.a, rel.d),
                         clipRectDp = if (edgeClipped) floatArrayOf(clipL, clipT, clipR, clipB) else null,
                         isClear = emitClear,
                     )
@@ -827,7 +796,7 @@ private fun collectSubtreeBackdropShapes(
                     topDp = 0f,
                     rightDp = n.shownWidth,
                     bottomDp = effH,
-                    radiiDp = if (hasRadius) floatArrayOf(rTL, rTL, rTR, rTR, rBR, rBR, rBL, rBL) else null,
+                    radiiDp = radii,
                     relMatrix = floatArrayOf(rel.a, rel.c, rel.tx, rel.b, rel.d, rel.ty, 0f, 0f, 1f),
                     clipRectDp = if (clipped) floatArrayOf(clipL, clipT, clipR, clipB) else null,
                     isClear = emitClear,

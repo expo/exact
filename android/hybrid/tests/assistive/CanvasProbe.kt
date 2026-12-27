@@ -793,7 +793,7 @@ private fun checkBoxClips(context: Context) {
     val density = context.resources.displayMetrics.density
     fun px(dp: Int) = (dp * density).roundToInt()
     val scene = SceneState()
-    scene.roots = intArrayOf(1, 3, 5, 10, 12, 14, 16)
+    scene.roots = intArrayOf(1, 3, 5, 10, 12, 14, 16, 19)
     fun box(boxId: Int, left: Float) = SceneNode(boxId).apply {
         x = left
         width = 64f
@@ -879,10 +879,17 @@ private fun checkBoxClips(context: Context) {
         clipW = 20f
         clipH = 60f
     }
-    for (id in listOf(2, 4, 6, 11, 13, 15, 17)) scene.nodes.getValue(id).flags = FLAG_PRESSABLE
+    box(19, 448f).apply {
+        radiusTL = 30f
+        radiusTR = 10f
+        radiusBR = 0f
+        radiusBL = 0f
+        radiiY = floatArrayOf(10f, 30f, 0f, 0f)
+    }
+    for (id in listOf(2, 4, 6, 11, 13, 15, 17, 20)) scene.nodes.getValue(id).flags = FLAG_PRESSABLE
     fun canvas(scene: SceneState) = probeCanvas(context, scene)
     val view = canvas(scene)
-    val pixels = Bitmap.createBitmap(px(448), px(64), Bitmap.Config.ARGB_8888)
+    val pixels = Bitmap.createBitmap(px(512), px(64), Bitmap.Config.ARGB_8888)
     view.layout(0, 0, pixels.width, pixels.height)
     view.draw(Canvas(pixels))
     val ax = view.accessibilityNodeProvider as CanvasAccessibility
@@ -919,6 +926,11 @@ private fun checkBoxClips(context: Context) {
     view.draw(Canvas(pixels))
     expectPixel(384 + 22, 15, Color.RED)
     expectPixel(384 + 22, 22, Color.GREEN)
+    // The corners are 30 by 10 and 10 by 30.
+    expect(448 + 3, 3, Color.TRANSPARENT)
+    expect(448 + 9, 5, Color.BLUE)
+    expect(448 + 61, 3, Color.TRANSPARENT)
+    expect(448 + 59, 9, Color.BLUE)
     // Both left corners fit at 32 dp. The top-left inner arc has radii (16, 24).
     expect(128 + 18, 10, Color.TRANSPARENT)
     expect(128 + 22, 16, Color.BLUE)
