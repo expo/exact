@@ -29,7 +29,7 @@ component App:
         camera-preview(active=running, facing=(front ? "user" : "environment"), src=photo, unavailable=refused, width="100%", height=320)
         if running:
           text "+" position="absolute" top="48%" left="49%"
-      text (failure(shot)?.code ?? status)
+      text (status != "" ? status : failed(shot) ? "Wait for a live picture" : "")
       if !running:
         button "Start" press=restart
       elif photo == "":

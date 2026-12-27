@@ -1655,9 +1655,10 @@ camera-preview(active=running, facing=(front ? "user" : "environment"), src=phot
 The argument to `refused` is `"denied"` for a refused
 permission, `"missing"` for a missing lens, `"busy"` for a second preview,
 `"failed"` if the camera fails, or `"expired"` for an invalid picture.
-Wait for a live picture before pressing the shutter. The mutation fails
-with `PermissionDenied` for refused access or `CameraUnavailable` if there
-is no active picture.
+Wait for a live picture before pressing the shutter. A refused permission
+gives the mutation `PermissionDenied` on both hosts. Use the view’s event
+for the reason a picture is unavailable. Android reports `CameraUnavailable`
+on the mutation, while iOS keeps the provider’s custom code private.
 
 #### Record video on Android
 
