@@ -1222,6 +1222,58 @@ fn the_web_and_android_hear_a_snap_change_and_the_other_hosts_name_it() {
 }
 
 #[test]
+fn the_web_and_android_report_the_rows_that_show_and_the_other_hosts_name_what_they_have() {
+    let source = br#"type Port = { visibleKeys: string[] }
+type Seen = { scroll: Port? }
+component App:
+  state words = ["A", "B"]
+  resource seen = exactGeometry("words", threshold=0.5) as shape Seen
+  view:
+    column:
+      text (seen.scroll == none ? "none" : "rows") testId="seen"
+      list id="words" virtualized=true height=120 estimated-item-height=40:
+        for word in words key=word:
+          text word
+"#;
+    let check = |host: &str| {
+        let app = br#"{"app":{"id":"example.words","name":"Words"}}"#;
+        run(
+            &format!("exact check {host}"),
+            &[("app.json", app), ("app.contract", source)],
+        )
+        .0
+    };
+    for host in ["web", "android"] {
+        let out = check(host);
+        assert!(out.findings.is_empty(), "{host}: {:?}", out.findings);
+    }
+    for host in ["ios", "macos", "linux"] {
+        let out = check(host);
+        let key = "resource.exactGeometry.visibleKeys";
+        assert_eq!(finding_sites(&out, key), [("app.contract", 5)], "{host}");
+        let hint = finding(&out, key).unwrap().expected.as_deref().unwrap();
+        assert!(
+            hint.contains("web and Android")
+                && hint.contains("`intersect`")
+                && hint.contains("`firstVisibleKey`"),
+            "{hint}"
+        );
+    }
+    let out = run(
+        "exact test app.test.contract",
+        &[
+            ("app.contract", source),
+            (
+                "app.test.contract",
+                b"test \"No layout\":\n  expect text \"seen\" == \"none\"\n",
+            ),
+        ],
+    )
+    .0;
+    assert!(out.findings.is_empty(), "{:?}", out.findings);
+}
+
+#[test]
 fn only_android_wraps_an_input() {
     let app = br#"component App:
   state address = ""
