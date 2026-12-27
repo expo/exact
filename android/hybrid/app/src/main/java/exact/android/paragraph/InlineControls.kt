@@ -107,7 +107,7 @@ internal fun CanvasHitResult.pressInline(
     pressableW = rect.width()
     pressableBoxX = rect.left
     pressableBoxY = rect.top
-    if (TEXT_SELECTION && node.isSelectable) textId = node.id
+    if (TEXT_SELECTION && scene.selectable(node)) textId = node.id
     hitAny = true
     include(action)
     include(node)

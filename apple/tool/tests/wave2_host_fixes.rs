@@ -175,7 +175,7 @@ fn nonfinite_rect_json_guard_and_live_region_debounce_pass_with_w1_seeds() {
     fs::write(&dropped_path, dropped).unwrap();
     compile(&obs_path, &dropped_path, &dropped_bin);
 
-    let ungrouped = acc_src.replace("return changed + alerts", "return changed");
+    let ungrouped = acc_src.replace("return changed + groups", "return changed");
     assert_ne!(ungrouped, acc_src);
     let ungrouped_path = tmp.path().join("Ungrouped.swift");
     let ungrouped_bin = tmp.path().join("ungrouped");

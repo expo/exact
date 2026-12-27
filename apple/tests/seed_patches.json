@@ -24,6 +24,8 @@
     "answers-moving-bar",
     "appends-unbound-tab",
     "back-reads-last",
+    "banner-hidden-over-dialog",
+    "banner-repeats-announcement",
     "blank-tab-top",
     "box-swallows-press",
     "button-applier-highlight",
@@ -440,6 +442,15 @@
     {
       "file": "../accessibility/Accessibility.swift",
       "seeds": [
+        "banner-hidden-over-dialog"
+      ],
+      "infrastructure": false,
+      "find": "        return dialogues.banners(over: root)\n",
+      "replace": "        if root != nil && seeded(\"banner-hidden-over-dialog\") { return [] }\n        return dialogues.banners(over: root)\n"
+    },
+    {
+      "file": "../accessibility/Accessibility.swift",
+      "seeds": [
         "closed-dialog-reachable"
       ],
       "infrastructure": false,
@@ -470,8 +481,8 @@
         "status-ignores-exposure"
       ],
       "infrastructure": false,
-      "find": "        guard role == .status || role == .alert, statusExposed(id, role, in: scene),\n          accessState(id) & SceneState.liveOff == 0\n        else { return nil }\n        var parent = scene.parent(id)\n        while parent >= 0 {\n          let ancestor = UInt32(parent)\n          guard covered?.contains(ancestor) != true else { return nil }\n          guard !accessHidden(ancestor), !scene.role(ancestor).hidesChildren else { return nil }\n          #if ALERTS\n            if nativeDialogOwnsAccessibility(ancestor) {\n              guard let controller = dialogues.controllers[ancestor],\n                !(controller is UIAlertController),\n                controller.presentingViewController != nil, !controller.isBeingDismissed,\n                controller.viewIfLoaded?.window != nil\n              else { return nil }\n            }\n          #endif\n          parent = scene.parent(ancestor)\n        }\n",
-      "replace": "        guard role == .status || role == .alert,\n          accessState(id) & (SceneState.liveOff | SceneState.displayNone) == 0\n        else { return nil }\n        if !seeded(\"status-ignores-exposure\") {\n          guard statusExposed(id, role, in: scene) else { return nil }\n          var parent = scene.parent(id)\n          while parent >= 0 {\n            let ancestor = UInt32(parent)\n            guard covered?.contains(ancestor) != true else { return nil }\n            guard !accessHidden(ancestor) || seeded(\"hidden-reachable\"),\n              !scene.role(ancestor).hidesChildren\n            else { return nil }\n            #if ALERTS\n              if nativeDialogOwnsAccessibility(ancestor)\n                && !seeded(\"announces-closed-dialog-status\")\n              {\n                guard let controller = dialogues.controllers[ancestor],\n                  !(controller is UIAlertController),\n                  controller.presentingViewController != nil, !controller.isBeingDismissed,\n                  controller.viewIfLoaded?.window != nil\n                else { return nil }\n              }\n            #endif\n            parent = scene.parent(ancestor)\n          }\n        }\n"
+      "find": "        guard role == .status || role == .alert, statusExposed(id, role, in: scene),\n          accessState(id) & SceneState.liveOff == 0\n        else { return nil }\n        var at = Int64(id)\n        while at >= 0 {\n          let ancestor = UInt32(at)\n          if ancestor != id {\n            guard covered?.contains(ancestor) != true else { return nil }\n            guard !accessHidden(ancestor), !scene.role(ancestor).hidesChildren else { return nil }\n          }\n          #if ALERTS\n            if nativeDialogOwnsAccessibility(ancestor) {\n              guard dialogues.exposesLiveText(ancestor) else { return nil }\n            }\n          #endif\n          at = scene.parent(ancestor)\n        }\n",
+      "replace": "        guard role == .status || role == .alert,\n          accessState(id) & (SceneState.liveOff | SceneState.displayNone) == 0\n        else { return nil }\n        if !seeded(\"status-ignores-exposure\") {\n          guard statusExposed(id, role, in: scene) else { return nil }\n          var at = Int64(id)\n          while at >= 0 {\n            let ancestor = UInt32(at)\n            if ancestor != id {\n              guard covered?.contains(ancestor) != true else { return nil }\n              guard !accessHidden(ancestor) || seeded(\"hidden-reachable\"),\n                !scene.role(ancestor).hidesChildren\n              else { return nil }\n            }\n            #if ALERTS\n              if nativeDialogOwnsAccessibility(ancestor)\n                && !seeded(\"announces-closed-dialog-status\")\n              {\n                guard dialogues.exposesLiveText(ancestor) else { return nil }\n              }\n            #endif\n            at = scene.parent(ancestor)\n          }\n        }\n"
     },
     {
       "file": "../accessibility/Accessibility.swift",
@@ -495,8 +506,8 @@
       "file": "../accessibility/Accessibility.swift",
       "seeds": [],
       "infrastructure": true,
-      "find": "          #endif\n          let visits = candidates(scope + priorAlerts)\n          #if DEVELOPMENT || STATUS_OBSERVATION\n",
-      "replace": "          #endif\n          let visits = repeatStatus ? scene.all : candidates(scope + priorAlerts)\n          #if DEVELOPMENT || STATUS_OBSERVATION\n"
+      "find": "          #endif\n          let visits = candidates(scope + priorGroups)\n          #if DEVELOPMENT || STATUS_OBSERVATION\n",
+      "replace": "          #endif\n          let visits = repeatStatus ? scene.all : candidates(scope + priorGroups)\n          #if DEVELOPMENT || STATUS_OBSERVATION\n"
     },
     {
       "file": "../accessibility/Accessibility.swift",
@@ -605,8 +616,8 @@
         "misses-removed-scroll-ancestor"
       ],
       "infrastructure": false,
-      "find": "      }\n      var scrolls = Set((geometry + removed).compactMap(scrollAncestor))\n    #endif\n",
-      "replace": "      }\n      var scrolls = Set(\n        (geometry + removed).compactMap {\n          seeded(\"misses-removed-scroll-ancestor\")\n            ? (placement($0)?.0 as? UIScrollView).map { UInt32($0.tag) } : scrollAncestor($0)\n        })\n    #endif\n"
+      "find": "      var scrolls = Set((geometry + removed).compactMap(scrollAncestor))\n    #endif\n",
+      "replace": "      var scrolls = Set(\n        (geometry + removed).compactMap {\n          seeded(\"misses-removed-scroll-ancestor\")\n            ? (placement($0)?.0 as? UIScrollView).map { UInt32($0.tag) } : scrollAncestor($0)\n        })\n    #endif\n"
     },
     {
       "file": "ApplierApply.swift",
@@ -1088,6 +1099,15 @@
       "infrastructure": false,
       "find": "      #if IMAGES\n        if let image = view as? SceneImageView {\n          image.scopeTint = tint\n",
       "replace": "      #if IMAGES\n        if let image = view as? SceneImageView, !seeded(\"scope-erases-symbol-ink\") {\n          image.scopeTint = tint\n"
+    },
+    {
+      "file": "Dialogs.swift",
+      "seeds": [
+        "banner-repeats-announcement"
+      ],
+      "infrastructure": false,
+      "find": "      !(controller.viewIfLoaded is Banner && stands(id)),\n",
+      "replace": "      !(controller.viewIfLoaded is Banner && stands(id)\n        && host?.seeded(\"banner-repeats-announcement\") != true),\n"
     },
     {
       "file": "Dialogs.swift",
