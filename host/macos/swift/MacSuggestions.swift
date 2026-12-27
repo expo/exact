@@ -23,7 +23,7 @@ final class MacSuggestions: NSTableView, NSTableViewDataSource, NSTableViewDeleg
   private static let key = unsafeBitCast(MacSuggestions.self, to: UnsafeRawPointer.self)
   private weak var field: (any MacSingleLine)?
   private let generation: UInt32
-  private var observer: CFRunLoopObserver?
+  private(set) var observer: CFRunLoopObserver?
   private var panel: NSPanel?
   private var revision: UInt64?
   private var draft = ""
@@ -62,6 +62,8 @@ final class MacSuggestions: NSTableView, NSTableViewDataSource, NSTableViewDeleg
   required init?(coder: NSCoder) { fatalError() }
   override var acceptsFirstResponder: Bool { false }
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+  isolated deinit { observer.map(CFRunLoopObserverInvalidate) }
 
   func stop() {
     observer.map(CFRunLoopObserverInvalidate)
@@ -104,7 +106,11 @@ final class MacSuggestions: NSTableView, NSTableViewDataSource, NSTableViewDeleg
         highlight = old.flatMap { next.firstIndex(of: $0) }
         reloadData()
         showHighlight()
-        announce(rows.count == 1 ? "1 suggestion" : "\(rows.count) suggestions")
+        switch rows.count {
+        case 0: announce("No suggestions")
+        case 1: announce("1 suggestion")
+        default: announce("\(rows.count) suggestions")
+        }
       }
     }
     guard !rows.isEmpty else {
@@ -155,7 +161,11 @@ final class MacSuggestions: NSTableView, NSTableViewDataSource, NSTableViewDeleg
       hideList()
     case #selector(NSResponder.insertNewline(_:)):
       guard let highlight else { return false }
-      complete(highlight)
+      guard complete(highlight) else {
+        dismissed = draft
+        hideList()
+        return false
+      }
     case #selector(NSResponder.moveDown(_:)), #selector(NSResponder.moveUp(_:)):
       let step = command == #selector(NSResponder.moveDown(_:)) ? 1 : -1
       var index = (highlight ?? (step == 1 ? -1 : rows.count)) + step
@@ -163,7 +173,8 @@ final class MacSuggestions: NSTableView, NSTableViewDataSource, NSTableViewDeleg
       if rows.indices.contains(index) {
         highlight = index
         showHighlight()
-        announce([rows[index].label, rows[index].subtitle].joined(separator: " "))
+        let item = rows[index]
+        announce(item.subtitle.isEmpty ? item.label : "\(item.label) \(item.subtitle)")
       }
     default: return false
     }
@@ -189,17 +200,18 @@ final class MacSuggestions: NSTableView, NSTableViewDataSource, NSTableViewDeleg
     complete(row(at: convert(event.locationInWindow, from: nil)))
   }
 
-  private func complete(_ index: Int) {
+  @discardableResult private func complete(_ index: Int) -> Bool {
     guard rows.indices.contains(index), !rows[index].disabled, let field,
       let editor = field.activeEditor, !editor.hasMarkedText(), editor.string == draft,
       field.isEditable, field.isEnabled, let host = field.host, host.mounts(field),
       let scene = host.snapshot, scene.node(field.nodeId)?.generation == generation,
       scene.choices(for: field.nodeId, draft: draft).contains(rows[index])
-    else { return }
+    else { return false }
     let value = rows[index].value
     dismissed = value
     hideList()
-    editor.insertText(value, replacementRange: NSRange(location: 0, length: draft.utf16.count))
+    insertAppText(editor, value, NSRange(location: 0, length: draft.utf16.count))
+    return true
   }
 
   func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
@@ -220,14 +232,20 @@ final class MacSuggestions: NSTableView, NSTableViewDataSource, NSTableViewDeleg
 
   func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
     let item = rows[row]
-    let label = NSTextField(labelWithString: item.label)
+    func line(_ text: String) -> NSTextField {
+      let label = NSTextField(labelWithString: text)
+      label.maximumNumberOfLines = 1
+      label.lineBreakMode = .byTruncatingTail
+      return label
+    }
+    let label = line(item.label)
     label.textColor = item.disabled ? .disabledControlTextColor : .labelColor
     let stack = NSStackView(views: [label])
     stack.orientation = .vertical
     stack.alignment = .leading
     stack.spacing = 1
     if !item.subtitle.isEmpty {
-      let detail = NSTextField(labelWithString: item.subtitle)
+      let detail = line(item.subtitle)
       detail.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
       detail.textColor = item.disabled ? .disabledControlTextColor : .secondaryLabelColor
       stack.addArrangedSubview(detail)

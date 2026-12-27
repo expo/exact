@@ -21,7 +21,15 @@ struct ExactSceneNode {
   var flags: UInt32 = 0
   var kind: UInt32 = 0
 }
+struct ExactSceneFieldHints {
+  let max_length_plus_one, editor_events: UInt32
+}
+enum Row { case fieldhints }
 final class Snapshot {
+  var limit: UInt32 = 0
+  func row<T>(_ id: UInt32, _ row: Row) -> T? {
+    ExactSceneFieldHints(max_length_plus_one: limit, editor_events: 0) as? T
+  }
   var revision: UInt64 = 1
   var generation: UInt32 = 1
   var header: Snapshot { self }
@@ -101,6 +109,12 @@ for field in [plain, search] as [NSTextField] {
   list.refresh()
   precondition(list.rows.count == 3 && list.rows[1].disabled)
   precondition(window.announcements == ["3 suggestions"])
+  let cell = list.tableView(list, viewFor: nil, row: 0)!
+  let labels = (cell.subviews[0] as! NSStackView).arrangedSubviews as! [NSTextField]
+  precondition(labels.count == 2)
+  for label in labels {
+    precondition(label.maximumNumberOfLines == 1 && label.lineBreakMode == .byTruncatingTail)
+  }
   editor.doCommand(by: enter)
   precondition(host.submissions == [7] && host.changes.isEmpty)
   host.submissions = []
@@ -109,6 +123,7 @@ for field in [plain, search] as [NSTextField] {
   precondition(list.highlight == 0 && editor.string.isEmpty)
   editor.doCommand(by: down)
   precondition(list.highlight == 2 && editor.string.isEmpty)
+  precondition(window.announcements.last == "JLPT N2")
   editor.doCommand(by: up)
   precondition(list.highlight == 0 && host.changes.isEmpty)
   window.setContentSize(NSSize(width: field === search ? 540 : 680, height: 300))
@@ -124,7 +139,9 @@ for field in [plain, search] as [NSTextField] {
   scene.options.removeLast()
   scene.revision += 1
   editor.doCommand(by: enter)
-  precondition(host.changes.isEmpty && host.submissions.isEmpty)
+  precondition(host.changes.isEmpty && host.submissions == [7] && list.window == nil)
+  host.submissions = []
+  editor.insertText("J", replacementRange: NSRange(location: 0, length: 0))
   list.refresh()
   precondition(list.highlight == nil)
   @MainActor func click(_ row: Int) {
@@ -138,14 +155,22 @@ for field in [plain, search] as [NSTextField] {
       context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
     panel.contentView!.hitTest(point)!.mouseDown(with: event)
   }
+  host.changes = []
   click(1)
   precondition(host.changes.isEmpty)
+  scene.limit = 2
   editor.doCommand(by: down)
   editor.doCommand(by: enter)
   precondition(editor.string == "N2" && host.changes == ["N2"] && host.submissions.isEmpty)
-  editor.insertText("new", replacementRange: NSRange(location: 0, length: 2))
+  scene.limit = 0
+  editor.insertText("J", replacementRange: NSRange(location: 0, length: 2))
+  window.announcements = []
+  editor.insertText("new", replacementRange: NSRange(location: 0, length: 1))
+  list.refresh()
+  precondition(list.window == nil && window.announcements == ["No suggestions"])
   editor.doCommand(by: enter)
   precondition(host.submissions == [7] && host.changes.last == "new")
+  host.submissions = []
   scene.options.append(3)
   editor.insertText("とう", replacementRange: NSRange(location: 0, length: 3))
   list.refresh()
@@ -181,3 +206,17 @@ for field in [plain, search] as [NSTextField] {
   precondition(list.window == nil && MacSuggestions.attached(to: field) == nil)
   precondition(window.makeFirstResponder(nil))
 }
+
+host.snapshot!.generation = 1
+delegate.item.beginSearchInteraction()
+precondition(window.makeFirstResponder(search))
+let openList = MacSuggestions.attached(to: search)!
+precondition(openList.window != nil)
+search.retireFocus(detaching: true)
+precondition(openList.window == nil && MacSuggestions.attached(to: search) == nil)
+
+let observer = autoreleasepool {
+  let field = SceneTextField(nodeId: 7, frame: .zero)
+  return MacSuggestions(field, 1).observer!
+}
+precondition(!CFRunLoopObserverIsValid(observer))

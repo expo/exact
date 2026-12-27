@@ -83,18 +83,36 @@ fn run(contract: &str, script: &str) {
         } else {
             ""
         },
-        if suggestions {
-            include_str!("../../swift/MacSuggestions.swift")
-        } else {
-            ""
-        },
-        script,
     ]
     .join("\n");
-    let output = Command::new("swift")
-        .args(["-swift-version", "6", "-e", &source])
-        .output()
-        .unwrap();
+    let output = if suggestions {
+        // Field.swift also declares fallback overloads. Resolve them across files as in an app.
+        let dir = tempfile::tempdir().unwrap();
+        let main = dir.path().join("main.swift");
+        let binary = dir.path().join("fields");
+        let field = dir.path().join("Field.swift");
+        std::fs::write(&field, source).unwrap();
+        std::fs::write(&main, format!("import AppKit\n{script}")).unwrap();
+        let build = Command::new("swiftc")
+            .args(["-swift-version", "6", "swift/MacSuggestions.swift"])
+            .arg(field)
+            .arg(main)
+            .arg("-o")
+            .arg(&binary)
+            .output()
+            .unwrap();
+        assert!(
+            build.status.success(),
+            "{}",
+            String::from_utf8_lossy(&build.stderr)
+        );
+        Command::new(binary).output().unwrap()
+    } else {
+        Command::new("swift")
+            .args(["-swift-version", "6", "-e", &format!("{source}\n{script}")])
+            .output()
+            .unwrap()
+    };
     let errors = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{errors}");
 }
@@ -103,7 +121,7 @@ fn run(contract: &str, script: &str) {
 fn suggestions_keep_the_editor_and_complete_once() {
     let contract = include_str!("fields.contract").replacen(
         "input(",
-        "datalist id=\"tags\":\n              option \"JLPT N2\" value=\"N2\"\n            input(list=\"tags\", ",
+        "datalist id=\"tags\":\n              option \"JLPT N2\" value=\"N2\"\n            input(maxlength=1, list=\"tags\", ",
         1,
     );
     let toolbar = include_str!("../../swift/ToolbarSearch.swift");

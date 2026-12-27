@@ -494,8 +494,10 @@ extension MacSingleLine {
     publishDraftChange()
   }
 
+  func stopChoices() { stopMacChoices(self) }
+
   func lineEnded() {
-    stopMacChoices(self)
+    stopChoices()
     confirmMarkedText(currentEditor() as? NSTextView)
     leavingFocus = true
     finishDraft(stringValue)
