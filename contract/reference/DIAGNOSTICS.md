@@ -6812,6 +6812,27 @@ component Card:
 4:7 [lower-component-key] This call cannot keep a component frame for `key=`. Put the display in `for id in [selected] key=id:` and keep any task in the parent with `key=selected`.
 ```
 
+### `lower-component-style`
+
+```contract
+component App:
+  view:
+    column:
+      Card() key=1:
+        text "Price"
+component Card:
+  slot
+  state tone = "red"
+  view:
+    column:
+      with style(color=tone):
+        children
+```
+
+```text
+11:18 [lower-component-style] `color` reads `tone`, which stays in the component that writes it. A call with `key=` keeps a component frame, so this `with style` cannot reach the `text` on its other side. Write `color` in the component that draws the `text`, from its own state or a prop.
+```
+
 ### `lower-count`
 
 ```text
@@ -9009,6 +9030,20 @@ component App:
 
 ```text
 19:8 warning [lower-shared-then] `answered` runs after an answer to `reserved` and after one to `cancelled`, and each keeps its last answer. Once this is true for `reserved`, a later answer to `cancelled` takes this branch too. Write an action for each after `then`, and put what they share in a third action that both call
+```
+
+### `lower-shared-twice`
+
+```contract
+component App:
+  view:
+    row:
+      text "Find" sharedElement="label"
+      text "Search" sharedElement="label"
+```
+
+```text
+4:33 warning [lower-shared-twice] `sharedElement="label"` is also on the element at line 5, and they show together. A name moves only while one element on the screen has it, so none of them moves. Give each its own name, or show one at a time
 ```
 
 ### `lower-signed-out-answer`

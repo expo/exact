@@ -291,16 +291,22 @@ pub fn run(request: &Request) -> Outcome {
         .or(request.target.as_deref())
         .unwrap_or("app.contract");
     if request.host.is_none() {
-        if let Some(out) = configured(request, target, request.flag("stdin")) {
+        if let Some(out) = configured(request, target, request.flag("stdin"), None) {
             return out;
         }
     }
     check_source(request, target, request.flag("stdin"), overlays.as_mut()).0
 }
 
-/// Each target can select different imports and providers. Read the editor
+/// Check `target` for no host and for each host that `app.json` names, or for `only` if it is
+/// one of those hosts. Each target can select different imports and providers. Read the editor
 /// buffer once and give every target its own compilation of the same text.
-pub(super) fn configured(request: &Request, target: &str, stdin: bool) -> Option<Outcome> {
+pub(super) fn configured(
+    request: &Request,
+    target: &str,
+    stdin: bool,
+    only: Option<&str>,
+) -> Option<Outcome> {
     let path = request.cwd.join(target);
     if path.file_name()? != "app.contract" {
         return None;
@@ -319,6 +325,7 @@ pub(super) fn configured(request: &Request, target: &str, stdin: bool) -> Option
     {
         hosts.push("ios");
     }
+    hosts.retain(|&host| only.is_none_or(|only| only == host));
     if hosts.is_empty() {
         return None;
     }
@@ -337,7 +344,10 @@ pub(super) fn configured(request: &Request, target: &str, stdin: bool) -> Option
         });
         check_source(&check, target, false, overlay.as_mut()).0
     };
-    Some(for_hosts(&hosts, run))
+    Some(match only {
+        Some(_) => run(Some(hosts[0])),
+        None => for_hosts(&hosts, run),
+    })
 }
 
 pub(super) fn for_hosts(

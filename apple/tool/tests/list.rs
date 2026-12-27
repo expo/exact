@@ -275,6 +275,12 @@ fn resize_reports_the_content_box_at_mount_and_at_each_change() -> Result<()> {
 
 #[test]
 #[ignore = "drives the linked release app on the iOS simulator"]
+fn a_list_reports_release_before_settlement() -> Result<()> {
+    observes("drag", "testDrag", include_str!("list/Drag.swift"))
+}
+
+#[test]
+#[ignore = "drives the linked release app on the iOS simulator"]
 fn a_text_says_when_it_is_cut_and_when_all_its_words_show() -> Result<()> {
     observes(
         "truncation",
