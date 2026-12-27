@@ -1,5 +1,5 @@
 //! What a bake refuses in an app's `PIPELINES`, by place and line (LLP 1009).
-use exact_gpu_bake::{bake_surface, check_surface, Call};
+use exact_gpu_bake::{Call, bake_surface, check_surface};
 use exact_gpu_manifest::MetalTarget;
 use exact_gpu_surface::*;
 
