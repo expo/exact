@@ -294,7 +294,7 @@ On Windows, `tabindex` lets an element take focus from a click, `focus("id")` or
 
 A modal `dialog` without a `popover` attribute still works inside an inert part, so an action in the dialog can lock the page behind it. An `inert` on the dialog itself, or on a part of it, still applies.
 
-On the web, iOS, macOS and Android, a `dialog` with a `popover` attribute depends on how you open it. For example, `dialog id="review" popover="manual"` works inside an inert part when `showModal("review")` or a button with `commandfor="review" command="show-modal"` opens it. Opened as a popover, it is inert with the page around it. On iOS, macOS and Android, it does not open as a popover while that part is inert.
+On the web, iOS, macOS and Android, whether a `dialog` with a `popover` attribute works there depends on how you open it. For example, `dialog id="review" popover="manual"` works inside an inert part when `showModal("review")` or a button with `commandfor="review" command="show-modal"` opens it. Opened as a popover, it is inert with the page around it. On iOS, macOS and Android, it does not open as a popover while that part is inert.
 
 `exact check ios` refuses a `dialog` with a `popover` attribute if nothing opens it as a popover. Add an opener, such as a button with `popovertarget="review"`, or leave out `popover` if the dialog is only ever modal.
 

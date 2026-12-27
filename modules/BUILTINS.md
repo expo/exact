@@ -194,9 +194,9 @@ instead of reading it. Standalone iOS, macOS and Android apps without
 collections can also follow the network with `networkChanges()` from
 [`@exact/device`](PACKAGES.md#exactdevice) and [ask the server again after a
 reconnect](PACKAGES.md#send-again-after-a-reconnect). On iOS, the app must
-also omit Canvas drawers in `data/`. Build an app with `surfaces` or
-`worlds` from an Exact checkout on macOS and [on
-iOS](../docs/site/pages/platforms/ios.md#link-the-whole-app-from-a-checkout).
+also omit Canvas drawers in `data/`. For iOS and macOS, build an app with
+`surfaces` or `worlds` [from an Exact
+checkout](../docs/site/pages/platforms/ios.md#link-the-whole-app-from-a-checkout).
 
 On iOS, `visibilityState` is `"hidden"` while the window's
 [scene](https://developer.apple.com/documentation/uikit/uiscene/activationstate-swift.enum)

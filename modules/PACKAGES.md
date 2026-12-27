@@ -11,7 +11,7 @@ before adding a package to
 
 On **iOS, Android, macOS and Linux**, Contract can call
 `writeText(text=value)` from `@exact/clipboard` as a statement. iOS refuses
-it with Canvas drawers in `data/`, `surfaces` or `worlds`, and macOS refuses
+it with `surfaces`, `worlds` or Canvas drawers in `data/`, and macOS refuses
 it with collections. Linux refuses it in the same apps as
 [`copyText`](BUILTINS.md#copy-text), such as apps with collections or
 `app.ts`.
