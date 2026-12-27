@@ -788,6 +788,8 @@ internal class CanvasAccessibility(
             @Suppress("DEPRECATION")
             val info = AccessibilityNodeInfo.obtain(view)
             view.onInitializeAccessibilityNodeInfo(info)
+            // A hint belongs to the virtual button even while the canvas shows it.
+            if (INTEREST) info.tooltipText = null
             // The canvas takes keyboard focus. TalkBack needs to reach its text children separately, also
             // while a field has the focus. The view offers to take it then.
             info.isFocusable = false
@@ -893,6 +895,7 @@ internal class CanvasAccessibility(
             info.contentDescription = if (TEXT_LANGUAGE) node.spoken(node.label) else node.label
         }
         if (DESCRIPTIONS) node.describe(info)
+        if (INTEREST && info.tooltipText == null) info.tooltipText = scene.hint(node)
         if (ACCESS_SETS) scene.describeAccessSet(info, node)
         if (INLINE_ATOMS) {
             if (node.kind == KIND_TEXT && node.label.isEmpty()) scene.spokenPills(node)?.let { info.contentDescription = it }

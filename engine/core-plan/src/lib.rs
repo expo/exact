@@ -668,6 +668,11 @@ pub fn two_states(plan: &Plan) -> bool {
         })
 }
 
+/// Whether a button or link opens a hint.
+pub fn interest_hints(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::Interestfor)
+}
+
 /// Whether an element has a description that assistive technology reads after its name.
 pub fn descriptions(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityHint)

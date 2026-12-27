@@ -11,6 +11,9 @@ import android.view.accessibility.AccessibilityNodeProvider;
 import java.util.ArrayList;
 
 public class View {
+    private CharSequence tooltipText;
+    public CharSequence getTooltipText() { return tooltipText; }
+    public void setTooltipText(CharSequence text) { tooltipText = text; }
     public static final int VISIBLE = 0;
     public static final int INVISIBLE = 4;
     public static final int GONE = 8;
@@ -23,6 +26,7 @@ public class View {
     public static final int ACCESSIBILITY_LIVE_REGION_POLITE = 1;
     public static final int ACCESSIBILITY_LIVE_REGION_ASSERTIVE = 2;
 
+    public boolean performLongClick(float x, float y) { return tooltipText != null; }
     public void setOnClickListener(OnClickListener listener) {}
     public void setPadding(int left, int top, int right, int bottom) {}
     public interface OnClickListener {

@@ -1005,6 +1005,44 @@ fn only_an_own_spinbutton_ships_its_steps() {
 }
 
 #[test]
+fn interestfor_selects_the_android_hint_reader() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for attr in ["", "aria-describedby=\"tip\"", "interestfor=\"tip\""] {
+        write_contract(
+            app,
+            &format!(
+                r#"component App:
+  view:
+    column:
+      button "Save" {attr}
+      text "Save this draft" id="tip" role="tooltip" popover="hint"
+"#
+            ),
+        );
+        let plan = android::compile(app, Some(app), false).unwrap();
+        let sources = Features::for_plan(&plan)
+            .kotlin_sources(&root, app)
+            .unwrap();
+        let ships = attr.starts_with("interestfor");
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("controls/Interest.kt")),
+            ships
+        );
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("InterestStub.kt")),
+            !ships
+        );
+        let dex = ["exact.android.InterestKt".to_owned()].into();
+        assert_eq!(
+            crate::hybrid_verify::jni::verify(&plan, false, &dex, "").is_ok(),
+            ships
+        );
+    }
+}
+
+#[test]
 fn a_value_and_a_description_ship_their_readers() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();

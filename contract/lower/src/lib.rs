@@ -730,7 +730,11 @@ fn lower_body<'a>(
         }
         l.resources.push(id);
     }
-    let interest = menu_rows::interest(&full_ex.root.view, &mut l.hint_ids)?;
+    let interest = menu_rows::interest(
+        &full_ex.root.view,
+        &mut l.hint_ids,
+        l.cx.shortcut_platform == Some("android"),
+    )?;
     let references = access_actions::check(&full_ex.root.view, &mut l.hint_ids)?;
     if let Some(sites) = &mut l.sites {
         sites.interest = interest;

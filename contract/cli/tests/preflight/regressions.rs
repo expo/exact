@@ -1039,27 +1039,53 @@ fn interestfor_requires_host_tooltip_presentation() {
         r#"component App:
   view:
     column:
-      button "Help" interestfor="tip"
-      text "More" id="tip" popover="hint"
+      for label in ["Draft", "Report"] key=label:
+        row:
+          button label interestfor="tip" aria-describedby="tip"
+          text ("Save " + label) id="tip" role="tooltip" popover="hint"
 "#,
     );
     let path = app.0.join("app.contract");
-    for target in ["web", "macos", "linux", "windows"] {
+    for target in ["web", "macos", "linux", "windows", "android"] {
         contract::compile_path_ported_for_target(&path, target).unwrap();
     }
-    for target in ["ios", "android"] {
-        let errors = contract::compile_path_ported_for_target(&path, target)
-            .err()
-            .unwrap();
-        assert!(
-            errors.iter().any(
-                |e| ["interestfor", target, "aria-describedby", "showPopover"]
-                    .iter()
-                    .all(|word| e.message.contains(word))
-            ),
-            "{errors:?}"
-        );
-    }
+    let target = "ios";
+    let errors = contract::compile_path_ported_for_target(&path, target)
+        .err()
+        .unwrap();
+    assert!(
+        errors.iter().any(
+            |e| ["interestfor", target, "aria-describedby", "showPopover"]
+                .iter()
+                .all(|word| e.message.contains(word))
+        ),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn android_interestfor_hints_show_text_only() {
+    let app = App::new();
+    app.manifest(&json!({"app": {"id": "example.hint", "name": "Hint"}}));
+    app.write(
+        "app.contract",
+        r#"component App:
+  view:
+    column:
+      button "Help" interestfor="tip"
+      view id="tip" popover="hint":
+        button "More"
+"#,
+    );
+    let errors = contract::compile_path_ported_for_target(&app.0.join("app.contract"), "android")
+        .err()
+        .unwrap();
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.span.line == 6 && e.message.contains("text only")),
+        "{errors:?}"
+    );
 }
 
 #[test]

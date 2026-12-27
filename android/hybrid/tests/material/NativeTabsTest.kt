@@ -102,6 +102,23 @@ class NativeTabsTest {
         page.viewTreeObserver.dispatchOnPreDraw()
     }
 
+    @Test fun aTabReadsTheCurrentTextOfItsHint() {
+        scene.tabBar = row.id
+        val tab = scene.nodes.getValue(20)
+        tab.hintId = 40
+        val hint = SceneNode(40).apply { text = "Seven days" }
+        scene.nodes[40] = hint
+        root.sync()
+        val view = root.findViewById<View>(20)
+        check(view.tooltipText == "Seven days")
+        hint.text = "Next week"
+        root.sync()
+        check(view.tooltipText == "Next week")
+        tab.forgetInterest()
+        root.sync()
+        check(view.tooltipText == "Week")
+    }
+
     @Test fun onlyTheProjectedRowMovesToMaterial() {
         root.sync()
         check(!row.nativeControl && scene.isDrawn(row) && root.childCount == 1)

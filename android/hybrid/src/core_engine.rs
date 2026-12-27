@@ -221,6 +221,11 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
     {
         "aria-description requires --cfg exact_native --cfg exact_advisory"
     } else if cfg!(target_os = "android")
+        && !(native && cfg!(exact_interest))
+        && exact_core_plan::interest_hints(plan)
+    {
+        "interestfor requires --cfg exact_native --cfg exact_interest"
+    } else if cfg!(target_os = "android")
         && !(native && cfg!(exact_android_shortcuts))
         && exact_core_plan::key_shortcuts(plan)
     {

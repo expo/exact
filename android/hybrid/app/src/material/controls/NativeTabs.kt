@@ -143,6 +143,11 @@ internal class NativeTabs(
         } else {
             update(checkNotNull(view), data, row)
         }
+        if (INTEREST) nodes.forEachIndexed { i, node ->
+            val tab = checkNotNull(view).findViewById<View>(node.id)
+            val hint = scene.hint(node) ?: data[i].name
+            if (tab.tooltipText != hint) tab.tooltipText = hint
+        }
         // A new scene can reuse the row's object, which is then drawn again.
         scene.showNatively(row, true)
     }

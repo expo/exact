@@ -28,7 +28,7 @@ class ExactCanvasView(
     private val onGestureCommit: (Long, Int, Int, Int, String) -> Unit,
     // Sync native overlays after local scrolling or a change in glass coverage.
     internal val onLocalScroll: () -> Unit,
-) : SurfaceCanvas(context) {
+) : InterestCanvas(context) {
     internal val density = resources.displayMetrics.density
     @JvmField internal val symbols = ExactSymbolRenderer()
     internal fun releaseSettlement(id: Int, wireKind: Int): (() -> Unit)? {
@@ -310,6 +310,7 @@ class ExactCanvasView(
     }
 
     internal fun cancelActivePress() {
+        if (INTEREST) endHint()
         downTargetId = 0
         downTargetGen = 0
         if (ripple.targetId != 0) ripple.cancel()
@@ -1137,7 +1138,8 @@ class ExactCanvasView(
         }
         if (ax.dispatchHoverEvent(event)) return true
         if (EXACT_NATIVE_VIEWS_ENABLED && ax.lastHoverWasNativePassthrough) return false
-        if (super.dispatchHoverEvent(event)) return true
+        if (INTEREST) hoverHint(event)
+        if (super.dispatchHoverEvent(event) || INTEREST && tooltipText != null) return true
         if (EXACT_NATIVE_VIEWS_ENABLED && ax.isTouchExplorationActive() && event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN)) return false
         return EXACT_NATIVE_VIEWS_ENABLED && isPointOverContractOverlay(event)
     }
@@ -1270,6 +1272,7 @@ class ExactCanvasView(
                 if (SLIDERS) scene.holdSlider(this, hits, event)
                 if (SCROLL_ZOOM) scene.holdZoom(this, hits, event)
                 if (TEXT_SELECTION) scene.holdText(this, hits, event)
+                if (INTEREST) holdHint(hits, event)
                 val pressed = scene.nodes[downTargetId]
                 if (downTargetId != 0 && pressed != null && hits.pressableW > 0f && hits.pressableH > 0f &&
                     (!EXACT_VIDEO_CONTROLS_ENABLED || hits.videoTap == null) &&
@@ -1288,7 +1291,10 @@ class ExactCanvasView(
                 if (POINTER_EVENTS && handoffHit == null) pointers.began(hits.pointerId, event)
                 return true
             }
-            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> return true
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> {
+                if (INTEREST) endHint()
+                return true
+            }
             MotionEvent.ACTION_MOVE -> {
                 // The finger can leave the tap radius and return within one batch.
                 for (i in 0 until event.historySize) {
@@ -1463,6 +1469,7 @@ class ExactCanvasView(
     }
 
     private fun finishTouch() {
+        if (INTEREST) endHint()
         if (LIST_PLACEMENT && !flinging && activeScrollAxis == SCROLL_AXIS_Y) {
             restPlaced()
         }
@@ -1527,6 +1534,7 @@ class ExactCanvasView(
     }
 
     override fun onDetachedFromWindow() {
+        if (INTEREST) endHint()
         touchOwner = -1
         if (TEXT_SELECTION) scene.endSelection(this)
         if (SWIPE_ROWS) swipes?.finishRows()
