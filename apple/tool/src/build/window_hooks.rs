@@ -848,6 +848,8 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
     let drag = hooks.hrefs && hooks.drag_links;
     if drag {
         super::super::emit_drag_files(out, hooks.drag_files, false);
+        swift_sources!(out; hooks.drag_files => [include_str!("../../../motion/LinkFiles.swift")]
+            else "@MainActor func linkFileItems(_ photos: [LinkPhoto]) -> [UIDragItem] { [] }\n");
     }
     swift_sources! { out;
         hooks.hrefs && (hooks.drag_links || hooks.spring_links) => [include_str!("../../../swift/LinkHit.swift")];

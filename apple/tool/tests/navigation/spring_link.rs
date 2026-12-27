@@ -22,6 +22,7 @@ fn spring_link_rechecks_the_window_hit_and_presented_destination() {
             &offer,
             &root.join("apple/image-pipeline/ExactAppFiles.swift"),
             &root.join("apple/motion/SavedLinkFile.swift"),
+            &root.join("apple/motion/LinkFiles.swift"),
             &preview,
             &lift,
             &path,

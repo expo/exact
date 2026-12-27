@@ -183,6 +183,7 @@ fn spring_link_destination_and_source_are_independently_opt_in() {
         assert_eq!(links.contains("NSDraggingSource"), lift);
         assert_eq!(links.contains("struct LinkOffer"), lift);
         assert_eq!(links.contains("fclonefileat"), attr.contains("files="));
+        assert_eq!(links.contains("NSFilePromiseProvider"), attr.contains("files="));
         assert!(!links.contains("as? LinkSource"));
     }
 }

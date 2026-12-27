@@ -24,6 +24,10 @@ fn check_drag_hooks(plan: &exact_plan::Plan, drag: bool, drop: bool) {
         links.contains("fclonefileat"),
         crate::selection::drag_files(plan)
     );
+    assert_eq!(
+        links.contains("registerFileRepresentation("),
+        hooks.drag_files
+    );
     assert_eq!(links.contains("UIDragInteractionDelegate"), drag);
     assert_eq!(links.contains("UIDropInteractionDelegate"), drop);
     assert_eq!(links.contains("struct DropPath"), drop);
