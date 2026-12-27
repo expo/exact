@@ -8,6 +8,8 @@
   const pictures = 'img,video,canvas,svg', fields = 'input,textarea,select';
   // The laid-out box of each marked element: its place in its parent and its size.
   let boxes = new Map(), view, stamp;
+  // The marked elements and their parents, whose sizes are observed.
+  let watched = new Set();
   // What each moving element still has to cover, and the animations that show it.
   const moving = new Map();
   // The animations that keep a scroller from scrolling.
@@ -42,7 +44,7 @@
   // starts the running motions anew over a layout that can have changed. `land` puts each box that
   // moved at its place, and the others move on.
   function check(play, again = play/*still{*/, land/*}else{*//*}still*/) {
-    const size = innerWidth + ' ' + innerHeight, next = new Map(), starts = [];
+    const size = innerWidth + ' ' + innerHeight, next = new Map(), seen = new Set(), starts = [];
     /*ends{*/const changed = play, landed = new Map();
     /*}else{*//*}ends*/if (size !== view || still.matches || document.hidden) {
       play = false;
@@ -56,9 +58,13 @@
     stamp = performance.now();
     for (const node of root.querySelectorAll('[data-exact-move]')) {
       const now = measure(node), before = boxes.get(node), timing = timings[node.dataset.exactMove || -1];
+      // A hidden element is observed too, because a window that changes size can show it.
+      for (const box of [node, parentOf(node)]) if (!seen.has(box)) {
+        seen.add(box);
+        if (!watched.delete(box)) sizes.observe(box);
+      }
       if (!now) continue;
       next.set(node, now);
-      if (!before) for (const box of [node, parentOf(node)]) sizes.observe(box);
       const same = before?.owner === now.owner, change = same ? before.place.map((v, i) => v - now.place[i]) : [0, 0, 0, 0];
       const moved = change.some(v => v);
       again ||= moved;
@@ -66,10 +72,9 @@
       // A moving box keeps its motion toward a place that shifts for another reason.
       else if (moved && play || moving.has(node)) starts.push([node, moved && play && change, timing]);
     }
-    for (const node of boxes.keys()) if (!next.has(node)) {
-      sizes.unobserve(node);
-      stop(node);
-    }
+    for (const box of watched) sizes.unobserve(box);
+    watched = seen;
+    for (const node of boxes.keys()) if (!next.has(node)) stop(node);
     /*ends{*/// A box that lands where it was going has ended its motion, unless this change moved it.
     for (const [node, end] of landed) end?.(!changed || next.get(node)?.place.every((v, i) => v === boxes.get(node)?.place[i]) === true);
     /*}else{*//*}ends*/boxes = next;

@@ -1,4 +1,4 @@
-//! The shadow of a box: its shape, blurred by a Gaussian whose deviation is half the blur
+//! The shadow of a box, or of its edges inside it: its shape, blurred by a Gaussian whose deviation is half the blur
 //! (CSS Backgrounds 3 §7.1.1), as a mask on the atlas.
 //!
 //! The integrals of the Gaussian come from a table made by arithmetic alone, because `exp` and
@@ -25,7 +25,7 @@ pub struct Blurred {
     deviation: u64,
 }
 
-/// The shadow of a box, outside the box.
+/// The shadow of a box outside it, or that of its edges inside it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shadow {
     pub mask: Blurred,
@@ -36,8 +36,9 @@ pub struct Shadow {
     /// The column and the row that repeat, and how often each does.
     pub middle: [u32; 2],
     pub again: [u32; 2],
-    /// What the shadow is cut out of.
-    pub hole: Shape,
+    /// The box. The shadow is cut out of it, or is all that is in it and not in the mask.
+    pub of: Shape,
+    pub inset: bool,
     /// The index of its group in the page.
     pub group: u32,
     /// Red, green, blue and alpha, not premultiplied.
@@ -202,7 +203,7 @@ pub(crate) fn caster(of: Shape, offset: [f32; 2], by: f32) -> Option<Shape> {
 
 impl Shadow {
     /// `blur` is more than zero.
-    pub(crate) fn new(caster: Shape, blur: f32, hole: Shape, group: u32, colour: [u8; 4]) -> Self {
+    pub(crate) fn new(caster: Shape, blur: f32, of: Shape, group: u32, colour: [u8; 4]) -> Self {
         let deviation = f64::from(blur) / 2.;
         let cell = (deviation / FULL).ceil().max(1.);
         let deviation = deviation / cell;
@@ -232,7 +233,8 @@ impl Shadow {
             cell: cell as u32,
             middle: ends.map(|ends| ends[0] as u32),
             again: again.map(|again| again as u32),
-            hole,
+            of,
+            inset: false,
             group,
             colour,
         }
@@ -245,11 +247,13 @@ impl Shadow {
         [x, y, x + side(0), y + side(1)].map(|edge| edge as f32)
     }
 
-    /// The cell of its mask that a pixel shows, from its first.
-    pub fn at(&self, x: u32, y: u32) -> [u32; 2] {
-        let pixel = [x, y];
+    /// The cell of its mask that a pixel shows, from the mask's first. The outermost cells are
+    /// empty, and stand for all outside.
+    pub fn at(&self, x: i32, y: i32) -> [u32; 2] {
+        let pixel = [x, y].map(|at| at.max(0) as u32);
         [0, 1].map(|axis| {
-            let (cell, middle) = (pixel[axis] / self.cell, self.middle[axis]);
+            let last = self.mask.size[axis] + self.again[axis] - 1;
+            let (cell, middle) = ((pixel[axis] / self.cell).min(last), self.middle[axis]);
             cell.min(middle.max(cell.saturating_sub(self.again[axis])))
         })
     }

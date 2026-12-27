@@ -445,9 +445,9 @@ fn textures_come_free_when_a_page_goes() {
 
 #[test]
 fn a_scroll_back_draws_only_what_is_no_longer_kept() {
-    let mut window = Window::new(&rows(200, &[]));
-    // Four tiles show, two are ahead and one is behind, and sixteen more fill four screens.
-    let most = 4 + 1 + 2 + 1 + 16;
+    let mut window = Window::new(&rows(1200, &[]));
+    // Four tiles show, two are ahead and one is behind. A screen this small keeps 12 Mi pixels.
+    let most = 4 + 1 + 2 + 1 + (12 << 20) / (256 * TILE as usize);
     window.rest(0);
     let mut go = |to: i32| {
         let mut drawn = 0;
@@ -462,10 +462,10 @@ fn a_scroll_back_draws_only_what_is_no_longer_kept() {
     assert_eq!(go(-10 * TILE), 10);
     assert_eq!(go(0), 0);
     assert_eq!(go(-10 * TILE), 0);
-    assert!(go(-40 * TILE) > 25);
+    assert!(go(-360 * TILE) > 300);
     // Those near the end are kept, and those before them are drawn again.
-    assert_eq!(go(-28 * TILE), 0);
-    assert!(go(0) > 15);
+    assert_eq!(go(-60 * TILE), 0);
+    assert!(go(0) > 40);
 }
 
 /// Core Animation could move what a scroller holds, but not under the opacity of what is around.

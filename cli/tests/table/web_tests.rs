@@ -428,8 +428,8 @@ fn wrong_lines(suite: &str) -> Vec<(&'static str, usize)> {
         .collect()
 }
 
-/// Both commands report the lines marked `// wrong`, and no others. Returns their messages. A
-/// warning about a reply that the app cannot use names no line.
+/// Both commands report the lines marked `// wrong`, and no others. Returns their messages,
+/// and those of the warnings.
 fn only_the_wrong_lines_fail(manifest: &str, app: &str, module: &str, suite: &str) -> Vec<String> {
     wrong_lines_fail(BOTH, manifest, app, module, suite)
 }

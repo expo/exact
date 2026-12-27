@@ -188,4 +188,12 @@ fn transform_lists_of_css_are_web_only() {
             );
         }
     }
+    // This one plays as the individual properties. Windows plays no keyframes.
+    let rows = sway(
+        "  from transform=\"translateY(8px) rotate(5deg) scale(2)\"\n  to transform=\"none\"\n",
+    );
+    for host in ["web", "ios", "android", "macos", "linux"] {
+        let out = check(host, &rows);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+    }
 }

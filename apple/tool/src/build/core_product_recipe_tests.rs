@@ -57,6 +57,11 @@ fn stock_materials_link_for_loaded_plans_not_per_app_hello() {
             &own,
         )
         .unwrap();
+        assert_eq!(hooks.file_drops, linked);
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("motion/FileDrop.swift")),
+            linked
+        );
         assert_eq!(hooks.material, linked);
         assert_eq!(hooks.progressive_blur, linked);
         assert_eq!(
@@ -482,8 +487,7 @@ fn the_page_of_a_select_links_only_where_used_or_on_reload() {
                 &own,
             )
             .unwrap();
-            own.config.select_push = hooks.select_push;
-            own.config.uikit.select_wheel = hooks.select_wheel;
+            own.config.select_controls(&hooks);
             let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
             let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
             assert_eq!(

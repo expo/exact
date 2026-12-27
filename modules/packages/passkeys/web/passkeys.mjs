@@ -1,3 +1,4 @@
+/*core{*/
 const ENDINGS = {
   // A browser does not say whether the person closed the sheet or has no passkey here.
   NotAllowedError: "cancelled",
@@ -12,9 +13,11 @@ const answer = (status, rest) => ({status, credential: null, prf: null, message:
 const base64url = bytes => bytes ? btoa(String.fromCharCode(...new Uint8Array(bytes)))
   .replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "") : null;
 
+/*}else{*//*}core*/
 export function implementation({root}) {
   const doc = root.ownerDocument;
   const win = doc.defaultView;
+  /*core{*/
   const supported = () => Boolean(win.PublicKeyCredential?.parseCreationOptionsFromJSON);
   let open = null;
 
@@ -65,10 +68,37 @@ export function implementation({root}) {
     });
   }
 
+  /*}else{*//*}core*/
   return {
+    /*capabilities{*/
+    async getClientCapabilities() {
+      const client = win.PublicKeyCredential;
+      let available;
+      try {
+        available = (await client?.getClientCapabilities?.())?.userVerifyingPlatformAuthenticator;
+      } catch {
+        // The older probe may still be available.
+      }
+      if (typeof available !== "boolean") {
+        try {
+          available = await client?.isUserVerifyingPlatformAuthenticatorAvailable?.();
+        } catch {
+          available = null;
+        }
+      }
+      return {
+        deviceSecure: null,
+        providerConfigured: null,
+        preparationError: null,
+        userVerifyingPlatformAuthenticator: typeof available === "boolean" ? available : null,
+      };
+    },
+    /*}else{*//*}capabilities*/
+    /*core{*/
     isSupported: async () => supported(),
     create: (args, signal) => ceremony("create", "parseCreationOptionsFromJSON", args, signal),
     get: (args, signal) => ceremony("get", "parseRequestOptionsFromJSON", args, signal),
     destroy: () => open?.abort(),
+    /*}else{*//*}core*/
   };
 }
