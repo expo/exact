@@ -546,7 +546,10 @@ with zipfile.ZipFile("store.aar", "w") as z:
     stage_android_native_views(&plan, &root, &tmp.path().join("unscoped")).unwrap();
 
     fs::write(&app, &approved).unwrap();
-    library(xml);
+    library(&xml.replace(
+        "<intent>",
+        r#"<intent tools:node="merge" tools:ignore="All">"#,
+    ));
     crate::check_manifests(&plan, &root, 29).unwrap();
     stage_android_native_views(&plan, &root, &out).unwrap();
     let merged = fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
@@ -1358,13 +1361,24 @@ fn seeded_play_requires_the_module_release_and_its_service_and_kept_classes() {
     let dir = tmp.path();
     let services = Services::from([("sdk.Probe".into(), vec!["sdk.First".into()])]);
     let keep = br#"["digest",["sdk.Bridge"],[]]"#;
-    let marker = release_class(b"release", None, None, Some([1; 32]), &services, Some(keep));
-    let mut dex = std::collections::HashSet::from([
-        format!("exact.android.app.{marker}"),
-        "sdk.Probe".into(),
-        "sdk.First".into(),
-        "sdk.Bridge".into(),
-    ]);
+    let release = |grants: &str| {
+        let surface = r#"{"artifact_kind":"main-executable","artifact_id":"app","entries":[],"surface_digest":""}"#;
+        format!(
+            r#"{{"target":"android","surface":{surface},"grants":[{grants}],"implementations":{{}}}}"#
+        )
+    };
+    let classes = |release: &str| {
+        let release = release.as_bytes();
+        let marker = release_class(release, None, None, Some([1; 32]), &services, Some(keep));
+        std::collections::HashSet::from([
+            format!("exact.android.app.{marker}"),
+            "sdk.Probe".into(),
+            "sdk.First".into(),
+            "sdk.Bridge".into(),
+        ])
+    };
+    let plain = release("");
+    let mut dex = classes(&plain);
     fs::create_dir(dir.join("assets")).unwrap();
     fs::create_dir_all(dir.join("META-INF/services")).unwrap();
     let descriptor = dir.join("META-INF/services/sdk.Probe");
@@ -1373,9 +1387,36 @@ fn seeded_play_requires_the_module_release_and_its_service_and_kept_classes() {
     assert!(check_play_providers(dir, &dex)
         .unwrap_err()
         .contains("without Android providers"));
-    fs::write(dir.join("assets/ExactModules.json"), "release").unwrap();
+    let record = dir.join("assets/ExactModules.json");
+    fs::write(&record, &plain).unwrap();
     fs::write(dir.join("component-digest"), [1; 32]).unwrap();
     check_play_providers(dir, &dex).unwrap();
+    let starts = [
+        "exact.android.app.GeneratedLaunch",
+        "exact.android.LaunchingApplication",
+    ];
+    let granted = release(r#"{"kind":"capability","name":"app.launch"}"#);
+    for (text, wanted) in [(&plain, false), (&granted, true)] {
+        fs::write(&record, text).unwrap();
+        for present in [false, true] {
+            let mut dex = classes(text);
+            dex.extend(
+                starts
+                    .iter()
+                    .filter(|_| present)
+                    .map(|name| name.to_string()),
+            );
+            let result = check_play_providers(dir, &dex);
+            if present == wanted {
+                result.unwrap();
+            } else {
+                assert!(result
+                    .unwrap_err()
+                    .contains("modules that start with the app"));
+            }
+        }
+    }
+    fs::write(&record, &plain).unwrap();
     for name in ["sdk.First", "sdk.Probe", "sdk.Bridge"] {
         dex.remove(name);
         assert!(check_play_providers(dir, &dex).unwrap_err().contains(name));

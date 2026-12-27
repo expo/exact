@@ -170,6 +170,7 @@ class CanvasProbe : Instrumentation() {
     override fun onStart() {
         val run = runCatching {
             onMain {
+                if (Build.VERSION.SDK_INT < 31) checkFallbackText()
                 checkBoxClips(targetContext)
                 checkSheetBars(targetContext)
                 checkDefaultSheetDrag(targetContext)
@@ -789,11 +790,36 @@ private fun checkBorderPatterns(context: Context, scene: SceneState, box: SceneN
     box.radiusBL = 0f
 }
 
+private fun checkFallbackText() {
+    val density = 1.5f
+    val label = SceneNode(1).apply {
+        text = "Delete"
+        fontSize = 16f
+    }
+    val paint = TextMeasurer(density).drawPaintFor(label, Color.WHITE)
+    fun width(at: Float) = ByteBuffer.wrap(
+        Tier2Shaper(density = at).shapeRun(
+            label.text, 0, label.text.length, "sans-serif", label.fontSize, 400, false, "en-US",
+        ),
+    ).order(ByteOrder.LITTLE_ENDIAN).float
+    val measured = width(density) * density
+    val drawn = paint.measureText(label.text)
+    check(kotlin.math.abs(measured - drawn) < 0.5f) { "Delete measured $measured px but draws at $drawn px" }
+    for (invalid in listOf(0f, -1f, Float.NaN)) {
+        check(width(invalid) == width(1f)) { "Density $invalid gives width ${width(invalid)}" }
+    }
+    val (ascent, descent) = Tier2Shaper(density = density).fontMetrics("sans-serif", label.fontSize, 400)
+    val font = paint.fontMetrics
+    check(kotlin.math.abs(ascent * density + font.ascent) < 0.01f && kotlin.math.abs(descent * density - font.descent) < 0.01f) {
+        "The metrics are $ascent and $descent, drawn at ${font.ascent} and ${font.descent} px"
+    }
+}
+
 private fun checkBoxClips(context: Context) {
     val density = context.resources.displayMetrics.density
     fun px(dp: Int) = (dp * density).roundToInt()
     val scene = SceneState()
-    scene.roots = intArrayOf(1, 3, 5, 10, 12, 14)
+    scene.roots = intArrayOf(1, 3, 5, 10, 12, 14, 16, 19)
     fun box(boxId: Int, left: Float) = SceneNode(boxId).apply {
         x = left
         width = 64f
@@ -863,10 +889,33 @@ private fun checkBoxClips(context: Context) {
         borderColorRight = Color.RED
         clipW = width - borderRight
     }
-    for (id in listOf(2, 4, 6, 11, 13, 15)) scene.nodes.getValue(id).flags = FLAG_PRESSABLE
+    val uneven = box(16, 384f).apply {
+        radiusTL = 60f
+        radiusTR = 4f
+        radiusBR = 4f
+        radiusBL = 4f
+        borderLeft = 4f
+        borderTop = 4f
+        borderRight = 40f
+        borderColorLeft = Color.RED
+        borderColorTop = Color.RED
+        borderColorRight = Color.RED
+        clipX = 4f
+        clipY = 4f
+        clipW = 20f
+        clipH = 60f
+    }
+    box(19, 448f).apply {
+        radiusTL = 30f
+        radiusTR = 10f
+        radiusBR = 0f
+        radiusBL = 0f
+        radiiY = floatArrayOf(10f, 30f, 0f, 0f)
+    }
+    for (id in listOf(2, 4, 6, 11, 13, 15, 17, 20)) scene.nodes.getValue(id).flags = FLAG_PRESSABLE
     fun canvas(scene: SceneState) = probeCanvas(context, scene)
     val view = canvas(scene)
-    val pixels = Bitmap.createBitmap(px(384), px(64), Bitmap.Config.ARGB_8888)
+    val pixels = Bitmap.createBitmap(px(512), px(64), Bitmap.Config.ARGB_8888)
     view.layout(0, 0, pixels.width, pixels.height)
     view.draw(Canvas(pixels))
     val ax = view.accessibilityNodeProvider as CanvasAccessibility
@@ -893,6 +942,21 @@ private fun checkBoxClips(context: Context) {
         expect(x, y, Color.TRANSPARENT)
         expect(64 + x, y, Color.BLUE)
     }
+    // The inner corner is 56 by 56, though the box inside the border is only 20 wide. The child and an inset
+    // shadow keep to its curve.
+    expect(384 + 22, 15, Color.RED)
+    expect(384 + 22, 22, Color.BLUE)
+    scene.nodes.getValue(17).bgColor = 0
+    val shade = ByteBuffer.allocate(22).put(0x81.toByte()).putFloat(0f).putFloat(0f).putFloat(0f).putFloat(64f).putInt(Color.GREEN)
+    with(scene) { readShadow(uneven, shade.apply { rewind() }) }
+    view.draw(Canvas(pixels))
+    expectPixel(384 + 22, 15, Color.RED)
+    expectPixel(384 + 22, 22, Color.GREEN)
+    // The corners are 30 by 10 and 10 by 30.
+    expect(448 + 3, 3, Color.TRANSPARENT)
+    expect(448 + 9, 5, Color.BLUE)
+    expect(448 + 61, 3, Color.TRANSPARENT)
+    expect(448 + 59, 9, Color.BLUE)
     // Both left corners fit at 32 dp. The top-left inner arc has radii (16, 24).
     expect(128 + 18, 10, Color.TRANSPARENT)
     expect(128 + 22, 16, Color.BLUE)
@@ -1019,6 +1083,33 @@ private fun checkBoxClips(context: Context) {
 
     root.radiusTL = 0f
     root.radiusTR = 0f
+    // A positive spread must leave a soft edge on both sides of the face.
+    for (inset in listOf(false, true)) {
+        drawShadows(root, layer(Color.RED, blur = 8f, spread = 16f, inset = inset))
+        val edge = if (inset) 48 else 80
+        val alpha = Color.alpha(pixels.getPixel(px(edge), px(32)))
+        check(alpha in 100..150) { "Spread edge alpha was $alpha, inset=$inset" }
+        expectPixel(32, 32, Color.TRANSPARENT)
+        expectPixel(if (inset) 72 else 56, 32, Color.TRANSPARENT)
+    }
+    // On the side that the shadow leaves, the caster must not show along the rounded edge.
+    // The rows leave out the ink that an inset blur has at the top and bottom edges.
+    root.radiusTL = 16f
+    root.radiusTR = 16f
+    root.radiusBL = 16f
+    root.radiusBR = 16f
+    for (inset in listOf(false, true)) {
+        drawShadows(root, layer(Color.RED, x = 24f, blur = 6f, inset = inset))
+        val far = if (inset) px(44) until px(64) else 0 until px(12)
+        val stain = far.maxOf { x -> (px(11)..px(53)).maxOf { y -> Color.alpha(pixels.getPixel(x, y)) } }
+        check(stain == 0) { "The caster left alpha $stain on the far side, inset=$inset" }
+        val ink = Color.alpha(pixels.getPixel(px(if (inset) 12 else 72), px(32)))
+        check(ink == 255) { "The offset shadow has alpha $ink, inset=$inset" }
+    }
+    root.radiusTL = 0f
+    root.radiusTR = 0f
+    root.radiusBL = 0f
+    root.radiusBR = 0f
     // The first layer covers the second, and an opaque ink stays opaque inside its blur.
     drawShadows(root, layer(Color.RED, x = 16f, blur = 2f), layer(Color.BLUE, x = 16f, spread = 8f))
     expectPixel(32, 32, Color.TRANSPARENT)
@@ -1141,13 +1232,13 @@ private fun checkBoxClips(context: Context) {
     check(CanvasAccessibility.hitVirtualAt(scene, 32f, 32f, 64f, 64f) == 9)
 
     // The window can reuse its pixels after the page shrinks above the keyboard.
-    val page = SceneNode(16).apply {
-        width = 384f
+    val page = SceneNode(21).apply {
+        width = pixels.width / density
         height = 32f
         bgColor = Color.WHITE
-        children = intArrayOf(17)
+        children = intArrayOf(22)
     }
-    val composer = SceneNode(17).apply {
+    val composer = SceneNode(22).apply {
         parentId = page.id
         width = 64f
         height = 16f

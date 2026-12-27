@@ -54,7 +54,9 @@ component App
   string)` once when the scroll is over. The outcome is `"arrived"`, `"unchanged"`,
   `"interrupted"`, `"superseded"` or `"removed"`.
 - `scrollTop=y` on a scroller moves it only when `y` changes, so a second "top" does
-  nothing; `scroll=moved` reports the offset (`action moved(x: number, y: number)`).
+  nothing; `scroll=moved` reports the offset (`action moved(x: number, y: number)`),
+  also when `scrollIntoView` or a new layout moved it. Only a finger sends
+  `scrolldragstart` (iOS, Android).
 - To rest on a card or a page, use `scroll-snap-type` and `scroll-snap-align`
   (`contract vocab snap`).
 
@@ -1250,9 +1252,8 @@ Percentages outside 0–100%, negative radial lengths, other length units,
 `calc()`, colour hints, repeating radial/conic gradients, `url()`, `image-set()`
 and `cross-fade()` remain refused.
 
-On iOS and macOS, each `background-image` layer on a view can be linear or radial, with
-percentage stops. Conic and repeating layers and px stops need the web. Android takes one
-linear gradient with percentage stops.
+On iOS, macOS and Android, each `background-image` layer on a view can be linear or radial,
+with percentage stops. Conic and repeating layers and px stops need the web.
 
 ```contract
 component Hatch
@@ -2587,4 +2588,4 @@ component App:
 
 - The value is one or more literal ids of `dl` elements in the same component and, in a `for`, in the same row.
 - Use it on a box with `role="group" a11y-merge=true`, a `text`, a `button`, a `link` or an element with a widget role. A list inside a merged box stays out of its name.
-- VoiceOver on iOS and macOS has each term and its description under More Content. The web writes the attribute. Android, Linux and Windows refuse it.
+- VoiceOver on iOS and macOS has each term and its description under More Content. On Linux and the web, a screen reader can follow the attribute to the list. Android and Windows refuse it.

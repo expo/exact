@@ -30,6 +30,7 @@ pub use catalog::AdmissionHost;
 pub use catalog::IMAGE_NODES;
 pub mod backdrops;
 pub mod baked;
+pub mod slider_parts;
 pub use code::{
     admit_clipboard, builtin_clipboard_command, clipboard_command, clipboard_module,
     clipboard_writer_required, copy_image_required, deferred_evaluation_order,
@@ -191,14 +192,14 @@ pub use runs::{any_run, inline_pills, pads_runs, run_binds, symbol_runs};
 pub use sites::literal_text;
 pub use sites::{
     alert_checkboxes, alert_icon, bound_overflow, bound_overflows, button_box, canvas_keyboard,
-    clock_minutes, cuts_middle, disclosures, enclosing_row, file_input, file_inputs,
-    follows_box_around, gaps_lines, handles, hosts_spinbutton, is_own_spinbutton, key_surfaces,
-    keyboard_dismissal, mount_parents, names_shortcut, needs_clips, needs_date_picker,
-    needs_slider_text, needs_switch, needs_time_picker, needs_toggle, node_bindings,
-    own_spinbutton, permanent_title, plain_line, pointer_events, pressed_look, pressed_row,
-    pressed_rows, range_input, range_inputs, reads_display_corner, scroll_drags, shrinks_one_line,
-    sizing_titles, snap_changes, text_fields, unkept_date_step, uses_display_corner,
-    vertical_input, BindingKey, Site, DATE_STEP_REASON, DATE_STEP_REPAIR,
+    clock_minutes, cuts_middle, disclosures, enclosing_row, file_drop_filter, file_input,
+    file_inputs, follows_box_around, gaps_lines, handles, hosts_spinbutton, is_own_spinbutton,
+    key_surfaces, keyboard_dismissal, mount_parents, names_shortcut, needs_clips,
+    needs_date_picker, needs_slider_text, needs_switch, needs_time_picker, needs_toggle,
+    node_bindings, own_spinbutton, permanent_title, plain_line, pointer_events, pressed_look,
+    pressed_row, pressed_rows, range_input, range_inputs, reads_display_corner, scroll_drags,
+    shrinking_titles, shrinks_one_line, sizing_titles, snap_changes, text_fields, unkept_date_step,
+    uses_display_corner, vertical_input, BindingKey, Site, DATE_STEP_REASON, DATE_STEP_REPAIR,
 };
 pub use sites::{
     button, button_metrics_eligible_nodes, button_size, button_size_binding, button_sizes,
@@ -1123,8 +1124,8 @@ impl Links {
                     "send.commitTextRange" | "completion.commitTextRange" => apple && TEXT_RANGES,
                     // A test answers it. No native host can yet.
                     "send.@share" | "completion.@share" => authored && !cfg!(exact_native),
-                    "command.scrollIntoView" => apple || host == AdmissionHost::AndroidCanvas,
-                    "command.format" | "command.scrollBy" | "command.selectText" | "command.setRangeText" | "command.setSelectionRange" => apple,
+                    "command.scrollIntoView" | "command.setSelectionRange" => apple || host == AdmissionHost::AndroidCanvas,
+                    "command.format" | "command.scrollBy" | "command.selectText" | "command.setRangeText" => apple,
                     "command.navigate" | "command.traverseHistory" | "command.stopLoading" | "command.replyMessage" => support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas,
                     "command.openFind" => apple && support::FIND_ROWS,
                     "command.openURL" => url_opener(host, apple, preview),

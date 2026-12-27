@@ -35,7 +35,7 @@ fn requests_scroll(tag: &crate::tags::Tag, attrs: &[Attr]) -> bool {
     tag.node_type == NodeType::View
         && tag.fixed_props.is_empty()
         && attrs.iter().any(|a| a.name.starts_with("overflow"))
-        && Overflow::declared(attrs, "visible", style_input)
+        && Overflow::declared(attrs, ("visible", "visible"), style_input)
             .into_iter()
             .all(|(x, y)| scrolls(x) || scrolls(y))
 }
@@ -63,14 +63,12 @@ fn arms(e: &Expr) -> Option<Vec<Option<&str>>> {
 }
 
 impl<'a> Overflow<'a> {
-    /// The rows `attrs` declare, over `y`: a scroller's `scroll`, else
-    /// `visible` (x is `visible`).
     fn declared(
         attrs: impl IntoIterator<Item = &'a Attr>,
-        y: &'a str,
+        (x, y): (&'a str, &'a str),
         input: impl Fn(&'a Expr) -> &'a Expr,
     ) -> Vec<Case<'a>> {
-        let mut cases: Vec<Case<'a>> = vec![(Some("visible"), Some(y))];
+        let mut cases: Vec<Case<'a>> = vec![(Some(x), Some(y))];
         for a in attrs {
             let (to_x, to_y) = match a.name.as_str() {
                 "overflow" => (true, true),
@@ -92,7 +90,7 @@ impl<'a> Overflow<'a> {
             let mut next = Vec::new();
             for case in &cases {
                 for arm in &arms {
-                    let (vx, vy) = arm.map_or(("visible", y), axes);
+                    let (vx, vy) = arm.map_or((x, y), axes);
                     let new = (
                         if to_x { Some(vx) } else { case.0 },
                         if to_y { Some(vy) } else { case.1 },
@@ -116,11 +114,18 @@ impl<'a> Overflow<'a> {
         Overflow(
             // Only node selection inspects enum arguments. Admission keeps
             // a prop unresolved so it cannot imply a second scrolling axis.
-            Self::declared(attrs, y, std::convert::identity)
+            Self::declared(attrs, ("visible", y), std::convert::identity)
                 .into_iter()
                 .map(|(x, y)| (computed(x, y), computed(y, x)))
                 .collect(),
         )
+    }
+
+    pub(crate) fn may_show_x(attrs: impl IntoIterator<Item = &'a Attr>, clamped: bool) -> bool {
+        let default = if clamped { "hidden" } else { "visible" };
+        Self::declared(attrs, (default, default), style_input)
+            .iter()
+            .any(|case| matches!(case, (Some("visible"), Some("visible" | "clip"))))
     }
 
     /// Whether some case may scroll on either axis: a known axis that is

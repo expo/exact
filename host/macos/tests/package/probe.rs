@@ -976,3 +976,108 @@ fn seeded_probe_drags_an_element_and_reports_a_drag_without_effect() {
         serde_json::json!({"ok": true, "width": 400, "height": 600})
     );
 }
+
+#[test]
+#[ignore = "steps through the tabs of a packaged AppKit app in a hidden window"]
+fn seeded_probe_takes_the_element_of_the_open_tab() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"org.example.probetabs","name":"ProbeTabs"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.contract"),
+        r#"routes nav:
+  tab first "/" First
+  tab second "/second" Second
+  notfound render=build
+
+component App:
+  action openSecond:
+    nav = select(nav, "second")
+  view:
+    main width="100%" height="100%" display="flex" flex-direction="column":
+      column flex=1 min-height=0 position="relative":
+        outlet
+      button "Second" press=openSecond testId="tab-second"
+
+component First:
+  view:
+    column height="100%":
+      Page(name="first")
+      text "Only here" testId="only"
+
+component Second:
+  view:
+    column height="100%":
+      Page(name="second")
+
+component Page(name: string):
+  state presses = 0
+  state at = 0
+  state who = ""
+  action moved(x: number, y: number):
+    at = y
+  action add:
+    presses = presses + 1
+  view:
+    text `${name}: ${presses} presses, ${who} at ${at}`
+    for n in range(6) key=n:
+      button "Add" press=add testId=`add-${n}`
+    button "Gone" press=add testId="gone" display="none"
+    input bind=who aria-label="Name" testId="who"
+    scroll height=100 testId="main" scroll=moved:
+      box height=1000
+"#,
+    )
+    .unwrap();
+    let cache = workspace_root().join("target/macos-probe-tabs");
+    let host = exact_macos::build::build_or_stamp_dev_host(app, &cache).unwrap();
+    let adds: String = (0..6).map(|n| format!("press:add-{n};")).collect();
+    let steps = format!("press:tab-second;{adds}type:who:Ada;scroll:main:300;scroll-settle:main");
+    let hidden = [
+        "press:only",
+        "hover:only",
+        "drag:only:9,9",
+        "press:gone",
+        "wait-for:only:25",
+    ];
+    let report = run_with_probe_and_script(
+        &host.executable,
+        &app.join("report"),
+        Some(&format!("{steps};{}", hidden.join(";"))),
+    );
+    assert!(
+        probe_texts(&report).contains(&"second: 6 presses, Ada at 300"),
+        "{report}"
+    );
+    assert_eq!(
+        report["script"]["missed"],
+        serde_json::json!(hidden),
+        "{report}"
+    );
+    let reasons = report["script"]["reasons"].as_array().unwrap();
+    for reason in &reasons[..4] {
+        let given = reason["reason"].as_str().unwrap();
+        assert!(given.contains("out of sight"), "{reason}");
+    }
+
+    let [_, pressed, moved, refused] = control_replies(
+        &host.executable,
+        [
+            r#"{"op":"press","testId":"tab-second"}"#,
+            r#"{"op":"press","testId":"add-0"}"#,
+            r#"{"op":"scroll","testId":"main","offset":200}"#,
+            r#"{"op":"press","testId":"only"}"#,
+        ],
+    );
+    assert!(
+        pressed.to_string().contains("second: 1 presses"),
+        "{pressed}"
+    );
+    assert!(moved.to_string().contains("at 200"), "{moved}");
+    assert_eq!(refused["ok"], false, "{refused}");
+    assert!(refused.to_string().contains("out of sight"), "{refused}");
+}

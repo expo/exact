@@ -51,14 +51,14 @@ fn faces_need_a_host_that_draws_them() {
 
 #[cfg(all(not(exact_core_product), exact_native, exact_inline_atoms))]
 #[test]
-fn a_dynamic_host_refuses_the_atoms_of_a_field() {
+fn a_dynamic_host_refuses_the_atoms_of_a_markdown_field() {
     let source = r#"atom who link="who:"
 component App:
   view:
     textarea value="[Sam](who:1)" markup="markdown" atoms="who" atomFaces=[] aria-label="To"
 "#;
     let error = boot(source).err().unwrap();
-    assert!(error.contains("not in a `textarea`"), "{error}");
+    assert!(error.contains("a plain `textarea`"), "{error}");
 }
 
 #[cfg(all(
@@ -130,4 +130,66 @@ fn a_pill_follows_its_face_its_scheme_and_its_text() {
     let (hide, generation, _) = find(&dark, "hide");
     assert!(session.press(dark.revision, hide, generation, 48));
     assert_eq!(next(&mut session).atoms, Some((vec![ask], vec![])));
+}
+
+/// The editor of a plain field finds its own tokens, so it receives its tables and what each look
+/// draws, with the room beside a label at two font sizes.
+#[cfg(all(
+    exact_native,
+    exact_inline_atoms,
+    exact_atom_press,
+    exact_android_canvas
+))]
+#[test]
+fn a_plain_field_sends_the_looks_of_its_pills() {
+    let source = r##"atom mention prefix="@"
+component App:
+  state note = "hi @sam now"
+  action typed(value: string):
+    note = value
+  view:
+    textarea value=note input=typed atoms="mention" atomFaces=[AtomFace(source="@sam", label="Sam Lee", icon="symbol:checkmark", title="", color="", backgroundColor="", direction="", ariaLabel="")] aria-label="To" testId="to"
+"##;
+    let mut session = boot(source).unwrap();
+    let mut mirror = wire::Mirror::default();
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    let to = mirror.by_test_id("to").unwrap();
+    assert_eq!(mirror.nodes[&to].text, "hi @sam now");
+    let (_, rows) = mirror.atoms.clone().expect("a table of looks");
+    let [(node, false, wire)] = &rows[..] else {
+        panic!("{rows:?}");
+    };
+    assert_eq!(*node, to);
+    let table: serde_json::Value = serde_json::from_str(wire).unwrap();
+    let looks = table[2].as_array().unwrap();
+    // The kind itself, then the face.
+    assert_eq!(looks.len(), 2);
+    let paths = exact_android::symbols::encode_symbol("checkmark").unwrap();
+    assert_eq!(
+        (&looks[1][4], &looks[1][5]),
+        (&paths.into(), &"@sam".into())
+    );
+    let gap = |at: usize| {
+        looks[1][at]
+            .as_str()
+            .unwrap()
+            .split(' ')
+            .nth(2)
+            .unwrap()
+            .parse()
+    };
+    assert_eq!((gap(2), gap(13)), (Ok(0f32), Ok(0.25f32)));
+
+    let tables = [0, 1].map(|at| table[at].as_str().unwrap());
+    let sam = r#"[[3,7,1,"Sam Lee","Sam Lee"]]"#;
+    let whole: Vec<u16> = "hi @sam now".encode_utf16().collect();
+    let mut half = whole.clone();
+    // Half of an emoji takes the place of the `h`.
+    half[0] = 0xD83D;
+    for source in [whole, half] {
+        assert_eq!(
+            exact_android::fields::atoms(&source, tables[0], tables[1]),
+            sam
+        );
+    }
 }

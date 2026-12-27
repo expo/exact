@@ -33,4 +33,16 @@ import AppKit
     board.clearContents()
     precondition(board.writeObjects(urls as [NSURL]))
   }
+
+  /// Items with these file URLs as they stand. An item with none carries text.
+  func offer(strings: [String?]) {
+    draggingSequenceNumber += 1
+    board.clearContents()
+    let items = strings.map { string in
+      let item = NSPasteboardItem()
+      item.setString(string ?? "text", forType: string == nil ? .string : .fileURL)
+      return item
+    }
+    precondition(board.writeObjects(items))
+  }
 }

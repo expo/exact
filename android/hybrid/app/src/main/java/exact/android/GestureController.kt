@@ -66,6 +66,9 @@ class GestureController(
         /** The box's keyframes follow a drag. They move with it and ask for no frame of their own. */
         var follows = false
 
+        /** The fill that the box's keyframes show. While [swapFills] has it on the scene, the resting one. */
+        var fill = 0
+
         /** Set while the player has keyframes that it got with system animations off. */
         var still: Any? = null
     }
@@ -424,6 +427,8 @@ class GestureController(
             // Opacity travels in the node's paint, so it can change under an equal motion row.
             if (old?.style == m && (!m.observesOpacity || old.opacity == node.opacity)) {
                 if (KEYFRAMES && old.still != null && !reducedMotion()) old.pending = true
+                // The resting fill can change after the last frame.
+                if (KEYFRAMES && m.keyframes != null) sampleFill(old, node)
                 continue
             }
             val start = priorScales[id] ?: if (old == null && node.mountedAt != scene.revision && m.timing != null) 1f to 1f else null
@@ -560,6 +565,7 @@ class GestureController(
             }
             slot.active = Native.gestureSampleTransform(handle, key, now, sampled)
             if (slot.active && (!KEYFRAMES || m.keyframes == null || showsKeyframes(hostView, node))) active = true
+            if (KEYFRAMES && m.keyframes != null) sampleFill(slot, node)
             val sample = slot.sample
             val seen = KEYFRAMES && sample.opacityOr(node.opacity) > 0f
             sample.readSample(sampled, authored = true)
@@ -587,6 +593,26 @@ class GestureController(
             if (styles.isNotEmpty()) (hostView as? ExactCanvasView)?.onFadeEnded()
         }
         return active
+    }
+
+    private fun sampleFill(slot: StyleSlot, node: SceneNode) {
+        val fill = keyframeFill(handle, styleKey(node.id), node.bgColor)
+        if (fill == slot.fill) return
+        slot.fill = fill
+        node.renderDirty = true
+        // A native view paints the boxes behind it itself.
+        if (EXACT_NATIVE_VIEWS_ENABLED) scene.nativeViewLayoutSeq++
+    }
+
+    /** Put the fills of the keyframes on the scene for painting. A second call puts the resting ones back. */
+    internal fun swapFills() {
+        for ((id, slot) in styles) {
+            if (slot.style.keyframes == null) continue
+            val node = scene.nodes[id]?.takeIf { it.generation == slot.generation } ?: continue
+            val shown = slot.fill
+            slot.fill = node.bgColor
+            node.bgColor = shown
+        }
     }
 
     /** Resolve the sampled percentages, and leave out the translation that the scene applies to [node]. */

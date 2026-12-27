@@ -27,6 +27,8 @@ private final class DraggedList: UIScrollView {
 
 // A sheet as UIKit presents it, with a resting place of its own.
 private final class Sheet: UIViewController {
+  var slide: Slide?
+  override var transitionCoordinator: UIViewControllerTransitionCoordinator? { slide }
   static let rest = CGRect(x: 0, y: 62, width: 390, height: 782)
   private final class Presentation: UIPresentationController {
     override var presentedView: UIView? { presentedViewController.view }
@@ -43,6 +45,38 @@ private final class Sheet: UIViewController {
     presenter.sheet = self
     return presenter
   }
+}
+
+private final class Slide: NSObject, UIViewControllerTransitionCoordinator {
+  typealias Callback = (UIViewControllerTransitionCoordinatorContext) -> Void
+  var release: Callback?
+  var finish: Callback?
+  var ticks = 0
+  @objc func frame() { ticks += 1 }
+
+  var isCancelled = false
+  var isInteractive: Bool { !isCancelled }
+  let isAnimated = true
+  let initiallyInteractive = true
+  let isInterruptible = true
+  let presentationStyle = UIModalPresentationStyle.pageSheet
+  let transitionDuration = 0.3
+  let percentComplete: CGFloat = 0.2
+  let completionVelocity: CGFloat = 0
+  let completionCurve = UIView.AnimationCurve.easeOut
+  let containerView = UIView()
+  let targetTransform = CGAffineTransform.identity
+  func viewController(forKey key: UITransitionContextViewControllerKey) -> UIViewController? { nil }
+  func view(forKey key: UITransitionContextViewKey) -> UIView? { nil }
+  func animate(alongsideTransition animation: Callback?, completion: Callback?) -> Bool {
+    finish = completion
+    return true
+  }
+  func animateAlongsideTransition(
+    in view: UIView?, animation: Callback?, completion: Callback?
+  ) -> Bool { false }
+  func notifyWhenInteractionEnds(_ handler: @escaping Callback) {}
+  func notifyWhenInteractionChanges(_ handler: @escaping Callback) { release = handler }
 }
 
 extension KeyboardResizeMain {
@@ -189,11 +223,65 @@ extension KeyboardResizeMain {
     card.view.frame = Sheet.rest.offsetBy(dx: 0, dy: 100)
     root.addSubview(card.view)
     card.view.addSubview(list)
+    let initial = page.publications
+    hold(shown.minY)
+    check(page.publications == initial + 1, "a sliding sheet missed a stationary keyboard")
     hold(700)
     check(ends(shown.minY), "the page moved in a sheet that slides as a whole")
     card.view.frame.size.height -= 100
     hold(700)
     check(ends(700), "the page stayed behind the finger in a sheet that changes its height")
+    // The list moved the guide first. Now the same finger takes the whole sheet.
+    let slide = Slide()
+    card.slide = slide
+    card.view.frame = Sheet.rest.offsetBy(dx: 0, dy: 100)
+    hold(shown.minY)
+    CATransaction.flush()
+    slide.isCancelled = true
+    slide.release?(slide)
+    let before = page.publications
+    card.view.frame = Sheet.rest
+    let motion = CABasicAnimation(keyPath: "position.y")
+    motion.fromValue = Sheet.rest.midY + 100
+    motion.toValue = Sheet.rest.midY
+    motion.duration = 1
+    motion.speed = 0
+    motion.timeOffset = 0.5
+    card.view.layer.add(motion, forKey: "return")
+    CATransaction.flush()
+    let deadline = Date().addingTimeInterval(2)
+    func atMidpoint() -> Bool {
+      guard let shown = card.view.layer.presentation() else { return false }
+      return abs(shown.frame.minY - Sheet.rest.minY - 50) < 1
+    }
+    while (page.publications == before || !atMidpoint()) && Date() < deadline {
+      RunLoop.main.run(mode: .default, before: deadline)
+    }
+    check(page.publications > before, "a cancelled slide missed the return")
+    let rest = Sheet.rest.maxY - shown.minY
+    func depth() -> CGFloat { sheetKeyboardDepth(page, card.view.bounds, in: card.view) }
+    check(atMidpoint(), "the test sheet never presented the middle of its slide")
+    check(abs(depth() - rest - 50) < 1, "the sheet jumped to rest during cancellation")
+    card.view.layer.removeAnimation(forKey: "return")
+    card.slide = nil
+    slide.finish?(slide)
+    check(abs(depth() - rest) < 1, "the sheet kept its moving inset")
+    // A transition can lose its window without a completion.
+    let detached = Slide()
+    card.slide = detached
+    card.view.frame = Sheet.rest.offsetBy(dx: 0, dy: 100)
+    hold(shown.minY)
+    detached.isCancelled = true
+    detached.release?(detached)
     card.view.removeFromSuperview()
+    let count = page.publications
+    let sampler = CADisplayLink(target: detached, selector: #selector(Slide.frame))
+    sampler.add(to: .main, forMode: .common)
+    let end = Date().addingTimeInterval(2)
+    while detached.ticks < 2 && Date() < end {
+      RunLoop.main.run(mode: .default, before: end)
+    }
+    sampler.invalidate()
+    check(detached.ticks >= 2 && count == page.publications, "a detached sheet kept resizing")
   }
 }
