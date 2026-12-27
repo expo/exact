@@ -117,18 +117,27 @@ pub struct Scroller {
     pub across: f32,
 }
 
-/// Whether the box of `id` changes under a pointer. A native control then draws the box, and the
-/// canvas leaves it out.
-pub(crate) fn hover_paints(scene: &Snapshot, id: u32) -> bool {
+/// Whether the box of `id` changes under a pointer, with the keyboard's focus or while pressed. A
+/// native control then draws the box, and the canvas leaves it out.
+pub(crate) fn hover_paints(
+    scene: &Snapshot,
+    companion: &exact_core_engine::TerminalCompanion,
+    id: u32,
+) -> bool {
     use exact_scene::motion::hover_flag::{HAS_INK, INK_SIDE_SHIFT};
-    let Some((row, _)) = scene.row::<exact_scene::HoverFeedback>(id) else {
+    let hover = scene.row::<exact_scene::HoverFeedback>(id);
+    let held = companion
+        .held(id)
+        .map_or(0, |h| h.focus.flags | h.press.flags);
+    let flags = hover.map_or(0, |(row, _)| row.flags) | held;
+    if flags == 0 {
         return false;
-    };
-    let inked = row.flags >> INK_SIDE_SHIFT & 15;
+    }
+    let inked = flags >> INK_SIDE_SHIFT & 15;
     let edges = scene
         .row::<Paint>(id)
         .map_or([0.; 4], |(p, _)| [p.top, p.right, p.bottom, p.left]);
-    row.flags & !(HAS_INK | 15 << INK_SIDE_SHIFT) != 0
+    flags & !(HAS_INK | 15 << INK_SIDE_SHIFT) != 0
         || (0..4).any(|side| inked & 1 << side != 0 && edges[side] > 0.)
 }
 
@@ -785,7 +794,7 @@ fn node<'scene, const HARDWARE: bool>(
                 || native.blends()
                 || matches!(kind, Kind::Canvas | Kind::Pressable)
                 || meta.is_some_and(|m| m.has_gesture || m.height_owner || m.motion.is_some())
-                || hover_paints(snapshot, id)));
+                || hover_paints(snapshot, view.companion, id)));
     // The corners of the node's own shape, and its padding edge if it has a border.
     let (mut radii, mut widths) = (SQUARE, [0; 4]);
     #[cfg(feature = "glass")]

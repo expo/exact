@@ -79,8 +79,10 @@ fn fills(list: &[Drawing]) -> Vec<Fill> {
             font,
             heading,
             colour,
+            picture,
             drawn_by_role,
             clip,
+            within: _,
         } = drawing;
         assert!(
             (text, font, heading, colour, drawn_by_role) == (&None, &None, &None, &None, &None),

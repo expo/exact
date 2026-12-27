@@ -503,6 +503,8 @@ struct MacButtonFaceSpec: Equatable {
   var style: UInt32 = 0
   var bezel: Bezel { macButtonBezel(style) }
   var controlSize: UInt32 = 0
+  var circlePaddingDifference: Float?
+  var circle: Bool { circlePaddingDifference != nil }
   var imagePlacement: UInt32 = 0
   var textAlign: UInt32 = 0
   var lineBreak: UInt32 = 0
@@ -606,6 +608,10 @@ class SceneControlView: MacInterestControl {
   override var focusRingMaskBounds: NSRect { bounds }
 
   override func drawFocusRingMask() {
+    if face?.faceSpec.circle == true {
+      NSBezierPath(ovalIn: bounds).fill()
+      return
+    }
     let border = paint.map { MacBoxBorder(p: $0, dark: macViewIsDark(self)) }
     let glass = macBackdropRadius(self)
     // Fill the shape the way updateLayer paints it, so the corners have the same curve.

@@ -139,6 +139,10 @@ unsafe extern "system" fn world_open<'local, P: Product>(
 ) -> jlong {
     env.with_env(|env| -> Result<jlong> {
         let record = record_to(env, &host)?;
+        #[cfg(feature = "surfaces")]
+        let drawn = super::app_surface::drawn(env, &host)?;
+        #[cfg(feature = "surfaces")]
+        let boot_drawn = Some(drawn.clone());
         let haptics_notify = haptics_available_to(env, &host)?;
         let os_text = os_text_to(env, &host)?;
         let report = report_to(env, host)?;
@@ -167,6 +171,8 @@ unsafe extern "system" fn world_open<'local, P: Product>(
                 record: Some(record),
                 haptics: Some(boot_haptics),
                 os_text: Some(os_text),
+                #[cfg(feature = "surfaces")]
+                drawn: boot_drawn,
             };
             let (start, _) = start_frame(frame, move |frame| P::run(boot, frame), report)?;
             Ok(start)
@@ -179,6 +185,8 @@ unsafe extern "system" fn world_open<'local, P: Product>(
                 posts,
                 haptics,
                 ndk_events: NdkEvents::find(symbol),
+                #[cfg(feature = "surfaces")]
+                drawn: Some(drawn),
             })) as jlong
         }))
     })

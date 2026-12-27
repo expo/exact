@@ -173,3 +173,6 @@ internal class ExactWorldHost {
         return surface?.dispatchGenericMotionEvent(event) ?: false
     }
 }
+
+typealias SurfaceCanvas = KeyCanvas
+internal const val isOverSurface = false

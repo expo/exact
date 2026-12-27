@@ -623,6 +623,9 @@ fn parse_row(
                 }
                 ColorValue::Role(role) => {
                     let pair = resolve_role_pair(p, role)?;
+                    if field == F::PressBackgroundColor && allow_roles == Roles::Scene {
+                        return Some(PaintOp::press_background_role(role + 1, pair));
+                    }
                     if supports_roles && dims(p, role) {
                         return match field {
                             F::Background => Some(PaintOp::accent_background(pair)),

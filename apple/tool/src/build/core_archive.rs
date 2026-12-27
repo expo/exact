@@ -199,6 +199,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.file_cancel, "exact_file_cancel"),
             (plan.slider_text, "exact_slider_text"),
             (plan.slider_neutral, "exact_slider_neutral"),
+            (plan.uikit.slider_thumbless, "exact_slider_thumbless"),
             (plan.bound_path, "exact_bound_path"),
             (plan.uikit.vector_clips, "exact_vector_clips"),
             (plan.uikit.vector_gradients, "exact_vector_gradients"),
@@ -298,6 +299,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_file_input"),
         (true, "exact_file_cancel"),
         (true, "exact_slider_neutral"),
+        (true, "exact_slider_thumbless"),
         (true, "exact_slider_limits"),
         (true, "exact_composition"),
         (true, "exact_paste"),
@@ -394,6 +396,7 @@ pub struct UIKitFeatures {
     /// The plan reads the push-to-start token.
     pub(super) activities: bool,
     pub(super) button_metrics: bool,
+    pub(super) slider_thumbless: bool,
     pub(super) access_focus: bool,
     pub(super) sheet_return: bool,
     pub(super) modal_blur: bool,
