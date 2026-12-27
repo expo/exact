@@ -197,7 +197,7 @@ pub(super) fn link_and_finalize(
     // Use only Exact's own symbols here. App modules may use any system class or function.
     check_hosts! {
         ctx.own.placed_widgets.is_some(), "placedWidgets", "Placed.swift" => ["PlacedWidgets"];
-        ctx.own.config.geometry_observers, "resize or intersect", "GeometryObservers.swift" => ["GeometryObservers"];
+        ctx.own.config.geometry_observers, "resize, intersect or truncationchange", "GeometryObservers.swift" => ["GeometryObservers"];
         ctx.manifest.json.get("controls").is_some(), "controls", "RecordingIntent.swift" => ["RecordAudio", "RecordingAttributes"];
         ctx.manifest.json.get("share_target").is_some(), "share_target", "the sources in apple/share" => ["ShareInbox", "receiveSharedText", "AccountShare"];
         hooks.shortcuts && hooks.pad_buttons, "a controller button in `aria-keyshortcuts`", "PadKeys.swift" => ["PadKeys"];
@@ -224,7 +224,7 @@ pub(super) fn link_and_finalize(
         hooks.date_picker.wall_time(), "time inputs", "TimePicker.swift" => ["SceneTimePicker"];
         hooks.date_picker.date_time, "date and time inputs", "DateTimePicker.swift" => ["SceneDateTimePicker"];
         hooks.video, "video", "VideoView.swift" => ["SceneVideoView"];
-        hooks.images || hooks.video || ctx.own.config.playback.audio || ctx.own.packages.picked_files || hooks.app_upload || hooks.app_download, "images, video, audio, app files in requests or temporary file grants", "ExactAppFiles.swift" => ["ExactAppFiles"];
+        hooks.images || hooks.video || ctx.own.config.playback.audio || ctx.own.packages.picked_files || hooks.app_upload || hooks.app_download || hooks.drag_files, "images, video, audio, app files in requests or temporary file grants", "ExactAppFiles.swift" => ["ExactAppFiles"];
         hooks.app_upload, "an uploaded app file", "HttpUpload.swift" => ["HttpUpload"];
         hooks.app_download, "a reply saved to an app file", "HttpDownload.swift" => ["exact_http_download_install"];
         hooks.reader.is_some(), "an iframe", "ExactWebView.swift and ReaderHost.swift" => ["ExactWebViewReader", "syncReaderFace"];

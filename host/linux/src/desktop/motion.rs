@@ -58,6 +58,8 @@ impl Motion {
 pub(super) trait Play {
     /// Take the box's new values, and draw it where it is on the way there.
     fn place(&self, c: &Control, widget: &Widget);
+    /// Take the dialog's new opacity, and draw its card on the way there.
+    fn fade(&self, dialog: &worker::Modal, card: &Widget);
     /// Whether the box plays an exit now that its element is gone.
     fn exits(&self, target: Target) -> bool;
     /// Play it. `root` is the box, or what a list has around it. It takes no input and stays over
@@ -90,6 +92,21 @@ struct Leaving {
     root: Widget,
     /// Where the layout had the root.
     place: gsk::Transform,
+}
+
+/// What a box looks like at rest, apart from what its `Motion` holds.
+struct Look {
+    size: (i32, i32),
+    paint: exact_scene::Paint,
+    opacity: Value,
+    styled: [Option<Value>; 2],
+    dark: bool,
+}
+
+impl Look {
+    fn opacity(value: f32) -> Value {
+        Value::scalar(value.clamp(0., 1.).into())
+    }
 }
 
 fn key(target: Target) -> u64 {
@@ -476,23 +493,18 @@ impl Player {
         self.request_pose();
         self.run();
     }
-}
 
-impl Play for Rc<Player> {
-    fn place(&self, c: &Control, widget: &Widget) {
-        let Some(motion) = &c.motion else { return };
-        let key = key(c.target);
+    fn take(&self, target: Target, motion: &Motion, widget: &Widget, look: Look) {
+        let Look {
+            size,
+            paint,
+            opacity,
+            styled,
+            dark,
+        } = look;
+        let key = key(target);
         let mut state = self.state.borrow_mut();
         let state = &mut *state;
-        let paint = c.background.unwrap_or_default();
-        let size = (c.rect.w, c.rect.h);
-        let opacity = Value::scalar(c.meta.opacity.clamp(0., 1.).into());
-        let styled = c.hover.as_ref().map_or([None; 2], |h| {
-            [
-                h.fades().then_some(opacity),
-                h.scales().then_some(motion.scale),
-            ]
-        });
         let before = state.boxes.remove(&key).filter(|m| m.widget == *widget);
         state.boxes.insert(
             key,
@@ -537,10 +549,41 @@ impl Play for Rc<Player> {
             });
         }
         // An animation takes its `light-dark()` colors when it starts.
-        let dark = Some(c.palette.dark);
-        state.engine.set_node_dark(key, dark, false);
+        state.engine.set_node_dark(key, Some(dark), false);
         state.animate(key);
         state.show(key);
+    }
+}
+
+impl Play for Rc<Player> {
+    fn place(&self, c: &Control, widget: &Widget) {
+        let Some(motion) = &c.motion else { return };
+        let opacity = Look::opacity(c.meta.opacity);
+        let look = Look {
+            size: (c.rect.w, c.rect.h),
+            paint: c.background.unwrap_or_default(),
+            opacity,
+            styled: c.hover.as_ref().map_or([None; 2], |h| {
+                [
+                    h.fades().then_some(opacity),
+                    h.scales().then_some(motion.scale),
+                ]
+            }),
+            dark: c.palette.dark,
+        };
+        self.take(c.target, motion, widget, look);
+    }
+
+    fn fade(&self, dialog: &worker::Modal, card: &Widget) {
+        let Some(motion) = &dialog.motion else { return };
+        let look = Look {
+            size: (0, 0),
+            paint: Default::default(),
+            opacity: Look::opacity(dialog.opacity),
+            styled: [None; 2],
+            dark: dialog.dark,
+        };
+        self.take(dialog.target, motion, card, look);
     }
 
     fn exits(&self, target: Target) -> bool {
