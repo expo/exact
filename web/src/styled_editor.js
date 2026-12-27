@@ -152,18 +152,18 @@ function styledEditor(){
     }
     return pos;
   }
+  function offsetAt(node,k,right){
+    if(node===n&&(k===0||k===n.childNodes.length))return k?value.length:0;
+    return sourceAt(shownBefore(node,k),node.nodeType===3?k===0:right);
+  }
   function read(){
     if(document.activeElement!==n||composing)return;
     const s=document.getSelection(),points=s&&[s.anchorNode,s.anchorOffset,s.focusNode,s.focusOffset];
     if(!s?.rangeCount||!n.contains(s.anchorNode)||!n.contains(s.focusNode)||last?.every((v,i)=>v===points[i]))return;
     last=points;
     const r=s.getRangeAt(0);
-    function offset(node,k,right){
-      if(node===n&&(k===0||k===n.childNodes.length))return k?value.length:0;
-      return sourceAt(shownBefore(node,k),node.nodeType===3?k===0:right);
-    }
-    start=offset(r.startContainer,r.startOffset,true);
-    end=r.collapsed?start:offset(r.endContainer,r.endOffset,false);
+    start=offsetAt(r.startContainer,r.startOffset,true);
+    end=r.collapsed?start:offsetAt(r.endContainer,r.endOffset,false);
     back=!r.collapsed&&(s.anchorNode!==r.startContainer||s.anchorOffset!==r.startOffset);
     notify();
   }
@@ -279,18 +279,42 @@ function styledEditor(){
   // Expand deletions of complete labels to include their hidden syntax.
   // For partial labels crossing a boundary keep the surviving opener or closer.
   function replace(a,b,data){
+    const {text,caret}=cut(a,b,data);
+    return [text,caret,caret];
+  }
+  // `from` and `to` are the ends of the expanded range, and `part` is its text without the
+  // delimiters that survive.
+  function cut(a,b,data){
+    const kept=[];
     let close='',open='';
     for(const [i,j,k,l] of n._pairs??[]){
       if(a<=j&&b>=k&&(!data||a<j||b>k)){
         a=Math.min(a,i);b=Math.max(b,l);
-      }else if(j<a&&a<=k&&l<=b)close+=value.slice(k,l);
-      else if(a<=i&&j<=b&&b<k)open=value.slice(i,j)+open;
+      }else if(j<a&&a<=k&&l<=b){
+        close+=value.slice(k,l);kept.push([k,l]);
+      }else if(a<=i&&j<=b&&b<k){
+        open=value.slice(i,j)+open;kept.push([i,j]);
+      }
     }
-    const caret=a+close.length+data.length;
-    return [value.slice(0,a)+close+data+open+value.slice(b),caret,caret];
+    let part='',at=a;
+    for(const [i,j] of kept.sort((x,y)=>x[0]-y[0])){part+=value.slice(at,i);at=j}
+    part+=value.slice(at,b);
+    return {text:value.slice(0,a)+close+data+open+value.slice(b),caret:a+close.length+data.length,from:a,to:b,part};
   }
   function splice(a,b,data,type,prior){
     return write(...replace(a,b,data),type,data,prior);
+  }
+  // Put `text` at an offset, or move the selection of `prior` there with its hidden syntax. A move
+  // is one edit, so a refused one leaves the text where it was.
+  function dropAt(at,text,prior){
+    let rest=value;
+    if(prior){
+      const [,a,b]=prior,moved=cut(a,b,'');
+      if(at>=moved.from&&at<=moved.to)return;
+      ({text:rest,part:text}=moved);
+      if(at>moved.to)at-=value.length-rest.length;
+    }
+    if(write(rest.slice(0,at)+text+rest.slice(at),at,at+text.length,'insertFromDrop',text,prior))input('insertFromDrop',text);
   }
   // Replace a range of the visible text. All of it stands for the whole source.
   function edit(a,b,size,data,type,prior){
@@ -456,10 +480,30 @@ function styledEditor(){
     if(e.defaultPrevented||composing||!e.clipboardData)return;
     e.preventDefault();insert(e.clipboardData.getData('text/plain').replace(/\r\n?/g,'\n'),'insertFromPaste');
   });
+  // The browser deletes dragged text before it inserts it. In a drop on this field the deletion
+  // waits for the insertion, because it would replace the elements at the drop.
+  let drop=null;
+  n.addEventListener('dragstart',()=>{drop=null});
+  n.addEventListener('drop',()=>{drop={}});
   n.addEventListener('beforeinput',e=>{
     if(e.defaultPrevented||composing||e.isComposing)return;
     read();before=snapshot();
-    if(!e.cancelable)return;/*atoms{*/
+    if(!e.cancelable)return;
+    if(e.inputType==='deleteByDrag'&&drop){
+      e.preventDefault();
+      if(start<end)drop.prior=before;
+      return;
+    }
+    if(e.inputType==='insertFromDrop'){
+      const prior=drop?.prior,[to]=e.getTargetRanges();
+      const text=e.dataTransfer?.getData('text/plain').replace(/\r\n?/g,'\n');
+      drop=null;
+      if(!prior&&!text)return;
+      e.preventDefault();
+      n.focus({preventScroll:true});
+      dropAt(to?offsetAt(to.startContainer,to.startOffset,true):start,text,prior);
+      return;
+    }/*atoms{*/
     if(n._atoms){
       if(n._atoms.plain&&(e.inputType==='insertParagraph'||e.inputType==='insertLineBreak')){
         e.preventDefault();insert('\n',e.inputType);return;
@@ -478,21 +522,23 @@ function styledEditor(){
     if(n._lines&&e.inputType.startsWith('delete')){
       // Each line is an element, and browsers join elements in ways of their own.
       const shown=runs.map(p=>p[2]).join('');
-      const back=e.inputType.endsWith('Backward'),near=e.getTargetRanges()[0];
+      const back=e.inputType.endsWith('Backward'),ahead=e.inputType.endsWith('Forward'),near=e.getTargetRanges()[0];
       let a=visibleAt(start),b=visibleAt(end),done;
       if(a===b){
         // The indentation of an item goes before its line joins another, one character at a time
         // unless a word or the line is deleted.
         const indent=back&&n._indents.find(([i,j])=>i<start&&start<=j);
         if(indent)done=splice(e.inputType==='deleteContentBackward'?start-1:indent[0],start,'',e.inputType);
-        else if(shown[back?a-1:b]==='\n')back?a--:b++;
+        else if((back||ahead)&&shown[back?a-1:b]==='\n')back?a--:b++;
         else if(near&&!near.collapsed){
           // Firefox also removes the line break after a space that ends its line.
-          const from=back?shownBefore(near.startContainer,near.startOffset):a;
+          const from=ahead?a:shownBefore(near.startContainer,near.startOffset);
           let to=back?b:shownBefore(near.endContainer,near.endOffset);
           if(!back&&shown[to-1]==='\n')to--;
-          if(shown[to]==='\n')[a,b]=[from,to];
+          if(!back&&!ahead||shown[to]==='\n')[a,b]=[from,to];
         }
+        // Without a direction there is nothing beside the caret to delete.
+        if(!back&&!ahead&&a>=b)return e.preventDefault();
       }
       // A browser that did not clear the field itself can refuse the next key.
       if(done!==undefined||a<b&&b-a<shown.length){
