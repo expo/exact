@@ -5426,7 +5426,7 @@ component Nested:
 ```
 
 ```text
-3:5 [route-guard-cycle] route guard redirect cycle involving `nested` -> `nested`
+3:5 [route-guard-cycle] route guard redirect cycle involving `nested` -> `nested`: all its guards can refuse at once. Redirect to a page without a guard, or with the opposite one, as `!signedIn` is of `signedIn`. Opposites do not count if they read `nav`
 ```
 
 ### `route-guard-next-type`

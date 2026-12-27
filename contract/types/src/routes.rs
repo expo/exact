@@ -576,7 +576,7 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
     }
     // Propagate parent guards onto nested descendants, verify acyclicity (DAG),
     // and refuse `render=build` / `render=cached` on guarded routes (`LLP 1212.001` D1).
-    let mut expanded_edges: Vec<Vec<(usize, Span)>> = vec![Vec::new(); routes.rows.len()];
+    let mut expanded_edges: Vec<Vec<guards::Edge<'_>>> = vec![Vec::new(); routes.rows.len()];
     for (row_idx, row) in routes.rows.iter().enumerate() {
         let mut chain = Vec::new();
         let mut cur = Some(row_idx);
@@ -592,12 +592,7 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
                     .iter()
                     .position(|r| !r.notfound && r.name == g.redirect_to)
                 {
-                    if !expanded_edges[row_idx]
-                        .iter()
-                        .any(|(t, _)| *t == target_idx)
-                    {
-                        expanded_edges[row_idx].push((target_idx, g.span));
-                    }
+                    expanded_edges[row_idx].push((target_idx, g));
                 }
             }
         }
@@ -618,36 +613,13 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
             }
         }
     }
-    let mut color = vec![0u8; routes.rows.len()];
-    fn guard_dfs(
-        u: usize,
-        edges: &[Vec<(usize, Span)>],
-        rows: &[contract_syntax::RouteDecl],
-        color: &mut [u8],
-    ) -> Result<(), TypeError> {
-        color[u] = 1;
-        for &(v, span) in &edges[u] {
-            if color[v] == 1 {
-                return err(
-                    "route-guard-cycle",
-                    format!(
-                        "route guard redirect cycle involving `{}` -> `{}`",
-                        rows[u].name, rows[v].name
-                    ),
-                    span,
-                );
-            }
-            if color[v] == 0 {
-                guard_dfs(v, edges, rows, color)?;
-            }
-        }
-        color[u] = 2;
-        Ok(())
-    }
-    for i in 0..routes.rows.len() {
-        if color[i] == 0 && !expanded_edges[i].is_empty() {
-            guard_dfs(i, &expanded_edges, &routes.rows, &mut color)?;
-        }
+    if let Some((from, to, span)) = guards::cycle(file, &routes.slot, &expanded_edges) {
+        let [from, to] = [from, to].map(|i| &routes.rows[i].name);
+        return err(
+            "route-guard-cycle",
+            format!("route guard redirect cycle involving `{from}` -> `{to}`: all its guards can refuse at once. Redirect to a page without a guard, or with the opposite one, as `!signedIn` is of `signedIn`. Opposites do not count if they read `{}`", routes.slot),
+            span,
+        );
     }
     // Validate static acyclic single-hop redirect rows (`LLP 1209` D1/D2).
     for (i, rd) in routes.redirects.iter().enumerate() {
