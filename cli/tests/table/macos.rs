@@ -197,6 +197,26 @@ fn alert_checkbox_has_a_targeted_plain_dialog_remedy() {
 }
 
 #[test]
+fn ios_refuses_find_without_a_document() {
+    let source = br#"component App:
+  state target = "chapter"
+  action search:
+    openFind(target)
+  view:
+    button "Find" press=search
+"#;
+    let (out, _) = run("exact check ios", &[("app.contract", source)]);
+    assert_eq!(out.exit_code, 1);
+    assert!(
+        out.findings
+            .iter()
+            .any(|f| f.message.contains("`openFind` needs an `iframe`")),
+        "{:?}",
+        out.findings
+    );
+}
+
+#[test]
 fn ios_and_macos_open_find_in_a_document() {
     let source = r#"component App:
   action search():
@@ -225,6 +245,10 @@ fn ios_and_macos_open_find_in_a_document() {
         assert_eq!(out.exit_code, 1, "{host}");
         let named = out.findings.iter().any(|f| f.message.contains("openFind"));
         assert!(named, "{host}: {:?}", out.findings);
+        if matches!(host, "android" | "linux") {
+            let refusal = finding(&out, "command.openFind").unwrap();
+            assert!(refusal.message.contains("iOS and macOS"), "{refusal:?}");
+        }
     }
 }
 
@@ -298,7 +322,7 @@ fn frame_sizing_names_the_targets_that_take_it() {
                     .message
                     .contains("Omit `frame-sizing` or target web or Android."));
                 let own = error.message.contains("a document of the app");
-                assert_eq!(own, host != "ios", "{host}");
+                assert!(own, "{host}");
                 assert_eq!(error.actual.as_deref(), Some("[lower-attr-tag]"));
                 let range = error.range.as_ref().unwrap();
                 assert_eq!(&source[range.start..range.end], "frame-sizing");

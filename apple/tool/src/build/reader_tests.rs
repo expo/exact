@@ -79,6 +79,13 @@ fn ios_refuses_what_its_reader_cannot_do_and_names_a_remedy() {
         "  action heard(text: string):\n    place = 0\n  view:",
     );
     let posts = FRAME.replace("reload(\"chapter\")", "postMessage(\"on\", \"chapter\")");
+    for sandbox in ["", r#"sandbox="allow-forms""#] {
+        let error = refusal(&FRAME.replace(r#"sandbox="""#, sandbox), app.path());
+        assert!(
+            error.message.contains(r#"sandbox="""#) && !error.message.contains("allow-scripts"),
+            "{error:?}"
+        );
+    }
     let scripted = FRAME.replace("sandbox=\"\"", "sandbox=\"allow-scripts\"");
     for (source, says) in [
         (
@@ -98,7 +105,7 @@ fn ios_refuses_what_its_reader_cannot_do_and_names_a_remedy() {
             "needs sandbox=\"\"",
         ),
         (heard.replace("load=loaded", "message=heard"), "`message=`"),
-        (scripted, "runs no scripts"),
+        (scripted, "Remove allow-scripts"),
         (FRAME.replace("load=loaded", "close=loaded"), "`close=`"),
         (
             FRAME

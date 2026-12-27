@@ -698,6 +698,13 @@ pub fn check_ios_plan(
             ..Default::default()
         });
     }
+    if exact_core_plan::opens_find(plan) && !exact_core_link::reader::selected(plan) {
+        refusals.push(app_error(
+            Some("command.openFind".into()),
+            "On iOS, `openFind` needs an `iframe` in the app.".into(),
+            Some("Add an `iframe` with the requested id or remove `openFind`.".into()),
+        ));
+    }
     if standalone {
         if let Err(message) = build::reader::uikit_documents(plan, app_dir) {
             let nodes = plan.nodes.iter().enumerate();

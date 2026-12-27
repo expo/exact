@@ -662,7 +662,7 @@ extension WKWebView {
     #endif
 
     /// Whether the current document is still on its way into `content`.
-    var isLoading: Bool { current != nil && refusal == nil && content?.isLoading != false }
+    var isLoading: Bool { content?.isLoading ?? (pending != nil) }
 
     #if os(macOS)
       /// The height that a subclass takes above the document.
@@ -915,6 +915,7 @@ extension WKWebView {
         }
       }
       pending = Task { @MainActor [weak self] in
+        defer { if self?.gate === gate { self?.pending = nil } }
         // Only a literal file declaration has a resource at this index. Never resolve
         // a path from the guest, even when a computed source looks like a file URL.
         let url = Bundle.main.url(

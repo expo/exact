@@ -151,9 +151,15 @@ pub fn documents(
             Some("") if !messages && !closes => {}
             Some("allow-scripts") if messages => {}
             _ if !events.contains(&Message) => {
-                return Err(refuse(
-                    r#"needs sandbox="" because it runs no scripts. Remove allow-scripts"#,
-                ))
+                let scripts = sandbox.is_some_and(|s| {
+                    s.split_ascii_whitespace()
+                        .any(|word| word == "allow-scripts")
+                });
+                return Err(refuse(if scripts {
+                    r#"needs sandbox="" because it runs no scripts. Remove allow-scripts"#
+                } else {
+                    r#"needs sandbox="" for a document without scripts"#
+                }));
             }
             _ => {
                 return Err(format!(
