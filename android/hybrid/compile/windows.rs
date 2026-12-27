@@ -130,6 +130,7 @@ impl Features {
             plan.reads_event_facts()
                 .then_some("--cfg=exact_event_facts"),
         );
+        flags.extend(link::plan_uses_resize(plan).then_some("--cfg=exact_geometry_observers"));
         let swipe_rows = exact_core_plan::swipes::has_delete_rows(plan);
         flags.extend(swipe_rows.then_some("--cfg=exact_swipe_rows"));
         let swipe_toggles = exact_core_plan::presentation::has_swipe_toggles(plan);

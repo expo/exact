@@ -710,6 +710,9 @@ impl BoxStyle {
         calc.box_scans.set(calc.box_scans.get() + 1);
         let mut deps = self.resolved_deps;
         self.visit_lengths(|axis, l| read_maybe_dep(&mut deps, calc, axis, l));
+        if self.establishes_columns() {
+            read_maybe_dep(&mut deps, calc, 0, self.column_style().gap);
+        }
         // The height around a vertical box is the room for its lines, and what the percentages of
         // its inline size are of. Without one it is the page's.
         if self.writing.mode.is_vertical() {
