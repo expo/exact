@@ -243,6 +243,13 @@ const SEMANTIC: &[&str] = &[
     "thead", "tbody", "tfoot", "tr", "th", "td", "dl", "dt", "dd",
 ];
 
+/// Why the web refuses a canvas whose surface has no drawer. The document and its script both ask.
+pub(crate) fn undrawn(plan: &crate::plan::Plan, node: &NodesRow) -> Option<String> {
+    let surface = plan.surface(node.surface?);
+    let drawn = plan.facts.drawings.admits(plan, node) || plan.facts.worlds.admits(plan, node);
+    (!drawn).then(|| contract::surfaces::undrawn(plan.str(surface.name)))
+}
+
 pub(crate) fn element(kind: NodeType, props: &PropList) -> Result<(&str, &'static str), String> {
     super::props::editor_scope(
         kind == NodeType::Control
@@ -823,6 +830,9 @@ pub(crate) fn plan_element_in(
     } else {
         kind
     };
+    if let Some(why) = undrawn(plan, node) {
+        return Err(why);
+    }
     let (tag, ns) = element(kind, &props)?;
     Ok((tag.into(), if ns == SVG { SVG } else { HTML }))
 }

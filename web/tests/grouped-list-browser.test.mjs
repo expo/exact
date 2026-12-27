@@ -156,7 +156,7 @@ function checkLines(readings, actual, expected, name) {
 async function matrix(tab, style, cardless) {
   return tab.evaluate(`(()=>{
     const list=document.querySelector(${literal(list)}), bounds=e=>e.getBoundingClientRect();
-    const accent=document.createElement('span');accent.style.color='AccentColor';document.body.append(accent);
+    const accent=document.createElement('span');accent.style.color='light-dark(#0b66d6, #68a5fe)';document.body.append(accent);
     const expectedInk=getComputedStyle(accent).color;accent.remove();
     return [...list.children].map(section=>{
       const card=section.querySelector(':scope>div'), s=getComputedStyle(section), c=getComputedStyle(card);

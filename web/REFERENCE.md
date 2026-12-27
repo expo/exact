@@ -1192,8 +1192,11 @@ page with a single palette. An authored subtree scheme takes precedence.
 Fixed and empty shadows leave the page's scheme alone. A color with a side for
 each scheme does the same as a paired shadow: `light-dark()`, an Exact color
 role such as `-exact-background`, or an `-exact-platform-color()` with a paired
-fallback. The accent, a link's color and CSS system colors such as `Canvas`
-follow the page's scheme but do not enable it.
+fallback. CSS system colors such as `Canvas`, `-exact-link`, `-exact-symbol` and
+a `backgroundMaterial` such as `glass` enable it on a page of its own that has
+no fixed color. The color of a link that sets none does not enable it.
+A `--fragment` build with a fixed `userInterfaceStyle` also sets its default
+text color, which could otherwise come from a page of the other scheme.
 An `--embed` build with a fixed `userInterfaceStyle` keeps that scheme and its
 text color inside any page. Give its root a background. Without the setting, it
 takes the scheme of the page around it.
