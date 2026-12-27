@@ -202,22 +202,27 @@ pub(super) fn bridges(
             }
         }
     }
-    let html = exact_module_schema::local::writes_clipboard_html(plan);
+    let sanitizes = |call| exact_module_schema::local::sanitizes_clipboard(plan, call);
+    let html = sanitizes(exact_pkg_clipboard::WRITE_HTML);
+    let png = sanitizes(exact_pkg_clipboard::WRITE_PNG);
     let class = "exact.modules.exact_clipboard.ExactClipboardSanitizer";
-    let fix = if html { "add" } else { "remove" };
-    if dex.contains(class) != html {
+    let fix = |needed| if needed { "add" } else { "remove" };
+    if dex.contains(class) != (html || png) {
+        let fix = fix(html || png);
         return Err(format!("{fix} DEX class {class}"));
     }
-    if let Some(symbol) = exports.iter().find(|s| {
-        s.starts_with("exact_clipboard_")
-            || **s == "Java_exact_modules_exact_1clipboard_ExactClipboardSanitizer_sanitizePng"
-    }) {
+    if let Some(symbol) = exports.iter().find(|s| s.starts_with("exact_clipboard_")) {
         return Err(format!("remove unused clipboard export {symbol}"));
     }
-    for method in ["sanitizeHtml", "plainText"] {
+    for (method, needed) in [
+        ("sanitizeHtml", html),
+        ("plainText", html),
+        ("sanitizePng", png),
+    ] {
         let symbol =
             format!("Java_exact_modules_exact_1clipboard_ExactClipboardSanitizer_{method}");
-        if exports.contains(symbol.as_str()) != html {
+        if exports.contains(symbol.as_str()) != needed {
+            let fix = fix(needed);
             return Err(format!("{fix} JNI export {symbol}"));
         }
     }

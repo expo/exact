@@ -323,6 +323,7 @@ pub fn emit_row_raster_list_links(row_raster: bool) -> String {
     };
     hooks.select_menus(&mut out, &mut Vec::new(), false, false, false);
     hooks.emit(&mut out);
+    out += include_str!("../../../list-placement/ReadingPosition.swift");
     out
 }
 

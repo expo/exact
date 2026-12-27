@@ -198,15 +198,16 @@ pub use sites::{
     needs_date_picker, needs_slider_text, needs_switch, needs_time_picker, needs_toggle,
     node_bindings, own_spinbutton, permanent_title, plain_line, pointer_events, pressed_look,
     pressed_row, pressed_rows, range_input, range_inputs, reads_display_corner, scroll_drags,
-    shrinking_titles, shrinks_one_line, sizing_titles, snap_changes, text_fields, unkept_date_step,
-    uses_display_corner, vertical_input, BindingKey, Site, DATE_STEP_REASON, DATE_STEP_REPAIR,
+    selection_events, shrinking_titles, shrinks_one_line, sizing_titles, snap_changes, text_fields,
+    unkept_date_step, uses_display_corner, vertical_input, BindingKey, Site, DATE_STEP_REASON,
+    DATE_STEP_REPAIR,
 };
 pub use sites::{
     button, button_metrics_eligible_nodes, button_size, button_size_binding, button_sizes,
     button_symbol, computes_translate, implicit_control_size, measured_button_style,
     needs_button_face, needs_button_metrics, needs_system_spacing, writes_system_spacing,
 };
-pub use sites::{needs_color_well, needs_slider, needs_stepper};
+pub use sites::{needs_color_well, needs_slider, needs_stepper, pushes_select};
 pub mod visibility;
 pub use exact_scroll_placement::{
     Ack as PlacementAck, Payload as PlacementPayload, Request as PlacementRequest,
@@ -1090,7 +1091,8 @@ impl Links {
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.pan" | "handlers.event.pancancel")))
                 .or_else(|| metadata(host == AdmissionHost::Gtk && key.strip_prefix("command.").and_then(text_method).is_some()))
                 .or_else(|| (SELECT & CARRIED != 0).then(|| support::screen(host, key, self.property_mask)).flatten())
-                .or_else(|| metadata(uikit && matches!(key, "handlers.event.selectionchange" | "handlers.event.accessibilityfocuschange")))
+                .or_else(|| metadata(uikit && key == "handlers.event.accessibilityfocuschange"))
+                .or_else(|| metadata((uikit || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.selectionchange"))
                 .or_else(|| metadata((uikit || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.scrolldragstart"))
                 .or_else(|| metadata(host == AdmissionHost::AndroidCanvas && matches!(key, "handlers.event.scrolldragend" | "handlers.event.scrollsnapchange")))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.compositionstart" | "handlers.event.compositionend")))

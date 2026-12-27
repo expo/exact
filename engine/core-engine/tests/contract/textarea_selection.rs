@@ -38,7 +38,7 @@ fn open(source: &str) -> Result<CoreEngine, String> {
 }
 
 #[test]
-fn android_does_not_admit_apple_selection_handlers() {
+fn android_admits_the_selection_of_a_text_and_not_of_a_field() {
     use exact_core_plan::{AdmissionHost, StyleColumn};
 
     let plan = contract::compile(EDITOR).unwrap();
@@ -47,7 +47,7 @@ fn android_does_not_admit_apple_selection_handlers() {
             .admit_on(AdmissionHost::AndroidCanvas, &plan, |_, _| {})
             .unwrap();
         assert_eq!(
-            report.missing.get("handlers.event.selectionchange"),
+            report.missing.get("handlers.selectionchange-target"),
             Some(&2)
         );
     }
