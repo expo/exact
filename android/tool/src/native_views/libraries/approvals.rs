@@ -4,7 +4,7 @@ use exact_module_schema::BundleContribution::{
     self, AndroidApplication, AndroidComponent, AndroidFeature, AndroidMetadata, AndroidPermission,
     AndroidQueryAction, AndroidQueryPackage,
 };
-use roxmltree::Node;
+use roxmltree::{Attribute, Node};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) const APP: &str = "android/AndroidManifest.xml";
@@ -32,6 +32,22 @@ pub(super) struct Approvals {
     pub(super) module: String,
     /// The local module that records the location after the user leaves the app.
     pub(super) recorder: Option<String>,
+}
+
+/// Whether this attribute of a build tool changes nothing: the merge that is the default, or a note
+/// that only lint reads.
+fn idle(a: &Attribute) -> bool {
+    a.namespace() == Some(TOOLS)
+        && match a.name() {
+            "node" => a.value() == "merge",
+            "ignore" | "targetApi" => true,
+            _ => false,
+        }
+}
+
+/// How many attributes of this element the build has to understand.
+fn attributes(node: Node) -> usize {
+    node.attributes().filter(|a| !idle(a)).count()
 }
 
 fn location_service(c: &Component) -> bool {
@@ -216,7 +232,7 @@ impl Approvals {
                 .first_element_child()
                 .ok_or("Expected a query action.")?;
             if action.tag_name() != "action".into()
-                || node.attributes().len() != 0
+                || attributes(node) != 0
                 || action.next_sibling_element().is_some()
             {
                 return Err("Use one literal action per library query intent.".into());
@@ -257,8 +273,15 @@ impl Approvals {
                 && node.attribute((ANDROID, "exported")) == Some("true")
                 && !node.has_attribute((ANDROID, "permission"));
             let child = refused_child(node).filter(|_| parent == "application/");
+            let directive = node.attributes().find(|a| {
+                let removal = app && matches!(a.name(), "node" | "selector");
+                a.namespace() == Some(TOOLS) && !idle(a) && !removal
+            });
             let reason = if open {
                 " It is exported without a permission.".into()
+            } else if let Some(a) = directive {
+                let value = a.value().escape_debug();
+                format!(" Its tools:{}=\"{value}\" is not supported.", a.name())
             } else if let Some(child) = child {
                 format!(" {child}")
             } else {
@@ -404,6 +427,12 @@ impl Approvals {
                 if c != expected {
                     return false;
                 }
+                let mut c = c;
+                if c.element == "service" {
+                    // The app can say more about how its service runs than a library does.
+                    c.attributes.clone_from(&approved.attributes);
+                    c.properties.clone_from(&approved.properties);
+                }
                 self.shared
                     .entry(key.into())
                     .and_modify(|whole| join(whole, c.clone()))
@@ -441,8 +470,8 @@ fn own_permission(node: Node) -> Option<BundleContribution> {
     let name = node.attribute((ANDROID, "name"))?;
     let level = node.attribute((ANDROID, "protectionLevel"));
     let valid = match node.tag_name().name() {
-        "permission" => level == Some("signature") && node.attributes().len() == 2,
-        "uses-permission" => node.attributes().len() == 1,
+        "permission" => level == Some("signature") && attributes(node) == 2,
+        "uses-permission" => attributes(node) == 1,
         _ => false,
     };
     let own = name
@@ -485,7 +514,7 @@ fn parse(node: Node, kind: (&str, &str)) -> Option<BundleContribution> {
         return None;
     }
     let mut attrs = BTreeMap::new();
-    for attr in node.attributes() {
+    for attr in node.attributes().filter(|a| !idle(a)) {
         if attr.namespace() != Some(ANDROID)
             || matches!(attr.value(), "EXACT_PACKAGE" | "EXACT_APP_NAME")
             || !attr
@@ -569,13 +598,10 @@ fn component(node: Node, tag: &str) -> Option<BundleContribution> {
     let mut attributes = BTreeMap::new();
     let word = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphabetic());
     let words = |value: &str| value.split('|').all(word);
-    for a in node.attributes() {
+    for a in node.attributes().filter(|a| !idle(a)) {
         let value = a.value();
         let boolean = matches!(value, "true" | "false");
         let valid = match (a.namespace()?, a.name()) {
-            (TOOLS, "node") if value == "merge" => continue,
-            // Only lint reads these.
-            (TOOLS, "ignore" | "targetApi") => continue,
             (ANDROID, "name") => continue,
             // The default of every component.
             (ANDROID, "enabled") if value == "true" => continue,
@@ -671,7 +697,7 @@ fn add_child(component: &mut Component, child: Node) -> Option<()> {
         let value = child.attribute((ANDROID, "value"))?;
         if name != SPECIAL_USE
             || !types.split('|').any(|word| word == "specialUse")
-            || child.attributes().len() != 2
+            || attributes(child) != 2
             || child.first_element_child().is_some()
             || !literal(value)
         {
@@ -726,7 +752,7 @@ fn literal(value: &str) -> bool {
 
 fn filter(node: Node) -> Option<String> {
     let priority = node.attribute((ANDROID, "priority"));
-    if node.attributes().len() != usize::from(priority.is_some()) {
+    if attributes(node) != usize::from(priority.is_some()) {
         return None;
     }
     let mut xml = match priority {
@@ -743,7 +769,7 @@ fn filter(node: Node) -> Option<String> {
         }
         let tag = child.tag_name().name();
         match tag {
-            "action" | "category" if child.attributes().len() == 1 => {
+            "action" | "category" if attributes(child) == 1 => {
                 let name = child.attribute((ANDROID, "name"))?;
                 if !identifier(name)
                     || matches!(
@@ -756,7 +782,7 @@ fn filter(node: Node) -> Option<String> {
                 action |= tag == "action";
                 xml.push_str(&format!(r#"<{tag} android:name="{name}"/>"#));
             }
-            "data" if child.attributes().len() == 2 => {
+            "data" if attributes(child) == 2 => {
                 let scheme = child.attribute((ANDROID, "scheme"))?;
                 let host = child.attribute((ANDROID, "host"))?;
                 if !exact_module_schema::local::valid_scheme(scheme) || !address(host) {

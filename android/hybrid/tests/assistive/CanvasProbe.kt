@@ -793,7 +793,7 @@ private fun checkBoxClips(context: Context) {
     val density = context.resources.displayMetrics.density
     fun px(dp: Int) = (dp * density).roundToInt()
     val scene = SceneState()
-    scene.roots = intArrayOf(1, 3, 5, 10, 12, 14)
+    scene.roots = intArrayOf(1, 3, 5, 10, 12, 14, 16, 19)
     fun box(boxId: Int, left: Float) = SceneNode(boxId).apply {
         x = left
         width = 64f
@@ -863,10 +863,33 @@ private fun checkBoxClips(context: Context) {
         borderColorRight = Color.RED
         clipW = width - borderRight
     }
-    for (id in listOf(2, 4, 6, 11, 13, 15)) scene.nodes.getValue(id).flags = FLAG_PRESSABLE
+    val uneven = box(16, 384f).apply {
+        radiusTL = 60f
+        radiusTR = 4f
+        radiusBR = 4f
+        radiusBL = 4f
+        borderLeft = 4f
+        borderTop = 4f
+        borderRight = 40f
+        borderColorLeft = Color.RED
+        borderColorTop = Color.RED
+        borderColorRight = Color.RED
+        clipX = 4f
+        clipY = 4f
+        clipW = 20f
+        clipH = 60f
+    }
+    box(19, 448f).apply {
+        radiusTL = 30f
+        radiusTR = 10f
+        radiusBR = 0f
+        radiusBL = 0f
+        radiiY = floatArrayOf(10f, 30f, 0f, 0f)
+    }
+    for (id in listOf(2, 4, 6, 11, 13, 15, 17, 20)) scene.nodes.getValue(id).flags = FLAG_PRESSABLE
     fun canvas(scene: SceneState) = probeCanvas(context, scene)
     val view = canvas(scene)
-    val pixels = Bitmap.createBitmap(px(384), px(64), Bitmap.Config.ARGB_8888)
+    val pixels = Bitmap.createBitmap(px(512), px(64), Bitmap.Config.ARGB_8888)
     view.layout(0, 0, pixels.width, pixels.height)
     view.draw(Canvas(pixels))
     val ax = view.accessibilityNodeProvider as CanvasAccessibility
@@ -893,6 +916,21 @@ private fun checkBoxClips(context: Context) {
         expect(x, y, Color.TRANSPARENT)
         expect(64 + x, y, Color.BLUE)
     }
+    // The inner corner is 56 by 56, though the box inside the border is only 20 wide. The child and an inset
+    // shadow keep to its curve.
+    expect(384 + 22, 15, Color.RED)
+    expect(384 + 22, 22, Color.BLUE)
+    scene.nodes.getValue(17).bgColor = 0
+    val shade = ByteBuffer.allocate(22).put(0x81.toByte()).putFloat(0f).putFloat(0f).putFloat(0f).putFloat(64f).putInt(Color.GREEN)
+    with(scene) { readShadow(uneven, shade.apply { rewind() }) }
+    view.draw(Canvas(pixels))
+    expectPixel(384 + 22, 15, Color.RED)
+    expectPixel(384 + 22, 22, Color.GREEN)
+    // The corners are 30 by 10 and 10 by 30.
+    expect(448 + 3, 3, Color.TRANSPARENT)
+    expect(448 + 9, 5, Color.BLUE)
+    expect(448 + 61, 3, Color.TRANSPARENT)
+    expect(448 + 59, 9, Color.BLUE)
     // Both left corners fit at 32 dp. The top-left inner arc has radii (16, 24).
     expect(128 + 18, 10, Color.TRANSPARENT)
     expect(128 + 22, 16, Color.BLUE)
@@ -1141,13 +1179,13 @@ private fun checkBoxClips(context: Context) {
     check(CanvasAccessibility.hitVirtualAt(scene, 32f, 32f, 64f, 64f) == 9)
 
     // The window can reuse its pixels after the page shrinks above the keyboard.
-    val page = SceneNode(16).apply {
-        width = 384f
+    val page = SceneNode(21).apply {
+        width = pixels.width / density
         height = 32f
         bgColor = Color.WHITE
-        children = intArrayOf(17)
+        children = intArrayOf(22)
     }
-    val composer = SceneNode(17).apply {
+    val composer = SceneNode(22).apply {
         parentId = page.id
         width = 64f
         height = 16f

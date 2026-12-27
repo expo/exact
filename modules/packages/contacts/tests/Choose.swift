@@ -26,7 +26,11 @@ final class Observe: XCTestCase {
     shows("2 chosen")
     shows("Kate Bell (555) 564-8583 (415) 555-3695")
 
-    // The app asked for addresses alone, so it gets no name and no number.
+    choose(["Kate Bell"], from: "Postal address")
+    shows("165 Davis Street Hillsborough CA 94010 US")
+    XCTAssertFalse(app.staticTexts["Kate Bell"].exists)
+
+    // The app asked for email alone, so it gets no name and no number.
     choose(["Kate Bell"], from: "Write to one")
     shows("1 chosen")
     let address = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'kate-bell'"))

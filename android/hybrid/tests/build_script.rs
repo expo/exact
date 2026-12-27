@@ -1174,12 +1174,14 @@ fn an_app_that_sends_requests_has_no_bridge_for_module_calls() {
         .unwrap()..];
     let block = &block[..block.find("if [ \"$profile\" = host-dev ]").unwrap()];
     let probe = format!("set -eu\nrustflags=\n{block}echo $rustflags\n");
-    for (calls, http, upload, download, flags) in [
-        ("0", "0", "0", "0", ""),
-        ("1", "0", "0", "0", "--cfg exact_local_calls"),
+    for (calls, http, upload, download, secrets, flags) in [
+        ("0", "0", "0", "0", "0", ""),
+        ("0", "0", "0", "0", "1", "--cfg exact_app_secrets"),
+        ("1", "0", "0", "0", "0", "--cfg exact_local_calls"),
         (
             "0",
             "1",
+            "0",
             "0",
             "0",
             "--cfg exact_app_http --cfg exact_no_module_calls --cfg exact_local_calls",
@@ -1189,12 +1191,14 @@ fn an_app_that_sends_requests_has_no_bridge_for_module_calls() {
             "1",
             "0",
             "0",
+            "0",
             "--cfg exact_app_http --cfg exact_local_calls",
         ),
         (
             "1",
             "1",
             "1",
+            "0",
             "0",
             "--cfg exact_app_upload --cfg exact_app_http --cfg exact_local_calls",
         ),
@@ -1203,6 +1207,7 @@ fn an_app_that_sends_requests_has_no_bridge_for_module_calls() {
             "1",
             "0",
             "1",
+            "0",
             "--cfg exact_app_download --cfg exact_app_http --cfg exact_local_calls",
         ),
     ] {
@@ -1213,6 +1218,7 @@ fn an_app_that_sends_requests_has_no_bridge_for_module_calls() {
                 ("has_app_http", http),
                 ("has_app_upload", upload),
                 ("has_app_download", download),
+                ("has_app_secrets", secrets),
             ])
             .output()
             .unwrap();

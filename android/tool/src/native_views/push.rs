@@ -38,6 +38,12 @@ pub(crate) fn recorded(plan: &exact_plan::Plan) -> BTreeSet<&str> {
 
 /// The release record. It ties the APK to the libraries of this package too.
 pub(crate) fn record(app: &Path, plan: &exact_plan::Plan) -> Result<Option<Vec<u8>>> {
+    let record = release(app, plan)?;
+    let bytes = record.map(|record| serde_json::to_vec_pretty(&record));
+    bytes.transpose().map_err(|e| e.to_string())
+}
+
+pub(super) fn release(app: &Path, plan: &exact_plan::Plan) -> Result<Option<local::Release>> {
     let mut linked = Vec::new();
     if used(plan) || waits(plan) {
         let id = format!("local/{}", notifications::PACKAGE_ID);
@@ -74,9 +80,7 @@ pub(crate) fn record(app: &Path, plan: &exact_plan::Plan) -> Result<Option<Vec<u
         let style = maps::style(&crate::hybrid_verify::app_config(app)?, app)?;
         linked.push(maps::record(plan, &style));
     }
-    let record = local::release_record(app, plan, Target::Android, linked)?;
-    let bytes = record.map(|record| serde_json::to_vec_pretty(&record));
-    bytes.transpose().map_err(|e| e.to_string())
+    local::release_record(app, plan, Target::Android, linked)
 }
 
 /// The app's client in `google-services.json`, as the
