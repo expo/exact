@@ -1,5 +1,6 @@
 //! Shared form controls for desktop presenters (LLP 1258.001 D1, LLP 1231.000 D22).
 use super::*;
+use exact_core::SmallSort;
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
@@ -524,7 +525,7 @@ impl FormState {
         let mut marks: Vec<_> = numbers
             .filter(|n| (min..=max).contains(n) && (self.stop(*n) - n).abs() < 1e-9)
             .collect();
-        marks.sort_by(f64::total_cmp);
+        marks.small_sort_by(f64::total_cmp);
         marks.dedup();
         marks
     }

@@ -46,7 +46,13 @@ pub(super) fn admit_origin(plan: &Plan, map: &SourceMap) -> super::Result<()> {
 /// Hold the grants that the bytecode carries to the rules of `exact:secrets`, because they alone
 /// select the store. A precompiled module can be older than the names that `app.json` and the
 /// plan reserve now, and `app.ts` can import a file that the check of the Contract does not read.
-fn admit_kept(bytes: &[u8], reserved: &Reservations, actor: &[String]) -> Result<(), String> {
+/// `host` names the platform in a refusal of a presence policy.
+pub fn admit_kept(
+    host: &str,
+    bytes: &[u8],
+    reserved: &Reservations,
+    actor: &[String],
+) -> Result<(), String> {
     let kept = &exact_js_ibex::secret_grants(bytes).unwrap_or_default();
     return_if!(kept.is_empty() => Ok(()));
     reject_if!(!actor.is_empty() => "A dataActor cannot load `exact:secrets`.");
@@ -56,7 +62,7 @@ fn admit_kept(bytes: &[u8], reserved: &Reservations, actor: &[String]) -> Result
     reserved
         .admit(kept, (), names.map(|name| (name.to_owned(), ())))
         .map_err(|refusal| refusal.message)?;
-    exact_js_ts_build::unapplied_policy("ios", kept).map_or(Ok(()), Err)
+    exact_js_ts_build::unapplied_policy(host, kept).map_or(Ok(()), Err)
 }
 
 /// Select one byte stream for both the delivery manifest and the installed carrier.
@@ -104,12 +110,12 @@ pub(super) fn resolve(
             &actor,
             &reserved,
         )?;
-        admit_kept(&bytes, &reserved, &actor).map_err(|why| format!("app.ts: {why}"))?;
+        admit_kept("ios", &bytes, &reserved, &actor).map_err(|why| format!("app.ts: {why}"))?;
         return Ok(Some(bytes));
     }
     if !authored && sidecar.is_file() {
         let bytes = fs::read(&sidecar).map_err(|e| format!("read {}: {e}", sidecar.display()))?;
-        admit_kept(&bytes, &reserved()?, &actor)
+        admit_kept("ios", &bytes, &reserved()?, &actor)
             .map_err(|why| format!("app.ibc keeps a secret this app cannot give it. {why}"))?;
         return Ok(Some(bytes));
     }

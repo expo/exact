@@ -28,10 +28,14 @@ private object ExitNative {
     @JvmStatic external fun end(handle: Long)
 }
 
-/** The picture of an element, and where its box was in its parent, in dp. */
+/**
+ * The picture of an element, and where its box was in its parent, in dp. The box is rounded at [restX], [restY],
+ * which hold the authored translation, or not at all.
+ */
 private class Leaving(
     val id: Int, val parent: Int, val generation: Int, val x: Float, val y: Float,
     val picture: RenderNode, val margin: Float, val handle: Long, val cut: Boolean,
+    val snaps: Boolean, val restX: Float, val restY: Float,
 ) {
     val began = AnimationUtils.currentAnimationTimeMillis()
 }
@@ -70,15 +74,18 @@ internal class ExitMotion {
         val height = own.heightOr(node.shownHeight)
         val margin = if (BOX_SHADOWS) max(MARGIN, scene.shadowOutset) else MARGIN
         recorded = node
+        val snaps = view.snaps(node, height)
         val picture = try {
-            view.picture(node, height, margin)
+            view.picture(node, height, margin, snaps)
         } finally {
             recorded = null
         }
+        val dx = scene.transforms.dx(node)
+        val dy = scene.transforms.dy(node)
         val handle = ExitNative.play(
             wire, node.shownWidth.toDouble(), height.toDouble(),
-            (scene.transforms.dx(node) + (own?.tx ?: 0f)).toDouble(),
-            (scene.transforms.dy(node) + (own?.ty ?: 0f)).toDouble(),
+            (dx + (own?.tx ?: 0f)).toDouble(),
+            (dy + (own?.ty ?: 0f)).toDouble(),
             (own?.scale ?: 1f).toDouble(), (own?.scaleY ?: 1f).toDouble(), (own?.rotateDeg ?: 0f).toDouble(),
             own.drawnOpacity(node.opacity).toDouble(),
         )
@@ -87,7 +94,7 @@ internal class ExitMotion {
         leaving.add(
             Leaving(
                 node.id, node.parentId, parent?.generation ?: 0, node.shownX, node.shownY, picture, margin, handle,
-                cut = parent?.clipEnabled == true,
+                parent?.clipEnabled == true, snaps, node.x + dx, node.y + dy,
             ),
         )
         changed = true
@@ -136,12 +143,21 @@ internal class ExitMotion {
     fun forEachParent(visit: (Int) -> Unit) = leaving.forEach { if (it.parent != 0) visit(it.parent) }
 
     /** Draw what has left [parent] over what is still in it. */
-    fun draw(scene: SceneState, canvas: Canvas, parent: Int, density: Float) {
+    fun draw(scene: SceneState, canvas: Canvas, parent: Int, primitives: CanvasPrimitives) {
         if (leaving.isEmpty() || scene.backdrops.stopped || !canvas.isHardwareAccelerated) return
         for (left in leaving) {
             if (left.parent != parent) continue
+            // It starts at the pixels where the canvas drew it.
+            val grid = primitives.grid
+            var x = left.x * primitives.density + if (grid.whole) grid.x else 0f
+            var y = left.y * primitives.density + if (grid.whole) grid.y else 0f
+            if (left.snaps) {
+                x -= pastPixel(grid.x + left.restX * primitives.density)
+                y -= pastPixel(grid.y + left.restY * primitives.density)
+            }
+            val margin = left.margin * primitives.density
             canvas.save()
-            canvas.translate((left.x - left.margin) * density, (left.y - left.margin) * density)
+            canvas.translate(x - margin, y - margin)
             canvas.drawRenderNode(left.picture)
             canvas.restore()
         }
@@ -170,17 +186,48 @@ internal class ExitMotion {
     }
 }
 
-private fun ExactCanvasView.picture(node: SceneNode, height: Float, margin: Float): RenderNode {
-    val density = primitives.density
-    val width = node.shownWidth
+/** Whether the canvas rounds the box of [node] to pixels, as `drawNode` decides it. */
+private fun ExactCanvasView.snaps(node: SceneNode, height: Float): Boolean =
+    node.kind != KIND_TEXT && !isOverlayLeaf(node, node.shownWidth * primitives.density, height * primitives.density) &&
+        videoAncestorCheck?.invoke(node.id) != true &&
+        !(nativeViewsEnabled && nativeViewAncestorCheck?.invoke(node.id) == true)
+
+/** Runs [draw] with the grid that `drawNode` gives to the content of [node], from all that it lies in. */
+private fun ExactCanvasView.onGridOf(node: SceneNode, draw: () -> Unit) {
+    if (node.isDialogRoot) return draw()
+    val snaps = snaps(node, gestureTransform(node.id).heightOr(node.shownHeight))
+    val x = (if (snaps) node.x else node.shownX) + scene.transforms.dx(node)
+    val y = (if (snaps) node.y else node.shownY) + scene.transforms.dy(node)
+    val column = (scene.columnOf(node.id)?.colX ?: 0f) * primitives.density
+    val inside = {
+        val grid = primitives.grid
+        grid.within(
+            pastPixel(grid.x + x * primitives.density + column), pastPixel(grid.y + y * primitives.density), snaps, draw,
+        )
+    }
+    val parent = scene.nodeById(node.parentId)
+    if (parent == null) inside() else onGridOf(parent, inside)
+}
+
+private fun ExactCanvasView.picture(node: SceneNode, height: Float, margin: Float, snaps: Boolean): RenderNode {
     val picture = RenderNode("exit")
     picture.setClipToBounds(false)
-    picture.setPosition(0, 0, ceil((width + 2 * margin) * density).toInt(), ceil((height + 2 * margin) * density).toInt())
-    picture.setPivotX((width / 2 + margin) * density)
-    picture.setPivotY((height / 2 + margin) * density)
-    val canvas = picture.beginRecording()
-    canvas.translate(margin * density, margin * density)
-    drawNodeBody(canvas, node, width * density, height * density, childrenCanCache = false, childCacheDepth = 1, suppressVideoPunch = true)
-    picture.endRecording()
+    onGridOf(node) {
+        val density = primitives.density
+        val grid = primitives.grid
+        val rounds = snaps && !node.animatingLayout
+        var width = node.shownWidth * density
+        var tall = height * density
+        if (rounds) width = pixelsAcross(grid.x, width)
+        if (rounds && height == node.shownHeight) tall = pixelsAcross(grid.y, tall)
+        val edge = margin * density
+        picture.setPosition(0, 0, ceil(width + 2 * edge).toInt(), ceil(tall + 2 * edge).toInt())
+        picture.setPivotX(width / 2 + edge)
+        picture.setPivotY(tall / 2 + edge)
+        val canvas = picture.beginRecording()
+        canvas.translate(edge, edge)
+        drawNodeBody(canvas, node, width, tall, childrenCanCache = false, childCacheDepth = 1, suppressVideoPunch = true)
+        picture.endRecording()
+    }
     return picture
 }

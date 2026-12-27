@@ -20,6 +20,8 @@ export const rules = {
   // An allowed item: its file, then its whole attribute list and header, whitespace collapsed.
   deny: {
     'exact-android-shell': [
+      '../android/shell/src/android.rs: #[allow(unsafe_code)] pub(crate) fn symbol(name: &CStr) -> Option<NonNull<c_void>>',
+      '../android/shell/src/android/java_events.rs: #[allow(unsafe_code)] impl NdkEvents',
       '../android/shell/src/android.rs: #[allow(unsafe_code)] pub unsafe fn register<P: Product>(raw: *mut RawJavaVm) -> jint',
       '../android/shell/src/android.rs: #[allow(unsafe_code)] mod world_surface',
       '../android/shell/src/android/events.rs: #[cfg(target_os = "android")] #[allow(unsafe_code)] mod java',

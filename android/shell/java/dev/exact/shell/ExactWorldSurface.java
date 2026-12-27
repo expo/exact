@@ -23,7 +23,7 @@ import java.util.Map;
  * LLP 1225.004 D1/D4). Meets libexact_surface.so strictly across JNI and serializes
  * native handle access against teardown.
  */
-public final class ExactWorldSurface implements SurfaceHolder.Callback, InputManager.InputDeviceListener {
+public class ExactWorldSurface implements SurfaceHolder.Callback, InputManager.InputDeviceListener {
     public static final int POST_ACCEPTED = 0;
     public static final int POST_FULL = 1;
     public static final int POST_OVERSIZED = 2;
@@ -33,19 +33,6 @@ public final class ExactWorldSurface implements SurfaceHolder.Callback, InputMan
         void onReady();
         void onFailure(String message);
         void onRecord(String json);
-    }
-
-    private static volatile boolean libraryLoaded = false;
-
-    private static void ensureLibrary() {
-        if (!libraryLoaded) {
-            synchronized (ExactWorldSurface.class) {
-                if (!libraryLoaded) {
-                    System.loadLibrary("exact_surface");
-                    libraryLoaded = true;
-                }
-            }
-        }
     }
 
     private static native long nativeOpen(
@@ -83,10 +70,10 @@ public final class ExactWorldSurface implements SurfaceHolder.Callback, InputMan
     private final Activity activity;
     private final Listener listener;
     private final InputManager inputs;
-    private final Object handleLock = new Object();
+    final Object handleLock = new Object();
     private final Map<SurfaceHolder, Long> holders = new IdentityHashMap<>();
     private long nextHolder = 0;
-    private long handle = 0;
+    long handle = 0;
     private volatile boolean ready = false;
     private volatile boolean destroyed = false;
     private boolean terminalFailureReported = false;
@@ -99,10 +86,18 @@ public final class ExactWorldSurface implements SurfaceHolder.Callback, InputMan
     private volatile ExactWorldGlyphs glyphs;
 
     public ExactWorldSurface(Activity activity, String game, Listener listener) {
+        this(activity, listener);
+        open(game);
+    }
+
+    ExactWorldSurface(Activity activity, Listener listener) {
         this.activity = activity;
         this.listener = listener;
         inputs = activity.getSystemService(InputManager.class);
-        ensureLibrary();
+        System.loadLibrary("exact_surface");
+    }
+
+    final void open(String game) {
         synchronized (handleLock) {
             this.handle = nativeOpen(
                     this, game, activity.getAssets(), activity.getFilesDir().getAbsolutePath());

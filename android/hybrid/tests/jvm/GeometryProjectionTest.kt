@@ -101,6 +101,8 @@ internal fun testRoundedBoxClips() {
         }
     }
     val box = SceneNode(1).apply {
+        width = 64f
+        height = 64f
         radiusTL = 32f
         radiusBL = 32f
         clipH = 64f

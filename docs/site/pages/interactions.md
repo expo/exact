@@ -798,6 +798,43 @@ component Chapters:
 - On iOS, the vertical offset of a `scroll` goes below 0 while the content bounces at the top and past the end while it bounces at the bottom. For a value that must stay in range, such as a progress bar, clamp it: `max(0, min(y, e.scrollHeight - e.clientHeight))`, where `e` is the action's [`ScrollEvent`](contract-grammar.md#scrolling-and-layout).
 - There is no `scrollTo`.
 
+### Keep the last row and scroll indicator above a bottom bar on iOS
+
+Let the rows scroll behind the bar. Measure the bar with [`exactGeometry`](geometry.md) and bind both bottom insets to its height. The content inset lets the last row scroll clear of the bar. The indicator inset shortens the track by the same amount.
+
+```contract
+type Size = { height: number }
+type Bar = { size: Size? }
+
+component App:
+  resource review = exactGeometry("review") as shape Bar
+  derive height = match review.size { case some(s) => s.height, case none => 0 }
+  derive inset = `0 0 ${height}px`
+  view:
+    main height="100%" interactive-widget="resizes-content":
+      column position="relative" height="100%":
+        scroll id="books" flex=1 min-height=0:
+          -exact-scroll-content-inset=inset
+          -exact-scroll-vertical-indicator-insets=inset
+          -exact-scroll-edge-effect-style="bottom soft"
+          -exact-scroll-edge-effect-hidden="top"
+          column:
+            for n in range(40) key=n:
+              text `Book ${n + 1}` padding=16
+        column id="review" position="absolute" left=0 right=0 bottom=0 padding=12 background-color="-exact-secondary-background":
+          text "Review your selection before checking out"
+```
+
+If the label wraps, both insets follow the new height. For a 60-point bar, `0 0 60px` sets only the bottom inset. The three values mean top, both sides and bottom. The same settings work on a `list`.
+
+Count only the bar. With `-exact-scroll-inset-adjustment="automatic"`, UIKit accounts for the safe area where the scroller extends under system bars. Exact credits that adjustment and matching content padding. The indicator adjusts separately (`-exact-scroll-indicator-adjustment="auto"`).
+
+With the default safe area and `resizes-content`, the pane already ends above the docked keyboard. Adding the keyboard height would leave a gap. To keep the last row in view when the keyboard opens while you’re at the end, use a [virtualized list](#long-and-grouped-lists) with `scrollFollowEnd=true`.
+
+On iOS 26 and later, `bottom soft` asks UIKit for a soft blur where content scrolls under a bottom bar. `top` hides the top effect. Earlier versions keep their usual appearance. Styling an edge reserves no space, and the opaque overlay above has no system effect of its own.
+
+To have UIKit draw the effect for this custom bar in a standalone iOS app, add `"edge"` to `data` and `"scroll-edge-bar": ["ios"]` to `hatches` in `app.json`. In a [navigation stack](navigation.md), set `navigationScroll="books"` on the route's outer element. Replace the background color on `review` with `hatch="scroll-edge-bar" data-edge="bottom"`. Keep the bar outside the scroller on the same page and leave both insets in place.
+
 ### Hold new rows while a finger drags a list
 
 On Android, `scrolldragstart` runs when a finger begins to drag a `scroll` or `list`, and `scrolldragend` runs once when it lets go or the system takes the touch away. To keep a refresh from replacing the rows under the finger, publish it after the drag, or after the momentum that follows:

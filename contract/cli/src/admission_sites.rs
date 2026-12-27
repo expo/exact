@@ -426,7 +426,7 @@ fn pressed_child_refusal(
     target: &str,
     map: Option<&SourceMap>,
 ) -> Option<CompileError> {
-    let some = matches!(target, "ios" | "android" | "macos");
+    let some = matches!(target, "ios" | "android" | "macos" | "linux");
     let kept = |name: &str| {
         target == "web" || some && matches!(name, "background-color" | "opacity" | "scale")
     };
@@ -441,7 +441,7 @@ fn pressed_child_refusal(
     let message = if some {
         format!("`{target}` accepts only `background-color`, `opacity` and `scale` for a child that `:active` names. Remove the other rows or target web.")
     } else {
-        format!("`{target}` does not yet restyle a child that `:active` names. The web, iOS and Android do. Here, put the rows in the `:active` block of the element itself, or choose the child's style from state.")
+        format!("`{target}` does not yet restyle a child that `:active` names. The web, iOS, Android and Linux do. Here, put the rows in the `:active` block of the element itself, or choose the child's style from state.")
     };
     let mut rows = map.iter().flat_map(|m| &m.sites.pressed_children);
     let refusal = contract_lower::LowerError {
@@ -454,7 +454,7 @@ fn pressed_child_refusal(
     Some(refusal.into())
 }
 
-/// iOS and Android show one press on an element, and give a child one factor for both axes.
+/// iOS, Android and Linux show one press on an element, and give a child one factor for both axes.
 fn second_press_refusal(
     plan: &Plan,
     target: &str,
@@ -462,7 +462,7 @@ fn second_press_refusal(
 ) -> Option<CompileError> {
     use exact_core_plan::{literal_value, node_bindings, BindingKey as _};
     use StyleId::{PressBackgroundColor, PressOpacity, PressOpacityTo, PressScale};
-    if !matches!(target, "ios" | "android") {
+    if !matches!(target, "ios" | "android" | "linux") {
         return None;
     }
     let of_press = |b: exact_plan::BindingsRow| {

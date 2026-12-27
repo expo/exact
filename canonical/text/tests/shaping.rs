@@ -63,7 +63,7 @@ const WITHIN: f32 = 0.05;
 #[test]
 fn texts_are_as_wide_as_in_a_browser() {
     let rows = rows(|weight| weight);
-    assert_eq!(rows.len(), 81);
+    assert_eq!(rows.len(), 90);
     for (text, here, there) in rows {
         assert!((here - there).abs() < WITHIN, "{text}: {here}, not {there}");
     }

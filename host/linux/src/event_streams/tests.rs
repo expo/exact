@@ -2,7 +2,7 @@ use super::*;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 
-const WAIT: Duration = Duration::from_secs(10);
+pub(super) const WAIT: Duration = Duration::from_secs(10);
 
 const APP: &str = r#"type Edit = { text: string }
 source edits(room: string, token: string) -> Edit:
@@ -28,9 +28,9 @@ component App:
       text match failure(event) { case some(f) => f.code, case none => "none" } testId="why"
 "#;
 
-struct Page {
-    host: Host,
-    server: TcpListener,
+pub(super) struct Page {
+    pub host: Host,
+    pub server: TcpListener,
     woken: mpsc::Receiver<()>,
 }
 
@@ -59,10 +59,11 @@ impl Asked {
 
 impl Page {
     fn open(idle_ms: u32, reconnect: bool) -> Self {
-        Self::of(APP, idle_ms, reconnect, false)
+        Self::of(APP, idle_ms, reconnect, "0")
     }
 
-    fn of(app: &str, idle_ms: u32, reconnect: bool, ndjson: bool) -> Self {
+    /// `format` is the last word of a row.
+    pub fn of(app: &str, idle_ms: u32, reconnect: bool, format: &str) -> Self {
         let server = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let address = server.local_addr().unwrap().to_string();
         let plan = contract::compile(&app.replace("ADDRESS", &address)).unwrap();
@@ -71,9 +72,9 @@ impl Page {
         let start = (1, "/", |_: &mut exact_core_engine::CoreEngine| {});
         let mut host = Host::start_measured(plan, start, (), (), (256, 144), links, platform)
             .unwrap_or_else(|e| panic!("{e}"));
-        let (reconnect, ndjson) = (u8::from(reconnect), u8::from(ndjson));
+        let reconnect = u8::from(reconnect);
         host.read_streams(Declared {
-            rows: format!("event record opened closed {idle_ms} {reconnect} {ndjson}"),
+            rows: format!("event record opened closed {idle_ms} {reconnect} {format}"),
             interrupt: |_| {},
         });
         let (wake, woken) = mpsc::channel();
@@ -97,8 +98,12 @@ impl Page {
         Asked { lines, stream }
     }
 
-    fn toggle(&mut self) {
-        self.host.set_focus(self.host.find("toggle"));
+    pub fn toggle(&mut self) {
+        self.press("toggle");
+    }
+
+    pub fn press(&mut self, name: &str) {
+        self.host.set_focus(self.host.find(name));
         self.host.frame().unwrap();
         self.host
             .stroke("Enter", Default::default(), false)
@@ -106,7 +111,7 @@ impl Page {
         self.host.frame().unwrap();
     }
 
-    fn until(&mut self, name: &str, shown: &str) {
+    pub fn until(&mut self, name: &str, shown: &str) {
         let deadline = Instant::now() + WAIT;
         while self.host.text(name).as_deref() != Some(shown) {
             let left = deadline.saturating_duration_since(Instant::now());
@@ -154,7 +159,7 @@ fn each_event_runs_in_order_and_a_closed_gate_closes_the_socket() {
 fn each_line_of_an_ndjson_answer_is_an_event() {
     let accept = "  header \"Accept\" \"application/x-ndjson\"\ncomponent App:";
     let app = APP.replace("component App:", accept);
-    let mut page = Page::of(&app, 60_000, false, true);
+    let mut page = Page::of(&app, 60_000, false, "1");
     let mut asked = page.accept();
     let accepts: Vec<_> = asked.lines.iter().map(|l| l.to_ascii_lowercase()).collect();
     let mut accepts = accepts.iter().filter(|l| l.starts_with("accept:"));
