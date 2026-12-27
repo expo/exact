@@ -1215,6 +1215,7 @@ printf '%s' "$rustflags""#
         "--has-pull-refresh",
         "--has-own-spinbutton",
         "--has-text-selection",
+        "--has-text-groups",
         "--has-resize",
         "",
     ]
@@ -1233,6 +1234,7 @@ printf '%s' "$rustflags""#
             "--cfg exact_pull_refresh ",
             "--cfg exact_own_spinbutton --cfg exact_slider_text ",
             "--cfg exact_android_selection ",
+            "--cfg exact_android_groups ",
             "--cfg exact_geometry_observers ",
             ""
         ]

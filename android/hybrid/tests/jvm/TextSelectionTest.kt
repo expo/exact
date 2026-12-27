@@ -176,7 +176,7 @@ private class Reader(create: (SceneState) -> SelectionDesk) {
         putBoolean(AccessibilityNodeInfo.ACTION_ARGUMENT_EXTEND_SELECTION_BOOLEAN, extend)
     }
 
-    fun set(from: Int, to: Int) = ask(AccessibilityNodeInfo.ACTION_SET_SELECTION) {
+    fun set(from: Int, to: Int, id: Int = NOTE) = ask(AccessibilityNodeInfo.ACTION_SET_SELECTION, id) {
         putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, from)
         putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, to)
     }
@@ -468,7 +468,7 @@ private fun Reader.recycled() {
 internal fun testTextSelection(create: (SceneState) -> SelectionDesk, playStyle: (DoubleArray?) -> Unit) {
     ranges()
     fun reader(act: Reader.() -> Unit) = Reader(create).act()
-    reader {
+    fun group(act: Reader.() -> Unit) = reader {
         scene.nodes.getValue(PAGE).apply {
             kind = KIND_BOX
             flags = FLAG_SELECTABLE
@@ -478,6 +478,51 @@ internal fun testTextSelection(create: (SceneState) -> SelectionDesk, playStyle:
         }
         scene.nodes.getValue(NOTE).flags = 0
         scene.nodes.getValue(PARAGRAPH).flags = 0
+        act()
+    }
+    fun Reader.shrinkBackwards() {
+        check(set(4, 4, PARAGRAPH))
+        repeat(2) { check(step(PREVIOUS, WORD, id = PARAGRAPH)) }
+        expect("back into the first paragraph", "note\nRead")
+        check(step(NEXT, WORD))
+    }
+    group {
+        shrinkBackwards()
+        scene.drawHandles(canvas, Canvas())
+        down(70, 330)
+        move(100, 130)
+        up(100, 130)
+        expect("a handle cannot select only the break", "R")
+    }
+    group {
+        scene.nodes.getValue(BUTTON).apply {
+            kind = KIND_SCROLL
+            flags = FLAG_SCROLLS
+            contentHeight = 100f
+            scrollY = 21f
+        }
+        scene.nodes.getValue(LINK).flags = 0
+        hold(140)
+        menuAt()
+        down(170, 130)
+        move(70, 220)
+        up(70, 220)
+        expect("the clipped line cannot take the handle", "n")
+    }
+    group {
+        shrinkBackwards()
+        check(step(PREVIOUS, WORD))
+        expect("the anchor stays after Read", "note\nRead")
+    }
+    group {
+        val changed = AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED
+        check(set(10, 14) && step(NEXT, WORD))
+        check(step(PREVIOUS, WORD, id = PARAGRAPH))
+        requireHybridEquals(listOf(10 to 14, -1 to -1), heard(changed), "the second paragraph loses selection")
+        check(ask(COPY))
+        requireHybridEquals(listOf(-1 to -1), heard(changed), "only the first paragraph remains to clear")
+    }
+    group {
         hold(140)
         expect("a word in a group", "note")
         menuAt()
@@ -492,6 +537,8 @@ internal fun testTextSelection(create: (SceneState) -> SelectionDesk, playStyle:
         check(highlights(NOTE, false).isNotEmpty() && highlights(PARAGRAPH, false).isNotEmpty())
         requireHybridEquals(0 to 14, spoken(), "local offsets in the first paragraph")
         check(ask(AccessibilityNodeInfo.ACTION_COPY))
+        val clears = heard(AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED)
+        requireHybridEquals(listOf(-1 to -1, -1 to -1), clears, "both paragraphs clear once")
         requireHybridEquals("Copy this note\nRead the guide now", copied, "copy across paragraphs")
         check(set(10, 14) && step(NEXT, WORD))
         expect("extend by word into the next text", "note\nRead")

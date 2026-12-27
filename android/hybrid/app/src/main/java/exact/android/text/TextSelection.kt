@@ -67,10 +67,11 @@ private class Document(val owner: SceneNode, scene: SceneState) {
         return block.base + local.first..block.base + local.last
     }
 
-    /** The separator has no drawn line to carry a handle. Keep it only between selected characters. */
-    fun trimBreaks(range: SelectedText) {
-        if (blocks.values.any { it.limit == range.start }) range.start++
-        if (blocks.values.any { it.base == range.end }) range.end--
+    /** A synthetic break has no line for a handle and no accessibility node. */
+    fun skipBreak(at: Int, forward: Boolean): Int = when {
+        forward && at < text.length && blocks.values.any { it.limit == at } -> at + 1
+        !forward && at > 0 && blocks.values.any { it.base == at } -> at - 1
+        else -> at
     }
 
     fun copy(range: SelectedText) = buildString {
@@ -267,6 +268,9 @@ internal class TextSelection(
     private val menuAt = Rect()
     private val point = FloatArray(2)
     private var document: Document? = null
+    private var anchor = 0
+    private var reportedStart = 0
+    private var reportedEnd = 0
 
     private fun collect() {
         if (TEXT_GROUPS && document == null) document = scene.selectionOwner(node)?.let { Document(it, scene) }
@@ -319,6 +323,8 @@ internal class TextSelection(
         }
         return node.isSelectable && range?.follow(scene.selectableText(node)) != false
     }
+
+    fun backwards() = document != null && anchor == range?.end
 
     /** The offsets that this paragraph can show or report to a screen reader. */
     fun local(node: SceneNode): IntRange? {
@@ -402,11 +408,11 @@ internal class TextSelection(
         canvas.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
     }
 
-    fun selectLocal(node: SceneNode, word: SelectedText) {
+    fun selectLocal(node: SceneNode, word: SelectedText, from: Int) {
         collect()
         if (TEXT_GROUPS) document?.let {
             val base = it.blocks[node]?.base ?: return
-            select(SelectedText.between(it.text, base + word.start, base + word.end, atom))
+            select(SelectedText.between(it.text, base + word.start, base + word.end, atom), base + from)
             return
         }
         select(word)
@@ -417,16 +423,8 @@ internal class TextSelection(
         val doc = document ?: return null
         val range = range ?: return null
         val origin = doc.blocks[source] ?: return null
-        val last = scene.spoken
-        val backwards = last != null && last.from > last.to
-        val anchor = if (backwards) range.end else range.start
-        val moving = if (backwards) range.start else range.end
-        // A synthetic break has no accessibility node. Step to the adjacent character.
-        val at = when {
-            forward && doc.blocks.values.any { it.limit == moving } && moving < doc.text.length -> moving + 1
-            !forward && doc.blocks.values.any { it.base == moving } && moving > 0 -> moving - 1
-            else -> moving
-        }
+        val moving = if (anchor == range.end) range.start else range.end
+        val at = doc.skipBreak(moving, forward)
         val (start, end) = segment(doc.text, at, forward, words) ?: return false
         val block = doc.blocks.values.firstOrNull { start in it.base until it.limit } ?: return false
         if (block === origin && anchor in origin.base..origin.limit && moving in origin.base..origin.limit) return null
@@ -434,18 +432,28 @@ internal class TextSelection(
         val node = block.node
         if (scene.isEffectivelyAxHidden(node.id) ||
             INLINE_PARAGRAPHS && block.text != scene.paragraphText(node, accessible = true)) return false
-        val from = anchor.coerceIn(block.base, block.limit) - block.base
-        scene.spoken = SpokenCaret(node, from, to - block.base)
-        if (anchor == to) clear() else select(SelectedText.between(doc.text, minOf(anchor, to), maxOf(anchor, to), atom))
+        val next = if (to == anchor) to else doc.skipBreak(to, to < anchor)
+        if (next == anchor) {
+            val home = doc.blocks.values.first { anchor in it.base..it.limit }
+            val caret = anchor - home.base
+            scene.spoken = SpokenCaret(home.node, caret, caret)
+            clear()
+        } else {
+            select(SelectedText.between(doc.text, minOf(anchor, next), maxOf(anchor, next), atom), anchor)
+        }
         val by = if (words) AccessibilityNodeInfo.MOVEMENT_GRANULARITY_WORD else AccessibilityNodeInfo.MOVEMENT_GRANULARITY_CHARACTER
         canvas.traversed(node, block.text, start - block.base, end - block.base, by, forward)
         return true
     }
 
-    private fun select(word: SelectedText) {
+    private fun select(word: SelectedText, from: Int = word.start) {
         if (scene.selection !== this) scene.selection?.clear()
         scene.selection = this
         range = word
+        if (TEXT_GROUPS && document != null) {
+            scene.spoken = null
+            anchor = from
+        }
         changed()
     }
 
@@ -549,6 +557,7 @@ internal class TextSelection(
             var offset = -1
             for (block in document!!.blocks.values) {
                 val lines = lines(block.node) ?: continue
+                if (clip.isEmpty) continue
                 val dx = maxOf(clip.left - x, 0f, x - clip.right)
                 val dy = maxOf(clip.top - y, 0f, y - clip.bottom)
                 val distance = dx * dx + dy * dy
@@ -561,11 +570,23 @@ internal class TextSelection(
             offset
         } else (lines(node) ?: return).gapAt(x, y)
         val (start, end) = range.start to range.end
-        if (handle == null) range.extend(at) else range.move(handle === first, at)
-        if (TEXT_GROUPS) document?.trimBreaks(range)
+        if (handle == null) {
+            range.extend(at)
+            if (TEXT_GROUPS) document?.let {
+                range.start = it.skipBreak(range.start, true)
+                range.end = it.skipBreak(range.end, false)
+            }
+        } else {
+            val leading = handle === first
+            val gap = if (TEXT_GROUPS) document?.skipBreak(at, leading) ?: at else at
+            range.move(leading, gap)
+        }
         val glass = glass ?: Magnifier.Builder(canvas).build().also { glass = it }
         glass.show(x, y)
-        if (range.start != start || range.end != end) changed()
+        if (range.start != start || range.end != end) {
+            anchor = range.start
+            changed()
+        }
     }
 
     private fun lift() {
@@ -604,11 +625,15 @@ internal class TextSelection(
 
     private fun tellSelection() {
         if (TEXT_GROUPS) document?.let { doc ->
-            for (part in doc.blocks.keys) {
-                if (local(part) != null && !scene.isEffectivelyAxHidden(part.id) &&
-                    (!INLINE_PARAGRAPHS || scene.paragraphText(part, accessible = true) == doc.blocks[part]?.text)
+            val current = range.takeIf { scene.selection === this }
+            for ((part, block) in doc.blocks) {
+                val wasSelected = reportedStart < block.limit && reportedEnd > block.base
+                if ((wasSelected || current != null && local(part) != null) && !scene.isEffectivelyAxHidden(part.id) &&
+                    (!INLINE_PARAGRAPHS || scene.paragraphText(part, accessible = true) == block.text)
                 ) scene.tellSelection(canvas, part)
             }
+            reportedStart = current?.start ?: 0
+            reportedEnd = current?.end ?: 0
             return
         }
         scene.tellSelection(canvas, node)
@@ -654,6 +679,7 @@ internal class TextSelection(
         val range = range?.takeIf { live() } ?: return false
         if (item.itemId == android.R.id.selectAll) {
             range.all()
+            anchor = range.start
             mode.invalidate()
             changed()
         } else copy(range)
@@ -749,6 +775,7 @@ private fun SceneState.spokenCaret(node: SceneNode, text: String): SpokenCaret? 
     val last = spoken?.takeIf { it.isIn(node) }
     val range = selection?.takeIf { it.shows(node) }?.local(node)
         ?: return last?.takeIf { it.from == it.to && it.to <= text.length }
+    if (TEXT_GROUPS && selection?.backwards() == true) return SpokenCaret(node, range.last, range.first)
     return last?.takeIf { minOf(it.from, it.to) == range.first && maxOf(it.from, it.to) == range.last }
         ?: SpokenCaret(node, range.first, range.last)
 }
@@ -803,9 +830,10 @@ private fun SceneState.speakFrom(canvas: ExactCanvasView, node: SceneNode, text:
         return
     }
     val range = SelectedText.between(text, minOf(from, to), maxOf(from, to), if (INLINE_ATOMS) node::atomAround else null)
-    spoken = if (from < to) SpokenCaret(node, range.start, range.end) else SpokenCaret(node, range.end, range.start)
+    val caret = if (from < to) SpokenCaret(node, range.start, range.end) else SpokenCaret(node, range.end, range.start)
+    spoken = caret
     (shown ?: TextSelection(this, canvas, node, null)).run {
-        selectLocal(node, range)
+        selectLocal(node, range, caret.from)
         endOnBack()
     }
 }
