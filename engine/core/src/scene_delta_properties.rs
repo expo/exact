@@ -934,7 +934,8 @@ impl crate::Turn<'_> {
                 if site.presentation.is_some() {
                     result.styles.entry(visit).or_default().presentation = site.presentation;
                 }
-                if site.split.is_some() {
+                // The outlet shares the top visit key but does not size its pane.
+                if !site.outlet && site.split.is_some() {
                     result.styles.entry(visit).or_default().split = site.split;
                 }
             }
