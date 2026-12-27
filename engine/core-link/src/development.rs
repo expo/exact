@@ -62,6 +62,14 @@ pub const fn dynamic_window(column: StyleColumn, images: bool) -> Links {
     split_readers(links, false)
 }
 
+const fn apple_column(mac: bool) -> StyleColumn {
+    if mac {
+        StyleColumn::Web
+    } else {
+        StyleColumn::Ios
+    }
+}
+
 /// Computed choices bypass the fixed metric lookup. Ask the same release table
 /// before trying the general reader for values the author wrote.
 pub const fn apple_development(mac: bool, images: bool) -> Links {
@@ -74,11 +82,12 @@ pub const fn apple_development(mac: bool, images: bool) -> Links {
     }
     fn parse<const MAC: bool>(p: &Plan, b: &BindingsRow, v: &Value) -> Option<Declaration> {
         let styles = release(MAC);
+        let column = apple_column(MAC);
         (styles.parse)(p, b, v)
-            .or_else(|| styles.metric?(p, b, v, StyleColumn::Web))
+            .or_else(|| styles.metric?(p, b, v, column))
             .or_else(|| {
                 if b.written {
-                    style::parse_in_column(p, b, v, StyleColumn::Web)
+                    style::parse_in_column(p, b, v, column)
                 } else {
                     None
                 }
@@ -102,7 +111,7 @@ pub const fn apple_development(mac: bool, images: bool) -> Links {
     };
     Links {
         styles: Some(styles),
-        ..base
+        ..base.in_column(apple_column(mac))
     }
 }
 

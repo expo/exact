@@ -6,7 +6,7 @@ The sign-in flow depends on the host.
 
 - **iOS** signs in with OAuth 2.0 and PKCE, in an app that keeps its records per account (see [Keep records per account](#keep-records-per-account)). The host stores the tokens in the Keychain.
 - **The web** can use a public OAuth client on a static site or a server-managed cookie session. The page never sees a token (see [Sign in on the web](#sign-in-on-the-web)).
-- **Linux** supports a local provider for testing with an account-partitioned collection. Use `http://127.0.0.1:<port>` as the issuer, `/oauth/authorize` and `/oauth/token` on that issuer as the endpoints and `<app.id>:/oauth` as the callback. The only API request allowed is `GET <issuer>/api/me` with `Authorization: Bearer {secret:<auth.secret>}`. Linux can also [sign in with a user name and password](#sign-in-with-a-password-on-linux).
+- **Linux** supports a local provider for testing with an account-partitioned collection. Use `http://127.0.0.1:<port>` as the issuer, `/oauth/authorize` and `/oauth/token` on that issuer as the endpoints and `<app.id>:/oauth` as the callback. The only API request allowed is `GET <issuer>/api/me` with `Authorization: Bearer {secret:<auth.secret>}`, and a [declared stream](../../@main/web/DATA.md#follow-a-declared-stream). Linux can also [sign in with a user name and password](#sign-in-with-a-password-on-linux).
 - **macOS** can build an [account app](#try-sign-in-on-macos), whose [windows share the sign-in](windows.md#share-an-account-between-windows). The AppKit flow is **unverified for distribution**.
 - **Android** can [sign in and read an account](#sign-in-on-android) for the current activity using a browser Auth Tab.
 

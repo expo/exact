@@ -16,6 +16,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-atom-press", features::atom_press),
     ("--has-audio", native_tables::uses_audio),
     ("--has-backdrop-blur", link::plan_uses_progressive_blur),
+    ("--has-background-layers", link::plan_uses_background_layers),
     ("--has-border-patterns", link::plan_uses_border_patterns),
     ("--has-box-shadows", link::plan_uses_box_shadow),
     (

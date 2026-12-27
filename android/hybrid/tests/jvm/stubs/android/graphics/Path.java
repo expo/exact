@@ -1,7 +1,7 @@
 package android.graphics;
 
 public class Path {
-    public enum Op { DIFFERENCE }
+    public enum Op { DIFFERENCE, INTERSECT }
 
     public enum Direction {
         CW,
@@ -61,11 +61,20 @@ public class Path {
     }
 
     public boolean op(Path path, Op op) {
-        if (op != Op.DIFFERENCE || !hasRoundRect || !path.hasRoundRect) {
+        if (!hasRoundRect || !path.hasRoundRect) {
             throw new UnsupportedOperationException("Expected two rounded rectangles");
         }
         hasDifference = true;
         return true;
+    }
+
+    public void set(Path path) {
+        addRoundRect(path.left, path.top, path.right, path.bottom, path.radii, Direction.CW);
+        hasDifference = path.hasDifference;
+    }
+
+    public void addRect(float left, float top, float right, float bottom, Direction dir) {
+        addRoundRect(left, top, right, bottom, 0, 0, dir);
     }
 
     public void addRoundRect(RectF rect, float[] radii, Direction dir) {
