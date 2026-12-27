@@ -694,8 +694,12 @@ pub const NOTIFICATIONS: &str = "@exact/notifications";
 pub const REMINDER_PATH: &str = "tapUrl";
 pub const REMINDER_TIMES: [&str; 2] = ["at", "daily"];
 
-/// The clipboard writes' options that only some hosts take. The compiler records their presence.
-pub const CLIPBOARD_OPTIONS: [&str; 2] = [clipboard::SENSITIVE, clipboard::EXPIRES_IN];
+/// The clipboard writes' options that only some hosts honor. The compiler records their presence.
+pub const CLIPBOARD_OPTIONS: [&str; 3] = [
+    clipboard::SENSITIVE,
+    clipboard::EXPIRES_IN,
+    clipboard::LOCAL_ONLY,
+];
 
 /// Whether only some hosts take this option of a package's calls, so that target admission needs
 /// its presence even when the app computes the value.
@@ -798,14 +802,13 @@ pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (
             {
                 Some((name, id))
             }
-            clipboard::PACKAGE_ID
-                if matches!(
-                    name,
-                    clipboard::READ_TEXT | clipboard::HAS_WEB_URL | clipboard::WRITE_HTML
-                ) =>
-            {
-                Some((name, id))
+            // The host writes a text without options in every product.
+            clipboard::PACKAGE_ID if name == clipboard::WRITE_TEXT => {
+                let passed = |option: &&str| passes(plan.str(m.substitute), option);
+                let option = CLIPBOARD_OPTIONS.iter().any(|option| passed(&option));
+                option.then_some(("writeText with an option", id))
             }
+            clipboard::PACKAGE_ID => Some((name, id)),
             _ => None,
         }
     })
@@ -884,12 +887,16 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::READ_TEXT) => {
             matches!(target, "ios" | "macos" | "android" | "linux")
         }
-        (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_TEXT) => target == "android",
+        (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_TEXT) => {
+            matches!(target, "ios" | "macos" | "android")
+        }
         (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_HTML) => {
             matches!(target, "ios" | "macos" | "android" | "linux")
         }
         (clipboard::PACKAGE_ID, clipboard::LINK, clipboard::WRITE_URL)
-        | (clipboard::PACKAGE_ID, clipboard::KINDS, clipboard::CHANGES) => target == "linux",
+        | (clipboard::PACKAGE_ID, clipboard::KINDS, clipboard::CHANGES) => {
+            matches!(target, "ios" | "macos" | "linux")
+        }
         (clipboard::PACKAGE_ID, clipboard::DETECT, _) => matches!(target, "ios" | "macos"),
         (webview::PACKAGE_ID, webview::BROWSER, _) => target == "macos",
         (scanner::PACKAGE_ID, _, _) => matches!(target, "ios" | "android" | "web"),
@@ -957,12 +964,20 @@ pub fn writes_clipboard_html(plan: &exact_plan::Plan) -> bool {
     })
 }
 
-/// The Swift files of `@exact/clipboard` that only some calls of their slice need, each with those calls.
-const CLIPBOARD_FILES: [(&str, &[&str]); 4] = [
+/// The Swift files of `@exact/clipboard` that only some calls of a slice need, with those calls.
+const CLIPBOARD_FILES: [(&str, &[&str]); 5] = [
     ("swift/ReadText.swift", &[clipboard::READ_TEXT]),
     ("swift/Sanitizer.swift", &[clipboard::WRITE_HTML]),
-    ("swift/Write.swift", &[clipboard::WRITE_HTML]),
+    (
+        "swift/Write.swift",
+        &[
+            clipboard::WRITE_TEXT,
+            clipboard::WRITE_HTML,
+            clipboard::WRITE_URL,
+        ],
+    ),
     ("swift/WriteHtml.swift", &[clipboard::WRITE_HTML]),
+    ("swift/WriteText.swift", &[clipboard::WRITE_TEXT]),
 ];
 
 /// Keeps only the calls of the plan. Each carries its own grant, because the calls of one slice
@@ -1006,14 +1021,14 @@ pub fn clipboard_provider(
         include_bytes!("../../registry/declarations/clipboard.json"),
     )?;
     for slice in &mut schema.slices {
-        let calls = schema.operations.iter().filter(|op| op.slice == slice.name);
-        let grants: BTreeSet<_> = calls.flat_map(|op| op.grants.iter().cloned()).collect();
+        let calls = || schema.operations.iter().filter(|op| op.slice == slice.name);
+        let grants: BTreeSet<_> = calls().flat_map(|op| op.grants.iter().cloned()).collect();
         slice.grants = grants.into_iter().collect();
         for part in &mut slice.contributions {
             if let BundleContribution::AdapterSources { paths, .. } = part {
                 paths.retain(|path| {
-                    let mut only = CLIPBOARD_FILES.iter().filter(|(file, _)| file == path);
-                    only.all(|(_, calls)| calls.iter().any(|name| core.contains(name)))
+                    let only = CLIPBOARD_FILES.iter().find(|(file, _)| file == path);
+                    only.is_none_or(|(_, only)| calls().any(|op| only.contains(&op.name.as_str())))
                 });
             }
         }

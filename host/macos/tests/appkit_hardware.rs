@@ -668,7 +668,7 @@ private let macSendSplitWidth = ";
         "Activation" => Some("-lLocalAsker"),
         "Streams" => Some("-lLocalDeck"),
         "Definitions" => Some("-lExactDictionary"),
-        "Pasteboard" | "Article" => Some("-lExactClipboard"),
+        "Pasteboard" | "Article" | "Copied" => Some("-lExactClipboard"),
         _ => None,
     } {
         compile

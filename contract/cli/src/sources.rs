@@ -418,7 +418,8 @@ impl Loader<'_, '_> {
                 }
                 let manifest = manifest.map(|m| &m.json);
                 let target = self.cx.page_target.as_deref();
-                let provider = !self.cx.authored_test && target == Some("android");
+                let provider =
+                    !self.cx.authored_test && matches!(target, Some("ios" | "macos" | "android"));
                 let finish =
                     |file: &mut File, normalized: Result<(), contract_syntax::SyntaxError>| {
                         normalized.map_err(|e| vec![e.into()])?;

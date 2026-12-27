@@ -7,7 +7,9 @@ extension ExactClipboardModule {
   ) async throws -> String {
     let (html, text) = try await sanitized(args)
     // Some apps read HTML without a declared encoding as Latin-1.
-    try write([.html: #"<meta charset="utf-8">"# + html, .utf8PlainText: text], for: call)
+    try write(
+      [.html: #"<meta charset="utf-8">"# + html, .utf8PlainText: text], for: call,
+      expiresIn: args.expiresIn, localOnly: args.localOnly)
     return html
   }
 }

@@ -109,6 +109,13 @@ fn cases() -> Vec<String> {
         let (input, expected) = png_case(v);
         lines.push(format!("png {} {expected}", to_hex(&input)));
     }
+    let path = modules_root().join("packages/clipboard/vectors/link.json");
+    let links: Vec<Json> = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    for v in &links {
+        let url = to_hex(v["url"].as_str().unwrap().as_bytes());
+        let answer = v["error"].as_str().map_or("=".into(), |e| format!("!{e}"));
+        lines.push(format!("link {url} {answer}"));
+    }
     lines
 }
 
@@ -215,7 +222,7 @@ impl Driver {
 
 const CLIPBOARD: Driver = Driver {
     package: "clipboard",
-    adapter: &["ExactClipboard.swift", "Sanitizer.swift"],
+    adapter: &["ExactClipboard.swift", "Sanitizer.swift", "Address.swift"],
     schema: exact_pkg_clipboard::schema,
     driver: "betapkg_s1_clipboard.swift",
 };
@@ -259,7 +266,7 @@ fn authentication_distinguishes_rejected_callbacks() {
 fn swift_clipboard_seam_answers_every_shared_vector() {
     let driver = CLIPBOARD.build(&[rust_static_library()]);
     let lines = cases();
-    assert!(lines.len() >= 43, "only {} vectors", lines.len());
+    assert!(lines.len() >= 58, "only {} vectors", lines.len());
     let out = run_driver(&driver, &lines, "cases.txt");
     let stdout = String::from_utf8_lossy(&out.stdout);
     println!("{stdout}");
