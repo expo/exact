@@ -9,6 +9,15 @@ use crate::keymap;
 use crate::keys::{Held, Keys};
 use exact_scene::Kind;
 
+/// What the system's keyboard was asked for, until its text is typed or dropped.
+pub(super) struct Asked {
+    pub field: u32,
+    pub generation: u32,
+    /// The field's text when the keyboard opened.
+    pub text: String,
+    pub reply: Option<String>,
+}
+
 impl<
         C: Calls,
         H: Http,
@@ -536,6 +545,21 @@ impl<
             _ => return,
         }
         self.type_within_limit(field, &old, text);
+    }
+
+    /// Type the text the system's keyboard gave. It was made of the text the keyboard opened
+    /// on, so it is dropped if the field has another text since then or is gone.
+    pub(super) fn type_reply(&mut self) {
+        let Some(asked) = self.typing.take_if(|asked| asked.reply.is_some()) else {
+            return;
+        };
+        let item = self.snapshot.item(asked.field);
+        let mounted = item.is_some_and(|item| item.node.generation == asked.generation);
+        if let Some(text) = asked.reply {
+            if mounted && self.field_text(asked.field) == asked.text {
+                self.type_within_limit(asked.field, &asked.text, text);
+            }
+        }
     }
 
     /// Type `text`, which a keyboard made of `old`, into `field`, within the field's

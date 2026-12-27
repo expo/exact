@@ -441,7 +441,7 @@ pub struct Host<
     /// The system's keyboard, where the system has one.
     keyboard: Option<Keyboard>,
     /// The text the system's keyboard opened on, while it is up.
-    typing: Option<String>,
+    typing: Option<Box<typing::Asked>>,
     /// What the system does when Back has no step left.
     leave: Option<Leave>,
     /// Which keys the display's keyboard is, and the modifier keys held on it.
@@ -784,10 +784,11 @@ impl<
                     #[cfg(all(test, not(feature = "services")))]
                     Mail::Sent(call, line) => drop((call, line)),
                     Mail::Fetched(capability, reply) => self.deliver_fetch(capability, reply),
-                    Mail::Typed(field, text) => {
-                        if let Some((old, text)) = self.typing.take().zip(text) {
-                            self.type_within_limit(field, &old, text);
-                        }
+                    Mail::Typed(text) => {
+                        self.typing = self.typing.take().zip(text).map(|(mut asked, text)| {
+                            asked.reply = Some(text);
+                            asked
+                        });
                     }
                 }
             }
@@ -834,7 +835,12 @@ impl<
             }
             // The action after an answer.
             self.obey();
+            // `take` leaves later changes in the engine while a frame waits.
+            let current = self.unshown.is_none() && !self.awaiting_display;
             self.take()?;
+            if quiet && current && self.unshown.is_none() {
+                self.type_reply();
+            }
             if quiet && !std::mem::take(&mut self.posted) {
                 if self.unshown.is_none() && !self.awaiting_display {
                     self.show_dialogs();
@@ -1251,10 +1257,18 @@ impl<
         let Some(keyboard) = self.keyboard.as_mut().filter(|_| self.typing.is_none()) else {
             return;
         };
+        let Some(item) = self.snapshot.item(field) else {
+            return;
+        };
         let title = self.snapshot.name(field).unwrap_or_default();
         let text = field_value(&self.snapshot, &self.companion, &self.typed, field);
-        self.typing = Some(text.to_string());
-        keyboard(&title, text, Typed::into(field, self.mailbox.clone()));
+        self.typing = Some(Box::new(typing::Asked {
+            field,
+            generation: item.node.generation,
+            text: text.to_string(),
+            reply: None,
+        }));
+        keyboard(&title, text, Typed::into(self.mailbox.clone()));
     }
 
     /// Transfer ordered focus, reveal and editor requests to the native presenter.
