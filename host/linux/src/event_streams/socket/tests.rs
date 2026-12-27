@@ -243,6 +243,12 @@ fn cases() -> Vec<Case> {
             vec![bye(1002)],
         ),
         (
+            "a close whose reason is not UTF-8",
+            plain(0x88, b"\x03\xe8\xff"),
+            broken("a close reason that is not UTF-8"),
+            vec![bye(1002)],
+        ),
+        (
             "a masked frame",
             masked,
             broken("a masked frame"),
@@ -314,6 +320,17 @@ fn cases() -> Vec<Case> {
             [plain(0x01, long.as_bytes()), plain(0x80, b"x")].concat(),
             words(&["refused: Event exceeds 64 KiB"]),
             vec![bye(1009)],
+        ),
+        (
+            "control frames after a fragment that fills the bound",
+            [
+                plain(0x01, long.as_bytes()),
+                plain(0x89, b"there?"),
+                plain(0x88, &4001_u16.to_be_bytes()),
+            ]
+            .concat(),
+            words(&["failed: WebSocket closed: 4001"]),
+            vec![(PONG, b"there?".into()), bye(4001)],
         ),
         (
             "a frame that the connection cuts",
@@ -651,6 +668,8 @@ fn a_secure_connection_carries_both_directions_at_once() {
             let mut peer = Peer::new(serve(config.clone()));
             peer.accept("");
             for _ in 0..32 {
+                // The text comes under new keys, and asks the client for its own (RFC 8446, 4.6.3).
+                peer.stream.conn.refresh_traffic_keys().unwrap();
                 peer.send(0x81, text.as_bytes());
                 assert_eq!(peer.receive(), (TEXT, text.clone().into()));
             }

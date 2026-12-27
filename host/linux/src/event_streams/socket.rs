@@ -441,6 +441,8 @@ impl<'a> Inbox<'a> {
         if kind >= CLOSE && (!last || length > 125) {
             return Err(End::broken("a control frame in parts"));
         }
+        // A control frame is no part of the message.
+        let held = if kind < CLOSE { held } else { 0 };
         match usize::try_from(length) {
             Ok(length) if length <= LONGEST - held => Ok((last, kind, self.take(length)?)),
             _ => Err(End::refused("Event exceeds 64 KiB", 1009)),
@@ -454,6 +456,9 @@ fn closed(body: &[u8]) -> End {
         [high, low, ..] => u16::from_be_bytes([high, low]),
         _ => 0,
     };
+    if std::str::from_utf8(body.get(2..).unwrap_or_default()).is_err() {
+        return End::broken("a close reason that is not UTF-8");
+    }
     match code {
         1000 => End(Some(Heard::Closed), code),
         1001..=1003 | NO_CODE | 1007..=1014 | 3000..=4999 => {
