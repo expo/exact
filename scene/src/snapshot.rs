@@ -6,6 +6,7 @@ use crate::no_std_prelude::*;
 #[cfg(test)]
 use crate::sides::decode;
 use crate::sides::{decode_nodes, validate_sides, GoneSet, Pass};
+use exact_sort::SmallSort;
 #[path = "compact_map.rs"]
 mod compact_map;
 use compact_map::CompactMap;
@@ -757,7 +758,7 @@ impl Snapshot {
             nodes.push(node);
         }
         if seen.is_some() {
-            nodes.sort_unstable();
+            nodes.small_sort();
         }
         Ok(GoneSet::from_sorted(nodes))
     }
@@ -1055,7 +1056,7 @@ fn tree(
     // Every new cycle crosses a changed edge with a non-leaf child. The held
     // tree was valid, so even a cycle through held links revisits an upsert.
     if walk_all {
-        starts.sort_unstable();
+        starts.small_sort();
         for path in upserts.values_mut() {
             *path = Ancestry::Branch;
         }

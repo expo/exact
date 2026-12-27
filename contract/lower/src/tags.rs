@@ -583,7 +583,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // @ref LLP 1020.002 D5 — a guest's window request and its downloads.
         "newwindow" => Handler("newwindow"),
         "download" => Handler("download"),
-        // @ref LLP 1020.002 D7 — the answer to a frame's `captureScreenshot`.
+        // @ref LLP 1020.002 D7 — the answer to the `captureScreenshot` of a canvas or a frame.
         "capture" => Handler("capture"),
         // @ref LLP 1020.002 D9 — an agent-controlled frame's dialog.
         "userpromptopened" => Handler("userpromptopened"),

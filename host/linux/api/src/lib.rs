@@ -51,12 +51,15 @@ pub use images::{
     png_pixels, raster, sources as image_sources, still, Images, Raster, Still, STILL_BYTES,
 };
 pub use local::{Binding, Row};
+pub use remote::{invalid_socket_url, read_url, socket_url, web_link};
 use remote::{network, window_sources};
-pub use remote::{read_url, web_link};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{fs, path::Path};
-pub use streams::{sends_headers, STREAMS, STREAMS_REPAIR};
+pub use streams::{
+    declared_url, sends_headers, socket_message, sockets, SOCKETS, SOCKETS_REPAIR, STREAMS,
+    STREAMS_REPAIR,
+};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -313,7 +316,7 @@ fn describe_inner(
     let mut app = App {
         world: world::binding(&json)?,
         surfaces: surfaces::Surfaces::declared(&json, plan),
-        streams: streams::names(&json),
+        streams: streams::names(&json, plan),
         drag_reads: String::new(),
         regions: regions::request(&json)?,
         images: Images::collect(root, plan)?,
@@ -1049,6 +1052,10 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | SafeArea
                         | BoxSizing
                         | BackgroundColor
+                        | PressBackgroundColor
+                        | PressOpacity
+                        | PressOpacityTo
+                        | PressScale
                         | FontSize
                         | FontFamily
                         | FontStyle
@@ -1249,6 +1256,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | Closedby
                         | AlertPart
                         | Destructive
+                        | ButtonStyle
                         | TextReservation
                         | GlassGroup
                         | Autocorrect

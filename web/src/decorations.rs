@@ -40,7 +40,7 @@ pub(crate) fn paints(
             return Err(format!("A field cannot draw the `text-shadow` of its `decorations`. Remove it from `decoration {name}`."));
         }
         let mut colour = |id| {
-            census.paired_paint |= styles::paired_value(style.get(id));
+            census.sides |= styles::sides(style.get(id));
             styles::value(style, id, styles::Printer::Color, plan)
         };
         let mut layers = String::new();

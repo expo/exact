@@ -10,6 +10,8 @@ use crate::Result;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+pub mod surfaces;
+
 /// Reserved crate name for the generated Android world table.
 pub const TABLE_PACKAGE: &str = "exact-android-world-table";
 
@@ -289,15 +291,22 @@ pub(crate) fn resolve_world(
     })
 }
 
-/// Refuses the declared world that `generate_world_table` would. An installed
+/// Refuses the declared world or surfaces that the build would. An installed
 /// toolchain has no `game` workspace to look in, so only a checkout is checked.
-pub(crate) fn check_world(app_dir: &Path) -> Result<()> {
+pub(crate) fn check_world(app_dir: &Path, plan: &exact_plan::Plan) -> Result<()> {
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let source = workspace.join("game/Cargo.toml").is_file();
+    surfaces::check(source.then_some(&*workspace), app_dir, plan)?;
     let spec = parse_app_worlds(app_dir)?.filter(|_| source);
     spec.map_or(Ok(()), |spec| {
         resolve_world(&workspace, Some(app_dir), spec).map(drop)
     })
+}
+
+fn valid_workspace(workspace: &Path) -> Result<PathBuf> {
+    workspace
+        .canonicalize()
+        .map_err(|e| format!("canonicalize workspace {}: {e}", workspace.display()))
 }
 
 /// Generate the per-app surface library for the single declared world.
@@ -309,9 +318,7 @@ pub fn generate_world_table(
     let Some(spec) = parse_app_worlds(app_dir)? else {
         return Ok(None);
     };
-    let ws_canon = workspace
-        .canonicalize()
-        .map_err(|e| format!("canonicalize workspace {}: {e}", workspace.display()))?;
+    let ws_canon = valid_workspace(workspace)?;
     let WorldPackage {
         spec,
         dir: package_dir,

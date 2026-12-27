@@ -9,8 +9,8 @@ use exact_core_plan::{
 };
 use exact_kernel_style::{style::theme::typeface, StyleValue};
 use exact_plan::{
-    launch_set::is_readonly_graphql_document, BindingKind, BindingsRow, EventKind, FetchesRow,
-    NodesId, NodesRow, Plan, StackMemberKind, Value,
+    launch_set::is_readonly_graphql_document, BindingKind, BindingsRow, EventKind, FamiliesId,
+    FetchesRow, NodesId, NodesRow, Plan, StackMemberKind, Value,
 };
 use exact_schema::{NodeType, PositionArea, PropId, StyleId};
 use sha2::{Digest, Sha256};
@@ -26,15 +26,18 @@ pub enum Runner {
     Web,
     /// Everything in `Web`, and the reader of `event_streams` (LLP 1016.000 D11).
     Streams,
+    /// Everything in `Streams`, and the client of WebSocket sources (LLP 1016.000 D14).
+    Sockets,
 }
 
 impl Runner {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Plain,
         Self::Standard,
         Self::Script,
         Self::Web,
         Self::Streams,
+        Self::Sockets,
     ];
 
     pub fn name(self) -> &'static str {
@@ -44,6 +47,7 @@ impl Runner {
             Self::Script => "script",
             Self::Web => "web",
             Self::Streams => "streams",
+            Self::Sockets => "sockets",
         }
     }
 
@@ -445,6 +449,7 @@ const STANDARD: &[&str] = &[
     "key targets",
     "focus targets",
     "event streams",
+    "packed fonts",
 ];
 
 /// The engine compares the plan's own schema digest when it admits the plan.
@@ -851,13 +856,15 @@ fn css(style: StyleId) -> String {
 /// plan (LLP 1019 D1). One read through a derive is still the text that was written.
 fn draws_family(plan: &Plan, value: &Value) -> bool {
     use StackMemberKind::{SansSerif, SystemUi, UiRounded, UiSansSerif};
-    // The plan starts with one stack for each generic family. The painter draws every other
-    // stack in the system font.
+    // The plan starts with one stack for each generic family. The painter draws a longer list
+    // in the system font, unless the app packs a font.
     let system = |kind| matches!(kind, SystemUi | UiSansSerif | SansSerif | UiRounded);
+    let packed = |id: FamiliesId| plan.familie(id).faces.len != 0;
     let drawn = |id: usize| {
         let stack = plan.stacks.get(id);
         let first = stack.and_then(|stack| stack.members.iter().next());
-        id < 8 || first.is_some_and(|id| system(plan.stack_member(id).kind))
+        let first = first.map(|id| plan.stack_member(id));
+        id < 8 || first.is_some_and(|m| system(m.kind) || m.family.is_some_and(packed))
     };
     if let Value::Number(n) = value {
         return drawn(*n as usize);
@@ -883,7 +890,7 @@ fn draws_family(plan: &Plan, value: &Value) -> bool {
 }
 
 const FONT: &str =
-    "Windows draws the generic font families, such as `sans-serif`, `serif` and `monospace`. Write one of them, or a list in `font-family` itself that starts with `system-ui` or `sans-serif`.";
+    "Windows draws the families that the app declares with `font`, and the generic font families, such as `sans-serif`, `serif` and `monospace`. Write one of them, or a list in `font-family` itself that starts with a declared family, `system-ui` or `sans-serif`.";
 
 const FIT: &str =
     "Put `text-fit` on a `text` that has a literal `white-space=\"nowrap\"` and no elements inside it. Windows keeps the font size of any other text. To cut a long line off, use `white-space=\"nowrap\" overflow=\"hidden\" text-overflow=\"ellipsis\"`.";
@@ -1155,6 +1162,9 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     }
     for request in plan.fetches.iter().filter(|_| app.local.is_none()) {
         let (method, url) = (plan.str(request.method), plan.str(request.url));
+        if exact_linux_api::socket_message(&app.streams, plan, &request) {
+            continue;
+        }
         let sent = match (method, plan.str(request.body)) {
             ("GET", "") => {
                 request.headers.is_empty()
@@ -1165,8 +1175,12 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         };
         if !sent
             || plan.str(request.origin) == Plan::SERVING_ORIGIN
-            || !exact_linux_api::read_url(url)
+            || !exact_linux_api::declared_url(&app.streams, plan, &request)
         {
+            if let Some(why) = exact_linux_api::invalid_socket_url(url) {
+                report.refuse(format!("Windows cannot open `{url}`. {why}"), None);
+                continue;
+            }
             report.refuse(
                 format!("Windows cannot send `{method} {url}` yet. It sends GET, and POST or PATCH with a JSON body, over HTTPS or numeric loopback HTTP."),
                 None,
@@ -1213,7 +1227,9 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     let art = plan.nodes.iter().any(drawn);
     let saved = plan.root_settings_required();
     let controls = report.controls;
-    let page = !plan.fetches.is_empty() || fields || art || controls || frames;
+    // The plain program has no reader for font files.
+    let fonts = !plan.faces.is_empty();
+    let page = !plan.fetches.is_empty() || fields || art || controls || frames || fonts;
     #[cfg(feature = "modules")]
     let page = page || !plan.modules.is_empty();
     let translated = plan.locales.len() > 1 && (!plan.texts.is_empty() || plan.format.is_some());
@@ -1223,6 +1239,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     }
     let links = exact_core_link::dynamic_desktop(StyleColumn::Neutral).with_clipboard_writer(true);
     match supported(links.admit_selected::<true>(plan)) {
+        Ok(()) if exact_linux_api::sockets(&app.streams) => Ok(Runner::Sockets),
         Ok(()) if !app.streams.is_empty() => Ok(Runner::Streams),
         Ok(()) if frames => Ok(Runner::Web),
         Ok(()) if calls => Ok(Runner::Script),

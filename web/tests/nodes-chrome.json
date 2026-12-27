@@ -227,15 +227,11 @@
   },
   {
    "property": "swipeContent",
-   "reason": "swipeContent needs a swipe-action presenter and gesture ownership; use explicit buttons"
+   "reason": "the content of a swipe is the first child of its scroll"
   },
   {
    "property": "swipeLeading",
-   "reason": "swipeLeading needs a swipe-action presenter and gesture ownership; use explicit buttons"
-  },
-  {
-   "property": "swipeTrailing",
-   "reason": "swipeTrailing needs a swipe-action presenter and gesture ownership; use explicit buttons"
+   "reason": "swipeLeading needs a row that starts at the end of its leading actions; use swipeTrailing"
   },
   {
    "property": "navigationSource",
@@ -711,6 +707,18 @@
   },
   {
    "property": "accessibilityValue",
+   "reason": "this property needs host behaviour beyond an HTML attribute"
+  },
+  {
+   "property": "enabledMin",
+   "reason": "this property needs host behaviour beyond an HTML attribute"
+  },
+  {
+   "property": "enabledMax",
+   "reason": "this property needs host behaviour beyond an HTML attribute"
+  },
+  {
+   "property": "sliderThumbless",
    "reason": "this property needs host behaviour beyond an HTML attribute"
   }
  ],

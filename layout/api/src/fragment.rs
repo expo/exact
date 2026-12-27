@@ -7,6 +7,7 @@ use crate::{child_list::*, space::*, style::NodeInfo, types::*, LineRecord};
 use alloc::{collections::VecDeque, rc::Rc};
 use core::cell::RefCell;
 use exact_layout_unit::*;
+use exact_sort::SmallSort;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Fragment {
@@ -433,10 +434,29 @@ impl Storage {
         layout.key.0.answers(asked, info, &self.spaces)
     }
     fn retain(&mut self, id: FragmentId) {
+        match self.fragments.near_mut(&id) {
+            Some((_, refs)) => *refs += 1,
+            None => self.search_and_retain(id),
+        }
+    }
+    #[inline(never)]
+    fn search_and_retain(&mut self, id: FragmentId) {
         self.fragments.get_mut(&id).expect("unknown fragment").1 += 1
     }
     #[inline]
     fn release(&mut self, id: FragmentId) {
+        match self.fragments.near_mut(&id) {
+            Some((_, refs)) if *refs > 1 => *refs -= 1,
+            Some(_) => self.release_last(id),
+            None => self.search_and_release(id),
+        }
+    }
+    #[inline(never)]
+    fn release_last(&mut self, id: FragmentId) {
+        self.pending.push_back(Release::Fragment(id))
+    }
+    #[inline(never)]
+    fn search_and_release(&mut self, id: FragmentId) {
         let refs = &mut self.fragments.get_mut(&id).expect("unknown fragment").1;
         if *refs > 1 {
             *refs -= 1
@@ -867,7 +887,7 @@ impl FragmentArena {
             .iter()
             .map(|(slot, (_, n))| (FragmentId(slot as u32), *n as usize))
             .collect();
-        counts.sort();
+        counts.small_sort();
         let mut lists = crate::no_std_collections::HashSet::new();
         let mut held = Vec::new();
         for (_, (fragment, _)) in s.fragments.iter() {

@@ -341,10 +341,10 @@ fn tabindex_and_labelledby_bind_by_their_html_names() {
     assert!(e.contains("`tabIndex` is spelled `tabindex` here"), "{e}");
 }
 
-/// UIKit and AppKit take a description as text, so the compiler reads the texts that
+/// Android, UIKit and AppKit take a description as text, so the compiler reads the texts that
 /// `aria-describedby` names. The other hosts resolve the ids themselves.
 #[test]
-fn a_described_control_carries_the_text_on_apple_hosts() {
+fn a_described_control_carries_the_text_where_the_host_resolves_no_id() {
     let source = r#"component App:
   state note = "Sent  daily"
   action clear:
@@ -368,7 +368,7 @@ component Field(by: string):
     let mut session = contract::CompileSession::new();
     session.set_contract_overlay(path, source.to_owned());
     for host in ["ios", "macos", "android", "linux", "windows", "web"] {
-        let apple = matches!(host, "ios" | "macos");
+        let bound = matches!(host, "ios" | "macos" | "android");
         let app = session.check_target(path, Some(host), &mut Default::default());
         let Ok(contract::PortCompiled::Ordinary(plan, _)) = app else {
             panic!("{host} refuses the page");
@@ -392,7 +392,7 @@ component Field(by: string):
             Some("Free"),
             Some("Sent daily"),
         ];
-        check(&r, if apple { texts } else { own });
+        check(&r, if bound { texts } else { own });
         let clear = view_of(&r, "clear");
         r.dispatch(clear, Event::Press).unwrap();
         let texts = [
@@ -403,7 +403,7 @@ component Field(by: string):
             Some("Free"),
             None,
         ];
-        check(&r, if apple { texts } else { own });
+        check(&r, if bound { texts } else { own });
         assert_eq!(
             prop(&r, "one", PropId::AccessibilityDescribedBy).as_deref(),
             Some("note")

@@ -57,7 +57,7 @@ private final class PlayerObservers {
 
   /// A new `loop` brings a new player for the same source, which goes on where the last one was.
   func watch(_ player: AVPlayer?, _ source: String, _ looper: AVPlayerLooper?) {
-    if self.source != source {
+    if !self.source.utf8.elementsEqual(source.utf8) {
       (running, ended, failed, length, time) = (false, false, false, 0, 0)
     }
     (self.player, self.source, self.looper) = (player, source, looper)

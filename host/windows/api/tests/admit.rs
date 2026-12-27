@@ -493,6 +493,36 @@ fn seeded_an_iframe_with_scripts_needs_a_message_handler() {
 }
 
 #[test]
+fn seeded_a_list_can_start_with_a_font_that_the_app_declares() {
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::create_dir(folder.path().join("assets")).unwrap();
+    std::fs::write(folder.path().join("assets/clock.ttf"), "").unwrap();
+    let entry = folder.path().join("app.contract");
+    let page = |family: &str| {
+        let source = format!(
+            "font \"Clock\" = \"assets/clock.ttf\"\n\ncomponent App:\n  state on = true\n  action turn:\n    on = !on\n  view:\n    button press=turn:\n      text \"1:22\" font-family={family}\n"
+        );
+        std::fs::write(&entry, source).unwrap();
+        contract::compile_path(&entry).unwrap_or_else(|e| panic!("{e}"))
+    };
+    for family in [
+        r#""Clock""#,
+        r#""clock, Georgia, serif""#,
+        r#"(on ? "Clock, monospace" : "serif")"#,
+    ] {
+        let plan = page(family);
+        assert_eq!(refused(&plan), "", "{family}");
+        // Only this program has a reader for the file.
+        assert_eq!(admit(&plan, &App::default()).unwrap(), Runner::Standard);
+    }
+    // The declared font does not come first, so the page would open in another one.
+    for family in [r#""Georgia, Clock""#, r#"(on ? "Clock" : "Georgia")"#] {
+        let found = refused(&page(family));
+        assert!(found.contains("declares with `font`"), "{family}: {found}");
+    }
+}
+
+#[test]
 fn seeded_a_theme_names_only_families_that_are_drawn() {
     let page = |token: &str, style: &str| {
         let folder = tempfile::tempdir().unwrap();
@@ -859,7 +889,7 @@ fn an_app_surface_is_refused_by_the_build() {
     let app = r#"{"app": {"id": "a.b"}, "surfaces": {"meter": "meter_view::Meter"}}"#;
     std::fs::write(dir.path().join("app.json"), app).unwrap();
     let why = describe(dir.path(), false).unwrap_err();
-    assert_eq!(why, "Windows does not draw app surfaces yet. Build this app for iOS, macOS, Linux or the web, or leave the canvas out.");
+    assert_eq!(why, "Windows does not draw app surfaces yet. Build this app for iOS, macOS, Android, Linux or the web, or leave the canvas out.");
 }
 
 #[test]
@@ -1089,6 +1119,16 @@ fn only_an_app_with_a_stream_needs_the_streams_program() {
     let bytes = encode(&app, &feed(header), &Art::default()).unwrap();
     assert_eq!(decode(&bytes, Runner::Streams).unwrap().0, app);
     assert!(decode(&bytes, Runner::Web).is_err());
+    // A WebSocket needs the program that opens one.
+    let socket = plan(
+        "source feed() -> string:\n  url \"wss://example.test/feed\"\nsource say(text: string) -> bool:\n  socket feed\n  body json\ncomponent App:\n  mutation said as shape bool\n  resource event = feed() as shape string else empty()\n  action speak:\n    send said = say(\"more\")\n  view:\n    text event\n",
+    );
+    assert!(refused(&socket).contains("Windows cannot send `GET wss://"));
+    let mut opened = app.clone();
+    opened.streams = "event record - - 60000 0 socket".into();
+    let bytes = encode(&opened, &socket, &Art::default()).unwrap();
+    assert!(decode(&bytes, Runner::Sockets).is_ok());
+    assert!(decode(&bytes, Runner::Streams).is_err());
     let secret = header.replace("Bearer x", "Bearer {secret:token}");
     assert!(admit(&feed(&secret), &app).is_err());
     let rows = exact_linux_api::Binding {

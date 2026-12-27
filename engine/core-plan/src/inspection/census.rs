@@ -26,7 +26,7 @@ pub(super) fn count<'a, const DATA: bool, const SELECT: u32>(
     }
     let mutation_slots: BTreeSet<_> = if DATA {
         resources::inspect::<SELECT>(p, &links, host, site, record);
-        p.mutations.iter().map(|m| m.slot).collect()
+        exact_core::small_set(p.mutations.iter().map(|m| m.slot))
     } else {
         Default::default()
     };

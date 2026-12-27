@@ -1,7 +1,7 @@
 //! An `if` on `exactPage().platform` in a build for one host (LLP 1258.003 D4).
 
 use super::android::run_app;
-use super::{finding, finding_sites, run};
+use super::{finding, finding_sites, run, Files};
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 
@@ -750,5 +750,63 @@ fn a_native_host_names_a_grid_template_that_changes_and_what_to_write() {
             let out = run_app(command, &source);
             assert_eq!(out.exit_code, 0, "{command}: {:?}", out.findings);
         }
+    }
+}
+
+#[test]
+fn only_android_saves_a_picture_of_a_canvas() {
+    let source = r#"component App:
+  state shot = ""
+  action save:
+    captureScreenshot("ink", "app:/tmp/picture.png")
+  action saved(e: FrameCapture):
+    shot = e.path
+  view:
+    column:
+      canvas id="ink" capture=saved width=200 height=100
+      button "Save" press=save
+      text shot
+"#;
+    let check = |host: &str, grants: &str| {
+        let app = r#"{"app":{"id":"org.example.ink","name":"Ink"},"grants":[GRANTS]}"#;
+        let app = app.replace("GRANTS", grants);
+        let files: Files = &[
+            ("app.contract", source.as_bytes()),
+            ("app.json", app.as_bytes()),
+        ];
+        run(&format!("exact check {host}"), files).0
+    };
+    let granted = r#""fs.write app:/tmp""#;
+    let out = check("android", granted);
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    let out = check("android", "");
+    let key = "command.captureScreenshot";
+    assert_eq!(finding_sites(&out, key), [("app.contract", 4)]);
+    for (host, says) in [
+        (
+            "web",
+            "the web does not run captureScreenshot. Call `toBlob`",
+        ),
+        (
+            "ios",
+            "Keep `captureScreenshot` and `capture` in an entry for Android",
+        ),
+        (
+            "macos",
+            "Keep `captureScreenshot` and `capture` in an entry for Android",
+        ),
+        (
+            "linux",
+            "Keep `captureScreenshot` and `capture` in an entry for Android",
+        ),
+        (
+            "windows",
+            "Windows does not run the command `captureScreenshot`",
+        ),
+    ] {
+        let out = check(host, granted);
+        assert_eq!(out.exit_code, 1, "{host}");
+        let said = out.findings.iter().any(|f| f.message.contains(says));
+        assert!(said, "{host}: {:?}", out.findings);
     }
 }
