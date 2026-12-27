@@ -104,7 +104,7 @@ impl LayoutJob {
                 self.cancel();
                 self.state.txn.retired.clear();
                 self.state.memos_from = Epoch(u64::MAX);
-                self.state.deferred.drop_turn(&self.state.arena);
+                self.state.drop_resizes_of_turn();
                 if let Some(work) = &mut self.state.spare_work {
                     work.memos_of = Default::default();
                 }
@@ -296,6 +296,7 @@ impl LayoutJob {
                     }
                 }
             }
+            TxnUndo::Cached(key) => self.state.drop_answers(key),
             TxnUndo::Recorded(resize) => self.state.deferred.waiting.push(*resize),
             TxnUndo::Fields { key, snapshot } => {
                 let parent_epoch = snapshot.parent_epoch;

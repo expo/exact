@@ -1185,6 +1185,10 @@ func isAppToolbarChromeNode(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   }
 }"#];
     }
+    swift_sources!(swift; selected.face_options => [include_str!("../../../apple/fonts/FaceOptions.swift")]
+        else include_str!("../../../apple/fonts/FaceOptionsStub.swift"));
+    swift_sources!(swift; selected.symbol_variants => [include_str!("../../../apple/image-pipeline/SymbolVariant.swift")]
+        else include_str!("../../../apple/image-pipeline/SymbolVariantStub.swift"));
     swift_sources!(swift; selected.archive_plan.font_smoothing => [include_str!("../swift/FontSmoothing.swift")]
         else r#"struct MacSmoothing: Hashable {
   @inline(__always) init() {}

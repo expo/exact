@@ -144,11 +144,7 @@ pub(super) fn link_and_finalize(
         // Small selector stubs share that stub's binding.
         args.extend(strings(&["-Xlinker", "-objc_stubs_small"]));
     }
-    // Preserve line tables before the device executable is stripped (LLP 1265.000 D1).
-    let symbols_out = std::env::var_os("EXACT_DEVICE_DSYM").filter(|_| !simulator && !development);
-    if symbols_out.is_some() {
-        args.push("-gline-tables-only".into());
-    }
+    let symbols_out = device_symbols(&mut args, ctx.options);
     // The linker's default UUID hashes the output, so it keeps the bytes reproducible;
     // dyld refuses to launch an executable without LC_UUID, on a phone and in the simulator.
     let staged_order_file =
@@ -173,8 +169,7 @@ pub(super) fn link_and_finalize(
     })?;
     sections.remove()?;
     if let Some(path) = symbols_out {
-        fs::rename(dsym_path(ctx.executable), path)
-            .map_err(|e| format!("preserve device dSYM: {e}"))?;
+        save_dsym(ctx.executable, &path)?;
     }
     if let Some(staged) = staged_order_file {
         staged.verify_link_map(&ctx.out.join("link.map"))?;

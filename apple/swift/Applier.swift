@@ -473,7 +473,8 @@ final class SessionView: UIView {
         return image
       }
     #endif
-    return key.isEmpty ? nil : UIImage(systemName: key, compatibleWith: traitCollection)
+    if key.isEmpty { return nil }
+    return symbolNamed(key) { UIImage(systemName: $0, compatibleWith: traitCollection) }
   }
   #if IMAGES
     let imageLoader = ImageLoader()
@@ -592,6 +593,7 @@ final class SessionView: UIView {
           }
         #endif
         (session, committed) = (raw, true)
+        followActivities(self)
         attachWorkerHost(self, raw)
         attachRangeReader(self, raw)
         runTier2BenchIfNeeded(raw)
@@ -616,6 +618,7 @@ final class SessionView: UIView {
             try Self.requireSession(raw, installAppInputs(raw))
             session = raw
             committed = true
+            followActivities(self)
             attachRangeReader(self, raw)
             #if !VIEWPORT
               take()
@@ -859,6 +862,7 @@ final class SessionView: UIView {
   }
   func dispose() {
     guard beginHatchDispose(self) else { return }
+    closeActivities(self)
     closeIntersections(self)
     radioGroups.dispose()
     acknowledgement.map(CFRunLoopObserverInvalidate)
@@ -1026,6 +1030,79 @@ final class SessionView: UIView {
     parent.insertSublayer(layer, below: upper)
   }
   #if SCROLL || NOTES
+    func scrollPort(_ view: UIView?) -> UIScrollView? {
+      guard let scroll = view as? UIScrollView, !(scroll is UITextView) else { return nil }
+      return scroll
+    }
+    func scrollAncestor(_ id: UInt32) -> UInt32? {
+      guard let snapshot else { return nil }
+      var at = snapshot.parent(id)
+      while at >= 0 {
+        if scrollPort(views[UInt32(at)]) != nil { return UInt32(at) }
+        at = snapshot.parent(at)
+      }
+      return nil
+    }
+
+    struct ReadingPosition {
+      let scroll: UIScrollView
+      let rows: [(id: UInt32, top: CGFloat)]
+      let size: CGSize
+      let inset: UIEdgeInsets
+
+      @MainActor func restore(in host: SessionView) {
+        guard scroll.bounds.size == size, scroll.adjustedContentInset == inset,
+          let row = rows.first(where: { host.views[$0.id]?.isDescendant(of: scroll) == true }),
+          let view = host.views[row.id]
+        else { return }
+        let end = scroll.contentSize.height + inset.bottom - size.height
+        let y = view.convert(view.bounds, to: scroll).minY - row.top
+        let clamped = max(-inset.top, min(end, y))
+        if clamped != scroll.contentOffset.y { scroll.contentOffset.y = clamped }
+      }
+    }
+
+    // When the content shrinks to fit, UIKit clamps the offset to the start.
+    func readingPosition(_ extent: ExactSceneScrollExtent) -> ReadingPosition? {
+      guard let scroll = scrollPort(views[extent.node]),
+        extent.height > 0,
+        CGFloat(extent.height) - 2 * scrollBorder(scroll) != scroll.contentSize.height,
+        scroll.maximumZoomScale == 1, !scroll.isTracking, !scroll.isDragging,
+        !scroll.isDecelerating, !endRevealActive(scroll), !placesListRows(self, extent.node)
+      else { return nil }
+      if #available(iOS 17.4, *), scroll.isScrollAnimating { return nil }
+      let inset = scroll.adjustedContentInset
+      let port = scroll.bounds.inset(by: inset)
+      guard port.minY > 0, !port.isEmpty else { return nil }
+
+      // Descend through a row cut by the top edge. If all its children are
+      // above the port, only its padding remains. Keep looking among its siblings.
+      var rows: [(id: UInt32, top: CGFloat)] = []
+      func collect(in parent: UIView) {
+        var hasChildren = false
+        for view in materialMountTargetHook(self, parent).subviews {
+          guard let id = UInt32(exactly: view.tag), views[id] === view else { continue }
+          hasChildren = true
+          guard !view.isHidden, view.alpha > 0 else { continue }
+          let box = view.convert(view.bounds, to: scroll)
+          guard !box.intersection(port).isEmpty else { continue }
+          if box.minY < port.minY, !(view is UIScrollView) {
+            collect(in: view)
+          } else {
+            rows.append((id, box.minY - scroll.contentOffset.y))
+          }
+        }
+        if !hasChildren && parent !== scroll {
+          let y = parent.convert(parent.bounds, to: scroll).minY
+          rows.append((UInt32(parent.tag), y - scroll.contentOffset.y))
+        }
+      }
+      collect(in: scroll)
+      guard !rows.isEmpty else { return nil }
+      rows.sort { $0.top < $1.top }
+      return ReadingPosition(scroll: scroll, rows: rows, size: scroll.bounds.size, inset: inset)
+    }
+
     func preGrowScrollExtents<S: Sequence>(
       _ extents: S, frameSet: Set<UInt32>, scrolls: inout Set<UInt32>,
       resize: (UIScrollView, UInt32, CGSize) -> Void
@@ -1178,6 +1255,9 @@ final class SessionView: UIView {
   if scroll.alwaysBounceVertical != bounce { scroll.alwaysBounceVertical = bounce }
   followKeyboardDrag(scroll)
 }
+private func placesListRows(_: some UIView, _: UInt32) -> Bool { false }
+private func materialMountTargetHook(_: some UIView, _ view: UIView) -> UIView { view }
+private func endRevealActive(_: some UIScrollView) -> Bool { false }
 private func followKeyboardDrag<T: UIScrollView>(_: T) {}
 
 #if SCROLL && VIEWPORT
@@ -1299,5 +1379,7 @@ private func resolveFontFamilyHook(_: some UIView, _: UInt32, _ f: UIFont) -> UI
   (.preferredFont(forTextStyle: .body).withSize(CGFloat(size)), nil)
 }
 
+@MainActor private func followActivities(_: some UIView) {}
+@MainActor private func closeActivities(_: some UIView) {}
 private func moveIntersections(_: some UIView, _: UInt32?) {}
 private func scrollBorder<T>(_: T?) -> CGFloat { 0 }
