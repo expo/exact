@@ -36,24 +36,39 @@ impl ClipboardWriter {
     }
 
     pub fn begin(&mut self, text: &str, foreground: bool) -> Option<u64> {
-        if text.len() > MAX_CLIPBOARD_BYTES || self.door.pending_call_count() != 0 {
+        if text.len() > MAX_CLIPBOARD_BYTES {
             return None;
         }
         let args = [("text".to_owned(), Value::String(text.into()))].into();
+        self.admit(crate::WRITE_TEXT, &args, &[], foreground)
+    }
+
+    pub(crate) fn begin_png(&mut self, png: &[u8], foreground: bool) -> Option<u64> {
+        self.admit("writePng", &Default::default(), &[("png", png)], foreground)
+    }
+
+    fn admit(
+        &mut self,
+        operation: &str,
+        args: &std::collections::BTreeMap<String, Value>,
+        bytes: &[(&str, &[u8])],
+        foreground: bool,
+    ) -> Option<u64> {
+        if self.door.pending_call_count() != 0 {
+            return None;
+        }
         let (ctx, Admission::Acquired(_)) = self
             .door
-            .admit_call(
+            .admit_call_with_bytes(
                 &mut self.coordinators,
                 PACKAGE_ID,
-                crate::WRITE_TEXT,
-                &args,
+                operation,
+                args,
+                bytes,
                 self.owner,
                 CallOrigin::App,
                 false,
                 foreground,
-                false,
-                None,
-                None,
             )
             .ok()?
         else {

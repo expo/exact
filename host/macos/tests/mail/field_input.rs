@@ -15,7 +15,11 @@ fn accessibility_edits_and_composition_reach_the_field_once() {
 
 #[test]
 fn a_limit_cuts_every_edit_and_a_committed_composition() {
-    let source = include_str!("fields.contract").replacen("input(", "input(maxlength=4, ", 1);
+    let source = include_str!("fields.contract").replacen(
+        "input(",
+        r#"input(maxlength=4, -exact-maxlength-boundary="grapheme", "#,
+        1,
+    );
     run(&source, include_str!("FieldLength.swift"));
 }
 

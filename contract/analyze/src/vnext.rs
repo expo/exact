@@ -27,7 +27,7 @@ const KNOWN_NAMED_CAPABILITIES: &[&str] = &[
 fn command_capability(name: &str) -> Option<&'static str> {
     match name {
         "playSound" | "playSounds" | "stopSounds" | "setSounds" => Some("audio"),
-        "copyText" => Some("clipboard"),
+        "copyImage" | "copyText" => Some("clipboard"),
         "saveFile"
         | "showOpenFilePicker"
         | "showDirectoryPicker"

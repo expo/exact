@@ -821,6 +821,37 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         rtl == Some(true)
     }
 
+    /// A picture carries only the mounted node and its generation. The host owns the pixels.
+    pub fn take_clipboard_items(&mut self, mut write: impl FnMut(Option<&str>, u32, u32)) {
+        if cfg!(all(exact_core_product, not(exact_copy_image))) {
+            return self.take_clipboard_writes(|text| write(Some(text), 0, 0));
+        }
+        let Some(session) = self.session.as_mut() else {
+            return;
+        };
+        let plan = &self.plan;
+        let image =
+            |name: &str| name == exact_core_plan::COPY_IMAGE && plan.module_named(name).is_none();
+        let copy = |name: &str| image(name) || exact_core_plan::clipboard_command(plan, name);
+        let targets = core::cell::OnceCell::new();
+        for (name, args) in session.drain_matching_commands(copy) {
+            if image(&name) {
+                let [value] = args.as_slice() else { continue };
+                let Some(id) = value.as_str().and_then(|s| s.strip_prefix('#')) else {
+                    continue;
+                };
+                let targets = targets.get_or_init(|| self.command_targets());
+                if let Some(target) = targets.get(id).filter(|t| t.unique) {
+                    if let Some(generation) = self.slot_generation(target.slot) {
+                        write(None, target.node, generation);
+                    }
+                }
+            } else if let Some(text) = crate::data::clipboard_text(plan, &name, &args) {
+                write(Some(text), 0, 0);
+            }
+        }
+    }
+
     // Keep the first mounted match that nothing covers: a screen or tab under the open one
     // stays mounted. A match is unique if no other one is as much in the open.
     pub(super) fn command_targets(&self) -> BTreeMap<String, CommandTarget> {

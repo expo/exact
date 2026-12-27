@@ -58,7 +58,7 @@ struct PastedFiles: Sendable {
   _ paths: [String], of files: PastedFiles, to host: SessionView, post: () -> Bool
 ) -> Bool {
   guard !paths.isEmpty else { return post() }
-  registerPickedFiles(host, files.directory, paths)
+  registerPickedFiles(host, files.directory, paths.map { ($0, ($0 as NSString).pathExtension) })
   if post() { return true }
   forgetPickedFiles(host, files.directory)
   return false

@@ -139,7 +139,7 @@ final class SceneVideoView: UIView {
     accessibilityLabel = label.isEmpty ? nil : label
     isAccessibilityElement = !interactive && !label.isEmpty
 
-    let sourceChanged = self.source != source || self.isBundled != bundled
+    let sourceChanged = !self.source.utf8.elementsEqual(source.utf8) || self.isBundled != bundled
     let loopChanged = self.isLooping != loop
     let finishPass = loopChanged && playsPart(self) && player?.currentItem != nil
     if !sourceChanged && finishPass {

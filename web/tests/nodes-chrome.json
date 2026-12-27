@@ -223,15 +223,11 @@
   },
   {
    "property": "swipeContent",
-   "reason": "swipeContent needs a swipe-action presenter and gesture ownership; use explicit buttons"
+   "reason": "the content of a swipe is the first child of its scroll"
   },
   {
    "property": "swipeLeading",
-   "reason": "swipeLeading needs a swipe-action presenter and gesture ownership; use explicit buttons"
-  },
-  {
-   "property": "swipeTrailing",
-   "reason": "swipeTrailing needs a swipe-action presenter and gesture ownership; use explicit buttons"
+   "reason": "swipeLeading needs a row that starts at the end of its leading actions; use swipeTrailing"
   },
   {
    "property": "navigationSource",
@@ -720,6 +716,10 @@
   {
    "property": "sliderThumbless",
    "reason": "this property needs host behaviour beyond an HTML attribute"
+  },
+  {
+   "property": "keyboardAccessory",
+   "reason": "Only iOS presents `-exact-keyboard-accessory`. Omit it and put a Done button beside the editor."
   }
  ],
  "View": {

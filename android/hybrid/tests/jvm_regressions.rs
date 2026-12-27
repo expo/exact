@@ -342,6 +342,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     gestures.push(root.join("android/hybrid/tests/jvm/CanvasDragTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/CanvasHandoffTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/CanvasContactTest.java"));
+    gestures.push(root.join("android/hybrid/tests/jvm/KneePressTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/PressFeedbackTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/KeyframesTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/PhotoTimingTest.java"));
@@ -351,6 +352,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     gestures.push(root.join("android/hybrid/tests/jvm/DisplayCornerTest.java"));
     gestures
         .push(root.join("android/hybrid/tests/jvm/gesture_stubs/exact/android/CornerNative.java"));
+    gestures.push(root.join("android/hybrid/tests/jvm/DialogBackdropTest.java"));
     let gesture_cp =
         std::env::join_paths([&full_classes, &android_jar, &shell_classes, &stdlib]).unwrap();
     run_checked(
@@ -711,9 +713,11 @@ object PlainStubParityTest {
         "ContextPressStubKt.class",
         "DescriptionStubKt.class",
         "DialPaintsStubKt.class",
+        "DialogBackdropStubKt.class",
         "DisclosureStubKt.class",
         "DisplayCornerStubKt.class",
         "ElementActionsStubKt.class",
+        "EventFactsStubKt.class",
         "EventStreamsStubKt.class",
         "ExactControlsStubKt.class",
         "ExactWorldHostStubKt.class",
@@ -727,6 +731,7 @@ object PlainStubParityTest {
         "FieldDecorationsStubKt.class",
         "FieldSchemeStubKt.class",
         "FocusPairsStubKt.class",
+        "FocusStopsStubKt.class",
         "HapticsStubKt.class",
         "HitSlopStubKt.class",
         "HoverLookStubKt.class",
@@ -813,6 +818,7 @@ object PlainStubParityTest {
                 "trackRing",
                 "TogglesStubKt",
                 "KeySurfaceStubKt",
+                "FocusStopsStubKt",
                 "ShortcutsStubKt",
                 "pressShortcut",
                 "takesKeys",
@@ -850,6 +856,7 @@ object PlainStubParityTest {
                 "PressFeedbackStubKt",
                 "KeyframesStubKt",
                 "HoverLookStubKt",
+                "\0\u{22}exact/android/DialogBackdropStubKt",
                 "ScrollDragsStubKt",
                 "SwipeRowsStubKt",
                 "SnapChangesStubKt",
@@ -874,6 +881,7 @@ object PlainStubParityTest {
                 "\0\u{1e}exact/android/ScrollClipStubKt",
                 "\0\u{21}exact/android/DisplayCornerStubKt",
                 "\0\u{1e}exact/android/FocusPairsStubKt",
+                "\0\u{1e}exact/android/EventFactsStubKt",
                 // An inlined call leaves its name inside a longer one.
                 "\0\u{b}takePalette",
                 "\0\u{b}bootSession",

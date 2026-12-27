@@ -29,7 +29,7 @@ final class SessionView: UIView {
   var log: [String] = []
 
   func nativeInput(_ target: UInt32, _ event: SceneNativeEvent, request: UInt64, value: String) {
-    precondition(value == source, "\(event) names \(value)")
+    precondition(value.utf8.elementsEqual(source.utf8), "\(event) names \(value)")
     let seconds = Double(bitPattern: request)
     log.append(seconds == 0 ? "\(event)" : "\(event) \((seconds * 100).rounded() / 100)")
   }
@@ -174,7 +174,9 @@ struct VideoReportsProbe {
     run(0.4)
     session.log = []
 
-    for (name, loop) in [("missing", false), ("broken", false), ("clip", false), ("broken", true)] {
+    for (name, loop) in [
+      ("が", false), ("か\u{3099}", false), ("broken", false), ("clip", false), ("broken", true),
+    ] {
       author(paused: true, loop: loop, name)
       expect([name == "clip" ? "durationchange 8.0" : "mediaerror"], "\(name) \(loop)")
     }

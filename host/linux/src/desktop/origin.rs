@@ -490,6 +490,7 @@ impl Display {
                 artwork: None,
                 #[cfg(feature = "dialogs")]
                 actions: None,
+                plan: engine.engine().plan(),
                 #[cfg(feature = "places")]
                 places: false,
                 focus: None,
