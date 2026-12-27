@@ -215,9 +215,12 @@ cases:
 - The main window is closed, or hidden with `hideWindow()`, and the app keeps
   running.
 
-A window that only loses focus stays `"visible"`. In a Mac app that declares
-an origin collection, `visibilityState` stays `"visible"` and `hasFocus`
-stays `true`.
+A window that only loses focus to another window or app stays `"visible"`, with
+`hasFocus` `false`. `hasFocus` stays `true` while an alert, a sheet or a save
+panel of the window is open, so an app that covers private content while
+`hasFocus` is `false` keeps its own alerts. In a Mac app that declares an
+origin collection, `visibilityState` stays `"visible"` and `hasFocus` stays
+`true`.
 
 On Windows, `visibilityState` is `"hidden"` and `hasFocus` is `false` while the
 window is minimized, or while the app [keeps running without
