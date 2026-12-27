@@ -140,7 +140,13 @@ pub(super) fn runs(
         let end = seen(title, spaces);
         let kept = title[..end].trim_end_matches(' ').len();
         title.replace_range(kept..end, "");
-        let place = |at: usize| if at < end { at.min(kept) } else { at - (end - kept) };
+        let place = |at: usize| {
+            if at < end {
+                at.min(kept)
+            } else {
+                at - (end - kept)
+            }
+        };
         for space in spaces.iter_mut() {
             space.space.byte = place(space.space.byte as usize) as u32;
         }

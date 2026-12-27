@@ -641,18 +641,17 @@ fn a_run_paints_and_reports_its_box_in_each_line_with_its_symbol() {
         let times = (scale / ONE) as usize;
         let text = |window: &Window| {
             let controls = &window.host.frame.controls;
-            let c = controls.iter().find(|c| c.meta.test_id.as_deref() == Some("at"));
+            let c = controls
+                .iter()
+                .find(|c| c.meta.test_id.as_deref() == Some("at"));
             c.unwrap().title.clone()
         };
         let (w, h) = SIZE;
-        let find = |window: &Window, wanted: u32| {
+        let first = |window: &Window, wanted: u32| {
             let at = |i: usize| (i % w as usize, i / w as usize);
             let places = (0..(w * h) as usize).map(at);
             let mut found = places.filter(|&(x, y)| window.pixel(x * times, y * times) == wanted);
-            let first = found.next().unwrap_or_else(|| panic!("no pixel of {wanted:06x}"));
-            found.fold([first.0, first.1, first.0, first.1], |b, (x, y)| {
-                [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)]
-            })
+            found.next().unwrap()
         };
         let mut controls = window.host.frame.controls.iter();
         assert!(controls.any(|c| c.name == "One two Starred three four five"));
@@ -663,7 +662,7 @@ fn a_run_paints_and_reports_its_box_in_each_line_with_its_symbol() {
                 window.next();
             }
         };
-        let star = find(&window, 0xcc0000);
+        let star = first(&window, 0xcc0000);
         let mut boxes = Vec::new();
         for y in 20..140 {
             enter(&mut window, Some((24., y as f32)));
@@ -675,7 +674,10 @@ fn a_run_paints_and_reports_its_box_in_each_line_with_its_symbol() {
                 boxes.push(at);
             }
         }
-        assert!(boxes.len() >= 2 && !boxes.contains(&"none".into()), "{boxes:?}");
+        assert!(
+            boxes.len() >= 2 && !boxes.contains(&"none".into()),
+            "{boxes:?}"
+        );
         let read = |at: &String| -> [usize; 4] {
             let sides: Vec<_> = at.split(' ').map(|n| n.parse().unwrap()).collect();
             sides.try_into().unwrap()
@@ -687,8 +689,11 @@ fn a_run_paints_and_reports_its_box_in_each_line_with_its_symbol() {
             assert_eq!(edge(x + width / 2, y + height - 1), 0x112233, "{at:?}");
             assert_eq!(edge(x + width / 2, y + 3), 0xccddee, "{at:?}");
         }
-        enter(&mut window, Some((star[0] as f32, star[1] as f32)));
-        assert!(!window.host.hovered.is_empty(), "the symbol lies in its element");
+        enter(&mut window, Some((star.0 as f32, star.1 as f32)));
+        assert!(
+            !window.host.hovered.is_empty(),
+            "the symbol lies in its element"
+        );
         enter(&mut window, None);
         assert_eq!(text(&window), "none");
         for _ in 0..3 {

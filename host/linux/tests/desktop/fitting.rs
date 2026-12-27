@@ -347,7 +347,12 @@ fn a_run_paints_the_box_that_it_reports_from_the_corner_of_the_page() {
     let at = shown.controls["box"].1;
     let heard = hover("box", "enter", 1., 1.);
     assert_eq!(heard, Some([at.x, at.y, at.w, at.h].map(|n| n as f32)));
-    let heard = hover("line", "motion", f64::from(line.w) - 2., f64::from(line.h) / 2.);
+    let heard = hover(
+        "line",
+        "motion",
+        f64::from(line.w) - 2.,
+        f64::from(line.h) / 2.,
+    );
     let [x, y, width, height] = heard.unwrap().map(|n| n as usize);
     let (x, y) = (x - line.x as usize, y - line.y as usize);
     assert!(height < h, "a box leaves the line height clear");

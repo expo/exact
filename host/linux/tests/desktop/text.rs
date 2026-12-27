@@ -509,13 +509,25 @@ fn selectable_symbol_keeps_its_size_when_the_paragraph_wraps_in_either_direction
 #[test]
 fn a_padded_run_collapses_the_spaces_around_it_and_fits_its_box() {
     for (elements, shown) in [
-        (r#"text "one "|text "two " padding="0 4px"|text " three""#, "one two three"),
-        (r#"text "one "|text " two" padding="0 4px"|text " three""#, "one two three"),
+        (
+            r#"text "one "|text "two " padding="0 4px"|text " three""#,
+            "one two three",
+        ),
+        (
+            r#"text "one "|text " two" padding="0 4px"|text " three""#,
+            "one two three",
+        ),
         (r#"text "one"|text " two" padding="0 4px""#, "one two"),
         (r#"text "one "|text "two " padding="0 4px""#, "one two"),
-        (r#"text "one "|text "two " padding="0 4px"|text " ""#, "one two"),
+        (
+            r#"text "one "|text "two " padding="0 4px"|text " ""#,
+            "one two",
+        ),
     ] {
-        let source_runs: String = elements.split('|').map(|run| format!("        {run}\n")).collect();
+        let source_runs: String = elements
+            .split('|')
+            .map(|run| format!("        {run}\n"))
+            .collect();
         let source = format!(
             "component App:\n  view:\n    column align-items=\"start\":\n      text testId=\"line\" font-size=16:\n{source_runs}"
         );
@@ -542,11 +554,26 @@ fn a_padded_run_collapses_the_spaces_around_it_and_fits_its_box() {
         let (view, node) = (host.view(), host.find("line").unwrap());
         let (mut title, mut parts) = (String::new(), inline::Parts::default());
         let palette = Default::default();
-        let styles = super::runs(view.snapshot, view.companion, palette, node, &mut title, 1, &mut parts);
+        let styles = super::runs(
+            view.snapshot,
+            view.companion,
+            palette,
+            node,
+            &mut title,
+            1,
+            &mut parts,
+        );
         let signs = parts.spaces.iter().map(|p| p.space.byte);
-        assert_eq!(inline::copy(&title, 0..title.len(), signs), shown, "{elements}");
+        assert_eq!(
+            inline::copy(&title, 0..title.len(), signs),
+            shown,
+            "{elements}"
+        );
         let attrs = pango::AttrList::new();
-        parts.spaces.iter().for_each(|p| p.space.apply(&attrs, &title));
+        parts
+            .spaces
+            .iter()
+            .for_each(|p| p.space.apply(&attrs, &title));
         let mut at = 0;
         for run in styles {
             run.apply(&attrs, at);

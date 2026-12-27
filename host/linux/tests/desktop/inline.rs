@@ -59,7 +59,11 @@ fn a_wrapped_element_has_a_box_in_each_line_that_is_open_at_the_cuts() {
         assert!(boxes.windows(2).all(|b| b[0].rect.y < b[1].rect.y));
         for (i, f) in boxes.iter().enumerate() {
             let ends = [i > 0, i + 1 < boxes.len()];
-            assert_eq!(f.open, if rtl { [ends[1], ends[0]] } else { ends }, "{text} {i}");
+            assert_eq!(
+                f.open,
+                if rtl { [ends[1], ends[0]] } else { ends },
+                "{text} {i}"
+            );
             assert_eq!(f.paint().left, if f.open[0] { 0. } else { 1. });
             assert_eq!(f.paint().top_right_x, if f.open[1] { 0. } else { 4. });
             let mut hit = Hits::new();
@@ -84,7 +88,9 @@ fn the_box_of_an_element_ends_before_an_ellipsis_and_ignores_the_line_height() {
     let attrs = pango::AttrList::new();
     let spans = [span(2, text.len())];
     let near = fragments(text, &lines(&layout), &spans)[0].rect;
-    attrs.insert(pango::AttrInt::new_line_height_absolute(crate::shaped::units(60.)));
+    attrs.insert(pango::AttrInt::new_line_height_absolute(
+        crate::shaped::units(60.),
+    ));
     layout.set_attributes(Some(&attrs));
     let lines = lines(&layout);
     let [only] = &fragments(text, &lines, &spans)[..] else {
@@ -101,7 +107,12 @@ fn the_pointer_leaves_one_line_of_an_element_for_the_next() {
     let (tx, rx) = mpsc::channel();
     let (one, two) = (Rect::new(40, 0, 30, 18), Rect::new(0, 20, 60, 18));
     let mut under = Hits::new();
-    let steps = [vec![(FIRST, one)], vec![(FIRST, one)], vec![(FIRST, two)], vec![]];
+    let steps = [
+        vec![(FIRST, one)],
+        vec![(FIRST, one)],
+        vec![(FIRST, two)],
+        vec![],
+    ];
     for next in steps {
         crossing(&tx, &mut under, next);
     }

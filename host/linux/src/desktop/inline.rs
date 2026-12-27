@@ -94,9 +94,7 @@ fn height(runs: &[pango::GlyphItem], a: i32, b: i32) -> (i32, i32) {
             .map(|m| (m.ascent(), m.descent()))
             .reduce(|a, b| (a.0.max(b.0), a.1.max(b.1)))
     };
-    tallest(false)
-        .or_else(|| tallest(true))
-        .unwrap_or_default()
+    tallest(false).or_else(|| tallest(true)).unwrap_or_default()
 }
 
 /// The boxes of the elements, each before those of the elements inside it. A box lies around the
@@ -316,7 +314,14 @@ impl WidgetImpl for ParagraphData {
         let ctx = snapshot.append_cairo(&size);
         for (line, x, y) in &lines {
             let at = (*x, *y);
-            if let Err(e) = draw(&ctx, line, at, &parts.spaces, self.dark.get(), label.color()) {
+            if let Err(e) = draw(
+                &ctx,
+                line,
+                at,
+                &parts.spaces,
+                self.dark.get(),
+                label.color(),
+            ) {
                 eprintln!("inline symbol drawing failed: {e}");
             }
         }
