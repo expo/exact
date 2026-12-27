@@ -1149,6 +1149,10 @@ fn check_report(
                 for r in refusals {
                     refuse(r.message, r.key, r.guidance, r.sites);
                 }
+            } else if let Err(message) = exact_macos::MacosAppConfig::load(app_dir)
+                .and_then(|config| config.check_containers(app_dir))
+            {
+                refuse(message, Some("host.macos.manifest".into()), None, [].into());
             }
         }
         if preview || host == "android" {

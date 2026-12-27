@@ -234,14 +234,20 @@ pub fn icloud_container(manifest: &Value, grant: &str) -> Result<Option<String>,
     Ok(container.map(str::to_owned))
 }
 
-fn documents_container(manifest: &Value, host: &str) -> Result<Option<String>, String> {
-    let bundle = manifest["host"]["ios"]["bundleId"]
-        .as_str()
-        .filter(|_| host == "ios");
-    let id = bundle
-        .or_else(|| manifest["app"]["id"].as_str())
-        .or_else(|| manifest["id"].as_str())
-        .filter(|id| !id.trim().is_empty());
+/// The container of the iCloud Documents grant. Without a name in the grant it belongs to
+/// `bundle_id`, or on iOS to the ID in the manifest.
+fn documents_container(
+    manifest: &Value,
+    host: &str,
+    bundle_id: Option<&str>,
+) -> Result<Option<String>, String> {
+    let ios = [
+        &manifest["host"]["ios"]["bundleId"],
+        &manifest["app"]["id"],
+        &manifest["id"],
+    ];
+    let declared = ios.iter().find_map(|id| id.as_str());
+    let id = bundle_id.or(declared.filter(|_| host == "ios"));
     Ok(icloud_container(manifest, ICLOUD_DOCUMENTS)?
         .or_else(|| id.map(|id| format!("iCloud.{id}"))))
 }
@@ -251,6 +257,7 @@ pub(super) fn ubiquitous_containers(
     manifest: &Value,
     host: &str,
     value: &Value,
+    bundle_id: Option<&str>,
 ) -> Result<(), String> {
     let field = format!("host.{host}.infoPlist.NSUbiquitousContainers");
     let Some(containers) = value.as_object() else {
@@ -259,7 +266,11 @@ pub(super) fn ubiquitous_containers(
         ));
     };
     let granted = if approves(manifest, ICLOUD_DOCUMENTS) {
-        documents_container(manifest, host)?
+        let container = documents_container(manifest, host, bundle_id)?;
+        if container.is_none() {
+            return Ok(());
+        }
+        container
     } else {
         None
     };

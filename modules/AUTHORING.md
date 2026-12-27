@@ -4338,6 +4338,9 @@ To share a container across two bundle IDs, name it explicitly.
 is optional. To show the container's `Documents` folder in Files on iOS or
 iCloud Drive on the Mac, set it under `host.ios.infoPlist` or
 `host.macos.infoPlist` respectively. Both builds refuse an ungranted container.
+On the Mac, a build compares the key with the container of its own bundle ID, and
+`exact check macos` with that of `app.id`. Name the container in the grant to
+satisfy both when you pass `--bundle-id`.
 
 The app is signed for the `CloudDocuments` service, the container and its
 environment. On iOS the environment follows the signature. An iOS app can use both

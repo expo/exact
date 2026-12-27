@@ -31,7 +31,7 @@ pub use workspace::WorkspaceConfig;
 
 pub use admit::{admit_plan, format_refusal_guidance, MacosAdmissionRefusal};
 
-use exact_apple_stamp::plist::{info_keys, Target};
+use exact_apple_stamp::plist::{check_mac_containers, info_keys, Target};
 use exact_apple_tool::reject_if;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -369,6 +369,15 @@ impl MacosAppConfig {
         sanitized_name(&self.name, '_', "ExactApp")
     }
 
+    /// Refuse an iCloud container in `infoPlist` that the signed app would not have.
+    pub fn check_containers(&self, app_dir: &Path) -> Result<(), String> {
+        if self.info_keys.is_empty() {
+            return Ok(());
+        }
+        let manifest = contract::Manifest::read(app_dir)?;
+        check_mac_containers(&manifest.json, &self.bundle_id)
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         reject_if!(self.name.trim().is_empty() =>
             "app name must be nonempty; set `name` in app.json");
@@ -418,15 +427,10 @@ impl MacosBuildOptions {
     fn config(&self, app_dir: &Path) -> Result<MacosAppConfig, String> {
         let mut config = MacosAppConfig::load(app_dir)?;
         if let Some(id) = &self.bundle_id_override {
-            // A literal NSUbiquitousContainers entry must still match the signing grant.
-            if id != &config.bundle_id && !config.info_keys.is_empty() {
-                let mut manifest = contract::Manifest::read(app_dir)?.json;
-                manifest["app"]["id"] = id.as_str().into();
-                info_keys(&manifest, Target::Macos)?;
-            }
             config.bundle_id.clone_from(id);
             config.validate()?;
         }
+        config.check_containers(app_dir)?;
         if let Some(version) = &self.version_override {
             config.version.clone_from(version);
         }

@@ -171,7 +171,7 @@ fn mac_host_packs_require_one_pinned_operation() {
 #[ignore = "builds an unsigned Mac app with a Swift provider"]
 fn macos_icloud_signing_input_matches_the_plan_with_a_bundle_id_override() {
     let files: Files = &[
-        ("app.json", br#"{"app":{"id":"org.example.main","name":"Reader"},"packages":["local/library"],"grants":["device.icloud-documents"]}"#),
+        ("app.json", br#"{"app":{"id":"org.example.main","name":"Reader"},"packages":["local/library"],"grants":["device.icloud-documents"],"host":{"macos":{"infoPlist":{"NSUbiquitousContainers":{"iCloud.org.example.alt":{}}}}}}"#),
         ("modules/library/module.contract", b"module:\n  requires device.icloud-documents\n  async read() -> string\n"),
         ("modules/library/macos/Library.swift", br#"import ExactAppModules
 import ExactModules
@@ -206,20 +206,34 @@ component App:
 
 #[test]
 fn macos_icloud_plist_must_match_the_overridden_bundle_id_or_a_named_grant() {
-    let command = "exact build macos --unsigned --bundle-id org.example.alt --plan";
-    for (grant, expected) in [
-        ("device.icloud-documents", Verdict::Findings),
+    let alt = "exact build macos --unsigned --bundle-id org.example.alt --plan";
+    let own = "device.icloud-documents";
+    let named = "device.icloud-documents iCloud.org.example.main";
+    for (command, grant, container, refusal) in [
+        (alt, own, "alt", None),
+        (alt, own, "main", Some(named)),
+        (alt, named, "main", None),
+        ("exact check macos", own, "main", None),
         (
-            "device.icloud-documents iCloud.org.example.main",
-            Verdict::Pass,
+            "exact check macos",
+            own,
+            "alt",
+            Some("iCloud.org.example.alt, which the app does not have"),
+        ),
+        (
+            "exact build macos --unsigned --bundle-id= --plan",
+            own,
+            "main",
+            Some("invalid CFBundleIdentifier"),
         ),
     ] {
+        let container = format!("iCloud.org.example.{container}");
         let manifest = serde_json::json!({
             "app": {"id": "org.example.main", "name": "Reader"},
             "grants": [grant],
-            "host": {"macos": {"infoPlist": {"NSUbiquitousContainers": {"iCloud.org.example.main": {}}}}}
+            "host": {"macos": {"infoPlist": {"NSUbiquitousContainers": {container: {}}}}}
         });
-        let (plan, _) = run(
+        let (outcome, _) = run(
             command,
             &[
                 ("app.json", manifest.to_string().as_bytes()),
@@ -229,13 +243,12 @@ fn macos_icloud_plist_must_match_the_overridden_bundle_id_or_a_named_grant() {
                 ),
             ],
         );
-        assert_eq!(plan.verdict, expected, "{plan:?}");
-        if expected == Verdict::Findings {
-            let why = &plan.findings[0].message;
-            assert!(
-                why.contains("device.icloud-documents iCloud.org.example.main"),
-                "{why}"
-            );
-        }
+        let Some(refusal) = refusal else {
+            assert_eq!(outcome.verdict, Verdict::Pass, "{command}: {outcome:?}");
+            continue;
+        };
+        assert_eq!(outcome.verdict, Verdict::Findings, "{command}: {outcome:?}");
+        let why = &outcome.findings[0].message;
+        assert!(why.contains(refusal), "{command}: {why}");
     }
 }

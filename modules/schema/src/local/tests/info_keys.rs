@@ -107,7 +107,11 @@ fn seeded_ubiquitous_containers_name_only_the_container_of_the_grant() {
         } else {
             Target::Macos
         };
-        info_keys(&doc, target).map(drop)
+        info_keys(&doc, target)?;
+        if host == "macos" {
+            check_mac_containers(&doc, "org.example.reader")?;
+        }
+        Ok::<_, String>(())
     };
     let shows = |name: &str| serde_json::json!({(name): {"NSUbiquitousContainerName": "Books"}});
     let own = "device.icloud-documents";
@@ -131,13 +135,14 @@ fn seeded_ubiquitous_containers_name_only_the_container_of_the_grant() {
     }
     let error = check("ios", &[own], None, serde_json::json!("iCloud.a")).unwrap_err();
     assert!(error.contains("use an object"), "{error}");
-    let blank = serde_json::json!({
-        "app": {"id": "   "}, "grants": [own],
-        "host": {"macos": {"infoPlist": {"NSUbiquitousContainers": shows("iCloud.   ")}}}
+    // Only a build knows the bundle ID that an unnamed grant stands for on the Mac.
+    let doc = serde_json::json!({
+        "app": {"id": "org.example.reader"}, "grants": [own],
+        "host": {"macos": {"infoPlist": {"NSUbiquitousContainers": shows("iCloud.org.example.alt")}}}
     });
-    assert!(info_keys(&blank, Target::Macos)
-        .unwrap_err()
-        .contains("names iCloud."));
+    info_keys(&doc, Target::Macos).unwrap();
+    check_mac_containers(&doc, "org.example.alt").unwrap();
+    assert!(check_mac_containers(&doc, "org.example.reader").is_err());
     check(
         "macos",
         &[own],

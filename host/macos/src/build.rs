@@ -1292,6 +1292,7 @@ pub fn build_dev_generation_observing(
     let app_dir = resolve(app_dir)?;
 
     let mut config = MacosAppConfig::load(&app_dir)?;
+    config.check_containers(&app_dir)?;
     let compiled = compile_presented_app(&app_dir, inputs, false)?;
     reject_if!(compiled.packages.refuses_dev_host() => BuildError::ExternalSigning);
     crate::admit::warn_unsaved(&compiled.plan, generation);

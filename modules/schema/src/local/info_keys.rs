@@ -35,11 +35,23 @@ pub fn info_keys(manifest: &Value, target: Target) -> Result<BTreeMap<String, Va
                  the one the app falls back to first"
             ));
         }
-        if root(key) == "NSUbiquitousContainers" {
-            apple::ubiquitous_containers(manifest, host, value)?;
+        if root(key) == ICLOUD_FOLDERS {
+            apple::ubiquitous_containers(manifest, host, value, None)?;
         }
     }
     Ok(keys.clone().into_iter().collect())
+}
+
+const ICLOUD_FOLDERS: &str = "NSUbiquitousContainers";
+
+/// Refuse a container in `host.macos.infoPlist` that an unnamed grant does not give to
+/// `bundle_id`. [`info_keys`] leaves this open, because `--bundle-id` can replace `app.id`.
+pub fn check_mac_containers(manifest: &Value, bundle_id: &str) -> Result<(), String> {
+    let keys = manifest["host"]["macos"]["infoPlist"].as_object();
+    for (_, value) in (keys.into_iter().flatten()).filter(|(key, _)| root(key) == ICLOUD_FOLDERS) {
+        apple::ubiquitous_containers(manifest, "macos", value, Some(bundle_id))?;
+    }
+    Ok(())
 }
 
 /// The app's languages. A build derives them from the string tables or `lang`, and this list
