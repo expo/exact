@@ -209,11 +209,12 @@ impl Art {
 
 /// A font file that DirectWrite can read from memory. The compiler checked its path.
 fn font(root: &Path, source: &str) -> Result<Vec<u8>, String> {
-    let bytes =
-        std::fs::read(root.join(source)).map_err(|e| format!("cannot read this font: {e}"))?;
-    if bytes.len() > 32 * MIB {
+    let failed = |e| format!("cannot read this font: {e}");
+    let file = root.join(source);
+    if std::fs::metadata(&file).map_err(failed)?.len() > 32 * MIB as u64 {
         return Err("Windows takes up to 32 MiB a font.".into());
     }
+    let bytes = std::fs::read(file).map_err(failed)?;
     match bytes.first_chunk() {
         Some(b"\0\x01\0\0" | b"OTTO" | b"true") => Ok(bytes),
         _ => Err("this file is not a TrueType or OpenType font.".into()),

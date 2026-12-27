@@ -56,6 +56,22 @@ fn seeded_a_file_that_is_no_font_is_refused_by_name() {
         .starts_with("`assets/Inter.ttf`: this file is not"));
 }
 
+#[test]
+fn seeded_a_font_over_the_limit_is_refused_before_it_is_read() {
+    let (folder, plan) = app(CLOCK);
+    let path = folder.path().join("assets/Inter.ttf");
+    let file = std::fs::File::options().write(true).open(&path).unwrap();
+    let limit = 32 << 20;
+    file.set_len(limit).unwrap();
+    assert!(Art::collect(folder.path(), &plan).is_ok());
+    file.set_len(limit + 1).unwrap();
+    // The length alone is enough to refuse it.
+    #[cfg(unix)]
+    std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0)).unwrap();
+    let found = Art::collect(folder.path(), &plan).unwrap_err();
+    assert!(found[0].message.contains("up to 32 MiB"), "{found:?}");
+}
+
 #[cfg(windows)]
 mod drawn {
     use super::*;

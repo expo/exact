@@ -13,7 +13,8 @@ use windows::{
     Win32::{Foundation::DWRITE_E_NOFONT, Graphics::DirectWrite::*},
 };
 
-/// Keeps the files readable, and forgets them with the window's program.
+/// Opens the files. It stays registered until the process ends, because a layout, a list or the
+/// editor's worker can read a font after this set is gone.
 struct Loader {
     factory: IDWriteFactory6,
     files: IDWriteInMemoryFontFileLoader,
@@ -56,13 +57,6 @@ impl Loader {
     }
 }
 
-impl Drop for Loader {
-    fn drop(&mut self) {
-        // A failure leaves the files readable until the process ends.
-        let _ = unsafe { self.factory.UnregisterFontFileLoader(&self.files) };
-    }
-}
-
 #[derive(Clone)]
 struct File {
     file: IDWriteFontFile,
@@ -89,8 +83,7 @@ pub struct Set {
     /// A list by its number, weight, slant and, where a font has optical sizes, the size.
     lists: Mutex<HashMap<(u16, u16, bool, u32), FontList>>,
     optical: bool,
-    // Dropped last, after every font of its files.
-    loader: Loader,
+    factory: IDWriteFactory6,
 }
 
 impl Set {
@@ -151,7 +144,7 @@ impl Set {
                 let mut axes = file.axes.iter();
                 axes.any(|(value, _)| value.axisTag == DWRITE_FONT_AXIS_TAG_OPTICAL_SIZE)
             }),
-            loader,
+            factory: loader.factory,
         })
     }
 
@@ -203,7 +196,7 @@ impl Set {
         });
         let axes: Vec<_> = axes.collect();
         unsafe {
-            let factory = &self.loader.factory;
+            let factory = &self.factory;
             let none = DWRITE_FONT_SIMULATIONS_NONE;
             let instance = factory.CreateFontFaceReference(&face.file.file, 0, none, &axes)?;
             let fonts = factory.cast::<IDWriteFactory3>()?;

@@ -4,7 +4,12 @@ mod bounds;
 pub(super) mod caret;
 mod color;
 mod visible;
-use super::{prepare::Preparation, require, viewport::Layout, Decoration, Motion, Store, VIEW};
+use super::{
+    prepare::{self, Preparation},
+    require,
+    viewport::Layout,
+    Decoration, Motion, Store, VIEW,
+};
 use bounds::ColorInk::{self, Dense, Mixed, Plain};
 use std::{
     cell::{Cell, RefCell},
@@ -399,21 +404,17 @@ impl Line {
             };
             self.target.BindDC(memory, &field)?;
             let row = view.paragraphs.front().ok_or(E_FAIL)?;
-            let bounds = D2D_RECT_F {
-                left: row.x,
-                top: row.y,
-                right: view.wrap_width.unwrap_or(width as f32),
-                bottom: height as f32,
-            };
+            let right = view.wrap_width.unwrap_or(width as f32);
+            let (factory, format) = (&self.factory, &view.format);
+            let (layout, ..) =
+                prepare::layout(factory, format, right - row.x, text, None, false, None)?;
             self.target.BeginDraw();
             self.target.Clear(Some(&color(self.paper())));
-            self.target.DrawText(
-                text,
-                &row.layout,
-                &bounds,
+            self.target.DrawTextLayout(
+                Vector2 { X: row.x, Y: row.y },
+                &layout,
                 brush,
                 D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
-                DWRITE_MEASURING_MODE_NATURAL,
             );
             self.target.EndDraw(None, None)?;
             return Ok(Plain);

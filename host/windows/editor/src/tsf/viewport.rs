@@ -220,6 +220,7 @@ pub(super) struct Layout {
     active_end: usize,
     trailing: bool,
     pitch: f32,
+    pub format: Format,
     target: ID2D1DCRenderTarget,
 }
 
@@ -607,6 +608,7 @@ impl Layout {
             active_end,
             trailing,
             pitch,
+            format: builder.format.clone(),
             target: renderer.target.clone(),
         };
         // A scroll or explicit reveal can pin the first row of the
