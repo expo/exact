@@ -431,7 +431,8 @@ impl Loader<'_, '_> {
                         crate::placed::name_kinds(file)?;
                         crate::modules::desugar(file, &scopes, provider)?;
                         crate::modules::service_types(file, manifest)?;
-                        crate::modules::programs(file, manifest, target)
+                        crate::modules::programs(file, manifest, target)?;
+                        crate::modules::background_tasks(file, manifest, target)
                     };
                 let normalized = contract_syntax::normalize_merged(&mut file);
                 finish(&mut file, normalized).map_err(|all| resolve(&self.sources, all))?;

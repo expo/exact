@@ -13,6 +13,7 @@
 import BackgroundTasks
 import ExactModules
 import Foundation
+import ObjectiveC
 
 /// Single app-owned background scheduling coordinator (`LLP 1266.003`).
 /// Never owned by a UI scene; zero process-wide mutable state (`P12`).
@@ -1308,6 +1309,21 @@ public final class ExactBackgroundCoordinator: @unchecked Sendable {
     if !hadBlocked {
       lock.withLock { _ = pendingSlotSubmissions.remove(slotIdentifier) }
     }
+  }
+}
+
+/// The app's delegate keeps the coordinator, so that every page of the app reaches the same one.
+@MainActor
+extension ExactBackgroundCoordinator {
+  private static let key = unsafeBitCast(
+    ExactBackgroundCoordinator.self, to: UnsafeRawPointer.self)
+
+  public static func serving(_ delegate: AnyObject?) -> ExactBackgroundCoordinator? {
+    delegate.flatMap { objc_getAssociatedObject($0, key) as? ExactBackgroundCoordinator }
+  }
+
+  public func serve(_ delegate: AnyObject) {
+    objc_setAssociatedObject(delegate, Self.key, self, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   }
 }
 

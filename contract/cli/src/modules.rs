@@ -824,6 +824,66 @@ pub(crate) fn programs(
     }
 }
 
+/// app.json declares each task that iOS schedules. The host refuses any other one when the call
+/// runs, and an app without any links no scheduler.
+pub(crate) fn background_tasks(
+    file: &File,
+    manifest: Option<&serde_json::Value>,
+    target: Option<&str>,
+) -> Result<(), Vec<CompileError>> {
+    use local::background::{scheduled, CALLS, PACKAGE_ID, TASK};
+    let Some(manifest) = manifest else {
+        return Ok(());
+    };
+    if !crate::preflight::selected_targets(manifest, target).contains(&"ios") {
+        return Ok(());
+    }
+    let undeclared = |id: &str, at| {
+        error(
+            "contract-module-argument",
+            format!("Declare `{id}` in `background_tasks` of app.json, as in `{{\"id\": \"{id}\", \"kind\": \"refresh\", \"handler\": \"refreshFeeds\"}}`. The handler is an app source that app.ts exports."),
+            at,
+        )
+    };
+    let schedules = |m: &&ModuleDecl| {
+        CALLS.contains(&m.declared.as_str()) && local::provider_interface(&m.package) == PACKAGE_ID
+    };
+    let mut errors = Vec::new();
+    calls(file, &mut |name, args| {
+        let Some(Expr::Call(_, options, _)) = args.first() else {
+            return;
+        };
+        if !file
+            .modules
+            .iter()
+            .filter(schedules)
+            .any(|m| m.name == name)
+        {
+            return;
+        }
+        for option in options {
+            let Expr::NamedArg(field, value, _) = option else {
+                continue;
+            };
+            let (TASK, Expr::Str(id, at)) = (field.as_str(), &**value) else {
+                continue;
+            };
+            if !scheduled(manifest).any(|task| task == id) {
+                errors.push(undeclared(id, *at));
+            }
+        }
+    });
+    if errors.is_empty() && scheduled(manifest).next().is_none() {
+        let first = file.modules.iter().find(schedules);
+        errors.extend(first.map(|m| undeclared("refresh", m.span)));
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
+    }
+}
+
 /// A value written out as JSON: a literal, `some` of one or `none`, a
 /// record of them (`Shape(field=…)`), or a list of these; `None` for one
 /// that computes anything.

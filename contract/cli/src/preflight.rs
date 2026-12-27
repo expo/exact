@@ -818,6 +818,14 @@ impl ModuleRequirements {
             let Some(&call) = package.operations.get(operation.operation.name.as_str()) else {
                 continue;
             };
+            let refused = |target: &&str| {
+                let op = &operation.operation.name;
+                crate::module_targets::call_refusal(name, op, target).is_some()
+            };
+            // A call that no target answers needs no permission.
+            if !targets.is_empty() && targets.iter().all(refused) {
+                continue;
+            }
             let slice_name = operation.slice.as_str();
             let first_visit = reached.insert(slice_name);
             if let Some(slice) = self.slices.get(&operation.slice) {
