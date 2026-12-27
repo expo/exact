@@ -12,12 +12,55 @@ private const val FLICK_SPEED = 250f
 
 open class ScrollSnapHost : ScrollZoomHost() {
     internal class Port(
-        val axes: Int, val mandatory: Boolean, val top: Float, val right: Float, val bottom: Float, val left: Float,
+        val axes: Int, val mandatory: Boolean, val top: Float, val right: Float, val bottom: Float, val left: Float, val runs: List<Run>? = null,
     )
 
     internal class Area(
         val xAlign: Int, val yAlign: Int, val stop: Boolean, val x: Float, val y: Float, val width: Float, val height: Float,
     )
+
+    internal class Run(val first: Int, val count: Int, val step: Float, val area: Area) {
+        fun row(index: Int) = Area(
+            0, area.yAlign, area.stop, 0f, area.y + (index - first) * step, 0f, area.height,
+        )
+
+        // The neighbours of the projection and origin include the nearest and first intervening stops.
+        inline fun candidates(edge: Float, length: Float, near: Float, visit: (Int, Area) -> Unit) {
+            val excess = area.height - length
+            val shift = when (area.yAlign) {
+                1 -> 0f
+                2 -> excess
+                else -> excess / 2
+            }
+            val at = ((near + edge - area.y - shift) / step).toInt().coerceIn(0, count - 1)
+            for (i in maxOf(0, at - 1)..minOf(count - 1, at + 2)) {
+                visit(-1 - first - i, row(first + i))
+            }
+        }
+    }
+
+    private fun readRuns(buf: ByteBuffer): List<Run> {
+        val bytes = ByteArray(buf.int)
+        buf.get(bytes)
+        val fields = bytes.decodeToString().split(' ').iterator()
+        val align = fields.next().toInt()
+        val stop = fields.next() == "1"
+        var y = fields.next().toDouble()
+        val extra = fields.next().toDouble()
+        val runs = ArrayList<Run>()
+        var first = 0
+        while (fields.hasNext()) {
+            val count = fields.next().toInt()
+            val step = fields.next().toDouble()
+            if (step > 0) {
+                val area = Area(0, align, stop, 0f, y.toFloat(), 0f, maxOf(0f, (step + extra).toFloat()))
+                runs.add(Run(first, count, step.toFloat(), area))
+            }
+            first += count
+            y += count * step
+        }
+        return runs
+    }
 
     /** The areas at which a scroller rests, or 0 on an axis where it rests at none. */
     private class Rest(val generation: Int, var x: Int, var y: Int)
@@ -65,8 +108,11 @@ open class ScrollSnapHost : ScrollZoomHost() {
         if (geometry and 32 != 0) {
             val axes = buf.get().toInt()
             val mandatory = buf.get().toInt()
-            check(axes in 1..3 && mandatory in 0..1)
-            val port = Port(axes, mandatory != 0, buf.float, buf.float, buf.float, buf.float)
+            check(axes in 1..3 && mandatory in 0..3)
+            val port = Port(
+                axes, mandatory and 1 != 0, buf.float, buf.float, buf.float, buf.float,
+                if (mandatory and 2 != 0) readRuns(buf) else null,
+            )
             check(port.top.isFinite() && port.right.isFinite() && port.bottom.isFinite() && port.left.isFinite())
             snapPorts[id] = port
         }
@@ -163,14 +209,19 @@ open class ScrollSnapHost : ScrollZoomHost() {
         val maximum = if (across) node.maxScrollX else node.maxScrollY
         var best = 0
         var distance = Float.POSITIVE_INFINITY
-        for ((id, area) in group) {
+        fun consider(id: Int, area: Area) {
             val stop = stop(area, across, length, at)
-            if (stop.isNaN() || abs(stop.coerceIn(0f, maximum) - at) > 0.5f) continue
+            if (stop.isNaN() || abs(stop.coerceIn(0f, maximum) - at) > 0.5f) return
             val delta = abs(stop - at)
             if (delta < distance || (delta == distance && id < best)) {
                 best = id
                 distance = delta
             }
+        }
+        if (!across && runs != null) {
+            for (run in runs) run.candidates(top, length, at, ::consider)
+        } else {
+            for ((id, area) in group) consider(id, area)
         }
         return best
     }
@@ -201,7 +252,11 @@ open class ScrollSnapHost : ScrollZoomHost() {
                 if (area == 0 || length <= 0f || port.axes and (if (across) 1 else 2) == 0) return at
                 val from = offset(node, across)
                 val maximum = if (across) node.maxScrollX else node.maxScrollY
-                val stop = snapAreas[id]?.get(area)?.let { port.stop(it, across, length, from) } ?: Float.NaN
+                val target = if (area < 0) {
+                    val index = -1 - area
+                    port.runs?.firstOrNull { index - it.first in 0 until it.count }?.row(index)
+                } else snapAreas[id]?.get(area)
+                val stop = target?.let { port.stop(it, across, length, from) } ?: Float.NaN
                 val shift = when {
                     !stop.isNaN() -> stop.coerceIn(0f, maximum) - from
                     port.mandatory -> nearestStop(node, across, from) - from
@@ -259,9 +314,9 @@ open class ScrollSnapHost : ScrollZoomHost() {
         var nearest = projected
         var nearestAlways = false
         var distance = Float.POSITIVE_INFINITY
-        for (area in group.values) {
+        fun consider(area: Area) {
             val target = port.stop(area, across, length, projected).coerceIn(0f, maximum)
-            if (target.isNaN()) continue
+            if (target.isNaN()) return
             val start = (if (across) area.x else area.y) - port.leading(across)
             val excess = (if (across) area.width else area.height) - length
             if (area.stop && sameDrag) {
@@ -288,6 +343,14 @@ open class ScrollSnapHost : ScrollZoomHost() {
             } else if (target == nearest && area.stop) {
                 nearestAlways = true
             }
+        }
+        if (!across && port.runs != null) {
+            for (run in port.runs) {
+                run.candidates(port.top, length, projected) { _, area -> consider(area) }
+                if (sameDrag) run.candidates(port.top, length, from) { _, area -> consider(area) }
+            }
+        } else {
+            for (area in group.values) consider(area)
         }
         // Count an always stop once, even when the native fling lands on it exactly.
         val snap = port.mandatory || distance <= length / 3

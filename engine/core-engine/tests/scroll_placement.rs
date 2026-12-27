@@ -1100,3 +1100,35 @@ mod shown;
 mod reveals;
 
 mod covered;
+
+#[test]
+fn virtual_snap() {
+    let src = source("scroll-snap-type=\"y mandatory\"", 200)
+        .replace("row testId", "row scroll-snap-align=\"start\" testId")
+        .replace("=40 testId", "=100 testId")
+        .replace("height=(i == 180 && count > 200 ? 60 : 40)", "height=100");
+    let eager = Lab::from_source(&src.replace("virtualized=true", ""), Some(0.));
+    let eager_rows = eager.snapshot.tables().sides.snapareas;
+    assert_eq!(eager_rows.len(), 200);
+    let runs = |lab: &Lab| {
+        lab.snapshot
+            .row::<exact_scene::SnapPort>(lab.list)
+            .unwrap()
+            .1
+            .clone()
+    };
+    assert!(runs(&eager).is_empty());
+    let mut lab = Lab::from_source(&src, Some(0.));
+    assert!(lab.snapshot.tables().sides.snapareas.len() < 20);
+    assert_eq!(runs(&lab), "1 0 0 0 200 100");
+    lab.engine.set_scroll_interactive(true);
+    lab.scroll(17200., 19800.);
+    lab.press("add");
+    assert_eq!(runs(&lab), "1 0 0 0 201 100");
+    let mixed = src.replace(
+        "height=100\n            text",
+        "height=(i == 1 ? 120 : 100)\n            text",
+    );
+    let lab = Lab::from_source(&mixed, Some(0.));
+    assert_eq!(runs(&lab), "1 0 0 0 1 100 1 120 198 100");
+}

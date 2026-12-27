@@ -155,6 +155,41 @@ internal fun testScrollSnap() {
     check(scene.snapTarget(rail, false, 100f) == 250f)
     area(4, 1, 150f)
     check(scene.snapTarget(rail, false, 260f) == 260f)
+
+    fun list(runs: String, stop: Int = 0) {
+        val bytes = "1 $stop 0 0 $runs".encodeToByteArray()
+        buf.clear()
+        buf.put(2).put(3)
+        repeat(4) { buf.putFloat(0f) }
+        buf.putInt(bytes.size).put(bytes)
+        buf.flip()
+        scene.readSnap(1, 32, buf)
+    }
+    rail.contentHeight = 20000f
+    area(1, 1, 100f)
+    fun fling(from: Float, projected: Float): Float {
+        rail.moveScroll(0f, from)
+        scene.beginSnap(rail, false, android.widget.OverScroller(null), 1f)
+        return scene.snapTarget(rail, false, projected, if (projected > from) 3000f else -3000f)
+    }
+    list("200 100")
+    check(fling(0f, 17240f) == 17200f)
+    check(fling(19880f, 2010f) == 2000f)
+    check(fling(0f, 20000f) == 19880f)
+    list("200 100", 1)
+    check(fling(0f, 17240f) == 100f)
+    check(fling(17200f, 2010f) == 17100f)
+    list("200 100")
+    check(fling(0f, 17240f) == 17200f)
+    scroller.startScroll(0, 0, 0, 17200)
+    scene.beginGlide(scroller, 1f)
+    scene.holdStops(scene.nodes, intArrayOf())
+    rail.contentHeight = 20120f
+    list("100 100 1 120 100 100")
+    scene.keepStops(scene.nodes, { false }, {})
+    check(scene.glideY == 20f)
+    scene.endGlide()
+    check(fling(0f, 17240f) == 17220f)
 }
 
 internal fun testSnapStays() {

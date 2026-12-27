@@ -7,15 +7,17 @@ func gestureScrollAxes(_: UIScrollView) -> Int { 1 }
 func reorderCredit(_: SessionView, _: UInt32) -> UIEdgeInsets { .zero }
 struct ExactSceneScrollExtent { var height: Float }
 struct ExactSceneScrollPlacement {}
+func sceneString(_ text: String, _: UInt32, _: UInt32) -> String { text }
 struct ExactSceneSnapPort {
+  var node: UInt32 = 1, row_runs_offset: UInt32 = 0, row_runs_count: UInt32 = 0
   var axes: UInt32 = 1, mandatory: UInt32 = 1
   var padding_left: Float = 0, padding_top: Float = 0, padding_bottom: Float = 0,
     padding_right: Float = 0
 }
 struct ExactSceneSnapArea {
-  var node: UInt32, owner: UInt32 = 1
+  var node: UInt32 = 0, owner: UInt32 = 1
   var stop_always: UInt32 = 1, x_align: UInt32 = 1, y_align: UInt32 = 0
-  var x: Float, y: Float = 1, width: Float = 118, height: Float = 78
+  var x: Float = 0, y: Float = 1, width: Float = 118, height: Float = 78
 }
 typealias SceneControlBase = UIControl
 typealias PlatformControl = SceneControl
@@ -154,6 +156,50 @@ struct StyleCornerClipMain {
     }
   }
 
+  static func virtualSnap() {
+    let port = ExactSceneSnapPort(axes: 2)
+    let visible = CGRect(x: 0, y: 0, width: 320, height: 200)
+    let range = CGRect(x: 0, y: 0, width: 0, height: 19800)
+    var list = SnapAreas()
+    for mixed in [false, true] {
+      for stop: UInt32 in [0, 1] {
+        var eager = SnapAreas()
+        var top: Float = 0
+        var rows: [ExactSceneSnapArea] = []
+        for i in 0..<200 {
+          let height: Float = mixed && i == 100 ? 120 : mixed && i == 101 ? 80 : 100
+          rows.append(
+            .init(
+              node: UInt32(i + 2), stop_always: stop, x_align: 0, y_align: 1, x: 0, y: top,
+              height: height))
+          top += height
+        }
+        eager.apply(Revision(snapareas: rows))
+        let runs = mixed ? "100 100 1 120 1 80 98 100" : "200 100"
+        list.apply(
+          Revision(
+            snapports: [port], utf8: "1 \(stop) 0 0 \(runs)", snapareas: Array(rows.prefix(6))))
+        for (from, to) in [(0, 17240), (19800, 2010), (0, 20000), (0, 10110), (17200, 10110)] {
+          func fling(_ areas: SnapAreas) -> CGFloat {
+            areas.target(
+              1, port, CGPoint(x: 0, y: to), range: range, visible: visible,
+              dragOrigin: CGPoint(x: 0, y: from), flick: CGPoint(x: 0, y: to > from ? 1 : -1)
+            ).y
+          }
+          check(fling(list) == fling(eager), "virtual list changed the stop")
+        }
+      }
+    }
+    list.list(1, "1 0 0 0 200 100")
+    let near = CGPoint(x: 0, y: 17200)
+    let held = list.resting(1, port, true, at: near, range: range, visible: visible)!
+    list.list(1, "1 0 0 0 100 100 1 120 100 100")
+    check(
+      list.offset(1, port, true, resting: held, near: near, range: range, visible: visible)
+        == 17220,
+      "measurement lost the landing row")
+  }
+
   static func borderedScroll() {
     let host = SessionView(frame: CGRect(x: 0, y: 0, width: 150, height: 120))
     let scene = host.snapshot!
@@ -269,6 +315,7 @@ struct StyleCornerClipMain {
   }
 
   static func main() {
+    virtualSnap()
     navigationList()
     borderedScroll()
     let host = SessionView(frame: CGRect(x: 0, y: 0, width: 300, height: 300))
@@ -466,6 +513,8 @@ struct ExactSceneScrollPolicy {}
 struct Revision {
   struct Header { var whole = 1 }
   var header = Header()
+  var snapports: [ExactSceneSnapPort] = []
+  var utf8 = ""
   var snapareas: [ExactSceneSnapArea] = []
   var nodes: [Change] = []
   var roles: [Change] = []
