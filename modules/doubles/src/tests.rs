@@ -378,6 +378,14 @@ fn door_trace_parity_matches_double_and_real_and_refuses_divergence() {
     ];
     assert!(compare_door_traces(&t_double, &t_real).is_ok());
 
+    let mut fixture = t_real.clone();
+    if let DoorTraceEvent::CallAdmitted { binding, .. } = &mut fixture[0] {
+        *binding = Binding::Fixture;
+    }
+    compare_door_traces(&t_double, &fixture).unwrap();
+    assert!(compare_door_traces(&t_double, &t_double).is_err());
+    assert!(compare_door_traces(&t_real, &fixture).is_err());
+
     let mut diverged = t_real;
     diverged.push(DoorTraceEvent::ViewCommandRecorded {
         command_seq: 1,
@@ -427,6 +435,11 @@ fn parity_distinguishes_which_of_two_identical_calls_an_event_belongs_to() {
     let actual = trace(Binding::Real, 90, 12, [12, 90, 12, 90]);
     let double = |calls| trace(Binding::Double, 1, 2, calls);
     compare_door_traces(&double([2, 1, 2, 1]), &actual).unwrap();
+    let mut mixed = actual.clone();
+    if let DoorTraceEvent::CallAdmitted { binding, .. } = &mut mixed[1] {
+        *binding = Binding::Double;
+    }
+    assert!(compare_door_traces(&double([2, 1, 2, 1]), &mixed).is_err());
     for (event, calls) in [
         ("callback", [1, 1, 2, 1]),
         ("stale callback", [2, 2, 2, 1]),
