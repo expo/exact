@@ -103,6 +103,8 @@ extension ExactMacAppDelegate {
     view.updateBounds(
       ExactSceneFormControl(node: 42, flags: 4, value: 0.3, min: 0, max: 1, step: 0.1))
     _ = cell.accessibilityPerformDecrement()
-    precondition(Float(stepper.doubleValue) == 0.2 && stepper.maxValue == 1)
+    guard stepper.doubleValue == 0.2 && stepper.maxValue == 1 else {
+      fatalError("expected 0.2 of 1 after reuse, got \(stepper.doubleValue) of \(stepper.maxValue)")
+    }
   }
 }
