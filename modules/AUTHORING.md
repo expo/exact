@@ -3119,14 +3119,16 @@ pans, `image` elements, UIKit glass or custom fonts. An older host pack can
 lack these features. The refusal then asks you to update the pack.
 Listing a module in `packages` alone does not link it.
 
-Run `exact build ios --plan --json` for a device or add `--sdk simulator`
-for the Simulator. If both `stampable` and `module_link` are false, check
-`native_reasons` for blockers. If `exact check ios` accepts the app, you can
-still build it on a Mac with Xcode and a CLI installed from a clone of Exact.
-In the app's folder, run `exact build ios --sdk simulator`, or
-`exact build ios --sdk device --unsigned` for a device. Leave out
-`--host-pack` and `--profile app-drop`. Exact then
-[links the whole app from source](https://exact.expo.dev/docs/platforms/ios#build-the-app).
+Run `exact build ios --sdk device --unsigned --plan --json` for a device or
+`exact build ios --sdk simulator --plan --json` for the Simulator. If both
+`stampable` and `module_link` are false, `native_reasons` lists what the
+prebuilt host lacks. Run `exact check ios` to check the app itself.
+
+If the app passes that check but neither prebuilt host can run it, use a CLI
+built from an Exact checkout on a Mac with Xcode. Repeat the build command
+without `--plan --json` to
+[link the whole app from source](https://exact.expo.dev/docs/platforms/ios#build-the-app).
+Leave out `--host-pack` and `--profile app-drop`. Sign the device app separately.
 
 With a source toolchain, set `ANDROID_HOME` to the installed Android SDK
 and select JDK 17. Run `exact build android --release --out dist`.

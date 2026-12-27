@@ -83,11 +83,11 @@ Exact looks for the constant named `exactModule`. That one class receives every 
 
 ## Build it
 
-Use a CLI built from an Exact checkout on a Mac with Xcode. There, `exact dev ios` [links the whole app](platforms/ios.md#link-the-whole-app-from-a-checkout) with your hatch, and so does `exact build ios --sdk simulator`. For a device, run `exact build ios --sdk device --unsigned` and sign the app separately. Always write `--sdk`: without it, `exact build ios` does not link your hatch.
+Use a CLI built from an Exact checkout on a Mac with Xcode. There, `exact dev ios` [links the whole app](platforms/ios.md#link-the-whole-app-from-a-checkout) with your hatch, and so does `exact build ios --sdk simulator`. For a device, run `exact build ios --sdk device --unsigned` and sign the app separately. Include `--sdk` in both build commands so Exact links the hatch.
 
-An installed toolchain, `--host-pack` and `--profile app-drop` use a prebuilt host, which cannot hold your Swift. With an installed toolchain or `--host-pack`, both `exact build ios` commands stop with `build.stamp-refused` as soon as `app.json` has `hatches` or a non-empty `data` list, and so does `--sdk device --unsigned --profile app-drop`. The `exact dev ios` of an installed toolchain stops with `dev.refused`.
+An installed toolchain uses a prebuilt host, as do builds with `--host-pack` and device builds with `--profile app-drop`. These hosts cannot load your Swift. The build stops with `build.stamp-refused` if `app.json` declares `hatches` or a non-empty `data` list. With an installed toolchain, `exact dev ios` stops with `dev.refused`.
 
-To build the app yourself from the root of the clone instead, run:
+You can also build the Simulator app from the root of the clone.
 
 ```sh
 cargo run --locked -p exact-apple-tool -- build simulator --app ../my-app/app.contract core

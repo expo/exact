@@ -40,10 +40,10 @@ The prebuilt development host cannot do everything a built app can. For most of 
 
 - An HTTP data source or `app.ts` in an app that draws a canvas. An app linked whole runs the `app.ts`, but no iOS build sends requests from such an app yet.
 - Swift files outside a declared module.
-- A [`gesture`](../motion.md#gestures), a drag handle or a reorder list in an app without its own Swift or Rust module.
-- [Declared sounds](../contract-grammar.md#theme-font-sound-and-other-resources) in an app with its own Swift or Rust module.
+- A [`gesture`](../motion.md#gestures), a drag handle or a reorder list in an app that uses no Swift or Rust provider.
+- [Declared sounds](../contract-grammar.md#theme-font-sound-and-other-resources) in an app that uses a Swift or Rust provider, including one from a standard package.
 - `scheduleLocal` with [`tapUrl`](../../../@main/modules/PACKAGES.md#exactnotifications), which opens a page of the app from a reminder.
-- `keychainGroups`, `appGroups`, `mailClient` or `associatedDomains` under `host.ios` in an app without its own Swift or Rust module. The error names the build to run instead.
+- `keychainGroups`, `appGroups`, `mailClient` or `associatedDomains` under `host.ios` in an app that uses no Swift or Rust provider. The error names the build to run instead.
 - An `app.ts` that imports [`exact:secrets`](../typescript.md#keep-a-secret).
 - `wakelock`, `scroll-start="end"` on a virtualized list, collections, declared game worlds or `surfaces`.
 - An [`iframe`](../contract-grammar.md#open-a-document-where-the-person-left-it) with a document of the app. `exact check ios` refuses it in an app that uses a collection, draws a canvas or declares a game world.
@@ -190,8 +190,8 @@ The privacy manifest, `PrivacyInfo.xcprivacy`, lists the data an app collects an
 
 | Build | Privacy manifest |
 | --- | --- |
-| `exact build ios` | Written for you. It declares no tracking and no collected data. An app with `persist` state or `setLocale` also declares the file timestamp API, with reason `C617.1`. |
-| `exact-apple-tool` from a clone | None |
+| `exact build ios` with a prebuilt host or the module SDK | Written for you. It declares no tracking and no collected data. An app with `persist` state or `setLocale` also declares the file timestamp API, with reason `C617.1`. |
+| A whole app linked from source by `exact build ios` or `exact-apple-tool` | None |
 | [An App Store package](../../../@main/toolchain/guides/store.md#prepare-on-a-mac) | With `mobile_worker.py ios`, supply the file with `--privacy`. With `ios-archive`, include it in the signed archive. |
 
 The build ignores a `PrivacyInfo.xcprivacy` beside `app.json`, and `app.json` has no key for it. For the App Store, write the file yourself: list what your app and its Swift packages collect, because the build does not read their manifests.
@@ -200,7 +200,9 @@ The sentence iOS shows when an app asks for the camera or another protected feat
 
 ## Build the app
 
-`exact build ios` stamps the app onto a prebuilt iOS host. When you install Exact from a clone, build that host from the clone and pass it with `--host-pack`. The host matches the clone's commit, so build it again after you update the clone. Run this command in the clone to put the Simulator host beside your app's directory.
+Run `exact build ios --sdk simulator --plan --json` to see how Exact can build the app. If `stampable` is true, `exact build ios` can stamp the app onto a prebuilt iOS host. If `module_link` is true, Exact can link it with the module SDK. If both are false, `native_reasons` lists what the host lacks. A plan with `state` set to `"prepared"` calls for a build from source and omits `module_link`.
+
+To stamp an app with Exact from a clone, build the host from the clone and pass it with `--host-pack`. The host matches the clone's commit, so build it again after you update the clone. Run this command in the clone to put the Simulator host beside your app's directory.
 
 ```sh
 cargo run --locked --release -p exact-apple-tool -- pack-dev-sim ../ios-host-simulator
@@ -249,7 +251,9 @@ An app needs no host pack, and a development build refuses one, when its `app.js
 - [`frame_health`](../../../@main/contract/reference/APP-JSON.md#count-late-ui-updates-on-ios) with `mode` set to `"core"`.
 - The [`app.launch`](../../../@main/modules/AUTHORING.md#run-a-module-at-launch-on-ios) grant.
 
-On a Mac with Xcode and [Exact from a clone](../start.md#install-exact), `exact build ios` links such an app from source for `--sdk simulator`, its default, or `--sdk device --unsigned`. An app whose `app.ts` imports [`exact:secrets`](../typescript.md#keep-a-secret) is built the same way, and the build gives it its private Keychain group. An app with another feature that the prebuilt host and the module SDK both lack, such as `audio`, also links from source, unless you pass `--host-pack` or `--profile app-drop`. For that app, always write `--sdk simulator` or `--sdk device --unsigned`. Without `--sdk`, the build targets a device: it stops with `build.signing-unavailable`, and `--unsigned` alone stops with `build.stamp-refused`.
+On a Mac with Xcode and [Exact from a clone](../start.md#install-exact), `exact build ios` links apps with the settings above from source. For these apps the default is `--sdk simulator`. For a device, use `--sdk device --unsigned` and sign the app separately. An app whose `app.ts` imports [`exact:secrets`](../typescript.md#keep-a-secret) builds the same way and gets its private Keychain group.
+
+For other apps, the default is a device. If the prebuilt host and the module SDK both lack a feature the app uses, such as `audio` or [declared sounds](../contract-grammar.md#theme-font-sound-and-other-resources), the checkout can still link the app from source. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned`. Leave out `--host-pack` and `--profile app-drop`. When sounds are the only reason to link from source, `exact build ios` stops with `build.signing-unavailable` and `exact build ios --unsigned` stops with `build.stamp-refused`.
 
 With a host pack or `--profile app-drop`, `audio`, an `app.ts` without the module SDK, Swift files outside a module, collections, canvas worlds, `surfaces`, `wakelock` or `delivery.json` can still require a native build. `exact check ios` accepts what an app linked whole can do. To learn early what a host pack cannot hold, name the pack: `exact check ios --host-pack ../ios-host-device`. When stamping is refused, `exact build ios` stops with `build.stamp-refused`, names the blockers and gives the command that links the app whole from the clone. For a device that command is [`mobile_worker.py ios-payload`](../../../@main/toolchain/guides/store.md#prepare-on-a-mac), which writes an unsigned `.ipa` for a signer such as AppDrop. For an app with its own module, `exact check ios` warns when `exact dev ios` cannot run it, names the reasons and gives the command that [links the whole app](#link-the-whole-app-from-a-checkout).
 

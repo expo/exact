@@ -1325,15 +1325,16 @@ test "A refusal":
 Add `"packages": ["@exact/maps"]` to `app.json`. On iOS and macOS,
 `map` displays a MapKit view. It needs no API key or location permission.
 On a Mac with Xcode, run `exact dev ios` to try the map in the iOS
-simulator. Exact links the app again on every save. The app can also use
-HTTP data sources, `app.ts` and associated domains.
+Simulator. Changing a label in Contract reuses the linked executable.
+The app can also use HTTP data sources, `app.ts` and associated domains.
 
 For `share_target` or background audio, use a CLI installed from an Exact
 checkout. `exact dev ios` then
 [links the whole app](../docs/site/pages/platforms/ios.md#link-the-whole-app-from-a-checkout).
-With `dataActor` or `frame_health` in `"core"` mode, `exact dev ios` stops with
-`dev.refused`. From the same CLI, run `exact build ios --sdk simulator` without
-`--host-pack` to [build the app from source](../docs/site/pages/platforms/ios.md#build-the-app).
+If the app uses `dataActor` or sets `frame_health.mode` to `"core"`,
+`exact dev ios` stops with `dev.refused` in the checkout. Run
+`exact build ios --sdk simulator` without `--host-pack` to
+[build the app from source](../docs/site/pages/platforms/ios.md#build-the-app).
 The [simulator build plan](AUTHORING.md#build-for-a-phone) lists other features
 that the module SDK cannot link.
 
