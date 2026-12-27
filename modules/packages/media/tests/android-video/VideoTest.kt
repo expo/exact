@@ -2,6 +2,7 @@ package exact.modules.exact_media
 
 import android.app.Activity
 import android.hardware.camera2.CameraManager
+import android.media.MediaCodecList
 import android.media.MediaRecorder
 import android.util.Range
 import android.util.Size
@@ -25,14 +26,16 @@ private fun <T> same(found: T, expected: T, what: String) = check(found == expec
 
 private fun choices() {
     val offered = listOf(Range(15, 30), Range(30, 30), Range(24, 24), Range(7, 60), Range(60, 60))
+    val sizes = listOf(Size(1920, 1080), Size(1280, 960), Size(1280, 720), Size(640, 480), Size(176, 144))
+    fun nearest(ranges: List<Range<Int>>, rate: Double, size: Size = Size(640, 480)) =
+        nearest(ranges, sizes, MovieWish(false, size, rate, 1)) { _, _ -> true }
     for ((asked, range) in listOf(
         60.0 to Range(60, 60), 30.0 to Range(30, 30), 29.97 to Range(30, 30), 25.0 to Range(24, 24),
         240.0 to Range(60, 60), 0.0 to Range(24, 24),
-    )) same(nearestRange(offered, asked), range, "the range for $asked")
-    same(nearestRange(offered.dropLast(1), 60.0), Range(7, 60), "the range that only ends at the rate")
-    same(nearestRange(offered.take(2), 60.0), Range(30, 30), "the range of a slower camera")
+    )) same(nearest(offered, asked)?.first, range, "the range for $asked")
+    same(nearest(offered.dropLast(1), 60.0)?.first, Range(7, 60), "the range that only ends at the rate")
+    same(nearest(offered.take(2), 60.0)?.first, Range(30, 30), "the range of a slower camera")
 
-    val sizes = listOf(Size(1920, 1080), Size(1280, 960), Size(1280, 720), Size(640, 480), Size(176, 144))
     for ((asked, size) in listOf(
         pictureSize(null, null) to Size(640, 480),
         pictureSize(1280, 720) to Size(1280, 720),
@@ -40,7 +43,7 @@ private fun choices() {
         pictureSize(1300, 700) to Size(1280, 720),
         pictureSize(null, 480) to Size(640, 480),
         pictureSize(Long.MAX_VALUE, 1) to Size(1920, 1080),
-    )) same(nearestSize(sizes, asked), size, "the size for $asked")
+    )) same(nearest(offered, 30.0, asked)?.second, size, "the size for $asked")
 }
 
 private class Clip(val width: Long?, val height: Long?, val rate: Double?, val bytes: Long?, val path: String?, val lasts: Long)
@@ -110,6 +113,43 @@ private class App {
     }
 }
 
+private fun slowEncoder() {
+    val app = App()
+    MediaCodecList.fastest = 30
+    app.start("environment", 1280.0, 720.0, 60.0)()!!.getOrThrow()
+    same(app.recorder.size to app.recorder.rate, (1280 to 720) to 30, "the recorder with a slow encoder")
+    same(app.camera.rate, Range(30, 30), "the camera with a slow encoder")
+    app.stop().getOrThrow()
+    MediaCodecList.fastest = 0
+    val why = app.start()()?.exceptionOrNull()?.message.orEmpty()
+    check("no encoder" in why) { "the reason without an encoder: $why" }
+    MediaCodecList.fastest = 60
+}
+
+private fun brokenRecorder() {
+    val app = App()
+    app.start()()!!.getOrThrow()
+    app.recorder.fail()
+    same(app.recorder.surface.events, listOf("pictures", "camera closed", "recorder released"), "the end after an error")
+    val why = app.stop().exceptionOrNull()?.message.orEmpty()
+    check("recorder error 1" in why && app.files == 0) { "the answer after an error: $why" }
+    app.start()()!!.getOrThrow()
+    app.stop().getOrThrow()
+}
+
+private fun distanceSensor() {
+    val app = App()
+    val cameras = CameraManager.cameras
+    CameraManager.cameras = mapOf("9" to CameraManager.depth) + cameras
+    app.start("environment")()!!.getOrThrow()
+    same(app.camera.id, "0", "the camera beside a distance sensor")
+    app.stop().getOrThrow()
+    CameraManager.cameras = mapOf("9" to CameraManager.depth)
+    val why = app.start("environment")()?.exceptionOrNull()?.message.orEmpty()
+    check("lists no size" in why) { "the reason without sizes: $why" }
+    CameraManager.cameras = cameras
+}
+
 /** Waits for the sound recorder, which has a worker of its own. */
 private fun settled(reply: () -> Result<ByteArray>?) {
     val deadline = System.nanoTime() + 20_000_000_000
@@ -167,8 +207,12 @@ fun main() {
     same(app.camera.id to app.camera.rate, "1" to Range(30, 30), "the camera without options")
     same(listOf(app.recorder.turn, app.recorder.longest), listOf(0, 600_000), "the turn and the longest length")
     app.stop().getOrThrow().let { same(it.width to it.height, 640L to 480L, "the wide clip") }
+    same(
+        app.recorder.surface.events, listOf("pictures", "camera closed", "recorder stopped", "recorder released"),
+        "the order of the end",
+    )
     app.start("environment", 1920.0, 1080.0, 60.0)()!!.getOrThrow()
-    same(app.recorder.size, 1280 to 720, "the largest size that the encoder takes at the rate")
+    same(app.recorder.size to app.recorder.rate, (1920 to 1080) to 30, "the nearest pair that the encoder takes")
 
     app.camera.callback.onDisconnected(app.camera)
     app.keeps("a lost camera")
@@ -188,6 +232,9 @@ fun main() {
     app.start()()!!.getOrThrow()
     app.stop().getOrThrow().let { same(it.rate to it.bytes, null to 4096L, "the clip with one picture") }
 
+    slowEncoder()
+    brokenRecorder()
+    distanceSensor()
     oneMicrophone()
 
     val before = app.files

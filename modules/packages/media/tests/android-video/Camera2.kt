@@ -11,6 +11,8 @@ import java.util.concurrent.Executor
 object CameraMetadata {
     const val LENS_FACING_FRONT = 0
     const val LENS_FACING_BACK = 1
+    const val REQUEST_AVAILABLE_CAPABILITIES_BACKWARD_COMPATIBLE = 0
+    const val REQUEST_AVAILABLE_CAPABILITIES_DEPTH_OUTPUT = 8
 }
 
 class CameraCharacteristics(private val values: Map<Key<*>, Any>) {
@@ -19,6 +21,7 @@ class CameraCharacteristics(private val values: Map<Key<*>, Any>) {
     companion object {
         val LENS_FACING = Key<Int>()
         val SENSOR_ORIENTATION = Key<Int>()
+        val REQUEST_AVAILABLE_CAPABILITIES = Key<IntArray>()
         val CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES = Key<Array<Range<Int>>>()
         val SCALER_STREAM_CONFIGURATION_MAP = Key<StreamConfigurationMap>()
     }
@@ -31,10 +34,22 @@ object CameraManager {
     private val sizes = StreamConfigurationMap(arrayOf(Size(4000, 3000), Size(1920, 1080), Size(1280, 720), Size(640, 480)))
     private fun camera(facing: Int, turned: Int, vararg ranges: Range<Int>) = CameraCharacteristics(
         mapOf(
+            CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES to
+                intArrayOf(CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_BACKWARD_COMPATIBLE),
             CameraCharacteristics.LENS_FACING to facing,
             CameraCharacteristics.SENSOR_ORIENTATION to turned,
             CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES to ranges,
             CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP to sizes,
+        ),
+    )
+    /** A sensor for distances, which has no picture for a recorder. */
+    val depth = CameraCharacteristics(
+        mapOf(
+            CameraCharacteristics.LENS_FACING to CameraMetadata.LENS_FACING_BACK,
+            CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES to
+                intArrayOf(CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_DEPTH_OUTPUT),
+            CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES to arrayOf(Range(30, 30)),
+            CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP to StreamConfigurationMap(null),
         ),
     )
     var cameras = mapOf(
@@ -65,6 +80,7 @@ class CameraDevice(val id: String, val callback: StateCallback) {
 
     var closed = false
     var rate: Range<Int>? = null
+    var target: Surface? = null
 
     fun createCaptureRequest(template: Int) = CaptureRequest.Builder()
     fun createCaptureSession(session: SessionConfiguration) {
@@ -72,7 +88,10 @@ class CameraDevice(val id: String, val callback: StateCallback) {
         rate = session.sessionParameters?.rate
         session.executor.execute { session.callback.onConfigured(CameraCaptureSession(this)) }
     }
-    fun close() { closed = true }
+    fun close() {
+        closed = true
+        target?.events?.add("camera closed")
+    }
 }
 
 class CameraCaptureSession(private val device: CameraDevice) {
@@ -81,17 +100,22 @@ class CameraCaptureSession(private val device: CameraDevice) {
         abstract fun onConfigureFailed(failed: CameraCaptureSession)
     }
 
-    fun setRepeatingRequest(request: CaptureRequest, callback: Any?, handler: Handler) = check(request.rate == device.rate)
+    fun setRepeatingRequest(request: CaptureRequest, callback: Any?, handler: Handler) {
+        check(request.rate == device.rate)
+        device.target = request.target
+        request.target?.events?.add("pictures")
+    }
 }
 
-class CaptureRequest(val rate: Range<Int>?) {
+class CaptureRequest(val rate: Range<Int>?, val target: Surface?) {
     class Key<T>
     companion object { val CONTROL_AE_TARGET_FPS_RANGE = Key<Range<Int>>() }
 
     class Builder {
         private var rate: Range<Int>? = null
-        fun addTarget(surface: Surface) {}
+        private var target: Surface? = null
+        fun addTarget(surface: Surface) { target = surface }
         fun set(key: Key<Range<Int>>, value: Range<Int>) { rate = value }
-        fun build() = CaptureRequest(rate)
+        fun build() = CaptureRequest(rate, target)
     }
 }

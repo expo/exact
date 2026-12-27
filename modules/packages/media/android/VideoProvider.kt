@@ -26,7 +26,7 @@ internal class VideoProvider : AutoCloseable {
     @Volatile private var current: MovieTake? = null
 
     /** Whether a movie is being recorded, or waits for [stopVideoRecording]. */
-    val busy get() = current?.lost == false
+    val busy get() = current.let { it != null && it.failure == null }
     private val clips = ArrayList<File>()
 
     private suspend fun <T> onThread(block: () -> T): T =
@@ -69,7 +69,7 @@ internal class VideoProvider : AutoCloseable {
         val take = checkNotNull(current) { NOT_RECORDING }
         current = null
         take.end()
-        check(!take.lost) { NOT_RECORDING }
+        take.failure?.let { throw it }
         clips.add(take.file)
         describe(take.file)
     }

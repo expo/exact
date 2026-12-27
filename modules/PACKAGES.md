@@ -1459,8 +1459,8 @@ rate](#record-video-on-android).
 `RecordingOutput` is `{ durationMs: number, fragmentedMp4: bool, path: string?,
 width: number?, height: number?, frameRate: number?, size: number? }`. A video
 recorded on Android fills the last four. They are `none` on iOS and for sound.
-On iOS and the web, match `result.path` and pass the string in `some(path)` to a
-`local/` provider. Each finished clip has its own `app:/tmp/` file.
+On iOS and the web, and for a video on Android, match `result.path` and pass the
+string in `some(path)` to a `local/` provider. Each finished clip has its own `app:/tmp/` file.
 Cancelling before the microphone opens yields no file.
 
 Declare `requires fs.read` in the provider's `module.contract` and add
@@ -1530,7 +1530,8 @@ component App:
 | `maxDuration` | 600000 | Milliseconds until the recording ends by itself, at most ten minutes. |
 
 A device without the camera, the size or the rate uses the nearest that it
-has. The camera gets the steadiest range that ends at the rate, but it can
+has. Size and rate count together: a phone that cannot record 1920 × 1080 at 60
+can give that size at 30. The camera gets the steadiest range that ends at the rate, but it can
 still drop pictures. The result says what the file holds: `width` and
 `height` of the upright picture, the measured `frameRate`, and `size` in
 bytes. A clip that ends after its first picture has no `frameRate`. The file
@@ -1540,7 +1541,8 @@ app was turned at the start.
 After `maxDuration` the recording ends, and `stopVideoRecording()` returns the
 finished file. The same holds when the app leaves the screen, a call takes
 the microphone or another app takes the camera. What was recorded until then
-is kept.
+is kept. If the system's recorder itself fails, there is no file and
+`stopVideoRecording()` fails.
 
 A refused permission fails the start with `PermissionDenied`. The start has no
 result to read, so a page learns of it at the end: if nothing was recorded,

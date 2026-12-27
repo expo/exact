@@ -44,13 +44,23 @@ internal fun pictureSize(width: Long?, height: Long?): Size {
 /** The fitness distance of the web's constraints: https://www.w3.org/TR/mediacapture-streams/#dfn-fitness-distance */
 private fun distance(offered: Int, asked: Double) = abs(offered - asked) / max(offered.toDouble(), asked)
 
-internal fun nearestSize(sizes: List<Size>, asked: Size): Size? = sizes.minByOrNull {
-    distance(it.width, asked.width.toDouble()) + distance(it.height, asked.height.toDouble())
-}
-
-/** A range that starts low lets the camera slow down in the dark, so the highest start wins. */
-internal fun nearestRange(ranges: List<Range<Int>>, asked: Double): Range<Int>? =
-    ranges.minWithOrNull(compareBy({ distance(it.upper, max(asked, 1.0)) }, { -it.lower }))
+/**
+ * The rate and the size that are nearest to [wish] together, among those that [encodes] takes.
+ * A range that starts low lets the camera slow down in the dark, so the highest start wins.
+ */
+internal fun nearest(
+    ranges: List<Range<Int>>, sizes: List<Size>, wish: MovieWish, encodes: (Size, Int) -> Boolean,
+): Pair<Range<Int>, Size>? = ranges.flatMap { range -> sizes.map { range to it } }
+    .sortedWith(
+        compareBy(
+            { (range, size) ->
+                distance(range.upper, max(wish.frameRate, 1.0)) +
+                    distance(size.width, wish.size.width.toDouble()) + distance(size.height, wish.size.height.toDouble())
+            },
+            { (range, _) -> -range.lower },
+        ),
+    )
+    .firstOrNull { (range, size) -> encodes(size, range.upper) }
 
 /** How far a picture of the sensor is turned from upright while the display is turned by [display] degrees. */
 internal fun turnOf(sensor: Int, display: Int, front: Boolean) =
@@ -72,8 +82,8 @@ internal class MovieTake(
     private var recording = false
     private var ended = false
 
-    /** Whether the take ended without a file. */
-    @Volatile var lost = false
+    /** Why the take ended without a file. */
+    @Volatile var failure: Throwable? = null
         private set
 
     /** Returns when the recorder runs. */
@@ -105,14 +115,12 @@ internal class MovieTake(
         if (ended) return
         ended = true
         activity.unregisterActivityLifecycleCallbacks(this)
-        // Without a picture `stop` throws, and the file is not a movie.
-        val kept = recording && runCatching { recorder?.stop() }.isSuccess
+        // The camera must not send pictures to a recorder that stops.
         camera?.close()
+        // Without a picture `stop` throws, and the file is not a movie.
+        failure = if (recording) runCatching { recorder?.stop() }.exceptionOrNull() else error
         recorder?.release()
-        if (!kept) {
-            file.delete()
-            lost = true
-        }
+        if (failure != null) file.delete()
         opening?.resumeWith(Result.failure(error))
         opening = null
     }
@@ -123,14 +131,19 @@ internal class MovieTake(
         check(!context.stopped) { "Unavailable: the app is in the background" }
         val manager = activity.getSystemService(CameraManager::class.java)
         val lens = if (wish.back) CameraMetadata.LENS_FACING_BACK else CameraMetadata.LENS_FACING_FRONT
-        val id = checkNotNull(
-            manager.cameraIdList.minByOrNull { manager.getCameraCharacteristics(it)[CameraCharacteristics.LENS_FACING] != lens },
+        // A camera that is not backward compatible, such as a depth sensor, need not give a recorder any picture.
+        val (id, traits) = checkNotNull(
+            manager.cameraIdList.map { it to manager.getCameraCharacteristics(it) }.minWithOrNull(
+                compareBy(
+                    { (_, traits) -> traits[CameraCharacteristics.LENS_FACING] != lens },
+                    { (_, traits) ->
+                        traits[CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES]
+                            ?.contains(CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_BACKWARD_COMPATIBLE) != true
+                    },
+                ),
+            ),
         ) { "Unavailable: this device has no camera" }
-        val traits = manager.getCameraCharacteristics(id)
-        val range = checkNotNull(
-            nearestRange(traits[CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES].orEmpty().toList(), wish.frameRate),
-        )
-        prepare(traits, range)
+        val range = prepare(traits)
         manager.openCamera(id, answers, object : CameraDevice.StateCallback() {
             override fun onOpened(device: CameraDevice) {
                 if (ended) return device.close()
@@ -147,17 +160,20 @@ internal class MovieTake(
         if (ended) device.close() else end(IllegalStateException(why))
     }
 
-    private fun prepare(traits: CameraCharacteristics, range: Range<Int>) {
-        val rate = range.upper
-        // A camera also lists sizes for photos, which no encoder takes.
+    /** Returns the range of rates for the camera. */
+    private fun prepare(traits: CameraCharacteristics): Range<Int> {
+        val sizes: Array<Size>? = traits[CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP]
+            ?.getOutputSizes(MediaRecorder::class.java)
+        check(!sizes.isNullOrEmpty()) { "Unavailable: the camera lists no size for a recording" }
+        val ranges = traits[CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES].orEmpty()
         val encoders = MediaCodecList(MediaCodecList.REGULAR_CODECS)
-        val sizes = checkNotNull(traits[CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP])
-            .getOutputSizes(MediaRecorder::class.java).filter {
-                val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, it.width, it.height)
-                format.setInteger(MediaFormat.KEY_FRAME_RATE, rate)
-                encoders.findEncoderForFormat(format) != null
-            }
-        val size = checkNotNull(nearestSize(sizes, wish.size)) { "Unavailable: no encoder takes the camera's pictures" }
+        // A camera also lists sizes for photos and rates for small pictures, which no encoder takes together.
+        val (range, size) = checkNotNull(nearest(ranges.toList(), sizes.toList(), wish) { size, rate ->
+            val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, size.width, size.height)
+            format.setInteger(MediaFormat.KEY_FRAME_RATE, rate)
+            encoders.findEncoderForFormat(format) != null
+        }) { "Unavailable: no encoder takes the camera's pictures" }
+        val rate = range.upper
         val front = traits[CameraCharacteristics.LENS_FACING] == CameraMetadata.LENS_FACING_FRONT
         @Suppress("DEPRECATION")
         val display = activity.windowManager.defaultDisplay.rotation * 90
@@ -182,9 +198,14 @@ internal class MovieTake(
             if (what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED ||
                 what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_FILESIZE_REACHED) end()
         }
-        recorder.setOnErrorListener { _, _, _ -> end() }
+        recorder.setOnErrorListener { _, what, _ ->
+            // `stop` is not allowed after an error, so the file is not a movie.
+            recording = false
+            end(IllegalStateException("Unavailable: recorder error $what"))
+        }
         recorder.registerAudioRecordingCallback(answers, Listener())
         recorder.prepare()
+        return range
     }
 
     /**

@@ -32,11 +32,15 @@ class MediaFormat(private val values: MutableMap<String, Any>) {
 }
 
 class MediaCodecList(kind: Int) {
-    companion object { const val REGULAR_CODECS = 0 }
+    companion object {
+        const val REGULAR_CODECS = 0
+        /** The highest rate that the encoder takes at any size. */
+        var fastest = 60
+    }
 
     /** The encoder takes 1920 × 1080 at 30 frames a second and 1280 × 720 at 60. */
     fun findEncoderForFormat(format: MediaFormat) = "encoder".takeIf {
-        format.getInteger("width").toLong() * format.getInteger("height") * format.getInteger(MediaFormat.KEY_FRAME_RATE) <= 1920L * 1080 * 30
+        format.getInteger(MediaFormat.KEY_FRAME_RATE) <= fastest && format.getInteger("width").toLong() * format.getInteger("height") * format.getInteger(MediaFormat.KEY_FRAME_RATE) <= 1920L * 1080 * 30
     }
 }
 
@@ -65,6 +69,7 @@ class MediaRecorder(context: Context? = null) {
     var state = "new"
     private var path = ""
     private lateinit var info: (MediaRecorder, Int, Int) -> Unit
+    private lateinit var failed: (MediaRecorder, Int, Int) -> Unit
     private lateinit var sound: AudioManager.AudioRecordingCallback
 
     fun setAudioSource(value: Int) {}
@@ -82,12 +87,13 @@ class MediaRecorder(context: Context? = null) {
     fun setMaxFileSize(value: Long) {}
     fun setOutputFile(value: String) { path = value }
     fun setOnInfoListener(listener: (MediaRecorder, Int, Int) -> Unit) { info = listener }
-    fun setOnErrorListener(listener: (MediaRecorder, Int, Int) -> Unit) {}
+    fun setOnErrorListener(listener: (MediaRecorder, Int, Int) -> Unit) { failed = listener }
     fun registerAudioRecordingCallback(executor: Executor, callback: AudioManager.AudioRecordingCallback) { sound = callback }
 
     fun prepare() { File(path).writeBytes(ByteArray(1)) }
     fun start() { state = "recording" }
     fun stop() {
+        surface.events.add("recorder stopped")
         check(state == "recording")
         state = "stopped"
         if (pictures == 0) throw RuntimeException("stop failed")
@@ -97,9 +103,14 @@ class MediaRecorder(context: Context? = null) {
     fun release() {
         check(state != "recording")
         state = "released"
+        surface.events.add("recorder released")
     }
 
     fun inform(what: Int) = info(this, what, 0)
+    fun fail() {
+        state = "error"
+        failed(this, 1, -1)
+    }
     fun hear(silenced: Boolean) = sound.onRecordingConfigChanged(listOf(AudioRecordingConfiguration(silenced)))
 }
 
