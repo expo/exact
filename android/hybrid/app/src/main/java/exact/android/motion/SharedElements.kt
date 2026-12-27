@@ -73,6 +73,13 @@ internal class SharedElements {
     /** The elements of that page, each with the one of the same name on the page beneath. */
     private var pairs = emptyMap<Int, Int>()
 
+    /** The displayed start of each flight a swipe took over, and where a return began. */
+    private var interrupted = emptyMap<Int, Look>()
+    private var returningFrom = 0f
+
+    /** Which named elements the recording of a closing page left out. */
+    private var omitted = emptyMap<Int, Boolean>()
+
     /** How far each of them is on its way to the other, from 0 to 1. */
     private var part = 0f
 
@@ -132,6 +139,10 @@ internal class SharedElements {
         }
         prune(scene)
         for ((id, from) in starts) fly(scene, checkNotNull(scene.nodeById(id)), from)
+        // A change can give a card its name as the page closes. A recording with the wrong
+        // elements would show two copies of a picture, or leave a hole in the page.
+        if (omitted.any { (id, skipped) -> skipped != (id in left) }) view?.predictiveBack?.forgetLeavingPage()
+        omitted = emptyMap()
         if (starts.isNotEmpty()) hide(scene, covered(scene, hidden + left))
         leaving.clear()
         pictures.keys.retainAll(names.values.toSet())
@@ -174,9 +185,17 @@ internal class SharedElements {
             val started = above != page
             page = above
             pairs = if (above == 0) emptyMap() else between(scene, above, pb.incomingNodeIds)
-            if (above != 0 && started) land(scene, pairs.keys)
+            if (started) {
+                interrupted = if (!flying || pairs.isEmpty()) emptyMap() else pairs.keys.filter { it in flights }
+                    .associateWith { onPage(scene, checkNotNull(scene.nodeById(it))) }
+                returningFrom = 0f
+                if (above != 0) land(scene, above)
+            }
             hide(scene, if (above != 0) pairs.keys + pairs.values else if (flying) covered(scene, hidden) else emptySet())
             if (pairs.isNotEmpty() && layer == null) layer = raise(scene, canvas)
+        }
+        if (interrupted.isNotEmpty() && returningFrom == 0f && pb.phase == ExactPredictiveBack.Phase.SETTLING_CANCEL) {
+            returningFrom = part
         }
         prune(scene)
         // A field is a view of its own and would stay when its page fades.
@@ -186,10 +205,15 @@ internal class SharedElements {
     /** Take a picture of the page `above` without the elements that will fly from it to the page `beneath`. */
     fun without(scene: SceneState, above: Int, beneath: Int, picture: () -> Unit) {
         val fly = between(scene, above, intArrayOf(beneath)).keys
-        land(scene, fly)
         val before = hidden
         hide(scene, before + fly)
         try {
+            omitted = buildMap {
+                for (id in names.keys) {
+                    val node = scene.nodeById(id) ?: continue
+                    if (scene.shows(node, above)) put(id, hides(node))
+                }
+            }
             picture()
         } finally {
             hide(scene, before)
@@ -234,14 +258,13 @@ internal class SharedElements {
         scene.layoutMotion.fly(node, flight.x, flight.y, start.width, start.height, EASE)
     }
 
-    /** End every flight at once, except those of `others`. */
-    fun land(scene: SceneState, others: Set<Int> = emptySet()) {
+    /** End the flights on the moving page. A header or a rail can still be moving on its own. */
+    fun land(scene: SceneState, above: Int = 0) {
         flights.keys.retainAll { id ->
-            if (id !in others) {
-                scene.layoutMotion.land(id)
-                scene.markEnclosingRowDirty(id)
-            }
-            id in others
+            if (above != 0 && !ExactPredictiveBack.isDescendantOrSelf(scene, id, above)) return@retainAll true
+            scene.layoutMotion.land(id)
+            scene.markEnclosingRowDirty(id)
+            false
         }
     }
 
@@ -304,6 +327,8 @@ internal class SharedElements {
         pictures.clear()
         page = 0
         pairs = emptyMap()
+        interrupted = emptyMap()
+        omitted = emptyMap()
         hidden = emptySet()
     }
 
@@ -314,13 +339,20 @@ internal class SharedElements {
         return if (scene.isInView(node, x, y)) shown(scene, node) else null
     }
 
-    private fun shown(scene: SceneState, node: SceneNode): Look {
+    private fun onPage(scene: SceneState, node: SceneNode): Look {
         val (x, y) = scene.origin(node)
-        val own = flights[node.id]?.takeIf { node.animatingLayout }?.look(node, x, y)
+        return flights[node.id]?.takeIf { node.animatingLayout }?.look(node, x, y)
             ?: Look(x, y, node.shownWidth, node.shownHeight, node.radii(), node.bgColor)
+    }
+
+    private fun shown(scene: SceneState, node: SceneNode): Look {
+        val own = onPage(scene, node)
         val to = pairs[node.id]?.let(scene::nodeById) ?: return own
-        val end = shown(scene, to)
-        return own.toward(if (to.keepsSize(scene)) node.leadingAt(end) else end, part)
+        val target = onPage(scene, to)
+        val end = if (to.keepsSize(scene)) node.leadingAt(target) else target
+        val start = interrupted[node.id] ?: return own.toward(end, part)
+        if (returningFrom == 0f) return start.toward(end, part)
+        return own.toward(start.toward(end, returningFrom), part / returningFrom)
     }
 }
 

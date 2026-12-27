@@ -374,16 +374,17 @@ impl Presentation {
 
     /// A gesture on the Android canvas moves with its own spring unless it has a timing. Record a
     /// `transition` that is always `none` as the disabled timings that a bound `none` selects.
-    fn keep_none(&mut self, plan: &Plan, node: &NodesRow) {
+    fn keep_none(
+        &mut self,
+        plan: &Plan,
+        binding: &BindingsRow,
+        requires_gesture: Option<&NodesRow>,
+    ) {
         const MOVES: u32 = 1 | 4 | 128;
-        let none = |b: BindingsRow| {
-            crate::binding_closed_values(plan, &b, |value| {
-                (transition_text(&value)?.eq_ignore_ascii_case("none")).then_some(())
-            })
-            .is_some()
-        };
-        let last = node_bindings(plan, node).filter(|b| b.is_style(StyleId::Transition));
-        if last.last().is_some_and(none) {
+        let none = crate::binding_closed_values(plan, binding, |value| {
+            (transition_text(&value)?.eq_ignore_ascii_case("none")).then_some(())
+        });
+        if none.is_some() && requires_gesture.is_none_or(|node| may_have_gesture(plan, node)) {
             let disabled = TransitionTiming {
                 curve: u32::MAX,
                 ..Default::default()
@@ -829,6 +830,7 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
             continue;
         }
         let mut row = Presentation::default();
+        let mut transition = None;
         if uikit && list_symbol(plan, &node) {
             row.grouped_edges = 8;
         }
@@ -874,11 +876,14 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
                 continue;
             } else if b.kind == BindingKind::Style {
                 row.style(plan, &b, parse);
+                if canvas && b.is_style(StyleId::Transition) {
+                    transition = Some(b);
+                }
             } else {
                 let photo = b.id == PropId::TransformDragFor as u16;
                 if let Some((target, depth)) = drag(plan, NodesId(i as u32), photo) {
                     rows.entry(target.0).or_default().target = true;
-                    if photo {
+                    if canvas && photo {
                         photos.push(target);
                     }
                     row.depth = depth;
@@ -898,8 +903,8 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
         {
             row.transitions |= 16;
         }
-        if canvas && may_have_gesture(plan, &node) {
-            row.keep_none(plan, &node);
+        if let Some(binding) = transition.filter(|_| row.transitions & !16 == 0) {
+            row.keep_none(plan, &binding, Some(&node));
         }
         let hears = |event| {
             node.handlers
@@ -941,10 +946,13 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
             *entry = row;
         }
     }
-    if canvas {
-        for id in photos {
-            let row = rows.entry(id.0).or_default();
-            row.keep_none(plan, &plan.node(id));
+    for id in photos {
+        let node = plan.node(id);
+        let timings = node_bindings(plan, &node).filter(|b| b.is_style(StyleId::Transition));
+        if let Some(binding) = timings.last() {
+            rows.entry(id.0)
+                .or_default()
+                .keep_none(plan, &binding, None);
         }
     }
     rows.into_iter().collect()

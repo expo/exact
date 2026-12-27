@@ -39,6 +39,9 @@ final class SlidingPagesTest {
     /** The element that the third page grows out of, or 0. */
     private int source = 0;
 
+    /** Give the thumbnail its name after the closing page has been recorded. */
+    private boolean returnsName;
+
     private SlidingPagesTest() {
         this(0, 400, 0);
     }
@@ -113,8 +116,13 @@ final class SlidingPagesTest {
         var buf = ByteBuffer.allocate(512).order(ByteOrder.LITTLE_ENDIAN);
         buf.putLong(now).putInt(0).put((byte) 0).putInt(1).putInt(1).putInt(removed.length);
         for (int id : removed) buf.putInt(id);
-        buf.putInt(0).putInt(1).putInt(1).put((byte) MASK_CHILDREN).putInt(pages.length);
+        buf.putInt(0).putInt(returnsName ? 2 : 1).putInt(1).put((byte) MASK_CHILDREN).putInt(pages.length);
         for (int id : pages) buf.putInt(id);
+        if (returnsName) {
+            buf.putInt(21).put((byte) MASK_META_STR);
+            for (int i = 0; i < 4; i++) buf.putInt(0);
+            buf.put((byte) 0x26).putInt(7).put("picture".getBytes()).put((byte) 0);
+        }
         for (int i = 0; i < 4; i++) buf.putInt(0);
         buf.putInt(ENTRIES_TAIL_MAGIC).putInt(pages.length);
         for (int i = 0; i < pages.length; i++) {
@@ -633,12 +641,77 @@ final class SlidingPagesTest {
         trial.after(60);
         onPredictiveBackStarted(trial.canvas, 0, 0, false);
         same(List.of(List.of(250f, 250f, 140f)), trial.air(), "without a jump");
+        onPredictiveBackProgressed(trial.canvas, 0.125f, 0, 0);
+        var held = trial.air();
+        same(true, held.get(0).get(0) > 250, "turns toward the card");
         trial.flown(1);
+        same(held, trial.air(), "the picture waits for the finger");
         onPredictiveBackProgressed(trial.canvas, 1, 0, 0);
         trial.after(0);
         same(List.of(List.of(500f, 100f, 80f)), trial.air(), "to the other place");
         onPredictiveBackCancelled(trial.canvas);
+        trial.after(100);
+        same(true, trial.air().get(0).get(0) < 250, "returns past the interrupted position");
         trial.restsWithPicture(true, "cancelled");
+    }
+
+    /** The field moves with its page and neither fades. The picture still moves toward its card. */
+    private static void carriesAPictureBesideAField() {
+        var trial = withASharedElement();
+        trial.flown(1);
+        trial.after(400);
+        trial.node(32, 3).setKind(KIND_FIELD);
+        trial.scene.getNodes().get(3).setChildren(new int[]{30, 31, 32});
+        trial.change(new int[0], 2, 3);
+        onPredictiveBackStarted(trial.canvas, 0, 0, false);
+        onPredictiveBackProgressed(trial.canvas, 0.5f, 0, 0);
+        var draw = trial.frame(0, true, true, "beside a field");
+        same(1f, pictures(draw, "pb-exit").get(0).alpha, "the page stays opaque");
+        same(List.of(List.of(437.5f, 137.5f, 95f)), trial.air(), "the picture moves");
+        cancelPredictiveBackImmediate(trial.canvas, true);
+    }
+
+    /** The change that closes the page also gives the card the picture's name. */
+    private static void returnsToANewName() {
+        var trial = withASharedElement();
+        trial.flown(1);
+        trial.after(400);
+        returnPicture(trial, List.of(List.of(0f, 400f, 200f)));
+        trial = withASharedElement();
+        trial.flown(0.5);
+        trial.after(60);
+        returnPicture(trial, List.of(List.of(250f, 250f, 140f)));
+    }
+
+    private static void returnPicture(SlidingPagesTest trial, List<List<Float>> from) {
+        trial.name(21, null);
+        trial.change(new int[0], 2, 3);
+        LayoutNative.part = 0;
+        trial.returnsName = true;
+        trial.closePicture();
+        same(from, trial.air(), "leaves from the displayed box");
+        same(1L, copies(trial.after(50), GREEN), "one picture on the way back");
+    }
+
+    /** Closing the page leaves a flight in the header alone. */
+    private static void leavesAHeaderFlying() {
+        var trial = new SlidingPagesTest();
+        trial.scene.getShared$main().setView(trial.canvas);
+        trial.open();
+        trial.after(400);
+        trial.node(41, 1).setY(400);
+        trial.name(41, "header");
+        trial.change(new int[0], 2, 3);
+        LayoutNative.part = 0;
+        trial.node(42, 1).setY(0);
+        trial.name(42, "header");
+        trial.change(new int[]{41}, 2, 3);
+        trial.scene.getNodes().get(1).setChildren(new int[]{42, 2, 3});
+        trial.flown(0.5);
+        var midway = trial.air();
+        same(1, midway.size(), "header flies");
+        trial.close();
+        same(midway, trial.air(), "closing the page leaves the header alone");
     }
 
     /** With no place to go to, the picture moves with its page. */
@@ -1049,6 +1122,9 @@ final class SlidingPagesTest {
         fadesUnderASharedElement();
         followsTheFinger();
         takesAFlightOver();
+        carriesAPictureBesideAField();
+        returnsToANewName();
+        leavesAHeaderFlying();
         staysOnItsPage();
         fliesOnTheWay();
         standsWhereItArrives();
