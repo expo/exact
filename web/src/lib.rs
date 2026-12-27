@@ -314,11 +314,13 @@ fn prepare_inner(
     let mut compiled = compiled.clone();
     lower_plan(&mut compiled, admitted, !options.development)?;
     let mut expansions = std::borrow::Cow::Borrowed(map.expansions());
+    let mut moved = known_values::Moved::new();
     if !options.development && !census.check_only {
         let settled = known_values::settle(compiled, &expansions)
             .map_err(input_error("Repair the plan expression"))?;
-        compiled = settled.0;
-        expansions = std::borrow::Cow::Owned(settled.1);
+        compiled = settled.plan;
+        expansions = std::borrow::Cow::Owned(settled.notes);
+        moved = settled.moved;
     }
     let reading = timed();
     let compiled_text = map.compiled_sources().collect::<BTreeMap<_, _>>();
@@ -476,6 +478,7 @@ fn prepare_inner(
     let mut plan = plan::Plan::new(&compiled);
     plan.event_fields = Some(map.event_fields());
     plan.expansions = Some(&expansions);
+    plan.moved = Some(&moved);
     plan.places = Some((map, app));
     readers.check_baked(&plan, &mut replies, map, app)?;
     plan.facts.replies = replies;
