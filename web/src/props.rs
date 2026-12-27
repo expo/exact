@@ -28,6 +28,7 @@ pub(crate) enum Printer {
     Image,
     Media,
     Href,
+    Frame,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Disposition {
@@ -464,6 +465,8 @@ fn own_attribute(id: PropId, tag: &str) -> Option<(&'static str, Printer)> {
 fn row(id: PropId, tag: &str, namespace: &str) -> Result<(&'static str, Printer), String> {
     if namespace == super::nodes::HTML && matches!(tag, "iframe" | "exact-preview") {
         match id {
+            PropId::Src if tag == "iframe" => return Ok(("src", Printer::Frame)),
+            // `preview.js` reads the source as written.
             PropId::Src => return Ok(("src", Printer::String)),
             PropId::Sandbox => return Ok(("sandbox", Printer::String)),
             _ => {}
@@ -570,7 +573,10 @@ impl Printer {
         value: &str,
         namespace: &str,
     ) -> Result<String, String> {
-        if !matches!(self, Self::Tokens | Self::Image | Self::Media | Self::Href) {
+        if !matches!(
+            self,
+            Self::Tokens | Self::Image | Self::Media | Self::Href | Self::Frame
+        ) {
             return Ok(value.into());
         }
         if let Ok(text) = serde_json::from_str::<String>(value) {
@@ -582,6 +588,8 @@ impl Printer {
             Self::Image => plan.facts.live_rows.borrow_mut().image(value),
             Self::Media => plan.facts.live_rows.borrow_mut().media(value),
             Self::Href => plan.facts.live_rows.borrow_mut().href(value),
+            // Only a literal source has a plain `iframe` (`preview::managed`).
+            Self::Frame => value.into(),
             _ => unreachable!(),
         })
     }
@@ -603,6 +611,7 @@ impl Printer {
                 browser_url(&text, sink)?;
                 return Ok(text);
             }
+            Self::Frame => return Ok(crate::preview::local_document(&text).unwrap_or(text)),
             Self::Image => image_url(&text)?,
             Self::Media => media_url(&text)?,
             _ => return Ok(text),

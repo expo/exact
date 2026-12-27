@@ -220,7 +220,14 @@ test('preview publication checks origin and sandbox before emitting a page', () 
       ['src="https://other.example/" sandbox=""', list, null, other],
       ['src=url sandbox=""', {origin}, null, origin],
       ['src="http://preview.example/" sandbox=""', undefined, 'absolute HTTPS'],
-      ['src="data:text/html,hi" sandbox="" frame-sizing="content-height"', undefined, 'absolute HTTPS'],
+      ['src="message.html" sandbox=""', undefined, 'absolute HTTPS'],
+      ['src="data:text/html,hi" sandbox="" frame-sizing="content-height"', undefined, null, 'data:'],
+      ['src=url sandbox=""', {origin:'data:'}, null, 'data:'],
+      ['src="data:text/html,hi" sandbox="allow-scripts"', undefined, 'runs no scripts'],
+      ['src=url sandbox="allow-scripts"', {origin:'data:'}, 'runs no scripts'],
+      ['src="data:text/plain,hi" sandbox=""', undefined, 'data:text/html source'],
+      ['src="data:text/html;base64,%" sandbox=""', undefined, 'data:text/html source'],
+      ['src="data:text/html,hi" sandbox=""', {origin}, null, 'data:'],
       ['src="https://preview.example/" sandbox="" frame-sizing="fit"', undefined, 'frame-sizing'],
       ['src="https://preview.example/" sandbox="" frame-sizing=url', undefined, 'frame-sizing'],
       ['"Message" frame-sizing="auto"', undefined, 'iframe', null, 'text'],
@@ -251,6 +258,7 @@ test('preview publication checks origin and sandbox before emitting a page', () 
         } else {
           expect(record.findings[0].message).toContain(refusal);
         }
+        if (/runs no scripts|text\/html source/.test(refusal)) expect(record.findings[0].range.line).toBe(9);
         if (refusal === 'canonical HTTPS') expect(record.findings[0].range.file).toBe('app.json');
         expect(existsSync(resolve(site,'index.html'))).toBe(false);
       } else {
@@ -266,7 +274,7 @@ test('preview publication checks origin and sandbox before emitting a page', () 
           expect(html).not.toContain('frame-sizing');
           if (bound) expect(readFileSync(scriptIn(site,'exact-preview.*.mjs'), 'utf8')).not.toContain('.part.add(');
         }
-        if (!policy) {
+        if (attrs.includes('Proof')) {
           expect(html).toContain('title="Proof"');
           expect(html).toContain('sandbox="allow-scripts"');
         }
@@ -575,6 +583,128 @@ component App:
     secondPreview?.stop(true);
     preview?.stop(true);
     editor?.stop(true);
+    rmSync(app, {recursive:true, force:true});
+  }
+}, 60000);
+
+test('a local document shows whole, takes its height and stays in the frames that declare it', async () => {
+  const app = mkdtempSync(resolve(tmpdir(), 'exact-local-frame-'));
+  const page = extra => `<!doctype html><style>body{margin:0}</style><div style='height:480px;color:#333'>50% é${extra}</div>`;
+  // The same document as text, with escapes and in base64.
+  const written = page('<script>document.body.textContent=1</script>');
+  const text = 'data:text/html,' + written;
+  const encoded = Buffer.from('<p>ok!</p>').toString('base64');
+  const sources = [
+    [text, '50% é'],
+    ['data:text/html;charset=utf-8,' + encodeURIComponent(written), '50% é'],
+    ['data:text/html;base64,' + Buffer.from(written).toString('base64'), '50% é'],
+    ['data:text/html,<!-- note --> ' + written, '50% é'],
+    ['data:text/html,<p>No doctype</p>', 'No doctype'],
+    ['data:text/html,<pre>a\\tb\\nc%0Dd</pre>', 'a\tb\nc\nd'],
+    ['data:text/html,%EF%BB%BF<head><style>p{margin:0}</style></head><p>Start</p>', 'Start'],
+    ['data:text/html;base64,' + encoded.slice(0, 4) + ' \\n' + encoded.slice(4), 'ok!'],
+    ['data:text/html;base64,' + encoded.replace(/=+$/, ''), 'ok!'],
+  ];
+  let browser, preview, reader, site;
+  const publish = (name, body, policy) => {
+    site = resolve(app, name);
+    writeFileSync(resolve(app,'app.json'), JSON.stringify({name:'Reader', app:{id:'dev.exact.reader',name:'Reader'},
+      ...(policy && {web_previews:policy})}));
+    writeFileSync(resolve(app,'app.contract'), body);
+    const result = Bun.spawnSync([webPublisher(process.env.EXACT_BIN),'--static-web','build',app,'--out',site,'--json'], {cwd:root});
+    expect(result.exitCode, result.stdout.toString()).toBe(0);
+  };
+  try {
+    reader = Bun.serve({hostname:'127.0.0.1', port:0, fetch(request) {
+      const path = new URL(request.url).pathname;
+      return new Response(Bun.file(resolve(site, path === '/' ? 'index.html' : path.slice(1))));
+    }});
+    const allowed = `<meta name="responsive-embedded-sizing" content="allow-origins=${reader.url.origin}">`;
+    preview = Bun.serve({hostname:'127.0.0.1', port:0, fetch: () =>
+      new Response(page('').replace('<style>', allowed + '<style>'), {headers:{'content-type':'text/html;charset=utf-8'}})});
+    const hosted = preview.url.href, origin = preview.url.origin;
+    publish('sizes', `component App:
+  state message = "data:text/html,first"
+${sources.map(([source], i) => `  state s${i} = "${source}"`).join('\n')}
+  state leading = " data:text/html;charset=utf-8,${written}"
+  state split = "data:text/html;char\\tset=utf-8,${written}"
+  action next:
+    message = s0
+  view:
+    column:
+      button "Next" press=next
+      iframe src="${text}" sandbox="" width=200 height=90
+      iframe src="${hosted}" sandbox="" width=200 height=90
+      iframe src="${text}" sandbox="" width=200 frame-sizing="content-height"
+      iframe src="${hosted}" sandbox="" width=200 frame-sizing="content-height"
+      iframe src=message sandbox="" width=200 frame-sizing="content-height" max-height=240
+${sources.map(([source], i) => `      iframe src="${source}" sandbox="" width=200 height=20
+      iframe src=s${i} sandbox="" width=200 height=20`).join('\n')}
+      iframe src=leading sandbox=""
+      iframe src=split sandbox=""
+`, {origins:['data:', origin]});
+    for (const engine of ['chromium', 'firefox', 'webkit']) {
+      browser = await suiteBrowser(engine);
+      // Chromium measures a frame once it is on screen.
+      const tab = await browser.newPage({viewport:{width:640, height:2100}});
+      await tab.goto(reader.url.href);
+      const heights = expected => tab.waitForFunction(expected => {
+        const all = [...document.querySelectorAll('iframe,exact-preview')];
+        return expected.every((height, i) => (all[i].shadowRoot?.querySelector('iframe') ?? all[i]).clientHeight === height);
+      }, expected, {timeout:5000});
+      const [changed] = await Promise.all([
+        tab.waitForEvent('framenavigated', frame => frame.url().startsWith('data:')),
+        tab.getByRole('button', {name:'Next'}).click(),
+      ]);
+      await changed.waitForLoadState('domcontentloaded');
+      const fits = engine === 'chromium' || await tab.evaluate(() => CSS.supports('frame-sizing', 'content-height'));
+      await heights(fits ? [90, 90, 480, 480, 240] : [90, 90, 150, 150, 150]);
+      const pairs = await tab.evaluate(() => [...document.querySelectorAll('iframe,exact-preview')].slice(5)
+        .map(host => (host.shadowRoot?.querySelector('iframe') ?? host).src));
+      sources.forEach((_, i) => expect(pairs[2 * i + 1], engine).toBe(pairs[2 * i]));
+      expect(pairs.slice(-2), engine).toEqual([undefined, undefined]);
+      const shown = await Promise.all(tab.frames().filter(frame => frame.url().startsWith('data:'))
+        .map(frame => frame.evaluate(() => [document.compatMode, document.body.innerText, !!document.body.querySelector('style')])));
+      const expected = ['50% é', '50% é', '50% é', ...sources.flatMap(([, body]) => [body, body])];
+      expect(shown.sort(), engine).toEqual(expected.sort().map(body => ['CSS1Compat', body, false]));
+      await browser.close();
+    }
+
+    browser = await suiteBrowser();
+    // A document in the page's own text opens no other frame to local documents.
+    for (const [name, literal] of [['hosted', ''], ['mixed', 'sandbox=""'], ['managed', 'sandbox="" load=loaded']]) {
+      publish(name, `component App:
+  state url = "${hosted}"
+  state count = 0
+  action loaded:
+    count = count + 1
+  action next:
+    url = "${text}"
+  view:
+    column:
+      button "Next" press=next
+      iframe src=url sandbox="" title="Bound"
+      text count testId="loads"
+${literal && `      iframe src="${text}" ${literal} title="Local"\n`}`, {origin});
+      if (!literal) {
+        const script = readFileSync(scriptIn(site,'exact-preview.*.mjs'), 'utf8');
+        expect(script).not.toContain('responsive-embedded-sizing');
+      }
+      const tab = await browser.newPage();
+      await tab.goto(reader.url.href);
+      const csp = await tab.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute('content');
+      expect(csp).toBe('frame-src ' + (literal ? 'data: ' : '') + origin);
+      if (name === 'managed') await tab.getByTestId('loads').filter({hasText:'1'}).waitFor({timeout:5000});
+      const bound = tab.locator('iframe[title="Bound"]');
+      await bound.waitFor({state:'attached'});
+      await tab.getByRole('button', {name:'Next'}).click();
+      await bound.waitFor({state:'detached', timeout:5000});
+      await tab.close();
+    }
+  } finally {
+    await browser?.close();
+    preview?.stop(true);
+    reader?.stop(true);
     rmSync(app, {recursive:true, force:true});
   }
 }, 60000);
