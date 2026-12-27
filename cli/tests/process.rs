@@ -337,7 +337,7 @@ fn check_admits_the_editor_buffer_for_the_selected_host_or_preview() {
 }
 
 #[test]
-fn android_check_uses_the_packagers_collection_port() {
+fn android_check_takes_a_collection_of_an_app_with_an_id() {
     let dir = tempfile::tempdir().unwrap();
     let entry = dir.path().join("app.contract");
     let collection = include_str!("../../contract/corpus/origin-collection.contract");
@@ -362,7 +362,8 @@ fn android_check_uses_the_packagers_collection_port() {
     let report = check(&["android"]);
     assert_eq!(report["verdict"], "findings", "{report}");
     let finding = &report["findings"][0];
-    assert_eq!(finding["actual"], "[lower-collection-port]");
+    let message = finding["message"].as_str().unwrap();
+    assert!(message.contains("Set `app.id` in app.json"), "{report}");
     let range = &finding["range"];
     assert_eq!(range["file"], "notes.contract");
     assert_eq!(
@@ -370,6 +371,10 @@ fn android_check_uses_the_packagers_collection_port() {
             [range["start"].as_u64().unwrap() as usize..range["end"].as_u64().unwrap() as usize],
         "collection"
     );
+    let manifest = r#"{"app":{"id":"com.example.notes","name":"Notes"}}"#;
+    std::fs::write(dir.path().join("app.json"), manifest).unwrap();
+    let report = check(&["android"]);
+    assert_eq!(report["verdict"], "pass", "{report}");
 }
 
 #[test]

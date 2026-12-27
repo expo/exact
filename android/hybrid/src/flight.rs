@@ -235,7 +235,10 @@ impl Session {
         if !theme_only {
             #[cfg(all(exact_native, exact_dialogs))]
             if self.dialogs.dialog_commands_enabled {
-                match exact_engine_api::DialogCommands::acknowledge_dialogs(&mut self.engine, ack) {
+                match exact_engine_api::DialogCommands::acknowledge_dialogs(
+                    crate::core_engine::core(&mut self.engine),
+                    ack,
+                ) {
                     Ok(cmds) => dialog_commands = cmds,
                     Err(_) => return false,
                 }

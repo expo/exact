@@ -3,6 +3,8 @@ use exact_core_engine::HostInputs;
 use exact_core_plan::vocab::{NodeType, PropId};
 use exact_core_plan::{native_tables, StyleColumn};
 use exact_engine_api::{StyledPlatform, Viewport};
+#[cfg(any(exact_collection, not(any(target_os = "android", exact_core_product))))]
+use exact_plan::input::IntoPlan;
 use exact_plan::input::{PlanInput, PlanRef};
 #[cfg(not(exact_core_product))]
 use exact_plan::Plan;
@@ -70,6 +72,11 @@ pub fn check_colour_boot_admission(
 #[cfg(all(target_os = "android", not(exact_no_markdown)))]
 #[no_mangle]
 pub static EXACT_MARKDOWN: u8 = 1;
+
+/// The core engine below a collection, for code that is generic over the engine.
+pub(crate) fn core(engine: &mut CoreEngine) -> &mut CoreEngine {
+    engine
+}
 
 pub(crate) fn decode(bytes: &[u8]) -> Result<PlanInput, String> {
     decode_with_markdown(bytes, !cfg!(exact_no_markdown))
@@ -391,8 +398,46 @@ pub(crate) fn boot_in_app(
     platform: Box<dyn StyledPlatform>,
     viewport: Viewport,
     wake: impl Fn() + Send + Sync + 'static,
+) -> Result<crate::ActiveEngine, String> {
+    #[cfg(any(exact_collection, not(any(target_os = "android", exact_core_product))))]
+    if let Some(kept) = app.collection.get() {
+        let wake = std::sync::Arc::new(wake);
+        let answered = wake.clone();
+        return crate::collection::start(
+            app,
+            kept,
+            session_id,
+            platform,
+            viewport,
+            move || answered(),
+            move |app, platform, plan| {
+                let input = plan.into_input();
+                let wake = move || wake();
+                attached(
+                    app, &input, session_id, is_primary, rooted, platform, viewport, wake,
+                )
+            },
+        );
+    }
+    let input = app.app.plan_input();
+    attached(
+        app, &input, session_id, is_primary, rooted, platform, viewport, wake,
+    )
+    .map(Into::into)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn attached(
+    app: &crate::window::AndroidApp,
+    input: &PlanInput,
+    session_id: u64,
+    is_primary: bool,
+    rooted: bool,
+    platform: Box<dyn StyledPlatform>,
+    viewport: Viewport,
+    wake: impl Fn() + Send + Sync + 'static,
 ) -> Result<CoreEngine, String> {
-    let mut engine = from_plan(&app.app.plan_input(), session_id, platform, viewport)?;
+    let mut engine = from_plan(input, session_id, platform, viewport)?;
     engine.set_rooted(rooted);
     #[cfg(any(test, exact_android_delivery))]
     if app.release_sequence != 0 {

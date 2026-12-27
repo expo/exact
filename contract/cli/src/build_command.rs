@@ -1,5 +1,6 @@
 //! The build CLI's human and structured diagnostics. @ref LLP 1035.005 D2.
 
+use exact_plan::collection::CollectionPlan;
 use std::{io::Write, path::Path, process::ExitCode};
 
 macro_rules! println {
@@ -437,6 +438,7 @@ fn build(session: &mut crate::CompileSession, options: &Options) -> ExitCode {
         compiled: (compiled, mut warnings),
         surfaces,
         clocks,
+        declaration: kept,
     } = advised;
     let refused = match &surfaces {
         Ok(s) if s.newer.is_none() => s.findings.clone(),
@@ -526,6 +528,16 @@ fn build(session: &mut crate::CompileSession, options: &Options) -> ExitCode {
     if let Some(host @ ("ios" | "macos" | "android")) = target {
         source_map.select_native_scroll_views(&mut plan, host, |_, _| ());
     }
+    let collection = match kept
+        .map(|declaration| CollectionPlan::encode(&plan, &[declaration]))
+        .transpose()
+    {
+        Ok(envelope) => envelope,
+        Err(why) => {
+            let refusal = error("lower-collection-port", why.to_string(), Some(input));
+            return report_all(session, &[refusal], &warnings, json, 1);
+        }
+    };
     let declarations = if has_module || refresh_local || output.is_some() {
         match source_map.publication_declarations(&plan, has_module || refresh_local, false) {
             Ok(types) => types,
@@ -586,6 +598,9 @@ fn build(session: &mut crate::CompileSession, options: &Options) -> ExitCode {
                 .zip(admission_json.as_deref().map(str::as_bytes)),
         )
         .collect();
+    let collection_path = output
+        .filter(|_| target == Some("android"))
+        .map(|output| Path::new(output).with_extension("collection"));
     let types = refresh.map(|types| (Path::new(&declaration), types.as_bytes()));
     if let (Some(output), Some(built)) = (output, built_ts.as_ref()) {
         if let Err(error) = ts::publish_ts(Path::new(output), &bytes, &sidecars, built, types) {
@@ -595,7 +610,13 @@ fn build(session: &mut crate::CompileSession, options: &Options) -> ExitCode {
         let publication = sidecars
             .into_iter()
             .chain(types)
-            .map(|(path, bytes)| (path, Some(bytes)));
+            .map(|(path, bytes)| (path, Some(bytes)))
+            // A build without a collection removes the one that an earlier build left.
+            .chain(
+                collection_path
+                    .as_deref()
+                    .map(|path| (path, collection.as_deref())),
+            );
         if let Err(error) = crate::publish_plan(Path::new(output), &bytes, publication) {
             return report(&error, json, 1);
         }

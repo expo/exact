@@ -258,8 +258,8 @@ fn an_activity_without_a_shared_app_makes_and_ends_its_own() {
     let host = repo_root().join("android/hybrid").join(HOST);
     let activity = fs::read_to_string(host.join("ExactActivity.kt")).unwrap();
     for step in [
-        "const val OWNS_APP = EXACT_OPEN_URL || EVENT_STREAMS",
-        "if (EVENT_STREAMS && appHost == null) Native.appCreate(plan) else null",
+        "const val OWNS_APP = EXACT_OPEN_URL || EVENT_STREAMS || COLLECTION",
+        "if ((EVENT_STREAMS || COLLECTION) && appHost == null) Native.appCreate(plan) else null",
         "urlApp(plan, appHost?.sharedAppHandle(plan) ?: ownApp)",
         "if (OWNS_APP && appHost == null) {\n            check(!ROOT_SETTINGS)",
         "if (OWNS_APP && application !is ExactAppHost) {",

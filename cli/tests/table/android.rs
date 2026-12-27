@@ -620,26 +620,24 @@ export function save() { return fetch("https://api.example.test", "POST"); }"#,
 }
 
 #[test]
-fn check_accepts_initial_end_only_on_the_standalone_host() {
+fn check_accepts_a_list_that_opens_at_its_end_with_and_without_a_collection() {
     let source =
         include_bytes!("../../../android/hybrid/tests/fixtures/list-placement/app.contract");
     let (checked, _) = run("exact check android", &[("app.contract", source)]);
     assert_eq!(checked.exit_code, 0, "{:?}", checked.findings);
     let origin = include_str!("../../../contract/corpus/origin-collection.contract")
         .replace("virtualized=true", "virtualized=true scroll-start=\"end\"");
-    let (refused, _) = run(
+    let (kept, _) = run(
         "exact check android",
-        &[("app.contract", origin.as_bytes())],
+        &[
+            ("app.contract", origin.as_bytes()),
+            (
+                "app.json",
+                br#"{"app":{"id":"com.example.notes","name":"Notes"}}"#,
+            ),
+        ],
     );
-    assert!(
-        refused.exit_code != 0
-            && refused
-                .findings
-                .iter()
-                .any(|d| d.message.contains("lower-collection-port")),
-        "{:?}",
-        refused.findings
-    );
+    assert_eq!(kept.exit_code, 0, "{:?}", kept.findings);
 }
 
 #[test]

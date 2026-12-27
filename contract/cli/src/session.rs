@@ -315,7 +315,7 @@ impl CompileSession {
                 cx,
                 path,
                 contract_lower::CaptureSites::Admission,
-                target != Some("android"),
+                true,
                 target,
             );
             if target.is_none() {

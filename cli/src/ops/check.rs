@@ -683,6 +683,7 @@ fn check_report(
                     "linux" => super::linux::check_collection(&coll.map, coll.envelope, &coll.plan),
                     "macos" => exact_macos::admit::admit_collection(&coll),
                     "windows" => Err(super::windows::COLLECTION.into()),
+                    "android" => contract::check_android_collection(&coll.plan, &coll.map),
                     _ => Ok(()),
                 };
                 match admission {
@@ -711,7 +712,8 @@ fn check_report(
                         return None;
                     }
                 }
-                Some((coll.plan.into_plan(), coll.map, true))
+                // The Android host draws this plan as it draws any other.
+                Some((coll.plan.into_plan(), coll.map, host != "android"))
             }
             Err(errors) => {
                 report.diagnostics.retain(|d| d.error.is_warning());

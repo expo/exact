@@ -754,6 +754,7 @@ object PlainStubParityTest {
         "ButtonValueStubKt.class",
         "CaretStubKt.class",
         "ChildOrderStubKt.class",
+        "CollectionStubKt.class",
         "CompositionStubKt.class",
         "ContextPressStubKt.class",
         "DescriptionStubKt.class",

@@ -1468,7 +1468,7 @@ Both forms pass `exact check` without a host. The host checks differ.
 
 | `origin` collection | Accepted by `exact check` | Refused by `exact check` |
 | --- | --- | --- |
-| Unpartitioned | `macos`, `linux` | `web`, `ios`, `android` |
+| Unpartitioned | `macos`, `linux`, `android` | `web`, `ios` |
 | Partitioned by account | `ios`, `linux` | `web`, `macos`, `android` |
 
 ## Time and localization
