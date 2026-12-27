@@ -286,6 +286,24 @@ test('modules.js drops a queued call that its caller gave up on, and passes the 
   host.destroy();
 });
 
+test('a call cancelled while it was queued gives up its turn to a package that never loads', async () => {
+  let answer;
+  const host = modules({}, {
+    slow: async () => ({implementation: () => ({ask: () => new Promise(done => { answer = done; })})}),
+    never: () => new Promise(() => {}),
+    ready: async () => ({implementation: () => ({ask: () => 'ready'})}),
+  });
+  const first = host.call('slow', 'ask');
+  const cancelled = new AbortController();
+  void host.call('never', 'ask', [], cancelled.signal);
+  const last = host.call('ready', 'ask');
+  while (!answer) await Bun.sleep(0);
+  cancelled.abort();
+  answer('slow');
+  expect(await first).toBe('slow');
+  expect(await Promise.race([last, Bun.sleep(1000)])).toBe('ready');
+});
+
 test('modules.js command tells its caller that a loader rejects permanently (REQ-L3-14.1)', async () => {
   const errors = [];
   const host = modules(

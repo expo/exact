@@ -128,7 +128,7 @@ fn app_records_give_inherited_fields_and_json_gives_only_its_own() {
 component App:
   resource item = load() as shape Row
   view:
-    text item.last
+    text `${item.last} ${match failure(item) { case some(f) => f.message, case none => "" }}`
 "#;
     let compiled = contract::compile(source).unwrap();
     let plan = crate::plan::Plan::new(&compiled);
@@ -151,9 +151,88 @@ component App:
           let error;
           try{{decode({{id:'a',last:'c'}})}}catch(e){{error=e.message}}
           if(error!=='field `constructor` is missing')throw Error(error);
-        }}"#,
+        }}
+        // The engine's words for what only a script can answer.
+        const refuses=(value,words)=>{{
+          let error;
+          try{{app(value)}}catch(e){{error=e.message}}
+          if(error!==words)throw Error(error);
+        }};
+        refuses({{}},'field `id`: expected a string, got undefined');
+        refuses({{id:undefined}},'field `id`: expected a string, got undefined');
+        refuses({{id:'a',last:'c'}},'field `constructor`: expected a string, got a function');
+        refuses({{id:1n}},'field `id`: expected a string, got a bigint');
+        refuses(()=>1,'expected an object, got a function');"#,
         super::helpers(&plan),
-        super::APP_FIELDS,
+        super::engine_words(&plan, super::APP_FIELDS.into()),
     );
     crate::tests::run_js(&script);
+}
+
+/// A page takes the larger script only when it can show the message of a failure.
+#[test]
+fn a_page_shows_a_message_only_where_it_reads_one_from_a_failure() {
+    let failed = "      match failure(items):\n        some(f):\n          ";
+    let chosen =
+        "      match (open ? failure(items) : failure(other)):\n        some(f):\n          ";
+    let item = "      match first:\n        some(i):\n          text i.title\n";
+    for (reads, view) in [
+        (true, format!("{failed}text f.message\n")),
+        (true, format!("{failed}button \"Keep\" press=keep(f.message)\n")),
+        (true, format!("{failed}Why(why=f.message)\n")),
+        (true, format!("{chosen}text f.message\n")),
+        (true, "      match reason:\n        some(f):\n          text f.message\n".into()),
+        (true, "      text (match reason { case some(f) => f.message, case none => \"\" })\n".into()),
+        (false, format!("{failed}text f.code\n{item}")),
+        (false, format!("{failed}for i in items key=i.id:\n            text `${{f.code}} ${{i.title}}`\n")),
+        (false, format!("{failed}match first:\n            some(i):\n              text `${{f.code}} ${{i.title}}`\n")),
+    ] {
+        let compiled = contract::compile(&format!(
+            r#"type Item = {{ id: string, title: string }}
+source read(id: string) -> Item[]:
+  url "https://feed.example/{{id}}"
+component App:
+  state open = false
+  state kept = ""
+  resource items = read("a") as shape Item[] else empty()
+  resource other = read("b") as shape Item[] else empty()
+  derive first = items.find((i) => i.id == "a")
+  derive reason = open ? failure(items) : failure(other)
+  action keep(why: string):
+    kept = why
+  view:
+    column:
+{view}component Why(why: string):
+  view:
+    text why
+"#
+        ))
+        .unwrap();
+        let plan = crate::plan::Plan::new(&compiled);
+        assert_eq!(super::failures(&plan).message, reads, "{view}");
+    }
+}
+
+#[test]
+fn a_reply_without_fields_is_refused_in_the_engines_words() {
+    let source = r#"type Empty = {}
+source keep() -> Empty[]:
+  url "https://feed.example/keep"
+  method "POST"
+component App:
+  mutation kept as shape Empty[]
+  view:
+    text (match failure(kept) { case some(f) => f.message, case none => "" })
+"#;
+    let compiled = contract::compile(source).unwrap();
+    let plan = crate::plan::Plan::new(&compiled);
+    let decode = super::decode(&plan, plan.mutations[0].ty, "v", None).unwrap();
+    let array = "const array=v=>v;";
+    crate::tests::run_js(&format!(
+        r#"{array}const decode=v=>{decode};
+        if(JSON.stringify(decode([{{}}]))!=='[[]]')throw Error('refused an empty record');
+        let error;
+        try{{decode([true])}}catch(e){{error=e.message}}
+        if(error!=='expected an object, got a bool')throw Error(error);"#
+    ));
 }

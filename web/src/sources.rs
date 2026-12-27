@@ -129,7 +129,7 @@ pub(crate) fn decode_app(
 /// `$fields` reads the records of app.ts as a native app does, in the order of their type. Only a
 /// field with a default must be the record's own. JSON has no other fields: a name that every
 /// object inherits, such as `constructor`, is missing from it.
-pub(crate) const APP_FIELDS: &str = "function $fields(value,fields,app){if(!value||typeof value!=='object'||Array.isArray(value))throw Error('expected an object, got '+(Array.isArray(value)?'an array':value===null?'null':typeof value));return fields.map(([n,decode,kind])=>{const v=app&&kind<2||Object.hasOwn(value,n)?value[n]:undefined;if(v===undefined&&!kind)throw Error('field `'+n+'` is missing');try{return decode(v)}catch(error){throw Error('field `'+n+'`: '+error.message)}})}";
+pub(crate) const APP_FIELDS: &str = "function $fields(value,fields,app){if(!value||typeof value!=='object'||Array.isArray(value))throw Error('expected an object, got '+(Array.isArray(value)?'an array':value===null?'null':typeof value));return fields.map(([n,decode,kind])=>{const v=app&&kind<2||Object.hasOwn(value,n)?value[n]:undefined;if(!app&&v===undefined&&!kind)throw Error('field `'+n+'` is missing');try{return decode(v)}catch(error){throw Error('field `'+n+'`: '+error.message)}})}";
 
 /// The test for a resource that app.ts answers. A package operation answers with JSON.
 pub(crate) fn app_reply(plan: &Plan, row: &exact_plan::ResourcesRow) -> Option<&'static str> {
@@ -231,7 +231,8 @@ fn decode_reply(
                     transactional(plan) || plan.facts.development || crate::routes::enabled(plan);
                 if app.is_none() && !strict && row.fields.is_empty() {
                     return Ok(if structured {
-                        format!("(v=>{{if(!v||typeof v!=='object'||Array.isArray(v))throw Error('expected an object, got '+(Array.isArray(v)?'an array':v===null?'null':typeof v));return []}})({value})")
+                        const EMPTY: &str = "(value=>{if(!value||typeof value!=='object'||Array.isArray(value))throw Error('expected an object, got '+(Array.isArray(value)?'an array':value===null?'null':typeof value));return []})";
+                        format!("{}({value})", engine_words(plan, EMPTY.into()))
                     } else {
                         format!("record({value},[])")
                     });
@@ -328,7 +329,7 @@ pub(crate) fn selected(plan: &Plan, pointer: exact_plan::StrId, value: &str) -> 
         format!("$pointer({value},{})", quote(pointer))
     }
 }
-const HELPERS: &str = "function $kind(v){return v===null?'null':Array.isArray(v)?'an array':({boolean:'a bool',number:'a number',string:'a string',object:'an object'})[typeof v]}function $scalar(v,t){if(typeof v!==t)throw Error('expected '+({boolean:'a bool',number:'a number',string:'a string'})[t]+', got '+$kind(v));if(t==='number'&&!Number.isFinite(v))throw Error('a number out of range');return v}function $array(v){if(!Array.isArray(v))throw Error('expected an array, got '+$kind(v));return v}function $record(v,fields){if(!v||typeof v!=='object'||Array.isArray(v))throw Error('expected an object, got '+$kind(v));return fields.map(([n,f,o])=>{if(!Object.hasOwn(v,n)){if(o)return null;throw Error('field `'+n+'` is missing')}try{return f(v[n])}catch(e){throw Error('field `'+n+'`: '+e.message)}})}";
+const HELPERS: &str = "function $kind(v){return v===null?'null':Array.isArray(v)?'an array':({boolean:'a bool',object:'an object',undefined:'undefined'})[typeof v]||'a '+typeof v}function $scalar(v,t){if(typeof v!==t)throw Error('expected '+({boolean:'a bool',number:'a number',string:'a string'})[t]+', got '+$kind(v));if(t==='number'&&!Number.isFinite(v))throw Error('a number out of range');return v}function $array(v){if(!Array.isArray(v))throw Error('expected an array, got '+$kind(v));return v}function $record(v,fields){if(!v||typeof v!=='object'||Array.isArray(v))throw Error('expected an object, got '+$kind(v));return fields.map(([n,f,o])=>{if(!Object.hasOwn(v,n)){if(o)return null;throw Error('field `'+n+'` is missing')}try{return f(v[n])}catch(e){throw Error('field `'+n+'`: '+e.message)}})}";
 const POINTER: &str = "function $pointer(v,p){for(const t of p.slice(1).split('/')){const k=t.replaceAll('~1','/').replaceAll('~0','~');if(v===null||typeof v!=='object'||!Object.hasOwn(v,k)||(Array.isArray(v)&&! /^(0|[1-9][0-9]*)$/.test(k)))throw Error('the reply has nothing at `'+p+'`');v=v[k]}return v}";
 
 pub(crate) fn helpers(plan: &Plan) -> String {
@@ -563,26 +564,9 @@ pub(crate) fn failures<'a>(plan: &'a Plan) -> &'a Failures {
             ..Default::default()
         };
         let failure = |op| matches!(op, FailureResource | FailureMoreResource | FailureMutation);
-        let fails = |code, arm| {
-            crate::plan::direct_source(plan, code, arm).is_some_and(|read| failure(read.op))
-        };
-        let matched = plan.regions.iter().any(|region| {
-            region.kind == exact_plan::RegionKind::Match && fails(region.subject, region.arm)
-        });
         plan.each_code(&mut |body| {
-            let (mut source, mut second) = (false, false);
             for op in exact_plan::bytecode::instructions(&plan.code_at(body)).flatten() {
                 readers.payload |= failure(op.op);
-                source |= match op.op {
-                    LoadDerive => {
-                        let derive = &plan.derives[op.args[0] as usize];
-                        fails(derive.body, derive.owner)
-                    }
-                    LoadBound => matched,
-                    read => failure(read),
-                };
-                // The message is the second field of a failure.
-                second |= op.op == Field && op.args[0] == 1;
                 let set = match op.op {
                     FailedResource | FailureResource => &mut readers.head,
                     CurrentResource => &mut readers.current,
@@ -591,9 +575,64 @@ pub(crate) fn failures<'a>(plan: &'a Plan) -> &'a Failures {
                 };
                 set.insert(op.args[0] as usize);
             }
-            readers.message |= source && second;
         });
+        readers.message = reads_message(plan);
         readers
+    })
+}
+
+/// Whether an expression reads the message, the second field, of a value that can be a failure.
+fn reads_message(plan: &Plan) -> bool {
+    use exact_plan::Opcode as Op;
+    let steps = |code| exact_plan::bytecode::instructions(plan.code(code)).flatten();
+    let typed = |derive: u64| {
+        let ty = plan.derives[derive as usize].ty;
+        plan.is_failure_record(plan.type_(ty).elem.unwrap_or(ty))
+    };
+    let fails = |code| {
+        steps(code).any(|op| match op.op {
+            Op::FailureResource | Op::FailureMoreResource | Op::FailureMutation => true,
+            Op::LoadDerive => typed(op.args[0]),
+            _ => false,
+        })
+    };
+    // Code of the view reads what the matches around it bind.
+    let mut codes = Vec::new();
+    plan.each_code(&mut |code| codes.push((code, None)));
+    let arg = |id| plan.arg(id).expr;
+    for node in plan.nodes.iter() {
+        let handlers = node.handlers.iter().map(|id| plan.handler(id).args);
+        let surface = node.surface.map(|id| plan.surface(id).args);
+        let shown = (node.bindings.iter().map(|id| plan.binding(id).expr))
+            .chain(handlers.flat_map(|args| args.iter()).map(arg))
+            .chain(
+                (surface.iter().flat_map(|args| args.iter())).map(|id| plan.surface_arg(id).expr),
+            );
+        codes.extend(shown.map(|code| (code, node.arm)));
+    }
+    for call in plan.component_uses.iter() {
+        let arm = plan.caller_arm(call);
+        codes.extend(call.args.iter().map(|id| (arg(id), arm)));
+    }
+    codes.extend(plan.regions.iter().map(|row| (row.subject, row.arm)));
+    codes.extend(plan.derives.iter().map(|row| (row.body, row.owner)));
+    codes.extend(plan.slots.iter().map(|row| (row.init, row.owner)));
+    codes.into_iter().any(|(code, arm)| {
+        steps(code).zip(steps(code).skip(1)).any(|(from, op)| {
+            op.op == Op::Field
+                && op.args[0] == 1
+                && match from.op {
+                    Op::LoadBound => {
+                        let bound = plan.lexical_arm(arm, from.args[0] as usize);
+                        bound.is_some_and(|(_, id)| fails(plan.region(id).subject))
+                    }
+                    Op::LoadDerive => typed(from.args[0]),
+                    Op::LoadItem | Op::LoadSlot | Op::LoadResource | Op::LoadParam => false,
+                    Op::Field => false,
+                    // An inline match or a condition gives the record.
+                    _ => fails(code),
+                }
+        })
     })
 }
 
@@ -619,7 +658,7 @@ pub(crate) fn engine_words(plan: &Plan, script: String) -> String {
     if !shown {
         return script;
     }
-    const KIND: &str = "(value===null?'null':Array.isArray(value)?'an array':({boolean:'a bool',number:'a number',string:'a string',object:'an object'})[typeof value])";
+    const KIND: &str = "(value===null?'null':Array.isArray(value)?'an array':({boolean:'a bool',object:'an object',undefined:'undefined'})[typeof value]||'a '+typeof value)";
     script
         .replace(
             "'expected '+type+', got '+(value===null?'null':typeof value)",

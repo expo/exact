@@ -439,7 +439,11 @@ fn a_read_says_why_it_failed_with_and_without_a_mutation() {
                 "failure(found)",
             )
         } else {
-            ("  derive reason = failure(found)\n", "", "reason")
+            (
+                "  derive reason = failed(found) ? failure(found) : none\n",
+                "",
+                "reason",
+            )
         };
         format!(
             r#"type Note = {{ title: string, stars: number }}
