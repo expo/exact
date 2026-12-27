@@ -56,8 +56,9 @@ fn parts(app: &api::App, plan: &exact_plan::Plan) -> Vec<Part> {
     let streams = streams.then_some((api::STREAMS, api::STREAMS_REPAIR));
     let sockets = api::sockets(&app.streams);
     let sockets = sockets.then_some((api::SOCKETS, api::SOCKETS_REPAIR));
+    let clock = api::clock(app, plan).then_some((api::CLOCK, api::CLOCK_REPAIR));
     let parts = tray.into_iter().chain(reader).chain(surface);
-    parts.chain(streams).chain(sockets).collect()
+    parts.chain(streams).chain(sockets).chain(clock).collect()
 }
 
 fn probe_runner(runner: &str, protocol: &str) -> Result<PathBuf, String> {
@@ -104,7 +105,11 @@ pub(super) fn collection(
         ));
     }
     let root = map.compiled_app_root();
-    contract::Manifest::read(root)?.native_streams(plan.plan(), false, false)?;
+    let manifest = contract::Manifest::read(root)?;
+    let streams = match plan.account_partition() {
+        Some(_) => manifest.stream_rows(plan.plan(), dev)?,
+        None => manifest.native_streams(plan.plan(), false, false)?,
+    };
     if updates::setting(root, plan.plan())?.is_some() {
         return Err("Linux updates do not support collections.".into());
     }
@@ -141,7 +146,7 @@ pub(super) fn collection(
         let module = compile_script(calls::compile, map, plan.plan(), &[], release)?;
         return api::origin::describe_script(root, bytes, dev, module);
     }
-    let auth = contract::Manifest::read(root)?.auth()?.ok_or(
+    let auth = manifest.auth()?.ok_or(
         "A Linux account partition needs an oauth2-pkce or password auth block in app.json",
     )?;
     let kept = contract::kept_secret_names(root);
@@ -167,7 +172,7 @@ pub(super) fn collection(
     let module = script
         .then(|| compile_script(calls::compile, map, plan.plan(), &[], release))
         .transpose()?;
-    api::account::prepare(root, bytes, config, dev, module)
+    api::account::prepare(root, bytes, config, dev, module, &streams)
 }
 
 pub(super) fn select_scroll_views(map: &contract::SourceMap, plan: &mut exact_plan::Plan) {

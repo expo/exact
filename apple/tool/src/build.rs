@@ -690,6 +690,10 @@ fn build_at(
             prebuilt::registry(every_row, lists, &bytes)?
         };
         let navigation = router || dynamic_core;
+        sources.swift(
+            hooks.native_tab_bar && selection::tab_fade(&plan, navigation, reloadable),
+            "tabs/TabFade",
+        );
         sources.swift(owner.samples_bands(), "swift/SessionChain");
         let reserved = owner.insets.reserved || owner.reloadable;
         sources.sdk_swift(reserved, "panes/ReservedRegions", &sdk)?;

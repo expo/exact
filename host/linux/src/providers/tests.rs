@@ -705,10 +705,21 @@ impl Driver {
     fn with_grants(plan: Plan, schema: ModuleSchema, grants: SessionGrants) -> Self {
         let (entered, events) = mpsc::channel();
         let (send, release) = mpsc::channel();
-        let package = Package {
-            schema,
-            open: Box::new(move || Box::new(Held { entered, release })),
-        };
+        let open = Box::new(move || Box::new(Held { entered, release }) as _);
+        Self {
+            entered: events,
+            release: send,
+            ..Self::serving(plan, schema, grants, open)
+        }
+    }
+
+    fn serving(
+        plan: Plan,
+        schema: ModuleSchema,
+        grants: SessionGrants,
+        open: Box<dyn FnOnce() -> Box<dyn Service> + Send>,
+    ) -> Self {
+        let package = Package { schema, open };
         let services = Services::start(&plan, vec![package], grants, None, Target::Linux).unwrap();
         let source = services.gate.exports.keys().next().unwrap().clone();
         let mail = Arc::new(Mailbox::default());
@@ -719,8 +730,8 @@ impl Driver {
         Self {
             services,
             source,
-            entered: events,
-            release: send,
+            entered: mpsc::channel().1,
+            release: mpsc::channel().0,
             mail,
             ready,
         }
@@ -747,6 +758,76 @@ impl Driver {
         reply
             .map(|bytes| Value::from_bytes(&bytes).unwrap())
             .map_err(|e| e.message)
+    }
+}
+
+/// Answers with its argument once a file of that name exists. Each call can answer later once.
+pub(super) struct Later;
+
+pub(super) const NO_LATER: &str = "this call has no later answer to give";
+
+impl Service for Later {
+    fn invoke(&mut self, ctx: &Context, _: &str, args: &Fields) -> Result<Json, String> {
+        let name = args["value"].as_str().unwrap().to_owned();
+        let answer = ctx.later(move |cancelled| appears(name, cancelled));
+        assert_eq!(ctx.later(|_| Ok(true)), Err(NO_LATER.into()));
+        answer.map(Json::from)
+    }
+}
+
+/// Leaves a file with the extension `cancelled` if the call was cancelled first.
+pub(super) fn appears(name: String, cancelled: &dyn Fn() -> bool) -> Result<String, String> {
+    let file = Path::new(&name);
+    assert_ne!(name, "panic");
+    let end = std::time::Instant::now() + LIMIT;
+    while !file.exists() {
+        if cancelled() {
+            std::fs::write(file.with_extension("cancelled"), "").unwrap();
+            return Err("cancelled".into());
+        }
+        assert!(std::time::Instant::now() < end, "{name} did not appear");
+        thread::sleep(std::time::Duration::from_millis(10));
+    }
+    Ok(name)
+}
+
+/// In the program itself, and from the library of a module.
+#[test]
+fn a_later_answer_leaves_the_module_free_and_comes_once() {
+    let services: [Box<dyn FnOnce() -> Box<dyn Service> + Send>; 2] = [
+        Box::new(|| Box::new(Later)),
+        Box::new(|| Box::new(library::tests::Linked::open())),
+    ];
+    for open in services {
+        let dir = tempfile::tempdir().unwrap();
+        let path = |name: &str| dir.path().join(name).to_str().unwrap().to_owned();
+        let (slow, quick, never) = (path("slow"), path("quick"), path("never"));
+        std::fs::write(&quick, "").unwrap();
+        let (plan, schema) = fixture();
+        let mut d = Driver::serving(plan, schema, SessionGrants::default(), open);
+        d.send(1, &slow);
+        d.send(2, &quick);
+        assert_eq!(d.reply(2), Ok(Value::str(&quick)));
+        std::fs::write(&slow, "").unwrap();
+        assert_eq!(d.reply(1), Ok(Value::str(&slow)));
+        d.send(3, "panic");
+        assert_eq!(d.reply(3), Err("provider panicked".into()));
+        d.send(4, &quick);
+        assert_eq!(d.reply(4), Ok(Value::str(&quick)));
+
+        d.send(5, &never);
+        d.send(6, &quick);
+        assert_eq!(d.reply(6), Ok(Value::str(&quick)));
+        let session = Arc::downgrade(&d.services.gate.shared);
+        drop(d.services);
+        // The call holds the session until it has answered.
+        let end = std::time::Instant::now() + LIMIT;
+        while session.strong_count() > 0 {
+            assert!(std::time::Instant::now() < end, "the call goes on");
+            thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(Path::new(&path("never.cancelled")).exists());
+        assert!(d.mail.take(true).is_empty());
     }
 }
 

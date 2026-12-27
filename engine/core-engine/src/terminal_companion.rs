@@ -13,6 +13,7 @@ use exact_core_plan::BindingKey;
 use exact_engine_api::FieldAction;
 use exact_schema::{AxisOffer, OverflowWrap, TextMeasureRequest, WhiteSpace};
 
+mod details;
 mod facts;
 pub use facts::*;
 

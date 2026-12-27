@@ -1,5 +1,5 @@
 //! What `exact check ios` says about the app that `exact dev ios` runs.
-use super::{finding, run};
+use super::{finding, run, with_android_driver};
 
 #[test]
 fn ios_admits_http_sources_and_app_code_beside_swift() {
@@ -95,7 +95,9 @@ fn ios_warns_about_the_styles_its_development_app_refuses() {
 #[test]
 fn phone_checks_compile_app_ts_for_named_sources() {
     let contract = b"component App:\n  resource answer = pick(1) as shape string else empty()\n  view:\n    text answer\n";
-    let check = |cmd, entry: &[u8]| run(cmd, &[("app.contract", contract), ("app.ts", entry)]).0;
+    let check = |cmd, entry: &[u8]| {
+        with_android_driver(run(cmd, &[("app.contract", contract), ("app.ts", entry)]).0)
+    };
     let bad =
         b"const rows = [\"a\", \"b\"];\nexport function pick(n: number) { return rows[n]!; }\n";
     let preview = check("exact check --strict", bad);

@@ -1,6 +1,6 @@
 //! The barcode scanner's staging, and its view over pictures that ZXing's writers draw.
 
-use super::{android_plan, set_link_inputs, stage_package, tools};
+use super::{android_plan, ran_with_kotlin, stage_package, tools};
 use crate::native_views::{push, stage_android_native_views};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -228,8 +228,11 @@ const SEEDS: &[(&str, &str, &str, &str)] = &[
 #[test]
 #[ignore = "requires the Android SDK, Gradle, Kotlin and Java 17 or newer"]
 fn the_view_reports_the_codes_of_a_picture_once() {
+    if ran_with_kotlin("native_views_tests::scanner::the_view_reports_the_codes_of_a_picture_once")
+    {
+        return;
+    }
     let jdk = tools::Jdk::resolve(&["java"]);
-    set_link_inputs();
     let dir = tempfile::tempdir().unwrap();
     let staged = dir.path().join("ticket");
     stage_package(&package().join("tests/ticket"), &staged);
