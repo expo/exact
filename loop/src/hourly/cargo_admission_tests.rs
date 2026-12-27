@@ -147,6 +147,8 @@ fn cargo_output_selectors_used_by_hourly_rows_are_admitted() {
                 "apple-tool-app-worker", "apple-tool-control-probes", "apple-tool-alerts-ignored",
                 "apple-sheet-dismissal-focus-defect", "apple-tool-duo-navigation",
                 "apple-tool-duo-sheets", "apple-tool-tab-phase", "apple-tool-simulator-share",
+                "apple-tool-canvas-registry-links", "apple-tool-delivery-simulator",
+                "apple-tool-modal-dialog-animations-ignored", "apple-tool-native-bar-ignored",
             ],
             r#"product="$EXACT_HOURLY_PRODUCTS/simulator-fixture-core-release"
 directory="$product/rust-core"
@@ -247,6 +249,17 @@ RUSTC_WRAPPER="$snapshot" RUSTC_WORKSPACE_WRAPPER= cargo rustc --help \
         (
             &["apple-tool-publish-resident", "apple-tool-build-record", "apple-tool-resident-sources-lib-ignored", "session-ios-app-calls"],
             r#"snapshot="$PWD/target/skelios/rust/remap-rustc-$digest"; mkdir -p "${snapshot%/*}" && rm -f "$snapshot" && cp "$published" "$snapshot" && chmod 555 "$snapshot" && RUSTC_WRAPPER="$snapshot" RUSTC_WORKSPACE_WRAPPER= cargo rustc --help --target-dir target/skelios/rust --config toolchain/device/release.toml --config "build.rustflags=['--cfg','exact_resident']" --config 'build.build-dir="target/skelios/rust/inputs-digest"' --config "build.rustc-wrapper='$snapshot'""#,
+            0,
+        ),
+        (
+            &["apple-tool-product-paths-ignored"],
+            r#"directory="$CARGO_TARGET_DIR/rust-defaults"
+snapshot="$directory/remap-rustc-$digest"
+mkdir -p "$directory" && cp "$published" "$snapshot" && chmod 555 "$snapshot" &&
+RUSTC_WRAPPER="$snapshot" RUSTC_WORKSPACE_WRAPPER= cargo rustc --help \
+  --target-dir "$directory" --config toolchain/device/release.toml \
+  --config "build.rustflags=['--cfg','exact_literal_timers']" \
+  --config "build.build-dir='$directory/inputs-$digest'" --config "build.rustc-wrapper='$snapshot'""#,
             0,
         ),
         (
