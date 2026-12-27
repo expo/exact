@@ -3,7 +3,7 @@
 //! before its repair.
 
 use crate::{
-    seeds::{admit, fixture, refuse, CHECK},
+    seeds::{admit, fixture, refuse, CHECK, HARNESS},
     values::Units,
     Outcome,
 };
@@ -100,6 +100,7 @@ pub(crate) mod containment_copies;
 pub(crate) mod first_line;
 pub(crate) mod flex_balance;
 pub(crate) mod flex_basis;
+mod flex_direction;
 pub(crate) mod flex_lines;
 pub(crate) mod flex_percentages;
 pub(crate) mod flex_relayout;

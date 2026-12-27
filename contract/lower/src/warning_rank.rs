@@ -33,6 +33,7 @@ pub fn rank(id: &str, message: &str) -> u8 {
         | "lower-align-self-on-block"
         | "lower-button-stacks"
         | "lower-field-invisible"
+        | "lower-border-no-style"
         | "lower-width-padding"
         | "lower-swipe-wiring"
         | "lower-transform-drag-ineligible"

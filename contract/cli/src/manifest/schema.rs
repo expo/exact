@@ -161,6 +161,31 @@ pub(super) fn check(value: &Value, issues: &mut Issues<'_>) {
             );
         }
     }
+    let name = value.pointer("/app/name").and_then(Value::as_str);
+    if name.is_some_and(|name| name.contains('\u{FEFF}')) {
+        issues.add(
+            "manifest-value",
+            "/app/name",
+            "Remove U+FEFF. This byte order mark is invisible, and iOS refuses the signature of an app whose name starts with it.",
+        );
+    }
+    let domains = "/host/ios/associatedDomains";
+    let entries = value.pointer(domains).and_then(Value::as_array);
+    for (i, entry) in entries.into_iter().flatten().enumerate() {
+        // XML 1.0 (section 2.2) also excludes the last two characters from a property list.
+        let refused = |c: &char| c.is_control() || matches!(c, '\u{FFFE}' | '\u{FFFF}');
+        let text = entry.as_str().unwrap_or_default();
+        if let Some(c) = text.chars().find(refused) {
+            issues.add(
+                "manifest-value",
+                format!("{domains}/{i}"),
+                format!(
+                    "Remove U+{:04X}. An associated domain cannot contain this character.",
+                    u32::from(c)
+                ),
+            );
+        }
+    }
     if value.pointer(super::Manifest::ANDROID_MINIMUM).is_some() {
         let world = value.pointer("/worlds/world").is_some();
         if let Err(why) = super::Manifest::android_minimum(value, world, None) {

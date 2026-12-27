@@ -535,7 +535,8 @@ fn seeded_the_shortcut_module_checks_for_windows_and_names_its_grant() {
     );
 }
 
-/// The article of the guide goes on after a finished sentence, and stays where it is after another end.
+/// The article of the guide goes on after a finished sentence. It stays where it is after another
+/// end, and after the end of a sentence that a press on Listen replaced.
 #[test]
 fn the_article_of_the_guide_advances_only_on_completion() {
     let tmp = tempfile::tempdir().unwrap();
@@ -590,7 +591,46 @@ fn the_article_of_the_guide_advances_only_on_completion() {
   expect state line == 0
 ";
     let stays = "  expect sent speak times == 1\n  expect state line == 0\n";
-    let tests = case("finished", "null", advances) + &case("stopped", r#""interrupted""#, stays);
+    // The end of "a" is successful but late: it arrives after the second press started "b".
+    let restarted = |name: &str, press: &str, then: &str| {
+        format!(
+            r#"test "{name}":
+  answer call "speak" with {{"id": "a"}}
+  answer call "speechSynthesisEnd" with {{"utterance": "a", "error": null}}
+  defer call "speechSynthesisEnd"
+  tap "Listen"
+  clock settle
+  answer call "speak" with {{"id": "b"}}
+  answer call "speechSynthesisEnd" with {{"utterance": "b", "error": null}}
+{press}  tap "Listen slowly"
+  clock settle
+  release call "speechSynthesisEnd" times 1
+  clock settle
+  expect sent speak times == 2
+  expect state line == 0
+{then}"#
+        )
+    };
+    let restarts = "  release call \"speechSynthesisEnd\" times 1
+  clock settle
+  expect sent speak times == 3
+  expect state line == 1
+  expect state pace == 0.6
+  expect no failures
+";
+    let tests = case("finished", "null", advances)
+        + &case("stopped", r#""interrupted""#, stays)
+        + &restarted("late, after the new ID", "", restarts)
+        + &restarted(
+            "late, before the new ID",
+            "  defer call \"speak\"\n",
+            &format!("  release call \"speak\"\n  clock settle\n{restarts}"),
+        )
+        + &restarted(
+            "late, and the new voice fails",
+            "  fail call \"speak\" as unavailable times 1\n",
+            "",
+        );
     fs::write(app.join("app.test.contract"), tests).unwrap();
     for host in ["ios", "macos", "android", "web"] {
         fs::write(app.join("app.contract"), page).unwrap();
@@ -600,7 +640,10 @@ fn the_article_of_the_guide_advances_only_on_completion() {
     let (passed, said) = read(page);
     assert!(passed, "{said}");
     for (from, to) in [
-        ("if end.error == none:", "if true:"),
+        (" && end.error == none:", ":"),
+        ("reading is Ok && ", ""),
+        ("reading is Ok && ", "!pending(reading) && "),
+        (" && reading?.id == some(end.utterance)", ""),
         ("read(line + 1, pace)", "read(line, pace)"),
     ] {
         assert_eq!(page.matches(from).count(), 1, "{from}");
