@@ -82,6 +82,19 @@ fn check_standalone(
         }
     }
     let root = map.compiled_app_root();
+    if matches!(host, "ios" | "macos") && exact_core_plan::has_app_sources(plan) {
+        if let Some((manifest, _)) = map
+            .admitted_manifest()
+            .filter(|(m, _)| exact_apple_tool::build::queries::package(root, m).is_some())
+        {
+            if host == "ios" && !source_ios {
+                return Err(exact_apple_tool::build::queries::IOS_STANDALONE.into());
+            }
+            if host == "macos" && !standalone && manifest.json["host"]["macos"]["store"] != true {
+                return Err(exact_apple_tool::build::queries::MAC_STANDALONE.into());
+            }
+        }
+    }
     let keeps = host == "ios" && exact_apple_tool::build::keeps_secrets(root);
     if keeps {
         let named = map.admitted_manifest().map(|(manifest, _)| manifest);
@@ -667,10 +680,7 @@ fn check_report(
             Ok(Collection(coll)) => {
                 account = coll.plan.account_partition().is_some();
                 let admission = match host {
-                    "linux" => {
-                        super::linux::collection(&coll.map, coll.envelope, &coll.plan, false, false)
-                            .map(|_| ())
-                    }
+                    "linux" => super::linux::check_collection(&coll.map, coll.envelope, &coll.plan),
                     "macos" => exact_macos::admit::admit_collection(&coll),
                     "windows" => Err(super::windows::COLLECTION.into()),
                     _ => Ok(()),
@@ -1161,7 +1171,8 @@ fn check_report(
         if matches!(host, "linux" | "windows") {
             for (id, key) in exact_core_plan::native_tables::video_parts(&plan) {
                 let name = key.trim_start_matches("prop.");
-                let hint = format!("Remove `{name}` or use a video on the web, iOS or macOS.");
+                let hint =
+                    format!("Remove `{name}` or use a video on the web, iOS, macOS or Android.");
                 refuse(
                     format!("The `{host}` host cannot play part of a video. {hint}"),
                     Some(key.into()),
@@ -1192,17 +1203,12 @@ fn check_report(
                 );
             }
             let pack = request.args.get("host-pack").is_some_and(Option::is_some);
-            let streams = (map.admitted_manifest()).map_or(Ok(String::new()), |(m, _)| {
-                m.native_streams(&plan, !pack, false)
-            });
-            let installed = std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some();
-            let streams = streams.and_then(|rows| match rows.is_empty() || !installed {
-                true => Ok(()),
-                false => Err("An installed toolchain has no Android host that reads event_streams. Build this app from an Exact checkout on macOS or Linux.".into()),
-            });
-            if let Err(message) = streams {
+            let streams = (map.admitted_manifest())
+                .map_or(Ok(String::new()), |(m, _)| m.android_streams(&plan, !pack));
+            if let Err(refusal) = streams {
                 let key = Some("event_streams".into());
-                refuse(message, key, None, Default::default());
+                let site = refusal.resource.map(AdmissionSite::Resource);
+                refuse(refusal.message, key, None, site.into_iter().collect());
             }
             if pack {
                 let mut unsupported = |feature: &str| {
@@ -1375,6 +1381,10 @@ fn check_report(
         }
     }
 
+    // Without an admission the errors are those of a check for no host.
+    if let Some(host) = request.host.filter(|_| unchecked.is_none()) {
+        super::platform_arms::explain((&request.cwd, &path, host), session, &mut findings);
+    }
     let error_count = findings.iter().filter(|d| is_error(d)).count();
     let overall_ok = report.ok && error_count == 0;
     let mut text = if overall_ok && findings.is_empty() {

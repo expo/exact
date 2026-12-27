@@ -6150,13 +6150,20 @@ component A:
 ### `lower-appearance`
 
 ```text
+A wheel has no headings for `optgroup`. Remove `appearance="-exact-wheel"` to keep the usual control
+A wheel needs a fixed appearance. Write the literal `appearance="-exact-wheel"` on the `select` or omit `appearance` for the menu.
+A wheel needs a single-choice `select`. Remove `appearance="-exact-wheel"` to keep the usual control
+An inline wheel cannot use `…`. Remove `appearance="-exact-wheel"` to keep the usual control
 Choose between "-exact-thumbless" and "auto" for a slider's `appearance`.
+Each option on a wheel has one line. Remove `appearance="-exact-wheel"` to keep the usual control
+Write `appearance="-exact-wheel"` for an iOS wheel or omit `appearance` for the menu
 `appearance="-exact-stepper"` is for an `input type="range"`, whose value is always a number from `min` to `max`
 `appearance="-exact-thumbless"` is for an `input type="range"`. Remove it here.
 `appearance="textfield"` is for a text field (an `input`, a `textarea`): it drops a number input's stepper and changes nothing else. Write `"auto"` or `"none"` here
 `…`: a native field draws its own background, border and corners; to draw your own, write `appearance="none"`
 a `button`'s `appearance` is a literal: `"auto"` (the platform's own button) or `"none"` (the bare box). To switch between them, write `if` with two buttons
 a text field's `appearance` is a literal: `"auto"` (the platform's own field), `"textfield"` (the same, without a number field's stepper) or `"none"` (the bare box). To switch between them, write `if` with two fields
+…. Remove `appearance="-exact-wheel"` to keep the usual control
 ```
 
 ### `lower-arrow-parameters`
@@ -7546,6 +7553,18 @@ component App:
 5:44 [lower-hit-slop] `-exact-hit-slop` on `input`: a control has no slop, and a box around it does not pass on the taps in its own. Put the `input` and its title in a `label`, which hands it a tap anywhere inside. iOS passes no tap to a `range`, and Android passes one to a checkbox or a switch only
 ```
 
+### `lower-idle-button`
+
+```contract
+component App:
+  view:
+    button "Save"
+```
+
+```text
+3:5 warning [lower-idle-button] a press on this `button` does nothing. Give it `press=` with an action, or `commandfor` or `popovertarget` with the `id` of what it opens. To go to a route, write `link` with `href`. For words that nobody presses, write `text`. While it cannot act, write `disabled=true`
+```
+
 ### `lower-iframe-partition-message`
 
 ```contract
@@ -7986,7 +8005,7 @@ An alternate needs the same menu bar placement as the command above it, with no 
 `only` gives the button's place to an item in the menu bar, so name the menu as in `-exact-menu="view only"`. To show the button in the window, remove `only`
 `only` takes the button out of the window on macOS alone. Remove it here, or put the button inside `if page.platform == "macos":`, with `page` from `exactPage()`
 `status` already takes the button out of the window. Use `status` alone and remove `only`
-a button with `-exact-menu="selection only"` has no box, so `display` has no effect. Remove it. To take the action away, set `disabled`, or put the button and its field together inside `if`
+a button with `-exact-menu="selection only"` has no box, so this `display` has no effect. Remove it. To leave the action out of the menu at times, write a condition, as in `display=(ready ? "flex" : "none")`
 ```
 
 ### `lower-menu-remove`
@@ -10558,7 +10577,7 @@ component App:
 ```
 
 ```text
-7:9 [bake-picker-id] showPicker("missing-file-input") names no file input id: give input type="file" id="missing-file-input"; testId is a separate identifier used by tests
+7:9 [bake-picker-id] showPicker("missing-file-input") names no picker. Give a file, date, time, datetime-local or color input or a select the id "missing-file-input". Tests use testId separately.
 ```
 
 ### `bake-runner`
@@ -10686,6 +10705,7 @@ Read the full message for this ID in the compiler output for your program.
 /dataActor: Declare `…` as an app source in Contract and export it from app.ts.
 /dataActor: Remove dataActor or use runtime rendering. A session actor cannot run during render=build.
 /dataActor: `…` needs a foreground session. Use a separate background handler.
+Call subscribePush() from @exact/notifications or remove quiet_push_when_shown from app.json.
 Only the Mac host draws with the canonical renderer yet. Remove `renderer` from app.json.
 web_routes.transition requires the web publisher. Remove it from this target's app.json.
 ```
@@ -12334,6 +12354,7 @@ the iPhone widget draws a `text` in one style; put the pieces beside each other 
 ```text
 `…` cannot fit a corner to the box around it. Write the radius of that box less the distance between the two edges, such as `border-radius=16` in a card with `border-radius=24 padding=8`.
 `…` cannot shorten the middle of a line. Give the part that has to stay, such as a file name, a `text` of its own, or write `text-overflow="ellipsis"`.
+`…` cannot show `progress start=… end=…`. Use `progress value=…` with a fraction from 0 to 1, or target iOS, macOS or Android.
 `…` on `…`: a terminal entry cannot draw `…`…
 ```
 

@@ -66,15 +66,15 @@ component App:
         contract::compile_path_mapped_with_omissions_and_warnings(&path, false, &mut Vec::new())
     };
     assert_eq!(publish().unwrap().0.fetches.len(), 1);
-    for target in ["ios", "macos", "linux", "windows"] {
+    for target in ["ios", "macos", "android", "linux", "windows"] {
         assert!(run(target).status.success(), "{target}");
     }
     std::fs::remove_file(app.0.join("out.plan")).unwrap();
-    let errors = diagnostics(&run("android"), 1);
+    let errors = diagnostics(&run("tvos"), 1);
     assert_eq!(errors[0]["id"], "source-line", "{errors:?}");
     assert_eq!(errors[0]["line"], 4);
     let message = errors[0]["message"].as_str().unwrap();
-    assert!(message.contains("an iOS, macOS, Linux or Windows build"));
+    assert!(message.contains("an iOS, macOS, Android, Linux or Windows build"));
     assert!(!app.0.join("out.plan").exists());
     // A browser cannot set a request header.
     let header = |line: &str| {
@@ -82,7 +82,7 @@ component App:
         app.write("app.contract", &source.replace("/updates\"\n", &line));
     };
     header(r#""Authorization" "Bearer key""#);
-    for target in ["ios", "macos", "linux", "windows"] {
+    for target in ["ios", "macos", "android", "linux", "windows"] {
         assert!(run(target).status.success(), "{target}");
     }
     let refused = publish().err().unwrap();
@@ -676,6 +676,61 @@ esac
         assert_eq!(errors[0]["id"], "contract-ts-driver");
         assert_eq!(fs::read(&previous).unwrap(), b"previous");
         assert_eq!(fs::read(app.0.join("app.ibc")).unwrap(), b"IBC0\x02\x00ok");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn the_driver_learns_that_the_sources_share_an_actor() {
+    let app = App::new("driver-actor");
+    app.write(
+        "app.contract",
+        r#"component App:
+  resource answer = countLetters("abc") as shape number
+  view:
+    text `${answer}`
+"#,
+    );
+    app.write("app.ts", "export {countLetters} from 'lookup'");
+    let tools = install_driver(&app);
+    fs::write(
+        tools.join("bin/exact-ts-build"),
+        r#"#!/bin/sh
+case "$(cat)" in
+  *'"actor":true'*'"stateless_native":false'*) why=actor ;;
+  *'"actor":false'*) why=shared ;;
+  *) why=unknown ;;
+esac
+echo '{"Err":{"code":"contract-ts-admission","message":"'$why'"}}'
+"#,
+    )
+    .unwrap();
+    let manifest = |actor: &str| {
+        app.write(
+            "app.json",
+            &format!(r#"{{"app":{{"id":"example.words","name":"Words"}}{actor}}}"#),
+        );
+    };
+    for (actor, expected) in [
+        (
+            r#","dataActor":{"scope":"session-reset","sources":["countLetters"]}"#,
+            "actor",
+        ),
+        ("", "shared"),
+    ] {
+        manifest(actor);
+        for map in [&[][..], &["--map"]] {
+            let output = std::process::Command::new(env!("CARGO_BIN_EXE_contract"))
+                .args(["build", "app.contract", "--json", "-o", "out.plan"])
+                .args(["--target", "ios"])
+                .args(map)
+                .env("EXACT_TS_TOOLS_DIR", &tools)
+                .current_dir(&app.0)
+                .output()
+                .unwrap();
+            let errors = diagnostics(&output, 1);
+            assert_eq!(errors[0]["message"], expected, "{errors:?}");
+        }
     }
 }
 

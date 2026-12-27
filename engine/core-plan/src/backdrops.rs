@@ -2,6 +2,11 @@
 //! of the dialog's dataset.
 use exact_core_eval::native_props::string_property;
 use exact_plan::Plan;
+#[cfg(not(exact_core_no_std))]
+use {
+    crate::{node_bindings, vocab::PropId, BindingKey},
+    exact_plan::{NodesRow, Opcode, StrId},
+};
 
 const COLOR: &str = "exact-backdrop-color";
 const FILTER: &str = "exact-backdrop-filter";
@@ -18,12 +23,35 @@ pub struct Backdrop {
 /// Whether a dialog of this plan has a `::backdrop` block.
 #[cfg(not(exact_core_no_std))]
 pub fn has_backdrops(plan: &Plan) -> bool {
-    plan.nodes.iter().any(|node| {
-        crate::sites::dialog_block(plan, &node)
-            && [COLOR, FILTER]
-                .iter()
-                .any(|key| crate::presentation::may_have_dataset_key(plan, &node, key))
-    })
+    plan.nodes.iter().any(|node| has_backdrop(plan, &node))
+}
+
+#[cfg(not(exact_core_no_std))]
+fn has_backdrop(plan: &Plan, node: &NodesRow) -> bool {
+    crate::sites::dialog_block(plan, node)
+        && [COLOR, FILTER]
+            .iter()
+            .any(|key| crate::presentation::may_have_dataset_key(plan, node, key))
+}
+
+/// The colour in a dialog's `::backdrop` block as written, inside `None` for a dialog without one.
+#[cfg(not(exact_core_no_std))]
+pub fn declared(plan: &Plan, node: &NodesRow) -> Option<Option<String>> {
+    use exact_plan::bytecode::instructions_of;
+    if !has_backdrop(plan, node) {
+        return None;
+    }
+    let dataset = node_bindings(plan, node).find(|b| b.is_prop(PropId::Dataset))?;
+    if let Some(json) = crate::native_tables::literal_string(plan, dataset.expr) {
+        return Some(string_property(json, COLOR));
+    }
+    // The value is a literal of this code, and other keys can hold the same text.
+    let mut texts = instructions_of(plan.code_at(dataset.expr))
+        .flatten()
+        .filter(|op| op.op == Opcode::Str)
+        .map(|op| plan.str(StrId(op.args[0] as u32)));
+    let color = texts.find(|text| crate::presentation::is_dataset_value(plan, node, COLOR, text));
+    Some(color.map(str::to_owned))
 }
 
 /// The colour as a host reads it: an sRGB colour, a `light-dark()` pair of them, or a token for one.

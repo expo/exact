@@ -126,14 +126,14 @@ fn parse_commit(
                     return None;
                 }
                 if let Some((sample, node)) = value.split_once('!') {
-                    if !matches!(kind, PointerMove | PointerUp) {
+                    if !matches!(kind, PointerMove | PointerUp | PointerCancel) {
                         return None;
                     }
                     holder = Some(node.parse().ok()?);
                     value = sample;
                 }
                 if let Some((sample, delta)) = value.split_once(';') {
-                    if !matches!(kind, PointerDown | PointerMove | PointerUp) {
+                    if kind == Contextmenu {
                         return None;
                     }
                     moved = parse_n(delta, 2)?.try_into().ok()?;
@@ -145,8 +145,11 @@ fn parse_commit(
             }
             // A host that measures text ends the value with the character's offsets, or -1 twice.
             // The development host always does, also for a plan whose record has no such field.
-            let (nums, character) = match parse_n(value, 7) {
-                Some(nums) => (nums, None),
+            let contact = cfg!(exact_pointer_events)
+                && kind != Contextmenu
+                && value.matches(',').count() == 7;
+            let (nums, character) = match parse_n(value, if contact { 8 } else { 7 }) {
+                Some(nums) => (nums, (contact && names_character).then_some(Value::NONE)),
                 None if !cfg!(any(test, exact_mac_characters, exact_context_events)) => {
                     return None
                 }
@@ -161,6 +164,15 @@ fn parse_commit(
                     let character = named.then(pair).map_or(Value::NONE, Value::some);
                     (nums, names_character.then_some(character))
                 }
+            };
+            let id = if contact {
+                let id = nums[7];
+                if !(1.0..=u32::MAX as f64).contains(&id) || id.fract() != 0. {
+                    return None;
+                }
+                id
+            } else {
+                1.
             };
             let [x, y, client_x, client_y, pressure, buttons, flags] = nums[..7] else {
                 return None;
@@ -200,7 +212,7 @@ fn parse_commit(
                     .chain(character)
                     .chain(_extra([x, y], holder, moved, flags));
             vec![super::pointer_record(
-                pointer,
+                (pointer, id),
                 [x, y],
                 [client_x, client_y],
                 button,
@@ -299,7 +311,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// Ends the press that this element's `pointerdown` began, even when the page has since covered
     /// or disabled the element. Such a press ends as a cancelled one does: with `pointercancel`, or
     /// with `pointerup` where nothing hears that.
-    #[cfg(all(exact_native, exact_pointer_events))]
+    #[cfg(all(exact_native, any(exact_host_appkit, exact_pointer_events)))]
     pub(super) fn dispatch_press_end(
         &mut self,
         target: Target,

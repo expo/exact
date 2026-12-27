@@ -126,10 +126,12 @@ class PackHost(unittest.TestCase):
                 (kit / "recipe").write_text(tag * 64)
                 (kit / "selection").write_text("same flags\n")
                 (kit / "libexact_android.so").write_text(tag)
+            (kits / "b/libexact_sound.so").write_text("mixer")
             part = root / "part"
             pack.stage_android(part, kits, "expected")
             self.assertEqual(len(list(part.rglob("android-link"))), 1)
-            self.assertEqual(sorted(p.read_text() for p in part.rglob("*.so")), ["a", "b"])
+            self.assertEqual(sorted((p.parent.name[0], p.read_text()) for p in part.rglob("*.so")),
+                             [("a", "a"), ("b", "b"), ("b", "mixer")])
             (kits / "b/contract").write_text("changed")
             with self.assertRaisesRegex(SystemExit, "tool"):
                 pack.stage_android(root / "mixed", kits, "expected")
@@ -173,6 +175,8 @@ class PackHost(unittest.TestCase):
                          "modules/packages/clipboard/swift/Module.swift",
                          "modules/packages/clipboard/swift/ReadText.swift",
                          "modules/packages/clipboard/swift/WebURL.swift",
+                         "modules/packages/clipboard/swift/WriteHtml.swift",
+                         "modules/packages/clipboard/swift/include/module.modulemap",
                          "modules/packages/contacts/swift/Contacts.swift",
                          "modules/packages/device/swift/DeviceProvider.swift",
                          "modules/packages/device/swift/ExactDevice.swift",

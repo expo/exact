@@ -162,9 +162,10 @@ shell, because that one uses a software driver. The build writes your crate and 
 `surface.so`. Keep that file beside `app` when you copy the app; the package that `--release` writes
 holds it already.
 
-The app draws with Vulkan 1.3 in a GTK window. An app with a collection, an account, live activities,
-build facts, signed updates, server regions or a game cannot have such a canvas on Linux. `exact dev
-linux` builds the crate too, and starts the app again after an edit to it.
+The app draws with Vulkan 1.3 in a GTK window. An app with an account, live activities, build facts,
+signed updates, server regions or a game cannot have such a canvas on Linux. An app with a
+[device collection](../../../../docs/site/pages/data.md#check-which-hosts-run-it) can. `exact dev linux`
+builds the crate too, and starts the app again after an edit to it.
 
 ## When each method runs
 

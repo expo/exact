@@ -15,9 +15,9 @@
 //! Lists that all have a maximum in their type (`Row[54]`) bound the walk. One of at most
 //! [`FEW`] steps is quiet, and a longer one is named with its maximum.
 
-use crate::LowerError;
+use crate::{overflow::Overflow, LowerError};
 use contract_syntax::inline::calls::shown;
-use contract_syntax::{Expr, Node, Span};
+use contract_syntax::{Attr, Expr, Node, Span, StyleDecl};
 use contract_types::{infer, Checked, Ref, Scope, Shapes, Ty};
 use std::collections::BTreeSet;
 
@@ -335,6 +335,7 @@ struct Held<'c> {
     owning: BTreeSet<u32>,
     /// The `style` declarations whose rows hold.
     styles: BTreeSet<&'c str>,
+    declared: &'c [StyleDecl],
 }
 
 /// Elements that keep nothing of their own: layout, text, images, vector
@@ -397,8 +398,8 @@ const PLAIN: &[&str] = &[
 
 /// An attribute that gives its element something to keep: a handler, a
 /// Tab stop, editing, motion (CSS's, and Exact's `-exact-` motion rows such
-/// as `-exact-layout-transition` and `-exact-symbol-effect`), a scroll
-/// offset.
+/// as `-exact-layout-transition` and `-exact-symbol-effect`), scroll
+/// snapping. [`Held::scrolls`] reads the `overflow` rows together.
 fn holding_attr(name: &str) -> bool {
     let name = contract_syntax::state::state_of(name).map_or(name, |(_, row)| row);
     let name = name.strip_prefix("-exact-").unwrap_or(name);
@@ -409,13 +410,7 @@ fn holding_attr(name: &str) -> bool {
         )
         || matches!(
             name,
-            "tabindex"
-                | "contenteditable"
-                | "autofocus"
-                | "popover"
-                | "overflow"
-                | "overflow-x"
-                | "overflow-y"
+            "tabindex" | "contenteditable" | "autofocus" | "popover"
         )
         || name.contains("transition")
         || name.contains("animation")
@@ -435,7 +430,23 @@ impl<'c> Held<'c> {
             .filter(|s| s.attrs.iter().any(|a| holding_attr(&a.name)))
             .map(|s| s.name.as_str())
             .collect();
-        Held { owning, styles }
+        Held {
+            owning,
+            styles,
+            declared: &checked.file.styles,
+        }
+    }
+
+    /// Whether the last `overflow` rows of an element let it scroll, under some class it can have.
+    /// A computed value may scroll. A box that only hides or clips what overflows keeps no
+    /// scroll offset.
+    fn scrolls(&self, attrs: &[Attr]) -> bool {
+        let classes = attrs.iter().filter(|a| a.name == "class");
+        crate::control_roles::Rows::classes(classes.map(|a| &a.value), self.declared)
+            .into_iter()
+            .any(|class| {
+                Overflow::of(class.into_iter().chain(attrs), "visible").may_scroll_or_is_computed()
+            })
     }
 
     /// Whether any of `nodes` holds something.
@@ -451,6 +462,7 @@ impl<'c> Held<'c> {
                     || attrs.iter().any(|a| {
                         holding_attr(&a.name) || a.name == "class" && self.class_holds(&a.value)
                     })
+                    || self.scrolls(attrs)
                     || self.holds(children)
             }
             Node::When { tag, .. }

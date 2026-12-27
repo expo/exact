@@ -213,8 +213,10 @@ it loads the file. The window and the library meet at a versioned C interface, a
 1231.000 D11). The surface draws on a Vulkan device of its own, on its own thread, and hands the window
 a copy of the pixels in the canvas's physical size. A surface at rest hands over nothing.
 
-An app may have such canvases beside its live Rust queries (LLP 1231.000 D28) or its own modules (LLP
-1231.000 D29). The worker of the queries is a file of its own beside `surface.so`, and the presenter that
+An app may have such canvases beside its live Rust queries (LLP 1231.000 D28), its own modules (LLP
+1231.000 D29) or a device-local collection. A change to the collection's rows leaves the surfaces as they
+are: each lives as long as its canvas. An account's collection has none yet, because its window shows
+several sessions, in which two canvases can have the same node. The worker of the queries is a file of its own beside `surface.so`, and the presenter that
 the build links for a module opens `surface.so` as any other does. It uses the system's `dlopen` and no
 crate for that, so such an app needs no other lock file of the SDK.
 

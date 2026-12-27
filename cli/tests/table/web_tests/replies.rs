@@ -1,5 +1,6 @@
 //! Replies to requests and calls, in the browser and without one.
-use super::{only_the_wrong_lines_fail, MANIFEST};
+use super::{only_the_wrong_lines_fail, run, BOTH, MANIFEST};
+use exact_diag::Severity;
 
 #[test]
 #[ignore = "compares a browser publication with the hostless driver"]
@@ -101,6 +102,13 @@ test "first replies":
   expect text "meals" == "loading"
   tap "next"
   expect text "meals" == "loading" // wrong
+test "first failure":
+  before data
+  fail fetch "https://api.example.com/meals?q=a" as timeout times 1
+  expect text "meals" == "loading"
+  clock data
+  expect text "meals" == "failed"
+  expect fetch "https://api.example.com/meals?q=a" times == 2 // wrong
 test "cancelled read":
   before data
   defer fetch "https://api.example.com/" method GET
@@ -203,6 +211,7 @@ component App:
     column:
       button "Source" press=read testId="source"
       text (failed(reader) ? "failed" : pending(reader) ? "open" : match reader { case some(r) => "closed", case none => "" }) testId="status"
+      text (failure(reader)?.code ?? "") testId="code"
 "#;
     let reading = r#"test "module answer":
   answer call "openBrowser" with {"dismissed":true}
@@ -217,6 +226,14 @@ test "module failure":
   tap "source"
   expect text "status" == "failed"
   expect text "status" == "closed" // wrong
+test "module failures with codes":
+  fail call "openBrowser" as error "popup_blocked" times 1
+  tap "source"
+  expect text "code" == "popup_blocked"
+  fail call "openBrowser" as error "busy" times 1
+  tap "source"
+  expect text "code" == "busy"
+  expect text "code" == "popup_blocked" // wrong
 "#;
     let links = r#"use openBrowser, BrowserResult from "@exact/in-app-browser"
 routes nav:
@@ -446,6 +463,10 @@ export async function keepNote(term: string): Promise<{ title: string }> {
 test "sends of a package":
   answer call "openBrowser" with {"dismissed":true}
   expect sent openBrowser times == 0
+  expect sent note times == 0
+  expect sent shout times == 0
+  expect sent shout times == 1 // wrong
+  expect sent shout.0 == "a" // wrong
   tap "source"
   expect sent openBrowser times == 1
   expect sent openBrowser.0.url == "https://example.org/"
@@ -531,7 +552,223 @@ test "held failure":
   expect state count == 1 // wrong
 "#;
     let manifest = MANIFEST.replacen('{', r#"{"packages":["@exact/in-app-browser"],"#, 1);
-    only_the_wrong_lines_fail(&manifest, app, functions, suite);
+    let messages = only_the_wrong_lines_fail(&manifest, app, functions, suite);
+    let (hostless, web) = messages.split_at(messages.len() / 2);
+    assert_eq!(hostless, web);
+}
+
+#[test]
+#[ignore = "launches a browser"]
+fn a_module_failure_reaches_the_app_whatever_the_module_throws() {
+    let app = br#"use ask from "local/probe"
+component App:
+  state kind = "coded"
+  resource told = ask(kind=kind) as shape string else empty()
+  action read(next: string):
+    kind = next
+  view:
+    column:
+      text (failure(told)?.code ?? "none") testId="code"
+      button "Code" press=read("code") testId="throwing-code"
+      button "Message" press=read("message") testId="throwing-message"
+      for item in ["changing", "empty", "spaced", "accented", "number", "longest", "longer"] key=item:
+        button item press=read(item) testId=item
+"#;
+    let module = br#"const codes = {
+  empty: '', spaced: 'too busy', accented: 'occup\u00e9', number: 7,
+  longest: 'x'.repeat(64), longer: 'x'.repeat(65),
+};
+export async function ask({kind}) {
+  if (kind === 'coded') throw Object.assign(Error('no'), {code: 'busy'});
+  let reads = 0;
+  if (kind === 'changing') throw {message: 'no', get code() { return reads++ ? 'too busy' : 'busy'; }};
+  if (kind in codes) throw Object.assign(Error('no'), {code: codes[kind]});
+  throw {code: 'busy', message: 'no', get [kind]() { throw Error('unreadable'); }};
+}
+"#;
+    let longest = "x".repeat(64);
+    let mut suite = r#"test "codes":
+  expect text "code" == "busy"
+  tap "throwing-code"
+  expect text "code" == "refused"
+  tap "throwing-message"
+  expect text "code" == "busy"
+  tap "throwing-code"
+  tap "changing"
+  expect text "code" == "busy"
+"#
+    .to_owned();
+    // An invalid code is not the app's to compare with. A valid one stands between each two.
+    for kind in ["empty", "spaced", "accented", "number", "longer"] {
+        suite += &format!(
+            "  tap \"longest\"\n  expect text \"code\" == \"{longest}\"\n  tap \"{kind}\"\n  expect text \"code\" == \"refused\"\n"
+        );
+    }
+    let files: super::super::Files = &[
+        (
+            "app.json",
+            br#"{"app":{"id":"example.test","name":"Test"},"packages":["local/probe"]}"#,
+        ),
+        ("app.contract", app),
+        (
+            "modules/probe/module.contract",
+            b"module:\n  read ask(kind: string) -> string\n",
+        ),
+        ("modules/probe/web/index.mjs", module),
+        ("app.test.contract", suite.as_bytes()),
+    ];
+    let (out, _) = run("exact test web", files);
+    assert!(out.findings.is_empty(), "{:#?}", out.findings);
+}
+
+#[test]
+#[ignore = "compares a browser publication with the hostless driver"]
+fn seeded_web_answers_of_another_shape_are_named_at_their_lines() {
+    let types = r#"type Row = { id: string, size: number }
+source load(id: string) -> Row:
+  url "https://api.example.com/rows/{id}"
+"#;
+    // The first page shows no failure and sends nothing, so its script has the fewest messages.
+    let reads = r#"component App:
+  state id = "1"
+  resource shown = load(id) as shape Row
+  action next:
+    id = "2"
+  view:
+    column:
+      text (pending(shown) ? "waiting" : failed(shown) ? "failed" : shown.id) testId="shown"
+      button "Next" testId="next" press=next
+"#;
+    let sends = r#"source save(id: string) -> Row:
+  method "PUT"
+  url "https://api.example.com/saved/{id}"
+component App:
+  resource shown = load("1") as shape Row
+  mutation saved as shape Row
+  action keep:
+    send saved = save("1")
+  view:
+    column:
+      text (pending(shown) ? "waiting" : failed(shown) ? "failed" : shown.id) testId="shown"
+      text (failed(saved) ? "not saved" : pending(saved) ? "saving" : saved?.id ?? "") testId="saved"
+      button "Keep" testId="keep" press=keep
+"#;
+    let fits = r#"answer fetch "https://api.example.com/" with 200 {"id":"a","size":1}
+test "fits":
+  expect text "shown" == "a"
+"#;
+    let reading = r#"answer fetch "https://api.example.com/rows/1" with 200 {"id":"a","size":"private"} // misfit
+test "read":
+  expect text "shown" == "failed"
+test "the same line again":
+  expect text "shown" == "failed"
+test "held":
+  answer fetch "https://api.example.com/rows/1" with 200 {"id":7,"size":1} // misfit
+  before data
+  defer fetch "https://api.example.com/rows/1"
+  answer fetch "https://api.example.com/rows/2" with 200 {"id":"b","size":1}
+  expect text "shown" == "waiting"
+  clock data
+  answer fetch "https://api.example.com/rows/1" with 200 {"id":"a","size":1}
+  release fetch "https://api.example.com/rows/1"
+  expect text "shown" == "failed"
+  tap "next"
+  expect text "shown" == "b"
+test "a refusal by the server":
+  answer fetch "https://api.example.com/rows/1" with 500 "broken"
+  expect text "shown" == "failed"
+"#;
+    let sending = r#"answer fetch "https://api.example.com/rows/" with 200 {"id":"a","size":1}
+test "sends":
+  answer fetch "https://api.example.com/saved/" with 200 {"id":"b","size":1}
+  tap "keep"
+  expect text "saved" == "b"
+  answer fetch "https://api.example.com/saved/" with 200 {"id":"b"} // misfit
+  tap "keep"
+  expect text "saved" == "not saved"
+test "before a reload":
+  answer fetch "https://api.example.com/saved/" with 200 [] // misfit
+  tap "keep"
+  reload
+  expect text "shown" == "a"
+"#;
+    let manifest = MANIFEST.as_bytes();
+    for (app, suite) in [(reads, reading), (sends, sending)] {
+        let app = format!("{types}{app}");
+        let files: super::super::Files = &[
+            ("app.json", manifest),
+            ("app.contract", app.as_bytes()),
+            ("tests/fits.test.contract", fits.as_bytes()),
+            ("tests/misfits.test.contract", suite.as_bytes()),
+        ];
+        let misfits: Vec<_> = (1..)
+            .zip(suite.lines())
+            .filter(|(_, line)| line.ends_with("// misfit"))
+            .map(|(line, _)| ("tests/misfits.test.contract".to_owned(), line))
+            .collect();
+        let warned = BOTH.iter().map(|command| {
+            let (out, _) = run(&format!("{command} tests"), files);
+            let warning = |f: &exact_diag::Diagnostic| f.severity == Severity::Warning;
+            assert!(out.findings.iter().all(warning), "{:#?}", out.findings);
+            let places: Vec<_> = (out.findings.iter())
+                .map(|f| f.range.as_ref().map(|at| (at.file.clone(), at.line)))
+                .collect();
+            let wanted: Vec<_> = misfits.iter().cloned().map(Some).collect();
+            assert_eq!(places, wanted, "{command}: {:#?}", out.findings);
+            let messages = out.findings.into_iter().map(|f| f.message);
+            messages.collect::<Vec<_>>()
+        });
+        let [hostless, web] = warned.collect::<Vec<_>>().try_into().unwrap();
+        assert_eq!(hostless, web);
+        assert!(!web.concat().contains("private"), "{web:?}");
+    }
+}
+
+#[test]
+#[ignore = "launches a browser"]
+fn a_reply_before_a_reload_does_not_explain_a_later_answer() {
+    let app = br#"type Row = { size: number }
+component App:
+  state kind = "none"
+  resource row = measure(kind) as shape Row
+  action read(next: string):
+    kind = next
+  view:
+    column:
+      text (pending(row) ? "waiting" : failed(row) ? "failed" : `${row.size}`) testId="row"
+      button "Ask" press=read("ask") testId="ask"
+      button "Odd" press=read("odd") testId="odd"
+"#;
+    let functions = br#"export const grants = "net.fetch https://api.example.com";
+export async function measure(kind: string): Promise<{ size: number }> {
+  if (kind === "ask") await (await fetch("https://api.example.com/size")).json();
+  return JSON.parse(kind === "odd" ? '{"size":"large"}' : '{"size":1}');
+}
+"#;
+    let suite = br#"test "reload":
+  answer fetch "https://api.example.com/size" with 500 "broken"
+  tap "ask"
+  expect text "row" == "failed"
+  reload
+  expect text "row" == "1"
+  tap "odd"
+  expect text "row" == "failed"
+"#;
+    let files: super::super::Files = &[
+        (
+            "app.json",
+            br#"{"app":{"id":"example.test","name":"Test"},"modules":["app-sources"]}"#,
+        ),
+        ("app.contract", app),
+        ("app.ts", functions),
+        ("app.test.contract", suite),
+    ];
+    let (out, _) = run("exact test web", files);
+    let [found] = &out.findings[..] else {
+        panic!("{:#?}", out.findings);
+    };
+    assert_eq!(found.severity, Severity::Warning, "{found:?}");
+    assert!(found.message.contains("field `size`"), "{found:?}");
 }
 
 #[test]

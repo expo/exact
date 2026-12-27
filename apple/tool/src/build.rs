@@ -89,6 +89,7 @@ mod catalogue;
 mod core_archive;
 mod core_product;
 pub mod mac_store;
+pub mod queries;
 pub use core_product::{
     build_app_core, build_app_core_from, build_app_core_seed, build_core, build_core_seed,
     build_dev_device, build_observed_pair, build_path, build_simulator_app,
@@ -433,21 +434,12 @@ fn build_at(
         hooks.select_plan_readers(&plan, &own, simulator_checks);
         let accessibility_fixture = hooks.select_fixtures(app, options, is_resident);
         hooks.sdui = selection::sdui(&plan);
-        own.config.file_picker = hooks.file_picker;
-        own.config.file_cancel = hooks.file_cancel;
-        own.config.slider_text = hooks.slider_text;
-        own.config.slider_neutral = hooks.slider_neutral;
-        own.config.select_push = hooks.select_push;
-        own.config.uikit.slider_thumbless = hooks.slider_thumbless;
-        own.config.slider_limits = hooks.slider_limits;
-        own.config.suggestions = hooks.suggestions;
+        own.config.select_controls(&hooks);
         own.config.bound_path = plan
             .nodes
             .iter()
             .enumerate()
             .any(|(i, _)| exact_vector::lower::has_bound_path(&plan, i as u32));
-        own.config.date_picker = hooks.date_picker.any();
-        own.config.color_well = hooks.color_well;
         own.config.sizing_titles = exact_core_plan::sizing_titles(&plan);
         let enabled = |test: fn(&exact_plan::Plan) -> bool| reloadable || test(&plan);
         own.config.button_subtitles = enabled(exact_core_plan::button_subtitles);
@@ -525,6 +517,7 @@ fn build_at(
         own.config.uikit.modal_blur = commands.link_modal_blur(flags.dialog_commands, &mut sources);
         own.config.copy_image = commands.copy_image;
         own.config.share_html = commands.share_html;
+        own.config.uikit.show_picker = commands.show_picker;
         own.config.reveal_results = commands.reveal_results || commands.selection_results;
         own.config.text_ranges = commands.text_ranges;
         hooks.field = commands.field;
@@ -642,6 +635,10 @@ fn build_at(
         let segments = reloadable || selection::headers::controls(&plan).segments;
         own.config.title_segments = flags.nav_chrome && segments;
         sources.swift(own.config.title_segments, "title/TitleSegments");
+        sources.swift(
+            hooks.radio_segments || own.config.title_segments,
+            "controls/RepeatTap",
+        );
         let title_view = own.config.title_segments || own.config.uikit.leading_titles;
         sources.swift(title_view, "title/TitleView");
         native_hints = hooks.select_native_hints(native_hints, own.config.geometry_observers);
@@ -725,7 +722,6 @@ fn build_at(
         };
         let reports = enabled(selection::reports);
         let scroll = reloadable || selection::native(&plan, "Scroll");
-        sources.swift(scroll || app == "notes", "list-placement/ReadingPosition");
         if let Some(origin) = &origin {
             origin.check_view(text_styles, scroll || reports)?;
         }
@@ -810,6 +806,7 @@ fn build_at(
             worlds: !app_worlds.is_empty(),
             development,
             ibex_carrier,
+            rust_queries: own.config.queries.is_some(),
             app_http,
             app_upload,
             app_download,
@@ -847,6 +844,7 @@ fn build_at(
             && !own.config.uikit.orientationlock
             && !commands.share
             && !commands.open_url
+            && !commands.show_picker
             && (!hooks.material || own.config.uikit.button_metrics)
             && !selection::native_hints(&plan)
             && !selection::requires_label_breaks(&plan)
@@ -1253,8 +1251,14 @@ fn build_at(
         hooks.select_list_paint(&plan, dynamic_core || ordinary_resident, &mut sources);
         sources.element_actions();
         let sandbox = simulator || development;
-        own.packages
-            .link_notifications(sandbox, &mut registry, &mut sources);
+        own.packages.link_notifications(
+            sandbox,
+            &plan,
+            manifest.json["quiet_push_when_shown"] == true,
+            &mut registry,
+            &mut sources,
+        );
+        sources.applier_sources(&hooks, app == "notes");
         hooks.emit(&mut registry);
         own.link_companions(app_dir, &manifest, &plan, &mut registry, &mut sources)?;
         let haptic_commands = own.select_haptic_commands(&plan, &hooks);

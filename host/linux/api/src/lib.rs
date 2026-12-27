@@ -183,6 +183,13 @@ pub fn reads_page(plan: &Plan) -> bool {
     plan.sources.iter().any(|s| plan.str(s.name) == "exactPage")
 }
 
+/// Whether a command only changes the colours of its window, so that a window without other
+/// commands can take it.
+#[cfg(any(feature = "activities", feature = "signed-live"))]
+pub(crate) fn recolours(name: &str, arguments: u64) -> bool {
+    matches!((name, arguments), ("setScheme", 1) | ("setMode", 2))
+}
+
 #[derive(Default, PartialEq)]
 struct Interactions {
     motion: bool,
@@ -996,6 +1003,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                     continue;
                 }
                 if style == Scale && photo_scales.contains(&(index as u32)) {
+                    continue;
+                }
+                if exact_core_plan::selection_binding(p, &b) {
                     continue;
                 }
                 let gesture = gestured.contains(&(index as u32));

@@ -90,7 +90,7 @@ impl Product {
     }
 }
 
-pub(super) fn collection(
+fn collection(
     map: &contract::SourceMap,
     bytes: Vec<u8>,
     plan: &exact_plan::collection::CollectionPlan,
@@ -117,7 +117,7 @@ pub(super) fn collection(
     if api::providers::reminders(plan.plan()) {
         providers::check_settings(plan.plan(), drawing.is_some())?;
         if plan.account_partition().is_some() {
-            return Err("Use scheduleLocal or cancelLocal with a device-local collection on Linux. Omit the account partition.".into());
+            return Err("Use scheduleLocal, cancelLocal or setAppBadge with a device-local collection on Linux. Omit the account partition.".into());
         }
         let app = providers::reminders(map, plan.plan(), dev, release, Some(bytes))?;
         return Ok((app, plan.plan().clone()));
@@ -173,6 +173,15 @@ pub(super) fn collection(
         .then(|| compile_script(calls::compile, map, plan.plan(), &[], release))
         .transpose()?;
     api::account::prepare(root, bytes, config, dev, module, &streams)
+}
+
+pub(super) fn check_collection(
+    map: &contract::SourceMap,
+    bytes: Vec<u8>,
+    plan: &exact_plan::collection::CollectionPlan,
+) -> Result<(), String> {
+    let (app, plan) = collection(map, bytes, plan, false, false)?;
+    surface::library(map, &plan, &app).map(drop)
 }
 
 pub(super) fn select_scroll_views(map: &contract::SourceMap, plan: &mut exact_plan::Plan) {
@@ -405,8 +414,12 @@ fn compile(
             Ok((app, folded.unwrap_or(plan), extras))
         }
         contract::PortCompiled::Collection(c) => {
-            collection(&c.map, c.envelope, &c.plan, dev, release.is_some())
-                .map(|(app, plan)| (app, plan, Extras::default()))
+            let (app, plan) = collection(&c.map, c.envelope, &c.plan, dev, release.is_some())?;
+            let extras = Extras {
+                surfaces: surface::library(&c.map, &plan, &app)?,
+                ..Default::default()
+            };
+            Ok((app, plan, extras))
         }
     }
 }
@@ -760,7 +773,7 @@ pub(super) fn build(request: &Request) -> Outcome {
             &error,
             &request.argv,
         )
-        .unwrap_or_else(|| Diagnostic::new(ids::CHECK_FINDING, format!("Linux build: {error}")))]),
+        .unwrap_or_else(|| build_refusal(&error))]),
     }
 }
 
@@ -836,8 +849,20 @@ fn compact_pngs(images: &mut api::Images) {
     });
 }
 
-fn build_inner(r: &Request) -> Result<Outcome, String> {
-    let release = r.flag("release");
+/// What the options of a Linux build have wrong by themselves.
+pub(super) fn refused_options(r: &Request) -> Option<Outcome> {
+    let why = check_options(r).err()?;
+    Some(Outcome::refused(vec![build_refusal(&why)]))
+}
+
+fn build_refusal(why: &str) -> Diagnostic {
+    Diagnostic::new(ids::CHECK_FINDING, format!("Linux build: {why}"))
+}
+
+const BUILD_NUMBER: &str =
+    "use --release --build-number with an app that reads exactDelivery.buildNumber";
+
+fn check_options(r: &Request) -> Result<(), String> {
     if r.string("profile").unwrap_or("direct") != "direct"
         || r.args.iter().any(|(&k, v)| {
             v.is_some() && !matches!(k, "profile" | "out" | "version" | "build-number")
@@ -851,10 +876,23 @@ fn build_inner(r: &Request) -> Result<Outcome, String> {
                 .into(),
         );
     }
-    let version = r.string("version").unwrap_or(env!("CARGO_PKG_VERSION"));
-    if (!release && r.string("version").is_some()) || !api::delivery::numeric(version) {
+    if (!r.flag("release") && r.string("version").is_some()) || !api::delivery::numeric(version(r))
+    {
         return Err("use --release --version with a dotted numeric Debian version".into());
     }
+    if !r.flag("release") && r.string("build-number").is_some() {
+        return Err(BUILD_NUMBER.into());
+    }
+    Ok(())
+}
+
+fn version(r: &Request) -> &str {
+    r.string("version").unwrap_or(env!("CARGO_PKG_VERSION"))
+}
+
+fn build_inner(r: &Request) -> Result<Outcome, String> {
+    let release = r.flag("release");
+    let version = version(r);
     let build_number = r.string("build-number");
     platform()?;
     let (mut app, plan, mut extras) = compile(
@@ -867,11 +905,8 @@ fn build_inner(r: &Request) -> Result<Outcome, String> {
     )?;
     let updates = &extras.updates;
     let installed = api::delivery::installed(&app);
-    if build_number.is_some() && (!release || installed.and_then(|id| id.build_number()).is_none())
-    {
-        return Err(
-            "use --release --build-number with an app that reads exactDelivery.buildNumber".into(),
-        );
+    if build_number.is_some() && installed.and_then(|id| id.build_number()).is_none() {
+        return Err(BUILD_NUMBER.into());
     }
     if release && !r.cwd.join("app.json").is_file() {
         return Err("set a unique app id in app.json before making a Debian package".into());

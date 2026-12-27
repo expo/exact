@@ -418,7 +418,7 @@ impl Requests {
                 false => Release::Fetch(&work),
             };
             let mut given = None;
-            let found = table.deliver(release, |reply, _| {
+            let found = table.deliver(release, work.capability.ticket, |reply, _| {
                 given = Some(reply);
                 Ok(None)
             });
@@ -446,10 +446,7 @@ impl Requests {
         (work, reply): Answered,
     ) -> Result<(), Problem> {
         // The page asks for its session even if the app reads no account.
-        let data = match &reply {
-            None => work.url != "exactAccount",
-            Some(reply) => !matches!(reply, Reply::Failed { .. }),
-        };
+        let data = reply.is_some() || work.url != "exactAccount";
         if data && self.faults.lock().before_data {
             self.held.push((work, reply));
             return Ok(());
@@ -592,6 +589,8 @@ impl Requests {
         let mut table = self.faults.lock();
         table.failed_call = None;
         table.before_data = false;
+        table.answers.clear();
+        table.settled.clear();
         self.watch.reload(table.hits.len());
         self.held.clear();
         self.streams.held.clear();
@@ -611,13 +610,14 @@ impl Requests {
     }
 
     /// Put what the replies themselves found before the step that failed.
-    fn report(&self, finished: bool, result: &mut TestResult) {
+    fn report(self, finished: bool, result: &mut TestResult) {
         let mut table = self.faults.lock();
         let mut found = if finished { table.unmet() } else { Vec::new() };
         found.append(&mut table.errors);
         found.append(&mut result.failures);
         result.failures = found;
         result.hits = std::mem::take(&mut table.hits);
+        result.watch = self.watch;
     }
 }
 
@@ -996,6 +996,8 @@ pub(super) fn run(
                 }
             }
         }
+        // Only `expect no failures` needs a page whose failures can be read.
+        let _ = checks::observe(&mut **browser, &mut requests);
         requests.report(finished, result);
         if result.unknown.is_none() {
             result.checkpoint = Some(journal.checkpoint());
@@ -1132,8 +1134,9 @@ impl<'a> Action<'a> {
                 requests.serve(browser, journal, true)?;
             }
             Self::Reload(url) => {
+                let observed = checks::observe(browser, requests);
                 if requests.faults.lock().watch_failures {
-                    checks::observe(browser, requests)?;
+                    observed?;
                 }
                 browser
                     .ask(&json!({"reload":true}))

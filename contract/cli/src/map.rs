@@ -790,6 +790,10 @@ impl SourceMap {
             ),
             Node(node) => (node, None),
             Resource(id) => return self.resource_source(id),
+            Action(id) => {
+                let span = self.sites.actions.get(id.0 as usize)?.span;
+                return Some((self.sources.path(span), span));
+            }
             Binding(_) | ModuleSource(_) | Send(_) => return None,
         };
         source.or_else(|| {

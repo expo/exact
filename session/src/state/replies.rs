@@ -191,7 +191,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             }
             let live = self.test_live(ticket);
             if live && !self.subscribe(ticket, &mut table) {
-                served |= table.deliver(Release::Fetch(&work), |reply, fixture| {
+                served |= table.deliver(Release::Fetch(&work), ticket, |reply, fixture| {
                     self.test_delivery(ticket, reply, fixture)
                 });
             } else {
@@ -311,6 +311,14 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         let work = self.books.outstanding().into_iter();
         let asking = self.asking.iter().map(|asking| asking.work.clone());
         work.chain(calls).chain(asking).collect()
+    }
+
+    /// Why the session cannot answer `source`, if a package answers it.
+    pub fn lacks_host(&self, source: &str) -> Option<String> {
+        let plan = self.engine.read_engine().plan();
+        let row = plan.module_named(source)?;
+        let (package, operation) = (plan.str(row.package), plan.str(row.declared));
+        Some(crate::carried::no_host(package, operation))
     }
 
     pub fn hold_browser(&mut self, ticket: Ticket) -> bool {
@@ -520,11 +528,11 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         self.inject(capability, reply).map(Some)
     }
 
-    /// `before data` holds what the test answers, and a burst every reply.
+    /// `before data` holds what the test answers or fails, and a burst every reply.
     fn holding(&mut self, reply: &Reply, fixture: bool) -> Option<&mut Deferred> {
         let answer = match reply {
             Reply::Response { .. } => true,
-            Reply::Called(_) => fixture,
+            Reply::Called(_) | Reply::Failed { .. } => fixture,
             _ => false,
         };
         self.deferred.as_mut().filter(|d| d.burst || answer)
