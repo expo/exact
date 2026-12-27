@@ -36,6 +36,13 @@ impl LaunchUrl {
         self.0.as_deref().unwrap_or("/")
     }
 
+    /// Check the URL against the plan that the process opens, and load the plan's fonts. All text
+    /// of the process sees them, so a plan that may not open only gets a `check`.
+    pub fn admit(&self, plan: &exact_plan::Plan) -> Result<(), String> {
+        self.check(plan)?;
+        super::fonts::load(plan)
+    }
+
     pub fn check(&self, plan: &exact_plan::Plan) -> Result<(), String> {
         let Some(path) = self.0.as_deref() else {
             return Ok(());
@@ -92,17 +99,24 @@ impl Package {
         entry: &LaunchUrl,
     ) -> Result<(api::App, exact_plan::Plan), String> {
         let read = |bytes: &[u8]| Self::read::<MOTION>(bytes, provider, dev, entry);
-        #[cfg(feature = "wayland-desktop")]
-        if super::direct::try_root::<MOTION>(entry, dev) {
-            // Only the fallback needs a GTK display. Decide after validation.
-            return self.decode(read);
-        }
-        self.prepare(read, || {
+        let init = || {
             gtk4::init().map_err(|e| e.to_string())?;
             // The first widget would otherwise wait for GTK to load the theme.
             let _ = gtk4::Settings::default();
             Ok(())
-        })
+        };
+        #[cfg(feature = "wayland-desktop")]
+        let direct = super::direct::try_root::<MOTION>(entry, dev);
+        #[cfg(not(feature = "wayland-desktop"))]
+        let direct = false;
+        // Only the fallback needs a GTK display. Decide after validation.
+        let (app, plan) = match direct {
+            true => self.decode(read),
+            false => self.prepare(read, init),
+        }?;
+        // `read` can run beside `init`, and both use Fontconfig.
+        super::fonts::load(&plan)?;
+        Ok((app, plan))
     }
 
     // Only the caller touches GTK. Leave small packages on the ordinary

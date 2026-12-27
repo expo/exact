@@ -96,7 +96,7 @@ fn run_presenter(
     {
         return Ok(());
     }
-    entry.check(plan.plan())?;
+    entry.admit(plan.plan())?;
     if dev && !app.dev {
         return Err("wrong Linux host or launch mode".into());
     }
