@@ -186,6 +186,8 @@ pub fn reads_page(plan: &Plan) -> bool {
 #[derive(Default, PartialEq)]
 struct Interactions {
     motion: bool,
+    /// A gesture, a row that a drag reorders or a sheet that a drag sizes.
+    drags: bool,
     collection_commands: bool,
     other_commands: bool,
 }
@@ -200,15 +202,15 @@ fn command_control(name: &str) -> bool {
 fn interactions(plan: &Plan, drawing: bool) -> Interactions {
     use exact_core_plan::{native_tables::binding_uses_menu_placement, BindingKey};
     use PropId::*;
-    let mut motion = false;
+    let mut drags = false;
     let commands = presenter::commands(plan);
     let mut collection_commands = commands.editor;
     let mut placed = false;
     let other_commands = commands.open_window || reads_page(plan);
     for b in plan.bindings.iter().filter(|b| b.kind == BindingKind::Prop) {
         match PropId::from_wire(b.id) {
-            Some(Dataset) => motion |= exact_core_link::literal_gesture(plan, &b).is_some(),
-            Some(ReorderFor | ReorderGroup | HeightDragFor) => motion = true,
+            Some(Dataset) => drags |= exact_core_link::literal_gesture(plan, &b).is_some(),
+            Some(ReorderFor | ReorderGroup | HeightDragFor) => drags = true,
             Some(AccessibilityKeyShortcuts) => collection_commands |= !drawing,
             Some(MenuPlacement | MenuRemove | Title) if cfg!(feature = "tray") => placed = true,
             Some(MenuPlacement | MenuRemove | MenuKeys | Title) => collection_commands = true,
@@ -241,7 +243,8 @@ fn interactions(plan: &Plan, drawing: bool) -> Interactions {
                 .any(|b| b.kind == BindingKind::Prop && b.id == PropId::Markup as u16)
     });
     Interactions {
-        motion: motion || motion::used(plan),
+        motion: drags || motion::used(plan),
+        drags,
         collection_commands,
         other_commands,
     }
@@ -585,12 +588,12 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     let drawing = false;
     let Interactions {
         motion,
+        drags,
         collection_commands,
         other_commands,
     } = interactions(p, drawing);
-    let moves = motion::used(p);
-    if moves && MOTION && !matches!(presenter, Provider::Motion | Provider::MotionWindow(_)) {
-        return Err(motion::REFUSAL.into());
+    if MOTION {
+        motion::owned(app, p, presenter, drags)?;
     }
     if motion && (!MOTION || !matches!(presenter, Provider::Motion | Provider::MotionWindow(_))) {
         return Err("wrong Linux host or launch mode".into());

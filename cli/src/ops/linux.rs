@@ -424,7 +424,13 @@ fn needs_verification(provider: api::Provider, extended_origin: bool) -> bool {
     use api::Provider::*;
     can_prelaunch(provider)
         || matches!(provider.base(), Account | Providers | Documents)
-        || matches!(provider, OriginCommands | OriginScript | OriginScriptHttp)
+        || matches!(
+            provider,
+            OriginCommands
+                | OriginScript
+                | OriginScriptHttp
+                | MotionWindow(api::MotionWindow::Origin)
+        )
         || (provider == Origin && extended_origin)
 }
 

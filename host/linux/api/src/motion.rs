@@ -7,7 +7,43 @@ use exact_core_plan::{
 };
 use exact_motion::{Property, Transition, TransitionProperty, Transitions};
 
-pub(super) const REFUSAL: &str = "This Linux window plays no transition, animation, exit animation or transform. An app has none with a collection, an account, Rust packages or queries, live activities, build facts, signed updates, server regions or a game. Remove transition, animation, -exact-exit-animation, scale, translate and rotate from its Linux entry.";
+/// Refuse what the app's window has no runner for, by the part of the app that chose the window.
+pub(super) fn owned(app: &App, p: &Plan, presenter: Provider, drags: bool) -> Result<(), String> {
+    let window = matches!(presenter, Provider::Motion | Provider::MotionWindow(_));
+    if window || !drags && !used(p) {
+        return Ok(());
+    }
+    let part = match &app.payload {
+        _ if app.regions.is_some() => "server regions",
+        _ if app.world.is_some() => "a game",
+        #[cfg(feature = "providers")]
+        Some(Payload::Providers(_)) => "Rust packages",
+        #[cfg(feature = "activities")]
+        Some(Payload::Activities(_)) => "live activities",
+        #[cfg(feature = "activity-queries")]
+        Some(Payload::ActivityQueries(..)) => "live activities",
+        #[cfg(feature = "facts")]
+        Some(Payload::Facts(_)) => "build facts",
+        #[cfg(feature = "signed-live")]
+        Some(Payload::Live(_)) => "signed updates",
+        #[cfg(feature = "queries")]
+        Some(Payload::Queries(_)) => "Rust queries",
+        #[cfg(feature = "script")]
+        Some(Payload::DeviceScript(..)) => "a collection and app.ts",
+        #[cfg(feature = "account")]
+        Some(Payload::Account(_)) => "an account",
+        Some(Payload::Device(_)) => "a collection",
+        _ => return Ok(()),
+    };
+    if drags {
+        return Err(no_drags(part));
+    }
+    Err(format!("The Linux window of an app with {part} plays no transition, animation, exit animation or transform. Remove transition, animation, -exact-exit-animation, scale, translate and rotate from its Linux entry"))
+}
+
+pub(super) fn no_drags(part: &str) -> String {
+    format!("The Linux window of an app with {part} takes no gesture, no row that a drag reorders and no sheet that a drag sizes. Remove them from its Linux entry")
+}
 
 const PLAYED: [Property; 5] = [
     Property::Opacity,
@@ -134,7 +170,10 @@ fn never_moves(p: &Plan, n: &exact_plan::NodesRow) -> Option<&'static str> {
             })
             .is_none()
     });
-    let row = around.is_some_and(|list| own(&list, PropId::ReorderGroup).is_some());
+    let drops = exact_plan::EventKind::Reorderdrop;
+    let row = around.is_some_and(|list| {
+        own(&list, PropId::ReorderGroup).is_some() || exact_core_plan::handles(p, &list, drops)
+    });
     if sticky {
         Some("A sticky box")
     } else if own(n, PropId::SemanticTag).is_some_and(|b| b.direct_text(p) == Some("dialog")) {

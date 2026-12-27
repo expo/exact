@@ -163,6 +163,10 @@ fn launch(
     let drawings = vector::decode(&app).unwrap();
     #[cfg(any(feature = "script", feature = "notifications"))]
     let calls = connected(&mut app, envelope.plan());
+    let moves = matches!(
+        app.provider(envelope.plan()),
+        api::Provider::MotionWindow(_)
+    );
     let handle = std::thread::spawn(move || {
         let font = text::Font {
             row: 20.,
@@ -171,6 +175,7 @@ fn launch(
             round: true,
             theme: Some(pango::FontDescription::from_string("Sans 12")),
         };
+        let run = if moves { run::<true> } else { run::<false> };
         run(
             store,
             app,

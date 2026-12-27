@@ -699,6 +699,10 @@ fn with(source: &str, extra: &str) -> String {
             "link href=\"/\" draggable=true dataTransfer=DataTransfer(text=\"Tea\"):\n@  text \"Tea\"\n",
         ),
         "translation" => ("", "text t(\"probe\")\n"),
+        "fade" => (
+            count,
+            "box opacity=(probes > 0 ? 1 : 0.5) transition=\"opacity 1s\":\n@  text \"Fade\"\n",
+        ),
         "swipe" => (
             count,
             "column gesture=\"swipe(left, knee=56, commit=110, resistance=0.2)\" swipeleft=probe:\n@  text \"Swipe\"\n",
@@ -745,6 +749,7 @@ fn open(app: &super::api::App, plan: &exact_plan::Plan, worker: &Path) -> Result
         MotionWindow(Window::ScriptHttp) => {
             api::script::decode_sending::<true>(&bytes, provider).map(drop)
         }
+        MotionWindow(Window::Origin) => api::origin::decode_moving(&bytes).map(drop),
         Origin | OriginCommands => api::origin::decode(&bytes).map(drop),
         OriginScript => api::origin::decode_script(&bytes).map(drop),
         OriginScriptHttp => api::origin::decode_sending(&bytes).map(drop),
@@ -934,6 +939,7 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
             "swipe",
             "swipe and a text command",
             "translation",
+            "fade",
         ] {
             let dir = tempfile::tempdir().unwrap();
             let root = dir.path();
@@ -1005,6 +1011,12 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
                 Ok(made) => made,
                 Err(reason) => {
                     assert_ne!(extra, "nothing", "{runner}: {reason}");
+                    if extra == "fade" {
+                        assert!(
+                            reason.contains("The Linux window of an app with"),
+                            "{runner}: {reason}"
+                        );
+                    }
                     continue;
                 }
             };
@@ -1042,6 +1054,7 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
         ("exact-linux-motion", "swipe"),
         ("exact-linux-origin", "field action"),
         ("exact-linux-origin-commands", "text command"),
+        ("exact-linux-origin-motion", "fade"),
         ("exact-linux-origin-script", "text command"),
         ("exact-linux-origin-script-http", "text command"),
         ("exact-linux-provider", "translation"),

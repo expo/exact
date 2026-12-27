@@ -35,6 +35,10 @@ impl Stage {
         let actions = turns.take(presses * 2).chain([Action::End]);
         let frames = replies_with::<true>(host, actions, Options::default());
         assert_eq!(frames.len(), presses + 1);
+        Self::show(frames, target, held)
+    }
+
+    fn show(frames: Vec<Frame>, target: Target, held: bool) -> Self {
         let mut state = super::semantics::button_window(mpsc::channel().0);
         state.window.set_default_size(400, 300);
         let player = player(&state.window);
@@ -197,6 +201,123 @@ fn seeded_moved_box_takes_the_press_where_it_is_drawn() {
     stage.state.fixed.queue_resize();
     stage.wait();
     stage.expect((1., [150., 40.], 200., 0x0000ffff));
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_uneven_linear_and_spring_keep_their_own_course() {
+    let moving = |easing: &str| {
+        let transition = format!("translate {easing}");
+        let source = CARD
+            .replace("100px 50%", "100px 0")
+            .replace("translate 1s linear", &transition);
+        let mut stage = Stage::open(&source, "card", 1, true);
+        stage.next();
+        stage.at(10.);
+        stage
+    };
+    // Half the time gives a fifth of the way.
+    let stage = moving("1s linear(0, 0.2 50%, 1)");
+    for (now, x) in [(10.25, 60.), (10.5, 70.), (10.75, 110.), (11., 150.)] {
+        stage.at(now);
+        assert!(
+            (stage.seen().1[0] - x).abs() < 0.6,
+            "{now}: {:?}",
+            stage.seen()
+        );
+    }
+    drop(stage);
+    // A stiffness of 180, a damping of 12 and a mass of 1 decay by 6 a second and swing at 12
+    // radians a second, past the end and back.
+    let stage = moving("0s -exact-spring(180, 12, 1)");
+    for after in [0.05_f32, 0.1, 0.25, 0.5] {
+        stage.at(10. + f64::from(after));
+        let left = (-6. * after).exp() * ((12. * after).cos() + 0.5 * (12. * after).sin());
+        let x = 50. + 100. * (1. - left);
+        assert!(
+            (stage.seen().1[0] - x).abs() < 0.6,
+            "{after}: {x} {:?}",
+            stage.seen()
+        );
+    }
+    stage.at(20.);
+    assert_eq!(stage.player.step(20.), None);
+    assert!((stage.seen().1[0] - 150.).abs() < 0.6);
+}
+
+#[cfg(all(feature = "origin", feature = "commands"))]
+const SHELF: &str = r##"type Note = {
+  id: string,
+  title: string,
+}
+collection notes: Note key id origin:
+  order (id)
+component Notebook:
+  state chosen = false
+  action add:
+    write added = notes.add(Note(title="Tea"))
+  action choose:
+    chosen = !chosen
+  view:
+    column width=400 height=300:
+      if !pending(notes):
+        button "Add" press=add height=40
+      button "Choose" press=choose height=40
+      list virtualized=true height=200 estimated-item-height=48:
+        for n in notes:
+          row height=48 opacity=(chosen ? 1 : 0.2) transition="opacity 1s linear":
+            text n.title
+"##;
+
+#[cfg(all(feature = "origin", feature = "commands"))]
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_row_of_a_collection_fades_in_its_place() {
+    use crate::desktop::origin::tests as origin;
+    let project = tempfile::tempdir().unwrap();
+    let row = |f: &Frame| {
+        f.controls
+            .iter()
+            .find(|c| c.motion.is_some())
+            .map(|c| c.target)
+    };
+    let mut frames = Vec::new();
+    origin::device(project.path(), SHELF, Default::default(), |input, pages| {
+        let first = origin::wait_for(input, pages, |f| origin::target(f, "Add").is_some());
+        input.send(Action::Presented(first.receipt.id)).unwrap();
+        let add = origin::target(&first, "Add").unwrap();
+        input.send(Action::Press(add)).unwrap();
+        let shown = origin::wait_for(input, pages, |f| row(f).is_some());
+        input.send(Action::Presented(shown.receipt.id)).unwrap();
+        let choose = origin::target(&shown, "Choose").unwrap();
+        input.send(Action::Press(choose)).unwrap();
+        let target = row(&shown).unwrap();
+        frames.push(shown);
+        frames.push(origin::wait_for(input, pages, |f| {
+            f.controls
+                .iter()
+                .any(|c| c.target == target && c.meta.opacity == 1.)
+        }));
+    });
+    let target = row(&frames[0]).unwrap();
+    let mut stage = Stage::show(frames, target, true);
+    let place = stage.seen().1;
+    let fades = |stage: &Stage, opacity: f64| {
+        let seen = stage.seen();
+        assert!(
+            (seen.0 - opacity).abs() < 0.01 && seen.1 == place,
+            "{seen:?}"
+        );
+    };
+    fades(&stage, 0.2);
+    stage.next();
+    stage.at(10.);
+    fades(&stage, 0.2);
+    stage.at(10.5);
+    fades(&stage, 0.6);
+    stage.at(11.);
+    fades(&stage, 1.);
+    assert_eq!(stage.player.step(11.), None);
 }
 
 const KEYFRAMES: &str = r##"keyframes turn:

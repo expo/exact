@@ -1,4 +1,5 @@
 use super::*;
+use exact_linux_api::{origin, MotionWindow};
 
 const SOURCE: &str = r##"keyframes turn:
   from rotate="0deg" scale=1 translate="0 0"
@@ -210,5 +211,91 @@ fn seeded_last_matching_entry_decides_whether_a_property_is_refused() {
             (Err(why), Some(name)) if why.contains(&name) => {}
             (answer, _) => panic!("{style} {transition}: {:?}", answer.err()),
         }
+    }
+}
+
+/// An app with a collection, whose first box is `list`.
+fn notes(sample: &str, list: &str) -> Result<(exact_linux_api::App, exact_plan::Plan), String> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../apps/notes")
+        .join(sample);
+    let project = tempfile::tempdir().unwrap();
+    let dir = project.path();
+    std::fs::copy(root.join("app.json"), dir.join("app.json")).unwrap();
+    let source = std::fs::read_to_string(root.join("app.contract")).unwrap();
+    let file = dir.join("app.contract");
+    std::fs::write(&file, source.replacen("column gap=8:", list, 1)).unwrap();
+    let envelope = contract::compile_path_collection_mapped(&file)
+        .unwrap()
+        .envelope;
+    if sample == "release" {
+        return exact_linux_api::account::describe(dir, envelope, account::login(dir), false);
+    }
+    origin::describe(dir, envelope, false)
+}
+
+const FADE: &str = "column gap=8 opacity=(draft == \"\" ? 1 : 0.5) transition=\"opacity 1s\":";
+const SWIPE: &str = "gesture=\"swipe(left, knee=56, commit=110)\" swipeleft=done";
+
+#[test]
+fn seeded_collection_that_fades_has_a_window_with_the_player() {
+    let (app, plan) = notes("fixtures/local", FADE).unwrap();
+    let provider = app.provider(&plan);
+    assert_eq!(provider, Provider::MotionWindow(MotionWindow::Origin));
+    assert_eq!(provider.runner(), "exact-linux-origin-motion");
+    assert!(provider.collection());
+    let package = encode(&app, &plan).unwrap();
+    origin::decode_moving(&package).unwrap();
+    assert!(origin::decode(&package).is_err());
+}
+
+#[test]
+fn seeded_window_without_a_player_names_the_part_of_the_app() {
+    let swipe = format!("column gap=8 {SWIPE}:");
+    let both = format!(
+        "{} box width=9 height=9 {SWIPE}",
+        "column gap=8 opacity=0.5 transition=\"opacity 1s\":\n     "
+    );
+    for (sample, list, refusal) in [
+        (
+            "release",
+            FADE,
+            "an app with an account plays no transition",
+        ),
+        (
+            "fixtures/local",
+            &swipe,
+            "an app with a collection takes no gesture",
+        ),
+        (
+            "fixtures/local",
+            &both,
+            "an app with a collection takes no gesture",
+        ),
+    ] {
+        let why = notes(sample, list).err().unwrap();
+        assert!(why.contains(refusal), "{list}: {why}");
+    }
+}
+
+#[test]
+fn seeded_dialog_and_reordered_row_are_refused_by_their_own_names() {
+    let view = "      box width=20 height=20 background-color=\"#0000ff\" animation=\"breathe";
+    for (extra, name) in [
+        (
+            "      dialog id=\"ask\" transition=\"opacity 1s\":\n        text \"Sure?\"\n",
+            "A dialog takes no",
+        ),
+        (
+            "      list id=\"rows\" virtualized=true reorderdrop=move height=100 estimated-item-height=44:\n        for n in rows key=n:\n          row height=44 transition=\"opacity 1s\":\n            box reorderFor=\"rows\" width=44 height=44 touch-action=\"none\" aria-label=\"Move\"\n            text n\n",
+            "A row that a drag reorders takes no",
+        ),
+    ] {
+        let source = SOURCE
+            .replace("  action toggle:", "  state rows = [\"a\", \"b\"]\n  action move(key: string, before: string?):\n    seen = key\n  action toggle:")
+            .replace(view, &format!("{extra}{view}"));
+        assert_ne!(source, SOURCE);
+        let why = admit(&source).err();
+        assert!(why.as_ref().is_some_and(|w| w.contains(name)), "{name}: {why:?}");
     }
 }

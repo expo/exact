@@ -578,7 +578,7 @@ fn seeded_a_status_item_keeps_a_collection_without_its_window() {
     let store = root.path().join("data");
     with_panel(operate_collection, || {
         window(app.name.clone(), options, move |font, channels| {
-            origin::run(
+            origin::run::<false>(
                 store,
                 app,
                 envelope,

@@ -148,7 +148,7 @@ pub fn run_providers(
             options.editors = editors;
             options.reminders = receiver;
             return window(app.name.clone(), options, move |font, channels| {
-                origin::run(
+                origin::run::<false>(
                     data_dir(&app)?,
                     app,
                     envelope,
