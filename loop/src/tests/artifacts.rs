@@ -286,6 +286,7 @@ fn processor_budgets_require_quiet_readings_on_the_calibrated_class() {
         assert_eq!(row.budget_judged, judged, "{topology:?}");
         assert_eq!(row.readings_ms, vec![712; if quiet { 3 } else { 1 }]);
         assert_eq!(calls, if quiet { 3 } else { 1 });
+        assert_eq!(row.processor_seconds, 0.712 * f64::from(calls));
         assert_eq!(row.status, if judged || !succeeds { "failed" } else { "passed" });
         if judged {
             assert!(row.log_tail.unwrap().contains(
@@ -295,19 +296,6 @@ fn processor_budgets_require_quiet_readings_on_the_calibrated_class() {
             assert_eq!(row.log_tail.as_deref(), Some("fixture failure"));
         }
     }
-    let mut row = hourly::Command { command: "true".into(), ..Default::default() };
-    hourly::run_one(
-        repo.directory.path(),
-        &mut row,
-        (&units, Some(unit)),
-        hourly::Deadline::new(std::time::Instant::now(), std::time::Duration::from_secs(10)),
-        Some(hourly::ProcessorClass::detect(repo.directory.path())),
-        true,
-        crate::process::shell,
-    );
-    assert_eq!(row.status, "passed");
-    assert_eq!(row.readings_ms.len(), 3);
-    assert!(row.processor_seconds > 0.0);
 }
 
 #[test]
@@ -326,6 +314,7 @@ fn worker_and_test_thread_settings_reach_the_real_record() {
         let quiet = record.commands.iter().find(|c| c.command == "true").unwrap();
         assert_eq!(quiet.status, "passed", "{quiet:?}");
         assert_eq!(quiet.readings_ms.len(), 3, "{quiet:?}");
+        assert!(quiet.processor_seconds > 0.0, "{quiet:?}");
         if cfg!(target_os = "linux") {
             assert_eq!(record.processor_class, hourly::ProcessorClass::Uncalibrated);
             assert!(!quiet.budget_judged, "Linux has no calibrated blocking budget");
