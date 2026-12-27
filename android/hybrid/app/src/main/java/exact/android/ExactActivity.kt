@@ -34,7 +34,10 @@ open class ExactActivity : PlaybackLevelActivity() {
         releaseShown()
     }
 
-    private val results = OwnerResults { presentations.post(it) }
+    private val results = OwnerResults(
+        undrawn = { activityResumed && deadlineWake.framed && ::canvasView.isInitialized && canvasView.isDirty },
+        afterFrame = { canvasView.postOnAnimation { presentations.post(it) } },
+    ) { presentations.post(it) }
     private var framePending = false
     private val presentInput = Runnable {
         framePending = false
@@ -53,7 +56,10 @@ open class ExactActivity : PlaybackLevelActivity() {
 
     internal val owner = OwnerGate("ExactOwner")
     private val restOwner = Runnable { owner.rest() }
-    private val deadlineWake = DeadlineWake(owner, { sessionHandle }, { nowMs() }) { drainOwner() }
+    private val deadlineWake = DeadlineWake(
+        this, owner, { sessionHandle }, { nowMs() }, { window.fastestRefreshRate() },
+        { runOnUiThread { updateRefreshRate() } },
+    ) { drainOwner() }
     private val fieldResults = FieldResults { activityDestroyed }
     private var ownerSettleWaiters: ArrayList<OwnerSettleWaiter>? = null
     private var lastIssuedFlightSeq: Long = 0L
@@ -664,6 +670,7 @@ open class ExactActivity : PlaybackLevelActivity() {
         if (::dialogHost.isInitialized) dialogHost.onActivityActiveChanged(true)
         if (::canvasView.isInitialized) {
             canvasView.onSurfaceActivityChanged(isPageActive())
+            updateRefreshRate()
         }
         if (WEB_FRAMES) scene.frames?.pause(false)
         if (::videoHost.isInitialized) videoHost.onResume()
@@ -704,7 +711,7 @@ open class ExactActivity : PlaybackLevelActivity() {
     }
 
     private fun updateRefreshRate(displayChanged: Boolean = false) {
-        window.preferFastestRefresh(activityResumed && (touching || canvasView.inMotion), displayChanged)
+        window.preferFastestRefresh(activityResumed && (touching || canvasView.inMotion || deadlineWake.framed), displayChanged)
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
@@ -934,6 +941,7 @@ open class ExactActivity : PlaybackLevelActivity() {
         super.onConfigurationChanged(newConfig)
         // Its button moves.
         if (SELECT_MENUS) scene.dismissMenu()
+        deadlineWake.onDisplayChanged()
         updateRefreshRate(displayChanged = true)
         windowInsets.resample()
         requestTheme(isNightMode(newConfig), themeState.sampleFrom(this))
