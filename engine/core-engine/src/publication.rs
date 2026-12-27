@@ -1054,11 +1054,18 @@ impl<const SELECT: u32> Sites<SELECT> {
         if kind == Kind::WebView {
             if let Some(src) = carried_ref.and_then(|c| crate::carried::column_text(c, PropId::Src))
             {
-                insert(
-                    sides,
-                    exact_scene::WebViewSource::new(node),
-                    src.try_string().map_err(fault)?,
-                );
+                #[cfg_attr(not(exact_android_frames), expect(unused_mut))]
+                let mut text = src.try_string().map_err(fault)?;
+                // The name of a partition can change at run time. It follows the address, which
+                // is one line beside a partition.
+                #[cfg(exact_android_frames)]
+                if let Some(name) =
+                    carried_ref.and_then(|c| crate::carried::column_text(c, PropId::Partition))
+                {
+                    text.push('\n');
+                    text += &name.try_string().map_err(fault)?;
+                }
+                insert(sides, exact_scene::WebViewSource::new(node), text);
             }
         }
         #[cfg(exact_native)]

@@ -650,10 +650,17 @@ fn popover_side_matches_the_resident_and_canvas_archive() {
     let flags = Configuration::for_plan(&plan, false).rust_flags(fixed, false);
     assert!(flags.contains("exact_popover_side"), "{flags}");
     assert!(flags.contains("exact_popover_anchor"), "{flags}");
+    assert!(!flags.contains("exact_popovers"));
     assert!(!flags.contains("exact_apple_backdrop"), "{flags}");
     let plan = contract::compile(include_str!("../../tests/alerts/backdrop.contract")).unwrap();
     let flags = Configuration::for_plan(&plan, false).rust_flags(fixed, false);
     assert!(flags.contains("exact_apple_backdrop"), "{flags}");
+    let plan = contract::compile(include_str!(
+        "../../tests/dialog_access/modal-popover.contract"
+    ))
+    .unwrap();
+    let flags = Configuration::for_plan(&plan, false).rust_flags(fixed, false);
+    assert!(flags.contains("exact_popovers"), "{flags}");
 }
 
 #[test]

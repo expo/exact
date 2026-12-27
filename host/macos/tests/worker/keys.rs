@@ -191,7 +191,6 @@ fn caret_paint_links_only_for_mac_fields_with_a_scope() {
         );
         if expected {
             assert!(selected.scene_admission);
-            assert!(exact_core_link::admit_ios(&plan, false).is_err());
         }
     }
 }

@@ -81,7 +81,7 @@ pub use canvas::typecheck_caltrain_canvas_inputs;
 pub(crate) use world::manifest_range;
 pub use world::{check_worlds, link_swift_product, world_surface_selector};
 pub use world_target::build_target_world_archive_with_options;
-pub(crate) mod button_metrics;
+pub mod button_metrics;
 mod captured_inputs;
 pub use captured_inputs::{emit_installers, CapturedInputs, LinkSelection};
 #[cfg_attr(not(unix), path = "build/catalogue_remote.rs")]
@@ -596,19 +596,13 @@ fn build_at(
         own.config.uikit.press_detail = hooks.press_detail;
         hooks.surfaces = has_drawer(&app_worlds);
         hooks.surface_events = hooks.surfaces && (reloadable || hears_surfaces(&plan));
-        let direct_input = hooks.press_detail
-            || hooks.alerts
-            || hooks.hrefs
-            || hooks.hover
-            || hooks.context_events
-            || hooks.refresh
-            || own.config.list_selection;
         let native_input = captured_inputs::add_event_sources(
             &mut sources,
             &plan,
             hooks.field && origin.is_none(),
             reloadable || canvas_field_events,
-            direct_input
+            hooks.reads_input_rows()
+                || own.config.list_selection
                 || keys
                 || hooks.gesture_commits
                 || search
@@ -624,8 +618,7 @@ fn build_at(
                 || own.config.reader
                 || own.config.reveal_results
                 || own.config.text_ranges
-                || own.config.atom_press
-                || hooks.input_controls(),
+                || own.config.atom_press,
         );
         let markdown = swift_hooks::markdown_source(&plan, textarea, reloadable);
         let main_thread_paint = hooks.box_shadow || hooks.motion || hooks.native_tab_bar;
@@ -888,13 +881,8 @@ fn build_at(
             sources.push(root().join("apple/worker/CoreTextMeasure.swift"));
         }
         if own.config.uikit.button_metrics {
-            button_metrics::emit(
-                &plan,
-                worker_engine,
-                &mut sources,
-                &mut header,
-                &mut registry,
-            );
+            let buttons = button_metrics::content(&plan);
+            buttons.emit(worker_engine, &mut sources, &mut header, &mut registry);
         }
         own.emit_wall_clock(session_archive, worker_engine, &mut header, &mut registry);
         let account_page = account && origin.as_ref().is_some_and(|o| o.archive.page);
@@ -1016,7 +1004,8 @@ fn build_at(
             registry += "let exact_images_sizes = exact_account_view_image_sizes\n";
         }
         if companion {
-            let (image_header, image_swift) = images::image_api(flags.scene_admission)?;
+            let (image_header, image_swift) =
+                images::image_api(flags.scene_admission, own.config.modal_panels)?;
             header += &image_header;
             registry += &image_swift;
         }

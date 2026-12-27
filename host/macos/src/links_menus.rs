@@ -220,6 +220,16 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
 }"#], "nil";
         }
     }
+    hooks! { swift, selected.dialogs && selected.archive_plan.modal_panels;
+        "macDialogCanOpen(_ snapshot: Snapshot, _ id: UInt32, _ modal: Bool) -> Bool" =>
+            "exact_snapshot_dialog_can_open(snapshot.raw, id, modal)", "!snapshot.inert(id)";
+        "updateModalPanel(_ host: SessionView, _ snapshot: Snapshot, _ id: UInt32, _ modal: Bool)" =>
+            [r#"{
+  if exact_snapshot_set_modal_panel(snapshot.raw, id, modal) {
+    host.refreshDialogGates(id, snapshot)
+  }
+}"#];
+    }
     let custom_sheet = selected.focus_events || orders_items(selected);
     swift_sources!(swift; selected.dialogs && selected.native_hints => [
         if selected.archive_plan.apple_backdrop {
