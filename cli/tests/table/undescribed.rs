@@ -103,6 +103,57 @@ fn the_web_refuses_what_every_other_check_and_build_warns_about() {
 }
 
 #[test]
+fn a_strict_build_refuses_its_options_before_the_warnings_of_the_app() {
+    let entry = br#"export function probe() { return typeof fetch; }
+export const grants = "net.fetch https://api.example.test";"#;
+    let fetching = b"component App:\n  resource answer = probe() as shape string else empty()\n  view:\n    text answer\n";
+    let json =
+        br#"{"app": {"id": "dev.exact.fixture.harbour", "name": "Harbour", "version": "1"}}"#;
+    let unnamed: &[(&str, &[u8])] = &[
+        ("app.contract", APP.as_bytes()),
+        ("photo.contract", PHOTO),
+        ("app.json", json),
+    ];
+    let fetch: &[(&str, &[u8])] = &[
+        ("app.contract", fetching),
+        ("app.ts", entry),
+        ("app.json", json),
+    ];
+    for (host, option, said) in [
+        ("ios", "--sdk watch", "watch"),
+        ("ios", "--profile play", "app-store"),
+        ("macos", "--profile shop", "shop"),
+        ("macos", "--dmg", "--release"),
+        ("linux", "--profile play", "direct"),
+        ("windows", "--sdk device", "--sdk"),
+        ("android", "--sdk device", "SDK"),
+    ] {
+        for (files, warning) in [
+            (unnamed, "[lower-image-unnamed]"),
+            (fetch, "[grant-stateless-fetch]"),
+        ] {
+            let build = format!("exact build {host} --plan --strict");
+            let (out, _scratch) = run(&format!("{build} {option}"), files);
+            let [refused] = &out.findings[..] else {
+                panic!("{host} {option}: {:?}", out.findings);
+            };
+            assert_eq!(refused.severity, Severity::Error, "{host} {option}");
+            assert!(refused.message.contains(said), "{refused:?}");
+            // Windows and Linux do not check the grant of a TypeScript function.
+            if warning.contains("image") || matches!(host, "ios" | "android" | "macos") {
+                let (out, _scratch) = run(&build, files);
+                assert_eq!(out.exit_code, 1, "{build}");
+                assert!(
+                    finding(&out, warning).is_some(),
+                    "{build}: {:?}",
+                    out.findings
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn a_check_of_every_host_the_app_names_reports_each_element_once() {
     let json = br#"{"app": {"id": "dev.exact.fixture.harbour", "name": "Harbour", "version": "1"}, "host": {"ios": {}, "web": {}}}"#;
     let files: &[(&str, &[u8])] = &[

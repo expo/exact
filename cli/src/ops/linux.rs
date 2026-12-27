@@ -757,7 +757,7 @@ pub(super) fn build(request: &Request) -> Outcome {
             &error,
             &request.argv,
         )
-        .unwrap_or_else(|| Diagnostic::new(ids::CHECK_FINDING, format!("Linux build: {error}")))]),
+        .unwrap_or_else(|| build_refusal(&error))]),
     }
 }
 
@@ -833,8 +833,17 @@ fn compact_pngs(images: &mut api::Images) {
     });
 }
 
-fn build_inner(r: &Request) -> Result<Outcome, String> {
-    let release = r.flag("release");
+/// What the options of a Linux build have wrong by themselves.
+pub(super) fn refused_options(r: &Request) -> Option<Outcome> {
+    let why = check_options(r).err()?;
+    Some(Outcome::refused(vec![build_refusal(&why)]))
+}
+
+fn build_refusal(why: &str) -> Diagnostic {
+    Diagnostic::new(ids::CHECK_FINDING, format!("Linux build: {why}"))
+}
+
+fn check_options(r: &Request) -> Result<(), String> {
     if r.string("profile").unwrap_or("direct") != "direct"
         || r.args.iter().any(|(&k, v)| {
             v.is_some() && !matches!(k, "profile" | "out" | "version" | "build-number")
@@ -848,10 +857,20 @@ fn build_inner(r: &Request) -> Result<Outcome, String> {
                 .into(),
         );
     }
-    let version = r.string("version").unwrap_or(env!("CARGO_PKG_VERSION"));
-    if (!release && r.string("version").is_some()) || !api::delivery::numeric(version) {
+    if (!r.flag("release") && r.string("version").is_some()) || !api::delivery::numeric(version(r))
+    {
         return Err("use --release --version with a dotted numeric Debian version".into());
     }
+    Ok(())
+}
+
+fn version(r: &Request) -> &str {
+    r.string("version").unwrap_or(env!("CARGO_PKG_VERSION"))
+}
+
+fn build_inner(r: &Request) -> Result<Outcome, String> {
+    let release = r.flag("release");
+    let version = version(r);
     let build_number = r.string("build-number");
     platform()?;
     let (mut app, plan, mut extras) = compile(
