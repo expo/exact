@@ -1473,6 +1473,8 @@ Both forms pass `exact check` without a host. The host checks differ.
 
 ### Timers
 
+To display a countdown on iOS, macOS or Android, use [a time label and an interval bar](controls.md#sliders-and-progress). The host updates them without calling an action.
+
 Declare a timer with `task`. Each use of a child component gets its own timer. In an `if` or view `match` arm, hiding an unkeyed child stops the timer and preserves the child's state. The task and state initializers can only use values available at the root.
 
 A component in a tab panel can own a task when all of these are true:

@@ -755,6 +755,10 @@ impl Turn<'_> {
     pub fn is_live(&self, id: SlotId) -> bool {
         self.session.arena.contains(id) && self.session.staged_text.get(id) != Some(&REMOVED_TEXT)
     }
+    /// A format binding can describe a progress bar or a time label.
+    pub fn is_progress(&self, id: SlotId) -> bool {
+        self.session.layout.is_progress(id)
+    }
     /// Inspect staged time and interval bindings before publishing the turn.
     pub fn for_each_time_write(
         &self,
@@ -784,7 +788,7 @@ impl Turn<'_> {
                             };
                             if col == datetime_col {
                                 f(*id, TimeWrite::Datetime(dt));
-                            } else if self.session.layout.is_progress(*id) {
+                            } else if self.is_progress(*id) {
                                 f(
                                     *id,
                                     if col == start {

@@ -507,9 +507,7 @@ def stage_android(core, directory, commit):
         if not re.fullmatch("[0-9a-f]{64}", recipe) or dest.exists():
             raise SystemExit("toolchain.android-recipe: invalid or duplicate host recipe")
         dest.mkdir(parents=True)
-        # Only the kit of an app with sounds has the second library.
-        for library in kit.glob("libexact_*.so"):
-            shutil.copyfile(library, dest / library.name)
+        shutil.copyfile(kit / "libexact_android.so", dest / "libexact_android.so")
     for name in ("android/hybrid/build.sh", "android/hybrid/delivery.sh", "android/hybrid/kotlin.sh",
                  "android/hybrid/host-products.sh", "android/hybrid/plan-features.sh",
                  "android/hybrid/play-input.sh", "android/hybrid/package-apk.sh",

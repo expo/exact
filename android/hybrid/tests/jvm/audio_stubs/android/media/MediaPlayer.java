@@ -21,7 +21,6 @@ public class MediaPlayer {
     private boolean preparing;
     private OnPreparedListener prepared;
     private OnCompletionListener completed;
-    private OnSeekCompleteListener seek;
     private OnErrorListener failed;
 
     public MediaPlayer() { made.add(this); }
@@ -38,8 +37,7 @@ public class MediaPlayer {
     public void setOnPreparedListener(OnPreparedListener value) { prepared = value; }
     public void setOnCompletionListener(OnCompletionListener value) { completed = value; }
     public void setOnErrorListener(OnErrorListener value) { failed = value; }
-    public void setOnSeekCompleteListener(OnSeekCompleteListener value) { seek = value; }
-    public void finishSeek() { seek.onSeekComplete(this); }
+    public void setOnSeekCompleteListener(OnSeekCompleteListener value) {}
     public void setAudioAttributes(AudioAttributes value) {}
     public void setDataSource(FileDescriptor file) { call("file"); }
     public void setDataSource(FileDescriptor file, long start, long length) { call("asset"); }
