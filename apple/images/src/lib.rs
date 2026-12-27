@@ -235,14 +235,8 @@ impl ImageSession {
             | Verdict::Dropped
             | Verdict::WrongSession
             | Verdict::StaleGeneration => Ok(verdict),
-            v => {
-                if recorded && v == Verdict::CommitRefused {
-                    if let Some(error) = self.base.engine()?.engine.layout_error() {
-                        return Err(error);
-                    }
-                }
-                Err(format!("turn {v:?}; inspect the image input and queue"))
-            }
+            v if recorded => Err(self.base.engine()?.engine.turn_error(v)),
+            v => Err(format!("turn {v:?}; inspect the image input and queue")),
         }
     }
 

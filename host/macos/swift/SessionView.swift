@@ -786,7 +786,7 @@ final class SessionView: SessionViewBase {
   }
 
   func presentRefusal(_ message: String) {
-    selectPicks = MacSelectPicks()
+    finishSelectPicks(refused: true)
     routeSheets.retire()
     openingKeys.stop()
     shortcutInput.cancel()
