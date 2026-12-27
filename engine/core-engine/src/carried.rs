@@ -366,8 +366,8 @@ mod payloads;
 #[cfg(any(exact_native, not(exact_core_no_std)))]
 pub(super) use payloads::*;
 
-#[cfg(exact_native)]
-fn style_index(set: Option<&dyn Set>, key: PropId, names: &[&str]) -> u32 {
+#[cfg(any(exact_native, not(exact_core_no_std)))]
+pub(super) fn style_index(set: Option<&dyn Set>, key: PropId, names: &[&str]) -> u32 {
     set.and_then(|s| column_text(s, key))
         .and_then(|text| text.with_str(|name| names.iter().position(|&s| s == name)))
         .map_or(0, |index| (index + 1) as u32)

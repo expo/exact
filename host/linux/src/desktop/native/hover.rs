@@ -210,8 +210,20 @@ fn class(node: u32) -> String {
     format!("exact-over-{node}")
 }
 
+/// The washes that libadwaita puts on an accent.
+const ACCENT_STATES: &str = "
+*:hover {background-image: image(alpha(currentColor, 0.1));}
+*:active {background-image: image(alpha(currentColor, 0.2));}";
+
 /// Give the widget its resting look and the one under a pointer.
-pub(super) fn apply(background: &mut Background, w: &Widget, c: &Control, rest: String) {
+/// `accented` is a face that hides what the theme shows under the pointer and while it is held.
+pub(super) fn apply(
+    background: &mut Background,
+    w: &Widget,
+    c: &Control,
+    rest: String,
+    accented: bool,
+) {
     let name = class(c.target.node);
     if c.hover.is_some() {
         w.add_css_class(&name);
@@ -220,6 +232,7 @@ pub(super) fn apply(background: &mut Background, w: &Widget, c: &Control, rest: 
     }
     match c.hover.as_ref().filter(|h| h.flags != 0) {
         Some(hover) => background.style(w, hover.sheet(c, rest)),
+        None if accented => background.style(w, format!("* {{{rest}}}{ACCENT_STATES}")),
         None => background.apply(w, rest),
     }
 }

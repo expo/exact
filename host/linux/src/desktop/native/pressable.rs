@@ -54,6 +54,33 @@ impl WidgetImpl for PressableData {
     }
 }
 
+/// The GTK face that shows the `buttonStyle` of a native button.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum ButtonLook {
+    Raised,
+    Flat,
+    Prominent,
+}
+
+impl ButtonLook {
+    pub(super) fn of(c: &Control) -> Self {
+        let style = usize::from(c.meta.button_style).checked_sub(1);
+        match style.and_then(|at| exact_schema::BUTTON_STYLES.get(at).copied()) {
+            _ if c.kind != Kind::Button => Self::Raised,
+            Some("filled" | "bordered-prominent" | "prominent-glass" | "prominent-clear-glass") => {
+                Self::Prominent
+            }
+            Some("plain" | "borderless") => Self::Flat,
+            _ => Self::Raised,
+        }
+    }
+
+    /// Whether the app's accent fills the face. A destructive button keeps the theme's red.
+    pub(super) fn filled(self, c: &Control) -> bool {
+        self == Self::Prominent && c.enabled && !c.meta.destructive && c.palette.accent.is_some()
+    }
+}
+
 // Keep a label when its words add to the accessible name.
 pub(in crate::desktop) fn plain_caption(c: &Control) -> bool {
     c.symbol.is_none()

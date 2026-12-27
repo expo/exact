@@ -1249,6 +1249,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | Closedby
                         | AlertPart
                         | Destructive
+                        | ButtonStyle
                         | TextReservation
                         | GlassGroup
                         | Autocorrect

@@ -33,9 +33,11 @@ const PAGE: &str = r##"component App:
         text "Off"
 "##;
 
-struct Page {
+pub(super) struct Page {
     state: WindowState,
     targets: Vec<(&'static str, Target)>,
+    /// What the window shows after each press.
+    frames: std::vec::IntoIter<Frame>,
 }
 
 impl Page {
@@ -47,28 +49,46 @@ impl Page {
     }
 
     fn of(source: &str, ids: &[&'static str]) -> Self {
+        Self::pressing(source, ids, None)
+    }
+
+    /// A page in which `pressed` is pressed once, for the second frame.
+    pub(super) fn pressing(source: &str, ids: &[&'static str], pressed: Option<&str>) -> Self {
         let host = super::motion::boot(source);
         let targets = ids.iter().map(|&id| (id, super::target(&host, id)));
         let targets = targets.collect();
-        let frames = replies_with::<true>(host, [Action::End].into_iter(), Options::default());
+        let press = pressed.map(|id| Action::Press(super::target(&host, id)));
+        let actions = [Action::Presented(1)].into_iter().chain(press);
+        let actions = actions.chain([Action::End]);
+        let mut frames = replies_with::<true>(host, actions, Options::default()).into_iter();
         let mut state = super::semantics::button_window(mpsc::channel().0);
         state.window.set_default_size(400, 300);
         state.motion = Some(crate::desktop::motion::install(&state.window));
-        for frame in frames {
-            state.present(frame).unwrap();
-        }
+        state.present(frames.next().unwrap()).unwrap();
         state.window.present();
         composition::wait_for_editor_frame(&state.window);
-        Self { state, targets }
+        Self {
+            state,
+            targets,
+            frames,
+        }
     }
 
-    fn widget(&self, id: &str) -> Widget {
+    /// Show the page after the press.
+    pub(super) fn turn(&mut self) {
+        for frame in self.frames.by_ref() {
+            self.state.present(frame).unwrap();
+        }
+        composition::wait_for_editor_frame(&self.state.window);
+    }
+
+    pub(super) fn widget(&self, id: &str) -> Widget {
         let (_, target) = self.targets.iter().find(|(name, _)| *name == id).unwrap();
         self.state.widgets[target].widget.clone()
     }
 
     /// Put the pointer over `id`: GTK sets the state on the widget and on all around it.
-    fn enter(&self, id: Option<&str>) {
+    pub(super) fn enter(&self, id: Option<&str>) {
         for (id, _) in &self.targets {
             self.widget(id).unset_state_flags(StateFlags::PRELIGHT);
         }
@@ -84,7 +104,7 @@ impl Page {
         composition::wait_for_editor_frame(&self.state.window);
     }
 
-    fn pixel(&self, id: &str, x: f32, y: f32) -> u32 {
+    pub(super) fn pixel(&self, id: &str, x: f32, y: f32) -> u32 {
         self.pixels(id, x, y, 1, 1)[0]
     }
 
@@ -120,7 +140,7 @@ impl Page {
     }
 
     #[allow(deprecated)]
-    fn ink(&self, id: &str) -> [f32; 3] {
+    pub(super) fn ink(&self, id: &str) -> [f32; 3] {
         let c = self.widget(id).style_context().color();
         [c.red(), c.green(), c.blue()]
     }
