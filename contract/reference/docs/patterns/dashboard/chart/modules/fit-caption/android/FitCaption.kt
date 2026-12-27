@@ -2,6 +2,7 @@ package exact.local.fit_caption
 
 import android.content.Context
 import android.content.res.Configuration
+import android.graphics.Color
 import android.util.TypedValue
 import android.widget.TextView
 import exact.android.ExactModule
@@ -19,6 +20,15 @@ fun exactModule(context: ExactModuleContext): ExactModule = object : ExactModule
     )
 }
 
+internal fun ink(dark: Boolean) = if (dark) Color.WHITE else Color.BLACK
+
+internal fun caption(choices: List<List<String>>, width: Int, measure: (String) -> Float): String {
+    val selected = choices.firstOrNull { lines ->
+        lines.all { measure(it) <= width }
+    } ?: choices.lastOrNull().orEmpty()
+    return selected.joinToString("\n")
+}
+
 private class Caption(context: Context, events: ExactNativeEvents) : ExactNativeInstance(events) {
     override val view = CaptionLabel(context, events)
 
@@ -26,6 +36,10 @@ private class Caption(context: Context, events: ExactNativeEvents) : ExactNative
         val choices = JSONArray(props.getValue("choices"))
         view.choices = List(choices.length()) { choices.getString(it).split('\n') }
         view.fit()
+    }
+
+    override fun setColors(dark: Boolean, accent: Int?) {
+        view.setTextColor(ink(dark))
     }
 
     override fun destroy() {
@@ -58,10 +72,7 @@ private class CaptionLabel(context: Context, var report: ExactNativeEvents?) : T
 
     fun fit() {
         val events = report ?: return
-        val selected = choices.firstOrNull { lines ->
-            lines.all { paint.measureText(it) <= width }
-        } ?: choices.lastOrNull().orEmpty()
-        val next = selected.joinToString("\n")
+        val next = caption(choices, width, paint::measureText)
         if (text.toString() != next) text = next
         val density = resources.displayMetrics.density
         // A zero-height mount gets no layout until it reports a positive size.

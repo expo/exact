@@ -7,13 +7,23 @@ final class CaptionLabel: UILabel {
   var bodyFont: UIFont { .preferredFont(forTextStyle: .body, compatibleWith: traitCollection) }
   var lineHeight: CGFloat { ceil(bodyFont.lineHeight) }
 
+  override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+    super.traitCollectionDidChange(previousTraitCollection)
+    if previousTraitCollection?.preferredContentSizeCategory
+      != traitCollection.preferredContentSizeCategory
+    {
+      fit()
+      setNeedsDisplay()
+    }
+  }
+
   override func layoutSubviews() {
     super.layoutSubviews()
     fit()
   }
 
   func display(_ lines: [String]) {
-    adjustsFontForContentSizeCategory = true
+    clipsToBounds = true
     font = bodyFont
     isAccessibilityElement = false
     let next = lines.joined(separator: "\n")
@@ -25,7 +35,7 @@ final class CaptionLabel: UILabel {
     guard let text else { return }
     for (i, line) in text.components(separatedBy: "\n").enumerated() {
       (line as NSString).draw(
-        at: CGPoint(x: 0, y: CGFloat(i) * lineHeight),
+        at: CGPoint(x: rect.minX, y: rect.minY + CGFloat(i) * lineHeight),
         withAttributes: [.font: bodyFont, .foregroundColor: UIColor.label])
     }
   }

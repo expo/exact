@@ -9,6 +9,19 @@ final class CaptionLabel: NSView {
   var lineHeight: CGFloat { NSLayoutManager().defaultLineHeight(for: bodyFont) }
   override var isFlipped: Bool { true }
 
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    NSWorkspace.shared.notificationCenter.addObserver(
+      self, selector: #selector(textSizeChanged),
+      name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+  }
+
+  required init?(coder: NSCoder) { nil }
+
+  @objc private func textSizeChanged() {
+    fit()
+  }
+
   override func layout() {
     super.layout()
     fit()

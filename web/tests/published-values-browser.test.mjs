@@ -1021,5 +1021,11 @@ test('the dashboard keeps the week columns and their names when captions change'
     expect(await check(english, 'Week\n24')).toBe(large);
     await captions.first().evaluate(node => node.style.width = '8px');
     expect(await check(english, '24')).toBe(large);
+    const clipped = await captions.first().evaluate(node => {
+      const box = node.firstElementChild;
+      const visible = [...box.children].find(child => getComputedStyle(child).visibility === 'visible');
+      return [box.clientWidth, getComputedStyle(box).overflow, visible.offsetWidth > box.clientWidth];
+    });
+    expect(clipped).toEqual([8, 'hidden', true]);
   });
 }, 20000);
