@@ -18,6 +18,7 @@ private const val DOWN = 25
 private const val MOVE = 26
 private const val UP = 27
 private const val CANCEL = 69
+private const val PAN = 29
 private const val CONTEXTMENU = 18
 private const val INPUT = 19
 private const val CHANGE = 20
@@ -36,7 +37,7 @@ private class PointerRig(create: (SceneState, (Int) -> Unit, PointerReport) -> E
     }
 
     val canvas = create(scene, { told += "press $it" }) { id, kind, value ->
-        if (kind in listOf(DOWN, MOVE, UP, CANCEL, CONTEXTMENU, INPUT, CHANGE)) told += "$id $kind $value"
+        if (kind in listOf(DOWN, MOVE, UP, CANCEL, PAN, CONTEXTMENU, INPUT, CHANGE)) told += "$id $kind $value"
     }
 
     fun show(talk: Int = FLAG_PRESSABLE, card: Boolean = true) {
@@ -152,6 +153,15 @@ private fun PointerRig.holds(held: String) {
         "hold and scroll", held, "$TALK $MOVE 20.0,-10.0,40.0,100.0,0.5,1,16", "$TALK $CANCEL 20.0,-10.0,40.0,100.0,0,0,16",
     )
     scene.nodes.getValue(PAGE).scrollY = 0f
+
+    // As in a browser, a drag that the app declares shares the finger.
+    show()
+    scene.nodes.getValue(CARD).motion = CanvasMotion(0, 0, 4, 0f, 0f, 1f, null)
+    down(40, 130)
+    move(300, 130)
+    up(300, 130)
+    expect("a pan around it", held, along, "$CARD $PAN 260.0,0.0", "$TALK $UP 280.0,20.0,300.0,130.0,0,0,16")
+    show()
 }
 
 private fun PointerRig.fingers(held: String) {

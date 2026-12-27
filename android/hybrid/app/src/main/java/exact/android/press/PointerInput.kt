@@ -1,5 +1,6 @@
 package exact.android
 
+import android.content.Context
 import android.view.MotionEvent
 import java.nio.ByteBuffer
 
@@ -32,17 +33,29 @@ internal fun SceneNode.readPointer(buf: ByteBuffer) {
     hearsMoves = tag == 0x2b
 }
 
-internal fun pointerHold(canvas: ExactCanvasView) = PointerHold(canvas)
+internal open class PointerHit : CanvasHitState() {
+    /** The innermost element under the touch that hears the pointer. */
+    var pointerId = 0
+}
+
+internal fun CanvasHitResult.meetPointer(node: SceneNode) {
+    if (pointerId == 0 && node.takesPointer) pointerId = node.id
+}
+
+abstract class PointerCanvas(context: Context) : ControlCanvas(context) {
+    internal val pointers = PointerHold(this)
+}
 
 /** Tells an element about the finger, pen or mouse button that went down on it, up to its one end. */
-internal class PointerHold(private val canvas: ExactCanvasView) {
+internal class PointerHold(private val view: PointerCanvas) {
     /** A whole scene uses its nodes again for other elements, so a press keeps none of them. */
     private class Press(val id: Int, val generation: Int, val document: Int, val pointer: Int, val type: Int) {
         var place = ""
         var keys = 0
     }
 
-    private val scene = canvas.scene
+    private val canvas get() = view as ExactCanvasView
+    private val scene get() = canvas.scene
     private var press: Press? = null
 
     fun began(id: Int, event: MotionEvent) {

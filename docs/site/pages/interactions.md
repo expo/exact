@@ -1835,6 +1835,8 @@ A hold on Android ends with `pointercancel`, and no `press` follows, when:
 - A long press opens a `contextmenu` or selects text.
 - The app disables or hides the element, or another page covers it.
 
+As on the web, a `pan` or a `gesture` shares the finger with the elements in it: a drag ends their hold with `pointerup` and without a `press`.
+
 An element that an `if` removes during a hold hears nothing more, so end the hold in the action that removes it. A text field, an `iframe`, a native view and a `text` inside another `text` send no pointer events there, and `exact check` refuses the handlers on them. TalkBack and a keyboard send only `press`.
 
 This button records while it is held. A finger that scrolls away discards the recording, and a tap opens the chat. It works on the web, Android and Windows:

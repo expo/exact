@@ -8,6 +8,7 @@ import android.os.SystemClock;
 import android.view.MotionEvent;
 import exact.android.images.ImageStore;
 import java.nio.ByteBuffer;
+import java.util.List;
 import kotlin.Unit;
 import kotlin.jvm.functions.Function1;
 import kotlin.jvm.functions.Function3;
@@ -468,7 +469,23 @@ final class PressFeedbackTest {
         return view;
     }
 
+    /** The list in a sheet takes the finger from an element. A drag of the sheet shares it, as every declared gesture does. */
+    private static void holdInSheet() {
+        // pointerdown, pointerup and pointercancel in scene/tables/scene.json.
+        var ends = List.of(25, 27, 69);
+        for (int to : new int[] {260, 376}) {
+            var sheet = new CanvasHandoffTest();
+            sheet.list.setHearsPointer$main(true);
+            sheet.owner(ACTION_DOWN, 316);
+            sheet.owner(ACTION_MOVE, to);
+            sheet.owner(ACTION_UP, to);
+            sheet.commits.retainAll(ends);
+            sheet.expect(sheet.commits.equals(List.of(25, to == 260 ? 69 : 27)), "a hold dragged to " + to + " " + sheet.commits);
+        }
+    }
+
     static void run() throws ReflectiveOperationException {
+        holdInSheet();
         ContextPressTestKt.testContextPresses(PressFeedbackTest::canvas);
         PointerInputTestKt.testPointerInput(PressFeedbackTest::canvas);
         heldThenLifted();

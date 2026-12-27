@@ -149,8 +149,6 @@ class ExactCanvasView(
 
     private val scroller = OverScroller(context)
     private val drags = if (SCROLL_DRAGS) scrollDrags(this, scene) else null
-    // Without a getter, which a host with no pointer events would keep.
-    @JvmField internal val pointers = if (POINTER_EVENTS) pointerHold(this) else null
     internal val edges = ScrollEdges(context)
     private var velocityTracker: VelocityTracker? = null
 
@@ -236,7 +234,7 @@ class ExactCanvasView(
         // A sheet can detach and settle a drag before onSceneUpdated runs. Authored writes win.
         reports.discardAuthored(renderRootOverride, capturedScroll)
         if (LAYOUT_PANS) gestures.refreshLayoutPans(downHit)
-        if (POINTER_EVENTS) pointers?.recheck()
+        if (POINTER_EVENTS) pointers.recheck()
         if (lastGesturesVersion != scene.gesturesVersion) {
             lastGesturesVersion = scene.gesturesVersion
             val hadHandoff = gestures.handoffPointerId >= 0
@@ -312,7 +310,7 @@ class ExactCanvasView(
         if (PULL_REFRESH) scene.cancelPull(this)
         if (SCROLL_ZOOM) scene.cancelZoomTouch(this)
         if (LAYOUT_PANS) gestures.cancelLayoutPan(downHit)
-        if (POINTER_EVENTS) pointers?.takeAway()
+        if (POINTER_EVENTS) pointers.takeAway()
         cancelActivePress()
         releaseVelocityTracker()
         if (dragging) reportVelocity(0f)
@@ -1099,7 +1097,7 @@ class ExactCanvasView(
     private fun processTouch(event: MotionEvent, handoffHit: CanvasHitResult?): Boolean {
         if (PRESS_DETAIL) rippleLayer.observeTouch(event)
         val action = event.actionMasked
-        if (POINTER_EVENTS) pointers?.follow(event)
+        if (POINTER_EVENTS) pointers.follow(event)
         if (LAYOUT_PANS && action != MotionEvent.ACTION_MOVE) downHit?.discardPans()
         if (action == MotionEvent.ACTION_DOWN) {
             if (LAYOUT_PANS) gestures.cancelLayoutPan()
@@ -1233,7 +1231,7 @@ class ExactCanvasView(
                     followRipple()
                 }
                 // A text field or a native view that hands over a touch already has its start.
-                if (POINTER_EVENTS && handoffHit == null) pointers?.began(hits.pointerId, event)
+                if (POINTER_EVENTS && handoffHit == null) pointers.began(hits.pointerId, event)
                 return true
             }
             MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> return true
@@ -1272,7 +1270,7 @@ class ExactCanvasView(
                     }
                     if (LAYOUT_PANS) downHit?.discardPans()
                     dragging = true
-                    if (POINTER_EVENTS && lock.nodeId != 0) pointers?.takeAway()
+                    if (POINTER_EVENTS && lock.nodeId != 0) pointers.takeAway()
                     cancelActivePress()
                 }
                 if (draggingScroll) {
@@ -1369,7 +1367,7 @@ class ExactCanvasView(
      */
     internal fun yieldTouch(event: MotionEvent, keepsPointer: Boolean = false) {
         parent?.requestDisallowInterceptTouchEvent(true)
-        if (POINTER_EVENTS && !keepsPointer) pointers?.takeAway()
+        if (POINTER_EVENTS && !keepsPointer) pointers.takeAway()
         if (LAYOUT_PANS) gestures.cancelLayoutPan(downHit)
         if (gestures.hasGestures()) {
             event.dispatchCancel { gestures.onTouchEvent(it, SceneNode.EMPTY_INTS, activeScrollId) }
@@ -1442,7 +1440,7 @@ class ExactCanvasView(
     /** `active` is false under any dialog. A popover leaves the surface under it to accessibility services. */
     fun onSurfaceActivityChanged(active: Boolean) {
         if (LAYOUT_PANS && !active) gestures.cancelLayoutPan(downHit, drain = true)
-        if (POINTER_EVENTS && !active) pointers?.takeAway()
+        if (POINTER_EVENTS && !active) pointers.takeAway()
         ax.onSurfaceActivityChanged(isAnnouncementSurfaceActive())
     }
 
@@ -1451,7 +1449,7 @@ class ExactCanvasView(
         // Go on, before the next draw, with the keyframes that nobody could see.
         if (KEYFRAMES && visibility == VISIBLE) gestures.syncFromScene()
         if (LAYOUT_PANS && visibility != VISIBLE) gestures.cancelLayoutPan(downHit, drain = true)
-        if (POINTER_EVENTS && visibility != VISIBLE) pointers?.takeAway()
+        if (POINTER_EVENTS && visibility != VISIBLE) pointers.takeAway()
         ax.onSurfaceVisibilityChanged(visibility == VISIBLE)
     }
 
