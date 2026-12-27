@@ -20,8 +20,10 @@ Where this page excludes `worlds`, leave out
   and macOS, the app must also omit `worlds`. On iOS, it must also omit
   app-defined Canvas drawers.
 - Standalone iOS, macOS and Android apps without collections can record
-  audio and read the level with [`@exact/media`](#exactmedia).
-  On iOS this requires an app without Canvas drawers or `worlds`.
+  audio and read the level with [`@exact/media`](#exactmedia). On iOS
+  and [Android](#record-video-on-android), these apps can also record
+  video with sound. On iOS, omit Canvas drawers and `worlds` for both
+  kinds of recording.
 - Standalone iOS, macOS and Android apps without collections, and Linux
   apps without collections or `app.ts`, can read the clipboard's text with
   [`readText`](#exactclipboard). On iOS, the app must also omit Canvas
@@ -45,8 +47,7 @@ Where this page excludes `worlds`, leave out
   devices on the network with [`@exact/local-network`](#exactlocal-network).
   On iOS, the app must also omit Canvas drawers and `worlds`.
 - Standalone iOS apps without collections, Canvas drawers or `worlds`
-  can also record video with sound through [`@exact/media`](#exactmedia)
-  and call `scheduleLocal`, `cancelLocal`, `subscribePush` and `unsubscribePush`
+  can call `scheduleLocal`, `cancelLocal`, `subscribePush` and `unsubscribePush`
   from [`@exact/notifications`](#exactnotifications).
 - The same iOS apps, standalone macOS apps without collections and web apps
   can [show a number on the app's icon](#show-a-number-on-the-apps-icon).
@@ -65,8 +66,7 @@ Where this page excludes `worlds`, leave out
   Canvas drawers and `worlds`.
 - Standalone macOS and Android apps without collections can call
   `scheduleLocal` and `cancelLocal`. Those Android apps can also call
-  `subscribePush` and `unsubscribePush`, and
-  [record video with sound](#record-video-on-android).
+  `subscribePush` and `unsubscribePush`.
 - On Linux, ordinary apps and device-local collections can call
   `scheduleLocal` and `cancelLocal` with or without `app.ts`. Omit `host.linux.updates`
   and `host.linux.drawing`.
@@ -77,9 +77,9 @@ with MapKit, embed a [browser tab](#exactwebview) and
 without collections, Canvas drawers or `worlds` can display the map and
 translate text.
 
-Standalone Android apps without collections, and web apps, can display a
-[map](#exactmaps) with MapLibre. Both need a `styleUrl` for `@exact/maps`
-under `config` in `app.json`. A web app also needs the `maplibre-gl` npm
+On the web and in standalone Android apps without collections, MapLibre
+draws the [map](#exactmaps). Set `config["@exact/maps"].styleUrl` in
+`app.json` on both hosts. On the web, also install the `maplibre-gl` npm
 package.
 
 On **Windows**, Contract cannot call any standard package.
