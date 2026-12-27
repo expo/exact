@@ -103,6 +103,10 @@ final class Snapshot {
   }
 }
 
+@MainActor func buttonSymbolIdentityHook(
+  _ view: SessionView, _ button: SceneButton
+) -> (UInt32, UInt32, String)? { view.buttonSymbolIdentity(button) }
+
 final class SessionView: UIView {
   var snapshot: Snapshot?
   var views: [UInt32: UIView] = [:]

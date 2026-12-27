@@ -6,6 +6,7 @@ import android.view.View
 import exact.android.images.ImageStore
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -35,6 +36,7 @@ class FocusPairsTest {
             pairs.pair(id, gen, focused) { other -> heard += "${if (focused) "+" else "-"}$id.$gen:$other" }
         },
     )
+    private val controls = ExactControls(page, scene, NativePress(scene, { true }, { it() }) { _, _, _ -> })
     private val face = View(activity).apply { tag = 6; isFocusable = true; isFocusableInTouchMode = true }
 
     init {
@@ -48,12 +50,12 @@ class FocusPairsTest {
         scene.roots = intArrayOf(1)
         page.addView(canvas)
         page.addView(face, 400, 80)
-        activity.setContentView(page)
+        activity.setContentView(controls)
         controller.windowFocusChanged(true)
         fields.sync(darkMode = false)
         val size = View.MeasureSpec.makeMeasureSpec(400, View.MeasureSpec.EXACTLY)
-        page.measure(size, size)
-        page.layout(0, 0, 400, 400)
+        controls.measure(size, size)
+        controls.layout(0, 0, 400, 400)
         face.requestFocus()
         idle()
         heard.clear()
@@ -101,6 +103,53 @@ class FocusPairsTest {
         heard.clear()
         expect("-3.13:7 17") { canvas.focusKeys(7) }
         expect("+3.13:7 17") { field(3).requestFocus() }
+    }
+
+    /** Two tabs in a bar that Material draws. */
+    private fun tabs(vararg ids: Int) {
+        node(8, 320f).run { role = ROLE_TABLIST; children = ids }
+        ids.forEachIndexed { index, id ->
+            node(id, 0f, parent = 8, flags = FLAG_PRESSABLE or if (index == 0) FLAG_AX_SELECTED else 0).run {
+                role = ROLE_TAB
+                label = "Tab $id"
+                x = 200f * index
+                width = 200f
+                children = intArrayOf(id + 1)
+            }
+            node(id + 1, 0f, parent = id, kind = KIND_IMAGE).imageUrl = "exact-vec:0,0,10,10,1:M0,0;L8,0;L8,8;Z;"
+        }
+        scene.tabBar = 8
+        controls.sync()
+        idle()
+    }
+
+    private fun tab(id: Int) = controls.getChildAt(1).findViewById<View>(id)
+
+    @Test fun aMaterialTabIsTheOtherElement() {
+        tabs(20, 30)
+        field(3).requestFocus()
+        heard.clear()
+        expect("-3.13:30 40") { tab(30).requestFocusFromTouch() }
+        expect("+3.13:30 40") { field(3).requestFocus() }
+    }
+
+    @Test fun aRebuiltTabBarNamesOnlyTheTabsThatItShows() {
+        tabs(20, 30)
+        field(3).requestFocus()
+        tab(30).requestFocusFromTouch()
+        heard.clear()
+        val old = tab(30)
+        // The tab that had the focus is gone, and another node has its id.
+        tabs(20, 30, 40)
+        scene.nodes.getValue(30).generation = 99
+        controls.sync()
+        idle()
+        assertTrue(old !== tab(30) && !old.isAttachedToWindow)
+        assertEquals("a detached tab", emptyList<String>(), heard.filter { it.endsWith(":30 40") })
+        field(3).requestFocus()
+        heard.clear()
+        expect("-3.13:30 99") { tab(30).requestFocusFromTouch() }
+        expect("+3.13:30 99") { field(3).requestFocus() }
     }
 
     @Test fun aLossToNothingNamesNoElement() {

@@ -109,6 +109,7 @@ impl Library {
             ("interface.rs", INTERFACE),
             ("json.rs", build::JSON),
             ("library.rs", LIBRARY),
+            ("later.rs", build::LATER),
             ("module.rs", build::MODULE),
         ];
         if self.target == Target::Windows {

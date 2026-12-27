@@ -210,7 +210,7 @@ final class KeySurfaceTest {
         slider.setKind(KIND_RANGE);
         slider.setY(20);
         test.button(5, 0);
-        SliderKt.readSlider(test.scene, slider, ByteBuffer.allocate(16).putFloat(5).putFloat(0).putFloat(10).putFloat(1).flip());
+        SliderKt.readSlider(test.scene, slider, ByteBuffer.allocate(17).putFloat(5).putFloat(0).putFloat(10).putFloat(1).put((byte) 0).flip());
         test.update(6, 3, 5);
         var stops = test.stops();
         List<Runnable> ways = List.of(
@@ -253,7 +253,14 @@ final class KeySurfaceTest {
         }
     }
 
+    private static void mouseSourceWithoutMouseTool() {
+        var event = MotionEvent.obtain(1L, 1L, MotionEvent.ACTION_DOWN, 50, 50, 0);
+        event.setSource(android.view.InputDevice.SOURCE_MOUSE);
+        check(EventFactsKt.pressFacts(event, 0) == 0, "a mouse press was reported as touch");
+    }
+
     static void run() {
+        mouseSourceWithoutMouseTool();
         drawnButtonsAreStops();
         anElementOutOfSightIsPressed();
         onlyAFocusedSliderMoves();

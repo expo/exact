@@ -408,6 +408,91 @@ component App:
     assert!(refused.contains("custom headers"), "{refused}");
 }
 
+/// app.ts reads a stream through the declared source, and sends its other requests itself.
+#[test]
+fn a_script_app_reads_only_the_streams_that_it_declares() {
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(dir.path().join(name), text).unwrap();
+    let source = r#"source edits() -> string:
+  url "https://example.test/edits"
+  header "X-Token" "one"
+component App:
+  mutation told as shape string
+  resource event = edits() as shape string else empty()
+  action record:
+    send told = loud(event)
+  view:
+    text told ?? ""
+"#;
+    write("app.contract", source);
+    write(
+        "app.ts",
+        "export const loud = (s: string): string => s.toUpperCase();",
+    );
+    let manifest = |streams: &str| {
+        let app = format!(r#"{{"app":{{"id":"org.example.feed","name":"Feed"}}{streams}}}"#);
+        write("app.json", &app);
+    };
+    manifest(r#","event_streams":{"event":{"on_event":"record"}}"#);
+    let (app, plan, _) = super::compile(dir.path(), false, None).unwrap();
+    assert_eq!(app.provider(&plan).runner(), "exact-linux-script");
+    assert_eq!(app.streams, "event record - - 60000 0 0");
+    let parts = super::parts(&app, &plan);
+    assert_eq!(parts, [(super::api::STREAMS, super::api::STREAMS_REPAIR)]);
+    open(&app, &plan, dir.path()).unwrap();
+    manifest("");
+    let refused = super::compile(dir.path(), false, None).err().unwrap();
+    assert!(refused.contains("app.ts"), "{refused}");
+}
+
+/// An account fills the secret of a stream, and sends it only to its own provider.
+#[test]
+fn an_account_app_streams_with_its_own_credential() {
+    let dir = tempfile::tempdir().unwrap();
+    let notes = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/notes/release");
+    let read = |name: &str| std::fs::read_to_string(notes.join(name)).unwrap();
+    let mut manifest: serde_json::Value = serde_json::from_str(&read("app.json")).unwrap();
+    manifest["event_streams"] = serde_json::json!({ "event": { "on_event": "record" } });
+    std::fs::write(dir.path().join("app.json"), manifest.to_string()).unwrap();
+    let build = |url: &str, secret: &str| {
+        let source = format!("source edits() -> Profile:\n  url \"{url}\"\n  header \"Authorization\" \"Bearer {{secret:{secret}}}\"\n\ncollection notes");
+        let event = "  resource event = edits() when account.state == \"signed-in\" as shape Profile else empty(subject=\"\")\n  resource wall";
+        let record = "  action record:\n    draftText = event.subject\n  action typeDraft";
+        let source = read("app.contract")
+            .replacen("collection notes", &source, 1)
+            .replacen("  resource wall", event, 1)
+            .replacen("  action typeDraft", record, 1);
+        std::fs::write(dir.path().join("app.contract"), source).unwrap();
+        super::compile(dir.path(), false, None)
+    };
+    let own = "http://127.0.0.1:8787/edits";
+    let (app, plan, _) = build(own, "auth.access_token").unwrap();
+    assert_eq!(app.streams, "event record - - 60000 0 0");
+    let parts = super::parts(&app, &plan);
+    assert_eq!(parts, [(super::api::STREAMS, super::api::STREAMS_REPAIR)]);
+    open(&app, &plan, dir.path()).unwrap();
+    for (url, secret) in [
+        ("https://other.example/edits", "auth.access_token"),
+        (own, "other"),
+    ] {
+        let refused = build(url, secret).err().unwrap();
+        assert!(refused.contains("auth.secret"), "{refused}");
+    }
+
+    manifest["grants"] = serde_json::json!(["net.websocket wss://notes.example"]);
+    std::fs::write(dir.path().join("app.json"), manifest.to_string()).unwrap();
+    let refused = build("wss://notes.example/edits", "auth.access_token")
+        .err()
+        .unwrap();
+    assert!(
+        refused.contains("`event`") && refused.contains("WebSocket") && refused.contains("HTTP"),
+        "{refused}"
+    );
+}
+
 #[test]
 fn a_desktop_build_of_a_websocket_needs_the_programs_that_open_one() {
     let dir = tempfile::tempdir().unwrap();
@@ -960,6 +1045,8 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
         ("exact-linux-origin-script", "text command"),
         ("exact-linux-origin-script-http", "text command"),
         ("exact-linux-provider", "translation"),
+        ("exact-linux-local", "translation"),
+        ("exact-linux-reads", "translation"),
         ("exact-linux-reads-transfer", "drag"),
         ("exact-linux-script", "context menu"),
         ("exact-linux-script", "text command"),

@@ -571,16 +571,25 @@ pub fn android_permissions(
 /// Whether an Android module records the location after the user leaves the app. The app grants
 /// that as it does on iOS.
 pub fn records_location(app: &Path, schema: &ModuleSchema) -> Result<bool, String> {
+    approved_together(app, schema, &[apple::RECORDING, "geolocation"])
+}
+
+/// Whether an Android module runs at each start of the process. The app grants that as on iOS.
+pub fn launches(app: &Path, schema: &ModuleSchema) -> Result<bool, String> {
+    approved_together(app, schema, &[LAUNCH])
+}
+
+/// Whether the module requires the first of these capabilities. The app must then approve each one
+/// that the module requires.
+fn approved_together(app: &Path, schema: &ModuleSchema, names: &[&str]) -> Result<bool, String> {
     let grants = &schema.slices[0].grants;
-    let names = |grant: &GrantSpec, wanted| matches!(grant, GrantSpec::Capability { name } if name == wanted);
-    if !grants.iter().any(|grant| names(grant, apple::RECORDING)) {
+    let named = |grant: &GrantSpec, names: &[&str]| matches!(grant, GrantSpec::Capability { name } if names.contains(&name.as_str()));
+    if !grants.iter().any(|grant| named(grant, &names[..1])) {
         return Ok(false);
     }
     let manifest = release::read_manifest(app)?;
-    for grant in grants {
-        if names(grant, "geolocation") || names(grant, apple::RECORDING) {
-            approved_capability(&manifest, &schema.package_id, grant)?;
-        }
+    for grant in grants.iter().filter(|grant| named(grant, names)) {
+        approved_capability(&manifest, &schema.package_id, grant)?;
     }
     Ok(true)
 }
