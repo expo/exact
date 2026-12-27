@@ -64,7 +64,7 @@ final class Snapshot {
     case 11: return [8]
     case 8: return [1]
     case 1: return rows
-    case 2: return arrow ? [7, 5] : [5]
+    case 2: return arrow ? (marks[18] == nil ? [7, 5] : [7, 18, 5]) : [5]
     case 3: return boxed ? [6, 13] : [6, 7]
     case 13: return [7]
     case 4: return [16, 17]
@@ -332,7 +332,10 @@ final class List: UIScrollView {
       scene.nodes[5]?.kind = SceneKind.image.rawValue
       scene.arrow = true
       scene.sourceKind = 2
-      scene.marks = [2: 1, 3: 1]
+      scene.marks = [2: 1, 3: 1, 18: 1 << 11]
+      let count = UILabel()
+      count.text = "128"
+      host.views[18] = count
       for id: UInt32 in [2, 3, 5, 6] { host.views[id] = UIView() }
       let home = UIViewController()
       home.view.tag = 10
@@ -354,6 +357,7 @@ final class List: UIScrollView {
       let second = host.views[3]!
       let plate = first.subviews.first
       precondition(plate != nil && first.accessibilityTraits.contains(.selected))
+      precondition(count.isHighlighted && count.highlightedTextColor != nil)
       let reads = scene.reads
       painter.apply(host, scene, [9], [10])
       precondition(reads > 0 && scene.reads == reads)
@@ -365,6 +369,7 @@ final class List: UIScrollView {
       painter.apply(host, scene, [3], [9])
       precondition(host.backgrounds[9] == 1 && host.backgrounds[10] == 0)
       precondition(first.subviews.isEmpty && second.subviews.isEmpty)
+      precondition(!count.isHighlighted && count.highlightedTextColor == nil)
       scene.links[2] = "/other"
       painter.apply(host, scene, [2], [9])
       precondition(!first.accessibilityTraits.contains(.selected))
@@ -379,6 +384,15 @@ final class List: UIScrollView {
       scene.windowed = true
       refreshSidebar(host, primary, detail, force: true)
       precondition(second.accessibilityTraits.contains(.selected) && host.views[5]!.isHidden)
+      refreshSidebar(host, primary, nil, force: false)
+
+      scene.links[2] = "/one"
+      scene.links[3] = "/other"
+      refreshSidebar(host, primary, detail, force: true)
+      precondition(count.isHighlighted)
+      scene.marks[18] = nil
+      refreshSidebar(host, primary, detail, force: true)
+      precondition(!count.isHighlighted && first.accessibilityTraits.contains(.selected))
       refreshSidebar(host, primary, nil, force: false)
 
       // A single-row card has no separator layer. The view still needs a live system color.

@@ -315,6 +315,50 @@ fn run_swift(dir: &std::path::Path, sources: &[&str]) {
     assert!(Command::new(bin).status().unwrap().success());
 }
 
+#[test]
+fn workspace_count_links_only_for_the_accessory() {
+    let config = config(workspace()).unwrap();
+    for (accessory, expected) in [
+        ("Count(value=128)", true),
+        ("text \"128\" font-variant-numeric=\"tabular-nums\"", false),
+    ] {
+        let source = format!(
+            r#"use Count from "exact:content"
+component Inbox:
+  view:
+    list testId="rows" listStyle="inset-grouped":
+      section:
+        link href="/notes" aria-selected=true:
+          text "Notes"
+          {accessory}
+"#
+        );
+        let plan =
+            contract::compile_path_source(std::path::Path::new("app.contract"), &source).unwrap();
+        let selected = exact_macos::build::select_for_plan(&plan, &config, true);
+        assert_eq!(selected.workspace_counts, expected);
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "opens an AppKit window and reads the selected row's accessibility cells"]
+fn workspace_count_has_one_accessible_value() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("main.swift");
+    std::fs::write(
+        &main,
+        [
+            include_str!("WorkspaceCount.swift"),
+            include_str!("../swift/WorkspaceList.swift"),
+            include_str!("../swift/WorkspaceCount.swift"),
+        ]
+        .concat(),
+    )
+    .unwrap();
+    run_swift(dir.path(), &[main.to_str().unwrap()]);
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 #[ignore = "executes the native Swift rules without a window server"]

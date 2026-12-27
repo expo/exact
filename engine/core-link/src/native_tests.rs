@@ -924,6 +924,33 @@ fn runtime_translations_select_the_place_without_a_data_source() {
 }
 
 #[test]
+fn grouped_link_count_marks_only_the_accessory_on_apple_hosts() {
+    let source = r#"use Count from "exact:content"
+component Inbox:
+  state unread = 128
+  view:
+    list listStyle="inset-grouped":
+      section:
+        link href="/inbox":
+          text "Inbox" font-variant-numeric="tabular-nums"
+          Count(value=unread)
+"#;
+    let plan = contract::compile_path_source(std::path::Path::new("app.contract"), source).unwrap();
+    for host in [AdmissionHost::UIKit, AdmissionHost::AppKit] {
+        let policies = exact_core_plan::presentation::resolve_for(&plan, None, host);
+        let counts = policies
+            .iter()
+            .filter(|(_, row)| row.grouped_edges == 1 << 11);
+        assert_eq!(counts.count(), 1, "{policies:?}");
+        let target = NativeTarget {
+            host,
+            scene_admission: Some(true),
+        };
+        emit_for(&plan, false, true, false, Some(target), true, false).unwrap();
+    }
+}
+
+#[test]
 fn grouped_link_badges_resolve_default_and_supplied_fills() {
     use exact_kernel_style::style::roles;
     use AdmissionHost::{AndroidCanvas, AndroidHybrid, AppKit, UIKit};

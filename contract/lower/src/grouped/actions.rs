@@ -91,7 +91,10 @@ pub(super) fn disclosure(cx: Option<&crate::cx::LowerCx>, node: &Node) -> Node {
             return Ok(el.clone());
         };
         let inked = attrs.iter().any(|a| a.name == format!("{MARK}color"));
-        let sheet = if chevron(el) && !inked {
+        // Keep the digits on the sheet through every arm of a conditional accessory.
+        let sheet = if tag == "text" && count::is(el) {
+            vec![s("font-variant-numeric", "tabular-nums", *span)]
+        } else if chevron(el) && !inked {
             vec![s("color", TERTIARY, *span)]
         } else if tag == "link"
             && children

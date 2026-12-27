@@ -734,6 +734,14 @@ pub fn invalid_handles(plan: &Plan) -> impl Iterator<Item = (u32, &'static str)>
     })
 }
 
+/// The grouped sheet alone supplies tabular digits. An authored font on a title
+/// or a Badge must never turn it into a navigation accessory.
+pub fn grouped_count(plan: &Plan, b: &BindingsRow) -> bool {
+    !b.written
+        && b.is_style(StyleId::FontVariantNumeric)
+        && b.direct_text(plan) == Some("tabular-nums")
+}
+
 pub fn has_grouped_rows(plan: &Plan) -> bool {
     plan.bindings.iter().any(|b| grouped_row(&b))
 }
@@ -862,6 +870,12 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
             }
             if let Some(edges) = swipe_group(plan, &b) {
                 row.grouped_edges |= edges;
+            } else if matches!(
+                host,
+                AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::Portable
+            ) && grouped_count(plan, &b)
+            {
+                row.grouped_edges |= 1 << 11;
             } else if grouped_row(&b) {
                 row.grouped_edges |= if crate::literal_value(plan, &b) == Some(Value::Bool(false)) {
                     GROUPED_TITLE

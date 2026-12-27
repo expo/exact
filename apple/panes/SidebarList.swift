@@ -26,6 +26,7 @@ import UIKit
   var cards = Set<UInt32>()
   private var disclosures: [UInt32: UIView] = [:]
   private var highlight: UIView?
+  private weak var selectedCount: UILabel?
   private var addedTrait = false
 
   func mount(_ next: UIView?) {
@@ -40,7 +41,25 @@ import UIKit
     next?.isOpaque = false
   }
 
-  func select(_ row: UIView?) {
+  @available(iOS 26.0, *)
+  private func selectionState(_ row: UIView) -> UICellConfigurationState {
+    let traits = row.traitCollection.modifyingTraits { $0.listEnvironment = .sidebar }
+    var state = UICellConfigurationState(traitCollection: traits)
+    state.isSelected = true
+    return state
+  }
+
+  func select(_ row: UIView?, count: UILabel?) {
+    if selectedCount !== count {
+      selectedCount?.isHighlighted = false
+      selectedCount?.highlightedTextColor = nil
+      selectedCount = count
+      if #available(iOS 26.0, *), let row, let count {
+        let content = UIListContentConfiguration.sidebarCell().updated(for: selectionState(row))
+        count.highlightedTextColor = content.secondaryTextProperties.resolvedColor()
+        count.isHighlighted = true
+      }
+    }
     if let highlight, let row, highlight.superview === row {
       if addedTrait { row.accessibilityTraits.insert(.selected) }
       return
@@ -51,10 +70,7 @@ import UIKit
     guard #available(iOS 26.0, *), let row else { return }
     addedTrait = !row.accessibilityTraits.contains(.selected)
     row.accessibilityTraits.insert(.selected)
-    let traits = row.traitCollection.modifyingTraits { $0.listEnvironment = .sidebar }
-    var state = UICellConfigurationState(traitCollection: traits)
-    state.isSelected = true
-    let config = UIBackgroundConfiguration.listCell().updated(for: state)
+    let config = UIBackgroundConfiguration.listCell().updated(for: selectionState(row))
     let plate = UIView(frame: row.bounds)
     plate.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     plate.isUserInteractionEnabled = false
@@ -117,7 +133,14 @@ import UIKit
     for (id, view) in disclosures where arrows[id] !== view { view.isHidden = false }
     for view in arrows.values where !view.isHidden { view.isHidden = true }
     disclosures = arrows
-    select(matches.count == 1 ? host.views[matches[0]] : nil)
+    let selected = matches.count == 1 ? matches.first : nil
+    let count = selected.flatMap { row in
+      scene.children(row).first { id in
+        let site: ExactSceneSite? = scene.row(id, .site)
+        return site?.grouped_edges == 1 << 11
+      }
+    }
+    select(selected.flatMap { host.views[$0] }, count: count.flatMap { host.views[$0] as? UILabel })
     mount(cards.isEmpty ? nil : next)
     if !cards.isEmpty, let chrome, let next {
       fills = cards
