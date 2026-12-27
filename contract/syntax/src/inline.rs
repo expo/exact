@@ -392,8 +392,14 @@ pub fn expand_selective_sites(
         .map(|c| (c.name.as_str(), c))
         .collect();
     let discarded = use_node::discarded_slots(file);
+    let keyed = called.vnext().is_some_and(|v| v.keep_keyed_calls);
     for c in called.components.iter_mut().skip(1) {
         if compiled.contains(&c.name) {
+            // A style can cross the frame of a keyed call. Rename the view's names apart, as in
+            // the expanded root, so that it cannot read another value of the same name.
+            if keyed && !body_instances.contains_key(&c.name) {
+                c.view = rename_nodes(&c.view, &BTreeMap::new(), 0, &discarded);
+            }
             calls::hygiene(&mut c.actions, &records);
             drop_undrawn_fills(&mut c.view, &discarded);
             ascribe_use_args(&mut c.view, file, &declarations);

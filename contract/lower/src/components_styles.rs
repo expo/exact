@@ -7,7 +7,7 @@
 
 use crate::components::{router_read, ContextKey, SiteContexts};
 use crate::tags::{self, AttrTarget};
-use crate::values::check_style_value;
+use crate::values::{check_style_value, scheme_colour};
 use crate::{err, LowerError, Lowerer, Ref, Ty};
 use contract_syntax::inline::{is_popover, resolved_derives, subst_values};
 use contract_syntax::{Attr, Component, Expr, Node, Owner, Span, VisitSpans};
@@ -255,6 +255,12 @@ impl<'a> Lowerer<'a> {
     fn drawn_rows(&mut self, c: &'a Component) -> Rows {
         let mut places = Vec::new();
         self.around_children(&c.view, &mut Vec::new(), &mut places);
+        // Two places can write one value in two ways.
+        let derives = derives(c);
+        for row in places.iter_mut().flatten() {
+            let value = self.file.bind_data(row.value.clone(), Some(c));
+            row.value = subst_values(&value, &derives);
+        }
         let Some(mut rows) = places.pop() else {
             return Rows::new();
         };
@@ -268,11 +274,6 @@ impl<'a> Lowerer<'a> {
                 }
             }
             rows = merged;
-        }
-        let derives = derives(c);
-        for row in &mut rows {
-            let value = self.file.bind_data(row.value.clone(), Some(c));
-            row.value = subst_values(&value, &derives);
         }
         rows
     }
@@ -351,8 +352,8 @@ impl<'a> Lowerer<'a> {
         Ok(())
     }
 
-    /// Check each string that a call supplies to a style of `name`, as an expanded call is
-    /// checked. The refusal points at the argument.
+    /// Check each string, and each choice by the system's scheme, that a call supplies to a style
+    /// of `name`, as an expanded call is checked. The refusal points at the argument.
     pub(crate) fn check_style_inputs(
         &self,
         name: &str,
@@ -406,14 +407,25 @@ impl<'a> Lowerer<'a> {
                 _ => continue,
             };
             for a in attrs {
-                let Some(AttrTarget::Styles(rows)) = tags::attr(&a.name) else {
+                // Lowering folds `:disabled` and `:checked` into the row itself.
+                let folded = contract_syntax::state::state_of(&a.name)
+                    .filter(|(state, _)| matches!(*state, "disabled" | "checked"));
+                let name = folded.map_or(a.name.as_str(), |(_, row)| row);
+                let Some(AttrTarget::Styles(rows)) = tags::attr(name) else {
                     continue;
                 };
+                let row = |value| Attr {
+                    name: name.to_owned(),
+                    value,
+                    ..a.clone()
+                };
+                if folded.is_none() {
+                    scheme_colour(&row(given(&a.value)), rows)?;
+                }
                 for value in new_strings(&a.value, &given(&a.value)) {
                     let span = value.span();
-                    let a = Attr { value, ..a.clone() };
                     let shapes = &self.types.shapes;
-                    check_style_value(&self.cx, &a, rows, &Ty::String, &[], scope, shapes)
+                    check_style_value(&self.cx, &row(value), rows, &Ty::String, &[], scope, shapes)
                         .map_err(|e| LowerError { span, ..e })?;
                 }
             }

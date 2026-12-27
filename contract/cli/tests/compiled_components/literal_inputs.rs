@@ -158,6 +158,10 @@ fn a_call_with_a_key_keeps_its_frame_where_others_expand() {
             "component Card:\n  slot\n  view:\n    column:\n      with style(color=\"red\"):\n        children\n",
         ),
         (
+            "Card() key=1:\n        text \"in\"",
+            "component Card:\n  slot\n  state on = true\n  derive ink = \"red\"\n  view:\n    column:\n      if on:\n        with style(color=\"red\"):\n          children\n      else:\n        with style(color=ink):\n          children\n",
+        ),
+        (
             "Card():\n        text \"in\"\n      Card():\n        text \"on\"",
             "component Card:\n  slot\n  view:\n    column:\n      with style(color=\"red\"):\n        Frame() key=1:\n          children\n",
         ),
@@ -274,6 +278,36 @@ fn a_style_that_cannot_cross_the_frame_of_a_call_with_a_key_is_refused() {
     contract::compile(&page(around, children)).unwrap();
 }
 
+/// A loop or a `match` can give the name of a prop or a derive another value.
+#[test]
+fn a_style_around_children_does_not_read_a_prop_that_the_view_hides() {
+    for (own, rows, line) in [
+        ("", "      for ink in [\"blue\"] key=ink\n        with style(color=ink)\n          children\n", 11),
+        ("", "      match on\n        case some(ink)\n          with style(color=ink)\n            children\n        case none\n          text \"none\"\n", 12),
+        ("  derive tone = ink\n", "      for tone in [\"blue\"] key=tone\n        with style(color=tone)\n          children\n", 12),
+    ] {
+        let page = format!("component App\n  view\n    column\n      Card(ink=\"red\") key=1\n        text \"in\"\ncomponent Card(ink: string)\n  slot\n{own}  state on: option<string> = some(\"blue\")\n  view\n    column\n{rows}");
+        let refused = contract::compile(&page).unwrap_err();
+        assert_eq!(refused.id, "lower-component-style", "{page}\n{refused}");
+        assert_eq!(refused.span.line, line + 1, "{page}\n{refused}");
+    }
+}
+
+/// A call with a key cannot supply a color that the system's scheme chooses.
+#[test]
+fn a_call_with_a_key_checks_the_scheme_that_chooses_its_colors() {
+    for card in [
+        "  view\n    column\n      text `${n}` color=tone\n",
+        "  derive ink = tone\n  view\n    column\n      with style(color=ink)\n        text `${n}`\n",
+    ] {
+        let page = format!("type M = {{\n  prefersColorScheme: string,\n}}\ncomponent App\n  resource m = exactViewport() as shape M\n  view\n    column\n      Card(tone=(m.prefersColorScheme == \"dark\" ? \"#fff\" : \"#000\")) key=1\ncomponent Card(tone: string)\n  state n = 0\n{card}");
+        let plain = contract::compile_inline(&page.replace(" key=1", "")).unwrap_err();
+        let keyed = contract::compile(&page).unwrap_err();
+        assert_eq!(keyed.id, "lower-scheme-color", "{page}\n{keyed}");
+        assert_eq!((keyed.id, keyed.span), (plain.id, plain.span), "{page}");
+    }
+}
+
 /// A call with a key checks the strings that it gives to a style, as an expanded call does.
 #[test]
 fn a_call_with_a_key_checks_the_colors_it_supplies() {
@@ -283,7 +317,8 @@ fn a_call_with_a_key_checks_the_colors_it_supplies() {
         "component Card(tone: string)\n  view\n    column\n      Row(tone=tone)\n{}",
         own.replace("Card", "Row")
     );
-    for card in [own, with, &nested] {
+    let disabled = "component Card(tone: string)\n  state n = 0\n  view\n    column\n      button \"b\" appearance=\"none\" disabled=(n == 0)\n        :disabled\n          color=tone\n";
+    for card in [own, with, &nested, disabled] {
         let page = |call: &str| {
             format!("component App\n  state on = true\n  view\n    column\n      {call}\n{card}")
         };

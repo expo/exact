@@ -39,7 +39,7 @@ impl Lowerer<'_> {
                     let (owner, card) = (owner.declared_name(), card.declared_name());
                     return err(
                         "lower-component-key",
-                        format!("`{owner}` has selectable text with a `contextmenu=` action from its caller. macOS decides from that action whether to show the text's menu, so a call with `key=` cannot keep it. Write that text beside the action and pass it to `{card}` as `children`, or put the call in `for id in [selected] key=id:` without its own `key=`. Without a selection, set `user-select=\"none\"` on the text."),
+                        format!("`{owner}` takes an action from its caller and has selectable text with a `contextmenu=`. macOS decides from the menu's action, which can depend on the caller, whether to show the text's menu, so a call with `key=` cannot keep it. Write that text beside the action and pass it to `{card}` as `children`, or put the call in `for id in [selected] key=id:` without its own `key=`. Without a selection, set `user-select=\"none\"` on the text."),
                         *span,
                     );
                 }
