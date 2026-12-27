@@ -69,7 +69,7 @@ for file in "$host"/*.kt; do
         */FieldSchemeStub.kt|*/CaretStub.kt|*/ExactDynamicPaletteStub.kt) continue ;;
         */ExactDialogHostStub.kt|*/ScrollSnapStub.kt|*/WheelScrollStub.kt|*/ExactNativeViewHostStub.kt) continue ;;
         */GrowingFieldStub.kt|*/LayoutMotionStub.kt|*/PressDetailStub.kt|*/PressFeedbackStub.kt|*/TapPositionsStub.kt) continue ;;
-        */MaterialBackdropStub.kt|*/ExactPredictiveBackStub.kt|*/ExactTransformsStub.kt|*/BorderPatternStub.kt|*/BoxShadowStub.kt|*/ImageBlurStub.kt|*/StatusBarStub.kt|*/SelectMenuStub.kt|*/Tier2Shaper.kt|*/InlineControlsStub.kt|*/ParagraphStub.kt|*/VirtualHitTestStub.kt|*/ListRevealsStub.kt|*/RoundedClipsStub.kt|*/SceneOverflowStub.kt) continue ;;
+        */MaterialBackdropStub.kt|*/ExactPredictiveBackStub.kt|*/ExactTransformsStub.kt|*/BorderPatternStub.kt|*/BoxShadowStub.kt|*/ImageBlurStub.kt|*/StatusBarStub.kt|*/SelectMenuStub.kt|*/InlineControlsStub.kt|*/ParagraphStub.kt|*/VirtualHitTestStub.kt|*/ListRevealsStub.kt|*/RoundedClipsStub.kt|*/SceneOverflowStub.kt) continue ;;
         */LinkRoleStub.kt) file="$host/links/LinkRole.kt" ;;
     esac
     set -- "$@" "$file"

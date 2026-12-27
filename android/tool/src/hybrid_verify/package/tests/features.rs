@@ -74,6 +74,25 @@ fn only_a_drag_listener_selects_the_drag_reports() {
 }
 
 #[test]
+fn only_a_selection_listener_selects_the_selection_reports() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (handler, reports) in [("", false), (" selectionchange=moved", true)] {
+        let plan = contract::compile(&format!(
+            "component Hello:\n  state moves = 0\n  action moved:\n    moves = moves + 1\n  view:\n    text \"Hello\" user-select=\"text\"{handler}\n"
+        ))
+        .unwrap();
+        let features = Features::for_plan(&plan);
+        let sources = features.kotlin_sources(&root, dir.path()).unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(has("text/SelectionEvents.kt"), reports, "{handler}");
+        assert_eq!(has("SelectionEventsStub.kt"), !reports, "{handler}");
+        let flag = "--cfg=exact_selection_events";
+        assert_eq!(features.link_flags.contains(&flag), reports, "{handler}");
+    }
+}
+
+#[test]
 fn only_a_row_with_delete_selects_the_code_that_closes_it() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);
@@ -156,6 +175,8 @@ fn only_a_text_with_faces_selects_the_pills() {
         let sources = features.kotlin_sources(&root, dir.path()).unwrap();
         let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
         assert_eq!(has("atoms/Atoms.kt"), faces, "{body}");
+        assert_eq!(has("atoms/FieldAtoms.kt"), faces, "{body}");
+        assert_eq!(features.jni_map().contains("AtomNative"), faces, "{body}");
         assert_eq!(has("AtomsStub.kt"), !faces, "{body}");
         for name in ["images/ImageStore.kt", "paragraph/Paragraph.kt"] {
             assert_eq!(has(name), faces, "{body}: {name}");

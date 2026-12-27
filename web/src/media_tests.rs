@@ -171,7 +171,7 @@ fn fast_seek_needs_a_player() {
 }
 
 #[test]
-fn a_file_input_reports_no_failed_import() {
+fn file_inputs_and_drops_report_no_failed_import() {
     let source = r#"component App:
   state problem = ""
   action failed(message: string):
@@ -182,9 +182,17 @@ fn a_file_input_reports_no_failed_import() {
       text problem
 "#;
     let manifest = r#"{"name":"Import","app":{"id":"dev.exact.import","name":"Import"}}"#;
-    let (_dir, result) = crate::tests::build_app(manifest, source, false);
-    let findings = format!("{:?}", result.findings);
-    assert!(findings.contains("it reports no `error`"), "{findings}");
+    let drop = source
+        .replace(
+            "input type=\"file\"",
+            "view dropAccept=\".csv\" drop=received",
+        )
+        .replace("  view:", "  action received:\n    problem = \"\"\n  view:");
+    for app in [source, &drop] {
+        let (_dir, result) = crate::tests::build_app(manifest, app, false);
+        let findings = format!("{:?}", result.findings);
+        assert!(findings.contains("it reports no `error`"), "{findings}");
+    }
 }
 
 #[test]

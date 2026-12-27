@@ -99,7 +99,11 @@ final class MacFilePicker: NSButton {
       } catch {
         guard let input = self?.take(back: panel), input.owner != nil, let window = input.window
         else { return }
-        await NSAlert(error: error).beginSheetModal(for: window)
+        if input.flags & 256 != 0 {
+          input.post([.fileerror], "")
+        } else {
+          await NSAlert(error: error).beginSheetModal(for: window)
+        }
       }
     }
   }

@@ -674,6 +674,8 @@ fn local_module_starter_preserves_the_manifest_and_refuses_overwrites() {
         ] {
             assert!(app.join("modules/barcode").join(expected).is_file());
         }
+        let swift = fs::read_to_string(app.join("modules/barcode/ios/Barcode.swift")).unwrap();
+        assert!(swift.contains("import enum ExactModules.ModuleCallError\n"));
         let file = app.join("modules/barcode/module.contract");
         fs::write(&file, "authored").unwrap();
         assert_ne!(run("barcode").verdict, Verdict::Pass);

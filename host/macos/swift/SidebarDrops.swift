@@ -46,6 +46,10 @@ extension MacTabList {
     objc_setAssociatedObject(self, SidebarAim.key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     (delegate as? MacTabSidebar)?.host.draggingExited(sender)
   }
+
+  override func draggingEnded(_ sender: any NSDraggingInfo) {
+    (delegate as? MacTabSidebar)?.host.draggingEnded(sender)
+  }
 }
 
 /// The path of a drag over the sidebar, or nil over the page. When a tab goes away, another can take

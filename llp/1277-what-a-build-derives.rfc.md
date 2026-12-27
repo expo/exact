@@ -4,8 +4,8 @@
 **Status:** Implemented, 2026-12-26
 **Systems:** Contract lowering, virtualized lists, the native release recipe
 **Related:** LLP 1010 §6, LLP 1172 (P9, P13, P18), LLP 1172.006 (E10, §5, §6), LLP 1190 (C8, C9), LLP 1242
-**Scope:** Values that change how fast an app is and not what it means. Implementer: the toolchain lane. Consumers: `apps/files`, `apps/player` and `apps/notes` for D2; the iOS, Mac and Android releases of `apps/notes` for D3; every app that links the engine for D5.
-**Governs:** `contract/lower/src/collection.rs`, `kernel/sort/`, `toolchain/device/release.toml`, `engine/core-cost/tests/deciding.rs`, `loop/tables/units/core-cost-deciding-hourly.toml`
+**Scope:** Values that change how fast an app is and not what it means. Implementer: the toolchain lane. Consumers: `apps/files`, `apps/player` and `apps/notes` for D2; the iOS, Mac and Android releases of `apps/notes` for D3; every app that links the engine for D5 and D6.
+**Governs:** `contract/lower/src/collection.rs`, `kernel/sort/`, `toolchain/device/release.toml`, `toolchain/device/remap-rustc`, `engine/core-cost/tests/deciding.rs`, `loop/tables/units/core-cost-deciding-hourly.toml`
 
 ## Properties
 
@@ -112,6 +112,23 @@ The sort is stable. It inserts up to 16 elements in place. It merges a longer sl
 For an iPhone, `apps/notes` goes from 4,650,192 B to 4,469,968 B, and a fixed text from 764,568 B to 731,800 B. Over the 108 readings of D4 the instructions rise by 0.21 % on average and by 1.19 % at most, and every bound holds without a change.
 
 Use the standard sort where a measured path needs it. `route/src/project.rs` and `scene/src/snapshot_fast.rs` do: their tests limit allocations, and the standard unstable sort makes none. A standard library built for size also has a small sort, but it needs a nightly compiler (LLP 1177.002).
+
+## D6. Copy fewer functions into their callers
+
+Two settings in `toolchain/device/release.toml` make the shipped code smaller:
+
+- `-inlinehint-threshold=100`. LLVM copies a function marked `#[inline]` into its caller while its estimated cost is under a threshold, 325 by default. Thresholds of 50 and 25 give the same size as 100.
+- `exact-layout-flex` compiles at level "s". The Mac release outlines the crates that are not built for speed, and `toolchain/device/remap-rustc` exempts this level as it does level 3.
+
+Together they take 60,450 B from `apps/notes` for an iPhone. The instructions of D4 rise by 0.03 % on average and by 2.7 % at most, on a repeated list reply. The recipe also builds the Mac and Android releases. If a later LLVM drops the option, the build stops with an unknown argument.
+
+These settings are not taken:
+
+- `exact-layout-block` at "s" doubles the longest step of a paragraph's layout, from 137,000 to 276,000 instructions, for about 20,000 B.
+- `exact-layout` at "s" passes four more bounds, for 23,634 B.
+- `exact-core-regions` and `exact-core-eval` at "s" pass 29 more bounds, for 32,879 B.
+
+The readings of D4 lay out few paragraphs. A change to a layout crate's level is also measured by `bounded_runs` in `exact-layout-block`, run with this recipe.
 
 ## Not proposed
 

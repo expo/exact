@@ -271,6 +271,7 @@ fn frames(host: HostLayer, scale: u32, rate: f32, seconds: f64, rows: Rows) {
                 .push(Command::ReadTexture { texture, into: 1 });
         }
         submissions.submit(&mut device, &frame);
+        renderer.reuse(frame);
         for reply in device.poll() {
             match reply.body {
                 ReplyBody::Presentation(Presentation::Presented { at }) if begun.is_some() => {

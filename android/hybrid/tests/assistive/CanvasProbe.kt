@@ -170,6 +170,7 @@ class CanvasProbe : Instrumentation() {
     override fun onStart() {
         val run = runCatching {
             onMain {
+                if (Build.VERSION.SDK_INT < 31) checkFallbackText()
                 checkBoxClips(targetContext)
                 checkSheetBars(targetContext)
                 checkDefaultSheetDrag(targetContext)
@@ -789,6 +790,31 @@ private fun checkBorderPatterns(context: Context, scene: SceneState, box: SceneN
     box.radiusBL = 0f
 }
 
+private fun checkFallbackText() {
+    val density = 1.5f
+    val label = SceneNode(1).apply {
+        text = "Delete"
+        fontSize = 16f
+    }
+    val paint = TextMeasurer(density).drawPaintFor(label, Color.WHITE)
+    fun width(at: Float) = ByteBuffer.wrap(
+        Tier2Shaper(density = at).shapeRun(
+            label.text, 0, label.text.length, "sans-serif", label.fontSize, 400, false, "en-US",
+        ),
+    ).order(ByteOrder.LITTLE_ENDIAN).float
+    val measured = width(density) * density
+    val drawn = paint.measureText(label.text)
+    check(kotlin.math.abs(measured - drawn) < 0.5f) { "Delete measured $measured px but draws at $drawn px" }
+    for (invalid in listOf(0f, -1f, Float.NaN)) {
+        check(width(invalid) == width(1f)) { "Density $invalid gives width ${width(invalid)}" }
+    }
+    val (ascent, descent) = Tier2Shaper(density = density).fontMetrics("sans-serif", label.fontSize, 400)
+    val font = paint.fontMetrics
+    check(kotlin.math.abs(ascent * density + font.ascent) < 0.01f && kotlin.math.abs(descent * density - font.descent) < 0.01f) {
+        "The metrics are $ascent and $descent, drawn at ${font.ascent} and ${font.descent} px"
+    }
+}
+
 private fun checkBoxClips(context: Context) {
     val density = context.resources.displayMetrics.density
     fun px(dp: Int) = (dp * density).roundToInt()
@@ -1057,6 +1083,33 @@ private fun checkBoxClips(context: Context) {
 
     root.radiusTL = 0f
     root.radiusTR = 0f
+    // A positive spread must leave a soft edge on both sides of the face.
+    for (inset in listOf(false, true)) {
+        drawShadows(root, layer(Color.RED, blur = 8f, spread = 16f, inset = inset))
+        val edge = if (inset) 48 else 80
+        val alpha = Color.alpha(pixels.getPixel(px(edge), px(32)))
+        check(alpha in 100..150) { "Spread edge alpha was $alpha, inset=$inset" }
+        expectPixel(32, 32, Color.TRANSPARENT)
+        expectPixel(if (inset) 72 else 56, 32, Color.TRANSPARENT)
+    }
+    // On the side that the shadow leaves, the caster must not show along the rounded edge.
+    // The rows leave out the ink that an inset blur has at the top and bottom edges.
+    root.radiusTL = 16f
+    root.radiusTR = 16f
+    root.radiusBL = 16f
+    root.radiusBR = 16f
+    for (inset in listOf(false, true)) {
+        drawShadows(root, layer(Color.RED, x = 24f, blur = 6f, inset = inset))
+        val far = if (inset) px(44) until px(64) else 0 until px(12)
+        val stain = far.maxOf { x -> (px(11)..px(53)).maxOf { y -> Color.alpha(pixels.getPixel(x, y)) } }
+        check(stain == 0) { "The caster left alpha $stain on the far side, inset=$inset" }
+        val ink = Color.alpha(pixels.getPixel(px(if (inset) 12 else 72), px(32)))
+        check(ink == 255) { "The offset shadow has alpha $ink, inset=$inset" }
+    }
+    root.radiusTL = 0f
+    root.radiusTR = 0f
+    root.radiusBL = 0f
+    root.radiusBR = 0f
     // The first layer covers the second, and an opaque ink stays opaque inside its blur.
     drawShadows(root, layer(Color.RED, x = 16f, blur = 2f), layer(Color.BLUE, x = 16f, spread = 8f))
     expectPixel(32, 32, Color.TRANSPARENT)

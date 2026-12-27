@@ -110,13 +110,25 @@ class FieldDecorationsTest {
         assertEquals("....RRRR", painted())
     }
 
-    @Test fun aSelectionMadeBeforeTheAppAnswersShowsThroughTheBackgroundAfterwards() {
-        answer("hi @sam", mention(3, 7))
+    @Test fun anInputShowsASelectionMadeBeforeTheAppAnswers() = selectsAheadOfTheApp(0)
+
+    @Test fun aTextareaShowsASelectionMadeBeforeTheAppAnswers() = selectsAheadOfTheApp(FLAG_FIELD_MULTILINE)
+
+    private fun selectsAheadOfTheApp(what: Int) {
+        answer("hi @sam", mention(3, 7), what = what)
         assertTrue(edit.requestFocus())
         edit.text!!.insert(0, "oh ")
         edit.setSelection(7, 9)
-        answer("oh hi @sam", mention(6, 10))
         assertEquals("......RrrR", painted())
+        edit.setSelection(8, 10)
+        assertEquals("......RRrr", painted())
+        edit.setSelection(2)
+        assertEquals("......RRRR", painted())
+        edit.setSelection(7, 9)
+        answer("oh hi @sam", mention(6, 10), what = what)
+        assertEquals("......RrrR", painted())
+        edit.setSelection(0)
+        assertEquals("......RRRR", painted())
     }
 
     @Test fun aCompositionKeepsItsRegionItsCaretAndItsPaint() {
