@@ -30,8 +30,8 @@ extension KeyboardHost {
     let docked = rest.frame.intersection(root.bounds)
     let sliding = rest.docked ? slidingSheet(of: scroll) : nil
     if let sliding {
-      if draggedList !== scroll, let transition = sliding.transitionCoordinator {
-        followReturn(transition)
+      if let transition = sliding.transitionCoordinator, sheetTransition !== transition {
+        followReturn(sliding, transition)
       }
       draggedList = scroll
       fitPage(controller)
@@ -56,21 +56,38 @@ extension KeyboardHost {
 
   // When the drag is cancelled UIKit puts the model frame back at once.
   // Follow the sheet on screen until the transition hands it back.
-  private func followReturn(_ transition: UIViewControllerTransitionCoordinator) {
-    let link = CADisplayLink(target: self, selector: #selector(returningSheet))
+  private func followReturn(
+    _ sheet: UIViewController, _ transition: UIViewControllerTransitionCoordinator
+  ) {
+    sheetTransition = transition
+    let target = SheetReturn { [weak self, weak sheet, weak transition] in
+      guard let self, let controller, let transition, self.sheetTransition === transition,
+        sheet?.viewIfLoaded?.window != nil, sheet?.transitionCoordinator === transition
+      else { return false }
+      self.fitPage(controller)
+      return true
+    }
+    let link = CADisplayLink(target: target, selector: #selector(SheetReturn.tick))
     transition.notifyWhenInteractionChanges { context in
       if context.isCancelled { link.add(to: .main, forMode: .common) }
     }
-    transition.animate(alongsideTransition: nil) { [weak self] context in
+    transition.animate(alongsideTransition: nil) { [weak self, weak transition] context in
       link.invalidate()
-      guard let self else { return }
+      guard let self, let transition, self.sheetTransition === transition else { return }
+      self.sheetTransition = nil
       self.draggedList = nil
-      if context.isCancelled { self.returningSheet() }
+      if context.isCancelled, let controller = self.controller { self.fitPage(controller) }
     }
   }
 
-  @objc private func returningSheet() {
-    if let controller { fitPage(controller) }
+  @MainActor private final class SheetReturn {
+    let update: () -> Bool
+
+    init(_ update: @escaping () -> Bool) { self.update = update }
+
+    @objc func tick(_ link: CADisplayLink) {
+      if !update() { link.invalidate() }
+    }
   }
 
   // A sheet sliding as a whole can cover more of its page even when the keyboard

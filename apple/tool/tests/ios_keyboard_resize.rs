@@ -306,6 +306,24 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
             "the page moved in a sheet that slides as a whole",
         ),
         (
+            "slide_no_return",
+            "followReturn(sliding, transition)",
+            "",
+            "a cancelled slide missed the return",
+        ),
+        (
+            "slide_model_position",
+            "return shown.convert(keys, from: root).minY",
+            "return nil",
+            "the sheet jumped to rest during cancellation",
+        ),
+        (
+            "slide_detached",
+            "sheet?.viewIfLoaded?.window != nil, ",
+            "",
+            "a detached sheet kept resizing",
+        ),
+        (
             "drag_sized_sheet",
             ", page.frame.height >= rest.height - 1",
             "",
