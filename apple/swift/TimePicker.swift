@@ -42,6 +42,10 @@ class SceneTimePicker: ScenePickerButton, UIPopoverPresentationControllerDelegat
     if window == nil { close() }
   }
 
+  override var isUserInteractionEnabled: Bool {
+    didSet { if !isUserInteractionEnabled { close() } }
+  }
+
   override var isEnabled: Bool {
     didSet { if !isEnabled { close() } }
   }

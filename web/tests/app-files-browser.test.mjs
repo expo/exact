@@ -221,3 +221,92 @@ test('a file drop reaches only the nearest mounted receiver when the picker load
     })).toEqual([true, true]);
   });
 }, 30000);
+
+test('picked, pasted and dropped files wait for the app and reach only a mounted target', async () => {
+  // The app answers each choice when the test says so, and calls an array method on what it is given.
+  await withPicker(`export const implementation = () => ({
+    pickFiles: files => new Promise((resolve, reject) => {
+      window.answer = refusal => refusal ? reject(Error(refusal))
+        : resolve(files.map(f => ({ path: f.name, name: f.name, type: f.type, size: f.size })));
+    }),
+  });`, `component App:
+  state log = ""
+  state over = false
+  state shown = true
+  action toggle:
+    shown = !shown
+  action enter:
+    over = true
+  action leave:
+    over = false
+  action picked(files: Picked[]):
+    log = log + "picked " + files.map(f => f.name).join(",") + ";"
+  action pasted(e: ClipboardEvent):
+    log = log + "pasted " + e.files.join(",") + ";"
+  action dropped(e: DragEvent):
+    over = false
+    log = log + "dropped " + e.files.map(f => f.name).join(",") + ";"
+  view:
+    column:
+      button "Toggle" press=toggle
+      text log testId="log"
+      text (over ? "over" : "idle") testId="over"
+      if shown:
+        column testId="zone" dragenter=enter dragleave=leave drop=dropped:
+          input type="file" multiple=true aria-label="Files" change=picked
+          textarea aria-label="Note" paste=pasted
+`, async page => {
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.waitForFunction(() => typeof window.enablePicker === 'function');
+    await page.evaluate(() => window.enablePicker());
+    const names = ['b.txt', 'a.txt'];
+    const transfer = (target, types) => target.evaluate((node, [names, types]) => {
+      const data = new DataTransfer();
+      for (const name of names) data.items.add(new File(['x'], name, { type: 'text/plain' }));
+      for (const type of types) node.dispatchEvent(type === 'paste'
+        ? new ClipboardEvent(type, { bubbles: true, cancelable: true, clipboardData: data })
+        : new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: data }));
+    }, [names, types]);
+    const sources = {
+      picked: () => page.getByLabel('Files').setInputFiles(names.map(name => ({ name, mimeType: 'text/plain', buffer: Buffer.from('x') }))),
+      pasted: () => transfer(page.getByLabel('Note'), ['paste']),
+      dropped: () => transfer(page.getByTestId('zone'), ['dragenter', 'dragover', 'drop']),
+    };
+    const choose = async source => {
+      await page.evaluate(() => { window.answer = null; });
+      await sources[source]();
+      await page.waitForFunction(() => window.answer);
+    };
+    // The page runs its continuations of the answer before the next task.
+    const answer = refusal => page.evaluate(async refusal => {
+      window.answer(refusal);
+      await new Promise(resolve => setTimeout(resolve));
+    }, refusal);
+    const text = id => page.getByTestId(id).textContent();
+    let log = '';
+    for (const source in sources) {
+      await choose(source);
+      expect(await text('log')).toBe(log);
+      await answer();
+      log += `${source} b.txt,a.txt;`;
+      expect(await text('log')).toBe(log);
+    }
+    const toggle = page.getByRole('button', { name: 'Toggle' });
+    for (const source in sources) {
+      await choose(source);
+      await toggle.click();
+      await page.getByTestId('zone').waitFor({ state: 'detached' });
+      await answer();
+      await toggle.click();
+      await page.getByTestId('zone').waitFor();
+      expect(await text('log')).toBe(log);
+    }
+    expect(errors).toEqual([]);
+    await choose('dropped');
+    expect(await text('over')).toBe('over');
+    await answer('no room');
+    expect([await text('over'), await text('log')]).toEqual(['idle', log]);
+    expect(errors).toEqual(['no room']);
+  });
+}, 30000);

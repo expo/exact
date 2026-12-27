@@ -225,9 +225,17 @@ async function named(store, name, expected, storage) {
   return {accepted, refused};
 }
 
+// An open asks for files ahead, which the worker hands out behind its replies.
+async function requested(name, store, wanted) {
+  for (let calls = 0; calls < 100 && await store.call('maintain'); calls++);
+  const held = await listing(name), missing = wanted.filter(number => !held.includes(number));
+  if (missing.length) throw Error(`requested files were never made: ${missing}`);
+}
+
 async function refusalImages(name, store) {
   await open(store, name);
   await commit(store, [row(1)]);
+  await requested(name, store, [3, 4]);
   const before = await image(name);
   const refusal = await store.send('commit', {strict: true, bytes: batch([row(2), [[], null]])});
   same(refusal.refusal, {kind: 'KeyOutOfBounds', bytes: 0}, 'invalid commit refusal fields');
@@ -237,6 +245,11 @@ async function refusalImages(name, store) {
   same((await store.send('open', {name, epoch: 0n})).refusal,
     {kind: 'Superseded', duringRepair: false, requested: 0n, recorded: 1n}, 'lower epoch refusal');
   same(await listing(name), [...before.map(([number]) => number), 40], 'lower epoch removed debris');
+}
+
+async function seededImages(name, seed) {
+  const store = worker(seed);
+  try { await refusalImages(name, store); } finally { store.stop(); }
 }
 
 async function reopen(name, seed, kill) {
@@ -983,6 +996,9 @@ export async function browserCases(expected) {
   faults.push(await seeded(() => eof('eof-seed', 'eof'), 'read past end was accepted'));
   faults.push(await seeded(() => inventory('inventory-seed', 'inventory'), 'inventory omitted a numbered file'));
   faults.push(await seeded(() => cycle('needed-seed', 'needed'), 'needed file was never opened'));
+  // A refusal is judged only once the files ahead are there, however late they are made.
+  await seededImages('refusal-files-late', 'needed-late');
+  faults.push(await seeded(() => seededImages('refusal-files-seed', 'needed'), 'requested files were never made: 3,4'));
   faults.push(await seeded(() => cycle('finished-seed', 'finished'), 'finished file was never removed'));
   faults.push(await seeded(() => writer('second-seed', 'second'), 'second worker obtained a writer'));
   faults.push(await seeded(() => superseded('unfenced-seed', 'unfenced', true), 'a superseded writer was acknowledged'));
