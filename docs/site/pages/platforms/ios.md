@@ -56,7 +56,9 @@ Install the CLI from an Exact checkout, and `exact dev ios` runs an app that nee
 - change a Swift file, `app.json` or an asset
 - change the Exact checkout, Xcode, Rust or the CLI
 
-It links at every build for an app with a canvas, a control, a share target, a watch app, `delivery.json`, a Swift package, a Rust module, a Metal shader or Swift files outside a declared module. An app with a collection, or one that draws a canvas and sends requests, still stops with `dev.refused`.
+For an app with a Swift provider and `surfaces` or `worlds`, Exact checks the Rust drawing on each save. A change to the compiled drawing triggers a new link. To try the optimized build in the Simulator, run `exact build ios --sdk simulator --release` from an Exact checkout.
+
+Exact links at every build for other apps with a canvas and for apps with a control, a share target, a watch app, `delivery.json`, a Swift package, a Rust module, a Metal shader or Swift files outside a declared module. An app with a collection, or one that draws a canvas and sends requests, still stops with `dev.refused`.
 
 ### Build a standalone Simulator app
 
@@ -88,7 +90,7 @@ If `apple.environment` reports a missing catalogue or a stale stamp, rerun the p
 | `icons` | The app's icon | A blank icon |
 | `app.version` | The version | `1.0.0` |
 | `host.ios.buildNumber`, then `app.buildNumber` | The build number | `1` |
-| `host.ios.minimumOS` | The oldest iOS version the app supports | `"16.0"` for linked apps, the [host's minimum](../../../@main/contract/reference/APP-JSON.md#identity-and-install) for stamped apps |
+| `host.ios.minimumOS` | The oldest iOS version the app supports | The minimum of the build. Set `"17.0"` or later: only an app that is linked whole from a checkout [can go down to `"16.0"`](../../../@main/contract/reference/APP-JSON.md#identity-and-install) |
 | `host.ios.deviceFamily` | Array of `iphone`, `ipad` or both (for example `["iphone"]`) | `["iphone", "ipad"]` |
 
 For the icon, put an opaque PNG of 1024 × 1024 pixels in the app and list it with that size. Without `sizes`, an app that Exact links whole keeps the blank icon.
@@ -238,6 +240,7 @@ An app needs no host pack, and a development build refuses one, when its `app.js
 - An `auth` block. See [Keep records per account](../sign-in.md#keep-records-per-account).
 - [`event_streams`](../../../@main/web/DATA.md#follow-a-declared-stream).
 - At least one entry in [`widgets`](../../../@main/contract/reference/APP-JSON.md#iphone-widgets) or [`live_activities`](../../../@main/modules/BUILTINS.md#show-a-live-activity).
+- A Swift module or package provider alongside `surfaces` or `worlds`.
 - A [`host.ios.widgetBundle`](../../../@main/contract/reference/APP-JSON.md#your-own-widgetkit-extension).
 - [`share_target`](../../../@main/contract/reference/APP-JSON.md#receiving-a-share-on-ios), [`watch`](../../../@main/contract/reference/APP-JSON.md#an-apple-watch-app) or [`controls`](../../../@main/contract/reference/APP-JSON.md#recording-control-on-ios).
 - [`dataActor`](../typescript.md#share-typescript-state-across-calls) with at least one source.

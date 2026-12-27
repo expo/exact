@@ -339,6 +339,7 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
         "exact_file_input",
         "exact_file_cancel",
         "exact_slider_neutral",
+        "exact_select_push",
         "exact_slider_thumbless",
         "exact_slider_limits",
         "exact_suggestions",
@@ -984,6 +985,55 @@ fn bar_menu_reader_only_enters_selected_products() {
         assert_eq!(selected("exact_leading_titles"), !enabled);
         assert_eq!(selected("exact_title_segments"), enabled);
         assert_eq!(selected("exact_shared_elements"), enabled);
+    }
+}
+
+#[test]
+fn only_a_field_with_a_list_links_suggestions() {
+    let fixture = include_str!("../../tests/navigation/search_title.contract");
+    let dir = tempfile::tempdir().unwrap();
+    let date = include_str!("../../tests/date_suggestions.contract");
+    for (source, fields, dates) in [
+        (fixture.to_owned(), true, false),
+        (fixture.replace(" list=\"cities\"", ""), false, false),
+        (date.to_owned(), false, true),
+        (
+            date.replace(r#" list="days" -exact-list-only=limited"#, ""),
+            false,
+            false,
+        ),
+    ] {
+        let enabled = fields || dates;
+        let app = contract::compile(&source).unwrap();
+        crate::admit::admit_ios_plan(&app, dir.path(), false).unwrap();
+        let session = crate::build::session_archive::SessionArchive::for_plan(&app, false, None);
+        assert_eq!(session.is_some_and(|s| s.suggestions), enabled);
+        let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+        let mut sources = Vec::new();
+        let hooks = swift_link::select_opt_in_hosts(
+            &app,
+            dir.path(),
+            false,
+            false,
+            false,
+            &mut sources,
+            &own,
+        )
+        .unwrap();
+        own.config.suggestions = hooks.suggestions;
+        let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
+        let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
+        assert_eq!(
+            args.iter().any(|a| a.contains("exact_suggestions")),
+            enabled
+        );
+        for (file, linked) in [
+            ("Suggestions.swift", enabled),
+            ("FieldSuggestions.swift", fields),
+            ("DateSuggestions.swift", dates),
+        ] {
+            assert_eq!(sources.iter().any(|p| p.ends_with(file)), linked, "{file}");
+        }
     }
 }
 

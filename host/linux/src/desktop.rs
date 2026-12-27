@@ -73,6 +73,8 @@ pub mod updates;
 mod vector;
 #[cfg(feature = "providers")]
 pub mod views;
+#[cfg(all(test, any(feature = "origin", feature = "signed-live")))]
+mod wait_tests;
 #[cfg(feature = "showcase")]
 pub use vector::draw_static;
 mod entry;
@@ -492,9 +494,9 @@ impl WindowState {
                             gtk4::prelude::GtkWindowExt::focus(&self.window).filter(inside)
                         });
                         let shown = old.values().chain(self.widgets.values());
-                        let restore = disclosure::selections(shown.chain([&native]));
+                        let selected = disclosure::selections(shown.chain([&native]));
                         away.remove(&native.widget);
-                        restore();
+                        disclosure::reselect(selected);
                     }
                     self.editors.keep(&native);
                     home.put(&native.widget, 0., 0.);
@@ -673,13 +675,13 @@ impl WindowState {
             .extract_if(|t, n| n.holds_text() && folded.contains_key(&t.node))
             .collect();
         self.leave(&mut old, frame.visits, &folded);
-        let restore = (!self.parked.is_empty())
+        let selected = (!self.parked.is_empty())
             .then(|| disclosure::selections(self.parked.values().chain(self.widgets.values())));
         let kept = self.parked.values().map(|n| &n.widget);
         let retiring = old.values().map(|n| &n.widget).chain(kept);
         native::restack(siblings, retiring, &self.layers.root, &self.editors);
-        if let Some(restore) = restore {
-            restore();
+        if let Some(selected) = selected {
+            disclosure::reselect(selected);
         }
         self.mounts.retire(&old, &self.widgets);
         if let Some(motion) = &self.motion {

@@ -64,7 +64,7 @@ const SCALE_ORIGIN_HINT: &str = "Remove `transform-origin` from this node. For a
 pub const CONTROL_SIZE_HINT: &str = "Choose mini, small, regular or large on a native button.";
 pub const AUDIO_BUFFER_HINT: &str = "Use `waiting` and `playing` on an `audio` in a standalone iOS app or on the web. Remove them from other native elements.";
 
-pub const TEXT_FIT_HINT: &str = r#"Put `text-fit` on a `text` without `markup`. Inside it, use only `text` elements without `markup`. Any other text and the title of a `button` keep their font size: cut a long line off with `white-space="nowrap" overflow="hidden" text-overflow="ellipsis"`."#;
+pub const TEXT_FIT_HINT: &str = r#"Put `text-fit` on a `text` without `markup`. Inside it, use only `text` elements without `markup`. For a native title, put `text-fit` on the `button` or its first `text`. Use `buttonStyle` or `appearance="auto"`, a literal `white-space="nowrap"` and no subtitle. To cut off a long line at full size, use `white-space="nowrap" overflow="hidden" text-overflow="ellipsis"`."#;
 
 /// Maps well-known refused admission keys to concrete author guidance (`LLP 1258.003` D4.3).
 pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
@@ -103,17 +103,17 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("handlers.toggle-target", "Only the web and macOS report `toggle` on a popover. Change your state in the action that shows or hides this popover."),
         ("handlers.scrolldragend-target", "attach `scrolldragend=` to a `scroll` or `list`"),
         ("handlers.scrolldragstart-target", "attach `scrolldragstart=` to a `scroll` or `list`"),
-        ("handlers.drop-target", "Add `dropAccept` with one type of your app, such as `x-exact/card`. On macOS, `x-exact/file` takes files from Finder."),
+        ("handlers.drop-target", "Add `dropAccept` with one type of your app, such as `x-exact/card`. On macOS, use `files` for any Finder file or a filter such as `text/csv,.csv`."),
         ("handlers.dragend-event", "Take no `DragEvent` in this action. On Linux it carries `dropEffect`. Here, let the `drop` action record what happened."),
         ("value.prop.dataTransfer", "Only Linux keeps a dragged item inside the app. Add `text` to `DataTransfer` and remove `effectAllowed` for a copy that other apps can also take, or offer a Move button here."),
-        ("value.prop.dropAccept", "Use one type of your app here, such as `x-exact/card`. On macOS, `x-exact/file` takes files from Finder. Only the web takes other types and lists of them."),
+        ("value.prop.dropAccept", "Use one type of your app here, such as `x-exact/card`. On macOS, use `files` for any Finder file or a list such as `text/csv,.csv`. Only the web takes dragged text and links."),
         ("handlers.audio-target", AUDIO_BUFFER_HINT),
         ("handlers.player-target", "Put this handler on a `video` or an `audio`."),
         ("handlers.picture-target", "Put this handler on a `video`."),
         ("handlers.refresh-target", "attach `refresh=` only on `<scroll>` or `<list>` nodes"),
         ("value.prop.navigationDetent", "use ascending space-separated sheet heights such as `medium large`, `45% large`, `300 large` or `fit-content large` in every branch"),
         ("value.prop.navigationGrabber", "choose `visible`, `hidden` or `auto` in every branch"),
-        ("prop.navigationDetent", "set `navigationDetent` on a dialog sheet or named panel, or declare `detents` on a modal route. An adaptive panel needs explicit sheet heights without fit-content"),
+        ("prop.navigationDetent", "set `navigationDetent` on a dialog sheet or named panel, or declare `detents` on a modal route. For an adaptive iOS panel use `auto` or explicit heights without fit-content"),
         ("prop.navigationGrabber", "set `navigationGrabber` on a dialog sheet, an adaptive panel with explicit heights or a keyed sheet route"),
         ("prop.refreshing-target", "attach `refreshing=` only on `<scroll>` or `<list>` nodes"),
     ] {
@@ -378,18 +378,11 @@ pub(crate) fn canvas_hosts(plan: &Plan, resident: bool) -> impl Iterator<Item = 
 
 /// Use the same provider rows as `Selected::select_app_providers`, including
 /// standard packages that the compiler binds to a local Swift provider.
-fn beside_drawing(plan: &Plan, manifest: &contract::Manifest) -> Vec<IosAdmissionRefusal> {
+fn beside_data_drawers(plan: &Plan, manifest: &contract::Manifest) -> Vec<IosAdmissionRefusal> {
     if !local::has_calls(plan) && !local::has_views(plan) {
         return Vec::new();
     }
-    let keys: Vec<_> = manifest
-        .rust_drawing_keys()
-        .map(|key| format!("`{key}`"))
-        .collect();
-    let drawing = match keys.is_empty() {
-        true => "each `canvas` that `data/` draws".into(),
-        false => format!("{} from app.json", keys.join(" and ")),
-    };
+    let drawing = "each `canvas` that `data/` draws";
     let refusal = |key: &str, what: String, package| {
         let package = modules::provider_interface(plan.str(package));
         let guidance = if manifest.linked_locals().any(|id| id == package) {
@@ -400,7 +393,7 @@ fn beside_drawing(plan: &Plan, manifest: &contract::Manifest) -> Vec<IosAdmissio
         IosAdmissionRefusal {
             key: Some(key.into()),
             message: format!(
-                "{what} from `{package}` requires a standalone UIKit app without Rust drawing."
+                "{what} from `{package}` cannot run in the Canvas session that links drawers from `data/`."
             ),
             guidance: Some(guidance),
             ..Default::default()
@@ -466,6 +459,7 @@ pub struct Playback {
     /// The app follows or moves the player, which then watches its item.
     pub audio_reports: bool,
     pub audio_ticks: bool,
+    pub audio_part: bool,
     pub audio_buffering: bool,
     pub remote_seek: bool,
     /// The app reads how loud its audio plays.
@@ -549,6 +543,9 @@ pub(crate) fn playback(
     let policy = unlinked_video_policy(plan);
     let events = unlinked_video_events(plan);
     let part = unlinked_video_part(plan);
+    let audio_part = exact_core_plan::native_tables::media_parts(plan, true)
+        .next()
+        .is_some();
     let picture = unlinked_video_picture(plan);
     let button = mode && exact_core_plan::native_tables::picture_button(plan, false);
     let reason = policy
@@ -572,7 +569,7 @@ pub(crate) fn playback(
         });
     };
     if players().any(|n| !exact_core_plan::native_tables::foreground_audio(plan, &n)) {
-        return Err(("node.Audio", "Use audio without controls. Bind src, paused, autoplay, loop, muted, volume, playbackRate or currentTime, and handle play, waiting, playing, pause, ended, error, timeupdate or durationchange."));
+        return Err(("node.Audio", "Use audio without controls. Bind src, paused, autoplay, loop, muted, volume, playbackRate, currentTime, startTime or endTime, and handle play, waiting, playing, pause, ended, error, timeupdate or durationchange."));
     }
     let continues = policy.is_some()
         && plan.nodes.iter().enumerate().any(|(i, node)| {
@@ -586,7 +583,9 @@ pub(crate) fn playback(
     let ticks = |n: &_| exact_core_plan::handles(plan, n, exact_plan::EventKind::Timeupdate);
     Ok(Playback {
         audio: audio.is_some(),
-        audio_reports: seeks && audio.is_some()
+        audio_part,
+        audio_reports: audio_part
+            || seeks && audio.is_some()
             || players().any(|n| {
                 !n.handlers.is_empty() || last_prop(plan, &n, PropId::CurrentTime).is_some()
             }),
@@ -687,7 +686,9 @@ pub fn check_ios_plan(
             None,
         ));
     }
-    if let Err(message) = build::share_target::check(&manifest.json, plan, standalone) {
+    // `build::admit_ios_collection` has refused a collection without an account partition.
+    let shares = !canvas && !has_world;
+    if let Err(message) = build::share_target::check(&manifest.json, plan, shares) {
         refusals.push(app_error(Some("share_target".into()), message, None));
     }
     if let Err(message) = manifest.admit_data_actor(standalone, true) {
@@ -741,8 +742,8 @@ pub fn check_ios_plan(
             exact_module_schema::local::standalone_ios_refusals(plan)
                 .map(|(message, fix)| app_error(Some("modules.send".into()), message, Some(fix))),
         );
-    } else if !standalone {
-        refusals.extend(beside_drawing(plan, &manifest));
+    } else if canvas {
+        refusals.extend(beside_data_drawers(plan, &manifest));
     }
     if let Some((node, message)) = build::button_metrics::target_error(plan, &manifest) {
         let binding = plan
@@ -892,7 +893,8 @@ pub fn check_ios_plan(
         {
             refusals.push(app_error(Some("protocol_handlers".into()), message, None));
         }
-    } else if !requests.hatches.is_empty()
+    } else if build::widgets::own::product(&manifest).is_some()
+        || !requests.hatches.is_empty()
         || !requests.uses.is_empty()
         || manifest.json.get("protocol_handlers").is_some()
         || manifest.json["share_target"]["claim"] == "acknowledged"
@@ -904,7 +906,14 @@ pub fn check_ios_plan(
         match local::check_with_requests(plan, app_dir, exact_module_schema::Target::Ios, requests)
         {
             Ok(mut packages) => {
-                if let Err(message) = packages.select_share_claim(plan, &manifest.json) {
+                if let Err(message) = packages.check_widget_product(&manifest) {
+                    refusals.push(app_error(
+                        Some("widgetBundle.product".into()),
+                        message,
+                        None,
+                    ));
+                }
+                if let Err(message) = packages.select_share_claim(plan, &manifest.json, is_origin) {
                     refusals.push(app_error(Some("share_target.claim".into()), message, None));
                 }
                 omitted.retain(|key| !packages.purposes.contains_key(key));
@@ -1303,10 +1312,8 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
                                 "UIKit cannot present the `paragraph` role implied by `p`.".into(),
                                 "Replace `p` with `text` and keep its contents.",
                             );
-                        } else if let Role::Listbox
-                        | Role::Tree
+                        } else if let Role::Tree
                         | Role::Treeitem
-                        | Role::Grid
                         | Role::Treegrid
                         | Role::Row
                         | Role::Gridcell = role
@@ -1401,7 +1408,7 @@ pub(crate) fn check_product(
     let mut scene = inspect_scene(plan, canvas, has_world);
     scene.refusals.extend(paste_refusals(plan, canvas, false));
     if let Some(manifest) = drawing {
-        scene.refusals.extend(beside_drawing(plan, manifest));
+        scene.refusals.extend(beside_data_drawers(plan, manifest));
     }
     match ios_packages(plan, app_dir) {
         Ok(packages) if scene.refusals.is_empty() && other.is_empty() => {

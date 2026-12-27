@@ -20,7 +20,7 @@ fn own() -> Value {
 
 #[test]
 fn the_folder_holds_the_extension() {
-    let (app, manifest) = app(
+    let (app, mut manifest) = app(
         own(),
         &[
             "ios/Widgets/Views/Streak.swift",
@@ -42,7 +42,16 @@ fn the_folder_holds_the_extension() {
         catalogs: paths(&["Assets.xcassets"]),
         copied: paths(&["Data/Defaults.plist", "Data/words.json", "de.lproj"]),
     };
-    assert_eq!(files(app.path(), &manifest).unwrap(), Some(expected));
+    for bundle in [
+        json!("ios/Widgets"),
+        json!({"folder":"ios/Widgets","product":"ShelfKit"}),
+    ] {
+        manifest.json["host"]["ios"]["widgetBundle"] = bundle;
+        assert_eq!(
+            files(app.path(), &manifest).unwrap().as_ref(),
+            Some(&expected)
+        );
+    }
     let none = contract::Manifest::default();
     assert_eq!(files(app.path(), &none).unwrap(), None);
 }
@@ -100,10 +109,61 @@ fn a_bundle_that_cannot_be_built_is_refused_with_its_edit() {
         ),
         (outside, &[swift], "../Widgets"),
     ] {
-        let (app, manifest) = app(manifest, files);
-        let error = check(app.path(), &manifest).unwrap_err().to_string();
-        assert!(error.contains(said), "{error}");
+        let (app, mut manifest) = app(manifest, files);
+        let folder = manifest.json["host"]["ios"]["widgetBundle"].clone();
+        for bundle in [
+            folder.clone(),
+            json!({"folder":folder,"product":"ShelfKit"}),
+        ] {
+            manifest.json["host"]["ios"]["widgetBundle"] = bundle;
+            let error = check(app.path(), &manifest).unwrap_err().to_string();
+            assert!(error.contains(said), "{error}");
+        }
     }
+}
+
+#[test]
+fn check_and_build_refuse_a_missing_widget_product_before_linking() {
+    let (app, manifest) = app(
+        json!({"app":{"id":"org.example.shelf","name":"Shelf"},
+            "host":{"ios":{"widgetBundle":{"folder":"Widgets","product":"MissingKit"}}}}),
+        &["Widgets/Bundle.swift"],
+    );
+    fs::write(app.path().join("app.json"), manifest.json.to_string()).unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        "component App:\n  view:\n    text \"Shelf\"\n",
+    )
+    .unwrap();
+    let compiled =
+        contract::compile_path_ported_for_target(&app.path().join("app.contract"), "ios").unwrap();
+    let contract::PortCompiled::Ordinary(plan, _) = compiled else {
+        panic!("expected ordinary plan");
+    };
+    let errors = crate::admit::admit_ios_plan(&plan, app.path(), false).unwrap_err();
+    let [refusal] = errors.as_slice() else {
+        panic!("{errors:?}");
+    };
+    let error = account_origin::tests::admit_origin(
+        app.path(),
+        &manifest,
+        BuildAction::LinkPath {
+            core: true,
+            out: None,
+        },
+        Options::development(true),
+        false,
+    )
+    .err()
+    .expect("build admitted MissingKit")
+    .to_string();
+    assert!(error.contains(&refusal.message), "{error}");
+    assert!(
+        error.contains("host.ios.widgetBundle.product")
+            && error.contains("MissingKit")
+            && error.contains("ios/SDK/"),
+        "{error}"
+    );
 }
 
 #[cfg(unix)]
@@ -137,6 +197,10 @@ fn the_folder_is_packaged_as_the_apps_extension() -> Result<()> {
     for name in [NAME, "Assets.car"] {
         assert!(extension.join(name).is_file(), "{name}");
     }
+    assert_eq!(
+        fs::read_to_string(extension.join("ShelfKit_ShelfKit.bundle/empty.txt"))?,
+        "No book yet"
+    );
     let group = b"<string>group.org.example.shelf</string>";
     for executable in [product.executable, extension.join(NAME)] {
         let bytes = fs::read(&executable)?;

@@ -1,4 +1,4 @@
-//! Send the runs and the pills of each Markdown text to the canvas (LLP 1045.000).
+//! Send the runs of each Markdown text, and its pills, to the canvas (LLP 1045.000).
 
 use crate::schemed_rows::{encode, Changes};
 use exact_scene::MarkdownRuns;
@@ -12,13 +12,17 @@ impl crate::Session {
             &self.snapshot,
             &mut self.atom_schemes,
             changes,
+            #[cfg(exact_inline_atoms)]
             |wire| Cow::Owned(with_symbol_paths(wire)),
+            #[cfg(not(exact_inline_atoms))]
+            |wire| Cow::Borrowed(wire),
         );
     }
 }
 
 /// Put each symbol's paths in the place of its name. An icon's kind follows the room's closing
 /// quote, and a quote inside a JSON string is escaped, so nothing else reads `",2,"`.
+#[cfg(exact_inline_atoms)]
 fn with_symbol_paths(wire: &str) -> String {
     const SYMBOL: &str = "\",2,\"";
     let mut parts = wire.split(SYMBOL);

@@ -22,6 +22,7 @@ import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
+import android.view.animation.AnimationUtils
 import android.widget.Magnifier
 import android.widget.TextView
 import android.window.OnBackInvokedCallback
@@ -43,7 +44,7 @@ private class Block(val node: SceneNode, val base: Int, val text: String) {
     val limit get() = base + text.length
 }
 
-private class Document(val owner: SceneNode, scene: SceneState) {
+private class Document(val owner: SceneNode, private val scene: SceneState) {
     val blocks = linkedMapOf<SceneNode, Block>()
     val stamp = scene.applyStamp
     val text = buildString {
@@ -63,7 +64,7 @@ private class Document(val owner: SceneNode, scene: SceneState) {
 
     fun atom(offset: Int): IntRange? {
         val block = blocks.values.firstOrNull { offset in it.base..it.limit } ?: return null
-        val local = block.node.atomAround(offset - block.base) ?: return null
+        val local = scene.atomAround(block.node, offset - block.base) ?: return null
         return block.base + local.first..block.base + local.last
     }
 
@@ -79,9 +80,8 @@ private class Document(val owner: SceneNode, scene: SceneState) {
             val start = maxOf(range.start, block.base)
             val end = minOf(range.end, block.limit)
             if (start < end) {
-                if (INLINE_ATOMS && block.node.children.isEmpty()) {
-                    append(block.node.atomSource(start - block.base, end - block.base))
-                } else append(text, start, end)
+                if (INLINE_ATOMS) append(scene.atomSource(block.node, start - block.base, end - block.base))
+                else append(text, start, end)
             }
             if (block.limit in range.start until range.end) append('\n')
         }
@@ -99,6 +99,10 @@ open class SelectionOwner : SliderOwner() {
 internal fun SceneState.selectableText(node: SceneNode): String =
     if (INLINE_PARAGRAPHS) paragraphText(node, accessible = false) else node.text
 
+/** How near a page's edge a held end scrolls it, in dp, and how fast at the edge, in dp a second, as a held row does. */
+private const val EDGE_BAND = 32f
+private const val EDGE_SPEED = 720f
+
 /** The lines of a text as the canvas shows them, in pixels. */
 internal interface ShownLines {
     /** The gap between two characters that is nearest to a point. */
@@ -111,6 +115,11 @@ internal interface ShownLines {
     fun caret(gap: Int, leading: Boolean, out: RectF): Boolean
 
     fun highlight(start: Int, end: Int, out: Path)
+
+    /** Lines that can contain a piece of the highlight, in drawing order. */
+    fun lines(start: Int, end: Int): IntRange
+
+    fun line(index: Int, out: RectF)
 }
 
 private class PlatformLines(private val layout: Layout) : ShownLines {
@@ -142,6 +151,12 @@ private class PlatformLines(private val layout: Layout) : ShownLines {
     }
 
     override fun highlight(start: Int, end: Int, out: Path) = layout.getSelectionPath(start, end, out)
+
+    override fun lines(start: Int, end: Int) = layout.getLineForOffset(start)..layout.getLineForOffset(end - 1)
+
+    override fun line(index: Int, out: RectF) {
+        out.set(layout.getLineLeft(index), layout.getLineTop(index).toFloat(), layout.getLineRight(index), layout.getLineBottom(index).toFloat())
+    }
 }
 
 /** A range of UTF-16 offsets in one text. Neither end splits a character or an atom, or crosses the other. */
@@ -271,6 +286,7 @@ internal class TextSelection(
     private var anchor = 0
     private var reportedStart = 0
     private var reportedEnd = 0
+    private val reports = if (SELECTION_EVENTS) selectionReports(canvas) else null
 
     private fun collect() {
         if (TEXT_GROUPS && document == null) document = scene.selectionOwner(node)?.let { Document(it, scene) }
@@ -280,9 +296,9 @@ internal class TextSelection(
         !INLINE_ATOMS -> null
         TEXT_GROUPS -> { offset ->
             val doc = document
-            if (doc == null) node.atomAround(offset) else doc.atom(offset)
+            if (doc == null) scene.atomAround(node, offset) else doc.atom(offset)
         }
-        else -> node::atomAround
+        else -> { offset -> scene.atomAround(node, offset) }
     }
     private val style by lazy { TextView(canvas.context) }
     private val ink by lazy { Paint().also { it.color = style.highlightColor } }
@@ -299,6 +315,10 @@ internal class TextSelection(
     private var finger = down?.getPointerId(0) ?: 0
     private var byX = 0f
     private var byY = 0f
+    private var fingerX = 0f
+    private var fingerY = 0f
+    private val edge = EdgeScroll()
+    val scrolls get() = edge.moves
     var dragging = false
         private set
     private var pressed = false
@@ -458,9 +478,10 @@ internal class TextSelection(
         changed()
     }
 
-    /** Draw the new range and tell a screen reader about it. */
+    /** Draw the new range and tell a screen reader and the app about it. */
     private fun changed() {
         tellSelection()
+        report()
         redraw()
     }
 
@@ -550,8 +571,17 @@ internal class TextSelection(
         val index = event.findPointerIndex(finger)
         val range = range ?: return
         if (action != MotionEvent.ACTION_MOVE || index < 0 || handle == null && glass == null && !moved(event)) return
-        val x = event.getX(index) + byX
-        val y = event.getY(index) + byY
+        fingerX = event.getX(index)
+        fingerY = event.getY(index)
+        follow()
+        edge.watch()
+    }
+
+    /** Take the held end to the finger. */
+    private fun follow() {
+        val range = range ?: return
+        val x = fingerX + byX
+        val y = fingerY + byY
         if (!live()) return
         val at = if (TEXT_GROUPS && document != null) {
             var nearest = Float.POSITIVE_INFINITY
@@ -590,8 +620,85 @@ internal class TextSelection(
         }
     }
 
+    /** Scrolls the page while the finger rests near its top or bottom, also when it does not move. */
+    private inner class EdgeScroll : Runnable {
+        private val at = FieldPlacement()
+        private var moving: SceneNode? = null
+        val moves get() = moving != null
+        private var last = 0L
+        private var waits = false
+
+        fun watch() {
+            if (pull() == null) {
+                if (waits) stop()
+                return
+            }
+            if (waits) return
+            last = AnimationUtils.currentAnimationTimeMillis()
+            askFrame()
+        }
+
+        private fun askFrame() {
+            waits = true
+            canvas.postOnAnimation(this)
+        }
+
+        /** The innermost page that can still scroll toward the finger, and its speed in dp a second. */
+        private fun pull(): Pair<SceneNode, Float>? {
+            val y = fingerY / density
+            var page = scene.nodes[node.parentId]
+            while (page != null) {
+                if (page.isScrollable && page.canScrollY &&
+                    at.resolve(scene, page, canvas.renderRootOverride, density, canvas::gestureTransform)
+                ) {
+                    val top = at.y + at.top * at.scaleY
+                    val bottom = at.y + at.bottom * at.scaleY
+                    val band = minOf(EDGE_BAND, (bottom - top) * 0.4f)
+                    // A page that another one has moved out of view has no edges.
+                    if (band > 0f) {
+                        val up = top + band - y
+                        val down = y - (bottom - band)
+                        val near = (maxOf(up, down) / band).coerceAtMost(1f)
+                        val speed = EDGE_SPEED * (0.25f + 0.75f * near * near)
+                        if (up > 0f && page.scrollY > scene.scrollStart(page, false)) return page to -speed
+                        if (down > 0f && page.scrollY < scene.scrollLimit(page, false)) return page to speed
+                    }
+                }
+                if (page.id == canvas.renderRootOverride) return null
+                page = scene.nodes[page.parentId]
+            }
+            return null
+        }
+
+        override fun run() {
+            waits = false
+            val (page, speed) = (if (dragging && live()) pull() else null) ?: return stop()
+            if (moving !== page) stop()
+            moving = page
+            val now = AnimationUtils.currentAnimationTimeMillis()
+            // A late frame does not jump over lines.
+            val by = speed * minOf(now - last, 32L) / 1000f
+            last = now
+            val to = (page.scrollY + by).coerceIn(scene.scrollStart(page, false), scene.scrollLimit(page, false))
+            canvas.moveAlong(page, false, to)
+            follow()
+            canvas.invalidate()
+            askFrame()
+        }
+
+        fun stop() {
+            canvas.removeCallbacks(this)
+            waits = false
+            if (!moves) return
+            moving = null
+            canvas.reports.flush(canvas.renderRootOverride)
+            canvas.reports.end()
+        }
+    }
+
     private fun lift() {
         dragging = false
+        edge.stop()
         handle = null
         glass?.dismiss()
         glass = null
@@ -640,6 +747,13 @@ internal class TextSelection(
         scene.tellSelection(canvas, node)
     }
 
+    /** A text that is selected with others has no listener. */
+    private fun report() {
+        if (SELECTION_EVENTS && document == null && node.generation == generation && node.inputToken === token) {
+            reports?.tell(scene, node, if (scene.selection === this) local(node) else null, toView, clip) { lines(node) }
+        }
+    }
+
     private fun redraw() {
         if (TEXT_GROUPS && document != null) {
             for (part in document!!.blocks.keys) scene.markEnclosingRowDirty(part.id)
@@ -650,6 +764,7 @@ internal class TextSelection(
     fun clear() {
         if (scene.selection === this) scene.selection = null
         dragging = false
+        edge.stop()
         glass?.dismiss()
         val shown = menu
         menu = null
@@ -657,6 +772,7 @@ internal class TextSelection(
         if (Build.VERSION.SDK_INT >= 33) back?.let { canvas.findOnBackInvokedDispatcher()?.unregisterOnBackInvokedCallback(it) }
         back = null
         tellSelection()
+        report()
         redraw()
     }
 
@@ -690,7 +806,7 @@ internal class TextSelection(
     fun copy(range: SelectedText) {
         val text = when {
             TEXT_GROUPS && document != null -> document!!.copy(range)
-            INLINE_ATOMS && node.children.isEmpty() -> node.atomSource(range.start, range.end)
+            INLINE_ATOMS -> scene.atomSource(node, range.start, range.end)
             else -> "$range"
         }
         canvas.context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(null, text))
@@ -739,6 +855,11 @@ internal fun SceneState.leaveSelection(canvas: ExactCanvasView, x: Float, y: Flo
 internal fun SceneState.drawHighlight(canvas: ExactCanvasView, target: Canvas, node: SceneNode, shaped: Boolean) {
     selection?.let { if (it.on(canvas)) it.highlight(target, node, shaped) }
 }
+
+/** Whether [node] shows a part of the selection. */
+internal fun SceneState.highlights(canvas: ExactCanvasView, node: SceneNode) = selection?.let { it.on(canvas) && it.shows(node) } == true
+
+internal val SceneState.selectionScrolls get() = selection?.scrolls == true
 
 internal fun SceneState.drawHandles(canvas: ExactCanvasView, target: Canvas) {
     selection?.let { if (it.on(canvas)) it.drawHandles(target) }
@@ -830,7 +951,7 @@ private fun SceneState.speakFrom(canvas: ExactCanvasView, node: SceneNode, text:
         if (shown != null) shown.clear() else tellSelection(canvas, node)
         return
     }
-    val range = SelectedText.between(text, minOf(from, to), maxOf(from, to), if (INLINE_ATOMS) node::atomAround else null)
+    val range = SelectedText.between(text, minOf(from, to), maxOf(from, to), if (INLINE_ATOMS) ({ atomAround(node, it) }) else null)
     val caret = if (from < to) SpokenCaret(node, range.start, range.end) else SpokenCaret(node, range.end, range.start)
     spoken = caret
     (shown ?: TextSelection(this, canvas, node, null)).run {
@@ -851,8 +972,8 @@ private fun SceneState.step(canvas: ExactCanvasView, node: SceneNode, text: Stri
     var (start, end) = segment(text, now?.to ?: if (forward) 0 else text.length, forward, by == AccessibilityNodeInfo.MOVEMENT_GRANULARITY_WORD)
         ?: return false
     if (INLINE_ATOMS) {
-        node.atomAround(start)?.let { start = it.first }
-        node.atomAround(end)?.let { end = it.last }
+        atomAround(node, start)?.let { start = it.first }
+        atomAround(node, end)?.let { end = it.last }
     }
     val to = if (forward) end else start
     speakFrom(canvas, node, text, if (extends) now?.from ?: if (forward) start else end else to, to)

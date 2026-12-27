@@ -268,7 +268,7 @@ impl Runtime {
                 }
             } else if !matches!(
                 kind,
-                "service interface" | "service provider" | "module service"
+                "service interface" | "service provider" | "module class"
             ) {
                 errors.push(format!("Missing Android {kind} {name}. Supply its class in a selected library or remove its declaration."));
             }
@@ -287,9 +287,9 @@ impl Runtime {
                         "activity-alias" | "permission" | "uses-library"
                     ) =>
                 {
-                    // The class of a module's own service is compiled later, with the release class.
-                    let own = approvals::module_service(c);
-                    retain(if own { "module service" } else { &c.element }, &c.name);
+                    // The class of a module's own component is compiled later, with the release class.
+                    let own = approvals::module_type(c).is_some();
+                    retain(if own { "module class" } else { &c.element }, &c.name);
                     if c.element == "provider" && c.name == approvals::STARTUP {
                         for (name, value) in &c.metadata {
                             if value == "androidx.startup" {
@@ -324,23 +324,27 @@ impl Runtime {
     }
 }
 
-/// The release class. It creates each service of a module, so the compiler checks their classes.
+/// The release class. It creates each component of a module, so the compiler checks their classes.
 pub(super) fn release_source(marker: &str, selected: &[BundleContribution]) -> String {
-    let services: Vec<_> = selected
-        .iter()
-        .filter_map(|item| match item {
-            BundleContribution::AndroidComponent(c) if approvals::module_service(c) => {
-                Some(format!("`{}`()", c.name.replace(['.', '$'], "`.`")))
+    let mut types = BTreeMap::<_, Vec<_>>::new();
+    for item in selected {
+        if let BundleContribution::AndroidComponent(c) = item {
+            if let Some(kind) = approvals::module_type(c) {
+                let create = format!("`{}`()", c.name.replace(['.', '$'], "`.`"));
+                types.entry((&c.element, kind)).or_default().push(create);
             }
-            _ => None,
-        })
-        .collect();
+        }
+    }
     let mut source = format!("package exact.android.app\n\ninternal class {marker}");
-    if !services.is_empty() {
-        let services = services.join(", ");
-        source.push_str(&format!(
-            " {{\n    fun services() = listOf<android.app.Service>({services})\n}}"
-        ));
+    if !types.is_empty() {
+        source.push_str(" {\n");
+        for ((element, kind), created) in types {
+            let created = created.join(", ");
+            source.push_str(&format!(
+                "    fun {element}s() = listOf<{kind}>({created})\n"
+            ));
+        }
+        source.push('}');
     }
     source.push('\n');
     source
@@ -512,6 +516,12 @@ impl Libraries {
             }
         }
         Ok(libs)
+    }
+
+    /// Adds a component whose class is in the Kotlin of a standard package.
+    pub(super) fn declare(&mut self, component: exact_module_schema::android::Component) {
+        let component = BundleContribution::AndroidComponent(component);
+        self.approvals.selected.insert(component);
     }
 
     pub(super) fn publish(

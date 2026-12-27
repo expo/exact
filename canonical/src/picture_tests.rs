@@ -19,23 +19,23 @@ fn photo(size: [u32; 2], pixels: Vec<u8>) -> Picture {
     Picture { size, pixels }
 }
 
-fn having(photo: &Picture) -> Pictures {
+pub fn having(photo: &Picture) -> Pictures {
     let mut pictures = Pictures::default();
     pictures.insert("photo", photo.size);
     pictures
 }
 
 /// The left half red and the right half blue.
-fn halves(width: u32, height: u32) -> Picture {
+pub fn halves(width: u32, height: u32) -> Picture {
     let row = [RED, BLUE].map(|colour| colour.repeat(width as usize / 2));
     photo([width, height], row.concat().repeat(height as usize))
 }
 
-fn image(rectangle: exact_painted::Frame, fit: u32) -> Drawing {
+pub fn image(rectangle: exact_painted::Frame, fit: u32) -> Drawing {
     Drawing {
         rectangle,
         paint: None,
-        picture: Some(Box::new(shown(fit))),
+        figure: Some(Box::new(Figure::Picture(shown(fit)))),
         ..boxed(Paint::default())
     }
 }
@@ -43,7 +43,15 @@ fn image(rectangle: exact_painted::Frame, fit: u32) -> Drawing {
 /// The picture's raster in a box of `size` that starts at `start`.
 fn raster(photo: &Picture, start: [f32; 2], size: [f32; 2], fit: u32) -> Vec<[u8; 4]> {
     let drawing = image((start[0], start[1], size[0], size[1]), fit);
-    let page = lower(&[drawing], &[], &having(photo), Scheme::Light, 1.).unwrap();
+    let page = lower(
+        &[drawing],
+        &[],
+        &having(photo),
+        &Vectors::default(),
+        Scheme::Light,
+        1.,
+    )
+    .unwrap();
     let [Item::Image(image)] = page.items[..] else {
         panic!("not one picture: {:?}", page.items)
     };
@@ -126,6 +134,7 @@ fn album(count: usize) -> Page {
         &pictures,
         &[scroller],
         &having(&halves(4, 2)),
+        &Vectors::default(),
         Scheme::Light,
         1.,
     )
@@ -147,7 +156,7 @@ fn give(host: &mut Host, scrolled: i32) -> Vec<u32> {
     wanted.iter().map(|key| key.size[0]).collect()
 }
 
-fn made(frame: &Frame) -> [usize; 2] {
+pub fn made(frame: &Frame) -> [usize; 2] {
     [
         count(frame, |c| matches!(c, Command::CreateTexture(..))),
         count(frame, |c| matches!(c, Command::Destroy(Kind::Texture, _))),
@@ -188,7 +197,15 @@ fn a_picture_is_wanted_near_the_screen_and_let_go_far_from_it() {
 fn a_picture_the_host_does_not_have_leaves_its_box() {
     let mut drawing = image((0., 0., 32., 40.), 1);
     drawing.paint = Some(filled());
-    let page = lower(&[drawing], &[], &Pictures::default(), Scheme::Light, 1.).unwrap();
+    let page = lower(
+        &[drawing],
+        &[],
+        &Pictures::default(),
+        &Vectors::default(),
+        Scheme::Light,
+        1.,
+    )
+    .unwrap();
     assert!(matches!(page.items[..], [Item::Quad(_)]));
 }
 
@@ -200,7 +217,15 @@ fn a_picture_is_inside_the_borders_of_its_box() {
         top_left_y: 10.,
         ..bordered(4.)
     });
-    let page = lower(&[drawing], &[], &having(&halves(4, 2)), Scheme::Light, 1.).unwrap();
+    let page = lower(
+        &[drawing],
+        &[],
+        &having(&halves(4, 2)),
+        &Vectors::default(),
+        Scheme::Light,
+        1.,
+    )
+    .unwrap();
     let [Item::Quad(border), Item::Image(image)] = page.items[..] else {
         panic!("{:?}", page.items)
     };

@@ -7880,6 +7880,24 @@ List `bind` requires `virtualized=true` and one keyed loop.
 `…` is a virtualized list's; it goes on `list virtualized=true` (a chat's transcript: `contract vocab chat-thread`)
 ```
 
+### `lower-lowest-param`
+
+```contract
+routes nav:
+  home "/":
+    topic "/topic/:id"
+    phrase "/phrase/:id"
+component App:
+  derive id = params(nav, "id").at(0) ?? ""
+  view:
+    column navigationKey=`${top(nav).id}`:
+      text id
+```
+
+```text
+6:33 warning [lower-lowest-param] this is the `id` of the lowest screen that has one, not of the current screen. The routes `topic` and `phrase` both have the parameter `id`, so with one open over the other this is the lower one's. For the current screen, read `top(nav).params.id`. If you want the lower one's, give the two parameters different names
+```
+
 ## Lowering M to R
 
 ### `lower-match-subject`
@@ -8721,6 +8739,21 @@ component App:
 15:9 warning [lower-row-lookup] each row of `posts` searches `users` (a nested `for`), so an update walks every row times every item (1,000 × 1,000 is about 100 ms on a Mac): join it in the data module, giving each row the field it reads
 ```
 
+### `lower-row-motion`
+
+```contract
+component App:
+  state order = ["b", "a"]
+  view:
+    list virtualized=true height=300 estimated-item-height=40:
+      for name in order key=name:
+        text name height=40 -exact-layout-transition="300ms ease"
+```
+
+```text
+6:29 warning [lower-row-motion] this is the outermost element of a row in a `list virtualized=true`, and such a row does not slide: when the rows change order, it stands in its new place at once. To slide the rows, put the `for` in a `column` inside a `scroll`, which keeps every row mounted. For many rows, let the `for` read only the rows near the screen. To animate a part inside the row, put `-exact-layout-transition` on that part
+```
+
 ### `lower-row-own-list`
 
 ```contract
@@ -9297,7 +9330,7 @@ component A:
 ### `lower-symbol-platform`
 
 ```text
-symbol `sf/…` draws only on Apple, and the app ships …, where it is blank. … an icon token for them: in app.forma's `icons` (a new app.forma's first line is `forma <name>`), `icon.… = icon(sf "…", svg "icons/….svg")`, with `assets/icons/….svg` drawn as … (a Material Symbols SVG is), and write `symbol:icon.…`…
+symbol `sf/…` draws only on Apple, and the app ships …, where it is blank. … an icon in app.forma's `icons` block, for example `icon.… = icon(sf "…", role "pencil")`. Choose a role from `contract vocab symbol` or replace `role "pencil"` with `svg "icons/….svg"` and draw `assets/icons/….svg` as …. Use `symbol:icon.…`…
 symbol `sf/…` is blank on … too: declare `icon.…` as the first `lower-symbol-platform` warning shows, and write `symbol:icon.…`
 symbol `sf/…` is blank on … too: write `symbol:…`, the role, which draws on every host
 ```
@@ -9698,6 +9731,18 @@ component App:
 6:7 [lower-virtualized-list-slot] `virtualized=true` `list` only accepts `@rows` and `@empty`; place headers, sticky bars, or footers outside the virtualized `list` or omit `virtualized=true`
 ```
 
+### `lower-visible-ellipsis`
+
+```contract
+component App:
+  view:
+    text "A long title" white-space="nowrap" text-overflow="ellipsis"
+```
+
+```text
+3:46 warning [lower-visible-ellipsis] With visible overflow, the web lets the line run past the box even when a native label shows an ellipsis. For `text-overflow="ellipsis"`, add overflow="hidden" to this element.
+```
+
 ### `lower-visible-keys`
 
 ```contract
@@ -9796,6 +9841,10 @@ usage: contract build <file.contract> [--stdin | --stdin-as <used.contract>] [-o
 ```text
 `…` in `keyframes …` must be a literal or a function of literals: keyframes are constant
 ```
+
+### `contract-manifest`
+
+Read the full message for this ID in the compiler output for your program.
 
 ### `contract-match-arms`
 
@@ -9963,6 +10012,8 @@ Read the full message for this ID in the compiler output for your program.
 Cannot collect frame_health on … with this manifest. Set frame_health.mode to "off" or build for iOS with host.ios.minimumOS of 18.0 or later.
 On …, `writeText` from `@exact/clipboard` runs only as a Contract statement. Remove it from the TypeScript import and call it in an action.
 On …, `…` from `@exact/notifications` runs only from Contract. Remove it from the TypeScript import and call it in an action.
+Remove `…` from `…` on `…`. …
+Remove `…` from `…` on `…`. ……
 Remove `…` from scheduleLocal on …, or make the call under `if page.platform == "ios":`, where `page` is the resource `exactPage()`. On … a reminder shows when the call runs.
 Remove alternate_icons for … or build for iOS.
 Remove controls for …. Recording controls require a standalone iOS development build.
@@ -10619,12 +10670,17 @@ Source secret `…` needs a valid `secret.keep …` grant or the name in app.jso
 the plan names app …, but app.json names …
 ```
 
+### `app-json`
+
+Read the full message for this ID in the compiler output for your program.
+
 ### `app-manifest`
 
 ```text
 /dataActor: Declare `…` as an app source in Contract and export it from app.ts.
 /dataActor: Remove dataActor or use runtime rendering. A session actor cannot run during render=build.
 /dataActor: `…` needs a foreground session. Use a separate background handler.
+No host draws with the canonical renderer yet. Remove `renderer` from app.json.
 web_routes.transition requires the web publisher. Remove it from this target's app.json.
 ```
 
@@ -10927,6 +10983,10 @@ This target does not read event_streams. Remove the declaration and read a separ
 `…` does not report the size of a loaded image. Omit the `ImageLoadEvent` parameter of its `load` action or target web.
 ```
 
+### `ios-driving`
+
+Read the full message for this ID in the compiler output for your program.
+
 ### `ios-image-data-url`
 
 ```text
@@ -11001,7 +11061,6 @@ This plan is for another platform. Rebuild it for ….
 ### `style-undrawn`
 
 ```text
-`text-fit` is not drawn on web for a text that wraps: browsers shrink only a line that does not wrap, so they cut this text off at its own font size (…). iOS, macOS and Linux shrink it. For the web, choose a `font-size` that fits, or write `white-space="nowrap"` for one line
 `…` is not drawn on …: …. The node draws there as if it were unset (…). `contract vocab …` says what each host does
 ```
 
@@ -11138,7 +11197,7 @@ a … dial has a closed range: `in low..high`
 `…` is a …: only a `number` dial can change while the app runs
 `…` is fixed at build. Add `runtime` to its line to change it while the app runs
 `…` is not a run-time dial of the design. It has …
-`…` mixes `…` in with `color-mix()`, which cannot follow a dial that changes while the app runs yet. Write `oklch(L C …)`
+`…` mixes `…` in with `color-mix()`, in a form that the hosts do not compute. Mix two colours that are each fixed or `oklch(L C …)`, with a share above 0%
 `…` reads `…` and `…`. A token, and a token with its `pair`, can follow one run-time dial
 `…` reads `…`, which changes while the app runs. Only a colour can follow it
 `…` replaces a colour role and cannot follow `…` yet. Give the colour a name of its own, such as `accent.fill`
@@ -11217,7 +11276,7 @@ a design starts `forma <name>`
 
 ```text
 … has no source for …
-… has no source for …, which draws an icon only from an `svg` source: add `svg "icons/….svg"`, with `assets/icons/….svg` drawn as … (a Material Symbols SVG is)……
+… has no source for …. … or supply `svg "icons/….svg"` with `assets/icons/….svg` drawn as ……
 … has no source for …: a watch draws an icon only as an SF Symbol (an `sf` source)
 ```
 

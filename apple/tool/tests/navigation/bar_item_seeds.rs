@@ -26,9 +26,49 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
             "an opaque bar must cover the page at every position",
         ),
         (
-            "let ink = barInk(ground, bar.traitCollection)",
+            "let ink = barInk(ground, barTraits(host, node, bar))",
             "let ink: UIColor? = nil",
             "a dark sheet must have a light title",
+        ),
+        (
+            "let own = style == .unspecified ?",
+            "let own = true ?",
+            "a dark page corrected the title of its dark bar",
+        ),
+        (
+            "case .inherit: next = scene.parent(id)",
+            "case .inherit: return .unspecified",
+            "a bar missed a scheme around its page",
+        ),
+        (
+            "for view in [stack, content] {",
+            "for view in [stack] {",
+            "the page behind a bar must have the scheme of the bar",
+        ),
+        (
+            "nav.topViewController === page\n  else { return false }",
+            "true\n  else { return false }",
+            "a page below the top changed the bar",
+        ),
+        (
+            "if held { old.overrideUserInterfaceStyle = outerStyle(nav.view, host) }",
+            "",
+            "the departing page changed colours",
+        ),
+        (
+            "if change.isCancelled, let host, let nav, let from",
+            "if false, let host, let nav, let from",
+            "a cancelled swipe kept the next scheme",
+        ),
+        (
+            "let inherited = super.preferredStatusBarStyle",
+            "let inherited = UIStatusBarStyle.default",
+            "the bar overrode the window clock",
+        ),
+        (
+            "style == .dark ? under > 0.3 : under < 0.1",
+            "style == .dark ? under > 0.3 : under < 0.5",
+            "a title readable on grey hid the background of the app",
         ),
         (
             "index >= 2, weight == 0, saved[index] ?? base == nil",
@@ -289,6 +329,21 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
             "cornerRadius: radius).addClip()",
             "cornerRadius: 0).addClip()",
             "photo lost its circle or cover crop",
+        ),
+        (
+            "let traits = badgeTraits(host, box)",
+            "let traits = host.traitCollection",
+            "a badge kept the colours of the app",
+        ),
+        (
+            "if repaint || !changed.isEmpty",
+            "if !changed.isEmpty",
+            "a badge kept the colours of its page",
+        ),
+        (
+            "if repaint || !changed.isEmpty { refreshChromeBadges(host, nil, nil) }",
+            "",
+            "a badge kept the colours of the app",
         ),
         (
             "case .scaleAspectFill: factor = max",

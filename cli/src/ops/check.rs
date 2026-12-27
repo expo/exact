@@ -19,12 +19,35 @@ const CANVAS_ROTATION: &str =
 const ANDROID_DETENT: &str =
     "Remove `navigationDetent` from this element. Android applies it only to `dialog` sheets. A modal route declares its heights as `detents=\"medium large\"`.";
 
-fn direct_profile(request: &Request) -> bool {
+pub(super) fn direct_profile(request: &Request) -> bool {
     request
         .args
         .get("profile")
         .and_then(|_| request.string("profile"))
         .is_none_or(|value| value.eq_ignore_ascii_case("direct"))
+}
+
+pub(super) fn uses_swift_provider(plan: &exact_plan::Plan) -> bool {
+    use exact_apple_tool::build::native_views::local;
+    local::has_calls(plan) || local::has_views(plan)
+}
+
+/// What a build says of `host.ios.minimumOS`. An app linked from a checkout can go lower than
+/// one on a prebuilt host.
+fn minimum_os(request: &Request, manifest: &contract::Manifest) -> Option<Diagnostic> {
+    use exact_apple_stamp::{host_manifest::SdkMetadata, plist, SdkTarget};
+    let host = SdkMetadata::default_for(SdkTarget::Device).minimum_os_version;
+    let mut message = plist::minimum_os(manifest, Some(&host)).err()?.message;
+    let mut id = ids::CHECK_FINDING;
+    let linked = direct_profile(request) || request.flags.get("release") == Some(&true);
+    if linked && plist::minimum_os(manifest, Some(plist::LINKED_MINIMUM)).is_ok() {
+        if request.flag("strict") {
+            return None;
+        }
+        id = ids::CHECK_WARNING;
+        message += " Only an app that is linked whole from an Exact checkout runs on an older iOS. A build on a prebuilt host, such as one with `--profile app-drop`, is refused.";
+    }
+    Some(Diagnostic::new(id, message).actual("host.ios.minimumOS"))
 }
 
 fn check_standalone(
@@ -47,14 +70,25 @@ fn check_standalone(
     let release = flag("release");
     let direct = direct_profile(request);
     let source_ios = standalone && direct && arg("sign-identity").is_none();
-    let prebuilt = |name| {
+    let prebuilt = |name: &str| {
         format!("{name} needs a standalone iOS development build with the direct profile. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` from source and sign device bundles separately.")
     };
+    if host == "ios" && linked && !release && !source_ios && uses_swift_provider(plan) {
+        if let Some(key) = map
+            .admitted_manifest()
+            .and_then(|(m, _)| m.rust_drawing_keys().next())
+        {
+            return Err(prebuilt(&format!("A Swift provider alongside `{key}`")));
+        }
+    }
     let root = map.compiled_app_root();
     let keeps = host == "ios" && exact_apple_tool::build::keeps_secrets(root);
     if keeps {
         let named = map.admitted_manifest().map(|(manifest, _)| manifest);
         exact_apple_tool::build::check_secret_owner(named.unwrap_or(&Default::default()))?;
+    }
+    if host == "android" && exact_apple_tool::build::keeps_secrets(root) {
+        exact_android_tool::check_secret_owner(map.admitted_manifest().map(|(m, _)| &m.json))?;
     }
     let Some((manifest, _)) = map.admitted_manifest().filter(|(m, _)| {
         m.json.get("controls").is_some()
@@ -557,6 +591,30 @@ fn check_report(
                 && contract_lower::undescribed(&d.error.id).is_none()
         };
         if !report.ok && (preview || report.diagnostics.iter().any(blocks_admission)) {
+            // An empty identifier can fail the manifest schema before host admission.
+            if host == "android"
+                && report
+                    .diagnostics
+                    .iter()
+                    .any(|d| d.error.id == "app-manifest")
+            {
+                let root = path.parent().unwrap_or(&request.cwd);
+                if exact_apple_tool::build::keeps_secrets(root)
+                    && contract::Manifest::read_diagnostics(root).is_err_and(|errors| {
+                        errors.iter().any(|e| {
+                            matches!(
+                                e.pointer.as_str(),
+                                "/app" | "/app/id" | "/host/android/applicationId"
+                            )
+                        })
+                    })
+                {
+                    findings.push(Diagnostic::new(
+                        ids::CHECK_FINDING,
+                        exact_android_tool::SECRET_OWNER,
+                    ));
+                }
+            }
             unchecked = request.host;
             return None;
         }
@@ -835,6 +893,10 @@ fn check_report(
             let message = "No PNG in `icons` of app.json has `\"sizes\": \"1024x1024\"`, so the app that `exact build ios` links whole has a blank icon. List an opaque PNG of 1024 × 1024 pixels with that size.";
             findings.push(Diagnostic::new(ids::CHECK_WARNING, message).actual("icons"));
         }
+        let manifest = map.admitted_manifest().filter(|_| host == "ios");
+        if let Some((manifest, _)) = manifest.filter(|_| request.verb == "check") {
+            findings.extend(minimum_os(request, manifest));
+        }
         let instead = match host {
             "web" | "android" => None,
             "ios" => Some("A world on iOS receives two fingers: name it in `apple.twoFingerWorlds` instead."),
@@ -1073,6 +1135,18 @@ fn check_report(
             }
             findings.push(admit::host_finding(message, key, hint, ranges));
         };
+        if host != "ios" {
+            for (id, key) in exact_core_plan::native_tables::media_parts(&plan, true) {
+                let name = key.trim_start_matches("prop.");
+                let hint = format!("Remove `{name}` from the audio or build a standalone iOS app.");
+                refuse(
+                    format!("The `{host}` host cannot play part of an audio file. {hint}"),
+                    Some(key.into()),
+                    Some(hint),
+                    [AdmissionSite::Binding(id)].into(),
+                );
+            }
+        }
         if matches!(host, "linux" | "windows") {
             for (id, key) in exact_core_plan::native_tables::video_parts(&plan) {
                 let name = key.trim_start_matches("prop.");

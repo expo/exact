@@ -44,6 +44,13 @@ final class BorderedPort: ViewportScroll {
 @MainActor func scrollBorder(_ view: UIView?) -> CGFloat { (view as? BorderedPort)?.border ?? 0 }
 
 typealias ViewportScrollBase = UIScrollView
+extension SessionView {
+  struct ReadingPosition {
+    static func saved(on _: UIScrollView) -> Self? { nil }
+    func cancel() {}
+  }
+  func readingPosition(_: UInt32, resizing: Bool) -> ReadingPosition? { nil }
+}
 
 @MainActor var lastSentSample = ExactViewportSample()
 @MainActor func exact_session_resize_placed(

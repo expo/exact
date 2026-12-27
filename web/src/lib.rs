@@ -133,6 +133,7 @@ mod static_pages;
 mod swipes;
 mod tab_keys;
 pub(crate) mod test_hooks;
+mod text_fit;
 mod text_ranges;
 mod texts;
 mod tint;

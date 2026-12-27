@@ -315,10 +315,13 @@ impl RouteLinks {
 pub struct ClipUnit {
     pub horizontal_ports: Option<fn(&Plan, &[usize]) -> Vec<bool>>,
     pub axes: fn(&Plan, &exact_plan::NodesRow) -> [bool; 2],
+    /// Whether a node chooses between showing and clipping its overflow.
+    pub choice: Option<fn(&Plan, &exact_plan::NodesRow) -> bool>,
 }
 pub const CLIPS: &ClipUnit = &ClipUnit {
     axes: sites::clip_axes,
     horizontal_ports: None,
+    choice: None,
 };
 
 pub const fn bound_clips<const LISTS: bool>() -> &'static ClipUnit {
@@ -326,6 +329,16 @@ pub const fn bound_clips<const LISTS: bool>() -> &'static ClipUnit {
         &ClipUnit {
             horizontal_ports: Some(sites::horizontal_ports::<LISTS>),
             ..*CLIPS
+        }
+    }
+}
+
+/// The bound axes of an app that also has a [`sites::clip_choice`].
+pub const fn chosen_clips<const LISTS: bool>() -> &'static ClipUnit {
+    const {
+        &ClipUnit {
+            choice: Some(sites::clip_choice),
+            ..*bound_clips::<LISTS>()
         }
     }
 }

@@ -197,6 +197,12 @@ fn notification_targets_admit_only_bound_operations() {
     scheduleLocal(id="note", title="Review note", body="Chapter 3", requestPermission=true)"#,
         ),
         (
+            "NotificationSettings, notificationSettings",
+            "  mutation settings as shape NotificationSettings
+  action notify:
+    send settings = notificationSettings()",
+        ),
+        (
             "PushSubscription, subscribePush",
             "  mutation registered as shape PushSubscription
   action notify:
@@ -225,13 +231,20 @@ component App:
                     let error = &errors[0];
                     assert_eq!(error.id, "contract-module-target-unsupported");
                     assert!(error.message.contains(target), "{error}");
-                    if target == "linux" {
-                        assert!(
-                            error
-                                .message
-                                .contains("Linux supports scheduleLocal and cancelLocal"),
-                            "{error}"
-                        );
+                    let call = imports.rsplit(", ").next().unwrap();
+                    let names = error
+                        .message
+                        .split(|c: char| !c.is_ascii_alphanumeric())
+                        .collect::<Vec<_>>();
+                    for operation in [
+                        "scheduleLocal",
+                        "cancelLocal",
+                        "setAppBadge",
+                        "subscribePush",
+                        "unsubscribePush",
+                        "notificationSettings",
+                    ] {
+                        assert_eq!(names.contains(&operation), call == operation, "{error}");
                     }
                 }
             }
@@ -244,6 +257,7 @@ component App:
             ("macos", "scheduleLocal"),
             ("android", "scheduleLocal"),
             ("linux", "scheduleLocal"),
+            ("macos", "NotificationSettings, notificationSettings"),
             ("web", "PushSubscription, subscribePush"),
             ("android", "PushSubscription, subscribePush"),
             ("web", "unsubscribePush"),
@@ -271,8 +285,8 @@ component App:
         contract::check_plan_target(&plan, host, Some(&map), path).unwrap();
     }
     for (host, why) in [
-        ("android", "a launcher counts the notifications"),
-        ("linux", "setAppBadge() and clearAppBadge()"),
+        ("android", "launcher counts the notifications"),
+        ("linux", "number on an icon"),
         ("windows", "windows"),
     ] {
         let errors = contract::check_plan_target(&plan, host, Some(&map), path).unwrap_err();
@@ -310,7 +324,7 @@ component App:
 }
 
 #[test]
-fn reminders_at_a_set_time_need_an_apple_host() {
+fn reminders_at_a_set_time_need_a_host_that_keeps_them() {
     let path = std::path::Path::new("tests/fixtures/standard_modules/reminders.contract");
     for (option, value) in [("at", "due"), ("daily", "time")] {
         let source = format!(
@@ -325,10 +339,10 @@ component App:
 "#
         );
         let (plan, map) = contract::compile_path_source_mapped(path, &source).unwrap();
-        for host in ["ios", "macos"] {
+        for host in ["ios", "macos", "android"] {
             contract::check_plan_target(&plan, host, Some(&map), path).unwrap();
         }
-        for host in ["android", "linux", "web"] {
+        for host in ["linux", "web"] {
             let errors = contract::check_plan_target(&plan, host, Some(&map), path).unwrap_err();
             let expected = format!("Remove `{option}` from scheduleLocal on {host}, or");
             assert!(errors[0].message.starts_with(&expected), "{errors:?}");
