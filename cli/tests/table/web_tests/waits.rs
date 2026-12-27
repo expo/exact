@@ -187,3 +187,25 @@ export const readSaid = async (way: string): Promise<{ words: string }> => ({ wo
         }
     });
 }
+
+/// The runner watches the browser's promises. The page still hears of an error that it did not catch.
+#[test]
+#[ignore = "launches a browser"]
+fn an_error_that_the_app_does_not_catch_reaches_the_page() {
+    let module = r#"
+export const grants = 'net.fetch https://api.test';
+export const readSaid = async (): Promise<{ words: string }> => {
+  const uncaught = (work: () => Promise<unknown>) => new Promise<string>(done => {
+    addEventListener('unhandledrejection', event => done(event.reason.name), { once: true });
+    void work();
+  });
+  const request = await uncaught(() => fetch('https://api.test/said'));
+  return { words: request + ', ' + await uncaught(() => new Response('Tea').json()) };
+};
+"#;
+    let suite = r#"test "a request that fails and a body that is not JSON":
+  fail fetch "https://api.test/said"
+  expect text "said" == "TypeError, SyntaxError"
+"#;
+    only_the_wrong_lines_fail(&READER.replace("readSaid(way)", "readSaid()"), module, suite);
+}

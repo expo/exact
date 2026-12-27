@@ -9,8 +9,10 @@ export function watchWork(){
     const over=()=>{open--;};
     if(work instanceof Promise){
       open++;
-      work.then(over,over);
-    }else for(const [kind,ends] of [[self.IDBRequest,['success','error']],[self.IDBTransaction,['complete','abort']]]){
+      // The page gets the promise that follows, so an error that it does not catch is still reported.
+      return work.finally(over);
+    }
+    for(const [kind,ends] of [[self.IDBRequest,['success','error']],[self.IDBTransaction,['complete','abort']]]){
       if(!kind||!(work instanceof kind))continue;
       const once=new AbortController();
       open++;

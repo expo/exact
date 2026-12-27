@@ -420,9 +420,11 @@ function browserInput(host,verb,id,motion,testing){
     }
     for(const kind of ['pointerdown','mousedown','pointerup','mouseup','click','beforeinput','input']){
       addEventListener(kind,event=>{
-        // A styled editor cancels the browser's edit, makes it itself and then sends `input`.
-        const own=kind==='input'&&receipt.beforeinput&&event.target===node&&node._styled;
+        // A styled editor cancels the browser's edit, makes it itself and sends one `input` before
+        // the browser's event ends. An event that has ended has no phase.
+        const own=kind==='input'&&receipt.beforeinput?.eventPhase&&event.target===node&&node._styled;
         if(!event.isTrusted&&!own)return;
+        if(own)delete receipt.beforeinput;
         const blocked=obstruction(event.target);
         if(blocked){
           event.preventDefault();
@@ -431,7 +433,7 @@ function browserInput(host,verb,id,motion,testing){
           return;
         }
         if(kind==='click')receipt.origin=event.target.dataset.testid;
-        else receipt[kind]=true;
+        else receipt[kind]=event;
         if(kind==='input'){
           receipt.secure||=node.type==='password';
           receipt.delivered=node.value;

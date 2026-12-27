@@ -683,3 +683,65 @@ component App:
         .collect();
     assert_eq!(lines, super::wrong_lines(suite), "{:#?}", out.findings);
 }
+
+/// The editor's own `input` stands for a trusted edit only while the browser reports that edit.
+#[test]
+#[ignore = "launches a browser"]
+fn an_input_that_a_script_sends_to_a_field_with_atoms_is_no_edit() {
+    let app = br#"atom mention link="ref:"
+type Seen = { trusted: string }
+
+component App:
+  state reads = 0
+  state full = "Hello"
+  resource seen = sendInput(reads) as shape Seen
+  action read:
+    reads = reads + 1
+  action edited(value: string):
+    full = value
+  view:
+    column:
+      textarea id="note" markup="markdown" atoms="mention" aria-label="Note" testId="note"
+      textarea id="full" value=full input=edited maxlength=3 markup="markdown" atoms="mention" aria-label="Full" testId="full"
+      button "Send" press=read testId="send"
+      text seen.trusted testId="trusted"
+"#;
+    let module = br#"
+const input = (id: string) =>
+  document.querySelector(`[data-testid="${id}"]`)!.dispatchEvent(new InputEvent('input', { bubbles: true }));
+addEventListener('beforeinput', event => {
+  if ((event.target as HTMLElement).dataset.testid === 'full') setTimeout(() => input('full'), 0);
+});
+export const sendInput = async (reads: number): Promise<{ trusted: string }> => {
+  const last = () => String((document.body as any).sessionHost.frame().input.input?.trusted);
+  if (!reads) return { trusted: 'none' };
+  const typed = last();
+  input('note');
+  return { trusted: typed + ', then ' + last() };
+};
+"#;
+    let suite = br#"test "after an edit" on web:
+  size 390x844
+  type "note" "Hello"
+  tap "send"
+  expect text "trusted" == "true, then false"
+test "after an edit that the length limit refuses" on web:
+  size 390x844
+  type "full" "Hello"
+"#;
+    let files: super::super::Files = &[
+        (
+            "app.json",
+            br#"{"app":{"id":"example.test","name":"Test"},"modules":["app-sources"]}"#,
+        ),
+        ("app.contract", app),
+        ("app.ts", module),
+        ("app.test.contract", suite),
+    ];
+    let (out, _) = run("exact test web", files);
+    let [refused] = &out.findings[..] else {
+        panic!("{:#?}", out.findings)
+    };
+    assert_eq!(refused.range.as_ref().unwrap().line, 8, "{refused:?}");
+    assert!(refused.message.contains("no trusted edit"), "{refused:?}");
+}

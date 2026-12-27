@@ -6,9 +6,14 @@ function hostAdvance(){
   const revision=++hostApplied;
   if(typeof requestAnimationFrame==='function'&&!self.exactSessionHeld)requestAnimationFrame(()=>requestAnimationFrame(()=>{hostPresented=Math.max(hostPresented,revision);}));
 }
-// A styled editor cancels a trusted `beforeinput`, makes the edit itself and then sends `input`.
-let hostEdited;
-addEventListener('beforeinput',event=>{if(event.isTrusted)hostEdited=event.target._styled&&event.target;},true);
-for(const kind of ['click','input','popstate'])addEventListener(kind,event=>{hostInput[kind]={trusted:event.isTrusted||kind==='input'&&!!hostEdited&&event.target===hostEdited,serial:(hostInput[kind]?.serial||0)+1};},true);
+// A styled editor cancels a trusted `beforeinput`, makes the edit itself and sends one `input` before
+// that event ends. An event that has ended has no phase.
+let hostEdit;
+addEventListener('beforeinput',event=>{if(event.isTrusted)hostEdit=event;},true);
+for(const kind of ['click','input','popstate'])addEventListener(kind,event=>{
+  const own=kind==='input'&&!!hostEdit?.eventPhase&&event.target===hostEdit.target&&!!event.target._styled;
+  if(own)hostEdit=undefined;
+  hostInput[kind]={trusted:event.isTrusted||own,serial:(hostInput[kind]?.serial||0)+1};
+},true);
 const hostCommit=commitView;
 commitView=()=>{
