@@ -170,9 +170,19 @@ pub fn font_size_template(prefix: &str, suffix: &str) -> Option<Node> {
 }
 
 fn font_tree(text: &str, id: crate::StyleId, input: Option<usize>) -> Option<Node> {
-    // A live amount needs a reader in every unit, a written one only in a function.
+    // Other lone lengths have compact forms. Container units need the
+    // same pane lookup whether alone or inside a calculation.
     if input.is_none() {
-        math_function(text)?;
+        let mut tokens = ParserInput::new(text);
+        let mut parser = Parser::new(&mut tokens);
+        match parser.next().ok()? {
+            Token::Function(name) if FUNCTIONS.iter().any(|f| name.eq_ignore_ascii_case(f)) => {}
+            Token::Dimension { unit, value, .. }
+                if id == crate::StyleId::FontSize
+                    && *value >= 0.
+                    && super::ContainerUnit::parse(unit).is_some() => {}
+            _ => return None,
+        }
     }
     let tree = parse_tree(text, true, Mode::Font, input).ok()?;
     tree.font_operands(id)

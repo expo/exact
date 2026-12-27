@@ -795,6 +795,27 @@ fn sheet_local_insets_require_both_a_detent_and_a_reader() {
 }
 
 #[test]
+fn font_size_alone_establishes_a_split_container() {
+    let temp = tempfile::tempdir().unwrap();
+    let requested = std::env::var_os("EXACT_DECLARED_SPLIT_SITE").map(std::path::PathBuf::from);
+    let directory = requested
+        .as_deref()
+        .unwrap_or_else(|| temp.path())
+        .join("font");
+    let source = CONTRACT.replace(
+        r#"text "Detail extent" height=900 min-height=900"#,
+        r#"text "東京駅" font-size="clamp(28px, 15cqw, 96px)" testId="word""#,
+    );
+    app_at(&directory, &source);
+    for development in [false, true] {
+        let out = publish(&directory, development);
+        let html = fs::read_to_string(out.join("first/index.html")).unwrap();
+        assert!(html.contains("15cqw"));
+        assert!(html.contains("container-type:inline-size"));
+    }
+}
+
+#[test]
 fn container_units_use_the_open_split_column() {
     let temp = tempfile::tempdir().unwrap();
     let requested = std::env::var_os("EXACT_DECLARED_SPLIT_SITE").map(std::path::PathBuf::from);

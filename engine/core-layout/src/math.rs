@@ -3,7 +3,7 @@
 //! `math: None` and link zero bytes of comparison-tree evaluation.
 use super::*;
 use exact_core::{
-    layout_seam::{FontCalculation, FontSize, LayoutEnv, MeasureFont},
+    layout_seam::{FontBases, FontCalculation, FontSize, LayoutEnv, MeasureFont},
     style_ir::{named::line_and_room, BodyFont, ComputedStyle, StyleValue},
 };
 pub use exact_layout::{
@@ -25,7 +25,7 @@ pub struct MathEnv<'a> {
     root_font: f32,
     /// The element's used line height in px, asked only by a length that reads it.
     line: Option<&'a dyn Fn() -> Option<f64>>,
-    font: Option<(f32, &'a Cell<FontCalculation>)>,
+    font: Option<(&'a FontBases<'a>, &'a Cell<FontCalculation>)>,
     local: [i32; 5],
     regional: Option<&'a [[i32; 4]; 5]>,
     margins: observations::Margins,
@@ -106,18 +106,29 @@ impl MathEnv<'_> {
         if self.font.is_none() && amount == 0. {
             return Some(0.);
         }
-        let (parent, _) = self.font?;
+        let (bases, _) = self.font?;
         self.mark_font(|r| r.reads_parent = true);
-        Some(f64::from(parent) * amount / 100.)
+        Some(f64::from(bases.parent) * amount / 100.)
     }
 
     fn container_length(&self, axis: ViewportAxis, n: f64) -> f64 {
         self.mark_read(|r| r.container = true);
-        let size = core::array::from_fn(|i| {
-            self.pane
-                .and_then(|q| q.size[i])
-                .map_or(self.viewport[i], |v| v as f32 / 64.)
-        });
+        let axes = match self.font {
+            Some((bases, _)) => {
+                let axes = (bases.pane)();
+                self.mark_font(|r| {
+                    r.reads_pane = true;
+                    r.reads_viewport |= match axis {
+                        ViewportAxis::Width => axes[0].is_none(),
+                        ViewportAxis::Height => axes[1].is_none(),
+                        ViewportAxis::Min | ViewportAxis::Max => axes.contains(&None),
+                    };
+                });
+                axes
+            }
+            None => self.pane.map(|q| q.size).unwrap_or_default(),
+        };
+        let size = core::array::from_fn(|i| axes[i].map_or(self.viewport[i], |v| v as f32 / 64.));
         f64::from(vp_basis(axis, size)) * n / 100.
     }
 
@@ -462,19 +473,17 @@ pub fn eval_font_ops(
     ops: &[MathOp],
     root: u16,
     input_px: f64,
-    viewport: [f32; 2],
-    root_font: f32,
-    parent: f32,
+    bases: FontBases<'_>,
 ) -> Option<FontCalculation> {
     let document = LayoutEnv {
-        viewport,
+        viewport: bases.viewport,
         ..LayoutEnv::default()
     };
     let reads = Cell::new(FontCalculation::default());
     let env = MathEnv {
         input_px,
-        root_font,
-        font: Some((parent, &reads)),
+        root_font: bases.root,
+        font: Some((&bases, &reads)),
         ..MathEnv::from(&document)
     };
     let points = narrow_px(eval_scalar(ops, root, &env)?).max(0.);
@@ -485,16 +494,9 @@ pub fn eval_font_ops(
 }
 
 impl MathTable {
-    pub fn font(
-        &self,
-        id: u32,
-        input_px: f64,
-        viewport: [f32; 2],
-        root_font: f32,
-        parent: f32,
-    ) -> Option<FontCalculation> {
+    pub fn font(&self, id: u32, input_px: f64, bases: FontBases<'_>) -> Option<FontCalculation> {
         let root = *self.roots.get(id.checked_sub(1)? as usize)?;
-        eval_font_ops(self.ops, root, input_px, viewport, root_font, parent)
+        eval_font_ops(self.ops, root, input_px, bases)
     }
 }
 

@@ -27,6 +27,7 @@ fn interpolated_font_math_mounts_with_the_press() {
                 ("percent", 0.17 * expected + 10.),
                 ("root", 17. * expected / 16.),
                 ("viewport", 3.9 * expected / 4.),
+                ("pane", 3.9 * expected / 4.),
                 ("points", 4. * expected / 3. - 1.),
                 ("factor", expected / 2.),
                 ("bare", 3.9 * expected),
