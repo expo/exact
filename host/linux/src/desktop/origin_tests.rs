@@ -3,6 +3,9 @@ use futures_channel::mpsc::UnboundedReceiver;
 
 #[path = "origin_tests/menus.rs"]
 mod menus;
+#[cfg(feature = "commands")]
+#[path = "origin_tests/pickers.rs"]
+mod pickers;
 
 pub(in crate::desktop) type Pages = UnboundedReceiver<Result<Frame, String>>;
 
@@ -132,6 +135,7 @@ fn launch(
         let font = text::Font {
             row: 20.,
             edges: 0.,
+            slider: 0.,
             round: true,
             theme: Some(pango::FontDescription::from_string("Sans 12")),
         };
@@ -627,34 +631,6 @@ fn seeded_collection_toggle_keeps_only_accepted_writes() {
         },
     );
     assert_eq!(saved, ["Input"]);
-}
-
-#[cfg(feature = "commands")]
-#[test]
-fn seeded_collection_pickers_validate_ranges_and_consume_each_selection_once() {
-    let saved = saved_by_controls(
-        r#"  action remember(v: string):
-    write notes.add(Note(title=v, updatedAt=1))"#,
-        r#"input type="date" value="2028-02-01" min="2028-02-01" change=remember aria-label="Date"
-        input type="time" value="22:00" min="21:00" max="02:00" change=remember aria-label="Time"
-        input type="date" min="2028-02-01" change=remember aria-label="Later""#,
-        |list, input| {
-            for (name, value) in [
-                ("Date", "2028-02-29"),
-                ("Time", "01:30"),
-                ("Later", "2028-01-31"),
-            ] {
-                let control = list.controls.iter().find(|c| c.name == name).unwrap();
-                let picker = control.picker.as_ref().unwrap();
-                for _ in 0..2 {
-                    input
-                        .send(Action::Pick(control.target, picker.clone(), value.into()))
-                        .unwrap();
-                }
-            }
-        },
-    );
-    assert_eq!(saved, ["01:30", "2028-02-29"]);
 }
 
 #[cfg(feature = "commands")]
@@ -1378,6 +1354,7 @@ impl Shown {
         let font = text::Font {
             row: 20.,
             edges: 0.,
+            slider: 0.,
             round: true,
             theme: Some(pango::FontDescription::from_string("Sans 12")),
         };

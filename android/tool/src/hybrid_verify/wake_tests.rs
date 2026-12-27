@@ -248,6 +248,34 @@ fn action_bridges_require_both_the_dex_class_and_jni_export_only_when_used() {
 }
 
 #[test]
+fn only_an_app_that_saves_a_canvas_has_the_encoder() {
+    for saves in [false, true] {
+        let command = if saves {
+            r#"captureScreenshot("ink", "app:/tmp/a.png")"#
+        } else {
+            r#"focus("ink")"#
+        };
+        let plan = contract::compile(&format!(
+            "component App:\n  action go:\n    {command}\n  view:\n    column:\n      canvas id=\"ink\" width=100 height=50\n      button \"Go\" press=go\n"
+        ))
+        .unwrap();
+        for (class, right) in [
+            (None, !saves),
+            (Some("CanvasCaptures"), saves),
+            (Some("CanvasCaptureStubKt"), false),
+        ] {
+            let classes = class.map(|class| format!("exact.android.{class}"));
+            let verified = verify(&plan, false, &classes.into_iter().collect(), "");
+            assert_eq!(
+                verified.is_ok(),
+                right,
+                "saves={saves} {class:?}: {verified:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn the_share_sheet_must_match_the_plan() {
     for (command, shares) in [
         (r#"openURL("app-settings:")"#, false),

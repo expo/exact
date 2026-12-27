@@ -62,6 +62,7 @@ pub(super) fn font(theme: Option<pango::FontDescription>) -> text::Font {
     text::Font {
         row: LINE_HEIGHT as f32,
         edges: 0.,
+        slider: 0.,
         round: true,
         theme,
     }

@@ -369,6 +369,10 @@ has_open_url=0
 if [ -f "$nv_stage/src/url/OpenUrlGrants.kt" ]; then
     has_open_url=1
 fi
+has_canvas_capture=0
+if [ -f "$nv_stage/src/capture/CaptureGrants.kt" ]; then
+    has_canvas_capture=1
+fi
 has_local_calls=0
 if [ -f "$nv_stage/src/calls.kt" ]; then
     has_local_calls=1
@@ -554,9 +558,11 @@ for option in \
     "$has_player_events:--cfg exact_audio_reports" \
     "$has_media_seek:--cfg exact_media_seek" \
     "$has_video_picture:--cfg exact_video_picture" \
+    "$has_canvas_capture:--cfg exact_canvas_capture" \
     "$has_motion_transaction:--cfg exact_motion_transaction" \
     "$has_audio_level:--cfg exact_audio_level" \
     "$has_field_commands:--cfg exact_field_commands" \
+    "$has_event_facts:--cfg exact_event_facts" \
     "$has_focus_pairs:--cfg exact_focus_pairs" \
     "$has_list_reveals:--cfg exact_list_reveals" \
     "$has_invokers:--cfg exact_invokers" \
@@ -584,6 +590,7 @@ for option in \
     "$has_text_selection:--cfg exact_android_selection" \
     "$has_sizing_titles:--cfg exact_sizing_titles" \
     "$has_popover_anchor:--cfg exact_popover_anchor" \
+    "$has_dialog_backdrop:--cfg exact_dialog_backdrop" \
     "$has_context:--cfg exact_context_events"
 do
     if [ "${option%:*}" = 1 ]; then
@@ -1011,6 +1018,11 @@ for f in "$host_dir"/*.kt; do
         set -- "$@" "$nv_stage/src/url/OpenUrlGrants.kt"
         f="$root/android/hybrid/app/src/main/java/exact/android/url/OpenUrl.kt"
     fi
+    if [ "$base" = CanvasCaptureStub.kt ] && [ "$has_canvas_capture" = 1 ]; then
+        set -- "$@" "$nv_stage/src/capture/CaptureGrants.kt"
+        [ "$has_images$has_video$has_audio$has_app_upload" != 0000 ] || set -- "$@" "$host_dir/images/AppFiles.kt"
+        f="$host_dir/capture/CanvasCapture.kt"
+    fi
     case "$base" in
         FieldCommandsStub.kt) [ "$has_field_commands" = 0 ] || f="$host_dir/fields/FieldCommands.kt" ;;
         DisclosureStub.kt) [ "$has_disclosures" = 0 ] || f="$host_dir/fields/Disclosure.kt" ;;
@@ -1022,6 +1034,7 @@ for f in "$host_dir"/*.kt; do
         GestureController.kt) [ "$stub_gestures" = 0 ] || f="$host_dir/gestures/GestureControllerStub.kt" ;;
         TapPositionsStub.kt) [ "$tap_positions" = 0 ] || f="$host_dir/gestures/TapPositions.kt" ;;
         KeySurfaceStub.kt) [ "$has_key_routes" = 0 ] || f="$host_dir/keyboard/KeySurface.kt" ;;
+        FocusStopsStub.kt) [ "$has_key_routes$has_slider" = 00 ] || f="$host_dir/keyboard/FocusStops.kt" ;;
         ShortcutsStub.kt) [ "$has_key_shortcuts" = 0 ] || f="$host_dir/keyboard/Shortcuts.kt" ;;
         KeyboardDismissalStub.kt) [ "$has_keyboard_dismissal" = 0 ] || f="$host_dir/keyboard/KeyboardDismissal.kt" ;;
         KeyboardMotionStub.kt) [ "$has_keyboard" = 0 ] || f="$host_dir/keyboard/KeyboardMotion.kt" ;;
@@ -1031,6 +1044,7 @@ for f in "$host_dir"/*.kt; do
         ImageBlurStub.kt) [ "$has_image_blur" = 0 ] || f="$host_dir/paint/ImageBlur.kt" ;;
         BoxShadowStub.kt) [ "$has_shadows" = 0 ] || f="$host_dir/paint/BoxShadow.kt" ;;
         ContextPressStub.kt) [ "$has_context" = 0 ] || f="$host_dir/press/ContextPress.kt" ;;
+        EventFactsStub.kt) [ "$has_event_facts" = 0 ] || f="$host_dir/press/EventFacts.kt" ;;
         PressDetailStub.kt) [ "$has_press_detail" = 0 ] || f="$host_dir/press/PressDetail.kt" ;;
         HoverLookStub.kt) [ "$has_hover_look" = 0 ] || f="$host_dir/hover/HoverLook.kt" ;;
         PressFeedbackStub.kt) [ "$has_press" = 0 ] || f="$host_dir/press/PressFeedback.kt" ;;
@@ -1054,6 +1068,7 @@ for f in "$host_dir"/*.kt; do
         ScrollZoomStub.kt) [ "$has_scroll_zoom" = 0 ] || f="$host_dir/scroll/ScrollZoom.kt" ;;
         ScrollSnapStub.kt) [ "$has_scroll_snap" = 0 ] || f="$host_dir/scroll/ScrollSnap.kt" ;;
         PopoverAnchorStub.kt) [ "$has_popover_anchor" = 0 ] || f="$host_dir/dialogs/PopoverAnchor.kt" ;;
+        DialogBackdropStub.kt) [ "$has_dialog_backdrop" = 0 ] || f="$host_dir/dialogs/DialogBackdrop.kt" ;;
         PopoverStub.kt) [ "$has_popovers" = 0 ] || f="$host_dir/dialogs/Popover.kt" ;;
         RouteSheetsStub.kt) [ "$has_route_sheets" = 0 ] || f="$host_dir/dialogs/RouteSheets.kt" ;;
         SharedElementsStub.kt) [ "$has_shared_elements" = 0 ] || f="$host_dir/motion/SharedElements.kt" ;;

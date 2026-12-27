@@ -51,6 +51,7 @@ fn drawn(lines: &[String]) -> Vec<(f32, f32, pango::Layout)> {
     let font = || text::Font {
         row: 22.,
         edges: 0.,
+        slider: 0.,
         round: true,
         theme: Some(pango::FontDescription::from_string("Sans 11")),
     };

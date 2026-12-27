@@ -249,13 +249,16 @@ pub(super) fn open(
         enabled && (tag == "button" || control_press) && handles(exact_plan::EventKind::Press);
     page.cold.press |= records_press;
     page.cold.control_press |= records_press && control_press;
-    page.cold.pressed |= records_press
+    let labelled = tag == "label" && enabled && handles(exact_plan::EventKind::Press);
+    let queued = (records_press || labelled)
         && !census.split_regions
         && census.literal_window.is_none()
         && crate::control::admission::outside(plan)
         && crate::control::large_presses::presses(plan)
             .kept
             .contains(&(site.0 as usize));
+    page.cold.pressed |= queued;
+    page.cold.labelled |= queued && labelled;
     if enabled && kind == 1 && reader {
         let own_script = !census.split_regions && census.literal_window.is_none();
         if own_script && crate::control::admission::outside(plan) {
@@ -318,6 +321,7 @@ pub(super) fn open(
     for id in node.style.mask.iter() {
         page.sides |= styles::row_sides(node.style, id, node.style.written.has(id));
     }
+    page.sides.pair |= crate::live_replies::pairs_face_colors(plan, site.0 as usize);
     if *live && !page.sides.pair && crate::bindings::styles::has_live_shadow(plan, site) {
         census.mounted_shadows.insert(site.0 as usize);
     }
@@ -385,7 +389,7 @@ pub(super) fn open(
         .any(|id| plan.reads_mouse_offsets(&plan.handler(id)))
     {
         attrs.push_str(" data-exact-point");
-        page.cold.press_point |= records_press;
+        page.cold.press_point |= records_press || queued;
     }
     if records_press && control_press && !crate::control::admission::outside(plan) {
         crate::control::admission::writer();

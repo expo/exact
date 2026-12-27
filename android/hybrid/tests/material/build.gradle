@@ -22,6 +22,7 @@ def host = tasks.register('hostSources', Sync) {
     }
     from("$repo/android/hybrid/app/src/material/controls") { into 'controls' }
     from("$repo/android/hybrid/tests/jvm/url/Grants.kt")
+    from("$repo/android/hybrid/tests/jvm/capture/CaptureGrants.kt")
     // The build writes these constants from the app's configuration.
     from("$repo/android/hybrid/tests/jvm/SoundSession.kt")
     from("$repo/modules/packages/clipboard/android/ClipboardText.kt")

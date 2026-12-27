@@ -695,9 +695,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         let directed = directed || site.node_type == NodeType::Image as u8;
         let rtl = directed
             && row.layout.is_some_and(|l| {
-                // `with style` gives a button a direction that does not count as written.
-                (kind == Kind::Button || l.text.directed())
-                    && l.direction() == exact_core_plan::Direction::Rtl
+                l.text.directed() && l.direction() == exact_core_plan::Direction::Rtl
             });
         #[cfg(all(exact_native, exact_list_selection))]
         let bound_list = kind == Kind::Scroll && self.bound_list(site.declaration);
@@ -831,18 +829,13 @@ impl<const SELECT: u32> Sites<SELECT> {
             }
             _ => (flags, (0, 0)),
         };
-        // Android gives keys to an element with `tabindex`, not to every button and link.
         #[cfg(all(exact_native, exact_android_canvas, exact_key_routes))]
         let flags = {
-            use exact_scene::flag::{DISABLED, FIELDKEY, FOCUSABLE};
             let own = carried_ref.and(self.columns).map_or(0, |columns| {
+                use exact_scene::flag::{DISABLED, FOCUSABLE};
                 (columns.flags)(&row.properties, 0, [FOCUSABLE, DISABLED])
             });
-            if own & FOCUSABLE == 0 {
-                flags & !FIELDKEY
-            } else {
-                flags
-            }
+            crate::submit::key_flags(self, core, row, flags, own)
         };
         #[cfg(exact_native)]
         let flags = if flags & exact_scene::flag::EDITABLE != 0

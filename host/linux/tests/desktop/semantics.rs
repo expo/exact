@@ -428,6 +428,7 @@ fn seeded_worker_waits_to_open_services_and_propagates_refusal() {
     let font = text::Font {
         row: 22.,
         edges: 0.,
+        slider: 0.,
         round: true,
         theme: Some(pango::FontDescription::from_string("Sans 11")),
     };
@@ -450,6 +451,7 @@ fn seeded_opening_size_stops_at_the_first_non_resize() {
                 text::Font {
                     row: 22.,
                     edges: 0.,
+                    slider: 0.,
                     round: true,
                     theme: Some(pango::FontDescription::from_string("Sans 11")),
                 },
@@ -1133,6 +1135,7 @@ pub(super) fn button_window(input: Sender<Action>) -> WindowState {
         body: gtk4::ScrolledWindow::new(),
         card: Rc::new(native::DialogSlot::new(&root)),
         card_background: Default::default(),
+        veil: Default::default(),
         mounts: Default::default(),
         return_to: None,
         back: None,
@@ -1352,6 +1355,7 @@ fn seeded_close_keeps_presses_queued_behind_a_pending_paint() {
     let font = text::Font {
         row: 22.,
         edges: 0.,
+        slider: 0.,
         round: true,
         theme: None,
     };

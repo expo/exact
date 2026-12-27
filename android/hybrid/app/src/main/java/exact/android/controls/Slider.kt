@@ -96,13 +96,13 @@ open class SliderOwner : ToggleOwner() {
     internal val sliders = HashMap<SceneNode, Slider>()
     internal var slide: Slide? = null
 
-    /** The slider that the arrow keys move: the last one that the person touched. */
+    /** The slider that the arrow keys move: the last one that the person touched or reached with Tab. */
     internal var keyed: SceneNode? = null
 }
 
 private val SceneNode.isMirrored get() = flags and FLAG_LAYOUT_RTL != 0
 
-private fun SceneState.sliderOf(node: SceneNode) = sliders[node]?.takeIf {
+internal fun SceneState.sliderOf(node: SceneNode) = sliders[node]?.takeIf {
     node.kind == KIND_RANGE && nodes[node.id] === node && it.generation == node.generation &&
         !node.isDisabled && !node.inert && !node.isCovered
 }
@@ -166,16 +166,20 @@ private fun SceneState.redraw(canvas: ExactCanvasView, node: SceneNode) {
     canvas.invalidate()
 }
 
+/** Give the arrow keys to [node], or to no slider. The canvas has one keyboard focus for all that it draws. */
+internal fun SceneState.keySlider(canvas: ExactCanvasView, node: SceneNode?) {
+    keyed = node
+    if (node != null) canvas.setOnKeyListener { _, key, press -> press.action == KeyEvent.ACTION_DOWN && slideByKey(canvas, key) }
+}
+
 /** Remember a touch that begins on a slider. Its first way decides whether the slider or the page takes it. */
 internal fun SceneState.holdSlider(canvas: ExactCanvasView, hit: CanvasHitResult, event: MotionEvent) {
     slide = null
-    keyed = nodes[hit.pressableId]?.takeIf { sliderOf(it) != null }
+    keySlider(canvas, nodes[hit.pressableId]?.takeIf { sliderOf(it) != null })
     val node = keyed ?: return
     // The thumb shows the press, not a ripple.
     hit.pressableW = 0f
     if (KEY_SURFACES) canvas.commandKeys(0, blur = true)
-    // The canvas has one keyboard focus for all that it draws.
-    canvas.setOnKeyListener { _, key, press -> press.action == KeyEvent.ACTION_DOWN && slideByKey(canvas, key) }
     var scale = canvas.primitives.density
     var at: SceneNode? = node
     while (at != null) {

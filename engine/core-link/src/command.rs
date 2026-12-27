@@ -9,7 +9,7 @@ type Predicate = fn(&exact_plan::Plan) -> bool;
 // Keep the names sorted for binary search.
 const FLAGS: &[(&str, Predicate)] = &[
     ("--has-accent-color", link::plan_uses_accent_color),
-    ("--has-access-actions", features::access_actions),
+    ("--has-access-actions", features::swipes::android_actions),
     ("--has-access-sets", features::access_sets),
     ("--has-app-sources", features::has_app_sources),
     ("--has-atom-faces", features::atom_faces),
@@ -39,6 +39,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-context-menus", link::plan_uses_context_menus),
     ("--has-date-picker", features::needs_date_picker),
     ("--has-descriptions", features::descriptions),
+    ("--has-dialog-backdrop", features::backdrops::has_backdrops),
     ("--has-dialogs", |plan| {
         link::plan_uses_dialogs(plan) || link::plan_uses_route_sheets(plan)
     }),
@@ -46,6 +47,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-disclosures", features::disclosures),
     ("--has-display-corner", features::uses_display_corner),
     ("--has-drag-timelines", link::plan_uses_drag_timelines),
+    ("--has-event-facts", |plan| plan.reads_event_facts()),
     ("--has-exit-motion", link::plan_uses_exits),
     ("--has-field-commands", link::plan_uses_field_commands),
     ("--has-field-decorations", features::field_decorations),

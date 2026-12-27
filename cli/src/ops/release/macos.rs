@@ -19,7 +19,9 @@ pub(in crate::ops) fn macos_build_refusal(
                 &ctx,
                 &gaps.missing,
                 &gaps.sites,
-                |key, _, _| exact_macos::format_refusal_guidance(key).1,
+                |key, _, sites| {
+                    exact_macos::refusal_guidance(&failure.plan, key, sites.into_iter().flatten())
+                },
                 &mut out.findings,
             );
         } else {
@@ -71,6 +73,9 @@ fn build_refusal(request: &Request, release: bool, error: BuildError) -> Outcome
             .map_or_else(|| source_finding("macos", reason), Outcome::refused),
         BuildError::Presentation(failure) => macos_build_refusal(&request.cwd, *failure),
         BuildError::Tool(e) => {
+            if let Some(d) = crate::module_error(&request.cwd, &e, &request.argv) {
+                return Outcome::refused(vec![d]);
+            }
             let id = if e.starts_with(build::HOST_PACK_ERROR) {
                 ids::BUILD_PRODUCER_UNAVAILABLE
             } else {

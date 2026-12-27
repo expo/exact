@@ -135,6 +135,11 @@ pub trait Native {
         false
     }
 
+    /// The host lays the colour of a dialog's `::backdrop` over the page, so the frame has none.
+    fn veils(&self) -> bool {
+        false
+    }
+
     /// The delegate shows the last node it took as one picture with all that is in it.
     fn blends(&self) -> bool {
         false
@@ -164,6 +169,10 @@ impl<F: FnMut(u32, Kind, Rect, Palette) -> bool> Native for Scoped<'_, F> {
 
     fn composes(&self) -> bool {
         self.composes
+    }
+
+    fn veils(&self) -> bool {
+        true
     }
 
     fn blends(&self) -> bool {

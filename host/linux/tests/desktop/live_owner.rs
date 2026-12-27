@@ -107,6 +107,7 @@ fn seeded_live_gtk_text_has_the_fonts_of_the_release_that_it_shows() {
         let font = text::Font {
             row: 0.,
             edges: 0.,
+            slider: 0.,
             round: true,
             theme: None,
         };

@@ -124,6 +124,13 @@ pub(crate) struct ColdControls {
     pub pressed: bool,
     /// That document is large, so it keeps those presses for its script (`large_presses`).
     pub queued: bool,
+    /// One of those buttons is a `label` around a control.
+    pub labelled: bool,
+    /// A visit that the history restores can show another page, or other state of its pages,
+    /// than that document.
+    pub reopens: bool,
+    /// The script of that document can plan its start for a later task.
+    pub late: bool,
     /// A document outside admission shows a choice that an action reads.
     pub picked: Option<Picks>,
     /// That document is large, so it keeps the choices made before its script.
@@ -264,7 +271,7 @@ impl ColdControls {
 
     /// The page script's part that delivers what the recorder kept.
     pub fn replay(self, plan: &Plan) -> String {
-        let choices = self.picks.map(large_presses::deliver);
+        let choices = self.picks.map(|picks| large_presses::deliver(picks, self));
         let presses = if self.queued {
             large_presses::drain(plan, self)
         } else {
@@ -668,7 +675,8 @@ impl Hooks {
                 // presses.
                 js.push_if(presses, &format!("{{const refused={refused};"));
                 js.push_if(self.activates_early(), "controlActivate();");
-                js.push_if(self.picks, "deliverPicks();");
+                // The presses take their turns among the edits and choices.
+                js.push_if(self.picks && !presses, "deliverPicks();");
                 js.push_if(presses, "drain(refused);}");
                 return;
             }
@@ -934,7 +942,12 @@ impl Hooks {
                     // `disabled` is the option's own state, without its group's.
                     (true, true) => "if(!o.matches(':disabled')&&!c.has())c.set(undefined,i);",
                 }),
-                ("disabled", pick(self.select_default, "n.disabled&&n.model===undefined?0:")),
+                // Without a value the choice is the person's while the list has it. The reader's
+                // comparisons find it under `undefined` too.
+                ("picked", pick(self.select_default, "const p=n._picked;if(p!==undefined)if(n._choices.has(p))n._choices.set(undefined,n._choices.get(p));else n._picked=undefined;")),
+                ("disabled", pick(self.select_default, "n.disabled&&n.model===undefined&&n._picked===undefined?0:")),
+                // Capture runs before the select's own reader, whose action can take the option away.
+                ("listen", pick(self.select_default, "if(!n._listens){n._listens=true;n.addEventListener('input',()=>{n._picked=n.value},true);}")),
                 ("shown", shown),
         ])).transpose()?.unwrap_or_default();
         let observed = pick(

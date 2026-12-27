@@ -68,6 +68,7 @@ const MOMENTS: [(&str, &str, &[&str]); 7] = [
         "retireLinkedView",
         "(_ host: SessionView, _ id: UInt32, _ view: UIView, departing: Bool, held: Bool)",
         &[
+            "discardRevealTravel(view)",
             "retireVideo(host, view, keepingDisplay: departing)",
             "retireNativeView(host, view)",
             "retireReader(host, view, keepingDisplay: departing || held)",

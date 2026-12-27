@@ -42,6 +42,7 @@ mod worker_tests {
         let font = text::Font {
             row: 20.,
             edges: 0.,
+            slider: 0.,
             round: true,
             theme: None,
         };

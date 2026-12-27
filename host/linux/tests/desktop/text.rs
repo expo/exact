@@ -8,6 +8,7 @@ fn seeded_letter_spacing_fits_at_the_reported_width() {
     let font = Font {
         row: 36.,
         edges: 0.,
+        slider: 0.,
         round: true,
         theme: Some(pango::FontDescription::from_string("Sans 10")),
     }
@@ -48,6 +49,7 @@ fn seeded_label_measurements_follow_the_run_and_font_context() {
     let font = Font {
         row: 36.,
         edges: 0.,
+        slider: 0.,
         round: true,
         theme: Some(pango::FontDescription::from_string("Sans 10")),
     }
@@ -177,6 +179,7 @@ fn seeded_label_measurements_require_a_virtual_list() {
     let font = Font {
         row: 36.,
         edges: 0.,
+        slider: 0.,
         round: true,
         theme: Some(pango::FontDescription::from_string("Sans 10")),
     };
@@ -220,6 +223,7 @@ fn seeded_label_measurements_follow_the_selected_collection() {
     let font = Font {
         row: 36.,
         edges: 0.,
+        slider: 0.,
         round: true,
         theme: None,
     };
@@ -395,6 +399,7 @@ fn a_text_has_the_glyphs_that_pango_picks_for_its_language() {
             Font {
                 row: 36.,
                 edges: 0.,
+                slider: 0.,
                 round: true,
                 theme: Some(pango::FontDescription::from_string("Sans 10")),
             }

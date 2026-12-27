@@ -533,6 +533,8 @@ pub(crate) struct Transport {
     pub command_answers: bool,
     /// Whether a mutation takes the outcome of a `share`.
     pub shares: bool,
+    /// Whether a mutation checks or replaces a range of a field.
+    pub ranges: bool,
     pub timeouts: bool,
 }
 
@@ -590,10 +592,15 @@ pub(crate) const EARLY_TRAVERSAL: (&str, &str) = (
 /// Other visits go through the keyed patch directly. Positional adoption
 /// would give a new pane attributes from unrelated elements of the same tag.
 pub(crate) fn adopt(plan: &crate::plan::Plan) -> &'static str {
-    if plan.facts.route_options.client_shell {
+    if !plan.facts.route_options.client_shell {
+        return "adopt(r,view());";
+    }
+    let slots = crate::resource::slots(plan);
+    // The script holds the router only for a view or an action that reads it.
+    if plan.router.is_some_and(|nav| slots.contains(&nav.0)) {
         "if(location.pathname==='/'&&!location.search&&!location.hash&&nav.stack.length===1)adopt(r,view());"
     } else {
-        "adopt(r,view());"
+        "if(location.pathname==='/'&&!location.search&&!location.hash)adopt(r,view());"
     }
 }
 
@@ -699,6 +706,7 @@ pub(crate) fn startup_activation(
     scroll: bool,
     restore_controls: bool,
     cold_press: bool,
+    forget: &str,
     shared_media: bool,
     guards: &str,
     first: Option<&First>,
@@ -760,7 +768,7 @@ pub(crate) fn startup_activation(
         js.push_str(adoption);
         js.push_str("adoption=undefined;");
     }
-    let early = controls.activates_early() || cold_press;
+    let early = controls.activates_early() || controls.picks || cold_press;
     if early && development {
         js.push_str("if(globalThis.exactSessionCold){");
         controls.finish_adoption(js, cold_press, "true");
@@ -781,6 +789,8 @@ pub(crate) fn startup_activation(
         }
     }
     let replay = pick(replay_locals, "replaying=!!publishedLocals;");
+    // The cold patch takes the markup as it is. What a kept press changes must be written.
+    let written = pick(cold_patch && early, "coldPatch=false;");
     if controls.ordinary || !early {
         if after.is_empty() {
             js.push_str("if(turn(()=>{})==='CommitRefused')throw turn.error;");
@@ -791,7 +801,10 @@ pub(crate) fn startup_activation(
         }
         js.push_if(cold_patch, "adoption=undefined;");
         js.push_str(replay);
-        js.push_if(early, "controlActivate();");
+        js.push_str(written);
+        if early {
+            controls.finish_adoption(js, cold_press, "verdict!=='Accepted'");
+        }
         js.push_if(restore_controls, "if(controlRestored)controlSnapshot();");
     } else {
         crate::control::admission::writer();
@@ -803,6 +816,7 @@ pub(crate) fn startup_activation(
             "if(!refused&&controlRestored)controlSnapshot();",
         );
         js.push_str(replay);
+        js.push_str(written);
         controls.finish_adoption(js, cold_press, "refused");
         js.push_str("if(refused)throw turn.error;");
     }
@@ -811,6 +825,8 @@ pub(crate) fn startup_activation(
     js.push_if(replay_locals, "replaying=false;publishedLocals=null;");
     js.push_if(scroll, "startupScroll=undefined;");
     js.push_if(restore_controls, "controlRestored=undefined;");
+    // A start that failed delivers nothing.
+    js.push_str(forget);
     js.push_if(launch, RETIRE_LAUNCH);
     js.push('}');
     js.push_str(tools);
@@ -818,6 +834,8 @@ pub(crate) fn startup_activation(
     js.push_if(development, "globalThis.exactSessionCold||");
     let call = js.len();
     js.push_str("!startupBoundary(activate))activate();");
+    // The recorder goes on until then.
+    js.push_if(!forget.is_empty(), "else r._late=1;");
     if scroll {
         js.push_str(concat!(
             "if(adoption){const x=scrollX,y=scrollY,nodes=Array.from(routeScrollers(),n=>[n,n.scrollLeft,n.scrollTop]);",
@@ -878,6 +896,14 @@ pub(crate) fn wire_transport(
         };
         share_factory = format!("source==='{}'?{request}:{factory}", exact_plan::SHARE_SEND);
         &share_factory
+    } else {
+        factory
+    };
+    let range_factory;
+    let factory = if transport.ranges {
+        let source = exact_plan::COMMIT_TEXT_RANGE;
+        range_factory = format!("source==='{source}'?{{range:args}}:{factory}");
+        &range_factory
     } else {
         factory
     };
@@ -975,6 +1001,12 @@ pub(crate) fn wire_transport(
     let (send, decode) = if transport.shares {
         (format!("if(entry.request.share){{shareStart(entry);continue;}}{send}"),
          format!("if(entry.request.share)return reply.kind?{{failure:['refused','share: '+reply.message,'']}}:{{value:reply.value}};{decode}"))
+    } else {
+        (send, decode)
+    };
+    let (send, decode) = if transport.ranges {
+        (format!("if(entry.request.range){{rangeStart(entry);continue;}}{send}"),
+         format!("if(entry.request.range)return reply.kind?{{failure:['refused','commitTextRange: '+reply.message,'']}}:{{value:reply.value}};{decode}"))
     } else {
         (send, decode)
     };

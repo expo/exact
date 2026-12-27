@@ -25,6 +25,7 @@ impl Shown {
         let font = text::Font {
             row,
             edges,
+            slider: 0.,
             round: context.is_round_glyph_positions(),
             theme: context.font_description(),
         };

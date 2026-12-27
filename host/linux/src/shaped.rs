@@ -163,6 +163,8 @@ pub(crate) struct Font {
     pub row: f32,
     /// What an entry of the theme adds above and below its text.
     pub edges: f32,
+    /// The theme's height for a slider, or 0 where the plan has none.
+    pub slider: f32,
     pub round: bool,
     pub theme: Option<pango::FontDescription>,
 }
@@ -185,6 +187,7 @@ pub(crate) struct Measurer {
     pub context: pango::Context,
     pub row: f32,
     edges: f32,
+    slider: f32,
 }
 
 impl Font {
@@ -230,6 +233,7 @@ impl Font {
             context,
             row: self.row,
             edges: self.edges,
+            slider: self.slider,
         }
     }
 }
@@ -268,6 +272,9 @@ impl StyledPlatform for Measurer {
     }
     fn measure_field(&self, m: &Measurement<'_>) -> Metrics {
         self.layout(m, self.row)
+    }
+    fn slider_height(&self) -> f32 {
+        self.slider
     }
 }
 

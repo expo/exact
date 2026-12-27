@@ -213,6 +213,44 @@ pub(super) fn focus_flags<const SELECT: u32>(
     flags
 }
 
+/// Android gives keys to a field and to an element with `tabindex`, not to every button and link.
+/// `FIELDKEY` marks each that hears a press or a release itself, and a field inside a `keycapture`.
+/// `FIELDSUBMIT` marks an element that Tab passes by, because its `tabindex` is negative.
+#[cfg(all(exact_native, exact_android_canvas, exact_key_routes))]
+pub(super) fn key_flags<const SELECT: u32>(
+    sites: &publication::Sites<SELECT>,
+    core: &exact_core::CoreSession,
+    row: &exact_core::scene_delta::TextNode,
+    flags: u32,
+    own: u32,
+) -> u32 {
+    const HEARS: u32 = flag::FIELDKEY | flag::KEYCAPTURE;
+    let field = flags & flag::EDITABLE != 0;
+    let mut hears = flags & HEARS != 0;
+    if field && sites.key_capture && !hears {
+        core.reader().ancestor(row.id, |slot| {
+            hears = sites
+                .site(core, slot)
+                .filter(|(_, s)| s.declaration != exact_core_plan::lists::VIEW)
+                .is_some_and(|(_, s)| {
+                    let node = sites.plan.node(NodesId(s.declaration));
+                    exact_core_plan::handles(&sites.plan, &node, EventKind::Keycapture)
+                });
+            hears
+        });
+    }
+    let rest = flags & !HEARS;
+    if !hears || !field && own & flag::FOCUSABLE == 0 {
+        return rest;
+    }
+    use exact_core::scene_delta::columns::Value;
+    let skipped = !field
+        && row.properties.carried().is_some_and(
+            |set| matches!(set.get(PropId::TabIndex as u16), Some(Value::Int(n)) if *n < 0),
+        );
+    rest | flag::FIELDKEY | if skipped { flag::FIELDSUBMIT } else { 0 }
+}
+
 #[cfg(exact_native)]
 pub(super) fn native_flags<const SELECT: u32>(
     sites: &publication::Sites<SELECT>,

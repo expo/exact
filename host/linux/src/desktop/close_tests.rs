@@ -30,6 +30,7 @@ fn seeded_an_action_closes_its_window() {
     let font = text::Font {
         row: 20.,
         edges: 0.,
+        slider: 0.,
         round: true,
         theme: None,
     };

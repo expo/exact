@@ -134,6 +134,7 @@ fn a_password_opens_the_account_and_its_sheet_ends_with_the_attempt() {
         let font = text::Font {
             row: 20.,
             edges: 0.,
+            slider: 0.,
             round: true,
             theme: Some(pango::FontDescription::from_string("Sans 12")),
         };
@@ -211,6 +212,7 @@ fn an_account_opens_in_the_second_language() {
                 let font = text::Font {
                     row: 20.,
                     edges: 0.,
+                    slider: 0.,
                     round: true,
                     theme: None,
                 };
@@ -381,6 +383,7 @@ fn session(
         let font = text::Font {
             row: 20.,
             edges: 0.,
+            slider: 0.,
             round: true,
             theme: Some(pango::FontDescription::from_string("Sans 12")),
         };
@@ -1096,6 +1099,7 @@ fn retry_after_release() {
                 text::Font {
                     row: 20.,
                     edges: 0.,
+                    slider: 0.,
                     round: true,
                     theme: Some(pango::FontDescription::from_string("Sans 12")),
                 },
