@@ -1093,3 +1093,60 @@ component Capped:
         }
     }
 }
+
+#[test]
+fn controller_resizes_a_short_route_within_the_content_area() {
+    let plan = compile(
+        r#"
+routes nav:
+  home "/"
+component App:
+  state half = true
+  action toggle:
+    half = !half
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` position="absolute" top=0 height=(half ? "50%" : "180px") testId="page":
+          button "Toggle" testId="toggle" press=toggle
+"#,
+    );
+    let mut engine = CoreEngine::new(&plan, 1, host(sample_at(402., 874.).viewport())).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let page = mounted(&mut engine, &scene, "page");
+    for (top, height, toggle) in [
+        (168., 336., false),
+        (116., 362., false),
+        (116., 180., true),
+        (116., 362., true),
+    ] {
+        if toggle {
+            let node = node_id(&mut engine, "toggle");
+            assert_eq!(
+                engine.post(exact_engine_api::Event::Press { node }),
+                Verdict::Queued
+            );
+            assert_eq!(engine.run(), Verdict::Accepted);
+        } else {
+            let owner = OwnerSample {
+                width: 402.,
+                height: 874.,
+                cover: 0,
+                safe_area: SafeAreaInsets {
+                    top,
+                    bottom: 34.,
+                    ..Default::default()
+                },
+            };
+            assert_eq!(
+                engine.update_controller(page, owner, None, [16.; 2]),
+                Verdict::Accepted
+            );
+        }
+        sync_snapshot(&mut engine, &mut scene);
+        let (_, y, _, h) = node_frame(&mut engine, &scene, "page");
+        assert_eq!((y, h), (top, height));
+    }
+}
