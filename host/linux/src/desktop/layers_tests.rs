@@ -318,6 +318,54 @@ fn seeded_selected_text_keeps_its_menu_beside_a_context_action() {
     );
 }
 
+const RENAMED: &str = r#"component App:
+  state name = "Options"
+  state presses = 0
+  action rename:
+    name = name == "Options" ? "Choices" : "Options"
+    presses = presses + 1
+  view:
+    column width=300 height=300:
+      button name press=rename popovertarget="tools" width=100
+      text `${presses} presses`
+      column id="tools" popover="auto" role="menu" position="absolute":
+        button "Pick" role="menuitem"
+"#;
+
+async fn press_a_renamed_button() {
+    let hand = Hand::opened("Options").await;
+    let shown = |text: &str| labelled(hand.0.upcast_ref(), text);
+    let button = shown("Options").unwrap().parent().unwrap();
+    let button = button.downcast::<Button>().unwrap();
+    button.grab_focus();
+    hand.key("Return").await;
+    hand.shows("Choices").await;
+    hand.focused("Pick").await;
+    assert!(button.is_mapped(), "a new caption keeps the button");
+    hand.key("Escape").await;
+    hand.focused("Choices").await;
+    assert!(button.has_focus());
+
+    // The second press leaves before the button has the name that the first one gives it.
+    button.emit_clicked();
+    button.emit_clicked();
+    hand.shows("3 presses").await;
+    hand.focused("Choices").await;
+    assert!(shown("Pick").is_none(), "the second press closes the menu");
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_a_renamed_button_stays_and_takes_a_second_press() {
+    let name = "layers::tests::seeded_a_renamed_button_stays_and_takes_a_second_press";
+    in_window(
+        name,
+        contract::compile(RENAMED).unwrap(),
+        press_a_renamed_button(),
+    );
+}
+
 async fn use_named_anchors() {
     let hand = Hand::opened("Row A").await;
     let place = |text: &str| {

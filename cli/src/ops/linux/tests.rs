@@ -1016,6 +1016,14 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
                 assert_eq!(app.provider(&plan).runner(), runner);
             }
             open(&app, &plan, &worker).unwrap_or_else(|e| panic!("{runner}, {extra}: {e}"));
+            let parts = super::parts(&app, &plan);
+            let named = parts.contains(&(api::CONTEXT, api::CONTEXT_REPAIR));
+            let optional = matches!(runner, "exact-linux-queries" | "exact-linux-timed-queries");
+            assert_eq!(
+                named,
+                optional && extra == "context menu",
+                "{runner}, {extra}"
+            );
             opened
                 .lock()
                 .unwrap()

@@ -390,6 +390,12 @@ impl Binding {
         (self.opener, self.root) == (other.opener, other.root)
     }
 
+    /// Without what its opener is called, which a press can change before the next one arrives.
+    pub fn unnamed(mut self) -> Self {
+        self.label.clear();
+        self
+    }
+
     /// Takes the name and the writing direction that an open menu has now, and says whether the
     /// direction changed.
     fn follow(&mut self, next: &Self) -> bool {

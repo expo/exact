@@ -27,6 +27,8 @@ impl Command {
         } else {
             0
         };
+        // A new caption keeps the button's widget and the presses that are on their way.
+        let binding = binding.unnamed();
         Some(Box::new(Self { binding, serial }))
     }
 }
