@@ -91,6 +91,8 @@ The first title fills the space beside the count and ends in an ellipsis when it
 - No style of the app can be named `style` (`syntax-sizing-name`).
 - `style` goes on one element that is always there (`syntax-sizing-place`). Put a `column` around a view that starts with an `if`, a loop or several elements.
 
+To end a long title with dots, put `white-space="nowrap" overflow="hidden" text-overflow="ellipsis"` on the same `text`. With the default visible overflow, a browser lets the line run past its box even when a native label shows dots. `exact check` points to the attribute or the class that sets it. For several lines, use `line-clamp=2` to show at most two lines. Exact supplies the clipping and ellipsis.
+
 ### Keep the end of a long file name
 
 On iOS, macOS, Android and Linux, `-exact-middle` puts the ellipsis in the middle of a line that is too long, so names that differ at the end stay apart.

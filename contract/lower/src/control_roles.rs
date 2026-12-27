@@ -386,6 +386,11 @@ impl<'a> Rows<'a> {
         }
     }
 
+    /// Class rows in cascade order for each choice, before the element's own attributes.
+    pub(crate) fn classes(&self) -> &[Vec<&'a Attr>] {
+        &self.branches
+    }
+
     /// One `Rows` a branch.
     fn split(self) -> Vec<Rows<'a>> {
         let own = self.own;

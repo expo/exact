@@ -348,3 +348,56 @@ fn android_and_windows_refuse_to_shrink_a_text_that_wraps() {
         }
     }
 }
+
+#[test]
+fn visible_ellipsis_warns_once_per_element_on_every_host() {
+    let source = r#"style Title
+  white-space="nowrap" text-overflow="ellipsis"
+component App
+  view
+    column
+      text "One" white-space="nowrap" text-overflow="ellipsis"
+      text "Two" class=Title
+      text "Three" class=Title overflow="visible"
+      text "Four" class=Title overflow="hidden"
+      text "Five" class=Title overflow="clip"
+      text "Six" class=Title text-overflow="clip"
+      text "Seven" line-clamp=2 text-overflow="ellipsis"
+      text "Eight" class=(true ? Title : none)
+      text "Nine" class=Title overflow-x="hidden"
+"#;
+    for host in ["web", "ios", "macos", "android", "linux", "windows"] {
+        let (out, _) = run(
+            &format!("exact check {host}"),
+            &[
+                ("app.contract", source.as_bytes()),
+                (
+                    "app.json",
+                    br#"{"app":{"id":"dev.exact.dots","name":"Dots"}}"#,
+                ),
+            ],
+        );
+        assert_eq!(out.exit_code, 0, "{host} {:?}", out.findings);
+        let sites: Vec<_> = out
+            .findings
+            .iter()
+            .filter(|d| d.message.contains("lower-visible-ellipsis"))
+            .map(|d| {
+                assert!(d.message.contains(r#"add overflow="hidden""#));
+                let r = d.range.as_ref().unwrap();
+                (r.line, &source[r.start..r.end])
+            })
+            .collect();
+        assert_eq!(
+            sites,
+            [
+                (6, "text-overflow"),
+                (7, "class"),
+                (8, "class"),
+                (13, "class")
+            ],
+            "{host} {:?}",
+            out.findings
+        );
+    }
+}

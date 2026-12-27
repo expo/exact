@@ -764,7 +764,7 @@ pub(crate) fn check_vertical_spacing(attrs: &[Attr]) -> Result<(), LowerError> {
     Ok(())
 }
 
-fn may_clamp(value: &Expr) -> bool {
+pub(crate) fn may_clamp(value: &Expr) -> bool {
     let mut leaves = Vec::new();
     crate::theme::leaves(style_input(value), &mut Vec::new(), &mut leaves);
     leaves.into_iter().any(|v| match v {

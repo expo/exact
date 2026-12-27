@@ -123,6 +123,12 @@ impl<'a> Overflow<'a> {
         )
     }
 
+    pub(crate) fn visible_x(&self) -> bool {
+        self.0
+            .iter()
+            .all(|(x, y)| *x == Some("visible") && y.is_some())
+    }
+
     /// Whether some case may scroll on either axis: a known axis that is
     /// neither `visible`, `clip` nor `hidden`, or a known non-`visible` axis beside a
     /// computed one (a `visible` there would compute to `auto`).
