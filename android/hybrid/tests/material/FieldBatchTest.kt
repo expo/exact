@@ -116,13 +116,17 @@ class FieldBatchTest {
         edit(3).setText("Final")
         fields.applyFieldCommand(2, blur = false)
         assertEquals("A focus leaves the selection alone", 0 to 0, edit(2).selectionStart to edit(2).selectionEnd)
+        fun selectText(id: Int) {
+            fields.applyFieldCommand(id, blur = false)
+            fields.selectRange(id, 0, Int.MAX_VALUE)
+        }
         for (id in listOf(2, 3)) {
-            fields.applyFieldCommand(id, blur = false, select = true)
+            selectText(id)
             assertTrue(edit(id).isFocused)
             assertEquals(0 to 5, edit(id).selectionStart to edit(id).selectionEnd)
         }
         scene.nodes.getValue(2).inert = true
-        fields.applyFieldCommand(2, blur = false, select = true)
+        selectText(2)
         assertTrue("An inert field takes no focus", edit(3).isFocused)
     }
 

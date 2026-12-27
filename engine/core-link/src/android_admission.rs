@@ -149,10 +149,10 @@ pub fn check_android_commands(
     let mut check = Ok(());
     exact_core_plan::any_command(plan, |name, arity| {
         check = match (name, arity) {
-            ("focus" | "selectText", 1) | ("blur", 0 | 1) if fields => Ok(()),
-            ("focus" | "selectText" | "blur", _) => Err(
-                "Use focus(id), selectText(id), blur() or blur(id) with --cfg exact_field_commands",
-            ),
+            ("focus" | "selectText", 1) | ("blur", 0 | 1) | ("setSelectionRange", _) if fields => Ok(()),
+            ("focus" | "selectText" | "blur" | "setSelectionRange", _) => {
+                Err("Use focus(id), selectText(id), blur(), blur(id) or setSelectionRange(id, start, end) with --cfg exact_field_commands")
+            }
             ("scrollIntoView", 4 | 7) if reveals => Ok(()),
             ("scrollIntoView", _) => {
                 Err("Use element or keyed scrollIntoView with --cfg exact_list_reveals")

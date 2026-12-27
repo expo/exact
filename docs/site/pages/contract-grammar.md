@@ -381,7 +381,7 @@ color-profile = "color-profile" "--" NAME row ;
   Linux and Windows refuse `sound` declarations and these commands, as do iOS and macOS apps with `surfaces`, `worlds` or a `collection`, iOS apps with a `canvas` drawer, and the prebuilt hosts that `exact build ios` stamps. `exact dev ios` plays them, but for an app with its own Swift or Rust module only [from an Exact checkout](platforms/ios.md#link-the-whole-app-from-a-checkout). For the other builds, [build a standalone app](platforms/ios.md#build-a-standalone-simulator-app). Installed Android toolchains and the Windows builder refuse them too, so build the Android app from a source checkout or [install the audio module](../../@main/modules/AUTHORING.md#schedule-short-sounds).
 - `timeline Beat` names an animation clock. The compiler reads `animation-timeline=Beat` as `-exact-clock(Beat)`. All five hosts refuse that clock. The web accepts [CSS scroll and view timelines](../../@main/web/ELEMENTS-AND-STYLES.md) such as `animation-timeline="--feed"`, `animation-timeline="scroll()"` and `animation-timeline="view()"`. On iOS, give the scroller a name with `scroll-timeline="--feed y"` and set `animation-timeline="--feed"` on the animated view.
 - `decoration` [colours a range](#decorations) of the text in a field, on the web, Android and iOS.
-- `atom` shows part of a text as an inline label. On iOS and macOS a [`textarea` or a Markdown `text`](#atoms) draws it, and on Android a Markdown `text`. So does the web, in a [`textarea`](../../@main/web/DATA.md#edit-plain-text-with-mentions) or a [Markdown `text`](../../@main/web/DATA.md#open-something-from-a-label-in-a-message). It takes `prefix="@"`, or `link="user:"` or `link="relative"` with `markup="markdown"`, and an optional `role` of `"button"`, `"link"` or `"none"`. The web takes an atom's colours from `atomFaces` and refuses style rows on the declaration.
+- `atom` shows part of a text as an inline label. On iOS and macOS a [`textarea` or a Markdown `text`](#atoms) draws it, and on Android a plain `textarea` or a Markdown `text`. So does the web, in a [`textarea`](../../@main/web/DATA.md#edit-plain-text-with-mentions) or a [Markdown `text`](../../@main/web/DATA.md#open-something-from-a-label-in-a-message). It takes `prefix="@"`, or `link="user:"` or `link="relative"` with `markup="markdown"`, and an optional `role` of `"button"`, `"link"` or `"none"`. The web takes an atom's colours from `atomFaces` and refuses style rows on the declaration.
 - `color-profile` registers an ICC profile with `src="assets/…"` and optional `rendering-intent` (`"relative-colorimetric"`, `"absolute-colorimetric"`, `"perceptual"` or `"saturation"`).
 
 ### decorations
@@ -416,7 +416,7 @@ macOS, Linux and Windows refuse `decorations`, and iOS refuses it on an `input`.
 
 ### atoms
 
-In a standalone iOS, Mac or Android app, a `text` with `markup="markdown"` can show a link or a token as a pill with an icon and a label of its own. On iOS and macOS a `textarea` can too. Name the declared kinds in `atoms`, and pass `atomFaces` one record for each token that needs more than the link's text.
+In a standalone iOS, Mac or Android app, a `text` with `markup="markdown"` can show a link or a token as a pill with an icon and a label of its own. A `textarea` can too, on Android one without `markup="markdown"`. Name the declared kinds in `atoms`, and pass `atomFaces` one record for each token that needs more than the link's text.
 
 ```contract
 atom rank link="rank:" padding-inline="0" background-color="transparent" -exact-icon-size="0.9em" gap="0"
@@ -444,9 +444,9 @@ The declaration takes `color`, `background-color`, `border`, `border-radius` in 
 
 A line can break before or after a pill but not inside it. A pill wider than its line shortens its label. Copying from a text with `user-select="text"` gives the Markdown source of each pill on iOS, macOS and Android, and its label on the web. On those three hosts a selection takes a pill whole.
 
-In a `textarea` on iOS and macOS the value stays the Markdown source. An arrow key passes a pill in one step. Backspace selects a pill, and a second Backspace deletes it. The pill stays while you edit the paragraph around it.
+In a `textarea` on iOS, macOS and Android the value stays the source. An arrow key passes a pill in one step. Backspace selects a pill, and a second Backspace deletes it. The pill stays while you edit the paragraph around it.
 
-For a field in which only the tokens are special, such as a list of recipients, leave out `markup`. `*word*` and `# ` then stay as typed, and a `prefix` token is a pill. Links need `markup="markdown"`.
+For a field in which only the tokens are special, such as a list of recipients, leave out `markup`. Android draws pills only in such a field. `*word*` and `# ` then stay as typed, and a `prefix` token is a pill. Links need `markup="markdown"`.
 
 ```contract
 atom mention prefix="@"
@@ -481,11 +481,11 @@ component App:
 
 The [`AtomEvent`](#event-records) names the pill. `kind` is its declaration and `source` its whole token. `href` is the link's address as the Markdown writes it, or `""` for a `prefix` token. `start` and `end` are the token's place in the Markdown when the person pressed, in UTF-16 units. A press opens nothing by itself, also not a web address. Call `openURL(e.href)` or go to a page in the action.
 
-The `role` of the declaration decides what a pill is. With `role="button"`, which it has when you leave `role` out, or `role="link"`, a person can press it, and VoiceOver reads it as a button or a link of its own. TalkBack lists each of these pills by name among the actions of its text, but not when the text is inside a `button`. With `role="none"` it cannot be pressed. Give that role to a pill that only shows something.
+The `role` of the declaration decides what a pill is. With `role="button"`, which it has when you leave `role` out, or `role="link"`, a person can press it, and VoiceOver reads it as a button or a link of its own. TalkBack lists each of these pills by name among the actions of its text, or of the `button` or the outer `text` that it is in. With `role="none"` it cannot be pressed. Give that role to a pill that only shows something.
 
 In a field a press leaves the selection and the focus as they are. For a pill that a person can remove, put the button beside the field: a pill has no part of its own to press. In a `text` on macOS, Tab stops at each of these pills where it [stops at a button](accessibility.md#focus), and Return presses one. Space also presses one whose role is `"button"`.
 
-iOS, macOS and Android refuse `atoms` without `atomFaces`. Android also refuses both on a `textarea`, on a `text` inside another `text`, and in an app whose text needs `text-wrap="balance"`, `text-align="justify"` or `overflow-wrap="anywhere"`. Linux and Windows refuse them everywhere. An app that uses `atomFaces` also links the image loader, because an icon can be a picture.
+iOS, macOS and Android refuse `atoms` without `atomFaces`. Android also refuses both on a `textarea` with `markup="markdown"` or `atompress` and in an app whose text needs `text-wrap="balance"`, `text-align="justify"` or `overflow-wrap="anywhere"`. Linux and Windows refuse them everywhere. An app that uses `atomFaces` also links the image loader, because an icon can be a picture.
 
 ### routes
 
@@ -1099,7 +1099,7 @@ On Linux, a file input's `cancel` action runs once when the person closes the fi
 
 A file input passes a list of `Picked` records to its `change` action. To add a file your app already holds to the same list, supply all seven fields. For example, `Picked(path="app:/tmp/a.jpg", name="a.jpg", type="image/jpeg", size=42000, width=some(640), height=some(480), duration=none)` describes a photo.
 
-On Linux, a file input can have an `error` action. It runs once when the files that a person chose could not be copied, for example because one of them is gone, and gets the message `"copy-failed"`. The app gets none of the files, `input` and `change` do not run, and the button keeps its title. Without an `error` action, the window shows a message instead. The window also shows a message of its own, and the action does not run, when the person must wait for another import to finish. `exact check` refuses `error` on a file input when you name another host. A check without a host accepts it, also with `--strict`.
+On Linux and macOS, a file input can have an `error` action. It runs once when the files that a person chose could not be copied, for example because one of them is gone, and gets the message `"copy-failed"`. The app gets none of the files, `input` and `change` do not run, and the button keeps its title. Without an `error` action, the window shows a message instead. On Linux, waiting for another import to finish shows a message without calling `error`. `exact check` refuses `error` on a file input when you name another host. A check without a host accepts it, also with `--strict`.
 
 ```contract
 component App:
@@ -1333,7 +1333,7 @@ A screen reader also uses `lang` to choose its voice. See [Name the language of 
 
 `lang` works on the web, iOS, macOS, Android and Linux. `exact check` refuses it for Windows and tvOS. For an app that also runs there, put the text in a component and give each of those hosts [its own file](contract.md#use-another-file-on-one-platform) without `lang`.
 
-An app reads the first 11 characters of a tag, up to a whole subtag, so `zh-cmn-Hans-CN` is `zh-cmn-Hans`. The text in an editable field stays in the system's language. On iOS and macOS so do the options of a `select` and the titles in bars and tabs.
+An app reads the first 11 characters of a tag, up to a whole subtag, so `zh-cmn-Hans-CN` is `zh-cmn-Hans`. On Linux a text area changes to a font that the system prefers for the language, so two languages with one font look the same there. On iOS and macOS the text in an editable field stays in the system's language, and so do the options of a `select` and the titles in bars and tabs.
 
 #### Vertical text on the web
 
@@ -1364,7 +1364,7 @@ On the vertical `text` itself, use physical sides such as `padding-top` and `mar
 | `input`, `textarea` | A field. `type` chooses its kind. | All five. [Controls on each host](controls.md) lists the types. |
 | `select`, `option` | A choice from a list. [`select multiple`](controls.md#choose-several-values-on-the-web) takes more than one. | All five. `multiple`: web |
 | `optgroup` | Options of a `select` [under a heading](controls.md#group-options-under-headings), as in `optgroup label="Installed":`. It needs a `label`. | All five, Windows |
-| `datalist` | Suggestions for an `input`, which names them with `list`. Its `option`s [mark a slider](controls.md#sliders-and-progress) or are [offered by a text, date, time or colour field](controls.md#offer-suggestions-under-a-field). It needs an `id` and shows nothing itself. | Web. Linux and Windows mark a slider |
+| `datalist` | Suggestions for an `input`, which names them with `list`. Its `option`s [mark a slider](controls.md#sliders-and-progress) or are [offered by a text, date, time or colour field](controls.md#offer-suggestions-under-a-field). It needs an `id` and shows nothing itself. | Web. iOS and macOS offer text and search suggestions. Linux and Windows mark a slider |
 | `details`, `summary` | A section that opens and closes. The `summary` comes first, names the section and opens it. Keep the state with `open` and `toggle`. On the web you can omit both, and the browser keeps it. | All five, Windows |
 | `progress` | A progress bar with `value`, or a spinner without it. | All five. `start` with `end` runs on iOS, macOS and Android. |
 
@@ -1704,7 +1704,7 @@ The tables give the values in order. **Hosts** lists the hosts whose `exact chec
 | `selectionchange` | A text field | | `InputEvent` | Web, iOS, macOS |
 | `selectionchange` | A plain text `input` or `textarea` | | `TextRange`, in place of the `InputEvent` | Web, iOS, macOS |
 | `press` | A button with `-exact-menu="selection"` or `"selection only"` | | `MouseEvent` or [`TextRange`](#replace-a-range-later) | iOS, macOS |
-| `selectionchange` | A `text` | | `Selection` | Web, macOS |
+| `selectionchange` | A `text`. On macOS and Android it also needs `user-select="text"` | | `Selection` | Web, macOS, Android |
 | `selectionchange` | A [preview column with `data-markdown-source`](../../@main/web/DATA.md#quote-across-a-markdown-preview) | | `Selection` | Web |
 | `atompress` | [Text or a field with `atoms`](#press-a-pill) | | `AtomEvent` | [Web](../../@main/web/DATA.md#open-something-from-a-label-in-a-message), iOS, macOS, Android (`text`) |
 
@@ -1881,9 +1881,11 @@ These events end a drag that resizes or moves an element:
 
 On iOS and macOS, a button’s `press` or a row’s `delete` in a list keyed by strings can call `action archive(e: ListActionEvent)`. Pass no arguments at the call site. The action receives the row key in `e.keys`.
 
-On macOS, put `dropAccept="x-exact/file"` and a `drop` action on a view to receive regular files from Finder. An app with an `origin` collection cannot receive them. During a drag, `event.types` contains `"Files"`. On drop, `event.files` has a [`Picked`](#records-and-lists) record for each file, in order. Its `path` names a temporary copy, such as `app:/tmp/picked/…/0`. A local module needs `fs.read app:/tmp` to read them, and the session removes the copies when it closes.
+On macOS, put `dropAccept="files"` and a `drop` action on a view to receive regular files from Finder. Use [a list of extensions and MIME types](interactions.md#drag-and-drop) to restrict the selection. An app with an `origin` collection cannot receive them. During a drag, `event.types` contains `"Files"`. On drop, `event.files` has a [`Picked`](#records-and-lists) record for each file, in order. Its `path` names a temporary copy, such as `app:/tmp/picked/…/0`. A local module needs `fs.read app:/tmp` to read them, and the session removes the copies when it closes.
 
-A folder, a symbolic link or an unreadable file prevents the entire drop. While the pointer is over the target, only the first 200 items are checked for folders. A symbolic link, an unreadable file or a larger selection with a folder past item 200 can therefore look accepted and still be refused on release, which sends `dragleave` instead of `drop`.
+During a drag, macOS checks up to 200 items for folders and file types. An unknown type can show a preview. On release, every file must match before any copy starts. A file that is gone by then fails the copy, unless its name already shows a wrong type. Neither leaving the target nor dropping a file of the wrong type sends `error`.
+
+A folder, symbolic link or unreadable file prevents the entire import. If copying fails, the preview ends with `dragleave`. Then the target’s `error` action receives `"copy-failed"` once, and `drop` never runs. Removing or replacing the row during the copy discards the result.
 
 ### Clipboard
 
@@ -1936,7 +1938,7 @@ To put text on the clipboard at another time, call `copyText` from any action.
 | Event | On | Values | Hosts |
 | --- | --- | --- | --- |
 | `load` | `image`, `iframe` | `ImageLoadEvent` on an `image` (web only) | All five on an `image`. On an `iframe`, Android, web previews, local iOS and macOS documents, Windows and Linux. Android, Windows and Linux send one event per successful main document. |
-| `error` | `image`, `video`, `audio`, `canvas`, a file `input` | `message: string` | All five on an `image`. Web, standalone iOS and Android on a `video` or `audio`. Standalone macOS on a `video`. Web, iOS, macOS, Android and Linux on a `canvas` that the app's own Rust draws, listed under `surfaces` in `app.json`. Web on a `canvas` that shows a game listed under `web_worlds` in `app.json`. Linux on a [file `input`](#records-and-lists). |
+| `error` | `image`, `video`, `audio`, `canvas`, a file `input`, a Finder drop target | `message: string` | All five on an `image`. Web, standalone iOS and Android on a `video` or `audio`. Standalone macOS on a `video`. Web, iOS, macOS, Android and Linux on a `canvas` that the app's own Rust draws, listed under `surfaces` in `app.json`. Web on a `canvas` that shows a game listed under `web_worlds` in `app.json`. Linux and macOS on a [file `input`](#records-and-lists). macOS on a [Finder drop target](#drag-drop-and-reorder). |
 | `play`, `pause`, `ended` | `video`, `audio` | | Web, standalone iOS, Android. Standalone macOS on a `video`. |
 | `waiting`, `playing` | `video`, `audio` | | Web. Standalone iOS on an `audio`. |
 | `loadedmetadata`, `canplay`, `seeking`, `seeked`, `ratechange`, `volumechange` | `video`, `audio` | | Web |
@@ -2302,7 +2304,7 @@ A host can accept a command and do nothing. For example, [`haptic`](interactions
 | `focus()` | Brings the app's window forward. | iOS, macOS, Android, Linux, Windows |
 | `blur()`, `blur(id)` | Removes focus. | All five. Windows accepts `blur()` without an argument. |
 | `selectText(id)` | Focuses a field and selects its text. | All five |
-| `setSelectionRange(id, start, end[, direction])` | Selects a range. The direction is `"forward"`, `"backward"` or `"none"`. | Web, iOS, macOS, Linux. iOS refuses the direction. |
+| `setSelectionRange(id, start, end[, direction])` | Selects a range. The direction is `"forward"`, `"backward"` or `"none"`. | Web, iOS, macOS, Android, Linux. iOS refuses the direction. On iOS and Android the field must have the focus: call `focus(id)` first. |
 | `setSelectionRange(…, then=selected(ticket))` | Selects as above, then runs `action selected(ticket: number, outcome: string, start: number, end: number)` once. See [learn what a field selected](#learn-what-a-field-selected). | Web, iOS, macOS |
 | `setRangeText(id, text[, start, end[, mode]])` | Replaces a range of a field. The mode is `"select"`, `"start"`, `"end"` or `"preserve"`. | Web, iOS, macOS, Linux |
 | `removeAllRanges()` | Clears the selection. | macOS |

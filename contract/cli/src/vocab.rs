@@ -708,7 +708,7 @@ fn command_text(name: &str) -> String {
         "blur" => "; `blur()` or `blur(id)` removes focus. Windows takes `blur()` alone",
         "focus" => "; `focus(id)` focuses an element. In a native app `focus()` brings the window forward",
         "selectText" => "; `selectText(id)` focuses a field and selects its text on every host except Windows",
-        "setSelectionRange" => "; `setSelectionRange(id, start, end[, direction])` selects a range of a field on web, iOS, macOS and Linux",
+        "setSelectionRange" => "; `setSelectionRange(id, start, end[, direction])` selects a range of a field on web, iOS, macOS, Android and Linux. iOS and Android need the field to have the focus, and iOS refuses the direction",
         "removeAllRanges" => "; `removeAllRanges()` clears the selection on macOS",
         "showModal" => "; `showModal(id)` opens a `dialog` and `close(id)` closes it",
         "showPopover" | "hidePopover" | "togglePopover" => "; `showPopover(id)` and `hidePopover(id)` open and close a popover on web, iOS and macOS. On the web `togglePopover(id)` does either",
@@ -820,7 +820,7 @@ const APPEARANCE: &str = concat!(
 fn only_on(name: &str) -> Option<&'static str> {
     if name == "atoms" || name == "atomFaces" {
         return Some(
-            "a Markdown `text` on the web, iOS, macOS and Android, or a `textarea` on the web, iOS and macOS. Use `atoms=\"mention\"` with \
+            "a Markdown `text` on the web, iOS, macOS and Android, or a `textarea` on the web, iOS, macOS and Android. On Android the `textarea` takes no `markup=\"markdown\"` or `atompress`. Use `atoms=\"mention\"` with \
              `atom mention prefix=\"@\" role=\"none\"` to read the label inline on the web. A prefix token needs a matching \
              `atomFaces` entry and trailing whitespace. Omit `markup` for literal text in a `textarea`. Link atoms require `markup=\"markdown\"`. \
              iOS, macOS and Android need a standalone app and `atomFaces`. \

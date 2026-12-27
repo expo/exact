@@ -97,3 +97,62 @@ fn paint_follows_the_text_the_scheme_and_the_field() {
     assert!(session.press(typed.revision, hide, generation, 48));
     assert_eq!(next(&mut session).decorations, Some((fields, vec![])));
 }
+
+/// Both kinds of field are painted for the scheme that their parent forces, not for the device's.
+#[cfg(all(exact_native, exact_field_decorations, exact_android_canvas))]
+#[test]
+fn paint_follows_a_scheme_that_a_parent_forces() {
+    let source = r##"decoration mention color="light-dark(#d52052, #ff85ad)"
+component App:
+  state note = "hi @sam"
+  state tone = "dark"
+  derive marks = TextDecorations(value=note, spans=[TextDecorationSpan(name="mention", start=3, end=7)])
+  action typed(value: string):
+    note = value
+  action turn(next: string):
+    tone = next
+  view:
+    column color-scheme=tone:
+      input value=note input=typed color="light-dark(#111111, #eeeeee)" background-color="light-dark(#ffffff, #000000)" aria-label="Title" decorations=marks testId="title"
+      textarea value=note input=typed color="light-dark(#111111, #eeeeee)" background-color="light-dark(#ffffff, #000000)" aria-label="Note" decorations=marks testId="note"
+      button "Light" press=turn("light") testId="light"
+      button "Dark" press=turn("dark") testId="dark"
+"##;
+    let mut session = boot(source).unwrap();
+    let mut mirror = wire::Mirror::default();
+    // The scheme that the canvas last heard for the ranges of each field.
+    let mut painted = std::collections::HashMap::new();
+    for (press, device, dark) in [
+        ("", false, true),
+        ("light", false, false),
+        ("light", true, false),
+        ("dark", true, true),
+        ("light", false, false),
+        ("dark", false, true),
+    ] {
+        session.set_dark(device);
+        if !press.is_empty() {
+            let id = mirror.by_test_id(press).unwrap();
+            let revision = session.snapshot().header.revision;
+            session.press(revision, id, mirror.nodes[&id].generation, 1);
+        }
+        while let Some(delta) = session.take_and_acknowledge_delta() {
+            mirror.apply(&delta);
+            let rows = mirror.decorations.take().map(|(_, rows)| rows);
+            painted.extend(rows.into_iter().flatten().map(|row| (row.0, row.1)));
+        }
+        for name in ["title", "note"] {
+            let id = mirror.by_test_id(name).unwrap();
+            let field = &mirror.nodes[&id];
+            let paint = if dark {
+                [0xFFEE_EEEE, 0xFF00_0000]
+            } else {
+                [0xFF11_1111, 0xFFFF_FFFF]
+            };
+            let context = format!("{name} after {press:?} on a dark device: {device}");
+            assert_eq!(field.field_dark, dark, "{context}");
+            assert_eq!([field.text_color, field.background], paint, "{context}");
+            assert_eq!(painted[&id], dark, "{context}");
+        }
+    }
+}

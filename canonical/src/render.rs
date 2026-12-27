@@ -166,6 +166,8 @@ pub struct Renderer {
     /// What the next frame writes: masks of the atlas, and the page's instances.
     masks: Vec<(Place, Mask)>,
     instances: Option<Vec<u8>>,
+    /// An empty frame that holds memory.
+    spare: Frame,
     /// The uniform buffer's bytes as last written.
     uniform: Vec<u8>,
 }
@@ -192,6 +194,14 @@ fn hash(item: &Item) -> u64 {
     bytes.hash(&mut out);
     out.finish()
 }
+
+const EMPTY: Frame = Frame {
+    commands: vec![],
+    bytes: vec![],
+};
+
+/// The most bytes of a frame that are kept for the next.
+const SPARE: usize = 8 << 20;
 
 fn append(frame: &mut Frame, bytes: &[u8]) -> ByteRange {
     let offset = frame.bytes.len() as u32;
@@ -244,6 +254,7 @@ impl Renderer {
             marks: vec![],
             masks: vec![],
             instances: None,
+            spare: EMPTY,
             uniform: vec![],
         }
     }
@@ -395,12 +406,20 @@ impl Renderer {
         frame
     }
 
+    /// Takes back a frame that was submitted. The next one is made in its memory: a frame that
+    /// writes pictures is large, and allocators keep what is freed of that size.
+    pub fn reuse(&mut self, mut frame: Frame) {
+        let held = self.spare.bytes.capacity()..=SPARE;
+        if held.contains(&frame.bytes.capacity()) {
+            frame.commands.clear();
+            frame.bytes.clear();
+            self.spare = frame;
+        }
+    }
+
     /// A frame that makes what the renderer keeps and does not have yet.
     pub(crate) fn begin(&mut self) -> Frame {
-        let mut frame = Frame {
-            commands: vec![],
-            bytes: vec![],
-        };
+        let mut frame = std::mem::replace(&mut self.spare, EMPTY);
         if !self.ready {
             self.create(&mut frame);
             self.ready = true;
@@ -647,6 +666,8 @@ impl Renderer {
             .filter_map(|(key, (index, new))| Some((*index, key.size, new.take()?)))
             .collect();
         new.sort_unstable_by_key(|(index, ..)| *index);
+        let bytes = new.iter().map(|(_, _, pixels)| pixels.len()).sum();
+        frame.bytes.reserve_exact(bytes);
         for (index, [width, height], pixels) in new {
             self.create_texture(frame, index, [width, height], Format::Rgba8Unorm);
             let bytes = append(frame, &pixels);

@@ -5,7 +5,11 @@ fn scroll_methods() -> String {
     let source = include_str!("../../../swift/Applier.swift");
     let start = source.find("  #if SCROLL || NOTES").unwrap();
     let end = source.rfind("#if SCROLL && VIEWPORT").unwrap();
-    format!("extension SessionView {{\n{}\n", &source[start..end])
+    let reader = include_str!("../../../list-placement/ReadingPosition.swift");
+    format!(
+        "{reader}\nextension SessionView {{\n{}\n",
+        &source[start..end]
+    )
 }
 
 /// Compile the production `ApplierApply.swift` + `FoldHost.swift` mount/reversal probe and its
@@ -77,9 +81,21 @@ pub fn compile_applier_probe(
     let mut seeds = Vec::new();
     for (name, old, new, expected) in [
         (
+            "skip_width_reader",
+            "resizedReaders[n.node] = readingPosition(n.node, resizing: true)",
+            "",
+            "width 867.0 showed row",
+        ),
+        (
+            "skip_height_change",
+            "|| old?.height != n.height",
+            "|| false && old?.height != n.height",
+            "a scroll to the top was undone at 600.0 + 0.0",
+        ),
+        (
             "skip_reader_capture",
-            "whole ? [] : revision.scroll_extents.compactMap(readingPosition)",
-            "[ReadingPosition]()",
+            "resizedReaders[extent.node] == nil ? readingPosition(extent) : nil",
+            "nil as ReadingPosition?",
             "reply growth moved the next row",
         ),
         (
@@ -241,8 +257,73 @@ pub fn compile_applier_probe(
             fs::write(&seed_path, applier_src.replacen(old, new, 1)).unwrap();
             compile(&seed_path, &mount_path, &probe_path, &out);
         }
-        seeds.push((out, expected, true));
+        // These fail before the probe needs the hinge.
+        let any_ios = matches!(name, "skip_width_reader" | "skip_height_change");
+        seeds.push((out, expected, !any_ios));
     }
+    let links = fs::read_to_string(&links_path).unwrap();
+    for (name, old, new, expected) in [
+        (
+            "keep_scrolled_reader",
+            "revealing || old.scrolledAway ||",
+            "revealing ||",
+            "a scroll to the top was undone at 480.0 + 0.0",
+        ),
+        (
+            "keep_reader_before_growth",
+            "    if let saved { return saved }",
+            "    if resizing, let saved { return saved }",
+            "a scroll to the top was undone at 480.0 + 200.0",
+        ),
+        (
+            "keep_revealed_reader",
+            "if let old = saved, revealing ||",
+            "if let old = saved, !revealing,",
+            "a width change undid an animated scroll",
+        ),
+        (
+            "keep_replaced_reader",
+            " || !old.holdsRow(in: self)",
+            "",
+            "width 382.0 showed row 71",
+        ),
+        (
+            "lose_shorter_row",
+            "resizing ? max(row.top, pixel - box.height) : row.top",
+            "row.top",
+            "a shorter row left the top edge",
+        ),
+        (
+            "keep_panned_reader",
+            "scroll.panGestureRecognizer.addTarget(self, action: #selector(cancel))",
+            "",
+            "a pan kept the old row",
+        ),
+        (
+            "keep_reader",
+            "DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.cancel() }",
+            "",
+            "the reading position outlived the fold",
+        ),
+        (
+            "forget_first_reader",
+            "    if let saved { return saved }",
+            "",
+            "the longer row lost its reading point",
+        ),
+    ] {
+        assert_eq!(
+            links.matches(old).count(),
+            1,
+            "missing reader anchor {old:?}"
+        );
+        fs::write(&links_path, links.replacen(old, new, 1)).unwrap();
+        let out = tmp.join(name);
+        compile(&applier_path, &mount_path, &probe_path, &out);
+        // UIKit names a scroll animation since iOS 17.4.
+        seeds.push((out, expected, name == "keep_revealed_reader"));
+    }
+    fs::write(&links_path, links).unwrap();
     // Also verify omitting the reversal apply or disabling its animation fails FoldApplierProbe.
     let probe_src = fs::read_to_string(&probe_path).unwrap();
     for (name, old, new, expected) in [
