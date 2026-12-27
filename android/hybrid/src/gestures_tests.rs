@@ -1008,6 +1008,29 @@ fn none_during_a_hold_leaves_the_finger_and_releases_at_once() {
 }
 
 #[test]
+fn a_running_release_ends_for_none_and_for_disabled_system_animations() {
+    let end: [fn(&mut HybridGestureSession); 2] =
+        [|s| clock(s, [NONE; 3], 0.1), |s| s.set_still(true)];
+    for end in end {
+        let mut s = photo();
+        clock(&mut s, [LINEAR; 3], 0.);
+        for (phase, x, now) in [(0, 20., 0.), (1, 40., 0.02), (1, 70., 0.04), (3, 70., 0.05)] {
+            s.step_pointer(7, phase, x, 55., now, 100., 100., &[8]);
+        }
+        let (pose, active) = s.sample_transform(8, 0.1);
+        assert!(active && pose[0] > 0., "{pose:?}");
+        end(&mut s);
+        let (pose, active) = s.sample_transform(8, 0.1);
+        assert_eq!((pose[0], active), (0., false));
+        // The next value of the app starts from there.
+        clock(&mut s, [LINEAR; 3], 0.2);
+        s.set_still(false);
+        assert!(s.observe_style(8, 0, 80., 0., 0.2));
+        assert!((s.sample_transform(8, 0.3).0[0] - 20.).abs() < 1e-5);
+    }
+}
+
+#[test]
 fn keyframes_that_follow_a_drag_leave_the_timing_of_its_source() {
     let mut s = photo();
     clock(&mut s, [LINEAR; 3], 0.);

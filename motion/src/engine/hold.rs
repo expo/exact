@@ -403,8 +403,9 @@ impl Engine {
     }
 
     /// Like [`Engine::end_hold`], using `fallback_spring` when no transition of
-    /// the node covers `token.property` (LLP 1215.001 D2). One without a
-    /// duration releases at once.
+    /// the node covers `token.property` (LLP 1215.001 D2). One that covers it
+    /// without a duration releases at once. `none` and a sole `all 0s` cover
+    /// nothing here.
     /// Honors session-scoped stillness (`is_still()`).
     pub fn end_hold_with_fallback(
         &mut self,

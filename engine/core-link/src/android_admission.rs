@@ -259,6 +259,18 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         .filter_map(|id| drag(p, NodesId(id), true))
         .flat_map(|(target, _)| p.node(target).bindings.iter())
         .collect();
+    // That engine does not know the percentages of a translation.
+    let percents: BTreeSet<_> = p
+        .nodes
+        .iter()
+        .filter(|node| {
+            node.bindings.iter().any(|id| {
+                (gestured.contains(&id) || photos.contains(&id))
+                    && crate::style::moves_by_percent(p, id.0 as usize, &p.binding(id))
+            })
+        })
+        .flat_map(|node| node.bindings.iter())
+        .collect();
     // The engine reserves translation for the offset from the centre to the scale pivot.
     let pivots: BTreeSet<_> = p
         .nodes
@@ -284,7 +296,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
             let plays = |property| {
                 carries(p, &b)
                     && match property {
-                        Property::Translate => !pivots.contains(&id),
+                        Property::Translate => !pivots.contains(&id) && !percents.contains(&id),
                         Property::Rotate => !photos.contains(&id),
                         _ => !gestured.contains(&id) && !photos.contains(&id),
                     }
@@ -314,7 +326,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 (
                     format!("host.android.transition.{name}"),
                     format!("Android cannot animate `{name}` with this `transition`."),
-                    format!("Remove `{name}` from the `transition`. Android animates `opacity`, `rotate`, `scale` and `translate` with a keyword, `cubic-bezier()` or `-exact-spring()` easing, except `opacity` on a box with a `gesture`, `opacity` and `rotate` on a photo that `transformDragFor` moves, and `translate` beside `transform-origin`."),
+                    format!("Remove `{name}` from the `transition`. Android animates `opacity`, `rotate`, `scale` and `translate` with a keyword, `cubic-bezier()` or `-exact-spring()` easing, except `opacity` on a box with a `gesture`, `opacity` and `rotate` on a photo that `transformDragFor` moves, and `translate` beside `transform-origin`. On such a box or photo, write the lengths of `translate` in px, not as a percentage."),
                 )
             }
             Gap::OpenAnimation => (
