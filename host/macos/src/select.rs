@@ -232,8 +232,10 @@ selection_flags! {
         scroll_metrics: true from exact_core_plan::uses_scroll_metrics(plan),
         swipe_toggles: true from presentation::has_swipe_toggles(plan),
         text_language: true from exact_core_plan::text_language(plan),
+        apple_backdrop: true from exact_core_plan::backdrops::has_backdrops(plan),
         popover_side: true from selection::mac_popover_side(plan),
         text_popover: true from selection::text_popover(plan),
+        modal_panels: true from selection::modal_panels(plan),
         popover_anchor: true from selection::mac_popover_anchor(plan),
         background_layers: true from exact_core_link::plan_uses_background_layers(plan),
         mac_split_resize: false,
@@ -546,7 +548,9 @@ selection_flags! {
         pointer: true [input],
         reorder: false,
         lifts_selection: false from exact_core_plan::lists::lifts_selections(plan),
-        swipes: false => "macosHasSwipes" from handles(plan, &[Swipeleft, Swiperight]),
+        swipes: false => "macosHasSwipes" from handles(plan, &[Swipeleft, Swiperight])
+            || exact_core_plan::native_tables::listeners(plan, Panrelease)
+                .any(|(_, node)| presentation::may_recognize_pan(plan, &node)),
         wheel: true from handles(plan, &[Wheel]),
         swipe_cues: false derived(base.swipes && presentation::trackpad_swipe_cues(plan)),
         history_swipe: true from handles(plan, &[Historyswipe]),
@@ -847,6 +851,8 @@ pub(crate) fn select_with_modules(
     // controls need the toolbar.
     s.header_subtitle &= s.native_hints;
     s.archive_plan.title_segments &= s.native_hints;
+    // The row, its reader and the drawing file need the dialog host and the native tables.
+    s.archive_plan.apple_backdrop &= s.dialogs && s.native_hints;
     if s.native_hints && !s.nav_chrome {
         let controls = selection::headers::controls(plan);
         s.nav_chrome = controls.action || controls.search || controls.segments;
@@ -861,13 +867,13 @@ pub(crate) fn select_with_modules(
         None if s.transport => "transport",
         None => "session",
     };
-    // The canonical renderer reads one catalogue at least, so that apps can share its archive.
+    // The canonical renderer reads the rows of vectors and of native looks in every app.
     let catalogue = scene_catalogue(
         s.vectors || s.canonical,
         s.scene_admission,
         s.native_hints || s.canonical,
         s.typography,
-        images || s.canonical,
+        images,
     );
 
     s.route_dividers.extend(
@@ -897,7 +903,8 @@ pub(crate) fn select_with_modules(
             part: s.video_part,
             picture: s.video_picture,
             video_reports: s.video_reports,
-            video_ticks: s.video_reports && handles(plan, &[EventKind::Timeupdate]),
+            video_seeked: exact_apple_stamp::classify::video_handles(plan, EventKind::Seeked),
+            video_ticks: exact_apple_stamp::classify::video_handles(plan, EventKind::Timeupdate),
             ..Default::default()
         },
         ..s.archive_plan

@@ -341,6 +341,23 @@ struct ReusedNumbers {
     by_number: NumberIndex<SlotId>,
 }
 
+#[derive(Default, Clone, Debug, PartialEq)]
+struct ScrollOffsets {
+    /// The document offset and the offset last reported to a listener.
+    along: BTreeMap<SlotId, (f64, f64)>,
+    /// How far a test's drags moved each scroller along its other axis.
+    #[cfg(not(exact_core_product))]
+    across: BTreeMap<SlotId, f64>,
+}
+impl ScrollOffsets {
+    fn ids(&self) -> impl Iterator<Item = SlotId> + '_ {
+        let ids = self.along.keys();
+        #[cfg(not(exact_core_product))]
+        let ids = ids.chain(self.across.keys());
+        ids.copied()
+    }
+}
+
 /// Host numbers outlive an individual callback. Each mount takes its number from the slot
 /// allocator at mount time so lookups and publication order never alter replay identity. A
 /// publication records numbers on a staged copy and installs them only once the host
@@ -348,8 +365,7 @@ struct ReusedNumbers {
 #[derive(Default, Clone, Debug, PartialEq)]
 pub struct NodeNumbers {
     reused: Option<Arc<ReusedNumbers>>,
-    /// The document offset and the offset last reported to a listener.
-    scroll_offsets: Option<Arc<BTreeMap<SlotId, (f64, f64)>>>,
+    scroll_offsets: Option<Arc<ScrollOffsets>>,
 }
 impl NodeNumbers {
     fn rebound(&self, slot: u32) -> Option<(SlotId, u32)> {
@@ -364,21 +380,50 @@ impl NodeNumbers {
     pub fn scroll_offsets(&self, id: SlotId) -> (f64, f64) {
         self.scroll_offsets
             .as_ref()
-            .and_then(|m| m.get(&id))
+            .and_then(|m| m.along.get(&id))
             .copied()
             .unwrap_or_default()
     }
     pub fn remember_offset(&mut self, id: SlotId, offset: f64) {
         self.remember_offsets(id, offset, offset);
     }
+    /// The offset along the axis that `scroll_offset` leaves out.
+    #[cfg(not(exact_core_product))]
+    pub fn crossed(&self, id: SlotId) -> f64 {
+        let offsets = self.scroll_offsets.as_ref();
+        offsets
+            .and_then(|m| m.across.get(&id))
+            .copied()
+            .unwrap_or_default()
+    }
+    #[cfg(not(exact_core_product))]
+    pub fn cross(&mut self, id: SlotId, offset: f64) {
+        let offsets = Arc::make_mut(self.scroll_offsets.get_or_insert_default());
+        offsets.across.insert(id, offset);
+    }
+    /// Whether this scroller has an offset along either axis.
+    #[cfg(not(exact_core_product))]
+    pub fn moved(&self, id: SlotId) -> bool {
+        self.scroll_offset(id) != 0. || self.crossed(id) != 0.
+    }
+    /// The scrollers with an offset along either axis.
+    #[cfg(not(exact_core_product))]
+    pub fn scrolled(&self) -> alloc::collections::BTreeSet<SlotId> {
+        self.scroll_offsets.iter().flat_map(|m| m.ids()).collect()
+    }
     /// Geometry commits before an edge action and survives its refusal.
     pub fn remember_offsets(&mut self, id: SlotId, offset: f64, reported: f64) {
         if offset != 0. || reported != 0. {
             Arc::make_mut(self.scroll_offsets.get_or_insert_default())
+                .along
                 .insert(id, (offset, reported));
-        } else if let Some(offsets) = self.scroll_offsets.as_mut().filter(|m| m.contains_key(&id)) {
-            Arc::make_mut(offsets).remove(&id);
-            if offsets.is_empty() {
+        } else if let Some(offsets) = self
+            .scroll_offsets
+            .as_mut()
+            .filter(|m| m.along.contains_key(&id))
+        {
+            Arc::make_mut(offsets).along.remove(&id);
+            if offsets.ids().next().is_none() {
                 self.scroll_offsets = None;
             }
         }
@@ -582,11 +627,13 @@ impl NodeNumbers {
         if let Some(offsets) = self
             .scroll_offsets
             .as_mut()
-            .filter(|m| m.keys().any(|&id| !live(id)))
+            .filter(|m| m.ids().any(|id| !live(id)))
         {
             let map = Arc::make_mut(offsets);
-            map.retain(|&id, _| live(id));
-            if map.is_empty() {
+            map.along.retain(|&id, _| live(id));
+            #[cfg(not(exact_core_product))]
+            map.across.retain(|&id, _| live(id));
+            if map.ids().next().is_none() {
                 self.scroll_offsets = None;
             }
         }

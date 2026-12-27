@@ -1142,7 +1142,8 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let after_history = defers_until_stamp(plan, options.data_module);
     let timed = after_history && !plan.timers.is_empty();
     let source = select_template(&source, "timed-commit", timed);
-    let native = ops.shorten || plan.facts.development;
+    // `navigate(url)` of an embedded app can return to a page below without any action.
+    let native = ops.shorten || plan.facts.development || one_document(plan);
     let source = select_template(&source, "retry-receipt", native && after_history);
     let source = select_template(&source, "retry-stamp", after_history);
     let source = select_template(&source, "field-blur", !blur.is_empty());
@@ -1161,7 +1162,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "platform-gates", sources::platforms(plan));
     let source = select_template(&source, "page-gates", !plan.resource_pages.is_empty());
     let source = select_template(&source, "input-gates", sources::tracks_inputs(plan));
-    let source = select_template(&source, "world-gates", plan.facts.worlds.enabled());
+    let source = select_template(&source, "world-gates", plan.facts.worlds.reads_records());
     let source = select_template(&source, "route-gates", !plan.resources.is_empty());
     let bare = crate::tx_opt::no_resources(plan, plan.facts.development);
     let source = select_template(&source, "route-delivery", !options.deferred_local && !bare);

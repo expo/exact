@@ -66,15 +66,15 @@ component App:
         contract::compile_path_mapped_with_omissions_and_warnings(&path, false, &mut Vec::new())
     };
     assert_eq!(publish().unwrap().0.fetches.len(), 1);
-    for target in ["ios", "macos", "linux", "windows"] {
+    for target in ["ios", "macos", "android", "linux", "windows"] {
         assert!(run(target).status.success(), "{target}");
     }
     std::fs::remove_file(app.0.join("out.plan")).unwrap();
-    let errors = diagnostics(&run("android"), 1);
+    let errors = diagnostics(&run("tvos"), 1);
     assert_eq!(errors[0]["id"], "source-line", "{errors:?}");
     assert_eq!(errors[0]["line"], 4);
     let message = errors[0]["message"].as_str().unwrap();
-    assert!(message.contains("an iOS, macOS, Linux or Windows build"));
+    assert!(message.contains("an iOS, macOS, Android, Linux or Windows build"));
     assert!(!app.0.join("out.plan").exists());
     // A browser cannot set a request header.
     let header = |line: &str| {
@@ -82,7 +82,7 @@ component App:
         app.write("app.contract", &source.replace("/updates\"\n", &line));
     };
     header(r#""Authorization" "Bearer key""#);
-    for target in ["ios", "macos", "linux", "windows"] {
+    for target in ["ios", "macos", "android", "linux", "windows"] {
         assert!(run(target).status.success(), "{target}");
     }
     let refused = publish().err().unwrap();
@@ -1034,7 +1034,7 @@ component App:
 }
 
 #[test]
-fn a_map_takes_points_from_a_file_on_android_and_the_web() {
+fn a_map_takes_points_from_a_file() {
     use exact_module_schema::local::maps::Level;
     let app = App::new("map-points");
     app.write("app.json", r#"{"app":{"id":"example.shops","name":"Shops"},"packages":["@exact/maps"],"config":{"@exact/maps":{"styleUrl":"/style.json"}}}"#);
@@ -1075,11 +1075,7 @@ component App:
         assert_eq!(check(source, target), Ok(Level::Points), "{target}");
     }
     for target in ["ios", "macos"] {
-        let refused = check(source, target).unwrap_err();
-        assert!(
-            refused.contains("`map-points` needs Android or the web"),
-            "{target}: {refused}"
-        );
+        assert_eq!(check(source, target), Ok(Level::Points), "{target}");
         let without: Vec<_> = source
             .lines()
             .filter(|l| !l.contains("map-points"))

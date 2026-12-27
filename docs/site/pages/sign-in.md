@@ -429,8 +429,8 @@ open the first account's files. Signing out retains the files for the next
 login to that account. Delete them before sign-out if required.
 
 The standalone iOS account host supports SVG, alerts, dialogs, gestures,
-drag handles, reorder lists and `share`. For `copyText`, declare
-`@exact/clipboard` in `packages` and `clipboard.write` in `grants`.
+drag handles, reorder lists and `share`. For `copyText`, add
+`clipboard.write` to `grants` in `app.json`.
 With `share_target`, the iOS share sheet can [post a share with the
 login's token](../../@main/contract/reference/APP-JSON.md#posting-the-text-from-the-sheet).
 For a sign-out confirmation, call `showModal("confirm")` from the first
@@ -455,6 +455,32 @@ access token after UserInfo. It cannot fill secret headers, open account
 collections or restore a login after activity recreation. Use
 `exactSignOut()` to clear the local identity. The browser may still
 have a provider session.
+
+A [declared stream](../../@main/web/DATA.md#follow-a-declared-stream) can follow
+the signed-in account. Pass `account.subject` to its source and start its gate
+with the state of the account. Read both from one `exactAccount()` that has no
+`when`:
+
+```contract
+type Account = { subject: string, state: string }
+source messages(reader: string) -> string:
+  url "https://api.example.com/readers/{reader}/messages"
+
+component App:
+  resource account = exactAccount() as shape Account
+  resource message = messages(account.subject) when account.state == "signed-in" as shape string else empty()
+  state log = ""
+  action record:
+    log = log + message
+  view:
+    text log
+```
+
+The connection opens after sign-in. Signing out closes it, and another account
+opens its own. A record that arrives late from the first account is dropped.
+Your app's own state stays, so clear a log like this one when the subject changes.
+The request carries no token, so the server cannot tell who sent it. Stream
+only what anyone with the address may read.
 
 ## Try sign-in on macOS
 

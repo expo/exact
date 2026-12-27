@@ -73,6 +73,10 @@ fn closed_input(event: exact_engine_api::Event) {
         Event::Reveal { node } => {
             let _ = node;
         }
+        #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+        Event::Pan { node, by } => {
+            let _ = (node, by);
+        }
         Event::KeyboardHeight { points } => {
             let _ = points;
         }

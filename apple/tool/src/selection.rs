@@ -1218,6 +1218,15 @@ pub use exact_core_plan::line_room;
 
 pub use exact_core_plan::needs_dialogs as alerts;
 
+pub fn modal_panels(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| {
+        has_prop(plan, &node, PropId::Popover)
+            && node_props(plan, &node).any(|b| {
+                b.id == PropId::SemanticTag as u16 && names_role(plan, b.expr, &["dialog"])
+            })
+    })
+}
+
 pub fn dialog_sheet(plan: &Plan) -> bool {
     plan.nodes.iter().any(|node| {
         let props = || node_props(plan, &node);
@@ -1325,6 +1334,19 @@ pub use bars::{
     search_controls, tab_contexts, tab_drops, tab_fade, tab_menus, uikit_search,
 };
 use bars::{is_header, projects_bar};
+
+pub(crate) fn unlinked_file_drops(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    file_drops(plan).then_some((
+        "dropAccept",
+        "Use dropAccept=\"x-exact/file\" in a standalone UIKit app without Canvas or an origin collection, or remove the file target.",
+    ))
+}
+
+pub fn file_drops(plan: &Plan) -> bool {
+    plan.bindings.iter().any(|binding| {
+        binding.is_prop(PropId::DropAccept) && binding.direct_text(plan) == Some("x-exact/file")
+    })
+}
 
 pub fn local_drops(plan: &Plan) -> bool {
     use EventKind::{Dragenter, Dragleave, Dragover};

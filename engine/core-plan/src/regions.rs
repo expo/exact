@@ -253,12 +253,13 @@ fn option_group(p: &Plan, n: &exact_plan::NodesRow) -> bool {
         && crate::sites::literal_text(p, n, crate::vocab::PropId::SemanticTag) == Some("optgroup")
 }
 
-pub(super) fn check_options(
-    p: &Plan,
+pub(super) fn check_options<const SELECT: u32>(
+    mounts: &crate::Mounts<'_, SELECT>,
     host: AdmissionHost,
     admission: &mut crate::Admission,
     site: &mut dyn FnMut(crate::AdmissionSite, &str),
 ) {
+    let p = mounts.plan;
     let mut refuse = |id, key| {
         site(crate::AdmissionSite::Node(id), key);
         admission.count_str(key, 1, false);
@@ -281,8 +282,7 @@ pub(super) fn check_options(
     }
     // The outer interval can sit above the select. Check every attachment,
     // including inactive arms and fills shared between component calls.
-    let mut index = crate::ComponentCache::default();
-    crate::Mounts::<{ u32::MAX }>::new(p, &mut index).visit_child_sites(|child, parent, _| {
+    mounts.visit_children(|child, parent, _| {
         if selects.contains(&parent) {
             let n = p.node(child);
             if !option(p, &n) && !option_group(p, &n) {

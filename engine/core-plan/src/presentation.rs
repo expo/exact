@@ -1062,6 +1062,21 @@ pub fn uses_paragraph_links(plan: &Plan, host: AdmissionHost) -> bool {
     })
 }
 
+/// Whether the dataset of `node` can hold `key`. Code that cannot be read may hold any key of
+/// the string pool.
+pub(crate) fn may_have_dataset_key(plan: &Plan, node: &NodesRow, key: &str) -> bool {
+    match dataset_key::<true>(plan, node, key, None) {
+        Some(found) => found != DatasetKey::Absent,
+        None => plan.strings.iter().any(|s| s == key),
+    }
+}
+
+/// Whether `key` always holds the literal `value` in the dataset of `node`.
+#[cfg(not(exact_core_no_std))]
+pub(crate) fn is_dataset_value(plan: &Plan, node: &NodesRow, key: &str, value: &str) -> bool {
+    dataset_key::<true>(plan, node, key, Some(value)) == Some(DatasetKey::Present)
+}
+
 fn dataset_key<const PRESENCE: bool>(
     plan: &Plan,
     node: &NodesRow,
@@ -1126,12 +1141,6 @@ pub fn percent_knees(plan: &Plan) -> bool {
             })
         })
     })
-}
-
-/// Whether a clause of a checked gesture is a swipe.
-pub fn swipes(spec: &str) -> bool {
-    spec.split(';')
-        .any(|clause| clause.trim_start().starts_with("swipe"))
 }
 
 pub fn markdown_links(dataset: &str) -> bool {

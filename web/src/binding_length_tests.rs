@@ -1096,3 +1096,50 @@ component App:
         }
     }
 }
+
+#[test]
+fn a_length_writer_is_read_from_the_file_that_the_web_selects() {
+    let source = r#"use stop from "./stop.contract" by platform
+component App:
+  state inset = 5
+  state wide = false
+  action flip:
+    let next = !wide
+    wide = next
+    inset = stop(next)
+  view:
+    column padding-top=inset:
+      button "Flip" press=flip
+"#;
+    let named = "fn stop(wide: bool) -> number = wide ? 20 : 30\n";
+    let own =
+        "fn twice(n: number) -> number = n * 2\n\nfn stop(wide: bool) -> number = wide ? 21 : 31\n";
+    let open = "fn stop(wide: bool) -> number = wide ? 21 : 31 * 2\n";
+    let publish = |named: &str, own: &str| {
+        let (temp, request) = fixture(source);
+        std::fs::write(request.app.join("stop.contract"), named).unwrap();
+        std::fs::write(request.app.join("stop.web.contract"), own).unwrap();
+        (temp, request)
+    };
+    for named in [named, open] {
+        let (_temp, request) = publish(named, own);
+        let site = crate::prepare(&request).unwrap_or_else(|e| panic!("{e:?}"));
+        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        for (stop, shown) in [(5, true), (21, true), (31, true), (20, false), (30, false)] {
+            assert_eq!(html.contains(&format!("{stop}px")), shown, "{stop}: {html}");
+        }
+    }
+    let (_temp, request) = publish(named, open);
+    refused(
+        &request,
+        "make both arms of the writer's conditional function constant numbers",
+    );
+    let (_temp, request) = publish(named, "fn other(n: number) -> number = n\n");
+    let result = crate::build(&request);
+    let absent = "`stop.web.contract` declares no fn `stop`";
+    assert!(
+        result.exit_code != 0 && result.findings.iter().any(|d| d.message.contains(absent)),
+        "{:?}",
+        result.findings
+    );
+}

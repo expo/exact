@@ -985,8 +985,14 @@ can dispatch its toolbar actions. Route cancellation through Back. A
 nested dialog belongs to its presenting window. In background mode,
 position its overlay in the same content view. Wait for its native
 dismissal before closing or replacing the presenter, even if the same
-revision removed both from the scene. On return, restore the
-previous responder only if its window is exposed and still owns it.
+revision removed both from the scene. When an action dismisses a sheet
+and requests focus on a mounted view in the presenting page, wait for
+dismissal before applying focus and any range for that view. The range
+can precede or follow the focus command. A later `selectText` supersedes
+earlier ranges. Check the target's generation and eligibility again.
+If the responder changes after the request, keep that choice. Without a
+valid request, restore the previous responder if its window is exposed
+and still owns it.
 
 When a live inspector changes windows, keep its text view with the
 page. For a single-line field, end the edit in the source window before
@@ -996,8 +1002,10 @@ selection (LLP 1263.001 D1). An ordinary sheet keeps its return target.
 A sheet has its own responder chain. Let the focused control handle
 the key first. Pass remaining keys from the foreground sheet to the
 session's key dispatcher. Ignore keys from a covered or closing sheet.
-A focused editor can handle Escape to blur. An unhandled Escape
-cancels the topmost dialog or, if none is open, invokes Back.
+In a textarea, an enabled app menu command for Shift-Command-V takes
+precedence over plain paste. A focused editor can handle Escape to blur.
+An unhandled Escape cancels the topmost dialog or, if none is open,
+invokes Back.
 
 Keep a sheet's Tab cycle inside its pane. Use the same rank and
 reading order rules as the document. When the sheet window holds
@@ -1036,6 +1044,11 @@ the full-screen page from a native dialog. Restore focus when
 dismissal finishes even when no further scene arrives. Exercise the same
 return without any sheet routes in `mail::fullscreen_dialog_on_main`.
 A queued dismissal callback must leave focus alone after retirement.
+
+An AppKit sheet keeps the system’s dimming. Only the panel preview draws
+`::backdrop` over the document. It follows the open dialog’s appearance and
+places the popover material under its tint for a positive blur, unless
+Reduce Transparency is on. See `mail::dialog::dialog_backdrop`.
 
 An AppKit dialog sheet uses the first height in `navigationDetent`.
 Limit it to the smaller of the presenting view’s height and the window’s
@@ -1406,7 +1419,7 @@ label its own hit target and accessibility action. Plain labels remain
 passive. The engine check `pressable_text_keeps_its_action_when_the_label_changes`
 activates the same text twice and checks the label beside it.
 
-A primary mouse press captures the nearest enabled listener under the pointer. A nested button owns its press. Keep the original view, node and generation through layout changes. Measure offsets from the target and client coordinates from the viewport, both from the top left in points. Safe-area padding stays in both coordinate spaces. Schedule motion on that viewport's display. Ignore releases and key loss from other windows. Discard capture when a publication hides, replaces or makes the owner inert, even if it becomes visible again before release. Cancel on presentation or dismissal of the top dialog too. Both can occur between publications. Keep the contact cancellable through the last movement, pan release and pointer up. Stop the sequence if a callback transfers input. Keep the captured cursor while dragging. From the start of release, let the view under the pointer choose the cursor, including during a synchronous update from the release handler. A literal `cursor="col-resize"` on a clear divider uses the horizontal resize cursor.
+A primary mouse press reaches enabled listeners from the hit box out through its ancestors. A link in a swipe card can start a swipe. Outside a card, keep observing the click until the link starts a native drag. A button loses its pressed appearance when the mouse leaves it and regains it on return if no drag took the press. Keep the enabled button that owns the press separate from the drag target. Send the release to each release listener on the original hit path, even outside its bounds or on loss of key status. Until a drag takes the pointer, also send the release to listeners under the mouse. Deliver once to a listener on both paths. Keep the original view, node and generation through layout changes. Measure offsets from the target and client coordinates from the viewport, both from the top left in points. Safe-area padding stays in both coordinate spaces. Schedule motion on that viewport's display. Ignore releases and key loss from other windows. Discard capture when a publication hides, replaces or makes the owner inert, even if it becomes visible again before release. Cancel on presentation or dismissal of the top dialog too. Both can occur between publications. Keep the contact cancellable through the last movement, pan release and pointer up. Stop the sequence if a callback transfers input. Keep the captured cursor while dragging. From the start of release, let the view under the pointer choose the cursor, including during a synchronous update from the release handler. A literal `cursor="col-resize"` on a clear divider uses the horizontal resize cursor.
 
 Use the paragraph’s line positions for inline links. Each visible fragment
 belongs to its link control even when that control has no frame of its own.
@@ -1438,7 +1451,9 @@ text, Tab in both directions, activation by mouse, Return and accessibility,
 the Tab order as a link emerges from behind an ellipsis, and the link’s
 frame, tooltip and reading order before and after a text edit.
 
-Deliver the latest motion at the next display callback, or on the next main queue turn for a hidden window. Flush any remaining motion before release. Losing key status ends a live drag once. Removal or reuse of the view invalidates capture. Deliver release to a live capture even if a toolbar has covered the point. A button press also requires that the button still owns the hit inside its hit bounds and that the pointer moved at most four points from the start. Apply the same hit check to a drag at its original mouse-down point and to spring loading at the current point (LLP 1263.003 D1 and D2).
+Deliver the latest motion at the next display callback, or on the next main queue turn for a hidden window. Flush any remaining motion before release. Losing key status ends a live drag once. Removal or reuse of the view invalidates capture. Deliver release to a live capture even if a toolbar has covered the point. A button press also requires that the button still owns the hit inside its hit bounds and that no drag took the press. A pair of down and up listeners leaves the press intact even after five points of movement. A listener with both handlers and a move handler takes the drag beyond four points. Apply the same hit check to a drag at its original mouse-down point and to spring loading at the current point (LLP 1263.003 D1 and D2).
+
+Use only mouse samples to choose the gesture and measure pan travel and velocity. A pan starts at the sample that crosses its threshold. For a winning swipe, count the horizontal travel beyond the threshold even if the first event crosses the whole card.
 
 A layout `pan` selects this same path even when it is the only handler. At the first drag beyond four points, reserve horizontal movement for `pan-x` and vertical movement for `pan-y`. Start a pan only when the other axis dominates, or on either axis for automatic policy and `none`. Keep that decision until release or until the condition on `pan` turns it off (LLP 1215.003 D1). A new pan needs a new mouse down.
 

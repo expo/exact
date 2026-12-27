@@ -37,3 +37,9 @@ test "Asking for support shows no sheet":
   answer call "isSupported" with true
   tap "look"
   expect text "available" == "yes"
+
+test "An unreported provider stays unknown":
+  answer call "getClientCapabilities" with { "deviceSecure": true, "preparationError": null, "providerConfigured": null, "userVerifyingPlatformAuthenticator": null }
+  clock settle
+  tap "inspect"
+  expect text "provider" == "unknown"

@@ -186,6 +186,13 @@ internal class NativeBinding(
     var tag: String = ""
     var lastPropsJson: String = ""
     var instance: ExactNativeInstance? = null
+        set(value) {
+            field = value
+            colours = null
+        }
+
+    /** What the instance was last told. */
+    var colours: NativeColours? = null
     var mountedView: View? = null
     var nonce: Long = 0L
     var shown: NativeViewProjection? = null
@@ -425,5 +432,19 @@ internal fun NativeViewHostSlot.observeNativeUpdates(
     shared.onIntrinsicSize = { rev, node, gen, width, height, baseline ->
         val size = NativeSize(node, gen, width, height, baseline)
         measure { handle -> shared.sizes.send(handle, rev, size) }
+    }
+}
+
+/**
+ * Assign strictly increasing negative z-order behind the canvas (z == 0f) in the scene's one paint
+ * order of videos and native views. Overlapping underlays then stack consistently without a surface
+ * being detached or lifted above the canvas or a field. Window overlays keep the same order above all.
+ */
+internal fun Map<Int, Float>.stack(visibleIds: List<Int>, bindings: Map<Int, NativeBinding>) {
+    for (id in visibleIds) {
+        val binding = bindings[id] ?: continue
+        val underlayZ = this[id] ?: continue
+        val targetZ = if (binding.isOverlay) underlayZ + size + 1f else underlayZ
+        if (binding.viewport.z != targetZ) binding.viewport.z = targetZ
     }
 }

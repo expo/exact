@@ -622,13 +622,13 @@ fn change_only_switch_press_does_not_toggle_back_under_exact_native() {
         ),
         Verdict::Queued
     );
-    assert_eq!(engine.run(), Verdict::CommitRefused);
+    assert_eq!(engine.run(), Verdict::Dropped);
     assert_eq!(engine.state(&["shared".into()]).unwrap(), ["true"]);
     assert_eq!(engine.detail(turn).unwrap().handler, None);
 
     let direct_turn = engine.next_turn_index();
     assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
-    assert_eq!(engine.run(), Verdict::CommitRefused);
+    assert_eq!(engine.run(), Verdict::Dropped);
     assert_eq!(engine.state(&["shared".into()]).unwrap(), ["true"]);
     assert_eq!(engine.detail(direct_turn).unwrap().handler, None);
 }

@@ -189,7 +189,7 @@ async function fresh(carried=0){
   const held=!!process.env.EXACT_SESSION_HOLD_PRESENTATION;
   await call('Page.addScriptToEvaluateOnNewDocument',{source:`(${coldDocument})(${held},${authored},`+
     `${JSON.stringify('http://127.0.0.1:'+server.address().port)},${JSON.stringify(NO_APP)},${JSON.stringify(NO_SURFACE)})`+
-    (authored?`;(${(await import('./requests.mjs')).holdRequests})()`:'')});
+    (authored?`;(${(await import('./work.mjs')).watchWork})();(${(await import('./requests.mjs')).holdRequests})()`:'')});
   clockScript=undefined;
   if(!authored)await carryClock(carried);
   booted=false;documentId=undefined;at={applied:0,presented:0};gesture=undefined;
@@ -201,19 +201,29 @@ function initialize({epoch=0,zone='UTC',stored,calls:waits=[],accounts=[],local=
   Object.assign(exactRequests,{accounts,calls:waits,local});
   const {setTimeout:later,clearTimeout:cancel}=self,tasks=new Map(),calls=new Map();
   // The browser's own timers count up from 1.
-  let time=0,serial=2**40;
-  function set(task,delay,at=time+Math.max(0,delay)){tasks.set(++serial,{task,at});return serial;}
-  self.exactClock={timeZone:zone,now:()=>time,set,clear(id){tasks.delete(id);}};
+  let time=0,serial=2**40,started=0;
+  // `own` marks a timer that the app's code set itself.
+  function set(task,delay,at=time+Math.max(0,delay),own){tasks.set(++serial,{task,at,own});return serial;}
+  self.exactClock={timeZone:zone,now:()=>time,set:(task,delay,at)=>set(task,delay,at),clear(id){tasks.delete(id);}};
   // Work that waits for time waits for the test. Work without a delay follows its turn.
-  self.setTimeout=(task,delay,...args)=>delay>0?set(()=>task(...args),delay):later(task,delay,...args);
-  self.clearTimeout=id=>{if(!tasks.delete(id))cancel(id);};
-  function next(){
+  self.setTimeout=(task,delay,...args)=>delay>0?set(()=>task(...args),delay,undefined,true):later(task,delay,...args);
+  self.setInterval=(task,delay,...args)=>{
+    const every=Math.max(1,Number(delay)||0),id=set(run,every,undefined,true);
+    function run(){
+      tasks.set(id,{task:run,at:time+every,own:true});
+      task(...args);
+    }
+    return id;
+  };
+  self.clearTimeout=self.clearInterval=id=>{if(!tasks.delete(id))cancel(id);};
+  function next(own){
     let first;
-    for(const [id,task] of tasks)if(!first||task.at<first.at)first={id,...task};
+    for(const [id,task] of tasks)if((!own||task.own)&&(!first||task.at<first.at))first={id,...task};
     return first;
   }
   // Call a function of the app, and remember it until it ends.
   function run(name,call){
+    started++;
     const reply=call();
     if(reply instanceof Promise){
       const end=()=>calls.delete(reply);
@@ -225,16 +235,19 @@ function initialize({epoch=0,zone='UTC',stored,calls:waits=[],accounts=[],local=
   self.exactCase={
     run,
     busy:()=>calls.size>0,
-    // Wait for the app calls that can finish without another reply.
+    // Wait for the app calls that can finish without another reply or a move of the clock. Returns
+    // why a call can do neither. A `task` runs an action, so its timer does not let a call go on.
     async calls(){
-      const start=performance.now();
+      const start=performance.now(),resting=exactWork();
       while(calls.size&&!exactRequests.waiting()&&!exactRequests.open()){
-        if(performance.now()-start>10000){
-          const unanswered=exactRequests.unanswered().join(', ');
-          throw Error('`'+[...calls.values()][0]+'` did not finish in 10 seconds'+
-            (unanswered&&'. These requests have no reply: '+unanswered));
-        }
-        await new Promise(requestAnimationFrame);
+        const rest=await resting(),due=next(true);
+        if(rest&&due)return;
+        if(performance.now()-start<10000)continue;
+        const unanswered=exactRequests.unanswered().join(', ');
+        return '`'+[...calls.values()][0]+'` did not finish in 10 seconds. '+(
+          unanswered?'These requests have no reply: '+unanswered:
+          due?'The page stayed busy. Its next timer is at +'+Math.ceil(due.at-time)+' ms.':
+          'It waits for nothing that the test can see: no request without a reply, and no timer from `setTimeout` or `setInterval`.');
       }
     },
     read:()=>({now:time,next:next()?.at??null,fired:0,done:true}),
@@ -251,11 +264,12 @@ function initialize({epoch=0,zone='UTC',stored,calls:waits=[],accounts=[],local=
         fired++;
         time=Math.max(time,due.at);
         tasks.delete(due.id);
-        const {refusals}=__exactTest,before=refusals.length;
+        const {refusals}=__exactTest,before=refusals.length,begun=started;
         try{due.task();}catch(error){return report({refused:error.message});}
         await new Promise(resolve=>later(resolve));
         if(refusals.length>before)return report({refused:refusals[before]});
-        if(calls.size||exactRequests.waiting())return report({done:false});
+        // The app's own update leaves alone a call that waits.
+        if(exactRequests.waiting()||calls.size&&(due.own||started>begun))return report({done:false});
       }
     },
   };
@@ -406,7 +420,11 @@ function browserInput(host,verb,id,motion,testing){
     }
     for(const kind of ['pointerdown','mousedown','pointerup','mouseup','click','beforeinput','input']){
       addEventListener(kind,event=>{
-        if(!event.isTrusted)return;
+        // A styled editor cancels the browser's edit, makes it itself and sends one `input` before
+        // the browser's event ends. An event that has ended has no phase.
+        const own=kind==='input'&&receipt.beforeinput?.eventPhase&&event.target===node&&node._styled;
+        if(!event.isTrusted&&!own)return;
+        if(own)delete receipt.beforeinput;
         const blocked=obstruction(event.target);
         if(blocked){
           event.preventDefault();
@@ -415,7 +433,7 @@ function browserInput(host,verb,id,motion,testing){
           return;
         }
         if(kind==='click')receipt.origin=event.target.dataset.testid;
-        else receipt[kind]=true;
+        else receipt[kind]=event;
         if(kind==='input'){
           receipt.secure||=node.type==='password';
           receipt.delivered=node.value;
@@ -571,7 +589,7 @@ async function presented(documentId,op,value,check,textGeometry){
       const node=value&&host.node(value);
       if(!node)return {at,missing:true};
       if(node.type==='password')return {at,secure:node.value?'value present':'empty'};
-      if(node.matches('input,textarea'))return {at,texts:[node.value]};
+      if(node.matches('input,textarea')||node._styled)return {at,texts:[node.value]};
       const mounted=node.querySelector('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[data-exact-editor]');
       const field=mounted?(mounted.dataset.testid||mounted.id||mounted.localName):host.declaredFieldUnder(value);
       if(field)return {at,field};
@@ -741,7 +759,8 @@ async function nextRequest({rest}){
   const read=()=>evaluate('exactRequests.next()');
   let found=await read();
   if(!found&&rest){
-    await evaluate('exactCase.calls()');
+    const why=await evaluate('exactCase.calls()');
+    if(why)throw Error(why);
     await observe('requests');
     found=await read();
   }

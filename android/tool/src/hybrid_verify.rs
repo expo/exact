@@ -56,6 +56,8 @@ const HYBRID_VECTORS: &str = "assets/vectors.bin";
 const HYBRID_IBC: &str = "assets/app.ibc";
 const HYBRID_LAUNCH_EXLS: &str = "assets/launch.exls";
 const HYBRID_FONT_STACKS: &str = "assets/font-stacks.json";
+/// The rows of `event_streams` in `app.json`.
+const STREAMS_ASSET: &str = "assets/event-streams";
 const WORLD_NAME_ASSET: &str = "assets/world.name";
 const BUNDLED_ASSET_PREFIX: &str = "assets/app_assets/";
 /// Core entries include the inventory for SDK resources, which are checked individually.
@@ -68,6 +70,8 @@ const BUNDLED_IMAGE_EXTS: [&str; 8] = [
     ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".heic", ".heif",
 ];
 const BUNDLED_VIDEO_EXTS: [&str; 2] = [".mp4", ".m4v"];
+/// The most MiB that one video can take, and all of them.
+const VIDEO_MIB: [u64; 2] = [10, 32];
 const BUNDLED_AUDIO_EXTS: [&str; 6] = [".mp3", ".m4a", ".aac", ".wav", ".flac", ".ogg"];
 const BUNDLED_FONT_EXTS: [&str; 2] = [".ttf", ".otf"];
 const MIB: u64 = 1024 * 1024;
@@ -711,10 +715,10 @@ pub(crate) fn check_media(item: &verify::Entry, [video, audio, font]: &mut [u64;
         return Ok(());
     }
     let len = item.data.len() as u64;
-    let any = u64::MAX / MIB;
+    let (any, [clip, clips]) = (u64::MAX / MIB, VIDEO_MIB);
     let (kind, unit, extensions, per_file, combined, total): (_, _, &[&str], _, _, _) =
         if is_bundled_asset(name, &BUNDLED_VIDEO_EXTS) {
-            ("video", "clip", &BUNDLED_VIDEO_EXTS, 10, 32, video)
+            ("video", "clip", &BUNDLED_VIDEO_EXTS, clip, clips, video)
         } else if is_bundled_asset(name, &BUNDLED_AUDIO_EXTS) {
             ("audio", "clip", &BUNDLED_AUDIO_EXTS, any, any, audio)
         } else if is_bundled_asset(name, &BUNDLED_FONT_EXTS) {
@@ -822,7 +826,7 @@ pub(crate) fn verify_hybrid_with(
         .ok_or("hybrid APK signature block is missing or malformed; sign with apksigner")?;
 
     let mut listed = match (&expected.manifest, &options.app_dir) {
-        (Some(manifest), Some(app)) => manifest.assets(app)?,
+        (Some(manifest), Some(app)) => manifest.assets(app, "android")?,
         _ => Default::default(),
     };
     let mut entries = HashMap::with_capacity(dir.count);
@@ -837,6 +841,7 @@ pub(crate) fn verify_hybrid_with(
     let mut dex_entries = Vec::new();
     let mut resources = native_views::resources::Receipt::default();
     let mut notices = None;
+    let mut stream_rows = None;
     let mut services = native_views::Services::new();
     let mut natives = BTreeMap::new();
     let mut library_assets = BTreeMap::new();
@@ -892,6 +897,10 @@ pub(crate) fn verify_hybrid_with(
                 sizes.plan += len;
             }
             HYBRID_ADMISSION => sizes.plan += len,
+            STREAMS_ASSET => {
+                stream_rows = Some(item);
+                sizes.plan += len;
+            }
             HYBRID_VECTORS => {
                 item.stored_asset("aapt2 -0 .bin")?;
                 sizes.resources += len;
@@ -1249,6 +1258,15 @@ pub(crate) fn verify_hybrid_with(
         &dex_classes,
         &android_dynsym,
     )?;
+    let streams = (expected.manifest.as_ref())
+        .map(|manifest| manifest.android_streams(&decoded_plan, true))
+        .transpose()?;
+    jni::streams(
+        stream_rows.as_ref(),
+        streams.as_deref(),
+        &dex_classes,
+        &android_dynsym,
+    )?;
     // Native-view P9 isolation / presence check (LLP 1024).
     let uses_native_views = local_views || exact_core_link::plan_uses_native_views(&decoded_plan);
     if let Some(expected_nv) = options.expect_native_views {
@@ -1307,6 +1325,7 @@ pub(crate) fn verify_hybrid_with(
                 | "exact.android.SharedNativeModuleState"
                 | "exact.android.NativeViewProjection"
                 | "exact.android.ParsedNativeViewTail"
+                | "exact.android.NativeColours"
                 | "exact.android.NativeAffine2D"
                 | "exact.android.NativeContainerAxMode"
                 | "exact.android.BackdropClipOutScratch"

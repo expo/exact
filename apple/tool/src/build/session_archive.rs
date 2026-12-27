@@ -19,6 +19,7 @@ pub(super) struct SessionArchive {
     pub date_styles: bool,
     pub route_results: bool,
     pub send_keys: bool,
+    pub file_drops: bool,
     pub gestures: bool,
     pub ibex_carrier: bool,
     pub app_http: bool,
@@ -37,6 +38,8 @@ pub(super) struct SessionArchive {
     pub access_options: bool,
     pub access_focus: bool,
     pub press_detail: bool,
+    pub apple_backdrop: bool,
+    pub modal_panels: bool,
     pub popover_side: bool,
     pub popover_anchor: bool,
     pub background_layers: bool,
@@ -88,6 +91,7 @@ impl SessionArchive {
             date_styles: !plan.date_styles.is_empty(),
             route_results: plan.has_route_results(),
             send_keys: plan.has_send_keys(),
+            file_drops: crate::selection::file_drops(plan),
             gestures: swift_hooks::needs_gesture_bridge(plan),
             ibex_carrier,
             app_http: false,
@@ -106,6 +110,8 @@ impl SessionArchive {
             access_options: exact_core_plan::access_options(plan),
             access_focus: crate::selection::accessibility_focus(plan),
             press_detail: plan.reads_mouse_record(),
+            apple_backdrop: super::scene_headers::holds_backdrops(plan, false),
+            modal_panels: crate::selection::modal_panels(plan),
             popover_side: crate::selection::popover_side(plan),
             popover_anchor: crate::selection::popover_anchor(plan),
             background_layers: crate::selection::background_layers(plan),
@@ -119,7 +125,7 @@ impl SessionArchive {
         (archive != Self::default()).then_some(archive)
     }
 
-    fn recipe(
+    pub(super) fn recipe(
         self,
         base: &str,
         target: &str,
@@ -198,11 +204,18 @@ impl SessionArchive {
         catalogue_flags(&mut flags, catalogue, false);
         let shortcuts = self.shortcuts && !flags.contains(&"exact_native");
         for (needed, suffix, flag) in [
+            (self.file_drops, "-file-drops", "exact_mac_file_drops"),
             (shortcuts, "-shortcuts", "exact_shortcuts"),
             (self.button_hints, "-advisory", "exact_advisory"),
             (self.access_options, "-access", "exact_access_options"),
             (self.access_focus, "-access-focus", "exact_access_focus"),
             (self.press_detail, "-press-detail", "exact_press_detail"),
+            (
+                self.apple_backdrop,
+                "-apple-backdrop",
+                "exact_apple_backdrop",
+            ),
+            (self.modal_panels, "-modal-panels", "exact_popovers"),
             (self.popover_side, "-popover-side", "exact_popover_side"),
             (
                 self.popover_anchor,

@@ -83,6 +83,7 @@ pub use parser::{
 };
 pub use platform_arms::{
     compares_platform, platform_closes, platform_view, select_platform, select_platform_files,
+    undecided_platform, UndecidedPlatform,
 };
 pub use sequence::Sequence;
 pub use share::share_calls;
@@ -235,6 +236,8 @@ pub const HOST_COMMANDS: &[&str] = &[
     "navigate",
     "traverseHistory",
     "stopLoading",
+    // `clearStorageData(id)`: the cookies and storage of that frame's partition.
+    "clearStorageData",
     // `replyMessage(e.id, text)` answers the document that sent the `FrameMessage` `e`.
     "replyMessage",
     // @ref LLP 1020.002 D7 — WebDriver BiDi's `browsingContext.captureScreenshot`:

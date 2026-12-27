@@ -275,8 +275,10 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_color_input"),
         (true, "exact_field_length"),
         (true, "exact_field_graphemes"),
+        (true, "exact_apple_backdrop"),
         (true, "exact_popover_side"),
         (true, "exact_text_popover"),
+        (true, "exact_popovers"),
         (true, "exact_popover_anchor"),
         (true, "exact_background_layers"),
         (true, "exact_pane_choice"),
@@ -306,6 +308,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_access_options"),
         (true, "exact_access_focus"),
         (true, "exact_file_input"),
+        (true, "exact_mac_file_drops"),
         (true, "exact_file_cancel"),
         (true, "exact_slider_neutral"),
         (true, "exact_select_push"),
@@ -468,8 +471,10 @@ pub struct CoreArchivePlan {
     pub composition: bool,
     pub field_length: bool,
     pub field_graphemes: bool,
+    pub apple_backdrop: bool,
     pub popover_side: bool,
     pub text_popover: bool,
+    pub modal_panels: bool,
     pub popover_anchor: bool,
     pub background_layers: bool,
     pub mac_split_resize: bool,
@@ -592,6 +597,20 @@ pub(super) fn keyed_translation(plan: &exact_plan::Plan) -> bool {
 }
 
 impl CoreArchivePlan {
+    pub(super) fn select_controls(&mut self, hooks: &swift_hooks::SwiftHooks) {
+        self.file_picker = hooks.file_picker;
+        self.mac_file_drops = hooks.file_drops;
+        self.file_cancel = hooks.file_cancel;
+        self.slider_text = hooks.slider_text;
+        self.slider_neutral = hooks.slider_neutral;
+        self.select_push = hooks.select_push;
+        self.uikit.slider_thumbless = hooks.slider_thumbless;
+        self.slider_limits = hooks.slider_limits;
+        self.suggestions = hooks.suggestions;
+        self.date_picker = hooks.date_picker.any();
+        self.color_well = hooks.color_well;
+    }
+
     /// Read the stacking requirement from the same selection the engine will open.
     pub fn emit_links(
         &mut self,
@@ -692,8 +711,10 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.literal_colours, "exact_no_scene_colours"),
         (mac, "exact_host_appkit"),
         (mac && plan.interest, "exact_interest"),
+        (plan.apple_backdrop, "exact_apple_backdrop"),
         (plan.popover_side, "exact_popover_side"),
         (plan.text_popover, "exact_text_popover"),
+        (plan.modal_panels, "exact_popovers"),
         (plan.popover_anchor, "exact_popover_anchor"),
         (plan.background_layers, "exact_background_layers"),
         (plan.geometry_observers, "exact_geometry_observers"),
@@ -748,7 +769,7 @@ fn host_cfgs(
         (plan.sizing_titles, "exact_sizing_titles"),
         (plan.button_subtitles, "exact_button_subtitles"),
         (mac && plan.selection_events, "exact_mac_selection"),
-        (mac && plan.mac_file_drops, "exact_mac_file_drops"),
+        (plan.mac_file_drops, "exact_mac_file_drops"),
         (plan.paste, "exact_paste"),
         (plan.paste_html, "exact_paste_html"),
         (plan.uikit.keyboard_accessory, "exact_keyboard_accessory"),
