@@ -5,7 +5,7 @@ mod library;
 mod thread;
 
 use super::{api::surfaces, backend::Backend, worker::Frame, Action, Control};
-use futures_channel::mpsc::{unbounded, UnboundedReceiver};
+use futures_channel::mpsc::{unbounded, UnboundedReceiver, UnboundedSender};
 use futures_util::StreamExt;
 use gtk4::{
     accessible::Property, gdk, glib, graphene, prelude::*, subclass::prelude::*, Fixed, Overflow,
@@ -16,7 +16,33 @@ use std::{
     rc::Rc,
     sync::{mpsc::Sender, Arc},
 };
-use thread::{Inbox, Input, Message, Out};
+use thread::{Inbox, Input, Message};
+
+/// Where the surface's words and pictures go.
+struct Out {
+    pub key: Key,
+    pub name: Arc<str>,
+    pub app: Sender<Action>,
+    pub window: UnboundedSender<Shown>,
+}
+impl Out {
+    pub fn say(&self, said: Said) {
+        let (key, name) = (self.key, self.name.clone());
+        let _ = self
+            .app
+            .send(Action::Drawn(Box::new(Event { key, name, said })));
+    }
+
+    fn picture(&self, w: u32, h: u32, rgba: &[u8]) {
+        let bytes = glib::Bytes::from(rgba);
+        let (format, stride) = (gdk::MemoryFormat::R8g8b8x8, w as usize * 4);
+        let picture = gdk::MemoryTexture::new(w as i32, h as i32, format, &bytes, stride);
+        let _ = self.window.unbounded_send(Shown::Picture(picture.upcast()));
+    }
+    fn describe(&self, text: String) {
+        let _ = self.window.unbounded_send(Shown::Description(text));
+    }
+}
 
 /// The node of a canvas and its generation. A surface lives as long as they do, also while
 /// another page covers the canvas.

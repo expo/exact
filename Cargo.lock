@@ -4780,6 +4780,7 @@ dependencies = [
  "exact-windows-raster",
  "getrandom 0.4.4",
  "image",
+ "libloading",
  "png",
  "serde_json",
  "tempfile",

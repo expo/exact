@@ -1,13 +1,11 @@
 //! The thread that owns an open surface. It sleeps until the window, the app or a wake of the
 //! surface asks for something.
 use super::library::{Again, Point, Session, Text, Told};
-use super::{Action, Event, Key, Said, Shown};
-use futures_channel::mpsc::UnboundedSender;
-use gtk4::{gdk, glib, prelude::*};
+use super::{Out, Said};
 use std::{
     collections::VecDeque,
     path::Path,
-    sync::{mpsc::Sender, Arc, Condvar, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
 
@@ -17,11 +15,9 @@ const MESSAGE_BYTES: usize = 65_536;
 /// Beyond this many inputs a busy surface misses moves, but no press, key or message.
 const INPUTS: usize = 1024;
 
-/// Monotonic nanoseconds, as each input and frame carries them.
-pub(super) fn now() -> u64 {
-    glib::monotonic_time().unsigned_abs() * 1000
-}
+pub(super) const HOVER: u8 = 4;
 
+#[cfg_attr(test, derive(Debug))]
 pub(super) enum Input {
     Args(Vec<u8>),
     Message(String),
@@ -32,7 +28,7 @@ pub(super) enum Input {
 }
 impl Input {
     fn passing(&self) -> bool {
-        matches!(self, Self::Point(p) if p.phase == 1 || p.phase == super::input::HOVER)
+        matches!(self, Self::Point(p) if p.phase == 1 || p.phase == HOVER)
     }
 }
 
@@ -54,8 +50,8 @@ struct State {
 }
 
 /// What the window and the surface's thread pass each other.
-#[derive(Default)]
 pub(super) struct Inbox {
+    origin: std::time::Instant,
     state: Mutex<State>,
     changed: Condvar,
 }
@@ -78,7 +74,21 @@ struct Turn {
     draw: Option<(Size, u64)>,
 }
 
+impl Default for Inbox {
+    fn default() -> Self {
+        Self {
+            origin: std::time::Instant::now(),
+            state: Mutex::default(),
+            changed: Condvar::new(),
+        }
+    }
+}
+
 impl Inbox {
+    fn now(&self) -> u64 {
+        self.origin.elapsed().as_nanos() as u64
+    }
+
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -87,14 +97,28 @@ impl Inbox {
         self.changed.notify_one();
         value
     }
+    pub(super) fn message(self: &Arc<Self>, text: String) -> Message {
+        self.state().said += 1;
+        Message {
+            text,
+            _place: Place(self.clone()),
+        }
+    }
+
     pub fn wake(&self) {
         self.change(|state| state.asked = true);
     }
     pub fn close(&self) {
-        self.change(|state| state.closed = true);
+        self.change(|state| {
+            state.closed = true;
+            state.inputs.clear();
+        });
     }
     pub fn push(&self, input: Input) {
         self.change(|state| {
+            if state.closed {
+                return;
+            }
             if let Input::Message(text) = &input {
                 let (count, bytes) = (state.messages.0 + 1, state.messages.1 + text.len());
                 if count > MESSAGES || bytes > MESSAGE_BYTES {
@@ -104,9 +128,14 @@ impl Inbox {
                 state.messages = (count, bytes);
             }
             if state.inputs.len() < INPUTS || !input.passing() {
-                state.inputs.push_back((now(), input));
+                state.inputs.push_back((self.now(), input));
             }
         });
+    }
+    pub fn suspend(&self) {
+        if self.state().size.is_some() {
+            self.change(|state| state.size = None);
+        }
     }
     pub fn resize(&self, size: Size) {
         if self.state().size != Some(size) {
@@ -126,7 +155,7 @@ impl Inbox {
                 return None;
             }
             let can = state.size.filter(|_| !state.unpainted);
-            let left = due.map(|due| due.saturating_sub(now()));
+            let left = due.map(|due| due.saturating_sub(self.now()));
             let draws = can.is_some() && (state.asked || left == Some(0));
             if draws || !state.inputs.is_empty() {
                 let inputs = std::mem::take(&mut state.inputs);
@@ -148,22 +177,6 @@ impl Inbox {
                 }
             };
         }
-    }
-}
-
-/// Where the surface's words and pictures go.
-pub(super) struct Out {
-    pub key: Key,
-    pub name: Arc<str>,
-    pub app: Sender<Action>,
-    pub window: UnboundedSender<Shown>,
-}
-impl Out {
-    pub fn say(&self, said: Said) {
-        let (key, name) = (self.key, self.name.clone());
-        let _ = self
-            .app
-            .send(Action::Drawn(Box::new(Event { key, name, said })));
     }
 }
 
@@ -199,7 +212,7 @@ pub(super) fn run(
             }
         }
         if let Some((([w, h], scale), period)) = turn.draw {
-            let began = now();
+            let began = inbox.now();
             let (picture, again) = session.frame([w, h], scale, began, period);
             due = match again {
                 Again::Rest => None,
@@ -209,18 +222,15 @@ pub(super) fn run(
                 Again::Frame => Some(began + period),
             };
             if let Some(rgba) = picture {
-                let bytes = glib::Bytes::from(rgba);
-                let (format, stride) = (gdk::MemoryFormat::R8g8b8x8, w as usize * 4);
-                let picture = gdk::MemoryTexture::new(w as i32, h as i32, format, &bytes, stride);
                 inbox.state().unpainted = true;
-                let _ = out.window.unbounded_send(Shown::Picture(picture.upcast()));
+                out.picture(w, h, rgba);
             }
         }
         if let Some(record) = session.take(Told::Record) {
             out.say(Said::Record(record));
         }
         if let Some(text) = session.take(Told::Description) {
-            let _ = out.window.unbounded_send(Shown::Description(text));
+            out.describe(text);
         }
         while inbox.state().said < MESSAGES {
             let Some(text) = session.take(Told::Message) else {
@@ -230,9 +240,18 @@ pub(super) fn run(
                 }
                 break;
             };
-            inbox.state().said += 1;
-            let _place = Place(inbox.clone());
-            out.say(Said::Message(Message { text, _place }));
+            out.say(Said::Message(inbox.message(text)));
         }
+    }
+}
+
+#[cfg(test)]
+impl Inbox {
+    pub(super) fn inputs(&self) -> Vec<Input> {
+        self.state()
+            .inputs
+            .drain(..)
+            .map(|(_, input)| input)
+            .collect()
     }
 }

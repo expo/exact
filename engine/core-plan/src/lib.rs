@@ -842,6 +842,11 @@ impl Links {
         self
     }
 
+    /// The presenter reports the failure of an app's own canvas.
+    pub const fn with_surface_errors(self, linked: bool) -> Self {
+        self.with_provider(links::SURFACE_ERRORS, linked)
+    }
+
     pub const fn with_clipboard_writer(self, linked: bool) -> Self {
         self.with_provider(CLIPBOARD_WRITER, linked)
     }

@@ -66,6 +66,20 @@ pub fn foreground(_: u32) -> bool {
     false
 }
 
+/// Check the app library against the digest the build put in this program.
+#[cfg(feature = "surfaces")]
+pub fn verify_surface(digest: [u8; 32]) -> Result<(), String> {
+    use sha2::{Digest, Sha256};
+    let file = std::env::current_exe()
+        .map_err(|e| e.to_string())?
+        .with_file_name("surface.dll");
+    let bytes = std::fs::read(file).map_err(|e| format!("surface.dll: {e}"))?;
+    if Sha256::digest(bytes)[..] != digest {
+        return Err("surface.dll belongs to another build. Build the app again.".into());
+    }
+    Ok(())
+}
+
 /// The entry of the program that the build generates.
 pub fn main(
     runner: Runner,

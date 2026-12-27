@@ -624,7 +624,11 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     let has_refreshing = has_prop(PropId::Refreshing);
     let has_submit = lookup("handlers.event.submit").is_some();
     let has_error = lookup("handlers.event.error").is_some();
-    let surfaces = SURFACES && (apple || matches!(host, AndroidCanvas | AdmissionHost::Gtk));
+    let surfaces = SURFACES
+        && (apple
+            || matches!(host, AndroidCanvas | AdmissionHost::Gtk)
+            || (host == AdmissionHost::Portable
+                && links.property_mask & links::SURFACE_ERRORS != 0));
     let reports = AUDIO_REPORTS && (apple || host == AndroidCanvas);
     let no_images = host == AndroidCanvas
         && (reports || surfaces)

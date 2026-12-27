@@ -73,6 +73,8 @@ impl<
     /// would discard it.
     pub(super) fn obey(&mut self) {
         self.drain_input();
+        #[cfg(feature = "app-surfaces")]
+        self.engine.collect_surface_messages();
         for (name, arguments) in self.engine.drain_terminal_commands() {
             self.command(&name, &arguments);
         }

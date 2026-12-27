@@ -4,9 +4,15 @@ An app can draw a `canvas` in Rust with its own WGSL shaders: a meter, a wavefor
 terminal. You write a type that implements `Surface` and name it in `app.json`. The build
 compiles the shaders and links the type into the app.
 
-macOS, Android, [Linux](#build-for-linux), [the web](#build-for-the-web) and
+macOS, Android, Windows, [Linux](#build-for-linux), [the web](#build-for-the-web) and
 [standalone iOS builds](../../../../docs/site/pages/platforms/ios.md#build-a-standalone-simulator-app)
-have this today. `exact check` refuses `surfaces` for Windows.
+support app surfaces.
+
+On Windows x64, build from an Exact checkout with Cargo, the Windows SDK and the
+C++ build tools. Put `spirv-val` from SPIRV-Tools 2025.1 on the path and run
+`exact build windows`. Distribute `surface.dll` beside the program and `app.exact`.
+Each canvas needs a Vulkan driver even when the window paints in software.
+Use `error=` to tell the person when the device cannot open.
 
 For a game with a simulation, use `worlds` and the [game guide](../../../../game/GUIDE.md).
 
@@ -179,7 +185,7 @@ All methods run on the surface's own thread. The state lives as long as the `can
 including while it is hidden, and nothing saves it.
 
 An `Err` ends the surface and leaves the rest of the app running. The reason goes to the action
-that `error=` names on the `canvas`, to the system log on iOS and Android and to standard error on macOS and Linux.
+that `error=` names on the `canvas`, to the system log on iOS and Android and to standard error on macOS, Linux and Windows.
 On the web a panic does the same:
 
 ```text

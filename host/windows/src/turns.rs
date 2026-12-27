@@ -161,6 +161,19 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
             a.next = Some(Duration::ZERO);
         }
     }
+    #[cfg(feature = "surfaces")]
+    let input = if let Some(v) = view.as_deref_mut() {
+        let grid = display::frame::Grid::new(host.size(), v.shown);
+        let consumed = v.surfaces.input(host, input, |x, y| grid.logical(x, y));
+        v.surfaces.drain(host)?;
+        if consumed {
+            Input::Tick
+        } else {
+            input
+        }
+    } else {
+        input
+    };
     let expose = matches!(input, Input::Expose);
     // A slider that reports each value can resize a window that fits its content.
     #[cfg(feature = "slider")]
@@ -273,6 +286,8 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
         #[cfg(feature = "before-unload")]
         Input::Close if !host.request_close()? => (),
         Input::Close => return Ok(false),
+        #[cfg(feature = "surfaces")]
+        Input::Physical(..) | Input::BlurCanvas => (),
         Input::Expose | Input::Tick => (),
     }
     #[cfg(any(feature = "before-unload", feature = "resident"))]
@@ -533,6 +548,13 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
         if retired.capacity() <= limit {
             *spare = retired;
         }
+    }
+    #[cfg(feature = "surfaces")]
+    if let Some(v) = view.as_deref_mut() {
+        // An action can change just a canvas argument, without making a new frame.
+        let pixels = if native { dest } else { host.size() };
+        v.surfaces.sync(host, pixels)?;
+        v.surfaces.post(host);
     }
     if let Some((a, _)) = animation {
         a.projected = revision;
