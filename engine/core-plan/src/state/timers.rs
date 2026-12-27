@@ -1,6 +1,7 @@
 //! Interval timers (`after` / `every`, gated and keyed) settled inside each core turn.
 use super::*;
 use alloc::rc::Rc;
+use exact_core::SmallSort;
 
 const FRAME_MS: f64 = 1000.0 / 60.0;
 
@@ -592,7 +593,7 @@ pub(super) fn reconcile<const DATA: bool>(
     }
     // Addresses sort by key. Assign a position only on mount so moving a row
     // never changes the order of simultaneous callbacks.
-    mounted.sort_unstable();
+    mounted.small_sort();
     for (_, key) in mounted {
         last += 1;
         next.get_mut(&key).unwrap().order = last;

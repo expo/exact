@@ -7,9 +7,9 @@ chooses it; the platform's own drawing is the default (LLP 1172.023.007).
 and keeps each glyph it has drawn in an atlas. The host owns the device and submits the frames. It
 draws boxes, solid borders, rectangular clips and upright text, and refuses a page with anything else.
 
-`text/` holds the font (Inter 4.1, SIL Open Font License), the shaper that layout measures with and
-the rasterizer. The engine publishes glyph lines only when it is built with
-`--cfg exact_tier2_text`, so every build that uses this renderer sets it.
+`text/` holds the font (Inter 4.1 with its `ss01` and `ss03` letters, SIL Open Font License), the
+shaper that layout measures with and the rasterizer. The engine publishes glyph lines only when it
+is built with `--cfg exact_tier2_text`, so every build that uses this renderer sets it.
 
 ## Checks
 

@@ -131,6 +131,13 @@ fn an_answer_closes_the_window_that_asked() {
 fn a_host_that_takes_the_command_gets_no_intent() {
     let mut engine = boot(false);
     assert_eq!(press(&mut engine, "done-1"), []);
-    assert!(engine.take_window_close());
+    if cfg!(exact_host_appkit) {
+        assert_eq!(
+            engine.take_host_commands(),
+            [exact_core_engine::HostCommand::CloseWindow]
+        );
+    } else {
+        assert!(engine.take_window_close());
+    }
     assert!(!engine.take_window_close());
 }
