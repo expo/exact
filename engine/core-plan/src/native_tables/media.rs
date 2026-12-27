@@ -230,9 +230,19 @@ pub fn picture_button(plan: &Plan, named: bool) -> bool {
 pub fn video_parts(
     plan: &Plan,
 ) -> impl Iterator<Item = (exact_plan::BindingsId, &'static str)> + '_ {
+    media_parts(plan, false)
+}
+
+#[cfg(not(exact_core_product))]
+pub fn media_parts(
+    plan: &Plan,
+    audio: bool,
+) -> impl Iterator<Item = (exact_plan::BindingsId, &'static str)> + '_ {
     plan.nodes
         .iter()
-        .filter(|node| node.node_type == NodeType::Video as u8 && !is_audio(plan, node))
+        .filter(move |node| {
+            node.node_type == NodeType::Video as u8 && is_audio(plan, node) == audio
+        })
         .flat_map(|node| node.bindings.iter())
         .filter_map(|id| {
             let b = plan.binding(id);
@@ -261,7 +271,11 @@ pub fn uses_player_events(plan: &Plan) -> bool {
 
 /// Whether the app moves no playhead of this audio. Android has no player that it can move.
 pub(crate) fn unmoved_audio(plan: &Plan, node: &NodesRow) -> bool {
-    !node_bindings(plan, node).any(|b| b.is_prop(crate::vocab::PropId::CurrentTime))
+    !node_bindings(plan, node).any(|b| {
+        [PropId::CurrentTime, PropId::StartTime, PropId::EndTime]
+            .iter()
+            .any(|&id| b.is_prop(id))
+    })
 }
 
 /// Only an app that is built for this plan can carry the foreground player.
@@ -280,8 +294,8 @@ pub fn foreground_audio(plan: &Plan, node: &NodesRow) -> bool {
                 || match crate::vocab::PropId::from_wire(b.id) {
                     Some(
                         SemanticTag | Src | Paused | Autoplay | Loop | Muted | Volume
-                        | PlaybackRate | CurrentTime | Id | TestId | AccessibilityLabel
-                        | MediaTitle | MediaArtist | MediaAlbum | MediaArtwork,
+                        | PlaybackRate | CurrentTime | StartTime | EndTime | Id | TestId
+                        | AccessibilityLabel | MediaTitle | MediaArtist | MediaAlbum | MediaArtwork,
                     ) => true,
                     Some(Controls) => !requests_playback_controls(plan, &b),
                     _ => false,

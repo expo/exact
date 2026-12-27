@@ -121,7 +121,11 @@ pub(crate) fn sheets(
     mode_css.extend(census.mode_css.values().map(String::as_str));
     if let Some(file) = file.filter(|_| census.edit_scripts.is_some()) {
         // A fragment keeps its accent when a development edit replaces the page's sheet.
-        let mut fixed = mode_css.clone();
+        let mut fixed = crate::dial::sheet(plan, census);
+        // A page has the formulas of its tokens on the root, in the sheet that an edit replaces.
+        let replaced = |rule: &str| whole && rule.starts_with(crate::dial::root(census));
+        let rules = census.mode_css.values().map(String::as_str);
+        fixed.extend(rules.filter(|rule| !replaced(rule)));
         if census.fragment.is_some() {
             fixed.push_str(&accent.css);
         }

@@ -184,6 +184,11 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
     {
         "user-select on a container requires --cfg exact_android_groups"
     } else if cfg!(target_os = "android")
+        && !cfg!(exact_selection_events)
+        && exact_core_plan::selection_events(plan)
+    {
+        "selectionchange requires --cfg exact_selection_events"
+    } else if cfg!(target_os = "android")
         && !cfg!(exact_context_events)
         && link::plan_uses_context_menus(plan)
     {
@@ -412,6 +417,8 @@ pub(crate) fn open_ibc_carrier(
             let carrier = carrier.and_then(|carrier| {
                 carrier.with_http_transport(std::sync::Arc::new(crate::app_http::NoRequests))
             });
+            #[cfg(exact_app_secrets)]
+            let carrier = carrier.and_then(crate::kept_secrets::keep);
             carrier
                 .map(|carrier| Some(carrier.with_local_arrays()))
                 .map_err(|e| format!("open_ibex_carrier: {e}"))

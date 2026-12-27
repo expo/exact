@@ -413,18 +413,28 @@ struct Probe {
         "expected \(title), got \(button.currentTitle ?? "-"), checked \(checked)")
       precondition(host.choices == choices)
     }
+    func waitForRestore(_ title: String) {
+      precondition(host.posted == nil)
+      let limit = Date(timeIntervalSinceNow: 5)
+      while !host.selectPicks.isEmpty && Date() < limit {
+        _ = RunLoop.main.run(mode: .default, before: limit)
+      }
+      precondition(button.currentTitle == title)
+    }
     pick("Other")
     host.posted?(false)
     check("Apple", ["other"])
     pick("Other")
-    // Applying an inert ancestor disables the button without changing its own flags.
     scene.covered = true
-    button.isEnabled = false
+    button.isUserInteractionEnabled = false
     host.posted?(true)
     check("Apple", ["other", "other"])
-    precondition(!button.isEnabled, "reconciliation enabled an inert select")
+    precondition(button.isEnabled, "reconciliation dimmed a covered select")
+    pick("Pear")
+    waitForRestore("Apple")
+    check("Apple", ["other", "other"])
     scene.covered = false
-    button.isEnabled = true
+    button.isUserInteractionEnabled = true
     // A push or sheet resize can take a second layout before the pick's frame.
     // During a field revision even the first take is blocked.
     var titles = [String]()
@@ -462,11 +472,7 @@ struct Probe {
     precondition(button.menu === replacement)
     host.queued = false
     pick("Other")
-    precondition(host.posted == nil)
-    let limit = Date(timeIntervalSinceNow: 5)
-    while button.currentTitle != "Pear" && Date() < limit {
-      _ = RunLoop.main.run(mode: .default, before: limit)
-    }
+    waitForRestore("Pear")
     check("Pear", ["other", "other", "pear", "other", "other"])
   }
 }

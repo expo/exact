@@ -164,7 +164,6 @@ class SceneNode(var id: Int) : ZoomNode() {
     var gestureAuthoredTy: Float = 0f
     var gestureAuthoredScale: Float = 1f
     var gestureAuthoredRot: Float = 0f
-    var gestureAuthoredOpacity: Float = 1f
     var gestureAuthoredHeight: Float = 0f
     var isReorderHandle: Boolean = false
     var reorderHandleDisabled: Boolean = false
@@ -186,7 +185,7 @@ class SceneNode(var id: Int) : ZoomNode() {
     // Cached StaticLayout & single-line fast-path metrics for text nodes.
     var cachedLayout: StaticLayout? = null
     var cachedLayoutWidthPx: Int = -1
-    var singleLineState: Int = 0 // 0=unknown, 1=single-line drawText, 2=needs StaticLayout
+    var singleLineState: Int = 0 // 0=unknown, 1=single-line drawText, 2=needs StaticLayout, 3=one line in a StaticLayout
     var singleLineWidthPx: Float = 0f
 
     // Cached BitmapShader for rounded image nodes.
@@ -262,7 +261,7 @@ class SceneNode(var id: Int) : ZoomNode() {
         motion = null
         gestureSpec = ""
         gestureStyleMask = 0; gestureAuthoredTx = 0f; gestureAuthoredTy = 0f
-        gestureAuthoredScale = 1f; gestureAuthoredRot = 0f; gestureAuthoredOpacity = 1f; gestureAuthoredHeight = 0f
+        gestureAuthoredScale = 1f; gestureAuthoredRot = 0f; gestureAuthoredHeight = 0f
         isReorderHandle = false; reorderHandleDisabled = false; reorderRowNode = 0; reorderListNode = 0
         resetScroll(); renderDirty = true
         cachedLayout = null; cachedLayoutWidthPx = -1; singleLineState = 0; singleLineWidthPx = 0f
@@ -423,7 +422,7 @@ internal class SavedScroll(node: SceneNode) {
     val travelX = node.travelX
 }
 
-// Only nodes with an authored position need a record. The requested value
+// Only nodes with an authored position or an unsent report need a record. The requested value
 // stays independent of the clamped offset and any subsequent user swipe.
 internal class ScrollRequest(
     val generation: Int,
@@ -460,9 +459,17 @@ internal inline fun SceneState.interruptScroll(id: Int, across: Boolean, glide: 
     }
 }
 
+internal fun SceneState.oweScrollReport(node: SceneNode) {
+    val requests = scrollRequests ?: HashMap<Int, ScrollRequest>().also { scrollRequests = it }
+    requests.getOrPut(node.id) {
+        ScrollRequest(node.generation, null, null, applyStamp, node.reportsScrollX, null)
+    }.reportDue = true
+}
+
 internal fun SceneState.readScrollRequest(node: SceneNode, geometry: Int, buf: ByteBuffer): ScrollRequest? {
     if (geometry and 12 == 0) {
-        scrollRequests?.remove(node.id)
+        val last = scrollRequests?.remove(node.id)
+        if (last?.reportDue == true && last.generation == node.generation) oweScrollReport(node)
         return null
     }
     val left = if (geometry and 4 != 0) buf.float else null
@@ -476,7 +483,10 @@ internal fun SceneState.readScrollRequest(node: SceneNode, geometry: Int, buf: B
     }
 }
 
-internal fun SceneNode.applyScrollBounds(saved: SavedScroll?, request: ScrollRequest?, deferY: Boolean): Boolean {
+@JvmOverloads
+internal fun SceneNode.applyScrollBounds(
+    saved: SavedScroll?, request: ScrollRequest?, deferY: Boolean, owesReport: () -> Unit = {},
+): Boolean {
     if (saved != null && saved.gen == generation) {
         scrollX = saved.x
         scrollY = saved.y
@@ -497,11 +507,13 @@ internal fun SceneNode.applyScrollBounds(saved: SavedScroll?, request: ScrollReq
     travelX = maxScrollX
     if (request?.writeX == true) scrollX = checkNotNull(request.left) + if (turned) maxScrollX else 0f
     if (request?.writeY == true) scrollY = checkNotNull(request.top)
+    // Content that ends above the offset moves it, and the app hears of that too (CSSOM View).
+    val fromX = if (request?.writeX == true) beforeX else scrollX
+    val fromY = if (request?.writeY == true) beforeY else scrollY
     scrollX = scrollX.coerceIn(0f, maxScrollX)
     if (!deferY || request?.writeY == true) scrollY = scrollY.coerceIn(0f, maxScrollY)
-    if (request != null) {
-        if (reportsScrollX && request.writeX && scrollX != beforeX) request.reportDue = true
-        if (!reportsScrollX && request.writeY && scrollY != beforeY) request.reportDue = true
+    if (if (reportsScrollX) scrollX != fromX else scrollY != fromY) {
+        if (request != null) request.reportDue = true else owesReport()
     }
     return scrollX != beforeX || scrollY != beforeY
 }

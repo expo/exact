@@ -1,7 +1,8 @@
 //! A run-time dial's formula (LLP 1172.020 E3): its canonical text and the
 //! colour at a value.
 
-use exact_color::dial::{resolved, Formula, Hue};
+use exact_color::dial::{resolved, Colour, Formula, Hue, Mix, MixSide};
+use exact_color::{HueMethod, Interpolation, MixSpace, Space, Wide};
 
 const LOBE: Formula = Formula {
     l: 0.54,
@@ -146,4 +147,81 @@ fn each_side_that_follows_a_dial_takes_the_colour_of_its_value() {
     ] {
         assert_eq!(resolved(&text, at), wanted, "{text}");
     }
+}
+
+/// Each kind of side, share and space of a mix, with its text over the dial `hue`.
+fn mixes() -> Vec<(Mix, &'static str)> {
+    let fixed = |space, c, alpha| MixSide::Fixed(Wide::new(space, c, alpha));
+    let how = |space, hue| Interpolation { space, hue };
+    vec![
+        (
+            Mix {
+                how: how(MixSpace::Oklch, HueMethod::Shorter),
+                sides: [fixed(Space::Oklch, [0.54, 0.11, 240.0], 1.0), MixSide::Dial(PLAIN)],
+                shares: [85.0, 15.0],
+            },
+            "color-mix(in oklch, oklch(0.54 0.11 240) 85%, oklch(0.54 0.11 var(--exact-dial-hue)) 15%)",
+        ),
+        (
+            Mix {
+                how: how(MixSpace::Lch, HueMethod::Longer),
+                sides: [MixSide::Dial(Formula { a: 0.35, ..PLAIN }), fixed(Space::Srgb, [0.2, 0.4, 0.6], 0.5)],
+                shares: [12.5, 40.0],
+            },
+            "color-mix(in lch longer hue, oklch(0.54 0.11 var(--exact-dial-hue) / 0.35) 12.5%, color(srgb 0.2 0.4 0.6 / 0.5) 40%)",
+        ),
+        (
+            Mix {
+                how: how(MixSpace::Hsl, HueMethod::Shorter),
+                sides: [fixed(Space::Hsl, [210.0, 50.0, 40.0], 0.5), MixSide::Dial(PLAIN)],
+                shares: [40.0, 60.0],
+            },
+            "color-mix(in hsl, hsl(210 50% 40% / 0.5) 40%, oklch(0.54 0.11 var(--exact-dial-hue)) 60%)",
+        ),
+        (
+            Mix {
+                how: Interpolation::OKLAB,
+                sides: [MixSide::Dial(LOBE), MixSide::Dial(Formula { hue: Hue::Own(60.0), ..PLAIN })],
+                shares: [50.0, 50.0],
+            },
+            "color-mix(in oklab, oklch(0.54 calc(0.11 + 0.1 * pow(max(0, cos((var(--exact-dial-hue) - 295) * 1deg)), 3)) var(--exact-dial-hue)) 50%, oklch(0.54 0.11 calc(var(--exact-dial-hue) + 60)) 50%)",
+        ),
+    ]
+}
+
+#[test]
+fn the_text_of_a_mix_reads_back_to_the_same_bits_and_no_other_text_is_read() {
+    for (mix, text) in mixes() {
+        let mix = Colour::Mix(mix);
+        assert_eq!(mix.css("hue"), text);
+        assert_eq!(Colour::parse(text), Some((mix, "hue")));
+        let pair = format!("light-dark(#ffffff, {text})");
+        let shown = resolved(&pair, |_| Some(120.0));
+        assert_eq!(
+            shown,
+            Some(format!("light-dark(#ffffff, {})", mix.at(120.0).css()))
+        );
+    }
+    let text = mixes()[3].1;
+    for (from, to) in [
+        // One of the colours over another dial, and a third colour.
+        ("(--exact-dial-hue) + 60", "(--exact-dial-tint) + 60"),
+        (" + 60)) 50%)", " + 60)) 50%, #ffffff 50%)"),
+        // Shares that no design folds to, and none written.
+        (" + 60)) 50%", " + 60)) 150%"),
+        (" + 60)) 50%", " + 60))"),
+        ("in oklab, ", ""),
+        ("in oklab", "in oklab shorter hue"),
+        ("50%)", "50%) "),
+    ] {
+        assert!(text.contains(from), "{from}");
+        assert_eq!(Colour::parse(&text.replacen(from, to, 1)), None, "{to}");
+    }
+    // A missing component would come from the other colour, so the mix would not be a fixed size.
+    let missing = mixes()[0].1.replace("0.11 240", "0.11 none");
+    assert_eq!(Colour::parse(&missing), None);
+    let nothing = mixes()[0].1.replace("85%", "0%").replace("15%", "0%");
+    assert_eq!(Colour::parse(&nothing), None);
+    let fixed = "color-mix(in oklch, oklch(0.5 0.1 240) 85%, oklch(0.5 0.1 20) 15%)";
+    assert_eq!(Colour::parse(fixed), None);
 }

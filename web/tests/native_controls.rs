@@ -1366,4 +1366,6 @@ fn an_input_publishes_its_suggestions_as_a_datalist() {
     let fixed = fixed.replace("bind=goal", "value=15");
     let html = publish("suggestions-static", &fixed, false);
     assert!(!html.contains("<script") && html.contains("<datalist"));
+    let values = include_str!("fixtures/suggestion-values.contract");
+    publish("suggestion-values", values, false);
 }

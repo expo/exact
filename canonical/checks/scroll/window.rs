@@ -1,6 +1,7 @@
 use crate::list::{CARDS, COLUMNS, ROW, WINDOW, offset, photographs, read};
+use crate::tiled::{self, Given};
 use exact_canonical::{
-    CANONICAL_WGSL, Pictures, RasterKey, Renderer, Scheme, lower, vertex_layout,
+    CANONICAL_WGSL, Page, Pictures, RasterKey, Renderer, Scheme, Vectors, lower, vertex_layout,
 };
 use exact_gpu_device::*;
 use exact_gpu_metal::{HostLayer, MetalDevice};
@@ -11,9 +12,8 @@ use objc2_app_kit::{
     NSWindow, NSWindowStyleMask,
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
-use objc2_quartz_core::CAMetalLayer;
+use objc2_quartz_core::{CALayer, CAMetalLayer};
 use std::{
-    ops::Range,
     sync::{Arc, Mutex, mpsc},
     time::{Duration, Instant},
 };
@@ -24,20 +24,20 @@ unsafe extern "C" {
     fn clock_gettime_nsec_np(clock: u32) -> u64;
 }
 /// The CPU time of this thread, in nanoseconds.
-fn thread_time() -> u64 {
+pub fn thread_time() -> u64 {
     // SAFETY: CLOCK_THREAD_CPUTIME_ID, a clock that every thread has.
     unsafe { clock_gettime_nsec_np(16) }
 }
 
 /// Threads that resample the pictures the renderer wants.
-struct Workers {
+pub struct Workers {
     ask: mpsc::Sender<RasterKey>,
     done: mpsc::Receiver<(RasterKey, Vec<u8>)>,
     asked: std::collections::HashSet<RasterKey>,
 }
 
 impl Workers {
-    fn start() -> Self {
+    pub fn start() -> Self {
         let photographs = Arc::new(photographs());
         let (ask, asks) = mpsc::channel::<RasterKey>();
         let (give, done) = mpsc::channel();
@@ -61,7 +61,8 @@ impl Workers {
         }
     }
 
-    fn serve(&mut self, renderer: &mut Renderer, wanted: Vec<RasterKey>) {
+    /// Asks for what is wanted, and gives what is done.
+    pub fn serve(&mut self, wanted: Vec<RasterKey>, mut give: impl FnMut(RasterKey, Vec<u8>)) {
         for key in wanted {
             if self.asked.insert(key) {
                 self.ask.send(key).unwrap();
@@ -69,7 +70,7 @@ impl Workers {
         }
         for (key, pixels) in self.done.try_iter() {
             self.asked.remove(&key);
-            renderer.give(key, pixels);
+            give(key, pixels);
         }
     }
 }
@@ -77,19 +78,89 @@ impl Workers {
 /// How the page is given to the renderer: all of it once, or the rows near the screen each time
 /// that they change, as a list that makes its rows while it scrolls does.
 #[derive(Clone, Copy, PartialEq)]
-enum Rows {
+pub enum Rows {
     All,
     Near,
 }
 
-/// The drawings of the rows near the screen, which are together in the list.
-fn near(read: &Read, starts: &[usize], at: f64) -> (usize, Range<usize>) {
-    let first = ((at / ROW) as usize).saturating_sub(2);
-    let last = (first + 7).min(starts.len() - 1);
-    (first, starts[first]..starts[last].min(read.display.len()))
+/// The list, and what gives its rows to the renderer.
+pub struct List {
+    read: Read,
+    pictures: Pictures,
+    /// Where each row starts in the list: at its first picture.
+    starts: Vec<usize>,
+    scale: u32,
+    rows: Rows,
+    /// The first row of the page given last.
+    first: Option<usize>,
+    /// The node of its scroller, and how far that scrolls in points.
+    pub node: u32,
+    pub reach: f64,
 }
 
-fn baked(file: &std::path::Path) -> exact_gpu_manifest::BakedMetalVariant {
+impl List {
+    pub fn new(scale: u32, rows: Rows) -> Self {
+        let read = read();
+        let mut pictures = Pictures::default();
+        for i in 0..CARDS {
+            pictures.insert(&i.to_string(), [600, 800]);
+        }
+        let scroller = read
+            .clippers
+            .iter()
+            .find(|clipper| clipper.content.is_some())
+            .unwrap();
+        let reach = f64::from(scroller.content.unwrap().1) - f64::from(WINDOW[1]);
+        let node = scroller.node;
+        let images = (0..read.display.len()).filter(|&at| read.display[at].figure.is_some());
+        let mut starts: Vec<usize> = images.step_by(COLUMNS).collect();
+        starts.push(read.display.len());
+        Self {
+            read,
+            pictures,
+            starts,
+            scale,
+            rows,
+            first: None,
+            node,
+            reach,
+        }
+    }
+
+    /// The page to show when the list is scrolled to `at`, if it is not the one given last.
+    pub fn page(&mut self, at: f64) -> Option<Page> {
+        let last = self.starts.len() - 1;
+        let rows = match self.rows {
+            Rows::All => 0..last,
+            Rows::Near => {
+                let first = ((at / ROW) as usize).saturating_sub(2);
+                first..(first + 7).min(last)
+            }
+        };
+        if self.first.replace(rows.start) == Some(rows.start) {
+            return None;
+        }
+        // The rows, over the boxes behind the list.
+        let [start, end] = [rows.start, rows.end].map(|row| self.starts[row]);
+        let shown = [
+            &self.read.display[..self.starts[0]],
+            &self.read.display[start..end],
+        ]
+        .concat();
+        let scale = self.scale as f32;
+        let page = lower(
+            &shown,
+            &self.read.clippers,
+            &self.pictures,
+            &Vectors::default(),
+            Scheme::Light,
+            scale,
+        );
+        Some(page.unwrap())
+    }
+}
+
+pub fn baked(file: &std::path::Path) -> exact_gpu_manifest::BakedMetalVariant {
     if !file.exists() {
         let math = exact_gpu_manifest::MetalMathMode::Safe;
         let target = exact_gpu_metal::target();
@@ -126,41 +197,9 @@ fn frames(host: HostLayer, scale: u32, rate: f32, seconds: f64, rows: Rows) {
     );
 
     let started = Instant::now();
-    let read = read();
-    let mut pictures = Pictures::default();
-    for i in 0..CARDS {
-        pictures.insert(&i.to_string(), [600, 800]);
-    }
-    let scroller = read
-        .clippers
-        .iter()
-        .find(|clipper| clipper.content.is_some())
-        .unwrap();
-    let reach = f64::from(scroller.content.unwrap().1) - f64::from(WINDOW[1]);
-    let node = scroller.node;
-    // Where each row starts in the list: at its first picture.
-    let images = (0..read.display.len()).filter(|&at| read.display[at].picture.is_some());
-    let mut starts: Vec<usize> = images.step_by(COLUMNS).collect();
-    starts.push(read.display.len());
-    // Some rows, over the boxes behind the list.
-    let lowered = |rows: Range<usize>| {
-        let list = [&read.display[..starts[0]], &read.display[rows]].concat();
-        lower(
-            &list,
-            &read.clippers,
-            &pictures,
-            Scheme::Light,
-            scale as f32,
-        )
-        .unwrap()
-    };
+    let mut list = List::new(scale, rows);
+    let (node, reach) = (list.node, list.reach);
     let mut renderer = Renderer::new(key, Format::Bgra8Unorm, 16);
-    let mut shown = usize::MAX;
-    if rows == Rows::All {
-        let page = lowered(starts[0]..read.display.len());
-        eprintln!("{} items in {} groups", page.items.len(), page.groups.len());
-        renderer.show(&page).unwrap();
-    }
     eprintln!("laid out in {:?}, reaches {reach}", started.elapsed());
 
     let size = Size {
@@ -217,15 +256,11 @@ fn frames(host: HostLayer, scale: u32, rate: f32, seconds: f64, rows: Rows) {
         let at = offset(t, reach);
         let down = -(at * f64::from(scale)).round() as i32;
         let scrolled = |of: u32| [0, if of == node { down } else { 0 }];
-        if rows == Rows::Near {
-            let (first, range) = near(&read, &starts, at);
-            if first != shown {
-                renderer.show(&lowered(range)).unwrap();
-                shown = first;
-            }
+        if let Some(page) = list.page(at) {
+            renderer.show(&page).unwrap();
         }
         let wanted = renderer.wanted(size, scrolled);
-        workers.serve(&mut renderer, wanted);
+        workers.serve(wanted, |key, pixels| renderer.give(key, pixels));
         let mut frame = renderer.draw(view, size, [255; 3], scrolled);
         let surface = SURFACE;
         let target = PresentTarget::Surface { surface, texture };
@@ -237,6 +272,7 @@ fn frames(host: HostLayer, scale: u32, rate: f32, seconds: f64, rows: Rows) {
                 .push(Command::ReadTexture { texture, into: 1 });
         }
         submissions.submit(&mut device, &frame);
+        renderer.reuse(frame);
         for reply in device.poll() {
             match reply.body {
                 ReplyBody::Presentation(Presentation::Presented { at }) if begun.is_some() => {
@@ -272,7 +308,7 @@ fn frames(host: HostLayer, scale: u32, rate: f32, seconds: f64, rows: Rows) {
 }
 
 /// Prints how many refreshes showed no new frame, and what a frame cost its thread.
-fn report(mut presented: Vec<u64>, mut costs: Vec<u64>, rate: f32, skipped: usize) {
+pub fn report(mut presented: Vec<u64>, mut costs: Vec<u64>, rate: f32, skipped: usize) {
     presented.sort_unstable();
     let period = 1e9 / f64::from(rate);
     let missed: f64 = presented
@@ -296,7 +332,8 @@ fn report(mut presented: Vec<u64>, mut costs: Vec<u64>, rate: f32, skipped: usiz
     );
 }
 
-fn window(main: MainThreadMarker) -> (Retained<NSWindow>, Retained<CAMetalLayer>, f64) {
+/// A window that shows `layer` and what is in it.
+fn window(main: MainThreadMarker, layer: &CALayer) -> Retained<NSWindow> {
     let [width, height] = WINDOW.map(f64::from);
     let frame = CGRect::new(CGPoint::new(40., 40.), CGSize::new(width, height));
     // SAFETY: AppKit's designated initializer, on the main thread.
@@ -311,15 +348,13 @@ fn window(main: MainThreadMarker) -> (Retained<NSWindow>, Retained<CAMetalLayer>
     };
     window.setBackgroundColor(Some(&NSColor::whiteColor()));
     let view = NSView::new(main);
-    let layer = CAMetalLayer::new();
-    let scale = window.backingScaleFactor();
-    layer.setContentsScale(scale);
+    layer.setContentsScale(window.backingScaleFactor());
     layer.setOpaque(true);
-    view.setLayer(Some(&layer));
+    view.setLayer(Some(layer));
     view.setWantsLayer(true);
     window.setContentView(Some(&view));
     window.orderFrontRegardless();
-    (window, layer, scale)
+    window
 }
 
 pub fn main() {
@@ -330,22 +365,35 @@ pub fn main() {
         Some("near") => Rows::Near,
         Some(other) => panic!("rows are \"all\" or \"near\", not {other:?}"),
     };
+    let tiled = match args.next().as_deref() {
+        None => false,
+        Some("tiles") => true,
+        Some(other) => panic!("the last word is \"tiles\" or none, not {other:?}"),
+    };
     let main = MainThreadMarker::new().unwrap();
     let app = NSApplication::sharedApplication(main);
     app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
-    let (window, layer, scale) = window(main);
+    let metal = CAMetalLayer::new();
+    let root = CALayer::new();
+    let window = window(main, if tiled { &root } else { &metal });
+    let scale = window.backingScaleFactor() as u32;
     let screen = window
         .screen()
         .or_else(|| NSScreen::mainScreen(main))
         .unwrap();
     let rate = screen.maximumFramesPerSecond() as f32;
-    let host = HostLayer::new(&layer, main).unwrap();
-    let pixels = WINDOW.map(|side| side * scale as u32);
-    host.set_pixel_size(pixels, main).unwrap();
+    let run: Box<dyn FnOnce() + Send> = if tiled {
+        let given = Given::new(root, &screen, rate);
+        Box::new(move || tiled::frames(given, scale, rate, seconds, rows))
+    } else {
+        let host = HostLayer::new(&metal, main).unwrap();
+        host.set_pixel_size(WINDOW.map(|side| side * scale), main)
+            .unwrap();
+        Box::new(move || frames(host, scale, rate, seconds, rows))
+    };
     std::thread::spawn(move || {
         exact_gpu_metal::raise_frame_thread();
-        let run = std::panic::AssertUnwindSafe(|| frames(host, scale as u32, rate, seconds, rows));
-        if std::panic::catch_unwind(run).is_err() {
+        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err() {
             std::process::exit(1);
         }
     });

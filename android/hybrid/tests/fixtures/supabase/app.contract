@@ -1,5 +1,5 @@
 use openSession, signOut, listNotes, updateNote, saveNotes, removeNote, Note from "local/supabase"
-use choosePhoto, uploadPhoto, listPhotos, removePhoto from "local/supabase"
+use choosePhoto, uploadPhoto, listPhotos, photoUrl, removePhoto from "local/supabase"
 use summarizeNotes, describePhoto from "local/supabase"
 
 component App:
@@ -10,9 +10,11 @@ component App:
   state deleting: Note? = none
   state removed: Note? = none
   state photo = ""
+  state renewed: string[100] = []
   derive user = login ?? ""
   resource notes = listNotes(login=user) when user != "" as shape Note[] else empty()
   resource photos = listPhotos(login=user) when user != "" as shape string[] else empty()
+  resource addresses = photoUrl(login=user, photo=name) for name in photos as shape string
   mutation opened as shape string then ready
     on failed(e):
       status = "Could not open the session"
@@ -99,6 +101,13 @@ component App:
     send erased = removePhoto(login=user, photo=name)
   action photoRemoved:
     status = (erased ?? false) ? "Removed the photo" : "That photo is gone"
+  // An address ends after an hour. Ask for others, once until the photo has loaded again.
+  action expired(name: string, message: string):
+    if !renewed.includes(name):
+      renewed = renewed.concat([name]).slice(-100)
+      refresh addresses
+  action loaded(name: string):
+    renewed = renewed.filter(n => n != name)
   action summarize:
     status = "Asking"
     send answer = summarizeNotes(login=user)
@@ -111,6 +120,7 @@ component App:
     send ended = signOut(login=user)
   action cleared:
     login = some("")
+    renewed = []
     editing = ""
     removed = none
     photo = ""
@@ -151,8 +161,13 @@ component App:
                     button "Delete" press=drop(note) disabled=busy testId=`delete-${note.id}`
               if failed(photos):
                 text "Could not load the photos" testId="photos-failed"
-              for name in photos key=name:
+              for name, i in photos key=name:
                 row gap=12 align-items="center":
+                  match addresses.at(i):
+                    some(address):
+                      image address width=64 height=64 object-fit="cover" alt="Photo" load=loaded(name) error=expired(name) testId=`image-${name}`
+                    none:
+                      box width=64 height=64
                   text `Photo ${name.slice(0, 8)}` flex=1 testId=`photo-${name}`
                   button "Describe" press=describe(name) disabled=busy testId=`describe-${name}`
                   button "Remove" press=erase(name) disabled=busy testId=`remove-${name}`

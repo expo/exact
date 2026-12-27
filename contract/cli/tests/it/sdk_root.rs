@@ -138,7 +138,7 @@ fn a_compiler_copied_while_another_starts_runs_for_its_own_checkout() {
         let declared = own.0.join("modules/registry/declarations/root-probe.json");
         let text = std::fs::read_to_string(&declared).unwrap();
         std::fs::write(&declared, text.replace("\"core\"", &format!("{slice:?}"))).unwrap();
-        let program = own.0.join("target/debug/contract");
+        let program = own.0.join("target/debug").join("contract");
         std::fs::create_dir_all(program.parent().unwrap()).unwrap();
         (app, own, program, slice)
     };
