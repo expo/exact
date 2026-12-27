@@ -211,7 +211,8 @@ private fun paths(test: Test) {
     check(order() == listOf("exact-line-metro") && style.sources.size == 1) { "a removed path stayed" }
     check((style.sources.single() as GeoJsonSource).writes == 1) { "new points did not arrive" }
     val endless = line("x", 0).replace("\"zIndex\":0", "\"zIndex\":null")
-    for (wrong in listOf("$endless,${line("y", 1)}", endless, line("", 0), line("x", 0, a), line("x", 0, "$a,$a"), line("x", 0).replace("#d42e12", "red"),
+    for (wrong in listOf("$endless,${line("y", 1)}", endless,
+        line("", 0), line("x", 0, a), line("x", 0, "$a,$a"), line("x", 0).replace("#d42e12", "red"),
         line("x", 0).replace("\"width\":4", "\"width\":0"), line("x", 0) + "," + line("x", 1))) {
         test.props(more = mapOf("polylines" to "[$wrong]"))
         said("unavailable")
@@ -279,9 +280,12 @@ private fun markers(test: Test) {
     check(abs(flat.translationX - 560f) < 1) { "the marker did not follow the map" }
     Handler.run()
     region()
-    for (wrong in listOf(marker("x", home, ""","image":"assets/none.png""""), marker("x", home, ""","image":"symbol:sf/map""""),
+    for (wrong in listOf(
+        marker("x", home, ""","image":"assets/none.png""""), marker("x", home, ""","image":"symbol:sf/map""""),
         marker("x", home, ""","collisionPriority":1000"""), marker("x", home, ""","collisionPriority":null"""),
-        marker("x", home, ""","offsetX":null"""), marker("x", home, ""","offsetY":null"""), marker("x", place(0.0, 181.0)), marker("x", home) + "," + marker("x", a))) {
+        marker("x", home, ""","offsetX":null"""), marker("x", home, ""","offsetY":null"""),
+        marker("x", place(0.0, 181.0)), marker("x", home) + "," + marker("x", a),
+    )) {
         show(wrong)
         said("unavailable")
         check(test.pins.size == 2) { "an invalid marker changed the map" }
