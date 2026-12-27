@@ -152,7 +152,6 @@ impl Session {
         now_ms: u64,
     ) -> Option<f32> {
         use exact_core_engine::KeyboardPolicy;
-        use exact_engine_api::Verdict;
         let policy = self.engine().keyboard_policy();
         let bottom = match policy {
             Some(KeyboardPolicy::ResizeVisual | KeyboardPolicy::Overlay) => bars.bottom,
@@ -188,8 +187,10 @@ impl Session {
                 window.height - viewport.height
             };
             let verdict = self.engine_mut().resize_placed(sample, gap);
+            let refused = crate::resize_error(&self.engine, "resize", verdict);
             self.pump_loader(now_ms);
-            if !matches!(verdict, Verdict::Accepted | Verdict::Idle) {
+            if let Some(error) = refused {
+                self.error = error;
                 return None;
             }
         }
