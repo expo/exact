@@ -77,6 +77,7 @@ signal-hook = "0.4"
 exact-js-ibex-compile = { path = "../js/ibex-compile" }
 exact-studio-api = { path = "../studio/api" }
 exact-session-host = { path = "../session/host" }
+wat = "1"
 
 [build-dependencies]
 serde = { version = "1", features = ["derive"] }
