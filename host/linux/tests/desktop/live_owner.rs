@@ -51,6 +51,84 @@ fn seeded_live_gtk_keeps_state_on_handoff_and_reconciles_edits_on_recovery() {
     assert_eq!(host.text("value").as_deref(), Some("Count 2"));
 }
 
+#[test]
+fn seeded_live_gtk_keeps_the_mode_and_scheme_of_the_window_on_handoff() {
+    let release = |axis: &str, label: &str| {
+        let dir = tempfile::tempdir().unwrap();
+        let design = format!(
+            "forma modes
+
+axes
+  {axis}tone = plain | warm
+
+theme
+  ink = light-dark(#111111, #eeeeee)
+    when tone=warm: light-dark(#442200, #ffddaa)
+"
+        );
+        fs::write(dir.path().join("app.forma"), design).unwrap();
+        let source = SOURCE
+            .replace(
+                "  action check:",
+                r#"  action evening:
+    setMode("tone", "warm")
+    setScheme("dark")
+  action check:"#,
+            )
+            .replace("    column:", "    column color=\"ink\":")
+            .replace(
+                "      button \"Check\"",
+                r#"      column -exact-mode="tone=plain" color="ink":
+        text "Plain" testId="swatch"
+      button "Evening" press=evening testId="evening"
+      button "Check""#,
+            )
+            .replace("Morning", label);
+        package_in(dir.path(), &source, SLOTS).unwrap()
+    };
+    let (f, install) = app(api::Provider::Live, release("", "Morning"));
+    let session = install.launch().unwrap();
+    let content = install.load(&session).unwrap();
+    let (mut owner, mut host) = Owner::start(
+        install,
+        session,
+        content,
+        (540, 480),
+        Box::new(crate::font::Measurer),
+    )
+    .unwrap();
+    let ink = |host: &Host, id| {
+        let node = host.find(id).unwrap();
+        let (row, _) = host
+            .snapshot()
+            .row::<exact_scene::TextColour>(node)
+            .unwrap();
+        [row.light, row.dark]
+    };
+    let (plain, warm) = ([0x111111ff, 0xeeeeeeff], [0x442200ff, 0xffddaaff]);
+    let shows = |host: &Host, label: &str, title: [u32; 2]| {
+        assert_eq!(host.text("period").as_deref(), Some(label));
+        assert_eq!(ink(host, "period"), title, "{label}");
+        assert_eq!(ink(host, "swatch"), plain, "{label}");
+    };
+    host.frame().unwrap();
+    shows(&host, "Morning", plain);
+    press(&mut host, "evening", None);
+    shows(&host, "Morning", warm);
+    let start = Instant::now();
+    // The new release declares another axis first, so the same mode has other bits.
+    let next = release("size = small | large\n  ", "Evening");
+    publish(&f, &owner.install, 1, &next);
+    owner.painted(1, start).unwrap();
+    owner.healthy(1, start + Duration::from_secs(30)).unwrap();
+    owner.check(&mut host).unwrap();
+    press(&mut host, "apply", Some(Request::Activate));
+    assert!(owner.adopt(&mut host).unwrap());
+    host.frame().unwrap();
+    shows(&host, "Evening", warm);
+    assert_eq!(host.engine.app_scheme(), 2);
+}
+
 const TEXT: &str = "Morning";
 
 /// A release whose text at 20 px has a list of families. Only the first has a file.
