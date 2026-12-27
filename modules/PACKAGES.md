@@ -20,8 +20,10 @@ Where this page excludes `worlds`, leave out
   and macOS, the app must also omit `worlds`. On iOS, it must also omit
   app-defined Canvas drawers.
 - Standalone iOS, macOS and Android apps without collections can record
-  audio and read the level with [`@exact/media`](#exactmedia).
-  On iOS this requires an app without Canvas drawers or `worlds`.
+  audio and read the level with [`@exact/media`](#exactmedia). On iOS
+  and [Android](#record-video-on-android), these apps can also record
+  video with sound. On iOS, omit Canvas drawers and `worlds` for both
+  kinds of recording.
 - Standalone iOS, macOS and Android apps without collections, and Linux
   apps without collections or `app.ts`, can read the clipboard's text with
   [`readText`](#exactclipboard). On iOS, the app must also omit Canvas
@@ -45,8 +47,7 @@ Where this page excludes `worlds`, leave out
   devices on the network with [`@exact/local-network`](#exactlocal-network).
   On iOS, the app must also omit Canvas drawers and `worlds`.
 - Standalone iOS apps without collections, Canvas drawers or `worlds`
-  can also record video with sound through [`@exact/media`](#exactmedia)
-  and call `scheduleLocal`, `cancelLocal`, `subscribePush` and `unsubscribePush`
+  can call `scheduleLocal`, `cancelLocal`, `subscribePush` and `unsubscribePush`
   from [`@exact/notifications`](#exactnotifications).
 - The same iOS apps, standalone macOS apps without collections and web apps
   can [show a number on the app's icon](#show-a-number-on-the-apps-icon).
@@ -71,8 +72,15 @@ Where this page excludes `worlds`, leave out
   and `host.linux.drawing`.
 
 Standalone macOS apps without collections can display a [map](#exactmaps)
-with MapKit, embed a [browser tab](#exactwebview) and [translate text](#exacttranslation)
-on the device. On iOS, the app must also omit Canvas drawers and `worlds`.
+with MapKit, embed a [browser tab](#exactwebview) and
+[translate text](#exacttranslation) on the device. Standalone iOS apps
+without collections, Canvas drawers or `worlds` can display the map and
+translate text.
+
+On the web and in standalone Android apps without collections, MapLibre
+draws the [map](#exactmaps). Set `config["@exact/maps"].styleUrl` in
+`app.json` on both hosts. On the web, also install the `maplibre-gl` npm
+package.
 
 On **Windows**, Contract cannot call any standard package.
 
@@ -108,7 +116,7 @@ Check each package's entry for browser requirements.
 | [`@exact/location`](#exactlocation) | Find where the device is | `getCurrentPosition`, `geolocationPermission` |
 | [`@exact/maps`](#exactmaps) | Draw routes, areas, markers and thousands of places and read the visible bounds | `Map` with MapLibre GL JS |
 | [`@exact/media`](#exactmedia) | Record audio or video, take photos and read the level of a playing sound | `startAudioRecording`, `stopAudioRecording`, `audioLevel`, `takePhoto`, `playbackLevel` |
-| [`@exact/notifications`](#exactnotifications) | Local reminders, push notifications and the number on the app's icon | `scheduleLocal`, `cancelLocal`, `subscribePush`, `unsubscribePush`, `pushEvents`, `setAppBadge`, `clearAppBadge` |
+| [`@exact/notifications`](#exactnotifications) | Local reminders, push notifications and the number on the app's icon | `scheduleLocal`, `subscribePush`, `unsubscribePush`, `pushEvents`, `setAppBadge`, `clearAppBadge` |
 | [`@exact/oauth`](#exactoauth) | OAuth 2.0 and OpenID Connect | Refused |
 | [`@exact/passkeys`](#exactpasskeys) | Create a passkey and sign in with it | `create`, `get`, `isSupported` |
 | [`@exact/photos`](#exactphotos) | Pick photos and videos | `pickMedia` |
@@ -493,6 +501,17 @@ a Content Security Policy, allow `worker-src 'self'`. If the server sends one
 with `exact-pkg/barcode-scanner/*/decoder.mjs`, it must allow
 `'wasm-unsafe-eval'` in `script-src`. The page itself does not need that.
 
+A site that [opens without a connection](../web/REFERENCE.md#open-without-a-connection)
+stores the decoder on the first visit. To store it once a page has used it,
+name the package in `app.json`:
+
+```json
+{"host": {"web": {"offline": {"except": ["@exact/barcode-scanner"]}}}}
+```
+
+`"@exact/barcode-scanner/zxing_reader.wasm"` names only the larger of its two
+files.
+
 ### `@exact/clipboard`
 
 The web, iOS, Android, macOS and Linux accept `writeText` as a statement.
@@ -564,6 +583,10 @@ not answer, and the app can open a dialog, copy or read again meanwhile.
 On some Macs the iOS simulator cannot show the question, and the call fails
 at once. After the first try, open Settings in the simulator, choose Apps,
 your app and Paste from Other Apps, and select Allow.
+
+To copy a mounted element on iOS or macOS, use the built-in
+[`copyImage("#chart")`](BUILTINS.md#copy-a-picture) with `clipboard.write`.
+The host takes the picture and writes the PNG.
 
 All six targets refuse a Contract import of `writePng` with
 `contract-module-bytes` because Contract cannot pass its `bytes` argument.
@@ -2535,7 +2558,15 @@ The Exact 2 docs name packages that are not in this list, such as
 `@exact/widgets`. `exact check` refuses an import from one of them with
 `contract-use-standard-unavailable`. To read one foreground position on
 iOS, Android or the web, use the [location package](#exactlocation). For
-push registration on iOS or Web Push, use the
+push registration on iOS or Android, or Web Push, use the
 [notifications package](#exactnotifications). Check each package's
-[native app limits](#where-packages-run). Build an [app-owned
-module](AUTHORING.md) for the other features.
+[native app limits](#where-packages-run).
+
+To put a component in a Home Screen or Lock Screen widget on an iPhone with
+iOS 17 or later, declare
+[`widgets` in `app.json`](../contract/reference/APP-JSON.md#iphone-widgets)
+and build a standalone iOS app from source. This needs no package. The widget
+gallery shows the `preview` values. A placed widget shows the values that
+`refresh` names, which the app saves for it.
+
+Build an [app-owned module](AUTHORING.md) for the other features.

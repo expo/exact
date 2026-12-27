@@ -378,6 +378,66 @@ const SWITCH: &str = r#"component App:
       input type="checkbox" switch aria-label="Share" checked=shared change=toggle testId="toggle"
 "#;
 
+// A session without a host has no picture to copy, so AppKit's rules admit this plan.
+#[cfg(exact_host_appkit)]
+#[test]
+fn copied_elements_keep_the_action_order_and_name_one_mounted_node() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"org.example.clip","name":"Clip"},"grants":["clipboard.write"]}"#,
+    )
+    .unwrap();
+    let app = compile(
+        &dir,
+        r##"component App:
+  state rows = ["one"]
+  action copy:
+    copyText("before")
+    copyImage("#chart")
+    copyText("after")
+  action add:
+    rows = ["one", "two"]
+  action clear:
+    rows = []
+  view:
+    column:
+      button "Copy" press=copy testId="copy"
+      button "Add" press=add testId="add"
+      button "Clear" press=clear testId="clear"
+      for row in rows key=row:
+        column id="chart" testId=`chart-${row}` width=10 height=10
+"##,
+    );
+    let mut engine = CoreEngine::compiled(&app, 1).unwrap();
+    engine.open("/").unwrap();
+    let press = |engine: &mut CoreEngine, id: &str| {
+        let node = find(engine, id);
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+    };
+    let copied = |engine: &mut CoreEngine| {
+        press(engine, "copy");
+        let mut items = Vec::new();
+        engine.take_clipboard_items(|text, node, generation| {
+            items.push((text.map(str::to_owned), node, generation));
+        });
+        engine.take_clipboard_items(|_, _, _| panic!("delivered twice"));
+        items
+    };
+    let text = |value: &str| (Some(value.to_owned()), 0, 0);
+    let chart = find(&mut engine, "chart-one");
+    let reader = engine.session.as_ref().unwrap().reader();
+    let slot = engine.view.numbers.resolve(&reader, chart).unwrap();
+    let image = (None, chart, engine.slot_generation(slot).unwrap());
+    assert_eq!(copied(&mut engine), [text("before"), image, text("after")]);
+    // The ID must name one mounted element.
+    for change in ["add", "clear"] {
+        press(&mut engine, change);
+        assert_eq!(copied(&mut engine), [text("before"), text("after")]);
+    }
+}
+
 #[test]
 fn repeated_control_edits_record_only_the_handlers_that_ran() {
     let dir = tempfile::tempdir().unwrap();

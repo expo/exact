@@ -1326,6 +1326,9 @@ mod positioned;
 #[path = "contract/input_frames.rs"]
 mod input_frames;
 
+#[path = "contract/event_facts.rs"]
+mod event_facts;
+
 #[cfg(feature = "typed-drag")]
 #[path = "contract/drag.rs"]
 mod drag;

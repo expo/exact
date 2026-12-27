@@ -25,11 +25,14 @@ read_plan_features() {
         has_composition:--has-composition \
         has_context:--has-context-menus \
         has_date_picker:--has-date-picker \
+        has_descriptions:--has-descriptions \
+        has_dialog_backdrop:--has-dialog-backdrop \
         has_dialogs:--has-dialogs \
         has_dials:--has-dials \
         has_disclosures:--has-disclosures \
         has_display_corner:--has-display-corner \
         has_drag_timelines:--has-drag-timelines \
+        has_event_facts:--has-event-facts \
         has_exit_motion:--has-exit-motion \
         has_field_commands:--has-field-commands \
         has_field_decorations:--has-field-decorations \
@@ -112,6 +115,7 @@ read_plan_features() {
         has_time_picker:--has-time-picker \
         has_toggles:--has-toggles \
         has_transforms:--has-transforms \
+        has_two_states:--has-two-states \
         has_vectors:--has-vectors \
         has_vertical_input:--has-vertical-input \
         has_video:--has-video \

@@ -110,6 +110,7 @@ pub use origin_product::{
     origin_session_links,
 };
 mod app_bytecode;
+pub use app_bytecode::admit_kept;
 
 pub mod actor;
 
@@ -180,10 +181,10 @@ use swift_flags::*;
 pub(crate) use swift_hooks::bridge_events;
 pub use swift_hooks::window_hooks::{emit_fold_hooks, SCROLL_EDGE_HOOKS};
 pub use swift_hooks::{
-    emit_image_loader_hooks, emit_row_raster_list_links, frame_layer_hook, length_override,
-    scene_catalogue, standalone_search_hooks, text_input_hints, GESTURE_BRIDGE_C_HEADER,
-    HEADER_SELECTION, TEXT_INPUT_ALIGNMENT, TEXT_INPUT_DIRECTION, TIER2_TEXT_C_HEADER,
-    TRANSFORM_FRAME_VIEW_HOOK, WORKER_ENGINE_C_HEADER,
+    emit_image_loader_hooks, emit_row_raster_list_links, emit_slider_limits, frame_layer_hook,
+    length_override, scene_catalogue, standalone_search_hooks, text_input_hints,
+    GESTURE_BRIDGE_C_HEADER, HEADER_SELECTION, TEXT_INPUT_ALIGNMENT, TEXT_INPUT_DIRECTION,
+    TIER2_TEXT_C_HEADER, TRANSFORM_FRAME_VIEW_HOOK, WORKER_ENGINE_C_HEADER,
 };
 pub use swift_link::compile_macos_release;
 pub mod resident;
@@ -454,6 +455,8 @@ fn build_at(
         own.config.file_cancel = hooks.file_cancel;
         own.config.slider_text = hooks.slider_text;
         own.config.slider_neutral = hooks.slider_neutral;
+        own.config.uikit.slider_thumbless = hooks.slider_thumbless;
+        own.config.slider_limits = hooks.slider_limits;
         own.config.bound_path = plan
             .nodes
             .iter()
@@ -543,6 +546,7 @@ fn build_at(
         let commands = sharing::select(&plan, canvas, origin.is_some(), reloadable)
             .map_err(|(_, message)| Failure::check(message))?;
         own.config.uikit.modal_blur = commands.link_modal_blur(flags.dialog_commands, &mut sources);
+        own.config.copy_image = commands.copy_image;
         own.config.share_html = commands.share_html;
         own.config.reveal_results = commands.reveal_results || commands.selection_results;
         own.config.text_ranges = commands.text_ranges;
@@ -902,10 +906,18 @@ fn build_at(
             );
         }
         own.emit_wall_clock(session_archive, worker_engine, &mut header, &mut registry);
-        let page = is_resident
+        let account_page = account && origin.as_ref().is_some_and(|o| o.archive.page);
+        let page = account_page
+            || is_resident
             || session_archive.is_some_and(|archive| archive.page)
             || canvas_config.is_some_and(|canvas| canvas.page);
-        own.emit_page(page, worker_engine, &mut header, &mut registry);
+        own.emit_page(
+            page,
+            worker_engine,
+            account_page,
+            &mut header,
+            &mut registry,
+        );
         let activities = session_archive.is_some_and(|archive| archive.activities)
             || canvas_config.is_some_and(|canvas| canvas.activities);
         own.emit_activities(activities, app_dir, &manifest, (&mut header, &mut registry))?;
@@ -915,6 +927,9 @@ fn build_at(
                 .unwrap_or_else(|| CapturedInputs::session_prefix(selected_inputs, worker_engine));
             range_frames::emit(prefix, &mut header, &mut registry);
             sources.swift(true, "swift/RangeFrames");
+        }
+        if hooks.slider {
+            emit_slider_limits(hooks.slider_limits, companion, &mut header, &mut registry);
         }
         if own.config.text_language {
             text_language::emit(companion, &mut header, &mut registry);
@@ -1081,6 +1096,8 @@ fn build_at(
             sources.swift(own.config.field_length, "controls/FieldLength");
             let refuses = own.config.field_length || enabled(selection::field_refuses);
             sources.swift(refuses, "controls/FieldPaste");
+            sources.swift(refuses, "controls/FieldLimit");
+            sources.swift(own.config.field_graphemes, "controls/FieldGraphemes");
             captured_inputs::emit_field_entries(
                 &mut sources,
                 &mut header,
@@ -1263,7 +1280,13 @@ fn build_at(
         }
         hooks.select_foreground_blur(&plan, reloadable, &mut registry, &mut sources);
         if own.config.clipboard_writer {
-            clipboard::link(prefix, &mut header, &mut registry, &mut sources);
+            clipboard::link(
+                prefix,
+                own.config.copy_image,
+                &mut header,
+                &mut registry,
+                &mut sources,
+            );
         }
         own.link_intersections(&mut registry, worker_engine);
         own.link_screen_requests(prefix, &mut header, &mut registry, &mut sources)?;

@@ -92,7 +92,8 @@ internal inline fun MotionEvent.dispatchCancel(dispatch: (MotionEvent) -> Unit) 
 
 abstract class CanvasTouchOrigin internal constructor() {
     private var left = 0f
-    private var top = 0f
+    internal var top = 0f
+        private set
 
     // Use the canvas origin at touch-down even when a resizing sheet moves its window.
     internal fun rememberTouchOrigin(event: MotionEvent) {
@@ -571,6 +572,7 @@ internal fun SceneNode.moveScroll(x: Float, y: Float): Boolean {
 
 internal interface VideoTouch {
     val accessibilityView: android.view.View? get() = null
+    fun drawOverPoster(canvas: Canvas?) {}
     fun hitsBar(fromBottomDp: Float): Boolean
     fun tap()
 }

@@ -145,6 +145,7 @@ fn transactional_fact(plan: &Plan) -> bool {
         // Two reads with fixed arguments trade an answer when a gate opens.
         || sources::shares_answers(plan) && plan.resources.iter().any(|r| !r.gate.is_empty())
         || !sources::failures(plan).current.is_empty()
+        || sources::failures(plan).message
         || plan
             .resources
             .iter()
@@ -285,6 +286,7 @@ impl<'a> NodeContext<'a> {
         crate::projection::nodes::input_attributes(plan, node_id, tag, role, |name, value| {
             attrs.push(format!("'{name}':'{value}'"));
         });
+        census.sides.pair |= crate::live_replies::pairs_face_colors(plan, id);
         let mut editor = crate::live_replies::editor(plan, id, tag, &mut attrs);
         let mut style_parts = crate::bindings::styles::Parts::default();
         let (mut split_key, mut split_width, mut split_ask) = (None, None, String::new());
@@ -299,7 +301,7 @@ impl<'a> NodeContext<'a> {
         let level = shape.map(|(_, site)| site.level);
         let site_expr = || level.map_or_else(|| id.to_string(), |level| format!("s[{level}]"));
         if let Some((name, paint)) = census.pointer.marker(id as u32) {
-            census.paired_paint |= paint.paired;
+            census.sides |= paint.sides;
             attrs.push(format!("'{name}':{}", site_expr()));
         }
         let mut pin = String::new();
@@ -867,6 +869,14 @@ impl<'a> NodeContext<'a> {
                 capture = props::idref::field::read_authored(authored.clone(), &early);
                 body = props::idref::field::read_authored(authored, &prefix) + &body;
             }
+            if h.event == EventKind::Press {
+                let label = crate::press_keys::label(plan, &node);
+                if shape.is_some() {
+                    body.insert_str(0, label);
+                } else {
+                    capture.insert_str(0, label);
+                }
+            }
             let mode_arg = crate::window_mode::argument(plan);
             press = if let Some((shapes, _)) = shape {
                 mounted_action = Some(shapes.action(&h, &body, mode_arg));
@@ -1263,7 +1273,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
         .iter()
         .map(|r| {
             plan.fetch_named(plan.str(r.source))
-                .ok_or("resource needs a declared source")
+                .ok_or(sources::UNDECLARED)
         })
         .collect::<Result<Vec<_>, _>>()?;
     let simple_get = fetches.iter().all(|f| {

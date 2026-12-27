@@ -1,5 +1,10 @@
 import UIKit
 
+// Shadows UIKit's, so the probe decides.
+final class UIAccessibility {
+  class var isReduceMotionEnabled: Bool { UserDefaults.standard.bool(forKey: "still") }
+}
+
 enum SceneFlag {
   static let scrolls: UInt32 = 1, scrollCompletion: UInt32 = 2, scrollChanges: UInt32 = 4
 }

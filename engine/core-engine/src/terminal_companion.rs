@@ -232,7 +232,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     return true;
                 }
             }
-            if negative_tab_index(row) != prev.negative_tab_index
+            if carried_int(row, PropId::TabIndex) != prev.tab_index
                 || carried_bool(row, PropId::RetainFocus) != prev.retain_focus
                 || carried_str(row, PropId::Dataset) != prev.dataset
                 || menu_action(row).as_ref().map(|(t, h)| (t, *h))
@@ -276,6 +276,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 || paint.as_ref().and_then(|p| p.colour_scope()) != previous.scopes.get(&node_num).copied()
                 || reader.reader_extended(row.id).and_then(|e| e.content_insets()) != previous.insets.get(&node_num).copied()
                 || carried_bool(row, PropId::Destructive) != prev.destructive
+                || button_style(row) != prev.button_style
             {
                 return true;
             }
@@ -297,9 +298,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     return true;
                 }
             }
-            let next = paint.and_then(|p| p.opacity).unwrap_or(opacity);
+            let next = paint.as_ref().and_then(|p| p.opacity).unwrap_or(opacity);
             if next.to_bits() != prev.opacity.to_bits() {
                 return true;
+            }
+            #[cfg(not(any(target_os = "ios", target_os = "android", exact_no_scene_colours)))]
+            {
+                let (sites, core) = (&self.view.sites, session.core());
+                let held = sites.held_looks(core, row, site, paint.as_ref(), next);
+                if held.as_ref() != prev.held.as_deref() {
+                    return true;
+                }
             }
         }
         false
@@ -321,6 +330,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     Frame(..) => continue,
                     #[cfg(any(not(exact_core_product), exact_audio_reports, exact_media_seek))]
                     SeekMedia(..) => continue,
+                    #[cfg(exact_canvas_capture)]
+                    CaptureCanvas(..) => continue,
                     #[cfg(exact_motion_transaction)]
                     StillTransitions => continue,
                     #[cfg(exact_motion_results)]
@@ -382,11 +393,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         modal_node: Option<u32>,
         chord: &str,
     ) -> Result<bool, String> {
-        self.dispatch_display_key(node, modal_node, chord, None)
+        self.dispatch_display_key(node, modal_node, chord, None, 0)
     }
 
     /// Desktop input has a key name, separate Shift, Control, Alt and Meta
-    /// states, and a repeat flag. A terminal supplies one encoded chord.
+    /// states, and a repeat flag. A terminal supplies one encoded chord. `locks` has the bits
+    /// `CAPS_LOCK` and `NUM_LOCK`.
     ///
     /// The key goes from the focused element out, as on macOS (`dispatch_routed_key`).
     pub fn dispatch_display_key(
@@ -395,6 +407,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         modal_node: Option<u32>,
         key: &str,
         stroke: Option<([bool; 4], bool)>,
+        locks: u8,
     ) -> Result<bool, String> {
         let Some(session) = self.session.as_ref() else {
             return Ok(false);
@@ -437,6 +450,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 .position(|(_, action)| !passes.contains(action));
             route.truncate(last.map_or(route.len(), |at| at + 1));
         }
+        // The answer to an earlier key says nothing about this one.
+        let session = self.session.as_mut().expect("a session delivers the key");
+        session.drain_named_commands("preventDefault");
         let cmds_before = session.commands().len();
         let font_before = session.root_font_preference();
         let modals_before = session.open_modals().map(<[String]>::to_vec);
@@ -446,15 +462,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             if at > 0 && !self.key_goes_on(target, slot, modals_before.as_deref()) {
                 break;
             }
-            let turn = self
-                .session
-                .as_mut()
-                .expect("a session delivers the key")
-                .dispatch_terminal_key(slot, key, || match stroke {
-                    Some((held, repeat)) => {
-                        crate::carried::keyboard_record(key, held, ("", repeat, false))
-                    }
-                    None => crate::carried::keyboard_event(key, None).1,
+            let session = self.session.as_mut().expect("a session delivers the key");
+            let facts = session.key_facts(target, locks);
+            let turn = session
+                .dispatch_terminal_key(slot, key, || {
+                    let record = match stroke {
+                        Some((held, repeat)) => {
+                            crate::carried::keyboard_record(key, held, ("", repeat, false))
+                        }
+                        None => crate::carried::keyboard_event(key, None).1,
+                    };
+                    exact_core_plan::with_facts(record, facts)
                 })
                 .map_err(|e| format!("key dispatch failed: {e:?}"))?;
             changed.extend(turn);
@@ -725,8 +743,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         // A mouse without a pressure sensor reports 0.5 while a button is down.
         let (buttons, pressure) = if sample.pressed { (1., 0.5) } else { (0., 0.) };
-        let primary = self.plan.names_primary().then_some(Value::Bool(true));
-        let character = self.plan.names_character().then_some(Value::NONE);
+        let session = self.session.as_ref().ok_or("no session")?;
+        let id = self.view.numbers.resolve(&session.reader(), node);
+        let facts = id.map_or_else(Vec::new, |id| session.pointer_facts(id, [0.; 2]));
         let record = super::input::pointer_record(
             "mouse",
             sample.border.map(f64::from),
@@ -735,7 +754,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             buttons,
             pressure,
             sample.modifiers,
-            [primary, character],
+            facts,
         );
         self.companion_dispatch(node, event, None, &[record])
     }
@@ -1089,8 +1108,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let control = site_info.and_then(|(_, site)| self.view.sites.control(site));
                 meta.preferences = preferences(row, control, colour);
             }
-            if let Some(opacity) = paint.and_then(|p| p.opacity) {
+            if let Some(opacity) = paint.as_ref().and_then(|p| p.opacity) {
                 meta.opacity = opacity;
+            }
+            #[cfg(not(any(target_os = "ios", target_os = "android", exact_no_scene_colours)))]
+            {
+                let (core, paint) = (session.core(), paint.as_ref());
+                let looks = |(_, site)| sites.held_looks(core, row, site, paint, meta.opacity);
+                meta.held = site_info.and_then(looks).map(Box::new);
             }
             let holds = self.view.fades && (self.view.moves || !item.children.is_empty());
             meta.opacity_varies = site_info.filter(|_| holds).is_some_and(|(_, site)| {

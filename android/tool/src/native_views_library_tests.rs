@@ -151,6 +151,7 @@ fn a_provider_in_rust_and_its_library_are_packaged_together() {
         manifest: None,
         package: "example.notes".into(),
         world: None,
+        surfaces: false,
         min_sdk: 29,
         allow_cleartext: false,
     };

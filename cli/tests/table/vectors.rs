@@ -360,7 +360,8 @@ fn a_refused_svg_transition_is_named_once_with_its_element() {
             let named = f.message.split_once("a transition of ");
             let named = named.and_then(|(_, rest)| Some(rest.split_once('>')?.0));
             let lines = f.range.iter().chain(f.related.iter().map(|r| &r.range));
-            assert_eq!(f.message.contains("literal"), named.is_none(), "{f:?}");
+            let own = f.actual.as_deref() == Some("value.style.transition");
+            assert_eq!(own, named.is_none(), "{f:?}");
             said.extend(lines.map(|r| (r.line, named)));
         }
         said.sort_unstable();

@@ -4,10 +4,12 @@ import android.content.Context;
 import android.content.res.AssetManager;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
+import android.view.View;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
 import exact.android.images.ImageStore;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
 import kotlin.Unit;
@@ -21,6 +23,7 @@ final class KeySurfaceTest {
 
     private final InputMethodManager manager = new InputMethodManager();
     private final List<String> heard = new ArrayList<>();
+    private final List<Integer> pressed = new ArrayList<>();
     private final SceneState scene = new SceneState();
     private final ExactCanvasView canvas;
 
@@ -33,7 +36,10 @@ final class KeySurfaceTest {
         scene.setRoots(new int[]{1});
         canvas = new ExactCanvasView(context, scene, new TextMeasurer(1, null, null),
                 new ImageStore(), new ExactVectorRenderer(new AssetManager()), new ExactThemeState(),
-                (revision, id, generation) -> Unit.INSTANCE, (id, y) -> Unit.INSTANCE,
+                (revision, id, generation) -> {
+                    pressed.add(id);
+                    return Unit.INSTANCE;
+                }, (id, y) -> Unit.INSTANCE,
                 (revision, id, generation, kind, value) -> {
                     heard.add(id + " " + value.replace('\n', '|'));
                     return Unit.INSTANCE;
@@ -50,6 +56,31 @@ final class KeySurfaceTest {
         node.setHeight(id == 1 ? 200 : 100);
         scene.getNodes().put(id, node);
         return node;
+    }
+
+    /** A drawn button of 20 dp. */
+    private SceneNode button(int id, int flags) {
+        var button = node(id, FLAG_PRESSABLE | flags);
+        button.setKind(KIND_PRESSABLE);
+        button.setBgColor(-1);
+        button.setLabel("Button " + id);
+        button.setY(id * 20);
+        button.setHeight(20);
+        button.setParentId(1);
+        return button;
+    }
+
+    private void update(int... children) {
+        scene.getNodes().get(1).setChildren(children);
+        scene.setRevision(1);
+        scene.setAxTopologyChanged(true);
+        canvas.onSceneUpdated();
+    }
+
+    private List<View> stops() {
+        var stops = new ArrayList<View>();
+        canvas.addFocusables(stops, View.FOCUS_FORWARD, View.FOCUSABLES_ALL);
+        return stops;
     }
 
     private boolean press(int key, int repeat, int meta) {
@@ -73,6 +104,9 @@ final class KeySurfaceTest {
         check(test.press(KEYCODE_A + 2, 0, META_CTRL_ON), "Ctrl+C went on to the system");
         check(test.press(KEYCODE_A, 0, META_SHIFT_ON), "Shift+A went on to the system");
         test.expect("3 Control+c|KeyC|false|false", "3 Shift+A|KeyA|false|false");
+        // A new press releases the held A with the current modifiers.
+        check(test.press(KEYCODE_A, 0, META_CAPS_LOCK_ON | META_NUM_LOCK_ON), "a key with lock keys");
+        test.expect("3 CapsLock+NumLock+A|KeyA|false|false|up", "3 CapsLock+NumLock+A|KeyA|false|false");
         for (int repeat = 0; repeat < 3; repeat++) test.press(KEYCODE_DEL, repeat, 0);
         test.expect("3 Backspace|Backspace|false|false", "3 Backspace|Backspace|true|false",
                 "3 Backspace|Backspace|true|false");
@@ -88,13 +122,15 @@ final class KeySurfaceTest {
         InputConnection keyboard = test.canvas.onCreateInputConnection(info);
         check(info.inputType == 0, "the connection composes");
         keyboard.deleteSurroundingText(1, 0);
-        test.expect("2 Backspace||false|false");
+        test.expect("2 Backspace||false|false", "2 Backspace||false|false|up");
         for (char letter : "abcab".toCharArray()) {
             // Keyboards mix the two ways to send a character.
             if (letter == 'b') keyboard.sendKeyEvent(new KeyEvent(ACTION_DOWN, KEYCODE_A + 1));
             else keyboard.commitText(String.valueOf(letter), 1);
         }
-        test.expect("2 a||false|false", "2 b||false|false", "2 c||false|false", "2 a||false|false", "2 b||false|false");
+        test.expect("2 a||false|false", "2 a||false|false|up", "2 b||false|false", "2 b||false|false|up",
+                "2 c||false|false", "2 c||false|false|up", "2 a||false|false", "2 a||false|false|up",
+                "2 b||false|false", "2 b||false|false|up");
 
         test.scene.getNodes().get(2).setFlags(KEYS);
         test.canvas.onSceneUpdated();
@@ -130,7 +166,98 @@ final class KeySurfaceTest {
         test.expect("2 a|KeyA|false|false");
     }
 
+    /** The drawn buttons of a page, before its canvas and its box. */
+    private static void drawnButtonsAreStops() {
+        var test = new KeySurfaceTest();
+        test.button(4, 0);
+        test.button(5, FLAG_DISABLED);
+        test.update(4, 5, 2, 3);
+        var stops = test.stops();
+        var ids = stops.stream().map(View::getTag).toList();
+        check(ids.equals(List.of(4, 2, 3)), "stops " + ids);
+        check(stops.get(0).requestFocus(View.FOCUS_FORWARD, null), "the button takes no focus");
+        for (int key : new int[]{KEYCODE_ENTER, KEYCODE_SPACE}) {
+            check(test.press(key, 0, 0) && test.press(key, 1, 0) && test.pressed.isEmpty(), "a press before the release");
+            check(test.canvas.dispatchKeyEvent(new KeyEvent(ACTION_UP, key)), "the release went on");
+            check(test.pressed.equals(List.of(4)), "pressed " + test.pressed);
+            test.pressed.clear();
+        }
+        test.press(KEYCODE_ENTER, 0, 0);
+        check(stops.get(2).requestFocus(View.FOCUS_FORWARD, null), "the box takes no focus");
+        test.canvas.dispatchKeyEvent(new KeyEvent(ACTION_UP, KEYCODE_ENTER));
+        check(test.pressed.isEmpty(), "the button of an earlier focus was pressed");
+        test.press(KEYCODE_A, 0, 0);
+        test.expect("3 a|KeyA|false|false");
+    }
+
+    /** The keyboard's focus stays with an element that a wheel scrolled away. */
+    private static void anElementOutOfSightIsPressed() {
+        var test = new KeySurfaceTest();
+        var button = test.button(4, 0);
+        test.update(4, 3);
+        check(test.stops().get(0).requestFocus(View.FOCUS_FORWARD, null), "the button takes no focus");
+        button.setY(500);
+        test.update(4, 3);
+        test.press(KEYCODE_ENTER, 0, 0);
+        test.canvas.dispatchKeyEvent(new KeyEvent(ACTION_UP, KEYCODE_ENTER));
+        check(test.pressed.equals(List.of(4)), "pressed " + test.pressed);
+    }
+
+    /** A slider at 20 dp and a button at 100 dp, over a box that takes keys. */
+    private static void onlyAFocusedSliderMoves() {
+        var test = new KeySurfaceTest();
+        var slider = test.button(6, 0);
+        slider.setKind(KIND_RANGE);
+        slider.setY(20);
+        test.button(5, 0);
+        SliderKt.readSlider(test.scene, slider, ByteBuffer.allocate(16).putFloat(5).putFloat(0).putFloat(10).putFloat(1).flip());
+        test.update(6, 3, 5);
+        var stops = test.stops();
+        List<Runnable> ways = List.of(
+                () -> check(stops.get(2).requestFocus(View.FOCUS_FORWARD, null), "the button takes no focus"),
+                () -> {
+                    for (int action : new int[]{MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP}) {
+                        var touch = MotionEvent.obtain(1L, 1L, action, 50, 110, 0);
+                        test.canvas.dispatchTouchEvent(touch);
+                        touch.recycle();
+                    }
+                },
+                () -> {
+                    KeySurfaceKt.commandKeys(test.canvas, 3, false);
+                    KeySurfaceKt.commandKeys(test.canvas, 0, true);
+                },
+                () -> {
+                    test.canvas.setFocusedForTest(false);
+                    test.canvas.setFocusedForTest(true);
+                });
+        for (var leave : ways) {
+            check(stops.get(0).requestFocus(View.FOCUS_FORWARD, null), "the slider takes no focus");
+            check(test.press(KEYCODE_DPAD_UP, 0, 0) && test.heard.size() == 2, "the slider heard " + test.heard);
+            test.heard.clear();
+            leave.run();
+            check(!test.press(KEYCODE_DPAD_UP, 0, 0), "an arrow key moved a slider without the focus");
+            test.expect();
+        }
+    }
+
+    private static void spacePressesNoLink() {
+        var test = new KeySurfaceTest();
+        test.button(4, 0).setRole(ROLE_LINK);
+        test.update(4);
+        check(test.stops().get(0).requestFocus(View.FOCUS_FORWARD, null), "the link takes no focus");
+        for (int key : new int[]{KEYCODE_SPACE, KEYCODE_ENTER}) {
+            boolean enter = key == KEYCODE_ENTER;
+            check(test.press(key, 0, 0) == enter, "key " + key);
+            test.canvas.dispatchKeyEvent(new KeyEvent(ACTION_UP, key));
+            check(test.pressed.equals(enter ? List.of(4) : List.of()), "key " + key + " pressed " + test.pressed);
+        }
+    }
+
     static void run() {
+        drawnButtonsAreStops();
+        anElementOutOfSightIsPressed();
+        onlyAFocusedSliderMoves();
+        spacePressesNoLink();
         hardwareKeys();
         softwareKeys();
         focusAndBlur();

@@ -234,6 +234,7 @@ impl Lowerer<'_> {
             }
         }
         let class = expanded.as_deref().unwrap_or(&[]);
+        crate::attrs::check_slider_appearance(tag, class, attrs)?;
         let button = self.button_appearance(tag, class, attrs, children, button_context, *span)?;
         let native_button = button.as_ref().is_some_and(|b| b.native);
         let painted_group = if tag == "list" {
@@ -534,7 +535,7 @@ impl Lowerer<'_> {
         search::check_results(tag, parent_tag, expanded)?;
         search::check_placement(tag, self.in_header, expanded)?;
         search::check_scopes(tag, self.in_header, expanded)?;
-        controls::check_neutral_value(kind, expanded)?;
+        controls::check_slider_values(kind, expanded)?;
         controls::check_suggestions(tag, kind, expanded)?;
         crate::overflow::check_clip_margin(tag, expanded)?;
         controls::check_link_interactions(tag, t.node_type, expanded)?;

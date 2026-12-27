@@ -8,6 +8,7 @@
 //! windows render separately.
 use super::*;
 use alloc::rc::Rc;
+use exact_core::SmallSort;
 
 pub(in crate::state) mod readers;
 #[cfg(test)]
@@ -861,7 +862,7 @@ impl Rows {
                 }
             }
             if !whole {
-                let mut ids: BTreeSet<&str> = dirty.iter().chain(inner.keys()).copied().collect();
+                let mut ids = exact_core::small_set(dirty.iter().chain(inner.keys()).copied());
                 for index in items.keys().copied() {
                     ids.insert(&self.kept.get(index).ok_or(CoreFault::StaleBase)?.identity);
                 }
@@ -911,7 +912,7 @@ impl Rows {
                             .is_none_or(|old| !equivalent(&old.item, &keyed.item));
                     schedule(keyed, index, changed);
                 }
-                render.sort_unstable_by_key(|&(_, idx)| idx);
+                render.small_sort_by_key(|&(_, idx)| idx);
                 turn.table_work().count(|c| c.rows_visited += kept.1.take());
             } else {
                 let same = items.len == self.kept.len()
@@ -991,7 +992,7 @@ impl Rows {
             .map(|row| (row, false))
             .chain(staying.into_values().map(|row| (row, true)))
             .collect();
-        pending.sort_unstable_by_key(|((_, index), _)| *index);
+        pending.small_sort_by_key(|((_, index), _)| *index);
         let group = if whole { self.kept.as_slice() } else { &[] };
         let mut empty_guard = if whole && program.enclosing.is_empty() {
             crate::links::forest(program.program)

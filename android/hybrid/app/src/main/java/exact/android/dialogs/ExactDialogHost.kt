@@ -109,6 +109,7 @@ internal class ExactDialogHost(
     ) {
         // Outside the constructor, so that an app without anchors has no trace of it in `hashCode`.
         var place: PopoverPlace? = null
+        @JvmField var backdrop: DialogBackdrop? = null
         /** The height that a route asks for, counted from one as its `detents` list them, or zero for none. */
         var stop = 0
         /** A new number asks for the same height again. */
@@ -464,7 +465,9 @@ internal class ExactDialogHost(
         record.predictiveBackTransformed = true
         if (!record.spec.popover && record.dialog.isShowing && abs(frame.dimAmount - record.lastDimAmount) >= 0.015f) {
             record.lastDimAmount = frame.dimAmount
-            record.dialog.window?.setDimAmount(frame.dimAmount)
+            record.dialog.window?.let {
+                if (DIALOG_BACKDROPS) it.dim(frame.dimAmount, record.spec) else it.setDimAmount(frame.dimAmount)
+            }
         }
     }
 
@@ -482,7 +485,9 @@ internal class ExactDialogHost(
         record.predictiveBackTransformed = false
         if (!record.isAlert && record.dialog.isShowing && record.lastDimAmount != DEFAULT_SHEET_DIM) {
             record.lastDimAmount = DEFAULT_SHEET_DIM
-            record.dialog.window?.setDimAmount(DEFAULT_SHEET_DIM)
+            record.dialog.window?.let {
+                if (DIALOG_BACKDROPS) it.dim(DEFAULT_SHEET_DIM, record.spec) else it.setDimAmount(DEFAULT_SHEET_DIM)
+            }
         }
     }
 
@@ -614,6 +619,9 @@ internal class ExactDialogHost(
                 if (held == null) {
                     present(spec, darkMode, preservedRestore?.get(id))
                 } else {
+                    if (DIALOG_BACKDROPS && held.sheetBackdrop != null && held.spec.backdrop != spec.backdrop) {
+                        held.dialog.window?.dim(held.lastDimAmount, spec)
+                    }
                     held.spec = spec
                     if (held.isAlert) {
                         updateAlert(held, spec, darkMode)
@@ -729,6 +737,7 @@ internal class ExactDialogHost(
     internal fun attachBackAndShowListeners(dialog: Dialog, record: PresentedDialog) {
         var escaping = false
         dialog.setOnKeyListener { _, keyCode, event ->
+            if (KEY_SURFACES) scene.releaseKey(event)
             when {
                 keyCode == KeyEvent.KEYCODE_BACK -> goBack(record, event)
                 SHORTCUTS && scene.pressShortcut(dialog.window!!, event, this, onPress) -> {}
@@ -905,7 +914,7 @@ internal class ExactDialogHost(
         dialog.setCancelable(false)
         dialog.setCanceledOnTouchOutside(false)
 
-        val backdrop = FrameLayout(activity).apply {
+        val backdrop = (if (spec.popover) FrameLayout(activity) else KeyboardBackdrop(activity)).apply {
             if (spec.kind == 1) clipToPadding = false
         }
         val detentState = if (spec.kind == 1) SheetDetentState() else null
@@ -1064,7 +1073,7 @@ internal class ExactDialogHost(
             win.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             win.attributes = win.attributes.apply { configureSheet(Build.VERSION.SDK_INT) }
             win.applyEdgeToEdge(Color.TRANSPARENT)
-            win.setDimAmount(DEFAULT_SHEET_DIM)
+            if (DIALOG_BACKDROPS) win.dim(DEFAULT_SHEET_DIM, spec) else win.setDimAmount(DEFAULT_SHEET_DIM)
         }
         // A press beside the sheet closes it. TalkBack passes the texts inside a clickable layout by.
         record.sheetBackdrop?.setOnTouchListener { _, event ->

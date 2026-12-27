@@ -462,7 +462,7 @@ test('the host requires the policy of a client shell whose only script is a file
   try {
     writeFileSync(join(app, 'app.json'), JSON.stringify({app: {id: 'dev.exact.shell', name: 'Shell'}, name: 'Shell',
       web_live_markdown: true, web_routes: {client_shell: true}}));
-    // This much markup keeps a page without an editor from recording early presses inline.
+    // The button uses the route, so its press waits for the script and nothing inline records it.
     writeFileSync(join(app, 'app.contract'), `routes nav:
   home "/"
 
@@ -471,19 +471,15 @@ source answer() -> Reply:
   url "https://feed.example/answer"
 
 component App:
-  state n = 0
   state asked = false
   resource reply = answer() when asked as shape Reply else empty()
   action ask:
     asked = true
-  action add:
-    n = n + 1
+    nav = select(nav, "home")
   view:
     column:
-      button \`Add \${n}\` press=add
       button "Ask" press=ask
       text reply.text markup="markdown"
-${Array.from({length: 600}, (_, line) => `      text "Line ${line}"`).join('\n')}
 `);
     const built = Bun.spawnSync([webPublisher(process.env.EXACT_WEB_PUBLISHER), '--static-web', 'build', app, '--out', out, '--json']);
     expect(built.exitCode, built.stdout.toString().slice(0, 1300)).toBe(0);
@@ -729,24 +725,24 @@ for (const dev of [false, true]) test('a list and its count share one observatio
     await shows('4', '4');
     await calls(',wren', 6);
 
-    // A refresh opens one call for both.
+    // A refresh opens one call for both. The detail closes until that call sends a value.
     await press('Again');
-    await calls(',wren', 7);
+    await calls('', 7);
     await publish('', 5);
     await shows('5', '5');
-    await calls(',wren', 7);
+    await calls(',wren', 8);
 
     // An error reaches both, and a refresh then opens a call for one.
     await publish('', 0, 'lost');
     await shows('5 failed', '5 failed');
     await press('Again');
-    await page.waitForFunction(() => window.calls.length === 8);
+    await calls('', 9);
     await publish('', 6);
     await shows('6', '5 failed');
 
     // The last reader ends the call.
     await press('Jays');
-    await calls('jay', 9);
+    await calls('jay', 10);
   }), 30000);
 
 // The page refuses a turn in which `odd` holds 3, so each reader takes 3 in a turn of its own. The
@@ -778,6 +774,46 @@ for (const dev of [false, true]) test('a value that opens the gate of a reader a
     await others('4 2 failed');
     await shows('4', '4');
     await calls('', 1);
+  }), 30000);
+
+const readings = {...deck, 'app.contract': `use DeckPage, observeDeck from "local/deck"
+component App:
+  resource page = observeDeck(deck="birds", search="") as shape DeckPage else empty()
+  resource all = observeDeck(deck="birds", search="") as shape DeckPage else empty()
+  action again:
+    refresh page
+  view:
+    column:
+      text \`\${page.count} \${pending(page)} \${failed(page)} \${current(page)}\` testId="page"
+      text \`\${all.count} \${pending(all)} \${failed(all)} \${current(all)}\` testId="all"
+      button "Again" press=again
+`};
+
+// The engine gives the same readings in `a_refresh_and_a_failure_leave_a_stream_without_a_current_value`.
+for (const dev of [false, true]) test('a stream is current only while its open call has answered, dev=' + dev, () =>
+  onDeck(readings, dev, async ({press, calls, publish, shows}) => {
+    await calls('', 1);
+    await shows('0 true false false', '0 true false false');
+    await publish('', 2);
+    await shows('2 false false true', '2 false false true');
+    // The reader that did not ask again keeps its value.
+    await press('Again');
+    await calls('', 2);
+    await shows('2 true false false', '2 false false true');
+    await publish('', 3);
+    await shows('3 false false true', '3 false false true');
+    await publish('', 0, 'lost');
+    await shows('3 false true false', '3 false true false');
+    await press('Again');
+    await calls('', 3);
+    await shows('3 true false false', '3 false true false');
+    await publish('', 4);
+    await shows('4 false false true', '3 false true false');
+    // A call that fails before it answers leaves the last value, which is not current.
+    await press('Again');
+    await calls('', 4);
+    await publish('', 0, 'lost');
+    await shows('4 false true false', '3 false true false');
   }), 30000);
 
 test('a view command reaches the view of the visit that ran it', async () => {

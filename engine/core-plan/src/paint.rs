@@ -53,6 +53,8 @@ pub enum PaintValue {
     Role(u8),
     /// A role that the platform draws in the accent, where a presentation can dim it.
     AccentRole(u8),
+    /// A role beside its pair, which a host without the role draws.
+    RolePair(u8, [u32; 2]),
     Points(u32),
     Em(u32),
     Rem(u32),
@@ -236,6 +238,8 @@ pub struct PaintInputs<'a> {
     pub press_opacity_to: Option<f32>,
     pub press_scale: Option<f32>,
     pub press_background_color: Option<[u32; 2]>,
+    /// One plus the schema colour role that `press_background_color` resolves, or 0.
+    pub press_background_role: u8,
     /// The declaration of the control around the node whose press these rows show, where that is
     /// not the node itself. `press_scale` then replaces the node's scale.
     pub press_owner: Option<u32>,
@@ -405,6 +409,16 @@ impl PaintOp {
     pair!(background, Background, identity);
     pair!(glass_tint, GlassTint, Some);
     pair!(press_background_color, PressBackgroundColor, Some);
+    pub fn press_background_role(role: u8, pair: [u32; 2]) -> Self {
+        Self::new(
+            PaintField::PressBackgroundColor,
+            PaintValue::RolePair(role, pair),
+            |out, pair, [role, _], _| {
+                out.press_background_color = Some(pair);
+                out.press_background_role = role as u8;
+            },
+        )
+    }
     pair!(translate, Translate, optional_pair);
     pair!(translate_percent, TranslatePercent, optional_pair);
     pair!(scale, Scale, optional_pair);
@@ -688,6 +702,10 @@ impl Op {
                     V::Role(id) | V::AccentRole(id) => {
                         detail[0] += u32::from(matches!(op.field, F::Border(_)));
                         [id.into(), 0]
+                    }
+                    V::RolePair(role, pair) => {
+                        detail[0] = role.into();
+                        pair
                     }
                     V::Display(radius) => {
                         detail = [radius.least, radius.without];

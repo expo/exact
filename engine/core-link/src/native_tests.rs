@@ -85,6 +85,34 @@ fn wide_gamut_paint_bakes_both_appearances_on_apple_hosts() {
 }
 
 #[test]
+fn a_pressed_system_colour_keeps_its_role_on_linux() {
+    let src = r#"component App:
+  state on = false
+  action toggle:
+    on = !on
+  view:
+    button "Toggle" press=toggle appearance="none":
+      :active:
+        background-color="GrayText"
+"#;
+    let plan = contract::compile(src).unwrap();
+    for (host, op) in [
+        (AdmissionHost::Gtk, "PaintOp::press_background_role("),
+        (
+            AdmissionHost::AndroidCanvas,
+            "PaintOp::press_background_color(",
+        ),
+    ] {
+        let target = NativeTarget {
+            host,
+            scene_admission: None,
+        };
+        let links = emit_for(&plan, false, false, false, Some(target), false, false);
+        assert!(links.unwrap().0.contains(op), "{op}");
+    }
+}
+
+#[test]
 fn capped_bodies_check_jump_targets_after_selecting_the_handlers() {
     let mut code = exact_plan::asm::Asm::new();
     let start = code.label();
@@ -177,6 +205,32 @@ fn android_links_both_colours_of_a_grouped_button_with_bound_disabled() {
             assert!(links.contains(&arm), "{arm}");
         }
         assert!(!links.contains("parse_scalar_open"));
+    }
+}
+
+#[test]
+fn android_links_the_text_colour_of_a_rows_delete() {
+    let plan = contract::compile(
+        r#"component App:
+  state gone = false
+  action go:
+    gone = true
+  view:
+    list listStyle="none" height=200:
+      row delete=go:
+        text "Row"
+"#,
+    )
+    .unwrap();
+    for target in android_targets() {
+        let (links, _) = emit_for(&plan, false, false, false, Some(target), false, false).unwrap();
+        let colour = plan.bindings.iter().find(|b| {
+            b.kind == exact_plan::BindingKind::Style
+                && b.id == exact_kernel_style::StyleId::TextColor as u16
+        });
+        let value = exact_plan::Value::str("light-dark(#ffffff, #601410)");
+        let expected = crate::parse_style(&plan, &colour.unwrap(), &value).unwrap();
+        assert!(links.contains(&format!("{expected:?}")), "{links}");
     }
 }
 

@@ -442,7 +442,7 @@ component App:
     assert!(
         errors
             .iter()
-            .any(|d| d.message.contains("Declaration status")
+            .any(|d| d.message.contains("`status` reads `exactActivities`")
                 && d.range.as_ref().is_some_and(|r| r.line == 3)),
         "{errors:?}"
     );

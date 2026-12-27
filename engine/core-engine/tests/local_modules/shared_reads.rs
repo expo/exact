@@ -366,6 +366,64 @@ fn a_shared_call_ends_for_every_reader_and_a_refresh_opens_the_next() {
     }
 }
 
+/// A browser shows the same readings: `web/tests/local-read-browser.test.mjs`.
+#[test]
+fn a_refresh_and_a_failure_leave_a_stream_without_a_current_value() {
+    let (_, mut engine, _) = boot_with_source(TWO_READERS);
+    let mut provider = Provider::default();
+    provider.pump(&mut engine);
+    let shows = |engine: &mut CoreEngine, page: &str, total: &str| {
+        expect_text(engine, "page", page);
+        expect_text(engine, "total", total);
+    };
+    let lose = |engine: &mut CoreEngine, provider: &mut Provider| {
+        let verdict = engine.deliver(provider.call("red"), unavailable());
+        assert_eq!(verdict, Verdict::Accepted);
+        provider.running.clear();
+    };
+    shows(&mut engine, " true false false", " true false false");
+    publish(&mut engine, provider.call("red"), 1, "a");
+    shows(&mut engine, "a false false true", "a false false true");
+    press(&mut engine, "refresh");
+    provider.pump(&mut engine);
+    shows(&mut engine, "a true false false", "a false false true");
+    publish(&mut engine, provider.call("red"), 1, "b");
+    shows(&mut engine, "b false false true", "b false false true");
+    lose(&mut engine, &mut provider);
+    shows(&mut engine, "b false true false", "b false true false");
+    press(&mut engine, "refresh");
+    provider.pump(&mut engine);
+    shows(&mut engine, "b true false false", "b false true false");
+    publish(&mut engine, provider.call("red"), 1, "c");
+    shows(&mut engine, "c false false true", "b false true false");
+    // A call that fails before it answers leaves the last value, which is not current.
+    press(&mut engine, "refresh");
+    provider.pump(&mut engine);
+    lose(&mut engine, &mut provider);
+    shows(&mut engine, "c false true false", "b false true false");
+}
+
+/// A browser does the same: `a list and its count share one observation`.
+#[test]
+fn a_refresh_closes_a_stream_that_waits_for_a_current_value_until_the_next() {
+    let source = TWO_READERS.replace(
+        "  action search(",
+        "  resource detail = observeDeck(deckID=\"birds\", search=\"jay\") when current(page) as shape Sample else empty()\n  action search(",
+    );
+    let (_, mut engine, _) = boot_with_source(&source);
+    let mut provider = Provider::default();
+    provider.pump(&mut engine);
+    publish(&mut engine, provider.call("red"), 1, "robin");
+    provider.pump(&mut engine);
+    assert_eq!(provider.seen(), "+red +jay");
+    press(&mut engine, "refresh");
+    provider.pump(&mut engine);
+    assert_eq!(provider.seen(), "+red -red -jay");
+    publish(&mut engine, provider.call("red"), 1, "kite");
+    provider.pump(&mut engine);
+    assert_eq!(provider.seen(), "+jay");
+}
+
 #[test]
 fn a_reader_that_cannot_take_a_value_fails_alone() {
     let (_, mut engine, _) = boot_with_source(

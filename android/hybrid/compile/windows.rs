@@ -58,6 +58,7 @@ pub(crate) struct Features {
     option_groups: bool,
     option_lines: bool,
     toggles: bool,
+    two_states: bool,
     slider: bool,
     own_spinbutton: bool,
     text_groups: bool,
@@ -72,9 +73,11 @@ pub(crate) struct Features {
     exits: bool,
     press: bool,
     hover: bool,
+    invokers: bool,
     access_actions: bool,
     access_sets: bool,
     button_value: bool,
+    descriptions: bool,
     tier2: bool,
     colours: bool,
     viewport_scheme: bool,
@@ -118,6 +121,10 @@ impl Features {
         flags.extend(
             plan.reads_mouse_record()
                 .then_some("--cfg=exact_press_detail"),
+        );
+        flags.extend(
+            plan.reads_event_facts()
+                .then_some("--cfg=exact_event_facts"),
         );
         let swipe_rows = exact_core_plan::swipes::has_delete_rows(plan);
         flags.extend(swipe_rows.then_some("--cfg=exact_swipe_rows"));
@@ -213,6 +220,7 @@ impl Features {
             option_groups: exact_core_plan::option_groups(plan).next().is_some(),
             option_lines: exact_core_plan::option_lines(plan).next().is_some(),
             toggles: exact_core_plan::needs_toggle(plan),
+            two_states: exact_core_plan::two_states(plan),
             slider: exact_core_plan::needs_slider(plan),
             own_spinbutton: exact_core_plan::own_spinbutton(plan),
             text_groups,
@@ -227,9 +235,11 @@ impl Features {
             exits,
             press: link::plan_uses_press_feedback(plan),
             hover,
-            access_actions: exact_core_plan::access_actions(plan),
+            invokers: exact_core_plan::access_actions(plan),
+            access_actions: exact_core_plan::swipes::android_actions(plan),
             access_sets: exact_core_plan::access_sets(plan),
             button_value: exact_core_plan::button_value(plan),
+            descriptions: exact_core_plan::descriptions(plan),
             // The paragraph's measurer takes the language of a plain text too.
             paragraphs: atoms || language || link::plan_uses_paragraphs(plan),
             inline_controls: link::plan_uses_inline_controls(plan),
@@ -300,6 +310,10 @@ impl Features {
             sources.retain(|p| !p.ends_with("PressDetailStub.kt"));
             sources.push(src.join("press/PressDetail.kt"));
         }
+        if self.link_flags.contains(&"--cfg=exact_event_facts") {
+            sources.retain(|p| !p.ends_with("EventFactsStub.kt"));
+            sources.push(src.join("press/EventFacts.kt"));
+        }
         if self.stub_inputs {
             sources.retain(|p| !p.ends_with("InputEditText.kt"));
             sources.push(src.join("fields/InputEditTextStub.kt"));
@@ -347,11 +361,13 @@ impl Features {
             (self.access_actions, "press", "ElementActions"),
             (self.access_sets, "controls", "AccessSets"),
             (self.button_value, "controls", "ButtonValue"),
+            (self.descriptions, "controls", "Description"),
             (self.gradients, "gradients", "ExactGradients"),
             (self.atoms, "atoms", "Atoms"),
             (self.material_backdrop, "glass", "MaterialBackdrop"),
             (self.progress, "controls", "Progress"),
             (self.toggles, "controls", "Toggles"),
+            (self.two_states, "controls", "StateWords"),
             (self.slider, "controls", "Slider"),
             (self.own_spinbutton, "controls", "Spinbutton"),
             (self.backdrop_blur, "backdrop", "ExactBackdropBlur"),
@@ -378,6 +394,7 @@ impl Features {
             (self.keyboard, "keyboard", "KeyboardMotion"),
             (self.keyboard_dismissal, "keyboard", "KeyboardDismissal"),
             (self.key_routes, "keyboard", "KeySurface"),
+            (self.key_routes || self.slider, "keyboard", "FocusStops"),
             (self.key_shortcuts, "keyboard", "Shortcuts"),
             (
                 self.key_routes || self.key_shortcuts,
@@ -564,6 +581,9 @@ pub(crate) fn check_source(root: &Path, sdk: &Sdk, app: Option<&Path>) -> Result
     if config.pointer("/worlds/world").is_some() {
         return Err("Windows Android builds do not support embedded worlds.".into());
     }
+    if !crate::surfaces::declared(&config)?.is_empty() {
+        return Err(crate::NO_SURFACES.into());
+    }
     linker(sdk, crate::minimum_sdk(&config, false)?)?;
     crate::kotlin_lib(&root.join(KOTLIN)).map(drop)
 }
@@ -611,10 +631,11 @@ pub(crate) fn compile_rust(
         (features.viewport_scheme, "--cfg=exact_viewport_scheme"),
         (features.set_scheme, "--cfg=exact_app_scheme"),
         (features.child_order, "--cfg=exact_android_child_order"),
-        (features.access_actions, "--cfg=exact_invokers"),
+        (features.invokers, "--cfg=exact_invokers"),
         (features.access_actions, "--cfg=exact_access_actions"),
         (features.access_sets, "--cfg=exact_access_sets"),
         (features.button_value, "--cfg=exact_access_options"),
+        (features.descriptions, "--cfg=exact_advisory"),
         (features.key_shortcuts, "--cfg=exact_android_shortcuts"),
         (features.select, "--cfg=exact_select_control"),
         (features.option_groups, "--cfg=exact_option_groups"),

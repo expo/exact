@@ -33,22 +33,18 @@ extension MacTextDraft {
   }
 }
 
-/// The UTF-16 units that `maxlength` leaves for text in the place of `removed` units.
-@MainActor private func room(_ draft: any MacTextDraft, _ source: String, _ removed: Int) -> Int {
+@MainActor private func fieldLimit(_ draft: any MacTextDraft) -> FieldLimit? {
   let row: ExactSceneFieldHints? = draft.host?.snapshot?.row(draft.nodeId, .fieldhints)
-  guard let row, row.max_length_plus_one > 0 else { return .max }
-  return Int(row.max_length_plus_one) - 1 - source.utf16.count + removed
+  guard let row, row.max_length_plus_one > 0 else { return nil }
+  return FieldLimit(units: Int(row.max_length_plus_one) - 1, events: row.editor_events)
 }
 
 /// The start of `text` that `maxlength` leaves room for where it replaces `range` of the source.
 @MainActor func fittingText(
   _ draft: any MacTextDraft, _ text: String, _ source: String, _ range: NSRange
 ) -> String {
-  let units = text as NSString
-  var room = room(draft, source, range.length)
-  guard units.length > room else { return text }
-  if room > 0, (0xDC00...0xDFFF).contains(units.character(at: room)) { room -= 1 }
-  return units.substring(to: max(0, room))
+  guard let limit = fieldLimit(draft) else { return text }
+  return limit.fitting(text, limit.units - source.utf16.count + range.length)
 }
 
 extension MacTextDraft {
@@ -109,7 +105,8 @@ extension MacTextDraft {
 ) -> Bool {
   var place = range
   let source = area.sourceForSelection(&place)
-  return sourceUnits(text) <= room(area, source, place.length)
+  guard let limit = fieldLimit(area) else { return true }
+  return sourceUnits(text) <= limit.units - source.utf16.count + place.length
 }
 
 /// A text area does not ask its delegate for an edit that it makes by itself.

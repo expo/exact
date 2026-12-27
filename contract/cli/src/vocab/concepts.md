@@ -748,8 +748,11 @@ custom action on the content.
 
 On iOS, Android and macOS, `toggle=` on a row with `delete=` says when Delete opens
 and closes: `toggle=swiped(item)` with `action swiped(item: string, event: ToggleEvent)`,
-where `event.newState` is `"open"` or `"closed"`. On iOS and macOS it also works on a
-`scroll` with `SwipeActions`. The other hosts refuse it on both.
+where `event.newState` is `"open"` or `"closed"`. On iOS, macOS and
+the web it also works on a `scroll` with `SwipeActions`. The other hosts refuse it on both.
+
+The web takes `swipeTrailing=SwipeActions(ids=[…])` and shows its buttons. It refuses
+`swipeLeading`, `allowsFullSwipe=true` and `delete=`.
 
 More: `contract vocab list-rows` (search, filter, the long-press menu)
 
@@ -1729,9 +1732,9 @@ field with `multiple` and a field whose `type` is not a literal take no action. 
 ## text-range: replace the text that a late answer belongs to, and learn what a field selected
 names: TextRange, commitTextRange, RangeResult, dictation, transcript, stale selection, setSelectionRange then, selection result, same selection, marked text
 
-On iOS and macOS a `TextRange` is a selection that belongs to one text in one field. It has `start`
-and `end`, in UTF-16 offsets. Only the host makes one: `selectionchange=act` on a plain field, or
-the `press` of a `selection-menu` action, calls `action act(range: TextRange)`.
+On the web, iOS and macOS a `TextRange` is a selection that belongs to one text in one field. It has
+`start` and `end`, in UTF-16 offsets. Only the host makes one: `selectionchange=act` on a plain
+field, or the `press` of a `selection-menu` action, calls `action act(range: TextRange)`.
 
 `commitTextRange(range=saved, replacement=some(text))` replaces the range if it still belongs to the
 field's text, as one step of the system's Undo. The answer is a `RangeResult` with a `status` and

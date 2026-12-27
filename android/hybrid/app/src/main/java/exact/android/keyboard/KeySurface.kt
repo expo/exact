@@ -2,31 +2,38 @@ package exact.android
 
 import android.content.Context
 import android.graphics.Rect
+import android.os.Build
 import android.text.InputType
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.View
+import android.view.WindowInsets
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
 import java.text.BreakIterator
 
 internal const val KEY_SURFACES = true
 internal const val KEY = 6
 
-private const val TAKES_KEYS = (1 shl 14) or FLAG_FOCUSABLE
+/** The element hears keys while it has the focus. */
+private const val FLAG_KEYS = 1 shl 14
+private const val TAKES_KEYS = FLAG_KEYS or FLAG_FOCUSABLE
 /** On a canvas: `inputmode="text"`. */
 private const val OPENS_KEYBOARD = 1 shl 8
 /** A keyboard may ask to delete more than any line holds. */
 private const val MOST_DELETED = 256
+/** The last line of a release. */
+private const val RELEASED = "\nup"
 
 internal object KeyNative {
     /** Runs the actions of a key. Returns whether one of them called `preventDefault()`. */
     @JvmStatic external fun send(handle: Long, revision: Long, node: Int, generation: Int, key: String, nowMs: Long): Boolean
 }
 
-/** A canvas or box with `tabindex` and `keydown`. */
+/** A canvas or box with `tabindex` that hears keys. */
 internal val SceneNode.takesKeys: Boolean
     get() = flags and (TAKES_KEYS or FLAG_DISABLED) == TAKES_KEYS &&
         (kind == KIND_BOX || kind == KIND_PRESSABLE || kind == KIND_SCROLL)
@@ -42,8 +49,80 @@ internal fun CanvasHitResult.meetKeys(node: SceneNode) {
     }
 }
 
+private class HeldKey(
+    val canvas: ExactCanvasView, val node: Int, val generation: Int, val name: String, val code: String,
+)
+
+/**
+ * The hardware keys that are down, each with the element that heard its press. That element hears the
+ * release, once, also when the focus moved, a sheet covers it or the system took the key back.
+ */
+open class KeyOwner : ExitOwner() {
+    private val heldKeys = HashMap<Int, HeldKey>()
+    /** The accent of a dead key, for the next character. */
+    internal var accent = 0
+
+    /** Sends a press to [node]. Returns false for a key that Android can turn into another one. */
+    internal fun pressKey(canvas: ExactCanvasView, node: SceneNode, event: KeyEvent, composing: Boolean = false): Boolean {
+        val name = keyOf(event) ?: return false
+        val old = heldKeys[event.keyCode]
+        if (old != null && (event.repeatCount == 0 || old.node != node.id || old.generation != node.generation)) {
+            release(event.keyCode, event.modifiers())
+        }
+        val key = HeldKey(canvas, node.id, node.generation, name, codeOf(event.keyCode))
+        heldKeys[event.keyCode] = key
+        canvas.sendKey(node.id, event.modifiers() + name, key.code, event.repeatCount > 0, composing)
+        return true
+    }
+
+    /** Each window calls this before its views hear [event]. */
+    internal fun releaseKey(event: KeyEvent) {
+        // A canceled release still names the modifiers of the press.
+        if (event.action == KeyEvent.ACTION_UP) release(event.keyCode, if (event.isCanceled) "" else event.modifiers())
+    }
+
+    /** Another window hears the rest of each key. */
+    internal fun releaseKeys() = heldKeys.keys.toList().forEach { release(it, "") }
+
+    private fun release(code: Int, modifiers: String) {
+        val key = heldKeys.remove(code) ?: return
+        if ((this as SceneState).nodes[key.node]?.generation != key.generation) return
+        key.canvas.commitGesture(key.node, KEY, "$modifiers${key.name}\n${key.code}\nfalse\nfalse$RELEASED")
+    }
+}
+
+/** An editor that lets the page hear a hardware key before the software keyboard and the editor use it. */
+internal open class KeyEditText(context: Context) : EditText(context) {
+    private var keyCanvas: ExactCanvasView? = null
+    private var field = 0
+
+    fun hearKeys(canvas: ExactCanvasView, id: Int) {
+        keyCanvas = canvas
+        field = id
+    }
+
+    override fun dispatchKeyEventPreIme(event: KeyEvent): Boolean {
+        keyCanvas?.let { hear(it, event) }
+        return super.dispatchKeyEventPreIme(event)
+    }
+
+    private fun hear(canvas: ExactCanvasView, event: KeyEvent) {
+        val node = canvas.scene.nodes[field]
+        if (event.action != KeyEvent.ACTION_DOWN) canvas.scene.releaseKey(event)
+        else if (node != null && node.flags and (FLAG_KEYS or FLAG_DISABLED) == FLAG_KEYS && !node.inert && !event.isAndroids) {
+            canvas.scene.pressKey(canvas, node, event, BaseInputConnection.getComposingSpanStart(text) >= 0)
+        }
+    }
+
+    /** The window of an alert has no canvas that sees it lose the focus. */
+    override fun onWindowFocusChanged(focused: Boolean) {
+        super.onWindowFocusChanged(focused)
+        if (!focused) keyCanvas?.scene?.releaseKeys()
+    }
+}
+
 /** The view that has Android's focus for whichever element of the scene takes the keys. */
-abstract class KeyCanvas(context: Context) : PointerCanvas(context) {
+abstract class KeyCanvas(context: Context) : StopCanvas(context) {
     internal val keys = KeyFocus(this)
 
     override fun dispatchKeyEvent(event: KeyEvent) = keys.hears(event) || super.dispatchKeyEvent(event)
@@ -59,7 +138,9 @@ abstract class KeyCanvas(context: Context) : PointerCanvas(context) {
 
     override fun onWindowFocusChanged(focused: Boolean) {
         super.onWindowFocusChanged(focused)
-        if (focused) keys.windowReady()
+        if (focused) return keys.windowReady()
+        keys.windowLeft()
+        (this as ExactCanvasView).scene.releaseKeys()
     }
 }
 
@@ -76,15 +157,23 @@ internal fun ExactCanvasView.keysNode(left: Boolean): Int? = if (left) keys.left
 
 internal fun ExactCanvasView.syncKeys() = keys.sync()
 
-/** Tab waits for the app's answer and moves the focus only if the app let it. */
+/** Tab moves the focus, and Enter and Space press the element, once the app has let them. */
 internal fun ExactActivity.dispatchKeyOnOwner(canvas: ExactCanvasView, rev: Long, node: Int, gen: Int, key: String) {
     checkInputFrame()
     owner.execute {
         val h = sessionHandle
         if (h == 0L) return@execute
         val taken = KeyNative.send(h, rev, node, gen, key, nowMs())
-        val step = if (key.startsWith("Tab\n")) View.FOCUS_FORWARD else if (key.startsWith("Shift+Tab\n")) View.FOCUS_BACKWARD else 0
-        if (step != 0 && !taken) postOwnerResult { canvas.keys.moveOn(node, step) }
+        val chord = key.withoutLocks()
+        val after: (KeyFocus.() -> Unit)? = if (taken || key.endsWith(RELEASED)) null else when {
+            chord.startsWith("Tab\n") -> { { moveOn(node, View.FOCUS_FORWARD) } }
+            chord.startsWith("Shift+Tab\n") -> { { moveOn(node, View.FOCUS_BACKWARD) } }
+            "\ntrue\n" in key -> null
+            chord.startsWith("Enter\n") -> { { press(node) } }
+            chord.startsWith(" \n") -> { { press(node, space = true) } }
+            else -> null
+        }
+        if (after != null) postOwnerResult { canvas.keys.after() }
         drainOwner()
     }
 }
@@ -101,8 +190,6 @@ internal class KeyFocus(private val view: KeyCanvas) {
         private set
     private var generation = 0
     private var awaitsWindow = false
-    /** The accent of a dead key, for the next character. */
-    private var accent = 0
 
     /** Whether the element asks for the software keyboard. */
     var typing = false
@@ -119,9 +206,10 @@ internal class KeyFocus(private val view: KeyCanvas) {
 
     fun focus(id: Int): Boolean {
         val node = target(id) ?: return false
+        view.stops.leave()
         this.id = id
         generation = node.generation
-        accent = 0
+        scene.accent = 0
         typing = node.flags and OPENS_KEYBOARD != 0
         if (!view.isFocused && !view.requestFocus()) {
             forget()
@@ -175,6 +263,11 @@ internal class KeyFocus(private val view: KeyCanvas) {
         input?.hideSoftInputFromWindow(view.windowToken, 0)
     }
 
+    /** A sheet or another app is in front. The keyboard closes, and comes back with the window if it was open. */
+    fun windowLeft() {
+        if (typing && view.rootWindowInsets?.showKeyboard() == true) awaitsWindow = true
+    }
+
     fun windowReady() {
         if (awaitsWindow) showKeyboard()
     }
@@ -182,6 +275,11 @@ internal class KeyFocus(private val view: KeyCanvas) {
     fun moveOn(from: Int, direction: Int) {
         if (current()?.id != from) return
         view.focusSearch(direction)?.takeIf { it !== view }?.requestFocus(direction)
+    }
+
+    fun press(from: Int, space: Boolean = false) {
+        val node = current() ?: return
+        if (node.id == from && node.isPressable && !(space && node.role == ROLE_LINK)) canvas.ax.press(node)
     }
 
     fun connect(attributes: EditorInfo): InputConnection? {
@@ -195,20 +293,20 @@ internal class KeyFocus(private val view: KeyCanvas) {
     /** Returns whether the key goes no further. */
     fun hears(event: KeyEvent, soft: Boolean = false): Boolean {
         val node = current() ?: return false
-        if (event.isSystem || event.keyCode == KeyEvent.KEYCODE_BACK) return false
+        if (event.isAndroids) return false
         if (event.action == KeyEvent.ACTION_DOWN) {
-            val key = keyOf(event) ?: return false
-            send(node, event.modifiers() + key, if (soft) "" else codeOf(event.keyCode), event.repeatCount > 0)
+            if (soft) type(event.modifiers() + (scene.keyOf(event) ?: return false), event.repeatCount > 0)
+            else if (!scene.pressKey(canvas, node, event)) return false
         }
         // Chords with Meta are Android's too.
         return !event.isMetaPressed
     }
 
-    private fun send(node: SceneNode, key: String, code: String = "", repeats: Boolean = false) =
-        canvas.commitGesture(node.id, KEY, "$key\n$code\n$repeats\nfalse")
-
-    private fun type(key: String) {
-        send(current() ?: return, key)
+    /** A software keyboard names no key that stays down. */
+    private fun type(key: String, repeats: Boolean = false) {
+        val node = current() ?: return
+        canvas.sendKey(node.id, key, repeats = repeats)
+        canvas.sendKey(node.id, key, end = RELEASED)
     }
 
     private fun typeAll(text: CharSequence) {
@@ -263,39 +361,51 @@ internal class KeyFocus(private val view: KeyCanvas) {
         // A key sent through the window would arrive after text that the keyboard commits later.
         override fun sendKeyEvent(event: KeyEvent) = hears(event, soft = true) || super.sendKeyEvent(event)
     }
-
-    /** The key's name in a `KeyboardEvent`, or null for a key that Android can turn into another one. */
-    private fun keyOf(event: KeyEvent): String? = when (event.keyCode) {
-        KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_DPAD_CENTER -> "Enter"
-        KeyEvent.KEYCODE_SPACE -> " "
-        KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.KEYCODE_SHIFT_RIGHT -> "Shift"
-        KeyEvent.KEYCODE_CTRL_LEFT, KeyEvent.KEYCODE_CTRL_RIGHT -> "Control"
-        KeyEvent.KEYCODE_ALT_LEFT, KeyEvent.KEYCODE_ALT_RIGHT -> "Alt"
-        KeyEvent.KEYCODE_META_LEFT, KeyEvent.KEYCODE_META_RIGHT -> "Meta"
-        else -> named(event.keyCode) ?: characterOf(event)
-    }
-
-    private fun characterOf(event: KeyEvent): String? {
-        val chord = event.isCtrlPressed || event.isMetaPressed
-        var character = if (chord) 0 else event.unicodeChar
-        // With Alt, many layouts have no character. The key then has its own.
-        if (character == 0) {
-            character = event.getUnicodeChar(
-                event.metaState and (KeyEvent.META_SHIFT_MASK or KeyEvent.META_CAPS_LOCK_ON or KeyEvent.META_NUM_LOCK_ON),
-            )
-        }
-        if (character == 0) return null
-        if (character and KeyCharacterMap.COMBINING_ACCENT != 0) {
-            accent = character and KeyCharacterMap.COMBINING_ACCENT_MASK
-            return "Dead"
-        }
-        val joined = if (accent == 0) 0 else KeyEvent.getDeadChar(accent, character)
-        accent = 0
-        return String(Character.toChars(if (joined != 0) joined else character))
-    }
 }
 
+private fun ExactCanvasView.sendKey(
+    id: Int, key: String, code: String = "", repeats: Boolean = false, composing: Boolean = false, end: String = "",
+) = commitGesture(id, KEY, "$key\n$code\n$repeats\n$composing$end")
+
+/** Android keeps the volume keys, Back and the like for itself. */
+private val KeyEvent.isAndroids get() = isSystem || keyCode == KeyEvent.KEYCODE_BACK
+
+/** The key's name in a `KeyboardEvent`, or null for a key that Android can turn into another one. */
+private fun KeyOwner.keyOf(event: KeyEvent): String? = when (event.keyCode) {
+    KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_DPAD_CENTER -> "Enter"
+    KeyEvent.KEYCODE_SPACE -> " "
+    KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.KEYCODE_SHIFT_RIGHT -> "Shift"
+    KeyEvent.KEYCODE_CTRL_LEFT, KeyEvent.KEYCODE_CTRL_RIGHT -> "Control"
+    KeyEvent.KEYCODE_ALT_LEFT, KeyEvent.KEYCODE_ALT_RIGHT -> "Alt"
+    KeyEvent.KEYCODE_META_LEFT, KeyEvent.KEYCODE_META_RIGHT -> "Meta"
+    else -> named(event.keyCode) ?: characterOf(event)
+}
+
+private fun KeyOwner.characterOf(event: KeyEvent): String? {
+    val chord = event.isCtrlPressed || event.isMetaPressed
+    var character = if (chord) 0 else event.unicodeChar
+    // With Alt, many layouts have no character. The key then has its own.
+    if (character == 0) {
+        character = event.getUnicodeChar(
+            event.metaState and (KeyEvent.META_SHIFT_MASK or KeyEvent.META_CAPS_LOCK_ON or KeyEvent.META_NUM_LOCK_ON),
+        )
+    }
+    if (character == 0) return null
+    if (character and KeyCharacterMap.COMBINING_ACCENT != 0) {
+        accent = character and KeyCharacterMap.COMBINING_ACCENT_MASK
+        return "Dead"
+    }
+    val joined = if (accent == 0) 0 else KeyEvent.getDeadChar(accent, character)
+    accent = 0
+    return String(Character.toChars(if (joined != 0) joined else character))
+}
+
+@Suppress("DEPRECATION")
+private fun WindowInsets.showKeyboard() =
+    if (Build.VERSION.SDK_INT >= 30) isVisible(WindowInsets.Type.ime()) else systemWindowInsetBottom > stableInsetBottom
+
 private fun KeyEvent.modifiers() = buildString {
+    append(locks())
     if (isShiftPressed) append("Shift+")
     if (isCtrlPressed) append("Control+")
     if (isAltPressed) append("Alt+")

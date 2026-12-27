@@ -3,14 +3,7 @@
 use super::super::world::{linked, Linked};
 use super::*;
 
-pub(super) const TARGET: &str = "linux";
 const PACKAGE: &str = "exact-surface-library";
-
-/// The target of `bake_surface`, with the validator that the games' bakes use.
-pub(super) fn shaders() -> String {
-    let tool = std::env::var("EXACT_SPIRV_VAL").unwrap_or_else(|_| "spirv-val".into());
-    format!("exact_gpu_bake::Spirv({tool:?})")
-}
 
 /// Bakes the shaders of the app's surfaces and links their crates under `out`. Answers the
 /// library, and the files of those crates that it was built from.
@@ -67,7 +60,14 @@ pub fn library(
     if let Some(lock) = lock.as_ref().filter(|_| !out.join("Cargo.lock").exists()) {
         fs::copy(lock, out.join("Cargo.lock"))?;
     }
-    bake(root, (rows, given), &dirs, lock.as_deref(), TARGET, out)?;
+    exact_surface_build::bake(
+        root,
+        (rows, &given.calls),
+        &dirs,
+        lock.as_deref(),
+        Target::Vulkan,
+        (out, &out.join("bake-target")),
+    )?;
     let flags = crate::build::world::world_audit::merged_encoded_rustflags(
         std::env::var("CARGO_ENCODED_RUSTFLAGS").ok().as_deref(),
         std::env::var("RUSTFLAGS").ok().as_deref(),

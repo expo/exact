@@ -100,7 +100,7 @@ pub struct Server {
     control_paint: BTreeMap<usize, String>,
     mode_css: BTreeMap<(String, usize), String>,
     pointer: crate::viewport_pointer::Sheet,
-    paired: bool,
+    sides: projection::styles::Sides,
     page_scroll: crate::page_scroll::Facts,
 }
 
@@ -233,7 +233,7 @@ impl Server {
             control_paint: census.control_paint.clone(),
             mode_css: shared.control_mode_css.clone(),
             pointer: census.pointer.clone(),
-            paired: shared.control_paired_paint,
+            sides: shared.control_sides,
             page_scroll: crate::page_scroll::facts(plan),
         })
     }
@@ -357,7 +357,7 @@ impl Server {
             &page,
             &self.fonts,
             insets,
-            self.paired,
+            self.sides,
             None,
         )
         .map_err(|d| Answer::refused(d.message))?;
