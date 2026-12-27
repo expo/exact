@@ -70,6 +70,9 @@ func postAppNativeEvent(
 final class SessionView: NSView {
   func exitLocalDrag(_ sender: NSDraggingInfo?) {}
   var pointerRoot: NSView { self }
+  var pointerInput: SessionView { self }
+  var ends = 0
+  func end(_ host: SessionView) { ends += 1 }
   var session: SessionView? { self }
   var refuseStart = false
   var actions: [SceneNativeEvent] = []
@@ -356,6 +359,7 @@ MainActor.assumeIsolated {
   press(initial, at: point)
   initial.beginLift()
   initial.beginLift()
+  precondition(host.ends == 1)
   precondition(link.lifts.count == 1, "expected one AppKit drag")
   precondition(link.lifts[0] == link.convert(link.bounds, to: nil))
   let retained = initial.source(at: point)!

@@ -109,7 +109,7 @@ Check each package's entry for browser requirements.
 | [`@exact/media`](#exactmedia) | Record audio or video, take photos and read the level of a playing sound | `startAudioRecording`, `stopAudioRecording`, `audioLevel`, `takePhoto`, `playbackLevel` |
 | [`@exact/notifications`](#exactnotifications) | Local reminders, push notifications and the number on the app's icon | `scheduleLocal`, `subscribePush`, `unsubscribePush`, `pushEvents`, `notificationSettings`, `setAppBadge`, `clearAppBadge` |
 | [`@exact/oauth`](#exactoauth) | OAuth 2.0 and OpenID Connect | Refused |
-| [`@exact/passkeys`](#exactpasskeys) | Create a passkey and sign in with it | `create`, `get`, `isSupported` |
+| [`@exact/passkeys`](#exactpasskeys) | Create a passkey and sign in with it | `create`, `get`, `isSupported`, `getClientCapabilities` |
 | [`@exact/photos`](#exactphotos) | Pick photos and videos | `pickMedia` |
 | [`@exact/shader`](#exactshader) | Draw a WGSL fragment shader in a canvas | The `shader` surface, with WebGPU |
 | [`@exact/sign-in`](#exactsign-in) | Sign in with Apple or Google | `signInWithApple` and `signInWithGoogle` with the provider's SDK, plus `getAppleCredentialState` |
@@ -148,9 +148,9 @@ export async function whereAmI(): Promise<{ text: string }> {
 | Host | Operations `app.ts` can call |
 |---|---|
 | Web | Those in the table above, except the ones that need a press, plus `writePng` |
-| iOS | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus`, `hasDefinition`, `hasProbableWebURL`, `writeHtml` and `writeUrl` |
-| Android | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `stopVideoRecording`, `scheduleLocal`, `cancelLocal`, `subscribePush`, `unsubscribePush`, `writeHtml` and `writePng` |
-| macOS | `canAuthenticate`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `translate`, `translationStatus`, `hasDefinition`, `hasProbableWebURL`, `writeHtml` and `writeUrl` |
+| iOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus`, `hasDefinition`, `hasProbableWebURL`, `writeHtml` and `writeUrl` |
+| Android | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `stopVideoRecording`, `scheduleLocal`, `cancelLocal`, `subscribePush`, `unsubscribePush`, `writeHtml` and `writePng` |
+| macOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `translate`, `translationStatus`, `hasDefinition`, `hasProbableWebURL`, `writeHtml` and `writeUrl` |
 
 An operation that needs a press runs only from a Contract action. Importing
 one, such as `authenticate`, `openBrowser`, `readText` or `pickMedia`, reports
@@ -2337,6 +2337,22 @@ setting.
 | `create` | `options: string` | `PasskeyResult` | `passkeys` |
 | `get` | `options: string` | `PasskeyResult` | `passkeys` |
 | `isSupported` | none | `bool` | `passkeys` |
+| `getClientCapabilities` | `options?: string` | `PasskeyCapabilities` | `passkeys` |
+
+Call `getClientCapabilities()` without a press. Each absent field means
+unknown. Keep sign-in available when a fact is unknown.
+
+- On the web, `userVerifyingPlatformAuthenticator` says whether a built-in
+  authenticator can verify the user.
+- On Android, `deviceSecure` reports a secure screen lock. On iOS and
+  macOS it reports whether the system can authenticate the device owner.
+  Neither tells you whether the account has a passkey.
+- Pass the server's request options to let Android 14 or later prepare a
+  request without a sheet. In the [account example](packages/passkeys/tests/account/app.contract),
+  `send capabilities = getClientCapabilities(options=known.options)`
+  does this. Android does not report whether a provider is configured, so
+  `providerConfigured` stays unknown. `preparationError` carries the recognized
+  error type, such as `android.credentials.GetCredentialException.TYPE_NO_CREDENTIAL`.
 
 A WebAuthn library on your server makes the `options` and checks the
 answer. Both travel as the JSON text that
@@ -2482,8 +2498,8 @@ by its team, which a Simulator build does not have, so the Simulator answers
 A Mac app needs a provisioning profile for this entitlement. Run
 `exact build macos --unsigned`, embed the profile and sign with the
 entitlements file that the build writes beside the app. Without the
-entitlement, as in `exact dev macos`, `isSupported` answers false and the
-other operations answer `"unsupported"`.
+entitlement, as in `exact dev macos`, `isSupported` answers false and
+`create` and `get` answer `"unsupported"`.
 
 For Android, serve this file at
 `https://example.com/.well-known/assetlinks.json` with your app ID and the
@@ -2510,7 +2526,7 @@ server also accept `android:apk-key-hash:` followed by
 [the 32 bytes of the same fingerprint in base64url, without padding](https://developer.android.com/identity/passkeys/create-passkeys#verify).
 
 Android needs version 14 or later and a password manager that keeps passkeys.
-Before Android 14, `isSupported` answers false and the other operations answer
+Before Android 14, `isSupported` answers false and `create` and `get` answer
 `"unsupported"`. `create` also answers that without a password manager.
 
 ### `@exact/photos`

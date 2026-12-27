@@ -1,4 +1,4 @@
-use create, get, isSupported, PasskeyResult from "@exact/passkeys"
+use getClientCapabilities, PasskeyCapabilities, create, get, isSupported, PasskeyResult from "@exact/passkeys"
 
 type Challenge = { options: string }
 
@@ -24,12 +24,15 @@ component App:
   resource fresh = registration() as shape Challenge else empty()
   resource known = signInOptions() as shape Challenge else empty()
   mutation available as shape bool
+  mutation capabilities as shape PasskeyCapabilities
   mutation made as shape PasskeyResult then sendMade
   mutation signed as shape PasskeyResult then sendSigned
   mutation session as shape Session
   derive newCredential = match made { case some(m) => m.credential ?? "", case none => "" }
   derive credential = match signed { case some(s) => s.credential ?? "", case none => "" }
   derive secrets = match signed { case some(s) => s.prf, case none => none }
+  action inspectDevice:
+    send capabilities = getClientCapabilities(options=known.options)
   action look:
     send available = isSupported()
   action add:
@@ -46,6 +49,8 @@ component App:
       send session = signIn(credential)
   view:
     column:
+      button "Check device" press=inspectDevice testId="inspect"
+      text (match capabilities { case some(c) => match c.providerConfigured { case some(p) => p ? "configured" : "unconfigured", case none => "unknown" }, case none => "" }) testId="provider"
       button "Can this device?" press=look testId="look"
       text (match available { case some(a) => a ? "yes" : "no", case none => "" }) testId="available"
       button "Create a passkey" press=add disabled=(fresh.options == "") testId="create"
