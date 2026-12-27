@@ -1075,6 +1075,7 @@ internal class ExactFieldHost(
         val field = node.fieldHints
         val darkMode = if (FIELD_SCHEME && field != null) field.traits and DARK_FIELD_BIT != 0 else windowDark
         if (FIELD_SCHEME && edit.isFocused) binding.syncSelection(edit, field, fieldTheme)
+        if (TEXT_LANGUAGE) edit.speak(node.language)
         val tColor = if (node.hasTextColor) node.textColor else if (darkMode) 0xFFF8FAFC.toInt() else 0xFF0F172A.toInt()
         if (!binding.textColorSet || binding.textColor != tColor) {
             binding.textColorSet = true

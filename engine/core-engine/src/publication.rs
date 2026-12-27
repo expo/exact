@@ -1315,7 +1315,9 @@ impl<const SELECT: u32> Sites<SELECT> {
             not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
         ))]
         {
-            let typeset = fields.typography.is_some() && kind != Kind::Field;
+            // UIKit and AppKit keep the text of an editor in the system's language.
+            let typeset = fields.typography.is_some()
+                && (kind != Kind::Field || cfg!(not(any(target_os = "ios", exact_host_appkit))));
             // A screen reader also reads the name, and on Android the description, of an element
             // that shows no text of its own.
             let named = cfg!(any(
