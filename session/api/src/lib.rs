@@ -66,7 +66,8 @@ pub enum DragFormat {
     File(String, String),
 }
 
-/// A square test viewport has no long axis. Turn its split with the safe edges.
+/// How a test turns the device, counted in counterclockwise quarter turns.
+/// A square viewport has no long axis, so its split turns with the safe edges.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TestOrientation {

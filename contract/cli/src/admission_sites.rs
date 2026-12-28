@@ -630,6 +630,7 @@ pub(crate) fn check_saved_host_support(
     check_layout_and_press(plan, target, None, &mut errors);
     errors.extend(middle_ellipsis_refusals(plan, target, None));
     errors.extend(crate::share::refusals(plan, target, None));
+    errors.extend(crate::frames::refusals(plan, target, None));
     errors.extend(crate::pictures::refusals(plan, target, None));
     errors.extend(route_result_refusal(plan, target, None));
     check_node_features(plan, target, None, &mut errors);
@@ -681,6 +682,9 @@ pub(crate) fn check_saved_host_support(
             }
             .into(),
         );
+    }
+    if exact_core_plan::page_motion::has_page_motion(plan) {
+        errors.extend(page_motion_error(target, Span::default()));
     }
     if let Err(other) = target_result {
         errors.extend(other);
@@ -787,6 +791,14 @@ fn scale_pair_error(target: &str, span: Span) -> Option<CompileError> {
     }.into())
 }
 
+fn page_motion_error(target: &str, span: Span) -> Option<CompileError> {
+    (!matches!(target, "web" | "android" | "macos" | "linux" | "windows")).then(|| contract_lower::LowerError {
+        id: "lower-attr-tag",
+        message: format!("`{target}` cannot play `::view-transition-new` and `::view-transition-old` yet. Without the blocks, a route moves there as the platform moves it. Leave them out there, as in `class=(page.platform == \"{target}\" ? none : Fades)` with `page` from `exactPage()`. Android and an app of one page on the web (`web_routes.client_shell`) play them, and macOS, Linux and Windows change pages at once."),
+        span,
+    }.into())
+}
+
 fn system_spacing_error(target: &str, span: Span) -> Option<CompileError> {
     (!matches!(target, "ios" | "macos")).then(|| contract_lower::LowerError {
         id: "lower-attr-value",
@@ -888,6 +900,7 @@ impl SourceMap {
         errors.extend(route_result_refusal(full, target, Some(sites)));
         errors.extend(middle_ellipsis_refusals(full, target, Some(map)));
         errors.extend(crate::share::refusals(full, target, Some(map)));
+        errors.extend(crate::frames::refusals(full, target, Some(map)));
         errors.extend(crate::pictures::refusals(full, target, Some(map)));
         check_node_features(full, target, Some(map), &mut errors);
         let refusal = |id, span, message| {
@@ -1145,6 +1158,11 @@ impl SourceMap {
         if let Some((span, name)) = &sites.transform {
             errors.extend(transform_list_error(target, name.as_deref(), *span));
         }
+        errors.extend(
+            sites
+                .page_motion
+                .and_then(|span| page_motion_error(target, span)),
+        );
         for (span, message) in backdrops::refusals(target, full, &sites.backdrops) {
             errors.push(refusal("lower-attr-tag", span, message));
         }

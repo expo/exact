@@ -294,3 +294,113 @@ fn a_percentage_height_with_a_ratio_widens_its_row() {
         );
     }
 }
+
+/// The browsers' boxes. A column makes a grid higher than its content. The rows are stretched to
+/// that height only after the columns are sized by rows in the grid's own limits.
+#[test]
+fn a_column_makes_a_grid_higher_after_its_columns_are_sized() {
+    let ratio = |ratio, edit: fn(&mut BoxStyle)| {
+        let mut s = style(Display::Block);
+        s.aspect_ratio = Some(AspectRatio::new(ratio, 1.));
+        edit(&mut s);
+        node(s, vec![])
+    };
+    let half = || ratio(1., |s| s.size[0] = LengthValue::Percent(0.5));
+    let full = || ratio(3., |s| s.min_size[1] = LengthValue::Percent(1.));
+    let row = node(style(Display::Flex), vec![half()]);
+    let holder = || node(style(Display::Block), vec![full()]);
+    let square = || ratio(1., |_| ());
+    let auto = || vec![GridTrackSize::Auto];
+    for (width, height, least, rows, item, sizes) in [
+        (201., 250., 0., vec![], square(), vec![[201., 201.]]),
+        (201., 250., 100., auto(), square(), vec![[201., 201.]]),
+        (
+            201.,
+            250.,
+            0.,
+            vec![],
+            row,
+            vec![[201., 250.], [100.5, 250.]],
+        ),
+        (
+            34.,
+            120.,
+            0.,
+            vec![],
+            holder(),
+            vec![[34., 120.], [360., 120.]],
+        ),
+        // Firefox makes the item 34px wide.
+        (
+            34.,
+            120.,
+            100.,
+            auto(),
+            holder(),
+            vec![[300., 120.], [360., 120.]],
+        ),
+    ] {
+        let mut grid = style(Display::Grid);
+        (grid.flex_grow, grid.min_size[1], grid.grid.rows) = (1., px(least), rows.into());
+        let mut column = style(Display::Flex);
+        column.flex_direction = FlexDirection::Column;
+        column.min_size[1] = px(height);
+        let mut page = style(Display::Block);
+        page.size[0] = px(width);
+        let page = node(page, vec![node(column, vec![node(grid, vec![item])])]);
+        let around = [[0., 0., width, height]; 3].into_iter();
+        let inside = sizes.into_iter().map(|[w, h]| [0., 0., w, h]);
+        assert_boxes(page, &around.chain(inside).collect::<Vec<_>>());
+    }
+}
+
+/// Chromium's boxes. A column that gives a grid its own maximum height stretches no row, so the
+/// rows keep the sizes that the columns were sized by.
+#[test]
+fn a_column_keeps_the_rows_of_a_grid_at_its_maximum_height() {
+    let sized = |edit: &dyn Fn(&mut BoxStyle)| {
+        let mut s = style(Display::Block);
+        edit(&mut s);
+        node(s, vec![])
+    };
+    let tall = sized(&|s| s.aspect_ratio = Some(AspectRatio::new(1., 2.)));
+    let square = sized(&|s| {
+        s.aspect_ratio = Some(AspectRatio::new(1., 1.));
+        s.size[1] = LengthValue::Percent(0.5);
+    });
+    let mark = sized(&|s| s.size = [px(20.), px(10.)]);
+    let mut centered = style(Display::Block);
+    centered.align_self = AlignSelf::Center;
+    let mut grid = style(Display::Grid);
+    grid.max_size[1] = px(40.);
+    grid.grid.rows = vec![GridTrackSize::MinMax(Box::new((
+        GridTrackSize::Length(px(20.)),
+        GridTrackSize::Length(px(60.)),
+    )))];
+    let items = vec![
+        node(style(Display::Flex), vec![tall]),
+        node(style(Display::Block), vec![square]),
+        node(centered, vec![mark]),
+    ];
+    let mut column = style(Display::Flex);
+    column.flex_direction = FlexDirection::Column;
+    let column = node(column, vec![node(grid, items)]);
+    let row = node(
+        style(Display::Flex),
+        vec![node(style(Display::Block), vec![column])],
+    );
+    let boxes = [
+        [0., 0., 320., 40.],
+        [0., 0., 320., 40.],
+        [0., 0., 30., 40.],
+        [0., 0., 30., 40.],
+        [0., 0., 30., 40.],
+        [0., 0., 30., 20.],
+        [0., 0., 10., 20.],
+        [0., 20., 30., 30.],
+        [0., 0., 15., 15.],
+        [0., 50., 30., 10.],
+        [0., 0., 20., 10.],
+    ];
+    assert_boxes(node(style(Display::Block), vec![row]), &boxes);
+}

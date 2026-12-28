@@ -239,6 +239,8 @@ pub struct Sites {
     pub decoration_font: Option<(Span, String, &'static str)>,
     /// The `::backdrop` of each dialog that has one, for host admission.
     pub backdrops: std::collections::BTreeSet<Backdrop>,
+    /// First route that says how it enters or leaves, for host admission.
+    pub page_motion: Option<Span>,
     /// First drop that needs a host with section-local row positions.
     pub section_reorder: Option<Span>,
     /// First keyboard dismissal request on a multiline editor.
@@ -257,6 +259,8 @@ pub struct Sites {
     pub date_suggestions: Option<Span>,
     /// First date picker with multiple selection.
     pub multiple_dates: Option<Span>,
+    /// First bar button with an axis preference.
+    pub bar_axis: Option<Span>,
     /// First element that defers a system gesture.
     pub gesture_edges: Option<Span>,
     /// First date picker that limits selection to listed days.

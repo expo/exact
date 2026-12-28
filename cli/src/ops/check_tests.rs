@@ -352,15 +352,18 @@ component Gym:
     text "${placed.placements.length}"
 "#,
     );
-    for host in ["android", "web", "macos", "linux", "windows"] {
+    let refused = |host: &str, said: &str| {
         let findings = run(&format!("check {host}"));
-        assert!(
-            findings
-                .iter()
-                .any(|f| f.message.contains("`placedWidgets` is unavailable")),
-            "{host}: {findings:?}"
-        );
+        let refused = findings.iter().any(|f| f.message.contains(said));
+        assert!(refused, "{host}: {findings:?}");
+    };
+    for host in ["web", "macos", "linux", "windows"] {
+        refused(host, "`placedWidgets` is unavailable");
     }
+    refused("android", "has the kind `next` and a `configuration`");
+    write("delivery.json", r#"{"target": "android-arm64"}"#);
+    refused("android", "`placedWidgets` needs the widgets of the app");
+    std::fs::remove_file(app.path().join("delivery.json")).unwrap();
     let next = "derive next = [Entry(date=0, props=NextProps(set=set))]";
     source(next, "text set");
     let findings = run("check ios --strict");

@@ -349,11 +349,16 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
 
     pub(super) fn list_top(&self, id: SlotId) -> Option<f32> {
         let row = self.reader().get(id)?;
-        crate::lists::scroll_offset(&row.properties, exact_schema::PropId::ScrollTop)
+        let top = if self.lists_across(id) {
+            exact_schema::PropId::ScrollLeft
+        } else {
+            exact_schema::PropId::ScrollTop
+        };
+        crate::lists::scroll_offset(&row.properties, top)
     }
 
     fn placement_height(&self, id: SlotId) -> Option<f64> {
-        let port = self.core.scroll_port(id)?;
+        let port = self.list_port(id)?;
         (port.width > 0. && port.height > 0.).then_some(f64::from(port.height))
     }
 
