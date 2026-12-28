@@ -263,6 +263,8 @@ impl Model {
             max_descriptor_set_samplers = 96,
             max_descriptor_set_uniform_buffers = 72,
             max_descriptor_set_storage_buffers = 24,
+            max_descriptor_set_uniform_buffers_dynamic = 8,
+            max_descriptor_set_storage_buffers_dynamic = 4,
             max_descriptor_set_sampled_images = 96,
             max_uniform_buffer_range = 16384,
             max_storage_buffer_range = 1 << 27,

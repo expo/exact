@@ -372,6 +372,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_destructive_button"),
         (true, "exact_advisory"),
         (true, "exact_access_options"),
+        (true, "exact_list_rotors"),
         (true, "exact_accessibility_actions"),
         (true, "exact_access_focus"),
         (true, "exact_access_disabled"),
@@ -396,6 +397,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_grouped_rows"),
         (true, "exact_control_label"),
         (true, "exact_section_reorder"),
+        (true, "exact_tile_reorder"),
         (true, "exact_select_control"),
         (true, "exact_search_tokens"),
         (true, "exact_live_options"),
@@ -484,6 +486,7 @@ pub struct UIKitFeatures {
     pub(super) vector_gradients: bool,
     pub(super) grouped_rows: bool,
     pub(super) section_reorder: bool,
+    pub(super) tile_reorder: bool,
     /// Whether a list windows the rows inside its sections.
     pub(super) section_rows: bool,
     /// The plan reads the scene's visibility or focus, or polls while it is visible.
@@ -495,6 +498,7 @@ pub struct UIKitFeatures {
     pub(super) select_wheel: bool,
     pub(super) multiple_dates: bool,
     pub(super) access_focus: bool,
+    pub(super) list_rotors: bool,
     pub(super) access_disabled: bool,
     pub(super) sheet_return: bool,
     pub(super) sheet_stops: bool,
@@ -601,6 +605,7 @@ pub struct CoreArchivePlan {
     /// The rows of `event_streams`, from `Manifest::native_streams`.
     pub event_streams: String,
     pub app_modules: bool,
+    pub mac_view_commands: bool,
     /// Resources that read one live stream share its provider call (LLP 1172.008.003 D4).
     pub shared_streams: bool,
     pub lossless_changes: bool,
@@ -848,12 +853,14 @@ pub fn core_archive_recipe(
 pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static str> {
     let mac = plan.appkit_host;
     cfgs([
+        (plan.uikit.tile_reorder, "exact_tile_reorder"),
         (plan.vertical_input, "exact_vertical_input"),
         (plan.select_control, "exact_select_control"),
         (plan.search_tokens, "exact_search_tokens"),
         (plan.destructive_button, "exact_destructive_button"),
         (plan.button_hints, "exact_advisory"),
         (plan.access_options, "exact_access_options"),
+        (plan.uikit.list_rotors, "exact_list_rotors"),
         (plan.accessibility_actions, "exact_accessibility_actions"),
         (plan.uikit.access_focus, "exact_access_focus"),
         (plan.uikit.access_disabled, "exact_access_disabled"),
@@ -952,6 +959,7 @@ fn host_cfgs(plan: &CoreArchivePlan, linked: bool) -> impl Iterator<Item = &'sta
         (plan.reader_lost, "exact_reader_lost"),
         (plan.reader_place, "exact_reader_place"),
         (mac && inputs && plan.app_modules, "exact_mac_modules"),
+        (plan.mac_view_commands, "exact_mac_view_commands"),
         (
             mac && calls && plan.data_actor.is_empty(),
             "exact_mac_calls",

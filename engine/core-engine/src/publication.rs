@@ -202,6 +202,15 @@ impl<const SELECT: u32> Sites<SELECT> {
             .then(|| row.properties.carried())
             .flatten();
         let carried_ref = carried.as_deref();
+        #[cfg(all(exact_native, exact_list_rotors))]
+        if let Some(name) = carried_ref.and_then(|set| carried::column_text(set, PropId::ListRotor))
+        {
+            insert(
+                sides,
+                exact_scene::ListRotor::new(node),
+                name.try_string().map_err(fault)?,
+            );
+        }
         #[cfg(all(exact_native, exact_keyboard_context))]
         if kind == Kind::Field {
             if let Some(role) =
@@ -916,6 +925,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 sides,
                 &host,
                 clips,
+                !self.plan.keyframes.is_empty(),
                 scroll_events,
                 extended,
                 &item,

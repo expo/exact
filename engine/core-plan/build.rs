@@ -23,6 +23,11 @@ fn properties() -> impl Iterator<Item = PropId> {
     let invokers = opens_invokers() || env::var_os("CARGO_CFG_EXACT_INVOKERS").is_some();
     PropId::ALL
         .into_iter()
+        .filter(|&id| {
+            id != PropId::ListRotor
+                || opens_any_plan()
+                || env::var_os("CARGO_CFG_EXACT_LIST_ROTORS").is_some()
+        })
         .filter(|&id| id != PropId::AccessibilityAction || accessibility_actions())
         .filter(move |&id| interest || id != PropId::Interestfor)
         .filter(move |&id| {
