@@ -1182,6 +1182,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             self.discard_window_launches();
         }
         self.drop_kept();
+        #[cfg(all(
+            not(exact_core_no_std),
+            any(not(exact_core_product), exact_shared_settings)
+        ))]
+        if let Some(shared) = &self.shared_settings {
+            shared.note_reset(&self.plan);
+        }
         #[cfg(not(exact_core_no_std))]
         if let Some(app) = &self.window.app {
             self.window.seen_resets = 1 + app

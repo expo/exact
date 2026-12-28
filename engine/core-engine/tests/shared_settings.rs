@@ -492,13 +492,12 @@ fn a_kept_language_applies_once_a_release_brings_its_table() {
     }
 }
 
-/// The second window is asleep while the first one signs a person out and the next one in, so it
-/// reads only the second token.
-#[test]
-fn a_window_that_slept_through_a_sign_out_drops_the_first_persons_rows() {
-    let plan = contract::compile(
-        r#"routes nav:
-  home "/"
+/// A signed-in app. The screen of `home` is for signed-in people if it has a `guard`, and with
+/// `enters` a sign-in calls `reset` too.
+fn signed_in(guard: &str, enters: &str) -> Arc<ExactApp> {
+    let source = r#"routes nav:
+  tab home "/"GUARD
+  tab login "/login"
 source list(token: string) -> string:
   url "https://rows.example/list"
   header "Authorization" "Bearer {token}"
@@ -507,37 +506,56 @@ component App:
   resource rows = list(token) when token != ""
   action enter(who: string):
     token = who
+    nav = ENTERS(nav, "/")
   action leave:
     token = ""
-    nav = reset(nav, "/")
+    nav = reset(nav, "/login")
   view:
     column:
       button "Ann" press=enter("ann") testId="ann"
       button "Bo" press=enter("bo") testId="bo"
       button "Leave" press=leave testId="leave"
-      text `${token}: ${rows}` testId="saved"
-"#,
-    )
-    .unwrap();
-    let (app, store) = (ExactApp::new(&plan), Arc::new(Store::default()));
-    let mut first = Window::open(&app, &store, 1);
-    first.press("ann");
-    let mut second = Window::open(&app, &store, 2);
-    for ask in second.engine.take_work() {
+      text `${top(nav).name} ${token}: ${rows}` testId="saved"
+"#;
+    let source = source.replace("GUARD", guard).replace("ENTERS", enters);
+    ExactApp::new(contract::compile(&source).unwrap())
+}
+
+fn answer(window: &mut Window, body: &str) {
+    for ask in window.engine.take_work() {
         let reply = Reply::Response {
             status: 200,
             headers: vec![],
-            body: br#""Oak""#.to_vec(),
+            body: body.into(),
         };
-        second.engine.deliver(&ask.capability, reply);
+        window.engine.deliver(&ask.capability, reply);
     }
-    assert_eq!(second.saved(), "ann: Oak");
+}
 
-    first.press("leave");
-    first.press("bo");
-    second.wake();
-    assert_eq!(second.saved(), "bo: ");
-    let asked = second.engine.take_work();
-    assert_eq!(asked[0].headers[0].1, "Bearer bo");
-    assert_eq!(store.text("token"), "bo");
+/// The second window is asleep while the first one signs a person out and the next one in, so it
+/// finds only the second token in the store.
+#[test]
+fn a_window_that_slept_through_a_sign_out_drops_the_first_persons_rows() {
+    let guard = "\n    when token != \"\" else redirect login";
+    for (guard, enters) in [("", "go"), ("", "reset"), (guard, "go"), (guard, "reset")] {
+        let (app, store) = (signed_in(guard, enters), Arc::new(Store::default()));
+        let mut first = Window::open(&app, &store, 1);
+        first.press("ann");
+        let mut second = Window::open(&app, &store, 2);
+        answer(&mut second, r#""Oak""#);
+        assert_eq!(second.saved(), "home ann: Oak");
+
+        first.press("leave");
+        first.press("bo");
+        answer(&mut first, r#""Fir""#);
+        second.wake();
+        let shown = second.saved();
+        assert!(shown.ends_with(" bo: "), "{guard} {enters}: {shown}");
+        let asked = second.engine.take_work();
+        assert_eq!(asked[0].headers[0].1, "Bearer bo");
+        assert_eq!(store.text("token"), "bo");
+        // Nothing that the second window does on the way moves the next person.
+        first.wake();
+        assert_eq!(first.saved(), "home bo: Fir", "{guard} {enters}");
+    }
 }

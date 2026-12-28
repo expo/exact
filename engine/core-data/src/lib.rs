@@ -1174,8 +1174,7 @@ pub fn same_type(plan: &Plan, a: TypesId, b: TypesId) -> bool {
         })
 }
 
-/// The value of `ty` that says nothing: `""`, 0, false, `none` or an empty list.
-pub fn zero(plan: &Plan, ty: TypesId) -> Option<Value> {
+fn zero(plan: &Plan, ty: TypesId) -> Option<Value> {
     let row = plan.type_(ty);
     Some(match row.kind {
         TypeKind::Number => Value::Number(0.),
