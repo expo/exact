@@ -537,7 +537,8 @@ pub(crate) fn stage_or_check(
         || folds
         || plain_http
         || picture
-        || rtl;
+        || rtl
+        || (out.is_some() && plan.locales.len() > 1);
     if !has_account && !has_views && !has_local && routes.is_empty() && !needs_activity && !tabs {
         return Ok((0, min_sdk));
     }
@@ -978,6 +979,7 @@ pub(crate) fn stage_or_check(
     if pushes {
         manifest = channels::name_icon(&root, &manifest)?;
     }
+    crate::activity::stage_languages(plan, &dir.join(channels::RESOURCES), &mut manifest)?;
     channels::pack(dir)?;
     write(dir, "AndroidManifest.xml", &manifest)?;
     if let Some(release) = push::record(&root, plan)? {

@@ -1387,7 +1387,7 @@ fn compile_file_as_shared<'a>(
     let included = |mut error: CompileError| {
         if let (Some(element), Some(calls)) = (
             contract_lower::undescribed(&error.id),
-            calls.get(&error.span),
+            calls.get(&(error.span, error.message.clone())),
         ) {
             let call = |&span| RelatedLocation {
                 span,

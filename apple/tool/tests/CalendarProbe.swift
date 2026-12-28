@@ -14,7 +14,9 @@ struct ExactSceneTextColour {
 enum SceneFlag {
   static let disabled: UInt32 = 1
   static let authoredInert: UInt32 = 2
+  static let layoutRtl: UInt32 = 4
 }
+func languageTag(_ scene: Snapshot, _ id: UInt32) -> String? { scene.language }
 enum SceneKind: UInt32 { case box }
 func suggestion(_ scene: Snapshot, _ id: UInt32) -> String {
   scene.history != nil && (id == 7 || id == 11) ? "days" : ""
@@ -40,6 +42,7 @@ final class Snapshot {
   var authority = NSObject()
   var generation: UInt32 = 1
   var day = ""
+  var language: String?
   var blocked = false
   var limits: ExactSceneFormControl?
   var history: [String]?
@@ -106,11 +109,12 @@ final class SessionView {
     events.append(value.isEmpty ? "\(kind)" : "\(kind) \(value)")
     return events.count <= acceptedEvents
   }
-  func runPosted(shown: Bool, activation: Bool) {
+  func runPosted(shown: Bool, activation: Bool, completion: ((Bool) -> Void)? = nil) {
     turns += 1
     precondition(
       shown && (events == ["filecancel"] || events == ["fileerror"] || events.count == 2))
     precondition(activation == (events.count == 2))
+    completion?(true)
   }
 }
 
@@ -205,6 +209,15 @@ final class RecordingSelection: UICalendarSelectionSingleDate {
     scene.day = day
     picker.apply(host, 7)
   }
+  func checkArabic(_ view: UIView, _ locale: Locale?) {
+    if locale?.language.languageCode?.identifier != "ar" { report("Wrong picker language") }
+    if view.effectiveUserInterfaceLayoutDirection != .rightToLeft {
+      report("Wrong picker direction")
+    }
+    if #available(iOS 17, *), view.traitCollection.layoutDirection != .rightToLeft {
+      report("Wrong picker direction")
+    }
+  }
   func checkTime() async {
     let time = SceneTimePicker()
     time.frame = picker.frame
@@ -286,9 +299,14 @@ final class RecordingSelection: UICalendarSelectionSingleDate {
     precondition(time.configuration?.image == nil && time.titleLabel?.window != nil)
     precondition(time.titleLabel?.text == time.configuration?.title)
     precondition(time.accessibilityValue == time.titleLabel?.text)
+    scene.language = "ar"
+    scene.flags = SceneFlag.layoutRtl
     update("13:30")
     precondition(time.titleLabel?.text != nil && time.accessibilityValue == time.titleLabel?.text)
-    let (_, _, saved) = await openTime()
+    let (arabic, _, saved) = await openTime()
+    checkArabic(arabic, arabic.locale)
+    scene.language = nil
+    scene.flags = 0
     update("")
     await wait { self.owner.presentedViewController == nil }
     empty()
@@ -593,6 +611,10 @@ final class RecordingSelection: UICalendarSelectionSingleDate {
   }
   func run() async {
     await wait { self.picker.window != nil }
+    if CommandLine.arguments.contains("--multiple-only") {
+      await checkMultiple()
+      report("Calendar checks passed")
+    }
     if CommandLine.arguments.contains("--history-only") {
       await checkHistory()
       report("Calendar checks passed")
@@ -605,6 +627,83 @@ final class RecordingSelection: UICalendarSelectionSingleDate {
     }
     try! await checkFiles()
     report("Calendar checks passed")
+  }
+  func checkMultiple() async {
+    let days = SceneMultipleDates()
+    days.tag = 7
+    host.views[7] = days
+    days.frame = CGRect(x: 10, y: 100, width: 350, height: 360)
+    owner.view.addSubview(days)
+    func zone(_ name: String) {
+      setenv("TZ", name, 1)
+      NSTimeZone.resetSystemTimeZone()
+      precondition(TimeZone.current.identifier == name)
+      NotificationCenter.default.post(name: .NSSystemTimeZoneDidChange, object: nil)
+    }
+    func selected() -> [String] {
+      let selection = days.selectionBehavior as! UICalendarSelectionMultiDate
+      let limits = PickerValue(.day, text: "", bounds: scene.limits)
+      return selection.selectedDates.compactMap(limits.selectedDay).sorted()
+    }
+    zone("America/Los_Angeles")
+    scene.day = "1582-10-15"
+    days.apply(host, 7)
+    precondition(selected() == [scene.day] && host.events.isEmpty)
+    scene.generation += 1
+    scene.limits = .init(flags: 64 | 24, min: 20520, max: 20545)
+    scene.day = "2026-03-08"
+    days.apply(host, 7)
+    days.setVisibleDateComponents(DateComponents(year: 2026, month: 4), animated: false)
+    scene.day = "2026-03-08,2026-04-02"
+    days.apply(host, 7)
+    precondition(
+      days.visibleDateComponents.month == 4 && selected() == ["2026-03-08", "2026-04-02"])
+    let before = days.selectionBehavior
+    setenv("EXACT_NEXT_DAY", "1", 1)
+    days.apply(host, 7)
+    if days.visibleDateComponents.month != 4 || days.selectionBehavior !== before {
+      report("Midnight reset the calendar")
+    }
+    zone("Pacific/Kiritimati")
+    await wait { days.timeZone == .current && days.calendar.timeZone == .current }
+    precondition(
+      days.availableDateRange == PickerValue(.day, text: "", bounds: scene.limits).availableDays)
+    if days.visibleDateComponents.month != 4 { report("A time zone change moved the calendar") }
+    precondition(selected() == ["2026-03-08", "2026-04-02"])
+    scene.day = ""
+    days.apply(host, 7)
+    precondition(days.visibleDateComponents.month == 4 && selected().isEmpty && host.events.isEmpty)
+    let selection = days.selectionBehavior as! UICalendarSelectionMultiDate
+    let april = DateComponents(year: 2026, month: 4, day: 2)
+    host.acceptedEvents = 0
+    selection.setSelectedDates([april], animated: false)
+    days.multiDateSelection(selection, didSelectDate: april)
+    precondition(host.events == ["controlinput 2026-04-02", "controlchange 2026-04-02"])
+    precondition(host.turns == 0)
+    if !selected().isEmpty { report("A refused day stayed selected") }
+    scene.blocked = true
+    days.apply(host, 7)
+    precondition(!days.isUserInteractionEnabled)
+    // Every revision writes the authored opacity again.
+    for _ in 0..<2 { days.alpha = 0.5 }
+    if abs(days.alpha - 0.225) > 0.001 { report("Inert calendar lost its dimming") }
+    days.alpha = 1
+    if !days.isAccessibilityElement { report("Inert calendar exposed its days") }
+    precondition(days.accessibilityTraits.contains(.notEnabled))
+    if #available(iOS 17.0, *) { precondition(days.automationElements?.isEmpty == true) }
+    scene.blocked = false
+    days.apply(host, 7)
+    precondition(days.alpha == 1 && days.isUserInteractionEnabled)
+    // No Gregorian day lies between these limits, which name the days skipped in October 1582.
+    let limits = scene.limits
+    scene.limits = .init(flags: 64 | 24, min: -141437, max: -141428)
+    days.apply(host, 7)
+    // The applier enables each node that is neither disabled nor inert.
+    days.isUserInteractionEnabled = true
+    if days.isUserInteractionEnabled || days.alpha == 1 { report("Empty range stayed active") }
+    scene.limits = limits
+    days.apply(host, 7)
+    precondition(days.alpha == 1 && days.isUserInteractionEnabled)
   }
   func checkHistory() async {
     host.events.removeAll()
@@ -700,6 +799,15 @@ final class RecordingSelection: UICalendarSelectionSingleDate {
     await cancel()
     picker.dateSelection(first, didSelectDate: today)
     precondition(host.events.isEmpty)
+    scene.language = "ar"
+    scene.flags = SceneFlag.layoutRtl
+    update("2024-02-29")
+    _ = await open()
+    let calendar = owner.presentedViewController!.view as! UICalendarView
+    checkArabic(calendar, calendar.locale)
+    await cancel()
+    scene.language = nil
+    scene.flags = 0
     update("2024-02-29")
     precondition(picker.configuration?.image == nil && picker.configuration?.title != nil)
     precondition(picker.accessibilityValue == picker.configuration?.title)
@@ -784,6 +892,7 @@ final class RecordingSelection: UICalendarSelectionSingleDate {
     precondition(owner.presentedViewController == nil && host.events.isEmpty)
     scene.limits = nil
     for (year, month) in [(1582, 10), (1582, 11), (1583, 3)] {
+      scene.language = month == 11 ? "en-GB" : nil
       let day = String(format: "%04d-%02d-15", year, month)
       update(day)
       let saved = await open()

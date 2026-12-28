@@ -986,6 +986,7 @@ fn build_compiled(
     apple_tool!("compile/link macOS Swift host" =>
         link_swift_product(&mut swift_args, work_dir, &stage_exec, selected.worlds));
 
+    let compiler_work = work_dir.clone();
     drop(layers);
     let dsym_archive = if options.release {
         let digest_prefix = &compiled.plan_digest[..12];
@@ -1069,6 +1070,7 @@ fn build_compiled(
         hardened_runtime,
         entitlements_path: plist.map(published),
         dsym_archive,
+        compiler_work,
         executable_bytes,
         bundle_bytes,
         plan_digest: compiled.plan_digest,
@@ -1381,6 +1383,7 @@ pub fn build_dev_generation_observing(
         hardened_runtime: false,
         entitlements_path: None,
         dsym_archive: None,
+        compiler_work: work_dir,
         executable_bytes,
         bundle_bytes,
         plan_digest: compiled.plan_digest,

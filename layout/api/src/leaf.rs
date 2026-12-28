@@ -368,20 +368,24 @@ pub fn measure_leaf_cached(
 }
 
 /// The content size of an image whose host gives its natural size and ratio. A size that is
-/// `None` follows from the other, or both are natural.
+/// `None` follows from the other, or both are natural. Without a width or a height in its style, an
+/// image whose ratio is not that of its rounded natural size takes its width back from its height:
+/// that is left to the general solver.
 #[cold]
-pub fn measure_image(src: &dyn MeasureLeaf, known: [Option<U>; 2]) -> Option<[U; 2]> {
+pub fn measure_image(s: &BoxStyle, src: &dyn MeasureLeaf, known: [Option<U>; 2]) -> Option<[U; 2]> {
     let natural = src.measure([None; 2]).ok()?;
     let (ratio, size) = (natural.ratio?, natural.size);
-    let parts = ratio_components(ratio, size)?;
+    let parts = ratio_components(ratio, size);
+    let given = |v: LengthValue| v.is_nonneg_finite_px() || v.is_percentage();
     let is_plain = natural.valid([None; 2])
+        && (parts.is_some() || s.size.into_iter().any(given))
         && natural.has_natural_size
         && natural.baseline.is_none()
         && natural.contributions == size.map(MinMaxSizes::fixed);
     if !is_plain {
         return None;
     }
-    let transfer = |axis, from| transfer_natural(ratio, Some(parts), axis, from).ok();
+    let transfer = |axis, from| transfer_natural(ratio, parts, axis, from).ok();
     Some(match known {
         [None, None] => size,
         [Some(w), None] => [w, transfer(0, w)?],
@@ -402,7 +406,7 @@ pub fn measure_open_image(
     if !s.leaf_sizing.is_replaced() || !s.size.contains(&LengthValue::Auto) {
         return None;
     }
-    let [w, h] = measure_image(src, known)?;
+    let [w, h] = measure_image(s, src, known)?;
     Some((w, w, h, None))
 }
 
