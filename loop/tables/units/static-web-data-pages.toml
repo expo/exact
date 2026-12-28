@@ -30,6 +30,7 @@ paths = [
   "engine/core-engine/tests/support/pages.rs",
   "engine/stdlib/src/language_tags.tsv",
   "gpu/bake",
+  "toolchain/shader",
   "gpu/ring",
   "gpu/surface/web",
   "gpu/web/shared/replies.mjs",

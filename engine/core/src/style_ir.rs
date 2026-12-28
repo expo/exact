@@ -25,7 +25,7 @@ mod value;
 mod wire;
 use crate::CoreFault::{self, MalformedStyle};
 use alloc::{rc::Rc, sync::Arc, vec::Vec};
-pub use face::TextFace;
+pub use face::{TextFace, TITLE_FAMILY};
 pub use language::{Language, TEXT_LANGUAGE};
 pub use presentation::TextPresentation;
 pub use typography::{apply_text_transform, TypographyRows};
@@ -1068,12 +1068,17 @@ impl ComputedStyle {
         })
     }
 
-    /// Whether this snap port or area has other scroll spacing than `old`.
+    /// Whether a snap port, snap area or document has other scroll spacing than `old`.
     #[cfg(exact_native)]
-    pub(crate) fn snap_respaced(&self, old: &Self) -> bool {
+    pub(crate) fn respaced(&self, old: &Self, kind: crate::layout_seam::LayoutKind) -> bool {
+        let document = cfg!(any(
+            exact_reader_edges,
+            all(exact_host_appkit, not(exact_core_product))
+        )) && kind == crate::layout_seam::LayoutKind::WebView;
         let spacing = [StylePropId::SCROLL_MARGIN, StylePropId::SCROLL_PADDING];
         let mut edges = spacing.as_flattened().iter();
-        self.snap() != 0 && edges.any(|&edge| self.extension(edge) != old.extension(edge))
+        (document || self.snap() != 0)
+            && edges.any(|&edge| self.extension(edge) != old.extension(edge))
     }
 
     /// Track stop changes even when the alignment and frame stay fixed.
@@ -1320,6 +1325,12 @@ impl ComputedStyle {
             }
             // Explicit inheritance keeps both the parent's family and its dependency bit.
             (P::FONT_FAMILY, StyleValue::Auto) => {}
+            // It stays dependent on the parent, whose family wins.
+            (P::FONT_FAMILY, StyleValue::Keyword(TITLE_FAMILY)) => {
+                if self.text.face.family == 0 {
+                    self.text.face.family = TITLE_FAMILY;
+                }
+            }
             (P::FONT_FAMILY, StyleValue::Keyword(k)) => {
                 self.text.face.family = k;
                 self.inherits &= !(1 << 9);

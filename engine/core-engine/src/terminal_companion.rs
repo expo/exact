@@ -356,7 +356,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     #[cfg(exact_mac_text_export)]
                     TextExport(..) => continue,
                     #[cfg(any(exact_show_picker, not(exact_core_product)))]
-                    ShowPicker(_) => continue,
+                    ShowPicker { .. } => continue,
                     #[cfg(all(exact_native, any(exact_android_frames, exact_document_commands)))]
                     Frame(..) => continue,
                     #[cfg(any(not(exact_core_product), exact_audio_reports, exact_media_seek))]
@@ -374,8 +374,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     #[cfg(any(not(exact_core_product), exact_text_ranges))]
                     CommitRange(_) => continue,
                     // The terminal collects its own scroll commands.
-                    Share(_) | SetPageZoom(_) | RevealInsets(..) | TextRange(..)
-                    | RemoveAllRanges | ScrollBy(..) | Reveal(..) => continue,
+                    Share(_)
+                    | SetPageZoom(_)
+                    | RevealInsets(..)
+                    | TextRange(..)
+                    | RemoveAllRanges
+                    | FlashScrollIndicators(_)
+                    | ScrollBy(..)
+                    | Reveal(..) => continue,
                     FocusWindow => ("focus", Vec::new()),
                     HideWindow => ("hideWindow", Vec::new()),
                     CloseWindow => ("close", Vec::new()),

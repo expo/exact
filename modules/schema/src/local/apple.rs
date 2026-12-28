@@ -13,6 +13,7 @@ pub fn mounts_routes(plan: &exact_plan::Plan) -> bool {
 }
 
 const HEALTH_BACKGROUND: &str = "device.health-background";
+const PRIVATE_CLOUD: &str = "device.private-cloud-compute";
 
 #[derive(Default, serde::Serialize)]
 pub struct AppleAccess {
@@ -168,6 +169,12 @@ pub(super) fn check_provider_requirements(
             target.as_str()
         ));
     }
+    if requires(PRIVATE_CLOUD) && target != Target::Ios {
+        return Err(format!(
+            "{PRIVATE_CLOUD} requires the iOS signing entitlement. On {}, select a module without it.",
+            target.as_str()
+        ));
+    }
     let rows: Vec<_> = capabilities(grants)
         .filter_map(|name| Some((name, row(name)?)))
         .collect();
@@ -211,7 +218,12 @@ fn signed_row(name: &str) -> Option<&'static Device> {
     row(name).filter(|row| {
         matches!(
             row.name,
-            "health-read" | "health-write" | "health-background" | "cloudkit" | "icloud-documents"
+            "health-read"
+                | "health-write"
+                | "health-background"
+                | "private-cloud-compute"
+                | "cloudkit"
+                | "icloud-documents"
         )
     })
 }
@@ -761,6 +773,7 @@ pub fn apple_provider(
     | clipboard::PACKAGE_ID
     | contacts::PACKAGE_ID
     | device::PACKAGE_ID
+    | language_model::PACKAGE_ID
     | sensors::PACKAGE_ID
     | dictionary::PACKAGE_ID
     | local_auth::PACKAGE_ID
@@ -775,6 +788,7 @@ pub fn apple_provider(
             clipboard::PACKAGE_ID => clipboard_provider(plan, id, clipboard_schema(), target),
             contacts::PACKAGE_ID => contacts_provider(plan, id, contacts_schema()),
             device::PACKAGE_ID => device_provider(plan, id, device_schema()),
+            language_model::PACKAGE_ID => language_model::linked(plan, id),
             sensors::PACKAGE_ID => sensors::linked(plan, id),
             dictionary::PACKAGE_ID => dictionary_provider(plan, id),
             local_auth::PACKAGE_ID => local_auth_provider(plan, id, local_auth_schema()),
