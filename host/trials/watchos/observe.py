@@ -239,9 +239,9 @@ def pulse(udid):
     watch = Watch(udid)
     simctl("install", udid, "target/watch-pulse/Watch.app")
     simctl("launch", "--terminate-running-process", udid, app)
-    watch.expect({"Initial 93": True, "Live 99": True, "Start": True})
+    watch.expect({"watchos 93": True, "Live 99": True, "Start": True})
     watch.press("Start")
-    started = {"Initial 93": True, "Live 107": True, "Started": True}
+    started = {"watchos 93": True, "Live 107": True, "Started watchos": True}
     watch.expect(started)
     axe(udid, "button", "home")
     simctl("launch", udid, app)

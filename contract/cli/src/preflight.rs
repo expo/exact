@@ -230,11 +230,10 @@ impl LegacySetting {
 impl PackageRequirements {
     /// A companion shares the grant declarations. The watch build checks its
     /// own Swift implementation, even when the phone has no provider.
-    pub(crate) fn for_watch(mut self) -> Self {
-        if let Self::Module(module) = &mut self {
+    pub(crate) fn for_watch(&mut self) {
+        if let Self::Module(module) = self {
             module.target_refusals.remove("ios");
         }
-        self
     }
 
     pub(crate) fn interface(declaration: &Value) -> Result<Self, String> {

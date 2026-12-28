@@ -6,6 +6,7 @@ use std::fmt::Write as _;
 
 #[derive(Default)]
 pub(super) struct Modules {
+    workouts: bool,
     providers: BTreeMap<String, (ModuleSchema, Vec<PathBuf>)>,
     pub(super) purposes: BTreeMap<String, String>,
 }
@@ -62,10 +63,17 @@ impl Modules {
             .collect();
         let access = local::apple_access(app, id, Target::Ios, &grants).map_err(|e| e.message)?;
         for name in access.names {
-            if !matches!(name.as_str(), "device.health-read" | "device.health-write") {
-                return Err(format!(
-                    "Remove {name} from {id}. Watch providers support only HealthKit grants."
-                ));
+            match name.as_str() {
+                "device.health-read" | "device.health-write" => {}
+                "device.workout-processing" if access.purposes.is_empty() => {
+                    return Err(format!(
+                        "Declare requires device.health-read or requires device.health-write alongside requires device.workout-processing in {id}."
+                    ));
+                }
+                "device.workout-processing" => self.workouts = true,
+                _ => return Err(format!(
+                    "Move {name} to a phone-only module. Watch providers support only HealthKit grants."
+                )),
             }
         }
         self.purposes.extend(access.purposes);
@@ -77,7 +85,7 @@ impl Modules {
         for (key, purpose) in &self.purposes {
             info[key] = json!(purpose);
         }
-        if !self.purposes.is_empty() {
+        if self.workouts {
             info["WKBackgroundModes"] = json!(["workout-processing"]);
         }
     }
@@ -140,7 +148,10 @@ impl Modules {
         )?;
         compile(
             "ExactAppModules",
-            &[root().join("apple/watch/ModuleContext.swift")],
+            &[
+                root().join("apple/watch/ModuleContext.swift"),
+                root().join("modules/apple-runtime/UnsafeInteger.swift"),
+            ],
         )?;
         let mut imports =
             String::from("import Foundation\nimport ExactModules\nimport ExactAppModules\n");
@@ -173,7 +184,7 @@ impl Modules {
             format!(
                 r#"{imports}
 extension WatchProviders {{
-  func invoke(_ target: String, _ context: CallContext, _ bytes: Data, _ publish: @MainActor (Data) -> Bool) async throws -> Data {{
+  func invoke(_ target: String, _ context: CallContext, _ bytes: Data, _ publish: @MainActor (Data) async -> Bool) async throws -> Data {{
     let parts = target.split(separator: ".", maxSplits: 1)
     guard parts.count == 2 else {{ throw ModuleCallError.declaredRefusal(reason: target) }}
     let operation = String(parts[1])

@@ -169,7 +169,7 @@ pub(in crate::build) fn adapter(
         writeln!(out, "extension {args}: Decodable {{}}").unwrap();
     }
     writeln!(out,r#"
-@MainActor public func {module}Invoke(_ instance: ExactModule, _ name: String, _ context: CallContext, _ bytes: Data, _ publish: @MainActor (Data) -> Bool = {{ _ in false }}) async throws -> Data {{
+@MainActor public func {module}Invoke(_ instance: ExactModule, _ name: String, _ context: CallContext, _ bytes: Data, _ publish: @MainActor (Data) async -> Bool = {{ _ in false }}) async throws -> Data {{
   guard let provider = instance as? {provider_type} else {{ throw ModuleCallError.declaredRefusal(reason: "wrong provider") }}
   switch name {{"#).unwrap();
     for op in &schema.operations {
@@ -239,7 +239,7 @@ pub(in crate::build) fn adapter(
     try await exactSamples(provider.{member}(context: context{args})) {{ (result: {item}) in
       try Swift.Task.checkCancellation()
       let sample = try {output}
-      guard publish(sample) else {{ throw CancellationError() }}
+      guard await publish(sample) else {{ throw CancellationError() }}
       last = sample
     }}
     guard let last else {{ throw ModuleCallError.declaredRefusal(reason: "empty stream") }}

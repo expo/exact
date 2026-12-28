@@ -362,7 +362,7 @@ impl Watch<'_> {
             "-o".into(),
             executable.display().to_string(),
         ]);
-        if self.simulator && properties.get("WKBackgroundModes").is_some() {
+        let sections = if self.simulator && !modules.purposes.is_empty() {
             let manifest = contract::Manifest::default();
             let mut watch = exact_apple_stamp::plist::Entitlements::new(
                 &manifest,
@@ -375,9 +375,19 @@ impl Watch<'_> {
             .watch_app(&manifest);
             sign_health(bundle, &mut watch)?;
             // Keep the linker's input files outside the signed phone bundle.
-            account_origin::entitle(&mut args, &work.join("Watch.app"), &watch)?;
-        }
+            Some(swift_link::entitle_simulator(
+                &mut args,
+                &work.join("Watch.app"),
+                true,
+                &watch,
+            )?)
+        } else {
+            None
+        };
         run_swift(&args, swift_cache_root)?;
+        if let Some(sections) = sections {
+            sections.remove()?;
+        }
         publication::finish_extension(bundle, &executable, self.simulator)
     }
 }

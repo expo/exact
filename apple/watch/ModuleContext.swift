@@ -35,12 +35,3 @@ open class ExactModule {
   public required init(context: ExactModuleContext) { self.context = context }
   open func destroy() {}
 }
-
-public struct _ExactUnsafeInteger: Error {
-  public static func checked<T>(
-    _ value: T, at path: @autoclosure () -> [any CodingKey] = [], _ valid: (T) -> Bool
-  ) throws -> T {
-    guard valid(value) else { throw Self() }
-    return value
-  }
-}

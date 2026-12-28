@@ -6,9 +6,6 @@ struct WatchSize: Equatable, Sendable {
 }
 
 enum WatchEvent: Sendable {
-  #if WATCH_MODULES
-    case reply(WatchReply)
-  #endif
   case size(WatchSize)
   case press(ExactSceneTarget)
   case shown(ExactSceneAcknowledgement)
@@ -119,6 +116,13 @@ actor WatchDriver {
 
   func due() -> WatchDue { session?.due() ?? WatchDue() }
 
+  #if WATCH_MODULES
+    func reply(_ reply: WatchReply) throws -> (WatchFrame?, Bool) {
+      guard let session else { return (nil, false) }
+      return try session.reply(reply)
+    }
+  #endif
+
   func send(_ event: WatchEvent) throws -> WatchFrame? {
     if let session { return try session.send(event) }
     guard case .size(let size) = event else {
@@ -224,11 +228,6 @@ private final class Session {
           NSLog("%@", string { exact_session_error(raw, $0) })
         }
     #endif
-    #if WATCH_MODULES
-      case .reply(let reply):
-        accepted = setTime()
-        if accepted { reply.deliver(raw) }
-    #endif
     case .wake:
       accepted = setTime() && exact_watch_wake(raw)
     }
@@ -239,6 +238,14 @@ private final class Session {
     if case .press = event { return try take(activated: true) }
     return try take()
   }
+
+  #if WATCH_MODULES
+    func reply(_ reply: WatchReply) throws -> (WatchFrame?, Bool) {
+      guard setTime() else { throw WatchRefusal(string { exact_session_error(raw, $0) }) }
+      let (accepted, needsTake) = reply.deliver(raw)
+      return (needsTake ? try take() : nil, accepted)
+    }
+  #endif
 
   func take(activated: Bool = false) throws -> WatchFrame? {
     #if WATCH_MODULES
@@ -318,3 +325,51 @@ private final class Session {
     return WatchFrame(items: items, ack: ack)
   }
 }
+
+#if WATCH_MODULES
+  import ExactModules
+
+  extension WatchReply {
+    fileprivate func deliver(_ raw: UnsafeMutableRawPointer) -> (accepted: Bool, needsTake: Bool) {
+      switch self {
+      case .sample(let ticket, let data):
+        var changed = false
+        let accepted = data.withUnsafeBytes {
+          exact_app_modules_publish(
+            raw, ticket, $0.bindMemory(to: UInt8.self).baseAddress, $0.count, &changed)
+        }
+        return (accepted, changed)
+      case .finish(let ticket, let success, let data):
+        let changed = data.withUnsafeBytes {
+          exact_app_modules_reply(
+            raw, ticket, success, $0.bindMemory(to: UInt8.self).baseAddress, $0.count)
+        }
+        return (changed, changed)
+      }
+    }
+  }
+
+  // The driver owns the session pointer. Only copies leave the synchronous callbacks.
+  func watchRequests(_ session: UnsafeMutableRawPointer, activated: Bool) -> [WatchRequest] {
+    var requests = [WatchRequest]()
+    withUnsafeMutablePointer(to: &requests) { out in
+      exact_app_modules_take(
+        session, out, activated,
+        {
+          raw, ticket, sessionID, generation, owner, gesture, _, _, name, size, bytes, length in
+          guard let raw, let name, let bytes else { return }
+          let target = String(
+            decoding: UnsafeBufferPointer(start: name, count: size), as: UTF8.self)
+          let context = CallContext(
+            sessionId: sessionID, generation: generation, owner: owner, requestId: ticket,
+            origin: gesture ? .userGesture : .app, userActivation: gesture, foreground: gesture)
+          raw.assumingMemoryBound(to: [WatchRequest].self).pointee.append(
+            .start(context, target, Data(bytes: bytes, count: length)))
+        },
+        { raw, ticket in
+          raw?.assumingMemoryBound(to: [WatchRequest].self).pointee.append(.cancel(ticket))
+        })
+    }
+    return requests
+  }
+#endif

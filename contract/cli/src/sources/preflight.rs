@@ -30,9 +30,6 @@ pub(crate) fn load_admitted(
     #[cfg(test)]
     super::LOADS.with(|loads| loads.set(loads.get() + 1));
     let EntrySource { key, text } = source;
-    if let Some(target) = target {
-        cx.page_target = Some(target.to_owned());
-    }
     let mut loader = Loader::new(cx, source_root, path, path.to_path_buf(), text, key);
     loader.manifest_root = app;
     loader.sources.admission_root = crate::module_targets::relative_source_root(app, source_root)
@@ -450,14 +447,28 @@ impl Loader<'_, '_> {
             names.extend(wrist.map(|watch| watch.component.clone()));
             (primary || wrist.is_none(), names)
         };
+        let entry_target = |path: &Path| {
+            if watch_key.as_deref() == Some(path) {
+                Some("watchos")
+            } else {
+                target
+            }
+        };
         let calls = src.map_or_else(EntryCalls::default, |src| {
-            self.load_for_admission(key, src, roots(key), data_module, &manifest, target)
+            self.load_for_admission(
+                key,
+                src,
+                roots(key),
+                data_module,
+                &manifest,
+                entry_target(key),
+            )
         });
         let mut other_results = Vec::new();
         let mut provider_lookups = self.cx.observed_paths.as_ref().map(|_| Vec::new());
         let mut roster_complete = self.complete();
         let mut by_platform = self.chooses_by_platform();
-        self.sources.platform = target.filter(|_| by_platform).map(str::to_owned);
+        self.sources.platform = entry_target(key).filter(|_| by_platform).map(str::to_owned);
         let mut used_elsewhere = self.packages_elsewhere(&calls);
         let mut leaves_out_calls = calls.leaves_out();
         let mut other_entries = Vec::new();
@@ -477,6 +488,7 @@ impl Loader<'_, '_> {
                     key: other_key,
                     text: src,
                 }) => {
+                    let previous = self.cx.page_target.take();
                     let mut decl_files = std::mem::take(&mut self.declaration_files);
                     let (
                         pkgs,
@@ -496,14 +508,13 @@ impl Loader<'_, '_> {
                             .declaration_files
                             .boundary
                             .replace(app_root.to_path_buf());
-                        let wrist = watch_key.as_ref() == Some(&other_key);
                         let calls = loader.load_for_admission(
                             &other_key,
                             &src,
                             roots(&other_key),
                             Some(&app_root.join("app.ts")),
                             &manifest,
-                            target,
+                            entry_target(&other_key),
                         );
                         let complete = loader.complete();
                         let platform_files = loader.chooses_by_platform();
@@ -537,13 +548,7 @@ impl Loader<'_, '_> {
                                             )
                                         })
                                         .collect(),
-                                    p.metadata.cloned().map(|requirements| {
-                                        if wrist && p.name.starts_with("local/") {
-                                            requirements.for_watch()
-                                        } else {
-                                            requirements
-                                        }
-                                    }),
+                                    p.metadata.cloned(),
                                 )
                             })
                             .collect();
@@ -587,6 +592,7 @@ impl Loader<'_, '_> {
                             elsewhere,
                         )
                     };
+                    self.cx.page_target = previous;
                     self.declaration_files = decl_files;
                     roster_complete &= complete;
                     by_platform |= platform_files;
@@ -808,6 +814,9 @@ impl Loader<'_, '_> {
         manifest: &Manifest,
         target: Option<&str>,
     ) -> EntryCalls {
+        if let Some(host) = target {
+            self.cx.page_target = Some(host.to_owned());
+        }
         let clipboard = crate::preflight::lists_package(manifest, "@exact/clipboard");
         self.keep_going = true;
         if let Err(errors) = self.load_source(key, src, 0) {
@@ -832,8 +841,12 @@ impl Loader<'_, '_> {
         }
         let mut imports = self.admission_scopes();
         let selected = target.and_then(|target| {
-            // The builds of a widget, a live activity and a watch app keep both arms.
-            let whole = self.reached(imports.as_ref(), false, &names).1;
+            // Widgets and live activities keep both arms. The watch has its own target.
+            let whole = if target == "watchos" {
+                BTreeSet::new()
+            } else {
+                self.reached(imports.as_ref(), false, &names).1
+            };
             self.selected_components(target, &whole, &manifest.started_actions())
         });
         // The whole program needs the declarations of every arm.

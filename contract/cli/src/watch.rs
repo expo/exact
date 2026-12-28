@@ -559,6 +559,74 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn watch_admission_selects_calls_in_either_entry_order() {
+        let app = App::new(&[
+            ("app.json", r#"{"app":{"id":"dev.exact.w","name":"W"},"packages":["local/pulse","local/camera"],"watch":{"source":"watch.contract","component":"Workout"}}"#),
+            ("app.contract", "component App:\n  view:\n    text \"Camera\"\n"),
+            ("watch.contract", "use Shared from \"./shared.contract\"\ncomponent Workout:\n  view:\n    Shared()\n"),
+            ("shared.contract", r#"use pulse from "local/pulse"
+use camera from "local/camera"
+type Page = { platform: string }
+component Shared:
+  resource page = exactPage() as shape Page
+  view:
+    column:
+      if page.platform == "watchos":
+        WatchValue()
+      else:
+        PhoneValue()
+component WatchValue:
+  resource bpm = pulse() as shape number
+  view:
+    text `${bpm}`
+component PhoneValue:
+  resource count = camera() as shape number
+  view:
+    text `${count}`
+"#),
+        ]);
+        for (name, target, grant) in [
+            ("pulse", "watchos", ""),
+            ("camera", "ios", "  requires device.camera\n"),
+        ] {
+            let module = app.0.join("modules").join(name);
+            std::fs::create_dir_all(module.join(target)).unwrap();
+            std::fs::write(module.join(target).join("Provider.swift"), "").unwrap();
+            std::fs::write(
+                module.join("module.contract"),
+                format!("module:\n{grant}  read {name}() -> number\n"),
+            )
+            .unwrap();
+        }
+        for kind in [Some(crate::manifest::WATCH_KIND), None] {
+            let (manifest, loaded) =
+                crate::sources::load_snapshot_entries(&app.0, kind, Some("ios"), None).unwrap();
+            let (file, mut sources) = loaded.unwrap();
+            let (file, sources) = if kind.is_none() {
+                sources.admitted_watch.take().unwrap().unwrap()
+            } else {
+                (file, sources)
+            };
+            let watch = manifest.watch().unwrap().unwrap();
+            let (plan, _) = compile_loaded_watch(
+                &app.0,
+                &watch,
+                contract_lower::CaptureSites::None,
+                file,
+                sources,
+            )
+            .unwrap();
+            assert_eq!(
+                plan.modules
+                    .iter()
+                    .map(|m| plan.str(m.package))
+                    .collect::<Vec<_>>(),
+                ["local/pulse"]
+            );
+        }
+    }
+
+    #[test]
     fn the_named_component_must_be_the_files_first() {
         let app = App::new(&[(
             "watch.contract",

@@ -276,10 +276,14 @@ mod tests {
         let source = r#"type Page = { platform: string }
 component A:
   resource page = exactPage() as shape Page
+  state seen = ""
+  action show:
+    seen = page.platform
   view:
     column:
       if page.platform == "watchos":
         text "Wrist"
+        button `${seen} ${page.platform}` press=show
       else:
         image "symbol:heart"
 "#;
@@ -291,6 +295,7 @@ component A:
             watch_state: vec![],
         };
         let plan = compile_drawn(&app.0, &entry).unwrap();
+        assert_eq!(plan.page_platform(), Some("watchos"));
         assert!(plan.strings.iter().any(|s| s == "Wrist"));
         assert!(!plan.strings.iter().any(|s| s == "symbol:heart"));
     }

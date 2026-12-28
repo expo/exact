@@ -1398,6 +1398,7 @@ impl Packages {
             let mut runtime = vec![
                 sdk.join("ExactAppModules.swift"),
                 sdk.join("ExactSDK.swift"),
+                sdk.join("UnsafeInteger.swift"),
             ];
             // The published SDK must support later grants, independent of the
             // example app. Each service checks the current call and manifest.

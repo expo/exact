@@ -130,21 +130,50 @@ component Workout:
     )
     .unwrap();
     let linked = plan(app, &entry).unwrap().simulator_info(&phone);
-    assert_eq!(linked["WKBackgroundModes"], json!(["workout-processing"]));
+    assert!(linked.get("WKBackgroundModes").is_none(), "{linked}");
     assert_eq!(
         linked["NSHealthShareUsageDescription"],
         "Show your heart rate."
     );
+    let set = |requirements: &str, settings: &Value| {
+        fs::write(
+            module.join("module.contract"),
+            format!("module:\n{requirements}  read sampleBpm() -> number\n"),
+        )
+        .unwrap();
+        fs::write(app.join("app.json"), settings.to_string()).unwrap();
+        compile(app, &entry)
+            .map(|product| product.simulator_info(&phone))
+            .map_err(|errors| errors[0].message.clone())
+    };
+    let mut write = manifest.clone();
+    write["grants"] = json!(["device.health-write"]);
+    write["apple"]["permissions"] = json!({"NSHealthUpdateUsageDescription":"Save workouts."});
+    let info = set("  requires device.health-write\n", &write).unwrap();
+    assert_eq!(info["NSHealthUpdateUsageDescription"], "Save workouts.");
+    assert!(info.get("NSHealthShareUsageDescription").is_none());
+    assert!(info.get("WKBackgroundModes").is_none());
+
+    let workout = "  requires device.workout-processing\n";
+    assert!(set(workout, &manifest)
+        .unwrap_err()
+        .contains("device.workout-processing"));
+    manifest["grants"] = json!(["device.health-read", "device.workout-processing"]);
+    assert!(set(workout, &manifest)
+        .unwrap_err()
+        .contains("device.health-read"));
+    let read = "  requires device.health-read\n";
+    let info = set(&format!("{read}{workout}"), &manifest).unwrap();
+    assert_eq!(info["WKBackgroundModes"], json!(["workout-processing"]));
+
     manifest["grants"] = json!([]);
-    fs::write(app.join("app.json"), manifest.to_string()).unwrap();
-    assert!(compile(app, &entry).err().unwrap()[0]
-        .message
+    assert!(set(read, &manifest)
+        .unwrap_err()
         .contains("device.health-read"));
     manifest["grants"] = json!(["device.health-read"]);
     manifest["apple"]["permissions"] = json!({});
-    fs::write(app.join("app.json"), manifest.to_string()).unwrap();
-    assert!(compile(app, &entry).err().unwrap()[0]
-        .message
+    assert!(set(read, &manifest)
+        .unwrap_err()
         .contains("NSHealthShareUsageDescription"));
 }
 
@@ -161,6 +190,9 @@ fn watch_swift_product() {
     let phone = PlistOptions::minimal("org.example.pulse", "Pulse");
     let out = root().join("target/watch-pulse");
     let bundle = for_host(&entry, &product, &phone, &out, None).unwrap();
+    for file in ["Keychain.entitlements", "Keychain.entitlements.der"] {
+        assert!(!out.join("work").join(file).exists(), "{file}");
+    }
     let props = bundle_info(&bundle).unwrap();
     assert_eq!(
         props["NSHealthShareUsageDescription"],
@@ -183,4 +215,47 @@ fn watch_swift_product() {
     assert!(!device.devices.contains_key(health));
     sign_health(&bundle, &mut device).unwrap();
     assert_eq!(device.devices[health], json!(true));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "executes generated watch providers on the Mac"]
+fn watch_replies_and_retirement() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path();
+    let dir = app.join("modules/probe");
+    fs::create_dir_all(dir.join("watchos")).unwrap();
+    fs::write(app.join("app.json"), r#"{"packages":["local/probe"]}"#).unwrap();
+    fs::write(
+        dir.join("module.contract"),
+        "type Reading = { id: int }
+module:
+  read readID() -> int
+  async save() -> Reading
+  stream readings: Reading latest-value
+  stream numbers: int lossless(2)
+",
+    )
+    .unwrap();
+    let tests = root().join("apple/tool/tests/watch");
+    fs::copy(tests.join("Probe.swift"), dir.join("watchos/Probe.swift")).unwrap();
+    let mut modules = modules::Modules::default();
+    let plan = contract::compile("component Test:\n  view:\n    text \"Test\"\n").unwrap();
+    modules.select(app, &plan, "local/probe").unwrap();
+    let sdk = sdk_tool("xcrun", &strings(&["--sdk", "macosx", "--show-sdk-path"])).unwrap();
+    let triple = "arm64-apple-macos26";
+    let mut args = swift_link::optimized_module("Replies", "5", &sdk, triple);
+    modules.link(app, app, &sdk, triple, &mut args).unwrap();
+    args.extend(strings(&[
+        "-I",
+        app.to_str().unwrap(),
+        "-o",
+        app.join("exercise").to_str().unwrap(),
+    ]));
+    args.push(tests.join("Replies.swift").display().to_string());
+    run_swift(&args, app).unwrap();
+    assert_eq!(
+        crate::run_in(app, "./exercise", &[]).unwrap(),
+        "destroy\nclosed"
+    );
 }

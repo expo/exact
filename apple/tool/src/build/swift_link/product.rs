@@ -403,6 +403,9 @@ pub(in crate::build) fn entitle_simulator(
             || !entitlements.associated_domains.is_empty()
             || entitlements.aps_environment.is_some()
             || !entitlements.application_groups.is_empty()
+            || entitlements
+                .devices
+                .contains_key("com.apple.developer.healthkit")
             || entitlements.mail_client)
     {
         account_origin::entitle(args, bundle, entitlements)?;

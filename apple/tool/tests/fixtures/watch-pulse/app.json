@@ -12,7 +12,8 @@
     "local/pulse"
   ],
   "grants": [
-    "device.health-read"
+    "device.health-read",
+    "device.workout-processing"
   ],
   "apple": {
     "permissions": {
