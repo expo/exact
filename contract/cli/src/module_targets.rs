@@ -324,6 +324,13 @@ fn check_target_with(
     {
         return Err(vec![error]);
     }
+    if target != "macos" && plan.params.iter().any(|p| plan.str(p.name) == "@listMenu") {
+        return Err(vec![name_error(
+            "lower-handler-type",
+            format!("On `{target}`, a menu cannot take the selection of a list. Move the `ListActionEvent` button into the keyed row on iOS or pass the row key explicitly."),
+            Span::default(),
+        )]);
+    }
     if !can_select_rows(target) && exact_core_plan::lists::uses_selection(plan) {
         return Err(vec![list_selection_refusal(target, Span::default())]);
     }

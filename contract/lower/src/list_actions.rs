@@ -15,6 +15,8 @@ pub(super) const PENDING: &str = "@listPending";
 
 #[derive(Default)]
 pub(super) struct ListActions {
+    pub captures: BTreeMap<Span, ActionsId>,
+    pub buttons: BTreeMap<Span, SlotsId>,
     pub row: Option<(ArmsId, Expr)>,
     pub actions: BTreeMap<ActionsId, Invocation>,
 }
@@ -135,6 +137,16 @@ impl Lowerer<'_> {
         scope: &Scope,
         mut locals: u16,
     ) -> Result<Vec<Code>, LowerError> {
+        if let Some(&slot) = self.list_actions.buttons.get(&span) {
+            let mut event = Asm::new();
+            event.load_slot(slot).field(0);
+            // Row presses carry a nonnegative arm. A menu carries the complement
+            // of its snapshot slot until dispatch validates the mounted list.
+            return Ok(vec![
+                self.b.code(event),
+                self.b.constant(&Value::Number(-1. - f64::from(slot.0))),
+            ]);
+        }
         let Some((list, key)) = self.list_actions.row.clone().filter(|_| {
             tag == "button" && self.list_actions.actions.contains_key(&self.actions[ai])
         }) else {
@@ -183,8 +195,10 @@ impl Lowerer<'_> {
 
     // Fold the same predicate into both input acceptance and :disabled.
     pub(super) fn list_disabled(&self, attrs: &[Attr]) -> Option<Vec<Attr>> {
-        self.list_actions.row.as_ref()?;
         let (press, invocation) = self.invocation(attrs)?;
+        if self.list_actions.row.is_none() && !self.list_actions.buttons.contains_key(&press.span) {
+            return None;
+        }
         let mutation = invocation.mutation?;
         let span = press.span;
         // A second send would retire the first request, even on another row.
@@ -295,5 +309,125 @@ impl Lowerer<'_> {
             self.b.code(asm),
             IMPLIED,
         )))
+    }
+}
+
+impl Lowerer<'_> {
+    // Resolve the popover before lowering either sibling. The menu can precede its list.
+    pub(super) fn list_menus(&mut self, view: &[Node], scope: &Scope) -> Result<(), LowerError> {
+        if self.list_actions.actions.is_empty() {
+            return Ok(());
+        }
+        let mut nodes: Vec<_> = view.iter().collect();
+        let mut menus = BTreeMap::new();
+        let mut lists = Vec::new();
+        while let Some(node) = nodes.pop() {
+            nodes.extend(node.children());
+            let Node::Element {
+                tag,
+                attrs,
+                children,
+                span,
+                ..
+            } = node
+            else {
+                continue;
+            };
+            let literal = |name| crate::menus::literal(attrs, name);
+            if tag == "list" && attrs.iter().any(|a| a.name == "bind") {
+                if let Some(menu) = literal("contextPopover") {
+                    lists.push((menu, attrs, children, *span));
+                }
+            } else if literal("role") == Some("menu") {
+                if let Some(id) = literal("id") {
+                    menus.insert(id, children);
+                }
+            }
+        }
+        for (name, attrs, children, span) in lists {
+            let Some(menu) = menus.get(name) else {
+                continue;
+            };
+            let buttons: Vec<_> = menu
+                .iter()
+                .filter_map(|node| {
+                    let Node::Element { tag, attrs, .. } = node else {
+                        return None;
+                    };
+                    (tag == "button")
+                        .then(|| self.invocation(attrs))
+                        .flatten()
+                        .map(|(press, _)| press.span)
+                })
+                .collect();
+            if buttons.is_empty() {
+                continue;
+            }
+            if !self
+                .row_key(children, scope)
+                .is_some_and(|key| key.is_string())
+            {
+                return err("lower-handler-type","A ListActionEvent menu needs string keys. Use a string key and bind the list to its string selection.",span);
+            }
+            let [Node::Each { body, .. }] = children.as_slice() else {
+                continue;
+            };
+            let [Node::Element {
+                attrs: row,
+                span: row_span,
+                ..
+            }] = body.as_slice()
+            else {
+                continue;
+            };
+            if attrs.iter().chain(row).any(|a| a.name == "contextmenu")
+                || row.iter().any(|a| a.name == "contextPopover")
+            {
+                return err("lower-handler-type","The list menu captures its own keys. Remove contextmenu and put contextPopover on the list alone.",span);
+            }
+            let event = self.ty_ids["ListActionEvent"];
+            let number = self.ty_id(&Ty::Number)?;
+            let title = format!("@listMenu/{name}");
+            let ty = self.b.record(
+                &title,
+                &[("event", event), ("slot", number), ("generation", number)],
+            );
+            let mut empty = Asm::new();
+            empty
+                .list(0)
+                .record(event)
+                .number(-1.)
+                .number(-1.)
+                .record(ty);
+            let init = self.b.code(empty);
+            let slot = self.b.slot(&title, ty, init);
+            let mut capture = Asm::new();
+            capture.load_param(0).store_slot(slot);
+            let code = self.b.code(capture);
+            let action = self.b.action(&title, &[("@listMenu", ty)], &[slot], code);
+            if let Some(sites) = &mut self.sites {
+                let site = || crate::Declared {
+                    name: title.clone(),
+                    span,
+                    instance: 0,
+                    component: None,
+                };
+                sites.slots.push(site());
+                sites.actions.push(site());
+            }
+            for site in [span, *row_span] {
+                self.list_actions.captures.insert(site, action);
+            }
+            for button in buttons {
+                if self.list_actions.buttons.insert(button, slot).is_some() {
+                    return err(
+                        "lower-handler-type",
+                        "Give each bound list its own menu ID.",
+                        span,
+                    );
+                }
+            }
+        }
+        Ok(())
     }
 }

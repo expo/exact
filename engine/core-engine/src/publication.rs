@@ -1175,6 +1175,31 @@ impl<const SELECT: u32> Sites<SELECT> {
                 use exact_scene::state::{CHECKED, PRESSED, SELECTED};
                 let checked = state.0 & (CHECKED | PRESSED | SELECTED) != 0;
                 let flags = u32::from(disabled) | (u32::from(checked) << 1);
+                #[cfg(all(exact_list_selection, exact_host_appkit))]
+                let flags = {
+                    let list_command =
+                        self.plan
+                            .nodes
+                            .get(site.declaration as usize)
+                            .is_some_and(|n| {
+                                n.arm.is_none()
+                                    && n.handlers.iter().any(|h| {
+                                        let handler = self.plan.handler(h);
+                                        handler.event == exact_plan::EventKind::Press
+                                            && self
+                                                .plan
+                                                .action(handler.action)
+                                                .params
+                                                .iter()
+                                                .last()
+                                                .is_some_and(|p| {
+                                                    self.plan.str(self.plan.param(p).name)
+                                                        == "@list"
+                                                })
+                                    })
+                            });
+                    flags | (u32::from(list_command) << 2)
+                };
                 let spec = format!(
                     "{}:{menu_placement}{}:{key_shortcuts}{}:{title}",
                     menu_placement.len(),

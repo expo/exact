@@ -747,6 +747,9 @@ impl Lowerer<'_> {
         let mut bindings: Vec<BindingsRow> =
             Vec::with_capacity(t.fixed_styles.len() + t.fixed_props.len() + expanded.len());
         let mut handlers: Vec<(EventKind, exact_plan::ActionsId, Vec<Code>)> = Vec::new();
+        if let Some(&action) = self.list_actions.captures.get(span) {
+            handlers.push((EventKind::Contextmenu, action, vec![]));
+        }
         let mut surface: Option<exact_plan::SurfacesId> = None;
         for (style, value) in t.fixed_styles {
             bindings.push(style_row(*style, self.fixed(true, value), IMPLIED));

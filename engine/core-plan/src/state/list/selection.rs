@@ -357,6 +357,71 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         Some(RowSelection { list, row })
     }
 
+    pub(in crate::state) fn menu_snapshot(&self, target: SlotId) -> Option<Value> {
+        let (id, keys) = if let Some(list) = self.list(target) {
+            let selection = self.list_selection(list)?;
+            (
+                target,
+                selection
+                    .binding
+                    .held(&selection.value)
+                    .unwrap_or_default()
+                    .to_vec(),
+            )
+        } else {
+            let RowSelection { list, row } = self.row_selection(target)?;
+            let wrapper = self.core.layout_output(target)?.parent?;
+            let id = self.core.layout_output(wrapper)?.parent?;
+            let rows = self
+                .selected_with(list.list, row)
+                .unwrap_or_else(|| vec![row]);
+            (
+                id,
+                rows.into_iter()
+                    .map(|i| list.list.row(i).key.clone())
+                    .collect(),
+            )
+        };
+        Some(Value::record(vec![
+            Value::record(vec![Value::list(keys)]),
+            Value::Number(id.slot.into()),
+            Value::Number(id.generation.into()),
+        ]))
+    }
+
+    pub(in crate::state) fn menu_arm(&self, snapshot: &Value) -> Option<Value> {
+        let Value::Record(fields) = snapshot else {
+            return None;
+        };
+        let [Value::Record(event), Value::Number(slot), Value::Number(generation)] = &fields[..]
+        else {
+            return None;
+        };
+        let [Value::List(keys)] = &event[..] else {
+            return None;
+        };
+        let list = self.list(SlotId {
+            slot: *slot as u32,
+            generation: *generation as u32,
+        })?;
+        if keys.is_empty() {
+            return None;
+        }
+        let refuses = self.refusals(list);
+        for key in keys.iter() {
+            let at = list.index.borrow().position(&key_identity(key)?)?;
+            if refuses(at) {
+                return None;
+            }
+        }
+        Some(Value::Number(
+            self.plan.regions[list.site.region as usize]
+                .arms
+                .start
+                .into(),
+        ))
+    }
+
     /// The rows that move with the row `at`: all the selected ones, if it is one of them.
     pub(super) fn selected_with(&self, list: &List, at: usize) -> Option<Vec<usize>> {
         let ListSelection { binding, value, .. } = self.list_selection(list)?;

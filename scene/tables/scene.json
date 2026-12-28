@@ -3691,7 +3691,7 @@
         ]
       ],
       "rules": {
-        "flags": "bit 0 disabled, bit 1 checked; spec is UTF-8 length-prefixed <mlen>:<menuPlacement><klen>:<keyShortcuts><tlen>:<title>"
+        "flags": "bit 0 disabled, bit 1 checked, bit 2 list selection command; spec is UTF-8 length-prefixed <mlen>:<menuPlacement><klen>:<keyShortcuts><tlen>:<title>"
       }
     },
     {

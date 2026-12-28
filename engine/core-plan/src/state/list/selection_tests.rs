@@ -1144,3 +1144,47 @@ fn a_dropped_selection_leaves_the_held_row_where_it_was_dropped() {
         .unwrap();
     assert_eq!(place(&s), (52, 80.));
 }
+
+#[test]
+fn list_menu_freezes_keys_and_refuses_a_missing_member() {
+    let mut s = selection_session(
+        r#"component App:
+  state cards = ["A", "B", "C", "D"]
+  state selected: string[] = ["C", "A", "B"]
+  state saved = ""
+  action archive(e: ListActionEvent):
+    saved = e.keys.join(",")
+  action remove:
+    cards = ["A", "C", "D"]
+  view:
+    column:
+      column id="actions" role="menu" popover="auto":
+        button "Archive" id="archive" press=archive -exact-menu="edit" testId="save"
+      list id="words" virtualized=true bind=selected contextPopover="actions" height=100 estimated-item-height=20 testId="words":
+        for card in cards key=card:
+          row testId=card height=20:
+            text card
+"#,
+    );
+    let open = |s: &mut Session, name| {
+        s.dispatch_at_args(s.target(name).unwrap(), EventKind::Contextmenu, &[], None)
+            .unwrap();
+    };
+    open(&mut s, "D");
+    press(&mut s, "save");
+    assert_eq!(s.slot(SlotsId(2)), Some(&Value::str("D")));
+    open(&mut s, "B");
+    select_row(&mut s, "D", 0);
+    press(&mut s, "save");
+    assert_eq!(s.slot(SlotsId(2)), Some(&Value::str("A,B,C")));
+    open(&mut s, "words");
+    select_row(&mut s, "B", 0);
+    press(&mut s, "save");
+    assert_eq!(s.slot(SlotsId(2)), Some(&Value::str("D")));
+    open(&mut s, "words");
+    s.action(ActionsId(1), &[]).unwrap();
+    assert!(s
+        .dispatch(s.target("save").unwrap(), EventKind::Press, None)
+        .is_err());
+    assert_eq!(s.slot(SlotsId(2)), Some(&Value::str("D")));
+}

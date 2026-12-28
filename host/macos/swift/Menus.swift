@@ -438,6 +438,9 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
         if macMenuAlternates, let snapshot = host?.snapshot {
           item.isAlternate = macMenuAlternate(snapshot, entry.nodeId)
         }
+        if let snapshot = host?.snapshot, listCommand(snapshot, entry.nodeId) {
+          submenu.delegate = self
+        }
         mounted[entry.nodeId] = item
         insert(item)
       }
@@ -547,7 +550,10 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     editorKeys.removeAll(keepingCapacity: true)
     keyItems.removeAll(keepingCapacity: true)
     mounted.removeAll(keepingCapacity: true)
-    for item in inserted { item.menu?.removeItem(item) }
+    for item in inserted {
+      if item.menu?.delegate === self { item.menu?.delegate = nil }
+      item.menu?.removeItem(item)
+    }
     inserted.removeAll(keepingCapacity: true)
     for (menu, item) in documentCommands { menu.addItem(item) }
     documentCommands.removeAll(keepingCapacity: true)
@@ -620,6 +626,12 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
       guard let node = snapshot.node(id), !snapshot.inert(id) || macBarShortcut(snapshot, node),
         (node.flags & SceneFlag.disabled) == 0
       else { return false }
+      if listCommand(snapshot, id) {
+        guard let owner = listOwner(snapshot, id), captureList(owner, snapshot) else {
+          return false
+        }
+        return host.performAccessiblePress(id, shortcut: true)
+      }
       // A closed popover retains its layout, so a frame alone cannot make its letters active.
       if typing && macosHasDialogs {
         var at = Int64(id)
@@ -802,6 +814,51 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     return menu
   }
 
+  private func listCommand(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
+    let command: ExactSceneMenuCommand? = snapshot.row(id, .menucommand)
+    return (command?.flags ?? 0) & 4 != 0
+  }
+
+  private func listOwner(_ snapshot: Snapshot, _ id: UInt32) -> UInt32? {
+    guard let owner = MainActor.assumeIsolated({ macListKeyNode(host?.window?.firstResponder) }),
+      let menu = snapshotContextMenuTarget(snapshot, owner),
+      snapshot.parent(id) == Int64(menu)
+    else { return nil }
+    return owner
+  }
+
+  private func captureList(_ owner: UInt32, _ snapshot: Snapshot) -> Bool {
+    guard let session = host?.session, let node = snapshot.node(owner) else { return false }
+    let target = ExactSceneTarget(
+      revision: snapshot.header.revision, node: owner, generation: node.generation)
+    menuRequest += 1
+    context = nil
+    return postAppNativeEventWithRequest(session, target, 18, 0, "", snapshot)
+  }
+
+  private struct ListTarget {
+    let request: UInt64
+    let owner, generation: UInt32
+  }
+
+  func menuWillOpen(_ menu: NSMenu) {
+    guard menu.supermenu === NSApp.mainMenu, let snapshot = host?.snapshot else { return }
+    var captured = false
+    for item in menu.items where item.target === self {
+      guard let id = UInt32(exactly: item.tag), listCommand(snapshot, id) else { continue }
+      item.representedObject = nil
+      item.isEnabled = validateMenuItem(item)
+      guard item.isEnabled, let owner = listOwner(snapshot, id) else { continue }
+      if !captured { captured = captureList(owner, snapshot) }
+      guard captured, let node = snapshot.node(owner) else {
+        item.isEnabled = false
+        continue
+      }
+      item.representedObject = ListTarget(
+        request: menuRequest, owner: owner, generation: node.generation)
+    }
+  }
+
   @objc private func handleProjectedMenuItem(_ sender: NSMenuItem) {
     // A page in a sheet gets the focus without a call to `syncEditorKeys`.
     if let event = NSApp.currentEvent, event.type == .keyDown,
@@ -812,8 +869,20 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
       return
     }
     guard validateMenuItem(sender) else { return }
+    let id = UInt32(clamping: sender.tag)
+    if let snapshot = host?.snapshot, listCommand(snapshot, id) {
+      guard let owner = listOwner(snapshot, id) else { return }
+      if let target = sender.representedObject as? ListTarget {
+        sender.representedObject = nil
+        guard menuRequest == target.request, owner == target.owner,
+          snapshot.node(owner)?.generation == target.generation
+        else { return }
+      } else if !captureList(owner, snapshot) {
+        return
+      }
+    }
     _ = host?.performAccessiblePress(
-      UInt32(clamping: sender.tag), shortcut: !sender.keyEquivalent.isEmpty)
+      id, shortcut: !sender.keyEquivalent.isEmpty)
   }
 
   @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {
@@ -827,6 +896,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
       guard let main = NSApp.mainMenu, item.menu?.supermenu === main,
         host.hasCommandLayout(node, in: snapshot)
       else { return false }
+      if listCommand(snapshot, id), listOwner(snapshot, id) == nil { return false }
       if macBarShortcut(snapshot, node) { return true }
     }
     return (node.flags & SceneFlag.disabled) == 0 && !snapshot.inert(id)

@@ -1036,8 +1036,43 @@ fn list_selection_on_appkit() {
     for path in ["app.json", "store.rs", "assets/sender.png"] {
         fs::copy(ws.join("host/macos/tests/mail").join(path), app.join(path)).unwrap();
     }
-    let source =
-        include_str!("app.contract").replace("virtualized=true", "virtualized=true, bind=checked");
+    let source = include_str!("app.contract")
+        .replace(
+            "state checked:",
+            "state selected: string[200] = []\n  state checked:",
+        )
+        .replace(
+            "virtualized=true",
+            r#"virtualized=true, bind=selected, contextPopover="actions""#,
+        )
+        .replace(
+            "for t in visible key=t.id",
+            "for t in visible key=`${t.id}`",
+        )
+        .replace(
+            "contextmenu=aimThread(t.id), contextPopover=\"thread-menu\",",
+            "",
+        )
+        .replace("${checked.length} selected", "${selected.length} selected")
+        .replace(
+            "if checked.length == 0:",
+            r#"if selected.length > 0:
+          done = done.concat(inbox.filter(t => selected.includes(`${t.id}`)).map(t => t.id))
+        elif checked.length == 0:"#,
+        )
+        .replace(
+            "  action openHelp:",
+            r#"  action archive(e: ListActionEvent):
+    done = done.concat(inbox.filter(t => e.keys.includes(`${t.id}`)).map(t => t.id))
+
+  action openHelp:"#,
+        )
+        .replace(
+            "      column id=\"thread-menu\"",
+            r#"      column id="actions" popover="auto" role="menu":
+        button "Archive" id="archive" press=archive -exact-menu="edit"
+      column id="thread-menu""#,
+        );
     fs::write(app.join("app.contract"), source).unwrap();
     exercise_window(
         &app,

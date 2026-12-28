@@ -1013,3 +1013,32 @@ fn llp1259_dialog_bind_needs_one_stable_owner() {
         assert!(errors.contains("bind"), "{bad}\n{errors}");
     }
 }
+
+#[test]
+fn list_menu_selection_requires_macos() {
+    let path = std::path::Path::new("app.contract");
+    let source = r#"component App:
+  state selected: string[] = []
+  state saved = ""
+  action archive(e: ListActionEvent):
+    saved = e.keys.join(",")
+  view:
+    column:
+      list id="words" virtualized=true bind=selected contextPopover="actions" height=120:
+        for key in ["A", "B"] key=key:
+          row height=40:
+            text key
+      column role="menu" id="actions" popover="auto":
+        button "Archive" id="archive" press=archive -exact-menu="edit"
+"#;
+    let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
+    let saved = exact_plan::Plan::decode(&plan.encode()).unwrap();
+    for (plan, map) in [(&plan, Some(&map)), (&saved, None)] {
+        contract::check_plan_target(plan, "macos", map, path).unwrap();
+        let errors = contract::check_plan_target(plan, "ios", map, path).unwrap_err();
+        assert!(
+            errors.iter().any(|e| e.message.contains("keyed row")),
+            "{errors:?}"
+        );
+    }
+}
