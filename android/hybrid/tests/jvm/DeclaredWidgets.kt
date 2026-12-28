@@ -9,6 +9,10 @@ internal val widgetFiles = listOf<Triple<String, String, List<String>>>(
 
 internal const val WIDGET_CHOICES = true
 
+internal const val WIDGET_PINS = true
+
+internal val listedWidgets = listOf("a" to "61")
+
 internal val widgetConfigurations = mapOf<String, WidgetConfiguration>(
     "exact.android.ExactWidget_61" to WidgetConfiguration("a", "Forecast", listOf(
         WidgetParameter("land", "Country", entity = "country", row = "Country"),

@@ -497,6 +497,9 @@ than the beta still needs that reason answered.
 - **`exitReasons` in `@exact/device`** (LLP 1209.004 D1, owner waiver of 2026-12-23 for requested
   improvements). An Android app can read how its earlier processes ended, as the system recorded
   it. iOS and macOS follow with MetricKit. Stacks and symbols stay out.
+- **`requestPinWidget` in `@exact/device`** (LLP 1126.000 D16, owner waiver of 2026-12-23 for
+  requested improvements). An Android app can ask the launcher to offer one of its widgets, with
+  its choices. No other platform has such a request.
 - **App-owned Sentry reporting** (LLP 1209.004 D3). The owner waiver of
   2026-12-23 covers the [checkout example](../apps/sentry/GUIDE.md) on
   web, iOS, macOS and Android. The app selects the SDK and controls

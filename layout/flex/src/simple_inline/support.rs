@@ -104,7 +104,8 @@ pub(super) struct SimpleItem {
     pub(super) base: U,
     pub(super) min_content_main: U,
     /// While its automatic minimum is unmeasured, and `min_content_main` zero, the smallest
-    /// size its line has tried for it.
+    /// size its line has tried for it. In a column, the width of an image that follows from its
+    /// height.
     pub(super) tried: OptU,
     pub(super) hypothetical: U,
     pub(super) target: U,
@@ -1312,6 +1313,9 @@ pub(super) fn leaf_layout_space(
     cross: U,
 ) -> ConstraintSpace {
     let (a, b) = (m.a, m.b);
+    if a == 1 && it.tried.is_some() {
+        return space_at_height(space.env, m, it);
+    }
     // Match the question the general solver keeps. A fixed size in place
     // of the natural measurement would hide a later change in content.
     let stretch = it.stretch()
@@ -1339,6 +1343,18 @@ pub(super) fn leaf_layout_space(
         !natural,
         (stretch || fitted).then_some(cross),
     )
+}
+
+/// The space of an image that takes its width from its height. That alone is given, so that the
+/// layout shows that the width follows from it.
+#[cold]
+#[inline(never)]
+fn space_at_height(env: EnvRevision, m: &ContainerMetrics, it: &SimpleItem) -> ConstraintSpace {
+    let open = SimpleItem {
+        cross_known: OptU::NONE,
+        ..*it
+    };
+    child_layout_space(env, m, &open, true, None)
 }
 
 #[inline]

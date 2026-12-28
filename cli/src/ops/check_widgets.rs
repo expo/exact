@@ -81,6 +81,7 @@ pub(super) fn android_widgets(
         format!("the widgets of the app, which `exact build android` leaves out: {reason}")
     });
     contract::placed_widgets(manifest, plan, needs.as_deref())?;
+    contract::offers_widgets(plan, needs.as_deref())?;
     if let Some(reason) = left_out.filter(|_| declared.iter().any(offered)) {
         return Ok(vec![warning(format!(
             "`exact build android` leaves out the `widgets` of app.json: {reason}."

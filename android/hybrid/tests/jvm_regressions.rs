@@ -1406,6 +1406,7 @@ fn a_widget_shows_the_last_values_of_the_app_and_opens_its_route() {
         widget.join("WidgetViews.kt"),
         widget.join("WidgetValues.kt"),
         widget.join("WidgetChoices.kt"),
+        widget.join("WidgetPreviews.kt"),
         hybrid.join("tests/jvm/DeclaredWidgets.kt"),
         hybrid.join("tests/jvm/supabase/Json.kt"),
     ];
