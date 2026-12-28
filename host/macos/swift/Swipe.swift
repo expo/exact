@@ -135,6 +135,13 @@
     return true
   }
 
+  static func pageMoved(_ page: SceneScrollView) {
+    guard let opened = page.host?.swipePresentation.click?.opened,
+      opened !== page, opened.isDescendant(of: page)
+    else { return }
+    opened.swipe.close(opened)
+  }
+
   private func detach(_ scroll: SceneScrollView) {
     guard let click = scroll.host?.swipePresentation.click, click.opened === scroll else { return }
     scroll.host?.swipePresentation.click = nil

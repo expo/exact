@@ -17,7 +17,11 @@ extension ScrollPositionWrites {
         // The applier suppresses implicit animations for the rest of the revision.
         let enable = animated && !UIView.areAnimationsEnabled
         if enable { UIView.setAnimationsEnabled(true) }
+        let start = scroll.contentOffset
         scroll.setContentOffset(target, animated: animated)
+        if !animated && start != scroll.contentOffset {
+          reportDirectOffset(host, scroll, start)
+        }
         if enable { UIView.setAnimationsEnabled(false) }
       }
       #if SCROLL && VIEWPORT
@@ -29,3 +33,5 @@ extension ScrollPositionWrites {
 }
 
 private func endRevealTravel(_: some UIScrollView) {}
+
+private func reportDirectOffset<T>(_: T, _: UIScrollView, _: CGPoint) {}

@@ -15,6 +15,19 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let Some(id) = self.live_native_slot(target, event == EventKind::Press) else {
             return Verdict::Dropped;
         };
+        // A swipe can close during layout without a scroll completion.
+        #[cfg(any(not(exact_core_product), exact_swipe_toggles))]
+        if event == EventKind::Toggle
+            && value == "open,closed"
+            && self
+                .view
+                .scene
+                .snapshot()
+                .item(target.node)
+                .is_some_and(|item| item.node.kind == Kind::Scroll as u32)
+        {
+            return self.set_swipe_open(id, target.generation, false, writes);
+        }
         #[cfg(all(exact_canvas_pans, exact_dialogs, not(exact_core_no_std)))]
         if let Some((_, popover)) = self
             .view

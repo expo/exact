@@ -2,6 +2,7 @@ import UIKit
 
 class SwipeScroll: SwipeScrollBase {
   fileprivate var row: SwipeRow?
+  fileprivate var placing = false
   fileprivate var swipeDrag: (row: SwipeRow, start: CGFloat, origin: CGFloat)?
   fileprivate weak var tap: SwipeTap?
   fileprivate var targets: [NSObject] = [] {
@@ -34,6 +35,8 @@ class SwipeScroll: SwipeScrollBase {
 
   fileprivate func replace(with next: SwipeRow?) {
     guard row != next else { return }
+    placing = true
+    defer { placing = false }
     let previous = row
     row = next
     let delta = (previous?.left ?? 0) - (next?.left ?? 0)
@@ -45,6 +48,9 @@ class SwipeScroll: SwipeScrollBase {
       targets = []
       swipeDrag = nil
       contentOffset.x = next?.closed ?? 0
+      if let next, previous?.id == next.id, previous?.generation == next.generation {
+        reportSwipePlacement(self, next.id, next.generation, next.closed)
+      }
     }
   }
 
@@ -118,18 +124,34 @@ class SwipeScroll: SwipeScrollBase {
     dismiss.cancelsTouchesInView = false
     dismiss.addTarget(dismiss, action: #selector(dismiss.dismiss))
     root.addGestureRecognizer(dismiss)
-    dismiss.opened = scroll
+    dismiss.watch(scroll)
     scroll.tap = dismiss
   }
 }
 
 private final class SwipeTap: UITapGestureRecognizer {
   weak var opened: SwipeScroll?
+  private var observations: [NSKeyValueObservation] = []
+
+  func watch(_ row: SwipeScroll) {
+    opened = row
+    for case let page as UIScrollView in sequence(first: row as UIView, next: \.superview)
+      .dropFirst()
+    {
+      observations.append(
+        page.observe(\.contentOffset, options: [.old, .new]) { [weak self] _, change in
+          guard change.oldValue != change.newValue else { return }
+          MainActor.assumeIsolated { self?.dismiss() }
+        })
+    }
+  }
+
   @objc func dismiss() {
     opened?.close()
   }
 
   func detach() {
+    observations.removeAll()
     opened = nil
     view?.removeGestureRecognizer(self)
   }
@@ -146,4 +168,10 @@ private final class SwipeTap: UITapGestureRecognizer {
   scroll.targets = elements.compactMap { $0 as? NSObject }
   scroll.applyActions(scene, row)
   return elements
+}
+
+private func reportSwipePlacement(_: some UIView, _: UInt32, _: UInt32, _: CGFloat) {}
+
+@MainActor func placingSwipe(_ scroll: UIScrollView) -> Bool {
+  (scroll as? SwipeScroll)?.placing == true
 }
