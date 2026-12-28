@@ -1052,7 +1052,7 @@ object PlainStubParityTest {
             .arg(&image_classes),
         "kotlinc images without handlers",
     );
-    for stub in ["ImageResultsStubKt", "ImageDataStubKt", "LoadSizesStubKt"] {
+    for stub in ["ImageResultsStubKt", "ImageDataStubKt"] {
         fs::remove_file(image_classes.join(format!("exact/android/images/{stub}.class"))).unwrap();
     }
     let clock = run_checked(
@@ -1093,7 +1093,11 @@ object PlainStubParityTest {
         "java turned box without gestures",
     );
     for classes in [&stub_classes, &image_classes] {
-        for file in ["ImageEventsStubKt.class", "LayoutPanStubKt.class"] {
+        for file in [
+            "ImageEventsStubKt.class",
+            "LayoutPanStubKt.class",
+            "images/LoadSizesStubKt.class",
+        ] {
             assert!(compile_only.lines().any(|name| name == file), "{file}");
             fs::remove_file(classes.join("exact/android").join(file)).unwrap();
         }

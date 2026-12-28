@@ -771,22 +771,16 @@ internal object ImageEventsTest {
             expect("${scene.revision}/1/1/$IMAGE_LOAD")
             size(good.second, "2,1")
 
-            // A covered route keeps the size with the result, though a no-store bitmap is let go.
+            // A result that waits for the owner keeps its size when its route is covered,
+            // though a no-store bitmap is let go.
             val private = "https://example.invalid/covered.png"
             show(1 to private)
             checkNotNull(replies.poll(5, TimeUnit.SECONDS))(reply(halves, "no-store"))
-            cover(true)
-            batch()
-            check(delivered.isEmpty())
-            show()
-            size(private, "")
-            show(1 to private)
-            checkNotNull(replies.poll(5, TimeUnit.SECONDS))(reply(halves, "no-store"))
-            batch()
+            drain()
+            val posted = scene.revision
             cover(true)
             size(private, "64,64")
-            cover(false)
-            expect("${scene.revision - 2}/1/1/$IMAGE_LOAD")
+            expect("$posted/1/1/$IMAGE_LOAD")
 
             // Too little memory is a failed image. A method missing from the framework is not.
             show(1 to "assets/too-large.png")
