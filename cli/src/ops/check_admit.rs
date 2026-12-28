@@ -371,6 +371,7 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "handlers.event.-exact-detent-change" => "Only iOS reports the selected sheet stop. Remove -exact-detent-change and display the requested stop.",
         "handlers.event.accessibilityfocuschange" => "Only iOS reports accessibility focus. Remove `accessibilityfocuschange` and keep the controls on screen.",
         "handlers.event.truncationchange" => "Remove `truncationchange` here and always offer the full text. The web, iOS, macOS and Android tell whether a text is cut.",
+        "handlers.event.select" => "Remove `select` here. The web reports the selection of any text field with it, and Linux the formats in a `textarea` with `markup=\"markdown\"`.",
         "handlers.event.compositionend" => "Use submit on a single-line input.",
         "handlers.event.scrolldragstart" => "Use `scroll` for movement and `scrollend` when it stops. Only Android, standalone iOS apps and macOS report the start of a drag.",
         "handlers.event.scrolldragend" => "Use `scrollend` when movement stops, including momentum. Only Android, standalone iOS apps and macOS report release or cancellation.",

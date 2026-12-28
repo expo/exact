@@ -1,4 +1,5 @@
 use super::*;
+use exact_core_plan::BindingKey;
 
 #[path = "sheet_hooks_tests.rs"]
 mod sheets;

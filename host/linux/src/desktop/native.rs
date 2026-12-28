@@ -1204,7 +1204,10 @@ impl Native {
                 if markdown {
                     #[cfg(feature = "commands")]
                     self.markdown
-                        .get_or_insert_with(|| markdown::Editor::new(field))
+                        .get_or_insert_with(|| {
+                            let tell = c.meta.has_select.then(|| edit.tell_formats());
+                            markdown::Editor::new(field, tell)
+                        })
                         .show(field, c.meta.markup_markdown, &c.title);
                 } else if differs() {
                     replace_text(field, &c.title);
