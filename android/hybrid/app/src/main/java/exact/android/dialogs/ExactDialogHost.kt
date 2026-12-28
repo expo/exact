@@ -1279,7 +1279,7 @@ internal class ExactDialogHost(
             // The sheet has the icons once it is behind more than half of the status bar.
             val under = if (!narrow && overlap * 2 > record.reach) scene.gradients.topColor(node.id, surfaceBg) else Color.TRANSPARENT
             val lightStatus = if (under == Color.TRANSPARENT) null else needsLightIcons(Color.luminance(under))
-            if (FULL_SIZE_SHEETS) record.sheetCanvas?.let { scene.suitStatus(it, lightStatus) }
+            record.sheetCanvas?.let { scene.suitStatus(it, lightStatus) }
             val bars = sheetBars(
                 record.barInsets, card.paddingBottom, record.surfaceLuminance,
                 narrow, darkMode, backdrop.isAttachedToWindow, record.lastBars, lightStatus ?: darkMode,
