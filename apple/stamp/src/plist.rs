@@ -232,6 +232,7 @@ const RESERVED_SWIFT_MODULES: &[&str] = &[
     "CoreHaptics",
     "CoreImage",
     "CoreMedia",
+    "CoreSpotlight",
     "CoreText",
     "CryptoKit",
     "Darwin",
