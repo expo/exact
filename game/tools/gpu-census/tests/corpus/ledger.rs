@@ -47,6 +47,7 @@ fn group(bindings: &[BindingLayout]) -> String {
             StorageReadWrite => "rw",
             Texture => "t",
             TextureArray => "a",
+            TextureArrayUnfilterable => "au",
             DepthTexture => "d",
             Sampler => "p",
             ComparisonSampler => "c",
@@ -66,6 +67,8 @@ fn group(bindings: &[BindingLayout]) -> String {
             StorageTextureArrayWriteR32Float => "sta32f",
             StorageTextureArrayWriteRgba8Unorm => "sta8u",
             TextureHeap => "heap",
+            #[cfg(not(target_arch = "wasm32"))]
+            TextureHeap8 => "heap8",
             StorageTextureWriteR32Uint => "st32ui",
             StorageTextureWriteRg16Float => "stg16f",
             StorageTextureWriteR8Unorm => "str8u",

@@ -123,6 +123,10 @@ pub fn has_calls(plan: &Plan) -> bool {
     calls(plan).next().is_some()
 }
 
+pub fn has_view_commands(plan: &Plan) -> bool {
+    calls(plan).any(|row| plan.str(row.declared).contains('.'))
+}
+
 pub fn has_views(plan: &Plan) -> bool {
     views(plan).next().is_some()
 }
