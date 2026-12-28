@@ -1297,7 +1297,28 @@ component Feed:
           text i.title
 ```
 
-On iOS and macOS, add `keep-mounted=[editing]` to a virtualized list to keep a row mounted outside the visible area. Set `editing` to the row key on focus and clear it on blur. You can request up to 64 distinct keys. Repeated keys, missing rows and `none` add no rows. On iOS, scrolling away, inserting a row above the field and returning preserves the field, its selection and marked text. On macOS, row retention uses the same list policy. Marked text and selection still need verification in an active window.
+On the web, iOS and macOS, `keep-mounted` on a virtualized list keeps the rows with the given keys mounted outside the visible area. This list keeps the row that a person is editing. The web keeps the row that has focus even without the attribute.
+
+```contract
+component App:
+  state rows: number[] = range(100)
+  state editing = -1
+  action begin(id: number):
+    editing = id
+  action done:
+    editing = -1
+  view:
+    list virtualized=true keep-mounted=[editing] height=320:
+      for id in rows key=id:
+        row height=40:
+          input focus=begin(id) blur=done aria-label=`Field ${id + 1}` placeholder="Note"
+```
+
+- Repeated keys, missing rows and `none` add no rows. On iOS and macOS, a request for more than 64 distinct keys fails.
+- Put the `input` inside a `row`, as here. On the web, a list with a bare `input` as each row mounts every row.
+- On iOS, the field keeps its selection and marked text when the person scrolls away, a row is inserted above it and the person returns.
+- On iOS, run `exact dev ios` with a CLI built from an Exact checkout, which [links the whole app](platforms/ios.md#link-the-whole-app-from-a-checkout), or build a [standalone app](platforms/ios.md#build-a-standalone-simulator-app). iOS refuses the attribute in an app with a Canvas drawer, `surfaces` or `worlds`.
+- `exact check` refuses the attribute for Android, Linux and Windows. For a short list there, put the keyed `for` in a `scroll`, which keeps every row mounted.
 
 In a native app, a row of a virtualized list whose outermost element has no horizontal padding gets the inset of a system list row, 16 points on each side. The web adds none. To get the same rows everywhere, write the padding on the row's outermost element, where `padding=0` makes a row as wide as the list, or write `listStyle="none"` on the list.
 
@@ -1964,6 +1985,17 @@ To reorder rows in a vertical virtualized list, use a stable string key for each
 The web, iOS, Android, Linux and macOS support reordering within a vertical list. A virtualized flex row still refuses `reorderdrop`. On the web and Android, a small collection can use a fully mounted wrapping grid instead. On macOS, leave `reorderGroup` unset. Drag a grip toward either edge to scroll. Escape cancels the drag. With the grip focused, press Command+Option+Up or Command+Option+Down to move one row. VoiceOver offers Move up and Move down where those moves are available.
 
 On macOS, use a virtualized list without a reorder group. Add `dataTransfer=DataTransfer(effectAllowed="copyMove")` to the grip to let Option-drag copy a row. Take a third parameter in the action, as in `action drop(key: string, before: string?, e: ReorderEvent)`. When `e.dropEffect == "copy"`, keep the original and insert a copy with a fresh key at the indicated position. Otherwise `e.dropEffect` is `"move"`. You can press or release Option while the pointer rests. The cursor shows which operation will run when you release the mouse button.
+
+`exact check` refuses `effectAllowed="copyMove"` on a grip for the web, iOS, Android, Linux and Windows. In an app that also runs on the web, iOS, Android or Linux, write the grip twice, with `page` from [`exactPage()`](../../@main/modules/BUILTINS.md). The grip then copies or moves on macOS and only moves elsewhere:
+
+```text
+if page.platform == "macos":
+  box reorderFor="steps" touch-action="none" aria-label="Move" dataTransfer=DataTransfer(effectAllowed="copyMove") width=40 height=40
+else:
+  box reorderFor="steps" touch-action="none" aria-label="Move" width=40 height=40
+```
+
+Windows also refuses `reorderFor` and `reorderdrop`, with or without `dataTransfer`.
 
 If you mix move-only and copy-enabled grips, check the source key in your action. Once the source row is recycled, the list accepts a copy if any mounted grip allows it.
 
