@@ -44,27 +44,14 @@ impl Unlocks {
         Some(self.0.lock().unwrap().get(name)?.policy)
     }
 
-    /// Starting another prompt revokes the previous unlock even if this prompt is cancelled.
-    pub fn begin(&self, name: &str) -> Option<Protection> {
+    /// Give the caller the displaced unlock to retire after releasing the carrier lock.
+    /// For an unknown name, leave the incoming unlock with the caller.
+    pub fn swap(&self, name: &str, unlock: &mut Option<Unlock>) -> Option<Protection> {
         let mut names = self.0.lock().unwrap();
         let entry = names.get_mut(name)?;
-        let policy = entry.policy;
-        let old = entry.waiting.take();
-        drop(names);
-        drop(old);
-        Some(policy)
-    }
-
-    /// Replace or revoke an unlock. The callback on the old context runs outside the lock.
-    pub fn set(&self, name: &str, unlock: Option<Unlock>) -> bool {
-        let mut names = self.0.lock().unwrap();
-        let Some(entry) = names.get_mut(name) else {
-            return false;
-        };
-        let old = std::mem::replace(&mut entry.waiting, unlock.map(|u| (Instant::now(), u)));
-        drop(names);
-        drop(old);
-        true
+        let next = unlock.take().map(|u| (Instant::now(), u));
+        *unlock = std::mem::replace(&mut entry.waiting, next).map(|(_, old)| old);
+        Some(entry.policy)
     }
 
     /// A worker can finish queued work after its view closes. Keep the policies in force.
@@ -98,14 +85,15 @@ mod tests {
     fn same_name_in_two_sessions() {
         let first = Unlocks::default();
         let second = Unlocks::default();
-        assert!(!first.set("missing", Some(unlock())));
+        let mut incoming = Some(unlock());
+        assert!(first.swap("missing", &mut incoming).is_none());
+        assert!(incoming.is_some());
         let policy = Protection::from_words("biometry-current-set")
             .unwrap()
             .unwrap();
         for slot in [&first, &second] {
             slot.declare("same", policy);
-            assert_eq!(slot.begin("same"), Some(policy));
-            assert!(slot.set("same", Some(unlock())));
+            assert_eq!(slot.swap("same", &mut Some(unlock())), Some(policy));
             // A separate call can bind the same grants while the unlock waits.
             slot.declare("same", policy);
         }
@@ -121,10 +109,12 @@ mod tests {
         let slot = Unlocks::default();
         let policy = Protection::from_words("user-presence").unwrap().unwrap();
         slot.declare("vault", policy);
-        slot.set("vault", Some(unlock()));
-        assert_eq!(slot.begin("vault"), Some(policy));
+        slot.swap("vault", &mut Some(unlock()));
+        let mut old = None;
+        assert_eq!(slot.swap("vault", &mut old), Some(policy));
+        assert!(old.is_some());
         assert!(slot.take("vault").is_none());
-        slot.set("vault", Some(unlock()));
+        slot.swap("vault", &mut Some(unlock()));
         {
             let mut names = slot.0.lock().unwrap();
             let entry = names.get_mut("vault").unwrap();

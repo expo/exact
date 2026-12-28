@@ -107,6 +107,12 @@ impl Unlock {
     pub fn context(&self) -> *const c_void {
         self.context
     }
+
+    /// Transfer the retained context back to the caller, who must invalidate and release it.
+    pub fn into_context(mut self) -> *const c_void {
+        self.end = None;
+        self.context
+    }
 }
 
 impl fmt::Debug for Unlock {

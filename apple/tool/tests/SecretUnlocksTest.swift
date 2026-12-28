@@ -16,6 +16,15 @@ final class SessionView: UIView {
   }
 }
 
+private final class TestContext: LAContext {
+  var onEnd: (() -> Void)?
+
+  override func invalidate() {
+    onEnd?()
+    super.invalidate()
+  }
+}
+
 @main final class App: UIResponder, UIApplicationDelegate {}
 
 final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
@@ -66,6 +75,36 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     let name = "vault.key"
     check(view.beginSecret(name) != nil, "first prompt after worker start")
     check(view.beginSecret("unknown") == nil, "accepted an undeclared name")
+    check(view.beginSecret("") == nil, "accepted an empty name")
+    let refused = host.withWorker { worker in
+      var retired: UnsafeRawPointer?
+      let control = exact_secret_begin(worker.raw, nil, 0, &retired)
+      let accepted = exact_secret_set(worker.raw, nil, 0, nil, { _ in }, &retired)
+      return control == nil && !accepted && retired == nil
+    }
+    check(refused == true, "accepted a null name")
+    let lock = Mirror(reflecting: host).descendant("lock") as! NSLock
+    for operation in ["begin", "revoke", "reload"] {
+      let access = view.beginSecret(name)!
+      let previous = TestContext()
+      previous.interactionNotAllowed = true
+      var ended = false
+      previous.onEnd = { [self] in
+        ended = true
+        guard lock.try() else {
+          failures.append("carrier locked during \(operation)")
+          return
+        }
+        lock.unlock()
+      }
+      check(access.set(previous), "could not install a context")
+      switch operation {
+      case "begin": _ = view.beginSecret(name)
+      case "revoke": _ = access.set(nil)
+      default: host.reload(plan: plan, ibc: ibc)
+      }
+      check(ended, "context still live after \(operation)")
+    }
     host.reload(plan: plan, ibc: ibc)
     let sdk = ExactSDKHost(anchor: view)
     let context = ExactModuleContext()

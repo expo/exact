@@ -658,12 +658,7 @@ fn secret_refusal(
     }
     let host = host?;
     if matches!(host, "ios" | "macos" | "android") {
-        // The iOS account worker has a store but no local-auth prompt (LLP 1172.009.000 D5).
-        let store = if host == "ios" && collection {
-            "An iOS app with a collection"
-        } else {
-            host
-        };
+        let store = secrets::secret_store(host, collection);
         let message = secrets::unapplied_policy(store, &kept)?;
         return Some(refuse("contract-module-target-unsupported", message, site));
     }

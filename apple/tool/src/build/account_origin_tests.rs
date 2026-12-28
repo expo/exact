@@ -984,19 +984,29 @@ export async function welcome() { return {subject: await read("totp.entries") ==
             .map_err(|why| why.to_string())
     };
     assert!(resolve(source).unwrap());
-    let protected = resolve(&source.replace(
-        "secret.keep totp.entries",
-        "secret.keep totp.entries biometry-current-set",
-    ))
-    .unwrap_err();
-    for word in [
-        "iOS",
-        "collection",
-        "biometry-current-set",
-        "totp.entries",
-        "secret.keep",
-    ] {
-        assert!(protected.contains(word), "{protected}");
+    // The bundler resolves .cjs to .cts even when the Contract import walk misses it.
+    fs::write(
+        app.path().join("vault.cts"),
+        r#"export { read } from "exact:secrets";"#,
+    )
+    .unwrap();
+    let indirect = source.replace("exact:secrets", "./vault.cjs");
+    assert!(resolve(&indirect).unwrap());
+    for entry in [source, &indirect] {
+        let protected = resolve(&entry.replace(
+            "secret.keep totp.entries",
+            "secret.keep totp.entries biometry-current-set",
+        ))
+        .unwrap_err();
+        for word in [
+            "iOS",
+            "collection",
+            "biometry-current-set",
+            "totp.entries",
+            "secret.keep",
+        ] {
+            assert!(protected.contains(word), "{protected}");
+        }
     }
     let denied =
         resolve(&source.replace("secret.keep totp.entries", "secret.keep other")).unwrap_err();

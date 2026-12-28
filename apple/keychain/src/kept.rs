@@ -176,7 +176,10 @@ impl<S: SecOps> KeptStore<S> {
     ) -> Result<Option<String>, String> {
         let copied = match ops.copy(item) {
             // The device can be unlocked after this answer, so only a later one means absent.
-            Err(ITEM_NOT_FOUND) => self.unlocked().and_then(|()| ops.copy(item)),
+            Err(ITEM_NOT_FOUND) => {
+                self.unlocked().map_err(|status| refusal(status, "read"))?;
+                ops.copy(item)
+            }
             copied => copied,
         };
         match copied {

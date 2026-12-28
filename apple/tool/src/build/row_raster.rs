@@ -286,8 +286,8 @@ impl SwiftHooks {
         );
         sources.swift(self.rust_queries, "queries/Queries");
         sources.swift(self.ibex_carrier, "swift/IbexCarrier");
-        header.when(self.secret_unlocks, "const void *exact_secret_begin(const void *, const uint8_t *, size_t);\n\
-            bool exact_secret_set(const void *, const uint8_t *, size_t, const void *, void (*)(const void *));\n");
+        header.when(self.secret_unlocks, "const void *exact_secret_begin(const void *, const uint8_t *, size_t, const void **);\n\
+            bool exact_secret_set(const void *, const uint8_t *, size_t, const void *, void (*)(const void *), const void **);\n");
         sources.swift(self.secret_unlocks, "native-views/SecretUnlocks");
         header.when(self.app_http, super::super::APP_HTTP_HEADER);
         sources.swift(self.app_http, "native-views/HttpSender");

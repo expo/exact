@@ -71,14 +71,18 @@ public final class IbexCarrierHost: AppWorkerOwner, @unchecked Sendable {
   public func close() { replace(nil) }
 
   private func replace(_ next: (Data, Data)?) {
+    var retired: AppWorker?
     queue.sync {
       lock.withLock {
+        retired = worker
         worker = nil
         source = next
       }
       if let raw { exact_ibex_carrier_free(raw) }
       raw = nil
     }
+    // Closing the worker can invalidate a pending authentication context.
+    withExtendedLifetime(retired) {}
   }
 
   deinit {

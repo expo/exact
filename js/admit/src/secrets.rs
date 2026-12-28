@@ -154,6 +154,15 @@ impl Reservations {
     }
 }
 
+/// The iOS account worker has a store but cannot present a prompt (LLP 1172.009.000 D5).
+pub fn secret_store(host: &str, collection: bool) -> &str {
+    if host == "ios" && collection {
+        "An iOS app with a collection"
+    } else {
+        host
+    }
+}
+
 /// Why `host` refuses the `kept` lines for a presence policy its store does not apply
 /// (LLP 1172.009.000 D5). The iOS Keychain store applies the four policies and
 /// `apple.accessible`, but not `optional` or another device's approval; the other stores apply

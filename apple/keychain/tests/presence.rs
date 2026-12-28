@@ -22,6 +22,7 @@ type Items = BTreeMap<(String, String), (Vec<u8>, Option<u64>)>;
 struct Keychain {
     items: Arc<Mutex<Items>>,
     refuse: Arc<AtomicBool>,
+    locked: Arc<AtomicBool>,
     /// The context each guarded call was given.
     contexts: Arc<Mutex<Vec<usize>>>,
 }
@@ -83,6 +84,9 @@ impl Keychain {
 
 impl SecOps for Keychain {
     fn copy(&self, item: Item) -> Result<Vec<u8>, i32> {
+        if self.locked.load(Ordering::SeqCst) {
+            return Err(INTERACTION_NOT_ALLOWED);
+        }
         self.get(item, None)
     }
 
@@ -100,6 +104,9 @@ impl SecOps for Keychain {
 
     fn copy_guarded(&self, item: Item, guard: &Guard) -> Result<Vec<u8>, i32> {
         self.guarded(guard)?;
+        if self.locked.load(Ordering::SeqCst) {
+            return Err(ITEM_NOT_FOUND);
+        }
         self.get(item, Some(guard.protection.flags))
     }
 
@@ -137,7 +144,7 @@ impl Unlocker {
                 ended.fetch_add(1, Ordering::SeqCst);
             })
         };
-        assert!(self.slot.set(name, Some(unlock)));
+        assert!(self.slot.swap(name, &mut Some(unlock)).is_some());
     }
 }
 
@@ -197,6 +204,26 @@ fn a_protected_name_takes_one_unlock_for_each_operation() {
     assert_eq!(store.write(NAME, None, None), Ok(true));
     unlocks.grant(NAME);
     assert_eq!(store.read(NAME), Ok(None));
+}
+
+#[test]
+fn a_guarded_read_before_first_unlock_reports_a_locked_store() {
+    let ops = Keychain::default();
+    let unlocks = Unlocker::default();
+    let dir = tempfile::tempdir().unwrap();
+    let store = store(&ops, &unlocks, dir.path());
+    store.protect(NAME, "user-presence").unwrap();
+    unlocks.grant(NAME);
+    assert_eq!(store.write(NAME, None, Some(KEY)), Ok(true));
+
+    ops.locked.store(true, Ordering::SeqCst);
+    unlocks.grant(NAME);
+    let why = store.read(NAME).unwrap_err();
+    assert!(why.starts_with("secret EUNAVAILABLE_LOCKED: "), "{why}");
+
+    ops.locked.store(false, Ordering::SeqCst);
+    unlocks.grant(NAME);
+    assert_eq!(store.read(NAME), Ok(Some(KEY.into())));
 }
 
 #[test]
