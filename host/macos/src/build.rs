@@ -210,14 +210,27 @@ fn write_host_headers(
     template: bool,
 ) -> Result<(), String> {
     let plan = &selected.archive_plan;
-    let (c, swift_scene) = scene_headers(
-        selected.scene_admission,
-        plan.catalogue.starts_with("rust-vectors"),
-        selected.native_hints,
-        selected.typography || selected.archive_plan.images,
-        plan.images,
-        plan.tier2,
-    );
+    let (c, swift_scene) = if plan.field_decorations {
+        exact_scene::OptionalHeaders::Native(
+            false,
+            false,
+            true,
+            selected.scene_admission,
+            plan.catalogue.starts_with("rust-vectors"),
+            plan.images,
+            plan.tier2,
+        )
+        .headers()
+    } else {
+        scene_headers(
+            selected.scene_admission,
+            plan.catalogue.starts_with("rust-vectors"),
+            selected.native_hints,
+            selected.typography || selected.archive_plan.images,
+            plan.images,
+            plan.tier2,
+        )
+    };
     let write =
         |file: &str, text: &str| fs::write(work.join(file), text).map_err(|e| e.to_string());
     write("Scene.h", c)?;

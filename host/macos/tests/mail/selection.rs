@@ -373,3 +373,17 @@ fn markdown_task_boxes_on_appkit() {
         include_str!("TasksWindow.swift"),
     );
 }
+
+#[test]
+#[ignore = "edits decorated fields in an AppKit window"]
+fn field_decorations_on_appkit() {
+    super::exercise_list_fixture(
+        false,
+        "Decorations",
+        concat!(
+            include_str!("../../../../apple/tool/tests/fields/decorations.contract"),
+            "\n      input testId=\"plainLine\" value=plain input=editPlain aria-label=\"Plain line\"\n"
+        ),
+        include_str!("DecorationsWindow.swift"),
+    );
+}
