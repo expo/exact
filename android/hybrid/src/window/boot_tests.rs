@@ -785,7 +785,7 @@ fn launch_window(plan: &exact_plan::Plan, attached: bool) -> Session {
 const LAUNCH: &str = r#"openURL("https://example.com")
     share(text="Hi")"#;
 #[cfg(exact_android_share)]
-const LAUNCHED: [&str; 2] = ["https://example.com", "\0\0Hi"];
+const LAUNCHED: [&str; 2] = ["https://example.com", "\0\0\0Hi"];
 
 #[test]
 fn root_settings_survive_a_cold_start_before_dependent_initializers() {

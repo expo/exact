@@ -1,13 +1,13 @@
 //! Firebase Cloud Messaging for an app that calls `subscribePush` or `unsubscribePush`, or reads `pushEvents`,
 //! and the alarms of one that sets a time for a reminder.
 
-use super::{libraries::Libraries, library, maps, scanner, webkit, write, Result};
-use exact_module_schema::{local, Target};
+use super::{libraries::Libraries, library, maps, scanner, sharing, webkit, write, Result};
+use exact_module_schema::{local, ModuleKind, ModuleSchema, Target};
 use exact_pkg_clipboard as clipboard;
 use exact_pkg_notifications as notifications;
 use exact_pkg_passkeys as passkeys;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 const SETTINGS: &str = "google-services.json";
@@ -57,11 +57,44 @@ pub(super) fn credential_manager(
     }
 }
 
+/// A first-party host feature with no module calls or views of its own.
+fn host_record<'a>(
+    id: &str,
+    sources: impl IntoIterator<Item = &'a str>,
+) -> (ModuleSchema, BTreeMap<String, String>) {
+    let schema = ModuleSchema {
+        package_id: id.into(),
+        kind: ModuleKind::FirstParty,
+        version: String::new(),
+        doc: String::new(),
+        allowed_profiles: vec![],
+        coordinators: vec![],
+        shapes: vec![],
+        enums: vec![],
+        slices: vec![],
+        providers: vec![],
+        operations: vec![],
+        published_values: vec![],
+        streams: vec![],
+        views: vec![],
+        activation_roots: vec![],
+    };
+    let mut hash = Sha256::new();
+    for text in sources {
+        hash.update(Sha256::digest(text));
+    }
+    (
+        schema,
+        [(id.into(), format!("{:x}", hash.finalize()))].into(),
+    )
+}
+
 /// The packages in the release record: those that link libraries or declare a component.
 pub(crate) fn recorded(plan: &exact_plan::Plan) -> BTreeSet<&str> {
     let mut ids = library::app_modules(plan);
     ids.extend((used(plan) || waits(plan)).then_some(notifications::PACKAGE_ID));
     ids.extend(pictures(plan).map(local::provider_interface));
+    ids.extend(sharing::used(plan).then_some(sharing::ID));
     ids.extend(webkit::used(plan).then_some(webkit::ID));
     ids.extend(scanner::used(plan).then_some(scanner::ID));
     ids.extend(credential_manager(plan).map(|_| passkeys::PACKAGE_ID));
@@ -129,8 +162,14 @@ pub(super) fn release(app: &Path, plan: &exact_plan::Plan) -> Result<Option<loca
         let digest = format!("{:x}", hash.finalize());
         linked.push((schema, [(passkeys::PACKAGE_ID.into(), digest)].into()));
     }
+    if sharing::used(plan) {
+        linked.push(host_record(sharing::ID, [sharing::PROVIDER]));
+    }
     if webkit::used(plan) {
-        linked.push(webkit::record());
+        linked.push(host_record(
+            webkit::ID,
+            webkit::PROJECT.map(|(_, source)| source),
+        ));
     }
     if scanner::used(plan) {
         linked.push(scanner::record(plan)?);

@@ -353,6 +353,7 @@ done
 for row in \
     has_open_url:url/OpenUrlGrants.kt \
     has_quiet_push:quiet-push \
+    has_share_pictures:SharedPngs.kt \
     has_canvas_capture:capture/CaptureGrants.kt \
     has_local_calls:calls.kt \
     has_launch:launch.kt \
@@ -568,6 +569,7 @@ for option in \
     "$has_tile_reorder:--cfg exact_tile_reorder" \
     "$has_snap_changes:--cfg exact_snap_changes" \
     "$has_pinch:--cfg exact_pinch" \
+    "$has_load_sizes:--cfg exact_load_sizes" \
     "$has_pointer_events:--cfg exact_pointer_events" \
     "$has_pull_refresh:--cfg exact_pull_refresh" \
     "$has_scroll_zoom:--cfg exact_scroll_zoom" \
@@ -584,6 +586,7 @@ for option in \
     "$has_sizing_titles:--cfg exact_sizing_titles" \
     "$has_popover_anchor:--cfg exact_popover_anchor" \
     "$has_dialog_backdrop:--cfg exact_dialog_backdrop" \
+    "$has_page_keyframes:--cfg exact_page_keyframes" \
     "$has_context:--cfg exact_context_events"
 do
     if [ "${option%:*}" = 1 ]; then
@@ -634,6 +637,7 @@ for option in \
     "$has_delivery:android_delivery" \
     "$has_orientationlock:orientationlock" \
     "$has_share:android_share" \
+    "$has_share_pictures:android_share_pictures" \
     "$has_shared_elements:shared_elements" \
     "$has_sounds:sounds" \
     "$has_root_settings:root_settings" \
@@ -740,6 +744,7 @@ for option in \
     "$has_keyframes:keyframes:Java_exact_android_KeyframesNative_*;" \
     "$has_layout_motion:layout:Java_exact_android_LayoutNative_*;" \
     "$has_exit_motion:exit:Java_exact_android_ExitNative_*;" \
+    "$has_page_keyframes:page-keyframes:Java_exact_android_PageKeyframesNative_sample;" \
     "$rust_queries:queries:Java_exact_android_RustSources_*;" \
     "$has_ibc:ibc:Java_exact_android_IbexNative_*;" \
     "$has_colour_roles:colours:Java_exact_android_DynamicPaletteNative_*;" \
@@ -776,7 +781,7 @@ for option in \
     "$has_surfaces:surfaces:Java_exact_android_SurfaceNative_*;" \
     "$has_haptics:haptics:Java_exact_android_HapticNative_take;" \
     "$has_sounds:sounds:Java_exact_android_SoundNative_*;" \
-    "$has_widgets:widgets:Java_exact_android_WidgetValuesNative_read;"
+    "$has_widgets:widgets:Java_exact_android_WidgetValuesNative_*;"
 do
     if [ "${option%%:*}" = 1 ]; then
         option=${option#*:}
@@ -1007,16 +1012,6 @@ set --
 host_dir="$root/android/hybrid/app/src/main/java/exact/android"
 for f in "$host_dir"/*.kt; do
     base=$(basename "$f")
-    if [ "$base" = HapticsStub.kt ] && [ "$has_haptics" = 1 ]; then
-        f="$root/android/hybrid/app/src/main/java/exact/android/haptics/Haptics.kt"
-    fi
-    if [ "$base" = ShareStub.kt ] && [ "$has_share" = 1 ]; then
-        f="$root/android/hybrid/app/src/main/java/exact/android/url/Share.kt"
-    fi
-    if [ "$base" = OpenUrlStub.kt ] && [ "$has_open_url" = 1 ]; then
-        set -- "$@" "$nv_stage/src/url/OpenUrlGrants.kt"
-        f="$root/android/hybrid/app/src/main/java/exact/android/url/OpenUrl.kt"
-    fi
     if [ "$base" = CanvasCaptureStub.kt ] && [ "$has_canvas_capture" = 1 ]; then
         set -- "$@" "$nv_stage/src/capture/CaptureGrants.kt"
         [ "$has_images$has_video$has_audio$has_app_upload" != 0000 ] || set -- "$@" "$host_dir/images/AppFiles.kt"
@@ -1068,9 +1063,14 @@ for f in "$host_dir"/*.kt; do
         PullRefreshStub.kt) [ "$has_pull_refresh" = 0 ] || f="$host_dir/scroll/PullRefresh.kt" ;;
         PointerInputStub.kt) [ "$has_pointer_events" = 0 ] || f="$host_dir/press/PointerInput.kt" ;;
         SnapChangesStub.kt) [ "$has_snap_changes" = 0 ] || f="$host_dir/scroll/SnapChanges.kt" ;;
+        LoadSizesStub.kt) [ "$has_load_sizes" = 0 ] || f="$host_dir/geometry/LoadSizes.kt" ;;
         PinchesStub.kt) [ "$has_pinch" = 0 ] || f="$host_dir/gestures/Pinches.kt" ;;
         ScrollZoomStub.kt) [ "$has_scroll_zoom" = 0 ] || f="$host_dir/scroll/ScrollZoom.kt" ;;
         RevealResultsStub.kt) [ "$has_reveal_results" = 0 ] || f="$host_dir/lists/RevealResults.kt" ;;
+        HapticsStub.kt) [ "$has_haptics" = 0 ] || f="$host_dir/haptics/Haptics.kt" ;;
+        OpenUrlStub.kt) [ "$has_open_url" = 0 ] || { set -- "$@" "$nv_stage/src/url/OpenUrlGrants.kt"; f="$host_dir/url/OpenUrl.kt"; } ;;
+        ShareStub.kt) [ "$has_share" = 0 ] || f="$host_dir/url/Share.kt" ;;
+        SharePicturesStub.kt) [ "$has_share_pictures" = 0 ] || f="$host_dir/url/SharePictures.kt" ;;
         ScrollSnapStub.kt) [ "$has_scroll_snap" = 0 ] || f="$host_dir/scroll/ScrollSnap.kt" ;;
         PopoverAnchorStub.kt) [ "$has_popover_anchor" = 0 ] || f="$host_dir/dialogs/PopoverAnchor.kt" ;;
         DialogBackdropStub.kt) [ "$has_dialog_backdrop" = 0 ] || f="$host_dir/dialogs/DialogBackdrop.kt" ;;
@@ -1079,11 +1079,12 @@ for f in "$host_dir"/*.kt; do
         SharedElementsStub.kt) [ "$has_shared_elements" = 0 ] || f="$host_dir/motion/SharedElements.kt" ;;
         ExitMotionStub.kt)
             [ "$has_exit_motion" = 0 ] || f="$host_dir/motion/ExitMotion.kt"
-            [ "$has_exit_motion$has_shared_elements" = 00 ] || set -- "$@" "$host_dir/motion/InView.kt"
+            [ "$has_exit_motion$has_shared_elements$has_share_pictures" = 000 ] || set -- "$@" "$host_dir/motion/InView.kt"
             ;;
         RouteZoomStub.kt) [ "$has_route_zoom" = 0 ] || f="$host_dir/motion/RouteZoom.kt" ;;
+        PageKeyframesStub.kt) [ "$has_page_keyframes" = 0 ] || f="$host_dir/motion/PageKeyframes.kt" ;;
         SoundsStub.kt) [ "$has_sounds" = 0 ] || { set -- "$@" "$stage/SoundSession.kt" "$host_dir/sounds/SoundOutput.kt"; f="$host_dir/sounds/Sounds.kt"; } ;;
-        WidgetValuesStub.kt) [ "$has_widgets" = 0 ] || { set -- "$@" "$nv_stage/widgets/Declared.kt" "$host_dir/widget/WidgetText.kt" "$host_dir/widget/WidgetPainter.kt" "$host_dir/widget/WidgetViews.kt"; [ "$has_images" = 1 ] || set -- "$@" "$host_dir/images/ImageShrink.kt"; f="$host_dir/widget/WidgetValues.kt"; } ;;
+        WidgetValuesStub.kt) [ "$has_widgets" = 0 ] || { set -- "$@" "$nv_stage/widgets/Declared.kt" "$host_dir/widget/WidgetText.kt" "$host_dir/widget/WidgetPainter.kt" "$host_dir/widget/WidgetViews.kt" "$host_dir/widget/WidgetChoices.kt"; [ "$widget_choices" = 0 ] || set -- "$@" "$host_dir/widget/WidgetConfigure.kt"; [ "$has_images" = 1 ] || set -- "$@" "$host_dir/images/ImageShrink.kt"; f="$host_dir/widget/WidgetValues.kt"; } ;;
         AccessSetsStub.kt) [ "$has_access_sets" = 0 ] || f="$host_dir/controls/AccessSets.kt" ;;
         ButtonValueStub.kt) [ "$has_button_value" = 0 ] || f="$host_dir/controls/ButtonValue.kt" ;;
         InterestStub.kt) [ "$has_interest" = 0 ] || f="$host_dir/controls/Interest.kt" ;;
@@ -1433,7 +1434,7 @@ else
         compile_host "$@"
     fi
 
-    if [ "$has_native_views$has_local_calls$has_frame_tabs" != "000" ]; then
+    if [ "$has_native_views$has_local_calls$has_frame_tabs$has_share_pictures" != "0000" ]; then
         mkdir -p "$stage/app-module-classes"
         app_module_cp="$android_jar:$kotlin_stdlib"
         for lib in "$nv_stage/exact-native-api.jar" "$nv_stage"/src/*.jar; do

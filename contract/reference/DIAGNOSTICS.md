@@ -11130,7 +11130,7 @@ This target does not read event_streams. Remove the declaration and read a separ
 ### `image-load-target`
 
 ```text
-`…` does not report the size of a loaded image. Omit the `ImageLoadEvent` parameter of its `load` action or target web.
+`…` does not report the size of a loaded image. Omit the `ImageLoadEvent` parameter of its `load` action, or target web, Android or Linux.
 ```
 
 ### `ios-driving`
@@ -11198,7 +11198,6 @@ This plan is for another platform. Rebuild it for ….
 ### `share-file-target`
 
 ```text
-`android` cannot share pictures or files yet. Share text with `text=` or a link with `url=`, or share pictures only where the `canSharePictures` field of `exactPage()` is true and files only where `canShareFiles` is.
 `…` cannot share files yet. Share them only where the `canShareFiles` field of `exactPage()` is true. It is false here, even with `fs.read`. Share text with `text=` or a picture with `files=["#id"]`.
 ```
 
@@ -12577,7 +12576,7 @@ the watch shows one tab's routes; declare one `tab` in the watch entry's routes
 ### `watch-unanswered`
 
 ```text
-the watch app sends no requests and carries no `app.ts` or Rust crate, so nothing answers `…`; keep the value in a `state`, and name that state in `watch.sync` to send it from the iPhone
+nothing answers `…` on the watch. Keep the value in a `state` and name it in `watch.sync` to send it from the iPhone.…
 ```
 
 ### `watch-undrawn`

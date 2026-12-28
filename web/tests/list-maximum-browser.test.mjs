@@ -15,6 +15,7 @@ import { blurWithoutHints, dialogHints, followingHints, pointerHints, pointerPol
 import { componentPercent, functionIcons, imageAlternatives, symbolTests, templateImageTests } from './support/component-values.mjs';
 import { numericStyles } from './support/numeric-styles.mjs';
 import { registerPublications } from './support/publications.mjs';
+import { pageMotion } from './routes/page-motion.mjs';
 import { routeSlides } from './routes/slide.mjs';
 import { registerSiblingPaths } from './support/sibling-paths.mjs';
 import { unmatchedLinks } from './support/unmatched-links.mjs';
@@ -240,6 +241,7 @@ registerPublications(build, visit, read, cli);
 registerPressRoles(publish, visit, build);
 registerChildLooks(publish, visit);
 routeSlides(build, visit, cli);
+pageMotion(build, visit);
 registerSiblingPaths(build, visit, cli);
 unmatchedLinks(build, visit, read);
 registerTileReorder(build, visit, cli);

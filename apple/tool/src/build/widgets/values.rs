@@ -41,7 +41,8 @@ impl Selected {
         sources: &mut Vec<PathBuf>,
     ) -> Result<()> {
         self.link_watch_state(registry, sources);
-        let placed = contract::placed_widgets(manifest, plan, self.config.uikit.widget_values)
+        let needs = (!self.config.uikit.widget_values).then_some(contract::PLACED_ON_IOS);
+        let placed = contract::placed_widgets(manifest, plan, needs)
             .map_err(|errors| Failure::check(contract::format_compile_errors(&errors)))?;
         return_if!(!self.config.uikit.widget_values => Ok(()));
         let entries = declared::entries(app_dir, manifest)?;
