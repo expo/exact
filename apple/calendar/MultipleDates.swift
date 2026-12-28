@@ -84,7 +84,7 @@ final class SceneMultipleDates: UICalendarView, UICalendarSelectionMultiDateDele
         }
       }
       selectionBehavior = nil
-      calendar = value.calendar
+      calendar = value.dayGrid
       timeZone = value.calendar.timeZone
       availableDateRange = range
       limits = value

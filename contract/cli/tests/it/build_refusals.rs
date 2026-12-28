@@ -380,7 +380,7 @@ fn a_missing_standard_module_has_a_named_refusal_and_a_fix() {
 }
 
 #[cfg(unix)]
-fn install_driver(app: &App) -> std::path::PathBuf {
+pub(super) fn install_driver(app: &App) -> std::path::PathBuf {
     use std::os::unix::fs::PermissionsExt;
 
     let tools = app.0.join("tools");

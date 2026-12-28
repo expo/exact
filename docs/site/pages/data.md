@@ -5,7 +5,7 @@ An app can keep two kinds of data on the device: a small value, such as a settin
 | Data | Declare it with | Web | iOS | Android | macOS | Linux | Windows |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | A small value | `state name = value persist` | Saved | Saved | Saved | Saved | Saved | Saved |
-| Records | `collection` and `write` | Refused | Only per signed-in account | Refused | Saved | Saved | Refused |
+| Records | `collection` and `write` | Refused | Only per signed-in account | Saved | Saved | Saved | Refused |
 
 "Refused" means that `exact check <host>` stops at the declaration.
 
@@ -268,11 +268,13 @@ A `for` placed directly in a `list virtualized=true` reads the collection, in th
 
 That loop is the only way to read a collection. Reading it anywhere else, such as `books.length`, a `derive` over it or a second loop, is refused with `type-collection-window`, and an `if` around a row is refused with `lower-collection-template`. A collection has no lookup by key, filter or count.
 
+The list shows the first records in the collection's order: as many as fill the window's height at the estimated row height, and 128 more, up to 256.
+
 `pending(books)` is true while the store opens, and `failed(books)` is true when it cannot open.
 
 ### Check which hosts run it
 
-`contract build` refuses any app with a collection (`lower-collection-port`). Check one with `exact check <host> app.contract` instead.
+`contract build` refuses an app with a collection (`lower-collection-port`), except with `--target android`. Check one with `exact check <host> app.contract` instead.
 
 - **macOS** runs the app above when `app.json` has an `app.id`, and the app has no `app.ts`, no `store.rs`, no app-owned Swift calls and no `copyText` or `copyImage` command.
 - **Linux** requires an `app.id` in `app.json`. [Sign-in and secrets](sign-in.md) covers the Linux account provider. A device-local collection can use local routes, `exactTime()` and `exactViewport()`. The app can read a `resource` from `app.ts`, and a mutation in `app.ts` can [send requests](typescript.md#what-a-function-can-use). The collection cannot use HTTP sources declared in Contract or other host sources, such as `exactPage()`. It can [copy text](../../@main/modules/BUILTINS.md#copy-text) unless the collection belongs to an account.
@@ -282,7 +284,7 @@ That loop is the only way to read a collection. Reading it anywhere else, such a
   - An app that calls `scheduleLocal` or `cancelLocal` cannot use links, dialog commands, `cancel` or `close` on a `dialog`, or `hover`. It also cannot use `openWindow`, text selection commands, Markdown editing on a `textarea`, menu bar items, `label`, `title`, `aria-keyshortcuts`, `select`, or a range, file, checkbox, switch, date, time or color input. [Linux reminders](../../@main/modules/PACKAGES.md#exactnotifications) have more limits.
 - **iOS** requires an account partition for origin collections. Keep the same id, fields and order. Add `partition account keep-sealed` after `order` and [configure sign-in](sign-in.md#keep-records-per-account).
 - **The web** refuses a collection with `web.input-invalid` and publishes no site. To keep many records in a browser, store them in IndexedDB from an app-owned view, as [Offline data on the web](../../@main/web/DATA.md#offline-data-on-the-web) describes.
-- **Android** refuses a collection with `lower-collection-port`.
+- **Android** requires an `app.id` in `app.json`. The app can use `exactTime()` and the other host sources. It cannot have an `app.ts`, a module, a source that sends requests, an account partition or signed updates (`delivery.json`). One window at a time holds the records. A second window shows why the store refused it and closes.
 - **Windows** refuses a collection.
 
 ## Where the records are stored
@@ -291,6 +293,7 @@ Exact keeps a collection in its own store, a folder of files in the app's data f
 
 - macOS: the `<bundle id>/Origin` folder in the app's Application Support folder.
 - Linux: `$XDG_DATA_HOME/exact/apps/<app id>/Origin`, or `$HOME/.local/share/exact/apps/<app id>/Origin` when `XDG_DATA_HOME` is not set.
+- Android: the `exact/<app id>` folder in the app's internal storage (`Context.getFilesDir`). Android's Auto Backup includes it, for an app with up to 25 MB of data. Uninstalling the app or clearing its storage deletes the records.
 - With an account partition, each account's records are in a folder of their own.
 
 The store files the records under the app id and the collection's name. With a new `app.id` or a new collection name, the app no longer reads the earlier records.
