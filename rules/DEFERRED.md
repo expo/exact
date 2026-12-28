@@ -365,7 +365,9 @@ than the beta still needs that reason answered.
   remain outside this waiver. The owner waiver of 2026-12-23 also covers
   iOS and macOS providers that borrow a read-only URL for one async
   operation and release a picked file passed to the call. This includes
-  Finder drops on macOS. General temporary writes stay unavailable on macOS.
+  Finder drops on macOS. A macOS provider can also read a finished voice
+  note again until the session ends. General temporary writes stay
+  unavailable on macOS.
 
 - **Video recording on Android** (LLP 1172.008.000 §3.5). The owner waiver of
   2026-12-23 covers `startVideoRecording` and `stopVideoRecording` in an

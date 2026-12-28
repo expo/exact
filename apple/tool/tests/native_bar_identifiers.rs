@@ -35,7 +35,7 @@ fn repo_root() -> PathBuf {
 }
 
 #[test]
-fn a_bound_back_can_select_its_own_replacement() {
+fn a_bound_back_can_select_navigation_chrome() {
     let selects = |id: &str, attrs: &str| {
         let plan = contract::compile(&format!(
             r#"routes nav:
@@ -400,7 +400,12 @@ fn bar_identifiers() -> (Probe, Probe) {
     let shared = prepare(
         "shared_bar_ids",
         sources,
-        &["NAVIGATION", "NAV_CHROME", "TEST_IDENTIFIERS"],
+        &[
+            "NAVIGATION",
+            "NAV_CHROME",
+            "BACK_GUARDS",
+            "TEST_IDENTIFIERS",
+        ],
         success,
         &[Mutation {
             file: "TabBarHost.swift",
@@ -414,7 +419,7 @@ fn bar_identifiers() -> (Probe, Probe) {
     let native = prepare(
         "native_bar_ids",
         sources,
-        &["NAVIGATION", "NAV_CHROME", "NATIVE_HINTS", "TEST_IDENTIFIERS"],
+        &["NAVIGATION", "NAV_CHROME", "BACK_GUARDS", "NATIVE_HINTS", "TEST_IDENTIFIERS"],
         success,
         &[
             Mutation {
@@ -428,6 +433,12 @@ fn bar_identifiers() -> (Probe, Probe) {
                 anchor: "let prior = old.signature",
                 replacement: "let prior = old.signature\n      if $active && prior.trailing.first?.generation != next?.trailing.first?.generation { return false }",
                 failure: "a pending press crossed generations",
+            },
+            Mutation {
+                file: "Chrome.swift",
+                anchor: "if disabled || label != nil {",
+                replacement: "if disabled || label != nil || ($active && testIdentifier(backNode) != nil) {",
+                failure: "testId replaced UIKit Back",
             },
             Mutation {
                 file: "Chrome.swift",
@@ -567,7 +578,7 @@ fn bar_identifiers() -> (Probe, Probe) {
             },
             Mutation {
                 file: "TabBarHost.swift",
-                anchor: "hidden = bar.hidden != 0\n",
+                anchor: "hidden = bar.hidden != 0",
                 replacement: r#"hidden = bar.hidden != 0
     if $active, let previous, previous !== destination {
       let curtain = UIView(frame: tbc.view.bounds)
@@ -579,8 +590,7 @@ fn bar_identifiers() -> (Probe, Probe) {
         // The probe samples for at least 0.4 s.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { curtain.removeFromSuperview() }
       }
-    }
-"#,
+    }"#,
                 failure: "a tab change must keep page content visible throughout the transition",
             },
             Mutation {

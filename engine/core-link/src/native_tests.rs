@@ -898,16 +898,16 @@ component Inbox:
 }
 
 #[test]
-fn grouped_header_records_its_named_font_reader() {
+fn grouped_footer_records_its_named_font_reader() {
     let plan = contract::compile(
         r#"component App:
   view:
     list listStyle="inset-grouped":
       section:
-        header:
-          text "Card"
         row:
           text "Amount"
+        footer:
+          text "Card"
 "#,
     )
     .unwrap();
@@ -915,7 +915,7 @@ fn grouped_header_records_its_named_font_reader() {
     each_uikit_style(&plan, &mut |id, key| {
         if key == "named font" {
             let value = exact_core_plan::literal_value(&plan, &plan.binding(id)).unwrap();
-            named |= value.as_str() == Some("-exact-grouped-header-font");
+            named |= value.as_str() == Some("-exact-grouped-footer-font");
         }
     })
     .unwrap();

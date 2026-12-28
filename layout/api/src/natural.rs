@@ -722,7 +722,6 @@ fn stays_at_its_height(s: &BoxStyle) -> bool {
         && s.block.is_none()
         && s.float == FloatSide::None
         && s.position != Position::Fixed
-        && !s.uses_intrinsic_keyword(1)
         && !s.uses_stretch(1)
         && s.flex_item_keywords == FlexItemKeywords::default()
         && !matches!(s.leaf_sizing, LeafSizing::Block { .. })

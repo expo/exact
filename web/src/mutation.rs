@@ -341,6 +341,8 @@ pub(crate) fn script(
             census.settings.as_ref(),
             census.app_id.as_deref(),
         )?);
+    } else if crate::commands::selected(plan).forgets {
+        js.push_str("const persistForget=(_,value)=>value;");
     }
     let adoption_inputs =
         crate::viewport_list::select(plan, !persisted_slots.is_empty(), page.window_baked);
