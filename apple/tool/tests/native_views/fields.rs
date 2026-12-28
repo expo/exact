@@ -27,10 +27,9 @@ fn first_layout_matches_native_fields_labels_and_switches() -> exact_apple_tool:
         r#"component App:
   state name = "Towering Peaks"
   state automatic = true
+  state explicit = false
   action edit(value: string):
     name = value
-  action setAutomatic(on: bool):
-    automatic = on
   action mark:
     name = "Pressed"
   view:
@@ -44,11 +43,11 @@ fn first_layout_matches_native_fields_labels_and_switches() -> exact_apple_tool:
         row width=300 box-sizing="border-box" padding="20px 16px" gap=12 align-items="flex-start":
           column flex=1:
             text "Automatic"
-          input type="checkbox" switch checked=automatic change=setAutomatic aria-label="Automatic"
+          input type="checkbox" switch appearance="auto" bind=automatic aria-label="Automatic"
         row width=300 box-sizing="border-box" padding="20px 16px" gap=12 align-items="flex-start":
           column flex=1:
             text "Explicit"
-          input type="checkbox" switch width=63 press=mark aria-label="Explicit"
+          input type="checkbox" switch bind=explicit width=63 press=mark aria-label="Explicit"
 "#,
     )
     .unwrap();
@@ -117,15 +116,16 @@ final class FieldProbe: ExactNativeInstance {
     if let label = labels.first, abs(label.bounds.height - label.intrinsicContentSize.height) > 0.5 {
       failures.append("field measurement changed a label")
     }
+    let pixel = 1 / window.screen.scale
     let fitted = UISwitch().sizeThatFits(.zero)
     switches.sort { $0.minY < $1.minY }
     if switches.count != 2 { failures.append("switches \(switches.count)") }
     for (frame, width) in zip(switches, [fitted.width, 63]) {
       let gap = child.bounds.maxX - frame.maxX
       let expected = 16 + (width - fitted.width) / 2
-      if abs(gap - expected) > 0.5 { failures.append("switch gap \(gap) expected \(expected)") }
+      if abs(gap - expected) > pixel { failures.append("switch gap \(gap) expected \(expected)") }
     }
-    if let first = switches.first, abs(first.minY - child.bounds.maxY - 20) > 0.5 {
+    if let first = switches.first, abs(first.minY - child.bounds.maxY - 20) > pixel {
       failures.append("switch top \(first.minY) expected \(child.bounds.maxY + 20)")
     }
     let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
