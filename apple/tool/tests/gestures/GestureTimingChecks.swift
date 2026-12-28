@@ -75,10 +75,19 @@ import UIKit
         }
         let pair = ["grip", "handle"].map { follow($0, "image", "second", ends: [3]) }
         ExactGestureBridge.detach(view("grip"))
+        let handled = follow("handle", "image", "second")
+        let image = view("image")
+        let hint = view("second")
+        let placed = image.transform
+        ExactGestureBridge.detach(view("handle"))
+        // The box can keep the same translation after the handle lets go of its transform.
+        image.transform = placed
+        host.syncMotionApply([UInt32(image.tag), UInt32(hint.tag)])
         let samples: [String: Any] = [
+          "detached": [image.transform.tx, hint.alpha],
           "direct": follow("direct", "direct", "first"),
           "pair": pair,
-          "handle": follow("handle", "image", "second"),
+          "handle": handled,
           "swipe": swipe,
           "mounted": mounted, "competing": onMount || onEdit, "fade": fading,
           "card": immediate, "midpoint": midpoint, "stopped": photo.transform.tx,
