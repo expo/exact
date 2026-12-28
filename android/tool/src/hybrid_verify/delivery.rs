@@ -69,7 +69,8 @@ pub(crate) fn check(apk: &Apk<'_>, tools: &dyn HybridTools) -> Result<()> {
         ("DeliveryRefusals", &REFUSAL_METHODS),
     ];
     let classes = &classes[..1 + usize::from(refusals)];
-    check_host_library(LIB, classes, entry(LIB)?, tools)?;
+    let library = entry(LIB)?;
+    check_host_library(LIB, classes, library, tools)?;
 
     let (bootstrap, _) = DeliveryBootstrap::parse_for_launch(entry(BOOTSTRAP)?)
         .map_err(|error| format!("{BOOTSTRAP}: {error}"))?;
@@ -90,8 +91,13 @@ pub(crate) fn check(apk: &Apk<'_>, tools: &dyn HybridTools) -> Result<()> {
     reject_if!(embedded != packaged =>
         "{EMBEDDED} does not name the packaged plan files; rebuild the APK");
     let linked = &bootstrap.linked_capabilities;
-    reject_if!(linked.contains(ANDROID_COLLECTION.feature) != embedded.contains_key(ANDROID_COLLECTION.asset) =>
+    let collection = embedded.contains_key(ANDROID_COLLECTION.asset);
+    reject_if!(linked.contains(ANDROID_COLLECTION.feature) != collection =>
         "{BOOTSTRAP} does not match the packaged collection. Rebuild the APK.");
+    // The collection adds a required file to the library's host table without changing its JNI methods.
+    let feature = ANDROID_COLLECTION.feature.as_bytes();
+    reject_if!(library.windows(feature.len()).any(|bytes| bytes == feature) != collection =>
+        "{LIB} does not match the packaged collection. Rebuild the APK.");
     reject_if!(!linked.contains(ANDROID_HOST) || !feature_host().plan_files(&embedded).is_subset(linked) =>
         "{BOOTSTRAP} does not list the host features of the packaged plan; rebuild the APK");
     let id = apk_id(
