@@ -218,6 +218,16 @@ internal inline fun plainLineWidth(
     return ceil(advance(buffer, text.length))
 }
 
+/**
+ * OpenType features as `Paint.setFontFeatureSettings` takes them. Text with letter spacing has no optional
+ * ligatures (CSS Text 3 §7.2). Android turns them off by itself only above a spacing of 0.03 em.
+ */
+internal fun letterFeatures(tabularNums: Boolean, spaced: Boolean): String? = when {
+    spaced -> if (tabularNums) "'tnum', 'liga' 0, 'clig' 0" else "'liga' 0, 'clig' 0"
+    tabularNums -> "tnum"
+    else -> null
+}
+
 internal fun typefaceKey(fontFamily: Int, weight: Int, italic: Boolean): Long {
     return ((fontFamily.toLong() and 0xFFFFL) shl 16) or
         ((weight.toLong() and 0x7FFFL) shl 1) or
@@ -278,7 +288,7 @@ open class TextMeasurer(
         LabelPaint(TextPaint.ANTI_ALIAS_FLAG).also {
             it.textSize = size * density
             it.typeface = face
-            if (tabularNums) it.fontFeatureSettings = "tnum"
+            it.fontFeatureSettings = letterFeatures(tabularNums, spacing != 0f)
             if (spacing != 0f) it.letterSpacing = spacing
             if (TEXT_LANGUAGE) speak(it)
         }
