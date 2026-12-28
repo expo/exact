@@ -1135,6 +1135,8 @@ pub use viewport::*;
 pub mod button_metrics;
 #[path = "core_product.rs"]
 mod core_product;
+#[cfg(all(target_os = "ios", exact_button_subtitles, not(exact_core_product)))]
+pub use core_product::prepare_buttons;
 #[cfg(all(target_os = "ios", not(exact_no_system_spacing)))]
 #[doc(hidden)]
 pub mod display;

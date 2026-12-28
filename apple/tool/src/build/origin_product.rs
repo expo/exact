@@ -338,6 +338,11 @@ pub(super) fn command(
             "-access-disabled",
             "exact_access_disabled",
         ),
+        (
+            selected.button_subtitles,
+            "-subtitles",
+            "exact_button_subtitles",
+        ),
         (selected.root_settings, "-settings", "exact_root_settings"),
         (selected.localized, "-localized", "exact_localized"),
         (selected.text_language, "-language", "exact_text_language"),

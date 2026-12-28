@@ -781,6 +781,10 @@ pub(super) fn archive_command(
             account.is_some_and(|a| a.archive.system_spacing),
             "-spacing",
         ),
+        (
+            account.is_some_and(|a| a.archive.button_subtitles),
+            "-subtitles",
+        ),
         (account.is_some_and(|a| a.archive.list_pins), "-list-pins"),
         (
             account.is_some_and(|a| a.archive.list_selection),
@@ -843,6 +847,7 @@ pub(super) fn archive_command(
             (account.archive.scroll_clip, "exact_scroll_clip"),
             (account.archive.scroll_zoom, "exact_scroll_zoom"),
             (account.archive.inset_clip, "exact_inset_clip"),
+            (account.archive.button_subtitles, "exact_button_subtitles"),
             (account.archive.text_size_limit, "exact_text_size_limit"),
             (
                 account.archive.conditional_pan || development,

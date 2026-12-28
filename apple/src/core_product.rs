@@ -239,14 +239,6 @@ fn product(
         engine.set_delivery(bundle_delivery());
     }
     prepare_apple(&mut engine);
-    #[cfg(all(target_os = "ios", exact_button_subtitles))]
-    {
-        unsafe extern "C" {
-            fn exact_uikit_scales_small_subtitles() -> bool;
-        }
-        // Only the runtime's choice of text style crosses to the layout worker.
-        engine.set_small_subtitle_scaling(unsafe { exact_uikit_scales_small_subtitles() });
-    }
     #[cfg(all(exact_grouped_rows, target_os = "ios"))]
     if let Some(points) = card_floor {
         engine.set_grouped_card_floor(points)?;
@@ -518,10 +510,23 @@ fn set_bundle_version(
     delivery.build_number = read("CFBundleVersion");
 }
 
+/// Both the session and collection hosts install button metrics before the first layout.
+pub fn prepare_buttons(engine: &mut Interim) {
+    engine.set_native_button_sizing(true);
+    #[cfg(all(target_os = "ios", exact_button_subtitles))]
+    {
+        unsafe extern "C" {
+            fn exact_uikit_scales_small_subtitles() -> bool;
+        }
+        // Only the runtime's choice of text style crosses to the layout worker.
+        engine.set_small_subtitle_scaling(unsafe { exact_uikit_scales_small_subtitles() });
+    }
+}
+
 fn prepare_apple(engine: &mut Interim) {
     #[cfg(any(exact_wall_clock, all(test, unix)))]
     engine.set_wall_clock(wall_clock);
-    engine.set_native_button_sizing(true);
+    prepare_buttons(engine);
     #[cfg(all(target_os = "ios", not(exact_no_system_spacing)))]
     engine.set_display_scale(crate::display::scale());
     // A newly constructed window is not key yet. Seed before the first open, including
