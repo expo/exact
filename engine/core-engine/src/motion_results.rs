@@ -7,6 +7,7 @@ pub(super) struct Motion {
     ticket: u32,
     node: u32,
     generation: u32,
+    exit: Option<String>,
     /// The last later revision that changed the element.
     changed: u64,
 }
@@ -41,22 +42,64 @@ fn changes(revision: &Revision, node: u32) -> bool {
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
-    /// Remember the tickets that this revision, or a turn without one, hands to the host.
-    pub(super) fn await_motions(&mut self, tickets: Vec<(u32, u32)>) {
+    /// A removed card has no id in the new projection. Keep the names of exit
+    /// owners until the commands of the revision that removes them have resolved.
+    pub(super) fn remember_exits(&mut self, revision: &Revision) {
         let scene = self.view.scene.snapshot();
-        let motions = tickets.into_iter().map(|(ticket, node)| Motion {
-            ticket,
-            node,
-            generation: scene.item(node).map_or(0, |item| item.node.generation),
-            changed: 0,
+        let exits = |node| {
+            scene
+                .row::<exact_scene::KeyframeAnim>(node)
+                .is_some_and(|(row, _)| row.flags & exact_scene::motion::anim_flag::HAS_EXIT != 0)
+        };
+        self.window.motion_exits.retain(|_, node| exits(*node));
+        if revision.keyframe_anims.iter().any(|row| exits(row.node)) {
+            self.window.motion_exits = self
+                .command_targets()
+                .into_iter()
+                .filter(|(_, target)| target.unique && exits(target.node))
+                .map(|(name, target)| (name, target.node))
+                .collect();
+        }
+    }
+
+    /// Remember the tickets that this revision, or a turn without one, hands to the host.
+    pub(super) fn await_motions(&mut self, tickets: Vec<(u32, u32, String)>) {
+        let scene = self.view.scene.snapshot();
+        let motions = tickets.into_iter().map(|(ticket, node, id)| {
+            let item = scene.item(node);
+            Motion {
+                ticket,
+                node,
+                generation: item.map_or(0, |item| item.node.generation),
+                exit: (node != 0 && item.is_none()).then_some(id),
+                changed: 0,
+            }
         });
         self.window.motions.extend(motions);
     }
 
     /// Note which awaited elements a new revision changes or removes.
     pub(super) fn note_motions(&mut self, revision: &Revision) {
+        // An undo can mount the same card under a new node while its old layer exits.
+        if !revision.nodes.is_empty() && self.window.motions.iter().any(|m| m.exit.is_some()) {
+            let mounted = self.command_targets();
+            self.window.motions.retain(|m| {
+                if m.exit.as_ref().is_some_and(|id| mounted.contains_key(id)) {
+                    if let Some(session) = &mut self.session {
+                        session.forget_motion(m.ticket);
+                    }
+                    return false;
+                }
+                true
+            });
+        }
         let scene = self.view.scene.snapshot();
-        for motion in self.window.motions.iter_mut().filter(|m| m.node != 0) {
+        for motion in self
+            .window
+            .motions
+            .iter_mut()
+            .filter(|m| m.node != 0 && m.exit.is_none())
+        {
             let live = scene.item(motion.node).map(|item| item.node.generation);
             let gone = live != Some(motion.generation);
             if gone || changes(revision, motion.node) {

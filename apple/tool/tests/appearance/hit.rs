@@ -346,6 +346,7 @@ typealias PlatformLabel = UILabel
         dir.join("Scene.swift").display().to_string(),
         source("tool/tests/appearance/Gradient.swift"),
         source("transform/MotionTransaction.swift"),
+        source("motion/MotionResults.swift"),
         source("tool/tests/appearance/TransitionChoices.swift"),
         dir.join("Probe.swift").display().to_string(),
         stub_obj.display().to_string(),

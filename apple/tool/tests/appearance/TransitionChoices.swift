@@ -164,3 +164,73 @@ extension SessionView {
     sample(0.1, 0.75, "reset after restore")
   }
 }
+
+extension SessionView {
+  func checkMotionResult(_ done: @escaping () -> Void) {
+    let id: UInt32 = 89
+    let card = UIView(frame: CGRect(x: 0, y: 0, width: 50, height: 40))
+    views[id] = card
+    addSubview(card)
+    let presenter = TransformHost.ensure(on: self)
+    var row = ExactSceneTransform()
+    row.node = id
+    row.transitions = 6
+    row.scale = 1
+    row.scale_y = 1
+    row.translate_timing.curve = 5
+    row.translate_timing.stiffness = 200
+    row.translate_timing.damping = 20
+    row.translate_timing.mass = 1
+    func place(_ x: Float, _ seconds: Float) {
+      beginMotionResults(self)
+      row.tx = x
+      row.translate_timing.duration = seconds
+      row.opacity_timing.duration = seconds / 4
+      snapshot?.transform = row
+      card.layer.opacity = x == 0 ? 1 : 0.4
+      presenter.sync(id, on: self)
+      presenter.finish(in: self)
+    }
+    place(0, 0)
+    place(80, 0.5)
+    let results = MotionResults.of(self)
+    let key = "exact.transform.translation.x"
+    precondition(card.layer.animation(forKey: key) is CASpringAnimation)
+    var answers = 0
+    func record() -> Bool {
+      answers += 1
+      if answers == 4 {
+        retireTransform(id)
+        views.removeValue(forKey: id)
+        snapshot?.transform = nil
+        card.removeFromSuperview()
+        done()
+      }
+      return true
+    }
+    results.follow(id) { _, finished in
+      precondition(finished && card.layer.animation(forKey: key) == nil)
+      precondition(card.layer.transform.m41 == 80)
+      place(0, 0.5)
+      results.follow(id) { _, finished in
+        precondition(!finished)
+        return record()
+      }
+      place(80, 0)
+      results.follow(id) { _, finished in
+        precondition(finished)
+        return record()
+      }
+      // Discarding both tracks before display leaves the model at its destination.
+      place(0, 0.5)
+      precondition(card.layer.animation(forKey: key) != nil)
+      card.layer.removeAllAnimations()
+      results.follow(id) { _, finished in
+        precondition(finished && card.layer.transform.m41 == 0)
+        return record()
+      }
+      precondition(answers == 0)
+      return record()
+    }
+  }
+}

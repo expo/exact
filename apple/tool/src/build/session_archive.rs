@@ -21,6 +21,8 @@ pub(super) struct SessionArchive {
     pub send_keys: bool,
     pub file_drops: bool,
     pub gestures: bool,
+    pub motion_results: bool,
+    pub motion_transaction: bool,
     pub layout_pan: bool,
     pub ibex_carrier: bool,
     pub app_http: bool,
@@ -107,6 +109,8 @@ impl SessionArchive {
             send_keys: plan.has_send_keys(),
             file_drops: crate::selection::file_drops(plan),
             gestures: swift_hooks::needs_gesture_bridge(plan),
+            motion_results: exact_core_plan::uses_motion_results(plan),
+            motion_transaction: exact_core_plan::uses_motion_transaction(plan),
             ibex_carrier,
             app_http: false,
             app_upload: false,
@@ -229,6 +233,17 @@ impl SessionArchive {
         catalogue_flags(&mut flags, catalogue, false);
         let shortcuts = self.shortcuts && !flags.contains(&"exact_native");
         for (needed, suffix, flag) in [
+            (
+                self.motion_results,
+                "-motion-results",
+                "exact_motion_results",
+            ),
+            (
+                self.motion_transaction,
+                "-motion",
+                "exact_motion_transaction",
+            ),
+            (self.motion_transaction, "", "exact_apple_motion"),
             (self.file_drops, "-file-drops", "exact_mac_file_drops"),
             (
                 self.layout_pan || self.development,

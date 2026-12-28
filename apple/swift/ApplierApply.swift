@@ -68,6 +68,7 @@ extension SessionView {
       reports.applying = true
       defer { reports.applying = wasApplying }
     #endif
+    beginMotionResults(self)
     let endMotionUpdate = beginMotionUpdate(self, revision)
     defer { endMotionUpdate() }
     applyingRevision = true
@@ -1037,3 +1038,5 @@ private func withLanguages<T>(_ nodes: T, _: some SceneRevision) -> T { nodes }
   nil
 }
 @inline(__always) private func noteSnapStarts<T>(_: T, _: Snapshot, _: Revision) {}
+
+@inline(__always) private func beginMotionResults(_: some UIView) {}

@@ -100,6 +100,7 @@ extension SessionView {
   }
 
   private func applyRevisionBody(_ revision: Revision) throws {
+    beginMotionResults(self)
     let endMotionUpdate = beginMotionUpdate(self, revision)
     defer { endMotionUpdate() }
     let whole = revision.header.whole != 0
@@ -1138,6 +1139,7 @@ extension SessionView {
     if let textView = linkText?.textView ?? (view as? SceneTextView) {
       if linkText == nil {
         textView.backgroundTransition.configure(snapshot, node, still: skipsTransitions(self))
+        bindMotionFill(self, node.node, textView.backgroundTransition)
       }
       let ts: ExactSceneTextStyle? = snapshot.row(id, .textstyle)
       let clampInfo = snapshotTextStyleExtra(ts ?? .init())
@@ -1187,6 +1189,7 @@ extension SessionView {
       let previous = hadReusable ? box.paint : nil
       NativeGradient.configure(box, snapshot, id)
       box.backgroundTransition.configure(snapshot, node, still: skipsTransitions(self))
+      bindMotionFill(self, node.node, box.backgroundTransition)
       let paint: ExactScenePaint? = snapshot.row(id, .paint)
       box.headerFace = MacHeaderFace()
       configureBoxCommon(box, paint: paint)
@@ -1401,3 +1404,6 @@ private func applyBoxEdges(_: some NSView, _: UInt32) {}
   {}
 }
 @inline(__always) func skipsTransitions(_: some NSView) -> Bool { false }
+
+@inline(__always) private func beginMotionResults(_: some NSView) {}
+@inline(__always) private func bindMotionFill<T>(_: some NSView, _: UInt32, _: T) {}

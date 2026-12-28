@@ -96,6 +96,8 @@ pub(super) struct WindowState {
     /// The motions that the host has yet to answer for.
     #[cfg(exact_motion_results)]
     pub(super) motions: Vec<super::motion_results::Motion>,
+    #[cfg(exact_motion_results)]
+    pub(super) motion_exits: BTreeMap<String, u32>,
     /// Only the command that issued a ticket may answer it.
     #[cfg(all(
         not(exact_core_no_std),

@@ -504,7 +504,7 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
         #[cfg(exact_motion_transaction)]
         HostCommand::StillTransitions => unreachable!("the revision owns its transition policy"),
         #[cfg(exact_motion_results)]
-        HostCommand::AwaitMotion(..) => unreachable!("no Apple host admits `then=` of `motion`"),
+        HostCommand::AwaitMotion(ticket, node) => fixed(112..=113, ticket, &[node]),
         #[cfg(any(not(exact_core_product), exact_audio_reports))]
         HostCommand::SeekMedia(node, bits) => {
             fixed(80..=82, node, &[bits as u32, (bits >> 32) as u32])

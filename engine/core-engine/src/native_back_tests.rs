@@ -464,6 +464,7 @@ fn a_press_guard_is_complete_when_bars_are_built() {
         let nav = projection.nav.as_mut().unwrap();
         let deferred = nav
             .publish(
+                engine.session.as_ref().unwrap().core(),
                 &engine.session.as_ref().unwrap().reader(),
                 &engine.view.numbers,
                 sides,

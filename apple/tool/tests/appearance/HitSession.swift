@@ -90,11 +90,14 @@ final class SessionView: UIView {
         frame: frame, identity: identity, exactApp: nil, isPrimary: true, rooted: true)
       probe.fault = String(name)
       superview!.addSubview(probe)
-      probe.runHitChecks { failures in
-        reports[probe.fault] = failures
-        probe.removeFromSuperview()
-        DispatchQueue.main.async { next() }
+      func run() {
+        probe.runHitChecks { failures in
+          reports[probe.fault] = failures
+          probe.removeFromSuperview()
+          DispatchQueue.main.async { next() }
+        }
       }
+      if name == "baseline" { probe.checkMotionResult(run) } else { run() }
     }
     DispatchQueue.main.async { next() }
   }

@@ -632,6 +632,13 @@ extension Revision { var macTransformNodes: EmptyCollection<(UInt32, Bool)> { .i
     if selected.layout_transitions && selected.archive_plan.shared_labels {
         swift.push_str(include_str!("../../../apple/transform/SharedLabels.swift"));
     }
+    swift_sources!(swift; selected.archive_plan.motion_results => [
+        include_str!("../../../apple/motion/MotionResults.swift"),
+        include_str!("../swift/AnswerMotion.swift")
+    ]);
+    if selected.archive_plan.motion_results && selected.transitions {
+        swift.push_str(include_str!("../swift/MotionFill.swift"));
+    }
     if selected.archive_plan.motion_transaction && selected.transitions {
         header.push_str("bool exact_revision_still(const void *);\n");
         swift.push_str(include_str!(

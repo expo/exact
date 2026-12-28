@@ -216,7 +216,7 @@ pub(super) fn row_scope(core: &exact_core::CoreSession, slot: SlotId) -> Vec<Str
 pub(super) struct CommandTarget {
     pub(super) node: u32,
     pub(super) slot: SlotId,
-    unique: bool,
+    pub(super) unique: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -1455,8 +1455,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 StillTransitions => (!cfg!(exact_apple_motion)).then_some(StillTransitions),
                 #[cfg(exact_motion_results)]
                 AwaitMotion(ticket, id) => {
-                    let node = target(&id).filter(|t| t.unique).map_or(0, |t| t.node);
-                    motions.push((ticket, node));
+                    let node = match target(&id) {
+                        Some(t) if t.unique => t.node,
+                        Some(_) => 0,
+                        None => self
+                            .window
+                            .motion_exits
+                            .get(&id)
+                            .copied()
+                            .filter(|&n| self.view.scene.snapshot().item(n).is_none())
+                            .unwrap_or(0),
+                    };
+                    motions.push((ticket, node, id));
                     Some(AwaitMotion(ticket, node))
                 }
             };

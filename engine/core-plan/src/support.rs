@@ -97,8 +97,9 @@ pub(crate) const CAPTURE_ROWS: bool = HOST_TOOL || cfg!(exact_canvas_capture);
 pub(crate) const SHOW_ROWS: bool = HOST_TOOL || cfg!(exact_show_file);
 pub(crate) const PICKER_ROWS: bool = HOST_TOOL || cfg!(exact_show_picker);
 pub(crate) const MOTION_ROWS: bool = HOST_TOOL || cfg!(exact_motion_transaction);
-/// No native host answers `motion("id", then=action)` yet, so no host tool admits it.
-pub(crate) const MOTION_RESULTS: bool = cfg!(exact_motion_results);
+pub(crate) const fn motion_results(apple: bool) -> bool {
+    cfg!(exact_motion_results) || HOST_TOOL && apple
+}
 pub(crate) const WHEEL_ROWS: bool = cfg!(any(not(exact_core_product), exact_native));
 pub(crate) const FIELD_PAINT: bool = HOST_TOOL || cfg!(exact_field_decorations);
 pub(crate) const VERTICAL_INPUT: bool = HOST_TOOL || cfg!(exact_vertical_input);

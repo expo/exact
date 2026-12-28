@@ -394,7 +394,9 @@ fn build_at(
         own.config.share_preview = commands.share_preview;
         own.config.show_picker = commands.show_picker;
         own.config.motion_transaction = enabled(exact_core_plan::uses_motion_transaction);
-        own.config.reveal_results = commands.reveal_results || commands.selection_results;
+        own.config.motion_results = commands.motion_results;
+        own.config.reveal_results =
+            commands.reveal_results || commands.selection_results || commands.motion_results;
         own.config.text_ranges = commands.text_ranges;
         hooks.field = commands.field;
         own.config.range_frames = enabled(exact_core_plan::uses_range_frame);
@@ -1215,6 +1217,10 @@ fn build_at(
         );
         if let Some(target) = app_target {
             share_target::link(&target.json, &identifier, &mut registry, &mut sources);
+        }
+        if own.config.motion_results && hooks.gestures {
+            header += "bool exact_gesture_style_active(void *, uint64_t, uint32_t);\n";
+            sources.swift(true, "motion/GestureResults");
         }
         if own.config.motion_transaction
             && (hooks.transform || hooks.gestures || hooks.vector_motion)

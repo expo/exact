@@ -128,7 +128,9 @@ extension CAAnimation {
     self.owner = nil
   }
 
-  func painted(_ target: CALayer, reduced: Bool, still: Bool = false) {
+  func painted(
+    _ target: CALayer, reduced: Bool, still: Bool = false, observe: (CAAnimation) -> Void = { _ in }
+  ) {
     let shape = target as? CAShapeLayer
     let end = shape == nil ? target.backgroundColor : shape?.fillColor
     defer {
@@ -170,6 +172,7 @@ extension CAAnimation {
     if let transfer { previous?.beginTime = now - transfer.elapsed }
     let animation = timing.animation(path, from: from, to: to, now: now, replacing: previous)
     if timing.duration == 0 { animation.beginTime = now }
+    observe(animation)
     target.add(animation, forKey: Self.key)
   }
 }

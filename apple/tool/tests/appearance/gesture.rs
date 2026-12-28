@@ -32,6 +32,7 @@ final class GestureShadow: CALayer {
     init() {
         // Gesture preference
     func tickReorder(_ time: Double) -> Bool { false }
+    func gestureEnded(_: GestureInput, _: UInt64?) {}
     // Gesture display
     // Gesture transaction
     // Reorder overlay

@@ -67,7 +67,7 @@ final class MotionHost: NSObject {
     case background
   }
 
-  private weak var session: SessionView?
+  private(set) weak var session: SessionView?
   var pressStates: [UInt32: PressState] = [:]
   let timelines = ScrollTimelines()
   private var animStates: [UInt32: AnimState] = [:]
@@ -366,11 +366,13 @@ final class MotionHost: NSObject {
       background: restingBackgroundPair(for: id, on: session))
 
     CATransaction.begin()
+    let finishExit = exitMotionResult(session, id)
     CATransaction.setCompletionBlock { [weak self, weak ghost] in
       finishMotionOnMain {
         self?.activeGhosts.removeValue(forKey: ghostId)
         ghost?.removeAllAnimations()
         ghost?.removeFromSuperlayer()
+        finishExit()
       }
     }
     var initialExitPose = MotionPose()
@@ -1289,3 +1291,5 @@ extension SessionView {
     MotionHost.attached(to: self)?.refreshAppearance(on: self)
   }
 }
+
+@inline(__always) private func exitMotionResult(_: some UIView, _: UInt32) -> () -> Void { {} }

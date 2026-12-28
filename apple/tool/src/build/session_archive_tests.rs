@@ -193,6 +193,8 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             markdown_runs: mask & 512 != 0,
             file_drops: mask & 8 != 0,
             gestures: mask & 1 != 0,
+            motion_results: mask & 2 != 0,
+            motion_transaction: mask & 4 != 0,
             ibex_carrier: mask & 2 != 0,
             select_control: mask & 4 != 0,
             live_options: false,
@@ -252,6 +254,18 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             .iter()
             .find(|arg| arg.starts_with("build.rustflags="))
             .unwrap();
+        assert_eq!(
+            flags.contains("exact_motion_results"),
+            selected.motion_results
+        );
+        assert_eq!(
+            flags.contains("exact_motion_transaction"),
+            selected.motion_transaction
+        );
+        assert_eq!(
+            flags.contains("exact_apple_motion"),
+            selected.motion_transaction
+        );
         assert_eq!(flags.contains("exact_mac_file_drops"), selected.file_drops);
         assert_eq!(flags.contains("exact_app_http"), selected.app_http);
         assert_eq!(flags.contains("exact_app_upload"), selected.app_upload);
@@ -430,6 +444,7 @@ fn resident_rust_flags_match_the_uikit_host() {
             let flags = recipe.rust_flags(development, None);
             assert_eq!(flags.contains("exact_shared_labels"), !kind.draws());
             assert!(flags.contains("exact_layout_pan"));
+            assert_eq!(flags.contains("exact_motion_results"), !kind.draws());
             assert!(flags.contains("exact_motion_transaction"));
             assert!(flags.contains("exact_apple_motion"));
             assert_eq!(flags.contains("exact_mac_file_drops"), !kind.draws());

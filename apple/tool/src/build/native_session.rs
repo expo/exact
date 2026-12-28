@@ -513,6 +513,7 @@ impl Host {
             ..commands
         };
         let answers = commands.reveal_results
+            || commands.motion_results
             || commands.selection_results
             || commands.text_ranges
             || commands.share_results;

@@ -565,6 +565,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             self.resolve_host_commands();
             if let Some(rev) = next {
+                #[cfg(exact_motion_results)]
+                self.remember_exits(rev);
                 let h = rev.header;
                 let ack = exact_scene::Acknowledgement::new(h.session, h.revision, h.generation);
                 let cmds = core::mem::take(&mut self.window.resolved_host_commands);

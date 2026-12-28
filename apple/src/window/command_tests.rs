@@ -5,6 +5,8 @@ fn fixed_width_commands_keep_each_argument_with_its_command() {
     use exact_core_engine::TicketTarget;
     let [x, y] = [23.5, -0.25].map(f32::to_bits);
     let commands = [
+        #[cfg(exact_motion_results)]
+        HostCommand::AwaitMotion(17, 24),
         HostCommand::Focus(9),
         HostCommand::ShowPicker {
             id: 23,
@@ -38,6 +40,10 @@ fn fixed_width_commands_keep_each_argument_with_its_command() {
     ];
     let wire: Vec<_> = commands.into_iter().flat_map(host_command_wire).collect();
     let expected = [
+        #[cfg(exact_motion_results)]
+        (112, 17),
+        #[cfg(exact_motion_results)]
+        (113, 24),
         (2, 9),
         (107, 23),
         (108, 12),
@@ -123,11 +129,10 @@ fn kinds_in_source() -> Vec<u32> {
     ] {
         for arm in source.split(arm).skip(1) {
             let kinds = kinds(arm);
-            // Two arms pass on the words of others. No Apple build admits `then=` of `motion`,
-            // and a revision says itself that it skips its transitions.
-            let passes = arm.contains("share::encode") || arm.starts_with("Host(");
-            let passes = passes || arm.starts_with("AwaitMotion(");
-            let passes = passes || arm.starts_with("StillTransitions");
+            // Forwarded commands and revision policy have no wire tags of their own.
+            let passes = arm.contains("share::encode")
+                || arm.starts_with("Host(")
+                || arm.starts_with("StillTransitions");
             assert_ne!(passes, !kinds.is_empty(), "no kind was read in {arm}");
             found.extend(kinds);
         }

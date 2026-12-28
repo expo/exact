@@ -12,7 +12,8 @@ import AppKit
 
   static func play(
     _ layer: CALayer, from old: ExactSceneTransform, to row: ExactSceneTransform,
-    _ now: CFTimeInterval, resizes: Bool, still: Bool = false
+    _ now: CFTimeInterval, resizes: Bool, still: Bool = false,
+    observe: (CAAnimation) -> Void = { _ in }
   ) {
     let running = layer.animation(forKey: key)
     var clocks: [String: CABasicAnimation] = [:]
@@ -62,6 +63,7 @@ import AppKit
     for (name, clock) in clocks { track.setValue(clock, forKey: name) }
     let part = CGPoint(x: CGFloat(row.tx_pct) * 0.01, y: CGFloat(row.ty_pct) * 0.01)
     track.setValue(NSValue(point: part), forKey: share)
+    observe(track)
     install(track, on: layer)
   }
 

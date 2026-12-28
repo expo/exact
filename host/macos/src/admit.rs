@@ -521,6 +521,12 @@ pub(super) fn plan_refusals(
             "setSelectionRange with then= needs an `input` or a `textarea` in the app",
         ));
     }
+    if is_origin && exact_core_plan::uses_motion_results(plan) {
+        out.push(keyed(
+            "command.motion.then",
+            "Use a standalone Mac app for `motion(…, then=…)` or run the action directly.",
+        ));
+    }
     if is_origin && !plan.reveal_actions().is_empty() {
         out.push(keyed(
             "command.scrollIntoView.then",

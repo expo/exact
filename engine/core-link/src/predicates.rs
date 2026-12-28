@@ -352,7 +352,8 @@ pub fn plan_uses_host_commands(p: &Plan) -> bool {
         matches!(
             name,
             "setScheme" | "setSelectionRange" | "removeAllRanges" | "flashScrollIndicators"
-        ) || field_command(name, argc)
+        ) || name.starts_with(exact_plan::MOTION_THEN)
+            || field_command(name, argc)
             || window_command(name, argc)
     });
     drained || p.uses_text_ranges()

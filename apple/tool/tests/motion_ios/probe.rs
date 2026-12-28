@@ -789,9 +789,12 @@ func runProbe() {{
   snap.effects.removeValue(forKey: heroId)
 
   // --- 4. Core Animation & Rust sampler parity ---
+  beginMotionResults(session)
   host.reduceMotionOverride = true
   snap.keyframeWires[heroId] = Array(hugeIterWire.utf8)
   session.syncMotionApply([heroId])
+  let results = MotionResults.of(session)
+  check(results.groups[heroId] == nil, "reduced keyframes must not hold completion")
   check(abs(hero.alpha - 0.25) < 0.01, "1e20 alternating iterations under Reduce Motion must land at 0.25, got \(hero.alpha)")
 
   snap.keyframeWires[heroId] = Array(fracIterWire.utf8)
@@ -845,8 +848,10 @@ func runProbe() {{
 
   check(abs(hero.layer.transform.m12 - 2.0) < 0.01, "paused translation preserves authored rotation and scale")
   snap.transforms.removeValue(forKey: heroId)
+  beginMotionResults(session)
   snap.keyframeWires[heroId] = Array(spinWire.utf8)
   session.syncMotionApply([heroId])
+  check(results.groups[heroId] == nil, "an endless animation must not hold completion")
   let scAnim = hero.layer.animation(forKey: "exact.keyframe.0.transform.scale") as? CAKeyframeAnimation
   check(scAnim != nil && scAnim!.repeatCount == .infinity && scAnim!.autoreverses, "infinite autoreversing scale attached")
 
@@ -991,10 +996,22 @@ func runProbe() {{
   session.retireMotion(imgId)
   let imgGhost = session.layer.sublayers?.last
   check(imgGhost != nil && imgGhost !== imgView.layer, "image exit spawns ghost")
+  check(results.groups[imgId] != nil, "the image must own its exit")
+  var exits = 0
+  results.follow(imgId) {{ _, finished in
+    check(finished && imgGhost?.superlayer == nil, "the image advanced before its exit ended")
+    exits += 1
+    return true
+  }}
+  check(exits == 0, "exit reentered paint")
   let imgCG = imgGhost!.contents as! CGImage?
   check(imgCG != nil, "image exit ghost must capture non-nil CGImage")
   let px = centerPixelRGBA(imgCG!)
   check(px.0 > 200 && px.1 < 30 && px.2 < 30 && px.3 > 200, "image exit ghost must capture non-blank red pixels, got \(px)")
+  CATransaction.flush()
+  let deadline = Date().addingTimeInterval(5)
+  while exits == 0 && Date() < deadline {{ RunLoop.main.run(mode: .default, before: deadline) }}
+  check(exits == 1, "the exit must finish once")
   imgView.removeFromSuperview()
   session.views.removeValue(forKey: imgId)
   host.resetRecycled(0, session, on: session)
@@ -1243,6 +1260,7 @@ MainActor.assumeIsolated {{ runProbe() }}
             bin.to_str().unwrap(),
             main_swift.to_str().unwrap(),
             wire_swift.to_str().unwrap(),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../motion/MotionResults.swift"),
             repo_root()
                 .join("apple/accent/SystemBackground.swift")
                 .to_str()
