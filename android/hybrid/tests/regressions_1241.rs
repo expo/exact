@@ -535,7 +535,7 @@ component App
     let node_kt =
         std::fs::read_to_string(root.join("app/src/main/java/exact/android/SceneMetadata.kt"))
             .unwrap();
-    let host_kt = ["ExactFieldHost.kt", "FieldTraits.kt"]
+    let host_kt = ["ExactFieldHost.kt", "FieldStyle.kt", "FieldTraits.kt"]
         .map(|file| {
             std::fs::read_to_string(root.join("app/src/main/java/exact/android").join(file))
                 .unwrap()
