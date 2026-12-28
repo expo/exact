@@ -16,6 +16,7 @@ private func stopGradientEnds(_: some Sequence<CALayer>) {}
   false
 }
 
+@inline(__always) private func stopLabel<T>(_: T) {}
 @inline(__always) private func skipsTransitions(_: some UIView) -> Bool { false }
 
 /// A row that trades places in one revision, and where its list showed the wrapper before.
@@ -287,6 +288,7 @@ extension SessionView {
   }
 
   func resetRecycledTransformView(_ id: UInt32, _ view: UIView) {
+    stopLabel(view.layer)
     TransformHost.attached(to: self)?.resetRecycled(id, view)
   }
 

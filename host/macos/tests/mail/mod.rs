@@ -1424,6 +1424,17 @@ fn pan_clauses() {
 }
 
 #[test]
+#[ignore = "samples a keyed word moving in an AppKit list"]
+fn kana_move() {
+    exercise_list_fixture(
+        true,
+        "Kana",
+        include_str!("../../../../apple/tool/tests/list/row_recycle/kana.contract"),
+        include_str!("KanaWindow.swift"),
+    );
+}
+
+#[test]
 #[ignore = "posts mouse drags to competing pan clauses with a worker"]
 fn pan_clauses_on_appkit() {
     exercise_pans(true);
@@ -1471,14 +1482,38 @@ fn scroll_drag_toolbar() {
 }
 
 #[test]
-#[ignore = "samples a keyed word moving in an AppKit list"]
-fn kana_move() {
-    exercise_list_fixture(
-        true,
-        "Kana",
-        include_str!("../../../../apple/tool/tests/list/row_recycle/kana.contract"),
-        include_str!("KanaWindow.swift"),
-    );
+#[ignore = "moves a search label in an AppKit window"]
+fn shared_label_on_appkit() {
+    for rtl in [false, true] {
+        let source = include_str!("../../../../contract/corpus/shared-elements.contract")
+            .replace(
+                "  view:",
+                "  action restore:\n    motion(transition=\"none\")\n    open = true\n  view:",
+            )
+            .replace(
+                "      if open:\n        box",
+                "      button \"Restore\" press=restore testId=\"restore\"\n      if open:\n        box",
+            )
+            .replace(
+                "text \"Find\" sharedElement=\"label\" class=Photo testId=\"leading\"",
+                "text \"Find\" font-size=28 sharedElement=\"label\" class=Photo testId=\"leading\"",
+            )
+            .replace(
+                "column testId",
+                if rtl {
+                    "column direction=\"rtl\" testId"
+                } else {
+                    "column testId"
+                },
+            );
+        let fixture = include_str!("LabelsWindow.swift");
+        exercise_list_fixture(
+            false,
+            "Labels",
+            &source,
+            &format!("private let rtl = {rtl}\n{fixture}"),
+        );
+    }
 }
 
 #[test]

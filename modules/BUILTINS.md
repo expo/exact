@@ -20,6 +20,7 @@ nothing.
 | [`exactFrames`](#count-late-screen-updates) | No | No | Yes (0 before Android 12) | No | No | No |
 | `openURL` | Yes | Yes | Standalone only | Yes | No | Yes |
 | `share` | Yes | Yes | Standalone only | Yes | No | No |
+| [`showFile`](#show-a-file) | With an app module | No | Standalone only | No | No | No |
 | `copyText` | Yes | Not with a canvas drawn in Rust | Yes | Not with a `collection` | [Not with every window](#copy-text) | Yes |
 | [`copyImage`](#copy-a-picture) | No | Not with a `collection` or a canvas drawn in Rust | No | Not with a `collection` | No | No |
 | `openWindow` | Yes | Yes | Yes | Yes | Yes | No |
@@ -141,10 +142,10 @@ account. Changes to those settings take effect on the next mount.
 | `devicePixelRatio` | `number?` | Web | `none` |
 | `displayMode` | `string` | Web, macOS, Linux and Windows (`"fullscreen"` or `"browser"`) | `"standalone"` on iOS, `"browser"` on Android |
 | `fullscreen` | `bool` | Web, macOS, Linux, Windows | `false` |
-| `pointer` | `string` | Web | `"fine"` |
-| `hover` | `string` | Web | `"hover"` |
-| `anyPointer` | `string[]` | Web | `["coarse"]` on iOS and Android, `["fine"]` elsewhere |
-| `anyHover` | `string` | Web | `"none"` on iOS and Android, `"hover"` elsewhere |
+| `pointer` | `string` | Web, Android, Linux | `"coarse"` on iOS, `"fine"` elsewhere |
+| `hover` | `string` | Web, Android, Linux | `"none"` on iOS, `"hover"` elsewhere |
+| `anyPointer` | `string[]` | Web, Android, Linux | `["coarse"]` on iOS, `["fine"]` elsewhere |
+| `anyHover` | `string` | Web, Android, Linux | `"none"` on iOS, `"hover"` elsewhere |
 | `visualViewport` | `width`, `height`, `offsetLeft`, `offsetTop` and `scale`, each a `number` | Web | The size of the window, offsets of 0 and a scale of 1 |
 | `orientationType` | `string` | Web, Android | None. `exact check` refuses it |
 | `orientationAngle` | `number` | Web, Android | None. `exact check` refuses it |
@@ -180,10 +181,11 @@ makes the page shorter instead.
 then `"fine"`, for each kind of pointer that is present, and `anyHover` is
 `"hover"` when any of them can hover. A laptop with a touch screen gives
 `"fine"` and `["coarse", "fine"]`, so a control that must suit a finger tests
-`viewport.anyPointer.includes("coarse")`. The web follows
+`viewport.anyPointer.includes("coarse")`. On a phone or tablet with a mouse the
+finger stays the main input. The web follows
 [`any-pointer` and `any-hover`](https://developer.mozilla.org/en-US/docs/Web/CSS/@media/any-pointer)
-as devices come and go. Native hosts do not report an attached mouse or touch
-screen.
+as devices come and go, and so do Android and the GTK windows of Linux. Other
+native hosts do not report an attached mouse or touch screen.
 
 `visualViewport` is the part of the page that the person sees while they zoom
 with two fingers, in the page's CSS pixels, as in the web's
@@ -673,6 +675,44 @@ component App:
       button "Open" press=open
       button "Share" press=send
 ```
+
+## Show a file
+
+`showFile("app:/data/plan.pdf", title="Plan.pdf")` shows a file that the app holds, in
+the viewer of the platform. The viewer gets a copy, so the app's file stays as it is.
+`title=` is optional: without it, the viewer shows the name of the file. The app hears
+nothing when the viewer closes.
+
+```contract
+component App:
+  action open:
+    showFile("app:/data/plan.pdf", title="Plan.pdf")
+  view:
+    button "Open the plan" press=open
+```
+
+On Android, the file opens in the app that the person has for its type. If there is none,
+Android says so and your app stays open. Add a grant to `app.json` for the folder of the file:
+
+```json
+{
+  "app": { "id": "com.example.plans", "name": "Plans" },
+  "grants": ["fs.read app:/data"]
+}
+```
+
+`exact check android` refuses a path in the source that no grant covers, and one with `%`, `\` or
+an empty, `.` or `..` part. At run time, Exact also refuses such a computed path, a missing file,
+a symbolic link, a file that is still being written and a file over 16 MiB. Nothing opens then,
+and the log says why.
+`showFile` needs a standalone app, as `openURL` does. A copy stays in the app's private cache
+for at least a day, because Android does not report when the other app is done with it.
+
+On the web, [your `app.ts` answers with the file](../web/DATA.md#show-a-file). A PDF, a plain
+text, a picture, audio or video opens in a new tab. Other types are saved as a download.
+
+`exact check` refuses `showFile` on iOS, macOS, Linux and Windows. On iOS and macOS, a module of
+your app can [open Quick Look](../docs/site/pages/platforms/macos.md#preview-a-document).
 
 ## Copy text
 

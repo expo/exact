@@ -382,10 +382,24 @@ fn a_check_says_where_a_shared_element_does_not_move() {
         };
         assert_eq!(found, expected, "{host}: {:?}", out.findings);
         if host != "android" {
+            let label = source.replace(
+                "box shared",
+                r#"text "Find" -exact-layout-transition="300ms ease" shared"#,
+            );
+            let checked = run_app(&format!("exact check {host}"), &label);
+            assert_eq!(checked.exit_code, 0);
+            assert!(checked.findings.is_empty(), "{:?}", checked.findings);
+            for timing in ["none", "0s"] {
+                let still = label.replace("300ms ease", timing);
+                let out = run_app(&format!("exact check {host}"), &still);
+                assert_eq!(out.exit_code, 0);
+                assert_eq!(out.findings.len(), 1, "{host} {timing}: {:?}", out.findings);
+                assert_eq!(out.findings[0].id, "check.warning");
+            }
             for (element, instead) in [
                 (
                     "text \"Find\"",
-                    "keep it mounted in one row with `-exact-layout-transition`",
+                    "give both texts the same name and an `-exact-layout-transition`",
                 ),
                 (
                     "image \"https://example.com/p.png\" aria-label=\"Photo\" width=100",
@@ -970,10 +984,8 @@ fn an_apple_host_names_the_property_it_cannot_transition() {
 }
 
 #[test]
-fn an_ios_menu_points_at_the_image_name_it_does_not_read() {
-    let check = |image: &str, row: &str| {
-        let source = format!(
-            r#"component App:
+fn an_ios_menu_reads_the_image_alternative() {
+    let source = r#"component App:
   state n = 0
   action add:
     n = n + 1
@@ -981,44 +993,73 @@ fn an_ios_menu_points_at_the_image_name_it_does_not_read() {
     column:
       button "Open" popovertarget="more"
       column id="more" popover="auto" role="menu":
-        button popovertarget="more" popovertargetaction="hide" press=add {row}:
-          image "symbol:add" {image}
-          text "Add"
-      button press=add:
-        image "symbol:add" alt="Outside the menu"
-      text `${{n}}`
-"#
-        );
-        let (out, _) = run("exact check ios", &[("app.contract", source.as_bytes())]);
-        assert_eq!(out.exit_code, 0, "{image}: {:?}", out.findings);
-        let named = out
-            .findings
-            .iter()
-            .filter(|f| {
-                f.message
-                    .contains("does not read the `alt` or `aria-label`")
-            })
-            .map(|f| {
-                let range = f.range.as_ref().unwrap();
-                source[range.start..range.end].to_owned()
-            });
-        named.collect::<Vec<_>>()
-    };
-    for decorative in [
-        "",
-        r#"alt="""#,
-        "aria-hidden=true",
-        r#"alt="Plus" aria-hidden=true"#,
-    ] {
-        assert_eq!(check(decorative, ""), [""; 0], "{decorative}");
+        button popovertarget="more" popovertargetaction="hide" press=add:
+          image "symbol:sf/folder" alt="Folder"
+          text "Archive"
+          text "Personal"
+      text `${n}`
+"#;
+    let files: Files = &[("app.contract", source.as_bytes())];
+    for host in ["ios", "macos"] {
+        let (out, _) = run(&format!("exact check {host}"), files);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+        assert!(out.findings.is_empty(), "{host}: {:?}", out.findings);
     }
-    for attribute in ["alt", "aria-label"] {
-        let name = format!("{attribute}=\"Plus\"");
-        assert_eq!(check(&name, ""), [attribute]);
-        assert_eq!(
-            check(&name, r#"aria-label="Add a plus""#),
-            [""; 0],
-            "{name}"
+    for host in ["linux", "windows"] {
+        let (out, _) = run(&format!("exact check {host}"), files);
+        assert!(
+            out.findings
+                .iter()
+                .any(|f| f.message.contains("symbol:sf/folder")
+                    && f.message.contains("portable symbol")),
+            "{host}: {:?}",
+            out.findings
+        );
+    }
+}
+
+#[test]
+fn the_web_and_android_show_a_file_and_the_other_hosts_name_the_command() {
+    let source = r#"component App:
+  action show:
+    showFile(PATH)
+  view:
+    button "Show" press=show
+"#;
+    let check = |host: &str, path: &str, grants: &str| {
+        let app = r#"{"app":{"id":"org.example.plan","name":"Plan"},"modules":["app-sources"],"grants":[GRANTS]}"#;
+        let app = app.replace("GRANTS", grants);
+        let source = source.replace("PATH", path);
+        // This form of the app's web module needs no TypeScript tools.
+        let module = "export const implementation = () => ({shareFiles: paths => paths.map(path => new File([], path))});";
+        let files: Files = &[
+            ("app.contract", source.as_bytes()),
+            ("app.json", app.as_bytes()),
+            ("modules/web/index.mjs", module.as_bytes()),
+        ];
+        run(&format!("exact check {host}"), files).0
+    };
+    let granted = r#""fs.read app:/data""#;
+    let plan = r#""app:/data/plan.pdf", title="Plan.pdf""#;
+    for host in ["android", "web"] {
+        let out = check(host, plan, granted);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+    }
+    let key = "command.showFile";
+    let out = check("android", r#""app:/cache/plan.pdf""#, granted);
+    assert_eq!(finding_sites(&out, key), [("app.contract", 3)]);
+    for (host, says) in [
+        ("ios", "can open the file in Quick Look"),
+        ("macos", "can open the file in Quick Look"),
+        ("linux", "show a `link` to the web address"),
+        ("windows", "show a `link` to the web address"),
+    ] {
+        let out = check(host, plan, granted);
+        let said = format!("{:?}", out.findings);
+        assert_ne!(out.exit_code, 0, "{host}");
+        assert!(
+            said.contains("showFile") && said.contains(says),
+            "{host}: {said}"
         );
     }
 }

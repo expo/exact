@@ -29,6 +29,14 @@ pub(crate) struct AppleOnly {
 
 pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
     AppleOnly {
+        hosts: (&["macos"], "a macOS"),
+        used: |plan| plan.nodes.iter().any(|node| {
+            exact_core_plan::literal_text(plan, &node, PropId::TransferEffect) == Some("copyMove")
+        }),
+        site: |sites| sites.reorder_copy,
+        message: "cannot copy a row with `effectAllowed=\"copyMove\"`. To move rows only, remove `dataTransfer` from the `reorderFor` grip",
+    },
+    AppleOnly {
         hosts: IOS,
         used: exact_core_plan::multiple_dates,
         site: |sites| sites.multiple_dates,
@@ -337,6 +345,9 @@ pub(crate) fn call_refusal(package: &str, operation: &str, target: &str) -> Opti
     if package != CLIPBOARD {
         return None;
     }
+    if operation == local::clipboard::WRITE_ITEMS && !matches!(target, "ios" | "macos") {
+        return Some(local::clipboard_items_refusal(target));
+    }
     let paste = match target {
         "windows" => "let a person paste into a text field",
         "android" | "web" => "always show the button that pastes, and call `readText` from it",
@@ -509,6 +520,16 @@ pub(crate) fn image_fade_refusal(target: &str, span: Span) -> Option<CompileErro
         span,
         message: format!("`{target}` does not show a stand-in for an `image` or fade its picture in yet. Remove `placeholder` and `fadeDuration` from this entry, and put a smaller `image` under this one.{fade} The web and Android do both, and Linux shows the stand-in."),
     }.into())
+}
+
+pub(crate) fn placement_refusal(target: &str, span: Span) -> Option<CompileError> {
+    (!matches!(target, "ios" | "web")).then(|| {
+        name_error(
+            "route-sheet-target",
+            format!("Omit `-exact-sheet-placement` on {target} to use the platform placement."),
+            span,
+        )
+    })
 }
 
 pub(crate) fn form_width_refusal(target: &str, span: Span) -> Option<CompileError> {

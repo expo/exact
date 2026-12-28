@@ -265,8 +265,8 @@ impl Selected {
         self.config.accessibility_actions = exact_core_plan::accessibility_actions(plan);
         self.config.uikit.access_focus = selection::accessibility_focus(plan);
         self.config.uikit.access_disabled = selection::access_disabled(plan);
-        self.config.uikit.show_picker = super::sharing::uses_show_picker(plan);
-        reject_if!(standalone && self.own == Some(Own::Seed) && self.config.uikit.show_picker =>
+        self.config.show_picker = super::sharing::uses_show_picker(plan);
+        reject_if!(standalone && self.own == Some(Own::Seed) && self.config.show_picker =>
             "showPicker requires a per-app UIKit archive. Build with core instead of core-seed.".into());
         self.config.uikit.shared_elements = exact_core_plan::shared_elements(plan);
         let per_app = standalone && !matches!(self.own, Some(Own::Seed | Own::DynamicCore));
@@ -276,7 +276,10 @@ impl Selected {
         self.config.playback =
             crate::admit::playback(plan, manifest, per_app).map_err(|(_, message)| message)?;
         self.config.clipboard_writer = super::clipboard::select(plan, manifest, standalone)?;
-        self.config.clipboard_html = super::native_views::local::writes_clipboard_html(plan);
+        use exact_module_schema::local::{clipboard, sanitizes_clipboard};
+        self.config.clipboard_html = [clipboard::WRITE_HTML, clipboard::WRITE_PNG]
+            .into_iter()
+            .any(|call| sanitizes_clipboard(plan, call));
         let tasks = manifest["background_tasks"].as_array();
         self.background_tasks = tasks.is_some_and(|entries| !entries.is_empty());
         self.module_tasks =
@@ -330,7 +333,7 @@ impl Selected {
             && !self.config.inline_atoms
             && !hatches
             && !(standalone && self.config.clipboard_writer)
-            && !(per_app && self.config.uikit.show_picker)
+            && !(per_app && self.config.show_picker)
             && !(standalone && self.config.geometry_observers)
             && !(standalone && (self.config.list_selection || self.config.list_pins))
             && !screen
@@ -379,6 +382,8 @@ impl Selected {
             resident || self.is_dynamic_core() || selection::text_popover(plan);
         self.config.popover_anchor =
             resident || self.is_dynamic_core() || selection::popover_anchor(plan);
+        self.config.shared_labels =
+            resident || self.is_dynamic_core() || selection::shared_labels(plan);
         self.config.scroll_clip =
             resident || self.is_dynamic_core() || exact_core_plan::scroll_clip_margin(plan);
         self.config.box_edges = resident || self.is_dynamic_core() || selection::box_edges(plan);

@@ -207,11 +207,14 @@ struct Probe {
     precondition(button.isEnabled && button.currentTitle == "Portrait")
     precondition(button.contentHorizontalAlignment == .leading)
     precondition(button.configuration?.baseForegroundColor == nil)
+    precondition(!button.titleLabel!.adjustsFontSizeToFitWidth, "an ordinary choice shrank")
     button.traitOverrides.preferredContentSizeCategory = .accessibilityExtraLarge
+    button.updateTraitsIfNeeded()
     button.bounds.size.width = 65
     sync()
     let expected = UIFont.preferredFont(forTextStyle: .body, compatibleWith: button.traitCollection)
     precondition(button.titleLabel!.font.pointSize == expected.pointSize)
+    precondition(button.titleLabel!.adjustsFontSizeToFitWidth, "a large choice was cut")
     scene.size = 42
     sync()
     precondition(button.titleLabel!.font.pointSize == 42)
