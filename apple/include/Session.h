@@ -165,11 +165,12 @@ typedef struct {
 } ExactScrollTerms;
 typedef struct { float x, y, width, height; } ExactSegmentRect;
 typedef struct {
+    uint8_t phase;
     ExactSafeAreaInsets adjusted;
     ExactSegmentRect frame, content;
 } ExactScrollMeasurement;
 // Start cursor at zero. Bits 0, 1 and 2 request adjustment, frame and content.
-// Bits 3 and 4 select frame x and y. Bits 5 and 6 select content x and y.
+// Bits 3 and 4 select frame x and y. Bits 5 and 6 select content x and y. Bit 7 selects phase.
 // Return 0 at the end, 1 before measurement or 2 with the last accepted sample in prior.
 int32_t exact_session_next_scroll_sample(void *, size_t *cursor, ExactContentOwnerId *, uint8_t *fields, ExactScrollMeasurement *prior);
 // Pass a null report on detachment.
@@ -265,7 +266,7 @@ int32_t exact_session_resize_native(void *, const ExactViewportSample *, float, 
 int32_t exact_session_resize_placed_chain(void *, const ExactViewportSample *, float, const ExactNativeBand *, size_t);
 size_t exact_session_column_rects(void *, ExactColumnRect *, size_t);
 typedef struct {
-    bool routed, controller, regions, padding, scroll_credit, dynamic_padding, reserved, keyboard;
+    bool routed, controller, regions, padding, scroll_credit, dynamic_padding, reserved, keyboard, below_bar;
 } ExactInsetReaders;
 ExactInsetReaders exact_session_inset_readers(void *);
 void exact_session_sheet_preferences(void *, void *, void (*)(void *, uint32_t, bool, double), void (*)(void *, uint32_t, bool, const bool *, const bool *, size_t));

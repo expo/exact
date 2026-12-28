@@ -35,6 +35,7 @@ MEMORY = {
                              "Increased Memory Limit"),
 }
 MAIL_CLIENT = "com.apple.developer.mail-client"
+PRIVATE_CLOUD = "com.apple.developer.private-cloud-compute"
 HEALTH = "com.apple.developer.healthkit"
 HEALTH_BACKGROUND = HEALTH + ".background-delivery"
 ICLOUD_CONTAINERS = "com.apple.developer.icloud-container-identifiers"
@@ -710,7 +711,8 @@ def profile_grants(profile, meta):
               "Enable Sign in with Apple for the App ID. Regenerate the distribution "
               f'provisioning profile with {APPLE_SIGN_IN} = ["Default"] and build again.')
         grants[APPLE_SIGN_IN] = ["Default"]
-    for field, key, name in (("healthkit", HEALTH, "HealthKit"),
+    for field, key, name in (("private_cloud_compute", PRIVATE_CLOUD, "Private Cloud Compute"),
+                             ("healthkit", HEALTH, "HealthKit"),
                              ("healthkit_background", HEALTH_BACKGROUND, "HealthKit Background Delivery")):
         if meta.get(field):
             check(permissions.get(key) is True,
@@ -819,7 +821,8 @@ def distribution(app, meta):
         check(ent.get(KEYCHAIN, []) == signed_groups(meta, team),
               f"Rebuild with the approved {KEYCHAIN} entitlement.")
     if allowed is not None:
-        check(ent.get(HEALTH) is allowed.get(HEALTH), f"Rebuild with the approved {HEALTH} entitlement.")
+        for key in (HEALTH, HEALTH_BACKGROUND, PRIVATE_CLOUD):
+            check(ent.get(key) is allowed.get(key), f"Rebuild with the approved {key} entitlement.")
         for key in ("aps-environment", APPLE_SIGN_IN, *ICLOUD):
             check(ent.get(key) == allowed.get(key), f"Rebuild with the approved {key} entitlement.")
         check(all(k in allowed and value == allowed[k] for k, value in ent.items()),
@@ -1119,33 +1122,40 @@ def approve(app, root, approval, platform, version, build):
             if domains:
                 meta["associated_domains"] = domains
         selected = linked_capabilities(only(root / "App.xcarchive/Products/Applications", "*.app"))
+        grants = config.get("grants", [])
+        check(isinstance(grants, list), "Set grants in app.json to a list and rebuild.")
         if "passkeys" in selected:
             # The build adds this domain after the declared ones.
             domain = config.get("config", {}).get("@exact/passkeys", {}).get("passkeys.rpId")
-            check(domain and "passkeys" in config.get("grants", []),
+            check(domain and "passkeys" in grants,
                   "Approve passkeys in app.json grants and set passkeys.rpId, or remove the package and rebuild.")
             own = f"webcredentials:{domain}"
             domains = meta.get("associated_domains", [])
             meta["associated_domains"] = domains if own in domains else [*domains, own]
         if meta["product"] == "ios":
-            grants = config.get("grants", [])
+            if "device.calls-push" in selected or "device.calls-push" in grants:
+                for name in ("device.calls-push", "app.launch", "device.calls"):
+                    check(name in selected and name in grants,
+                          f"Select @exact/calls and a call transport and approve {name}.")
+                meta["push"] = True
             if "notifications.push" in grants:
                 meta["push"] = True
-            for name, flag in (("signin.apple", "apple_sign_in"), ("device.health-read", "healthkit"),
+            for name, flag in (("signin.apple", "apple_sign_in"),
+                               ("device.private-cloud-compute", "private_cloud_compute"),
+                               ("device.health-read", "healthkit"),
                                ("device.health-write", "healthkit"),
                                ("device.health-background", "healthkit_background")):
                 if name in selected:
-                    check(isinstance(grants, list) and name in grants,
+                    check(name in grants,
                           f"Approve {name} in app.json grants or remove the provider and rebuild.")
                     meta[flag] = True
             for name, field in (("device.cloudkit", "icloud_container"),
                                 ("device.icloud-documents", "icloud_documents")):
                 if name in selected:
-                    check(isinstance(grants, list), f"List {name} in app.json grants and rebuild.")
                     meta[field] = icloud_container(name, grants, meta["id"])
             if "device.calls" in selected or "device.calls" in grants:
-                check(isinstance(grants, list) and "device.calls" in selected
-                      and "device.calls" in grants and "media.microphone" in grants,
+                check("device.calls" in selected and "device.calls" in grants
+                      and "media.microphone" in grants,
                       "Require device.calls and media.microphone in one provider and approve both in app.json.")
                 check("NSMicrophoneUsageDescription" in config.get("apple", {}).get("permissions", {}),
                       "Explain calls in app.json apple.permissions.NSMicrophoneUsageDescription.")

@@ -14,6 +14,7 @@ extension SessionView {
     return p
   }
   private func resetRecycledCommon(_ id: UInt32, _ view: UIView, next: UInt32? = nil) {
+    resetLeafClip(view.layer)
     if let control = view as? UIControl {
       if control.isTracking { control.cancelTracking(with: nil) }
       (control.isHighlighted, control.isSelected) = (false, false)
@@ -164,6 +165,7 @@ extension SessionView {
       }
       let keptLayer = detachRecycledLayer(old)
       if let keptLayer {
+        resetLeafClip(keptLayer)
         cancelFoldPaintTree(self, keptLayer)
         // An entering item sends no record of a transform or an opacity that it does not have.
         if presentsTransforms(self) {
@@ -231,3 +233,5 @@ private func resetInspectorCard(_: some UIView, _: UInt32, _: UIView) {}
 @MainActor private func pagePairs(
   _: some UIView, _: Snapshot, _: Revision, _: [UInt32]
 ) -> RowRecyclePlan { [] }
+
+@inline(__always) private func resetLeafClip(_: some CALayer) {}

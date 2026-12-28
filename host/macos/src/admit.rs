@@ -109,9 +109,10 @@ pub(crate) fn collection_product(
         || selection::navigation_chrome(plan)
         || selected.webview
         || selected.video
+        || selected.audio
         || selected.menus
         || selected.viewport =>
-        "The macOS account collection `{name}` supports plain text, input, buttons and lists. Remove native controls and events, custom fonts, host commands, app sources, navigation bars, embedded pages, video, menus and viewport reads.");
+        "The macOS account collection `{name}` supports plain text, input, buttons and lists. Remove native controls and events, custom fonts, host commands, app sources, navigation bars, embedded pages, audio, video, menus and viewport reads.");
     exact_core_link::admit_ios_account(plan)?;
     Ok(Some(account))
 }
@@ -146,6 +147,7 @@ pub(super) fn plan_refusals(
     map: Option<&contract::SourceMap>,
     is_origin: bool,
     account: bool,
+    release: bool,
 ) -> (Vec<MacosAdmissionRefusal>, bool) {
     use exact_apple_tool::admit::{
         date_time_picker_supported, inactive_site, last_prop, unkept_step, DATE_TIME_REPAIR,
@@ -177,6 +179,22 @@ pub(super) fn plan_refusals(
                 r.sites.insert(AdmissionSite::Node(id));
             }
         };
+        if is_origin
+            && exact_core_plan::literal_text(plan, &node, PropId::NativeViewModuleName).is_some_and(
+                |tag| {
+                    tag == "route-panel"
+                        || plan
+                            .view_named(tag)
+                            .is_some_and(|view| plan.str(view.package) == "local/desktop-window")
+                },
+            )
+        {
+            refuse(
+                "host.macos.route-panel".into(),
+                "route-panel requires a shared ExactApp.".into(),
+                "Remove route-panel from this Origin app or build a standalone macOS app.",
+            );
+        }
         if node
             .handlers
             .iter()
@@ -208,8 +226,8 @@ pub(super) fn plan_refusals(
         if is_origin && exact_core_plan::native_tables::is_audio(plan, &node) {
             refuse(
                 "node.Audio".into(),
-                "AppKit cannot play audio elements.".into(),
-                "Remove the audio element from the macOS view.",
+                "An Origin app cannot play audio elements.".into(),
+                "Build a standalone Mac app to play audio.",
             );
         }
         let native = (node.node_type == NodeType::Control as u8)
@@ -332,8 +350,10 @@ pub(super) fn plan_refusals(
     }
     out.extend(refusals.into_values());
     if exact_core_plan::any_command(plan, |name, _| name == "fastSeek") {
-        let refusal = if !exact_core_link::plan_uses_video(plan) {
-            Some("Give fastSeek the id of a video.")
+        let refusal = if !exact_core_link::plan_uses_video(plan)
+            && !exact_core_plan::native_tables::uses_audio(plan)
+        {
+            Some("Give fastSeek the id of a video or an audio.")
         } else {
             is_origin.then_some("fastSeek requires a standalone Mac app. Bind currentTime instead.")
         };
@@ -388,9 +408,17 @@ pub(super) fn plan_refusals(
     // A manifest that does not read is no fault of a stream: the build refuses it by itself.
     let streams = crate::build::mapped_manifest(app_dir, map).ok();
     let streams = streams.and_then(|m| {
-        exact_apple_tool::build::streams::rows(&m, plan, !is_origin, account, true).err()
+        exact_apple_tool::build::streams::rows(&m, plan, !is_origin, account, !release).err()
     });
-    out.extend(streams.map(|message| keyed("event_streams", message)));
+    if let Some(error) = streams {
+        let mut refusal = keyed("event_streams", error.message);
+        if release {
+            refusal
+                .sites
+                .extend(error.resource.map(AdmissionSite::Resource));
+        }
+        out.push(refusal);
+    }
     if is_origin {
         out.extend(check_list_placement(plan, false).err());
     } else if let Err(message) =
@@ -471,7 +499,7 @@ pub fn check_macos_plan(
     is_origin: bool,
     check_links: bool,
 ) -> AdmissionResult {
-    check_macos_product(plan, app_dir, map, is_origin, false, check_links)
+    check_macos_product(plan, app_dir, map, is_origin, false, check_links, false)
 }
 
 /// The account selection comes from the collection before it becomes a plain plan.
@@ -482,8 +510,9 @@ pub fn check_macos_product(
     is_origin: bool,
     account: bool,
     check_links: bool,
+    release: bool,
 ) -> AdmissionResult {
-    macos_checker(app_dir, map, is_origin, account, true, false)(plan, check_links)
+    macos_checker(app_dir, map, is_origin, account, true, release)(plan, check_links)
 }
 
 /// Check what a build presents, without opening the files of `host.macos.resources`.
@@ -541,7 +570,9 @@ fn macos_checker<'a>(
                 if config.store {
                     crate::calls::store_package(app_dir, config, false).map_err(general)?;
                 }
-                Ok(plan_refusals(plan, app_dir, map, is_origin, account))
+                Ok(plan_refusals(
+                    plan, app_dir, map, is_origin, account, release,
+                ))
             })
             .clone()?;
         if check_links && !is_origin {
@@ -587,9 +618,6 @@ pub fn refusal_guidance<'a>(
     key: &str,
     sites: impl IntoIterator<Item = &'a AdmissionSite>,
 ) -> Option<String> {
-    if matches!(key, "handlers.player-target" | "handlers.ratechange-target") {
-        return Some("Put this handler on a `video`.".into());
-    }
     exact_apple_tool::admit::refusal_guidance(plan, key, sites)
 }
 

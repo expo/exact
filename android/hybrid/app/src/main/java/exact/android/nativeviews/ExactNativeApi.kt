@@ -251,6 +251,10 @@ class ExactModuleContext internal constructor(
         get() = (session ?: this).hidden
         internal set(value) { hidden = value }
 
+    /** Read on the main thread. A dialog can take focus while the activity stays resumed. */
+    val resumed: Boolean
+        get() = !stopped && !(session ?: this).paused
+
     private class CaptureScope {
         val lock = Any()
         val tickets = ArrayList<ExactTicket>(2)

@@ -256,7 +256,7 @@ fn origin_startup_resolves_delivery_before_its_start_and_hands_the_host_to_its_v
     };
     assert!(at("originDeliveryPlan(self)") < at("start = exact_origin_begin("));
     assert!(at("transferOriginDelivery(self, to: host)") < at("host.open(\"exact3:///\""));
-    assert!(at("closeOriginDelivery(self)") > at("func sceneDidDisconnect"));
+    assert!(source[at("func sceneDidDisconnect")..].contains("closeOriginDelivery(self)"));
 }
 
 #[path = "gesture_hooks_tests.rs"]

@@ -1139,12 +1139,12 @@ fn only_an_app_with_the_systems_gap_links_its_distances() {
 }
 
 #[test]
-fn only_an_app_with_a_latest_value_stream_links_the_sharing_of_its_calls() {
-    let source = "component App:\n  resource v = weight() as shape number\n  view:\n    text v\n";
+fn stream_delivery_flags_follow_the_live_stream_kind() {
+    let source = "component App:\n  resource v = weight() as shape number\n  state total = 0\n  task collect when current(v) key=v:\n    change(add)\n  action add:\n    total = total + v\n  view:\n    text v\n";
     for (stream, links) in [("", false), ("lossless", false), ("latest-value", true)] {
         let plan = contract::compile(source).unwrap();
         let mut plan = exact_plan::builder::PlanBuilder::from_plan(plan);
-        let kind = format!(r#"{{"stream":{{"kind":"{stream}"}}}}"#);
+        let kind = format!(r#"{{"other":{{"kind":"lossless"}},"stream":{{"kind":"{stream}"}}}}"#);
         let (live, name) = (!stream.is_empty(), ("scale", "local/scale"));
         plan.module(
             exact_plan::SourcesId(0),
@@ -1160,14 +1160,25 @@ fn only_an_app_with_a_latest_value_stream_links_the_sharing_of_its_calls() {
         let mut core =
             Selected::of(&BuildAction::LinkOwn(Own::Core)).ios_plan(false, target, false);
         core.app_modules = true;
-        core.shared_streams = exact_core_plan::shares_streams(&plan.finish().unwrap());
-        let omits = |core: &CoreArchivePlan| {
+        let plan = plan.finish().unwrap();
+        assert_eq!(
+            exact_core_plan::lossless_stream(&plan, &plan.modules[0]),
+            stream == "lossless"
+        );
+        core.lossless_changes = exact_core_plan::lossless_changes(&plan);
+        core.shared_streams = exact_core_plan::shares_streams(&plan);
+        let omits = |core: &CoreArchivePlan, flag: &str| {
             let args = core_archive_recipe("rust-core", core, Some("links.rs")).unwrap();
-            args.iter().any(|a| a.contains("exact_no_shared_streams"))
+            args.iter().any(|a| a.contains(flag))
         };
-        assert_eq!(omits(&core), !links, "{stream}");
+        assert_eq!(
+            omits(&core, "exact_no_lossless_changes"),
+            stream != "lossless"
+        );
+        assert_eq!(omits(&core, "exact_no_shared_streams"), !links, "{stream}");
         core.development = true;
-        assert!(!omits(&core), "{stream}");
+        assert!(!omits(&core, "exact_no_shared_streams"));
+        assert!(!omits(&core, "exact_no_lossless_changes"));
     }
 }
 

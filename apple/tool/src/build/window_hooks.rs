@@ -528,10 +528,12 @@ pub(crate) struct OwnerPolicy {
     pub scroll_content_inset: bool,
     pub view_margins: bool,
     pub controller_margins: bool,
+    pub scroll_phase: bool,
     pub scroll_geometry: bool,
     pub scroll_indicators: bool,
     pub scroll_drag_start: bool,
     pub scroll_drag_end: bool,
+    pub status_bar_ports: bool,
     pub sibling_scrolls: bool,
     pub scroll_changes: bool,
     pub scroll_completion: bool,
@@ -549,6 +551,7 @@ impl OwnerPolicy {
         self.document_regions |= reloadable;
         // The starter plan has no readers. A later plan can measure a view or scroll port.
         self.scroll_geometry |= reloadable && !canvas;
+        self.scroll_phase |= reloadable && !canvas;
         self.view_geometry |= reloadable && !canvas;
         self.reloadable = reloadable && !canvas;
         self.enabled || resident || self.view_geometry || selection::fold_env(plan)
@@ -649,10 +652,12 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
         inspector,
         search_controls: selection::search_controls(plan),
         search_detail: owner_keyboard && has(PropId::SearchResultsPlacement),
+        scroll_phase: exact_core_plan::geometry_scroll_phase(plan),
         scroll_geometry: selection::geometry_scroll(plan),
         scroll_indicators: selection::scroll_indicators(plan),
         scroll_drag_start: exact_core_plan::scroll_drags(plan),
         scroll_drag_end: selection::scroll_drag_end(plan),
+        status_bar_ports: arrangement || super::multiple_ports(plan),
         sibling_scrolls: super::sibling_scrolls(plan),
         scroll_changes: listens(exact_plan::EventKind::Scroll),
         scroll_completion: listens(exact_plan::EventKind::Scrollend)
@@ -842,12 +847,13 @@ func lendPixels(_ view: UIView, from source: UIView) {
     let mounted = hooks.window_host || hooks.alerts;
     swift_sources! { out;
         live => [r#"@MainActor func usesLoadedOwners(_ view: SessionView, routed: Bool = false) -> Bool {
+  if routed, loadedRoutes(view)?.insets.below_bar == true { return false }
   if readsNativeHierarchy(view, routed: routed) { return true }
   guard let routes = loadedRoutes(view) else { return false }
   return routes.hasFit || (routes.insets.controller && (!routed || routes.insets.routed))
 }
 "#];
-        live || (owner && hooks.window_host && insets.routed) =>
+        live || (owner && hooks.window_host && insets.routed && !insets.below_bar) =>
             [&reader("usesOwnerViewport", super::swift(live, "usesLoadedOwners(view, routed: true)", "true"))];
         hooks.fold_env && policy.document_regions => [&reader("usesDocumentRegions", true)];
         live || (insets.regions && mounted) => [&inset_reader("usesOwnerRegions", "regions", true)];
@@ -1018,7 +1024,10 @@ func lendPixels(_ view: UIView, from source: UIView) {
     }
     if owner {
         let active = super::swift(live_only, " && usesLoadedOwners(view)", "");
-        writeln!(out, "@MainActor func acceptsOwner(_ view: SessionView, _ route: UInt32) -> Bool {{ route != 0{active} }}").unwrap();
+        let below = super::swift(live, "loadedRoutes(view)?.insets.below_bar == true", "true");
+        let stacked = format!(" && !({below} && view.snapshot?.entries.contains {{ $0.route == route && $0.modal_group == 0 && $0.column == 0 }} == true)");
+        let stacked = super::swift(live || insets.below_bar, &stacked, "");
+        writeln!(out, "@MainActor func acceptsOwner(_ view: SessionView, _ route: UInt32) -> Bool {{ route != 0{active}{stacked} }}").unwrap();
     }
 }
 

@@ -40,14 +40,14 @@ fn standard_package_roster_validates_generates_and_builds_pure_host_support_tabl
             .iter()
             .filter(|p| p.tier == RosterTier::Tier1A)
             .count(),
-        18
+        19
     );
     assert_eq!(
         roster
             .iter()
             .filter(|p| p.tier == RosterTier::Tier1B)
             .count(),
-        7
+        8
     );
     assert_eq!(
         roster
@@ -61,7 +61,7 @@ fn standard_package_roster_validates_generates_and_builds_pure_host_support_tabl
             .iter()
             .filter(|p| p.wave == RolloutWave::Wave2)
             .count(),
-        12
+        14
     );
 
     // Unique IDs, clean validation, all-7-target coverage, and multi-target codegen.
@@ -255,7 +255,7 @@ fn e14_multi_capability_app_per_artifact_containment_and_toolchain_manifest() {
         main_symbols.push(sym);
         chosen_packages.push(schema.package_id.clone());
     }
-    // `@exact/shader` draws on the web only, and `@exact/app-icon` runs on Android.
+    // `@exact/shader` and `@exact/app-icon` have no iOS provider.
     assert_eq!(chosen_packages.len(), ROSTER_PACKAGE_COUNT - 2);
 
     let plan = AppModulePlan {

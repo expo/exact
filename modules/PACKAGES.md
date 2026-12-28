@@ -2,7 +2,7 @@
 
 # Standard packages
 
-Exact includes 26 standard packages, named `@exact/<name>`. Their
+Exact includes 27 standard packages, named `@exact/<name>`. Their
 declarations ship with the toolchain. Check which operations your hosts can run
 before adding a package to
 [`packages` in `app.json`](../contract/reference/APP-JSON.md#packages-and-modules).
@@ -36,7 +36,10 @@ a host that cannot link these providers.
   with [`pickMedia`](#exactphotos).
 - Standalone iOS, macOS and Android apps without collections can read the
   device's details and follow its network with [`@exact/device`](#exactdevice).
-  The Android apps can also read [how the app ended before](#read-how-the-app-ended-before).
+  The Android apps can also read [how the app ended before](#read-how-the-app-ended-before)
+  and [offer a widget](#offer-a-widget-of-the-app).
+- Standalone iOS, macOS and Android apps without collections can ask the
+  [on-device language model](#exactlanguage-model) a question.
 - Standalone iOS, macOS and Android apps without collections can ask for
   Face ID, a fingerprint or the device passcode with
   [`@exact/local-auth`](#exactlocal-auth).
@@ -107,6 +110,7 @@ Check each package's entry for browser requirements.
 | [`@exact/dictionary`](#exactdictionary) | Look a word up in the system dictionary | Refused |
 | [`@exact/in-app-browser`](#exactin-app-browser) | Read a link in the system browser | `openBrowser` |
 | [`@exact/keyboard`](#exactkeyboard) | Hide the software keyboard | `dismiss` |
+| [`@exact/language-model`](#exactlanguage-model) | Stream text from the on-device model | Refused |
 | [`@exact/local-auth`](#exactlocal-auth) | Biometric or passcode check | Refused |
 | [`@exact/local-network`](#exactlocal-network) | Find devices on the local network | Refused |
 | [`@exact/local-server`](#exactlocal-server) | Listen on a local port | Refused |
@@ -119,7 +123,7 @@ Check each package's entry for browser requirements.
 | [`@exact/pencil`](#exactpencil) | Handle Apple Pencil double taps and squeezes on iPad | Refused |
 | [`@exact/photos`](#exactphotos) | Pick photos and videos | `pickMedia` |
 | [`@exact/sensors`](#exactsensors) | Follow the hinge angle and status | Refused |
-| [`@exact/shader`](#exactshader) | Draw a WGSL fragment shader in a canvas | The `shader` surface, with WebGPU |
+| [`@exact/shader`](#exactshader) | Draw a WGSL fragment shader in a canvas | The `shader` surface, with WebGPU or Vulkan |
 | [`@exact/sign-in`](#exactsign-in) | Sign in with Apple or Google | `signInWithApple` and `signInWithGoogle` with the provider's SDK, plus `getAppleCredentialState` |
 | [`@exact/translation`](#exacttranslation) | Check and prepare language pairs and translate offline | Refused |
 | [`@exact/webview`](#exactwebview) | Private browser tabs and web view storage partitions | Refused |
@@ -970,13 +974,15 @@ follows its network connection. Add `"@exact/device"` to `packages` in
 `app.json`. On Android, an app with `getInfo`, `getNetwork` or
 `networkChanges` also needs
 `permissions["android.permission.ACCESS_NETWORK_STATE"]`, which Android
-grants without asking the person. `exitReasons` works on Android only.
+grants without asking the person. `exitReasons` and `requestPinWidget` work
+on Android only.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
 | `getInfo` | none | `DeviceInfo` | none |
 | `getNetwork` | none | `NetworkState` | none |
 | `exitReasons` | none | `ExitReason[]` | none |
+| `requestPinWidget` | `kind`, optional `configuration` | `bool` | none |
 
 The [`networkChanges` stream](#send-again-after-a-reconnect) follows
 `NetworkState`. It needs no grant.
@@ -1121,6 +1127,113 @@ test "A crash is new until it is read":
   expect text "crashes" == "New crashes: 0"
 ```
 
+#### Offer a widget of the app
+
+On Android 12 and later, `requestPinWidget` asks the launcher to offer a
+[widget of the app](../contract/reference/APP-JSON.md#android-widgets), so a
+person adds it without leaving the app. Pass the `kind` of an entry of
+`widgets` that has a family for a home screen. Call it from an action that a
+person starts. The launcher shows the widget above the app, and the person
+adds or refuses it.
+
+In this app, "Add Oslo" adds the widget for Oslo:
+
+```contract
+use requestPinWidget, WidgetChoice from "@exact/device"
+
+type Row = { id: string, title: string }
+type City = { id: string, name: string, degrees: number }
+type ForecastProps = { cities: City[] }
+type ForecastEntry = { date: number, props: ForecastProps }
+type Page = { platform: string }
+type Choices = { city: string? }
+
+component App:
+  resource page = exactPage() as shape Page
+  mutation offer as shape bool
+  derive cities = [City(id="oslo", name="Oslo", degrees=2), City(id="rome", name="Rome", degrees=14)]
+  derive cityRows = cities.map(c => Row(id=c.id, title=c.name))
+  derive forecasts = [ForecastEntry(date=0, props=ForecastProps(cities=cities))]
+  action add(id: string):
+    send offer = requestPinWidget(kind="forecast", configuration=[WidgetChoice(name="city", value=id)])
+  view:
+    column gap=16 padding=24:
+      if page.platform == "android":
+        for city in cities key=city.id:
+          button `Add ${city.name}` press=add(city.id)
+      if offer == some(false):
+        text "Hold the home screen to add the widget" role="status"
+      if failed(offer) && failure(offer)?.code != some("Cancelled"):
+        text "The widget was not added" role="status"
+
+component Forecast:
+  inject:
+    snapshot_configuration: Choices
+  props:
+    cities: City[]
+  derive chosen = match snapshot_configuration.city { case some(id) => cities.find(c => c.id == id), case none => cities.at(0) }
+  view:
+    column gap=4 background-color="light-dark(#ffffff, #101828)":
+      match chosen:
+        some(city):
+          text city.name color="light-dark(#111111, #ffffff)" font-weight=600
+          text `${city.degrees}°` color="light-dark(#111111, #ffffff)" font-size=28
+        none:
+          text "Open the app" color="light-dark(#111111, #ffffff)"
+```
+
+```json app.json
+{
+  "app": { "id": "dev.exact.forecast", "name": "Forecast" },
+  "packages": ["@exact/device"],
+  "intents": {
+    "entities": { "city": { "title": "City", "rows": "cityRows" } }
+  },
+  "widgets": [
+    {
+      "kind": "forecast",
+      "title": "Forecast",
+      "description": "The weather in one city",
+      "families": ["systemSmall", "systemMedium"],
+      "component": "Forecast",
+      "props": "ForecastProps",
+      "refresh": "forecasts",
+      "preview": {
+        "cities": [{ "id": "oslo", "name": "Oslo", "degrees": 2 }]
+      },
+      "configuration": {
+        "title": "Forecast",
+        "parameters": [
+          { "name": "city", "type": "entity", "title": "City", "entity": "city" }
+        ]
+      }
+    }
+  ]
+}
+```
+
+| Answer | Meaning |
+|---|---|
+| `true` | The person added the widget |
+| `false` | This launcher cannot add one, or the device has Android 11 or older |
+| The call fails with `Cancelled` | The person closed the offer. The answer comes up to a second after the app is back |
+| The call fails with `InvalidArgument` | The `name` or `value` of a choice contains a NUL character |
+
+For a widget with a [`configuration`](../contract/reference/APP-JSON.md#choices-in-edit-widget),
+`configuration` takes one `WidgetChoice(name=…, value=…)` for each choice. `name`
+is the `name` of a parameter. `value` is one of its values, or the `id` of a
+row of the app. The launcher does not open the screen with the choices here. A
+parameter that the call leaves out has its default, or none if it offers rows.
+The person can change every choice later.
+
+`kind` is always written as text, and `exact check` refuses one that `app.json`
+does not have. It also refuses an unknown `name` or menu `value` that is written
+as text in the call, and any `configuration` for a widget that has none in
+`app.json`. The widget ignores an unknown choice that the app computed.
+
+No other platform lets an app offer its widget. `exact check` refuses the call
+there unless [only Android reaches it](#call-a-package-on-some-platforms-only).
+
 ### `@exact/dictionary`
 
 Look a word up in the system dictionary on iOS and macOS. Use a standalone
@@ -1234,6 +1347,62 @@ Web only. Removes focus from a text field in the app. Contract's
 | Operation | Options | Result | Grants |
 |---|---|---|---|
 | `dismiss` | none | none | none |
+
+### `@exact/language-model`
+
+Add `"packages": ["@exact/language-model"]` to `app.json` in a standalone
+iOS, macOS or Android app without collections. The package sends prompts only to
+the on-device model. It never falls back to a network model or starts a
+download. Each prompt starts a new conversation.
+
+| Operation | Arguments | Result | Grant |
+|---|---|---|---|
+| `availability` | None | `LanguageModelAvailability` | None |
+
+Read `status.availability` before offering to generate. It is `available`
+when the model is ready. Otherwise show `status.reason`. Apple devices can
+report `os` before iOS or macOS 26, `device-not-eligible`, `not-enabled` or
+`model-not-ready`. An unknown reason is `not-supported`. The result's
+`leavesDevice` is always false.
+
+The Android build uses Gradle to link ML Kit. AICore can report
+`downloadable` or `downloading`, both with reason `model-not-ready`.
+If the feature is unavailable, `device-not-eligible` can also mean
+the device has yet to receive its configuration. Check again later.
+On models without a separate system instruction, the instructions precede
+the prompt as plain text.
+
+```contract
+use availability, LanguageModelAvailability, promptStreaming, LanguageModelResponse from "@exact/language-model"
+
+component App:
+  state asking = false
+  resource status = availability() as shape LanguageModelAvailability
+  resource answer = promptStreaming(instructions="Answer briefly.", prompt="What is an eclipse?") when asking as shape LanguageModelResponse else empty()
+  action ask:
+    asking = true
+  action cancel:
+    asking = false
+  view:
+    column:
+      text status.availability testId="status"
+      match status.reason:
+        some(reason):
+          text reason testId="reason"
+        none:
+          button "Ask" press=ask
+      if asking:
+        text answer.text
+        text answer.state
+        button "Stop" press=cancel
+```
+
+`promptStreaming` is a foreground stream. Each `generating` sample replaces
+the previous text. Only `complete` means the answer is finished. The model
+may have become `unavailable` since the check. A generation error or an empty
+answer ends the stream with `failed`. Leaving the foreground ends it with `aborted`.
+Stop closes the resource's `when` condition and cancels the request.
+On a routed page, include the page's visibility in that condition too.
 
 ### `@exact/local-auth`
 
@@ -2451,10 +2620,11 @@ because the router matches path segments. Use a path of at most 2048 bytes
 without dot segments, even when percent encoded.
 
 Enabling this setting requires routes and a call to `subscribePush()`.
-For [Android notification messages](#push-on-android), a repeated query
+For a [push on Android](#push-on-android), a repeated query
 key always keeps the alert. On iOS the values of a repeated key must
 match in order.
-Leave it off or set it to `false` on other hosts.
+Leave it off or set it to `false` on other hosts. macOS refuses `true` because
+this package does not register for push there.
 
 ```contract
 use PushSubscription, subscribePush, unsubscribePush from "@exact/notifications"
@@ -2553,8 +2723,13 @@ for the page underneath.
 Android reads `+` as a space in the query, treats `?flag` as `?flag=` and
 skips empty pairs. A repeated key, an invalid escape or invalid UTF-8 keeps
 the alert. So does a different alarm, a `notfound` page or a window that
-cannot confirm the route within one second. The setting leaves background
-delivery, data-only messages and `pushEvents` unchanged.
+cannot confirm the route within one second.
+
+The setting also covers a message that carries its `title` and `body` in
+`data`. It has no effect on a message with a `notification` that arrives while
+the app is in the background or closed: Android shows that one itself, and the
+app never sees it. `pushEvents` still gives an event for a message that the
+setting keeps quiet.
 
 `channel_id` names a channel that `app.json` declares. Without one, or with one
 that `app.json` lacks, the message shows on the channel `default`. A tap opens
@@ -2986,17 +3161,25 @@ On Android and the web, `path` is `none`. The web adapter supplies an
 `objectUrl` for the file.
 
 **Scan a photographed page on macOS or iOS.** Run `exact module install scanner`.
-In `app.json`, list both `"local/scanner"` and `"@exact/photos"` in `packages`
-and add `"fs.read app:/tmp"` to `grants`. Add these lines under `module:` in
-`modules/scanner/module.contract`.
+Add both packages and the grant to `app.json`.
+
+```json
+{
+  "app": {"name": "Reader", "id": "dev.exact.reader"},
+  "packages": ["local/scanner", "@exact/photos"],
+  "grants": ["fs.read app:/tmp"]
+}
+```
+
+Add these lines under `module:` in `modules/scanner/module.contract`.
 
 ```contract
   requires fs.read
   async recognizePage(path: string) -> string[]
 ```
 
-Append this operation to `modules/scanner/apple/Provider.swift` so it can
-use the same private decoder as `recognizeText`.
+Append this operation to `modules/scanner/apple/Provider.swift`. It reads the
+file and passes its bytes to `recognizeText`.
 
 ```swift
 extension ScannerModule {
@@ -3004,7 +3187,7 @@ extension ScannerModule {
     -> [String]
   {
     let bytes = try await context.readFile(args.path, for: call)
-    return try await Scan.text.read(Array(bytes))
+    return try await recognizeText(context: call, args: .init(image: Array(bytes)))
   }
 }
 ```
@@ -3089,7 +3272,7 @@ split. Before the first `fold`, the test has no hinge.
 
 ### `@exact/shader`
 
-Web only. `shader` draws one WGSL fragment shader in a `canvas`. Other targets
+Web and Android. `shader` draws one WGSL fragment shader in a `canvas`. Other targets
 refuse the package by name. It needs no grant. The
 [shader recipe](../contract/reference/docs/recipes/gpu-shader.md) has a complete
 app, the uniforms and what each argument accepts.

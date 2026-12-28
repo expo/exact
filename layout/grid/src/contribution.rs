@@ -5,6 +5,9 @@
 use crate::no_std_prelude::*;
 use crate::*;
 
+/// 1,000px, by which a row is higher to see whether an item's width follows its height.
+const HIGHER_ROW: i32 = 64_000;
+
 impl GridFrame {
     // Sizing and placement both visit items in order, including those
     // without a contribution. Advance once even if a repeat skips the item.
@@ -129,7 +132,7 @@ impl GridFrame {
                 FrameAnswer::Intrinsic(MinMaxSizes::default()),
             );
         }
-        self.measure_column(ctx, index).map(Some)
+        self.measure_column(ctx, index, None).map(Some)
     }
 
     /// Items stacked in lanes read percentages from the container and do not stretch.
@@ -160,10 +163,13 @@ impl GridFrame {
         })
     }
 
+    /// Ask for the width an item gives its columns, or whether it has another one than
+    /// `in_row` in a higher row.
     pub(super) fn measure_column(
         &mut self,
         ctx: &StepContext<'_>,
         index: usize,
+        in_row: Option<MinMaxSizes>,
     ) -> Result<FrameStep, UnitDiagnostic> {
         let item = self.item(index);
         let max_content_only = self.reads_max_content_alone(ctx, item);
@@ -213,18 +219,20 @@ impl GridFrame {
         } else {
             (None, None)
         };
+        let more = LayoutUnit::from_raw(if in_row.is_some() { HIGHER_ROW } else { 0 });
         let kind = QuestionKind::Intrinsic(IntrinsicInput {
             writing: child.writing,
             epoch: ctx.tree.epoch(item.node),
             env: parent.env,
-            percent_basis: [None, block_basis],
-            definite_block,
+            percent_basis: [None, block_basis.map(|height| height + more)],
+            definite_block: definite_block.map(|height| height + more),
             ignore_preferred_inline_size: content_only,
             ignore_inline_bounds: content_only,
             max_content_only,
             ..Default::default()
         });
-        self.pending = Some(Pending::Contribution(index, ContributionProbe::Column));
+        let probe = in_row.map_or(ContributionProbe::Column, ContributionProbe::HigherRow);
+        self.pending = Some(Pending::Contribution(index, probe));
         Ok(Self::child_question(ctx, item.node, kind))
     }
 
@@ -252,6 +260,16 @@ impl GridFrame {
     ) -> Result<Option<FrameStep>, UnitDiagnostic> {
         let axis = usize::from(matches!(probe, ContributionProbe::Row(_)));
         let item = self.item(index);
+        if let (ContributionProbe::HigherRow(in_row), FrameAnswer::Intrinsic(sizes)) =
+            (&probe, &answer)
+        {
+            let widens = sizes.max_content != in_row.max_content
+                || sizes.min_content != in_row.min_content
+                    && !self.reads_max_content_alone(ctx, item);
+            self.axes[1].as_mut().unwrap().used_by_columns |= widens;
+            self.index += 1;
+            return Ok(None);
+        }
         let parent = self.geometry.as_ref().unwrap();
         let style = ctx.tree.style(item.node);
         let caption = style.part == Some(BoxPart::TableCaption);
@@ -486,9 +504,18 @@ impl GridFrame {
                 self.inline_contributions[self.index].1.input =
                     self.review_row_fit(item, initial, prior, inline);
             }
-            let stretches = orthogonal || replaced;
+            // An item whose width and limits are lengths does not ask its content for one.
+            let asks = !orthogonal
+                && !replaced
+                && (preferred.is_none() || style.has_intrinsic_bounds(0))
+                && ctx.tree.hints(item.node).intrinsic_depends_on_block != 0
+                && block_reads_row(ctx.tree.style(ctx.node), style, calc);
+            let stretches = orthogonal || replaced || asks && wraps_columns(style);
             let reads = orthogonal || !replaced || reads_row;
             self.revise_column(item, contribution, reads, stretches);
+            if asks && self.column_uses_content(item) && self.may_shrink_rows_of(item) {
+                return self.measure_column(ctx, index, Some(content)).map(Some);
+            }
             self.index += 1;
             return Ok(None);
         }
@@ -550,6 +577,17 @@ impl GridFrame {
         Ok(())
     }
 
+    /// Whether the rows are higher than the grid may be, and are sized again in its height only
+    /// if the columns have used those of `item`.
+    fn may_shrink_rows_of(&self, item: Item) -> bool {
+        let geometry = self.geometry.as_ref().unwrap();
+        let rows = self.axes[1].as_ref().unwrap();
+        geometry.basis[1].is_none()
+            && !rows.used_by_columns
+            && !rows.assumed_by_columns(&self.range(item, 1))
+            && unit(rows.fit.total()) > geometry.limits[1][1]
+    }
+
     pub(super) fn revise_column(
         &mut self,
         item: Item,
@@ -562,9 +600,7 @@ impl GridFrame {
             let span = self.range(item, 1);
             let uses_content = self.column_uses_content(item);
             let rows = self.axes[1].as_mut().unwrap();
-            // Browsers size columns first as if rows had their fixed maximum (CSS Grid 2
-            // §12.1), so rows of that size tell them nothing new.
-            assumed = rows.fixed_maximum(&span) == Some(rows.area(span.clone()).1);
+            assumed = rows.assumed_by_columns(&span);
             if uses_content {
                 // The column used the row even if its contribution stayed the same.
                 rows.used_by_columns |= stretches && !assumed;

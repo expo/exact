@@ -31,7 +31,7 @@ pub(crate) fn local_streams(
 ) -> impl Iterator<Item = &exact_plan::ResourcesRow> {
     plan.resources
         .iter()
-        .filter(|row| local_stream(plan, plan.str(row.source)))
+        .filter(|row| local_stream(plan, plan.str(row.source)).is_some())
 }
 
 impl Table {
@@ -212,32 +212,39 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         path: &str,
         comparison: &api::TestComparison,
     ) -> Result<(), String> {
+        let api::TestComparison::Sent(expected) = comparison else {
+            return self.engine.test_matches(path, comparison);
+        };
         let plan = self.engine.read_engine().plan();
-        if let api::TestComparison::Sent(api::TestValue::Number(expected)) = comparison {
-            if local_stream(plan, path) {
-                let count = self
-                    .books
-                    .held
-                    .values()
-                    .filter(|(_, w)| w.method == CALL && w.url == path)
-                    .count();
-                return if count as f64 == *expected {
-                    Ok(())
-                } else {
-                    Err(format!(
-                        "expected {expected} subscriptions to {path}, got {count}"
-                    ))
-                };
-            }
+        let mut parts = path.splitn(2, '.');
+        let name = parts.next().unwrap_or_default();
+        let source = crate::test_faults::source_named(plan, name);
+        let Some(row) = local_stream(plan, source) else {
+            return self.engine.test_matches(path, comparison);
+        };
+        let mut calls = self
+            .books
+            .held
+            .values()
+            .filter(|(_, w)| w.method == CALL && w.url == source);
+        if let Some(argument) = parts.next() {
+            // Tickets increase with each call, even if an earlier subscription outlives it.
+            let (_, call) = calls
+                .next_back()
+                .ok_or_else(|| format!("no subscription to {name}"))?;
+            return crate::test_value::stream_argument(plan, row, argument, &call.body, expected);
         }
-        if let api::TestComparison::Sent(_) = comparison {
-            if let Some((source, _)) = path.split_once('.').filter(|(s, _)| local_stream(plan, s)) {
-                return Err(format!(
-                    "The runner keeps no arguments for the local stream `{source}`. Count its subscriptions with `expect sent {source} times == N`."
-                ));
-            }
+        let api::TestValue::Number(expected) = expected else {
+            return Err(format!("use a number in `expect sent {name} times == N`"));
+        };
+        let count = calls.count();
+        if count as f64 == *expected {
+            Ok(())
+        } else {
+            Err(format!(
+                "expected {expected} subscriptions to {name}, got {count}"
+            ))
         }
-        self.engine.test_matches(path, comparison)
     }
 
     /// Whether `ticket` belongs to a stream of the test. Two streams can close and open each
@@ -453,7 +460,18 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                 self.books.outstanding.remove(&ticket);
                 self.streams.remove(&ticket);
             }
+            let changes = verdict == Verdict::Accepted
+                && matches!(event, StreamTurn::Sample(_))
+                && self.engine.read_engine().lossless_source(&work.url);
             self.absorb(Some((ticket, Entry::Stream(ticket, event))));
+            // Keep clock firings separate in the journal so replay can stop after the sample.
+            if changes {
+                let verdict = self.engine.stream_changes(false);
+                if verdict != Verdict::Accepted {
+                    table.error(format!("Stream change was refused ({verdict:?})"));
+                }
+                self.absorb(Some((ticket, Entry::StreamChange)));
+            }
             if ended || !refused {
                 break;
             }

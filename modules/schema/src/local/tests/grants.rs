@@ -406,6 +406,30 @@ fn background_bluetooth_needs_the_foreground_grant_in_the_module_and_the_app() {
 }
 
 #[test]
+fn private_cloud_compute_needs_ios_and_approval() {
+    let app = App::new();
+    let grant = "device.private-cloud-compute";
+    let mut doc = serde_json::json!({"packages": ["local/scanner"], "grants": [grant]});
+    let other = serde_json::json!({"packages": ["local/scanner"], "grants": ["device.login-item"]});
+    let plain = provider_release(&app, "device.login-item", &other).unwrap();
+    let linked = provider_release(&app, grant, &doc).unwrap();
+    assert!(plain.check(&linked).is_err());
+    for target in Target::ALL.into_iter().filter(|t| *t != Target::Ios) {
+        let error = load(&app.0, "local/scanner", target).unwrap_err();
+        assert!(
+            error.contains(grant) && error.contains(target.as_str()),
+            "{error}"
+        );
+    }
+    doc["grants"] = serde_json::json!([]);
+    let error = provider_release(&app, grant, &doc).unwrap_err();
+    assert!(
+        error.contains("Add device.private-cloud-compute"),
+        "{error}"
+    );
+}
+
+#[test]
 fn background_health_needs_the_read_grant_and_is_for_ios() {
     let app = App::new();
     let mut doc = serde_json::json!({
@@ -806,4 +830,21 @@ fn system_audio_needs_only_its_mac_purpose() {
     doc["grants"] = serde_json::json!(["media.microphone"]);
     app.file("app.json", &doc.to_string());
     assert!(release().unwrap_err().contains(name));
+}
+
+#[test]
+fn ios_calls_push_requires_a_selected_transport_and_receiver() {
+    let doc = serde_json::json!({"grants":["media.microphone","device.calls","device.calls-push"]});
+    let mut selected = BTreeSet::new();
+    for name in ["media.microphone", "device.calls", "device.calls-push"] {
+        assert!(check_ios_background(&doc, &selected).is_err());
+        selected.insert(GrantSpec::Capability { name: name.into() });
+    }
+    check_ios_background(&doc, &selected).unwrap();
+    let missing = serde_json::json!({"grants":["device.calls-push"]});
+    let error = check_ios_background(&missing, &selected).unwrap_err();
+    assert!(
+        error.contains("app.json") && error.contains("device.calls "),
+        "{error}"
+    );
 }

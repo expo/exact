@@ -367,6 +367,31 @@ fn colour_scopes_use_loaded_controllers_only_for_routed_apps() {
 }
 
 #[test]
+fn only_sized_menus_read_the_button_face() {
+    for (attr, sized) in [("", false), (r#"-exact-control-size="mini""#, true)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    select aria-label=\"Status\" {attr}:\n      option \"Open\"\n"
+        )).unwrap();
+        let hooks = select_opt_in_hosts(
+            &plan,
+            &super::root().join("apps/hello"),
+            false,
+            false,
+            false,
+            &mut Vec::new(),
+            &super::core_product::Selected::of(&super::BuildAction::Link),
+        )
+        .unwrap();
+        let links = emitted(hooks);
+        assert_eq!(
+            links.contains("snapshot.row(id, .buttonface)")
+                || include_str!("../../../swift/Select.swift").contains(".buttonface"),
+            sized
+        );
+    }
+}
+
+#[test]
 fn button_and_select_construct_only_their_own_system_controls() {
     for (button, select_control) in [(true, false), (false, true), (true, true), (false, false)] {
         let links = emitted(SwiftHooks {

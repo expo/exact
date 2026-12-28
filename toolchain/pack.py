@@ -356,7 +356,7 @@ def pack(origin, hourly=False, external_parts=None, version=None, managed_rust=N
 def stage_module_guide(core, tracked):
     # Keep the example paths relative to the guide, including its widget links.
     guides = {
-        "modules/AUTHORING.md", "apps/shop/app.contract",
+        "modules/AUTHORING.md", "modules/packages/calls/README.md", "apps/shop/app.contract",
         "modules/schema/src/local/install/audio/practice.contract",
         "modules/schema/src/local/install/documents/editor.contract",
         "modules/schema/src/local/install/maps/metro.contract",
@@ -405,6 +405,7 @@ def stage_mac_sources(core):
         "modules/packages/device/swift/*.swift",
         "modules/packages/dictionary/swift/*.swift",
         "modules/packages/in-app-browser/swift/Browser.swift",
+        "modules/packages/language-model/swift/*.swift",
         "modules/packages/local-auth/swift/*.swift",
         "modules/packages/local-network/swift/LocalNetwork.swift",
         "modules/packages/location/swift/Location.swift",

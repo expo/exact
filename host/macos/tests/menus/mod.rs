@@ -90,6 +90,44 @@ fn accessory_status_window_on_main() {
     accessory_window(false);
 }
 
+#[test]
+#[ignore = "shows nonactivating panels from a kept accessory window"]
+fn route_panels() {
+    let app = tempfile::tempdir().unwrap();
+    let source = include_str!("Panel.contract").to_owned()
+        + &include_str!("accessory.contract").replace("component App:", "component Accessory:");
+    std::fs::write(app.path().join("app.contract"), source).unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"Meter","id":"org.example.meter"},"packages":["local/desktop-window"],
+        "host":{"macos":{"activationPolicy":"accessory","window":{"keepRunning":true}}}}"#,
+    )
+    .unwrap();
+    let ws = workspace_root();
+    let module = "modules/desktop-window";
+    let dest = app.path().join(module);
+    std::fs::create_dir_all(dest.join("macos")).unwrap();
+    let src = ws.join("host/macos/tests/package").join(module);
+    for file in ["module.contract", "macos/DesktopWindow.swift"] {
+        std::fs::copy(src.join(file), dest.join(file)).unwrap();
+    }
+    let (plan, _) = exact_macos::build::compile_app_plan(app.path()).unwrap();
+    let origin = exact_macos::admit_plan(&plan, app.path(), true).unwrap_err();
+    let refusal = origin
+        .iter()
+        .find(|r| r.key.as_deref() == Some("host.macos.route-panel"))
+        .unwrap();
+    assert_eq!(refusal.sites.len(), 2);
+    assert!(refusal.guidance.as_deref().unwrap().contains("standalone"));
+    exercise_window(
+        app.path(),
+        &ws.join("target/macos-meter"),
+        "Meter",
+        include_str!("Meter.swift"),
+        false,
+    );
+}
+
 fn links_hide_others(out: &std::path::Path, name: &str) -> bool {
     let shipped = std::fs::read(out.join(format!("{name}.app/Contents/MacOS/{name}"))).unwrap();
     let name = b"hideOtherApplications:";
@@ -1025,4 +1063,74 @@ component App:
         include_str!("RoomWindow.swift"),
         false,
     );
+}
+
+#[test]
+#[ignore = "exercises the Message submenu in the AppKit menu bar offscreen"]
+fn message_submenu() {
+    dialog_keys_window(
+        "MessageMenu",
+        false,
+        include_str!("message.contract"),
+        include_str!("MessageWindow.swift"),
+    );
+}
+
+#[test]
+fn message_submenu_links_require_a_placed_menu_opener() {
+    use exact_macos::{build::select_for_plan, links::emit_links, MacosAppConfig};
+    let guide = include_str!("../../../../docs/site/pages/platforms/macos.md");
+    let source = guide
+        .split_once("## Add commands to the menu bar")
+        .unwrap()
+        .1
+        .split_once("```contract app.contract\n")
+        .unwrap()
+        .1
+        .split_once("```")
+        .unwrap()
+        .0;
+    let links_for = |source: &str| {
+        let plan = contract::compile(source).unwrap();
+        let config = MacosAppConfig::defaults_for("Message");
+        emit_links(&select_for_plan(&plan, &config, true)).1
+    };
+    for (change, selected) in [
+        (source.to_owned(), true),
+        (source.replace("separator menu(Message)", "file"), true),
+        (source.replace("separator menu(Message)", "none"), false),
+        (
+            source.replace("popovertarget=\"folders\"", "press=move(\"in\")"),
+            false,
+        ),
+        (
+            source.replace(
+                "popovertarget=\"folders\"",
+                "popovertarget=\"folders\" popovertargetaction=\"hide\"",
+            ),
+            false,
+        ),
+        (
+            source.replace("role=\"menu\" id=\"folders\"", "id=\"folders\""),
+            false,
+        ),
+    ] {
+        let links = links_for(&change);
+        assert_eq!(links.contains("class MacBarSubmenu"), selected, "{change}");
+        assert_eq!(
+            links.contains("func macSubmenuKeys(_ item:"),
+            selected,
+            "{change}"
+        );
+    }
+    let both = source.replace(
+        r#"popovertarget="folders""#,
+        r#"popovertarget="folders" commandfor="message-menu" command="hide-popover""#,
+    );
+    let unrelated = source
+        .replace(r#"popovertarget="folders""#, r#"press=move("in")"#)
+        .replace(r#"role="group""#, "")
+        .replace("text moved", r#"text moved role="group""#);
+    assert!(links_for(&both).contains("class MacBarSubmenu"));
+    assert!(!links_for(&unrelated).contains("NSMenuItem.sectionHeader"));
 }

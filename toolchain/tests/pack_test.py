@@ -107,6 +107,7 @@ class PackHost(unittest.TestCase):
             pack.stage_module_guide(root, tracked)
             guide = root / "examples/modules/AUTHORING.md"
             self.assertTrue(guide.is_file())
+            self.assertTrue((guide.parent / "packages/calls/README.md").is_file())
             for doc in (root / "examples").rglob("*.md"):
                 for ref in re.findall(r"\]\(((?:\.\./|schema/)[^)]+)\)", doc.read_text(encoding="utf-8")):
                     self.assertTrue((doc.parent / ref.split("#")[0]).exists(), (doc, ref))
@@ -184,6 +185,9 @@ class PackHost(unittest.TestCase):
                          "modules/packages/device/swift/ExactDevice.swift",
                          "modules/packages/dictionary/swift/Dictionary.swift",
                          "modules/packages/in-app-browser/swift/Browser.swift",
+                         "modules/packages/language-model/swift/Model.swift",
+                         "modules/packages/language-model/swift/Availability.swift",
+                         "modules/packages/language-model/swift/Prompt.swift",
                          "modules/packages/local-auth/swift/ExactLocalAuth.swift",
                          "modules/packages/local-auth/swift/LocalAuthProvider.swift",
                          "modules/packages/local-network/swift/LocalNetwork.swift",

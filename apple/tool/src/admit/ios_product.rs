@@ -7,6 +7,7 @@ pub fn check_ios_product(
     is_origin: bool,
     account: bool,
     check_links: bool,
+    release: bool,
 ) -> Result<Vec<String>, Vec<IosAdmissionRefusal>> {
     let app_error = |key, message, guidance| IosAdmissionRefusal {
         key,
@@ -65,18 +66,16 @@ pub fn check_ios_product(
             None,
         ));
     }
-    // `build::admit_ios_collection` has refused a collection without an account partition.
-    let shares = !canvas && !has_world;
+    let shares = (!is_origin || account) && !canvas && !has_world;
     if let Err(message) = build::share_target::check(&manifest.json, plan, shares) {
         refusals.push(app_error(Some("share_target".into()), message, None));
     }
     if let Err(message) = manifest.admit_data_actor(standalone, true) {
         refusals.push(app_error(Some("dataActor".into()), message, None));
     }
-    if let Err(message) = build::streams::rows(&manifest, plan, standalone, shares && account, true)
-    {
-        refusals.push(app_error(Some("event_streams".into()), message, None));
-    }
+    let stream =
+        build::streams::ios_refusal(&manifest, plan, standalone, shares && account, release);
+    refusals.extend(stream);
     if let Err(message) = build::clipboard::select(plan, &manifest.json, standalone) {
         let key = if exact_core_plan::copy_image_required(plan) {
             "command.copyImage"
