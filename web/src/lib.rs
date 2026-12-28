@@ -129,6 +129,7 @@ mod scroll_zoom;
 pub mod sdui;
 mod shapes;
 pub(crate) mod snapshot;
+mod startup_modules;
 mod static_pages;
 mod swipes;
 mod tab_keys;
@@ -1078,6 +1079,9 @@ fn prepare_inner(
         &mut import_map,
     )?;
     tx_lazy::maybe_wrap_documents(&plan, options, census, &document_files, &mut files);
+    if publishes {
+        startup_modules::request(&plan, &routes, &mut files);
+    }
     // A cold shell can mount its first mask from a sibling template.
     if split.file_mask {
         mask_retries.extend(split.scripted.iter().cloned());

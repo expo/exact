@@ -27,6 +27,7 @@ pub(crate) fn is_host_asset(entry: &str) -> bool {
     own.iter().any(|name| name.eq_ignore_ascii_case(&entry))
         || entry == folder
         || entry.starts_with(BUNDLED_ASSET_PREFIX)
+        || entry.starts_with(widgets::PLANS)
         || entry.ends_with(".shaders")
         || entry.ends_with(".assets")
 }

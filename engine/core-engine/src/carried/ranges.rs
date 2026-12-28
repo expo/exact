@@ -162,6 +162,12 @@ pub(in super::super) fn form_control_row(
             use crate::input::controls::{bounds_row, limit};
             let set = properties.carried()?;
             let bounds = bounds_row(node, kind, |id| limit(kind, set.as_ref(), id));
+            #[cfg(any(not(exact_core_product), exact_multiple_dates))]
+            if kind == Kind::Date && properties.flag(PropId::Multiple as u16) == Some(true) {
+                let mut row = bounds.unwrap_or_else(|| FormControl::new(node, 0, 0., 0., 0., 0.));
+                row.flags |= 1 << 6;
+                return Some(row);
+            }
             #[cfg(exact_suggestions)]
             if kind == Kind::Date
                 && matches!(set.get(PropId::ListOnly as u16), Some(Value::Bool(true)))

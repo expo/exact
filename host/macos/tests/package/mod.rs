@@ -350,8 +350,8 @@ pub(super) fn check_image_results(app: &Path, out: &Path) {
     fallback = true
   view:
     column:
-      image (fallback ? "assets/sample.png" : "assets/missing.png") width=80 height=40 load=photoLoaded error=failed
-      image "symbol:sf/star.fill" width=40 height=40 load=symbolLoaded
+      image (fallback ? "assets/sample.png" : "assets/missing.png") alt="" width=80 height=40 load=photoLoaded error=failed
+      image "symbol:sf/star.fill" alt="" width=40 height=40 load=symbolLoaded
       text `${reason} ${failures}, photo ${photos}, symbol ${symbols}`
 "#;
     fs::write(app.join("app.contract"), fixture).unwrap();

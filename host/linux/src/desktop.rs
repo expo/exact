@@ -5,7 +5,7 @@ mod details;
 mod disclosure;
 #[cfg(feature = "documents")]
 mod documents;
-#[cfg(any(feature = "script", all(feature = "notifications", feature = "origin")))]
+#[cfg(any(feature = "script", all(feature = "providers", feature = "origin")))]
 mod script;
 #[cfg(feature = "documents")]
 pub use documents::run as run_documents;
@@ -663,6 +663,9 @@ impl WindowState {
         self.parked = old
             .extract_if(|t, n| n.holds_text() && folded.contains_key(&t.node))
             .collect();
+        if let Some(motion) = self.motion.as_ref().filter(|_| !frame.lost.is_empty()) {
+            motion.lose(&frame.lost);
+        }
         self.leave(&mut old, frame.visits, &folded);
         let selected = (!self.parked.is_empty())
             .then(|| disclosure::selections(self.parked.values().chain(self.widgets.values())));

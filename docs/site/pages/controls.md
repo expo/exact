@@ -353,6 +353,20 @@ On iOS and macOS, `option "東京" value="東京" title="とうきょう"` shows
 
 On the web, `list` also works with `type="date"`, `"time"`, `"datetime-local"` and `"color"`. The browser's picker then offers the options. Write each `value` as the field holds it, such as `option "Christmas Eve" value="2026-12-24"`. Android, Linux and Windows refuse `list` on a text or date field. macOS also refuses it on a date field. Show a `button` for each suggestion below the field there.
 
+On iOS, add `multiple` to a date input to show an inline calendar. Bind a `string[]` of local days in `YYYY-MM-DD` form. Each tap adds or removes one day. Paging keeps the selection, and changing time zones keeps the same day keys.
+
+```contract
+component App:
+  state days: string[] = []
+  view:
+    column:
+      input type="date" multiple min="2026-03-08" max="2026-04-02" bind=days aria-label="Days off"
+      for day in days key=day:
+        text day
+```
+
+Both limits are inclusive. The calendar returns the selected days in chronological order and returns `[]` when you clear the last day. Use a single date input for `list` suggestions or on other hosts.
+
 On iOS, `list` on a date input puts a dot under each suggested day. To let someone open only days with a reading session, add `-exact-list-only=true` to the date input.
 
 ```contract
@@ -724,7 +738,7 @@ A `keydown`, `keycapture` or `keyup` action on the group or on an element inside
 
 On macOS, the one stop of a group follows the [Keyboard Navigation setting](accessibility.md#focus) as a single button does. `tabindex=0` on one of its buttons makes the group a stop without that setting.
 
-Android, Linux and Windows do not supply these keys yet, so `exact check` warns `lower-role-keys` there unless you write the `keydown` action. iOS takes `role="grid"` as a named group without these keys, and refuses the rows and cells in it. It refuses `role="toolbar"`, except with [`toolbarPlacement`](navigation.md#put-actions-and-search-at-the-bottom), which makes a native bar that needs no keys. For an app that also ships on one of these four, write `role=(page.platform == "web" || page.platform == "macos" ? "toolbar" : "group")`, with `resource page = exactPage() as shape Page`. In a group, each button is a Tab stop as elsewhere on that host.
+Android, Linux and Windows do not supply these keys yet, so `exact check` warns `lower-role-keys` there unless you write the `keydown` action. The action of a text field in the group counts only if the field has `aria-activedescendant`. iOS takes `role="grid"` as a named group without these keys, and refuses the rows and cells in it. It refuses `role="toolbar"`, except with [`toolbarPlacement`](navigation.md#put-actions-and-search-at-the-bottom), which makes a native bar that needs no keys. For an app that also ships on one of these four, write `role=(page.platform == "web" || page.platform == "macos" ? "toolbar" : "group")`, with `resource page = exactPage() as shape Page`. In a group, each button is a Tab stop as elsewhere on that host.
 
 ## Press a widget on the web
 

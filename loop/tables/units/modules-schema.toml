@@ -8,6 +8,8 @@ gate = true
 package = "exact-module-schema"
 
 paths = [
+  "apple/keyboard/PadInputs.swift",
+  "web/src/pad-names.js",
   "apps/form-check/app.json",
   "apps/form-check/modules",
   "apps/reading-room/app.json",

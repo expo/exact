@@ -49,6 +49,7 @@ impl SwiftHooks {
                 include_str!("../../../keyboard/Shortcuts.swift"),
                 swift(self.menu_commands, include_str!("../../../system-bars/MenuCommands.swift"), ""),
                 swift(self.undo_button, include_str!("../../../keyboard/UndoButton.swift"), ""),
+                swift(self.pad_buttons, include_str!("../../../keyboard/PadInputs.swift"), ""),
                 swift(self.pad_buttons, include_str!("../../../keyboard/PadKeys.swift"), ""),
                 swift(self.pad_buttons, include_str!("../../../keyboard/PadButtons.swift"), ""),
                 swift(self.pad_buttons && self.field_keys, include_str!("../../../keyboard/PadHolds.swift"), ""),

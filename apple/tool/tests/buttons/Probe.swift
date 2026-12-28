@@ -104,6 +104,7 @@ struct Probe {
   }
 
   static func checkUnspecifiedSize() async {
+    precondition(textSizeCategory(13) == nil)
     let session = SessionView()
     session.traitOverrides.preferredContentSizeCategory = .unspecified
     session.updateTraitsIfNeeded()
@@ -115,6 +116,8 @@ struct Probe {
       (readerKey, reader), (extraSmallKey, .extraSmall),
       (xxxlKey, min(reader, .extraExtraExtraLarge)),
     ] {
+      let drawn = textSizeTraits(session.traitCollection, upTo: textSizeCategory(key >> 8))
+      precondition(drawn.preferredContentSizeCategory == category)
       button.traitOverrides.preferredContentSizeCategory = category
       await check(startup.measurement!, button, key)
     }

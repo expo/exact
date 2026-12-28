@@ -127,9 +127,10 @@ fn linked_styles_keep_separate_wire_slots() {
             P::MODE.0,
             P::FONT_VARIANT_CAPS.0,
             P::SYMBOL_VARIANT.0,
-            P::ALLOWS_TIGHTENING.0
+            P::ALLOWS_TIGHTENING.0,
+            P::MAX_TEXT_SIZE.0
         ),
-        (101, 102, 103, 104, 105, 106, 107, 108)
+        (101, 102, 103, 104, 105, 106, 107, 108, 109)
     );
     for (prop, value, enabled) in [
         (P::ORDER, StyleValue::Integer(1), cfg!(exact_item_order)),
@@ -152,6 +153,11 @@ fn linked_styles_keep_separate_wire_slots() {
             P::ALLOWS_TIGHTENING,
             StyleValue::Keyword(2),
             cfg!(exact_face_options),
+        ),
+        (
+            P::MAX_TEXT_SIZE,
+            StyleValue::Keyword(7),
+            cfg!(exact_text_limit),
         ),
     ] {
         let ir = StyleIr::compile(&[rule(prop, value)]);

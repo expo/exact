@@ -13,8 +13,7 @@ On **iOS, Android, macOS and Linux**, Contract can call
 `writeText(text=value)` from `@exact/clipboard` as a statement. iOS refuses
 it with `surfaces`, `worlds` or Canvas drawers in `data/`, and macOS refuses
 it with collections. Linux refuses it in the same apps as
-[`copyText`](BUILTINS.md#copy-text), such as apps with collections or
-`app.ts`.
+[`copyText`](BUILTINS.md#copy-text), such as apps with an account collection.
 
 On iOS and macOS, an app with `surfaces` or `worlds` can link Swift providers
 when built from an Exact checkout. On iOS, a Canvas drawer in `data/` uses
@@ -27,7 +26,7 @@ a host that cannot link these providers.
   and [Android](#record-video-on-android), these apps can also record
   video with sound.
 - Standalone iOS, macOS and Android apps without collections, and Linux
-  apps without collections or `app.ts`, can read the clipboard's text with
+  apps without an account collection, can read the clipboard's text with
   [`readText`](#exactclipboard) and copy HTML with `writeHtml`. The same iOS,
   macOS and Linux apps can copy addresses with `writeUrl` and report changes
   with `clipboardKinds`. Android can also mark a copy as sensitive, and iOS
@@ -545,8 +544,10 @@ On the other hosts, `exact check` refuses each of these calls and says what
 to use instead. On iOS and Android, an app with collections can use
 only `writeText`. Omit the options on iOS. On Android, only `localOnly` may
 be present and it has no effect. On macOS, an app with collections cannot
-use this package. On Linux, an app with collections or `app.ts` cannot use
-this package.
+use this package. On Linux, an app with an account collection cannot use this
+package. An app with a device-local collection can use every call, but then it
+can use no other package except `@exact/notifications`, and no network requests
+or remote images.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
@@ -1841,9 +1842,9 @@ apps without collections support `scheduleLocal` and `cancelLocal`, and Android
 collections and an optional `app.ts` worker. Omit `app.ibc`, `rust.module.package`,
 `host.linux.updates`, `host.linux.drawing`, kept secrets and live activity
 calls such as `startActivity`. Linux reminder windows also exclude command
-controls such as checkboxes and shortcuts, clipboard writes, `exactPage`,
-network requests, remote images and other native modules or views. Without
-collections or `app.ts`, they can use [`readText`](#exactclipboard).
+controls such as checkboxes and shortcuts, `copyText`, `writeText`, `exactPage`,
+network requests, remote images and other native modules or views. They can
+use the other [clipboard calls](#exactclipboard).
 Standalone iOS apps without
 collections or Canvas drawers in `data/` support `scheduleLocal`, `cancelLocal`,
 `notificationSettings` and registration with Apple Push Notification service (APNs).

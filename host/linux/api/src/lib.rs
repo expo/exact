@@ -256,8 +256,8 @@ fn interactions(plan: &Plan, drawing: bool) -> Interactions {
 
 pub use presenter::{
     clock, context_menus, context_part, field_groups, menus, unsupported, DataWindow, MotionWindow,
-    CLOCK, CLOCK_REPAIR, CONTEXT, CONTEXT_REPAIR, HIDE_REPAIR, READER, READER_REPAIR, TRAY,
-    TRAY_REPAIR, VIDEO_REFUSAL,
+    CLOCK, CLOCK_REPAIR, CONTEXT, CONTEXT_REPAIR, DROP_REPAIR, HIDE_REPAIR, READER, READER_REPAIR,
+    TRAY, TRAY_REPAIR, VIDEO_REFUSAL,
 };
 use presenter::{package_protocol, viewport_only, COLLECTION_MENUS};
 mod presenter;
@@ -632,9 +632,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         #[cfg(feature = "transfers")]
         {
             if !presenter.transfers() {
-                return Err("Linux transfers need a window without gestures, transitions, animations or transforms. An app with app.ts can have them only if app.ts uses `exact:http`".into());
+                return Err(transfers::refusal(p).into());
             }
-            transfers::validate(p)?;
         }
     }
     #[cfg(feature = "drawing-activities")]
@@ -664,7 +663,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     }
     let collection = presenter.collection();
     #[cfg(feature = "providers")]
-    let collection = if let Some(row) = providers::ReminderLinks::for_app(app, p) {
+    let collection = if let Some(row) = providers::WindowServices::for_app(app, p) {
         row.check(p, app.images.remote())?;
         row.features.contains(&"origin")
     } else {
@@ -753,6 +752,10 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     let missing = links.admit(p)?.missing;
     if !missing.is_empty() {
         return Err(unsupported(p, &missing));
+    }
+    #[cfg(feature = "transfers")]
+    if presenter.transfers() {
+        transfers::validate(p)?;
     }
     frames::check_moves(p)?;
     if !p.modules.is_empty() && !linked {
