@@ -340,8 +340,9 @@ pub use theme::{
     colour_with as theme_colour_with, css_colours as theme_css_colours,
     fixed_literal as theme_fixed_literal, fixed_number as theme_fixed_number,
     fixed_scalar as theme_fixed_scalar, fixed_value as theme_fixed_value, generic_font_stack,
-    linked_colour as theme_linked_colour, paint_value as theme_paint_value,
-    takes_number as theme_takes_number, FULL_THEME,
+    linked_colour as theme_linked_colour, paint_value as theme_paint_value, scheme_colour,
+    surface_colour, surface_colour_value, takes_number as theme_takes_number, SurfaceColour,
+    FULL_THEME,
 };
 mod theme;
 use columns::rule_of;
@@ -1065,6 +1066,10 @@ impl Links {
             #[cfg(exact_time_zones)]
             if key == "table.time_zones" {
                 return Some(Lower::Metadata);
+            }
+            #[cfg(exact_surface_colors)]
+            if key == "table.surface_colors" {
+                return metadata(authored || host == AdmissionHost::AndroidCanvas);
             }
             #[cfg(exact_dials)]
             if key == "table.dials" {

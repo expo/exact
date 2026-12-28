@@ -4577,6 +4577,7 @@ strings/….json has no key "…"…
 ### `type-surface-argument`
 
 ```text
+`color(…)` takes one literal, as in `color("board.dot")`. To choose while the app runs, pass each colour and a value that says which one to draw
 duplicate surface argument `…`
 use either named or positional surface arguments (`…` is named)
 ```
@@ -5299,6 +5300,7 @@ expected surface names mapped to argument declarations with a `name` string
 ```text
 `exactSurface("…")` could read more than one shader canvas: give each canvas an `id` of its own
 `shader` needs `src`, a WGSL file under assets/: `shader(src="assets/fog.wgsl")`
+surface … takes no color(…). Only a Rust type under "surfaces" in app.json gets a colour.
 ```
 
 ### `analyze-task-delay-clock`
@@ -11218,6 +11220,13 @@ This plan is for another platform. Rebuild it for ….
 
 ```text
 `…` is not drawn on …: …. The node draws there as if it were unset (…). `contract vocab …` says what each host does
+```
+
+### `surface-color-target`
+
+```text
+`…=color("…")` names a token that follows a mode or a dial, which a surface does not get yet. Name a token with one value, or with one for each scheme
+`…=color(…)` passes a colour to a surface, which … does not do yet. The web and Android do. For …, keep the colours in the surface and pass a number or a boolean that says which to draw
 ```
 
 ### `surface-declaration-stale`
