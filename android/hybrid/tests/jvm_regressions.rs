@@ -206,6 +206,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/tests/jvm/TouchActionTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/GlyphBackgroundTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/BackdropBlurTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/ImageDiskCacheTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ImageEventsTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ImageLoadTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/FontWeightAxisTest.kt"));
@@ -1133,6 +1134,22 @@ object PlainStubParityTest {
             .arg("-d")
             .arg(&image_classes),
         "kotlinc images without handlers",
+    );
+    // Most apps with pictures ask for no size of one.
+    let small_kt = image_kt.iter().map(|p| match p.file_name().unwrap() {
+        name if name == "ImageSizes.kt" => java.join("ImageSizesStub.kt"),
+        _ => p.clone(),
+    });
+    let small_kt = small_kt.filter(|p| !p.ends_with("ImageSizesTest.kt"));
+    let unsized_classes = stage.0.join("unsized-classes");
+    run_checked(
+        kotlinc()
+            .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
+            .arg(&stub_cp)
+            .args(small_kt)
+            .arg("-d")
+            .arg(unsized_classes),
+        "kotlinc images without sizes",
     );
     for stub in ["ImageResultsStubKt", "ImageDataStubKt"] {
         fs::remove_file(image_classes.join(format!("exact/android/images/{stub}.class"))).unwrap();

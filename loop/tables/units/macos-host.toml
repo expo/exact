@@ -34,6 +34,8 @@ paths = [
     "apple/reader/ReaderPlace.swift",
     "apple/reveal",
     "apple/scene/GeometryObservers.swift",
+    "apple/scene/MenuImage.swift",
+    "apple/scene/MenuLabels.swift",
     "apple/scene/RangeFrames.swift",
     "apple/scene/PasteHTML.swift",
     "apple/scene/PasteOrder.swift",

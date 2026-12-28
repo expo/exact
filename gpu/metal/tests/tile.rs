@@ -203,6 +203,22 @@ fn tile_imageblock_and_argument_table_match_portable_draw_and_respect_clipping()
             .register_shaders(recording.metal_variants.clone())
             .unwrap();
         let mut frame = recording.frames[0].clone();
+        #[cfg(debug_assertions)]
+        if enabled && !clipped {
+            let (index, desc) = frame
+                .commands
+                .iter()
+                .enumerate()
+                .find_map(|(i, command)| match command {
+                    CreateRenderPipeline(_, desc) => Some((i, desc.clone())),
+                    _ => None,
+                })
+                .unwrap();
+            frame
+                .commands
+                .insert(index + 1, CreateRenderPipeline(h(1), desc));
+            device.reset_counters();
+        }
         if clipped {
             let at = frame
                 .commands
@@ -231,6 +247,10 @@ fn tile_imageblock_and_argument_table_match_portable_draw_and_respect_clipping()
             device.counters().tile_dispatches,
             u64::from(enabled && !clipped)
         );
+        #[cfg(debug_assertions)]
+        if enabled && !clipped {
+            assert_eq!(device.counters().libraries_loaded, 1);
+        }
         assert_eq!(pixels.len(), (WIDTH * HEIGHT * 4) as usize);
         for (i, pixel) in pixels.as_chunks::<4>().0.iter().enumerate() {
             let x = i as u32 % WIDTH;
