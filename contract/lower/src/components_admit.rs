@@ -407,6 +407,10 @@ fn a_stalled_site_filter_inlines_only_the_uncovered_component() {
 }
 
 pub(crate) struct Prepared {
+    keep: BTreeSet<String>,
+    filter: Option<SiteContexts>,
+    // Retain at most the initial and final expansions of the same candidates.
+    unfiltered: Option<Box<Selection>>,
     pub(crate) types: Option<contract_types::Types>,
     pub(crate) expanded: contract_syntax::Expanded,
     pub(crate) called: Vec<Component>,
@@ -434,6 +438,7 @@ pub(crate) fn prepare(
         None,
         &mut BTreeSet::new(),
         &Default::default(),
+        None,
         work,
     )
 }
@@ -477,6 +482,7 @@ pub(crate) fn prepare_with_expanded_tier(
     mut census: Option<&mut crate::FramingCensus>,
     apart: &mut BTreeSet<String>,
     options: &crate::LowerOptions,
+    mut previous: Option<Prepared>,
     #[cfg(test)] work: &mut AdmissionWork,
 ) -> Option<Prepared> {
     // Without the checks that `keep_keyed_calls` leaves out, a shared body can lose a style or
@@ -791,6 +797,7 @@ pub(crate) fn prepare_with_expanded_tier(
         .collect();
     let boxed = |name: &str| options.in_box.contains(name);
     let mut allowed_sites: Option<SiteContexts> = None;
+    let mut unfiltered = None;
     loop {
         if keep.is_empty() {
             return None;
@@ -800,13 +807,29 @@ pub(crate) fn prepare_with_expanded_tier(
                 .as_ref()
                 .is_none_or(|sites| sites.contains_key(&(name.to_owned(), span, popover)))
         };
-        let (ex, called, errors) = contract_syntax::inline::expand_selective_sites(
-            file,
-            &keep,
-            Some(&retain),
-            capture_callers,
-            expanded,
-        );
+        // Recheck admission on the published tree. Only an identical set of
+        // calls and site filter can use the earlier argument substitutions.
+        let cached =
+            if let Some(p) = previous.take_if(|p| p.keep == keep && p.filter == allowed_sites) {
+                Some((p.expanded, p.called))
+            } else {
+                previous
+                    .as_mut()
+                    .filter(|p| p.keep == keep && allowed_sites.is_none())
+                    .and_then(|p| p.unfiltered.take())
+                    .map(|s| *s)
+            };
+        let reused = cached.and_then(|selection| prune_elements(file, &keep, selection));
+        let (ex, called, errors) = match reused {
+            Some((ex, called)) => (ex, called, Vec::new()),
+            None => contract_syntax::inline::expand_selective_sites(
+                file,
+                &keep,
+                Some(&retain),
+                capture_callers,
+                expanded,
+            ),
+        };
         // Collect use contexts from the expanded root AND from kept component bodies (for nested DAG uses).
         let mut contexts = use_contexts(
             &ex.root,
@@ -956,6 +979,7 @@ pub(crate) fn prepare_with_expanded_tier(
             }
         }
         if next_keep != keep {
+            unfiltered = None;
             keep = next_keep;
             allowed_sites = None;
             continue;
@@ -968,6 +992,9 @@ pub(crate) fn prepare_with_expanded_tier(
         ) {
             SiteStep::Ready => {}
             SiteStep::Filter => {
+                if expanded.decided_arms && allowed_sites.is_none() && errors.is_empty() {
+                    unfiltered = Some(Box::new((ex, called)));
+                }
                 allowed_sites = Some(site_contexts);
                 continue;
             }
@@ -1003,6 +1030,7 @@ pub(crate) fn prepare_with_expanded_tier(
                         cs.drop_candidate(name, why);
                     }
                 }
+                unfiltered = None;
                 keep = next_keep;
                 allowed_sites = None;
                 continue;
@@ -1029,6 +1057,9 @@ pub(crate) fn prepare_with_expanded_tier(
             return None;
         };
         return Some(Prepared {
+            keep,
+            unfiltered,
+            filter: allowed_sites,
             types: crate::components_frames::with_signatures(
                 file,
                 types,
@@ -1041,5 +1072,116 @@ pub(crate) fn prepare_with_expanded_tier(
             site_contexts,
             a11y_templates,
         });
+    }
+}
+
+type Selection = (contract_syntax::Expanded, Vec<Component>);
+
+/// A removed element tree adds no calls, declarations or region tags. Keep the
+/// expanded calls and their argument substitutions, then check their contexts again.
+fn prune_elements(
+    file: &contract_syntax::File,
+    keep: &BTreeSet<String>,
+    (mut ex, called): Selection,
+) -> Option<Selection> {
+    use contract_syntax::inline::settled;
+    if ex.folded_arms || ex.too_large {
+        return None;
+    }
+    // Shared bodies can fold conditions independently of the expanded root.
+    for c in called.iter().skip(1).filter(|c| keep.contains(&c.name)) {
+        if Node::walk(&c.view)
+            .any(|n| matches!(n, Node::When {cond, ..} if settled(cond).is_some()))
+        {
+            return None;
+        }
+    }
+    let mut written = BTreeMap::new();
+    for node in file.components.iter().flat_map(|c| Node::walk(&c.view)) {
+        if let Node::When {
+            span,
+            cond,
+            then,
+            otherwise,
+            ..
+        } = node
+        {
+            if written.insert(*span, (cond, then, otherwise)).is_some() {
+                return None;
+            }
+        }
+    }
+    let elements = |nodes: &[Node]| Node::walk(nodes).all(|n| matches!(n, Node::Element { .. }));
+    let mut pending: Vec<_> = ex.root.view.iter_mut().collect();
+    while let Some(node) = pending.pop() {
+        if let Node::When {
+            cond,
+            then,
+            otherwise,
+            span,
+            ..
+        } = node
+        {
+            if let Some(on) = settled(cond) {
+                let dead = if on { &mut *otherwise } else { &mut *then };
+                if let Some((original, yes, no)) = written.get(span) {
+                    if settled(original).is_none() {
+                        if !elements(if on { no } else { yes }) || !elements(dead) {
+                            return None;
+                        }
+                        dead.clear();
+                    }
+                } else if !dead.is_empty() {
+                    return None;
+                }
+            }
+        }
+        pending.extend(node.child_lists_mut().flatten());
+    }
+    ex.decided_arms = false;
+    ex.owning_arms = false;
+    Some((ex, called))
+}
+
+#[test]
+fn reusing_a_route_bar_matches_fresh_expansion() {
+    use contract_syntax::inline::{expand, expand_selective_sites};
+    let source = r#"component App:
+  view:
+    main:
+      Screen(back=true)
+      Screen(back=false)
+component Screen(back: bool):
+  view:
+    column navigationKey="home":
+      header:
+        if !back:
+          text "Next"
+        else:
+          text "Back"
+        if true:
+          text "Always"
+        else:
+          text "Still checked"
+component Title:
+  view:
+    text "Next"
+"#;
+    for (body, reusable) in [("text \"Next\"", true), ("Title()", false)] {
+        let file = contract_syntax::parse(&source.replacen("text \"Next\"", body, 1)).unwrap();
+        let mut checked = expand(&file).unwrap();
+        assert!(checked.decided_arms);
+        let keep = BTreeSet::new();
+        let select = |ex: &contract_syntax::Expanded| {
+            let (root, called, errors) = expand_selective_sites(&file, &keep, None, true, ex);
+            assert!(errors.is_empty());
+            (root, called)
+        };
+        let cached = prune_elements(&file, &keep, select(&checked));
+        assert_eq!(cached.is_some(), reusable);
+        if let Some(reused) = cached {
+            checked.owning_arms = false;
+            assert_eq!(reused, select(&checked));
+        }
     }
 }

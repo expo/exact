@@ -170,18 +170,34 @@ fn arms(node: &Node) -> Option<(&[Node], &[Node])> {
     }
 }
 
+/// Pruning leaves the condition in the tree. Its empty arm cannot hide the label.
+fn live_arm(node: &Node) -> Option<&[Node]> {
+    let Node::When {
+        cond,
+        then,
+        otherwise,
+        ..
+    } = node
+    else {
+        return None;
+    };
+    let (live, dead) = if contract_syntax::inline::settled(cond)? {
+        (then, otherwise)
+    } else {
+        (otherwise, then)
+    };
+    dead.is_empty().then_some(live)
+}
+
 /// Whether a condition can leave `nodes`, a label's children or an arm of
 /// its chain, without a text.
 fn partial(nodes: &[Node]) -> bool {
     match nodes {
         [] => true,
-        [Node::When {
-            cond: Expr::Bool(true, _),
-            then,
-            otherwise,
-            ..
-        }] if otherwise.is_empty() => partial(then),
-        [only] => arms(only).is_some_and(|(a, b)| partial(a) || partial(b)),
+        [only] => live_arm(only).map_or_else(
+            || arms(only).is_some_and(|(a, b)| partial(a) || partial(b)),
+            partial,
+        ),
         _ => false,
     }
 }
@@ -397,22 +413,8 @@ fn fold(node: &Node, label: &str) -> Result<Folded, Unfolded> {
         [inner @ (Node::When { .. } | Node::Match { .. })] => fold(inner, label),
         _ => Err(Unfolded::Shape),
     };
-    // A constant `if` with one live arm around an owning arm is that arm.
-    if let Node::When {
-        cond: Expr::Bool(on, _),
-        then,
-        otherwise,
-        ..
-    } = node
-    {
-        let (live, dead) = if *on {
-            (then, otherwise)
-        } else {
-            (otherwise, then)
-        };
-        if dead.is_empty() {
-            return arm(live);
-        }
+    if let Some(live) = live_arm(node) {
+        return arm(live);
     }
     let (first, second) = arms(node).ok_or(Unfolded::Shape)?;
     let empty = |(_, attrs, at): &Folded| (Expr::Str(String::new(), *at), attrs.clone(), *at);
