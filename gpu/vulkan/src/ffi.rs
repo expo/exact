@@ -84,7 +84,7 @@ pub(super) type Diagnostics = Mutex<Vec<String>>;
 
 struct Instance {
     rate_entry: Option<&'static str>,
-    program: Option<&'static crate::MeshProgram>,
+    program: Option<crate::mesh::MeshSelection>,
     #[cfg(feature = "runtime-creation")]
     external: bool,
     api: u32,
@@ -359,6 +359,8 @@ pub(super) struct Context {
     instance: Rc<Instance>,
     idle_wait: RefCell<Option<std::sync::mpsc::Receiver<Result<()>>>>,
     pub native_loss: std::cell::Cell<bool>,
+    /// Sparse binding uses its own fence outside the frame submission ring.
+    pub sparse_bind_pending: std::cell::Cell<bool>,
     physical: vk::PhysicalDevice,
     wsi: Option<swapchain::Wsi>,
     queue: vk::Queue,
@@ -375,6 +377,7 @@ pub(super) struct Context {
     rate_2x2: bool,
     pub visibility: crate::VisibilityReduction,
     pub sampled_indexing: bool,
+    pub sparse_depth: Option<exact_gpu_device::Size>,
     pub extended_storage: bool,
     pub properties: vk::PhysicalDeviceProperties,
     pub max_buffer_size: u64,
@@ -583,11 +586,13 @@ impl Context {
             extensions,
             idle_wait: Default::default(),
             native_loss: Default::default(),
+            sparse_bind_pending: Default::default(),
             physical: a.physical,
             profile: a.profile,
             rate_2x2: a.rate_2x2,
             visibility: a.visibility,
             sampled_indexing: a.sampled_indexing,
+            sparse_depth: a.sparse_depth,
             extended_storage: a.extended_storage,
             properties: a.properties,
             max_buffer_size: a.max_buffer_size,

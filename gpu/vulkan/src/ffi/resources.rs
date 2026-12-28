@@ -1,5 +1,6 @@
 //! Owned Vulkan handle wrappers, memory suballocation, and resource/descriptor creation.
 use super::*;
+mod atlas;
 use gpu_allocator::vulkan::{Allocation, AllocationCreateDesc, AllocationScheme, Allocator};
 
 pub(super) struct MemoryPools {
@@ -102,11 +103,18 @@ impl Drop for Memory {
     }
 }
 
+pub(crate) struct SparseDepth {
+    pub pages: RefCell<crate::sparse::Pages>,
+    unmapped: Owned<vk::Semaphore>,
+    bound: Owned<vk::Fence>,
+}
+
 pub(crate) struct Image {
     pub(super) handle: Owned<vk::Image>,
     pub(super) backing: Backing,
     pub(super) shareable: Option<vk::MemoryRequirements>,
     pub reused: bool,
+    pub pages: Option<Box<SparseDepth>>,
 }
 
 pub(super) enum Backing {
@@ -116,6 +124,16 @@ pub(super) enum Backing {
 }
 
 impl Image {
+    fn owned_memory(&self) -> &Rc<Memory> {
+        match &self.backing {
+            Backing::Own(memory) => memory,
+            #[cfg(target_os = "android")]
+            Backing::Layer(_) => {
+                unreachable!("imported images cannot supply placement or sparse storage")
+            }
+        }
+    }
+
     pub fn raw(&self) -> vk::Image {
         self.handle.raw
     }
@@ -323,11 +341,7 @@ impl Context {
                 })
         });
         let memory = match shared {
-            Some(image) => match &image.backing {
-                Backing::Own(memory) => memory.clone(),
-                #[cfg(target_os = "android")]
-                Backing::Layer(_) => unreachable!("layer images never supply placement slots"),
-            },
+            Some(image) => image.owned_memory().clone(),
             None => Rc::new(self.allocate(needs, MemoryLocation::GpuOnly, false, scheme)?),
         };
         let allocation = memory.allocation.as_ref().unwrap();
@@ -343,6 +357,7 @@ impl Context {
             backing: Backing::Own(memory),
             shareable,
             reused: shared.is_some(),
+            pages: None,
         })
     }
 

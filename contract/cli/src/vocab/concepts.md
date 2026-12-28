@@ -572,7 +572,7 @@ More: `contract vocab dates-and-days timers`
 names: persisted, remember, localStorage, AsyncStorage, UserDefaults
 
 A root `state` that ends in `persist` is read before the first frame and saved after every
-change (the page's `localStorage`, `UserDefaults` on Apple): no data module, grant or JSON.
+change (the page's `localStorage`, `UserDefaults` on Apple).
 
 ```contract
 component App
@@ -588,12 +588,12 @@ component App
 ```
 
 - A number, string, bool or record of these, or an option or list of one. Changing a kept
-  record's fields starts the state from its declared value. JSON over 256 KiB (64 KiB on the
-  web) is not saved; only the log says so. Bound lists. Keep data that must survive in a
-  source (`contract vocab files-and-grants`). Only the root persists. A test's `reload`
-  keeps the store; so does a drive with `--storage s1` (web: and `--keep-storage`).
-- The action statement `forget units` removes it (web, Linux).
-- `state open = false restore` keeps a value with its window or browser tab instead.
+  record's fields starts it from its declared value. JSON over 256 KiB (web: 64 KiB) is not
+  saved; only the log says so. Keep data that must survive in a source
+  (`contract vocab files-and-grants`). Only the root persists. A test's `reload` keeps
+  it; so does a drive with `--storage s1` (web: and `--keep-storage`).
+- `forget units` in an action removes it (web, Linux).
+- `state open = false restore` keeps it with its window or tab instead.
 
 More: `contract vocab persisted-setting`
 
@@ -1257,8 +1257,10 @@ Percentages outside 0–100%, negative radial lengths, other length units,
 `calc()`, colour hints, repeating radial/conic gradients, `url()`, `image-set()`
 and `cross-fade()` remain refused.
 
-On iOS, macOS and Android, each `background-image` layer on a view can be linear or radial,
-with percentage stops. Conic and repeating layers and px stops need the web.
+On a view, iOS and macOS paint all four kinds of gradient. Pixel stops must be
+within 16,777,216 px of the start. Android paints linear and radial gradients
+with percentage stops. On these three hosts, use fixed or `light-dark()` colours
+and at most 16 stops per layer after expansion.
 
 ```contract
 component Hatch

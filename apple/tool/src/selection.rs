@@ -364,7 +364,7 @@ pub(crate) fn uikit_native_hints(plan: &Plan, list_placement: bool) -> bool {
         || exact_core_link::plan_uses_alpha_shadow(plan)
         || control_label(plan)
         || menu_commands(plan)
-        || list_placement && icon_rows(plan)
+        || icon_rows(plan)
         || selection_actions(plan)
         || marked_input(plan)
         || composition(plan)
@@ -1391,3 +1391,8 @@ pub(crate) fn sdui(plan: &Plan) -> bool {
 #[cfg(test)]
 #[path = "selection_border_tests.rs"]
 mod border_tests;
+
+pub fn shared_labels(plan: &Plan) -> bool {
+    exact_core_plan::shared_elements(plan)
+        && exact_core_plan::presentation::uses_layout_motion(plan)
+}

@@ -397,6 +397,18 @@ mod tests {
         let shader = SpecializedShader::new(SOURCE, &[], Specialization::Native).unwrap();
         let validator =
             crate::SpirvValidator::open(std::env::var_os("EXACT_SPIRV_VAL").unwrap()).unwrap();
+        // A sampler can precede every user-defined scalar type. Specialization
+        // annotations still belong before the first declaration.
+        let sampler_first = "@group(0) @binding(0) var smp: sampler;
+            @group(0) @binding(1) var tex: texture_2d<f32>;
+            override gain:f32=0.5;
+            @fragment fn shade() -> @location(0) vec4f {
+                return textureSample(tex, smp, vec2f(0.5)) * gain;
+            }";
+        SpecializedShader::new(sampler_first, &[], Specialization::Native)
+            .unwrap()
+            .bake_vulkan(&[&[]], &validator)
+            .unwrap();
         let artifact = shader.bake_vulkan(&[&[]], &validator).unwrap();
         let words = &artifact.modules[0];
         assert_eq!(
