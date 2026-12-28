@@ -70,6 +70,13 @@ describe('the build reads every game from its description', () => {
     }
   });
 
+  test('the page reader uses only counted local modules', async () => {
+    const imports = new Bun.Transpiler({ loader: 'js' }).scanImports(await readSource('game/web/pages.mjs'));
+    for (const { path } of imports) {
+      if (path.startsWith('./')) assert(countsTowardRuntimeBudget(path), path);
+    }
+  });
+
   test('standalone examples own their source and shared runtime additions count by default', () => {
     for (const paths of [posix, win32]) {
       for (const dir of ['examples', 'tests', 'target', 'dist', 'dist-kept']) {
@@ -102,6 +109,17 @@ describe('a description is refused before anything compiles', () => {
     return readPage(dir).then(() => null, error => String(error));
   };
   const refused = async (root, text, manifest) => refusal(text, await mkdtemp(join(root, 'seed-')), manifest);
+
+  test('a store check cannot override a page with app-managed saves', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'game-resume-'));
+    try {
+      const page = good.replace('  keys:', "  resume: true, check: { instrument: true, store: 'kept' }, keys:");
+      assert.equal(await refusal(page, dir), null);
+      await assert.rejects(selectGame(['--game', dir, '--check', '--store']), /--store.*resume/);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 
   test('the seeds: a field missing, a tier unknown, a package outside the workspace, a start or keys of another form', async () => {
     const root = await mkdtemp(join(tmpdir(), 'exact-game-page-'));

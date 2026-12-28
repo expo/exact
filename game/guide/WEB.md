@@ -86,8 +86,9 @@ returns `{ bytes, wall }` and `load()` requires that pair), and `await
 game.close()` ends the session. The game also stops while the page is hidden.
 
 If your app manages save slots, add `resume: true` to the page description
-in `page.mjs` and rebuild. Choose either `resume` or `store` so only one
-source selects the starting world. Pass the value from `game.save()` when
+in `page.mjs` and rebuild. A build without that declaration ignores the
+`resume` option and starts its usual world. Choose either `resume` or `store`
+so only one source selects the starting world. Pass the value from `game.save()` when
 opening the selected slot. A byte array or `Uint8Array` works. For a page
 with `away`, pass the whole `{ bytes, wall }` pair.
 

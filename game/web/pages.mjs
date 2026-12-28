@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile, realpath } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
 import { parseAst } from 'rolldown/parseAst';
+import { RESUME } from './resume.mjs';
 import { validName } from './store.mjs';
 import { DEVICE_PAGE, deviceSeams } from './device-seams.mjs';
 
@@ -42,12 +43,20 @@ export function embedSource(source, command, messagesIn, bridge, frameRate = fal
     `embed.command "${command}" must name a text input in the game's schema`);
   return source.replace('EMBED_COMMAND', () => JSON.stringify(command ?? null)).replace('/*embedFrames*/false', String(!!frameRate));
 }
+/** `--game` names a game in the tree or the directory of a description. */
 export async function selectGame(argv) {
   const at = argv.indexOf('--game'), named = at >= 0 ? argv[at + 1] ?? '' : '', dir = games[named]?.dir ?? named.replace(/\/(?:page\.mjs)?$/, '');
   assert(named && await Bun.file(`${dir}/page.mjs`).exists(), `${named ? `unknown game ${JSON.stringify(named)}` : 'no game named'}; fix: pass --game ${Object.keys(games).join(', --game ')}, or --game <the directory of a page.mjs>`);
   const game = await readPage(dir);
   if (argv.includes('--looks')) game.looks = relative(game.own ? await realpath(game.dir) : game.dir, resolve(argv[argv.indexOf('--looks') + 1])) || '.';
-  return argv.includes('--store') ? (await import('./tests/inject.mjs')).storeFixture(game, argv, STORE) : game;
+  if (!argv.includes('--store')) return game;
+  assert(argv.includes('--check') && game.check?.instrument && game.check.store && !game.resume, '--store needs --check and an instrumented game without resume; fix: pass --game drift or --game sounding with --check --store');
+  game.entry = game.check.store;
+  game.dist += '-kept';
+  game.record = { nightly: `${game.name}-kept-nightly`, stable: `${game.name}-kept-stable` };
+  game.store = { save: 'whole-save', settings: 'player-settings', persist: true };
+  game.ceiling += STORE;
+  return game;
 }
 /** What `start`'s object cannot be evaluated with alone, where the worker pastes it: each with its line and column in `text`. */
 const ALONE = ['options', 'BigInt'];
@@ -103,18 +112,9 @@ export function assertTierLinks(page, rows) {
 export function pageSeams(sources, game) {
   const keys = `{ ${Object.entries(game.keys ?? {}).map(([code, action]) => `${code}: '${action}'`).join(', ')} }`;
   const setup = game.store ? `const keeper = await import('./store.mjs').then(m => m.default('page', ${keys}, ${JSON.stringify(game.store)})).catch(error => { ${game.away ? 'abort.abort(); ' : ''}worker.terminate(); throw error; }), keys = keeper.keys; ${game.embed ? `mountClose.storeClose = () => keeper.close(); if (options.signal?.aborted) { keeper.close(); throw Error('mount cancelled'); }` : ''} if (keeper.error) report(String(keeper.error));` : game.devices ? DEVICE_PAGE(game) : `const keys = ${keys};`;
-  const resume = game.resume ? `if (options.resume !== undefined) {
-        const slot = options.resume, bytes = away ? slot?.bytes : slot;
-        if (away && (!Number.isSafeInteger(slot?.wall) || slot.wall < 0)) throw Error('invalid resume; fix: pass the { bytes, wall } pair from save()');
-        if (Array.isArray(bytes)) {
-          for (const n of bytes) if (!Number.isInteger(n) || n < 0 || n > 255) throw Error('invalid resume byte; fix: pass integers from 0 to 255 from save()');
-        } else if (!(bytes instanceof Uint8Array)) throw Error('invalid resume; fix: pass the bytes from save()');
-        put(bytes);
-        invoke('load');
-        invoke('resume_live');
-        if (away) options.stored = { resume: slot };
-      }` : '';
-  const seams = [['./host.mjs', 'PAGE_KEYS_SETUP', setup], ['./host.mjs', '/* PAGE_STORE_OPTIONS */', (game.store ? 'workerOptions.stored = keeper.stored; ' : '') + (game.away ? 'workerOptions.hidden = document.hidden;' : '')], ['./host.mjs', '/* PAGE_STORE_STARTED */', game.store ? 'if (started.storeError) { report(started.storeError); await keeper.reject(report); }' : ''], ['./host.mjs', '/* PAGE_STORE_API */', game.store ? '...keeper.controls({ request, release, stop: () => worker.terminate() }), record: keeper.stored?.resume?.page,' : ''], ['./host.mjs', '/* PAGE_STORE_CLOSE */', game.store ? 'keeper.close();' : ''], ['./worker.mjs', '/* PAGE_STORE_RESTORE */', game.store ? "startRefusal = await wait(import('./store.mjs').then(m => m.default('restore', options.stored, { put, invoke }))); current();" : resume], ['./worker.mjs', 'PAGE_START', game.startText]];
+  const seams = [['./host.mjs', 'PAGE_KEYS_SETUP', setup], ['./host.mjs', '/* PAGE_STORE_OPTIONS */', (game.store ? 'workerOptions.stored = keeper.stored; ' : '') + (game.away ? 'workerOptions.hidden = document.hidden;' : '')], ['./host.mjs', '/* PAGE_STORE_STARTED */', game.store ? 'if (started.storeError) { report(started.storeError); await keeper.reject(report); }' : ''], ['./host.mjs', '/* PAGE_STORE_API */', game.store ? '...keeper.controls({ request, release, stop: () => worker.terminate() }), record: keeper.stored?.resume?.page,' : ''], ['./host.mjs', '/* PAGE_STORE_CLOSE */', game.store ? 'keeper.close();' : ''], ['./worker.mjs', '/* PAGE_STORE_RESTORE */', game.store ? "startRefusal = await wait(import('./store.mjs').then(m => m.default('restore', options.stored, { put, invoke }))); current();" : game.resume ? RESUME : ''], ['./worker.mjs', 'PAGE_START', game.startText]];
+  // Before the first frame the bridge counts pending messages, but resume_live owns the releases.
+  if (game.resume) seams.push(['./worker.mjs', '/* PAGE_LIVE_INPUT */', 'if (!submission) return;']);
   if (sources['./store.mjs']) seams.push(['./store.mjs', '/* PAGE_AWAY_ENABLED */ true', String(!!game.away)]);
   seams.push(['./worker.mjs', '/* PAGE_AWAY */ null', JSON.stringify(game.away ?? null)], ['./host.mjs', '/* PAGE_SAVE */', '']);
   if (game.away) seams[0][2] = `let frozen = false, ready = false;

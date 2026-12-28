@@ -1,18 +1,4 @@
 import { parseAst } from 'rolldown/parseAst';
-
-export function storeFixture(game, argv, allowance) {
-  if (!argv.includes('--check') || !game.check?.instrument || !game.check.store || game.resume)
-    throw Error('--store needs --check and an instrumented game without resume; fix: pass --game drift or --game sounding with --check --store');
-  return {
-    ...game,
-    entry: game.check.store,
-    dist: `${game.dist}-kept`,
-    record: { nightly: `${game.name}-kept-nightly`, stable: `${game.name}-kept-stable` },
-    store: { save: 'whole-save', settings: 'player-settings', persist: true },
-    ceiling: game.ceiling + allowance,
-  };
-}
-
 // The game's HTML may call open() without reading the check page's query.
 const checkHost = host => host.replace('workerOptions.origin = performance.timeOrigin;', `$&
   const probeQuery = new URLSearchParams(location.search);

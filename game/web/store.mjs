@@ -53,34 +53,28 @@ export function unpack(bytes) {
 
 /** Restores a page's settings and save before its worker starts. */
 export async function page(keys, config, supplied) {
-  if (config.save === config.settings) {
-    throw Error('save and settings names are distinct; fix: rename one');
-  }
+  const checkSave = name => {
+    if (name === config.settings) throw Error('save and settings names are distinct; fix: rename one');
+  };
+  checkSave(config.save);
   const storage = supplied ?? await open(config);
-  keys = { ...keys };
   const storedSettings = await storage.get(config.settings);
-  const volumes = {};
-  let surfaced = null;
+  let fallback, surfaced = null;
   if (storedSettings) {
-    let value;
-    try { value = JSON.parse(new TextDecoder().decode(storedSettings)); } catch {}
-    if (!settingsValid(value)) {
+    try { fallback = JSON.parse(new TextDecoder().decode(storedSettings)); } catch {}
+    if (!settingsValid(fallback)) {
+      fallback = null;
       surfaced = refusal('fault');
       await storage.drop(config.settings);
-    } else {
-      keys = { ...value.keys };
-      Object.assign(volumes, value.volumes);
     }
   }
   const storedBlob = await storage.get(config.save);
   let stored;
   try { stored = storedBlob ? unpack(storedBlob) : null; }
   catch { surfaced ??= refusal('fault'); await storage.drop(config.save); stored = null; }
-  if (stored?.resume?.settings) {
-    keys = { ...stored.resume.settings.keys };
-    for (const name of Object.keys(volumes)) delete volumes[name];
-    Object.assign(volumes, stored.resume.settings.volumes);
-  }
+  const initial = stored?.resume?.settings ?? fallback;
+  keys = { ...(initial?.keys ?? keys) };
+  const volumes = { ...initial?.volumes };
   const settings = () => ({ keys: { ...keys }, volumes: { ...volumes } });
   if (stored && stored.save.length === 0) stored = null;
   let tail = Promise.resolve();
@@ -116,9 +110,7 @@ export async function page(keys, config, supplied) {
       return {
         storage: () => storage.status,
         keep: (name = config.save, record, text = JSON.stringify(record ?? null), page = record === undefined ? undefined : JSON.parse(text)) => enqueue(async () => { // the record as it is when asked: a later change to the caller's object stores nothing
-          if (name === config.settings) {
-            throw Error('save and settings names are distinct; fix: rename one');
-          }
+          checkSave(name);
           if (text.length > 256) throw Error('record over 256 characters; fix: keep less');
           const resume = { settings: settings(), page };
           const captured = await request('save');
@@ -218,7 +210,8 @@ export async function open(config, database = 'exact-game-small-store', factory 
   try { db = await opened(database, factory); } catch (error) { throw error?.code ? error : refusal('unavailable'); }
   const aside = save => IDBKeyRange.bound(['refused', save], ['refused', save, []]);
   const read = (store, key) => transaction(db, store, 'readonly', (object, result) => {
-    const request = object.get(key); request.onsuccess = () => result(request.result);
+    const request = key === undefined ? object.getAllKeys() : object.get(key);
+    request.onsuccess = () => result(request.result);
   });
   try {
     const persistent = await origin?.persisted?.().catch(() => false) ?? false;
@@ -254,12 +247,7 @@ export async function open(config, database = 'exact-game-small-store', factory 
       await transaction(db, 'meta', 'readwrite', object => object.add(kept, ['refused', save, identity?.logic ?? '', identity?.content ?? '']), kept.bytes.byteLength);
     },
     dropRefused: save => transaction(db, 'meta', 'readwrite', object => object.delete(aside(save))),
-    async names() {
-      const keys = await transaction(db, 'blobs', 'readonly', (object, result) => {
-        const request = object.getAllKeys(); request.onsuccess = () => result(request.result);
-      });
-      return keys.map(validName).sort();
-    },
+    names: async () => (await read('blobs')).map(validName).sort(),
       close() { db.close(); },
     };
   } catch (error) {
