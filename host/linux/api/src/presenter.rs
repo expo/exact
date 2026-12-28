@@ -29,6 +29,15 @@ pub(super) fn hears_pointer(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
     events.any(|e| matches!(e, Pointerdown | Pointermove | Pointerup | Pointercancel))
 }
 
+pub(super) const SELECTION_REFUSAL: &str = "This Linux window reports no selection and cannot clear one. An app cannot do either with Rust modules or queries, live activities, signed updates, server regions or a game. The clipboard package counts as a Rust module, except in an app with a collection. Remove `selectionchange` and `removeAllRanges` from its Linux entry. The person can still select and copy the text.";
+
+/// Whether an action hears what is selected in a paragraph, or clears it.
+pub(super) fn text_selection(plan: &Plan) -> bool {
+    let mut handlers = plan.handlers.iter();
+    handlers.any(|h| h.event == exact_plan::EventKind::Selectionchange)
+        || exact_core_plan::any_command(plan, |name, _| name == "removeAllRanges")
+}
+
 pub(super) const STATUS_REFUSAL: &str = "This Linux window has no status item. An app has none with Rust queries, live activities, signed updates, server regions or a game. Remove -exact-menu=\"status\" from its Linux entry.";
 
 /// Ends the protocol of a presenter that links status items.
@@ -154,6 +163,9 @@ pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
     }
     if exact_core_plan::pointer_events(plan) {
         protocol.push_str("-pointers");
+    }
+    if text_selection(plan) {
+        protocol.push_str("-selection");
     }
     if shows_picker(plan) {
         protocol.push_str("-picker");
@@ -452,7 +464,7 @@ impl Provider {
         }
     }
 
-    /// Whether this presenter links the pointer events.
+    /// Whether this presenter links the pointer events and the selection of paragraphs.
     pub(super) fn sends_pointers(self) -> bool {
         match self.base() {
             Self::Commands => true,

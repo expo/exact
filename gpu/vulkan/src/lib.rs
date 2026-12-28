@@ -502,15 +502,20 @@ impl<M: Mode> GraphicsQueue<M> {
         Ok(())
     }
 
-    /// Memory for a picture of this size that the window system shows.
+    /// Memory for a picture of this size that the window system shows, `alone` or in what an app's
+    /// canvas draws.
     #[cfg(target_os = "android")]
-    pub fn layer_memory(&self, pixels: [u32; 2]) -> std::result::Result<LayerMemory, String> {
-        self.cx.layer_memory(pixels)
+    pub fn layer_memory(
+        &self,
+        pixels: [u32; 2],
+        alone: bool,
+    ) -> std::result::Result<LayerMemory, String> {
+        self.cx.layer_memory(pixels, alone)
     }
 
     /// Gives `memory` to the texture that a later frame creates as `texture`, which has its size,
-    /// one level and one sample, the format `Rgba8Unorm`, and no use but as an attachment. Each frame
-    /// that draws into it clears it first, once nothing of the window system reads it.
+    /// one level and one sample, the format `Rgba8Unorm`, and no use but as an attachment that shaders may
+    /// read. Each frame that draws into it clears it first, once nothing of the window system reads it.
     #[cfg(target_os = "android")]
     pub fn draw_into(&mut self, texture: Handle<Texture>, memory: &LayerMemory) {
         self.layer_memory.insert(texture.index, memory.clone());
