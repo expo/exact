@@ -272,6 +272,10 @@ private fun previews() {
     check(home.laid.all { it.first == null } && home.chosen == null)
     check(drawn() == 0)
     home.context.packageManager.installed++
+    // The preview of the version before stays only until Android takes the new one.
+    launcher.takes = false
+    check(drawn() == 0)
+    launcher.takes = true
     check(drawn() == 1 && drawn() == 0)
     // The device started, and the launcher has the title again.
     launcher.providers.first().generatedPreviewCategories = 0
