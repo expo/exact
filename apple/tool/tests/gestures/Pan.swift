@@ -199,6 +199,37 @@ private final class TestPan: LayoutPan {
     checkVerticalCard()
     checkScrollPolicy()
     checkSelection()
+    if #available(iOS 17, *) {
+      let surface = InkSurface()
+      surface.show("A")
+      let first = surface.sheet!
+      precondition(first.isAccessibilityElement && first.accessibilityLabel == "Draw A")
+      precondition(first.accessibilityTraits.contains(.allowsDirectInteraction))
+      precondition(first.accessibilityDirectTouchOptions == [.requiresActivation])
+      precondition(first.strokes.isEmpty)
+      surface.show("A")
+      precondition(surface.sheet === first)
+      final class Stroke: UIPanGestureRecognizer {
+        override var state: UIGestureRecognizer.State {
+          get { .began }
+          set {}
+        }
+      }
+      first.drawStroke(Stroke())
+      precondition(first.strokes.count == 1)
+      first.undoStroke()
+      precondition(first.strokes.isEmpty)
+      first.drawStroke(Stroke())
+      first.clear()
+      precondition(first.strokes.isEmpty)
+      first.drawStroke(Stroke())
+      surface.show("B")
+      precondition(first.superview == nil && !first.isAccessibilityElement)
+      precondition(!first.accessibilityTraits.contains(.allowsDirectInteraction))
+      precondition(surface.sheet!.strokes.isEmpty && surface.sheet!.accessibilityLabel == "Draw B")
+      surface.retire()
+      precondition(surface.subviews.isEmpty)
+    }
     var moves: [CGPoint] = []
     var releases: [CGPoint] = []
     var cancellations = 0

@@ -1399,3 +1399,44 @@ component App:
         }
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn ink_pad_compiles_for_ios() {
+    let app = root().join("apps/apple-gestures/ink");
+    compile("ios", &packages_for(&app, "ios"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn study_chart_replaces_the_ordered_series() {
+    let app = root().join("apps/apple-vectors/activity");
+    compile_app(&app);
+    run_provider(
+        include_str!("../../../tests/StudyChartCheck.swift"),
+        &fs::read_to_string(app.join("modules/activity/apple/StudyChart.swift")).unwrap(),
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn accessibility_examples_stay_in_their_apps() {
+    let uses_example = |app: &str| {
+        let packages = packages_for(&root().join(app), "ios");
+        packages.hatches.iter().any(|h| h == "playback")
+            || packages
+                .providers
+                .iter()
+                .any(|p| matches!(p.package.as_str(), "local/ink" | "local/activity"))
+    };
+    for app in ["apps/hello", "apps/shop"] {
+        assert!(!uses_example(app), "{app}");
+    }
+    for app in [
+        "apple/tool/tests/hatches/playback",
+        "apps/apple-gestures/ink",
+        "apps/apple-vectors/activity",
+    ] {
+        assert!(uses_example(app), "{app}");
+    }
+}

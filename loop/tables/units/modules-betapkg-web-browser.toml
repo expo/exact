@@ -47,7 +47,7 @@ paths = [
   "web/src/mutation_rows.rs",
   "web/src/mutation_stages.rs",
   "web/src/mutation_turn.rs",
-  "web/src/commands.rs",
+  "web/src/commands.rs", "web/src/commands/lower.rs",
   "web/src/commands_tests.rs",
   "web/src/expr.rs",
   "web/src/expr_ops.rs",
