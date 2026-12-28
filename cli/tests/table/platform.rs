@@ -382,21 +382,35 @@ fn a_check_says_where_a_shared_element_does_not_move() {
         };
         assert_eq!(found, expected, "{host}: {:?}", out.findings);
         if host != "android" {
-            let label = source.replace("box shared", "text \"Find\" shared");
-            let label = run_app(&format!("exact check {host}"), &label);
-            let row = "keep it mounted in one row with `-exact-layout-transition`";
-            assert!(
-                format!("{:?}", label.findings).contains(row),
-                "{:?}",
-                label.findings
-            );
-            assert!(
-                !format!("{:?}", out.findings).contains(row),
-                "{:?}",
-                out.findings
-            );
+            for (element, instead) in [
+                (
+                    "text \"Find\"",
+                    "keep it mounted in one row with `-exact-layout-transition`",
+                ),
+                (
+                    "image \"https://example.com/p.png\" aria-label=\"Photo\" width=100",
+                    "keep one `image` mounted with `-exact-layout-transition`",
+                ),
+            ] {
+                let source = source.replace("box shared", &format!("{element} shared"));
+                let told = run_app(&format!("exact check {host}"), &source).findings;
+                assert!(format!("{told:?}").contains(instead), "{told:?}");
+                assert!(
+                    !format!("{:?}", out.findings).contains(instead),
+                    "{:?}",
+                    out.findings
+                );
+            }
         }
     }
+    let web = run_app("exact check web", source);
+    assert_eq!(web.exit_code, 1, "{:?}", web.findings);
+    let why = "The web moves a `sharedElement` only while pages slide";
+    assert!(
+        web.findings.iter().any(|f| f.message.contains(why)),
+        "{:?}",
+        web.findings
+    );
     let screens = "routes nav
   home \"/\"
   card \"/card\"

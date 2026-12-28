@@ -210,6 +210,20 @@ pub fn standalone(
     plan: &exact_plan::Plan,
     origin: bool,
 ) -> Result<Selection, String> {
+    let selected = resource_queries(app, package, plan, origin)?;
+    if selected.drawing {
+        return Err(format!("rust.module.package `{package}` cannot also export a Canvas drawer. Use resource queries in a standalone app or export the sources from app.ts instead."));
+    }
+    Ok(selected)
+}
+
+/// Check the resource provider independently of whether the host also links its drawer.
+pub fn resource_queries(
+    app: &Path,
+    package: &str,
+    plan: &exact_plan::Plan,
+    origin: bool,
+) -> Result<Selection, String> {
     let refusal = |why: &str| {
         format!("rust.module.package `{package}` {why}. Use resource queries in a standalone app or export the sources from app.ts instead.")
     };
@@ -241,12 +255,7 @@ pub fn standalone(
     if app.join("delivery.json").exists() {
         return Err(refusal("needs a build without delivery.json"));
     }
-    let selected = selection(app, package)
-        .map_err(|why| refusal(&format!("needs a live data crate. {why}")))?;
-    if selected.drawing {
-        return Err(refusal("cannot also export a Canvas drawer"));
-    }
-    Ok(selected)
+    selection(app, package).map_err(|why| refusal(&format!("needs a live data crate. {why}")))
 }
 
 pub fn selection(root: &Path, name: &str) -> Result<Selection, String> {

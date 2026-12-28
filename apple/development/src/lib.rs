@@ -16,7 +16,7 @@ mod selections;
 struct Listener {
     record: Option<Record>,
     alert_verdict: Option<Verdict>,
-    /// The node of a press and the first turn index that its event can take.
+    /// The element named by a press and the first turn index its event can take.
     pressed: Option<(Node, u64)>,
     state_schema: Option<String>,
     work: Vec<Work<Exchange>>,
@@ -208,6 +208,58 @@ impl Listener {
         }
         answer
     }
+    fn action_answer(
+        &self,
+        s: &mut Session,
+        test_id: &str,
+        name: &str,
+        shown: Value,
+        platform: bool,
+    ) -> Result<Answered, String> {
+        let (node, from) = self.pressed.ok_or("no mounted element for the action")?;
+        let engine = &s.engine()?.engine;
+        if !platform {
+            let names: Vec<String> = serde_json::from_value(shown).map_err(|e| e.to_string())?;
+            if names.iter().any(|offered| offered == name) {
+                return Err(format!("{test_id:?} offers several actions named {name:?}. Give their buttons different names"));
+            }
+            // UIKit can publish a dialog's actions even when the scene lookup skips it.
+            if engine
+                .element_actions(node)
+                .is_ok_and(|actions| actions.iter().any(|a| a.disabled && a.name == name))
+            {
+                return Err(format!("{test_id:?} does not offer {name:?} now, because the button of that action is disabled"));
+            }
+            let offered = if names.is_empty() {
+                "none now".into()
+            } else {
+                names
+                    .iter()
+                    .map(|n| format!("{n:?}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            return Err(format!(
+                "{test_id:?} offers no action {name:?}. It offers {offered}"
+            ));
+        }
+        let turn = engine
+            .call_turns(from)
+            .find(|turn| carries_action(turn))
+            .ok_or_else(|| format!("{test_id:?} did not deliver the action {name:?}"))?;
+        if turn.verdict != Verdict::Accepted {
+            let reason = engine
+                .detail(turn.index)
+                .and_then(|d| d.refusal.as_deref())
+                .unwrap_or_else(|| turn.verdict.fix());
+            return Err(format!("{test_id:?} action {name:?} was refused: {reason}"));
+        }
+        Ok(Answered::Input {
+            verdict: turn.verdict,
+            through: Through::Platform,
+        })
+    }
+
     fn answer(
         &mut self,
         s: &mut Session,
@@ -233,6 +285,9 @@ impl Listener {
                 #[cfg(not(exact_apple_canvas))]
                 loaded.engine.set_wall_clock(|_| Ok((0., 0.)));
                 Answered::Opened(loaded.open(&url).map_err(Into::into))
+            }
+            Record::Action { test_id, name } => {
+                self.action_answer(s, &test_id, &name, shown, platform)?
             }
             Record::Press(_) | Record::Type { .. } | Record::Back => {
                 let verdict = match self.alert_verdict.take() {
@@ -401,12 +456,6 @@ impl Listener {
                 Answered::Located(located)
             }
             Record::Mounted(sites) => Answered::Mounted(s.engine()?.engine.mounted(&sites)),
-            Record::Action { .. } => {
-                return Err(
-                    "Run an accessibility action with `exact press` on the web or without a host"
-                        .into(),
-                )
-            }
             Record::Screenshot { .. } | Record::Enter(_) | Record::Has(_) => {
                 return Err(
                     "Run screenshot, tree and Enter browser steps with `exact test web`".into(),
@@ -518,11 +567,15 @@ unsafe fn host_begin<const SKIP_DRAIN: bool>(
                 json!({"startFrames": span, "scrollId": scroll, "node": node})
             }
             Record::StopFrames(span) => json!({"stopFrames": span}),
-            Record::Press(id) => {
+            Record::Action { test_id: id, .. } | Record::Press(id) => {
                 let node = Listener::node(s, id.clone())?;
                 let from = s.engine()?.next_turn_index();
                 l.pressed = node.map(|node| (node, from));
-                json!({"press":node, "inputTarget":id})
+                if let Record::Action { name, .. } = &record {
+                    json!({"action":name, "node":node, "inputTarget":id})
+                } else {
+                    json!({"press":node, "inputTarget":id})
+                }
             }
             Record::Type { test_id, text } => {
                 json!({"type":Listener::node(s,test_id.clone())?,"text":text,"inputTarget":test_id})
@@ -573,6 +626,7 @@ fn reads(record: &Record) -> bool {
         Record::Open(_)
             | Record::OpenLive(_)
             | Record::Press(_)
+            | Record::Action { .. }
             | Record::Type { .. }
             | Record::Back
             | Record::Scroll { .. }
@@ -663,11 +717,15 @@ pub unsafe extern "C" fn exact_host_end(
 ) -> *const u8 {
     let l = &mut *raw.cast::<Listener>();
     let s = &mut *session.cast::<Session>();
+    let action = matches!(l.record, Some(Record::Action { .. }));
     let texts = serde_json::from_slice(slice::from_raw_parts(bytes, len));
     let result = texts
         .map_err(|e| e.to_string())
         .and_then(|texts| l.act(s, texts, platform));
-    l.output(json!({"result":result}), count)
+    match result {
+        Err(why) if action => l.output(json!({"inputRefusal":why}), count),
+        _ => l.output(json!({"result":result}), count),
+    }
 }
 
 macro_rules! session_constructor {
@@ -720,15 +778,33 @@ mod calls;
 #[cfg(exact_app_calls)]
 mod calls_wire;
 
+fn input_event(turn: &Turn) -> Option<&Event> {
+    match &turn.cause {
+        Cause::Event(Event::Shown { input, .. }) => Some(input),
+        Cause::Event(event) => Some(event),
+        _ => None,
+    }
+}
+
+/// A custom action can press a different node, reorder a list or edit text.
+/// Ignore scroll and clock turns that UIKit can deliver alongside it.
+fn carries_action(turn: &Turn) -> bool {
+    match input_event(turn) {
+        Some(Event::Press { .. } | Event::MousePress { .. } | Event::Text { .. }) => true,
+        #[cfg(exact_native)]
+        Some(Event::Native { kind, .. }) => matches!(
+            kind,
+            exact_scene::NativeEvent::ReorderDrop | exact_scene::NativeEvent::Activate
+        ),
+        _ => false,
+    }
+}
+
 /// Whether the turn carries the event of a press on `node`. UIKit adds turns around it: a link
 /// can report the scroll position before its event and the new stack after it.
 fn carries_press(turn: &Turn, node: Node) -> bool {
-    let Cause::Event(event) = &turn.cause else {
+    let Some(event) = input_event(turn) else {
         return false;
-    };
-    let event = match event {
-        Event::Shown { input, .. } => input,
-        event => event,
     };
     match event {
         Event::Press { node: at } | Event::MousePress { node: at, .. } => *at == node,

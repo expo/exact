@@ -68,15 +68,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
     let piece = plan.piece.as_str();
     let query = plan.queries.is_some();
     let mut args = if query {
-        let mut args = strings(&["rustc", "--message-format=json-render-diagnostics"]);
-        args.extend(staticlib_args(target, directory, "exact-query-product"));
-        for arg in args
-            .iter_mut()
-            .filter(|arg| **arg == catalogue::RELEASE_CONFIG)
-        {
-            *arg = canvas::release_config();
-        }
-        args
+        queries::archive_args(target, directory)
     } else {
         core_archive_args(directory, target, piece)
     };
