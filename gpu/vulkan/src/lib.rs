@@ -52,6 +52,9 @@ pub use present::SurfacePlatform;
 use presentation_mode::Mode;
 mod profile;
 mod ranges;
+mod rate;
+mod visibility;
+pub use visibility::VisibilityReduction;
 mod render;
 mod resources;
 mod slots;
@@ -353,6 +356,17 @@ impl<M: Mode> GraphicsQueue<M> {
         self.install(artifacts, None)
     }
 
+    fn specialize(
+        &mut self,
+        mut artifact: BakedVulkanShader,
+        constants: &exact_gpu_manifest::PipelineConstants,
+    ) -> Result<(), String> {
+        artifact.verify()?;
+        artifact.reflection.key = constants.key(artifact.reflection.key);
+        artifact.manifest_sha256 = artifact.digest();
+        self.install(vec![artifact], resources::Specialization::new(constants))
+    }
+
     fn install(
         &mut self,
         artifacts: Vec<BakedVulkanShader>,
@@ -363,6 +377,22 @@ impl<M: Mode> GraphicsQueue<M> {
         let mut checked: BTreeMap<_, BakedVulkanShader> = BTreeMap::new();
         for artifact in artifacts {
             artifact.verify()?;
+            if !self.cx.visibility.supports_image_atomic64()
+                && artifact
+                    .modules
+                    .iter()
+                    .any(|words| exact_gpu_manifest::vulkan::spirv_uses_image_atomic64(words))
+            {
+                return Err("Vulkan compute shader requires R64Uint image atomics. Select a buffer reduction.".into());
+            }
+            if !self.cx.visibility.supports_buffer_atomic64()
+                && artifact
+                    .modules
+                    .iter()
+                    .any(|words| exact_gpu_manifest::vulkan::spirv_uses_int64(words))
+            {
+                return Err("Vulkan compute shader requires 64-bit buffer atomics. Select the 32-bit reduction.".into());
+            }
             preflight::check_shader_capabilities(&artifact, self.capabilities())?;
             preflight::check_shader_features(&artifact, &self.cx)?;
             let key = artifact.reflection.key;
@@ -482,6 +512,11 @@ impl<M: Mode> GraphicsQueue<M> {
         }
     }
 
+    /// Recheck after device recovery before choosing the visibility shader.
+    pub fn visibility_reduction(&self) -> VisibilityReduction {
+        self.cx.visibility
+    }
+
     pub fn profile(&self) -> Profile {
         let profile = self.cx.profile;
         #[cfg(all(test, feature = "surface-tests"))]
@@ -537,6 +572,22 @@ impl<M: Mode> GraphicsQueue<M> {
         Ok(next)
     }
 
+    /// Validate once. Recording, hazard tracking and completion remain per submission.
+    pub fn prepare(&mut self, frame: Frame) -> Result<CommandTemplate<'_, Self>, Refusal> {
+        self.heed();
+        self.check(&frame)?;
+        CommandTemplate::checked(self, frame, move |device, id, frame| {
+            if let Err(refusal) = device.run(
+                id,
+                frame,
+                Some(device.table.unchanged()),
+                #[cfg(feature = "borrowed-presentation")]
+                None,
+            ) {
+                device.reply(id, ReplyBody::Refused(refusal));
+            }
+        })
+    }
     fn check(&self, frame: &Frame) -> Result<ResourceChanges, Refusal> {
         self.surface_live().map_err(|reason| Refusal {
             command_index: 0,
@@ -835,10 +886,19 @@ impl<M: Mode> GraphicsQueue<M> {
         &mut self,
         id: SubmissionId,
         frame: &Frame,
+        prepared: Option<ResourceChanges>,
         #[cfg(feature = "borrowed-presentation")] target: Option<ffi::borrowed::Target>,
     ) -> Result<(), Refusal> {
         self.heed();
-        let changes = self.check(frame)?;
+        let changes = if let Some(changes) = prepared {
+            self.surface_live().map_err(|reason| Refusal {
+                command_index: 0,
+                reason,
+            })?;
+            changes
+        } else {
+            self.check(frame)?
+        };
         lap!(self.cx, Check);
         #[cfg(debug_assertions)]
         {
@@ -991,6 +1051,7 @@ impl<M: Mode> Device for GraphicsQueue<M> {
         if let Err(refusal) = self.run(
             submission,
             frame,
+            None,
             #[cfg(feature = "borrowed-presentation")]
             None,
         ) {

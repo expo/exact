@@ -1,5 +1,6 @@
 use super::*;
 pub(super) struct PassContext<'a> {
+    pub rate: Option<&'a rate::RateMap>,
     pub tiles: bool,
     pub lists: &'a [indirect::Counted],
     pub no_depth: Option<&'a ProtocolObject<dyn MTLDepthStencilState>>,
@@ -16,6 +17,7 @@ pub(super) fn render(
     count: &mut MetalCounters,
 ) -> Result<(), String> {
     let PassContext {
+        rate,
         tiles,
         lists,
         no_depth,
@@ -24,6 +26,9 @@ pub(super) fn render(
     } = ctx;
     let mut lists = lists.iter();
     let d = ffi::pass_descriptor()?;
+    if let Some(map) = rate {
+        d.setRasterizationRateMap(Some(&map.raw));
+    }
     for (index, a) in pass.colors.iter().enumerate() {
         let c = ffi::pass_color(&d, index)?;
         c.setTexture(Some(r.view(a.view.index)));

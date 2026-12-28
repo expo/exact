@@ -54,6 +54,7 @@ pub(super) struct ComputeState {
 }
 pub(super) struct TextureData {
     pub layer_backed: bool,
+    pub sparse: Option<Box<ffi::SparseAtlas>>,
     pub raw: Obj<dyn MTLTexture>,
     pub desc: TextureDesc,
     pub levels: u32,
@@ -173,6 +174,11 @@ impl MetalDevice {
         mut minimums: BTreeMap<u32, validate::BindingSizes>,
         mut compute_minimums: BTreeMap<u32, validate::BindingSizes>,
     ) -> Result<StagedResources, Refusal> {
+        let slots = if self.async_compute.is_none() {
+            TexturePlacements::plan_excluding(frame, |id| self.layer_memory.contains_key(&id))
+        } else {
+            TexturePlacements::default()
+        };
         let mut staged = StagedResources::default();
         let mut pending = PipelineBatch::new();
         for (index, cmd) in frame.commands.iter().enumerate() {
@@ -262,12 +268,18 @@ impl MetalDevice {
                             "a texture unlike the layer memory it was given; fix: one level and \
                              sample of Bgra8Unorm, of the memory's size",
                         ),
-                        None => ffi::texture(&self.raw, d, levels)
-                            .ok_or("Metal texture allocation failed; fix: reduce dimensions"),
+                        None => match slots.root(id) {
+                            Some(root) if root != id => Some(r.texture(root).raw.clone()),
+                            Some(_) => ffi::placed_texture(&self.raw, d, levels),
+                            None => None,
+                        }
+                        .or_else(|| ffi::texture(&self.raw, d, levels))
+                        .ok_or("Metal texture allocation failed; fix: reduce dimensions"),
                     }
                     .map_err(|reason| fail(reason.into()))?;
                     Object::Texture(TextureData {
                         layer_backed: self.layer_memory.contains_key(&id),
+                        sparse: None,
                         raw,
                         desc: d.clone(),
                         levels,
@@ -412,32 +424,13 @@ impl MetalDevice {
                 }
                 Command::CreateComputePipeline(_, d) => {
                     let shader_key = *r.shader(d.shader.index);
-                    let empty_layouts = vertex_layouts_digest(&[]);
-                    let entry = self
-                        .shaders
-                        .get(&(shader_key, empty_layouts))
-                        .or_else(|| {
-                            self.shaders
-                                .range((shader_key, [0; 32])..=(shader_key, [255; 32]))
-                                .next()
-                                .map(|(_, v)| v)
-                        })
-                        .ok_or_else(|| {
-                            fail(format!(
-                                "missing Metal compute variant {shader_key:?}; fix: bake this compute shader"
-                            ))
-                        })?;
-                    self.count.pipelines_created(1);
-                    let prepared = compute::prepare_compute_pipeline(
-                        &self.raw,
-                        frame,
-                        d,
-                        &entry.0,
-                        &entry.1,
-                        self.mesh_programs,
-                        compute_minimums.remove(&id).unwrap_or_default(),
-                    )
-                    .map_err(fail)?;
+                    let prepared = self
+                        .prepare_compute_pipeline(
+                            shader_key,
+                            arena(frame, d.entry).map_err(fail)?,
+                            compute_minimums.remove(&id).unwrap_or_default(),
+                        )
+                        .map_err(fail)?;
                     Object::ComputePipeline(Box::new(prepared))
                 }
                 _ => continue,
@@ -648,7 +641,7 @@ macro_rules! convert{
         pub(super) fn $name(v:$src)->$dst {match v {$($src::$from=>$dst::$to),+}}
     }
 }
-convert!(pixel_format,Format,MTLPixelFormat,Rgba8Unorm=>RGBA8Unorm,Rgba8UnormSrgb=>RGBA8Unorm_sRGB,Bgra8Unorm=>BGRA8Unorm,Bgra8UnormSrgb=>BGRA8Unorm_sRGB,Depth32Float=>Depth32Float,R8Unorm=>R8Unorm,Rgba16Float=>RGBA16Float,Rg16Float=>RG16Float,R32Uint=>R32Uint,R32Float=>R32Float,Astc4x4Unorm=>ASTC_4x4_LDR,Astc4x4UnormSrgb=>ASTC_4x4_sRGB,Astc8x8Unorm=>ASTC_8x8_LDR,Astc8x8UnormSrgb=>ASTC_8x8_sRGB,Bc4RUnorm=>BC4_RUnorm,Bc5RgUnorm=>BC5_RGUnorm,Bc7RgbaUnorm=>BC7_RGBAUnorm,Bc7RgbaUnormSrgb=>BC7_RGBAUnorm_sRGB);
+convert!(pixel_format,Format,MTLPixelFormat,Rgba8Unorm=>RGBA8Unorm,Rgba8UnormSrgb=>RGBA8Unorm_sRGB,Bgra8Unorm=>BGRA8Unorm,Bgra8UnormSrgb=>BGRA8Unorm_sRGB,Depth32Float=>Depth32Float,R8Unorm=>R8Unorm,Rgba16Float=>RGBA16Float,Rg16Float=>RG16Float,R32Uint=>R32Uint,R64Uint=>Invalid,R32Float=>R32Float,Astc4x4Unorm=>ASTC_4x4_LDR,Astc4x4UnormSrgb=>ASTC_4x4_sRGB,Astc8x8Unorm=>ASTC_8x8_LDR,Astc8x8UnormSrgb=>ASTC_8x8_sRGB,Bc4RUnorm=>BC4_RUnorm,Bc5RgUnorm=>BC5_RGUnorm,Bc7RgbaUnorm=>BC7_RGBAUnorm,Bc7RgbaUnormSrgb=>BC7_RGBAUnorm_sRGB);
 convert!(compare,Compare,MTLCompareFunction,Never=>Never,Less=>Less,Equal=>Equal,LessEqual=>LessEqual,Greater=>Greater,NotEqual=>NotEqual,GreaterEqual=>GreaterEqual,Always=>Always);
 convert!(factor,BlendFactor,MTLBlendFactor,Zero=>Zero,One=>One,Src=>SourceColor,OneMinusSrc=>OneMinusSourceColor,SrcAlpha=>SourceAlpha,OneMinusSrcAlpha=>OneMinusSourceAlpha,Dst=>DestinationColor,OneMinusDst=>OneMinusDestinationColor,DstAlpha=>DestinationAlpha,OneMinusDstAlpha=>OneMinusDestinationAlpha,Constant=>BlendColor,OneMinusConstant=>OneMinusBlendColor);
 convert!(blend_op,BlendOp,MTLBlendOperation,Add=>Add,Subtract=>Subtract,ReverseSubtract=>ReverseSubtract,Min=>Min,Max=>Max);

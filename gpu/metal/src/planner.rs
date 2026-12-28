@@ -150,7 +150,7 @@ pub(super) fn overlap(
                 main.reads.push(Resource::Texture(source.index));
                 main.writes.push(Resource::Texture(target.index));
             }
-            CopyBlocks { source, target } => {
+            CopyBlocks { source, target } | CopyBlockRegion { source, target, .. } => {
                 main.reads.push(buffer(r.buffer(source.index)));
                 main.writes.push(Resource::Texture(target.index));
             }

@@ -15,6 +15,7 @@ macro_rules! is_seeded {
     }};
 }
 mod archive;
+mod atlas;
 mod compute;
 mod feedback;
 mod ffi;
@@ -43,6 +44,7 @@ mod pacing_tests;
 #[cfg(all(test, any(target_os = "macos", target_env = "sim")))]
 #[path = "../tests/support/poll_fault.rs"]
 mod poll_fault;
+mod rate;
 mod render;
 mod resources;
 mod surface;
@@ -83,6 +85,7 @@ type Obj<T> = Retained<ProtocolObject<T>>;
 type Encoder = ProtocolObject<dyn MTLRenderCommandEncoder>;
 /// Each registered entry with one library for each of its stages, in the stages' order.
 struct StageLibraries {
+    compute: BTreeMap<usize, compute::Pipeline>,
     raw: Vec<Obj<dyn MTLLibrary>>,
     constants: PipelineConstants,
 }
@@ -143,7 +146,7 @@ type CheckedFrame = (
     FrameScan,
 );
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct FrameScan {
     has_create: bool,
     has_gpu_work: bool,
@@ -178,6 +181,7 @@ pub struct MetalDevice {
     adapter: AdapterIdentity,
     queue: Obj<dyn MTLCommandQueue>,
     async_compute: Option<fn(&str) -> bool>,
+    rate_maps: BTreeMap<u32, rate::RateMap>,
     tile_programs: &'static [TileProgram],
     mesh_programs: &'static [MeshProgram],
     completion: Option<fn(SubmissionId, u64)>,
@@ -304,6 +308,7 @@ impl MetalDevice {
             Ok(Self {
                 auxiliary_queue: None,
                 async_compute: None,
+                rate_maps: BTreeMap::new(),
                 tile_programs: &[],
                 mesh_programs: &[],
                 completion: None,
@@ -433,6 +438,7 @@ impl MetalDevice {
                     v,
                     StageLibraries {
                         raw: libraries,
+                        compute: BTreeMap::new(),
                         constants: constants.clone(),
                     },
                 ));
@@ -655,6 +661,7 @@ impl MetalDevice {
                 self.thread.host.then(|| self.raw.clone()),
             )?;
             next.set_async_compute(self.async_compute);
+            next.restore_rate_maps(self)?;
             next.tile_programs = self.tile_programs;
             next.mesh_programs = self.mesh_programs;
             next.completion = self.completion;
@@ -669,6 +676,62 @@ impl MetalDevice {
             *self = next;
             Ok(())
         })?
+    }
+    /// Validate once and reuse the frame scan while the resource set is fixed.
+    pub fn prepare(&mut self, frame: Frame) -> Result<CommandTemplate<'_, Self>, Refusal> {
+        let (_, _, _, scan) = self.check(&frame)?;
+        CommandTemplate::checked(self, frame, move |device, id, frame| {
+            let result = if device.lost {
+                Err(Refusal {
+                    command_index: 0,
+                    reason: "device lost; fix: recover and rebuild resources".into(),
+                })
+            } else {
+                Ok((
+                    device.table.unchanged(),
+                    BTreeMap::new(),
+                    BTreeMap::new(),
+                    scan.clone(),
+                ))
+            };
+            device.submit_checked(id, frame, result);
+        })
+    }
+    fn submit_checked(
+        &mut self,
+        id: SubmissionId,
+        frame: &Frame,
+        checked: Result<CheckedFrame, Refusal>,
+    ) {
+        #[cfg(debug_assertions)]
+        let before = self.count;
+        #[cfg(debug_assertions)]
+        {
+            self.frame_record = MetalFrameRecord::default();
+        }
+        let cleanup = ffi::Cleanup::default();
+        let mut inspection = None;
+        let outcome = checked.and_then(|changes| {
+            ffi::native("submit", || {
+                self.run(id, frame, changes, &cleanup, &mut inspection)
+            })
+            .map_err(|reason| Refusal {
+                command_index: 0,
+                reason,
+            })?
+        });
+        if let (Some(inspected), Err(refusal)) = (inspection, &outcome) {
+            self.fault(inspected, refusal.reason.clone());
+        }
+        self.submit_outcome(id, cleanup.into_inner(), outcome);
+        #[cfg(all(test, any(target_os = "macos", target_env = "sim"), debug_assertions))]
+        if self.seed == tests::Seed::EagerPollDeadline && self.has_pending_work() {
+            let _ = self.poll_deadline();
+        }
+        #[cfg(debug_assertions)]
+        {
+            self.frame_record.calls = self.count.since(before);
+        }
     }
     fn check(&self, frame: &Frame) -> Result<CheckedFrame, Refusal> {
         let scan = match self.preflight(frame) {
@@ -719,6 +782,7 @@ impl MetalDevice {
             }
             .map(|(variant, _)| variant)
         })
+        .with_rate_maps(&self.rate_maps)
         .with_compute_limits(self.max_threads_per_threadgroup, self.max_total_threads);
         #[cfg(target_os = "macos")]
         let checks = checks.with_mesh_programs(self.mesh_programs);
@@ -755,7 +819,17 @@ impl MetalDevice {
                     }
                     scan.has_create = true;
                 }
+                Command::CreateBindGroupLayout(_, entries)
+                    if entries
+                        .iter()
+                        .any(|b| b.kind == BindingKind::StorageTextureAtomicR64Uint) =>
+                {
+                    return Err(refuse(i, "64-bit image atomics require Vulkan"));
+                }
                 Command::CreateTexture(h, d) | Command::CreateMipTexture(h, d, _) => {
+                    if d.format.is_atomic_image() {
+                        return Err(refuse(i, "R64Uint requires Vulkan"));
+                    }
                     let limit = if d.shape() == TextureShape::Volume {
                         2048
                     } else {
@@ -859,6 +933,7 @@ impl MetalDevice {
                 | Command::WriteTextureMip(..)
                 | Command::ReadTexture { .. }
                 | Command::CopyBlocks { .. }
+                | Command::CopyBlockRegion { .. }
                 | Command::CopyTexture { .. } => {
                     scan.has_gpu_work = true;
                 }
@@ -1248,35 +1323,7 @@ impl Device for MetalDevice {
         false
     }
     fn submit(&mut self, id: SubmissionId, frame: &Frame) {
-        #[cfg(debug_assertions)]
-        let before = self.count;
-        #[cfg(debug_assertions)]
-        {
-            self.frame_record = MetalFrameRecord::default();
-        }
-        let cleanup = ffi::Cleanup::default();
-        let mut inspection = None;
-        let outcome = self.check(frame).and_then(|changes| {
-            ffi::native("submit", || {
-                self.run(id, frame, changes, &cleanup, &mut inspection)
-            })
-            .map_err(|reason| Refusal {
-                command_index: 0,
-                reason,
-            })?
-        });
-        if let (Some(inspected), Err(refusal)) = (inspection, &outcome) {
-            self.fault(inspected, refusal.reason.clone());
-        }
-        self.submit_outcome(id, cleanup.into_inner(), outcome);
-        #[cfg(all(test, any(target_os = "macos", target_env = "sim"), debug_assertions))]
-        if self.seed == tests::Seed::EagerPollDeadline && self.has_pending_work() {
-            let _ = self.poll_deadline();
-        }
-        #[cfg(debug_assertions)]
-        {
-            self.frame_record.calls = self.count.since(before);
-        }
+        self.submit_checked(id, frame, self.check(frame));
     }
     fn poll(&mut self) -> Vec<Reply> {
         let mut inspection = None;

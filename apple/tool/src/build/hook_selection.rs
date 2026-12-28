@@ -107,7 +107,7 @@ impl SwiftHooks {
         let contexts = self.hrefs
             && (reloadable || selection::native_property(plan, &[PropId::ContextPopover]))
             || self.native_tab_bar && selection::tab_menus(plan)
-            || self.context_events && selection::tab_menu_actions(plan);
+            || self.context_events && selection::context_menu_actions(plan);
         self.select_menus(out, sources, chrome, menus, contexts);
         let previews = menus
             && contexts
