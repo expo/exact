@@ -387,6 +387,15 @@ Back and Forward within the same document use the reader's saved position instea
 
 On the web, `scroll document` makes a screen's scroller the page itself: the window scrolls it, so Page Down works from the first moment and a phone's browser hides its toolbar. Around it, use `column` boxes with the height of the window, with `height="100%"`, `flex=1 min-height=0` or `position="absolute" inset=0`. A `header` before the scroller stays at the top. A box with `position="fixed"` can stand beside it too. Move any other box into the header or into the scroller, where `position="sticky"` with `bottom=0` pins it. A web app built with `--embed` can use the word when it also has `--history document`, and its offsets then begin where the app is mounted. On the other platforms the word changes nothing.
 
+### Step from one item to the next
+
+A "Next" button on a page can change the page in place. Both of these leave the list under the new page:
+
+- `nav = replace(nav, path("message", id))` changes the page on top. If the address is another one, the page is a new visit: its state starts anew, and it opens at its top. If the address is the same, nothing changes.
+- `nav = go(back(nav), path("message", id))` takes the page away and opens another in one step. The page is a new visit even at the same address.
+
+Neither tells a screen reader that the page is a different one. On iOS, VoiceOver stays where the button was and says nothing. Say it in a [live region](accessibility.md#announce-a-result) of the root component, outside the `outlet`, because a region on the page itself is new too. Set its text in the action that steps, as in `heard = "Message 3 of 12"`.
+
 ## Tabs
 
 `tab mail "/"` declares a tab, and the routes indented under it belong to its stack. `select(nav, "mail")` shows a tab as the person left it. Selecting the tab that already shows returns it to its first screen. With `outlet`, each tab button needs `aria-controls="panel-<tab name>"`.
