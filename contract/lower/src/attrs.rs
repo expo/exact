@@ -1209,6 +1209,16 @@ impl Lowerer<'_> {
                         sites.multiple_dates.get_or_insert(a.span);
                     }
                 }
+                if prop == PropId::Webkitdirectory {
+                    if let Some(sites) = &mut self.sites {
+                        sites.folder_input.get_or_insert(a.span);
+                    }
+                }
+                if prop == PropId::Accept && !matches!(a.value, Expr::Str(..)) {
+                    if let Some(sites) = &mut self.sites {
+                        sites.computed_accept.get_or_insert(a.span);
+                    }
+                }
                 if prop == PropId::ListOnly {
                     if control != Some("date") || !siblings.iter().any(|a| a.name == "list") {
                         return err(

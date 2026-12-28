@@ -482,9 +482,10 @@ also declares `Geometry` (geometry reads), `Failure` (`failure(x)`'s
 payload). Apps cannot construct these records.
 
 The `change` action of a file input receives a `Picked[]`. To pass a photo to
-an action that takes one `Picked`, supply all seven fields, as in
+an action that takes one `Picked`, supply the seven fields below, as in
 `Picked(path="app:/tmp/a.jpg", name="a.jpg", type="image/jpeg", size=10, width=none, height=none, duration=none)`.
-Use `none` for unknown measurements. Building or updating a `Picked` record
+Use `none` for unknown measurements. `relativePath` is the path from a folder that
+a person chose, and is empty when you leave it out. Building or updating a `Picked` record
 does not read the file or grant access to it. An action can share the name
 `Picked` and take positional arguments. A `fn` must have a different name.
 

@@ -196,6 +196,25 @@ fn file_inputs_and_drops_report_no_failed_import() {
 }
 
 #[test]
+fn a_folder_input_reports_a_folder_with_too_many_files() {
+    let source = r#"component App:
+  state problem = ""
+  action received(files: Picked[]):
+    problem = ""
+  action failed(message: string):
+    problem = message
+  view:
+    column:
+      input type="file" webkitdirectory=true change=received error=failed aria-label="Import"
+      text problem
+"#;
+    let manifest = r#"{"name":"Import","app":{"id":"dev.exact.import","name":"Import"}}"#;
+    let (_dir, result) = crate::tests::build_app(manifest, source, false);
+    let findings = format!("{:?}", result.findings);
+    assert!(!findings.contains("it reports no `error`"), "{findings}");
+}
+
+#[test]
 fn media_refuses_javascript_and_data_src_urls() {
     for bad in [
         "javascript:alert(1)",

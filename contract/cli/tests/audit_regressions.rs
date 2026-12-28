@@ -670,3 +670,22 @@ fn file_input_filters_do_not_register_documents() {
         );
     }
 }
+
+#[test]
+fn a_file_input_takes_a_computed_accept_and_a_folder() {
+    let app = |attributes: &str| {
+        format!(
+            "component App:\n  state kinds = \"image/*\"\n  view:\n    input {attributes} aria-label=\"Import\"\n"
+        )
+    };
+    for accept in ["kinds", "(kinds == \"\" ? \".zip\" : kinds)"] {
+        let plan = contract::compile(&app(&format!("type=\"file\" accept={accept}"))).unwrap();
+        assert!(exact_core_plan::computed_accept(&plan));
+    }
+    let plan = contract::compile(&app("type=\"file\" accept=\".zip\"")).unwrap();
+    assert!(!exact_core_plan::computed_accept(&plan));
+    assert!(!exact_core_plan::folder_input(&plan));
+    let plan = contract::compile(&app("type=\"file\" webkitdirectory=true")).unwrap();
+    assert!(exact_core_plan::folder_input(&plan));
+    assert!(contract::compile(&app("type=\"text\" webkitdirectory=true")).is_err());
+}

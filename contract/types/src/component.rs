@@ -919,6 +919,11 @@ fn refine_element_handlers(
     let payload_control = contract_syntax::payload_control(tag, attrs);
     let field = payload_control == Some("field");
     let file = control == Some("file");
+    if file && attrs.iter().any(|a| a.name == "webkitdirectory") {
+        shapes
+            .keeps_paths
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
     let range = control == Some("range");
     let choice = match payload_control {
         Some("select multiple" | "date multiple") => Ty::List(Box::new(Ty::String)),

@@ -352,7 +352,14 @@ pub(crate) fn on_node(
     if matches!(kind, EventKind::Copy | EventKind::Cut) && html() {
         row.carried = Carried::Fixed(COPY_HTML_ARGS);
     }
-    if kind == EventKind::Error
+    let folder = || {
+        exact_core_plan::file_input(plan, &node)
+            && crate::plan::bindings(plan, &node)
+                .any(|b| crate::grouped::is_prop(&b, exact_kernel_style::PropId::Webkitdirectory))
+    };
+    if kind == EventKind::Error && folder() {
+        row.attachment = Attachment::Listener;
+    } else if kind == EventKind::Error
         && (exact_core_plan::file_input(plan, &node) || handles(plan, &node, EventKind::Drop))
     {
         return Err("the web copies no files for a file input or drop, so it reports no `error` for either. Remove `error` here and report a failed read where the app's web module reads the files".into());
@@ -499,7 +506,12 @@ pub(crate) fn parameters(
                 None => format!("const p{}={v};", authored + i),
             },
         )
-        .collect();
+        .collect::<String>();
+    let prefix = if exact_core_plan::relative_paths(plan) {
+        prefix.replace("f.duration??null", "f.duration??null,f.relativePath??''")
+    } else {
+        prefix
+    };
     Ok((prefix, String::new()))
 }
 

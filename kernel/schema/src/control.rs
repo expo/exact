@@ -74,3 +74,27 @@ pub fn text_maxlength(input_type: &str, value: i64) -> Option<usize> {
         _ => None,
     }
 }
+
+/// Whether `token` of an `accept` list names a kind of file (LLP 1069.002 D1): an extension, a MIME
+/// type without parameters, `*/*` or one of the media wildcards.
+pub fn file_filter(token: &str) -> bool {
+    if let Some(ext) = token.strip_prefix('.') {
+        return !ext.is_empty()
+            && !ext.contains(['/', '\\', '*'])
+            && !ext.contains(char::is_whitespace);
+    }
+    let word = |s: &str| {
+        !s.is_empty()
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'+-.^_`|~".contains(&b))
+    };
+    let media = |kind: &str| {
+        ["*", "image", "audio", "video"]
+            .iter()
+            .any(|m| kind.eq_ignore_ascii_case(m))
+    };
+    token.split_once('/').is_some_and(|(kind, sub)| match sub {
+        "*" => media(kind),
+        _ => word(kind) && word(sub),
+    })
+}

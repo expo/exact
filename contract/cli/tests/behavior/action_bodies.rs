@@ -73,6 +73,43 @@ component Photo(Picked: action(Picked), path: string):
     assert!(lean.contains(r#"(.record "Picked" .none"#), "{lean}");
 }
 
+#[test]
+fn a_picked_file_has_a_folder_path_only_in_an_app_that_uses_one() {
+    let source = r#"component App:
+  state taken: Picked[] = []
+  state path = "none"
+  action add:
+    taken = [Picked(path="app:/tmp/a.jpg", name="a.jpg", type="image/jpeg", size=10, width=none, height=none, duration=none)]
+  view:
+    column:
+      button "Add" press=add testId="add"
+      text path
+"#;
+    let plain = contract::compile(source).unwrap();
+    assert!(!exact_core_plan::relative_paths(&plain));
+    let folder = format!("{source}      input type=\"file\" webkitdirectory=true\n");
+    let folder = contract::compile(&folder).unwrap();
+    assert!(exact_core_plan::relative_paths(&folder));
+
+    let read = source.replace("    taken = [", "    let one = ").replace(
+        "duration=none)]",
+        "duration=none)\n    path = `(${one.relativePath})`",
+    );
+    for (source, path) in [
+        (read.clone(), "()"),
+        (
+            read.replace("duration=none)", "duration=none, relativePath=\"b/a.jpg\")"),
+            "(b/a.jpg)",
+        ),
+    ] {
+        let plan = contract::compile(&source).unwrap();
+        assert!(exact_core_plan::relative_paths(&plan));
+        let mut runner = boot(plan);
+        press(&mut runner, "add");
+        assert_eq!(runner.slot("path"), Some(&Value::str(path)));
+    }
+}
+
 const NESTED: &str = r#"component App:
   state result = 0
   action accept(n: number):

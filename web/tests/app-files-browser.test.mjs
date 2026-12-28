@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { withDelayedWebModule, withWebModule } from './support/browser.mjs';
 
 test.each(['input', 'change', 'input change'])('a hidden file picker reports %s when the same file is chosen twice', async events => {
@@ -276,5 +276,95 @@ test('picked, pasted and dropped files wait for the app and reach only a mounted
     await answer('no room');
     expect([await text('over'), await text('log')]).toEqual(['idle', log]);
     expect(errors).toEqual(['no room']);
+  });
+}, 30000);
+
+// Keeps the path in the folder, as an app's own module does.
+const folderModule = `export const implementation = () => ({
+  pickFiles: files => Array.from(files, f => ({
+    path: f.name, name: f.name, type: f.type, size: f.size, relativePath: f.webkitRelativePath,
+  })),
+});`;
+
+// Whether the published app has the code that reads a folder.
+const readsFolders = app => [...new Bun.Glob('**/*.{html,js,mjs}').scanSync(join(app, 'site'))]
+  .some(file => readFileSync(join(app, 'site', file), 'utf8').includes('10000'));
+
+test('a file input offers the kinds that its state names when it opens', async () => {
+  await withWebModule('Kinds', folderModule, `component App:
+  state kinds = "image/*"
+  state log = ""
+  action books:
+    kinds = ".epub, .mobi"
+  action picked(files: Picked[]):
+    log = files.map(f => f.name).join(",")
+  view:
+    column:
+      button "Books" press=books
+      text log testId="log"
+      input type="file" accept=kinds change=picked aria-label="Files"
+`, async (page, app) => {
+    expect(readsFolders(app)).toBe(false);
+    const input = page.getByLabel('Files');
+    const offered = async () => {
+      const [chooser] = await Promise.all([page.waitForEvent('filechooser'), input.click()]);
+      const kinds = await chooser.element().getAttribute('accept');
+      await chooser.setFiles([{ name: 'a.epub', mimeType: 'application/epub+zip', buffer: Buffer.from('x') }]);
+      return kinds;
+    };
+    expect(await offered()).toBe('image/*');
+    await page.getByRole('button', { name: 'Books' }).click();
+    expect(await offered()).toBe('.epub, .mobi');
+    await page.waitForFunction(() => document.querySelector('[data-testid=log]')?.textContent === 'a.epub');
+  });
+}, 30000);
+
+test('a folder hands over every file that the input takes, with its path', async () => {
+  await withWebModule('Folder', folderModule, `component App:
+  state kinds = ""
+  state log = ""
+  state problem = ""
+  action pictures:
+    kinds = "image/*"
+  action picked(files: Picked[]):
+    log = files.length.toString() + " " + files.map(f => f.relativePath + "=" + f.name).join(",")
+  action failed(message: string):
+    problem = message
+  view:
+    column:
+      button "Pictures" press=pictures
+      text log testId="log"
+      text problem testId="problem"
+      input type="file" webkitdirectory=true accept=kinds change=picked error=failed aria-label="Folder"
+`, async (page, app) => {
+    expect(readsFolders(app)).toBe(true);
+    const album = join(app, 'photos');
+    mkdirSync(join(album, '2026'), { recursive: true });
+    const files = [];
+    for (let i = 0; i < 30; i++) {
+      const path = `${i % 2 ? '2026/' : ''}${String(i).padStart(2, '0')}.${i % 3 ? 'txt' : 'png'}`;
+      writeFileSync(join(album, path), 'x');
+      files.push(`photos/${path}=${path.split('/').at(-1)}`);
+    }
+    files.sort();
+    const input = page.getByLabel('Folder');
+    const choose = async (folder, id, expected) => {
+      await input.setInputFiles(folder);
+      await page.waitForFunction(([id, expected]) =>
+        document.querySelector(`[data-testid=${id}]`)?.textContent === expected, [id, expected]);
+    };
+    await choose(album, 'log', `30 ${files.join(',')}`);
+    await page.getByRole('button', { name: 'Pictures' }).click();
+    const pictures = files.filter(file => file.endsWith('.png'));
+    await choose(album, 'log', `10 ${pictures.join(',')}`);
+    await page.evaluate(() => {
+      const files = Array.from({ length: 10001 }, (_, i) => new File([], `${i}.png`, { type: 'image/png' }));
+      const input = document.querySelector('input[type=file]');
+      Object.defineProperty(input, 'files', { configurable: true, value: files });
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await page.waitForFunction(() =>
+      document.querySelector('[data-testid=problem]')?.textContent === 'too-many-files');
+    expect(await page.getByTestId('log').textContent()).toStartWith('10 ');
   });
 }, 30000);

@@ -1079,7 +1079,19 @@ fn module_host(plan: &Plan, census: &crate::census::Census) -> String {
     let grants = quote(&m.grants);
     let host_url = import(&m.host);
     let picker = optional(m.file_input || m.file_drop || m.file_paste, || {
-        let picker = select_template(include_str!("file-picker.js"), "input", m.file_input);
+        let folder = m.file_input && exact_core_plan::folder_input(plan);
+        let warn = m.file_input && plan.facts.development && exact_core_plan::computed_accept(plan);
+        let mut picker = include_str!("file-picker.js").to_owned();
+        // An inner choice comes before the one around it.
+        for (name, on) in [
+            ("dev", warn),
+            ("warn", warn),
+            ("folder", folder),
+            ("kinds", folder || warn),
+            ("input", m.file_input),
+        ] {
+            picker = select_template(&picker, name, on);
+        }
         let picker = select_template(&picker, "drag", m.file_drop && marks_drop(plan));
         let picker = select_template(&picker, "paste", m.file_paste);
         crate::events::compact_script(&select_template(&picker, "login", m.account_sources))

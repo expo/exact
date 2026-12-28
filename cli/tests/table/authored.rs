@@ -58,6 +58,44 @@ fn file_pickers_admit_an_error_action_on_a_file_input() {
 }
 
 #[test]
+fn a_host_without_folders_or_a_computed_accept_names_what_works() {
+    for (attribute, message) in [
+        ("webkitdirectory=true", "cannot choose a folder"),
+        ("accept=kinds", "takes `accept` only as a literal"),
+    ] {
+        let source = format!(
+            r#"component App:
+  state kinds = ".zip"
+  state count = 0
+  action loaded(files: Picked[]):
+    count = files.length
+  view:
+    column:
+      input type="file" {attribute} change=loaded aria-label="Import"
+      text `${{count}}`
+"#
+        );
+        let check = |host: &str| {
+            run(
+                &format!("exact check {host}"),
+                &[("app.contract", source.as_bytes())],
+            )
+            .0
+        };
+        let out = check("linux");
+        assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+        for host in ["ios", "macos", "android", "windows"] {
+            let out = check(host);
+            assert!(
+                out.findings.iter().any(|f| f.message.contains(message)),
+                "{host}: {:?}",
+                out.findings
+            );
+        }
+    }
+}
+
+#[test]
 fn only_finder_drop_targets_admit_import_errors() {
     let check = |host: &str, attributes: &str| {
         let source = format!(
