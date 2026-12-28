@@ -641,7 +641,7 @@ fn seeded_streams_take_arguments_except_on_tvos() {
 }
 
 #[test]
-fn seeded_a_view_command_answers_once_and_not_on_apple_hosts() {
+fn seeded_a_view_command_answers_once_on_each_view_host() {
     let app = App::new();
     app.file("app.json", r#"{"packages":["local/ink"]}"#);
     for path in [
@@ -683,17 +683,21 @@ fn seeded_a_view_command_answers_once_and_not_on_apple_hosts() {
     assert_ne!(slice(&unit), slice(&ink));
     let types = crate::codegen::reachable_types(&ink, &["core"]);
     assert_eq!(types.shapes[0].name, "UndoResult");
-    for target in [Target::Web, Target::Android, Target::Linux] {
+    for target in [
+        Target::Ios,
+        Target::Macos,
+        Target::Web,
+        Target::Android,
+        Target::Linux,
+    ] {
         load(&app.0, "local/ink", target).unwrap();
     }
-    for target in [Target::Ios, Target::Macos, Target::Tvos] {
-        let error = load(&app.0, "local/ink", target).unwrap_err();
-        let refusal = format!(
-            "`ink-canvas.undo` cannot answer its caller on {}",
-            target.as_str()
-        );
-        assert!(error.contains(&refusal), "{error}");
-    }
+
+    let error = load(&app.0, "local/ink", Target::Tvos).unwrap_err();
+    assert!(
+        error.contains("`ink-canvas.undo` cannot answer its caller on tvos"),
+        "{error}"
+    );
 
     for (wrong, message) in [
         ("command undo() -> UndoResult replay-safe", "runs once"),

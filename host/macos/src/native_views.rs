@@ -18,8 +18,28 @@ pub(crate) fn emit(selected: &SelectedPlan, header: &mut String, swift: &mut Str
         if selected.archive_plan.development {
             swift.push_str(NO_ISSUER);
         }
-    } else if modules {
-        header.push_str(HEADER);
+        header.push_str("uint64_t exact_worker_app_modules_acknowledged(void *);\n");
+        swift.push_str(
+            r#"@MainActor func captureMacViewCommands(_ view: SessionView) {
+  view.pumpAppModules()
+}
+@MainActor func completeMacModuleCommands(_ view: SessionView, _ accepted: Bool) {
+  guard let session = view.session else { return }
+  completeModuleCommands(view, accepted, through: exact_worker_app_modules_acknowledged(session))
+}
+"#,
+        );
+    } else {
+        if modules {
+            header.push_str(HEADER);
+        }
+        swift.push_str(
+            r#"@inline(__always) func captureMacViewCommands(_ view: SessionView) {}
+@MainActor func completeMacModuleCommands(_ view: SessionView, _ accepted: Bool) {
+  completeModuleCommands(view, accepted)
+}
+"#,
+        );
     }
     if selected.imports_files() || selected.archive_plan.paste {
         swift_sources!(swift; selected.picked_files => [r#"@_spi(Picker) import ExactAppModules

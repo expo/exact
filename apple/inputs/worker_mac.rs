@@ -426,6 +426,8 @@ impl WorkerCore {
             Err(verdict) => return verdict,
         };
         self.requests.in_flight = false;
+        #[cfg(exact_mac_modules)]
+        self.acknowledge_view_commands();
         let host = self.loaded.engine.take_acknowledged_host_commands(ack);
         let shortcut = self
             .requests
@@ -468,11 +470,18 @@ impl WorkerCore {
             if let Some(request) = self.take_shortcut() {
                 self.requests.projected_shortcut = Some(request);
             }
+            #[cfg(exact_mac_modules)]
+            self.project_view_commands();
             self.requests.in_flight = true;
             return;
         }
         if self.requests.in_flight {
             return;
+        }
+        #[cfg(exact_mac_modules)]
+        {
+            self.project_view_commands();
+            self.acknowledge_view_commands();
         }
         // Command-only turns can wake AppKit before the mailbox is drained.
         // Cover only inputs consumed by this projection, never newer queued edits.

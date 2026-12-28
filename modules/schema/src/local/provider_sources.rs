@@ -241,10 +241,9 @@ pub(super) fn add_sources(
         {
             refusal = Some(reason);
             vec![]
-        } else if let Some((view, command)) = answering.filter(|_| target.is_apple()) {
+        } else if let Some((view, command)) = answering.filter(|_| target == Target::Tvos) {
             refusal = Some(format!(
-                "`{view}.{command}` cannot answer its caller on {}. The web, Android and Linux return its value. For this host, declare the command without `->` and send the value in an event.",
-                target.as_str()
+                "`{view}.{command}` cannot answer its caller on tvos. Declare the command without `->` and send the value in an event."
             ));
             vec![]
         } else if targets.contains(&target) {

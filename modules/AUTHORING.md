@@ -1825,10 +1825,10 @@ must be listed. An import used only for its type brings in no provider.
   `meter-view.focus(target="first")` from an action after mounting
   `meter-view id="first" label="Meter" height=60`. The view owns cleanup.
   Commands targeting a hidden or retired instance can fail.
-- On the web, Android and Linux, a command can answer its caller. Declare the
-  type of the answer before `once`, as in `command undo() -> UndoResult once`,
-  and [send it to a mutation](#get-the-answer-of-a-view-command). iOS, macOS
-  and tvOS refuse the declaration. There, send the value in an event.
+- On iOS, macOS, Android, Linux and the web, a command can answer its caller.
+  Declare the type before `once`, as in `command undo() -> UndoResult once`,
+  and [send it to a mutation](#get-the-answer-of-a-view-command). On tvOS, send
+  the value in an event instead.
 - Declare the action in the component that places the view. Place the view there
   once, outside any `for`, and give no other element of the component its `id`.
   The command then goes to the view of the same component instance, so the
@@ -4146,7 +4146,7 @@ override fun setColors(dark: Boolean, accent: Int?) {
 }
 ```
 
-For a command, implement `command(name, args)` on web,
+For a command without an answer, implement `command(name, args)` on the web,
 `override fun command(name: String, arguments: Map<String, Any?>)` on
 Android, `override func perform(_ command: Command) throws` on Apple and
 `fn command(&mut self, command: Command)` on Linux. Switch on the
@@ -4488,7 +4488,23 @@ component App:
 or when that view left before it answered. The command did not reach another
 view. On the web, a view can take time to answer. New props or a hidden view do
 not end the wait. An answer of the wrong type, or an error in the view, gives `refused` on
-the web and `error` on Android and Linux.
+the web and `error` on iOS, macOS, Android and Linux.
+
+On iOS and macOS, override the generated method on the view. It runs on the
+main actor. For example, if the view keeps its strokes in an array, it can
+remove the last stroke and return the count in one call.
+
+```swift
+override func undo() throws -> UndoResult {
+  let changed = strokes.popLast() != nil
+  return UndoResult(changed: changed, remaining: Double(strokes.count))
+}
+```
+
+An empty canvas returns `changed: false` and `remaining: 0`. A command with
+arguments uses their declared labels, as in
+`override func undo(count: Double) throws -> UndoResult`. Only commands
+without an answer go to `perform(_:)`.
 
 - On the web, return the value from `command(name, args)`, or a promise of it.
 - On Android, return it from `command(name, arguments)`, as the class that the

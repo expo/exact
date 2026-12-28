@@ -7,6 +7,8 @@ use exact_apple_session::app_modules::{provider_reply, Cancel, Notice, Pending, 
 #[derive(Default)]
 pub(super) struct Publisher {
     activated: bool,
+    issued: u64,
+    projected: u64,
     pending: Pending<<CoreEngine as Engine>::Capability>,
     notices: Vec<Notice>,
 }
@@ -33,6 +35,7 @@ pub(super) struct Projection {
     live: BTreeMap<u64, (CapabilityInfo, bool)>,
     /// Calls came since main last drained the mailbox.
     fresh: bool,
+    acknowledged: u64,
 }
 
 impl Projection {
@@ -79,8 +82,39 @@ impl WorkerCore {
         let engine = &mut self.loaded.engine;
         let turn = engine.next_turn_index();
         let activated = std::mem::take(&mut self.modules.activated);
-        (self.modules.notices).extend(pending.collect(engine, activated));
+        for notice in pending.collect(engine, activated) {
+            // A local command has the qualified name package.view.method.
+            if let Notice::Start { id, target, .. } = &notice {
+                if target
+                    .split_once('.')
+                    .is_some_and(|(_, name)| name.contains('.'))
+                {
+                    self.modules.issued = *id;
+                }
+            }
+            self.modules.notices.push(notice);
+        }
         self.delivery_pending |= turn != engine.next_turn_index();
+    }
+
+    // AppKit captures the mount as soon as the call arrives. A newer turn can
+    // issue more commands while this frame still awaits acknowledgement.
+    pub(super) fn project_view_commands(&mut self) {
+        self.modules.projected = std::mem::take(&mut self.modules.issued);
+    }
+
+    pub(super) fn acknowledge_view_commands(&mut self) {
+        let through = std::mem::take(&mut self.modules.projected);
+        if through == 0 {
+            return;
+        }
+        let mut meta = self.meta.0.lock().unwrap();
+        meta.appkit.modules.acknowledged = through;
+        let wake = meta.wake.clone();
+        drop(meta);
+        if let Some(wake) = wake {
+            wake.call();
+        }
     }
 
     pub(super) fn publish_modules(&mut self) -> bool {
@@ -127,6 +161,12 @@ worker_ffi! {
         for notice in notices {
             notice.send(owner, receive, cancel);
         }
+    }
+
+    /// # Safety
+    /// Main owns this live worker session.
+    unsafe fn exact_worker_app_modules_acknowledged(&session) -> u64 {
+        session.meta.0.lock().unwrap().appkit.modules.acknowledged
     }
 
     /// # Safety

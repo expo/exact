@@ -112,7 +112,10 @@ extension SessionView {
         case ModuleCallError.invalidArgument: result = Data("invalidArgument".utf8)
         case ModuleCallError.permissionDenied: result = Data("PermissionDenied".utf8)
         case ModuleCallError.cancelled: result = Data("Cancelled".utf8)
-        case ModuleCallError.custom(let code, _) where !code.utf8.contains(0):
+        // A custom code cannot impersonate a typed refusal or an adapter diagnostic.
+        case ModuleCallError.custom(let code, _)
+        where !code.utf8.contains(0)
+          && !["busy", "invalidArgument", "PermissionDenied", "Cancelled"].contains(code):
           result = Data(code.utf8)
         default: result = Data()
         }
@@ -137,7 +140,7 @@ extension SessionView {
 }
 
 @MainActor
-func completeModuleCommands(_ view: SessionView, _ accepted: Bool) {
+func completeModuleCommands(_ view: SessionView, _ accepted: Bool, through: UInt64 = .max) {
   guard let host = AppModuleHost.attached(to: view) else { return }
   host.applied(accepted)
   guard let session = view.session else { return }
@@ -155,11 +158,29 @@ func completeModuleCommands(_ view: SessionView, _ accepted: Bool) {
   host.commands.removeAll()
   for (ticket, apply) in commands {
     guard exact_app_modules_live(session, ticket) else { continue }
-    let success = accepted && apply()
-    let unit: StaticString = "null"
-    if exact_app_modules_reply(session, ticket, success, unit.utf8Start, unit.utf8CodeUnitCount) {
-      changed = true
+    if accepted && ticket > through {
+      host.commands.append((ticket, apply))
+      continue
     }
+    let success: Bool
+    let body: Data
+    switch accepted ? apply() : .targetGone {
+    case .value(let data):
+      success = true
+      body = data
+    case .targetGone:
+      success = false
+      body = Data("targetGone\0".utf8)
+    case .failed:
+      success = false
+      body = Data()
+    }
+    guard view.session == session, AppModuleHost.attached(to: view) === host else { return }
+    let delivered = body.withUnsafeBytes { bytes in
+      exact_app_modules_reply(
+        session, ticket, success, bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
+    }
+    if delivered { changed = true }
   }
   if changed {
     DispatchQueue.main.async { [weak view] in view?.take() }

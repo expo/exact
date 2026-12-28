@@ -21,7 +21,12 @@ final class AppModuleHost {
   private var modules: [ObjectIdentifier: ExactModule] = [:]
   private var closed = false
   var requests: [UInt64: Task<Void, Never>] = [:]
-  var commands: [(ticket: UInt64, apply: () -> Bool)] = []
+  enum CommandReply: Equatable {
+    case value(Data)
+    case targetGone
+    case failed
+  }
+  var commands: [(ticket: UInt64, apply: () -> CommandReply)] = []
   private struct Address: Hashable {
     let tag: String
     let id: String
@@ -66,13 +71,18 @@ final class AppModuleHost {
   }
 
   // Both the issuing and the accepted scene must identify the same unique mount.
-  func capture(tag: String, id: String, command: String, args: [String: Any]) -> () -> Bool {
+  func capture(tag: String, id: String, command: String, args: [String: Any]) -> () -> CommandReply
+  {
     let key = Address(tag: tag, id: id)
-    guard let target = unique(key) else { return { false } }
+    guard let target = unique(key) else { return { .targetGone } }
     return { [weak self, weak target] in
       guard let target, self?.unique(key) === target, let instance = target.instance
-      else { return false }
-      return (try? instance.command(command, args: args)) != nil
+      else { return .targetGone }
+      do {
+        return .value(try instance.commandReply(command, args: args))
+      } catch {
+        return .failed
+      }
     }
   }
 
