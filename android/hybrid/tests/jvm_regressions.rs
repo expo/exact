@@ -1037,7 +1037,7 @@ object PlainStubParityTest {
     image_kt.push(java.join("images/AppFiles.kt"));
     image_kt.push(java.join("images/AppImages.kt"));
     image_kt.retain(|p| !p.ends_with("ImageSizesStub.kt"));
-    // This app reads the clock but no UTC offset.
+    // This app reads the clock but no UTC offset or format locale.
     image_kt.retain(|p| !p.ends_with("ExactWallClockStub.kt"));
     image_kt.push(java.join("clock/ExactWallClock.kt"));
     image_kt.push(java.join("images/ImageSizes.kt"));
@@ -1062,10 +1062,18 @@ object PlainStubParityTest {
     let clock = run_checked(
         jdk.command("javap")
             .args(["-p", "-c"])
-            .arg(image_classes.join("exact/android/ExactWallClock.class")),
+            .arg(image_classes.join("exact/android/ExactWallClock.class"))
+            .arg(image_classes.join("exact/android/ExactWallClock$Companion.class")),
         "javap ExactWallClock",
     );
-    for absent in ["OffsetWake", "Offset(", "WallClockSnapshot.copy"] {
+    for absent in [
+        "OffsetWake",
+        "Offset(",
+        "WallClockSnapshot.copy",
+        "ChosenHours",
+        "Settings",
+        "DateFormat",
+    ] {
         assert!(!clock.contains(absent), "{absent} in {clock}");
     }
     let image_cp =

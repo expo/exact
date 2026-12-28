@@ -1158,7 +1158,7 @@ fn a_color_well_links_only_with_a_color_input() {
 }
 
 #[test]
-fn standalone_wall_clock_selects_preferences_only_with_catalogs() {
+fn standalone_wall_clock_selects_the_regional_settings_with_catalogs_or_a_read_of_them() {
     let hello = contract::compile_path(&root().join("apps/hello/app.contract")).unwrap();
     let viewport = contract::compile(
         r#"type Size = { width: number }
@@ -1186,19 +1186,24 @@ component App:
 "#,
     )
     .unwrap();
+    let hours = contract::compile(
+        "component App:\n  resource clock = exactTime()\n  view:\n    text clock.formatLocale\n",
+    )
+    .unwrap();
     let time = contract::compile("component App:\n  view:\n    time datetime=0\n").unwrap();
     let interval =
         contract::compile("component App:\n  view:\n    progress start=0 end=1\n").unwrap();
     let catalog =
         contract::compile_path(&root().join("semantics/corpus/localized/texts.contract")).unwrap();
-    for (app, selected) in [
-        (&hello, false),
-        (&viewport, false),
-        (&wall, true),
-        (&time, true),
-        (&interval, true),
-        (&place, true),
-        (&catalog, true),
+    for (app, selected, regional) in [
+        (&hello, false, false),
+        (&viewport, false, false),
+        (&wall, true, false),
+        (&time, true, false),
+        (&interval, true, false),
+        (&place, true, false),
+        (&hours, true, true),
+        (&catalog, true, true),
     ] {
         let ordinary = SessionArchive::for_plan(app, false, None);
         assert_eq!(ordinary.is_some(), selected);
@@ -1218,7 +1223,7 @@ component App:
             assert_eq!(registry.contains("observeWallClock"), selected);
             assert_eq!(
                 registry.contains("currentLocaleDidChangeNotification"),
-                app.locale.is_some()
+                regional
             );
         }
         for piece in ["session", "inputs"] {
@@ -1230,7 +1235,7 @@ component App:
             );
             assert_eq!(
                 args.iter().any(|arg| arg.contains("exact_localized")),
-                app.locale.is_some()
+                regional
             );
             assert_eq!(plan.uses_no_std(), piece == "session");
         }
