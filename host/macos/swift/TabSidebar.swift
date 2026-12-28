@@ -29,12 +29,14 @@ final class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
   private var closed: Bool?
   /// Set once the window has shown a sidebar. A constraint then keeps the page under the toolbar.
   private var tall = false
+  private let minimumHeight: CGFloat
   private let (below, behind): (NSLayoutConstraint, NSLayoutConstraint)
   /// The time of the event that proposed the last row.
   private var proposed: TimeInterval? = 0
   private var collapse: NSKeyValueObservation?
 
-  init(_ page: SessionView) {
+  init(_ page: SessionView, minimumHeight: CGFloat) {
+    self.minimumHeight = minimumHeight
     host = page
     let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 200, height: page.frame.height))
     scroll.drawsBackground = false
@@ -142,7 +144,21 @@ final class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
     window.styleMask.insert(.fullSizeContentView)
     // An opening window loses the height of its title bar here. A page below it needs that height.
     if below.isActive { window.setContentSize(frame.size) }
+    updateMinimum(window)
     window.keepTop(of: frame)
+  }
+
+  /// AppKit counts the toolbar as content once the sidebar reaches the title bar.
+  private func updateMinimum(_ window: NSWindow) {
+    guard tall else { return }
+    let inset = below.isActive ? window.frame.height - window.contentLayoutRect.height : 0
+    let height = minimumHeight + inset
+    if window.contentMinSize.height != height { window.contentMinSize.height = height }
+  }
+
+  override func viewDidLayout() {
+    super.viewDidLayout()
+    if let window = view.window { updateMinimum(window) }
   }
 
   /// Places the page, and answers whether the window keeps its full-size content.
@@ -150,6 +166,7 @@ final class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
     (cover ? below : behind).isActive = false
     (cover ? behind : below).isActive = true
     if tall { window.titlebarAppearsTransparent = cover || window.reservesWindowButtons }
+    updateMinimum(window)
     return tall
   }
 
@@ -334,7 +351,7 @@ final class MacTabList: NSOutlineView {
 
 @MainActor func placeMacPage(_ window: ExactWindow, _ page: SessionView) {
   let frame = window.frame
-  let sidebar = MacTabSidebar(page)
+  let sidebar = MacTabSidebar(page, minimumHeight: window.contentMinSize.height)
   sidebar.view.frame = page.frame
   window.contentViewController = sidebar
   // A new content controller gives the window its own size.

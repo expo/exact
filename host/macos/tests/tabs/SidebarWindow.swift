@@ -43,6 +43,17 @@ extension ExactMacAppDelegate {
     expect(
       host.bounds.height == ExactWindow.openingRect.height, "the page opens at \(host.bounds)")
     let frame = window.frame
+    func checkMinimum() {
+      var small = window.frame
+      small.size.height = window.minSize.height
+      window.setFrame(small, display: true)
+      window.layoutIfNeeded()
+      expect(
+        host.frame.height == 360, "minimum page height \(host.frame.height) in \(small.height)")
+      window.setFrame(frame, display: true)
+      window.layoutIfNeeded()
+    }
+    checkMinimum()
     let bar: [NSToolbarItem.Identifier] = [.toggleSidebar, .sidebarTrackingSeparator]
     expect(test.items == bar, "\(test.items)")
     expect(
@@ -212,11 +223,13 @@ extension ExactMacAppDelegate {
       "the row does not show")
     expect(!sidebar.validateUserInterfaceItem(command), "an empty sidebar can open")
     expect(window.toolbar == nil, "a window without a sidebar has \(test.items)")
+    checkMinimum()
     expect(top(host) == window.frame.height, "the page does not reach below the title bar")
     test.press("change")
     expect(top(host) == window.contentLayoutRect.maxY, "the page stays below the title bar")
     expect(window.frame == frame, "the window went from \(frame) to \(window.frame)")
     expect(test.items == bar, "\(test.items)")
+    checkMinimum()
     test.shows(0, "library", narrow, "the sidebar after the row")
 
     // The menu hides the sidebar. The page takes its room and keeps its tab.
