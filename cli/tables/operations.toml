@@ -661,17 +661,13 @@ output = '''
 
 [[operation]]
 verb = "press"
-summary = "Press the node with a test id, as one turn."
-description = """
-Presses the first node carrying the test id, and reports what its turn
-released and cancelled. With --action, runs the action that the node offers to
-a screen reader under that name, and leaves the focus where it was. `ios`
-refuses --action."""
+summary = "Press by test id."
+description = "Reports released and cancelled work. A named action keeps focus."
 handler = "exact_session::cli::press"
 hosts = ["web", "ios"]
 engine = true
-target = { name = "test-id", required = true, help = "The node's test id." }
-args = [{ name = "action", type = "string", required = false, help = "The action's name, as a screen reader speaks it." }]
+target = { name = "test-id", required = true, help = "The first matching node." }
+args = [{ name = "action", type = "string", required = false, help = "The name a screen reader speaks." }]
 side_effects = []
 progress = "none"
 cancellation = "instant"

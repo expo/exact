@@ -52,7 +52,7 @@ final class SessionView: UIView, UIScrollViewDelegate {
       scene.disabled = disabled
       scene.header.revision += 1
       _ = scroll.gestureRecognizerShouldBegin(scroll.panGestureRecognizer)
-      precondition(scroll.drag?.row.leading.first?.enabled == !disabled)
+      precondition(scroll.swipeDrag?.row.leading.first?.enabled == !disabled)
       if disabled {
         precondition(labels[0].accessibilityCustomActions?.map(\.name) == ["Reset", "Delete"])
         precondition(!held[0].actionHandler!(held[0]) && held[2].actionHandler!(held[2]))
@@ -63,7 +63,7 @@ final class SessionView: UIView, UIScrollViewDelegate {
     _ = swipeAccessibility(host, 5) { _ in [replacement] }
     precondition(labels.allSatisfy { $0.accessibilityCustomActions == nil })
     scroll.removeFromSuperview()
-    precondition(replacement.accessibilityCustomActions == nil && scroll.drag == nil)
+    precondition(replacement.accessibilityCustomActions == nil && scroll.swipeDrag == nil)
     precondition(!held[2].actionHandler!(held[2]))
     host.addSubview(scroll)
     check(["Pin", "Reset", "Delete"])
@@ -76,7 +76,7 @@ final class SessionView: UIView, UIScrollViewDelegate {
     precondition(labels[0].accessibilityCustomActions?.first === listen, "the row dropped Listen")
     setElementActions(.named, [], on: labels[0])
     resetAuthoredSwipe(host, scroll)
-    precondition(scroll.drag == nil && scroll.contentInset.left == 17)
+    precondition(scroll.swipeDrag == nil && scroll.contentInset.left == 17)
     precondition(labels.allSatisfy { $0.accessibilityCustomActions == nil })
     scroll.tag = 6
     scroll.layoutSubviews()
