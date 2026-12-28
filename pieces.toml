@@ -4730,43 +4730,18 @@ grow = [
 ]
 
 [[piece]]
-path = "canonical"
-check = "cargo test -p exact-canonical --lib"
-seeded = "cargo test -p exact-canonical --lib seeded_"
-interface = "canonical/src/lib.rs"
-ceiling = 600
-grow = [
-  [3280, "Draw boxes, clips, text, pictures and vectors the same on every GPU, keep a page as tiles that the window system moves, and measure the renderer beside AppKit."],
-  [16, "Draw keyed loops inside an SVG on Linux, Windows and Android."],
-  [503, "Draw Mac apps with the canonical renderer."],
-  [280, "Draw opacity in the canonical renderer."],
-  [46, "Draw underlines in the canonical renderer."],
-  [29, "Retain tiles that scroll out of view."],
-  [140, "Draw linear gradients in the canonical renderer."],
-  [269, "Draw outer box shadows in the canonical renderer."],
-  [2, "Retain more tiles for small windows."],
-  [58, "Draw inset box shadows in the canonical renderer."],
-  [286, "Let iOS apps select the canonical renderer."],
-  [49, "Show Mac sheets and release decoded pictures in the canonical renderer."],
-  [270, "Draw platform fonts and scrollable iOS pages with the canonical renderer."],
-  [40, "Draw transforms and animations in the canonical renderer."],
-  [90, "Retain the rendered page and run the engine off the main thread."],
-  [5, "Create Mac text views on demand in the canonical renderer."],
-  [902, "Allow Android apps to select the canonical renderer."],
-  [336, "Draw Android animations in the canonical renderer."],
-]
+path = "uniform"
+check = "cargo test -p exact-uniform --lib"
+seeded = "cargo test -p exact-uniform --lib seeded_"
+interface = "uniform/src/lib.rs"
+ceiling = 7201
 
 [[piece]]
-path = "canonical/text"
-check = "cargo test -p exact-canonical-text"
-seeded = "cargo test -p exact-canonical-text seeded_"
-interface = "canonical/text/src/lib.rs"
-ceiling = 450
-grow = [
-  [47, "Draw vectors beside text, use Inter's open digits, and start right-to-left text at the right."],
-  [11, "Draw underlines in the canonical renderer."],
-  [95, "Draw platform fonts and scrollable iOS pages with the canonical renderer."],
-]
+path = "uniform/text"
+check = "cargo test -p exact-uniform-text"
+seeded = "cargo test -p exact-uniform-text seeded_"
+interface = "uniform/text/src/lib.rs"
+ceiling = 603
 
 [[piece]]
 path = "studio"

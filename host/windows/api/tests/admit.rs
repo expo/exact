@@ -801,6 +801,17 @@ fn seeded_a_command_is_accepted_only_in_the_forms_that_run() {
         app,
         "Windows does not run `reload` with these arguments yet."
     );
+    let picker = refused(&plan(
+        r#"component App:
+  action choose:
+    showPicker("docs")
+  view:
+    column:
+      button "Import" press=choose
+      input id="docs" type="file" aria-label="Documents"
+"#,
+    ));
+    assert!(picker.contains("command.showPicker"), "{picker}");
     let zoom = using("setPageZoom(1.5)");
     assert_eq!(zoom, "Windows does not run the command `setPageZoom` yet.");
 }

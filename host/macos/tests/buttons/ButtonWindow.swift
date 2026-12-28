@@ -60,6 +60,23 @@ extension ExactMacAppDelegate {
       else { fatalError("caption mounted a second accessible label or image") }
       return view
     }
+    let largest: NSControl.ControlSize
+    if #available(macOS 26, *) { largest = .extraLarge } else { largest = .large }
+    precondition(face(auto).cell.controlSize == .regular)
+    let aligned = face(control("aligned"))
+    precondition(aligned.cell.controlSize == .mini)
+    precondition(abs(aligned.bounds.width - aligned.cell.cellSize.width) <= 1)
+    for name in ["largest", "next"] {
+      let view = face(control(name))
+      let cell = view.cell
+      precondition(cell.controlSize == largest && cell.title == "Continue")
+      precondition((cell.image != nil) == (name == "next"))
+      precondition(cell.font?.pointSize == NSFont.systemFontSize(for: largest))
+      let fit = cell.cellSize
+      precondition(
+        abs(view.bounds.width - fit.width) <= 1 && abs(view.bounds.height - fit.height) <= 1,
+        "\(name): \(view.bounds) should fit \(fit)")
+    }
     func checkTitleHeight(_ cell: NSButtonCell) {
       let bezel = NSRect(origin: .zero, size: cell.cellSize)
       let title = cell.titleRect(forBounds: bezel)

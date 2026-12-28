@@ -60,7 +60,7 @@ impl StyleSite {
         let mut body = outer;
         let mut style = ComputedStyle::default();
         style.font_size = body.size.units;
-        style.text.precise_size = body.size.precise;
+        style.text.precise_size = body.precise();
         if let Some(p) = parent {
             style.text = p.text;
             style.text.presence &= !8;
@@ -133,7 +133,7 @@ impl StyleSite {
                 style.named = column.tracks_body();
                 if parent.is_none() {
                     style.font_size = body.size.units;
-                    style.text.precise_size = body.size.precise;
+                    style.text.precise_size = body.precise();
                 }
             }
             if safe_area.is_some() {
@@ -355,6 +355,17 @@ impl StyleSite {
             at_body,
             &mut style.inherits,
         );
+        #[cfg(exact_host_appkit)]
+        if reader.app_selected()
+            && matches!(
+                kind,
+                crate::layout_seam::LayoutKind::Field
+                    | crate::layout_seam::LayoutKind::Select
+                    | crate::layout_seam::LayoutKind::Button
+            )
+        {
+            style.text.presence |= 1;
+        }
         if let Some(p) = parent.filter(|_| style.inherits & INHERITS_COLOR != 0) {
             style.color = p.color;
             style.dark = p.dark;
