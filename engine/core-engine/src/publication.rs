@@ -1017,6 +1017,13 @@ impl<const SELECT: u32> Sites<SELECT> {
             )?;
         }
         let fields = crate::carried::display_fields(row, kind).map_err(fault)?;
+        #[cfg(exact_box_edges)]
+        if kind == Kind::Box && carried_ref.is_some() {
+            let extend = crate::carried::image_edges(row).map_err(fault)?;
+            if extend != 0 {
+                side(sides, exact_scene::BoxEdges::new(node, extend));
+            }
+        }
         #[cfg(exact_canvas_images)]
         if kind == Kind::Image {
             let resolve = if self.portable_symbols {

@@ -355,7 +355,7 @@ than the beta still needs that reason answered.
   On the web and macOS it also covers `target`, `isPrimary`, the contact size, the
   movement and the lock keys of a `PointerEvent`. The other hosts refuse a
   read at check. The same waiver covers `PointerEvent.samples` on iOS
-  and the web.
+  and the web, and the movement and the lock keys on Linux.
 
 - **Beta Notes voice notes on iOS and the web** (LLP 1209.003 D1, LLP 1172.008.000 §3.5).
   Granted on 2026-12-18 under the owner's delegation for the backlog run,

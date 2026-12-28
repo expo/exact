@@ -27,6 +27,8 @@ pub mod audio;
 mod backdrop_blur;
 #[cfg(all(exact_native, exact_canvas_capture))]
 mod captures;
+#[cfg(any(exact_collection, not(any(target_os = "android", exact_core_product))))]
+mod collection;
 #[cfg(all(exact_native, exact_context_events))]
 mod context;
 mod core_engine;
@@ -257,16 +259,20 @@ mod clipboard;
 ))]
 use exact_pkg_clipboard as _;
 
+#[cfg(not(any(exact_collection, not(any(target_os = "android", exact_core_product)))))]
 type ActiveEngine = core_engine::CoreEngine;
+#[cfg(any(exact_collection, not(any(target_os = "android", exact_core_product))))]
+use collection::ActiveEngine;
+use core_engine::core;
 
 /// One owner-thread Android session holding the engine, loader, and retained scene snapshot.
 pub struct Session {
     #[cfg(exact_android_diagnostics)]
     next_report: u64,
-    pub(crate) engine: core_engine::CoreEngine,
+    pub(crate) engine: ActiveEngine,
     #[cfg(exact_native)]
     shown_identity: exact_engine_api::ShownIdentity,
-    loader: Loader<<ActiveEngine as Engine>::Capability>,
+    loader: Loader<<core_engine::CoreEngine as Engine>::Capability>,
     transport: QueueTransport,
     #[cfg(exact_rust_sources)]
     source_calls: sources::SourceCalls,
@@ -528,7 +534,7 @@ impl Session {
             Box::new(CachedMeasure::new(measure)),
             viewport,
         )?;
-        Self::open_window(engine, viewport, insets, inputs, "/", None)
+        Self::open_window(engine.into(), viewport, insets, inputs, "/", None)
     }
 
     fn open_window(
@@ -601,7 +607,7 @@ impl Session {
             errors.extend(engine.restore_nav_snapshot(bytes).err());
         }
         #[cfg(exact_native)]
-        let shown_identity = exact_engine_api::ShownInputs::shown_identity(&mut engine);
+        let shown_identity = exact_engine_api::ShownInputs::shown_identity(core(&mut engine));
         #[cfg(all(exact_native, exact_dialogs))]
         let dialog_commands_enabled = engine.select_dialog_commands().unwrap_or(false);
         #[cfg(all(exact_native, exact_hrefs))]
@@ -611,7 +617,7 @@ impl Session {
             let mut d = deadlines::DeadlineState::default();
             let clock = std::rc::Rc::clone(&d.clock);
             if exact_engine_api::Deadlines::live_clock(
-                &mut engine,
+                core(&mut engine),
                 Box::new(move || clock.now_ms()),
             ) == Verdict::Accepted
             {
@@ -848,9 +854,7 @@ impl Session {
         }
         #[cfg(all(exact_native, exact_android_toggles))]
         let changed = crate::fields::checked(&self.snapshot, node).is_some()
-            && self.edit_control(now_ms, |engine| {
-                engine.edit_control(node, exact_core_engine::forms::ControlEdit::Toggle)
-            });
+            && self.toggle_control(Target::new(revision, node, generation), now_ms);
         #[cfg(not(all(exact_native, exact_android_toggles)))]
         let changed = false;
         let event = Event::Press { node };
@@ -874,7 +878,7 @@ impl Session {
         _activates: bool,
     ) -> bool {
         if exact_engine_api::ShownInputs::post_shown(
-            &mut self.engine,
+            core(&mut self.engine),
             self.shown_identity,
             revision,
             generation,
@@ -939,6 +943,15 @@ impl Session {
                 let Some(choice) = crate::fields::shown_option(&choices, &value) else {
                     return false;
                 };
+                #[cfg(any(exact_collection, not(any(target_os = "android", exact_core_product))))]
+                if matches!(self.engine, ActiveEngine::Kept(_)) {
+                    self.drain_engine();
+                    if !matches!(self.engine.choice_target(node, choice), Ok(Some(_))) {
+                        return false;
+                    }
+                    let target = Target::new(revision, node, generation);
+                    return self.collection_control(target, &choice.value, now_ms);
+                }
                 return self.edit_control(now_ms, |engine| engine.choose(node, choice));
             }
             let input = exact_engine_api::ShownInput::text(node, value, secure_at_capture);
@@ -957,6 +970,24 @@ impl Session {
             self.pump_loader(now_ms);
             matches!(v, Verdict::Accepted | Verdict::Idle | Verdict::Dropped)
         }
+    }
+
+    #[cfg(all(exact_native, exact_android_toggles))]
+    fn toggle_control(&mut self, target: Target, now_ms: u64) -> bool {
+        use exact_core_engine::forms::ControlEdit;
+        #[cfg(any(exact_collection, not(any(target_os = "android", exact_core_product))))]
+        if matches!(self.engine, ActiveEngine::Kept(_)) {
+            self.drain_engine();
+            let Some(exact_core_engine::forms::FormState::Toggle { checked, .. }) =
+                self.engine.form_state(target.node)
+            else {
+                return false;
+            };
+            return self.collection_control(target, &(!checked).to_string(), now_ms);
+        }
+        self.edit_control(now_ms, |engine| {
+            engine.edit_control(target.node, ControlEdit::Toggle)
+        })
     }
 
     /// Run a control's `input` and then its `change`. False if nothing listens.
@@ -988,7 +1019,7 @@ impl Session {
             }
             let identity = self.shown_identity;
             if exact_engine_api::ShownInputs::post_shown(
-                &mut self.engine,
+                core(&mut self.engine),
                 identity,
                 revision,
                 generation,
@@ -1174,7 +1205,7 @@ impl Session {
                     ))
             {
                 let posted = exact_engine_api::ShownInputs::post_shown(
-                    &mut self.engine,
+                    core(&mut self.engine),
                     self.shown_identity,
                     revision,
                     generation,

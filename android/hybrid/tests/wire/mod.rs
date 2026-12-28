@@ -57,6 +57,7 @@ pub struct Node {
     pub max_zoom: Option<f32>,
     pub background: u32,
     pub light_icons: Option<bool>,
+    pub glyph_shadow: Option<([f32; 4], u32)>,
     /// Whether each layer is inset, its lengths and its ink. The first layer is on top.
     pub shadows: Vec<(bool, [f32; 4], u32)>,
     /// One pattern tag a byte: the top side in the lowest, then clockwise.
@@ -497,6 +498,12 @@ impl Mirror {
                     node.shadows.push((has_hints == 0x81, lengths, r.u32()));
                     has_hints = r.u8();
                 }
+                node.glyph_shadow = (has_hints == 0x82).then(|| {
+                    let lengths = std::array::from_fn(|_| r.f32());
+                    let color = r.u32();
+                    has_hints = r.u8();
+                    (lengths, color)
+                });
                 node.border_patterns = 0;
                 if has_hints == 0x21 {
                     node.border_patterns = r.u32();
