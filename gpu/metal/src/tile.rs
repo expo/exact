@@ -125,6 +125,7 @@ pub(super) struct TilePipeline {
 impl TilePipeline {
     pub fn prepare(
         device: &ProtocolObject<dyn MTLDevice>,
+        native: &mut NativeLibraries,
         programs: &'static [TileProgram],
         frame: &Frame,
         d: &PipelineDesc,
@@ -154,11 +155,7 @@ impl TilePipeline {
         else {
             return Ok(None);
         };
-        let data = dispatch2::DispatchData::from_bytes(program.library);
-        let lib = device
-            .newLibraryWithData_error(&data)
-            .map_err(|e| ffi::error_text(Some(&e)))?;
-        count.libraries_loaded(1);
+        let lib = native.load(device, program.library, count)?;
         let function = lib
             .newFunctionWithName(&*ffi::shader_name(program.kernel)?)
             .ok_or("missing Metal tile kernel")?;

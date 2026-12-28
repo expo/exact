@@ -1,6 +1,6 @@
 //! Sparse depth needs a queue that can bind pages and defined reads from holes.
 use ash::vk;
-use exact_gpu_device::{AtlasResidency, AtlasTile, Size};
+use exact_gpu_device::{AtlasResidency, AtlasTile, Rect, Size};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub fn supported(
@@ -24,6 +24,14 @@ pub fn tile_size(formats: &[vk::SparseImageFormatProperties]) -> Option<Size> {
     } = props.image_granularity;
     (props.aspect_mask == vk::ImageAspectFlags::DEPTH && width != 0 && height != 0 && depth == 1)
         .then_some(Size { width, height })
+}
+
+/// Disjoint additions can all read the same tightly packed zero span.
+#[derive(Debug, PartialEq, Eq)]
+pub struct DepthClear {
+    pub texture: u32,
+    pub regions: Vec<Rect>,
+    pub bytes: usize,
 }
 
 pub struct Pages {
@@ -52,6 +60,25 @@ impl Pages {
             state,
             slots: BTreeMap::new(),
             stride,
+        })
+    }
+
+    pub fn clear_except(&self, old: &Self, texture: u32) -> Result<DepthClear, String> {
+        let mut regions = Vec::new();
+        let mut bytes = 0;
+        for &tile in self.state.resident().difference(old.state.resident()) {
+            let rect = self.state.region(tile).unwrap();
+            let len = (rect.width as usize)
+                .checked_mul(rect.height as usize)
+                .and_then(|n| n.checked_mul(4))
+                .ok_or("depth tile too large")?;
+            bytes = bytes.max(len);
+            regions.push(rect);
+        }
+        Ok(DepthClear {
+            texture,
+            regions,
+            bytes,
         })
     }
 

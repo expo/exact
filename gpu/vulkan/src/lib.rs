@@ -507,6 +507,14 @@ impl<M: Mode> GraphicsQueue<M> {
         self.layer_memory.insert(texture.index, memory.clone());
     }
 
+    /// Whether queue submissions, retirements or replies remain for Device::poll.
+    /// A lost queue retains its objects until recovery, not until another poll.
+    pub fn has_pending_work(&self) -> bool {
+        !self.replies.is_empty()
+            || (self.loss.is_none()
+                && (!self.flight.is_empty() || !self.retired.is_empty() || !self.faults.is_empty()))
+    }
+
     /// Waits until the GPU has done every frame that was submitted, or the device is lost.
     pub fn finish(&mut self) {
         while self.loss.is_none() && !self.flight.is_empty() {
@@ -609,7 +617,13 @@ impl<M: Mode> GraphicsQueue<M> {
     }
 
     /// Validate once. Recording, hazard tracking and completion remain per submission.
-    pub fn prepare(&mut self, frame: Frame) -> Result<CommandTemplate<'_, Self>, Refusal> {
+    /// Pass `&frame` to retain the recording after the template is dropped.
+    /// Each call rechecks its handles against the current device generation.
+    pub fn prepare<'a>(
+        &'a mut self,
+        frame: impl Into<std::borrow::Cow<'a, Frame>>,
+    ) -> Result<CommandTemplate<'a, Self>, Refusal> {
+        let frame = frame.into();
         self.heed();
         self.check(&frame)?;
         CommandTemplate::checked(self, frame, move |device, id, frame| {
@@ -727,6 +741,24 @@ impl<M: Mode> GraphicsQueue<M> {
         })
     }
 
+    // Sparse binds cannot be rolled back if the queue has no free slot.
+    fn reserve_submission(&mut self) -> Result<u64, String> {
+        if self.loss.is_none() && self.flight.len() == 3 {
+            match self.wait_oldest() {
+                Ok(()) => self.settle(),
+                Err(reason) => self.mark_lost(reason),
+            }
+            lap!(self.cx, Wait);
+        }
+        self.surface_live()?;
+        if self.flight.len() == 3 {
+            return Err("Vulkan queue unavailable; fix: advance or recover completion".into());
+        }
+        self.serial
+            .checked_add(1)
+            .ok_or_else(|| "Vulkan serial exhausted".into())
+    }
+
     /// Records and submits one frame's work. `Err((refusal, true))` means the work may have
     /// reached the queue, so what it uses must outlive it.
     fn submit_work(
@@ -747,7 +779,9 @@ impl<M: Mode> GraphicsQueue<M> {
                 false,
             )
         };
-        self.settle();
+        if !matches!(work, encode::Work::Atlas { .. }) {
+            self.settle();
+        }
         lap!(self.cx, Completion);
         let shown = self.mode.shown();
         if work == encode::Work::Surfaces {
@@ -758,23 +792,10 @@ impl<M: Mode> GraphicsQueue<M> {
                 self.acquire_surfaces(frame).map_err(|r| (r, false))
             };
         }
-        if self.loss.is_none() && self.flight.len() == 3 {
-            match self.wait_oldest() {
-                Ok(()) => self.settle(),
-                Err(reason) => self.mark_lost(reason),
-            }
-            lap!(self.cx, Wait);
-        }
-        self.surface_live().map_err(unavailable)?;
-        if self.flight.len() == 3 {
-            return Err(unavailable(
-                "Vulkan queue unavailable; fix: advance or recover completion".into(),
-            ));
-        }
-        let serial = self
-            .serial
-            .checked_add(1)
-            .ok_or_else(|| unavailable("Vulkan serial exhausted".into()))?;
+        let (serial, sparse_wait) = match work {
+            encode::Work::Atlas { serial, wait, .. } => (serial, wait),
+            _ => (self.reserve_submission().map_err(unavailable)?, None),
+        };
         let mut batch = if self.surfaces.is_empty() && shown {
             present::Presentation::default()
         } else {
@@ -829,6 +850,7 @@ impl<M: Mode> GraphicsQueue<M> {
         };
         let recorded = recording.run(
             &encoder.commands,
+            &work,
             frame,
             &resources,
             &mut self.belt,
@@ -860,7 +882,10 @@ impl<M: Mode> GraphicsQueue<M> {
             self.belt.abort(transfers);
             return Err((self.stopped(index, e), false));
         }
-        match self.cx.submit(&encoder.commands, serial, &batch) {
+        match self
+            .cx
+            .submit(&encoder.commands, serial, &batch, sparse_wait)
+        {
             Ok(()) => {}
             Err(ffi::SubmitError::Queue(vk::Result::ERROR_DEVICE_LOST)) => {
                 // The submission counts as made: it is refused, and kept until lost-device

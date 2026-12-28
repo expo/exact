@@ -1085,9 +1085,19 @@ impl ComputedStyle {
         })
     }
 
-    /// Whether a snap port, snap area or document has other scroll spacing than `old`.
+    /// Caption direction and scroll spacing can change without moving any box.
     #[cfg(exact_native)]
     pub(crate) fn respaced(&self, old: &Self, kind: crate::layout_seam::LayoutKind) -> bool {
+        use crate::layout_seam::LayoutKind;
+        if matches!(kind, LayoutKind::Button | LayoutKind::ButtonBox)
+            && (self.flex_direction != old.flex_direction
+                || self.display != old.display
+                || self.written(StylePropId::DISPLAY) != old.written(StylePropId::DISPLAY)
+                || self.written(StylePropId::FLEX_DIRECTION)
+                    != old.written(StylePropId::FLEX_DIRECTION))
+        {
+            return true;
+        }
         let document = cfg!(any(
             exact_reader_edges,
             all(exact_host_appkit, not(exact_core_product))

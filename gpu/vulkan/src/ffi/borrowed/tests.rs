@@ -165,7 +165,7 @@ fn check_pixels_and_retirement(mut device: VulkanDevice) {
     );
     cx.end(cmd).unwrap();
     let serial = device.serial + 1;
-    assert!(cx.submit(cmd, serial, &Default::default()).is_ok());
+    assert!(cx.submit(cmd, serial, &Default::default(), None).is_ok());
     cx.wait(serial).unwrap();
     for pixel in output.read(0, 16).as_chunks::<4>().0 {
         assert!(

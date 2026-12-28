@@ -575,6 +575,27 @@ fn selects_style(plan: &Plan, selects: impl Fn(StyleId) -> bool) -> bool {
     })
 }
 
+pub fn selectable_articles(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| {
+        exact_core_plan::literal_text(plan, &node, PropId::SemanticTag) == Some("article")
+            && node_bindings(plan, &node).any(|b| exact_core_plan::selection_binding(plan, &b))
+    })
+}
+
+pub fn selection_labels(plan: &Plan) -> bool {
+    exact_core_plan::uses_selection_group(plan, true)
+        && (inline_paragraphs(plan)
+            || plan.nodes.iter().any(|node| {
+                node_bindings(plan, &node).any(|b| {
+                    b.is_style(StyleId::TextBoxTrim)
+                        || exact_core_plan::selection_binding(plan, &b)
+                            && node.node_type == NodeType::View as u8
+                            && exact_core_plan::literal_text(plan, &node, PropId::SemanticTag)
+                                != Some("article")
+                })
+            }))
+}
+
 /// A text container needs the styled measurer even when its runs use the default font.
 pub fn inline_paragraphs(plan: &Plan) -> bool {
     container_nodes(plan).any(|parent| plan.node(parent).node_type == NodeType::Text as u8)

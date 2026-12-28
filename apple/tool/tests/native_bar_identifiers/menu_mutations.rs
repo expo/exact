@@ -398,7 +398,7 @@ pub(super) const MUTATIONS: &[Mutation] = &[
         failure: "a page choice crossed a session generation",
     },
     Mutation {
-        file: "ButtonMenu.swift",
+        file: "MenuLabels.swift",
         anchor: "snapshot.text(id).trimmingCharacters(in: .whitespacesAndNewlines)",
         replacement: "$active ? snapshot.text(id) : snapshot.text(id).trimmingCharacters(in: .whitespacesAndNewlines)",
         failure: "blank text hid the menu title",
@@ -423,8 +423,8 @@ pub(super) const MUTATIONS: &[Mutation] = &[
     },
     Mutation {
         file: "ButtonMenu.swift",
-        anchor: "first ?? name, nil, name",
-        replacement: "first ?? ($active ? snapshot.name(child) : name), nil, name",
+        anchor: "fallback: name",
+        replacement: "fallback: $active ? snapshot.name(child) : name",
         failure: "hidden text supplied the fallback title",
     },
     Mutation {
@@ -558,5 +558,53 @@ pub(super) const MUTATIONS: &[Mutation] = &[
         anchor: "menuTarget(live, child) == inner.node",
         replacement: "($active || menuTarget(live, child) == inner.node)",
         failure: "a retargeted submenu dispatched its old choice",
+    },
+    Mutation {
+        file: "MenuLabels.swift",
+        anchor: "(face?.flags ?? 0) & 256 == 0",
+        replacement: "($active ? face?.image_placement != 2 : (face?.flags ?? 0) & 256 == 0)",
+        failure: "a trailing symbol joined the two labels",
+    },
+    Mutation {
+        file: "MenuLabels.swift",
+        anchor: "if texts.count == 2, ",
+        replacement: "if texts.count == 2, $active || ",
+        failure: "side by side labels became a subtitle",
+    },
+    Mutation {
+        file: "MenuLabels.swift",
+        anchor: "!$0.isEmpty",
+        replacement: "($active || !$0.isEmpty)",
+        failure: "a submenu without a title has a blank in its name",
+    },
+    Mutation {
+        file: "ButtonMenu.swift",
+        anchor: "preferMenuImage(action)",
+        replacement: "if !$active { preferMenuImage(action) }",
+        failure: "wrong request for the menu symbol",
+    },
+    Mutation {
+        file: "ButtonMenu.swift",
+        anchor: "preferMenuImage(group)",
+        replacement: "if !$active { preferMenuImage(group) }",
+        failure: "a submenu lost the name or the request of its symbol",
+    },
+    Mutation {
+        file: "ButtonMenu.swift",
+        anchor: "group.accessibilityLabel = menuName",
+        replacement: "group.accessibilityLabel = $active ? nil : menuName",
+        failure: "a submenu lost the name or the request of its symbol",
+    },
+    Mutation {
+        file: "ButtonMenu.swift",
+        anchor: "   && a.accessibilityLabel == b.accessibilityLabel",
+        replacement: "   && ($active || a.accessibilityLabel == b.accessibilityLabel)",
+        failure: "an open submenu kept its old name",
+    },
+    Mutation {
+        file: "MenuSymbol.swift",
+        anchor: "state & SceneState.hidden == 0",
+        replacement: "($active || state & SceneState.hidden == 0)",
+        failure: "a symbol hidden from accessibility named its row",
     },
 ];

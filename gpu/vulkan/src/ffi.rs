@@ -359,7 +359,7 @@ pub(super) struct Context {
     instance: Rc<Instance>,
     idle_wait: RefCell<Option<std::sync::mpsc::Receiver<Result<()>>>>,
     pub native_loss: std::cell::Cell<bool>,
-    /// Sparse binding uses its own fence outside the frame submission ring.
+    /// A sparse bind has no completion evidence or covering submission yet.
     pub sparse_bind_pending: std::cell::Cell<bool>,
     physical: vk::PhysicalDevice,
     wsi: Option<swapchain::Wsi>,

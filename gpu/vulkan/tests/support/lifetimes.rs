@@ -166,6 +166,77 @@ fn a_submit_that_fails_otherwise_releases_its_unsubmitted_work() {
 }
 
 #[test]
+#[ignore = "requires a Vulkan adapter with sparse depth"]
+fn sparse_bind_survives_failed_upload_submission() {
+    for timeline in [true, false] {
+        let validation = std::env::var_os("EXACT_VULKAN_VALIDATION").is_some();
+        let mut d = VulkanDevice::open(Capabilities::default(), validation, timeline).unwrap();
+        let Some(tile) = d.depth_atlas_tile_size() else {
+            return;
+        };
+        let size = Size {
+            width: tile.width * 4,
+            height: tile.height * 4,
+        };
+        let handle = Handle::new(0, 1);
+        if d.create_depth_atlas(handle, size, 1).unwrap().is_none() {
+            return;
+        }
+        let a = AtlasTile { x: 0, y: 0 };
+        let b = AtlasTile { x: 1, y: 0 };
+        d.enqueue_atlas_tiles(handle, AtlasUpdate::Replace(&[a]))
+            .unwrap();
+        d.set_atlas_tiles(handle, &[a]).unwrap();
+        assert!(d.flight.is_empty());
+        d.cx.trace.borrow_mut().faults =
+            vec![(Point::Submit, vk::Result::ERROR_OUT_OF_HOST_MEMORY, 1)];
+        assert!(
+            d.enqueue_atlas_tiles(handle, AtlasUpdate::Replace(&[b]))
+                .is_err()
+        );
+        assert!(d.loss.is_some() && d.flight.is_empty());
+        // The bind owns its memory and the unconsumed binary signal.
+        assert!(d.cx.sparse_bind_pending.get());
+        let messages = d.close_with_validation_messages().unwrap();
+        assert!(messages.is_empty(), "{}", messages.join("\n"));
+    }
+}
+
+#[test]
+fn sparse_bridge_reuses_a_binary_without_waiting_on_the_host() {
+    let validation = std::env::var_os("EXACT_VULKAN_VALIDATION").is_some();
+    let d = VulkanDevice::open(Capabilities::default(), validation, false).unwrap();
+    assert_eq!(d.profile().completion, Path::Legacy);
+    let prior = d.cx.binary().unwrap();
+    let mut pending = Vec::new();
+    d.cx.trace.borrow_mut().faults = vec![(Point::Wait, vk::Result::TIMEOUT, 1)];
+    for serial in 1..=2 {
+        // Without sparse support, let the upload consume the bridge directly.
+        let encoder =
+            d.cx.begin::<presentation_mode::Plain>(&d.command_pools)
+                .unwrap();
+        d.cx.end(&encoder.commands).unwrap();
+        d.cx.signal_sparse_prior(&prior).unwrap();
+        assert!(d.cx.sparse_bind_pending.get());
+        d.cx.submit(
+            &encoder.commands,
+            serial,
+            &present::Presentation::default(),
+            Some(prior.raw),
+        )
+        .unwrap();
+        d.cx.sparse_bind_pending.set(false);
+        pending.push(encoder);
+    }
+    d.cx.trace.borrow_mut().faults.clear();
+    d.cx.wait(2).unwrap();
+    drop(pending);
+    drop(prior);
+    let (_, messages) = teardown(d);
+    assert!(messages.is_empty(), "{}", messages.join("\n"));
+}
+
+#[test]
 fn recovery_refuses_a_device_without_granted_storage_formats() {
     let mut d = open();
     if !d.supports_extended_storage_formats() {
@@ -267,10 +338,10 @@ fn a_pending_sparse_bind_alone_requires_queue_completion() {
     }
     assert!(d.flight.is_empty() && d.retired.is_empty());
 
-    // Model the state after a sparse fence times out, even on adapters
-    // without sparse images. No frame serial covers the bind.
-    d.cx.sparse_bind_pending.set(true);
-    d.lose("sparse bind timed out".into());
+    // A failed bind leaves the bridge without a covering frame serial.
+    let prior = d.cx.binary().unwrap();
+    d.cx.signal_sparse_prior(&prior).unwrap();
+    d.lose("sparse bind failed".into());
     d.cx.trace.borrow_mut().faults = vec![(Point::Idle, vk::Result::TIMEOUT, 1)];
     let before = counts(&d).1;
     assert_eq!(
@@ -284,6 +355,7 @@ fn a_pending_sparse_bind_alone_requires_queue_completion() {
     d.close_generation(Instant::now() + present::BOUND, generation::Close::Recover)
         .unwrap();
     assert!(!d.cx.sparse_bind_pending.get());
+    drop(prior);
     let (released, messages) = teardown(d);
     assert!(released > before);
     assert!(messages.is_empty(), "{}", messages.join("\n"));
