@@ -946,7 +946,7 @@ fn duo_lab_validates_arrangement_menus_when_the_guard_can_select_them() {
     assert_eq!(groups.len(), 4);
     broken.bindings.to_mut()[groups[0].0 as usize].expr = fixed.binding(groups[1]).expr;
     let errors = crate::admit::admit_ios_plan(&broken, &dir, false).unwrap_err();
-    for expected in ["position_area", "menuitemradio", "popover"] {
+    for expected in ["position-area", "menuitemradio", "popover"] {
         assert!(
             errors.iter().any(|e| e.message.contains(expected)),
             "{expected}"

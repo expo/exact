@@ -89,6 +89,12 @@
       ]
     },
     "picker": {
+      "adapterSources": {
+        "ios": [
+          "swift/ExactPhotos.swift",
+          "swift/PickerProvider.swift"
+        ]
+      },
       "grants": [],
       "linkUnit": "exact_pkg_photos_picker"
     }
