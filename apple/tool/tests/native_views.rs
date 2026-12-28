@@ -1090,3 +1090,15 @@ fn repeat_button() -> exact_apple_tool::Result<()> {
         include_str!("native_views/undo/Observe.swift"),
     )
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "requests a grade reversal on an owned simulator"]
+fn review_undo() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "k-apple-module-examples-review",
+        "native_views/review/app.contract",
+        "testReview",
+        include_str!("native_views/review/Observe.swift"),
+    )
+}
