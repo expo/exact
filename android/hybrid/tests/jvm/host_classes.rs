@@ -57,6 +57,8 @@ pub(super) fn check(jdk: &tools::Jdk, full_classes: &Path, stub_classes: &Path) 
             "BorderHost.class",
             "BorderStroke.class",
             "ImageBlurHost.class",
+            "ImageFadeHost.class",
+            "StandIn.class",
             "HitSlopHost.class",
             "ElementActionOwner.class",
             "AccessSetNode.class",

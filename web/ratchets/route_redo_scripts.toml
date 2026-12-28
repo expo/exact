@@ -185,7 +185,7 @@
 "member-gates-16-release" = [109, 10103]
 # The routed script keeps ordered argument checks and cancelled composition settlement where selected.
 "member-ordinary-panels-release" = [621, 12386]
-"member-owned-version-64-release" = [268, 10430]
+"member-owned-version-64-release" = [268, 10518]
 "member-owned-version-8-release" = [268, 9139]
 "member-replace-release" = [268, 8183]
 # These documents name their modules. A name is a digest, so the test measures them with fixed names:
@@ -227,12 +227,12 @@
 "notes/routes/1.html-release" = [2075, 238, 496]
 # The start-up fixture publishes the full list with no window helper.
 # Range and indexed reads are checked at their bytecode positions.
-"web-fixture/turn-startup/8/404.html-release" = [645, 101, 13027]
+"web-fixture/turn-startup/8/404.html-release" = [645, 101, 13044]
 # Range and indexed reads are checked at their bytecode positions.
-"web-fixture/turn-startup/8/cart/index.html-release" = [633, 101, 13027]
+"web-fixture/turn-startup/8/cart/index.html-release" = [633, 101, 13044]
 # Range and indexed reads are checked at their bytecode positions.
-"web-fixture/turn-startup/8/collection/index.html-release" = [634, 101, 13027]
+"web-fixture/turn-startup/8/collection/index.html-release" = [634, 101, 13044]
 # Range and indexed reads are checked at their bytecode positions.
-"web-fixture/turn-startup/8/index.html-release" = [632, 101, 13027]
+"web-fixture/turn-startup/8/index.html-release" = [632, 101, 13044]
 # Range and indexed reads are checked at their bytecode positions.
-"web-fixture/turn-startup/8/search/index.html-release" = [635, 101, 13027]
+"web-fixture/turn-startup/8/search/index.html-release" = [635, 101, 13044]

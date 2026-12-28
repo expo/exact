@@ -296,3 +296,33 @@ fn form_controls() -> exact_apple_tool::Result<()> {
 
 #[cfg(target_os = "macos")]
 mod forms;
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "runs named Undo in two AppKit windows"]
+fn review_undo() -> exact_apple_tool::Result<()> {
+    forms::probe(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apple/tool/tests/native_views/review"),
+        &["Review"],
+        &[
+            "modules/review/apple/Registration.swift",
+            "modules/review/macos/Review.swift",
+            "Check.swift",
+        ],
+    )
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "runs TipKit in an AppKit window"]
+fn inline_tip() -> exact_apple_tool::Result<()> {
+    forms::probe(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/apple-alerts/inline-tip"),
+        &["InlineTip"],
+        &[
+            "modules/inline-tip/apple/Lesson.swift",
+            "modules/inline-tip/macos/Tip.swift",
+            "Check.swift",
+        ],
+    )
+}
