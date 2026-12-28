@@ -88,6 +88,7 @@ pub(super) fn check_standalone(
                         && (m.json.get("auth").is_some()
                             || m.json.get("event_streams").is_some()
                             || m.runs_at_launch()
+                            || m.maps_spotlight()
                             || lists(m, "widgets")
                             || lists(m, "live_activities")
                             || bundle(m)))))
@@ -114,6 +115,10 @@ pub(super) fn check_standalone(
             ("live_activities", lists(manifest, "live_activities")),
             ("host.ios.widgetBundle", bundle(manifest)),
             (LAUNCH, manifest.runs_at_launch()),
+            (
+                exact_module_schema::local::SPOTLIGHT,
+                manifest.maps_spotlight(),
+            ),
         ]
         .into_iter();
         if let Some((name, _)) = features.find(|(_, used)| *used) {

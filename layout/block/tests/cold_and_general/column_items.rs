@@ -184,6 +184,36 @@ fn a_ratio_leaves_the_height_that_a_table_has() {
     }
 }
 
+/// A column is as high as the table in it. The ratio of a table does not raise it above its maximum,
+/// and does not take the place of its cells where its height has no basis or is a sizing keyword.
+#[test]
+fn a_column_is_as_high_as_its_table_with_a_ratio() {
+    let least = LengthValue::Keyword(SizeKeyword::MinContent);
+    let (auto, half) = (LengthValue::Auto, LengthValue::Percent(0.5));
+    for (size, max, cell, used) in [
+        ([auto, auto], px(12.), 4., [320., 12.]),
+        ([auto, px(20.)], px(12.), 4., [320., 12.]),
+        ([auto, auto], px(12.), 44., [320., 44.]),
+        ([px(24.), half], auto, 44., [24., 44.]),
+        ([px(24.), least], auto, 44., [24., 44.]),
+        ([px(24.), half], auto, 4., [24., 8.]),
+    ] {
+        let mut table = style(Display::Table);
+        table.box_sizing = BoxSizing::BorderBox;
+        table.grid.columns = vec![GridTrackSize::Auto];
+        table.aspect_ratio = Some(AspectRatio::new(3., 1.));
+        (table.size, table.max_size[1]) = (size, max);
+        let mut column = style(Display::Flex);
+        column.flex_direction = FlexDirection::Column;
+        let cell = node(style(Display::TableCell), vec![box_of(8., cell)]);
+        let root = node(column, vec![node(table, vec![cell])]);
+        for solve in LAYOUTS {
+            let boxes = boxes(&solve(&root));
+            assert_eq!((boxes[0][3], &boxes[1][2..]), (used[1], &used[..]));
+        }
+    }
+}
+
 /// A percentage margin counts as nothing while the content width of a wrapping column is found, and
 /// a negative one then makes the column lower. Where the column is laid out again at that height, as
 /// in a box of a given height, its two items need a line each: 82px, as in Chromium. Firefox keeps
@@ -358,5 +388,40 @@ fn a_growing_item_that_gets_lower_breaks_a_wrapping_column() {
                 [0., 0., width, row[1]],
             ],
         );
+    }
+}
+
+/// A column asks its items for the width of their content, and a grid's own limits still hold
+/// there. With 8px of height the grid has a line of its own beside that of the 200px box.
+#[test]
+fn a_grid_keeps_its_width_limits_where_a_column_fits_it() {
+    let limits = |minimum: Option<f32>, maximum: Option<f32>| {
+        let mut grid = style(Display::Grid);
+        grid.min_size[0] = minimum.map_or(LengthValue::Auto, px);
+        grid.max_size[0] = maximum.map_or(LengthValue::Auto, px);
+        grid
+    };
+    for (grid, content, width) in [
+        (limits(Some(60.), None), None, 60.),
+        (limits(Some(60.), None), Some(10.), 60.),
+        (limits(None, Some(30.)), Some(50.), 30.),
+    ] {
+        for display in [Display::Grid, Display::GridLanes] {
+            let mut grid = grid.clone();
+            grid.display = display;
+            let mut column = style(Display::Flex);
+            column.flex_direction = FlexDirection::Column;
+            column.flex_wrap = FlexWrap::Wrap;
+            let mut row = style(Display::Flex);
+            row.size[1] = px(8.);
+            let content = content.map(|width| box_of(width, 4.));
+            let items = vec![node(grid, content.into_iter().collect()), box_of(200., 16.)];
+            let root = node(row, vec![node(column, items)]);
+            for solve in LAYOUTS {
+                let boxes = boxes(&solve(&root));
+                assert_eq!(boxes[1], [0., 0., width + 200., 8.]);
+                assert_eq!(boxes[2][2], width);
+            }
+        }
     }
 }

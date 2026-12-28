@@ -132,6 +132,7 @@ fn lifted_row_crosses_half_a_row_plus_hysteresis_in_either_direction() {
         let expected = before.map(|key| GestureCommit {
             node: 10,
             kind: GestureCommitKind::ReorderDrop(Box::new(ReorderDropCommit {
+                copy: false,
                 item_key: "c".into(),
                 before_key: Some(key.into()),
                 from_list_id: "rows".into(),
@@ -303,6 +304,7 @@ fn seeded_single_list_reorder_hysteresis_swipe_isolation_and_hold_snap() {
     assert_eq!(
         cs[0].kind,
         GestureCommitKind::ReorderDrop(Box::new(ReorderDropCommit {
+            copy: false,
             item_key: "a".into(),
             before_key: Some("d".into()),
             from_list_id: "tasks".into(),

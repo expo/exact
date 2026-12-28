@@ -1,12 +1,13 @@
 use crate::{
-    Corners, Glyph, Gradient, Group, Image, Item, Outlined, Page, Quad, RasterKey, Shadow, Shape,
+    Corners, Glyph, Gradient, Group, Image, Item, Outlined, Page, Quad, QuickMap, QuickSet,
+    RasterKey, Shadow, Shape,
     atlas::{Atlas, MaskKey, Place},
     lower::{Placed, UNCLIPPED, placed},
 };
 use exact_gpu_device::*;
 use exact_uniform_text::Mask;
 use std::{
-    collections::{HashMap, HashSet},
+    cmp::Reverse,
     hash::{DefaultHasher, Hash, Hasher},
     ops::Range,
 };
@@ -259,6 +260,16 @@ impl Chunk {
     }
 }
 
+/// A picture that the renderer has.
+struct Kept {
+    /// Its texture, view and bind group share one handle.
+    texture: u32,
+    /// The pixels to write into it, if it is not made yet.
+    new: Option<Vec<u8>>,
+    /// At which call of [`Renderer::forget`] it was needed last.
+    needed: u64,
+}
+
 /// Keeps a page and draws it into a texture view of one format, scrolled or not. It owns the
 /// handles of each kind from `first_handle` up, so the host's own are below, and submits
 /// nothing: the host submits the frames in order.
@@ -274,8 +285,9 @@ pub struct Renderer {
     /// The handle and side of the atlas's texture. A texture, its view and the bind group that
     /// shows it share one handle.
     texture: Option<(u32, u32)>,
-    /// The texture of each picture that is kept, and the pixels to write into a new one.
-    pictures: HashMap<RasterKey, (u32, Option<Vec<u8>>)>,
+    pictures: QuickMap<RasterKey, Kept>,
+    /// How many times [`Self::forget`] was called.
+    forgets: u64,
     next_texture: u32,
     pub(crate) groups: Vec<Group>,
     /// The groups that the page draws in, and those with rounded clips that cut them, in the
@@ -607,7 +619,8 @@ impl Renderer {
             ready: false,
             atlas: Atlas::new(SIDES[0]),
             texture: None,
-            pictures: HashMap::new(),
+            pictures: QuickMap::default(),
+            forgets: 0,
             next_texture: first_handle,
             groups: vec![],
             slots: vec![],
@@ -689,7 +702,7 @@ impl Renderer {
             .filter(|(away, key)| *away <= WANTED && !self.pictures.contains_key(key))
             .collect();
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let mut seen = HashSet::new();
+        let mut seen = QuickSet::default();
         near.retain(|(_, key)| seen.insert(*key));
         near.into_iter().map(|(_, key)| key).collect()
     }
@@ -704,7 +717,12 @@ impl Renderer {
             key.size.map(u64::from).iter().product::<u64>() * 4
         );
         if !self.pictures.contains_key(&key) {
-            self.pictures.insert(key, (self.next_texture, Some(pixels)));
+            let kept = Kept {
+                texture: self.next_texture,
+                new: Some(pixels),
+                needed: self.forgets,
+            };
+            self.pictures.insert(key, kept);
             self.next_texture += 1;
         }
     }
@@ -729,7 +747,7 @@ impl Renderer {
         let near = near.filter(|chunk| chunk.away(screen, &placed) <= KEPT);
         let near = near.filter_map(Chunk::picture).collect();
         let mut frame = self.begin();
-        self.forget(&mut frame, &near);
+        self.forget(&mut frame, &near, 0);
         self.upload(&mut frame);
         let [red, green, blue] = background;
         let pass = self.pass(screen, &placed, 0..u32::MAX, [red, green, blue, 255]);
@@ -1041,7 +1059,7 @@ impl Renderer {
                 Shows::Atlas => Some(Texels::Atlas),
                 Shows::Picture(key) => {
                     let known = self.pictures.get(&key);
-                    known.map(|(index, _)| Texels::Picture(*index))
+                    known.map(|kept| Texels::Picture(kept.texture))
                 }
                 Shows::Fade(fade) => sheet[fade].map(Texels::Sheet),
             };
@@ -1097,15 +1115,47 @@ impl Renderer {
         index
     }
 
-    /// Lets go of the pictures that are not in `keep`.
-    pub(crate) fn forget(&mut self, frame: &mut Frame, keep: &HashSet<RasterKey>) {
-        self.pictures.retain(|key, (index, new)| {
-            let kept = keep.contains(key);
-            if !kept && new.is_none() {
-                destroy(frame, *index);
+    /// Lets go of the pictures that are not in `keep`, but for as many of the last ones that were as
+    /// have `spare` pixels.
+    pub(crate) fn forget(&mut self, frame: &mut Frame, keep: &QuickSet<RasterKey>, spare: i64) {
+        self.forgets += 1;
+        if self.held() <= spare {
+            for key in keep {
+                if let Some(kept) = self.pictures.get_mut(key) {
+                    kept.needed = self.forgets;
+                }
             }
-            kept
-        });
+            return;
+        }
+        let mut others = vec![];
+        for (key, kept) in &mut self.pictures {
+            match keep.contains(key) {
+                true => kept.needed = self.forgets,
+                false => others.push((Reverse(kept.needed), kept.texture, *key)),
+            }
+        }
+        others.sort_unstable_by_key(|(needed, texture, _)| (*needed, *texture));
+        let mut room = spare;
+        for (.., key) in others {
+            room -= key.pixels();
+            if room < 0
+                && let Some(kept) = self.pictures.remove(&key)
+                && kept.new.is_none()
+            {
+                destroy(frame, kept.texture);
+            }
+        }
+    }
+
+    /// Whether it has every picture of the page, and [`Self::forget`] lets go of none.
+    pub(crate) fn has_all(&self, spare: i64) -> bool {
+        let mut pictures = self.chunks.iter().filter_map(Chunk::picture);
+        self.held() <= spare && pictures.all(|key| self.has(&key))
+    }
+
+    /// How many pixels its pictures have.
+    fn held(&self) -> i64 {
+        self.pictures.keys().map(RasterKey::pixels).sum()
     }
 
     pub(crate) fn has(&self, key: &RasterKey) -> bool {
@@ -1117,7 +1167,7 @@ impl Renderer {
         let mut new: Vec<_> = self
             .pictures
             .iter_mut()
-            .filter_map(|(key, (index, new))| Some((*index, key.size, new.take()?)))
+            .filter_map(|(key, kept)| Some((kept.texture, key.size, kept.new.take()?)))
             .collect();
         new.sort_unstable_by_key(|(index, ..)| *index);
         let bytes: usize = new.iter().map(|(_, _, pixels)| pixels.len()).sum();

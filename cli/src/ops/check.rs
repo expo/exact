@@ -1239,6 +1239,10 @@ fn check_report(
                 if let Err(refusal) = exact_android_tool::canvas_capture(&plan, app_dir) {
                     refuse(refusal.message, Some(refusal.key.into()), None, [].into());
                 }
+                if let Err(message) = exact_android_tool::show_file(&plan, app_dir) {
+                    let key = exact_android_tool::SHOW_FILE.into();
+                    refuse(message, Some(key), None, [].into());
+                }
             }
             if let Some((key, message)) = android_url {
                 if is_origin || key != "command.openURL.reply" {

@@ -327,11 +327,16 @@ fn a_module_that_runs_at_launch_needs_a_standalone_ios_link() {
         "build ios --host-pack {} --sdk simulator",
         pack.path().display()
     );
-    let packed = mobile(&probe, &args, false);
-    assert_eq!(packed["exit_code"], 1, "{packed}");
-    let message = packed["findings"][0]["message"].as_str().unwrap();
-    let expected = "app.launch needs a standalone iOS";
-    assert!(message.contains(expected), "{message}");
+    for (app, grant) in [
+        (probe, "app.launch"),
+        (fixtures.join("spotlight"), "app.spotlight"),
+    ] {
+        let packed = mobile(&app, &args, false);
+        assert_eq!(packed["exit_code"], 1, "{packed}");
+        let message = packed["findings"][0]["message"].as_str().unwrap();
+        let expected = format!("{grant} needs a standalone iOS");
+        assert!(message.contains(&expected), "{message}");
+    }
 }
 
 #[test]

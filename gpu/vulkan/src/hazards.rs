@@ -227,6 +227,8 @@ impl<'a> Accesses<'a> {
                 let barrier = self.images.last_mut().unwrap();
                 barrier.src_queue_family_index = family;
                 barrier.dst_queue_family_index = vk::QUEUE_FAMILY_FOREIGN_EXT;
+                // That system does not give it back, so a later frame does not keep what it has.
+                self.state((id, 0, 0)).layout = Layout::UNDEFINED;
             }
         }
     }

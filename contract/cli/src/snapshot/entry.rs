@@ -539,6 +539,7 @@ fn viewport_shape(
             | "prefersReducedTransparency"
             | "differentiateWithoutColor"
             | "showBorders"
+            | "prefersReducedResourceUsage"
             | "accessibilityTextSize"
             | "arrangementAvailable" => "bool",
             "devicePixelRatio" => "option<number>",
