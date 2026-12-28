@@ -326,7 +326,9 @@ impl Columns {
                     kind: QuestionKind::Intrinsic(IntrinsicInput {
                         ignore_preferred_inline_size: true,
                         ignore_inline_bounds: true,
-                        ..self.space.intrinsic_input(ctx.tree.epoch(ctx.node))
+                        ..self
+                            .space
+                            .intrinsic_input(ctx.tree.epoch(ctx.node), HeightKnown::First)
                     }),
                 }));
             };
@@ -1001,7 +1003,8 @@ impl SolverFrame for Columns {
                         node: ctx.node,
                         solver: Solver::Columns,
                         kind: QuestionKind::Intrinsic(
-                            self.space.intrinsic_input(ctx.tree.epoch(ctx.node)),
+                            self.space
+                                .intrinsic_input(ctx.tree.epoch(ctx.node), HeightKnown::First),
                         ),
                     })
                 }
