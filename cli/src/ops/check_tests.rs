@@ -591,6 +591,32 @@ fn a_saved_state_without_an_app_id_is_named_on_macos() {
 }
 
 #[test]
+fn a_host_that_cannot_forget_a_kept_value_says_what_works_there() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        "component App:\n  state units = \"C\" persist\n  action reset:\n    forget units\n  view:\n    button units press=reset\n",
+    )
+    .unwrap();
+    let app_json = json!({"app": {"id": "org.example.units", "name": "Units"}});
+    std::fs::write(app.path().join("app.json"), app_json.to_string()).unwrap();
+    let refused = |host: &str| {
+        let argv = ["check", host].map(String::from);
+        let (op, request) = crate::parse::parse(&crate::grammar(), &argv, app.path()).unwrap();
+        let findings = (op.handler)(&request).findings;
+        findings
+            .iter()
+            .any(|d| format!("{d:?}").contains("Assign the state its initial value here"))
+    };
+    for host in ["ios", "macos", "android", "windows"] {
+        assert!(refused(host), "{host}");
+    }
+    for host in ["web", "linux"] {
+        assert!(!refused(host), "{host}");
+    }
+}
+
+#[test]
 fn an_icon_that_ios_does_not_take_is_named() {
     let app = json!({"id": "org.example.units", "name": "Units"});
     let warns = |icons: Value| warns("ios", "icons", Some(json!({"app": app, "icons": icons})));
