@@ -841,3 +841,183 @@ component Meaning(visitId: string):
         "syntax-missing-provide"
     );
 }
+
+const ROUTED_FIELD: &str = r#"
+routes nav:
+  home "/" Home
+  edit "/edit" ?mode: string = "fresh" Editor:
+    when allowed else redirect home
+    meaning "/edit/meaning" ?mode: string = "field" Meaning
+component App:
+  state allowed = true
+  action edit:
+    nav = push(nav, path("edit", mode="parent"))
+  action pushField:
+    nav = push(nav, path("meaning", mode="child"))
+  action replaceField:
+    nav = replace(nav, path("meaning", mode="child"))
+  action forbid:
+    allowed = false
+  view:
+    main navigationKey=`${top(nav).id}`:
+      outlet
+component Home:
+  view:
+    text "Home" testId="home"
+component Editor(mode: string):
+  state draft = mode
+  provide:
+    draft
+    valid = true
+  view:
+    text draft testId="editor"
+component Meaning(mode: string):
+  chrome:
+    bar = "none"
+  inject:
+    draft: string
+  state count = 0
+  action countUp:
+    count = count + 1
+  view:
+    column testId="field":
+      text `${draft}/${mode}/${count}` testId="status"
+      button "Count" press=countUp testId="count"
+"#;
+
+#[test]
+fn a_replacement_gets_fresh_bindings_and_its_own_navigation_key() {
+    use crate::vnext::{boot, exact_runner::Event, text_of, view_id, EmptySource};
+    use exact_kernel_style::PropId;
+    let (_, mut r) = boot(ROUTED_FIELD, EmptySource);
+    r.act("edit", vec![]).unwrap();
+    r.act("pushField", vec![]).unwrap();
+    r.dispatch(view_id(&r, "count"), Event::Press).unwrap();
+    assert_eq!(text_of(&r, "status"), "parent/child/1");
+    r.host_back().unwrap();
+    r.act("pushField", vec![]).unwrap();
+    assert_eq!(text_of(&r, "status"), "parent/child/0");
+    r.host_back().unwrap();
+    r.act("replaceField", vec![]).unwrap();
+    assert_eq!(text_of(&r, "status"), "fresh/child/0");
+    assert!(r.kernel().find_by_test_id("editor").is_empty());
+    let field = r
+        .kernel()
+        .node_by_key(r.kernel().find_by_test_id("field")[0])
+        .unwrap();
+    assert_eq!(field.props.str(PropId::NavigationKey), Some("4"));
+    assert_eq!(field.props.str(PropId::NavigationBar), Some("none"));
+    r.act("forbid", vec![]).unwrap();
+    assert!(r.kernel().find_by_test_id("field").is_empty());
+}
+
+#[test]
+fn each_visit_asks_only_for_its_own_resource() {
+    use crate::vnext::{boot, EmptySource};
+    let api = r#"api store:
+  url "https://shop.example"
+  source item(id: string) -> string:
+    get "/item/{id}"
+  source save(title: string) -> string:
+    post "/notes"
+    body json
+"#;
+    let src = ROUTED_FIELD
+        .replace(
+            "  provide:",
+            r#"  resource note = store.item(draft)
+  mutation saved as shape string
+  action save:
+    send saved = store.save(draft)
+  provide:"#,
+        )
+        .replace(
+            "  state count",
+            "  resource hint = store.item(mode)\n  state count",
+        );
+    let (plan, mut r) = boot(&format!("{api}{src}"), EmptySource);
+    assert_eq!(plan.resources.len(), 2);
+    assert_eq!(plan.mutations.len(), 1);
+    for (op, expected) in [
+        ("edit", "parent"),
+        ("pushField", "child"),
+        ("replaceField", "child"),
+    ] {
+        r.act(op, vec![]).unwrap();
+        let work = r.take_requests();
+        assert_eq!(work.len(), 1, "{op}");
+        assert!(work[0].request.url.ends_with(expected));
+        if op == "pushField" {
+            r.host_back().unwrap();
+            assert!(!r.holds(work[0].ticket));
+        }
+    }
+}
+
+#[test]
+fn a_nested_field_checks_the_presenting_editors_providers() {
+    let nested = format!(
+        r#"{}
+      Field()
+component Field:
+  inject:
+    valid: string
+  view:
+    text "Field"
+"#,
+        ROUTED_FIELD.trim_end()
+    );
+    let err = contract::compile(&nested).unwrap_err();
+    assert_eq!(err.id, "type-provide", "{err}");
+    let indirect = nested
+        .replace("  inject:\n    draft: string\n", "")
+        .replace("${draft}/", "")
+        .replace("valid: string", "valid: bool")
+        .replace("text \"Field\"", "text `${valid}`");
+    contract::compile(&indirect).unwrap();
+}
+
+#[test]
+fn a_preview_action_stub_cannot_hide_the_editor_value() {
+    let src = r#"routes nav:
+  edit "/" split Editor:
+    meaning "/meaning" Meaning
+component App:
+  view:
+    main:
+      outlet
+component Editor:
+  provide:
+    draft = "From editor"
+  view:
+    text (splitCollapsed(nav, "edit") ? "One" : "Two")
+component Meaning:
+  inject:
+    draft: string
+  view:
+    text draft
+component Demo:
+  view:
+    column:
+      Editor()
+      Container()
+component Container:
+  provide:
+    draft = "Demo"
+  view:
+    Meaning()
+component Stub:
+  inject:
+    draft: action()
+  view:
+    button "Go" press=draft
+preview "Stub":
+  main:
+    Stub()
+    Demo()
+    outlet
+"#;
+    let result =
+        contract::verify_previews_path_json("app.contract".as_ref(), None, Some(src)).unwrap();
+    assert_eq!(result["ok"], true, "{result}");
+}

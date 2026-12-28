@@ -196,11 +196,17 @@ pub(super) fn inline_use(
     subst: &mut Subst<'_, Expr>,
     ctx: &mut Ctx<'_>,
 ) -> Result<Vec<Node>, SyntaxError> {
-    let (node, destinations) = match node {
+    let (node, group) = match node {
         Node::Use { name, children, .. } if name == routes::ROUTE_GROUP => {
-            (&children[0], &children[1..])
+            let Node::When { cond, then, .. } = &children[0] else {
+                unreachable!("the first branch draws the provider")
+            };
+            (
+                &then[0],
+                Some((ctx.tag(), subst_expr(cond, subst), &children[1..])),
+            )
         }
-        _ => (node, &[][..]),
+        _ => (node, None),
     };
     let Node::Use { name, .. } = node else {
         unreachable!("inline_use only receives uses")
@@ -208,15 +214,12 @@ pub(super) fn inline_use(
     let Some(prepared) = prepare_use(node, subst, ctx) else {
         return Ok(Vec::new());
     };
-    let outer_provides = ctx.provides.len();
-    ctx.provides.extend(prepared.provides);
-    if !destinations.is_empty() && !matches!(destinations[0], Node::Each { .. }) {
-        let body = inline_nodes(destinations, subst, ctx);
-        ctx.provides.truncate(outer_provides);
-        return body;
-    }
     let outer_fill = std::mem::replace(&mut ctx.fill, prepared.fill);
     let outer_instance = std::mem::replace(&mut ctx.instance, prepared.instance);
+    // The child's `provide` section covers its whole view, after
+    // the fill took the use site's (LLP 1035.005.000 D9).
+    let outer_provides = ctx.provides.len();
+    ctx.provides.extend(prepared.provides);
     ctx.depth += 1;
     ctx.path.push(name.clone());
     let records = ctx.records;
@@ -231,8 +234,16 @@ pub(super) fn inline_use(
     ctx.fill = outer_fill;
     ctx.instance = outer_instance;
     let mut body = finish_use(name, node.span(), &prepared.resources, body?, ctx);
-    // A pushed destination is a sibling screen in the same provider scope.
-    if !destinations.is_empty() {
+    // A detached child owns fresh bindings in this arm. Only an actual
+    // parent visit draws the provider's view and starts its visit requests.
+    if let Some((tag, cond, destinations)) = group {
+        body = vec![Node::When {
+            tag,
+            cond,
+            then: body,
+            otherwise: Vec::new(),
+            span: node.span(),
+        }];
         body.extend(inline_nodes(destinations, subst, ctx)?);
     }
     ctx.provides.truncate(outer_provides);

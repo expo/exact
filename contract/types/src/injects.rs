@@ -187,13 +187,25 @@ pub(super) fn check_injects<'a>(
                 continue;
             };
             let owner = cache.component_index[routes.rows[parent].component.as_deref().unwrap()];
-            let child = cache.component_index[row.component.as_deref().unwrap()];
+            let child = row.component.as_deref().unwrap();
             let outer = env.len();
             let owner_scope = cache.scope(owner, types, file);
             for b in &file.components[owner].provides {
                 env.push(Provider::new(b, &owner_scope, types, file)?);
             }
-            check_providers(child, types, file, &env)?;
+            check_inject_use(
+                child,
+                &[],
+                row.span,
+                scope,
+                types,
+                file,
+                &mut env,
+                None,
+                0,
+                0,
+                &mut cache,
+            )?;
             env.truncate(outer);
         }
     }
@@ -380,14 +392,25 @@ fn check_inject_nodes<'a>(
 }
 
 #[inline(never)]
-fn check_providers(
-    target: usize,
+#[allow(clippy::too_many_arguments)]
+fn check_inject_use<'a>(
+    name: &str,
+    children: &'a [Node],
+    span: contract_syntax::Span,
+    scope: &Scope,
     types: &Types,
-    file: &File,
-    provides: &ProvideEnv<'_>,
+    file: &'a File,
+    provides: &mut ProvideEnv<'a>,
+    fill: Option<&Fill<'a>>,
+    depth: u32,
+    next_site_depth: usize,
+    cache: &mut InjectCache<'a>,
 ) -> Result<(), TypeError> {
+    // A use of an unknown component was refused and never expanded.
+    let Some(&target) = cache.component_index.get(name) else {
+        return Ok(());
+    };
     let target_c = &file.components[target];
-    let name = &target_c.name;
     let target_t = &types.components[target];
     for (j, inject) in target_c.injects.iter().enumerate() {
         let want = &target_t.props[target_c.props.len() + j];
@@ -426,30 +449,6 @@ fn check_providers(
             );
         }
     }
-    Ok(())
-}
-
-#[inline(never)]
-#[allow(clippy::too_many_arguments)]
-fn check_inject_use<'a>(
-    name: &str,
-    children: &'a [Node],
-    span: contract_syntax::Span,
-    scope: &Scope,
-    types: &Types,
-    file: &'a File,
-    provides: &mut ProvideEnv<'a>,
-    fill: Option<&Fill<'a>>,
-    depth: u32,
-    next_site_depth: usize,
-    cache: &mut InjectCache<'a>,
-) -> Result<(), TypeError> {
-    // A use of an unknown component was refused and never expanded.
-    let Some(&target) = cache.component_index.get(name) else {
-        return Ok(());
-    };
-    let target_c = &file.components[target];
-    check_providers(target, types, file, provides)?;
     if depth >= 32 {
         return err(
             "syntax-inline-depth",

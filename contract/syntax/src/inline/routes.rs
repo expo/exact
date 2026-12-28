@@ -736,6 +736,43 @@ fn build_outlet_inner(file: &File, routes: &RoutesDecl, span: Span) -> Vec<Node>
 
 const VISIT_INDEX: &str = "@visitIndex";
 
+fn required(file: &File, c: &Component, input: &crate::Param) -> bool {
+    let action = input.ty.as_ref().is_some_and(super::is_action);
+    file.prop_default(&c.name, &input.name).is_none()
+        && !file.components[0]
+            .provides
+            .iter()
+            .any(|b| b.name == input.name && (action || !file.is_preview_fallback(b)))
+}
+
+/// A nearer provider closes the search for this name on its branch.
+fn needs_input(file: &File, screen: &Component, name: &str) -> bool {
+    let mut work = vec![screen];
+    let mut seen = BTreeSet::new();
+    while let Some(c) = work.pop() {
+        if !seen.insert(&c.name) {
+            continue;
+        }
+        if c.injects
+            .iter()
+            .any(|p| p.name == name && required(file, c, p))
+        {
+            return true;
+        }
+        if c.provides.iter().any(|b| b.name == name) {
+            continue;
+        }
+        for node in Node::walk(&c.view) {
+            if let Node::Use { name, .. } = node {
+                if let Some(child) = file.components.iter().find(|c| c.name == *name) {
+                    work.push(child);
+                }
+            }
+        }
+    }
+    false
+}
+
 /// A required input unsatisfied at the outlet can come from its declared parent.
 pub fn providing_parent(file: &File, routes: &RoutesDecl, row: &RouteDecl) -> Option<usize> {
     let component = |row: &RouteDecl| {
@@ -745,42 +782,35 @@ pub fn providing_parent(file: &File, routes: &RoutesDecl, row: &RouteDecl) -> Op
     let parent = row.parent?;
     let child = component(row)?;
     let provider = component(&routes.rows[parent])?;
-    let root = file.components.first()?;
-    // A destination that itself needs a presenter cannot supply an
-    // independent set of bindings on direct entry.
-    if provider.injects.iter().any(|p| {
-        !root.provides.iter().any(|b| b.name == p.name)
-            && file.prop_default(&provider.name, &p.name).is_none()
+    // The provider must also be able to initialize a draft on direct entry.
+    if provider.provides.is_empty() || provider.injects.iter().any(|p| required(file, provider, p))
+    {
+        return None;
+    }
+    let enclosing = routes.rows[parent]
+        .parent
+        .and_then(|p| component(&routes.rows[p]));
+    if enclosing.is_some_and(|c| {
+        c.provides
+            .iter()
+            .any(|b| needs_input(file, provider, &b.name))
     }) {
         return None;
     }
-    child
-        .injects
+    provider
+        .provides
         .iter()
-        .any(|p| {
-            provider.provides.iter().any(|b| b.name == p.name)
-                && !root.provides.iter().any(|b| b.name == p.name)
-                && file.prop_default(&child.name, &p.name).is_none()
-        })
+        .any(|b| needs_input(file, child, &b.name))
         .then_some(parent)
 }
 
 pub(super) const ROUTE_GROUP: &str = "@routeGroup";
 
-fn group(owner: Node, destination: Node, span: Span) -> Node {
-    Node::Use {
-        name: ROUTE_GROUP.into(),
-        args: Vec::new(),
-        children: vec![owner, destination],
-        span,
-    }
-}
-
-fn position(delta: f64, span: Span) -> Expr {
+fn position(delta: Expr, span: Span) -> Expr {
     Expr::Binary(
         BinOp::Add,
         Box::new(Expr::Ident(VISIT_INDEX.into(), span)),
-        Box::new(Expr::Number(delta, span)),
+        Box::new(delta),
         span,
     )
 }
@@ -788,7 +818,11 @@ fn position(delta: f64, span: Span) -> Expr {
 /// Push and replace can bypass the declared parent. Give such a visit
 /// fresh bindings instead of reaching past another page for a draft.
 fn detached(parent: &RouteDecl, stack: &Expr, span: Span) -> Expr {
-    let previous = Expr::Call("at".into(), vec![stack.clone(), position(-1., span)], span);
+    let previous = Expr::Call(
+        "at".into(),
+        vec![stack.clone(), position(Expr::Number(-1., span), span)],
+        span,
+    );
     let wrong = Expr::Match {
         subject: Box::new(previous),
         var: "@previous".into(),
@@ -820,90 +854,108 @@ fn build_route_arms(
     settled_guards: bool,
     stack: &Expr,
 ) -> (Vec<Node>, Option<String>) {
+    let mut children: Vec<Vec<(&RouteDecl, Node)>> = vec![Vec::new(); routes.rows.len()];
     let mut arms = Vec::new();
-    let mut children = vec![Vec::new(); routes.rows.len()];
     let mut index = None;
     for (i, row) in routes.rows.iter().enumerate().rev() {
         let Some(comp_name) = &row.component else {
             continue;
         };
         let span = row.span;
-        let args = route_component_args(file, row, comp_name);
-        let base_cond = Expr::Binary(
-            BinOp::Eq,
-            Box::new(Expr::Member(
-                Box::new(Expr::Ident(ROUTE_ENTRY_VAR.into(), span)),
-                "name".into(),
-                span,
-            )),
-            Box::new(Expr::Str(row.name.clone(), span)),
-            span,
-        );
-        let cond = if settled_guards {
-            Expr::Binary(
-                BinOp::And,
-                Box::new(base_cond),
-                Box::new(not_route_hold(span)),
-                span,
-            )
-        } else {
-            base_cond
-        };
         let when = |cond, page| Node::When {
             tag: 0,
             cond,
-            then: page,
+            then: vec![page],
             otherwise: Vec::new(),
             span,
         };
+        let mut cond = entry_is(row);
+        let mut entries = std::mem::take(&mut children[i]);
         let mut page = Node::Use {
             name: comp_name.clone(),
-            args,
+            args: route_component_args(file, row, comp_name, &entries),
             children: Vec::new(),
             span,
         };
-        if !children[i].is_empty() {
-            // The next visit shares this arm's slots. Its own key still retires
-            // its local state on Back, even if the next push has the same URL.
-            children[i].reverse();
+        if !entries.is_empty() {
+            // Expand each screen once. A parent presents the next visit.
+            // A child without its parent presents itself in a fresh scope.
+            index = Some(VISIT_INDEX.to_owned());
+            entries.reverse();
+            let either = |a, b| Expr::Binary(BinOp::Or, Box::new(a), Box::new(b), span);
+            let child = entries
+                .iter()
+                .map(|(r, _)| entry_is(r))
+                .reduce(either)
+                .unwrap();
+            let detached = Expr::Binary(
+                BinOp::And,
+                Box::new(child),
+                Box::new(detached(row, stack, span)),
+                span,
+            );
+            let at = |offset: f64| {
+                position(
+                    Expr::Ternary(
+                        Box::new(cond.clone()),
+                        Box::new(Expr::Number(offset + 1., span)),
+                        Box::new(Expr::Number(offset, span)),
+                        span,
+                    ),
+                    span,
+                )
+            };
             let next = Node::Each {
                 tag: 0,
                 var: ROUTE_ENTRY_VAR.into(),
                 index: None,
-                list: Expr::Call(
-                    "slice".into(),
-                    vec![stack.clone(), position(1., span), position(2., span)],
-                    span,
-                ),
+                list: Expr::Call("slice".into(), vec![stack.clone(), at(0.), at(1.)], span),
                 key: stack_key_expr(file, routes, span),
-                body: std::mem::take(&mut children[i]),
+                body: entries.into_iter().map(|(_, arm)| arm).collect(),
                 span,
             };
-            page = group(page, next, span);
-        }
-        if let Some(drawn) = not_refused(file, routes, row, ROUTE_ENTRY_VAR) {
-            page = when(drawn, vec![page]);
-        }
-        if let Some(p) = providing_parent(file, routes, row) {
-            let parent = &routes.rows[p];
-            let name = parent.component.as_ref().unwrap();
-            let owner = Node::Use {
-                name: name.clone(),
-                args: route_component_args(file, parent, name),
-                children: Vec::new(),
+            page = Node::Use {
+                name: ROUTE_GROUP.into(),
+                args: Vec::new(),
+                children: vec![when(cond.clone(), page), next],
                 span,
             };
-            index = Some(VISIT_INDEX.to_owned());
-            children[p].push(when(cond.clone(), vec![page.clone()]));
-            page = when(
-                detached(parent, stack, span),
-                vec![group(owner, page, span)],
+            cond = either(cond, detached);
+        }
+        if settled_guards {
+            cond = Expr::Binary(
+                BinOp::And,
+                Box::new(cond),
+                Box::new(not_route_hold(span)),
+                span,
             );
         }
-        arms.push(when(cond, vec![page]));
+        if let Some(drawn) = not_refused(file, routes, row, ROUTE_ENTRY_VAR) {
+            page = when(drawn, page);
+        }
+        let arm = when(cond, page);
+        if let Some(p) = providing_parent(file, routes, row) {
+            children[p].push((row, arm));
+        } else {
+            arms.push(arm);
+        }
     }
     arms.reverse();
     (arms, index)
+}
+
+fn entry_is(row: &RouteDecl) -> Expr {
+    let span = row.span;
+    Expr::Binary(
+        BinOp::Eq,
+        Box::new(Expr::Member(
+            Box::new(Expr::Ident(ROUTE_ENTRY_VAR.into(), span)),
+            "name".into(),
+            span,
+        )),
+        Box::new(Expr::Str(row.name.clone(), span)),
+        span,
+    )
 }
 
 fn decode_typed_route_value(
@@ -1032,7 +1084,12 @@ pub(super) fn bind_child_paths(
     }
 }
 
-fn route_component_args(file: &File, row: &RouteDecl, comp_name: &str) -> Vec<Attr> {
+fn route_component_args(
+    file: &File,
+    row: &RouteDecl,
+    comp_name: &str,
+    children: &[(&RouteDecl, Node)],
+) -> Vec<Attr> {
     let span = row.span;
     let Some(comp) = file.components.iter().find(|c| c.name == comp_name) else {
         return Vec::new();
@@ -1050,6 +1107,32 @@ fn route_component_args(file: &File, row: &RouteDecl, comp_name: &str) -> Vec<At
                 )
             } else {
                 Expr::Member(Box::new(field("params")), prop.name.clone(), span)
+            };
+            // Only matching path captures belong to both routes. The
+            // query belongs to the visit that supplied it.
+            let accepts = |child: &&(&RouteDecl, Node)| {
+                !param.is_query
+                    && child
+                        .0
+                        .param(&prop.name)
+                        .is_some_and(|p| p.kind == param.kind)
+            };
+            let raw = if children.iter().filter(accepts).count() < children.len() {
+                let allowed =
+                    children
+                        .iter()
+                        .filter(accepts)
+                        .fold(entry_is(row), |cond, (r, _)| {
+                            Expr::Binary(BinOp::Or, Box::new(cond), Box::new(entry_is(r)), span)
+                        });
+                Expr::Ternary(
+                    Box::new(allowed),
+                    Box::new(raw),
+                    Box::new(Expr::Str(String::new(), span)),
+                    span,
+                )
+            } else {
+                raw
             };
             decode_typed_route_value(raw, param, prop.ty.as_ref(), span)
         } else {
@@ -1275,6 +1358,11 @@ pub(super) fn route_arm_match(cond: &Expr) -> Option<(String, String)> {
         {
             l.as_ref()
         }
+        other => other,
+    };
+    // A group starts with the provider's route and also owns detached children.
+    let inner = match inner {
+        Expr::Binary(BinOp::Or, parent, ..) => parent.as_ref(),
         other => other,
     };
     entry_route(inner).filter(|(_, var)| is_outlet_entry(var))
