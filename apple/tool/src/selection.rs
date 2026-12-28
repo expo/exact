@@ -576,20 +576,6 @@ pub fn image_edges(plan: &Plan) -> bool {
     extends(plan, true)
 }
 
-pub fn sized_control(plan: &Plan, kind: exact_schema::text::ControlSample) -> bool {
-    use exact_schema::text::ControlSample::*;
-    plan.nodes.iter().any(|node| {
-        let matches = match kind {
-            Button => exact_core_plan::button(plan, &node),
-            Field => node.node_type == NodeType::TextInput as u8,
-            Select => control_kind(plan, &node) == Some(exact_schema::ControlKind::Select),
-        };
-        matches
-            && exact_core_plan::node_bindings(plan, &node)
-                .any(|b| exact_core_plan::button_size_binding(&b))
-    })
-}
-
 /// Whether this UIKit product links `Select.swift`.
 pub(crate) fn select_control(plan: &Plan, canvas: bool, all_controls: bool) -> bool {
     !canvas && (all_controls || exact_core_link::plan_uses_select(plan))

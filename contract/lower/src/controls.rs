@@ -399,7 +399,7 @@ pub(crate) fn control(
             );
         }
     }
-    // @ref LLP 1069.011 D1, D2.
+    // @ref LLP 1069.011 D1, D2 — a native button, and its style nowhere else.
     if tag == "button" && native_button {
         if let Some(a) = attrs.iter().find(|a| a.name == "checked") {
             return err(
@@ -414,25 +414,11 @@ pub(crate) fn control(
     // metric (LLP 1115.002 D6), which is the compiler's row and not theirs.
     if let Some(a) = attrs.iter().find(|a| {
         a.written
-            && match a.name.as_str() {
-                "-exact-control-size" => {
-                    !(tag == "select"
-                        || tag == "input"
-                            && contract_syntax::input_control(tag, attrs).is_none()
-                            && !crate::menu_rows::literal(attrs, "type")
-                                .is_some_and(|kind| kind.eq_ignore_ascii_case("color")))
-                }
-                "-exact-corner-style" | "-exact-sizing-titles" => true,
-                _ => false,
-            }
+            && matches!(
+                a.name.as_str(),
+                "-exact-control-size" | "-exact-corner-style" | "-exact-sizing-titles"
+            )
     }) {
-        if a.name == "-exact-control-size" {
-            return err(
-                "lower-button-style-attr",
-                "Set `-exact-control-size` on a native button, a single-line text input or a select.",
-                a.span,
-            );
-        }
         return err(
             "lower-button-style-attr",
             format!(

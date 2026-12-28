@@ -1052,10 +1052,7 @@ impl LayoutDriver for CoreLayoutDriver {
                 || auto_ratio(kind, &meta.style) != auto_ratio(kind, style)
                 || font_size(kind, &meta.style) != font_size(kind, style)
                 || cfg!(exact_host_appkit)
-                    && (field_padding(kind, &meta.style) != field_padding(kind, style)
-                        || matches!(kind, LayoutKind::Field | LayoutKind::Select)
-                            && meta.style.button_configuration()[1]
-                                != style.button_configuration()[1])
+                    && field_padding(kind, &meta.style) != field_padding(kind, style)
                 || if self.typography.is_some() {
                     !meta.style.measures_text_as(style)
                 } else {
