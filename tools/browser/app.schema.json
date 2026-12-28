@@ -1621,6 +1621,11 @@
                       "minLength": 1,
                       "description": "What the parameter means and what it takes, for a caller choosing a value: App Intents' parameter description, the input schema's description on the web."
                     },
+                    "prompt": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "The question Siri asks when this value is missing."
+                    },
                     "entity": {
                       "type": "string",
                       "minLength": 1,
@@ -1639,6 +1644,15 @@
                 "type": "object",
                 "additionalProperties": false,
                 "properties": {
+                  "openOnFailure": {
+                    "type": "boolean",
+                    "description": "Offer to open the app when the tool's fails when condition holds."
+                  },
+                  "systemImage": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "The SF Symbol for the App Shortcut created by phrases."
+                  },
                   "phrases": {
                     "type": "array",
                     "items": {

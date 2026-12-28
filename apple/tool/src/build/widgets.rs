@@ -517,6 +517,7 @@ fn app_intent_exports_the_contract_tool() -> Result<()> {
   state count = 0
   tool addNote writes additive "Add a note by title." = addNote
     returns count
+    fails when count == 2
   action addNote(title: string):
     count = count + 1
   view:
@@ -527,9 +528,16 @@ fn app_intent_exports_the_contract_tool() -> Result<()> {
     fs::write(app.path().join("app.json"), json!({
         "id":"org.example.toolface","app":{"id":"org.example.toolface","name":"Toolface"},
         "host":{"ios":{"minimumOS":"17.0"}},
-        "intents":{"tools":{"addNote":{"title":"Add Note","parameters":{"title":{"title":"Title"}},
-        "apple":{"phrases":["Add a note in ${applicationName}"]},"doors":["apple"]}}}
+        "intents":{"tools":{"addNote":{"title":"Add Note","parameters":{"title":{"title":"Title","prompt":"What did you eat?"}},
+        "apple":{"systemImage":"fork.knife","openOnFailure":true,"phrases":["Add a note in ${applicationName}"]},"doors":["apple"]}}}
     }).to_string())?;
+    let manifest = contract::Manifest::read(app.path()).unwrap();
+    let plan = contract::compile_path(&source).unwrap();
+    let swift = tools::lower(&manifest, &plan, true, app.path())
+        .unwrap()
+        .unwrap()
+        .swift;
+    assert!(swift.contains("throw needsToContinueInForegroundError()"));
     let product = build_path(Options::release(true), "toolface", &source, true)?;
     let data = fs::read_to_string(
         product
@@ -541,9 +549,16 @@ fn app_intent_exports_the_contract_tool() -> Result<()> {
     assert_eq!(action["title"]["key"], "Add Note");
     assert_eq!(action["parameters"][0]["title"]["key"], "Title");
     assert_eq!(action["parameters"][0]["isOptional"], false);
+    assert!(
+        action["parameters"][0]
+            .to_string()
+            .contains("What did you eat?"),
+        "{action}"
+    );
     assert_eq!(action["authenticationPolicy"], 1);
     assert!(action["outputType"]["primitive"].is_object());
     let shortcut = &data["autoShortcuts"][0];
+    assert!(shortcut.to_string().contains("fork.knife"), "{shortcut}");
     assert_eq!(shortcut["actionIdentifier"], "ExactTool_addNote");
     assert_eq!(
         shortcut["phraseTemplates"][0]["key"],

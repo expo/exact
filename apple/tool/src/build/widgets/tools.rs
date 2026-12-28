@@ -78,15 +78,32 @@ pub fn lower(
             || parameter["type"] != "string"
             || !d["parameterEntities"][key].is_null()
             || d["outputSchema"]["properties"]["value"]["anyOf"][0]["type"] != "number"
-            || row.fails.is_some()
             || row.available.is_some()
             || !plan.sources.is_empty()
             || !plan.modules.is_empty()
             || plan.router.is_some()
             || d["consequence"] == "destroys"
         {
-            return Err(need("a local action with one string parameter and numeric returns, without entities, routing, sources, modules, destroys, fails or available"));
+            return Err(need("a local action with one string parameter and numeric returns, without entities, routing, sources, modules, destroys or available"));
         }
+        let phrases = apple["phrases"].as_array().filter(|p| !p.is_empty());
+        if apple.get("systemImage").is_some() && phrases.is_none() {
+            return Err(need(
+                "apple.phrases to create a shortcut for apple.systemImage",
+            ));
+        }
+        let failure = if apple["openOnFailure"] == true {
+            if row.fails.is_none() {
+                return Err(need("a fails when clause for apple.openOnFailure"));
+            }
+            "try Task.checkCancellation()\n      throw needsToContinueInForegroundError()"
+        } else {
+            "throw ToolFailure.failed"
+        };
+        let prompt = face["parameters"][key]["prompt"]
+            .as_str()
+            .map(|text| format!(", requestValueDialog: {}", literal(text)))
+            .unwrap_or_default();
         let auth = match apple["authentication"].as_str() {
             None | Some("required") => "requiresAuthentication",
             Some("local") => "requiresLocalDeviceAuthentication",
@@ -110,11 +127,14 @@ struct {intent}: ForegroundContinuableIntent {{
   static let authenticationPolicy: IntentAuthenticationPolicy = .{auth}
   @available(iOS 26.0, *)
   static let supportedModes: IntentModes = [.background, .foreground(.dynamic)]
-  @Parameter(title: {label}) var input: String
+  @Parameter(title: {label}{prompt}) var input: String
 
   func perform() async throws -> some IntentResult & ReturnsValue<Double> {{
     {confirm}
-    let value = try await callTool({action}, {result}, input)
+    let (value, failed) = try await callTool({action}, {result}, {fails}, input)
+    if failed {{
+      {failure}
+    }}
     return .result(value: value)
   }}
 }}
@@ -123,9 +143,11 @@ struct {intent}: ForegroundContinuableIntent {{
             description = literal(plan.str(row.description)),
             label = literal(parameter["title"].as_str().unwrap_or(key)),
             action = row.action.0,
-            result = row.returns.unwrap().0
+            result = row.returns.unwrap().0,
+            fails = row.fails.map_or(u32::MAX, |id| id.0)
         );
-        if let Some(phrases) = apple["phrases"].as_array().filter(|p| !p.is_empty()) {
+        if let Some(phrases) = phrases {
+            let image = literal(apple["systemImage"].as_str().unwrap_or("app"));
             let phrases = phrases
                 .iter()
                 .map(|p| {
@@ -134,7 +156,7 @@ struct {intent}: ForegroundContinuableIntent {{
                 })
                 .collect::<Vec<_>>()
                 .join(", ");
-            shortcuts += &format!("    AppShortcut(intent: {intent}(), phrases: [{phrases}], shortTitle: {}, systemImageName: \"app\"),\n", literal(title));
+            shortcuts += &format!("    AppShortcut(intent: {intent}(), phrases: [{phrases}], shortTitle: {}, systemImageName: {image}),\n", literal(title));
         }
     }
     if !shortcuts.is_empty() {
@@ -189,6 +211,17 @@ fn only_the_standalone_build_consumes_the_apple_door() {
                 .swift
                 .contains("requestConfirmation(dialog: \"Add Note\")"));
             assert!(!output.swift.contains("AppShortcutsProvider"));
+            assert!(!output.swift.contains("requestValueDialog"));
+            assert!(!output.swift.contains("needsToContinueInForegroundError"));
+
+            let mut manifest = manifest;
+            manifest.json["intents"]["tools"]["addNote"]["apple"]["systemImage"] =
+                json!("fork.knife");
+            let error = lower(&manifest, &plan, true, app.path()).unwrap_err();
+            assert!(error.1.contains("apple.phrases"));
+            manifest.json["intents"]["tools"]["addNote"]["apple"] = json!({"openOnFailure":true});
+            let error = lower(&manifest, &plan, true, app.path()).unwrap_err();
+            assert!(error.1.contains("fails when"));
             let mut own = core_product::Selected::default();
             own.set_tools(Some(output));
             assert!(own.has_companions());
