@@ -70,9 +70,10 @@ final class SceneDatePicker: ScenePickerButton, UICalendarSelectionSingleDateDel
       let (owner, input) = presentation()
     else { return }
     let days = UICalendarView()
-    if let locale = value.calendar.locale { days.locale = locale }
+    let calendar = value.dayGrid
+    if let locale = calendar.locale { days.locale = locale }
     alignPicker(days)
-    days.calendar = value.calendar
+    days.calendar = calendar
     days.timeZone = value.calendar.timeZone
     days.backgroundColor = .clear
     days.availableDateRange = range

@@ -401,6 +401,12 @@ required-features = ["origin", "commands"]
 test = false
 
 [[bin]]
+name = "exact-linux-origin-motion"
+path = "src/origin_motion_main.rs"
+required-features = ["origin", "commands"]
+test = false
+
+[[bin]]
 name = "exact-linux-activity-queries"
 path = "src/activity_queries_main.rs"
 required-features = ["activity-queries"]
