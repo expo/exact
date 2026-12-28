@@ -22,7 +22,7 @@ final class ShareCopies {
 
   func capture(_ path: String) throws -> URL {
     // Use the literal UTF-8 components that GrantSet compared at compile time.
-    guard let directory, count < 20, path.utf8.count <= 4096,
+    guard let directory, count < 20,
       reads.contains(where: {
         path.utf8.elementsEqual($0.utf8) || path.utf8.starts(with: ($0 + "/").utf8)
       })
@@ -34,6 +34,8 @@ final class ShareCopies {
     }
     let folder = directory.appendingPathComponent(String(count))
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+    var copied = false
+    defer { if !copied { try? FileManager.default.removeItem(at: folder) } }
     let url = folder.appendingPathComponent(
       URL(fileURLWithPath: source, isDirectory: false).lastPathComponent)
 
@@ -45,6 +47,7 @@ final class ShareCopies {
     else { throw CocoaError(.fileWriteUnknown) }
     remaining -= Int(copy.st_size)
     count += 1
+    copied = true
     return url
   }
 

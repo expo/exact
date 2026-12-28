@@ -105,6 +105,17 @@ fn a_share_keeps_paths_between_their_pictures() {
     let request = files("app:/data/words.csv").unwrap();
     assert_eq!(request.pictures, ["first", "second"]);
     assert_eq!(request.paths, [(1, "app:/data/words.csv".to_owned())]);
+
+    let path = |bytes: usize| format!("app:/data/{}", "a".repeat(bytes - "app:/data/".len()));
+    assert!(files(&path(4096)).is_some());
+    assert!(files(&path(4097)).is_none());
+    let copies = |count| {
+        let none = || Value::Option(None);
+        let list = vec![Value::str("app:/data/words.csv"); count];
+        share(&[none(), none(), none(), Value::list(list.into())], None)
+    };
+    assert_eq!(copies(20).unwrap().paths.len(), 20);
+    assert!(copies(21).is_none());
 }
 
 #[test]

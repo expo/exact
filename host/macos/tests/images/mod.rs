@@ -145,6 +145,18 @@ fn seeded_app_image_files_are_read_afresh_inside_their_roots() {
             "shared a short copy",
         ),
         (
+            "the folder of a failed copy",
+            "if !copied {",
+            "if false {",
+            "a failed copy blocked the next file",
+        ),
+        (
+            "more files than a request allows",
+            "count < 20,",
+            "",
+            "shared a twenty-first file",
+        ),
+        (
             "no check after the read",
             "fstat(file.fileDescriptor, &now) == 0 && read.same(now) ? read : nil",
             "fstat(file.fileDescriptor, &now) == 0 ? read : nil",

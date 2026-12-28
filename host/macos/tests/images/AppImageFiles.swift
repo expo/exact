@@ -289,10 +289,18 @@ private func checkShareCopies(_ files: ExactAppFiles, _ source: URL, _ temporary
   precondition((try? copies.capture(name)) == nil, "shared an oversized file")
   try original.write(to: source.appendingPathComponent("short.csv"))
   precondition((try? copies.capture("app:/data/d/short.csv")) == nil, "shared a short copy")
+  try original.write(to: source.appendingPathComponent("next.csv"))
+  let after = try? copies.capture("app:/data/d/next.csv")
+  precondition(after?.lastPathComponent == "next.csv", "a failed copy blocked the next file")
+  let kept = try manager.contentsOfDirectory(atPath: folder.path)
+  precondition(kept.count == 3, "a failed copy stayed in the request")
   let mode = try manager.attributesOfItem(atPath: sent.path)[.posixPermissions] as? NSNumber
   precondition(mode?.intValue == 0o400)
   copies.retire()
   precondition(!manager.fileExists(atPath: folder.path))
+  let full = try ShareCopies(files, resources: temporary)
+  for _ in 0..<20 { _ = try full.capture("app:/data/d/next.csv") }
+  precondition((try? full.capture("app:/data/d/next.csv")) == nil, "shared a twenty-first file")
   try manager.removeItem(at: table)
   precondition((try? ShareCopies(files, resources: temporary)) == nil)
 }

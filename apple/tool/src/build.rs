@@ -294,7 +294,7 @@ fn build_at(
         )?;
         hooks.images = images;
         hooks.image_events = image_events;
-        stage_file_reads(&bundle, &plan, &map).map_err(Failure::check)?;
+        stage_file_reads(&bundle, &plan, &map, None).map_err(Failure::check)?;
         hooks.select_plan_readers(&plan, &own, simulator_checks);
         let accessibility_fixture = hooks.select_fixtures(app, options, is_resident);
         hooks.sdui = selection::sdui(&plan);

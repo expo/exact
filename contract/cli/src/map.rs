@@ -1,7 +1,7 @@
 //! Development-only source locations beside a plan, never inside its bytes.
 //! @ref LLP 1035.005 D3; LLP 1035.002 D6.
 
-use crate::{sources::Sources, BakeError, CompileError, RelatedLocation};
+use crate::{share::skips_share, sources::Sources, BakeError, CompileError, RelatedLocation};
 use contract_lower::{CaptureSites, Declared, Origin, Sites};
 use contract_syntax::Span;
 use sha2::{Digest, Sha256};
@@ -427,14 +427,13 @@ impl SourceMap {
         }
     }
 
-    /// File reads to install with the share command, independent of drag and upload grants.
-    pub fn share_reads(&self) -> exact_grants::GrantSet {
-        if self.sites.share_files.is_empty() {
-            return exact_grants::GrantSet::none();
-        }
-        self.sources
-            .manifest
-            .as_ref()
+    /// The app files that `plan` can share on `host`, once that host delivers files.
+    /// Drag and upload grants are separate.
+    pub fn share_reads(&self, plan: &exact_plan::Plan, host: &str) -> exact_grants::GrantSet {
+        let mut calls = self.sites.share_files.keys();
+        let manifest = self.sources.manifest.as_ref();
+        manifest
+            .filter(|_| calls.any(|&call| !skips_share(plan, call, host, true)))
             .map_or_else(Default::default, |m| crate::grants::share(m))
     }
 

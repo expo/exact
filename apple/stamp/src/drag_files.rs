@@ -91,16 +91,19 @@ pub fn drag_reads(
 }
 
 /// Shared development hosts use the same executable for apps with different grants.
+/// `shares_on` names the host if its share sheet delivers app files. Without one, the bundle has
+/// no table for it, and a changed grant does not refuse an update.
 pub fn stage_file_reads(
     bundle: &std::path::Path,
     plan: &exact_plan::Plan,
     map: &contract::SourceMap,
+    shares_on: Option<&str>,
 ) -> Result<(), String> {
     let drag = needs_drag_reads(plan)
         .then(|| drag_reads(plan, map))
         .transpose()?;
     stage(&bundle.join("ExactDragReads.json"), drag)?;
-    let reads = map.share_reads();
+    let reads = shares_on.map_or_else(GrantSet::none, |host| map.share_reads(plan, host));
     stage(
         &bundle.join("ExactShareReads.json"),
         (!reads.is_empty()).then(|| read_paths(&reads)),
@@ -181,12 +184,45 @@ fn only_a_share_that_can_send_an_app_path_installs_manifest_reads() {
         );
         let (plan, map) =
             contract::compile_path_source_mapped(&root.join("app.contract"), &source).unwrap();
-        stage_file_reads(root, &plan, &map).unwrap();
+        stage_file_reads(root, &plan, &map, Some("ios")).unwrap();
         assert!(!root.join("ExactDragReads.json").exists());
         if selected {
             assert_eq!(std::fs::read_to_string(&path).unwrap(), r#"["app:/data"]"#);
         } else {
             assert!(!path.exists());
+        }
+    }
+}
+
+#[test]
+fn only_a_host_that_can_run_the_file_share_installs_its_read_table() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let manifest =
+        r#"{"app":{"id":"org.example.words","name":"Words"},"grants":["fs.read app:/data"]}"#;
+    std::fs::write(root.join("app.json"), manifest).unwrap();
+    for (guard, delivered) in [
+        ("page.canShareFiles", true),
+        (r#"page.platform == "web""#, false),
+    ] {
+        let source = format!(
+            r#"type Page = {{ canShareFiles: bool, platform: string }}
+component App:
+  resource page = exactPage() as shape Page
+  action send:
+    if {guard}:
+      share(files=["app:/data/words.csv"])
+  view:
+    button "Share" press=send
+"#
+        );
+        let (plan, map) =
+            contract::compile_path_source_mapped(&root.join("app.contract"), &source).unwrap();
+        contract::check_plan_target(&plan, "ios", Some(&map), &root.join("app.contract")).unwrap();
+        for (shares_on, staged) in [(Some("ios"), delivered), (None, false)] {
+            stage_file_reads(root, &plan, &map, shares_on).unwrap();
+            let table = root.join("ExactShareReads.json");
+            assert_eq!(table.exists(), staged, "{guard} on {shares_on:?}");
         }
     }
 }

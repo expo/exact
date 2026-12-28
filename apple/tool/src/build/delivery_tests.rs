@@ -1191,7 +1191,9 @@ component Status
     fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
     let manifest = contract::Manifest::read(app.path()).unwrap();
     let plan = contract::compile_path(&app.path().join("app.contract")).unwrap();
-    fs::write(app.path().join("ExactDragReads.json"), r#"["app:/data"]"#).unwrap();
+    for table in ["ExactDragReads.json", "ExactShareReads.json"] {
+        fs::write(app.path().join(table), r#"["app:/data"]"#).unwrap();
+    }
     let bootstrap = bootstrap(&signed_root()).to_string().into_bytes();
     let bytes =
         record_ios_needs(app.path(), Some(bootstrap), &plan, app.path(), &manifest).unwrap();
@@ -1222,9 +1224,14 @@ fn bundle_reads(dir: &Path, found: &mut BTreeMap<String, PathBuf>) {
             continue;
         }
         let text = fs::read_to_string(&path).unwrap();
-        for call in text.split(r#"resources?.appendingPathComponent(""#).skip(1) {
-            let file = call.split('"').next().unwrap();
-            found.entry(file.to_owned()).or_insert_with(|| path.clone());
+        for read in ["resources?", "resources"] {
+            for call in text
+                .split(&format!(r#"{read}.appendingPathComponent(""#))
+                .skip(1)
+            {
+                let file = call.split('"').next().unwrap();
+                found.entry(file.to_owned()).or_insert_with(|| path.clone());
+            }
         }
         for call in text.split("forResource:").skip(1) {
             let word = |text: &str| {
@@ -1374,7 +1381,8 @@ fn check_read_update(mac: bool, share: bool) {
             format!(r#"export const grants = "fs.read app:/data/{drag}";"#),
         )
         .unwrap();
-        crate::build::stage_file_reads(root, &plan, &map).unwrap();
+        let host = if mac { "macos" } else { "ios" };
+        crate::build::stage_file_reads(root, &plan, &map, Some(host)).unwrap();
         let data = bootstrap(&signed_root()).to_string().into_bytes();
         let bytes = if mac {
             record_mac_host(
