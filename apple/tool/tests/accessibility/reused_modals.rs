@@ -145,6 +145,16 @@ final class SessionView: UIView {
     }
 }
 
+/// UIKit reads the block only after VoiceOver has run on the simulator, and has no getter for it.
+final class ListedScroll: UIScrollView {
+    var given: (() -> [Any]?)?
+    @available(iOS 17.0, *)
+    override var accessibilityElementsBlock: (() -> [Any]?)? {
+        get { given }
+        set { given = newValue }
+    }
+}
+
 nonisolated(unsafe) var suggestions: [NSObject] = []
 extension UIAccessibility {
     // Swift prefers this overload to UIKit's where the element is not optional.
@@ -275,22 +285,22 @@ func runChecks(_ rootView: UIView) -> [String] {
         s.add(4, parent: 2, role: .heading, name: "Viewless", text: "Viewless")
         s.add(5, parent: 1, role: .button, name: "Tab", kind: .button)
         host.snapshot = s
-        let (port, first, tab) = (UIScrollView(), UIButton(), UIButton())
+        let (port, first, tab) = (ListedScroll(), UIButton(), UIButton())
         host.views = [2: port, 3: first, 5: tab]
         func lists(_ made: [Any]?, _ expected: [NSObject?], _ message: String) {
             check((made ?? []).elementsEqual(expected) { ($0 as? NSObject) === $1 }, message)
         }
         lists(host.accessibleTree(nil), [port, tab], "the page lists what is inside a scroller")
-        lists(port.accessibilityElements, [first, host.accessObjects[4]?.1], "a scroller lost its content")
+        lists(port.given?(), [first, host.accessObjects[4]?.1], "a scroller lost its content")
         s.add(6, parent: 2, role: .button, name: "Late", kind: .button)
         let late = UIButton()
         host.views[6] = late
         host.presentAccess(port, 2)
-        lists(port.accessibilityElements, [first, host.accessObjects[4]?.1, late], "a scroller kept an old list")
+        lists(port.given?(), [first, host.accessObjects[4]?.1, late], "a scroller kept an old list")
         (s.rolesMap[2], s.namesMap[2]) = (.region, "Rooms")
         host.presentAccess(port, 2)
         lists(host.accessibleTree(nil), [port, tab], "a named scroller left the page")
-        check(port.accessibilityElements?.count == 3, "a named scroller lost its content")
+        check(port.given?()?.count == 3, "a named scroller lost its content")
         (s.rolesMap[2], s.namesMap[2]) = (SceneRole.none, "")
         host.presentAccess(port, 2)
         lists(host.accessibleTree(nil, forAutomation: true), [first, host.accessObjects[4]?.1, late, tab],
