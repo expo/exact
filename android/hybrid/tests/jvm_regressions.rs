@@ -39,6 +39,8 @@ mod app_http;
 mod app_surface;
 #[path = "jvm/event_streams.rs"]
 mod event_streams;
+#[path = "jvm/frame_counts.rs"]
+mod frame_counts;
 #[path = "jvm/kept_secrets.rs"]
 mod kept_secrets;
 #[cfg(exact_orientationlock)]
@@ -815,6 +817,7 @@ object PlainStubParityTest {
         "FieldSchemeStubKt.class",
         "FocusPairsStubKt.class",
         "FocusStopsStubKt.class",
+        "FrameCountsStubKt.class",
         "HapticsStubKt.class",
         "HitSlopStubKt.class",
         "HoverLookStubKt.class",
@@ -1485,6 +1488,7 @@ fn a_widget_shows_the_last_values_of_the_app_and_opens_its_route() {
     let hybrid = repo_root().join("android/hybrid");
     let widget = hybrid.join("app/src/main/java/exact/android/widget");
     let mut sources = vec![
+        widget.join("../CornerRadii.kt"),
         widget.join("WidgetViews.kt"),
         widget.join("WidgetValues.kt"),
         hybrid.join("tests/jvm/DeclaredWidgets.kt"),

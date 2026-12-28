@@ -71,6 +71,8 @@ mod clipboard;
 mod dynamic_colours;
 #[cfg(exact_exit_motion)]
 mod exit;
+#[cfg(exact_frame_counts)]
+mod frame_counts;
 #[cfg(not(exact_no_gestures))]
 mod gestures;
 #[cfg(exact_app_secrets)]

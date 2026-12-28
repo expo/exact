@@ -527,6 +527,7 @@ for option in \
     "$has_socket_streams:--cfg exact_socket_streams" \
     "$has_page:--cfg exact_page" \
     "$has_collection:--cfg exact_collection" \
+    "$has_frame_counts:--cfg exact_frame_counts" \
     "$has_reduced_motion:--cfg exact_reduced_motion" \
     "$has_display_corner:--cfg exact_display_corner" \
     "$has_resize:--cfg exact_geometry_observers" \
@@ -753,6 +754,7 @@ for option in \
     "$has_wall_clock:wall-clock:Java_exact_android_WallClockNative_*;" \
     "$has_page:page:Java_exact_android_PageNative_set;" \
     "$has_collection:collection:Java_exact_android_CollectionNative_bind;" \
+    "$has_frame_counts:frame-counts:Java_exact_android_FrameCountNative_*;" \
     "$has_player_events:player:Java_exact_android_PlayerNative_report;" \
     "$has_video_picture:picture:Java_exact_android_PictureNative_unavailable;" \
     "$has_reduced_motion:motion:Java_exact_android_MotionNative_set;" \
@@ -992,6 +994,7 @@ if [ -n "$drawn" ]; then
 fi
 
 echo "[3/6] Compiling Kotlin/Java sources..." >&3
+widget_painters
 has_ibc=$app_ibc has_app_http=$app_http has_app_upload=$app_upload has_app_download=$app_download
 set --
 host_dir="$root/android/hybrid/app/src/main/java/exact/android"
@@ -1072,7 +1075,7 @@ for f in "$host_dir"/*.kt; do
             ;;
         RouteZoomStub.kt) [ "$has_route_zoom" = 0 ] || f="$host_dir/motion/RouteZoom.kt" ;;
         SoundsStub.kt) [ "$has_sounds" = 0 ] || { set -- "$@" "$stage/SoundSession.kt" "$host_dir/sounds/SoundOutput.kt"; f="$host_dir/sounds/Sounds.kt"; } ;;
-        WidgetValuesStub.kt) [ "$has_widgets" = 0 ] || { set -- "$@" "$nv_stage/widgets/Declared.kt" "$host_dir/widget/WidgetText.kt" "$host_dir/widget/WidgetViews.kt"; f="$host_dir/widget/WidgetValues.kt"; } ;;
+        WidgetValuesStub.kt) [ "$has_widgets" = 0 ] || { set -- "$@" "$nv_stage/widgets/Declared.kt" "$host_dir/widget/WidgetText.kt" "$host_dir/widget/WidgetPainter.kt" "$host_dir/widget/WidgetViews.kt"; [ "$has_images" = 1 ] || set -- "$@" "$host_dir/images/ImageShrink.kt"; f="$host_dir/widget/WidgetValues.kt"; } ;;
         AccessSetsStub.kt) [ "$has_access_sets" = 0 ] || f="$host_dir/controls/AccessSets.kt" ;;
         ButtonValueStub.kt) [ "$has_button_value" = 0 ] || f="$host_dir/controls/ButtonValue.kt" ;;
         InterestStub.kt) [ "$has_interest" = 0 ] || f="$host_dir/controls/Interest.kt" ;;
@@ -1183,7 +1186,7 @@ for f in "$host_dir"/*.kt; do
     fi
     # The sources added after this loop replace these stubs. An entry with a folder is the replacement.
     for option in \
-        "$has_images:ExactSymbolStub.kt" \
+        "$has_symbols:ExactSymbolStub.kt" \
         "$has_images:ImageStoreStub.kt" \
         "$has_image_events:ImageEventsStub.kt" \
         "$has_image_sizes:ImageSizesStub.kt" \
@@ -1212,6 +1215,7 @@ for f in "$host_dir"/*.kt; do
         "$has_video:ExactVideoHostStub.kt" \
         "$has_audio:ExactAudioHostStub.kt" \
         "$has_player_events:media/PlayerReports.kt" \
+        "$has_frame_counts:timing/FrameCounts.kt" \
         "$has_media_seek:media/MediaSeek.kt" \
         "$has_motion_transaction:motion/MotionTransaction.kt" \
         "$has_audio_level:audio/PlaybackLevel.kt" \
@@ -1358,8 +1362,10 @@ fi
 if [ "$has_native_views" = "1" ]; then
     set -- "$@" "$host_dir"/nativeviews/*.kt
 fi
+if [ "$has_symbols" = 1 ]; then
+    set -- "$@" "$host_dir/symbols/ExactSymbolRenderer.kt"
+fi
 if [ "$has_images" = "1" ]; then
-    set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/symbols/ExactSymbolRenderer.kt"
     for imf in "$root"/android/hybrid/app/src/main/java/exact/android/images/*.kt; do
         if [ "$has_image_sizes" != "1" ] && [ "${imf##*/}" = ImageSizes.kt ]; then
             continue

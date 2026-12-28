@@ -17,7 +17,7 @@ mod store;
 pub(super) mod windows;
 mod xcode;
 use macos::build_macos;
-pub(super) use macos::macos_build_refusal;
+pub(super) use macos::build_refusal as macos_refusal;
 pub use push::push;
 pub use setup::*;
 pub use store::publish;

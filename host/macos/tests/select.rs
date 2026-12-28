@@ -1195,3 +1195,32 @@ fn marked_input_links_only_the_observed_draft() {
         assert_eq!(selected.archive_plan.composition, record);
     }
 }
+
+#[test]
+fn macos_field_decorations_select_the_scene_rows_and_reader_together() {
+    let config = MacosAppConfig::defaults_for("Mentions");
+    for decorated in [false, true] {
+        let paint = if decorated {
+            " decorations=TextDecorations(value=note, spans=[])"
+        } else {
+            ""
+        };
+        let source = format!(
+            "decoration mention color=\"red\"\ncomponent App:\n  state note = \"\"\n  action edit(value: string):\n    note = value\n  view:\n    input aria-label=\"Note\" value=note input=edit{paint}\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        for release in [false, true] {
+            let selected = select_for_plan(&plan, &config, release);
+            assert_eq!(selected.archive_plan.field_decorations, decorated);
+            let (_, links) = emit_links(&selected);
+            assert!(!decorated || links.contains("func sideText("));
+            for name in [
+                "ExactSceneFieldSpan",
+                "paintMacLine(line)",
+                "paintMacField(area, area)",
+            ] {
+                assert_eq!(links.contains(name), decorated, "{name}");
+            }
+        }
+    }
+}

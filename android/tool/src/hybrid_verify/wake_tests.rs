@@ -61,6 +61,27 @@ fn a_screen_request_needs_both_sides_of_its_reader_only_when_selected() {
 }
 
 #[test]
+fn only_an_app_that_reads_its_frame_counts_ships_the_counter() {
+    let reads = "type Frames = { late: number }\ncomponent App:\n  resource frames = exactFrames() as shape Frames\n  view:\n    text `${frames.late}`\n";
+    let plain = "component App:\n  view:\n    text \"Hello\"\n";
+    let names = ["open", "add", "close", "refresh"];
+    let exports = names.map(|n| format!("00000100 T Java_exact_android_FrameCountNative_{n}\n"));
+    for (source, reads) in [(reads, true), (plain, false)] {
+        let plan = contract::compile(source).unwrap();
+        for (class, exports, whole) in [
+            (true, &exports[..], reads),
+            (true, &exports[..3], false),
+            (false, &exports[..], false),
+            (false, &[], !reads),
+        ] {
+            let dex = class.then(|| "exact.android.FrameCountNative".to_owned());
+            let verdict = verify(&plan, false, &dex.into_iter().collect(), &exports.concat());
+            assert_eq!(verdict.is_ok(), whole, "{class:?} {exports:?}: {verdict:?}");
+        }
+    }
+}
+
+#[test]
 fn only_progress_apps_ship_the_canvas_indicator() {
     for (control, required) in [("progress", true), ("text \"Hello\"", false)] {
         let plan = contract::compile(&format!("component App:\n  view:\n    {control}\n")).unwrap();
@@ -73,6 +94,21 @@ fn only_progress_apps_ship_the_canvas_indicator() {
             dex.insert("exact.android.ProgressStubKt".to_string());
             assert!(verify(&plan, false, &dex, "").is_err());
         }
+    }
+}
+
+#[test]
+fn a_progress_in_a_widget_ships_the_canvas_indicator() {
+    let compile =
+        |control| contract::compile(&format!("component App:\n  view:\n    {control}\n")).unwrap();
+    let app = compile("text \"Hello\"");
+    let dex = ["exact.android.ProgressKt".to_owned()].into();
+    for (control, ships) in [("progress", true), ("text \"Hello\"", false)] {
+        let widget = compile(control).encode();
+        let entries = [("assets/widgets/61.plan", &*widget)].into();
+        let widgets = super::super::widgets::plans(&entries).unwrap();
+        let verdict = super::bridges(&app, &widgets, false, false, &dex, "");
+        assert_eq!(verdict.is_ok(), ships, "{control}: {verdict:?}");
     }
 }
 

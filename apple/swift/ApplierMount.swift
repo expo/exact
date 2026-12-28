@@ -338,6 +338,7 @@ extension SessionView {
     let wasJoining = joinsLayout
     defer { joinsLayout = wasJoining }
     guard var (target, frame) = placement(id) else { return nil }
+    if target.window == nil { joinsLayout = false }
     #if NAVIGATION
       // The app lays out its root without the bar. Its background still reaches the end.
       if id == viewportOutlet, entryByNode[id] == nil {

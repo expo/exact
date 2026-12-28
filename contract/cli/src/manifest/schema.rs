@@ -279,11 +279,9 @@ fn validate(value: &Value, node: &Value, at: &str, issues: &mut Issues<'_>) {
             .as_array()
             .is_some_and(|choices| choices.contains(value))
         {
-            issues.add(
-                "manifest-value",
-                at,
-                format!("Choose one of {allowed} instead of {value}."),
-            );
+            let hint = node["x-hint"].as_str().unwrap_or("");
+            let message = format!("Choose one of {allowed} instead of {value}. {hint}");
+            issues.add("manifest-value", at, message.trim_end());
         }
     }
     if let Some(required) = node.get("const") {
