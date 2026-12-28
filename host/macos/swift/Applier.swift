@@ -276,8 +276,8 @@ extension SessionView {
     captureAppListRows(self, revision)
     let covered = macosHasRouter ? snapshot.entries.map(\.node).filter(snapshot.inert) : []
     accessibilityRoots += try snapshot.apply(revision)
-    applyMacCanonical(self, revision, snapshot)
-    defer { showMacCanonical(self) }
+    applyMacUniform(self, revision, snapshot)
+    defer { showMacUniform(self) }
     // A view that changed under another page took its inert state.
     inertRoots += covered.filter { snapshot.node($0) != nil && !snapshot.inert($0) }
     // A delta can leave rows from any earlier revision in the snapshot.
@@ -738,6 +738,7 @@ extension SessionView {
     guard let view = views.removeValue(forKey: id) else { return nil }
     fieldMaterials.remove(id)
     retireMacNativeView(view)
+    retireMacAudio(view)
     retireMacVideo(view)
     if detach {
       detachView(view, recycle: recycle)
@@ -890,7 +891,8 @@ extension SessionView {
 
     if isImageSceneKind(node.kind) { return reuse(isMacImageView) { makeMacImageView(id) } }
     if isSvgSceneKind(node.kind) { return reuse(isMacVectorView) { makeMacVectorView() } }
-    if let surface = macReaderView(node.kind, existing) ?? macNativeView(node.kind, existing)
+    if let surface = macAudioView(node.kind, id, snapshot, existing)
+      ?? macReaderView(node.kind, existing) ?? macNativeView(node.kind, existing)
       ?? macFormControlView(node.kind, existing, id, snapshot)
     {
       return reuse({ $0 === surface }) { surface }
@@ -1059,6 +1061,7 @@ extension SessionView {
         || configureMacVectorView(view, id, snapshot, self, identifier)
         || configureMacNativeView(view, self, node, disabled || inert || pointerNone)
         || configureMacReader(view, id, node, snapshot, self, identifier)
+        || configureMacAudio(view, self, id, snapshot)
         || configureMacVideoView(
           view, self, id, snapshot, identifier, disabled || inert, pointerNone)
         || configureMacWorldView(view, id, snapshot, self, identifier)

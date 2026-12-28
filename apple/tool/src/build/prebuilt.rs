@@ -217,6 +217,7 @@ impl Recipe {
             (shared || app.background_layers, "exact_background_layers"),
             (shared || app.text_language, "exact_text_language"),
             (shared || app.box_edges, "exact_box_edges"),
+            (shared || app.inset_clip, "exact_inset_clip"),
             (shared || app.text_size_limit, "exact_text_size_limit"),
             (true, "exact_scene_admission"),
             (canvas, "exact_canvas_draw"),

@@ -397,6 +397,15 @@ pub const DEVICES: &[Device] = &[
         tvos: false,
         ..ROW
     },
+    // Private Cloud Compute for an app's own iOS provider. Apple must approve
+    // the entitlement for the app ID before a profile can include it.
+    Device {
+        name: "private-cloud-compute",
+        purpose: false,
+        ios_entitlements: &["com.apple.developer.private-cloud-compute"],
+        tvos: false,
+        ..ROW
+    },
     // The person's address book, `@exact/contacts` (LLP 1133.018 D11): a
     // deviation, the web has no store. Choosing contacts needs no line (D4).
     // An app reading it keeps no answers (D8).

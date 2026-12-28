@@ -6,8 +6,7 @@ pub(super) fn optional_headers(source: &Value, out: &std::path::Path) {
     let native =
         (1..8).map(|bits| (bits & 1 != 0, bits & 2 != 0, bits & 4 != 0, false, false, false));
     let standalone = pairs.map(|(keys, hints)| (false, false, false, keys, hints, false));
-    let collections =
-        [false, true].map(|decorations| (false, false, decorations, false, false, true));
+    let collections = (0..4).map(|bits| (bits & 1 != 0, false, bits & 2 != 0, false, false, true));
     for (audio, hatches, decorations, shortcuts, advisory, sets) in
         native.chain(standalone).chain(collections)
     {
@@ -51,7 +50,7 @@ pub(super) fn optional_headers(source: &Value, out: &std::path::Path) {
                 runtime.reader_table(selected)
             };
             let key = if sets {
-                format!("Collections({decorations},{extra},{vectors},{images},{tier2})")
+                format!("Collections({audio},{decorations},{extra},{vectors},{images},{tier2})")
             } else if native {
                 format!(
                     "Native({audio},{hatches},{decorations},{extra},{vectors},{images},{tier2})"
@@ -91,6 +90,7 @@ pub(super) fn keeps(row: &Value) -> bool {
         "scroll_zoom",
         "text_size_limit",
         "text_line_ink",
+        "inset_clip",
         "box_edges",
     ]
     .iter()
@@ -102,6 +102,8 @@ pub(crate) fn selected_android(mut source: Value, runtime: &Runtime) -> Value {
     select_geometry(&mut source, cfg!(exact_geometry_observers));
     let mut selected = runtime.catalogue(&source);
     omit(&mut selected, &["tables"], "audio");
+    #[cfg(not(exact_inset_clip))]
+    omit(&mut selected, &["tables"], "inset_clip");
     #[cfg(not(exact_box_edges))]
     omit(&mut selected, &["tables"], "box_edges");
     omit(&mut selected, &["tables", "records"], "field_decorations");

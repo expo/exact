@@ -222,8 +222,8 @@ class GlyphTextView: UIView, UIEditMenuInteractionDelegate, UIGestureRecognizerD
     }
   }
 
-  #if CANONICAL
-    override class var layerClass: AnyClass { CanonicalTextLayer.self }
+  #if UNIFORM
+    override class var layerClass: AnyClass { UniformTextLayer.self }
   #endif
 
   override func draw(_ rect: CGRect) {

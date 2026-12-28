@@ -93,6 +93,7 @@ struct ExactSceneText { var node: UInt32 }
 struct ExactScenePaint { var node: UInt32 = 0 }
 
 typealias Revision = SceneRevision
+func withTextSizeLimits<T>(_ nodes: T, _: Revision) -> T { nodes }
 final class SceneRevision {
   var header = ExactSceneHeader()
   var nodes: [ExactSceneNode] = []

@@ -226,7 +226,7 @@ class SceneBoxView: SceneLayerNode {
   }
 
   override func updateLayer() {
-    guard !macosIsCanonical, let layer = paintSurface.layer else { return }
+    guard !macosIsUniform, let layer = paintSurface.layer else { return }
     let dark = macViewIsDark(self)
     let scale = macRasterScale(
       self, window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0)

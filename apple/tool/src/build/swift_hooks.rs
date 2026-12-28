@@ -232,6 +232,22 @@ pub(super) struct LayoutPan {
     selection: bool,
 }
 
+pub(super) fn multiple_ports(plan: &exact_plan::Plan) -> bool {
+    use exact_schema::NodeType;
+    selection::textarea(plan)
+        || plan
+            .nodes
+            .iter()
+            .filter(|n| {
+                matches!(
+                    NodeType::from_wire(n.node_type),
+                    Some(NodeType::List | NodeType::ScrollView)
+                )
+            })
+            .nth(1)
+            .is_some()
+}
+
 // The alternatives of a region share one position in the parent. A loop can
 // fill its position more than once, even with a single scroll declaration.
 pub(super) fn sibling_scrolls(plan: &exact_plan::Plan) -> bool {
@@ -497,6 +513,7 @@ pub(super) struct SwiftHooks {
     pub custom_fonts: bool,
     pub font_lines: bool,
     pub face_options: bool,
+    pub inset_clip: bool,
     /// A subtree stops the reader's text size from growing.
     pub text_size_limit: bool,
     pub symbol_variants: bool,
@@ -614,8 +631,8 @@ pub(super) struct SwiftHooks {
     pub window_split_acceptance: bool,
     pub tier2_text: bool,
     pub tier2_stress_lab: bool,
-    /// Whether the canonical renderer draws the pages (LLP 1172.023.007).
-    pub canonical: bool,
+    /// Whether the uniform renderer draws the pages (LLP 1172.023.007).
+    pub uniform: bool,
 }
 
 // A resident session keeps its turn records inside the constructor.
@@ -740,6 +757,12 @@ impl SwiftHooks {
     pub(super) fn emit(&self, out: &mut String) {
         out.reserve(8192);
         self.emit_scroll_links(out);
+        if self.scroll
+            && !self.canvas
+            && (self.owner.sibling_scrolls || self.owner.status_bar_ports || self.owner.reloadable)
+        {
+            out.push_str(include_str!("../../../scroll/StatusBar.swift"));
+        }
         let universal = self.universal_readers();
         let mut scroll = swift(self.scroll_touch, "SceneTapScroll", "UIScrollView");
         if self.scroll && !self.canvas && (self.owner.sibling_scrolls || self.owner.reloadable) {
@@ -754,6 +777,10 @@ impl SwiftHooks {
         if self.scroll && !self.canvas && self.owner.scroll_geometry {
             let _ = writeln!(out, "typealias GeometryScrollBase = {scroll}");
             out.push_str(include_str!("../../../swift/ScrollGeometry.swift"));
+            out.when(
+                self.owner.scroll_phase,
+                include_str!("../../../scroll/ScrollPhase.swift"),
+            );
             scroll = "GeometryScroll";
         }
         if self.snap {
@@ -798,7 +825,9 @@ impl SwiftHooks {
             scroll = "DragScroll";
         }
         let _ = writeln!(out, "typealias ReportingScrollBase = {scroll}");
-        if self.row_recycle && (self.owner.scroll_completion || universal) {
+        if self.row_recycle
+            && (self.owner.scroll_completion || self.owner.scroll_phase || universal)
+        {
             scroll = "CompletionScroll";
         } else if self.row_recycle && self.owner.scroll_changes {
             scroll = "ReportingScroll";

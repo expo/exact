@@ -3,9 +3,9 @@ use crate::{verify, Result};
 use contract::Manifest;
 use std::env;
 
-/// Whether the canonical renderer draws the app (LLP 1172.023.007 D16).
-pub fn draws_canonically(app: &std::path::Path) -> Result<bool> {
-    Ok(super::canonical::draws(&super::app_manifest(app)?))
+/// Whether the uniform renderer draws the app (LLP 1172.023.007 D16).
+pub fn draws_uniformly(app: &std::path::Path) -> Result<bool> {
+    Ok(super::uniform::draws(&super::app_manifest(app)?))
 }
 
 /// Only the final field, the label, may contain colons or line breaks.
