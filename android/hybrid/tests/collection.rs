@@ -328,7 +328,9 @@ fn the_first_frame_reads_one_window_of_a_thousand_records() {
 /// The process that the next test ends in the middle of a write.
 #[test]
 fn writer() {
-    let Some(files) = std::env::var_os("EXACT_KILLED_FILES") else { return };
+    let Some(files) = std::env::var_os("EXACT_KILLED_FILES") else {
+        return;
+    };
     let mut window = open(&app(SHELVES, files.as_ref()), 1).unwrap();
     println!("writing");
     window.press("Fill");
