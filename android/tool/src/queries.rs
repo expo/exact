@@ -28,7 +28,7 @@ pub fn select(
             "Remove dataActor for rust.module.package `{package}` or export {sources} from app.ts."
         ));
     }
-    live::standalone(app, package, plan, origin)
+    live::resource_queries(app, package, plan, origin)
         .map(Some)
         .map_err(|why| format!("Android cannot answer {sources}. {why}"))
 }
