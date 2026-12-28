@@ -50,6 +50,7 @@ impl SwiftHooks {
             self.press_detail => [include_str!("../../../press/PressDetail.swift")]
                 else "extension SessionView { @objc func press(_ control: UIControl) { controlPress(control, value: \"\") } }\n";
             self.shortcuts || self.accessibility_actions || self.paragraph_selection => [include_str!("../../../keyboard/CommandTarget.swift")];
+            self.list_rotors && self.scene_content => [include_str!("../../../accessibility/PageRotors.swift")];
             self.accessibility_actions => [
                 include_str!("../../../accessibility/SystemActions.swift"),
                 swift(self.scene_content, include_str!("../../../accessibility/PageActions.swift"), ""),

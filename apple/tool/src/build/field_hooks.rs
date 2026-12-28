@@ -44,6 +44,7 @@ impl SwiftHooks {
     ) {
         let prefix = if companion { "exact_images_" } else { "exact_" };
         for (selected, symbol, function) in [
+            (self.list_rotors, "list_rotor", "listRotorName"),
             (self.keyboard_context, "keyboard_context", "keyboardContext"),
             (self.suggestions, "suggestion", "suggestion"),
         ] {

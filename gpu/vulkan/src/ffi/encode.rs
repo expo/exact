@@ -131,7 +131,13 @@ impl Encoder {
         };
     }
 
-    pub fn bind_set(&self, layout: vk::PipelineLayout, slot: u32, set: vk::DescriptorSet) {
+    pub fn bind_set(
+        &self,
+        layout: vk::PipelineLayout,
+        slot: u32,
+        set: vk::DescriptorSet,
+        offsets: &[u32],
+    ) {
         native!(self.cx, BindSets);
         // SAFETY: Preflight matched the set with the pipeline layout at this slot.
         unsafe {
@@ -141,7 +147,7 @@ impl Encoder {
                 layout,
                 slot,
                 &[set],
-                &[],
+                offsets,
             );
         }
     }
