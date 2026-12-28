@@ -550,6 +550,11 @@ fn emit_host_init_and_window_links(selected: &SelectedPlan, swift: &mut String) 
 @inline(__always) func prepareAppFieldPress(_ host: SessionView, action: UInt32? = nil, _ valid: () -> Bool) -> Bool { true }
 "#]);
     let drag = selected.drag_links && selected.hrefs && selected.native_hints;
+    swift_sources!(swift; selected.private_drags => [
+        include_str!("../swift/PrivateDrag.swift")
+    ] else r#"@inline(__always) func macDragTypes(_ types: [NSPasteboard.PasteboardType]) -> [NSPasteboard.PasteboardType] { types }
+@inline(__always) func markPrivateDrag(_ item: NSPasteboardItem) -> Bool { false }
+"#);
     swift_sources!(swift; drag || selected.local_drops => [
         include_str!("../../../apple/motion/LocalTransfer.swift")
     ]);
@@ -582,7 +587,7 @@ fn emit_host_init_and_window_links(selected: &SelectedPlan, swift: &mut String) 
         include_str!("../swift/DropLinks.swift")
     ] else r#"@inline(__always) func isLocalDropHit(_ box: SceneBoxView) -> Bool { false }
 extension SessionView { @inline(__always) func exitLocalDrag(_ sender: NSDraggingInfo?) {} }
-extension SessionView { @inline(__always) func localLinkDrop(_ sender: NSDraggingInfo, commit: Bool) -> Bool? { nil } }
+extension SessionView { @inline(__always) func localLinkDrop(_ sender: NSDraggingInfo, commit: Bool) -> NSDragOperation? { nil } }
 "#);
     swift.push_str(
         "@inline(__always) @MainActor func initMacOptionalHosts(_ host: SessionView) {\n",
@@ -597,7 +602,7 @@ extension SessionView { @inline(__always) func localLinkDrop(_ sender: NSDraggin
         selected.has_menu_host() && selected.pad_buttons => ["  hearPads(mh)\n"];
         selected.dialogs => ["  let dh = MacDialogHost(); dh.host = host; host.dialogHostStorage = dh\n"];
         selected.field => ["  let dd = MacDragDropHost(); dd.host = host; dd.register(on: host); host.dragDropHostStorage = dd\n"];
-        selected.local_drops => ["  host.registerForDraggedTypes([.string, .html, .fileURL])\n"];
+        selected.local_drops => ["  host.registerForDraggedTypes(macDragTypes([.string, .html, .fileURL]))\n"];
     }
     swift.push_str("}\n");
 
@@ -610,6 +615,18 @@ extension SessionView { @inline(__always) func localLinkDrop(_ sender: NSDraggin
 }
 
 fn emit_scroll_and_recycle_links(selected: &SelectedPlan, header: &mut String, swift: &mut String) {
+    if selected.scroll && selected.archive_plan.scroll_zoom {
+        exact_apple_tool::build::scroll_zoom::emit(false, header, swift);
+        swift.push_str(include_str!("../swift/ScrollZoom.swift"));
+        if selected.native_hints {
+            *swift += exact_apple_tool::build::scroll_zoom::DOUBLE_TAP;
+        }
+        if selected.archive_plan.images {
+            *swift += "@MainActor func zoomSource(_ child: NSView) -> String? { (child as? SceneImageView)?.photoSource }\n";
+            *swift += "@MainActor func zoomSize(_ child: NSView) -> CGSize { (child as? SceneImageView)?.photoSize ?? child.bounds.size }\n";
+        }
+        swift.push_str(include_str!("../swift/ScrollZoomApply.swift"));
+    }
     let paint_margin = selected.scroll && selected.archive_plan.scroll_clip;
     if paint_margin {
         exact_apple_tool::build::scroll_clip::emit(false, header, swift);
@@ -999,11 +1016,24 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
   installMacToolbar(host, snapshot, win, th, th, host.routeRoots.toolbarRoutes,
     host.routeRoots.showBack, host.routeRoots.backRoute)
 }
+// A native dialog can open and close without a change to the header in the scene.
+@MainActor func refreshDialogToolbar(_ host: SessionView) {
+  guard let source = host.toolbarHostStorage as? MacToolbarHost, let win = host.window,
+    let snapshot = host.snapshot else { return }
+  installMacToolbar(host, snapshot, win, source, source, host.routeRoots.toolbarRoutes,
+    host.routeRoots.showBack, host.routeRoots.backRoute)
+"#,
+        optional(route_toolbars(selected), "  syncRouteToolbars(host, snapshot)\n"),
+        r#"
+}
 @MainActor private func installMacToolbar(_ host: SessionView, _ snapshot: Snapshot, _ win: NSWindow,
   _ source: MacToolbarHost, _ th: MacToolbarHost, _ activeRoutes: Set<UInt32>,
   _ showBack: Bool, _ backRoute: UInt32?) {
     let showBack = showBack && !macHidesBack(host, snapshot, backRoute)
-    let actions = source.actions.values
+    var actions = source.actions.values
+    if macModalDialog(host) != nil {
+      for index in actions.indices { actions[index].item.enabled = false }
+    }
     let activeRoutes = source.routes(activeRoutes, in: snapshot)
     let search = macToolbarSearch(host, snapshot, win, th, activeRoutes, actions)
     func onPage(_ action: MacToolbarHost.Action) -> Bool {
@@ -1174,13 +1204,16 @@ func isAppToolbarChromeNode(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
         let accent = if tint { "appAccent" } else { "nil" };
         writeln!(swift, "@inline(__always) func macButtonAccent(_: Snapshot, _: UInt32) -> (light: UInt32, dark: UInt32)? {{ {accent} }}").unwrap();
     }
+    if !selected.archive_plan.images {
+        swift.push_str("typealias MacCaptionCell = NSButtonCell\n");
+    }
     swift_sources!(swift; button_face && selected.archive_plan.button_subtitles => [include_str!("../swift/ButtonSubtitle.swift")]
         else r#"struct MacButtonStack {
   var title: String { "" }
   @inline(__always) init?(_: SessionView, _: Snapshot, _: UInt32, _: MacButtonFaceSpec?) { return nil }
   @inline(__always) func show(_: MacButtonFace, _: Snapshot, _: inout MacUpdateFonts) {}
 }
-typealias MacTitleCell = NSButtonCell
+typealias MacTitleCell = MacCaptionCell
 @inline(__always) func fitMacStack(_: NSButtonCell) -> Bool { false }
 "#);
     swift_sources!(swift; button_face && selected.button_shape => [include_str!("../swift/ButtonShape.swift")]

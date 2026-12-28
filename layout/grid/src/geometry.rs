@@ -1100,13 +1100,21 @@ impl GridFrame {
             }
             (offset + i64::from(parent.start[axis].raw()), size)
         });
-        ItemGeometry::new(
+        let mut geometry = ItemGeometry::new(
             (parent, ctx.tree.style(ctx.node)),
             (child, ctx.tree.has_measured_leaf(item.node)),
             areas,
             sizing_axis == Some(1),
             ctx.tree.calc_table(),
-        )
+        )?;
+        // Only a flex container asks its items for widths in a height that it is given. One that wraps
+        // in a column breaks its lines anew in that height, whenever it is known.
+        geometry.space.late_block = sizing_axis.is_none()
+            && child.display.child_solver() == Solver::Flex
+            && !wraps_columns(child)
+            && ctx.tree.hints(item.node).intrinsic_depends_on_block != 0
+            && self.height_known(ctx, item) == HeightKnown::Late;
+        Ok(geometry)
     }
 
     /// CSS Grid 2 §11.5 excludes a synthesized baseline if the border box depends on a track

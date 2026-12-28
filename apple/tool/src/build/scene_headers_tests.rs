@@ -690,10 +690,12 @@ fn only_atom_faces_link_the_pill_and_the_image_loader() {
 }
 
 #[test]
-fn only_a_scroll_with_a_paint_margin_links_the_reader() {
+fn scroll_readers_link_independently() {
     let shelf = include_str!("../../tests/nested_paging/shelf.contract");
-    for margin in [false, true] {
-        let source = if margin {
+    for (margin, zoom) in [(false, false), (true, false), (false, true)] {
+        let source = if zoom {
+            include_str!("../../tests/gestures/scroll-zoom/app.contract").to_owned()
+        } else if margin {
             shelf.to_owned()
         } else {
             shelf.replace(" -exact-scroll-clip-margin=8", "")
@@ -709,6 +711,10 @@ fn only_a_scroll_with_a_paint_margin_links_the_reader() {
         assert_eq!(
             args.iter().any(|arg| arg.contains("exact_scroll_clip")),
             margin
+        );
+        assert_eq!(
+            args.iter().any(|arg| arg.contains("exact_scroll_zoom")),
+            zoom
         );
     }
 }

@@ -462,6 +462,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             &self.background_tasks,
             &self.activity_presses,
             self.background_calls,
+            self.app_http,
         );
         if self.has_acceptance() {
             out.push_str("extension SceneDelegate {\n");
