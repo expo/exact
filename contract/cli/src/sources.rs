@@ -1269,8 +1269,7 @@ impl Loader<'_, '_> {
                 .collect());
         }
         if let Some(s) = (self.units.iter().skip(1)).find_map(|u| u.file.sources.first()) {
-            let why = format!("`source {}` is declared outside the app's root file: a declared source is `app.contract`'s, as its resources are", s.name);
-            return Err(vec![name_error("contract-source-root", why, s.span)]);
+            return Err(vec![helpers::source_outside_root(&s.name, s.span)]);
         }
         let mut shared = HashSet::new();
         // Leave records for optional map layers out of plans that never name them.

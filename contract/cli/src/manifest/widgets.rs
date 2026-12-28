@@ -34,6 +34,23 @@ pub struct Widget {
 }
 
 impl Widget {
+    /// The kind as words: `next-trains` as `Next Trains`.
+    pub fn words(&self) -> String {
+        let words = self.kind.split(['-', '_', '.']);
+        let words = words.filter(|word| !word.is_empty()).map(|word| {
+            let (first, rest) = word.split_at(word.chars().next().map_or(0, char::len_utf8));
+            format!("{}{rest}", first.to_uppercase())
+        });
+        words.collect::<Vec<_>>().join(" ")
+    }
+
+    /// Whether a family of the entry has a place on a home screen of Android.
+    pub fn on_home_screen(&self) -> bool {
+        self.families
+            .iter()
+            .any(|family| family.starts_with("system"))
+    }
+
     /// Whether the Edit Widget sheet offers the rows of `kind`, a key of `intents.entities`.
     pub fn offers(&self, kind: &str) -> bool {
         let rows = self.configuration.iter().flat_map(|c| &c.parameters);

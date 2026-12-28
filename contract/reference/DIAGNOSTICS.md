@@ -8487,6 +8487,22 @@ component App:
 7:25 [lower-reorder-key] `reorderdrop` passes row keys as strings, so key this `for` by a string that identifies the item, not by a `number`
 ```
 
+### `lower-repeated-id`
+
+```contract
+component App:
+  view:
+    column:
+      text "First name" id="name"
+      input aria-labelledby="name" aria-label="First name"
+      text "Last name" id="name"
+      input aria-labelledby="name" aria-label="Last name"
+```
+
+```text
+4:7 warning [lower-repeated-id] Several elements on the page have this `id`, so a control that refers to it can get the wrong name or none. Give each its own, as in id=`title-${name}`, and refer to that
+```
+
 ### `lower-replace-root`
 
 ```contract
@@ -10155,7 +10171,7 @@ component A:
 ### `contract-source-root`
 
 ```text
-`source …` is declared outside the app's root file: a declared source is `app.contract`'s, as its resources are
+`source …` is declared outside the app's root file. Move it to `app.contract`. Every file can call it by name, without `use`
 ```
 
 ### `contract-style-literal`
@@ -10280,7 +10296,7 @@ no built-in module `…`; the built-ins are …
 ### `contract-use-cycle`
 
 ```text
-… returns to a file already being loaded
+… returns to a file already being loaded. Leave out sources and APIs: every file calls those of the app's root file by name, without `use`. Move any other shared declaration to a third file
 ```
 
 ### `contract-use-declaration`
@@ -11270,7 +11286,7 @@ a … dial has a closed range: `in low..high`
 ### `forma-dial-target`
 
 ```text
-`…` changes while the app runs, which … does not show yet. Target the web, or remove `runtime` and `setDial`
+`…` changes while the app runs, which … does not show yet. Remove `runtime` and `setDial`
 ```
 
 ### `forma-duplicate`
@@ -12132,6 +12148,7 @@ a snapshot cannot read the clock; pass an instant from refresh to `time datetime
 ### `snapshot-color`
 
 ```text
+`…` on `…`: `…` follows a dial that changes while the app runs. Use an sRGB colour or a system colour role in a snapshot.
 `…`: use an sRGB colour, a system colour role or a named colour asset
 ```
 
@@ -12239,7 +12256,9 @@ keep at most one link when declaring a small or accessory family, or declare onl
 
 ### `snapshot-manifest`
 
-Read the full message for this ID in the compiler output for your program.
+```text
+widget …: on Android a `kind` has at most 100 letters
+```
 
 ### `snapshot-native`
 

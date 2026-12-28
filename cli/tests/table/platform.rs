@@ -319,6 +319,16 @@ fn the_web_and_macos_supply_the_keys_of_a_toolbar_and_a_grid() {
                 "{host} {role}: {:?}",
                 out.findings
             );
+            // The keys of a text field in the group are its own.
+            let typed = body.replace("text heard", "").replace("ROLE", &written);
+            let typed = typed.trim_end().to_owned() + "\n  input aria-label=\"Find\" keydown=hear";
+            let out = run_app(&format!("exact check {host}"), &app(names, &typed));
+            assert_eq!(
+                finding(&out, id).is_some(),
+                !matches!(host, "web" | "macos" | "ios"),
+                "{host} {role}: {:?}",
+                out.findings
+            );
             // Only a toolbar can be a native bar.
             let placed = source(&format!("{written} toolbarPlacement=\"bottom\""));
             let out = run_app(&format!("exact check {host}"), &placed);

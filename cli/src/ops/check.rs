@@ -15,8 +15,11 @@ use super::check_admit::{self as admit, rel_display};
 pub(super) mod overlays;
 #[path = "check_stdin.rs"]
 mod stdin;
+#[path = "check_widgets.rs"]
+mod widgets;
 pub(super) use stdin::MAX_CHECK_STDIN_BYTES;
 use stdin::{check_stdin, read_bounded_stdin};
+use widgets::{android_widgets, widgets, widgets_elsewhere};
 
 const CANVAS_ROTATION: &str =
     "Rotate a view, image, button or text without styled parts around the z axis. What is inside a view turns with it, except a text field, a control such as a select or a checkbox, or a scroller: take those out of the box. Supply a finite number of degrees as in rotate=(distance * 5), choose between literal angles or omit rotate.";
@@ -363,7 +366,11 @@ pub(super) fn for_hosts(
     let mut found: Vec<(Diagnostic, Vec<&str>)> = Vec::new();
     for &host in hosts {
         for d in run(Some(host)).findings {
-            if out.findings.contains(&d) {
+            // The web publisher reports an undescribed element in words of its own.
+            let said = |o: &Diagnostic| {
+                undescribed(o) && o.range == d.range && o.message.contains(&d.message)
+            };
+            if out.findings.iter().any(|o| *o == d || said(o)) {
                 continue;
             }
             match found.iter_mut().find(|(other, _)| *other == d) {
@@ -379,13 +386,6 @@ pub(super) fn for_hosts(
             d
         });
         let own: Vec<_> = own.collect();
-        // The refusal of one host stands for the warning that the others give about the same element.
-        let refused = |d: &Diagnostic| {
-            let error = exact_diag::Severity::Error;
-            own.iter()
-                .any(|o| o.severity == error && o.range == d.range)
-        };
-        (out.findings).retain(|d| !(undescribed(d) && refused(d)));
         out.findings.extend(own);
         if common == 0 {
             out.text.clear();
@@ -454,28 +454,24 @@ pub(super) fn build_grant_warning(request: &Request) -> Option<Diagnostic> {
     Some(compiler_diagnostic(ids::CHECK_WARNING, &warning.error).range(range))
 }
 
-/// Warnings for packagers that skip the target check. A development build for
-/// iOS needs the iOS source selection to see its arrangements.
+/// The warnings of a development build for iOS, which skips the target check. They need the iOS
+/// source selection to see its arrangements.
 pub(super) fn build_source_warnings(request: &Request) -> Vec<Diagnostic> {
-    let checks = request.host == Some("android")
-        || (request.host == Some("ios") && request.flag("release"))
+    let checks = request.host != Some("ios")
+        || request.flag("release")
         || request.string("store-input").is_some()
         || request.string("expect").is_some();
-    if checks || matches!(request.host, None | Some("web")) {
+    if checks {
         return Vec::new();
     }
     let mut check = request.clone();
-    check.host = request.host.filter(|&host| host == "ios");
     check.flags.insert("strict", false);
     let (mut out, _) = check_source(&check, "app.contract", false, None);
-    out.findings.retain(|d| {
-        undescribed(d)
-            || check.host.is_some() && d.actual.as_deref() == Some("[analyze-arranged-panes]")
-    });
+    (out.findings).retain(|d| d.actual.as_deref() == Some("[analyze-arranged-panes]"));
     out.findings
 }
 
-/// Whether the compiler warns here about an image or a dialog that nothing describes.
+/// Whether the compiler refuses an image or a dialog here that nothing describes.
 fn undescribed(d: &Diagnostic) -> bool {
     let id = d.actual.as_deref().unwrap_or_default();
     contract_lower::undescribed(id.trim_matches(['[', ']'])).is_some()
@@ -543,52 +539,6 @@ pub(super) fn check_source(
     checked
 }
 
-/// The build that has the app's widgets, for a host that has none.
-fn widgets_elsewhere(host: &str, manifest: &serde_json::Value) -> Option<Diagnostic> {
-    manifest["widgets"]
-        .get(0)
-        .filter(|_| !matches!(host, "ios" | "preview"))?;
-    let message = format!("`widgets` in app.json has no effect on {host}. An iPhone app has them: run `exact build ios`.");
-    Some(Diagnostic::new(ids::CHECK_WARNING, message).actual("widgets"))
-}
-
-/// The refusals of the iPhone's widgets and Live Activities, or a warning for each that shows
-/// nothing of the app.
-fn widgets(
-    app_dir: &Path,
-    manifest: &contract::Manifest,
-    plan: &exact_plan::Plan,
-    collection: bool,
-) -> Result<Vec<Diagnostic>, Vec<contract::CompileError>> {
-    let entries = contract::snapshot::compile_drawn(app_dir, manifest)?;
-    let timelines = contract::snapshot::timelines(&entries, plan)?;
-    contract::snapshot::row_lists(manifest, plan)?;
-    let product = if collection {
-        Some("a collection")
-    } else {
-        exact_apple_tool::selection::app_drawers_requested(plan, app_dir, false)
-            .then_some("canvas drawers")
-    };
-    contract::placed_widgets(manifest, plan, product.is_none())?;
-    let valued = |kind: &str| product.is_none() && timelines.iter().any(|t| t.kind == kind);
-    let missing = entries.iter().filter(|(kind, _)| !valued(kind));
-    Ok(missing
-        .filter_map(|(kind, entry)| {
-            if let contract::snapshot::Declaration::Activity(_) = entry.declaration {
-                let message = format!("live activity {kind}: an iPhone app with a collection cannot start it yet.");
-                let warning = Diagnostic::new(ids::CHECK_WARNING, message);
-                return collection.then(|| warning.actual("live_activities"));
-            }
-            let reason = match product {
-                Some(product) => format!("An app with {product} gives its widgets no values yet."),
-                None => "An iPhone calls no function for it: name a `derive`, `state` or `resource` of the root component in `refresh`.".into(),
-            };
-            let message = format!("widget {kind}: on the Home Screen it shows only the app's name. {reason}");
-            Some(Diagnostic::new(ids::CHECK_WARNING, message).actual("widgets"))
-        })
-        .collect())
-}
-
 fn check_report(
     request: &Request,
     target: &str,
@@ -597,6 +547,13 @@ fn check_report(
     report: &mut contract::CheckReport,
 ) -> (Outcome, Option<Diagnostic>) {
     let mut tools = None;
+    // Every host refuses these. The compiler only warns when it has no host.
+    for d in &mut report.diagnostics {
+        if contract_lower::undescribed(&d.error.id).is_some() {
+            d.error.pass = "lower";
+        }
+    }
+    report.ok = report.error_count() == 0;
     let is_error = |d: &Diagnostic| d.severity == exact_diag::Severity::Error;
     let mut findings = Vec::with_capacity(report.diagnostics.len());
     let calculations = |ctx: &admit::AdmissionContext, errors: &mut Vec<Diagnostic>| {
@@ -948,7 +905,9 @@ fn check_report(
         // The other views of the app that the iPhone build carries.
         let ios = map.admitted_manifest().filter(|_| host == "ios");
         let widgets = ios.map(|(manifest, _)| widgets(app_dir, manifest, &plan, is_origin));
-        let mut refused = match widgets.unwrap_or_else(|| Ok(Vec::new())) {
+        let android = map.admitted_manifest().filter(|_| host == "android");
+        let android = android.map(|(manifest, _)| android_widgets(app_dir, manifest, &plan));
+        let mut refused = match widgets.or(android).unwrap_or_else(|| Ok(Vec::new())) {
             Ok(warnings) => {
                 findings.extend(warnings);
                 Vec::new()
@@ -976,6 +935,15 @@ fn check_report(
             cwd: &request.cwd,
             host,
         };
+        if host == "macos" && exact_core_plan::text_size_limit(&plan) {
+            let key = "style.max_text_size";
+            let message = "macOS ignores `-exact-max-text-size` because Exact uses a fixed body size there. Keep the limit for iOS or omit it on macOS.";
+            let mut warning = Diagnostic::new(ids::CHECK_WARNING, message).actual(key);
+            warning.range = admit::refusal_ranges(&ctx, Some(key), &Default::default())
+                .into_iter()
+                .next();
+            findings.push(warning);
+        }
         let android_url = (host == "android")
             .then(|| exact_core_link::android_open_url(&plan, app_dir, is_origin))
             .and_then(Result::err);

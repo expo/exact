@@ -986,6 +986,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             bool,
         ),
         travel: impl Fn(&Self, SlotId) -> [f64; 2],
+        local_regions: impl Fn(&Self, SlotId) -> Option<alloc::rc::Rc<[ReservedRegion]>>,
     ) -> Result<(), String> {
         if !host.dirty() || host.in_flight() {
             return Ok(());
@@ -1038,7 +1039,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         reading.auxiliary = sample.and_then(|c| c.auxiliary.clone());
                     }
                     if entry.flags & WANTS_REGIONS != 0 {
-                        reading.reserved = sample.and_then(|c| c.reserved.clone());
+                        reading.reserved = target
+                            .and_then(|slot| local_regions(self, slot))
+                            .or_else(|| sample.and_then(|c| c.reserved.clone()));
                     }
                     if let Some(owner) = sample.and_then(|c| c.bands.first().copied()) {
                         if entry.flags & WANTS_GUIDE != 0 {

@@ -178,6 +178,8 @@ class PackHost(unittest.TestCase):
                          "modules/packages/clipboard/swift/WriteHtml.swift",
                          "modules/packages/clipboard/swift/include/module.modulemap",
                          "modules/packages/contacts/swift/Contacts.swift",
+                         "modules/packages/photos/swift/ExactPhotos.swift",
+                         "modules/packages/photos/swift/PickerProvider.swift",
                          "modules/packages/device/swift/DeviceProvider.swift",
                          "modules/packages/device/swift/ExactDevice.swift",
                          "modules/packages/dictionary/swift/Dictionary.swift",
@@ -210,7 +212,8 @@ class PackHost(unittest.TestCase):
                          "android/hybrid/host-products.sh", "android/hybrid/plan-features.sh",
                          "android/hybrid/play-input.sh", "android/hybrid/package-apk.sh",
                          "android/hybrid/consumer_rules.py",
-                         "android/hybrid/rust-modules.sh", "android/hybrid/sounds.sh",
+                         "android/hybrid/rust-modules.sh", "android/hybrid/rust-queries.sh",
+                         "android/hybrid/sounds.sh", "android/hybrid/widgets.sh",
                          "android/hybrid/compile/compile-only.txt",
                          "android/hybrid/compile/ExactProtocol.kt",
                          "android/hybrid/compile/ImageResultsStub.kt"):

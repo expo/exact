@@ -99,6 +99,8 @@ pub(crate) struct Census {
     pub defer_cover: bool,
     /// A request takes its scripts from the published page (`request_document.rs`).
     pub(crate) markup_only: bool,
+    /// The view shows the answers of a request, not the first values that a build starts from.
+    pub(crate) answered: bool,
     pub pattern_cover: bool,
     pub development: bool,
     pub(crate) session_selection: bool,

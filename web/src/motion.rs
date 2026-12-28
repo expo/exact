@@ -843,6 +843,12 @@ fn locate_motion_wasm(_app: &Path, motion: &Motion) -> Result<Vec<u8>, String> {
 /// (`LLP 1191` D2.4, `LLP 1241` D4).
 pub(crate) const DYNAMIC_STYLE_HELPER_JS: &str = "function $mcss(p,v,u){if(v==null||v==='')return '';const s=u&&typeof v==='number'?v+u:String(v);if(s.length>256||/[\\\\;{}<>]|[\\x00-\\x1f\\x7f]|url\\s*\\(|image-set\\s*\\(|@import|expression\\s*\\(|javascript:|data:|\\/\\*/i.test(s))return '';return p+':'+s+';';}";
 
+/// The address of the module that a page with a gesture program imports as it starts.
+pub(crate) fn address(plan: &Plan) -> Option<String> {
+    let motion = &plan.facts.motion;
+    motion.wasm.then(|| format!("/{}", motion.module))
+}
+
 /// Load the program engine only for documents that run a gesture program.
 pub(crate) fn runtime(plan: &Plan) -> String {
     if !plan.facts.motion.wasm {

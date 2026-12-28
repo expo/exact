@@ -185,7 +185,11 @@ const SLICES: &[(&str, &str, Android)] = &[
         "playback",
         Called("PlaybackLevel.kt", &[], &[]),
     ),
-    ("@exact/photos", "picker", Served("ExactPhotos.kt", &[])),
+    (
+        "@exact/photos",
+        "picker",
+        Called("Picker.kt", &[], &["pickMedia"]),
+    ),
     (
         "@exact/photos",
         "library",
@@ -713,8 +717,8 @@ fn seeded_android_defects_are_each_refused() {
             "a refused slice that an adapter implements",
             |packages| {
                 let photos = package_mut(packages, "@exact/photos");
-                let picker = photos.sources.get_mut("ExactPhotos.kt").unwrap();
-                replace_once(picker, ") : ExactPhotosPickerSlice", ") : ExactPhotosPickerSlice, ExactPhotosLibrarySlice");
+                let picker = photos.sources.get_mut("Picker.kt").unwrap();
+                picker.push_str("\nclass Library : ExactPhotosLibrarySlice {}\n");
                 for target in &mut photos.schema.providers[0].targets {
                     if target.target == Target::Android {
                         target.predicates = vec![SupportPredicate {
@@ -724,7 +728,7 @@ fn seeded_android_defects_are_each_refused() {
                     }
                 }
             },
-            &["@exact/photos:library: android/ExactPhotos.kt implements ExactPhotosLibrarySlice, so the slice is served"],
+            &["@exact/photos:library: android/Picker.kt implements ExactPhotosLibrarySlice, so the slice is served"],
         ),
         (
             "a refusal whose declared reason is not the expected one",

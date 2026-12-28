@@ -1016,11 +1016,23 @@ pub(crate) fn note_refreshes(plan: &Plan, runtime: String) -> String {
     runtime.replace(gates, &format!("moduleRefreshed=new Set(forced);{gates}"))
 }
 
+/// Where a page finds a published file. Every page of a `standalone` app with routes has the root.
+fn address(plan: &Plan, file: &str, standalone: bool) -> String {
+    let routed = standalone && !plan.routes.is_empty();
+    format!("{}{file}", if routed { "/" } else { "./" })
+}
+
+/// The address of the module that loads the others, in an app that has one.
+pub(crate) fn host_address(plan: &Plan) -> Option<String> {
+    let modules = &plan.facts.modules;
+    let used = modules.enabled() && !modules.host.is_empty();
+    used.then(|| address(plan, &modules.host, true))
+}
+
 fn module_host(plan: &Plan, census: &crate::census::Census) -> String {
     let m = &plan.facts.modules;
-    let routed = !plan.routes.is_empty() && census.embed.is_none() && census.fragment.is_none();
-    let base = if routed { "/" } else { "./" };
-    let import = |file: &str| quote(&format!("{base}{file}"));
+    let standalone = census.embed.is_none() && census.fragment.is_none();
+    let import = |file: &str| quote(&address(plan, file, standalone));
     let bound = crate::resource::comma(m.loaders.iter().map(|(ext, path)| {
         if let Some(batches) = m.split.get(ext) {
             let batches = batches.iter().map(|files| {

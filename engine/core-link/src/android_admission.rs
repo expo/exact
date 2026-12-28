@@ -49,6 +49,8 @@ pub fn check_android_source_plan(plan: &Plan) -> Result<(), String> {
     {
         return Err("An inline text run supports text, color, font styles and letter spacing. Set padding and background-color on the paragraph. Place images outside it.".into());
     }
+    let text_value =
+        |b: BindingsRow| b.direct_text(plan).is_some() || interactive::local_read(plan, b.expr);
     let supported = |b: BindingsRow, button: bool, field: bool| {
         if field {
             if b.is_prop(PropId::Value) {
@@ -79,7 +81,7 @@ pub fn check_android_source_plan(plan: &Plan) -> Result<(), String> {
                 .is_some_and(|src| src.starts_with("assets/"));
         }
         if b.is_prop(PropId::Text) {
-            return b.direct_text(plan).is_some() || interactive::local_read(plan, b.expr);
+            return text_value(b);
         }
         let style = match b.style_id() {
             Some(
@@ -101,6 +103,14 @@ pub fn check_android_source_plan(plan: &Plan) -> Result<(), String> {
                     || crate::parse_style(plan, &b, &value).is_some()
             })
     };
+    let image_label = |n: &exact_plan::NodesRow, b: BindingsRow| {
+        n.node_type == NodeType::Image as u8 && b.is_prop(PropId::AccessibilityLabel)
+    };
+    if plan.nodes.iter().any(|n| {
+        exact_core_plan::node_bindings(plan, &n).any(|b| image_label(&n, b) && !text_value(b))
+    }) {
+        return Err("On Windows, write an image's alt as text or as a template of local state, such as alt=`Photo ${count}`. For another alt, supply --host-pack STAGE.".into());
+    }
     if !plan.nodes.iter().all(|n| {
         let button = exact_core_plan::button_box(plan, &n) || exact_core_plan::button(plan, &n);
         let input = exact_core_plan::handles(plan, &n, exact_plan::EventKind::Input);
@@ -115,7 +125,8 @@ pub fn check_android_source_plan(plan: &Plan) -> Result<(), String> {
                     NodeType::from_wire(n.node_type),
                     Some(NodeType::View | NodeType::Text | NodeType::Image)
                 )))
-            && exact_core_plan::node_bindings(plan, &n).all(|b| supported(b, button, field))
+            && exact_core_plan::node_bindings(plan, &n)
+                .all(|b| image_label(&n, b) || supported(b, button, field))
     }) || !looks().all(|id| supported(plan.binding(id), false, false))
         || !interactive::supported(plan)
         || !plan.resources.is_empty()

@@ -6,7 +6,7 @@ use exact_scene::NativeEvent;
 impl Session {
     /// The mounted canvases that name a surface, when they or an argument changed since the last
     /// call. For each there is its node, its generation, and the length and the bytes of its name
-    /// and of its arguments. Every number is a little-endian `u32`.
+    /// and of its arguments, then the axes the page can scroll. Every number is a little-endian `u32`.
     pub fn take_shown_surfaces(&mut self) -> Option<Vec<u8>> {
         let mut rows = Vec::new();
         for (node, generation, name, args) in self.engine.shown_surfaces() {
@@ -16,6 +16,12 @@ impl Session {
                 rows.extend((field.len() as u32).to_le_bytes());
                 rows.extend(field);
             }
+            rows.extend(
+                self.engine
+                    .surface_pans(node, generation)
+                    .unwrap_or(0)
+                    .to_le_bytes(),
+            );
         }
         if self.shown_surfaces == rows {
             return None;
@@ -56,8 +62,10 @@ mod tests {
     fn canvas(rows: &[u8]) -> (u32, u32, &[u8], &[u8]) {
         let word = |at: usize| u32::from_le_bytes(rows[at..at + 4].try_into().unwrap());
         let args = 12 + word(8) as usize;
-        assert_eq!(rows.len(), args + 4 + word(args) as usize);
-        (word(0), word(4), &rows[12..args], &rows[args + 4..])
+        let end = args + 4 + word(args) as usize;
+        assert_eq!(rows.len(), end + 4);
+        assert_eq!(word(end), 2);
+        (word(0), word(4), &rows[12..args], &rows[args + 4..end])
     }
 
     #[test]
@@ -72,7 +80,7 @@ mod tests {
   view:
     column:
       if shown:
-        canvas surface=meter(level=level) message=hear error=fail width=20 height=20
+        canvas surface=meter(level=level) touch-action="pan-y" message=hear error=fail width=20 height=20
       text "Meter"
 "#;
         let plan = contract::compile(source).unwrap().encode();

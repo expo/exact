@@ -13,8 +13,7 @@ On **iOS, Android, macOS and Linux**, Contract can call
 `writeText(text=value)` from `@exact/clipboard` as a statement. iOS refuses
 it with `surfaces`, `worlds` or Canvas drawers in `data/`, and macOS refuses
 it with collections. Linux refuses it in the same apps as
-[`copyText`](BUILTINS.md#copy-text), such as apps with collections or
-`app.ts`.
+[`copyText`](BUILTINS.md#copy-text), such as apps with an account collection.
 
 On iOS and macOS, an app with `surfaces` or `worlds` can link Swift providers
 when built from an Exact checkout. On iOS, a Canvas drawer in `data/` uses
@@ -27,7 +26,7 @@ a host that cannot link these providers.
   and [Android](#record-video-on-android), these apps can also record
   video with sound.
 - Standalone iOS, macOS and Android apps without collections, and Linux
-  apps without collections or `app.ts`, can read the clipboard's text with
+  apps without an account collection, can read the clipboard's text with
   [`readText`](#exactclipboard) and copy HTML with `writeHtml`. The same iOS,
   macOS and Linux apps can copy addresses with `writeUrl` and report changes
   with `clipboardKinds`. Android can also mark a copy as sensitive, and iOS
@@ -35,7 +34,8 @@ a host that cannot link these providers.
 - Standalone iOS and Android apps without collections can read the device's
   position with [`@exact/location`](#exactlocation).
 - Standalone iOS and Android apps without collections can let a person
-  choose contacts with [`@exact/contacts`](#exactcontacts).
+  choose contacts with [`@exact/contacts`](#exactcontacts) and photos or videos
+  with [`pickMedia`](#exactphotos).
 - Standalone iOS, macOS and Android apps without collections can read the
   device's details and follow its network with [`@exact/device`](#exactdevice).
 - Standalone iOS, macOS and Android apps without collections can ask for
@@ -546,8 +546,10 @@ On the other hosts, `exact check` refuses each of these calls and says what
 to use instead. On iOS and Android, an app with collections can use
 only `writeText`. Omit the options on iOS. On Android, only `localOnly` may
 be present and it has no effect. On macOS, an app with collections cannot
-use this package. On Linux, an app with collections or `app.ts` cannot use
-this package.
+use this package. On Linux, an app with an account collection cannot use this
+package. An app with a device-local collection can use every call, but then it
+can use no other package except `@exact/notifications`, and no network requests
+or remote images.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
@@ -1913,9 +1915,9 @@ apps without collections support `scheduleLocal` and `cancelLocal`, and Android
 collections and an optional `app.ts` worker. Omit `app.ibc`, `rust.module.package`,
 `host.linux.updates`, `host.linux.drawing`, kept secrets and live activity
 calls such as `startActivity`. Linux reminder windows also exclude command
-controls such as checkboxes and shortcuts, clipboard writes, `exactPage`,
-network requests, remote images and other native modules or views. Without
-collections or `app.ts`, they can use [`readText`](#exactclipboard).
+controls such as checkboxes and shortcuts, `copyText`, `writeText`, `exactPage`,
+network requests, remote images and other native modules or views. They can
+use the other [clipboard calls](#exactclipboard).
 Standalone iOS apps without
 collections or Canvas drawers in `data/` support `scheduleLocal`, `cancelLocal`,
 `notificationSettings` and registration with Apple Push Notification service (APNs).
@@ -2748,10 +2750,11 @@ A contextual palette can offer undo and redo. Leave `ignore` and
 
 ### `@exact/photos`
 
-On the web, use `pickMedia` to let the user choose photos and videos.
-The browser picker returns only the selected files. `exact check web`
-refuses `queryLibrary` even with the `photos.library` grant. The five
-native targets refuse both calls.
+Use `pickMedia` on the web or in a standalone iOS or Android app without
+collections. Add `"@exact/photos"` to `packages` in `app.json`. The app
+receives only the files a person selects. All three targets refuse
+`queryLibrary` even with the `photos.library` grant. The other native
+targets refuse both calls.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
@@ -2763,12 +2766,20 @@ or `"video"`. `pickMedia` opens the system picker and needs no grant. Call
 it from an action that a person starts. Closing the picker without choosing
 a file fails the call with `Cancelled`.
 
+On iOS and Android, the [picker example](packages/photos/tests/choose)
+displays a selected image with `image(picked.id)`. The ID names a
+temporary copy under `app:/tmp/` for this session. Copy the file before the
+session ends if the app needs to keep it. A selection can contain up to 16
+items of up to 50 MiB each. `image(...)` displays files up to 16 MiB.
+If Android has no system photo picker, a gallery can return a single
+MediaStore item. Without either, the call fails with `Unavailable`.
+
 On iOS, if the images are in Files, use
 `input type="file" accept="image/*" multiple change=picked aria-label="Choose images"`.
 The document picker passes the selected files to
 `action picked(files: Picked[])`. To respond when a person cancels the
 picker, add `cancel=stop` to the input and declare `action stop` without
-parameters. The Photos library needs a separate picker.
+parameters.
 
 ### `@exact/shader`
 

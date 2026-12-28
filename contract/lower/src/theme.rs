@@ -772,6 +772,7 @@ pub fn lint_folding(file: &File) -> Option<forma::Folding> {
     };
     design.and_then(|mut d| {
         crate::params::add_to(&mut d, &params, &crate::params::identities(file));
+        let _profiles = crate::color_profile::lint_scope(file);
         stand_in_profiles(&mut d);
         forma::check_design(d, vocab_ref()).ok()
     })
