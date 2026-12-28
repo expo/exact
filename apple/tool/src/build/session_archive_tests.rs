@@ -740,6 +740,9 @@ fn a_named_menu_links_its_anchor_but_a_side_alone_needs_no_code() {
     assert!(!crate::selection::popover_side(&row));
     assert!(crate::selection::popover_anchor(&named));
     assert!(crate::selection::popover_side(&named));
+    // The engine refuses a plan with a side that its links lack.
+    let links = exact_core_link::emit_uikit(&named, false, false, true, false).unwrap();
+    assert!(links.contains("PaintOp::popover_side"));
     let menu = contract::compile(&source.replace(r#"position-anchor="--actions""#, "")).unwrap();
     assert!(!crate::selection::popover_side(&menu));
     assert!(!crate::selection::popover_anchor(&menu));
