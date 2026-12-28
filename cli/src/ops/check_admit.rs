@@ -60,6 +60,7 @@ pub(super) fn release_inputs(
     if ctx.host == "linux" {
         return super::linux::release_manifest(root);
     }
+    // admit_ios_collection already checks providers. Android checks a collection as an ordinary plan.
     if origin || root.join("app.ts").is_file() || !exact_core_plan::has_app_sources(ctx.plan) {
         return None;
     }
@@ -70,7 +71,12 @@ pub(super) fn release_inputs(
             {
                 return None;
             }
-            exact_apple_tool::build::actor::check_module(ctx.plan, ctx.map, true).err()?
+            let message =
+                exact_apple_tool::build::actor::check_module(ctx.plan, ctx.map, true).err()?;
+            if root.join("app.ibc").is_file() {
+                return Some(Diagnostic::new(ids::CHECK_FINDING, message));
+            }
+            message
         }
         "android" if !android_queries => {
             // The APK stage gets app.ibc only from compiling app.ts.

@@ -377,6 +377,11 @@ pub(super) fn check_source(
     stdin: bool,
     overlays: Option<&mut contract::CompileSession>,
 ) -> (Outcome, Option<Diagnostic>) {
+    if request.host == Some("linux") && request.flags.get("release") == Some(&true) {
+        if let Some(error) = super::linux::platform_refusal() {
+            return (Outcome::refused(vec![error]), None);
+        }
+    }
     let path = request.cwd.join(target);
     let read_stdin = stdin && overlays.is_none();
     let mut empty = contract::CompileSession::new();

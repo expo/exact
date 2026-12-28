@@ -894,6 +894,19 @@ fn release_refusal(
         assert_eq!(built.message, finding.message);
         assert_eq!(built.range, finding.range);
         assert_eq!(built.related, finding.related);
+        if host == "macos" {
+            let planned = refused(crate::run(
+                &[
+                    "build".into(),
+                    host.into(),
+                    "--plan".into(),
+                    "--release".into(),
+                ],
+                app.path(),
+            ));
+            assert_eq!(planned.message, finding.message);
+            assert_eq!(planned.range, finding.range);
+        }
     }
     let sites = finding
         .range
@@ -916,31 +929,132 @@ fn release_refuses_unanswered_mobile_calls() {
     }
 }
 
-#[test]
-fn release_refuses_a_development_socket() {
-    let source = r#"source updates() -> string:
+const SOCKET_APP: &str = r#"type Page = { platform: string }
+source updates() -> string:
   url "ws://127.0.0.1/updates"
 component App:
-  resource value = updates() as shape string else empty()
+  resource page = exactPage() as shape Page
+  resource value = updates() when page.platform == "ios" as shape string else empty()
   state count = 0
   action record:
     count = count + 1
   view:
-    text `${count} ${value}`
+    column:
+      if page.platform == "ios":
+        text `${count} ${value}`
+      else:
+        Label(show=true)
+component Label(show: bool):
+  view:
+    column:
+      if show:
+        text "Mac"
+      else:
+        text "Other"
 "#;
-    let manifest = r#"{"app":{"id":"dev.exact.live","name":"Live"},"grants":["net.websocket ws://127.0.0.1"],"event_streams":{"value":{"on_event":"record"}}}"#;
+const SOCKET_MANIFEST: &str = r#"{"app":{"id":"dev.exact.live","name":"Live"},"grants":["net.websocket ws://127.0.0.1"],"event_streams":{"value":{"on_event":"record"}}}"#;
+
+#[test]
+fn release_refuses_a_development_socket() {
     for host in ["ios", "macos"] {
-        release_refusal(host, source, Some(manifest), &["needs wss://"], &[4]);
+        release_refusal(
+            host,
+            SOCKET_APP,
+            Some(SOCKET_MANIFEST),
+            &["needs wss://"],
+            &[6],
+        );
     }
 }
 
 #[test]
 fn release_refuses_a_debian_package_without_a_manifest() {
+    let supported = cfg!(all(target_os = "linux", target_arch = "x86_64"));
+    let reason = if supported {
+        "set a unique app id"
+    } else {
+        "Linux x86-64"
+    };
     release_refusal(
         "linux",
         "component App:\n  view:\n    text \"Hello\"\n",
         None,
-        &["set a unique app id"],
+        &[reason],
         &[],
     );
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(app.path().join("app.contract"), "component App:\n  bad").unwrap();
+    for verb in ["check", "build"] {
+        let out = crate::run(
+            &[verb.into(), "linux".into(), "--release".into()],
+            app.path(),
+        );
+        assert_ne!(out.exit_code, 0);
+        let message = &out.findings[0].message;
+        assert!(!message.contains("set a unique app id"), "{message}");
+        assert_eq!(message.contains("Linux x86-64"), !supported, "{message}");
+    }
+}
+
+#[test]
+fn release_compiles_the_production_branch_of_app_ts() {
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        "component App:\n  resource title = readTitle() as shape string\n  view:\n    text title\n",
+    )
+    .unwrap();
+    std::fs::write(
+        app.path().join("app.ts"),
+        r#"declare const process: { env: { NODE_ENV: string } };
+export function readTitle(): string {
+  return process.env.NODE_ENV === "development" ? "Preview" : eval("title");
+}"#,
+    )
+    .unwrap();
+    for host in ["ios", "android"] {
+        let mut args = vec!["check".into(), host.into()];
+        let plain = crate::run(&args, app.path());
+        assert_eq!(plain.exit_code, 0, "{host}: {:?}", plain.findings);
+        args.push("--release".into());
+        let release = crate::run(&args, app.path());
+        assert_ne!(release.exit_code, 0, "{host}: {:?}", release.findings);
+        assert!(
+            release
+                .findings
+                .iter()
+                .any(|f| f.message.contains("refused `eval`")),
+            "{host}: {:?}",
+            release.findings
+        );
+    }
+
+    if cfg!(target_os = "macos") {
+        let source = SOCKET_APP
+            .replace(
+                "  state count",
+                "  resource title = readTitle() as shape string\n  state count",
+            )
+            .replace("${count}", "${title} ${count}");
+        std::fs::write(app.path().join("app.contract"), source).unwrap();
+        std::fs::write(app.path().join("app.json"), SOCKET_MANIFEST).unwrap();
+        // Both builds must check app.ts in release mode before they reach the socket.
+        for command in [
+            "check macos --release",
+            "build macos --plan --release",
+            "build macos --release",
+        ] {
+            let args: Vec<_> = command.split_whitespace().map(str::to_owned).collect();
+            let out = crate::run(&args, app.path());
+            assert_eq!(out.exit_code, 1, "{command}: {:?}", out.findings);
+            assert!(
+                out.findings[0].message.contains("refused `eval`"),
+                "{command}: {:?}",
+                out.findings
+            );
+        }
+    }
 }

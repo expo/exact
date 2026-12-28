@@ -1443,7 +1443,7 @@ Arguments:
   --host-pack <string>  optional. Host pack that has to hold the app.
   --stdin-as <string>  optional. Virtual path for relative imports.
 Flags:
-  --release             Check dataActor release eligibility.
+  --release             Check release requirements for data providers, streams and packaging. Compile app.ts in release mode.
   --unsigned            Check an unsigned device build.
   --stdin               Read Contract from stdin.
   --overlays-stdin      Read web editor buffers as JSON from stdin.

@@ -360,8 +360,15 @@ fn compile_presentation(
     let resources = crate::resources::plan(app_dir, release).map_err(BuildError::Admission)?;
     let (plan, map, envelope, account) = compile_mapped_app(preview, app_dir, inputs)?;
     if let Some((full, sites)) = map.unpruned() {
-        crate::admit::check_macos_plan(full, app_dir, Some(sites), false, true)
-            .map_err(|errors| presentation(full.clone(), sites.clone(), errors))?;
+        crate::admit::check_build_plan(
+            full,
+            app_dir,
+            sites,
+            envelope.is_some(),
+            account.is_some(),
+            release,
+        )
+        .map_err(|errors| presentation(full.clone(), sites.clone(), errors))?;
     }
     let (refusals, _) = crate::admit::plan_refusals(
         &plan,
