@@ -1,5 +1,8 @@
 package exact.modules.exact_bluetooth
 
+import android.bluetooth.BluetoothGattCharacteristic.PROPERTY_INDICATE
+import android.bluetooth.BluetoothGattCharacteristic.PROPERTY_NOTIFY
+import android.bluetooth.BluetoothGattCharacteristic.PROPERTY_READ
 import exact.android.ExactCallFailure
 import java.util.UUID
 import kotlin.coroutines.*
@@ -41,6 +44,9 @@ private class Answer<T>(body: suspend () -> T) : Continuation<T> {
 }
 
 fun main() {
+    check(notificationMode(PROPERTY_READ) == null)
+    check(notificationMode(PROPERTY_INDICATE) == PROPERTY_INDICATE)
+    check(notificationMode(PROPERTY_NOTIFY or PROPERTY_INDICATE) == PROPERTY_NOTIFY)
     val sensor = Sensor()
     val timers = mutableListOf<() -> Unit>()
     val central = Central(sensor) { callback -> timers.add(callback) }
@@ -50,6 +56,11 @@ fun main() {
     check(Answer { states.next() }.result!!.getOrThrow().status == "on")
     val empty = central.scan(emptyList())
     Answer { empty.next() }.failed("InvalidServices")
+    val blocked = central.scan(listOf("180D"))
+    sensor.events.scanFailed("LocationDisabled")
+    Answer { blocked.next() }.result!!.getOrThrow()
+    Answer { blocked.next() }.failed("LocationDisabled")
+    check(sensor.scans.last().isEmpty())
     val scan = central.scan(listOf("180D"))
     check(sensor.scans.last() == setOf(key.service))
     sensor.events.found("strap", "Band", -51, setOf(key.service))
@@ -85,6 +96,19 @@ fun main() {
     check(Answer { states.next() }.result!!.getOrThrow().status == "unauthorized")
     sensor.events.state("on")
     fun write(value: String) = Answer { central.write(id, "180D", "2A39", value) }
+    val concurrent = read()
+    val link = sensor.connections.last()
+    link.done()
+    val history = Answer { central.write(id, "FF00", "FF01", "01") }
+    check(sensor.connections.last() === link && sensor.sent.last().key == Attribute("FF00", "FF01"))
+    link.packet(key, byteArrayOf(0, 72))
+    check(Answer { concurrent.next() }.result!!.getOrThrow().value == "0048")
+    check(history.result == null)
+    link.done()
+    check(history.result!!.getOrThrow())
+    concurrent.close()
+    check(sensor.sent.last() == Command.Notify(key, false))
+    link.done()
     val one = write("01")
     val two = write("02")
     check(one.result == null && two.result == null)
@@ -130,6 +154,9 @@ fun main() {
     sensor.status = "unsupported"
     check(!request(true) && asked == 0)
     sensor.status = "unauthorized"
+    val interrupted = Answer { central.request { throw SecurityException("Permission request interrupted") } }
+    check(!interrupted.result!!.getOrThrow())
+    check(Answer { states.next() }.result!!.getOrThrow().status == "unauthorized")
     check(!request(false) && request(true) && asked == 2)
     check(request(true) && asked == 2)
     central.close()

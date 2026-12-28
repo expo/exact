@@ -773,8 +773,11 @@ without collections.
 Put the following in `app.json`. Use this package only if your app never derives
 location from scans. On Android 12 and later the scan permission declares
 [`neverForLocation`](https://developer.android.com/develop/connectivity/bluetooth/bt-permissions#assert-never-for-location),
-which can filter out some beacons. Android 10 and 11 require location access
-for discovery.
+which can filter out some beacons. If `host.android.minSdkVersion` is 31 or
+higher, omit the `ACCESS_FINE_LOCATION` entry below. Android 10 and 11 need
+both location permission and the system Location switch for discovery.
+If `scan` fails with `LocationDisabled`, turn on Location in Settings and
+scan again.
 
 ```json
 {

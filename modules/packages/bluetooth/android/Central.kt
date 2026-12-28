@@ -11,6 +11,7 @@ private fun failure(code: String) = ExactCallFailure(code, when (code) {
     "InvalidServices" -> "Supply one or more Bluetooth service UUIDs."
     "InvalidUUID" -> "Use a short or full Bluetooth UUID."
     "InvalidValue" -> "Supply an even number of hexadecimal digits."
+    "LocationDisabled" -> "Turn on Location in Android settings and scan again."
     "PermissionDenied" -> "Allow Bluetooth access before scanning."
     "OverflowError" -> "Readings were lost. Request the batch again."
     else -> "Check the peripheral and reconnect."
@@ -118,8 +119,13 @@ internal class Central(
     suspend fun request(ask: suspend () -> Unit): Boolean {
         radio.refresh()
         if (status == "unauthorized") {
-            ask()
-            radio.refresh()
+            try {
+                ask()
+            } catch (_: SecurityException) {
+                return false
+            } finally {
+                radio.refresh()
+            }
         }
         return status != "unsupported" && status != "unauthorized"
     }

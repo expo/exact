@@ -16,6 +16,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.location.LocationManager
 import android.os.*
 import exact.android.ExactModuleContext
 import java.util.UUID
@@ -36,7 +37,7 @@ private suspend fun mainThread() {
 private suspend fun ExactModuleContext.central(): Central {
     mainThread()
     return service(Central::class.java) {
-        val radio = AndroidRadio(androidContext as Activity)
+        val radio = AndroidRadio(androidContext as Activity, stopped)
         Central(radio) { radio.main.postDelayed(it, 10_000) }
     }
 }
@@ -73,18 +74,19 @@ internal suspend fun write(
     context: ExactModuleContext, device: String, service: String, characteristic: String, value: String,
 ) = context.central().write(device, service, characteristic, value)
 
-private class AndroidRadio(private val owner: Activity) : BroadcastReceiver(), Radio, Application.ActivityLifecycleCallbacks {
+private class AndroidRadio(private val owner: Activity, stopped: Boolean) : BroadcastReceiver(), Radio, Application.ActivityLifecycleCallbacks {
     val main = Handler(Looper.getMainLooper())
     private val adapter = owner.getSystemService(BluetoothManager::class.java)?.adapter
     private var scanner: BluetoothLeScanner? = null
     private var callback: ScanCallback? = null
     private lateinit var events: RadioEvents
-    private var hidden = false
+    private var hidden = stopped
 
     override fun start(events: RadioEvents) {
         this.events = events
         owner.registerActivityLifecycleCallbacks(this)
         val filter = IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED)
+        if (Build.VERSION.SDK_INT < 31) filter.addAction(LocationManager.MODE_CHANGED_ACTION)
         if (Build.VERSION.SDK_INT >= 33) owner.registerReceiver(this, filter, Context.RECEIVER_EXPORTED)
         else owner.registerReceiver(this, filter)
         refresh()
@@ -99,7 +101,13 @@ private class AndroidRadio(private val owner: Activity) : BroadcastReceiver(), R
         })
     }
 
-    override fun onReceive(context: Context, intent: Intent) = refresh()
+    private fun locationDisabled() = Build.VERSION.SDK_INT < 31 &&
+        owner.getSystemService(LocationManager::class.java)?.isLocationEnabled != true
+
+    override fun onReceive(context: Context, intent: Intent) {
+        refresh()
+        if (callback != null && locationDisabled()) events.scanFailed("LocationDisabled")
+    }
     override fun onActivityStarted(activity: Activity) {
         hidden = false
         refresh()
@@ -118,6 +126,7 @@ private class AndroidRadio(private val owner: Activity) : BroadcastReceiver(), R
         callback?.let { runCatching { scanner?.stopScan(it) } }
         callback = null
         if (services.isEmpty()) return
+        if (locationDisabled()) return events.scanFailed("LocationDisabled")
         val discovery = object : ScanCallback() {
             override fun onScanResult(type: Int, result: ScanResultAndroid) {
                 if (callback !== this) return
@@ -151,6 +160,12 @@ private class AndroidRadio(private val owner: Activity) : BroadcastReceiver(), R
         owner.unregisterReceiver(this)
         main.removeCallbacksAndMessages(null)
     }
+}
+
+internal fun notificationMode(properties: Int): Int? = when {
+    properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY != 0 -> BluetoothGattCharacteristic.PROPERTY_NOTIFY
+    properties and BluetoothGattCharacteristic.PROPERTY_INDICATE != 0 -> BluetoothGattCharacteristic.PROPERTY_INDICATE
+    else -> null
 }
 
 // Android serializes these callbacks on the handler passed to connectGatt.
@@ -198,12 +213,13 @@ private class Gatt(
         attempt {
             when (command) {
                 is Command.Notify -> {
+                    val mode = notificationMode(characteristic.properties) ?: return@attempt false
                     val ccc = characteristic.getDescriptor(UUID.fromString("00002902-0000-1000-8000-00805f9b34fb"))
                         ?: return@attempt false
                     if (!client.setCharacteristicNotification(characteristic, command.enable)) return@attempt false
                     val bytes = when {
                         !command.enable -> BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE
-                        characteristic.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY != 0 ->
+                        mode == BluetoothGattCharacteristic.PROPERTY_NOTIFY ->
                             BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
                         else -> BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
                     }

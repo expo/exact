@@ -30,9 +30,7 @@ final class ExactBluetoothModule: ExactModule {
     async throws -> Bool
   {
     let radio = self.radio
-    return await withCheckedContinuation { reply in
-      central.queue.async { radio.request(reply) }
-    }
+    return await radio.requests.request { radio.requestAccess() }
   }
 
   func state(context: CallContext) -> Feed<BluetoothState> { central.state() }
@@ -68,25 +66,19 @@ final class ExactBluetoothModule: ExactModule {
   }
 }
 
-private func cb(_ id: UUID) -> CBUUID {
-  let text = id.uuidString
-  if text.hasSuffix("-0000-1000-8000-00805F9B34FB") {
-    let short = text.prefix(8)
-    return CBUUID(string: String(short.hasPrefix("0000") ? short.suffix(4) : short))
-  }
-  return CBUUID(nsuuid: id)
-}
-
 // Create the first manager only after a press or a previous grant. Reading state
 // alone must not put up the system prompt.
 private final class CoreRadio: NSObject, Radio, CBCentralManagerDelegate, @unchecked Sendable {
   let queue: DispatchQueue
   private var manager: CBCentralManager?
   private var report: ((RadioEvent) -> Void)?
-  private var waiting = [CheckedContinuation<Bool, Never>]()
+  let requests: PermissionRequests
   private var hidden = false
 
-  init(_ queue: DispatchQueue) { self.queue = queue }
+  init(_ queue: DispatchQueue) {
+    self.queue = queue
+    requests = PermissionRequests(queue)
+  }
 
   func start(_ report: @escaping (RadioEvent) -> Void) {
     self.report = report
@@ -103,46 +95,34 @@ private final class CoreRadio: NSObject, Radio, CBCentralManagerDelegate, @unche
   func visibility(_ hidden: Bool) {
     self.hidden = hidden
     guard report != nil else { return }
-    if CBManager.authorization != .allowedAlways {
-      report?(.state("unauthorized"))
-    } else {
+    if CBManager.authorization == .allowedAlways {
       activate()
-      if let manager { centralManagerDidUpdateState(manager) }
+    } else if manager?.state != .unsupported {
+      report?(.state("unauthorized"))
+      return
     }
+    if let manager { update(manager.state) }
   }
 
-  func request(_ reply: CheckedContinuation<Bool, Never>) {
-    guard report != nil, !hidden, manager?.state != .unsupported else {
-      return reply.resume(returning: false)
-    }
+  func requestAccess() -> Bool? {
+    guard report != nil, !hidden, manager?.state != .unsupported else { return false }
     if CBManager.authorization == .notDetermined {
-      waiting.append(reply)
       activate()
-    } else {
-      visibility(false)
-      reply.resume(returning: CBManager.authorization == .allowedAlways)
+      return nil
     }
+    visibility(false)
+    return CBManager.authorization == .allowedAlways
   }
 
   func centralManagerDidUpdateState(_ central: CBCentralManager) {
-    guard central.state != .unsupported else {
-      report?(.state("unsupported"))
-      for reply in waiting { reply.resume(returning: false) }
-      waiting.removeAll()
-      return
-    }
-    guard CBManager.authorization != .notDetermined else { return }
-    let allowed = CBManager.authorization == .allowedAlways
-    for reply in waiting { reply.resume(returning: allowed) }
-    waiting.removeAll()
-    let status =
-      switch central.state {
-      case .unauthorized: "unauthorized"
-      case .unsupported: "unsupported"
-      case .poweredOn: hidden ? "off" : "on"
-      default: "off"
-      }
-    report?(.state(allowed ? status : "unauthorized"))
+    update(central.state)
+  }
+
+  private func update(_ state: CBManagerState) {
+    let authorization = CBManager.authorization
+    guard let status = radioStatus(state, authorization, hidden) else { return }
+    requests.finish(authorization == .allowedAlways && state != .unsupported)
+    report?(.state(status))
   }
 
   func scan(_ services: Set<UUID>) {
@@ -176,8 +156,7 @@ private final class CoreRadio: NSObject, Radio, CBCentralManagerDelegate, @unche
     scan([])
     manager?.delegate = nil
     manager = nil
-    for reply in waiting { reply.resume(returning: false) }
-    waiting.removeAll()
+    requests.finish(false)
   }
 }
 
@@ -189,6 +168,7 @@ private final class Gatt: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
   private var device: CBPeripheral?
   private var pending: Command?
   private var connected = false
+  private var discovery = Discovery()
 
   init(_ id: UUID, _ queue: DispatchQueue, _ report: @escaping (LinkEvent) -> Void) {
     self.id = id
@@ -245,11 +225,10 @@ private final class Gatt: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
 
   private func run() {
     guard connected, let device, let key else { return }
-    guard let service = device.services?.first(where: { $0.uuid == cb(key.service) }) else {
+    guard let service = discovery.services[key.service] else {
       return device.discoverServices([cb(key.service)])
     }
-    guard let value = service.characteristics?.first(where: { $0.uuid == cb(key.characteristic) })
-    else {
+    guard let value = discovery.characteristics[key] else {
       return device.discoverCharacteristics([cb(key.characteristic)], for: service)
     }
     switch pending {
@@ -268,18 +247,20 @@ private final class Gatt: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
   }
 
   func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
-    guard error == nil, let key,
-      peripheral.services?.contains(where: { $0.uuid == cb(key.service) }) == true
-    else { return report(.failed("NotFound")) }
+    guard let key else { return }
+    if let code = discovery.service(key, peripheral.services, error) {
+      return report(.failed(code))
+    }
     run()
   }
 
   func peripheral(
     _ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?
   ) {
-    guard error == nil, let key,
-      service.characteristics?.contains(where: { $0.uuid == cb(key.characteristic) }) == true
-    else { return report(.failed("NotFound")) }
+    guard let key, discovery.services[key.service] === service else { return }
+    if let code = discovery.characteristic(key, service.characteristics, error) {
+      return report(.failed(code))
+    }
     run()
   }
 

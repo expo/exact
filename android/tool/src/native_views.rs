@@ -357,6 +357,9 @@ fn granted(plan: &exact_plan::Plan, id: &str, root: &Path) -> Result<(ModuleSche
     let mut permissions: Vec<String> = Vec::new();
     for entry in contributions {
         if let BundleContribution::AndroidPermission { name } = entry {
+            if !contract::Manifest::requires_android_permission(&config, &schema.package_id, name) {
+                continue;
+            }
             // The location provider asks only for the first of its two.
             if permissions.is_empty()
                 || matches!(

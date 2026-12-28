@@ -1014,7 +1014,9 @@ impl ModuleRequirements {
             }
             if android {
                 for permission in &row.android_permissions {
-                    if nonempty(&manifest["permissions"][permission]).is_none() {
+                    if Manifest::requires_android_permission(manifest, name, permission)
+                        && nonempty(&manifest["permissions"][permission]).is_none()
+                    {
                         issues.named(
                             "manifest-android-permission-missing",
                             format!("/permissions/{}", segment(permission)),

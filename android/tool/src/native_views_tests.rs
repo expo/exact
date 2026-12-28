@@ -1514,3 +1514,43 @@ fn bluetooth_only_requests_location_on_old_android() {
         }
     }
 }
+
+#[test]
+fn bluetooth_location_explanation_follows_the_minimum_sdk() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = &dir.path().join("app");
+    std::fs::create_dir(app).unwrap();
+    let strap = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/packages/bluetooth/tests/strap");
+    let mut config: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(strap.join("app.json")).unwrap()).unwrap();
+    let location = "android.permission.ACCESS_FINE_LOCATION";
+    config["permissions"]
+        .as_object_mut()
+        .unwrap()
+        .remove(location);
+    std::fs::copy(strap.join("app.contract"), app.join("app.contract")).unwrap();
+    let plan = android_plan(&strap);
+    for minimum in [30, 31] {
+        config["host"]["android"]["minSdkVersion"] = minimum.into();
+        std::fs::write(app.join("app.json"), config.to_string()).unwrap();
+        let preflight = contract::preflight(app, Some("android"));
+        let check = crate::check_manifests(&plan, app, minimum);
+        let out = dir.path().join("staged");
+        let stage = stage_android_native_views(&plan, app, &out);
+        if minimum == 30 {
+            assert!(preflight.unwrap_err()[0].remedy.contains(location));
+            assert!(check.unwrap_err().contains(location));
+            assert!(stage.unwrap_err().contains(location));
+        } else {
+            preflight.unwrap();
+            check.unwrap();
+            stage.unwrap();
+            for file in ["AndroidManifest.xml", "calls.kt"] {
+                let text = std::fs::read_to_string(out.join(file)).unwrap();
+                assert!(text.contains("android.permission.BLUETOOTH_SCAN"));
+                assert!(!text.contains(location));
+            }
+        }
+    }
+}

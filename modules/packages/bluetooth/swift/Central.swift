@@ -1,3 +1,4 @@
+import CoreBluetooth
 import ExactModules
 import Foundation
 
@@ -30,6 +31,88 @@ struct Attribute: Hashable {
   init(_ service: String, _ characteristic: String) throws {
     self.service = try uuid(service)
     self.characteristic = try uuid(characteristic)
+  }
+}
+
+func cb(_ id: UUID) -> CBUUID {
+  let text = id.uuidString
+  if text.hasSuffix("-0000-1000-8000-00805F9B34FB") {
+    let short = text.prefix(8)
+    return CBUUID(string: String(short.hasPrefix("0000") ? short.suffix(4) : short))
+  }
+  return CBUUID(nsuuid: id)
+}
+
+// A targeted discovery can replace the peripheral's list. Retain the objects
+// that belong to this connection until its last reader or write leaves.
+struct Discovery {
+  private(set) var services = [UUID: CBService]()
+  private(set) var characteristics = [Attribute: CBCharacteristic]()
+
+  mutating func service(_ key: Attribute, _ values: [CBService]?, _ error: Error?) -> String? {
+    guard error == nil else { return "GattError" }
+    guard let service = values?.first(where: { $0.uuid == cb(key.service) }) else {
+      return "NotFound"
+    }
+    services[key.service] = service
+    return nil
+  }
+
+  mutating func characteristic(_ key: Attribute, _ values: [CBCharacteristic]?, _ error: Error?)
+    -> String?
+  {
+    guard error == nil else { return "GattError" }
+    guard let value = values?.first(where: { $0.uuid == cb(key.characteristic) }) else {
+      return "NotFound"
+    }
+    characteristics[key] = value
+    return nil
+  }
+}
+
+func radioStatus(_ state: CBManagerState, _ authorization: CBManagerAuthorization, _ hidden: Bool)
+  -> String?
+{
+  if state == .unsupported { return "unsupported" }
+  guard state != .unknown, authorization != .notDetermined else { return nil }
+  guard authorization == .allowedAlways else { return "unauthorized" }
+  switch state {
+  case .unauthorized: return "unauthorized"
+  case .poweredOn: return hidden ? "off" : "on"
+  default: return "off"
+  }
+}
+
+// Each caller can retire independently while the system prompt stays open.
+final class PermissionRequests: @unchecked Sendable {
+  private let queue: DispatchQueue
+  private var waiting = [UUID: AsyncStream<Bool>.Continuation]()
+
+  init(_ queue: DispatchQueue) { self.queue = queue }
+
+  func request(_ begin: @escaping @Sendable () -> Bool?) async -> Bool {
+    guard !Task.isCancelled else { return false }
+    let id = UUID()
+    let (stream, reply) = AsyncStream<Bool>.makeStream()
+    queue.async { [self] in
+      if let answer = begin() {
+        reply.yield(answer)
+        reply.finish()
+      } else {
+        waiting[id] = reply
+      }
+    }
+    defer { queue.async { [self] in waiting[id] = nil } }
+    for await answer in stream { return answer }
+    return false
+  }
+
+  func finish(_ allowed: Bool) {
+    for reply in waiting.values {
+      reply.yield(allowed)
+      reply.finish()
+    }
+    waiting.removeAll()
   }
 }
 

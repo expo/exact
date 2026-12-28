@@ -1,3 +1,4 @@
+import CoreBluetooth
 import ExactModules
 import Foundation
 
@@ -26,6 +27,12 @@ private final class Sensor: Radio {
 
 @main struct SensorTest {
   static func main() async throws {
+    precondition(radioStatus(.unknown, .allowedAlways, false) == nil)
+    precondition(radioStatus(.poweredOn, .allowedAlways, false) == "on")
+    precondition(radioStatus(.poweredOn, .allowedAlways, true) == "off")
+    precondition(radioStatus(.unsupported, .notDetermined, false) == "unsupported")
+    await cancelRequest()
+    try discover()
     let sensor = Sensor()
     let central = Central(radio: sensor)
     let strap = UUID()
@@ -91,6 +98,30 @@ private final class Sensor: Radio {
     let denied = try await states.next()
     precondition(denied?.status == "unauthorized")
     queue.sync { sensor.report?(.state("on")) }
+    let concurrent = central.notifications(id, "180D", "2A37")
+    let history = Replies()
+    let control = try Attribute("FF00", "FF01")
+    queue.sync {
+      let count = sensor.callbacks.count
+      let event = sensor.callbacks.last!
+      event(.done)
+      central.enqueue(id, "FF00", "FF01", "01", history.append)
+      precondition(
+        sensor.callbacks.count == count && sensor.commands.last == .write(control, Data([1])))
+      event(.packet(key, Data([0, 72])))
+      precondition(history.codes.isEmpty)
+      event(.done)
+      precondition(history.codes == ["ok"])
+    }
+    var packets = concurrent.makeAsyncIterator()
+    let packet = try await packets.next()
+    precondition(packet?.value == "0048")
+    await retire(concurrent)
+    queue.sync {
+      precondition(sensor.commands.last == .notify(key, false))
+      sensor.callbacks.last?(.done)
+    }
+
     let replies = Replies()
     queue.sync {
       for byte in ["01", "02"] {
@@ -159,6 +190,61 @@ private final class Sensor: Radio {
     }
     precondition(code == "Timeout")
     slow.close()
+  }
+
+  static func cancelRequest() async {
+    let queue = DispatchQueue(label: "strap")
+    let requests = PermissionRequests(queue)
+    let (started, ready) = AsyncStream<Void>.makeStream()
+    let request = Task {
+      await requests.request {
+        ready.yield()
+        return nil
+      }
+    }
+    var prompts = started.makeAsyncIterator()
+    await prompts.next()
+    request.cancel()
+    let granted = await request.value
+    precondition(!granted)
+    let next = Task {
+      await requests.request {
+        ready.yield()
+        return nil
+      }
+    }
+    await prompts.next()
+    queue.sync { requests.finish(true) }
+    let allowed = await next.value
+    precondition(allowed)
+  }
+
+  static func discover() throws {
+    var discovery = Discovery()
+    let measurement = try Attribute("180D", "2A37")
+    let control = try Attribute("FF00", "FF01")
+    let reset = try Attribute("180D", "2A39")
+    let strap = CBMutableService(type: cb(measurement.service), primary: true)
+    let vendor = CBMutableService(type: cb(control.service), primary: true)
+    let sample = CBMutableCharacteristic(
+      type: cb(measurement.characteristic), properties: .notify, value: nil, permissions: [])
+    let write = CBMutableCharacteristic(
+      type: cb(control.characteristic), properties: .write, value: nil, permissions: [])
+    let other = CBMutableCharacteristic(
+      type: cb(reset.characteristic), properties: .write, value: nil, permissions: [])
+    precondition(discovery.service(measurement, [strap], nil) == nil)
+    precondition(discovery.characteristic(measurement, [sample], nil) == nil)
+    precondition(discovery.service(control, [vendor], nil) == nil)
+    precondition(discovery.characteristic(control, [write], nil) == nil)
+    precondition(discovery.characteristic(reset, [other], nil) == nil)
+    precondition(discovery.services[measurement.service] === strap)
+    precondition(discovery.characteristics[measurement] === sample)
+    precondition(discovery.characteristics[control] === write)
+    let error = CBError(.connectionTimeout)
+    precondition(discovery.service(control, nil, error) == "GattError")
+    precondition(discovery.characteristic(control, nil, error) == "GattError")
+    precondition(discovery.service(control, [strap], nil) == "NotFound")
+    precondition(discovery.characteristic(measurement, [other], nil) == "NotFound")
   }
 
   static func retire<T: Sendable>(_ stream: Feed<T>) async {
