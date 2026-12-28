@@ -2,9 +2,11 @@ package exact.android
 
 import android.app.Activity
 import android.graphics.Color
+import android.view.View.MeasureSpec
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -66,5 +68,47 @@ class LineFontsTest {
             assertTrue("limit $limit", shape(48f, 600f, limit, wraps = true).first > shape(16f, 600f, limit, wraps = true).first)
         }
         assertEquals(shape(48f, 600f, 1, wraps = false), shape(48f, 80f, 1, wraps = false))
+    }
+
+    @Test
+    fun aTallerGlyphMakesItsLineHigherInAContentSizedEditor() {
+        val scene = SceneState()
+        val node = SceneNode(1).apply {
+            kind = KIND_FIELD
+            flags = FLAG_EDITABLE or FLAG_FIELD_MULTILINE
+            fontSize = 32f
+            width = 300f
+            fieldHints = FieldHints(CONTENT_SIZING_BIT, 0)
+        }
+        scene.nodes[1] = node
+        scene.roots = intArrayOf(1)
+        scene.editableIds.add(1)
+        val page = FieldScrollLayout(activity)
+        val fields = ExactFieldHost(
+            activity, activity.packageName, page, scene, null,
+            onDispatchText = { _, _, _, _, _, _ -> }, onDispatchEnd = { _, _, _, _, _, _ -> },
+            onDispatchFocus = { _, _, _, _ -> },
+        )
+        fun height(text: String, line: Float): Int {
+            measurer.measure(text, 32f, 400, 0, false, line, 0f, false, 300f, 0, out)
+            node.text = text
+            node.lineHeight = line
+            node.height = out[1]
+            scene.revision++
+            fields.sync(darkMode = false)
+            val size = MeasureSpec.makeMeasureSpec(400, MeasureSpec.EXACTLY)
+            page.measure(size, size)
+            page.layout(0, 0, 400, 400)
+            val edit = fields.bindings.getValue(1).view
+            assertFalse("$text scrolls", edit.canScrollVertically(1))
+            // Android adds no spacing of an authored height after the last line.
+            if (line == 0f) assertEquals(text, out[1], edit.layout.height.toFloat(), 1f)
+            return edit.layout.height
+        }
+        val tall = "\u1019\u103C\u102D"
+        val plain = height("H\nH", 0f)
+        assertTrue(height("H$tall\nH", 0f) > plain)
+        assertEquals(plain, height("H\nH", 0f))
+        assertEquals(height("H\nH", 60f), height("H$tall\nH", 60f))
     }
 }

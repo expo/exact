@@ -21,9 +21,11 @@ Paragraphs of several runs are measured and drawn without the library. Each
 line must have the height and the baseline that CSS gives its fonts, also when
 the paragraph’s own font has another size, when a clamp hides the largest word
 and when `text-box-trim` ends the box at the last baseline. Editors are laid
-out by the app’s field host. Their lines must stand where a label’s do, also
-with a glyph of a taller font, and must fill the box without scrolling. Their
-caret must keep the height that Android gives it.
+out by the app’s field host. Their lines must stand where a label’s do and must
+fill the box without scrolling. Their caret must keep the height that Android
+gives it. A glyph of a taller font, also a typed one, must make its line in a
+content-sized editor as high as in a label, but not with an authored
+`line-height`.
 
 A large word that wraps behind the ellipsis of a clamped text must not change
 its height or its baseline until the box is wide enough to show the word. A

@@ -1174,7 +1174,7 @@ internal class ExactFieldHost(
         } else null
         binding.suppressWatch = true
         try {
-            if (selection == null || !edit.replaceText(value, selection)) edit.setText(value)
+            if (selection == null || !edit.replaceText(value, selection)) edit.keepTallLines { edit.setText(value) }
             if (selection != null) edit.setSelection(selection.first, selection.second)
         } finally {
             binding.suppressWatch = false

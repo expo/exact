@@ -10,6 +10,8 @@ import android.text.Spannable
 import android.text.Spanned
 import android.text.TextPaint
 import android.text.style.LineHeightSpan
+import android.text.style.UpdateLayout
+import android.widget.EditText
 import android.widget.TextView
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
@@ -97,14 +99,53 @@ internal inline fun placeLines(text: Spannable, paint: TextPaint, density: Float
 internal val TextView.linePitchPx: Int get() = lineHeight - paint.fontMetricsInt.leading
 
 /**
+ * Makes an editor's line higher for a glyph of a taller font. The other lines keep the platform's
+ * own height, and with it the caret. [box] is the line of the editor's font, [above] the px that
+ * the editor has over its first line, and [room] the px between the box and the platform's line.
+ */
+internal class TallLines(
+    val paint: TextPaint, val box: LineBox, val density: Float, val above: Int, val room: Int,
+) : LineHeightSpan, UpdateLayout {
+    override fun chooseHeight(
+        text: CharSequence, start: Int, end: Int, spanstartv: Int, lineHeight: Int, fm: Paint.FontMetricsInt,
+    ) {
+        val glyphs = paint.tallGlyphs(text, start, end) ?: return
+        fun px(own: Int, glyph: Int) = (maxOf(own, (glyph / density).roundToInt()) * density).roundToInt()
+        fm.ascent = above - px(box.above, -glyphs.ascent)
+        fm.descent = px(box.below, glyphs.descent) - (room - above)
+        fm.top = fm.ascent
+        fm.bottom = fm.descent
+    }
+}
+
+internal inline fun EditText.keepTallLines(change: () -> Unit) {
+    val lines = text?.getSpans(0, length(), TallLines::class.java)?.firstOrNull()
+    change()
+    if (lines != null) syncTallLines(lines)
+}
+
+internal fun TextView.syncTallLines(next: TallLines?) {
+    val text = text as? Spannable ?: return
+    val old = text.getSpans(0, text.length, TallLines::class.java).firstOrNull()
+    if (next != null && old != null && old.paint === next.paint && old.density == next.density &&
+        old.above == next.above && old.room == next.room && old.box.above == next.box.above &&
+        old.box.below == next.box.below && text.getSpanStart(old) == 0 && text.getSpanEnd(old) == text.length
+    ) return
+    if (old != null) text.removeSpan(old)
+    if (next != null) text.setSpan(next, 0, text.length, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
+}
+
+/**
  * Gives the lines of a multiline editor the normal height of its font, and returns the px to add
- * above them. Room between the lines leaves the caret and the selection the editor's own. A glyph
- * from another font leaves its line as high as the others.
+ * above them. Room between the lines leaves the caret and the selection the editor's own.
  */
 internal fun syncFontLines(node: SceneNode, edit: TextView, density: Float, room: Int): Int {
     val grows = node.growsWithContent
     val line = lineOf(node.lineHeight)
-    if (if (grows) line > 0f else !node.isFieldMultiline) return 0
+    if (if (grows) line > 0f else !node.isFieldMultiline) {
+        edit.syncTallLines(null)
+        return 0
+    }
     val paint = edit.paint
     val natural = paint.fontMetricsInt
     val box = if (line == 0f && paint.hasLineGap) paint.lineBox(density) else null
@@ -112,7 +153,9 @@ internal fun syncFontLines(node: SceneNode, edit: TextView, density: Float, room
     val add = (pitch - (natural.descent - natural.ascent)).coerceAtLeast(0).toFloat()
     if (edit.lineSpacingExtra != add + room) edit.setLineSpacing(add + room, 1f)
     if (!grows && edit.isFallbackLineSpacing != (box == null)) edit.isFallbackLineSpacing = box == null
-    return if (box == null) 0 else ((box.above * density).roundToInt() + natural.ascent).coerceIn(0, add.toInt())
+    val above = if (box == null) 0 else ((box.above * density).roundToInt() + natural.ascent).coerceIn(0, add.toInt())
+    edit.syncTallLines(box?.let { TallLines(paint, it, density, above, add.toInt()) })
+    return above
 }
 
 /**
