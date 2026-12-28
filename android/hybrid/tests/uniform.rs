@@ -103,10 +103,19 @@ fn the_drawing_is_where_the_host_says() {
     let serial = serial.as_str();
     let stage = TempStage::new("exact-uniform");
     let app = stage.path().join("app");
-    fs::create_dir(&app).unwrap();
+    fs::create_dir_all(app.join("assets/fonts")).unwrap();
     let shared = root.join("apple/tool/tests/uniform/app.contract");
     // The page that opens is the last of the file. It has a web page too, beneath the canvas.
     let page = fs::read_to_string(shared).unwrap() + WEB;
+    // One text is in a font of the app.
+    let font = root.join("uniform/text/fonts/InterVariable.ttf");
+    fs::copy(font, app.join("assets/fonts/Own.ttf")).unwrap();
+    let own = page.replace(
+        "text \"Purple\"",
+        "text \"Purple\" font-family=\"Own, serif\"",
+    );
+    assert_ne!(own, page);
+    let page = format!("font \"Own\" = \"assets/fonts/Own.ttf\"\n\n{own}");
     fs::write(app.join("app.contract"), page).unwrap();
     let manifest = format!(
         r#"{{"name":"Uniform","app":{{"name":"Uniform","id":"{PKG}"}},"renderer":"uniform"}}"#

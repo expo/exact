@@ -51,6 +51,7 @@ fn only_sharing_requires_a_unique_command_target() {
             text: "item".into(),
             url: None,
             pictures: vec![id.into()],
+            paths: vec![],
             html: "<b>item</b>".into(),
             preview: preview.map(str::to_owned),
         })))
@@ -80,6 +81,41 @@ fn only_sharing_requires_a_unique_command_target() {
             matches!(command, HostCommand::Share(Some(item)) if item.pictures == [anchor] && item.html == "<b>item</b>" && item.preview == preview)
         );
     }
+}
+
+#[test]
+fn a_share_keeps_paths_between_their_pictures() {
+    let files = |path: &str| {
+        let none = || Value::Option(None);
+        let list = ["#first", path, "#second"].map(Value::str);
+        share(
+            &[none(), Value::str("CSV"), none(), Value::list(list.into())],
+            None,
+        )
+    };
+    for bad in [
+        "",
+        "#",
+        "file:///words.csv",
+        "/data/words.csv",
+        "app:/data/x\0y",
+    ] {
+        assert!(files(bad).is_none(), "{bad:?}");
+    }
+    let request = files("app:/data/words.csv").unwrap();
+    assert_eq!(request.pictures, ["first", "second"]);
+    assert_eq!(request.paths, [(1, "app:/data/words.csv".to_owned())]);
+
+    let path = |bytes: usize| format!("app:/data/{}", "a".repeat(bytes - "app:/data/".len()));
+    assert!(files(&path(4096)).is_some());
+    assert!(files(&path(4097)).is_none());
+    let copies = |count| {
+        let none = || Value::Option(None);
+        let list = vec![Value::str("app:/data/words.csv"); count];
+        share(&[none(), none(), none(), Value::list(list.into())], None)
+    };
+    assert_eq!(copies(20).unwrap().paths.len(), 20);
+    assert!(copies(21).is_none());
 }
 
 #[test]
@@ -154,7 +190,7 @@ mod modal_blur {
         let generation = host.scene.item(opener).unwrap().node.generation;
         host.apply(&Op::Press("open"));
         assert_eq!(
-            host.engine.take_host_commands(),
+            settled(&mut host),
             [
                 ShowPicker {
                     id: target,
@@ -165,7 +201,7 @@ mod modal_blur {
             ]
         );
         assert_eq!(host.engine.clock_due(Some(16.)), Some(Verdict::Accepted));
-        assert_eq!(host.engine.take_host_commands(), [Blur]);
+        assert_eq!(settled(&mut host), [Blur]);
     }
 
     #[test]
@@ -176,12 +212,12 @@ mod modal_blur {
             let opener = host.node("prime");
             let generation = host.scene.item(opener).unwrap().node.generation;
             host.apply(&Op::Press("prime"));
-            assert_eq!(host.engine.take_host_commands(), [Blur]);
+            assert_eq!(settled(&mut host), [Blur]);
             assert_eq!(
                 host.engine.clock_due(Some(delay as f64)),
                 Some(Verdict::Accepted)
             );
-            let commands = host.engine.take_host_commands();
+            let commands = settled(&mut host);
             if delay < 5000 {
                 assert_eq!(
                     commands,
@@ -209,7 +245,7 @@ mod modal_blur {
                     std::time::Duration::from_secs(5);
             }
             assert_eq!(host.engine.clock_due(Some(16.)), Some(Verdict::Accepted));
-            let commands = host.engine.take_host_commands();
+            let commands = settled(&mut host);
             assert_eq!(
                 matches!(
                     &commands[..],
@@ -232,15 +268,21 @@ mod modal_blur {
             let file = host.node("files");
             host.apply(&Op::Press(button));
             if button == "prime" {
-                assert_eq!(host.engine.take_host_commands(), [Blur]);
+                assert_eq!(settled(&mut host), [Blur]);
                 assert_eq!(host.engine.clock_due(Some(16.)), Some(Verdict::Accepted));
             }
-            let commands = host.engine.take_host_commands();
+            let commands = settled(&mut host);
             assert!(
                 matches!(&commands[..], [ShowPicker { id, .. }] if *id == file),
                 "{first}: {commands:?}"
             );
         }
+    }
+
+    /// The commands of a turn that changes nothing the host shows.
+    fn settled(host: &mut Host) -> Vec<HostCommand> {
+        assert!(host.engine.take_revision().unwrap().is_none());
+        host.engine.take_host_commands()
     }
 
     fn open(action: &str) -> Host {

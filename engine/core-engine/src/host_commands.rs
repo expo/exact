@@ -12,6 +12,9 @@ pub struct ShareRequest<Id> {
     pub text: String,
     pub url: Option<String>,
     pub pictures: Vec<Id>,
+    /// Each path follows this many pictures. The host must check its installed grants before use.
+    #[cfg(any(test, exact_share_files))]
+    pub paths: Vec<(usize, String)>,
     #[cfg(any(not(exact_core_product), exact_share_html))]
     pub html: String,
     /// The element that the sheet shows in place of what it sends.
@@ -430,7 +433,7 @@ fn text_export(args: &[Value]) -> Option<Box<(String, String)>> {
     Some(Box::new(([name, id].join("\0"), text.to_owned())))
 }
 
-/// A request names an element as `"#id"`. A path would need a file grant.
+/// A request names an element as `"#id"`.
 fn picture(entry: &Value) -> Option<String> {
     let id = entry.as_str()?.strip_prefix('#')?;
     (!id.is_empty()).then(|| id.to_owned())
@@ -440,19 +443,34 @@ fn share(args: &[Value], origin: Option<u32>) -> Option<Box<ShareRequest<String>
     let [title, text, url, files, ..] = args else {
         return None;
     };
-    let pictures = match files {
-        Value::Option(None) => Vec::new(),
+    let mut pictures = Vec::new();
+    #[cfg(any(test, exact_share_files))]
+    let mut paths = Vec::new();
+    match files {
+        Value::Option(None) => {}
         Value::List(entries) if !entries.is_empty() => {
-            entries.iter().map(picture).collect::<Option<Vec<_>>>()?
+            for entry in entries.iter() {
+                #[cfg(any(test, exact_share_files))]
+                if let Some(path) = entry.as_str().filter(|s| s.starts_with("app:/")) {
+                    if path.contains('\0') || path.len() > 4096 || paths.len() == 20 {
+                        return None;
+                    }
+                    paths.push((pictures.len(), path.to_owned()));
+                    continue;
+                }
+                pictures.push(picture(entry)?);
+            }
         }
         _ => return None,
-    };
+    }
     Some(Box::new(ShareRequest {
         origin,
         title: title.as_str().unwrap_or_default().to_owned(),
         text: text.as_str().unwrap_or_default().to_owned(),
         url: url.as_str().map(str::to_owned),
         pictures,
+        #[cfg(any(test, exact_share_files))]
+        paths,
         #[cfg(any(not(exact_core_product), exact_share_html))]
         html: args
             .get(4)
@@ -1131,6 +1149,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         #[cfg(any(exact_show_picker, not(exact_core_product)))]
         let mut opened_picker = false;
         for cmd in pending {
+            // The next projection can mount or disable a control, and one press opens one picker.
+            #[cfg(any(exact_show_picker, not(exact_core_product)))]
+            if matches!(cmd, ShowPicker { .. }) && self.view.status.dirty() {
+                self.window.pending_host_commands.push(cmd);
+                continue;
+            }
             let target = |id: &str| targets.get_or_init(|| self.command_targets()).get(id);
             let node = |id: &str| target(id).map(|t| t.node);
             let command = match cmd {
@@ -1306,6 +1330,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         text: r.text,
                         url: r.url,
                         pictures,
+                        #[cfg(any(test, exact_share_files))]
+                        paths: r.paths,
                         #[cfg(any(not(exact_core_product), exact_share_html))]
                         html: r.html,
                         #[cfg(any(not(exact_core_product), exact_share_preview))]

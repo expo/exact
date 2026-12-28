@@ -26,6 +26,7 @@ impl Display {
     }
 }
 
+#[derive(Clone)]
 pub(in crate::desktop) struct Field {
     pub button: Button,
     display: Rc<RefCell<Display>>,
@@ -70,6 +71,14 @@ impl Field {
             dialog.present();
         });
         Self { button, display }
+    }
+
+    /// Open the picker as a press on the button does. A press on a busy file button cancels.
+    pub(in crate::desktop) fn open(&self) {
+        let chooser = self.display.borrow().chooser.clone();
+        if !chooser.is_some_and(|chooser| chooser.busy()) {
+            self.button.emit_clicked();
+        }
     }
 
     pub(in crate::desktop) fn update(&self, control: &Control, field: &Arc<Picker>) {

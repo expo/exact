@@ -95,6 +95,21 @@ internal fun ExactCanvasView.punchVideoShape(canvas: Canvas, node: SceneNode, wP
     }
 }
 
+internal fun ExactCanvasView.drawImage(canvas: Canvas, node: SceneNode, wPx: Float, hPx: Float, hasRadius: Boolean) {
+    val ready = imageBitmap(node)
+    // A shared picture holds the image itself, never its stand-in or a part of the fade.
+    if (IMAGE_FADES && !canvas.isSharePicture) return drawFading(canvas, node, ready, wPx, hPx, hasRadius)
+    if (ready != null) {
+        drawPicture(canvas, ready, node, wPx, hPx, hasRadius)
+    } else canvas.missingShareContent(wPx, hPx)
+}
+
+/** Draws one picture of an image, by its `object-fit` or by the place it has in a shared element that moves. */
+internal fun ExactCanvasView.drawPicture(canvas: Canvas, picture: Bitmap, node: SceneNode, w: Float, h: Float, rounded: Boolean) {
+    if (SHARED_ELEMENTS && scene.shared.drawPicture(canvas, node, picture, w, h, density)) return
+    primitives.drawFittedBitmap(canvas, picture, node, w, h, rounded)
+}
+
 /** The picture is requested at the size of the layout, so it is the same one wherever its box lies between the pixels. */
 internal fun ExactCanvasView.imageBitmap(node: SceneNode): Bitmap? {
     val requestW = (scene.keyboardMotion.imageWidth(node) ?: node.width) * density

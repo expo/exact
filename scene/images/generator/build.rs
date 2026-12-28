@@ -633,6 +633,7 @@ fn main() {
         "scroll_zoom",
         "text_size_limit",
         "text_line_ink",
+        "image_fade",
         "tier2_text",
     ] {
         println!("cargo:rustc-check-cfg=cfg(exact_{cfg})");
@@ -774,6 +775,7 @@ fn main() {
             "scroll_zoom",
             "text_size_limit",
             "text_line_ink",
+            "image_fade",
         ] {
             if !optional::named(feature) {
                 omit(&mut table, &["tables"], feature);

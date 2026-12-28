@@ -445,12 +445,19 @@ pub fn lower(
         let within = clipper.within.map_or(0, |node| indices[&node]);
         indices.insert(clipper.node, groups.len());
         let (x, y, w, h) = clipper.clip;
+        let mut clip = [x, y, x + w, y + h].map(|edge| edge * scale);
+        let corners = corners.get(&clipper.node).copied().unwrap_or_default();
+        let scrolls = clipper.content.is_some();
+        // A window system cuts a layer at whole pixels.
+        if scrolls || corners == Corners::default() {
+            clip = clip.map(f32::round);
+        }
         groups.push(Group {
             node: clipper.node,
             within,
-            clip: [x, y, x + w, y + h].map(|edge| edge * scale),
-            corners: corners.get(&clipper.node).copied().unwrap_or_default(),
-            scrolls: clipper.content.is_some(),
+            clip,
+            corners,
+            scrolls,
         });
     }
     let mut out = Vec::new();
