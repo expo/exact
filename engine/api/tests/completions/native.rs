@@ -131,6 +131,7 @@ fn legacy_native_identity_matrix() {
             | NativeEvent::RevealEnd
             | NativeEvent::RangeCommit
             | NativeEvent::ShareEnd
+            | NativeEvent::UrlResult
             | NativeEvent::Submit
             | NativeEvent::Paste
             | NativeEvent::PointerDown
@@ -1347,4 +1348,87 @@ fn captured_submit_checks_construction_and_target_in_imaged_fifo() {
     );
     assert_eq!(imaged.engine.state(&["count".into()]).unwrap(), ["1"]);
     assert_eq!(imaged.run(), Verdict::Idle);
+}
+
+#[test]
+fn a_url_reply_belongs_to_the_original_mount() {
+    use exact_core_engine::HostCommand::UrlResult;
+    use exact_core_plan::{AdmissionHost, StyleColumn::Ios};
+    if matches!(
+        AdmissionHost::CURRENT,
+        AdmissionHost::AppKit | AdmissionHost::AndroidCanvas | AdmissionHost::AndroidHybrid
+    ) {
+        return;
+    }
+    let source = r#"component App:
+  state draft = ""
+  action check:
+    canOpenURL("reader:1", "link")
+    openURL("reader:2", "link")
+  action result(value: string):
+    draft = value
+  view:
+    button "Check" id="link" testId="link" change=result press=check
+"#;
+    let plan = contract::compile(source).unwrap();
+    let mut e = CoreEngine::product(
+        plan,
+        7,
+        exact_core_engine::HostInputs {
+            column: Ios,
+            ..host()
+        },
+        exact_core_link::dynamic_images(Ios),
+    )
+    .unwrap();
+    e.set_captured_mode(false, true);
+    e.open("/").unwrap();
+    let h = e.take_revision().unwrap().unwrap().header;
+    let ack = Acknowledgement::new(h.session, h.revision, h.generation);
+    assert_eq!(e.acknowledge(ack), Verdict::Accepted);
+    let id = node(&mut e, "link");
+    let mut target = Target::new(h.revision, id, 1);
+    let dispatch = |e: &mut CoreEngine, target: Target, kind, value: &str| {
+        let identity = e.shown_identity();
+        let event = Event::Native {
+            target,
+            kind,
+            request: 0,
+            value: value.into(),
+        };
+        assert_eq!(
+            e.post_shown(identity, target.revision, target.generation, event),
+            Verdict::Queued
+        );
+        e.run()
+    };
+    assert_eq!(
+        dispatch(&mut e, target, NativeEvent::Activate, ""),
+        Verdict::Accepted
+    );
+    assert_eq!(
+        e.take_host_commands(),
+        [
+            UrlResult {
+                id,
+                url: "reader:1".into(),
+                query: true
+            },
+            UrlResult {
+                id,
+                url: "reader:2".into(),
+                query: false
+            }
+        ]
+    );
+    assert_eq!(
+        dispatch(&mut e, target, NativeEvent::UrlResult, "failed"),
+        Verdict::Accepted
+    );
+    target.generation += 1;
+    assert_eq!(
+        dispatch(&mut e, target, NativeEvent::UrlResult, "opened"),
+        Verdict::Dropped
+    );
+    assert_eq!(e.state(&["draft".into()]).unwrap(), [r#""failed""#]);
 }

@@ -266,6 +266,9 @@ impl Selected {
         self.config.uikit.access_focus = selection::accessibility_focus(plan);
         self.config.uikit.access_disabled = selection::access_disabled(plan);
         self.config.uikit.show_picker = super::sharing::uses_show_picker(plan);
+        self.config.uikit.url_results = exact_apple_stamp::classify::url_results(plan);
+        reject_if!(standalone && self.own == Some(Own::Seed) && self.config.uikit.url_results =>
+            "canOpenURL and openURL(url, id) require a UIKit archive with URL results. Build with core.".into());
         reject_if!(standalone && self.own == Some(Own::Seed) && self.config.uikit.show_picker =>
             "showPicker requires a per-app UIKit archive. Build with core instead of core-seed.".into());
         self.config.uikit.shared_elements = exact_core_plan::shared_elements(plan);
@@ -330,7 +333,7 @@ impl Selected {
             && !self.config.inline_atoms
             && !hatches
             && !(standalone && self.config.clipboard_writer)
-            && !(per_app && self.config.uikit.show_picker)
+            && !(per_app && (self.config.uikit.show_picker || self.config.uikit.url_results))
             && !(standalone && self.config.geometry_observers)
             && !(standalone && self.config.list_selection)
             && !screen

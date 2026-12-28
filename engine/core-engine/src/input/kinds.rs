@@ -78,7 +78,7 @@ pub(crate) fn native_kind(kind: exact_scene::NativeEvent) -> Option<EventKind> {
         NativeEvent::ControlInput | NativeEvent::RangeReplacement | NativeEvent::MarkedInput => {
             EventKind::Input
         }
-        NativeEvent::ControlChange => EventKind::Change,
+        NativeEvent::ControlChange | NativeEvent::UrlResult => EventKind::Change,
         NativeEvent::Load => EventKind::Load,
         NativeEvent::ImageError | NativeEvent::FileError => EventKind::Error,
         NativeEvent::Message => EventKind::Message,

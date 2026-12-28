@@ -90,6 +90,11 @@ pub(crate) fn lower(
                 "browserCommands.push([outbound,['openURL',null,null,{url}]]);"
             ))
         }
+        ("canOpenURL" | "openURL", _) => {
+            return Err(format!(
+                "The browser cannot report a result for `{name}`. Use `openURL(url)` with the web link."
+            ))
+        }
         ("share", args) => return crate::outbound::share(plan, args),
         ("copyText", [text]) if plan.facts.modules.copies => {
             if crate::admission::auth::declared(plan) {

@@ -50,6 +50,7 @@ const OPTIONAL_HOSTS: &[&str] = &[
     "search",
     "select-wheel",
     "share-outcome",
+    "url-result",
     "title",
 ];
 

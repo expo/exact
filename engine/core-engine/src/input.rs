@@ -1170,6 +1170,21 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 }
                 self.cancel_file_pick(id, writes)
             }
+            #[cfg(any(not(exact_core_product), exact_url_results))]
+            NativeEvent::UrlResult => {
+                if request != 0
+                    || !matches!(
+                        value.as_str(),
+                        "available" | "unavailable" | "opened" | "failed"
+                    )
+                {
+                    return Verdict::AppRefused;
+                }
+                let Some(id) = listener(event_kind) else {
+                    return Verdict::Dropped;
+                };
+                self.deliver_action(id, event_kind, Some(Value::str(value)), writes)
+            }
             NativeEvent::Contextmenu | NativeEvent::ControlInput | NativeEvent::ControlChange => {
                 let Some(id) = self.live_native_slot(target, true) else {
                     return Verdict::Dropped;

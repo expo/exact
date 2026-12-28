@@ -18,6 +18,7 @@ nothing.
 | `exactTime`, `exactViewport`, `exactPage` | Yes | Yes | Yes | Yes | Yes | Yes |
 | `exactDelivery` | Build fields | Yes | Build fields | Build fields | Yes | No |
 | [`exactFrames`](#count-late-screen-updates) | No | No | Yes (0 before Android 12) | No | No | No |
+| `canOpenURL` | No | Standalone only | No | No | No | No |
 | `openURL` | Yes | Yes | Standalone only | Yes | No | Yes |
 | `share` | Yes | Yes | Standalone only | Yes | No | No |
 | `copyText` | Yes | Not with a canvas drawn in Rust | Yes | Not with a `collection` | [Not with every window](#copy-text) | Yes |
@@ -546,6 +547,21 @@ closes it. On macOS, the default browser opens and the app gets
 
 `openURL(url)` asks the system to open a link. On the web, it opens
 only `http` and `https` links, from an action that a person starts.
+
+In a standalone iOS app, declare the companion’s scheme in `app.json`,
+for example `"open_url": { "schemes": ["reader"] }`. Call
+`canOpenURL("reader://book/1", "link")` to ask about that URL without
+opening it. The element with `id="link"` receives `"available"` or
+`"unavailable"` in its `change` handler. An undeclared scheme always
+answers `"unavailable"`. To check again when the app returns, run the
+action in a task when `page.visibilityState == "visible"` (see
+[Page fields](#page-fields)).
+
+On a press, call `openURL("reader://book/1", "link")`. The same handler
+receives `"opened"` when iOS accepts the handoff or `"failed"` if it
+refuses. Offer the web link on failure even after a positive check.
+The companion may have been removed. Keep the receiving element mounted
+until the reply arrives. Canvas and collection apps cannot use these forms.
 
 On Android, `openURL` and `share` need a standalone hybrid app.
 `exact check android` refuses both if the app declares an origin

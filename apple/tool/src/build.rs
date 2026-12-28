@@ -385,6 +385,7 @@ fn build_at(
         own.config.uikit.modal_blur = commands.link_modal_blur(flags.dialog_commands, &mut sources);
         own.config.copy_image = commands.copy_image;
         own.config.share_results = commands.share_results;
+        own.config.uikit.url_results = commands.url_results;
         own.config.share_html = commands.share_html;
         own.config.share_preview = commands.share_preview;
         own.config.uikit.show_picker = commands.show_picker;
@@ -482,6 +483,7 @@ fn build_at(
                 || own.config.reader
                 || own.config.reveal_results
                 || own.config.share_results
+                || own.config.uikit.url_results
                 || own.config.text_ranges
                 || own.config.atom_press,
         );
@@ -625,7 +627,8 @@ fn build_at(
                     dialogs.is_some()
                         || own.config.reveal_results
                         || own.config.text_ranges
-                        || own.config.share_results,
+                        || own.config.share_results
+                        || own.config.uikit.url_results,
                 ),
             )
         };
