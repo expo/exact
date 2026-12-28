@@ -797,7 +797,7 @@ component App:
 - Keep other actions, such as Reset, outside the group. With another kind of item in the group, its choices are ordinary rows.
 - The choices are also ordinary rows with their texts if a symbol is missing, on an earlier iOS version, or in a `column role="group"`.
 - On macOS 14 and later, the same group is a row of symbols in a context menu, named by `contextPopover`, and in the menu of a status item, a button with `-exact-menu="status"`. The menu that a page button opens on macOS, as in this example, is a popover with the page's own content, not a native menu.
-- `exact check` refuses these two `symbol:sf/` names on the web, Linux and Windows, and Android leaves them blank. For an app that also ships on those hosts, use a [role or an icon of your own](styles.md#icons-and-symbols).
+- `exact check` refuses these two `symbol:sf/` names on the web and Linux, and Android leaves them blank. For an app that also ships on those hosts, use a [role or an icon of your own](styles.md#icons-and-symbols). Windows refuses this menu because it opens only status menus.
 
 ### A menu on selectable text
 
