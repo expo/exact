@@ -2,7 +2,7 @@
 # sources this file before the resources of Android libraries, which it adds the widgets' to.
 # The APK of an app without one holds nothing of them (P9).
 
-has_widgets=0 widget_pictures=0
+has_widgets=0 widget_pictures=0 widget_painters=
 if [ -f "$app_dir/app.json" ]; then
     # With a reason to leave the widgets out, the tool warns of it and does not check what they draw.
     no_widgets=""
@@ -23,7 +23,14 @@ fi
 widget_library() {
     [ "$has_widgets" = 1 ] || return 0
     echo "[2f/6] Building libexact_widget.so for the widgets of app.json..." >&3
-    host_library widget WidgetNative "--cfg exact_native --cfg exact_typography --cfg exact_canvas_images -C force-unwind-tables=no -C link-arg=-Wl,--no-eh-frame-hdr"
+    host_library widget WidgetNative "--cfg exact_native --cfg exact_typography --cfg exact_canvas_images --cfg exact_android_canvas --cfg exact_background_layers -C force-unwind-tables=no -C link-arg=-Wl,--no-eh-frame-hdr"
+}
+
+# Selects the sources that paint what a widget draws and the app does not. The app's library is built by
+# now, without them.
+widget_painters() {
+    has_symbols=$has_images
+    for painter in $widget_painters; do eval "$painter=1"; done
 }
 
 widget_resources() {
