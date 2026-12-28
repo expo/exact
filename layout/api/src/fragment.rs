@@ -95,8 +95,8 @@ pub enum HeightKnown {
     First,
     /// After the first widths: a grid leaves out its percentage `min-height`.
     Late,
-    /// After the first widths, from the rows of a grid with a maximum height: that minimum counts.
-    Limited,
+    /// Asked only to learn whether the widths follow the height at all: that minimum counts.
+    Probed,
 }
 
 impl HeightKnown {

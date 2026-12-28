@@ -540,11 +540,12 @@ fn a_percentage_minimum_height_widens_a_grid_only_in_a_known_row() {
     }
 }
 
-/// In a box whose height is a length, and in a grid with a maximum height, a percentage
-/// `min-height` of a grid counts in a row that is not known before its items are sized. The boxes
-/// are Chromium's.
+/// In a box whose height is a length, a percentage `min-height` of a grid counts in a row that is
+/// not known before its items are sized. In a grid with a maximum height it does not widen the
+/// item, but lets that height shrink the row of an item with a percentage height. The boxes are
+/// Chromium's.
 #[test]
-fn a_percentage_minimum_height_counts_in_a_given_height_and_in_a_limited_grid() {
+fn a_percentage_minimum_height_counts_in_a_given_height_and_shrinks_the_rows_of_a_limited_grid() {
     let full = LengthValue::Percent(1.);
     let inside = || {
         let mut picture = style(Display::Block);
@@ -568,22 +569,29 @@ fn a_percentage_minimum_height_counts_in_a_given_height_and_in_a_limited_grid() 
         );
     }
     grid.max_size[1] = px(60.);
-    let mut around = style(Display::Grid);
-    around.align_items = AlignItems::FlexStart;
-    around.min_size[1] = full;
-    let mut beside = style(Display::Block);
-    beside.size = [px(10.), px(100.)];
-    let children = vec![node(around, vec![inside()]), node(beside, vec![])];
-    assert_boxes(
-        node(grid, children),
-        &[
-            [0., 0., 320., 60.],
-            [0., 0., 40., 0.],
-            [0., 0., 40., 20.],
-            [0., 0., 40., 20.],
-            [0., 0., 10., 100.],
-        ],
-    );
+    let mut low = style(Display::Block);
+    low.min_size[1] = px(30.);
+    let mut limited = style(Display::Grid);
+    limited.align_items = AlignItems::FlexStart;
+    limited.min_size[1] = full;
+    // The item, its height, the width of the image, and where the next row begins.
+    let items = [(low, 30., 60., 30.), (limited, 0., 40., 0.)];
+    for (around, height, width, next) in items {
+        let mut beside = style(Display::Block);
+        beside.size = [px(10.), px(100.)];
+        let children = vec![node(around, vec![inside()]), node(beside, vec![])];
+        let inner = f32::max(height, 20.);
+        assert_boxes(
+            node(grid.clone(), children),
+            &[
+                [0., 0., 320., 60.],
+                [0., 0., 40., height],
+                [0., 0., 40., inner],
+                [0., 0., width, inner],
+                [0., next, 10., 100.],
+            ],
+        );
+    }
 }
 
 /// A flex container that a row stretches asks for the widths of its items only then. A grid in one
