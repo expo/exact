@@ -10,7 +10,8 @@ cargo test --locked -p exact-static-web --test cold-entries --test routed_turn_d
 check = """
 set -e
 export CARGO_INCREMENTAL=0
-EXACT_LIST_MAXIMUM_CLI="${CARGO_TARGET_DIR:-$PWD/target}/debug/exact" bun test web/tests/list-maximum-browser.test.mjs -t 'route slide'
+export EXACT_BIN="${CARGO_TARGET_DIR:-$PWD/target}/debug/exact"
+EXACT_LIST_MAXIMUM_CLI="$EXACT_BIN" bun test web/tests/list-maximum-browser.test.mjs -t 'route slide'
 bun test web/tests/routes/browser.test.mjs
 """
 

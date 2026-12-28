@@ -9,19 +9,27 @@ const root = fileURLToPath(new URL('../../../', import.meta.url));
 
 // Turn cases start with a fresh target. A lost pipe fails the active case, and
 // the next case needs a context on the replacement browser.
-export async function turnBrowser(options) {
-  let current = await cdpBrowser(options);
+export async function turnBrowser(options, receive) {
+  async function connect() {
+    const browser = await cdpBrowser(options);
+    if (receive) browser.cdp.listeners.push(receive);
+    return browser;
+  }
+  let current = await connect();
   return {
     get cdp() { return current.cdp; },
     get browserContextId() { return current.browserContextId; },
     async page() {
       if (current.cdp.closed) {
         console.error(current.cdp.closed, ...current.lines.slice(-3));
-        current = await cdpBrowser(options);
+        current = await connect();
       }
       return current.page();
     },
-    close: () => current.close(),
+    close() {
+      if (receive) current.cdp.listeners.splice(current.cdp.listeners.indexOf(receive), 1);
+      return current.close();
+    },
   };
 }
 
