@@ -15,7 +15,7 @@ import Foundation
   private var pending: Pending?
   var waiting: Bool { pending != nil }
 
-  func background() {
+  func prepareForReturn() {
     finish()
     returning = true
   }

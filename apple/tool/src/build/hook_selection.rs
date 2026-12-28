@@ -22,6 +22,7 @@ impl SwiftHooks {
         let sheets = navigation && selection::route_sheets(plan);
         self.window_host = navigation;
         self.restoration_lookup = navigation
+            && !self.account_view
             && exact_core_plan::native_tables::restoration_resources(plan)
                 .next()
                 .is_some();

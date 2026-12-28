@@ -421,7 +421,7 @@ impl super::SwiftHooks {
             sources.group("swift", &["Navigation", "BackStack", "ModalPresent"]);
             sources.swift(self.back_history, "swift/HistoryPop");
             sources.swift(!self.account_view, "swift/WindowHost");
-            if self.restoration_lookup && !self.account_view {
+            if self.restoration_lookup {
                 sources.group(
                     "restoration",
                     &["RestorationInterval", "RestoringWindowHost"],

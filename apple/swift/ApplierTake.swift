@@ -257,7 +257,11 @@ extension SessionView {
         }
       #endif
       refuse(message)
-      if retry { take() }
+      if retry {
+        take()
+      } else {
+        settleRestoration(self)
+      }
       return
     }
     observeLaunchCommit(self, revision.header.revision)
@@ -376,7 +380,11 @@ extension SessionView {
         #if CANVAS && IMAGES
           if accepted { self.flushCanvasImageSizes() }
         #endif
-        if !tookOwnerLayout && !flushedButtonFaces { self.take() }
+        if !tookOwnerLayout && !flushedButtonFaces {
+          self.take()
+        } else if self.acknowledgement == nil {
+          settleRestoration(self)
+        }
         settleLeavingField(self, through: sequence, next: self.acknowledgement != nil)
         resumeImageLoadHost(self)
         reconcileRefreshHost(self, 0)
