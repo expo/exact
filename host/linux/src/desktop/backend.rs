@@ -392,6 +392,10 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
                 (self.engine).terminal_intersect(t.node, seen.inside, seen.ratio)?;
                 self.settle()
             }
+            Action::Resize(t) => {
+                self.engine.terminal_resize(t.node)?;
+                self.settle()
+            }
             Action::Back(_) => self.key(Key::Back).map(|_| ()),
             Action::Dismiss(_, _, depth) => {
                 self.dismiss_menu(depth);

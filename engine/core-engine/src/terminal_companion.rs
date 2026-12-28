@@ -866,6 +866,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.companion_dispatch(node, EventKind::Intersect, None, &[entry])
     }
 
+    /// Report the current size of an element to its `resize` action.
+    #[cfg(feature = "intersections")]
+    pub fn terminal_resize(&mut self, node: u32) -> Result<(), String> {
+        let Some(content) = self.content_box(node) else {
+            return Ok(());
+        };
+        let args = crate::content_box::arguments(content);
+        self.companion_dispatch(node, EventKind::Resize, None, &args)
+    }
+
     /// Send a mouse event to the element that the host chose.
     #[cfg(feature = "pointer-events")]
     pub fn terminal_pointer(

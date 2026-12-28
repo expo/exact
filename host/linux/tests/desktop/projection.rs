@@ -47,6 +47,8 @@ mod schemes;
 mod semantics;
 #[path = "sets.rs"]
 mod sets;
+#[path = "sizes.rs"]
+mod sizes;
 
 #[test]
 fn seeded_modal_suspend_keeps_the_page_and_retires_the_dialog() {

@@ -327,6 +327,9 @@ pub enum FieldAction {
         inside: bool,
         ratio: f64,
     },
+    /// An element has another size, which the engine reads from its layout.
+    #[cfg(feature = "intersect-input")]
+    Resize,
 }
 
 /// A completed pointer press in layout pixels. Keyboard and assistive activation use Press.

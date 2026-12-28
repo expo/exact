@@ -1023,6 +1023,7 @@ impl Display {
                 let (inside, ratio) = (seen.inside, seen.ratio);
                 return self.field(engine, t, FieldAction::Intersect { inside, ratio });
             }
+            Action::Resize(t) => return self.field(engine, t, FieldAction::Resize),
             #[cfg(feature = "context-menus")]
             Action::Dismiss(_, _, depth) => {
                 self.menus.dismiss(depth);

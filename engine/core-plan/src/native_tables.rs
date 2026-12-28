@@ -826,7 +826,7 @@ impl NativeTables {
             | "handlers.event.pointerup"
             | "handlers.event.pointercancel" => self.pointer_events,
             #[cfg(feature = "intersections")]
-            "handlers.event.intersect" => self.intersections,
+            "handlers.event.intersect" | "handlers.event.resize" => self.intersections,
             #[cfg(feature = "frame-moves")]
             "command.navigate"
             | "command.traverseHistory"
@@ -940,7 +940,7 @@ impl NativeTables {
         self
     }
 
-    /// A portable presenter that tells an element when it enters or leaves its viewport.
+    /// A portable presenter that tells an element its size, and when it enters or leaves its viewport.
     #[cfg(feature = "intersections")]
     pub const fn with_intersections(mut self) -> Self {
         self.intersections = true;

@@ -62,6 +62,8 @@ pub(super) fn field_kind(action: &FieldAction) -> EventKind {
         ContextMenu => EventKind::Contextmenu,
         #[cfg(feature = "intersections")]
         Intersect { .. } => EventKind::Intersect,
+        #[cfg(feature = "intersections")]
+        Resize => EventKind::Resize,
         Dialog(input) if input.command.is_none() => EventKind::Cancel,
         Dialog(_) => EventKind::Press,
         Control(ControlEdit::Adjust { commit: false, .. }) => EventKind::Input,
@@ -396,7 +398,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             not(exact_native)
         ))]
         if let Event::Field { action, .. } = input {
-            // Receiving a crossing, a secondary click or a control action need not grant a press.
+            // Receiving a crossing, a size, a secondary click or a control action need not grant a press.
             use exact_engine_api::{ControlEdit, FieldAction};
             // A press also ends on an element that the app disabled or covered since.
             #[cfg(feature = "contact-input")]
@@ -405,10 +407,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let ends = false;
             // Nobody gives this input, so an inert or a disabled element hears it too.
             #[cfg(feature = "intersections")]
-            let ends = ends || matches!(action, FieldAction::Intersect { .. });
+            let ends =
+                ends || matches!(action, FieldAction::Intersect { .. } | FieldAction::Resize);
             let kind = match action {
                 #[cfg(feature = "intersections")]
-                FieldAction::Intersect { .. } => None,
+                FieldAction::Intersect { .. } | FieldAction::Resize => None,
                 #[cfg(feature = "context-input")]
                 FieldAction::ContextMenu => None,
                 FieldAction::Hover(_) => None,

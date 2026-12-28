@@ -224,6 +224,8 @@ pub(in crate::desktop) enum Action {
     Submit(Target, u64),
     Hover(Target, Option<[f32; 4]>),
     Intersect(Target, exact_core_engine::Intersection),
+    /// An element with a `resize` action has another size.
+    Resize(Target),
     Height(Target, Box<height::Event>),
     Gesture(Target, u64, exact_motion::gesture::GestureCommitKind),
     /// A key by name, and the lock keys that are on.

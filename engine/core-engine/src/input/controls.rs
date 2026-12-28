@@ -591,6 +591,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             drop(reader);
             return self.deliver_action_args(id, kind, &[entry], writes);
         }
+        #[cfg(feature = "intersections")]
+        if matches!(action, exact_engine_api::FieldAction::Resize) {
+            let kind = exact_plan::EventKind::Resize;
+            let content = self.content_box(node);
+            let Some(content) = content.filter(|_| session.handler(id, kind).is_some()) else {
+                return Verdict::Dropped;
+            };
+            drop(reader);
+            let args = crate::content_box::arguments(content);
+            return self.deliver_action_args(id, kind, &args, writes);
+        }
         if self.slot_inert(&reader, id) || self.view.slot_disabled(&reader, id) {
             return Verdict::Dropped;
         }
