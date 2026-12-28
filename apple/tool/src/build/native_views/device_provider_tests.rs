@@ -460,6 +460,10 @@ fn builds_the_search_for_nearby_services_for_both_apple_hosts() {
 mod audio;
 
 #[cfg(target_os = "macos")]
+#[path = "secret_tests.rs"]
+mod secrets;
+
+#[cfg(target_os = "macos")]
 fn compile_example(app: &str) {
     let app = root().join("modules/packages").join(app);
     compile_app(&app);
@@ -1435,3 +1439,32 @@ mod scanner;
 #[cfg(target_os = "macos")]
 #[path = "outline_tests.rs"]
 mod outline;
+
+#[cfg(target_os = "macos")]
+#[test]
+fn documents_open_text_in_place_on_both_apple_hosts() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    for (file, content) in local::install::files("documents").unwrap() {
+        let path = app.join("modules/documents").join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    }
+    fs::write(app.join("app.json"),r#"{"app":{"id":"example.editor","name":"Editor"},"packages":["local/documents"],"grants":["storage.documents"]}"#).unwrap();
+    fs::write(
+        app.join("app.contract"),
+        include_str!("../../../../../modules/schema/src/local/install/documents/text.contract"),
+    )
+    .unwrap();
+    compile_app(app);
+    let source = include_str!(
+        "../../../../../modules/schema/src/local/install/documents/TextDocuments.swift"
+    );
+    let provider = source
+        .replace("import ExactAppModules", "")
+        .replace("import ExactModules", "");
+    run_provider(
+        include_str!("../../../tests/TextDocumentsTest.swift"),
+        &provider,
+    );
+}

@@ -530,6 +530,8 @@ A task of kind `refresh` or `processing` runs after the app calls [`registerSync
 
 Exact does not retry a task of kind `module`. Instead, `runBackgroundTask` returns `false` to [the module that ran it](../../modules/AUTHORING.md#read-new-health-samples-while-the-app-is-closed), which can run the task again.
 
+A background handler can call `fetch` from `exact:http` under the app's `net.fetch` grants. Keep request and response bodies in memory. File transfers need the foreground worker. Expiration cancels the request and discards the reply. The server may already have acted on a write, so make retries safe.
+
 An iOS background handler can await an `async` operation from a `local/*` package. Background calls carry no user activation, so Exact refuses `present` operations. If the task expires, Exact cancels pending calls.
 
 ### An Apple Watch app
@@ -859,18 +861,13 @@ No host supports the built-in MIDI commands. For the notes of a keyboard on stan
 
 ### Require user presence
 
-The built-in stores on iOS, macOS and Android do not enforce presence policies. A grant that passes `exact check` does not make the device ask before a read.
+In a standalone iOS app without an account collection, [`exact:secrets`](../../docs/site/pages/typescript.md#keep-a-secret) can require authentication for each use. Add one policy after the name, as in `secret.keep vault.key biometry-current-set`. Choose `user-presence`, `biometry-any`, `biometry-current-set` or `device-credential`.
 
-A `secret.keep` line can name one presence policy after the secret's name, as in `secret.keep session user-presence`. Choose `user-presence`, `biometry-any`, `biometry-current-set` or `device-credential`.
+On a press, call [`authenticate` from `@exact/local-auth`](../../modules/PACKAGES.md#exactlocal-auth) with `secret` set to the name. In the mutation’s `then` action, check that the status is `"authenticated"` before sending the operation. Success unlocks one `read`, `write` or `remove` on that name in the same session within 10 seconds. Without an unlock the operation fails with `PresenceRequired` and shows no prompt.
 
-The word `optional` after the policy leaves the choice of protection to the user. List any platform options last.
+By default the Keychain item is available on this device after the first unlock. To change when it is available, append `apple.accessible=whenUnlockedThisDeviceOnly` or `apple.accessible=whenPasscodeSetThisDeviceOnly`. Each combination of policy and accessibility setting has separate storage. Switching back can restore access to an earlier value.
 
-- On Apple platforms, `apple.accessible=whenPasscodeSetThisDeviceOnly` or `apple.accessible=whenUnlockedThisDeviceOnly`, `apple.orWatch` and `apple.orCompanion`.
-- On Android, `android.strongBox`.
-
-If `app.ts` uses [`exact:secrets`](../../docs/site/pages/typescript.md#keep-a-secret), `exact check` and `exact build` for iOS, macOS and Android refuse a policy on any secret the import can read. For a secret that needs no prompt, write the name alone, as in `secret.keep totp.entries`.
-
-To ask for biometry or the device passcode before an action, call `authenticate` from [`@exact/local-auth`](../../modules/PACKAGES.md#exactlocal-auth) on a press. Code that skips that call can still read the value. To require authentication on every read, use an [app-owned module](../../modules/AUTHORING.md) that protects the [Keychain item](https://developer.apple.com/documentation/localauthentication/accessing-keychain-items-with-face-id-or-touch-id) or the [Android Keystore key](https://developer.android.com/privacy-and-security/keystore) used to encrypt the value.
+For names the import can use, `exact check` and `exact build` on iOS refuse `optional`, `apple.orWatch` and `apple.orCompanion`. An iOS app with an account collection, a macOS app or an Android app cannot use any presence policy on these names. Android also refuses `android.strongBox`. To keep a secret without a prompt, write just the name, as in `secret.keep totp.entries`.
 
 ## Device grants
 
@@ -1147,7 +1144,7 @@ The result is `Data?`. A window without a launch file gets `nil`. Each read retu
 1 MiB, with empty data at the end of the snapshot. The document grant gives no access
 to picked files under `app:/tmp`.
 
-`host.macos.document` declares the package that the app's Swift module saves. All three keys are required.
+`host.macos.document` declares a package type or an array of package types that the app's Swift modules save. Each type needs all three keys. No two entries can share a type identifier or extension, even with different capitalization.
 
 - `name` is the kind that Finder shows, such as `"Lesson"`.
 - `type` is a reverse-DNS name that your app owns, such as `"org.example.lesson.document"`.

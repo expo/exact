@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const UPLOAD_RUN: u64 = 2 << 20;
 
-pub(super) type Output = BTreeMap<(u64, u64), (u32, u32, Format, Vec<u8>)>;
+pub(super) type Output = BTreeMap<(u64, u64), (Option<(u32, u32, Format)>, Vec<u8>)>;
 
 /// Submits every frame before polling, so up to all of them are in flight together.
 pub(super) fn collect(
@@ -18,7 +18,7 @@ pub(super) fn collect(
     let readbacks = frames
         .iter()
         .flat_map(|(_, f)| &f.commands)
-        .filter(|c| matches!(c, Command::ReadTexture { .. }))
+        .filter(|c| matches!(c, Command::ReadTexture { .. } | Command::ReadBuffer { .. }))
         .count();
     for (id, frame) in frames {
         device.submit(*id, frame);
@@ -39,7 +39,10 @@ pub(super) fn collect(
                     format,
                     bytes,
                 } => {
-                    out.insert((r.submission.0, id), (width, height, format, bytes));
+                    out.insert((r.submission.0, id), (Some((width, height, format)), bytes));
+                }
+                ReplyBody::BufferReadback { id, bytes } => {
+                    out.insert((r.submission.0, id), (None, bytes));
                 }
                 ReplyBody::PipelineReady(_) | ReplyBody::PassTime { .. } => {}
                 // A frame with a picture is answered once more: nothing here observes a display.

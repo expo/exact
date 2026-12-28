@@ -437,6 +437,7 @@ impl GridFrame {
         }
         if geometry.fit_inline {
             let mut input = fit_content_input(&geometry.space, style, ctx.tree.epoch(node));
+            input.height_known = self.height_known(ctx, self.item(index));
             input.fits_nested_table = style.part == Some(BoxPart::NestedTable);
             let kind = QuestionKind::Intrinsic(input);
             self.pending = Some(Pending::FitInline(index, geometry, measure));

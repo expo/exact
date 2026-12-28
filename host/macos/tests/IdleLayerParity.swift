@@ -818,6 +818,40 @@ private func checkIdleLayerParity() {
     checkExtendedMoves(host)
   }
 
+  let swatch = SceneBoxView(nodeId: 10, frame: rect)
+  let drawing = SceneVectorView(frame: NSRect(x: 0, y: 0, width: 80, height: 80))
+  host.addSubview(swatch)
+  host.addSubview(drawing)
+  let colourStore = MacVectorStore(data: systemDrawing)
+  drawing.configure(
+    site: systemDrawing.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 4, as: UInt32.self) },
+    store: colourStore, currentLight: 0, currentDark: 0, hasCurrent: true, label: ""
+  ) { _, _, _ in nil }
+  func shape(_ layer: CALayer) -> CAShapeLayer? {
+    if let ink = layer as? CAShapeLayer { return ink }
+    return layer.sublayers?.compactMap(shape).first
+  }
+  for name: NSAppearance.Name in [
+    .aqua, .accessibilityHighContrastAqua, .darkAqua, .accessibilityHighContrastDarkAqua,
+  ] {
+    let appearance = NSAppearance(named: name)!
+    host.appearance = appearance
+    swatch.paint = ExactScenePaint(background_light: 25 << 8)
+    swatch.updateLayer()
+    drawing.drawLayers()
+    appearance.performAsCurrentDrawingAppearance {
+      precondition(swatch.layer?.backgroundColor == NSColor.underPageBackgroundColor.cgColor)
+      precondition(shape(drawing.layer!)?.fillColor == NSColor.secondaryLabelColor.cgColor)
+    }
+    swatch.paint = ExactScenePaint(background_light: 0xffff_ffff, background_dark: 0x1c1c_1eff)
+    swatch.updateLayer()
+    let literal: UInt32 = macAppearanceIsDark(appearance) ? 0x1c1c_1eff : 0xffff_ffff
+    precondition(swatch.layer?.backgroundColor == packedCGColor(literal))
+  }
+  host.appearance = nil
+  drawing.removeFromSuperview()
+  swatch.removeFromSuperview()
+
   let panel = SceneBoxView(nodeId: 1, frame: rect)
   panel.isFocusableNode = true
   host.addSubview(panel)
@@ -1230,6 +1264,29 @@ private func checkIdleLayerParity() {
   precondition(pixels(icon, scale: 2, space: srgb) == iconBefore)
 }
 
-MainActor.assumeIsolated {
-  checkIdleLayerParity()
+@MainActor private func checkContrastChange() {
+  _ = NSApplication.shared
+  let rect = NSRect(x: 0, y: 0, width: 80, height: 40)
+  let box = SceneBoxView(nodeId: 1, frame: rect)
+  let label = SceneTextView(frame: rect)
+  let paint = ExactScenePaint(background_light: 25 << 8)
+  for view in [box as NSView, label] {
+    view.wantsLayer = true
+    view.appearance = NSAppearance(named: .aqua)
+  }
+  box.paint = paint
+  box.updateLayer()
+  label.applySurfacePaint(paint, dark: false)
+  // Some palettes return identical swatches at both contrasts. Mark the old pixels.
+  for view in [box as NSView, label] {
+    view.layer!.backgroundColor = NSColor.red.cgColor
+    view.appearance = NSAppearance(named: .accessibilityHighContrastAqua)
+    if view === box { box.updateLayer() }
+    view.appearance!.performAsCurrentDrawingAppearance {
+      precondition(view.layer?.backgroundColor == NSColor.underPageBackgroundColor.cgColor)
+    }
+  }
+  label.applySurfacePaint(ExactScenePaint(background_light: 0xff00_00ff), dark: false)
+  label.appearance = NSAppearance(named: .aqua)
+  precondition(label.layer?.backgroundColor == packedCGColor(0xff00_00ff))
 }

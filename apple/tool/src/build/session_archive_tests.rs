@@ -211,6 +211,8 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             development: mask & 256 != 0,
             markdown_runs: mask & 512 != 0,
             file_drops: mask & 8 != 0,
+            link_moves: false,
+            drag_results: false,
             gestures: mask & 1 != 0,
             ibex_carrier: mask & 2 != 0,
             select_control: mask & 4 != 0,
@@ -243,6 +245,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             background_layers: false,
             box_edges: false,
             scroll_clip: false,
+            scroll_zoom: false,
             localized: mask & 8192 != 0,
             wall_clock: mask & 8 != 0,
             page: mask & 16 != 0,
@@ -453,6 +456,8 @@ fn resident_rust_flags_match_the_uikit_host() {
             assert!(flags.contains("exact_motion_transaction"));
             assert!(flags.contains("exact_apple_motion"));
             assert_eq!(flags.contains("exact_mac_file_drops"), !kind.draws());
+            assert_eq!(flags.contains("exact_link_drags"), !kind.draws());
+            assert_eq!(flags.contains("exact_drag_results"), !kind.draws());
             assert!(flags.contains("exact_apple_markdown"));
             assert!(flags.contains("exact_apple_backdrop"));
             assert!(flags.contains("exact_popover_side"));
