@@ -232,6 +232,12 @@ const FLAGS: &[(&str, Predicate)] = &[
     }),
 ];
 
+/// The answer to a query that needs the plan alone, or `None` for another name.
+pub fn answer(plan: &exact_plan::Plan, query: &str) -> Option<bool> {
+    let row = FLAGS.binary_search_by_key(&query, |&(key, _)| key).ok()?;
+    Some(FLAGS[row].1(plan))
+}
+
 fn queries() -> String {
     let mut names: Vec<_> = FLAGS.iter().map(|&(name, _)| name).collect();
     names.extend([
@@ -277,13 +283,10 @@ pub fn run(args: Vec<String>) -> ExitCode {
                     answers.push(material_sp(&plan));
                     continue;
                 }
-                name => match FLAGS.binary_search_by_key(&name, |&(key, _)| key) {
-                    Ok(i) => FLAGS[i].1(&plan),
-                    Err(_) => {
-                        eprintln!("unknown plan query: {query}");
-                        process::exit(2);
-                    }
-                },
+                name => answer(&plan, name).unwrap_or_else(|| {
+                    eprintln!("unknown plan query: {query}");
+                    process::exit(2)
+                }),
             };
             answers.push(if flag { "1" } else { "0" }.to_owned());
         }
