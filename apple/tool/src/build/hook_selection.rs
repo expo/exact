@@ -285,6 +285,7 @@ impl SwiftHooks {
                 | "collection-items"
                 | "system-actions"
                 | "a-rotor"
+                | "a-rotor-pages"
                 | "input-labels"
                 | "access-focus"
                 | "button-value"

@@ -1105,25 +1105,6 @@ impl Lowerer<'_> {
                     }
                 }
                 if prop == PropId::ListRotor {
-                    let keys = match &a.value {
-                        Expr::Ternary(test, ..) if !a.written => match test.as_ref() {
-                            Expr::Call(op, args, _) if op == "includes" => args.first(),
-                            _ => None,
-                        },
-                        _ => None,
-                    };
-                    if !keys.is_some_and(|value| {
-                        matches!(
-                            contract_types::infer(value, scope, &self.types.shapes),
-                            Ok(Ty::List(_) | Ty::BoundedList(..))
-                        )
-                    }) {
-                        return err(
-                            "lower-attr-type",
-                            "Give `-exact-rotor` a list of row keys.",
-                            a.span,
-                        );
-                    }
                     if let Some(sites) = &mut self.sites {
                         sites.list_rotors.get_or_insert(a.span);
                     }

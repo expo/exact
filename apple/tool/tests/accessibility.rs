@@ -481,7 +481,21 @@ fn rotor_follows_current_rows() -> Result<()> {
         accessibility_steps("a-rotor")?,
         serde_json::json!([
             {"next":"B","previous":"A","presses":"Presses 0"},
+            {"next":"C","previous":"A","presses":"Presses 0"},
             {"next":"C","previous":"A","presses":"Presses 0"}
+        ])
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "searches from a pushed page and a presented sheet on a simulator"]
+fn rotor_follows_the_presentation() -> Result<()> {
+    assert_eq!(
+        accessibility_steps("a-rotor-pages")?,
+        serde_json::json!([
+            {"name":"Page","next":true,"previous":true},
+            {"name":"Sheet","next":true,"previous":true},
         ])
     );
     Ok(())

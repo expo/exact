@@ -88,9 +88,19 @@ fn only_ios_offers_a_rotor_on_mounted_keyed_rows() {
         let refusal = contract::compile(&source.replace(from, to)).unwrap_err();
         assert!(refusal.to_string().contains("-exact-rotor"), "{refusal}");
     }
-    for bad in ["[1]", "\"A\"", "false"] {
+    let keys = |value: &str| source.replace("keys=missedIds", &format!("keys={value}"));
+    contract::compile(&keys("[]")).unwrap();
+    for invalid in [
+        keys("[1]"),
+        keys("\"A\""),
+        keys("false"),
+        source.replace("key=row:", "key=1:"),
+        keys("[1]").replace("key=row:", "key=1:"),
+    ] {
+        let refusal = contract::compile(&invalid).unwrap_err().to_string();
         assert!(
-            contract::compile(&source.replace("keys=missedIds", &format!("keys={bad}"))).is_err()
+            refusal.contains("Give `-exact-rotor`") && refusal.contains("string"),
+            "{refusal}"
         );
     }
 }

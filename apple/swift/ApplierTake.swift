@@ -5,7 +5,6 @@ private func finishSelectPicks(_: some UIView) {}
 private func offerDefaultFocus(_: some UIView) {}
 private func watchAccessFocus(_: some UIView) {}
 private func refreshAccessActions(_: some UIView, _: Revision) {}
-private func refreshListRotors(_: some UIView) {}
 private func refreshAccessDetails(_: some UIView, _: Revision) {}
 private func refreshSpokenText(_: some UIView, _: Revision?) {}
 private func flushOwnerLayout(_: some UIView, _: Revision) -> Bool { false }
@@ -264,7 +263,6 @@ extension SessionView {
     markDeliveryFirstPixel(self)
     syncTestIdentifiers(session)
     refreshAccessActions(self, revision)
-    refreshListRotors(self)
     refreshAccessDetails(self, revision)
     refreshSpokenText(self, revision)
     guard hatchSessionAlive(self, session) else { return }
