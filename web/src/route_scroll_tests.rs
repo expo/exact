@@ -304,4 +304,16 @@ component App:
     let shell = "component Shell:\n  slot\n  view:\n    column padding=4:\n      children\n";
     let children = "      Shell():\n        list height=90:\n          text \"a\"\n      Shell():\n        text \"b\"\n";
     assert!(!session(children, shell, 2).contains("movedPanes"));
+    // A `Shell` that draws its children in a `for` gives the one node of the list several boxes.
+    let rows = "component Shell:\n  slot\n  view:\n    column padding=4:\n      for i in range(2) key=i:\n        children\n";
+    let dialog = children.replace("\n      ", "\n        ").replacen(
+        "      Shell",
+        "      dialog id=\"d\" aria-label=\"D\":\n        Shell",
+        1,
+    );
+    for calls in [children, dialog.as_str()] {
+        let session = session(calls, rows, 2);
+        assert!(session.contains("movedPanes"), "{calls}");
+        assert!(session.contains("index=saved&&new Map()"), "{calls}");
+    }
 }

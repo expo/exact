@@ -157,20 +157,16 @@ pub(crate) fn framed_candidate<'a>(
     (keyed, strict): (bool, bool),
     tied: &BTreeSet<&str>,
 ) -> Result<(bool, Signatures<'a>), &'static str> {
-    if ct.actions.iter().any(|params| Ty::list_action(params))
-        || ct
-            .props
-            .iter()
-            .filter_map(action_prop_params)
-            .any(Ty::list_action)
-    {
-        return Err("needs-list-row");
-    }
     let untyped = match signatures.get(c.name.as_str()) {
         None => Signatures::new(),
         Some(Some(untyped)) => untyped.clone(),
         Some(None) => return Err("incomplete-types-or-impure-action"),
     };
+    let actions = ct.actions.iter().chain(untyped.values());
+    let props = ct.props.iter().filter_map(action_prop_params);
+    if (actions.map(Vec::as_slice).chain(props)).any(Ty::list_action) {
+        return Err("needs-list-row");
+    }
     let action_props: BTreeMap<_, _> = component_inputs(c)
         .zip(&ct.props)
         .filter_map(|(p, ty)| {

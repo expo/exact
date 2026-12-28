@@ -1232,3 +1232,33 @@ component Card(id: string):
         assert!(page.contains(&format!("aria-labelledby=\"{id}\"")), "{id}");
     }
 }
+
+/// A call with a constant condition keeps one arm when it expands. A shared body keeps both, and
+/// the `id` in one is no target for the reference in the other.
+#[test]
+fn a_card_in_a_dialog_names_an_id_that_only_its_other_arm_has() {
+    let source = r#"component App:
+  view:
+    column:
+      dialog id="one" aria-label="One":
+        Card(id="a", open=true)
+        Card(id="b", open=true)
+component Card(id: string, open: bool):
+  state taps = 0
+  action tap:
+    taps = taps + 1
+  view:
+    column:
+      button press=tap appearance="none":
+        text `${taps}`
+      if open:
+        text `Card ${id}` id=id
+      else:
+        column role="region" aria-labelledby=id:
+          text "Closed"
+"#;
+    let page = super::tests::component_page(CALLS, source);
+    for id in ["a", "b"] {
+        assert!(page.contains(&format!("id=\"{id}\"")), "{id}");
+    }
+}

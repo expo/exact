@@ -395,12 +395,34 @@ fn attrs_of(n: &Node) -> impl Iterator<Item = &Attr> {
     attrs.iter()
 }
 
-/// Whether `c` names an `id` that it does not write itself.
+/// Whether `c` names an `id` that it does not write itself in the same arm or in one around it.
 fn names_elsewhere(c: &Component) -> bool {
-    let attrs = || Node::walk(&c.view).flat_map(attrs_of);
-    let has =
-        |id: &Expr| attrs().any(|a| a.name == "id" && contract_syntax::same::same(&a.value, id));
-    attrs().any(|a| ID_REFS.contains(&a.name.as_str()) && !has(&a.value))
+    let mut arms = vec![(c.view.iter().collect::<Vec<_>>(), Vec::new())];
+    while let Some((mut nodes, mut ids)) = arms.pop() {
+        let (mut refs, mut inner) = (Vec::new(), Vec::new());
+        while let Some(n) = nodes.pop() {
+            for a in attrs_of(n) {
+                if a.name == "id" {
+                    ids.push(&a.value);
+                } else if ID_REFS.contains(&a.name.as_str()) {
+                    refs.push(&a.value);
+                }
+            }
+            match n {
+                Node::When { .. }
+                | Node::Match { .. }
+                | Node::MatchArms { .. }
+                | Node::Each { .. } => inner.extend(n.child_lists()),
+                _ => nodes.extend(n.child_lists().flatten()),
+            }
+        }
+        let known = |id: &Expr| ids.iter().any(|at| contract_syntax::same::same(at, id));
+        if !refs.into_iter().all(known) {
+            return true;
+        }
+        arms.extend((inner.into_iter()).map(|arm| (arm.iter().collect(), ids.clone())));
+    }
+    false
 }
 
 /// The components that `holds` accepts, and those that call one.

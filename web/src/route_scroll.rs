@@ -394,6 +394,12 @@ fn shared_paths(plan: &Plan, (places, shown): (&[Place], usize)) -> bool {
             && !router_tabs(plan, id)
             && entry_tabs(plan, id).is_none()
     };
+    // The children of one call can show at several places of the component's body.
+    let roots = (places.iter()).filter_map(|&(_, arm)| plan.arm_path(arm).last());
+    let mut calls = roots.filter_map(|(root, _)| plan.fill_call(root));
+    if calls.any(|call| plan.keyed_fills().contains(&call.def)) {
+        return true;
+    }
     if shown == 1 {
         let mut regions = places.iter().flat_map(|&(_, arm)| plan.arm_path(arm));
         return regions.any(|(_, id)| repeated(id));

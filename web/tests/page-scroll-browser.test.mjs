@@ -405,3 +405,28 @@ published('the list of a closed dialog that is gone holds up no other list', 'sh
     await back(page);
     expect(await place(page, 'a')).toBe(330);
   });
+
+published('a wheel on one copy of the children of a component leaves the other to its restore', 'shared-children',
+  feeds(`          Twice():
+            Feed(id="b", n=n)
+          Twice():
+            text "plain"`, '3 + n * 60').replace('Feed(id="a", n=n)', 'text "Lists" testId="a"') + `component Twice:
+  slot
+  view:
+    column:
+      for i in range(2) key=i:
+        children
+`, '/', async page => {
+    const lists = page.getByTestId('b');
+    await click(page, 'button', 'More');
+    await lists.evaluateAll(nodes => nodes.forEach((node, i) => { node.scrollTop = 600 + 300 * i; }));
+    await leave(page);
+    await page.reload();
+    await page.getByTestId('second').waitFor();
+    await back(page);
+    await lists.first().evaluate(node =>
+      node.dispatchEvent(new WheelEvent('wheel', {bubbles: true, composed: true, deltaY: 30})));
+    await click(page, 'button', 'More');
+    await page.waitForFunction(() => document.querySelectorAll('[data-testid=b]')[1].scrollTop === 900);
+    expect(await lists.first().evaluate(node => node.scrollTop)).toBe(0);
+  });

@@ -296,3 +296,31 @@ component Cell(name: string, act: action):
         compare(name, outcomes, &[]).unwrap();
     }
 }
+
+/// A `ListActionEvent` needs the list row around the button, also where a bare `action` passes it on.
+#[test]
+fn a_bare_action_that_passes_a_list_action_on_stays_in_its_row() {
+    let source = r#"source archiveCards(keys: string[]) -> string:
+  url "https://example.invalid/archive"
+  method "POST"
+  body json
+component App:
+  mutation saved as shape string
+  action archive(e: ListActionEvent):
+    send saved = archiveCards(e.keys)
+  view:
+    list listStyle="none" height=200:
+      for card in ["A", "B"] key=card:
+        column:
+          Outer(done=archive)
+          Outer(done=archive)
+component Outer(done: action):
+  view:
+    row:
+      Inner(done=done)
+component Inner(done: action(ListActionEvent)):
+  view:
+    button "Done" press=done
+"#;
+    assert!(accepted(source).0.component_uses.is_empty());
+}
