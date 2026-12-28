@@ -5,8 +5,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
-import android.provider.Settings
-import android.text.format.DateFormat
 import java.util.Locale
 import java.util.TimeZone
 
@@ -182,24 +180,6 @@ internal class ExactWallClock(
             return tag
         }
 
-        /** The tag of [locale], with the hours that a person [chose] ("12" or "24") where its [pattern] has others. */
-        fun formatTag(locale: Locale, chose: String?, pattern: (Locale) -> String): String {
-            val tag = normalizeLanguageTag(locale)
-            val cycle = when (chose) {
-                "12" -> "h12"
-                "24" -> "h23"
-                else -> return tag
-            }
-            if (tag.isEmpty() || locale.getUnicodeLocaleType("hc") != null) return tag
-            // Quotes hold literal text: fr-CA writes `HH 'h'`.
-            val fields = pattern(locale).split('\'').filterIndexed { i, _ -> i % 2 == 0 }.joinToString("")
-            val hour = fields.firstOrNull { it in "hKHk" } ?: return tag
-            if ((hour == 'h' || hour == 'K') == (cycle == "h12")) return tag
-            val chosen = Locale.Builder().setLanguageTag(tag).setUnicodeLocaleKeyword("hc", cycle).build().toLanguageTag()
-            // The session refuses a longer tag.
-            return if (chosen.length <= 64) chosen else tag
-        }
-
         /** Capture the current wall-clock, time zone, and display/format locales. */
         fun sample(
             context: Context?,
@@ -212,10 +192,7 @@ internal class ExactWallClock(
             utcOffsetMinutes = offsetMinutes(timeZone, epochMs),
             timeZone = timeZone.id ?: "",
             locale = normalizeLanguageTag(displayLocale),
-            formatLocale = formatTag(
-                formatLocale,
-                context?.let { Settings.System.getString(it.contentResolver, Settings.System.TIME_12_24) },
-            ) { DateFormat.getBestDateTimePattern(it, "j") },
+            formatLocale = formatTag(context, formatLocale),
         )
     }
 }

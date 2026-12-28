@@ -559,8 +559,9 @@ plan; a host carries none.
 - **The viewer's 12- or 24-hour choice applies**: `exactTime().formatLocale`'s
   `-u-hc-h12` or `-u-hc-h23`. On iOS, macOS and Android the tag has it when the person's
   setting differs from the hours of the locale: `en-US-u-hc-h23` on a phone in the
-  United States that is set to 24-hour time. Linux, Windows and the web leave it out. The
-  viewer's region does not otherwise change a format.
+  United States that is set to 24-hour time. Linux, Windows, the web and a macOS app
+  with an account collection leave it out. The viewer's region does not otherwise
+  change a format.
 - **Digits are the locale's own** (`ar-EG` and `fa` print their digits, `ar` Latin
   ones), as `Intl` and Apple choose them. **Dates are Gregorian** in every locale
   (`Intl`'s `-u-ca-gregory`): `th`, `fa` and `ar-SA` print Gregorian years where

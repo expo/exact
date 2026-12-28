@@ -194,6 +194,7 @@ fn command(args: Vec<OsString>) -> Result<()> {
             flag("text_root", host::is_fixed_text(&plan));
             flag("viewport_scheme", host::reads_viewport_scheme(&plan));
             flag("offset_wake", host::reads_utc_offset(&plan));
+            flag("chosen_hours", exact_core_link::plan_uses_format_hours(&plan));
             flag("shared_streams", exact_core_plan::shares_streams(&plan));
         }
         [command, app, stage, target, profile, features @ ..] if command == "build-queries" => {

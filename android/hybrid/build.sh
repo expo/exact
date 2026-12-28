@@ -1306,6 +1306,12 @@ if [ "$has_wall_clock" = "1" ]; then
         0) set -- "$@" "$host_dir/clock/OffsetWakeStub.kt" ;;
         *) echo "Update exact-android-tool to report the offset wake." >&2; exit 1 ;;
     esac
+    # An edit of a development build can add the first read of the hours.
+    case $dev_host$(sed -n 's/^chosen_hours=//p' "$stage/providers.meta") in
+        10 | ?1) set -- "$@" "$host_dir/clock/ChosenHours.kt" ;;
+        00) set -- "$@" "$host_dir/clock/ChosenHoursStub.kt" ;;
+        *) echo "Update exact-android-tool to report the chosen hours." >&2; exit 1 ;;
+    esac
     set -- "$@" "$host_dir/clock/ExactWallClock.kt" "$host_dir/$version_source" "$host_dir/$languages_source"
 fi
 if [ "$has_frames" = 1 ]; then

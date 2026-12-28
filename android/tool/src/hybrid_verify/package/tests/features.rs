@@ -1242,9 +1242,11 @@ fn source_catalog_selects_the_clock_and_language_list() {
     let dir = tempfile::tempdir().unwrap();
     let file = root.join("semantics/corpus/localized/texts.contract");
     let app = "component App:\n  view:\n    text \"Hello\"\n";
-    for plan in [
-        contract::compile(app).unwrap(),
-        contract::compile_path_source(&file, app).unwrap(),
+    let times = "component App:\n  view:\n    text formatTime(0, 0, \"short\")\n";
+    for (plan, hours) in [
+        (contract::compile(app).unwrap(), false),
+        (contract::compile_path_source(&file, app).unwrap(), false),
+        (contract::compile_path_source(&file, times).unwrap(), true),
     ] {
         check_resource_plan(None, &plan).unwrap();
         let features = Features::for_plan(&plan);
@@ -1263,6 +1265,8 @@ fn source_catalog_selects_the_clock_and_language_list() {
         assert_eq!(has("clock/ExactWallClock.kt"), localized);
         assert_eq!(has("ExactWallClockStub.kt"), !localized);
         assert_eq!(has("clock/PreferredLanguages.kt"), localized);
+        assert_eq!(has("clock/ChosenHours.kt"), hours);
+        assert_eq!(has("clock/ChosenHoursStub.kt"), localized && !hours);
     }
     assert!(compile_only_classes(&src).any(|name| name == "PreferredLanguagesStubKt"));
 }

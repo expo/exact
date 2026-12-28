@@ -14,6 +14,7 @@ pub(crate) const KOTLIN: &str = "android/hybrid/app/src/main/java/exact/android"
 #[derive(Default)]
 pub(crate) struct Features {
     localized: bool,
+    chosen_hours: bool,
     stub_inputs: bool,
     field_length: bool,
     field_decorations: bool,
@@ -192,6 +193,7 @@ impl Features {
         flags.extend(vertical_input.then_some("--cfg=exact_vertical_input"));
         Self {
             localized,
+            chosen_hours: link::plan_uses_format_hours(plan),
             stub_inputs: !crate::uses_single_line_inputs(plan),
             field_length: exact_core_plan::native_tables::uses_field_length(plan),
             field_decorations: exact_core_plan::field_decorations(plan),
@@ -351,6 +353,8 @@ impl Features {
             sources.push(src.join("clock/OffsetWakeStub.kt"));
             sources.push(src.join("clock/InstalledVersionStub.kt"));
             sources.push(src.join("clock/PreferredLanguages.kt"));
+            let stub = if self.chosen_hours { "" } else { "Stub" };
+            sources.push(src.join(format!("clock/ChosenHours{stub}.kt")));
         }
         let hit_test = self.inline_controls || self.rounded_clips || self.keyframes;
         for (selected, directory, name) in [

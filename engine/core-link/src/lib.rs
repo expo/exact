@@ -246,7 +246,7 @@ fn prints_file_sizes(p: &Plan) -> bool {
 }
 
 /// Whether the app writes a time in its own language or reads the tag that names its hours.
-fn uses_format_hours(p: &Plan) -> bool {
+pub fn plan_uses_format_hours(p: &Plan) -> bool {
     use exact_plan::{Opcode, Stdlib};
     let writes_times = || {
         exact_plan::bytecode::instructions(&p.code_bytes())
@@ -393,7 +393,7 @@ fn link_product<const EMIT: bool>(
     if any || prints_file_sizes(p) {
         out.push_str(exact_plan::code_links::FILE_SIZES);
     }
-    if any || uses_format_hours(p) {
+    if any || plan_uses_format_hours(p) {
         out.push_str(exact_plan::code_links::FORMAT_HOURS);
     }
     if any || exact_origin_state::time::reads_first_day(p) {

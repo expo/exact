@@ -688,7 +688,6 @@ fn android_wall_clock_kotlin_and_build_script_contracts_hold() {
         "TimeZone.getDefault()",
         "Locale.getDefault(Locale.Category.DISPLAY)",
         "Locale.getDefault(Locale.Category.FORMAT)",
-        "Settings.System.TIME_12_24",
     ] {
         assert!(
             real.contains(needle),
@@ -727,12 +726,15 @@ fn android_wall_clock_kotlin_and_build_script_contracts_hold() {
     assert!(build_sh.contains("clock/ExactWallClock.kt"));
     assert!(build_sh.contains("clock/OffsetWake.kt"));
     assert!(build_sh.contains("clock/OffsetWakeStub.kt"));
+    assert!(build_sh.contains("clock/ChosenHours.kt"));
+    assert!(build_sh.contains("clock/ChosenHoursStub.kt"));
     assert!(build_sh.contains("--has-bundle-version"));
     assert!(build_sh.contains("clock/InstalledVersion.kt"));
     assert!(build_sh.contains("clock/InstalledVersionStub.kt"));
     assert!(build_sh.contains("Java_exact_android_WallClockNative_*;"));
     assert!(build_sh.contains("ExactWallClockStubKt.class"));
     assert!(build_sh.contains("OffsetWakeStubKt.class"));
+    assert!(build_sh.contains("ChosenHoursStubKt.class"));
     assert!(proguard.contains("exact.android.WallClockNative"));
     assert!(jni_rs.contains("Java_exact_android_WallClockNative_create"));
     assert!(jni_rs.contains("Java_exact_android_WallClockNative_refresh"));

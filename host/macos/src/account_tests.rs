@@ -85,6 +85,30 @@ fn editor_with(app: &std::path::Path, line: &str) -> std::path::PathBuf {
     path
 }
 
+/// An account app gets no regional settings, so only its strings tables select their code.
+#[test]
+fn a_macos_account_app_links_the_regional_settings_only_for_its_tables() {
+    use super::{compile_presented_app, MacosAppConfig};
+    let app = tempfile::tempdir().unwrap();
+    let path = editor_with(app.path(), "draftText = wall.formatLocale");
+    for tables in [false, true] {
+        if tables {
+            fs::create_dir(app.path().join("strings")).unwrap();
+            fs::write(app.path().join("strings/en.json"), "{}").unwrap();
+            fs::write(app.path().join("strings/de.json"), "{}").unwrap();
+        }
+        let compiled = contract::compile_path_collection_mapped(&path).unwrap();
+        crate::admit::admit_collection(&compiled).unwrap();
+        let presented = compile_presented_app(app.path(), None, false).unwrap();
+        for release in [false, true] {
+            let mut config = MacosAppConfig::load(app.path()).unwrap();
+            let selected = presented.select(&mut config, release);
+            assert!(selected.account.is_some());
+            assert_eq!(selected.archive_plan.localized, tables);
+        }
+    }
+}
+
 /// The windows of an account app share its origin, and an app with one window links nothing for it.
 #[test]
 fn a_macos_account_app_that_can_open_another_window_shares_its_origin() {
