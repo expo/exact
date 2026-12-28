@@ -95,6 +95,21 @@ fn only_progress_apps_ship_the_canvas_indicator() {
 }
 
 #[test]
+fn a_progress_in_a_widget_ships_the_canvas_indicator() {
+    let compile =
+        |control| contract::compile(&format!("component App:\n  view:\n    {control}\n")).unwrap();
+    let app = compile("text \"Hello\"");
+    let dex = ["exact.android.ProgressKt".to_owned()].into();
+    for (control, ships) in [("progress", true), ("text \"Hello\"", false)] {
+        let widget = compile(control).encode();
+        let entries = [("assets/widgets/61.plan", &*widget)].into();
+        let widgets = super::super::widgets::plans(&entries).unwrap();
+        let verdict = super::bridges(&app, &widgets, false, false, &dex, "");
+        assert_eq!(verdict.is_ok(), ships, "{control}: {verdict:?}");
+    }
+}
+
+#[test]
 fn only_apps_with_a_drawn_control_ship_its_drawing() {
     for (control, toggle, slider) in [
         (r#"input type="checkbox" aria-label="Sync""#, true, false),

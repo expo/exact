@@ -833,6 +833,9 @@ struct ActionIntents {
     #[cfg(exact_locale_choice)]
     locale_choice: Option<locale::Choice>,
     writes: Vec<(SlotsId, Value)>,
+    /// The kept values that `forget` removes, with the initial value it stored for each.
+    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+    forgotten: Vec<(SlotsId, Value)>,
     journal: Vec<String>,
     demands: BTreeMap<usize, Demand>,
     sends: Vec<exact_core_data::Send>,
@@ -1164,6 +1167,17 @@ impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
             let device = self.state.locale.as_ref().ok_or(Trap::Malformed { pc })?;
             self.turn.locale_choice =
                 Some(device.command(plan, &args, pc, &mut self.turn.writes)?);
+            return Ok(());
+        }
+        #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+        if plan.str(name) == exact_plan::FORGET {
+            let kept = args.first().and_then(Value::as_str);
+            let written = self.turn.writes.iter().rev().find(|(id, _)| {
+                let row = plan.slot(*id);
+                row.owner.is_none() && Some(plan.str(row.name)) == kept
+            });
+            let written = written.ok_or(Trap::Malformed { pc })?.clone();
+            self.turn.forgotten.push(written);
             return Ok(());
         }
         #[cfg(any(not(exact_core_product), exact_reveal_results))]

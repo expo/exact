@@ -667,7 +667,10 @@ pub(super) fn push_admission_missing(
             };
             let elsewhere = !matches!(key.as_str(), "command.requestMIDIAccess" | "command.sendMIDI");
             let hint = match key.starts_with("command.") && host != "preview" && elsewhere {
-                true => Some([hint, Some(omit_call(host))].into_iter().flatten().collect::<Vec<_>>().join(" ")),
+                true => Some(match hint {
+                    Some(hint) => format!("{}. {}", hint.trim_end_matches('.'), omit_call(host)),
+                    None => omit_call(host),
+                }),
                 false => hint,
             };
             let what = match names.as_str() {

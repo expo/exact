@@ -15,8 +15,8 @@ use support::{
     accumulate_simple_col, can_reuse_prebuilt, check_auto_min_col, col_span_area_x, fits_unwrapped,
     follows_content, grid_columns, init_simple_cols, insert_or_reuse_childless, is_simple_space,
     max_content_sum, positioned_item_offset, record_grid_child_obs, room_for_only_column,
-    simple_item_geometry, solve_childless_item, widths_read, ItemNat, PlacedGridItem, Placer,
-    PrebuiltGuard,
+    search_cells, simple_item_geometry, solve_childless_item, widths_read, Cell, ItemNat,
+    PlacedGridItem, Placer, PrebuiltGuard,
 };
 
 const MAX_SIMPLE_COLS: usize = 32;
@@ -54,6 +54,29 @@ impl BoxGeometry {
     }
 
     fn simple_row(&self, style: &BoxStyle, row: usize, calc: &CalcTable) -> Option<Track> {
+        let limited = self.limits[1] != [LayoutUnit::ZERO, LayoutUnit::MAX];
+        self.row_track(style, row, limited, calc)
+    }
+
+    /// The one flexible row of a grid whose only limit is a minimum height. The row takes all that
+    /// the content lacks of that (CSS Grid 2 §12.7.1), so no other stretches.
+    fn row_that_fills(&self, style: &BoxStyle) -> Option<usize> {
+        let [least, most] = self.limits[1];
+        if self.basis[1].is_some() || least == LayoutUnit::ZERO || most != LayoutUnit::MAX {
+            return None;
+        }
+        let row = style.grid.rows.iter().position(is_flexible)?;
+        only_flexible_row(style, row).then_some(row)
+    }
+
+    /// `limited`: the rows may share a height, or a limit of it.
+    fn row_track(
+        &self,
+        style: &BoxStyle,
+        row: usize,
+        limited: bool,
+        calc: &CalcTable,
+    ) -> Option<Track> {
         use Breadth::{Auto, Fixed, Flex, MaxContent, MinContent};
         let (mut track, cyclic) = Track::new(
             row as i64,
@@ -65,7 +88,7 @@ impl BoxGeometry {
         .ok()?;
         // Rows stretch and share space only in a grid with a height or a limit of it (CSS Grid 2
         // §12.7.1, §12.8). Elsewhere every row that is as high as its content is an `auto` row.
-        if self.basis[1].is_none() && self.limits[1] == [LayoutUnit::ZERO, LayoutUnit::MAX] {
+        if self.basis[1].is_none() && !limited {
             if matches!(track.min, MinContent | MaxContent) {
                 track.min = Auto;
             }
@@ -93,15 +116,18 @@ impl BoxGeometry {
     }
 }
 
-/// Whether no other row of the grid is flexible. A size for implicit rows can give several.
-fn only_flexible_row(style: &BoxStyle, row: usize) -> bool {
-    let flexible = |track: &&GridTrackSize| match track {
+fn is_flexible(track: &GridTrackSize) -> bool {
+    match track {
         GridTrackSize::MinMax(pair) => matches!(pair.1, GridTrackSize::Fr(_)),
         track => matches!(track, GridTrackSize::Fr(_)),
-    };
+    }
+}
+
+/// Whether no other row of the grid is flexible. A size for implicit rows can give several.
+fn only_flexible_row(style: &BoxStyle, row: usize) -> bool {
     let rows = &style.grid.rows;
     let sizes = rows.iter().chain(&style.grid_container.auto_tracks[1]);
-    row < rows.len() && sizes.filter(flexible).count() == 1
+    row < rows.len() && sizes.filter(|track| is_flexible(track)).count() == 1
 }
 
 /// Whether an item in flow has none of the features that need the general solver.
@@ -338,7 +364,9 @@ fn try_answer_cold_grid_intrinsic(
         {
             return None;
         }
-        let (_, col_start, col_end) = placer.next(&cs.grid_item)?;
+        let Cell::At(_, col_start, col_end) = placer.next(&cs.grid_item)? else {
+            return None;
+        };
         if any_auto_col {
             accumulate_simple_col(
                 ctx,
@@ -477,7 +505,7 @@ pub(crate) fn try_answer_cold_grid(
 
     // 2. Scan and place items in sparse row order (validating eligibility in one pass).
     let mut items_buf = SmallBuf::<PlacedGridItem, 4>::with_capacity(kids.len());
-    let (mut has_containers, mut ordered) = (false, false);
+    let (mut has_containers, mut ordered, mut searches) = (false, false, false);
     let mut placer = Placer::new(s, ncols, kids.len());
     let mut max_row = 0usize;
     for &ch in kids {
@@ -489,9 +517,16 @@ pub(crate) fn try_answer_cold_grid(
         let placed = solvers
             .eligible((tree, ctx.arena), s, calc, ch, &cinfo)
             .and_then(|kind| Some((kind, placer.next(&cs.grid_item)?)));
-        let Some((((has_kids, is_leaf), align), (row, col_start, col_end))) = placed else {
+        let Some((((has_kids, is_leaf), align), cell)) = placed else {
             cold.note_misfit(node);
             return None;
+        };
+        let (row, col_start, col_end) = match cell {
+            Cell::At(row, start, end) => (row, start, end),
+            Cell::Searched => {
+                searches = true;
+                (0, 0, 0)
+            }
         };
         max_row = max_row.max(row);
         has_containers |= has_kids;
@@ -528,14 +563,25 @@ pub(crate) fn try_answer_cold_grid(
         items.sort_by_cached_key(|it| tree.style(it.node).order);
         placer = Placer::new(s, ncols, kids.len());
         max_row = 0;
+        searches = false;
         for it in items.iter_mut() {
-            let (row, start, end) = placer.next(&tree.style(it.node).grid_item)?;
+            let Cell::At(row, start, end) = placer.next(&tree.style(it.node).grid_item)? else {
+                searches = true;
+                break;
+            };
             max_row = max_row.max(row);
             (it.row, it.col_start, it.col_end) = (row as u16, start as u8, end as u8);
         }
     }
+    if searches {
+        let Some(last) = search_cells(tree, node, ncols, items) else {
+            cold.note_misfit(node);
+            return None;
+        };
+        max_row = last;
+    }
     // The first and the last in row order (CSS Grid 2 §10.6).
-    let baseline_items = if placer.names_rows() {
+    let baseline_items = if searches || placer.names_rows() {
         let cell = |&at: &usize| (items[at].row, items[at].col_start);
         [
             (0..item_len).min_by_key(cell)?,
@@ -594,6 +640,7 @@ pub(crate) fn try_answer_cold_grid(
 
     // 3. Initialize and verify row tracks.
     let nrows = s.grid.rows.len().max(max_row + 1);
+    let fills = geom.row_that_fills(s);
     let mut rows_buf = SmallBuf::<Track, 12>::from_elem(Track::collapsed(), nrows);
     let rows: &mut [Track] = &mut rows_buf;
     if s.grid.rows.is_empty() && s.grid_container.auto_tracks[1].is_empty() {
@@ -602,7 +649,11 @@ pub(crate) fn try_answer_cold_grid(
         rows.fill(geom.simple_row(s, 0, calc)?);
     } else {
         for (r, slot) in rows.iter_mut().enumerate() {
-            let Some(row) = geom.simple_row(s, r, calc) else {
+            let row = match fills {
+                None => geom.simple_row(s, r, calc),
+                Some(_) => geom.row_track(s, r, false, calc),
+            };
+            let Some(row) = row else {
                 cold.note_misfit(node);
                 return None;
             };
@@ -696,6 +747,16 @@ pub(crate) fn try_answer_cold_grid(
         }
         if row_track.max == Breadth::Auto && contrib_h > row_track.limit.unwrap_or(row_track.base) {
             row_track.limit = Some(contrib_h);
+        }
+    }
+
+    if let Some(row) = fills {
+        let gaps = i64::from(row_gap.raw()) * (nrows as i64 - 1);
+        let heights = rows.iter().map(|t| i64::from(t.limit().raw())).sum::<i64>();
+        let lack = i64::from(geom.limits[1][0].raw()) - gaps - heights;
+        if lack > 0 {
+            let height = rows[row].limit() + unit(lack);
+            (rows[row].base, rows[row].limit) = (height, Some(height));
         }
     }
 
