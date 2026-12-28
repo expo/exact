@@ -302,7 +302,7 @@ fn form_controls() -> exact_apple_tool::Result<()> {
         "-o",
         "probe",
     ]);
-    for (slug, name) in [("import-bar", "ImportBar")] {
+    for (slug, name) in [("import-bar", "ImportBar"), ("deck-popup", "DeckPopup")] {
         args.push(format!("Local{name}Bindings.swift"));
         args.push(
             app.join(format!("modules/{slug}/macos/{name}.swift"))

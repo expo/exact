@@ -54,5 +54,54 @@ struct Probe {
     }
     bar.destroy()
     precondition(!indicator.running)
+    try checkDeck(window)
+  }
+
+  @MainActor static func checkDeck(_ window: NSWindow) throws {
+    var picked: [String] = []
+    let events = ExactNativeEvents(
+      emit: { _, message in
+        let object = try! JSONSerialization.jsonObject(with: Data(message.utf8)) as! [String: Any]
+        precondition(object["exact:event"] as? String == "picked")
+        picked += object["args"] as! [String]
+      }, onIntrinsicSize: { _ in })
+    let deck = DeckPopup(events: events)
+    let button = deck.view as! NSPopUpButton
+    button.frame = NSRect(x: 0, y: 0, width: 120, height: 28)
+    window.contentView!.addSubview(button)
+    let titles = ["Japanese › Travel", "French › Travel", "Archived"]
+    let choices = [
+      Choice(value: "ja", title: titles[0], short: "Travel", disabled: false),
+      Choice(value: "fr", title: titles[1], short: "Travel", disabled: false),
+      Choice(value: "old", title: titles[2], short: "Archive", disabled: true),
+    ]
+    func check(_ index: Int) {
+      button.synchronizeTitleAndSelectedItem()
+      precondition(button.itemTitles == titles && button.indexOfSelectedItem == index)
+      precondition(button.itemArray.map { $0.accessibilityTitle() } == titles)
+      precondition(button.itemArray.filter { $0.state == .on } == [button.itemArray[index]])
+      precondition(button.accessibilityLabel() == "Deck")
+      precondition(button.accessibilityValue() as? String == titles[index])
+      precondition(deck.face.stringValue == "Travel" && !deck.face.isHiddenOrHasHiddenAncestor)
+      precondition(!button.itemArray[2].isEnabled)
+    }
+    func pick(_ index: Int) {
+      button.menu!.performActionForItem(at: index)
+    }
+    deck.update(.init(label: "Deck", choices: choices, selection: "ja"))
+    check(0)
+    pick(2)
+    check(0)
+    precondition(picked.isEmpty)
+    pick(1)
+    check(0)
+    precondition(picked == ["fr"])
+    deck.update(.init(label: "Deck", choices: choices, selection: "fr"))
+    check(1)
+    pick(0)
+    check(1)
+    precondition(picked == ["fr", "ja"])
+    deck.destroy()
+    precondition(button.action == nil && button.target == nil)
   }
 }
