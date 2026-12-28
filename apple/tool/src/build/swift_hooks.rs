@@ -607,6 +607,8 @@ pub(super) struct SwiftHooks {
     pub page_detents: Vec<(u32, Vec<String>)>,
     pub selected_stop: bool,
     pub route_grabber: bool,
+    /// A page chooses among the stops of its sheet route.
+    pub sheet_stops: bool,
     pub sheet_options: Vec<(exact_plan::RouteSheetOptionsRow, Option<String>)>,
     pub window_split_acceptance: bool,
     pub tier2_text: bool,

@@ -51,6 +51,76 @@ component App:
 }
 
 #[test]
+fn a_page_chooses_only_among_the_stops_of_its_sheet_routes() {
+    let source = |guard: &str, detent: &str| {
+        format!(
+            r#"routes nav:
+  reader "/":
+    lookup "/lookup" modal detents="120 medium large" undimmed="120"
+    notes "/notes" modal detents="300 large"
+    plain "/plain" modal
+component App:
+  state editing = false
+  state stops = "medium"
+  action pick(value: string):
+    stops = value
+  view:
+    main navigationKey=`${{top(nav).id}}` navigationBack="back":
+      for e in stack(nav) key=e.id:
+        if {guard}:
+          column navigationKey=`${{e.id}}` {detent}:
+            button "Pick" press=pick(e.name)
+"#
+        )
+    };
+    let gap = |host, guard: &str, detent: &str| {
+        let plan = contract::compile(&source(guard, detent)).unwrap();
+        let missing = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap().missing;
+        missing
+            .into_keys()
+            .find(|key| key.contains("navigationDetent"))
+    };
+    let choice = |a: &str, b: &str| format!(r#"navigationDetent=(editing ? "{a}" : "{b}")"#);
+    let lookup = r#"e.name == "lookup""#;
+    let either = r#"e.name != "reader""#;
+    let ios = |guard: &str, detent: &str| gap(AdmissionHost::UIKit, guard, detent);
+    let (absent, stops) = (
+        Some("prop.navigationDetent".into()),
+        Some("value.prop.navigationDetent-stops".into()),
+    );
+    let whole = choice("medium large", "120 medium large");
+    assert_eq!(ios(lookup, &whole), None);
+    assert_eq!(ios(lookup, &choice("large medium", "120")), None);
+    assert_eq!(ios(either, &choice("300", "120 medium")), None);
+    for wrong in ["medium full", "90 medium", "300", "", "medium medium"] {
+        let detent = choice(wrong, "120 medium large");
+        assert_eq!(ios(lookup, &detent), stops, "{wrong}");
+    }
+    assert_eq!(ios(lookup, "navigationDetent=stops"), stops);
+    // The branch names a route without stops, or one that is no sheet.
+    for route in ["plain", "reader"] {
+        assert_eq!(ios(&format!("e.name == \"{route}\""), &whole), absent);
+    }
+    // A page that asks for the sheet itself keeps its literal list there.
+    let own = r#"navigationPresentation="modal" navigationDetent="200 large""#;
+    assert_eq!(ios(r#"e.name == "plain""#, own), None);
+    assert_eq!(ios(either, own), None);
+    assert_eq!(ios(lookup, own), stops);
+    use AdmissionHost::*;
+    for host in [AppKit, AndroidCanvas, Gtk] {
+        assert_eq!(gap(host, lookup, &whole), absent);
+    }
+    let many: Vec<_> = (1..=33).map(|n| n.to_string()).collect();
+    let long = source(lookup, &whole).replace(
+        "120 medium large\" undimmed",
+        &format!("120 medium large {}\" undimmed", many.join(" ")),
+    );
+    let plan = contract::compile(&long).unwrap();
+    let missing = DYNAMIC.admit_on(UIKit, &plan, |_, _| {}).unwrap().missing;
+    assert!(missing.contains_key("value.prop.navigationDetent-stops"));
+}
+
+#[test]
 fn adaptive_panel_reserves_detents_for_the_uikit_sheet() {
     let plan = |mode: &str, heights: &str, role: &str| {
         contract::compile(&format!(

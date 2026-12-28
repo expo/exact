@@ -606,6 +606,59 @@ component App:
 }
 
 #[test]
+fn only_a_page_that_limits_its_stops_links_their_change() {
+    let source = r#"
+routes nav:
+  home "/":
+    detail "/detail" modal detents="large 120" undimmed="120"
+component App:
+  state stop = ""
+  state editing = false
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back":
+      for e in stack(nav) key=e.id:
+        if e.name == "detail":
+          column navigationKey=`${e.id}` navigationSelectedDetent=stop navigationDetent=(editing ? "large" : "120 large"):
+            text "Content"
+        else:
+          text "Home"
+"#;
+    let render = |source: &str| {
+        let plan = contract::compile(source).unwrap();
+        let mut hooks = super::super::super::SwiftHooks::default();
+        hooks.configure_window_hosts(&plan, true, false, false, false, false);
+        let mut emitted = String::new();
+        hooks.emit(&mut emitted);
+        (hooks.sheet_stops, emitted)
+    };
+    let (limits, swift) = render(source);
+    assert!(limits);
+    // The page owns one table of identifiers, the change and the report without a limit.
+    for part in [
+        r#"case 2: ids = [.large, .init("exact.route.2.pt.1")]"#,
+        "let ids = sheetStopIds(view, root) else",
+        "sheet.largestUndimmedDetentIdentifier.flatMap(stops.firstIndex(of:))",
+        "\n  limitSheetStops(view, root, sheet)\n}",
+        "if change.offered {",
+        "func limitSheetStops(",
+    ] {
+        assert_eq!(swift.matches(part).count(), 1, "{part}");
+    }
+    let plain = source.replace(r#" navigationDetent=(editing ? "large" : "120 large")"#, "");
+    let (limits, swift) = render(&plain);
+    assert!(!limits);
+    for part in ["sheetStopIds", "limitSheetStops", "offered", "sheet_stops"] {
+        assert!(!swift.contains(part), "{part}");
+    }
+    // Without a request or an undimmed limit the page still links the change.
+    let bare = source
+        .replace(" navigationSelectedDetent=stop", "")
+        .replace(r#" undimmed="120""#, "");
+    let (_, swift) = render(&bare);
+    assert!(swift.contains("func routeSheetOptions(") && swift.contains("if change.offered {"));
+}
+
+#[test]
 fn a_page_supplies_stops_only_when_the_route_leaves_them_open() {
     let plan = contract::compile(r#"routes nav:
   home "/":

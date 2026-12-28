@@ -1,6 +1,8 @@
 //! Optional native scene readers selected from property and style declarations.
 use crate::sites::{node_bindings, BindingKey};
-use exact_plan::{BindingKind, BindingsRow, EventKind, NodesId, NodesRow, Opcode, Plan, StrId};
+use exact_plan::{
+    BindingKind, BindingsRow, EventKind, NodesId, NodesRow, Opcode, Plan, RoutesRow, StrId,
+};
 use exact_schema::{NodeType, PropId};
 
 /// Inspect the whole plan, including inactive branches (LLP 1263.003).
@@ -1088,6 +1090,93 @@ fn adaptive_panel(plan: &Plan, node: &NodesRow) -> bool {
         })
 }
 
+/// The sheet routes whose visits can show the page `node`. A test of the visit's name between the
+/// page and its loop narrows them.
+#[cfg(not(exact_core_no_std))]
+fn page_routes<'p>(plan: &'p Plan, node: &NodesRow) -> Vec<&'p RoutesRow> {
+    use exact_plan::{RegionKind, RoutePresentation::*};
+    use Opcode::{Eq, Field, LoadItem, Ne, Return, Str};
+    let sheet = |r: &&RoutesRow| matches!(r.presentation, Sheet | ModalOnCompact);
+    let mut routes: Vec<_> = plan.routes.iter().filter(sheet).collect();
+    let around = |arm| {
+        core::iter::successors(arm, |&arm| plan.region(plan.arm(arm).region).arm)
+            .map(|arm| (arm, plan.region(plan.arm(arm).region)))
+    };
+    for (arm, region) in around(node.arm).take_while(|(_, r)| r.kind != RegionKind::Each) {
+        if region.kind != RegionKind::When {
+            continue;
+        }
+        let ops: Vec<_> = exact_plan::bytecode::instructions(plan.code(region.subject))
+            .map_while(Result::ok)
+            .map(|i| (i.op, i.args[0]))
+            .collect();
+        let (depth, name, same) = match ops[..] {
+            [(LoadItem, depth), (Field, 1), (Str, name), (op @ (Eq | Ne), _), (Return, _)]
+            | [(Str, name), (LoadItem, depth), (Field, 1), (op @ (Eq | Ne), _), (Return, _)] => {
+                (depth, name, op == Eq)
+            }
+            _ => continue,
+        };
+        let visit = around(region.arm).position(|(_, r)| r.kind == RegionKind::Each);
+        if visit == Some(depth as usize) {
+            let wanted = same == (region.arms.iter().next() == Some(arm));
+            routes.retain(|r| (plan.str(r.name) == plan.str(StrId(name as u32))) == wanted);
+        }
+    }
+    routes
+}
+
+/// The routes whose stops the `navigationDetent` of a page chooses among (LLP 1212 D3). A page
+/// that can also open on a sheet route without stops keeps a literal list as its own.
+#[cfg(not(exact_core_no_std))]
+fn limited_routes<'p>(plan: &'p Plan, node: &NodesRow) -> Vec<&'p RoutesRow> {
+    if crate::sites::dialog_block(plan, node)
+        || !node_bindings(plan, node).any(|b| b.is_prop(PropId::NavigationKey))
+    {
+        return Vec::new();
+    }
+    let mut routes = page_routes(plan, node);
+    let all = routes.len();
+    routes.retain(|r| plan.sheet_stops(r).next().is_some());
+    if routes.len() < all && page_detents(plan, node).is_some() {
+        routes.clear();
+    }
+    routes
+}
+
+/// Whether a page of the plan limits the stops of its sheet route.
+#[cfg(not(exact_core_no_std))]
+pub fn limits_sheet_stops(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| {
+        node_bindings(plan, &node).any(|b| b.is_prop(PropId::NavigationDetent))
+            && !limited_routes(plan, &node).is_empty()
+    })
+}
+
+#[cfg(not(exact_core_no_std))]
+fn check_stops(
+    plan: &Plan,
+    binding: &BindingsRow,
+    routes: &[&RoutesRow],
+    admission: &mut crate::Admission,
+) {
+    let known = |value: exact_plan::Value| {
+        let words: Vec<_> = value.as_str()?.split_ascii_whitespace().collect();
+        let declared = |word: &&str| routes.iter().any(|r| plan.sheet_stop(r, word).is_some());
+        let once = |(i, word): (usize, &&str)| !words[..i].contains(word);
+        (!words.is_empty()
+            && words.iter().all(|w| declared(w))
+            && words.iter().enumerate().all(once))
+        .then_some(())
+    };
+    // The scene names the stops of a route in 32 bits.
+    if routes.iter().any(|r| plan.sheet_stops(r).count() > 32)
+        || crate::code::binding_closed_values(plan, binding, known).is_none()
+    {
+        admission.count_str("value.prop.navigationDetent-stops", 1, false);
+    }
+}
+
 #[cfg(not(exact_core_no_std))]
 fn check_sheet(
     plan: &Plan,
@@ -1106,6 +1195,15 @@ fn check_sheet(
     // A portable document keeps its popover and validates the optional sheet metadata.
     let panel = (sheet_host == UIKit || (!cfg!(exact_native) && sheet_host == Portable))
         && adaptive_panel(plan, node);
+    if binding.is_prop(PropId::NavigationDetent)
+        && !panel
+        && (sheet_host == UIKit || cfg!(exact_native) && sheet_host == Portable)
+    {
+        let routes = limited_routes(plan, node);
+        if !routes.is_empty() {
+            return check_stops(plan, binding, &routes, admission);
+        }
+    }
     let dialog = panel || supports_sheets(sheet_host) && sheet_dialog(plan, node);
     let routed = binding.id == PropId::NavigationGrabber as u16
         && !crate::sites::dialog_block(plan, node)

@@ -1005,6 +1005,65 @@ fn check_selection(source: &str, large: u32, small: u32) {
     }
 }
 
+#[cfg(all(exact_native, not(any(exact_host_appkit, exact_android_canvas))))]
+#[test]
+fn a_page_publishes_the_stops_it_leaves_available() {
+    let source = r#"
+routes nav:
+  home "/":
+    detail "/detail" modal detents="large 120 medium" undimmed="120"
+component App:
+  state stops = 0
+  action choose(value: number):
+    stops = value
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back" width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        if e.name == "home":
+          column navigationKey=`${e.id}`:
+            text "Presenter"
+        if e.name == "detail":
+          column navigationKey=`${e.id}` navigationDetent=(stops == 0 ? "120 medium large" : (stops == 1 ? "medium large" : "120")) navigationBar="none" position="absolute" inset=0 testId="detail":
+            button "All" press=choose(0) testId="all"
+            button "Taller" press=choose(1) testId="taller"
+            button "Peek" press=choose(2) testId="peek"
+"#;
+    let plan = compile(source);
+    let mut engine = grouped::uikit(&plan, host(sample_at(390., 810.).viewport()));
+    engine.open("/detail").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let root = node_id(&mut engine, "detail");
+    let visit = |scene: &Snapshot| {
+        let entries = scene.entries();
+        entries
+            .iter()
+            .find(|(e, _)| e.node == root)
+            .unwrap()
+            .0
+            .visit
+    };
+    let opened = visit(&scene);
+    for (id, stops) in [("", 0), ("taller", 0b101), ("peek", 0b010), ("all", 0)] {
+        if !id.is_empty() {
+            let node = node_id(&mut engine, id);
+            assert_eq!(
+                engine.post(exact_engine_api::Event::Press { node }),
+                Verdict::Queued
+            );
+            assert_eq!(engine.run(), Verdict::Accepted);
+            sync_snapshot(&mut engine, &mut scene);
+        }
+        let (chrome, _) = scene.row::<exact_scene::Chrome>(root).unwrap();
+        assert_eq!(
+            (chrome.sheet_stops, chrome.selected_detent),
+            (stops, 0),
+            "{id}"
+        );
+        assert_eq!(visit(&scene), opened);
+    }
+}
+
 #[cfg(exact_native)]
 #[test]
 fn search_over_selection_keeps_the_source_live_only_while_it_owns_the_results() {

@@ -3172,6 +3172,12 @@
           "LLP 1212 D3. Sheet grabber visibility, 0 automatic, 1 visible, 2 hidden."
         ],
         [
+          "sheet_stops",
+          "u32",
+          null,
+          "LLP 1212 D3. The route's stops that the page leaves available, a bit for each in declaration order. Zero is all of them."
+        ],
+        [
           "title",
           "str"
         ]

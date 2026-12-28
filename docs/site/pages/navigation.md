@@ -539,6 +539,22 @@ In a stack that you write with `for e in stack(nav)`, a sheet can change its hei
 column navigationKey=`${e.id}` navigationSelectedDetent=(editing ? "large" : "medium") navigationGrabber="hidden":
 ```
 
+On iOS, a page can also change which heights its sheet offers while it is open. List every height on the route line, then bind `navigationDetent` on the page's outer element to the ones available now. This sheet has no 120-point stop while its text is being edited:
+
+```text
+lookup "/lookup" modal detents="120 medium large" undimmed="120"
+```
+
+```text
+column navigationKey=`${e.id}` navigationDetent=(editing ? "medium large" : "120 medium large"):
+```
+
+- Name heights from the route's `detents`, spelled the same way and each once. Every possible value must be written out in the app, and none can be empty. The order of `detents` applies, whatever the order here.
+- If the current height is no longer offered, the sheet moves to the next taller one, or to the tallest that is left. When the height is offered again, the sheet stays where it is. To move it back, also bind `navigationSelectedDetent`.
+- While the `undimmed` height is not offered, the page behind is dimmed and takes no touches.
+- A `navigationSelectedDetent` that is not offered is ignored.
+- The page stays open and keeps its text and scroll position.
+
 On Android a sheet ends at the status bar and the navigation bar, also with `viewport-fit="cover"`, so `var(--exact-safe-area-inset-top)` is 0 on its pages.
 
 On Android a modal route without `detents` covers the whole window, and so does one that shows a `video`. With `viewport-fit="cover"` such a page starts under the status bar. Add `padding-top="var(--exact-safe-area-inset-top)"` to its outer element. On macOS, Android, Linux and Windows a page cannot set `navigationDetent`.
@@ -563,7 +579,7 @@ main navigationKey=`${top(nav).id}` navigationBack="back" width="100%" height="1
     column navigationKey=`${e.id}` navigationPresentation=(e.name == "add" ? "modal" : "") background-color="-exact-background" position="absolute" inset=0:
 ```
 
-- On iOS, a keyed page with `navigationPresentation="modal"` can set a literal `navigationDetent="large"`, `"fit-content"` or a list such as `"fit-content large"`. If the route declares `detents`, those heights take precedence. Otherwise, `navigationSelectedDetent` selects a height from the page’s list. For `fit-content`, leave out `height` and a full-height `min-height` such as `"100%"` or `"100vh"` so the children set the page’s height. Even with `position="absolute" inset=0` the page measures its content at the sheet’s width. The key must identify a stack entry for UIKit to present a sheet.
+- On iOS, a keyed page with `navigationPresentation="modal"` can set a literal `navigationDetent="large"`, `"fit-content"` or a list such as `"fit-content large"`. If the route declares `detents`, `navigationDetent` instead chooses among those heights. Otherwise, `navigationSelectedDetent` selects a height from the page’s list. For `fit-content`, leave out `height` and a full-height `min-height` such as `"100%"` or `"100vh"` so the children set the page’s height. Even with `position="absolute" inset=0` the page measures its content at the sheet’s width. The key must identify a stack entry for UIKit to present a sheet.
 - With an empty value, a page whose route line has no `modal` opens as an ordinary pushed screen.
 - On iOS, macOS and Android, a computed value works only inside a navigation root: put `navigationKey` on the app's outer root element, or `navigationBack` on an enclosing element. Outside one, the page opens in place.
 - The value can read state or `exactViewport()`. An open page then changes its presentation when the value changes.

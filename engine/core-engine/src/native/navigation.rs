@@ -11,6 +11,10 @@ const LEADING_TITLES: bool = cfg!(any(not(exact_core_product), exact_leading_tit
 const TITLE_SEGMENTS: bool =
     cfg!(any(not(exact_core_product), exact_title_segments)) && !cfg!(exact_android_canvas);
 
+/// Only UIKit takes a page's choice among the stops of its route.
+const SHEET_STOPS: bool = cfg!(any(not(exact_core_product), exact_sheet_stops))
+    && !cfg!(any(exact_host_appkit, exact_android_canvas));
+
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct NavProps {
     pub(crate) facts: u32,
@@ -552,7 +556,7 @@ impl Navigation {
                 } else {
                     0
                 };
-            let mut grabber = 0;
+            let (mut grabber, mut available) = (0, 0);
             let (selected, serial) = r
                 .key
                 .and_then(|key| {
@@ -569,6 +573,12 @@ impl Navigation {
                         grabber = word
                             .with_str(exact_core_plan::native_tables::grabber)
                             .unwrap_or_default();
+                    }
+                    if SHEET_STOPS {
+                        if let Some(Value::Str(words)) = props.get(PropId::NavigationDetent as u16)
+                        {
+                            available = words.with_str(|words| plan.sheet_stop_set(route, words));
+                        }
                     }
                     let Value::Str(request) = props.get(PropId::NavigationSelectedDetent as u16)?
                     else {
@@ -614,6 +624,7 @@ impl Navigation {
                     selected,
                     serial,
                     grabber,
+                    available,
                 ),
                 title,
             );

@@ -310,6 +310,43 @@ component App:
 }
 
 #[test]
+fn ios_names_the_remedy_for_a_stop_outside_the_route_line() {
+    let source = r#"routes nav:
+  home "/":
+    detail "/detail" modal detents="120 medium large"
+component App:
+  state editing = false
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` navigationDetent=(editing ? "medium large" : "120 medium"):
+          text "Content"
+"#;
+    let (dir, plan) = compile_ios_plan(source);
+    admit_ios_plan(&plan, dir.path(), false).unwrap();
+    for (from, to, key, fix) in [
+        (
+            r#""120 medium""#,
+            r#""90 medium""#,
+            "value.prop.navigationDetent-stops",
+            "`detents` line",
+        ),
+        (
+            r#" detents="120 medium large""#,
+            "",
+            "prop.navigationDetent",
+            "detents=\"120 medium large\"",
+        ),
+    ] {
+        let (dir, plan) = compile_ios_plan(&source.replace(from, to));
+        let refused = admit_ios_plan(&plan, dir.path(), false).unwrap_err();
+        let refusal = refused.iter().find(|r| r.key.as_deref() == Some(key));
+        let guidance = refusal.and_then(|r| r.guidance.as_deref());
+        assert!(guidance.is_some_and(|g| g.contains(fix)), "{refused:?}");
+    }
+}
+
+#[test]
 fn ios_accepts_dialog_sheet_options_and_refuses_plain_columns() {
     let source = r#"component App:
   view:

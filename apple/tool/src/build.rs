@@ -837,6 +837,7 @@ fn build_at(
             development,
             dynamic_core,
         );
+        own.config.uikit.sheet_stops = hooks.sheet_stops;
         own.config.uikit.activities &= declares_activities;
         let worker_engine = hooks.worker_engine_enabled(
             app_dir,
