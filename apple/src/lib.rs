@@ -102,11 +102,44 @@ mod watch_state;
 mod widget;
 #[cfg(not(exact_core_no_std))]
 pub mod window;
+pub use exact_core_engine::Picture;
 pub use exact_core_plan::NativeBand;
 pub use revision::*;
 pub use snapshot::*;
 #[cfg(not(exact_core_no_std))]
 pub use {drive::*, window::*};
+
+/// The ordinary, worker and account carriers each lend Swift this prefix while a
+/// request is in flight. Only the resource owns its picture.
+#[repr(C)]
+pub struct CarrierRequest<T>(pub Option<Picture>, pub T);
+
+impl<T> core::ops::Deref for CarrierRequest<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        &self.1
+    }
+}
+
+/// # Safety
+/// `raw` borrows a live CarrierRequest. For a picture, a non-null context transfers
+/// to the resource and `release` must accept it once on any thread, even immediately.
+#[no_mangle]
+pub unsafe extern "C" fn exact_request_picture(
+    raw: *const c_void,
+    context: *mut c_void,
+    release: extern "C" fn(*mut c_void),
+) -> bool {
+    let Some(picture) = &*raw.cast::<Option<Picture>>() else {
+        return false;
+    };
+    if !context.is_null() {
+        let address = context as usize;
+        picture.on_release(move || release(address as *mut c_void));
+    }
+    true
+}
+
 pub const BODY_CEILING: usize = 1_048_576;
 pub type SessionLoader<E> = Loaded<E, fn(&E) -> usize>;
 
@@ -373,7 +406,7 @@ impl<E: Engine> SessionState<E> {
         })
     }
 
-    #[cfg(any(exact_mac_store, exact_live_queries, feature = "ibex-carrier"))]
+    #[cfg(any(test, exact_mac_store, exact_live_queries, feature = "ibex-carrier"))]
     fn ordinary_calls(&mut self) -> Result<Vec<Call<E::Capability>>, String>
     where
         E: Calls,
@@ -1350,6 +1383,8 @@ mod share_handler;
 pub mod tier2_text;
 #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
 mod url_session;
+#[cfg(any(test, all(exact_live_queries, target_os = "watchos")))]
+mod watch_queries;
 
 macro_rules! selected_session {
     ($engine:ty) => {

@@ -49,6 +49,7 @@ FieldLengthStubKt.class
 FieldSchemeStubKt.class
 FocusPairsStubKt.class
 FocusStopsStubKt.class
+FrameCountsStubKt.class
 GrowingFieldStubKt.class
 HapticsStubKt.class
 HitSlopStubKt.class
@@ -77,6 +78,7 @@ OffsetWakeStubKt.class
 OpenUrlStubKt.class
 OptionGroupsStubKt.class
 OptionLinesStubKt.class
+PageKeyframesStubKt.class
 PinchesStubKt.class
 PlaybackLevelStubKt.class
 PlayerReportsStubKt.class
@@ -88,12 +90,14 @@ PressDetailStubKt.class
 PressFeedbackStubKt.class
 ProgressStubKt.class
 PullRefreshStubKt.class
+RefusalsStubKt.class
 RevealResultsStubKt.class
 RoundedClipsStubKt.class
 RouteSheetsStubKt.class
 RouteZoomStubKt.class
 RustSourcesStubKt.class
 SceneOverflowStubKt.class
+ScreenTurnStubKt.class
 ScrollClipStubKt.class
 ScrollDragsStubKt.class
 ScrollSnapStubKt.class
@@ -102,6 +106,7 @@ SelectMenuStubKt.class
 SelectionEventsStubKt.class
 SettingsStubKt.class
 ShapedSelectionStubKt.class
+SharePicturesStubKt.class
 ShareStubKt.class
 SharedElementsStub.class
 SharedElementsStubKt.class
@@ -137,6 +142,7 @@ WidgetValuesStubKt.class
 WindowSchemeStubKt.class
 images/ImageDataStubKt.class
 images/ImageResultsStubKt.class
+images/LoadSizesStubKt.class
 orientation/OrientationActivityStubKt.class
 orientation/ScreenActivityStubKt.class
 power/WakeActivityStubKt.class

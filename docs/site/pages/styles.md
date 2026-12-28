@@ -558,6 +558,7 @@ A part block styles a piece of an element that has no element of its own. Write 
 | `::slider-thumb` | `input type="range"` | `width`, `background-color`, `box-shadow`, and a `transition` of `box-shadow`. `:hover::slider-thumb` and `:active::slider-thumb` take `box-shadow`. |
 | `::backdrop` | `dialog` | `background-color`, `backdrop-filter` |
 | `::color-swatch` | `input type="color"` | `border-width`, `border-radius` |
+| `::view-transition-new`, `::view-transition-old` | The element with a route's `navigationKey` | `animation`. See [how a screen opens and closes](motion.md#choose-how-a-screen-opens-and-closes). |
 
 Slider parts take a literal `#RRGGBB` or `#RRGGBBAA` for `background-color`. Widths, heights and radii are whole pixels. `::before` and `::after` are refused (`syntax-part`).
 
@@ -587,6 +588,7 @@ This app passes `exact check` on the web, iOS, Android and macOS. Linux refuses 
 | `::slider-*` | Yes | Not yet | Not yet | All but `box-shadow` and `transition` | Refused |
 | `::backdrop` | Yes | Painted panels | Panel previews | Yes | The colour |
 | `::color-swatch` | Yes | Not yet | Not yet | Not yet | Refused |
+| `::view-transition-new`, `::view-transition-old` | One client stack | Refused | At once | Yes | At once |
 
 "Not yet" means that `exact check` accepts the part, but the host does not draw it. A terminal app draws a hint in its `::placeholder` colour, or the nearest one that the terminal has.
 

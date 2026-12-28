@@ -68,15 +68,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
     let piece = plan.piece.as_str();
     let query = plan.queries.is_some();
     let mut args = if query {
-        let mut args = strings(&["rustc", "--message-format=json-render-diagnostics"]);
-        args.extend(staticlib_args(target, directory, "exact-query-product"));
-        for arg in args
-            .iter_mut()
-            .filter(|arg| **arg == catalogue::RELEASE_CONFIG)
-        {
-            *arg = canvas::release_config();
-        }
-        args
+        queries::archive_args(target, directory)
     } else {
         core_archive_args(directory, target, piece)
     };
@@ -239,6 +231,7 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
             (plan.uikit.bar_menus, "exact_bar_menus"),
             (plan.uikit.leading_titles, "exact_leading_titles"),
             (plan.header_default, "exact_header_default"),
+            (plan.bar_axis, "exact_bar_axis"),
             (plan.title_segments, "exact_title_segments"),
             (plan.uikit.shared_elements, "exact_shared_elements"),
             (plan.uikit.shortcut_rows, "exact_shortcuts"),
@@ -258,7 +251,7 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
             (plan.uikit.vector_gradients, "exact_vector_gradients"),
             (plan.field_length, "exact_field_length"),
             (plan.field_graphemes, "exact_field_graphemes"),
-            (plan.uikit.field_decorations, "exact_field_decorations"),
+            (plan.field_decorations, "exact_field_decorations"),
             (plan.inline_atoms, "exact_inline_atoms"),
             (plan.atom_press, "exact_atom_press"),
             (plan.uikit.orientationlock, "exact_orientationlock"),
@@ -308,6 +301,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_bar_menus"),
         (true, "exact_leading_titles"),
         (true, "exact_header_default"),
+        (true, "exact_bar_axis"),
         (true, "exact_title_segments"),
         (true, "exact_shared_elements"),
         (true, "exact_arrangement"),
@@ -439,7 +433,6 @@ pub struct UIKitFeatures {
     /// A page of the app can have rows far below its port, which follow its first frame.
     pub(super) later_rows: bool,
     pub(super) delivery_check: bool,
-    pub(super) field_decorations: bool,
     pub(super) keyboard_accessory: bool,
     pub(super) orientationlock: bool,
     pub(super) bar_menus: bool,
@@ -579,9 +572,11 @@ pub struct CoreArchivePlan {
     pub sounds: bool,
     pub worker_haptics: bool,
     pub inline_atoms: bool,
+    pub field_decorations: bool,
     pub atom_press: bool,
     pub playback: crate::admit::Playback,
     pub header_default: bool,
+    pub bar_axis: bool,
     pub title_segments: bool,
     pub invokers: bool,
     pub layout_pan: bool,
@@ -770,7 +765,7 @@ pub fn core_archive_recipe(
 ) -> Result<Vec<String>> {
     admit(plan.development, &plan.catalogue, &plan.piece)?;
     let screen = plan.wakelock || plan.uikit.orientationlock;
-    reject_if!(links_path.is_none() && !plan.mac_dynamic(links_path.is_some()) && (plan.playback.needs_own_app() || plan.uikit.hatches || screen || plan.sounds || plan.reader || plan.uikit.shortcut_rows || plan.uikit.field_decorations || plan.inline_atoms) =>
+    reject_if!(links_path.is_none() && !plan.mac_dynamic(links_path.is_some()) && (plan.playback.needs_own_app() || plan.uikit.hatches || screen || plan.sounds || plan.reader || plan.uikit.shortcut_rows || plan.field_decorations || plan.inline_atoms) =>
         "Generate per-app links for media playback, hatches, shortcuts, field decorations, atom faces, an iframe, sounds, wakelock or orientationlock.".into());
     let mut args = recipe_for_plan(directory, plan, links_path);
     if plan.debug_info {
@@ -922,12 +917,19 @@ pub(super) fn host_again(last: Option<&str>, inputs: &str) -> Option<String> {
     };
     let (old, new) = (names(last), names(inputs));
     let changed: Vec<_> = old.symmetric_difference(&new).map(String::as_str).collect();
-    let why = match changed.is_empty() {
-        true => "the app's expressions changed".to_owned(),
-        false => format!("the app uses other features ({})", changed.join(", ")),
+    let (why, instead) = match changed.is_empty() {
+        true => (
+            "a release contains the app's expressions, and one of them, or a value in one, changed"
+                .to_owned(),
+            ". A build without --release compiles nothing after such an edit",
+        ),
+        false => (
+            format!("the app uses other features ({})", changed.join(", ")),
+            "",
+        ),
     };
     Some(format!(
-        "exact: compiling the macOS host again, because {why}. This can take a few minutes"
+        "exact: compiling the macOS host again, because {why}. This can take a few minutes{instead}"
     ))
 }
 

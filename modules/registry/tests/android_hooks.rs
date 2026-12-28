@@ -208,6 +208,7 @@ const SLICES: &[(&str, &str, Android)] = &[
         "core",
         Served("ExactDevice.kt", &[NETWORK_STATE]),
     ),
+    ("@exact/device", "exits", Called("ExitReasons.kt", &[], &[])),
 ];
 
 const BASE: &str = r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.example">

@@ -220,9 +220,8 @@ pub struct Sites {
     pub form_width: Option<Span>,
     /// First call that copies a mounted picture.
     pub copy_image: Option<Span>,
-    /// The `files=` of each share request and its literal file paths, keyed as `commands`, for
-    /// hosts that share less.
-    pub share_files: std::collections::BTreeMap<(exact_plan::ActionsId, usize), (Span, Vec<Span>)>,
+    /// Literal file paths in share requests, keyed by action and command position.
+    pub share_files: std::collections::BTreeMap<(exact_plan::ActionsId, usize), Vec<Span>>,
     /// The `files=` of each `DataTransfer`, for a host that starts no drags.
     pub drag_files: Vec<Span>,
     /// What the source says about the paths in them.
@@ -235,10 +234,10 @@ pub struct Sites {
     pub undrawn_atoms: Option<Span>,
     /// First `textarea` with atoms and either Markdown or `atompress`, which Android refuses.
     pub apple_atoms: Option<Span>,
-    /// First `input` with decorations, which iOS paints on a `textarea` alone.
-    pub input_decorations: Option<Span>,
     /// The `::backdrop` of each dialog that has one, for host admission.
     pub backdrops: std::collections::BTreeSet<Backdrop>,
+    /// First route that says how it enters or leaves, for host admission.
+    pub page_motion: Option<Span>,
     /// First drop that needs a host with section-local row positions.
     pub section_reorder: Option<Span>,
     /// First keyboard dismissal request on a multiline editor.
@@ -257,6 +256,8 @@ pub struct Sites {
     pub date_suggestions: Option<Span>,
     /// First date picker with multiple selection.
     pub multiple_dates: Option<Span>,
+    /// First bar button with an axis preference.
+    pub bar_axis: Option<Span>,
     /// First element that defers a system gesture.
     pub gesture_edges: Option<Span>,
     /// First date picker that limits selection to listed days.

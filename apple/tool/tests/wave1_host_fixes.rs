@@ -1159,8 +1159,8 @@ const TAB_SWITCH_SEEDS: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "forces-stack-layout",
-        "if page.frame != frame { page.frame = frame }",
-        "if page.frame != frame { page.frame = frame }\n    page.layoutIfNeeded()",
+        "    guard page.frame != frame else { return }",
+        "    defer { page.layoutIfNeeded() }\n    guard page.frame != frame else { return }",
         "resize: forced child layout",
     ),
     (

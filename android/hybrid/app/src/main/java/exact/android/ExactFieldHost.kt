@@ -638,7 +638,10 @@ internal class ExactFieldHost(
     private fun uncovered(id: Int): Float {
         val frame = predictiveBackFrame
         if (!ExactPredictiveBack.ENABLED || frame == null || !frame.over || placement.port != 0) return 1f
-        return if (ExactPredictiveBack.isDescendantOrSelf(scene, id, predictiveBackOutgoingRootId)) frame.incomingAlpha else 1f
+        val page = predictiveBackOutgoingRootId
+        if (!ExactPredictiveBack.isDescendantOrSelf(scene, id, page)) return 1f
+        val density = context.resources.displayMetrics.density
+        return if (PAGE_KEYFRAMES) frame.uncovers(scene, id, page, density) { canvasView?.gestureTransform(it) } else frame.incomingAlpha
     }
 
     fun clearPredictiveBackTransform() {
@@ -1299,7 +1302,7 @@ internal class ExactFieldHost(
         } else null
         binding.suppressWatch = true
         try {
-            edit.setText(value)
+            if (selection == null || !edit.replaceText(value, selection)) edit.setText(value)
             if (selection != null) edit.setSelection(selection.first, selection.second)
         } finally {
             binding.suppressWatch = false

@@ -31,7 +31,7 @@ fn drawn(view: &str, props: Option<&str>) -> Vec<Vec<String>> {
         height: 100.,
         font: 16.,
     };
-    let fields = frame(&plan, props, size, NOW, Fixed).unwrap();
+    let fields = frame(&plan, props, None, size, NOW, Fixed).unwrap();
     fields.chunks(FIELDS).map(<[String]>::to_vec).collect()
 }
 
@@ -49,6 +49,27 @@ fn the_saved_props_replace_the_preview() {
     for (props, title) in [(None, "Preview"), (Some(saved), "Tea now")] {
         let items = drawn("column\n  text snapshot_props.title", props);
         assert_eq!(shown(&items)[0][13..15], ["text", title]);
+    }
+}
+
+/// An enum's default can be any member. A `string` takes what the menu offers.
+#[test]
+fn a_widget_draws_the_choices_of_its_copy() {
+    let source = "type Choices = { rows: enum<\"one\", \"two\">, unit: string, city: string? }\ncomponent App:\n  state snapshot_configuration = Choices(rows=\"two\", unit=\"C\", city=none)\n  view:\n    text `${snapshot_configuration.rows} ${snapshot_configuration.unit} ${snapshot_configuration.city ?? \"none\"}`\n";
+    let plan = contract::compile(source).unwrap().encode();
+    let size = Viewport {
+        width: 200.,
+        height: 100.,
+        font: 16.,
+    };
+    for (choices, text) in [
+        (None, "two C none"),
+        (Some(""), "two C none"),
+        (Some("city\0oslo\0unit\0F\0rows\0one"), "one F oslo"),
+        (Some("rows\0three\0gone\0x\0city"), "two C none"),
+    ] {
+        let fields = frame(&plan, None, choices, size, NOW, Fixed).unwrap();
+        assert!(fields.iter().any(|field| field == text), "{choices:?}");
     }
 }
 

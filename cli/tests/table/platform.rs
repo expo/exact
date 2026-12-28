@@ -403,6 +403,14 @@ fn a_check_says_where_a_shared_element_does_not_move() {
             }
         }
     }
+    let web = run_app("exact check web", source);
+    assert_eq!(web.exit_code, 1, "{:?}", web.findings);
+    let why = "The web moves a `sharedElement` only while pages slide";
+    assert!(
+        web.findings.iter().any(|f| f.message.contains(why)),
+        "{:?}",
+        web.findings
+    );
     let screens = "routes nav
   home \"/\"
   card \"/card\"
@@ -1112,6 +1120,43 @@ component App:
     assert_eq!(out.exit_code, 0, "{:?}", out.findings);
     let out = app(r#"    selectText("note")"#);
     assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+}
+
+/// `width` and `height` keep the refusal from being about the whole viewport.
+#[test]
+fn only_the_web_and_android_say_how_the_screen_is_turned() {
+    for field in ["orientationType: string", "orientationAngle: number"] {
+        let source = |fields: &str| {
+            format!("type Screen = {{ {fields} }}\ncomponent App:\n  resource v = exactViewport() as shape Screen\n  view:\n    text `${{v.width}}`\n")
+        };
+        let turned = source(&format!("width: number, height: number, {field}"));
+        let sized = source("width: number, height: number");
+        for host in ["web", "android", "ios", "macos", "linux", "windows"] {
+            let check = |source: &str| {
+                let files: Files = &[
+                    ("app.contract", source.as_bytes()),
+                    (
+                        "app.json",
+                        br#"{"app":{"id":"org.exact.turn","name":"Turn"}}"#,
+                    ),
+                ];
+                run(&format!("exact check {host}"), files).0
+            };
+            assert_eq!(check(&sized).exit_code, 0, "{host}");
+            let out = check(&turned);
+            if ["web", "android"].contains(&host) {
+                assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+                continue;
+            }
+            assert_eq!(out.findings.len(), 1, "{host}: {:?}", out.findings);
+            let message = &out.findings[0].message;
+            assert!(
+                message.contains("Only the web and Android answer `orientationType` and `orientationAngle` so far.")
+                    && message.contains("`width > height`"),
+                "{host}: {message}"
+            );
+        }
+    }
 }
 
 #[test]

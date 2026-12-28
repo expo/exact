@@ -471,3 +471,48 @@ fn an_edit_in_a_long_column_of_a_given_height_ends_there() {
         assert_eq!(roots, 0, "{words}");
     }
 }
+
+/// A column that wraps, or does not stretch the grid, asks for the width that the squares take from
+/// the height of the grid. It does so in every layout, also after one that is undone.
+#[test]
+fn a_column_asks_a_grid_of_squares_for_its_width_at_a_height() {
+    let square = BoxStyle {
+        aspect_ratio: Some(AspectRatio::new(1., 1.)),
+        ..sized(LengthValue::Percent(1.), LengthValue::Auto)
+    };
+    let mut board = grid(Display::Grid, 5);
+    board.grid.columns.fill(GridTrackSize::Fr(1.));
+    let wraps = BoxStyle {
+        flex_wrap: FlexWrap::Wrap,
+        ..column()
+    };
+    let starts = BoxStyle {
+        align_items: AlignItems::FlexStart,
+        ..column()
+    };
+    let around = BoxStyle {
+        position: Position::Absolute,
+        ..style(Display::Flex)
+    };
+    let page = |width| sized(px(width), LengthValue::Auto);
+    let to = |width| Edit::Style(0, page(width));
+    let columns = [column(), wraps, starts];
+    for least in [LengthValue::Auto, px(49.)] {
+        board.min_size[0] = least;
+        for (before, after) in (columns.iter()).flat_map(|a| columns.iter().map(move |b| (a, b))) {
+            let squares = (0..7).map(|_| node(square.clone(), vec![])).collect();
+            let boards = node(before.clone(), vec![node(board.clone(), squares)]);
+            let row = node(around.clone(), vec![text(style(Display::Block), 5), boards]);
+            let tree = node(page(200.), vec![row]);
+            let undone = Edit::Undone(vec![to(40.)]);
+            let edits = [
+                to(120.),
+                undone,
+                to(260.),
+                Edit::Style(3, after.clone()),
+                to(90.),
+            ];
+            assert_fresh(tree, &edits);
+        }
+    }
+}
