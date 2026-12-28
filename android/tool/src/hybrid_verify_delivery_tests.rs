@@ -1,7 +1,8 @@
 use crate::delivery::{apk_id, feature_host};
 use crate::delivery_fixture::{app_with, key, now, signed_root, DAY};
 use crate::hybrid_verify::delivery::{
-    check, content, Apk, APPLICATION, BOOTSTRAP, EMBEDDED, LIB, METHODS, NATIVE,
+    check, content, Apk, APPLICATION, BOOTSTRAP, EMBEDDED, LIB, METHODS, NATIVE, REFUSALS,
+    REFUSAL_METHODS,
 };
 use crate::hybrid_verify::{parse_verify_hybrid_args, verify_hybrid_with};
 use crate::hybrid_verify::{HybridExpectation, HybridVerifyOptions};
@@ -22,6 +23,7 @@ struct Built {
     dex: HashSet<String>,
     tools: MockTools,
     cleartext: bool,
+    refusals: bool,
 }
 
 impl Built {
@@ -61,6 +63,7 @@ impl Built {
             dex: [NATIVE, APPLICATION].map(str::to_owned).into(),
             tools,
             cleartext: false,
+            refusals: false,
         };
         built.identify();
         built
@@ -86,6 +89,7 @@ impl Built {
         let entries = self.entries.iter().map(|(n, bytes)| (&**n, &**bytes));
         let apk = Apk {
             expected,
+            refusals: self.refusals,
             allow_cleartext: self.cleartext,
             entries: &entries.collect(),
             contents: &self.contents(),
@@ -140,6 +144,30 @@ fn an_apk_with_signed_updates_needs_every_part_of_them() {
         },
         "libc++_shared.so",
     );
+}
+
+#[test]
+fn an_apk_says_why_it_refused_an_update_only_if_its_plan_reads_it() {
+    let exports = REFUSAL_METHODS.map(|m| format!("Java_exact_android_DeliveryRefusals_{m} T 0 1\n"));
+    for (reads, class, exported) in [
+        (false, false, false),
+        (false, false, true),
+        (false, true, false),
+        (true, false, true),
+        (true, true, false),
+        (true, true, true),
+    ] {
+        let mut built = Built::new();
+        built.refusals = reads;
+        if class {
+            built.dex.insert(REFUSALS.into());
+        }
+        if exported {
+            built.tools.android_exports.push_str(&exports.concat());
+        }
+        let fits = built.check(true).is_ok();
+        assert_eq!(fits, reads == class && reads == exported, "{reads}, {class}, {exported}");
+    }
 }
 
 #[test]

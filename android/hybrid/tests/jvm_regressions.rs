@@ -191,7 +191,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
         &mut full_kt,
     );
     // tests/updates.rs compiles the host with updates.
-    full_kt.retain(|path| !path.parent().is_some_and(|dir| dir.ends_with("delivery")));
+    full_kt.retain(|path| !path.ancestors().any(|dir| dir.ends_with("android/delivery")));
     full_kt.retain(|p| !p.ends_with("RustSources.kt"));
     // An app has the host of a world or the one of its own surfaces.
     full_kt.retain(|p| {

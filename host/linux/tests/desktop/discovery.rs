@@ -187,3 +187,62 @@ fn seeded_network_gtk_checks_the_signed_package_before_selection() {
     });
     assert!(req.is_empty());
 }
+
+#[test]
+fn seeded_network_gtk_says_why_it_refused_an_update_until_one_is_selected() {
+    let (f, mut app) = plain();
+    let active = ActiveRelease::Embedded;
+    let package = bytes("test.app", "Express", false);
+    let check = |app: &mut Installation, replies, cancelled| {
+        serve(app, replies, |app| {
+            let cancel = AtomicBool::new(cancelled);
+            assert!(online::fetch(app, active, &cancel, || Some(NOW)).is_err());
+        });
+        refused::facts(&app.launch().unwrap())
+    };
+    let missing = || b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_vec();
+    let down = || b"HTTP/1.1 503 Busy\r\nContent-Length: 0\r\n\r\n".to_vec();
+    let is = |reason: &str, sequence| (reason.to_owned(), sequence);
+    // Nothing is published, or the window closed.
+    assert_eq!(check(&mut app, vec![missing()], false), is("", 0));
+    assert_eq!(check(&mut app, vec![], true), is("", 0));
+
+    assert_eq!(check(&mut app, vec![down()], false), is("network", 0));
+    let meta = signed(&f, 3, &package);
+    let mut forged: SignedUpdateMetadata = serde_json::from_slice(&meta).unwrap();
+    forged.targets.push(' ');
+    let forged = serde_json::to_vec(&forged).unwrap();
+    assert_eq!(
+        check(&mut app, vec![ok(&forged)], false),
+        is("signature", 0)
+    );
+    for (reply, reason) in [
+        (missing(), "network"),
+        (down(), "network"),
+        (ok(&package)[..package.len()].to_vec(), "network"),
+        (ok(&vec![0; package.len()]), "content"),
+        (ok(&vec![0; package.len() + 1]), "content"),
+    ] {
+        let refused = check(&mut app, vec![ok(&meta), reply], false);
+        assert_eq!(refused, is(reason, 3));
+    }
+    let other = bytes("other.app", "Express", false);
+    let unfit = vec![ok(&signed(&f, 4, &other)), ok(&other)];
+    assert_eq!(check(&mut app, unfit, false), is("incompatible", 4));
+    let old = signed(&f, 2, &package);
+    assert_eq!(check(&mut app, vec![ok(&old)], false), is("sequence", 2));
+
+    let next = signed(&f, 5, &package);
+    serve(&mut app, vec![ok(&next), ok(&package)], |app| {
+        let pending = online::fetch(app, active, &AtomicBool::new(false), || Some(NOW));
+        let pending = pending.unwrap().unwrap();
+        assert_eq!(refused::facts(&app.launch().unwrap()), is("sequence", 2));
+        pending.select(|| Some(NOW)).unwrap();
+    });
+    for _ in 0..2 {
+        let session = app.launch().unwrap();
+        assert_eq!(refused::facts(&session), is("", 0));
+        finish(session, false, false, false);
+    }
+    assert_eq!(refused::facts(&app.launch().unwrap()), is("boot", 5));
+}

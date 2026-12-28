@@ -200,6 +200,80 @@ fn an_app_keeps_its_ios_file_when_it_builds_for_android() {
     }
 }
 
+/// The step of a download whose failure names no reason, or the wrong one.
+fn unnamed_step(download: &str) -> Option<&'static str> {
+    [
+        r#"refusing(session, "network", { it.message == "$origin returned HTTP 404" }) { get(origin) }"#,
+        r#"refusing(session, "network") { get(URL(origin, "blobs/$digest")) }"#,
+        r#"refusing(session, "network") { input.read(buffer) }"#,
+        r#"refusing(session, "content") { throw IOException("The body is longer than"#,
+        r#"refusing(session, "storage") { file.outputStream() }"#,
+        r#"refusing(session, "storage") { output.write(buffer, 0, count) }"#,
+        r#"throw IOException("$url returned HTTP ${request.responseCode}")"#,
+    ]
+    .into_iter()
+    .find(|step| !download.contains(step))
+}
+
+#[test]
+fn each_step_of_a_download_that_the_store_does_not_see_names_its_reason() {
+    let download = read("delivery/UpdateDownload.kt");
+    assert_eq!(unnamed_step(&download), None);
+    for (from, to) in [("\"network\"", "\"storage\""), ("HTTP 404", "HTTP 503")] {
+        assert!(unnamed_step(&download.replacen(from, to, 1)).is_some());
+    }
+}
+
+/// An app that does not read the reason gets the library and the Kotlin of one without it.
+#[cfg(unix)]
+#[test]
+fn only_an_app_that_reads_the_reason_builds_its_parts() {
+    let build = include_str!("../build.sh");
+    let from = build
+        .find("case $has_delivery$has_delivery_refusals in")
+        .unwrap();
+    let choice = &build[from..];
+    let choice = &choice[..choice.find("esac").unwrap() + 4];
+    let script = format!(
+        r#"set -eu
+app_dir=/nowhere; host_dir=host; has_delivery_refusals=$2
+. "$1"
+has_delivery=$3
+host_library() {{ echo "$1 $2 $3"; }}
+delivery_library 3>/dev/null
+set --
+{choice}
+echo "$@"
+"#
+    );
+    for (reads, delivery, parts) in [
+        (
+            "0",
+            "1",
+            "delivery Delivery* \nhost/delivery/refusals/RefusalsStub.kt\n",
+        ),
+        (
+            "1",
+            "1",
+            "delivery Delivery* refusals\nhost/delivery/refusals/Refusals.kt\n",
+        ),
+        ("1", "0", "\n"),
+    ] {
+        let output = Command::new("/bin/sh")
+            .args(["-c", &script, "sh"])
+            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/delivery.sh"))
+            .args([reads, delivery])
+            .output()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap(),
+            parts,
+            "{reads}{delivery}"
+        );
+        assert!(output.status.success());
+    }
+}
+
 fn run(command: &mut Command, label: &str) -> std::process::Output {
     let output = command
         .output()
@@ -268,6 +342,8 @@ fn the_update_client_compiles_and_passes_on_the_jvm() {
     let mut kt = walk(Path::new(HOST), "kt");
     kt.retain(|path| !path.to_str().unwrap().ends_with("Stub.kt"));
     kt.retain(|path| !path.ends_with("RustSources.kt"));
+    // An app without inline atoms has this file in place of `atoms/Atoms.kt`.
+    kt.retain(|path| !path.ends_with("atoms/MarkdownLabels.kt"));
     kt.retain(|path| {
         !path.ends_with("world/ExactSurfaceHost.kt") && !path.ends_with("world/SurfaceNative.kt")
     });
@@ -283,7 +359,8 @@ fn the_update_client_compiles_and_passes_on_the_jvm() {
     javac(
         &[&android],
         &stubs,
-        &["AssetManager.java", "Log.java"].map(|name| hybrid.join("tests/updates").join(name)),
+        &["AssetManager.java", "Log.java", "DeliveryRefusals.java"]
+            .map(|name| hybrid.join("tests/updates").join(name)),
     );
     javac(
         &[&stubs, &host, &android, &stdlib],
@@ -306,6 +383,14 @@ fn the_update_client_compiles_and_passes_on_the_jvm() {
         )
     };
     assert!(passes(&[&host]).0);
+    // The same client in an app that does not read why an update was refused.
+    let mut plain = walk(&Path::new(HOST).join("delivery"), "kt");
+    plain.retain(|path| !path.ends_with("refusals/Refusals.kt"));
+    kotlin(
+        &[&host, &android, &shell, &stdlib],
+        &folder("plain"),
+        &plain,
+    );
     const WINDOWS: &str = "ReleaseWindows.kt";
     for (file, protection, without, reason) in [
         (
@@ -344,10 +429,16 @@ fn the_update_client_compiles_and_passes_on_the_jvm() {
             "catch (failure: Exception)",
             "a failed download ends the app",
         ),
+        (
+            "refusals/Refusals.kt",
+            "if (!expected(failure)) ",
+            "",
+            "a refusal is reported once",
+        ),
     ] {
         let source = read(&format!("delivery/{file}"));
         let seeded = folder(reason);
-        let seed = seeded.join(file);
+        let seed = seeded.join(Path::new(file).file_name().unwrap());
         assert_eq!(source.matches(protection).count(), 1, "{protection}");
         std::fs::write(&seed, source.replacen(protection, without, 1)).unwrap();
         kotlin(

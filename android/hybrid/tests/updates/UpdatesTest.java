@@ -22,6 +22,7 @@ public final class UpdatesTest {
         endsOfALaunch();
         aLaunchOfAnotherApk();
         aFailedDownloadKeepsTheApp();
+        aFailedStepIsReportedOnce();
         System.out.println("UpdatesTest passed");
     }
 
@@ -168,6 +169,22 @@ public final class UpdatesTest {
         } catch (OutOfMemoryError failure) {
             throw new AssertionError("a failed download ends the app", failure);
         }
+    }
+
+    private static void aFailedStepIsReportedOnce() {
+        check(RefusalsKt.refusing(3, "network", failure -> false, () -> "body").equals("body"), "a step that succeeds");
+        for (boolean expected : new boolean[] {true, false}) {
+            IllegalStateException failure = new IllegalStateException("HTTP 404");
+            try {
+                RefusalsKt.refusing(3, "network", thrown -> expected && thrown == failure, () -> {
+                    throw failure;
+                });
+                throw new AssertionError("a failed step ends the download");
+            } catch (IllegalStateException thrown) {
+                check(thrown == failure, "the log has the failure of the step");
+            }
+        }
+        check(DeliveryRefusals.reported.equals("3 network;"), "a refusal is reported once: " + DeliveryRefusals.reported);
     }
 
     private static void end(int reason, int status, long boot, long crashed) {

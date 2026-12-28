@@ -14,6 +14,9 @@ pub(crate) mod settings;
 pub struct AndroidApp {
     #[cfg(any(test, exact_android_delivery))]
     pub(crate) release_sequence: u64,
+    /// Why the device last refused an update, and the refused sequence.
+    #[cfg(any(test, all(exact_android_delivery, exact_delivery_refusals)))]
+    pub(crate) refused: std::sync::Mutex<(String, u64)>,
     #[cfg(any(test, exact_root_settings))]
     pub(crate) settings: Option<Arc<dyn exact_core_plan::RootSettings>>,
     /// The rows of `event_streams`, which the APK carries.
@@ -29,11 +32,19 @@ impl AndroidApp {
             app: exact_core_engine::ExactApp::new(plan),
             #[cfg(any(test, exact_android_delivery))]
             release_sequence: 0,
+            #[cfg(any(test, all(exact_android_delivery, exact_delivery_refusals)))]
+            refused: Default::default(),
             #[cfg(any(test, exact_root_settings))]
             settings: None,
             #[cfg(exact_event_streams)]
             event_streams: Default::default(),
         })
+    }
+
+    #[cfg(any(test, all(exact_android_delivery, exact_delivery_refusals)))]
+    pub(crate) fn refused(&self) -> std::sync::MutexGuard<'_, (String, u64)> {
+        let refused = self.refused.lock();
+        refused.unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     pub fn auth_epoch(&self) -> u64 {
@@ -308,6 +319,22 @@ impl Session {
             }
             Ok(false) => return false,
             Err(error) => self.error = format!("window visibility refused: {error:?}"),
+        }
+        true
+    }
+
+    /// Gives this window the last refusal of `app`. Returns whether the window must be drained.
+    #[cfg(any(test, all(exact_android_delivery, exact_delivery_refusals)))]
+    pub(crate) fn show_refusal(&mut self, app: &AndroidApp, loader_now_ms: u64) -> bool {
+        let refused = app.refused().clone();
+        let shown = self.engine.try_update_host_facts(|facts| {
+            facts.delivery.refused = refused;
+            Ok(())
+        });
+        match shown {
+            Ok(true) => self.pump_loader(loader_now_ms),
+            Ok(false) => return false,
+            Err(error) => self.error = format!("refused update not shown: {error}"),
         }
         true
     }

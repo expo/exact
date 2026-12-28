@@ -207,8 +207,7 @@ impl ApkTools<'_, Option<&Path>> {
 /// A library beside [`HYBRID_LIB`] exports the native methods of one class, in order, and no more.
 fn check_host_library(
     name: &str,
-    class: &str,
-    methods: &[&str],
+    classes: &[(&str, &[&str])],
     library: &[u8],
     tools: &dyn HybridTools,
 ) -> Result<()> {
@@ -216,9 +215,10 @@ fn check_host_library(
     let exports = tools.exported(name, library)?;
     let mut exports: Vec<_> = verify::export_names(&exports).collect();
     exports.sort_unstable();
-    let methods = methods
+    let named = |class, method| format!("Java_exact_android_{class}_{method}");
+    let methods = classes
         .iter()
-        .map(|method| format!("Java_exact_android_{class}_{method}"));
+        .flat_map(|(class, methods)| methods.iter().map(move |method| named(class, method)));
     let methods: Vec<_> = methods.collect();
     reject_if!(exports != methods => "{name} exports {exports:?}, expected {methods:?}");
     Ok(())
@@ -1416,6 +1416,7 @@ pub(crate) fn verify_hybrid_with(
     )?;
     let apk = delivery::Apk {
         expected: options.expect_delivery,
+        refusals: exact_core_plan::host_facts::reads_delivery_refusal(&decoded_plan),
         allow_cleartext: expected.allow_cleartext,
         entries: &entries,
         contents: &contents,

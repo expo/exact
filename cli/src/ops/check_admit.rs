@@ -606,6 +606,12 @@ pub(super) fn push_admission_missing(
             .flatten()
         {
             (refusal, None)
+        } else if key == "resources.delivery-refusal" {
+            let hint = match host {
+                "ios" => "Read `checkStatus` there, which is `\"failed\"` after a refused update.",
+                _ => "Read `version` and `buildNumber` there, which name the installed app.",
+            };
+            (format!("The `{host}` host does not say why it refused an update, so its `exactDelivery()` has no `refusedReason` and no `refusedSeq` ({uses}). {hint}"), Some(hint.into()))
         } else {
             let computed = key.ends_with(exact_core_link::COMPUTED);
             let styles = sites.and_then(|ids| authored_styles(ctx.plan, ids));

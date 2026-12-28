@@ -55,6 +55,18 @@ pub fn reads_bundle_version(plan: &Plan) -> bool {
     })
 }
 
+/// Whether `row` reads the last refused update.
+pub fn reads_refusal(plan: &Plan, row: &ResourcesRow) -> bool {
+    plan.str(row.source) == "exactDelivery"
+        && ["refusedReason", "refusedSeq"]
+            .iter()
+            .any(|name| plan.field_index(row.ty, name).is_some())
+}
+
+pub fn reads_delivery_refusal(plan: &Plan) -> bool {
+    plan.resources.iter().any(|row| reads_refusal(plan, row))
+}
+
 /// Host-supplied delivery metadata observed by `exactDelivery()`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeliveryFacts {
@@ -65,6 +77,12 @@ pub struct DeliveryFacts {
     /// Only a host with a known binary flavor can supply this fact (LLP 1172.014 E8).
     pub production: Option<bool>,
     pub check_status: u8,
+    /// Why the device last refused an update, and that update's sequence.
+    #[cfg(any(
+        exact_delivery_refusals,
+        not(any(exact_core_product, exact_android_delivery))
+    ))]
+    pub refused: (String, u64),
     pub sunset: String,
     pub interpreted: Vec<String>,
     pub compatibility_id: String,
@@ -81,6 +99,11 @@ impl Default for DeliveryFacts {
             staged: false,
             production: cfg!(target_os = "ios").then_some(!cfg!(exact_ios_development)),
             check_status: 0,
+            #[cfg(any(
+                exact_delivery_refusals,
+                not(any(exact_core_product, exact_android_delivery))
+            ))]
+            refused: Default::default(),
             sunset: String::new(),
             interpreted: Vec::new(),
             compatibility_id: String::new(),
@@ -315,6 +338,16 @@ fn project_delivery(plan: &Plan, ty: TypesId, d: &DeliveryFacts) -> Option<Value
             PRODUCTION => Value::Bool(d.production?),
             #[cfg(any(not(exact_core_product), exact_delivery_check))]
             "checkStatus" => Value::str(DELIVERY_CHECK_STATES.get(d.check_status as usize)?),
+            #[cfg(any(
+                exact_delivery_refusals,
+                not(any(exact_core_product, exact_android_delivery))
+            ))]
+            "refusedReason" => Value::str(&d.refused.0),
+            #[cfg(any(
+                exact_delivery_refusals,
+                not(any(exact_core_product, exact_android_delivery))
+            ))]
+            "refusedSeq" => Value::Number(d.refused.1 as f64),
             "sunset" => Value::str(&d.sunset),
             "interpreted" => Value::list(d.interpreted.iter().map(|s| Value::str(s)).collect()),
             "compatibilityId" => Value::str(&d.compatibility_id),

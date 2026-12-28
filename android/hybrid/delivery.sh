@@ -71,8 +71,8 @@ strip_library() {
     fi
 }
 
-# Builds `libexact_$1.so`, which exports the native methods of the class $2. It holds no part of a
-# plan, so it is the same for every app.
+# Builds `libexact_$1.so`, which exports the native methods of the classes that $2 matches. It
+# holds no part of a plan, and the plan chooses only its Cargo features $3.
 host_library() {
     printf '{\n  global:\n    Java_exact_android_%s_*;\n  local:\n    *;\n};\n' "$2" > "$stage/$1.map"
     library=$1
@@ -82,10 +82,10 @@ host_library() {
         cp "$stage/$1.map" "$library_map.$$"
         mv "$library_map.$$" "$library_map"
     fi
-    set --
+    set -- --features "${3-}"
     library_flags="-C link-arg=-Wl,--gc-sections -C link-arg=-Wl,--icf=all -C link-arg=-Wl,--pack-dyn-relocs=android+relr -C link-arg=-Wl,--use-android-relr-tags -C link-arg=-Wl,--exclude-libs,ALL -C link-arg=-Wl,-z,max-page-size=16384"
     if [ "$profile" = web ] && [ -n "$sysroot" ] && [ -d "$sysroot/lib/rustlib/src/rust/library/std" ]; then
-        set -- -Z build-std=std,panic_abort
+        set -- "$@" -Z build-std=std,panic_abort
         library_flags="$library_flags -Zunstable-options -C panic=immediate-abort"
         export RUSTC_BOOTSTRAP=1
     fi
@@ -106,7 +106,8 @@ host_library() {
 delivery_library() {
     [ "$has_delivery" = 1 ] || return 0
     echo "[2c/6] Building libexact_delivery.so for delivery.json..." >&3
-    host_library delivery DeliveryNative
+    [ "$has_delivery_refusals" = 1 ] && library_features=refusals || library_features=
+    host_library delivery 'Delivery*' "$library_features"
 }
 
 # The application class owns the release that every window of the process runs.

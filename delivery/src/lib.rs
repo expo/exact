@@ -719,3 +719,6 @@ pub const FEATURE_HOSTS: [FeatureHost; 2] = [
         starts_embedded: true,
     },
 ];
+
+#[cfg(all(feature = "refusals", not(target_arch = "wasm32")))]
+pub use store::{Refusal, RefusedReason};
