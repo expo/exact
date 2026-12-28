@@ -7,7 +7,9 @@ import android.graphics.Canvas
 internal const val CANONICAL = false
 internal typealias CanonicalPage = Unit
 
-internal fun canonicalPage() {}
+// The scene asks for its page in every app, and a build leaves this class out.
+@Suppress("NOTHING_TO_INLINE")
+internal inline fun canonicalPage() {}
 internal fun CanonicalPage.join(session: Long) {}
 internal fun CanonicalPage.close() {}
 internal fun CanonicalPage.draw(view: ExactCanvasView, canvas: Canvas, ground: Int) = false
