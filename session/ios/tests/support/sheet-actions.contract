@@ -12,6 +12,9 @@ component App:
       for e in stack(nav) key=e.id:
         if e.name == "home":
           column navigationKey=`${e.id}` position="absolute" inset=0:
+            header:
+              text "Items" role="heading" aria-level=1
+              text "Total" role="status" testId="total" aria-actions="add"
             button "Open" press=open testId="open" height=44
             text "Page" testId="page" aria-actions="add"
             button "Add" id="add" press=bump

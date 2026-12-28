@@ -774,7 +774,11 @@ fn seeded_ios_element_actions_use_the_names_uikit_offers() {
     );
     refused("hidden", "Reset quantity", "no screen reader reaches");
     refused("order", "Zero", r#"It offers "Reset quantity""#);
-    refused("qty", "Break", "CommitRefused");
+    refused(
+        "qty",
+        "Break",
+        r#""qty" action "Break" was refused: NonFiniteValue { name: "far" }"#,
+    );
     assert_eq!(status(), serde_json::json!(["3::editing"]));
     press("qty", "Reset quantity", "1:R:editing");
     refused(
@@ -802,7 +806,14 @@ fn seeded_ios_element_actions_in_presented_content() {
     };
     pass(&["open", "ios", "/"]);
     pass(&["press", "ios", "page", "--action", "Add"]);
+    pass(&["press", "ios", "total", "--action", "Add"]);
     pass(&["press", "ios", "dialog-open"]);
+    let covered = run(&["press", "ios", "total", "--action", "Add"]);
+    assert_eq!(
+        covered["findings"][0]["message"],
+        "press `total`: no screen reader reaches the element now",
+        "{covered}"
+    );
     let miss = run(&["press", "ios", "title", "--action", "Remove"]);
     assert_eq!(
         miss["findings"][0]["message"], r#""title" offers no action "Remove". It offers "Delete""#,
@@ -819,5 +830,5 @@ fn seeded_ios_element_actions_in_presented_content() {
     // The link has no view of its own. UIKit lists it on the presented page.
     pass(&["press", "ios", "more", "--action", "Plus"]);
     let count = run(&["show", "ios", "count"]);
-    assert_eq!(count["result"]["texts"], serde_json::json!(["Form 3"]));
+    assert_eq!(count["result"]["texts"], serde_json::json!(["Form 4"]));
 }

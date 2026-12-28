@@ -793,8 +793,16 @@ final class HostListener {
         // without VoiceOver even when the host lists the label as a reading stop.
         if item.isAccessibilityElement || item is UILabel {
           if item === host.views[id] || item === host.accessObjects[id]?.1 { return item }
-        } else if let child = find(item.accessibilityElements) {
-          return child
+        } else if let elements = item.accessibilityElements {
+          if let child = find(elements) { return child }
+        } else if let container = item as? UIView, !container.accessibilityElementsHidden,
+          let target = host.views[id]
+        {
+          // A navigation bar can leave its custom views to UIKit's subview order.
+          let branch = container.subviews.filter {
+            !$0.isHidden && $0.alpha > 0.01 && target.isDescendant(of: $0)
+          }
+          if let child = find(branch) { return child }
         }
       }
       return nil

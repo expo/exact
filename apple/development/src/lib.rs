@@ -252,10 +252,7 @@ impl Listener {
                 .detail(turn.index)
                 .and_then(|d| d.refusal.as_deref())
                 .unwrap_or_else(|| turn.verdict.fix());
-            return Err(format!(
-                "{test_id:?} action {name:?} was refused ({:?}): {reason}",
-                turn.verdict
-            ));
+            return Err(format!("{test_id:?} action {name:?} was refused: {reason}"));
         }
         Ok(Answered::Input {
             verdict: turn.verdict,
