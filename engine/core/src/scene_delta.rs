@@ -1263,10 +1263,12 @@ impl crate::CoreSession {
     }
 
     /// Compare frames across all edits since the last publication. A new
-    /// wrapper can have a measurement retained under its application key.
-    pub fn pending_height_change(
+    /// wrapper can have a measurement retained under its application key. `edge` is the place
+    /// of the width or the height in a frame.
+    pub fn pending_size_change(
         &self,
         id: SlotId,
+        edge: usize,
         retained: impl FnOnce() -> Option<f64>,
     ) -> bool {
         let edits = &self.scene.pending.edits;
@@ -1275,14 +1277,14 @@ impl crate::CoreSession {
             if let StoredEdit::Created(new) = &record.edit {
                 let row = new.get();
                 return row.id == id
-                    && retained().is_some_and(|old| old != f64::from(row.frame()[3]));
+                    && retained().is_some_and(|old| old != f64::from(row.frame()[edge]));
             }
             let old = record.original.borrow();
             let (Some(old), StoredEdit::Updated(new)) = (&*old, &record.edit) else {
                 return false;
             };
             let row = new.get();
-            row.id == id && row.frame()[3] != old.get().frame()[3]
+            row.id == id && row.frame()[edge] != old.get().frame()[edge]
         }) == Some(true)
     }
 

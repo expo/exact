@@ -6,4 +6,8 @@ public final class Log {
         System.out.println(tag + ": " + message);
         return 0;
     }
+
+    public static int i(String tag, String message) {
+        return w(tag, message);
+    }
 }

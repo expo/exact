@@ -22,16 +22,26 @@ fn tree_inputs(
         ));
     }
     let candidate = dir.join(name);
-    if target == Target::Macos && matches!(depth, 3 | 4) && candidate.is_symlink() {
-        let framework = if depth == 3 {
-            dir
-        } else {
+    if target.is_apple() && candidate.is_symlink() {
+        let framework = if dir.ends_with("Versions") {
             dir.parent().unwrap_or(dir)
+        } else {
+            dir
         };
-        if framework
-            .parent()
-            .is_some_and(|p| p.ends_with("macos/Frameworks/macosx"))
-        {
+        let manual = target == Target::Macos
+            && framework
+                .parent()
+                .is_some_and(|p| p.ends_with("macos/Frameworks/macosx"));
+        let sdk = candidate
+            .ancestors()
+            .nth(depth as usize)
+            .is_some_and(|p| p.ends_with("SDK"))
+            && framework
+                .ancestors()
+                .nth(2)
+                .and_then(Path::extension)
+                .is_some_and(|ext| ext == "xcframework");
+        if manual || sdk {
             mac_framework_alias(&candidate)?;
             consulted.insert(candidate);
             return Ok(());
@@ -296,6 +306,9 @@ pub(super) fn add_sources(
                     let reads = schema.views.iter().any(|view| view.name == "reading-text");
                     if slug == "reading-text" && reads && target != Target::Web {
                         reason += ". `exact module install` has one for the web. On this host, show the sentence in a `text` without its readings.";
+                    }
+                    if slug == "scenes" && schema.operations.iter().any(|op| op.name == "requestScene") {
+                        reason += ". The installed requestScene and sceneState work on standalone iOS. Use openWindow here if opening in place is acceptable.";
                     }
                     if slug == "gamepad" && schema.streams.iter().any(|s| s.name == "gamepadShortcuts") {
                         reason += ". The installed gamepadShortcuts stream works on iOS, macOS and the web. Show the buttons without hints on this host.";

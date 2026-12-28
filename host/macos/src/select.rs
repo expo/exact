@@ -471,6 +471,8 @@ selection_flags! {
         alert_icon: true,
         alert_checkboxes: true,
         dialog_commands: true from exact_core_link::dialog_commands_required(plan),
+        // The minimal engine pops the stack without a look at the page's own Back control.
+        back_guards: true [hint, input] from exact_core_plan::back_guards_required(plan),
         dialog_sheets: true,
         toggle_events: true => "macosHasToggleEvents" from handles(plan, &[Toggle]),
         shortcuts: true from selection::native_property(plan, &[PropId::AccessibilityKeyShortcuts]),

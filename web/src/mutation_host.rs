@@ -175,6 +175,7 @@ pub(super) fn host_runtime(plan: &Plan, census: &Census, reply_cause: bool) -> C
         "instances",
         plan.repeated_mutations(),
     );
+    let end = select_template(&end, "across", census.list_windows.across);
     let end = select_template(&end, "windows", census.list_windows.enabled());
     runtime.push_str(&host_reply(&end, reply_cause)?);
     runtime.push_if(

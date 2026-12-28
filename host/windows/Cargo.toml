@@ -312,6 +312,7 @@ directwrite = [
     "windows/Win32_System_Com",
 ]
 warp = ["dep:windows"]
+surface-readback = ["warp"]
 quads = ["warp", "windows/Win32_Graphics_Direct3D_Fxc"]
 
 [dependencies]

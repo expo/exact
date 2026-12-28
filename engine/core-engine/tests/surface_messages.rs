@@ -434,3 +434,20 @@ fn surface_record_enforces_size_limit_unread_ignore_and_duplicate_key_refusal() 
     );
     assert!(engine.take_revision().unwrap().is_none());
 }
+
+#[test]
+fn scroll_keeps_unlabelled_canvases_in_document_order() {
+    let source = r#"component App:
+  view:
+    scroll height=80:
+      canvas surface=first() touch-action="pan-x" width=60 height=20
+      canvas surface=second() touch-action="pan-y" width=60 height=20
+      box height=200
+"#;
+    let engine = boot_plan(contract::compile(source).unwrap());
+    let shown = engine.shown_surfaces();
+    assert_eq!(
+        shown.iter().map(|s| s.2.as_str()).collect::<Vec<_>>(),
+        ["first", "second"]
+    );
+}
