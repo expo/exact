@@ -533,3 +533,57 @@ fn seeded_linux_rust_answers_require_the_current_inputs() {
     files[3].1 = br#"compile_error!("must not compile");"#;
     refuse(&files);
 }
+
+#[test]
+fn seeded_linux_drag_refusals_name_the_list_or_the_collection() {
+    let list = r#"component App:
+  action took:
+    preventDefault()
+  view:
+    column dropAccept="x-exact/card, x-exact/other" drop=took:
+      text "Here"
+"#;
+    let collection = r#"type Note = {
+  id: string,
+  title: string,
+}
+collection notes: Note key id origin:
+  order (id)
+component Notes:
+  view:
+    column:
+      list virtualized=true height=200 estimated-item-height=48:
+        for n in notes:
+          link href="/" draggable=true dataTransfer=DataTransfer(text=n.title):
+            text n.title
+"#;
+    let app = br#"{"app":{"id":"org.example.board","name":"Board"}}"#;
+    let refused = |source: &str| {
+        let files: Files = &[("app.contract", source.as_bytes()), ("app.json", app)];
+        let (out, _) = run("exact check linux", files);
+        let [found] = &out.findings[..] else {
+            panic!("{:?}", out.findings)
+        };
+        let range = found.range.as_ref().expect("a place in the source");
+        assert!(range.file.ends_with("app.contract"), "{range:?}");
+        let repair = found.expected.clone().unwrap_or_default();
+        (
+            source[range.start..range.end].to_owned(),
+            found.message.clone() + &repair,
+        )
+    };
+    let (place, message) = refused(list);
+    assert_eq!(place, "dropAccept");
+    assert!(
+        message.contains("one type of your app, such as `x-exact/card`"),
+        "{message}"
+    );
+
+    let (place, message) = refused(collection);
+    assert_eq!(place, "collection");
+    assert!(
+        message.contains("`notes`") && message.contains("button"),
+        "{message}"
+    );
+    assert!(!message.contains("http"), "{message}");
+}

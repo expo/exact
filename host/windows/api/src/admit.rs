@@ -822,6 +822,12 @@ impl Report<'_> {
                 return self.refuse(message, Some(site));
             }
             None if !ANY.contains(&style) => {
+                if style == StyleId::MaxTextSize {
+                    return self.refuse(
+                        "Omit `-exact-max-text-size` from the Windows entry. Let the row wrap with `flex-wrap=\"wrap\"`.".into(),
+                        Some(site),
+                    );
+                }
                 let mut message = format!("Windows does not draw the style `{name}` yet.");
                 if matches!(style, StyleId::Rotate | StyleId::RotateAxis) {
                     message.push_str(" Remove `rotate` from the Windows entry.");
