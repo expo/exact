@@ -748,7 +748,7 @@ component WordPreview:
 }
 
 #[test]
-fn context_menu_requires_a_link_and_actionable_submenu() {
+fn context_menu_requires_an_action_and_actionable_submenu() {
     let source = r#"routes nav:
   home "/"
 component App:
@@ -779,8 +779,13 @@ component App:
 "#;
     let (dir, plan) = compile_ios_plan(source);
     admit_ios_plan(&plan, dir.path(), false).unwrap();
+    for tag in ["row", "column"] {
+        let rows = source.replace(r#"link href="/""#, tag);
+        let (dir, plan) = compile_ios_plan(&rows);
+        admit_ios_plan(&plan, dir.path(), false).unwrap();
+    }
     for (from, to) in [
-        ("link href=\"/\"", "column"),
+        (r#"link href="/" contextmenu=aim(item)"#, "row"),
         ("contextPopover=`card-${e.id}`", "contextPopover=\"other\""),
         (
             "contextPopover=`card-${e.id}`",

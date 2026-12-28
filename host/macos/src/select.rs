@@ -364,6 +364,7 @@ selection_flags! {
             || exact_core_link::plan_uses_font_typography(plan),
         middle_ellipsis: true => "macosHasMiddleEllipsis" from selection::middle_ellipsis(plan),
         line_room: true from selection::line_room(plan),
+        numerals: true from selection::numerals(plan),
         text_box: true from has_style(plan, StyleId::TextBoxTrim),
         text_labels: true from node_has(plan, NodeType::Text, PropId::AccessibilityLabel),
         custom_fonts: true [standard_library] from exact_core_link::plan_uses_custom_fonts(plan),

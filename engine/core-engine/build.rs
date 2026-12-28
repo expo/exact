@@ -76,6 +76,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_url_results)");
     println!("cargo:rustc-check-cfg=cfg(exact_share_results)");
     println!("cargo:rustc-check-cfg=cfg(exact_scroll_metrics)");
+    println!("cargo:rustc-check-cfg=cfg(exact_point_reads)");
     println!("cargo:rustc-check-cfg=cfg(exact_page_scroll)");
     println!("cargo:rustc-check-cfg=cfg(exact_range_frames)");
     println!("cargo:rustc-check-cfg=cfg(exact_android_slider)");
@@ -131,6 +132,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_engine_development)");
     product::selected("../../plan");
     product::fixed_boxes();
+    product::marked("exact_numerals", product::code_links::NUMERALS);
     product::marked("exact_accent_roles", product::code_links::ACCENT_ROLES);
     println!("cargo:rustc-check-cfg=cfg(exact_family_headings)");
     if family_headings() {
