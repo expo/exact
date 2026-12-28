@@ -41,6 +41,9 @@ pub(super) fn provider_type(schema: &ModuleSchema, module: &str, out: &mut Strin
             "ExactModule"
         };
         writeln!(out, "typealias PhotoBase = {base}").unwrap();
+        if schema.slice(media::VIDEO).is_some() {
+            out.push_str("extension PhotoProvider: MoviePreview {}\n");
+        }
         return "PhotoProvider".into();
     }
     provider

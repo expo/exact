@@ -235,10 +235,11 @@ pub use state::OpenSwipe;
 pub use state::{
     boot_linked, boot_product, boot_selected, direct, geometry_auxiliary, geometry_bar,
     geometry_bar_guide, geometry_chrome, geometry_hierarchy, geometry_insets, geometry_keyboard,
-    geometry_keyboard_guide, geometry_keyboard_tracking, geometry_view, is_carryable_root_slot,
-    mouse_record, needs_session, plain_text_root, reads_resource, types_compatible, ActionError,
-    Admitted, CarryReport, GeometryInsets, NativeBand, NativeReport, NativeSnapshot, OwnerBlock,
-    ReservedRegion, Session, TabGuardVerdict, TerminalCarry, ViewSample, WindowFeedback, MAX_CLOCK,
+    geometry_keyboard_guide, geometry_keyboard_tracking, geometry_size_classes, geometry_view,
+    is_carryable_root_slot, mouse_record, needs_session, plain_text_root, reads_resource,
+    types_compatible, ActionError, Admitted, CarryReport, GeometryInsets, NativeBand, NativeReport,
+    NativeSnapshot, OwnerBlock, ReservedRegion, Session, TabGuardVerdict, TerminalCarry,
+    ViewSample, WindowFeedback, MAX_CLOCK,
 };
 pub use state::{with_facts, CAPS_LOCK, NUM_LOCK, PLACEMENT_PIXEL, PLACES};
 #[cfg(not(exact_core_product))]
@@ -755,6 +756,11 @@ pub fn speak_as(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilitySpeakAs)
 }
 
+/// Whether a button chooses how to handle the click that activates its window.
+pub fn accepts_first_click(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::AcceptsFirstClick)
+}
+
 /// Whether a box moves the window by its empty space.
 pub fn app_region(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AppRegion)
@@ -1231,10 +1237,11 @@ impl Links {
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.scrolldragstart" | "handlers.event.scrolldragend")))
                 .or_else(|| metadata(host == AdmissionHost::AndroidCanvas && matches!(key, "handlers.event.scrollsnapchange" | "handlers.event.pinch" | "handlers.event.pinchrelease")))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.compositionstart" | "handlers.event.compositionend")))
+                .or_else(|| metadata(uikit && key == support::SIZE_CLASSES))
                 // A test has no layout and reads `none`.
                 .or_else(|| metadata((host == AdmissionHost::AndroidCanvas || authored && !cfg!(exact_native)) && key == support::VISIBLE_KEYS))
                 .or_else(|| metadata(PASTES && apple && key == "handlers.event.paste"))
-                .or_else(|| metadata(SCROLL_METRICS && apple && key == "stdlib.scrollMetrics"))
+                .or_else(|| metadata(SCROLL_METRICS && (apple || matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas)) && key == "stdlib.scrollMetrics"))
                 .or_else(|| metadata(RANGE_FRAMES && (apple || host == AdmissionHost::Gtk) && key == "stdlib.rangeFrame"))
                 .or_else(|| metadata(support::ATOM_PRESS && (apple || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.atompress"))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && support::sound(key)))
@@ -1270,7 +1277,9 @@ impl Links {
                     // A test answers it. No native host can yet.
                     "send.@share" | "completion.@share" => authored && !cfg!(exact_native),
                     "command.scrollIntoView" | "command.selectText" | "command.setSelectionRange" => apple || host == AdmissionHost::AndroidCanvas,
-                    "command.format" | "command.scrollBy" | "command.setRangeText" => apple,
+                    "command.format" | "command.setRangeText" => apple,
+                    "command.scrollBy" => apple || matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas),
+                    "command.scrollBy.page" => matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas),
                     "command.navigate" | "command.traverseHistory" | "command.stopLoading" | "command.clearStorageData" | "command.replyMessage" => support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas,
                     "command.openFind" => apple && support::FIND_ROWS,
                     "command.showPicker" => uikit,

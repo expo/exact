@@ -416,7 +416,7 @@ With VoiceOver on "Example sentence", "Listen" is in the Actions rotor on iOS an
 - The action has the button's name. It goes away while the button is disabled or not shown.
 - Each id is a literal `id` of a `button` with `press` in the same component. In a list, put both in the same row.
 - Use the attribute on a `text`, a `button`, a `link`, a box with `role="group" a11y-merge=true` or an element with a widget role. Put the named button beside a merged box, not inside it: on iOS and Android, a box that holds a visible button is not a single stop. Keep the button visible for everyone else.
-- A test runs the action by its name, as in the example below. `exact press "sentence" --action "Listen"` does it in an app that you opened with `exact open`, and `exact press web` in the browser.
+- A test runs the action by its name, as in the example below. `exact press "sentence" --action "Listen"` does it in an app that you opened with `exact open`, `exact press web` in the browser, and `exact press ios` in the iOS simulator.
 - Browsers are still adding support, so a web reader may have only the button. Linux and Windows refuse the attribute, and `exact check` names the line to change.
 
 ```contract-test

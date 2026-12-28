@@ -1225,7 +1225,7 @@ class ExactCanvasView(
                 val totalDx = abs(x - downX)
                 val totalDy = abs(y - downY)
                 if (starting && exceededTouchSlop(totalDx, totalDy, touchSlop.toFloat())) {
-                    var lock = downHit?.choose(scene, totalDx, totalDy) ?: ScrollAxisLock(0, SCROLL_AXIS_NONE)
+                    var lock = downHit?.choose(scene, x - downX, y - downY) ?: ScrollAxisLock(0, SCROLL_AXIS_NONE)
                     if (gestures.claimDrag(downHit, event, downX, downY, lock.nodeId != 0)) {
                         if (LAYOUT_PANS && gestures.hasActivePan) {
                             gestures.startPanVelocity(tracker, event, downHit)

@@ -414,9 +414,27 @@ Use `color` and `background-color` for the text and its background. On Android, 
 
 Use `text-decoration-line="underline"`, `"line-through"` or `"underline line-through"` to add lines. Overlapping lines combine. A span with `"none"` adds no line and leaves the others in place. Omit `text-shadow` or set it to `"none"`.
 
+On the web, `font-style` and `font-weight` also change the letters of a range in a `textarea`, for example to set the comments of a source text in italics. Write a weight as its number.
+
+```contract
+decoration comment color="#15803d" font-style="italic"
+component App:
+  state source = "let x = 1;\n// note"
+  derive slashes = source.indexOf("//")
+  derive start = slashes < 0 ? source.length : slashes
+  derive line = source.slice(start).indexOf("\n")
+  derive end = line < 0 ? source.length : start + line
+  action typed(value: string):
+    source = value
+  view:
+    textarea value=source input=typed aria-label="Source" font-family="monospace" decorations=TextDecorations(value=source, spans=[TextDecorationSpan(name="comment", start=start, end=end)])
+```
+
+The text wraps with the letters it shows, and the caret follows them. The value stays a string, and its offsets, undo and copied text are those of the plain source. A browser without [`contenteditable="plaintext-only"`](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Global_attributes/contenteditable) keeps the ordinary `textarea` and its one font. An `input` refuses both properties, and so do iOS, macOS and Android. Remove them there to keep the colours.
+
 The paint leaves the text, the caret, undo and the clipboard unchanged. Until your handler returns new ranges, each range stays on its characters. A keyboard can temporarily hide the paint during composition. The web and Android keep it visible. On Android, a selection hides the backgrounds under it.
 
-On the web, the paint needs a browser with `createValueRange` and the [CSS Custom Highlight API](https://drafts.csswg.org/css-highlight-api-1/). In any other browser the field shows its plain text and works as usual.
+On the web, the colours and lines need a browser with the [CSS Custom Highlight API](https://drafts.csswg.org/css-highlight-api-1/) and, in a field without `font-style` or `font-weight`, `createValueRange`. In any other browser the field shows its plain text and works as usual.
 
 Linux and Windows refuse `decorations`. A Markdown editor and a field with `atoms` have paint of their own, so they refuse it everywhere.
 
@@ -2496,8 +2514,8 @@ The field’s `maxlength` limits the person, not this text. An insertion leaves 
 | `scrollIntoView(id[, block=, inline=, behavior=])` | Scrolls an element into view. `block` and `inline` are `"start"`, `"center"`, `"end"` or `"nearest"`. `behavior` is `"auto"`, `"instant"` or `"smooth"`. | All five, Windows |
 | `scrollIntoView(list, key[, block=, inline=, behavior=, row=, offset=])` | Scrolls a virtualized list to the row with this key. `list` is the list's `id`, written out or computed. | All five. The web refuses `row=`. |
 | `scrollIntoView(…, then=finished(ticket))` | Scrolls as above, then runs `action finished(ticket: number, outcome: string)` once. See [how a reveal ended](interactions.md#how-a-reveal-ended). | Web, iOS, macOS, Android |
-| `scrollBy(id, x, y)` | Scrolls by a distance in pixels. | Web, iOS, macOS |
-| `scrollBy(x, y)` | Scrolls the page by a distance in pixels. | Web |
+| `scrollBy(id, x, y)` | Scrolls by a distance in pixels. | All five |
+| `scrollBy(x, y)` | Scrolls the page by a distance in pixels. On Android and Linux the page is the `scroll document` of the open screen. | Web, Android, Linux |
 
 ### Dialogs, popovers and windows
 

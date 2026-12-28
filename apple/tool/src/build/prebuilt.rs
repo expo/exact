@@ -164,8 +164,10 @@ impl Recipe {
             ResidentKind::Core if self.live => {
                 Some("exact-apple-session/gestures,exact-apple-session/ibex-carrier,exact-apple-images/clipboard-writer")
             }
-            ResidentKind::Calls | ResidentKind::CanvasCalls => Some("app-calls"),
-            _ => None,
+            ResidentKind::Core => Some("exact-apple-session/gestures"),
+            ResidentKind::Calls => Some("app-calls,exact-apple-session/gestures"),
+            ResidentKind::CanvasCalls => Some("app-calls"),
+            ResidentKind::Canvas => None,
         }
     }
 

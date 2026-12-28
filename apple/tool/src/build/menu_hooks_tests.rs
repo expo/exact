@@ -287,3 +287,64 @@ fn only_axis_requests_link_the_bar_axis_setter() {
         assert_eq!(links.contains("item.axisBehavior ="), linked);
     }
 }
+
+fn menu_plan(container: &str, other_list: bool) -> exact_plan::Plan {
+    let other = if other_list {
+        r#"
+      list listStyle="inset-grouped":
+        section:
+          row:
+            text "Other""#
+    } else {
+        ""
+    };
+    let indent = "  ".repeat(container.lines().count());
+    contract::compile(&format!(
+        r#"component App:
+  state count = 0
+  action aim:
+    count = count + 1
+  view:
+    column:
+      {container}
+      {indent}link href="/" contextmenu=aim contextPopover="actions":
+      {indent}  text "Open"{other}
+"#
+    ))
+    .unwrap()
+}
+
+#[test]
+fn only_links_in_rows_select_the_row_preview() {
+    for (container, other, row) in [
+        ("column:", false, false),
+        ("column:", true, false),
+        ("list:\n        row:", false, true),
+        (
+            r#"list listStyle="inset-grouped":
+        section:
+          row:"#,
+            false,
+            true,
+        ),
+    ] {
+        let plan = menu_plan(container, other);
+        for appearance in [false, true] {
+            let mut config = CoreArchivePlan::default();
+            config.uikit.bar_menus = true;
+            let mut hooks = swift_hooks::SwiftHooks {
+                alerts: true,
+                hrefs: true,
+                appearance,
+                ..Default::default()
+            };
+            let mut out = String::new();
+            let mut sources = Vec::new();
+            hooks.select_plan_chrome(&mut out, &mut sources, &plan, &mut config, false, false);
+            let linked = |name: &str| sources.iter().any(|path| path.ends_with(name));
+            assert!(linked("LinkMenu.swift"));
+            assert_eq!(linked("RowPreview.swift"), row, "{container}");
+            assert_eq!(out.contains("func independentPaint("), row && !appearance);
+        }
+    }
+}

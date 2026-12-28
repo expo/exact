@@ -291,6 +291,34 @@ keyframes grow:
 }
 
 #[test]
+fn macos_refuses_one_direction_of_touch_action_where_it_would_ignore_it() {
+    let app = br#"component App:
+  action drag(dx: number, dy: number):
+    let moved = dx
+  view:
+    column:
+      row touch-action="pan-left pan-y" pan=drag
+      row touch-action="pan-y pinch-zoom" pan=drag
+      row touch-action="pan-y" pan=drag
+      row touch-action="pan-x pan-y" pan=drag
+      row touch-action="pan-left pan-y"
+      row touch-action="pinch-zoom" pan=drag
+      canvas surface=meter() touch-action="pan-left pan-y" width=20 height=20
+      canvas surface=meter() touch-action="pan-x pan-y" width=20 height=20
+      canvas surface=meter() touch-action="pan-y" width=20 height=20
+      canvas surface=meter() touch-action="pinch-zoom" width=20 height=20
+"#;
+    let (out, _) = run("exact check macos", &[("app.contract", app)]);
+    assert_eq!(
+        finding_sites(&out, "host.macos.touch-action"),
+        [6, 7, 12, 13].map(|line| ("app.contract", line))
+    );
+    assert_eq!(out.result["errors"], 1, "{:?}", out.findings);
+    let (out, _) = run("exact check android", &[("app.contract", app)]);
+    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+}
+
+#[test]
 fn ios_check_locates_each_unpresented_control_alongside_engine_refusals() {
     let app = br#"component App:
   view:

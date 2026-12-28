@@ -561,7 +561,7 @@ impl Lowerer<'_> {
         font: &[FontUse],
     ) -> Result<(), LowerError> {
         match a.name.as_str() {
-            "decorations" => return self.bind_decorations(a, scope, locals, bindings),
+            "decorations" => return self.bind_decorations(tag, a, scope, locals, bindings),
             "markup"
                 if tag == "textarea"
                     && siblings.iter().any(|a| a.name == "atoms")
@@ -1134,6 +1134,38 @@ impl Lowerer<'_> {
                     }
                     if let Some(sites) = &mut self.sites {
                         sites.speak_as.get_or_insert(a.span);
+                    }
+                }
+                if prop == PropId::AcceptsFirstClick {
+                    if tag != "button" {
+                        return err(
+                            "lower-attr-tag",
+                            "Write `-exact-accepts-first-click` on a `button` to choose whether the click that activates the window presses it.",
+                            a.span,
+                        );
+                    }
+                    let place = if self.menu_parent == Some(crate::menu_rows::Parent::Alert) {
+                        Some("alert")
+                    } else if matches!(
+                        self.nav_place,
+                        crate::routes::NavPlace::InRoute {
+                            in_toolbar: true,
+                            ..
+                        }
+                    ) {
+                        Some("toolbar")
+                    } else {
+                        None
+                    };
+                    if let Some(place) = place {
+                        return err(
+                            "lower-attr-tag",
+                            format!("A native {place} button cannot use `-exact-accepts-first-click`. Remove it or move the button into the window's content."),
+                            a.span,
+                        );
+                    }
+                    if let Some(sites) = &mut self.sites {
+                        sites.accepts_first_click.get_or_insert(a.span);
                     }
                 }
                 if prop == PropId::AppRegion {

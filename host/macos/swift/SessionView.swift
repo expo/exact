@@ -90,6 +90,7 @@ final class SessionView: SessionViewBase {
   var externalLinks = AppExternalLinks()
   var installedColourScopes: Set<UInt32> = []
   var hiddenByScene: Set<UInt32> = []
+  var textMounts = MacTextMounts()
   var pendingContextMenu: (request: UInt64, retry: (() -> Void)?)?
   var lastContextMenuItems:
     [(title: String, nodeId: UInt32, enabled: Bool, destructive: Bool, checked: Bool)] = []
@@ -251,6 +252,9 @@ final class SessionView: SessionViewBase {
       return event
     }
     pendingContextMenu = nil
+    if event.type == .leftMouseDown || event.type == .rightMouseDown {
+      mountMacTexts(self, under: event)
+    }
     if event.type == .leftMouseDown { cueMacPress(self, event) }
     if event.window === window { editorIdle.activity() }
     // Dispatch the pending blur before a keystroke can reach the next responder.
@@ -1022,7 +1026,9 @@ final class SessionView: SessionViewBase {
   func nodeByTestId(_ tid: String, drawn: Bool = true) -> UInt32? {
     guard macosHasTestIdentifiers, let snapshot else { return nil }
     let named = testIds.filter { id, value in
-      value == tid && (!drawn || views[id] != nil || appSearchField(self, id) != nil)
+      guard value == tid else { return false }
+      return !drawn || views[id] != nil || appSearchField(self, id) != nil
+        || snapshot.node(id).map { macDrawsTextAlone(self, snapshot, $0) } == true
     }
     let ranks = named.keys.map { ($0, (reach($0), snapshot.place($0) ?? .max)) }
     return ranks.min { $0.1 < $1.1 }?.0
@@ -1299,7 +1305,8 @@ final class SessionView: SessionViewBase {
             continue
           }
           let found = target()
-          guard let view = found.id.flatMap({ views[$0] }), let window = view.window else {
+          guard let view = found.id.flatMap({ mountedMacView(self, $0) }), let window = view.window
+          else {
             miss(found.id == nil ? found.refusal : "The element is not in the window.")
             continue
           }
@@ -1325,7 +1332,9 @@ final class SessionView: SessionViewBase {
           applyWindowScheme(name == "dark" ? 2 : name == "light" ? 1 : 0)
         case "hover":
           let found = target()
-          guard let v = found.id.flatMap({ views[$0] }), v.window === pointerRoot.window else {
+          guard let v = found.id.flatMap({ mountedMacView(self, $0) }),
+            v.window === pointerRoot.window
+          else {
             miss(found.id == nil ? found.refusal : "The element is not in the window.")
             continue
           }

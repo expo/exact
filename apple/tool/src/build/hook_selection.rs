@@ -87,6 +87,31 @@ impl SwiftHooks {
             || self.resident
     }
 
+    pub(in super::super) fn select_plan_chrome(
+        &mut self,
+        out: &mut String,
+        sources: &mut Vec<PathBuf>,
+        plan: &exact_plan::Plan,
+        config: &mut CoreArchivePlan,
+        chrome: bool,
+        reloadable: bool,
+    ) {
+        self.select_chrome_extras(chrome, plan, reloadable, sources);
+        config.header_default = self.header_default;
+        config.bar_axis = self.bar_axis;
+        let menus = config.uikit.bar_menus && self.alerts;
+        let contexts = self.hrefs
+            && (reloadable || selection::native_property(plan, &[PropId::ContextPopover]))
+            || self.native_tab_bar && selection::tab_menus(plan)
+            || self.context_events && selection::tab_menu_actions(plan);
+        self.select_menus(out, sources, chrome, menus, contexts);
+        let rows = menus && contexts && (reloadable || selection::row_menus(plan));
+        sources.swift(rows, "swift/RowPreview");
+        swift_sources! { out;
+            rows && !self.appearance => ["extension SessionView { func independentPaint(_ id: UInt32) -> CALayer? { nil } }\n"];
+        }
+    }
+
     pub(in super::super) fn select_menus(
         &mut self,
         out: &mut String,

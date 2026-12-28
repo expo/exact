@@ -557,11 +557,18 @@ fn inspect(
     for (_, message) in checks.into_iter().flatten() {
         admission.push(message.into(), message.into());
     }
-    if swift_hooks::needs_gesture_bridge(plan) {
-        let message = "Gesture programs, drag handles and reorder lists require a per-app iOS gesture bridge. Build a standalone app with `exact-apple-tool build simulator core --app <path/to/app.contract>`.";
+    if exact_apple_stamp::gesture::needs_gesture_or_drag(plan)
+        || (!canvas.drawers.is_empty() && exact_apple_stamp::gesture::needs_reorder(plan))
+    {
+        let feature = if canvas.drawers.is_empty() {
+            "Gesture programs and drag handles"
+        } else {
+            "Gesture programs, drag handles and reorder lists"
+        };
+        let message = format!("{feature} require a per-app iOS gesture bridge. Build a standalone app with `exact-apple-tool build simulator core --app <path/to/app.contract>`.");
         admission.push(
-            Failure::finding(message, &["exact", "open", "ios", "/"]),
-            message.into(),
+            Failure::finding(&message, &["exact", "open", "ios", "/"]),
+            message,
         );
     }
     for (site, message) in crate::admit::development_styles(plan, !canvas.drawers.is_empty()) {

@@ -511,11 +511,11 @@
   },
   {
    "property": "decorations",
-   "reason": "custom highlights paint the ranges of a field's text"
+   "reason": "custom highlights paint the ranges of a field's text, and the styled editor draws those that change its letters"
   },
   {
    "property": "decorationStyles",
-   "reason": "custom highlights paint the ranges of a field's text"
+   "reason": "custom highlights paint the ranges of a field's text, and the styled editor draws those that change its letters"
   },
   {
    "property": "alertPart",
@@ -732,6 +732,10 @@
   {
    "property": "barAxis",
    "reason": "Remove `-exact-bar-axis` outside iOS."
+  },
+  {
+   "property": "acceptsFirstClick",
+   "reason": "Remove `-exact-accepts-first-click` outside macOS."
   },
   {
    "property": "accessibilityAction",
