@@ -130,6 +130,10 @@ export const grants = "net.fetch https://api.example.test";"#;
             };
             assert_eq!(refused.severity, Severity::Error, "{host} {option}");
             assert!(refused.message.contains(said), "{refused:?}");
+            // `exact build linux` runs on Linux only.
+            if host == "linux" && !cfg!(target_os = "linux") {
+                continue;
+            }
             // Windows and Linux do not check the grant of a TypeScript function.
             if fault.contains("image") || matches!(host, "ios" | "android" | "macos") {
                 let (out, _scratch) = run(&build, files);

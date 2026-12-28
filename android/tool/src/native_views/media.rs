@@ -2,7 +2,7 @@
 
 use super::{bindings, slice_of, write, Result, INVOKE, RUNTIME};
 use exact_module_schema::local::media::{
-    AUDIO, PLAYBACK, PLAYBACK_LEVEL, START, START_VIDEO, VIDEO,
+    AUDIO, CAMERA, PHOTO, PLAYBACK, PLAYBACK_LEVEL, START, START_VIDEO, VIDEO,
 };
 use exact_module_schema::{codegen::generate_kotlin_package, ModuleSchema};
 use std::path::Path;
@@ -45,6 +45,17 @@ pub(super) fn stage(
     };
     let mut targets = Vec::new();
     let (mut open, mut close) = (String::new(), "");
+    if schema.slice(CAMERA).is_some() {
+        staged.camera = true;
+        let mut photo = slice_of(schema, CAMERA);
+        photo.shapes.clear();
+        let (name, text) = source!("Viewfinder.kt");
+        add(name, text)?;
+        let package = "exact.modules.exact_media.photo";
+        let binding = bindings(&photo, package, None)?.ok_or("Missing photo operation")?;
+        add("PhotoBindings.kt", &binding)?;
+        targets.push((format!("operation == \"{PHOTO}\""), package));
+    }
     if schema.slice(PLAYBACK).is_some() {
         let mut level = slice_of(schema, PLAYBACK);
         level.shapes.clear();
