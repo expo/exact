@@ -870,6 +870,55 @@ fn sheet_pan_ignores_repeated_shows_but_an_ancestor_close_interrupts_it() {
 }
 
 #[cfg(all(exact_native, exact_android_canvas, exact_dialogs))]
+#[test]
+fn a_pan_goes_on_when_a_button_command_leaves_its_dialog_open() {
+    for (opening, command, expected) in [
+        ("show-popover", "close", 50),
+        ("show-popover", "request-close", 50),
+        ("show-popover", "hide-popover", -1),
+        ("show-modal", "hide-popover", 50),
+        ("show-modal", "toggle-popover", 50),
+        ("show-modal", "close", -1),
+    ] {
+        let mut app = App::open(&format!(
+            r#"component App:
+  state x = 0
+  action move(dx: number, dy: number):
+    x = x + dx
+  action settle(vx: number, vy: number):
+    x = vx
+  action abort:
+    x = -1
+  view:
+    column:
+      button "Open" commandfor="d" command="{opening}" testId="open"
+      text `Offset ${{x}}` testId="offset"
+      dialog id="d" popover="auto" aria-label="Panel":
+        button "Command" commandfor="d" command="{command}" testId="command"
+        button appearance="none" pan=move panrelease=settle pancancel=abort testId="inside":
+          text "Panel"
+"#
+        ));
+        assert!(app.press(app.target(app.node("open")), 1));
+        let (id, mount) = app.target(app.node("inside"));
+        let send = |app: &mut App, kind, value: &str, at| {
+            app.session
+                .native_event(app.scene.revision, id, mount, kind, value.into(), at)
+        };
+        assert!(send(&mut app, 29, "40,0", 2));
+        app.publish();
+        let (button, generation) = app.target(app.node("command"));
+        assert!(app.session.press(app.scene.revision, button, generation, 3));
+        send(&mut app, 16, "50,0", 4);
+        app.publish();
+        let case = format!("{command} after {opening}");
+        assert_eq!(app.text("offset"), format!("Offset {expected}"), "{case}");
+        let open = app.scene.dialogs.as_ref().unwrap().open_stack.len();
+        assert_eq!(open, usize::from(expected == 50), "{case}");
+    }
+}
+
+#[cfg(all(exact_native, exact_android_canvas, exact_dialogs))]
 fn check_pan_after_commands(mut app: App, phase: &str, expected: i32) {
     let stack = [app.node("lower"), app.node("top")];
     let (id, mount) = app.target(app.node("inside"));

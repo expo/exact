@@ -273,6 +273,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let openings = dialogs.pending.iter().filter(modal).map(|c| c.target);
             shows.extend(openings.filter(|node| bound.contains(node)));
         }
+        let presented = self.view.dialogs.presented.iter().copied();
+        let popovers: Vec<_> = presented.filter(|&id| self.is_open_popover(id)).collect();
         let dialogs = &mut self.view.dialogs;
         let turnovers = &mut dialogs.turnovers;
         turnovers.retain(|(node, _)| bound.contains(node));
@@ -295,6 +297,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         return false;
                     }
                 }
+            }
+            // The host leaves the popover open, so nothing closes for the rules below.
+            if command.action == Close && popovers.contains(&id) {
+                return false;
             }
             let source = command.popover.and_then(|p| p.source);
             let pos = open.iter().position(|&(node, _)| node == id);

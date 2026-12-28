@@ -588,6 +588,68 @@ fn a_dialog_hears_its_own_cancel_and_close() {
     }
 }
 
+/// The focus, `closedby` and the keys are read from the dialog, not from an element before it
+/// whose `testId` has the same text.
+#[cfg(feature = "dialogs")]
+#[test]
+fn a_dialog_has_its_own_focus_closedby_and_keys() {
+    let source = r#"component App:
+  state log = ""
+  action typed(name: string):
+    log = `${log}${name};`
+  action focused:
+    showModal("draft")
+    focus("last")
+  view:
+    column:
+      button "Label" testId="draft"
+      button "Open" command="show-modal" commandfor="draft" testId="open"
+      button "Jump" press=focused testId="jump"
+      text log testId="log"
+      dialog id="draft" closedby="none" keydown=typed:
+        text "Draft"
+BUTTONS"#;
+    let buttons = r#"        button "First" testId="first"
+        button "Last" id="last" testId="last"
+"#;
+    let open = |buttons: &str, name: &str| {
+        let mut host = boot(&source.replace("BUTTONS", buttons));
+        host.press(host.find(name).unwrap()).unwrap();
+        host.frame().unwrap();
+        assert_eq!(host.companion().open_modals, ["draft"]);
+        host
+    };
+    let mut host = open(buttons, "open");
+    assert_eq!(host.focus(), host.find("first"), "the first control in it");
+    key(&mut host, Key::Named("Escape"));
+    assert_eq!(host.companion().open_modals, ["draft"], "closedby is none");
+
+    let host = open(buttons, "jump");
+    assert_eq!(host.focus(), host.find("last"), "an action moves the focus");
+
+    // With nothing to focus, a key goes to the dialog.
+    let mut host = open("", "open");
+    assert_eq!(host.focus(), None);
+    key(&mut host, Key::Named("F2"));
+    assert_eq!(text(&host, "log"), "F2;");
+
+    // The host puts the buttons of an alert below its text.
+    let role = "role=\"alertdialog\" aria-label=\"Sure?\"";
+    let alert = source.replace("closedby=\"none\"", role);
+    let close = r#"        button "Close" command="close" commandfor="draft"
+"#;
+    let alert = alert.replace("BUTTONS", close);
+    let places = |source: &str| {
+        let mut host = boot(source);
+        host.press(host.find("open").unwrap()).unwrap();
+        host.frame().unwrap();
+        let shown = host.presented().unwrap().controls.iter();
+        shown.map(|c| (c.node, c.rect)).collect::<Vec<_>>()
+    };
+    let apart = alert.replace("testId=\"draft\"", "testId=\"label\"");
+    assert_eq!(places(&alert), places(&apart));
+}
+
 #[test]
 fn a_scroll_box_in_a_dialog_reports_while_its_page_is_inert() {
     let source = r#"component App:
