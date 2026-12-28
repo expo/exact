@@ -1,5 +1,9 @@
 import UIKit
 
+struct BarBackTitle: Equatable {
+  let text: String?
+}
+
 /// The title of a Back control whose route says `navigationBackDisplay="text"`.
 @MainActor func barBackTitle(_ host: SessionView, _ id: UInt32) -> String? {
   guard let row: ExactSceneChromeItem = host.snapshot?.row(id, .chromeitem),

@@ -116,8 +116,8 @@ private struct ChromeBackKey: Equatable {
   let id: UInt32
   let testId: String?
   let label: String?
-  /// The control's visible title, for a route that shows it in place of the chevron.
-  let title: String?
+  let display: BarBackTitle
+  var title: String? { display.text }
   let disabled: Bool
 }
 
@@ -618,7 +618,7 @@ extension SessionView {
         if disabled || label != nil || title != nil {
           backKey = ChromeBackKey(
             id: backNode, testId: barIdentifier(testIdentifier(backNode)), label: label,
-            title: title, disabled: disabled)
+            display: BarBackTitle(text: title), disabled: disabled)
         }
       }
     #endif
