@@ -104,6 +104,22 @@
           "max_bytes": 4096
         }
       },
+      "email": {
+        "optional": true,
+        "type": "option<string>",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 1024
+        }
+      },
+      "fullName": {
+        "optional": true,
+        "type": "option<string>",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 4096
+        }
+      },
       "identityToken": {
         "optional": false,
         "type": "string",

@@ -16,7 +16,7 @@ the token and nonce. The web adapter can report Apple's credential state
 for this session.
 
 On **iOS and macOS**, use the same Apple operation and grant in a
-standalone app without collections. Set `apple.clientId` to `app.id`
+standalone app without collections. Set `apple.clientId` to the signed app’s bundle identifier
 and sign with a profile that allows Sign in with Apple. The system sheet
 returns a single-use `authorizationCode` alongside the token. Send both
 to your server and clear the mutation after the exchange.

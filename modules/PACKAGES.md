@@ -2997,13 +2997,15 @@ web. Both operations return an identity token for your server.
 | `signInWithGoogle` | `nonce: string` | `SignInCredential` | `signin.google` |
 
 `SignInCredential` is `{ provider: string, identityToken: string,
-userId: string, authorizationCode?: string }`, where `provider` is `"apple"` or `"google"`. Pass a new
+userId: string, authorizationCode?: string, email?: string, fullName?: string }`, where `provider` is `"apple"` or `"google"`. Pass a new
 nonce of 16 to 256 bytes to each sign-in. The Apple operations need
 `apple.clientId` under `config["@exact/sign-in"]`, and the Google operation
 needs `google.serverClientId` in the same object.
 
 For native Apple sign-in, use a standalone app without collections. Set
-`apple.clientId` to `app.id`. Enable Sign in with Apple for that App ID
+`apple.clientId` to the signed app’s bundle identifier.
+The build uses `--bundle-id` when supplied, then `host.ios.bundleId`
+on iOS, then `app.id`. Enable Sign in with Apple for that App ID
 and sign with a profile that allows it. The build adds
 `com.apple.developer.applesignin` with the value `["Default"]`.
 On macOS use a development or Mac App Store profile.
@@ -3014,8 +3016,8 @@ hex SHA-256 digest of the nonce. Send the token and single-use
 expiry and nonce there before trusting the subject. Clear the mutation
 after the exchange and keep only the verified account ID. For a token
 that must never enter Contract, perform the exchange in an app-owned
-module. Apple can supply the full name and email only on first consent.
-The credential omits both. `getAppleCredentialState` asks the system for
+module. Apple can supply `fullName` and `email` only on first consent.
+Save them then if your app needs them. `getAppleCredentialState` asks the system for
 the current state of the returned `userId`.
 
 A dismissed sheet reports `Cancelled`. Check the account on the device for

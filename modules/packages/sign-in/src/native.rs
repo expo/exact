@@ -280,8 +280,14 @@ impl<E: SignInEdge> SignInNativeHost<E> {
             "identityToken": assertion.identity_token,
             "userId": assertion.user_id,
         });
-        if let Some(code) = assertion.authorization_code {
-            value["authorizationCode"] = json!(code);
+        for (key, field) in [
+            ("authorizationCode", assertion.authorization_code),
+            ("email", assertion.email),
+            ("fullName", assertion.full_name),
+        ] {
+            if let Some(text) = field {
+                value[key] = json!(text);
+            }
         }
         door.deliver_reply(coords, request_id, &Ok(value.clone()))?;
         Ok(value)

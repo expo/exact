@@ -410,14 +410,12 @@ fn an_app_with_background_calls_is_linked_whole() {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn apple_sign_in_links_only_apple_and_requires_the_bundle_identifier() {
+fn apple_sign_in_links_only_apple_when_called() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
     let entry = app.join("app.contract");
     let example = root().join("modules/packages/sign-in/tests/apple");
     fs::copy(example.join("app.contract"), &entry).unwrap();
-    let mut manifest: serde_json::Value =
-        serde_json::from_slice(&fs::read(example.join("app.json")).unwrap()).unwrap();
     let unused = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
     for host in ["ios", "macos"] {
         fs::copy(example.join("app.json"), app.join("app.json")).unwrap();
@@ -433,15 +431,6 @@ fn apple_sign_in_links_only_apple_and_requires_the_bundle_identifier() {
             .iter()
             .any(|s| s.ends_with("ExactSignIn.swift")));
         assert!(!provider.bindings.contains("signInWithGoogle"));
-        let contract::PortCompiled::Ordinary(plan, _) =
-            contract::compile_path_ported_for_target(&entry, host).unwrap()
-        else {
-            panic!()
-        };
-        manifest["config"][exact_pkg_sign_in::PACKAGE_ID]["apple.clientId"] =
-            "other.example".into();
-        fs::write(app.join("app.json"), manifest.to_string()).unwrap();
-        assert!(select(&plan, app).err().unwrap().contains("apple.clientId"));
     }
 }
 

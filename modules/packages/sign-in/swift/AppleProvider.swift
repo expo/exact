@@ -4,7 +4,13 @@ import Foundation
 import Security
 
 final class ExactSignInModule: ExactModule {
-  private func session(window: AnyObject? = nil) throws -> ExactSignInSession {
+  private let session = ExactSignInSession(appleClientId: Bundle.main.bundleIdentifier ?? "")
+
+  override func destroy() {
+    session.teardownInternal()
+  }
+
+  private func requireEntitlement() throws {
     #if os(macOS)
       let key = "com.apple.developer.applesignin" as CFString
       let values = SecTaskCreateFromSelf(nil).flatMap {
@@ -15,14 +21,15 @@ final class ExactSignInModule: ExactModule {
           code: "MissingEntitlement", message: "Sign the app with Sign in with Apple enabled.")
       }
     #endif
-    return ExactSignInSession(
-      appleClientId: Bundle.main.bundleIdentifier ?? "", anchorProvider: { window })
   }
 
   func signInWithApple(
     context call: CallContext, args: ExactSignIn_SignInWithAppleArgs
   ) async throws -> SignInCredential {
-    try await context.present(call) { presenter, reply in
+    try requireEntitlement()
+    var task: Task<Void, Never>?
+    return try await context.present(call, waitForDismissal: { await task?.value }) {
+      presenter, reply in
       #if os(macOS)
         let window = presenter
       #else
@@ -30,21 +37,21 @@ final class ExactSignInModule: ExactModule {
           throw ModuleCallError.cancelled(requestId: call.requestId)
         }
       #endif
-      let session = try session(window: window)
-      let task = Task<Void, Never> {
+      task = Task { [session] in
         do {
-          reply.send(try await session.signInWithApple(context: call, args: args))
+          reply.send(try await session.signInWithApple(context: call, args: args, window: window))
         } catch {
           reply.fail(error)
         }
       }
-      return { task.cancel() }
+      return { task?.cancel() }
     }
   }
 
   func getAppleCredentialState(
     context call: CallContext, args: ExactSignIn_GetAppleCredentialStateArgs
   ) async throws -> AppleCredentialState {
-    try await session().getAppleCredentialState(context: call, args: args)
+    try requireEntitlement()
+    return try await session.getAppleCredentialState(context: call, args: args)
   }
 }

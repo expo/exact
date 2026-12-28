@@ -52,6 +52,8 @@ pub struct SignInAssertion {
     pub provider: SignInProvider,
     pub identity_token: String,
     pub authorization_code: Option<String>,
+    pub email: Option<String>,
+    pub full_name: Option<String>,
     pub user_id: String,
     pub hashed_nonce: String,
 }
@@ -163,6 +165,18 @@ pub fn schema() -> ModuleSchema {
                     ty: TypeRef::String { max_bytes: Some(4096) },
                     optional: true,
                     doc: "Single-use code for the server to exchange with Apple.".into(),
+                },
+                FieldDecl {
+                    name: "email".into(),
+                    ty: TypeRef::String { max_bytes: Some(1024) },
+                    optional: true,
+                    doc: "Address shared at first consent.".into(),
+                },
+                FieldDecl {
+                    name: "fullName".into(),
+                    ty: TypeRef::String { max_bytes: Some(4096) },
+                    optional: true,
+                    doc: "Formatted name shared at first consent.".into(),
                 },
             ],
             doc: "Sign-in assertion for the server to verify.".into(),
@@ -358,7 +372,7 @@ pub fn schema() -> ModuleSchema {
                 result: TypeRef::Named {
                     name: "AppleCredentialState".into(),
                 },
-                errors: vec![],
+                errors: vec!["MissingEntitlement".into()],
                 resources: vec![],
                 coordinators: vec![],
                 contention: ContentionPolicy::Queue,

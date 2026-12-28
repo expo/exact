@@ -561,16 +561,7 @@ pub fn apple_access(
                     .extend(service_types(&manifest).map(str::to_owned));
                 &["NSLocalNetworkUsageDescription"]
             }
-            "signin.apple" if id == SIGN_IN => {
-                let client = manifest["config"][SIGN_IN]["apple.clientId"].as_str();
-                if client.is_none_or(str::is_empty) || client != manifest["app"]["id"].as_str() {
-                    return Err(format!(
-                        "Set {SIGN_IN} apple.clientId to app.id for native Sign in with Apple on {}.",
-                        target.as_str()
-                    ).into());
-                }
-                continue;
-            }
+            "signin.apple" if id == SIGN_IN => continue,
             passkeys::GRANT => {
                 result.passkey_domain = Some(passkeys::rp_id(&manifest)?.into());
                 continue;

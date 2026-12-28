@@ -878,6 +878,24 @@ pub fn app_owned(id: &str) -> bool {
     provider_interface(id).starts_with("local/")
 }
 
+/// Compare the token audience with the identifier selected for signing.
+pub fn check_apple_client(
+    plan: &exact_plan::Plan,
+    manifest: &serde_json::Value,
+    bundle_id: &str,
+) -> Result<bool, String> {
+    if !standalone_apple_calls(plan).any(|(_, id)| provider_interface(id) == SIGN_IN) {
+        return Ok(false);
+    }
+    let client = manifest["config"][SIGN_IN]["apple.clientId"]
+        .as_str()
+        .unwrap_or_default();
+    if client.is_empty() || client != bundle_id {
+        return Err(format!("{SIGN_IN} apple.clientId is `{client}`, but this build uses bundle identifier `{bundle_id}`. Set apple.clientId to `{bundle_id}` or change the build identifier."));
+    }
+    Ok(true)
+}
+
 /// Declared operation and package ID for calls that require a standalone Apple provider.
 /// Collection plans retain the public ID. Bound calls use the local provider namespace.
 pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (&str, &str)> {

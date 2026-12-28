@@ -322,6 +322,8 @@ impl exact_pkg_sign_in::native::SignInEdge for QualSignInEdge {
             provider: exact_pkg_sign_in::SignInProvider::Apple,
             identity_token: "qual-apple-jwt".into(),
             authorization_code: Some("qual-apple-code".into()),
+            email: None,
+            full_name: None,
             user_id: "apple-user-001".into(),
             hashed_nonce: hashed_nonce.into(),
         })
@@ -344,6 +346,8 @@ impl exact_pkg_sign_in::native::SignInEdge for QualSignInEdge {
             provider: exact_pkg_sign_in::SignInProvider::Google,
             identity_token: "qual-google-jwt".into(),
             authorization_code: None,
+            email: None,
+            full_name: None,
             user_id: "google-user-001".into(),
             hashed_nonce: hashed_nonce.into(),
         })
