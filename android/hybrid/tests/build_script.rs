@@ -9,10 +9,9 @@ const BUILD: &str = concat!(
 #[cfg(unix)]
 #[test]
 fn packaged_native_library_must_match_the_link_recipe() {
-    let script = BUILD;
-    let start = script.find("android_recipe() {").unwrap();
-    let end = script[start..].find("\nout_apk=").unwrap();
-    let helper = &script[start..start + end];
+    let start = BUILD.find("android_recipe() {").unwrap();
+    let end = BUILD[start..].find("\nout_apk=").unwrap();
+    let helper = &BUILD[start..start + end];
     let probe = format!(
         r#"set -eu
 {helper}
@@ -212,10 +211,9 @@ printf '%s' "$f""#
 #[cfg(unix)]
 #[test]
 fn a_scene_row_selects_its_own_link_tool_here_and_in_an_installed_toolchain() {
-    let script = BUILD;
     let part = |from: &str, to: &str| {
-        let start = script.find(from).unwrap();
-        &script[start..start + script[start..].find(to).unwrap()]
+        let start = BUILD.find(from).unwrap();
+        &BUILD[start..start + BUILD[start..].find(to).unwrap()]
     };
     let rows = part("scene_cfg=\"\"", "\n# A pill");
     let select = part("link_cfg=\"--cfg exact_android_canvas", "\nlink_dir=");
@@ -262,12 +260,11 @@ echo "app$rustflags""#
 #[cfg(unix)]
 #[test]
 fn a_selection_builds_a_small_link_tool_unless_a_kit_ships_it() {
-    let script = BUILD;
-    let start = script
+    let start = BUILD
         .find("        export CARGO_TARGET_DIR=\"$link_dir\"")
         .unwrap();
-    let end = start + script[start..].find("\n    )").unwrap();
-    let build = &script[start..end];
+    let end = start + BUILD[start..].find("\n    )").unwrap();
+    let build = &BUILD[start..end];
     let run = |kit: &str| {
         let probe = format!(
             "link_dir=dir link_cfg=cfg stage=s link_extra_flags= export_kit={kit}
@@ -290,14 +287,13 @@ host_tool() {{ :; }}
 #[cfg(unix)]
 #[test]
 fn a_build_that_compiles_the_host_again_says_why() {
-    let script = BUILD;
-    let from = script.find("# Cargo compiles the host again").unwrap();
+    let from = BUILD.find("# Cargo compiles the host again").unwrap();
     let to = from
-        + script[from..]
+        + BUILD[from..]
             .find("\nif [ \"$abis\" != arm64-v8a ]")
             .unwrap();
-    let block = &script[from..to];
-    let done = script.lines().find(|l| l.contains(": > \"$compiled\""));
+    let block = &BUILD[from..to];
+    let done = BUILD.lines().find(|l| l.contains(": > \"$compiled\""));
     let done = done.unwrap();
     let dir = tempfile::tempdir().unwrap();
     let build_as = |hosts: &str, flags: &str, links: &str| {
