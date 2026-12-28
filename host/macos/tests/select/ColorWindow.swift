@@ -25,7 +25,9 @@ extension ExactMacAppDelegate {
     let (well, fixed) = (find("Highlight color"), find("Fixed color"))
     let panel = NSColorPanel.shared
     var log = ""
-    func color(_ well: NSColorWell) -> String { ColorChoice.text(well.color.cgColor, alpha: well === find("Opacity"))! }
+    func color(_ well: NSColorWell) -> String {
+      ColorChoice.text(well.color.cgColor, alpha: well === find("Opacity"))!
+    }
     func check(_ added: String, _ shown: String, _ of: NSColorWell, line: Int = #line) {
       log += added
       func texts() -> [String] {
