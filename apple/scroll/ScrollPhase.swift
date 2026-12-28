@@ -66,7 +66,6 @@ private final class TrackingTouch: UIGestureRecognizer {
   return 0
 }
 
-@inline(__always) private func endRevealActive(_: some UIScrollView) -> Bool { false }
 @MainActor func revealPhaseChanged(_ scroll: UIScrollView) { phaseChanged(scroll) }
 
 @MainActor func phaseChanged(_ scroll: UIScrollView) {
