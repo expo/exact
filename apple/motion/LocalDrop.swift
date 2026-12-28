@@ -196,6 +196,7 @@ extension LocalLinkTransfer {
 
   func propose(_ path: DropPath, on host: SessionView, root: AnyObject, scene: Snapshot) {
     guard !ended else { return }
+    if confined { proposed = path.receiver.map { ($0.row.node, $0.generation) } }
     guard !path.listeners.isEmpty else {
       return exit(root, hitRoot: path.hitRoot)
     }
@@ -218,6 +219,9 @@ extension LocalLinkTransfer {
     let current = end() as? LinkPreview
     defer { current?.finish() }
     guard belongs(to: host, scene), let visit = path.receiver else { return false }
+    if confined {
+      guard let proposed, proposed == (visit.row.node, visit.generation) else { return false }
+    }
     let previewed =
       current?.owns(host, scene) == true
       && current?.listeners.contains(where: visit.matches) == true

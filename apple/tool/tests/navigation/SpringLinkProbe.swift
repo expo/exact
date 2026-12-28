@@ -719,6 +719,14 @@ enum Probe {
       precondition(host.lastValue == result + "\nx-exact/test")
       host.actions.removeAll()
     }
+    let staleDeck = HeldDrop()
+    staleDeck.allowsMoveOperation = true
+    staleDeck.items = host.dragInteraction(lift, itemsForBeginning: staleDeck)
+    precondition(host.dropInteraction(destination, sessionDidUpdate: staleDeck).operation == .move)
+    host.pendingScroll = { scene.published.generation += 1 }
+    host.dropInteraction(destination, performDrop: staleDeck)
+    precondition(host.actions.isEmpty, "a replacement deck inherited the move")
+    scene.published.generation -= 1
     scene.offer?.moves = 0
     let cancelled = HeldDrop()
     cancelled.items = host.dragInteraction(lift, itemsForBeginning: cancelled)

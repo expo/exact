@@ -11,6 +11,7 @@ final class LocalLinkTransfer {
   weak var owner: AnyObject?
   @MainActor var ticket: UInt64 = 0
   @MainActor var reports = false
+  @MainActor var proposed: (node: UInt32, generation: UInt32)?
   @MainActor var preview: LocalPreview?
   @MainActor private(set) var ended = false
 
