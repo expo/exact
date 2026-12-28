@@ -653,7 +653,8 @@ fn bounded_item_widths(
 }
 
 /// Whether the ratio of an item can count for its content width. That of an empty item without a
-/// size does not in a row without a height: its width is then that of its edges.
+/// size does not in a row without a height, where its width is that of its edges, unless the edges
+/// above and below it make it wider.
 #[cold]
 #[inline(never)]
 fn reads_ratio(tree: &dyn LayoutTree, container: NodeKey, item: NodeKey) -> bool {
@@ -669,7 +670,8 @@ fn reads_ratio(tree: &dyn LayoutTree, container: NodeKey, item: NodeKey) -> bool
         && !s.leaf_sizing.is_replaced()
         && s.size == [LengthValue::Auto; 2]
         && [s.min_size[1], s.max_size[1]] == [LengthValue::Auto; 2]
-        && (s.flex_basis.is_auto() || s.flex_basis.is_percentage());
+        && (s.flex_basis.is_auto() || s.flex_basis.is_percentage())
+        && (s.ratio_box_sizing() == BoxSizing::ContentBox || !widened_by_edges(tree, s));
     let has_no_height = [
         row.size[1],
         row.min_size[1],
@@ -680,6 +682,19 @@ fn reads_ratio(tree: &dyn LayoutTree, container: NodeKey, item: NodeKey) -> bool
         && !(tree.parent(container))
             .is_some_and(|parent| row.may_get_height_from(tree.style(parent)));
     !(in_row && only_edges && has_no_height)
+}
+
+/// Whether the ratio of a box gives the height of its edges a greater width than they have.
+fn widened_by_edges(tree: &dyn LayoutTree, s: &BoxStyle) -> bool {
+    let Ok(padding) = resolve_nonneg_edges(&s.padding, None, tree.calc_table()) else {
+        return true;
+    };
+    let height = padding[0] + padding[2] + s.border.top + s.border.bottom;
+    let width = padding[3] + padding[1] + s.border.left + s.border.right;
+    let ratio = AspectRatio::preferred(s.aspect_ratio);
+    ratio.map_or(true, |ratio| {
+        ratio.is_some_and(|ratio| ratio.transfer(height, true) > width)
+    })
 }
 
 /// The intrinsic widths of a simple flex subtree. The minimum is exact where it is over
