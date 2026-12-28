@@ -508,6 +508,7 @@ fn contextual_attributes_are_refused_elsewhere() {
             r#"-exact-fallback-title="Close""#,
         ),
         ("-exact-max-zoom", "view", "-exact-max-zoom=4"),
+        ("fadeDuration", "view", "fadeDuration=250"),
         (
             "-exact-lift-shape",
             "view",

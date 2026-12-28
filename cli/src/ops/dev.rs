@@ -465,6 +465,7 @@ struct IosRunner {
     run_root: PathBuf,
     generation: u64,
     current: Option<Publication>,
+    edits: Option<tempfile::TempDir>,
     modules: ios::Modules,
     watch: interactive::WatchApp,
     current_dir: Option<PathBuf>,
@@ -487,6 +488,7 @@ impl IosRunner {
             run_root,
             generation: 0,
             current: None,
+            edits: None,
             modules: ios::Modules::default(),
             watch: interactive::WatchApp::default(),
             current_dir: None,
@@ -550,10 +552,18 @@ impl IosRunner {
             return Ok(());
         }
         let host = self.preflight(io::stderr())?;
-        self.stamp_and_launch(Some(host))
+        self.stamp(Some(host), self.running.is_some())
     }
 
     fn stamp_and_launch(&mut self, host: Option<InteractiveHost>) -> exact_apple_tool::Result<()> {
+        self.stamp(host, false)
+    }
+
+    fn stamp(
+        &mut self,
+        host: Option<InteractiveHost>,
+        saving: bool,
+    ) -> exact_apple_tool::Result<()> {
         let (Some(sim), Some(host)) = (self.active_sim.clone(), host) else {
             return Ok(());
         };
@@ -563,7 +573,7 @@ impl IosRunner {
         self.generation += 1;
         let gen_dir = self.run_root.join(format!("gen-{}", self.generation));
         eprintln!(
-            "exact dev (iOS): building and launching on {} ({})...",
+            "exact dev (iOS): building for {} ({})...",
             sim.name,
             sim.os_label()
         );
@@ -579,17 +589,54 @@ impl IosRunner {
             }
         };
         let built = bundle_digest(&bundle);
-        let open = self.launched_pid.is_some_and(pid_alive);
-        if open && built.is_some() && built == self.running {
+        let open = self.launched_pid.filter(|pid| pid_alive(*pid));
+        if open.is_some() && built.is_some() && built == self.running {
             eprintln!("exact dev (iOS): nothing in the app changed, so it keeps running");
             self.follow_watch(&sim, &bundle);
             drop(publication);
             let _ = fs::remove_dir_all(gen_dir);
             return Ok(());
         }
+        if let Some(pid) = open.filter(|_| saving) {
+            if let (Some(edits), Some(current)) = (&self.edits, &self.current) {
+                let result = ios::publish(
+                    edits.path(),
+                    ios::bundle(current),
+                    publication.as_ref().and_then(ios::bundle),
+                    &mut self.running,
+                    built,
+                );
+                if let Err(why) = result {
+                    drop(publication);
+                    let _ = fs::remove_dir_all(gen_dir);
+                    return Err(
+                        format!("{why} Press r or restart `exact dev ios` to rebuild.").into(),
+                    );
+                }
+                self.follow_watch(&sim, &bundle);
+                drop(publication);
+                let _ = fs::remove_dir_all(gen_dir);
+                eprintln!("exact dev (iOS): applied the save in place [pid {pid}]");
+                return Ok(());
+            }
+        }
+        let (url, accepts_edits) = interactive::launch_details(&self.app, &bundle)?;
+        let edits = (cfg!(unix) && publication.is_some() && accepts_edits)
+            .then(|| {
+                let mut builder = tempfile::Builder::new();
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    builder.permissions(fs::Permissions::from_mode(0o700));
+                }
+                builder.prefix("exact-edit-").tempdir_in("/tmp")
+            })
+            .transpose()?;
+        let socket = edits.as_ref().map(|dir| dir.path().join("edit"));
         interactive::boot_and_raise(&sim)?;
-        let url = interactive::first_url(&self.app, &bundle)?;
-        let pid = interactive::launch_bundle(&sim, &bundle, &identifier, &url)?;
+        let pid =
+            interactive::launch_with_edits(&sim, &bundle, &identifier, &url, socket.as_deref())?;
+        self.edits = edits;
 
         // Swap the live publication only after stamp, install, and launch succeed so the
         // previous generation stays locked until replaced and no directory deadlock occurs.

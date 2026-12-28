@@ -164,6 +164,8 @@ struct WindowState {
     commands: Option<commands::Menus>,
     #[cfg(feature = "commands")]
     workspace: Option<workspace::Workspace>,
+    #[cfg(feature = "commands")]
+    unshown: forms::files::UnshownDialog,
     #[cfg(feature = "tray")]
     tray: Option<tray::Tray>,
     gesture: Option<gesture::Attach>,
@@ -630,6 +632,9 @@ impl WindowState {
         if let Some(menus) = self.commands.as_mut() {
             menus.update(frame.commands, &self.widgets, frame.dialog.is_some());
         }
+        #[cfg(feature = "commands")]
+        self.unshown
+            .follow(&self.window, frame.unshown, &self.input);
         #[cfg(feature = "providers")]
         if self.window.is_active() && frame.dialog.is_none() {
             for mut command in frame.view_commands {
@@ -1009,6 +1014,8 @@ async fn session(
         projected,
         #[cfg(feature = "commands")]
         workspace,
+        #[cfg(feature = "commands")]
+        unshown: Default::default(),
         #[cfg(feature = "tray")]
         tray,
         #[cfg(feature = "transfers")]
