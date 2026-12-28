@@ -470,6 +470,38 @@ impl Session {
     }
 }
 
+#[cfg(any(test, exact_quiet_push))]
+fn same_push_location(path: &str, shown: &str) -> bool {
+    use exact_route::loc::{split_query, url::web_path_key};
+    let location = |url: &str| {
+        let (path, query) = split_query(url.split('#').next()?).ok()?;
+        Some((web_path_key(&path, false)?.into_owned(), query))
+    };
+    path.len() <= 2048 && location(path).is_some_and(|target| Some(target) == location(shown))
+}
+
+#[cfg(any(test, exact_quiet_push))]
+pub(crate) fn push_matches(
+    snapshot: &exact_scene::Snapshot,
+    plan: &exact_plan::Plan,
+    path: &str,
+) -> bool {
+    let entries = snapshot.entries();
+    let top = entries
+        .iter()
+        .rev()
+        .find(|(row, _)| row.presented_stack != 0)
+        .or_else(|| entries.last());
+    let Some((row, url)) = top else { return false };
+    row.node != 0
+        && row
+            .route
+            .checked_sub(1)
+            .and_then(|i| plan.routes.get(i as usize))
+            .is_some_and(|route| !route.notfound)
+        && same_push_location(path, url)
+}
+
 #[cfg(test)]
 mod boot_tests;
 
@@ -633,6 +665,35 @@ component App
         recreated.open("/login").expect("open recreated");
         assert!(recreated.restore_nav_snapshot(&saved_nav).is_err());
         assert_eq!(recreated.url(), "/login");
+    }
+
+    #[test]
+    fn quiet_push_matches_only_the_presented_conversation() {
+        let plan = contract::compile(ANDROID_SPLIT_APP).unwrap();
+        let app = ExactApp::new(Plan::decode(&plan.encode()).unwrap());
+        let mut engine = CoreEngine::new(app.plan(), 10, host(412.0)).unwrap();
+        engine.attach_app(app.clone(), true, || {});
+        let mut snap = exact_scene::Snapshot::default();
+        engine.open("/inbox/12").unwrap();
+        take_and_apply(&mut engine, &mut snap);
+        let matches = |url| super::push_matches(&snap, engine.plan(), url);
+        assert!(matches("/inbox/%31%32#latest"), "{:?}", snap.entries());
+        for other in ["/", "/inbox/13", "/inbox/12?x=1", "/inbox/12/"] {
+            assert!(!matches(other), "{other}");
+        }
+        let shown = "/inbox/12?q=a%20b&x=1";
+        assert!(super::same_push_location(
+            "/inbox/12?x=1&q=a%20b#top",
+            shown
+        ));
+        assert!(!super::same_push_location("/inbox/12?q=a%20b&x=2", shown));
+        assert!(!super::same_push_location(
+            "/inbox/12?q=a%20b&x=2&x=1",
+            shown
+        ));
+        engine.open("/missing").unwrap();
+        take_and_apply(&mut engine, &mut snap);
+        assert!(!super::push_matches(&snap, engine.plan(), "/missing"));
     }
 
     #[test]

@@ -352,6 +352,7 @@ done
 # The file of each row is there when the modules of the app have that part.
 for row in \
     has_open_url:url/OpenUrlGrants.kt \
+    has_quiet_push:quiet-push \
     has_canvas_capture:capture/CaptureGrants.kt \
     has_local_calls:calls.kt \
     has_launch:launch.kt \
@@ -441,6 +442,9 @@ exclude_libs=" -C link-arg=-Wl,--exclude-libs,ALL"
 # That option would hide the sanitizer's entry points, which a dependency defines.
 [ "$has_clipboard_html$has_clipboard_png" = 00 ] || exclude_libs=""
 rustflags="--cfg exact_android_canvas --cfg exact_native"
+if [ "$has_quiet_push" = 1 ]; then
+    rustflags="--cfg exact_quiet_push $rustflags"
+fi
 query_flags
 rustflags="$rustflags -C link-arg=-Wl,--gc-sections -C link-arg=-Wl,--icf=all$frame_flags -C link-arg=-Wl,--pack-dyn-relocs=android+relr -C link-arg=-Wl,--use-android-relr-tags$exclude_libs -C link-arg=-Wl,-z,max-page-size=16384"
 if [ "$material_backdrop" = 1 ]; then
@@ -728,6 +732,7 @@ fi
 jni_exports="Java_exact_android_Native_*; Java_exact_android_WindowScheme_*;"
 for option in \
     "$has_dialogs:dialogs:Java_exact_android_DialogNative_*;" \
+    "$has_quiet_push:quiet-push:Java_exact_android_QuietPush_matches;" \
     "$has_popovers:popovers:Java_exact_android_PopoverNative_dismissPopover;" \
     "$has_keyframes:keyframes:Java_exact_android_KeyframesNative_*;" \
     "$has_layout_motion:layout:Java_exact_android_LayoutNative_*;" \
@@ -1392,6 +1397,9 @@ if [ -n "$world_game" ]; then
 elif [ "$has_surfaces" = 1 ]; then
     set -- "$@" "$host_dir/world/ExactSurfaceHost.kt" "$host_dir/world/SurfaceNative.kt"
     printf '%s\0' "$root/android/shell/java/dev/exact/shell/ExactAppSurface.java" >> "$stage/java-sources.list"
+fi
+if [ "$has_quiet_push" = 1 ]; then
+    set -- "$@" "$host_dir/push/QuietPush.kt"
 fi
 if [ -f "$nv_stage/src/ExactProtocol.kt" ]; then
     if [ "$has_native_views$has_local_calls" = "00" ]; then

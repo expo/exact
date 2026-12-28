@@ -645,7 +645,12 @@ pub(crate) fn stage_or_check(
             };
             let mut channels = channels::stage(&root, dir, settings)?;
             if pushes {
-                push::sources(dir, &channels, !schema.streams.is_empty())?;
+                push::sources(
+                    dir,
+                    &channels,
+                    !schema.streams.is_empty(),
+                    config["quiet_push_when_shown"] == true,
+                )?;
                 channels = format!("{}.pushChannels", notifications::KOTLIN_PACKAGE);
             }
             if push::waits(plan) {

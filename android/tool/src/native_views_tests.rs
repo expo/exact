@@ -1120,13 +1120,27 @@ fn push_through_generated_calls() {
     if ran_with_kotlin("native_views_tests::push_through_generated_calls") {
         return;
     }
-    let doubles = &["android", "firebase"];
-    run_with_doubles(
-        "notifications",
-        "alarm",
-        "exact.android.PushTestKt",
-        doubles,
-    );
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/packages/notifications/tests");
+    let sample = fixtures.join("alarm");
+    let mut config = crate::hybrid_verify::app_config(&sample).unwrap();
+    let doubles = [fixtures.join("android"), fixtures.join("firebase")];
+    for quiet in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let staged = dir.path().join("alarm");
+        let app = dir.path().join("app");
+        std::fs::create_dir(&app).unwrap();
+        for name in ["app.contract", "google-services.json"] {
+            std::fs::copy(sample.join(name), app.join(name)).unwrap();
+        }
+        if quiet {
+            config["quiet_push_when_shown"] = true.into();
+        }
+        std::fs::write(app.join("app.json"), config.to_string()).unwrap();
+        stage_package(&app, &staged);
+        assert_eq!(staged.join("quiet-push").exists(), quiet);
+        run_staged(&staged, "exact.android.PushTestKt", &doubles);
+    }
 }
 
 #[test]

@@ -102,7 +102,8 @@ open class ExactActivity : CaptureActivity() {
     private var reportedFullyDrawn: Boolean = false
     private lateinit var windowInsets: ExactWindowInsets
     internal var darkMode = false
-    @Volatile private var activityResumed = false
+    @Volatile internal var activityResumed = false
+        private set
     private var touching = false
     private val clipboard = if (ExactClipboardWriter.selected) {
         ExactClipboardWriter(this, owner, { sessionHandle }, { appHandle })
