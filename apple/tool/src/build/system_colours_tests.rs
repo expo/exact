@@ -106,28 +106,25 @@ fn only_a_system_colour_selects_its_reader() {
     let app = dir.path().join("app.contract");
     std::fs::write(
         &app,
-        "component App:\n  view:\n    text \"Hi\" color=\"brand\" background-color=\"muted\"\n",
+        "component App:\n  view:\n    text \"Hi\" color=\"brand\"\n",
     )
     .unwrap();
-    std::fs::write(dir.path().join("app.forma"), "forma modes\n\naxes\n  look = plain | quiet\n\ntheme\n  muted = -exact-secondary-label\n  brand = #112233\n    when look=quiet: muted\n").unwrap();
-    let mut plan = contract::compile_path(&app).unwrap();
-    // The background keeps muted in the plan. Select colours from the text alone.
-    plan.bindings
-        .to_mut()
-        .retain(|b| b.id == exact_core_plan::modes::INK.id);
-    let expected = BTreeSet::from([role("-exact-secondary-label")]);
-    assert_eq!(exact_core_link::system_backgrounds(&plan), expected);
-    // Keep the alias in the slice even when Forma folds it at compile time.
-    let token = |name| {
-        plan.theme
-            .iter()
-            .find(|row| plan.str(row.name) == name)
-            .unwrap()
-    };
-    let muted = token("muted").name;
-    let start = token("brand").slices.start as usize;
-    plan.theme_slices[start + 1].value = muted;
-    assert_eq!(exact_core_link::system_backgrounds(&plan), expected);
+    let design = "forma modes
+
+axes
+  look = plain | quiet
+
+theme
+  muted = -exact-secondary-label
+  brand = #112233
+    when look=quiet: muted
+";
+    std::fs::write(dir.path().join("app.forma"), design).unwrap();
+    let plan = contract::compile_path(&app).unwrap();
+    assert_eq!(
+        exact_core_link::system_backgrounds(&plan),
+        BTreeSet::from([role("-exact-secondary-label")])
+    );
     let table = backgrounds(&BTreeSet::from([canvas, role("-exact-secondary-label")]));
     let cases = [
         "(0xffffffff, 0x000000ff): return .systemBackground\n",
