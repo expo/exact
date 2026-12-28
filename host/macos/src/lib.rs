@@ -180,6 +180,8 @@ pub struct MacosAppConfig {
     pub workspace: Option<WorkspaceConfig>,
     #[serde(default)]
     pub document: Option<DocumentConfig>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) viewers: BTreeMap<String, document::Viewer>,
     /// Suppress heuristic OTP AutoFill popup stalls on macOS fields unless an app opts out.
     pub explicit_otp_autofill: bool,
     /// Custom URL schemes declared via `protocol_handlers` in `app.json` (`CFBundleURLTypes`).
@@ -383,6 +385,7 @@ impl MacosAppConfig {
             }
             w.background = win.get("background").map(window_background).transpose()?;
         }
+        config.read_viewers(value)?;
         config.validate()?;
         Ok(config)
     }
@@ -411,6 +414,7 @@ impl MacosAppConfig {
             tooltip_delays: [None; 2],
             workspace: None,
             document: None,
+            viewers: BTreeMap::new(),
             worker_engine: default_worker_engine(),
             uniform: false,
             keyboard_navigation: false,

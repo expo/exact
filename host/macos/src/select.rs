@@ -542,9 +542,11 @@ selection_flags! {
         menu_language_choice: true derived(base.menu_titles && base.menu_languages && plan.chooses_locale()),
         protocol_handlers: true,
         embedded_routes: false from embeds_routes(plan),
+        mac_file_open: false from !config.viewers.is_empty(),
         multi_window: true [standard_library] => "macosHasMultiWindow" from exact_core_link::plan_uses_open_window(plan)
             || !plan.route_windows.is_empty()
             || plan_uses_window_links(plan)
+            || !config.viewers.is_empty()
             || embeds_routes(plan),
         named_windows: true => "macosHasNamedWindows" from exact_core_plan::native_tables::plan_uses_named_windows(plan),
         host_commands: true [hint, standard_library] derived(base.reveal || base.share || base.open_url

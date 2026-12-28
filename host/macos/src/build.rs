@@ -527,12 +527,12 @@ fn build_compiled(
     }
     let packages = &compiled.packages;
     let use_pack = release.host_pack.is_some() || release.export_host_pack;
+    let standalone = !use_pack && origin.is_none();
     let admitted = config.workspace_columns(plan);
-    if let Err(refusal) = admitted.and_then(|_| config.admit_document(plan)) {
+    if let Err(refusal) = admitted.and_then(|_| config.admit_document(plan, standalone)) {
         return Err(presentation(compiled.plan, compiled.map, vec![refusal]));
     }
     let launch_sources = crate::launch::sources(app_dir, &config.launch)?;
-    let standalone = !use_pack && origin.is_none();
     let (manifest, streams) = admit_manifest(
         mapped_manifest(app_dir, Some(&compiled.map))?,
         plan,

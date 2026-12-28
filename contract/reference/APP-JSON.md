@@ -100,7 +100,7 @@ How the app appears outside its own window: the system's menus, share sheets, li
 |---|---|---|
 | `shortcuts` | list of `{ name, url, short_name, description, icons }` | Menu items for the icon of an installed web app. Native builds do not use them, and `exact check` warns about them there. Each opens its `url` at the navigation root. Set `navigate=` on the root component's outermost node. |
 | `protocol_handlers` | list of `{ protocol, url }` | URL schemes the app opens. A native host delivers the whole incoming URL at the `%s` of `url`, an absolute app path such as `/open?u=%s`. On macOS, the app can [choose the window](#protocol-links-on-macos). `distribution_only: true` registers a handler in Apple bundles only for an archive or `--distribution` build (and skips registering it on local module routes). |
-| `file_handlers` | list of `{ action, accept, name }` | The file types an installed web app can open and the action to run for each. Native builds do not use them, and `exact check` warns about them there. |
+| `file_handlers` | list of `{ action, accept, name }` | The file types an installed web app can open and the action for each. A standalone Mac app can [register read-only types](#macos-document-type). |
 | `share_target` | `{ action, params, method, enctype, handle, claim }` | Set `action` to the receiving route. On the web, publish a [web app manifest](#identity-and-install) and give at least one of `params.title`, `params.text` and `params.url` a distinct query parameter name. The browser sends these fields by GET. Static sites cannot receive files. A [standalone iOS app](#receiving-a-share-on-ios) receives them too. |
 | `launch_handler` | `{ client_mode }` | Where a launch or an opened document lands: `navigate-existing` (default) delivers it to the front window, `navigate-new` opens a window per document, and `focus-existing` brings the front window forward. |
 | `open_url` | `{ schemes }` | URL schemes `openURL` may hand to the system beyond `http`, `https`, `mailto` and `tel`, such as an editor's `vscode`. An undeclared scheme stays refused. |
@@ -1111,6 +1111,21 @@ Each entry in `host.macos.resources` has a `to` path relative to `Contents` and 
 The package must also have a Rust library target (`lib` or `rlib`), even when the store is off. For the helper, `exact build macos --plan` checks the manifest and build options. Both `exact check macos` and the build use Cargo metadata to check the target name.
 
 ### macOS document type
+
+To register a Viewer in a standalone Mac app, add these keys to `app.json` and declare
+`read "/read" Reader` in `routes`. Registration alone does not deliver the book to the window.
+
+```json
+{
+  "file_handlers": [{"action": "/read", "accept": {"application/epub+zip": [".epub"]}}],
+  "launch_handler": {"client_mode": "navigate-new"},
+  "grants": ["fs.read doc:/"]
+}
+```
+
+Each action must be a local route path without a query or fragment. A Mac viewer can also
+register `application/pdf` with `.pdf`, `text/plain` with `.txt` and `text/markdown` with `.md`.
+A workspace already edits plain text and Markdown. Give each type one handler.
 
 `host.macos.document` declares the package that the app's Swift module saves. All three keys are required.
 

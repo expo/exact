@@ -808,3 +808,114 @@ fn route_divider_tracks_mouse_keyboard_and_accessibility() {
         ],
     );
 }
+
+fn reader() -> Value {
+    json!({
+        "app":{"id":"org.example.reader","name":"Reader"},
+        "file_handlers":[{"action":"/read","accept":{"application/epub+zip":[".epub"]}}],
+        "launch_handler":{"client_mode":"navigate-new"},
+        "grants":["fs.read doc:/"]
+    })
+}
+
+#[test]
+fn finder_viewer_keeps_the_workspace_editor_and_selects_windows() {
+    let plan = contract::compile(include_str!("package/routed/app.contract")).unwrap();
+    let mut input = reader();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("app.json"), input.to_string()).unwrap();
+    exact_macos::admit_plan(&plan, dir.path(), false).unwrap();
+    let config = MacosAppConfig::load(dir.path()).unwrap();
+    let select = |config| exact_macos::select::select_for_plan(&plan, config, true);
+    let selected = select(&config);
+    assert!(selected.multi_window && selected.mac_file_open);
+    let library = select(&MacosAppConfig::defaults_for("Library"));
+    assert!(!library.multi_window && !library.mac_file_open);
+    input["host"]["macos"]["workspace"] = workspace();
+    input["host"]["macos"]["document"] = lesson();
+    input["file_handlers"][0]["name"] = json!("Book & notes");
+    let xml = render_info_plist(&MacosAppConfig::parse_json(&input.to_string(), "reader").unwrap())
+        .unwrap();
+    assert_eq!(xml.matches("CFBundleDocumentTypes").count(), 1);
+    let entries = xml.split("</dict>").collect::<Vec<_>>();
+    let entry = |kind: &str| *entries.iter().find(|e| e.contains(kind)).unwrap();
+    let viewer = entry("org.idpf.epub-container");
+    assert!(viewer.contains("<string>Viewer</string>") && viewer.contains("Book &amp; notes"));
+    assert!(!viewer.contains("NSDocumentClass"));
+    assert!(viewer.contains("<string>/read</string>"));
+    let editor = entry("ExactTextDocument");
+    assert!(
+        editor.contains("<string>Editor</string>")
+            && editor.contains("public.plain-text")
+            && editor.contains("net.daringfireball.markdown")
+    );
+    assert!(xml.contains("org.example.lesson.document"));
+}
+
+#[test]
+fn seeded_finder_viewer_requires_one_local_destination_per_type() {
+    let plan = contract::compile(include_str!("package/routed/app.contract")).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let refuse = |input: Value, origin, reason: &str| {
+        std::fs::write(dir.path().join("app.json"), input.to_string()).unwrap();
+        let errors = exact_macos::admit_plan(&plan, dir.path(), origin).unwrap_err();
+        assert!(
+            errors.iter().any(|r| r.message.contains(reason)),
+            "{input}: {errors:?}"
+        );
+    };
+    refuse(reader(), true, "standalone");
+    for action in [
+        "read",
+        "//read",
+        "/missing",
+        "/read/",
+        "/read?book=1",
+        "/read#page",
+        "file:///read",
+    ] {
+        let mut input = reader();
+        input["file_handlers"][0]["action"] = json!(action);
+        refuse(input, false, "action");
+    }
+    for (key, bad, reason) in [
+        (
+            "grants",
+            json!(["fs.write doc:/", "fs.read app:/tmp"]),
+            "fs.read doc:/",
+        ),
+        (
+            "launch_handler",
+            json!({"client_mode":["auto","navigate-new"]}),
+            "navigate-new",
+        ),
+        (
+            "file_handlers",
+            json!([reader()["file_handlers"][0], reader()["file_handlers"][0]]),
+            "epub",
+        ),
+        (
+            "host",
+            json!({"macos":{"document":{"name":"Book","type":"org.example.book","extension":"EPUB"}}}),
+            "document",
+        ),
+    ] {
+        let mut input = reader();
+        input[key] = bad;
+        refuse(input, false, reason);
+    }
+    for accept in [
+        json!({}),
+        json!({"application/epub+zip":[".txt"]}),
+        json!({"*/*":[".epub"]}),
+        json!({"application/epub+zip":[".epub",".zip"]}),
+    ] {
+        let mut input = reader();
+        input["file_handlers"][0]["accept"] = accept;
+        refuse(input, false, "accept");
+    }
+    let mut input = reader();
+    input["host"]["macos"]["workspace"] = workspace();
+    input["file_handlers"][0]["accept"] = json!({"text/plain":[".txt"]});
+    refuse(input, false, "workspace");
+}
