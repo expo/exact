@@ -90,6 +90,36 @@ fn accessory_status_window_on_main() {
     accessory_window(false);
 }
 
+#[test]
+#[ignore = "shows nonactivating panels from a kept accessory window"]
+fn route_panels() {
+    let app = tempfile::tempdir().unwrap();
+    let source = include_str!("Panel.contract").to_owned()
+        + &include_str!("accessory.contract").replace("component App:", "component Accessory:");
+    std::fs::write(app.path().join("app.contract"), source).unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"Meter","id":"org.example.meter"},"packages":["local/desktop-window"],
+        "host":{"macos":{"activationPolicy":"accessory","window":{"keepRunning":true}}}}"#,
+    )
+    .unwrap();
+    let ws = workspace_root();
+    let module = "modules/desktop-window";
+    let dest = app.path().join(module);
+    std::fs::create_dir_all(dest.join("macos")).unwrap();
+    let src = ws.join("host/macos/tests/package").join(module);
+    for file in ["module.contract", "macos/DesktopWindow.swift"] {
+        std::fs::copy(src.join(file), dest.join(file)).unwrap();
+    }
+    exercise_window(
+        app.path(),
+        &ws.join("target/macos-meter"),
+        "Meter",
+        include_str!("Meter.swift"),
+        false,
+    );
+}
+
 fn links_hide_others(out: &std::path::Path, name: &str) -> bool {
     let shipped = std::fs::read(out.join(format!("{name}.app/Contents/MacOS/{name}"))).unwrap();
     let name = b"hideOtherApplications:";

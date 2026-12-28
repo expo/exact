@@ -129,6 +129,23 @@ and the host never registers the container as a document window.
 `native_panel_sessions` checks the session identity, guard redirect,
 recursive mount refusal and a reply after unmount.
 
+The macOS example in `host/macos/tests/package/modules/desktop-window`
+owns one nonactivating panel per name in a session. Copy the folder to
+`modules/desktop-window`, list `local/desktop-window` in the app's
+`packages` and import `use route-panel from "local/desktop-window"`.
+A conditional mount shows the panel and leaving the branch dismisses it.
+
+```contract
+if held:
+  route-panel panelName="meter" route=path("hud", phase) chrome="clear" level="statusBar"
+```
+
+Omit both options for a floating utility panel. Clear chrome leaves the
+route at full opacity. The status bar level requests AppKit's ordering.
+Protected system windows can still cover the panel. The `route_panels`
+check sends a key press and release with the main window hidden, samples
+the capsule and its corners, then dismisses a second panel on a timer.
+
 The macOS CLI checks the SDK in `DEVELOPER_DIR`, then the selected developer directory
 when no override is set. An explicit selection takes precedence over the default Xcode bundle.
 The iOS readiness check and the Mac development snapshot follow the same rule.
