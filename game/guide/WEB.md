@@ -177,7 +177,7 @@ Losing focus, suspending the game or loading another world forgets every
 finger. A new touch starts a new contact.
 
 To give the game itself every finger, each as a contact it can follow, see
-[multi-touch input](TWO-FINGER.md#every-finger-on-android-and-the-web).
+[multi-touch input](TWO-FINGER.md#every-finger-on-ios-android-and-the-web).
 
 ## Include extra files
 

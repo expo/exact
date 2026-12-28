@@ -88,13 +88,21 @@ private fun messagesReachTheOpenPage() {
     shown.shown.values.single().opens("/alarms/12")
     check(arrive(RemoteMessage("e2", mapOf("refresh" to "1", "navigate" to "https://example.org"))).shown.isEmpty())
     check(page.events.size == 2 && page.events[1][4] == "" && page.events[1][6] == "") { "a silent message did not reach the page" }
-    val quiet = arrive(RemoteMessage("quiet", mapOf("navigate" to "/alarms/9"), RemoteMessage.Notification("Fire", "House 9")))
-    check(quiet.shown.size == if (File("alarm/quiet-push").exists()) 0 else 1)
-    check(page.events.last()[4] == "/alarms/9")
+    val fields = mapOf("title" to "Fire", "body" to "House 9")
+    for (message in listOf(
+        RemoteMessage("quiet", mapOf("navigate" to "/alarms/9"), RemoteMessage.Notification("Fire", "House 9")),
+        RemoteMessage("quiet-data", fields + ("navigate" to "/alarms/9")),
+    )) {
+        check(arrive(message).shown.size == if (File("alarm/quiet-push").exists()) 0 else 1) { "${message.messageId} on its page" }
+        check(page.events.last()[4] == "/alarms/9")
+    }
+    for (other in listOf(fields, fields + ("navigate" to "/alarms/12"))) {
+        check(arrive(RemoteMessage("other", other)).shown.size == 1) { "a message for another page is quiet" }
+    }
     val second = Page(android)
     page.context.close()
     check(arrive(RemoteMessage("e3", mapOf("title" to "Late"))).shown.size == 1)
-    check(page.events.size == 3 && page.ended != null) { "a message reached a page that stopped reading" }
+    check(page.events.size == 6 && page.ended != null) { "a message reached a page that stopped reading" }
     check(second.events.single()[6] == "Late")
     second.context.close()
     check(android.broadcasts.registered.isEmpty()) { "a receiver outlives its page" }
@@ -178,10 +186,10 @@ fun main() {
 
     FirebaseApp.starts = 0
     val service = PushService().also { it.onCreate() }
-    val first = RemoteMessage("m2", mapOf("title" to "Police", "body" to "House 9", "channelId" to "police", "navigate" to "/alarms/9"))
+    val first = RemoteMessage("m2", mapOf("title" to "Police", "body" to "House 9", "channelId" to "police", "navigate" to "/alarms/8"))
     deliver(first, service).shown.values.single().run {
         check(title == "Police" && body == "House 9" && channel == "police")
-        opens("/alarms/9")
+        opens("/alarms/8")
     }
     check(deliver(first, service).shown.size == 1) { "a repeated message shows twice" }
     check(deliver(RemoteMessage("m3", first.data), service).shown.size == 2) { "a second message replaced the first" }

@@ -152,6 +152,9 @@ fn each_suggested_attribute_checks_on_a_host() {
             ("link", "rel" | "target") => " \"Link\" href=\"https://example.org\"",
             ("button" | "link", "longpress") => " \"Hold\" gesture=\"long-press(duration=0.4)\"",
             ("button" | "link" | "text" | "p" | "strong" | "em", _) => " \"Text\"",
+            ("iframe", name) if name.starts_with("scroll-padding") => {
+                " \"data:text/html,Text\" sandbox=\"\""
+            }
             ("iframe", _) => " \"https://example.org\" sandbox=\"\"",
             ("list", "height") => " listStyle=\"none\"",
             ("list", _) => " listStyle=\"none\" height=100",
@@ -217,7 +220,7 @@ fn each_suggested_attribute_checks_on_a_host() {
     .unwrap();
     let request = request(&cwd);
     let mut server = Server::default();
-    let mut check = |tag: &str, names: Vec<&str>| {
+    let mut check = |tag: &str, host: &'static str, names: Vec<&str>| {
         let mut src = String::from(
             r#"component App:
   state n = 0
@@ -239,7 +242,6 @@ fn each_suggested_attribute_checks_on_a_host() {
             });
         }
         server.compiler.set_contract_overlay(&app, src);
-        let host = if tag == "head" { "ios" } else { "web" };
         server
             .findings(&request, &app, &[host])
             .0
@@ -248,7 +250,7 @@ fn each_suggested_attribute_checks_on_a_host() {
             .map(|d| d.message)
             .collect::<BTreeSet<_>>()
     };
-    assert!(!check("button", vec!["onPress"]).is_empty());
+    assert!(!check("button", "web", vec!["onPress"]).is_empty());
     assert_eq!(
         vocab::attributes("datalist", &[]).collect::<Vec<_>>(),
         ["id", "testId"]
@@ -261,9 +263,18 @@ fn each_suggested_attribute_checks_on_a_host() {
             continue;
         }
         count += names.len();
-        let errors = check(tag, names);
-        if !errors.is_empty() {
-            failures.push((tag, errors));
+        // A frame on the web keeps no edge of its page clear; a reader on the Mac does.
+        let (mac, rest): (Vec<_>, Vec<_>) = (names.into_iter())
+            .partition(|name| tag == "iframe" && name.starts_with("scroll-padding"));
+        let host = if tag == "head" { "ios" } else { "web" };
+        for (host, names) in [(host, rest), ("macos", mac)] {
+            if names.is_empty() {
+                continue;
+            }
+            let errors = check(tag, host, names);
+            if !errors.is_empty() {
+                failures.push((tag, errors));
+            }
         }
     }
     assert!(count > 0);

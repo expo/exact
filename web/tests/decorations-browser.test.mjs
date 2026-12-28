@@ -334,6 +334,25 @@ test('italic ranges edit as the plain field does',()=>open(code(SOURCE,{field:'f
   expect(await slanted(field)).toEqual(['// b']);
 }),60000);
 
+test('two fields keep their colour when a highlight loses its field',()=>open(
+  code('// red',{extra:`if !grows:
+        textarea value=plain input=other aria-label="Other" decorations=TextDecorations(value=plain, spans=[TextDecorationSpan(name="comment", start=3, end=6)])`}),async(page,field)=>{
+    const runs=()=>page.evaluate(()=>[...CSS.highlights.values()].flatMap(h=>[...h].map(String)).sort());
+    await field.focus();
+    expect(await runs()).toEqual(['// red','red']);
+    await field.evaluate(n=>{
+      n.setSelectionRange(6,6);
+      // WebKit can return a fresh wrapper for the same Range after collection.
+      for(const h of CSS.highlights.values())for(const r of h)delete r.field;
+    });
+    await page.keyboard.type('!');
+    expect(await page.getByTestId('out').textContent()).toBe('// red!');
+    expect(await runs()).toEqual(['// red!','red']);
+    await page.getByRole('button',{name:'Grow'}).click();
+    await field.press('x');
+    expect(await runs()).toEqual(['// red!x']);
+  }),30000);
+
 test('a field with italic ranges has the size of the plain field',async()=>{
   for(const [field,buttons] of [
     ['rows=size',['More','None']],

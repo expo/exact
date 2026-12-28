@@ -1043,6 +1043,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | TextAlign
                         | TextColor
                         | Appearance
+                        | ControlSize
                         | AlignItems
                         | AlignSelf
                         | Order
