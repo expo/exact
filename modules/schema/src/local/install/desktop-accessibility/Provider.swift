@@ -2,29 +2,37 @@ import AppKit
 import Carbon
 import ExactAppModules
 import ExactModules
+import os
 
 final class DesktopAccessibilityModule: ExactModule {
-  private var keys = [ObjectIdentifier: Shortcut]()
+  private var keys = [Int64: Shortcut]()
 
   func focusedTextContext(
     context: CallContext, args: LocalDesktopAccessibility_FocusedTextContextStreamInput
   ) -> AsyncStream<FocusedTextContext> {
     AsyncStream(bufferingPolicy: .bufferingNewest(1)) { output in
+      let number = args.functionKey
+      // A replacement stream can open before the termination task runs on the main actor.
+      if let old = keys[number], old.retired.withLock({ $0 }) {
+        old.stop()
+        keys[number] = nil
+      }
       let key = Shortcut(output)
-      guard key.register(args.functionKey) else {
+      guard keys[number] == nil, key.register(number) else {
         output.yield(.empty(0, "Choose another function key from F1 to F12."))
         key.stop()
         return
       }
-      keys[ObjectIdentifier(key)] = key
-      output.onTermination = { [weak self, weak key] _ in
+      keys[number] = key
+      output.onTermination = { [weak self, weak key, retired = key.retired] _ in
+        retired.withLock { $0 = true }
         Task { @MainActor in
-          guard let key else { return }
+          guard let key, self?.keys[number] === key else { return }
           key.stop()
-          self?.keys[ObjectIdentifier(key)] = nil
+          self?.keys[number] = nil
         }
       }
-      output.yield(.empty(0, "Press Control-Shift-F\(args.functionKey) in the editor."))
+      output.yield(.empty(0, "Press Control-Shift-F\(number) in the editor."))
     }
   }
 
@@ -48,6 +56,7 @@ private final class Shortcut {
     signature: .random(in: 1...UInt32.max), id: .random(in: 1...UInt32.max))
   let output: AsyncStream<FocusedTextContext>.Continuation
   let reader = CaretReader()
+  let retired = OSAllocatedUnfairLock(initialState: false)
   var handler: EventHandlerRef?
   var key: EventHotKeyRef?
   var down = false
@@ -104,7 +113,7 @@ private final class Shortcut {
   }
 
   func edge(_ pressed: Bool) {
-    guard pressed != down else { return }
+    guard pressed != down, !retired.withLock({ $0 }) else { return }
     down = pressed
     guard pressed else { return }
     presses += 1
@@ -156,9 +165,10 @@ private actor CaretReader {
       var units = [UniChar](repeating: 0, count: length)
       CFStringGetCharacters(text, CFRange(location: 0, length: length), &units)
       let skip = range.location > 0 && CFStringIsSurrogateLowCharacter(units[0]) ? 1 : 0
-      let suffix = units.dropFirst(skip)
-      prefix = String(decoding: suffix, as: UTF16.self)
-      guard prefix.utf16.elementsEqual(suffix) else { return failure }
+      let trim = CFStringIsSurrogateHighCharacter(units[length - 1]) ? 1 : 0
+      let window = units.dropFirst(skip).dropLast(trim)
+      guard let valid = String(validating: window, as: UTF16.self) else { return failure }
+      prefix = valid
     }
     guard let current = focus(pid), CFEqual(start.field, current.field),
       current.role == start.role, current.editable == start.editable,
@@ -202,7 +212,7 @@ private actor CaretReader {
       role == kAXTextAreaRole || role == kAXTextFieldRole
     else { return nil }
     switch AXUIElementCopyAttributeValue(field, kAXSubroleAttribute as CFString, &subrole) {
-    case .noValue: break
+    case .noValue, .attributeUnsupported: break
     case .success where subrole as? String == kAXSearchFieldSubrole: break
     default: return nil
     }

@@ -220,7 +220,10 @@ app. Exercise the prompt and denial paths on a device with the hardware
 you plan to use.
 
 For dictation on a Mac, run `exact module install desktop-accessibility` and
-add both grants from the table. Allow the built app in System Settings under
+add `device.global-shortcuts` and `device.desktop-accessibility` to
+`grants` in `app.json`. The built-in device grant table omits
+`device.desktop-accessibility` because this grant belongs to the
+installed module. Allow the built app in System Settings under
 Privacy & Security → Accessibility. Enable the shortcut, focus a text field
 in another app and press Control-Shift-F8. Choose a different function key
 from 1 through 12 if another app uses that shortcut.
@@ -254,7 +257,7 @@ Compare `control` only across consecutive reads in this subscription.
 It grants no access. `editable` reports whether the field allows replacing
 the selection. Both `selectionLength` and the limit of 32 on `prefix` count
 UTF-16 code units. The prefix ends where the selection starts and drops
-a split surrogate at its left edge. Secure or unverifiable fields give no
+a split surrogate at either edge. Secure or unverifiable fields give no
 context. Avoid logging or saving the prefix.
 
 ### Schedule short sounds
