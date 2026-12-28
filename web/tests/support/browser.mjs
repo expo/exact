@@ -16,18 +16,25 @@ export async function turnBrowser(options, receive) {
     return browser;
   }
   let current = await connect();
+  function detach() {
+    if (!receive) return;
+    const listeners = current.cdp.listeners;
+    const index = listeners.indexOf(receive);
+    if (index >= 0) listeners.splice(index, 1);
+  }
   return {
     get cdp() { return current.cdp; },
     get browserContextId() { return current.browserContextId; },
     async page() {
       if (current.cdp.closed) {
         console.error(current.cdp.closed, ...current.lines.slice(-3));
+        detach();
         current = await connect();
       }
       return current.page();
     },
     close() {
-      if (receive) current.cdp.listeners.splice(current.cdp.listeners.indexOf(receive), 1);
+      detach();
       return current.close();
     },
   };

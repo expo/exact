@@ -1011,7 +1011,7 @@ describe('cold shell', () => {
             await wait('outside document', 'document.title === "Outside page" && startup.shown.length === 1');
             expect(received).toHaveLength(0);
             await page.evaluate('history.back()');
-            await wait('return pageshow', `location.origin === ${JSON.stringify(address.origin)} && startup.shown.length > 0`);
+            await wait('return pageshow', `location.origin === ${JSON.stringify(address.origin)} && (startup.identity !== ${JSON.stringify(identity)} || startup.shown.includes(true))`);
             expect(await page.evaluate('startup.shown'), 'persisted pageshow').toEqual([false, true]);
             expect(await page.evaluate('startup.identity')).toBe(identity);
             expect(await page.evaluate('startup.exited')).toBe(true);
@@ -1149,7 +1149,7 @@ describe('cold shell', () => {
           await wait('outside document', 'document.title === "Outside page"');
           expect(received).toHaveLength(0);
           await page.evaluate('history.back()');
-          await wait('returned shell', `!!${read('mark')}?.onclick && startup.shown.length > 0`);
+          await wait('returned shell', `!!${read('mark')}?.onclick && (startup.identity !== ${JSON.stringify(identity)} || startup.shown.includes(true))`);
           expect(await page.evaluate('startup.identity'), 'original document identity').toBe(identity);
           expect(await page.evaluate('startup.shown'), 'persisted pageshow').toEqual([false, true]);
           expect(await page.evaluate('startup.exited')).toBe(true);

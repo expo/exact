@@ -43,7 +43,7 @@ function seek([id,item,block,inline,behavior,,offset],key){
     state.glide=null;
     if(state.resize&&(behavior&&behavior!=='auto'?behavior:getComputedStyle(port).scrollBehavior)==='smooth'){
       const {key}=state.next[i];
-      let at=i,to,way,last,still=0,origin=port.scrollTop;
+      let at=i,to,way,last=port.scrollTop,still=0,retry=true,retried=false;
       const edges=()=>[offsetAt(at),offsetAt(at+1)-port.clientHeight];
       const aim=()=>{
         const [start,end]=edges();
@@ -63,10 +63,10 @@ function seek([id,item,block,inline,behavior,,offset],key){
           still=y===last?still+1:0;
           // The compositor can start late. A shrinking rail can also stop it at
           // the new limit. Retry once at either position, never after reader input.
-          if(y!==origin)origin=last>y&&y===port.scrollHeight-port.clientHeight?y:null;
+          if(y!==last)retry=last>y&&y>=port.scrollHeight-port.clientHeight-1;
           last=y;
-          if(at>=0&&still>9&&origin!==null&&left>=1){
-            origin=null;
+          if(at>=0&&still>9&&retry&&!retried&&left>=1){
+            retried=true;
             still=0;
             go();
           }
