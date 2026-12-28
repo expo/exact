@@ -280,6 +280,26 @@ extension ExactMacAppDelegate {
     until("the corner at rest") { clocks("corner").isEmpty }
     MacTransitions.reset(view("drawer"))
     if !clocks("drawer").isEmpty { wrong.append("the drawer keeps \(clocks("drawer"))") }
+    // At half time the departing red box spans x = 40...100. Its parent ends at 80.
+    let parents = ["pair", "alone"].map { view($0).layer! }
+    _ = view("drop").accessibilityPerformPress()
+    until("both departing boxes") {
+      parents.allSatisfy { $0.sublayers?.contains { $0.name == "exact.exit" } == true }
+    }
+    CATransaction.flush()
+    at(root.timeOffset + 0.5)
+    for parent in parents {
+      let context = macBitmapContext(120, 40)!
+      context.clear(CGRect(x: 0, y: 0, width: 120, height: 40))
+      parent.presentation()!.render(in: context)
+      let bytes = context.data!.assumingMemoryBound(to: UInt8.self)
+      func painted(_ x: Int, _ y: Int) -> Bool {
+        bytes[context.bytesPerRow * y + x * 4 + 3] > 127
+      }
+      if !painted(60, 20) || painted(30, 20) || painted(90, 20) || painted(78, 1) {
+        wrong.append("a departing child missed the rounded clip on \(parent)")
+      }
+    }
     if !wrong.isEmpty { fatalError(wrong.joined(separator: "\n")) }
     window.orderOut(nil)
   }

@@ -1,4 +1,11 @@
+keyframes leave:
+  from translate="0px 0px"
+  to translate="80px 0px"
+
 component App:
+  state shown = true
+  action drop:
+    shown = false
   state flipped = false
   state opened = false
   state calm = false
@@ -16,6 +23,15 @@ component App:
     calm = true
   view:
     column padding=40 gap=10:
+      row height=40 gap=20:
+        button "Drop" press=drop testId="drop"
+        box testId="alone" width=80 height=40 overflow="hidden" border-radius=12:
+          if shown:
+            box width=60 height=40 background-color="#ff0000" -exact-exit-animation="leave 1s linear both"
+        box testId="pair" width=80 height=40 overflow="hidden" border-radius=12:
+          if shown:
+            box width=60 height=40 background-color="#ff0000" -exact-exit-animation="leave 1s linear both"
+          box position="absolute" width=10 height=10
       button "Flip" press=go testId="go"
       button "Open" press=open testId="open"
       button "Still" press=still testId="still"
