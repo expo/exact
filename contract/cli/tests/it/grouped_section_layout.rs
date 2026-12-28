@@ -62,6 +62,24 @@ fn a_sections_layout_is_the_platforms() {
 }
 
 #[test]
+fn a_section_checks_logical_edges_before_filling_an_optional_margin() {
+    for attrs in [
+        "class=Tight margin-top=(on ? 4 : none)",
+        "margin-top=(on ? 4 : none) margin-block=8",
+    ] {
+        let src = app(
+            "style Tight\n  margin-block=8\n",
+            &format!("list listStyle=\"inset-grouped compact\" flex=1\n  section {attrs}\n    row\n      text \"Mon\""),
+        );
+        let error = contract::compile(&src)
+            .err()
+            .expect("conflicting top margins");
+        assert_eq!(error.id, "lower-attr-value");
+        assert!(error.message.contains("margin-block") && error.message.contains("margin-top"));
+    }
+}
+
+#[test]
 fn automatic_card_inset_keeps_the_encoded_sheet() {
     let source = r#"component App:
   view:

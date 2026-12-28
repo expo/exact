@@ -297,6 +297,10 @@ impl Lowerer<'_> {
         if tag == "section" && sheet_len > 0 {
             let rows = expanded.as_mut().expect("section sheet");
             let (sheet, authored) = rows.split_at_mut(sheet_len);
+            // A fallback to a sheet metric clears the written bit on an optional margin.
+            if let Some(error) = crate::lint::inset_conflict(authored) {
+                return Err(error);
+            }
             grouped::section_margin(sheet, authored);
         }
         let expanded = expanded.as_deref().unwrap_or(attrs.as_slice());

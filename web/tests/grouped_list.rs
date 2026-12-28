@@ -201,9 +201,16 @@ fn grouped_list_publishes_generated_shapes() {
             for cardless in [false, true] {
                 let case = format!("{style}-{cardless}-{development}");
                 let out = temp.path().join(&case);
-                let result = publish(&app, &out, &source(style, cardless), development);
+                let grouped =
+                    source(style, cardless).replacen("text \"Header\"", "strong \"Header\"", 1);
+                let result = publish(&app, &out, &grouped, development);
                 if result.exit_code == 0 && out.join("index.html").is_file() {
                     let html = std::fs::read_to_string(out.join("index.html")).unwrap();
+                    assert_eq!(
+                        html.contains("section>header>strong"),
+                        style != "plain",
+                        "{case}"
+                    );
                     let sections = matrix_shape();
                     let rows = sections.iter().map(|s| s[3]).sum::<usize>();
                     assert_eq!(html.matches(" role=\"listitem\"").count(), rows, "{case}");

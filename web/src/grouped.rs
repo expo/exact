@@ -754,6 +754,7 @@ fn stylesheet(plan: &Plan, leaves_copies: bool) -> String {
     );
     if included(plan).any(|(i, node)| {
         direct(plan, i, PropId::SemanticTag) == Some("strong")
+            && crate::mode::style(plan, &node, StyleId::FontWeight).is_none()
             && crate::mode::parent(plan, &node)
                 .is_some_and(|p| direct(plan, p.0 as usize, PropId::SemanticTag) == Some("header"))
     }) {
