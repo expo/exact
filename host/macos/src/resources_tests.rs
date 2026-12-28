@@ -79,6 +79,7 @@ fn refuses_ambiguous_paths_generated_names_and_overlapping_destinations() {
         "Resources/delivery-assets.json",
         "Resources/app.ibc",
         "Resources/ExactDragReads.json",
+        "Resources/ExactShareReads.json",
         "Resources/en.lproj/plan.bin",
         "Resources/trailing.",
         "Resources/ leading",

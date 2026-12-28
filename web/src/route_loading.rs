@@ -50,12 +50,9 @@ pub(crate) fn blocked(plan: &Plan, split: bool, app: &[(bool, &'static str)]) ->
         (crate::routes::split::selected(plan), PANES),
     ]));
     data.extend(crate::drawing::Drawings::data_blockers(plan));
-    let fewest = if data.len() < links.len() {
-        data
-    } else {
-        links
-    };
-    shared.extend(fewest);
+    // An app with guards keeps them, so only the data split's rules can go.
+    let data_only = regions::guards_need_data_split(plan) || data.len() < links.len();
+    shared.extend(if data_only { data } else { links });
     shared
 }
 

@@ -2,7 +2,7 @@
 
 #[test]
 fn only_a_fixed_build_without_a_latest_value_stream_omits_the_sharing_of_its_calls() {
-    let script = include_str!("../../build.sh");
+    let script = super::BUILD;
     let from = script.find(
         "if [ \"$has_native_views$has_local_calls$has_event_streams\" != 000 ]; then\n    cargo_",
     );
@@ -41,7 +41,7 @@ fn only_a_fixed_build_without_a_latest_value_stream_omits_the_sharing_of_its_cal
 /// Requests of `app.ts` use the queue of module calls, and the bridge only when a module does.
 #[test]
 fn an_app_that_sends_requests_has_no_bridge_for_module_calls() {
-    let script = include_str!("../../build.sh");
+    let script = super::BUILD;
     let block = &script[script
         .find("if [ \"$has_local_calls$has_app_http\" != 00 ]")
         .unwrap()..];

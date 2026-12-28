@@ -3934,6 +3934,16 @@ and exported view `item-entry`.
   return it from `widget`, update it in `update(&mut self, props: Props)` and
   call `events.emit_entered(value)` from its signal handler.
 
+For a folder hierarchy on iOS or macOS, copy [the outline module](../apps/apple-list/outline/modules/outline/)
+into your app’s `modules/` directory. Add `"local/outline"` to `packages` in
+`app.json`. The [example](../apps/apple-list/outline/app.contract) imports
+`Folder` and `folder-outline`. Give each folder a unique, nonempty ID. Use
+`parent=""` for roots and a parent ID for each child. Keep up to 32 folders
+and 32 expanded IDs. Toggle only the ID the view sends so reopening a folder
+restores its expanded descendants. On a Mac, Left collapses the selected
+folder and Right expands it. On other hosts, supply a provider or
+use a keyed loop for each known level.
+
 On Android, each prop arrives as a `String`. A number is its digits, such as
 `3` or `0.5`, a boolean is `true` or `false`, and a record or a list is JSON
 text. A prop that is `none` is missing from the map. Convert each one to its
@@ -5909,9 +5919,9 @@ provider that requires both `speech.recognize` and `media.microphone` can
 replace the call's audio session. Exact refuses to link them alongside the
 transport. This includes the installed `local/speech` provider.
 
-This grant adds no launch code. A stopped app still needs
-[PushKit registration at launch](https://developer.apple.com/documentation/pushkit/pkpushregistry)
-and a host that reports the call to CallKit. Exact 3 refuses `device.calls-push`.
+To ring a stopped app, add [`@exact/calls`](packages/calls/README.md).
+It uses `app.launch` and `device.calls-push` to register with PushKit before
+the first window opens. Keep `device.calls` on the transport.
 
 ### Continue audio playback on iOS
 

@@ -268,6 +268,21 @@ impl Item {
         m.ratio(s, 0, m.clamp(1, m.size[1]?))
     }
 
+    /// Whether an item of the row `c` is a wrapping column that breaks its lines at a height by its
+    /// ratio. It keeps them where it is already as high as the row stretches it, unless the row has
+    /// that height by itself, or a definite height and the item no width in pixels, as in browsers.
+    pub fn keeps_ratio_lines(&self, s: &BoxStyle, c: &Container, tree: &dyn LayoutTree) -> bool {
+        c.main == 0
+            && self.stretch
+            && wraps_as_column(s)
+            && self.metrics.has_ratio()
+            && self.metrics.size[1].is_none()
+            && c.metrics.size[1].is_none()
+            && (!c.definite[1] || s.size[0].is_nonneg_finite_px())
+            && !(tree.children(self.node).iter())
+                .any(|&child| tree.deps(child).reads_basis(1, false))
+    }
+
     /// The height and ratio of a row's item give it one width, which its content can raise to
     /// its narrowest (CSS Sizing 4 §5.1).
     pub fn ratio_sizes(&self, s: &BoxStyle, sizes: MinMaxSizes) -> MinMaxSizes {

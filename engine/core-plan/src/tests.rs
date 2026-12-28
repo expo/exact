@@ -862,6 +862,9 @@ component App:
             }
             assert!(matches!(lookup("style.resize"), Some(Lower::Metadata)));
         }
+        if apple || host == AdmissionHost::Portable {
+            assert!(expected.insert("table.restoration_state".into()));
+        }
         assert!(expected.insert("table.dials".into()));
         if host == AdmissionHost::AndroidCanvas {
             assert!(expected.insert("table.surface_colors".into()));

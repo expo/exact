@@ -58,7 +58,50 @@ func reportArrangedOwners(_ host: SessionView, in tabs: UITabBarController? = ni
 @MainActor private func needsFullscreenBackdrop(_: some UIView, _: UInt32) -> Bool { true }
 
 /// Where it is clear, leaves to the pane behind it the touches that nothing in it takes.
+@available(iOS 27.1, *)
 private final class PrimaryPaneView: UIView {
+  private var observation: NSKeyValueObservation?
+  private var orient: ((UIInterfaceOrientation) -> Void)?
+
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    watchOrientation()
+  }
+
+  private func watchOrientation() {
+    observation = nil
+    guard let orient else { return }
+    observation = window?.windowScene?.observe(\.effectiveGeometry, options: [.initial]) {
+      scene, _ in
+      MainActor.assumeIsolated { orient(scene.effectiveGeometry.interfaceOrientation) }
+    }
+  }
+
+  // The scene can rotate without a new dataset or a change to the pane bounds.
+  func followEdges(
+    _ edges: (portrait: NSDirectionalRectEdge, landscape: NSDirectionalRectEdge)?,
+    on controller: UIArrangementViewController, animated: Bool
+  ) {
+    orient = nil
+    if let edges {
+      var applied: NSDirectionalRectEdge?
+      orient = { [weak controller] orientation in
+        let edge = orientation.isLandscape ? edges.landscape : edges.portrait
+        guard applied != edge else { return }
+        let animate = applied == nil && animated
+        applied = edge
+        var overlay = UIOverlayArrangement()
+        var properties = overlay.defaultViewProperties
+        properties.edge = edge
+        overlay.setViewProperties(properties, for: .primary)
+        controller?.updateArrangement(overlay, animated: animate)
+      }
+      orient?(
+        controller.view.window?.windowScene?.effectiveGeometry.interfaceOrientation ?? .unknown)
+    }
+    watchOrientation()
+  }
+
   override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
     let hit = super.hitTest(point, with: event)
     return hit === self && !isOpaque ? nil : hit
@@ -82,6 +125,46 @@ private final class SecondaryPaneView: UIView {
   override func safeAreaInsetsDidChange() {
     super.safeAreaInsetsDidChange()
     if contentHeight != nil { invalidateIntrinsicContentSize() }
+  }
+}
+
+@available(iOS 27.1, *)
+extension ArrangementSettings {
+  var overlayEdges: (portrait: NSDirectionalRectEdge, landscape: NSDirectionalRectEdge)? {
+    guard let layout, layout.hasPrefix("overlay ") else { return nil }
+    func edge(_ word: Substring) -> NSDirectionalRectEdge? {
+      switch word {
+      case "top": .top
+      case "bottom": .bottom
+      case "leading": .leading
+      case "trailing": .trailing
+      default: nil
+      }
+    }
+    let words = layout.split(whereSeparator: \.isWhitespace)
+    guard words.count == 3, let portrait = edge(words[1]), let landscape = edge(words[2])
+    else { return nil }
+    return (portrait, landscape)
+  }
+
+  // The engine admits two ordered triples. Keep the axis choice with UIKit.
+  var secondaryRanges:
+    (width: UISplitArrangement.DimensionRange, height: UISplitArrangement.DimensionRange)?
+  {
+    guard let layout, layout.hasPrefix("automatic ") else { return nil }
+    func range(_ text: Substring) -> UISplitArrangement.DimensionRange? {
+      let values = text.split(whereSeparator: \.isWhitespace).compactMap { Double($0.dropLast()) }
+      guard values.count == 3 else { return nil }
+      var range = UISplitArrangement.DimensionRange()
+      range.minimum = .fractional(values[0] / 100)
+      range.preferred = .fractional(values[1] / 100)
+      range.maximum = .fractional(values[2] / 100)
+      return range
+    }
+    let parts = layout.dropFirst("automatic ".count).split(separator: "/")
+    guard parts.count == 2, let width = range(parts[0]), let height = range(parts[1])
+    else { return nil }
+    return (width, height)
   }
 }
 
@@ -280,26 +363,33 @@ private final class Arrangements {
       if settings.resolvedLayout != pair.bar.settings?.resolvedLayout {
         let animated =
           !initial && controller.view.window != nil && !UIAccessibility.isReduceMotionEnabled
+        let edges = settings.overlayEdges
+        (front as? PrimaryPaneView)?.followEdges(edges, on: controller, animated: animated)
         switch settings.resolvedLayout {
+        case _ where edges != nil: break
         case "horizontal":
           controller.updateArrangement(.split.axes(.horizontal), animated: animated)
-        case "vertical", "vertical-fit", "split fit":
-          var split = UISplitArrangement()
-          if settings.layout != "split fit" { split = split.axes(.vertical) }
-          if fitted {
-            var properties = split.defaultViewProperties
-            properties.height.minimum = .absolute(44)
-            properties.height.preferred = .intrinsic
-            properties.height.maximum = .fractional(1)
-            split.setViewProperties(properties, for: .secondary)
-          }
-          controller.updateArrangement(split, animated: animated)
+        case "vertical": controller.updateArrangement(.split.axes(.vertical), animated: animated)
         case "overlay": controller.updateArrangement(.overlay, animated: animated)
         case "overlay horizontal":
           controller.updateArrangement(.overlay.axes(.horizontal), animated: animated)
         case "overlay vertical":
           controller.updateArrangement(.overlay.axes(.vertical), animated: animated)
-        default: controller.updateArrangement(.split, animated: animated)
+        default:
+          var split = UISplitArrangement()
+          if settings.layout == "vertical-fit" { split = split.axes(.vertical) }
+          var properties = split.defaultViewProperties
+          if fitted {
+            properties.height.minimum = .absolute(44)
+            properties.height.preferred = .intrinsic
+            properties.height.maximum = .fractional(1)
+            split.setViewProperties(properties, for: .secondary)
+          } else if let ranges = settings.secondaryRanges {
+            properties.width = ranges.width
+            properties.height = ranges.height
+            split.setViewProperties(properties, for: .secondary)
+          }
+          controller.updateArrangement(split, animated: animated)
         }
       }
       if initial {

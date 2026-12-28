@@ -1,12 +1,15 @@
 //! The functions of `exact.android.UniformNative`, which the host calls on one thread.
-use crate::view::{Moved, View, log};
+use crate::{
+    bitmap::Bitmap,
+    view::{Moved, View, log},
+};
 use exact_gpu_device::Size;
 use exact_scene::{Array, Fill, Header, Revision};
 use exact_uniform::Scheme;
-use jni::objects::{JByteArray, JByteBuffer, JClass, JFloatArray, JIntArray, JString};
-use jni::sys::{jboolean, jfloat, jint, jintArray, jlong, jstring};
+use jni::objects::{JByteArray, JByteBuffer, JClass, JFloatArray, JIntArray, JObject, JString};
+use jni::sys::{JNIEnv as RawEnv, jboolean, jfloat, jint, jintArray, jlong, jobject, jstring};
 use jni::{Env, EnvUnowned, errors::LogErrorAndDefault};
-use std::{cell::UnsafeCell, ffi::c_void, mem, slice, sync::Mutex};
+use std::{cell::UnsafeCell, ffi::c_void, mem, ptr, slice, sync::Mutex};
 
 /// A revision, and the engine's faces of Android's fonts when there are others than before.
 struct Given(Revision, Option<Vec<String>>);
@@ -151,6 +154,56 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_end(
     unsafe { held(view) }.end(top as u32);
 }
 
+/// The name of a font that is in the app and that the revisions given so far use, or null when the
+/// renderer has them all. The host answers with [`Java_exact_android_UniformNative_font`].
+///
+/// # Safety
+/// The view is open.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_exact_android_UniformNative_face(
+    mut env: EnvUnowned,
+    _: JClass,
+    open: jlong,
+) -> jstring {
+    let given = unsafe { &*(open as *const Open) }.given.lock().unwrap();
+    let faces = given.iter().filter_map(|given| given.1.as_ref()).flatten();
+    let face = unsafe { held(open) }.face(faces).cloned();
+    drop(given);
+    env.with_env(|env| -> jni::errors::Result<_> {
+        face.map_or(Ok(ptr::null_mut()), |face| {
+            Ok(env.new_string(face)?.into_raw())
+        })
+    })
+    .resolve::<LogErrorAndDefault>()
+}
+
+/// Gives a font of the app by that name: its file, or null if the app has none, the number of the
+/// font in the file, and its axes as the end of a name has them.
+///
+/// # Safety
+/// The view is open, and the buffer is direct.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_exact_android_UniformNative_font(
+    mut env: EnvUnowned,
+    _: JClass,
+    view: jlong,
+    face: JString,
+    file: JByteBuffer,
+    index: jint,
+    axes: JString,
+) {
+    env.with_env(|env| -> jni::errors::Result<_> {
+        let (face, axes) = (face.try_to_string(env)?, axes.try_to_string(env)?);
+        let file = match file.is_null() {
+            true => None,
+            false => Some(unsafe { bytes(env, &file) }?.to_vec()),
+        };
+        unsafe { held(view) }.font(face, file, index as u32, &axes);
+        Ok(())
+    })
+    .resolve::<LogErrorAndDefault>()
+}
+
 /// Asks the host to draw a glyph: gives its number, its size and the name of its face with a space
 /// between them, or null when there is none.
 ///
@@ -171,70 +224,75 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_wanted(
     .resolve::<LogErrorAndDefault>()
 }
 
-/// Gives the pixels of the glyph that [`Java_exact_android_UniformNative_wanted`] gave last, like
-/// those of a picture, and its left, top, right and bottom in CSS pixels from the pen.
+/// Gives a bitmap of the glyph that [`Java_exact_android_UniformNative_wanted`] gave last, like that of
+/// a picture, and its left, top, right and bottom in CSS pixels from the pen.
 ///
 /// # Safety
-/// The view is open, and the buffer is direct.
+/// The view is open.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn Java_exact_android_UniformNative_letter(
     mut env: EnvUnowned,
     _: JClass,
     view: jlong,
-    width: jint,
-    height: jint,
-    pixels: JByteBuffer,
+    bitmap: JObject,
     edges: JFloatArray,
 ) {
     env.with_env(|env| -> jni::errors::Result<_> {
-        let size = [width as u32, height as u32];
         let mut at = [0.; 4];
         edges.get_region(env, 0, &mut at)?;
-        if let Some(pixels) = unsafe { read(env, &pixels, size) }? {
-            unsafe { held(view) }.draw(size, pixels, at);
+        if let Some(bitmap) = Bitmap::of(env, &bitmap)? {
+            unsafe { held(view) }.draw(bitmap, at);
         }
         Ok(())
     })
     .resolve::<LogErrorAndDefault>()
 }
 
-/// Copies the pixels of a picture of `size`. None if the buffer has other than four bytes for each.
-///
 /// # Safety
-/// The buffer is direct, and nothing writes it now.
-unsafe fn read(
-    env: &Env,
-    pixels: &JByteBuffer,
-    size: [u32; 2],
-) -> jni::errors::Result<Option<Vec<u8>>> {
-    let at = env.get_direct_buffer_address(pixels)?;
-    let room = env.get_direct_buffer_capacity(pixels)?;
-    let fits = room > 0 && room == size[0] as usize * size[1] as usize * 4;
+/// The buffer is direct, and nothing writes it while the caller reads it.
+unsafe fn bytes<'a>(env: &Env, buffer: &'a JByteBuffer) -> jni::errors::Result<&'a [u8]> {
+    let at = env.get_direct_buffer_address(buffer)?;
+    let room = env.get_direct_buffer_capacity(buffer)?;
     // SAFETY: The direct buffer has this many bytes.
-    Ok(fits.then(|| unsafe { slice::from_raw_parts(at, room) }.to_vec()))
+    Ok(unsafe { slice::from_raw_parts(at, room) })
 }
 
-/// Gives the pixels of a picture that the scene names by `source`: four bytes for each, its colours
-/// multiplied by its alpha.
+/// Gives a picture that the scene names by `source`: a bitmap that does not change, of four bytes for
+/// each pixel, its colours multiplied by its alpha.
 ///
 /// # Safety
-/// The view is open, and the buffer is direct.
+/// The view is open.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn Java_exact_android_UniformNative_picture(
     mut env: EnvUnowned,
     _: JClass,
     view: jlong,
     source: JString,
-    width: jint,
-    height: jint,
-    pixels: JByteBuffer,
+    bitmap: JObject,
 ) {
     env.with_env(|env| -> jni::errors::Result<_> {
         let source = source.try_to_string(env)?;
-        let size = [width as u32, height as u32];
-        if let Some(pixels) = unsafe { read(env, &pixels, size) }? {
-            unsafe { held(view) }.picture(&source, size, pixels);
+        if let Some(bitmap) = Bitmap::of(env, &bitmap)? {
+            unsafe { held(view) }.picture(&source, bitmap);
         }
+        Ok(())
+    })
+    .resolve::<LogErrorAndDefault>()
+}
+
+/// Forgets a picture that the scene names no more.
+///
+/// # Safety
+/// The view is open.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_exact_android_UniformNative_forget(
+    mut env: EnvUnowned,
+    _: JClass,
+    view: jlong,
+    source: JString,
+) {
+    env.with_env(|env| -> jni::errors::Result<_> {
+        unsafe { held(view) }.forget(&source.try_to_string(env)?);
         Ok(())
     })
     .resolve::<LogErrorAndDefault>()
@@ -344,30 +402,25 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_shown(
     .resolve::<LogErrorAndDefault>()
 }
 
-/// Copies the pixels of a tile's texture into a buffer that holds them, once.
+#[link(name = "android")]
+unsafe extern "C" {
+    fn AHardwareBuffer_toHardwareBuffer(env: *mut RawEnv, buffer: *mut c_void) -> jobject;
+}
+
+/// Gives the `HardwareBuffer` that a tile's texture was drawn into, once, or null.
 ///
 /// # Safety
-/// The view is open, and the buffer is direct.
+/// `view` is open, and the thread is the one that draws.
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn Java_exact_android_UniformNative_pixels(
-    mut env: EnvUnowned,
+pub unsafe extern "system" fn Java_exact_android_UniformNative_tile(
+    env: EnvUnowned,
     _: JClass,
     view: jlong,
     texture: jint,
-    into: JByteBuffer,
-) -> jboolean {
-    let pixels = unsafe { held(view) }.pixels(texture as u32);
-    env.with_env(|env| -> jni::errors::Result<bool> {
-        let (at, room) = (
-            env.get_direct_buffer_address(&into)?,
-            env.get_direct_buffer_capacity(&into)?,
-        );
-        let Some(pixels) = pixels.filter(|pixels| pixels.len() == room) else {
-            return Ok(false);
-        };
-        // SAFETY: The direct buffer has this many bytes, and nothing else uses it now.
-        unsafe { at.copy_from_nonoverlapping(pixels.as_ptr(), room) };
-        Ok(true)
-    })
-    .resolve::<LogErrorAndDefault>()
+) -> jobject {
+    match unsafe { held(view) }.tile(texture as u32) {
+        // SAFETY: The buffer is live, and Java's object holds it from here on.
+        Some(memory) => unsafe { AHardwareBuffer_toHardwareBuffer(env.as_raw(), memory.as_ptr()) },
+        None => ptr::null_mut(),
+    }
 }

@@ -5,6 +5,11 @@ import QuartzCore
   import AppKit
   public typealias ExactNativeView = NSView
 
+  @MainActor public protocol ExactRouteHost: AnyObject {
+    func mountRoute(_ path: String?, in container: NSView, for context: ExactModuleContext) throws
+    func unmountRoutes(for context: ExactModuleContext)
+  }
+
   /// Read the encoded bytes of a displayed app file or data URL on an export gesture.
   /// Returns nil for a replaced file, a bundled asset, a symbol or a remote image.
   @MainActor
@@ -100,6 +105,14 @@ public final class ExactModuleContext {
   weak var services: AnyObject?
   #if os(macOS)
     public weak var displayView: NSView?
+
+    /// Mount one rooted route in an empty provider view. Passing nil releases it.
+    public func setRoute(_ path: String?, in container: ExactNativeView) throws {
+      guard active, let host = displayView as? ExactRouteHost else {
+        throw CocoaError(.featureUnsupported)
+      }
+      try host.mountRoute(path, in: container, for: self)
+    }
   #endif
   private final class DisplayTarget: NSObject {
     weak var owner: ExactModuleContext?
@@ -167,6 +180,9 @@ public final class ExactModuleContext {
 
   public func close() {
     closed = true
+    #if os(macOS)
+      (displayView as? ExactRouteHost)?.unmountRoutes(for: self)
+    #endif
     isLive = nil
     frameCallbacks.removeAll()
     displayLink?.invalidate()
