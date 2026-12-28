@@ -458,10 +458,11 @@ fn build_wrap_payload(
                     "location.search||"
                 } else {
                     // The markup shows the tab that the path alone opens.
-                    let context = r"/[?&](_|%5f)context=/i.test(location.search)||";
                     pick(
-                        boot.split.is_some() && crate::routes::tab_contexts(plan),
-                        context,
+                        boot.split.is_some()
+                            && crate::routes::tab_contexts(plan)
+                            && crate::active::reached(plan).shows_stack(),
+                        r"/(^|&)_(context=|outlet\.)/.test(new URLSearchParams(location.search))||",
                     )
                 };
                 format!("if(!aw&&({checks}({known})))wake();")

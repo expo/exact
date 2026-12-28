@@ -524,10 +524,12 @@ fn a_split_page_compares_its_stack_only_if_it_shows_it() {
         ("top(nav).tab", true),
         ("page.tab", true),
         ("owner(top(nav))", true),
+        ("latest(nav).tab", true),
     ] {
         let source = [
             "routes nav:\n  tab home \"/\"\n  tab away \"/away\"\n  about \"/about\"\n",
             "fn owner(visit: Entry) -> string = visit.tab\n",
+            "fn latest(router: Router) -> Entry = top(router)\n",
             "component App:\n",
             "  derive page = top(nav)\n",
             "  action follow(url: string):\n",
@@ -557,6 +559,41 @@ fn a_split_page_compares_its_stack_only_if_it_shows_it() {
             .map(|file| std::fs::read_to_string(file.unwrap().path()).unwrap())
             .any(|js| js.contains("shownRouter"));
         assert_eq!(compares, shows, "{reads}");
+    }
+}
+
+/// A page that has its router but sleeps starts for a reserved name in its address only if its
+/// markup can differ from the stack that the address opens.
+#[test]
+fn a_sleeping_page_starts_for_a_context_only_if_it_shows_its_stack() {
+    for (reads, shows) in [("top(nav).name", false), ("nav.tab", true)] {
+        let buttons: String = (0..40)
+            .map(|i| format!("        button `Add {i} to ${{n}}` press=add\n"))
+            .collect();
+        let source = [
+            "routes nav:\n  tab home \"/\"\n  tab away \"/away\"\n",
+            "  about \"/about\" ?q: string = \"\"\n",
+            "component App:\n",
+            "  state n = 0\n",
+            "  action add():\n    n = n + 1\n",
+            "  action follow(url: string):\n    nav = go(nav, url)\n",
+            "  view:\n",
+            "    column navigationKey=`${top(nav).id}` navigate=follow:\n",
+            &format!("      text `${{{reads}}}`\n"),
+            "      if top(nav).name == \"home\":\n",
+            "        link \"About\" href=\"/about\"\n",
+            &paragraphs("Home"),
+            "      if top(nav).name == \"about\":\n",
+            &buttons,
+        ]
+        .concat();
+        let manifest = r#"{"name":"Tabs","app":{"id":"test.tabs","name":"Tabs"}}"#;
+        let (dir, built) = build_app(manifest, &source, false);
+        assert_eq!(built.exit_code, 0, "{reads}: {:?}", built.findings);
+        let page = std::fs::read_to_string(dir.path().join("out/about/index.html")).unwrap();
+        let (_, starts) = page.split_once("if(!aw&&(").unwrap();
+        let (starts, _) = starts.split_once("wake();").unwrap();
+        assert_eq!(starts.contains("context"), shows, "{reads}: {starts}");
     }
 }
 

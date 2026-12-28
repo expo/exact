@@ -114,9 +114,10 @@ describe('An address with parameters that the app does not declare opens its pag
   }, 60000);
 });
 
+const tabbed = source => source.replace('home "/"', tabs).replace('Reads ${top(nav).name}', 'Reads ${nav.tab}')
+  .replace('link "Home" href="/"', 'link "Home" href="/"\n      link "Away" href="/away"\n      link "A" href="/a"');
+
 describe('A page opens on the stack that its address or its history entry names', () => {
-  const tabbed = source => source.replace('home "/"', tabs).replace('Reads ${top(nav).name}', 'Reads ${nav.tab}')
-    .replace('link "Home" href="/"', 'link "Home" href="/"\n      link "Away" href="/away"\n      link "A" href="/a"');
   const asks = source => source.replace('component App:', `type Line = { text: string }
 source getLine() -> Line:
   url "https://app.test/line"
@@ -166,7 +167,7 @@ component App:
       const results = await Promise.allSettled(sites.filter(row => !row.nested).map(({title, site}) =>
         visit(site, title, async ({page, open, shows, follow}) => {
           const away = '/a?_context=%2Faway#part';
-          for (const link of ['/a?_context=/away#part', '/a?utm=1&%5Fcontext=%2Faway#part']) {
+          for (const link of ['/a?_context=/away#part', '/a?utm=1&%5F%63ontext=%2Faway#part']) {
             await open(link);
             await shows('open', 'a', 'away', away);
             await page.reload();
@@ -222,20 +223,22 @@ component App:
 
 describe('An address with an invalid reserved value opens no page', () => {
   const values = ['_context=/a', '_context=/nowhere', '_context', '_outlet.side=/', '_gl=1&_outlet.9=/'];
-  // Each release page gets its router with the first link, and the second starts its script then too.
+  // The first two release pages get their router with the first link. The last two start their script
+  // with the first link or press.
   const kinds = [
-    ['a tab', app('a "/a"', 'top(nav).name', prose, tabs)],
-    ['a sleeping page', large.replace(declared, 'a "/a"')],
+    ['a tab', app('a "/a"', 'top(nav).name', prose, tabs), true],
+    ['a sleeping page before its router', large.replace(declared, 'a "/a"'), true],
+    ['a sleeping page that shows its tab', tabbed(large)],
   ];
   let dir;
   const sites = [];
   beforeAll(() => {
     dir = mkdtempSync(join(tmpdir(), 'exact-reserved-query-'));
     const cli = webPublisher(process.env.EXACT_WEB_PUBLISHER);
-    for (const [i, [title, source]] of kinds.entries()) for (const dev of [false, true]) {
+    for (const [i, [title, source, deferred]] of kinds.entries()) for (const dev of [false, true]) {
       const site = publishLiteral(dir, `site-${i}-${dev}`, source, cli, dev);
       expect(site.ok, JSON.stringify(site.findings)).toBe(true);
-      sites.push({title: `${title}, ${dev ? 'development' : 'release'}`, site, dev});
+      sites.push({title: `${title}, ${dev ? 'development' : 'release'}`, site, deferred: deferred && !dev});
     }
   }, 120000);
   afterAll(() => { if (dir) rmSync(dir, {recursive: true, force: true}); });
@@ -265,7 +268,7 @@ describe('An address with an invalid reserved value opens no page', () => {
           expect(page.url().slice(-kept.length), title).toBe(kept);
         }))));
       // A link can leave the page before its router arrives. Back refuses the address then.
-      results.push(...await Promise.allSettled(sites.filter(row => !row.dev).map(({title, site}) => {
+      results.push(...await Promise.allSettled(sites.filter(row => row.deferred).map(({title, site}) => {
         const {promise: followed, resolve: arrive} = Promise.withResolvers();
         const transfer = path => followed.then(() => new Response(Bun.file(join(site.out, path)),
           {headers: {'content-type': 'text/javascript'}}));
