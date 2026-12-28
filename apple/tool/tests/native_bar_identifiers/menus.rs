@@ -424,6 +424,28 @@ pub(super) fn link_menu() -> Probe {
     scene.authored = nil
     UIButton(primaryAction: rich).sendActions(for: .primaryActionTriggered)
     check(host.presses.isEmpty, "a removed label dispatched its old choice")
+    for (source, alt, title) in [
+      ("folder", "Folder", "Archive"), ("folder.badge.gearshape", "Smart folder", "Archive"),
+      ("pencil", "", "Rename"), ("trash", nil, "Delete")
+    ] {
+      scene.checked = source == "folder"
+      (scene.symbol, scene.alternative, scene.label) = (source, alt, title)
+      let row = firstAction()
+      check(row.image != nil && row.state == (scene.checked ? .on : .off), "the checkmark replaced the symbol")
+      let informative = !(alt ?? "").isEmpty
+      check(row.accessibilityLabel == (informative ? "\(alt!) \(title) Day trip" : nil),
+            "the image lost its alternative")
+      #if compiler(>=6.4)
+      if #available(iOS 27, *) {
+        check(row.preferredImageVisibility == (informative ? .visible : .automatic),
+              "wrong menu symbol visibility")
+      }
+      #endif
+      scene.authored = "Destination"
+      check(firstAction().accessibilityLabel == "Destination", "the image overrode the row name")
+      scene.authored = nil
+    }
+    (scene.symbol, scene.label, scene.checked) = ("star", "Lake", false)
     scene.authored = "Trip"
     scene.detail = nil
     let original = pageChoice()
@@ -817,6 +839,7 @@ pub(super) fn link_menu() -> Probe {
             &swift.join("ButtonMenu.swift"),
             &swift.join("MenuSymbol.swift"),
             &repo_root().join("apple/scene/MenuLabels.swift"),
+            &repo_root().join("apple/scene/MenuImage.swift"),
             &swift.join("LinkPreview.swift"),
             &swift.join("LinkMenu.swift"),
             &swift.join("RowPreview.swift"),

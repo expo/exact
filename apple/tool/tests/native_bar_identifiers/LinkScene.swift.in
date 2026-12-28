@@ -20,7 +20,7 @@ final class SceneButton: UIButton {
   }
 }
 enum SceneFlag { static let disabled: UInt32 = 1, authoredInert: UInt32 = 2, nativeContextMenu: UInt32 = 4 }
-enum SceneState { static let displayNone: UInt32 = 1, checked: UInt32 = 2 }
+enum SceneState { static let displayNone: UInt32 = 1, checked: UInt32 = 2, hidden: UInt32 = 4 }
 enum Event { case activate, contextmenu }
 struct ExactSceneButtonFace { var image_placement: UInt32 }
 struct ExactSceneLabel {}
@@ -64,6 +64,7 @@ final class Snapshot {
   var tint: UInt32 = 0
   var detail: String?
   var symbol = "star"
+  var alternative: String?
   /// The row that opens the submenu has a symbol and `detail` too.
   var decorated = false
   var title: String?
@@ -107,6 +108,7 @@ final class Snapshot {
     switch id {
     case 2, 4: return title
     case 3: return "Collections"
+    case 14: return alternative
     case 20: return "Library"
     default: return authored
     }

@@ -331,7 +331,7 @@ func menuElements(
       && (pop != nil
         || valid(snapshot) && snapshot.acceptsTarget(child, generation: row.generation))
     let (title, subtitle, name) = menuItemLabels(snapshot, child)
-    let (symbol, image) = menuSymbol(host, snapshot, child, render: true)
+    let (symbol, image, alt) = menuSymbol(host, snapshot, child, render: true)
     let key = "\(child).\(row.generation).\(symbol ?? "")"
     let current: @MainActor (Snapshot) -> Bool = { [weak host] live in
       guard let host, let owner: ExactSceneDialogPart = live.row(child, .dialogpart),
@@ -365,10 +365,14 @@ func menuElements(
       }
     }
     if !submenu.isEmpty {
-      sections[sections.count - 1].items.append(
-        UIMenu(
-          title: name.isEmpty ? title : name, image: image,
-          identifier: UIMenu.Identifier(OpenMenu.submenu + key), children: submenu))
+      let group = UIMenu(
+        title: name.isEmpty ? title : name, image: image,
+        identifier: UIMenu.Identifier(OpenMenu.submenu + key), children: submenu)
+      if !alt.isEmpty {
+        preferMenuImage(group)
+        if name.isEmpty { group.accessibilityLabel = alt + " " + title }
+      }
+      sections[sections.count - 1].items.append(group)
       continue
     }
     // UIKit shows no row for a submenu without choices, so a disabled one stands for it.
@@ -400,7 +404,13 @@ func menuElements(
       if let pop { return pop(host, deliver) }
       deliver(host)
     }
-    if !name.isEmpty { action.accessibilityLabel = name }
+    if !alt.isEmpty { preferMenuImage(action) }
+    if !name.isEmpty {
+      action.accessibilityLabel = name
+    } else if !alt.isEmpty {
+      action.accessibilityLabel = [alt, title, action.subtitle].compactMap { $0 }.joined(
+        separator: " ")
+    }
     sections[sections.count - 1].items.append(action)
   }
   let nonEmpty = sections.filter { !$0.items.isEmpty }

@@ -975,10 +975,8 @@ fn an_apple_host_names_the_property_it_cannot_transition() {
 }
 
 #[test]
-fn an_ios_menu_points_at_the_image_name_it_does_not_read() {
-    let check = |image: &str, row: &str| {
-        let source = format!(
-            r#"component App:
+fn an_ios_menu_reads_the_image_alternative() {
+    let source = r#"component App:
   state n = 0
   action add:
     n = n + 1
@@ -986,44 +984,27 @@ fn an_ios_menu_points_at_the_image_name_it_does_not_read() {
     column:
       button "Open" popovertarget="more"
       column id="more" popover="auto" role="menu":
-        button popovertarget="more" popovertargetaction="hide" press=add {row}:
-          image "symbol:add" {image}
-          text "Add"
-      button press=add:
-        image "symbol:add" alt="Outside the menu"
-      text `${{n}}`
-"#
-        );
-        let (out, _) = run("exact check ios", &[("app.contract", source.as_bytes())]);
-        assert_eq!(out.exit_code, 0, "{image}: {:?}", out.findings);
-        let named = out
-            .findings
-            .iter()
-            .filter(|f| {
-                f.message
-                    .contains("does not read the `alt` or `aria-label`")
-            })
-            .map(|f| {
-                let range = f.range.as_ref().unwrap();
-                source[range.start..range.end].to_owned()
-            });
-        named.collect::<Vec<_>>()
-    };
-    for decorative in [
-        "",
-        r#"alt="""#,
-        "aria-hidden=true",
-        r#"alt="Plus" aria-hidden=true"#,
-    ] {
-        assert_eq!(check(decorative, ""), [""; 0], "{decorative}");
+        button popovertarget="more" popovertargetaction="hide" press=add:
+          image "symbol:sf/folder" alt="Folder"
+          text "Archive"
+          text "Personal"
+      text `${n}`
+"#;
+    let files: Files = &[("app.contract", source.as_bytes())];
+    for host in ["ios", "macos"] {
+        let (out, _) = run(&format!("exact check {host}"), files);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+        assert!(out.findings.is_empty(), "{host}: {:?}", out.findings);
     }
-    for attribute in ["alt", "aria-label"] {
-        let name = format!("{attribute}=\"Plus\"");
-        assert_eq!(check(&name, ""), [attribute]);
-        assert_eq!(
-            check(&name, r#"aria-label="Add a plus""#),
-            [""; 0],
-            "{name}"
+    for host in ["linux", "windows"] {
+        let (out, _) = run(&format!("exact check {host}"), files);
+        assert!(
+            out.findings
+                .iter()
+                .any(|f| f.message.contains("symbol:sf/folder")
+                    && f.message.contains("portable symbol")),
+            "{host}: {:?}",
+            out.findings
         );
     }
 }

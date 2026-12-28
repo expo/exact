@@ -909,8 +909,16 @@ extension ExactMacAppDelegate {
       let personal = earlier.items[2]
       let work = earlier.items[3]
       precondition(personal.state == .on && earlier.items[4].title == "Rename folder")
-      precondition(personal.accessibilityLabel() == "Archive Personal")
-      precondition(work.accessibilityLabel() == "Archive Work")
+      precondition(personal.accessibilityLabel() == "Folder Archive Personal")
+      precondition(work.accessibilityLabel() == "Smart folder Archive Work")
+      for (index, item) in earlier.items.enumerated() where index >= 2 {
+        precondition(item.image != nil, "missing symbol on \(item.title)")
+        #if compiler(>=6.4)
+          if #available(macOS 27, *) {
+            precondition(item.preferredImageVisibility == (index < 4 ? .visible : .automatic))
+          }
+        #endif
+      }
       if #available(macOS 14.4, *) {
         precondition(personal.title == "Archive" && personal.subtitle == "Personal")
         precondition(work.title == "Archive" && work.subtitle == "Work")

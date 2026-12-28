@@ -5,6 +5,8 @@ struct MacMenuRow {
   let title: String
   var subtitle: String?
   var label: String?
+  var image: NSImage?
+  var informative = false
   let nodeId: UInt32
   let enabled, destructive, checked: Bool
 
@@ -18,6 +20,10 @@ struct MacMenuRow {
       }
     }
     if let label { item.setAccessibilityLabel(label) }
+    if let image {
+      item.image = image
+      if informative { preferMenuImage(item) }
+    }
     item.isEnabled = enabled
     if checked { item.state = .on }
     return item

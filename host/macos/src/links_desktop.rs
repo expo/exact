@@ -1118,7 +1118,18 @@ fn emit_shortcut_and_context_menu_links(selected: &SelectedPlan, swift: &mut Str
     if !selected.character_ranges {
         swift.push_str("@inline(__always) func macCharacterRange(_ view: NSView?, _ location: NSPoint?) -> String { \"\" }\n");
     }
-    swift_sources!(swift; selected.collects_menu_rows() => [include_str!("../../../apple/scene/MenuLabels.swift")]);
+    let images =
+        selected.archive_plan.images && (selected.collects_menu_rows() || selected.status_items);
+    swift_sources!(swift; images => [
+        include_str!("../../../apple/scene/MenuImage.swift"),
+        include_str!("../swift/MenuSymbol.swift")
+    ] else "@inline(__always) func preferMenuImage(_ item: NSMenuItem) {}\n");
+    if selected.collects_menu_rows() {
+        swift.push_str(include_str!("../../../apple/scene/MenuLabels.swift"));
+        if !images {
+            swift.push_str("func macRowSymbol(_ snapshot: Snapshot, _ id: UInt32) -> (NSImage?, String) { (nil, \"\") }\n");
+        }
+    }
     hooks! { swift, selected.collects_menu_rows();
         "macSubmenu(_ snapshot: Snapshot, _ id: UInt32) -> UInt32?" => [r#"{
   guard let inv: ExactSceneInvocation = snapshot.row(id, .invocation),
@@ -1151,11 +1162,13 @@ fn emit_shortcut_and_context_menu_links(selected: &SelectedPlan, swift: &mut Str
     let fallback = name.isEmpty ? snapshot.text(sub) : name
     let (title, subtitle) = menuLabels(snapshot, sub, fallback: fallback, hidden: snapshot.displayNone)
     let label = (snapshot.row(sub, .label) as ExactSceneLabel?) == nil ? "" : name
-    let full = [title, subtitle].compactMap { $0 }.joined(separator: " ")
+    let (image, alt) = macRowSymbol(snapshot, sub)
+    let full = [alt, title, subtitle].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
     let authored: ExactSceneAuthored? = snapshot.row(sub, .authored)
     items.append(MacMenuRow(
       title: title.isEmpty ? "Action" : title, subtitle: subtitle,
-      label: label.isEmpty ? (full.isEmpty ? nil : full) : label, nodeId: sub,
+      label: label.isEmpty ? (full.isEmpty ? nil : full) : label,
+      image: image, informative: !alt.isEmpty, nodeId: sub,
       enabled: (sn.flags & SceneFlag.disabled) == 0 && !snapshot.inert(sub),
       destructive: (part?.style ?? 0) == 2,
       checked: ((authored?.state ?? 0) & macChoiceMask) != 0))
