@@ -54,6 +54,7 @@ read_plan_features() {
         has_hover_look:--has-hover-look \
         has_hrefs:--has-hrefs \
         has_image_blur:--has-image-blur \
+        has_image_fade:--has-image-fade \
         has_image_events:--has-image-events \
         has_image_sizes:--has-image-sizes \
         has_images:--has-images \

@@ -50,6 +50,7 @@ pub(crate) struct Features {
     scroll_snap: bool,
     pull_refresh: bool,
     scroll_zoom: bool,
+    image_fade: bool,
     rounded_clips: bool,
     gradients: bool,
     atoms: bool,
@@ -237,6 +238,7 @@ impl Features {
             scroll_snap: exact_core_plan::native_tables::uses_scroll_snap(plan),
             pull_refresh: link::plan_uses_refresh(plan),
             scroll_zoom: exact_core_plan::max_zoom(plan),
+            image_fade: exact_core_plan::image_fade(plan),
             rounded_clips: link::plan_uses_android_rounded_clips(plan),
             child_order: crate::needs_child_order(plan),
             select: link::plan_uses_select(plan),
@@ -383,6 +385,7 @@ impl Features {
             (self.box_shadows, "paint", "BoxShadow"),
             (self.status_bar, "window", "StatusBar"),
             (self.image_blur, "paint", "ImageBlur"),
+            (self.image_fade, "paint", "ImageFade"),
             (self.hit_slop, "geometry", "HitSlop"),
             (self.keyframes, "keyframes", "Keyframes"),
             (self.exits, "motion", "ExitMotion"),
@@ -692,6 +695,7 @@ pub(crate) fn compile_rust(
         (features.toggles, "--cfg=exact_control_label"),
         (features.pull_refresh, "--cfg=exact_pull_refresh"),
         (features.scroll_zoom, "--cfg=exact_scroll_zoom"),
+        (features.image_fade, "--cfg=exact_image_fade"),
         (features.slider, "--cfg=exact_android_slider"),
         (
             features.slider || features.own_spinbutton,
@@ -871,7 +875,7 @@ fn images(app: &Path, plan: &Plan, dest: Option<&Path>) -> Result<()> {
     for binding in plan
         .bindings
         .iter()
-        .filter(|b| b.is_prop(PropId::ImageSource))
+        .filter(|b| b.is_prop(PropId::ImageSource) || b.is_prop(PropId::ImagePlaceholder))
     {
         if let Some(src) = binding.direct_text(plan) {
             if let Some(path) = src.trim_start_matches("./").strip_prefix("assets/") {

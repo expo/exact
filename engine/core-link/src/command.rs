@@ -75,6 +75,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-hrefs", link::plan_uses_hrefs),
     ("--has-image-blur", link::plan_uses_foreground_blur),
     ("--has-image-events", link::plan_uses_image_events),
+    ("--has-image-fade", features::image_fade),
     ("--has-image-sizes", native_tables::uses_image_sizes),
     ("--has-images", link::plan_uses_images),
     ("--has-inline-controls", link::plan_uses_inline_controls),
