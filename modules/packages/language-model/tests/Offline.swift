@@ -21,6 +21,11 @@ import ExactModules
   func streamResponse(to prompt: String) -> AsyncThrowingStream<Snapshot, Error> {
     precondition(instructions == "Briefly")
     return AsyncThrowingStream { output in
+      if prompt == "empty" {
+        output.yield(.init(content: ""))
+        output.finish()
+        return
+      }
       output.yield(.init(content: "A"))
       switch prompt {
       case "finish":
@@ -83,6 +88,8 @@ final class ForegroundApp: NSApplication {
     precondition(status == .init(availability: .available, reason: nil, leavesDevice: false))
     let done = await last(ask(4, "finish"))
     precondition(done == .init(state: .complete, text: "AB"))
+    let empty = await last(ask(10, "empty"))
+    precondition(empty == .init(state: .failed, text: ""))
     let failed = await last(ask(5, "fail"))
     precondition(failed?.state == .failed)
     var reader = ask(6, "wait").makeAsyncIterator()

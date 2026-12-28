@@ -46,7 +46,7 @@ extension ExactLanguageModelModule {
           output.yield(.init(state: .generating, text: text))
         }
         try Task.checkCancellation()
-        output.yield(.init(state: .complete, text: text))
+        output.yield(.init(state: text.isEmpty ? .failed : .complete, text: text))
       } catch {
         output.yield(.init(state: Task.isCancelled ? .aborted : .failed, text: text))
       }

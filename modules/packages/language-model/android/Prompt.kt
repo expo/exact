@@ -34,7 +34,7 @@ internal suspend fun promptStreaming(
     return try {
         withContext(Executor { main.post(it) }.asCoroutineDispatcher()) {
             val activity = context.androidContext as? Activity
-            if (activity == null || context.stopped || !activity.hasWindowFocus()) {
+            if (activity == null || !context.resumed) {
                 return@withContext answer("aborted")
             }
             val lifetime = ForegroundRequest(coroutineContext.job)

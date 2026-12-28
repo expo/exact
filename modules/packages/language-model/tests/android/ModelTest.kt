@@ -8,6 +8,7 @@ import kotlin.coroutines.*
 
 fun main() {
     val activity = Activity()
+    val calls = LocalCalls(activity)
     fun read(code: Int, name: String, reason: String?) {
         Generation.status = code
         val context = ExactModuleContext(activity)
@@ -18,7 +19,7 @@ fun main() {
         check(Generation.open == 0)
     }
     fun ask(prompt: String, state: String, vararg partial: String, stop: (ExactModuleContext) -> Unit = {}) {
-        val context = ExactModuleContext(activity)
+        val context = ExactModuleContext(activity, session = calls.moduleContext)
         val samples = mutableListOf<LanguageModelResponse>()
         var result: LanguageModelResponse? = null
         val call = suspend { promptStreaming(context, "Briefly", prompt) { samples.add(it) } }
@@ -31,6 +32,9 @@ fun main() {
     read(FeatureStatus.UNAVAILABLE, "unavailable", "device-not-eligible")
     read(FeatureStatus.DOWNLOADABLE, "downloadable", "model-not-ready")
     read(FeatureStatus.DOWNLOADING, "downloading", "model-not-ready")
+    calls.stopCalls(false)
+    ask("before resume", "aborted")
+    calls.resumeCalls()
     ask("blocked", "unavailable")
     read(FeatureStatus.AVAILABLE, "available", null)
     ask("finish", "complete", "First", "First second")
@@ -41,5 +45,9 @@ fun main() {
     Generation.separate = false
     ask("finish", "complete", "First", "First second")
     activity.focused = false
-    ask("hidden", "aborted")
+    ask("finish", "complete", "First", "First second")
+    calls.pauseCalls()
+    activity.focused = true
+    ask("paused", "aborted")
+    calls.closeCalls()
 }
