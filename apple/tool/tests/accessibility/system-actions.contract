@@ -3,9 +3,18 @@ routes nav:
     card "/card" Card
 
 component App:
+  state taps = 0
+  action listen:
+    taps = taps + 1
   view:
     main navigationKey=`${top(nav).id}` width="100%" height="100%":
       outlet
+      button "Present" commandfor="panel" command="show-modal" testId="present"
+      dialog id="panel" aria-label="Voice" height=300:
+        button "Show" popovertarget="notice" testId="show"
+        column id="notice" popover="manual" position="absolute" top=140 left=0 right=0 background-color="Canvas" padding=16:
+          button "Listen" press=listen -exact-accessibility-action="magic-tap" testId="listen"
+          text `Heard ${taps}`
 
 component Home(visitId: string):
   action open:
@@ -30,12 +39,13 @@ component Card(visitId: string):
     column padding=32 gap=12:
       header:
         h1 "Card"
+        if selecting:
+          button "Cancel" press=cancelSelection -exact-accessibility-action="escape" testId="cancel"
       text "Definition" testId="definition"
-      button (playing ? "Stop" : "Play") press=togglePlayback -exact-accessibility-action="magic-tap" aria-keyshortcuts="Space" appearance="none" testId="play"
-      button "Other" press=togglePlayback disabled=(!competing) testId="other" -exact-accessibility-action="magic-tap"
+      scroll height=60:
+        button (playing ? "Stop" : "Play") press=togglePlayback -exact-accessibility-action="magic-tap" aria-keyshortcuts="Space" appearance="none" testId="play" height=50
+        box height=160
       button "Compete" press=compete testId="compete"
-      if selecting:
-        button "Cancel" press=cancelSelection -exact-accessibility-action="escape" testId="cancel"
       button "Edit" commandfor="sheet" command="show-modal" testId="sheet"
       dialog id="sheet" aria-label="Edit item" height=240:
         button "Done" commandfor="sheet" command="close" testId="done"
@@ -44,3 +54,5 @@ component Card(visitId: string):
       dialog id="confirm" role="alertdialog" aria-label="Remove item?":
         button "Cancel" commandfor="confirm" command="close"
         button "Remove" commandfor="confirm" command="close" press=cancelSelection destructive=true
+      row role="toolbar" toolbarPlacement="bottom":
+        button "Other" press=togglePlayback disabled=(!competing) testId="other" -exact-accessibility-action="magic-tap"

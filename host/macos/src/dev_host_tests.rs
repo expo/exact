@@ -11,6 +11,24 @@ fn select(state: &str, view: &str) -> SelectedPlan {
 }
 
 #[test]
+fn only_an_app_with_escape_links_cancel() {
+    for (button, expected) in [
+        (r#"button "Cancel" press=more"#, false),
+        (
+            r#"button "Cancel" press=more -exact-accessibility-action="escape""#,
+            true,
+        ),
+    ] {
+        let app = select("", button);
+        assert_eq!(app.archive_plan.accessibility_actions, expected);
+        assert_eq!(
+            emit_links(&app).1.contains("accessibilityPerformCancel"),
+            expected
+        );
+    }
+}
+
+#[test]
 fn seeded_shared_development_host_links_no_playback_controls() {
     let shared = dynamic_dev_selection(crate::DEFAULT_MIN_OS);
     assert!(shared.video && !shared.video_controls);
@@ -74,6 +92,7 @@ fn the_shared_host_restores_persisted_state() {
         "exact_geometry_observers",
         "exact_advisory",
         "exact_access_options",
+        "exact_accessibility_actions",
     ] {
         assert_eq!(
             flags.matches(&format!("'{flag}'")).count(),

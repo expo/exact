@@ -108,6 +108,7 @@ impl SwiftHooks {
         let rows = menus && contexts && (reloadable || selection::row_menus(plan));
         sources.swift(rows, "swift/RowPreview");
         swift_sources! { out;
+            self.accessibility_actions && chrome => [include_str!("../../../accessibility/BarActions.swift")];
             rows && !self.appearance => ["extension SessionView { func independentPaint(_ id: UInt32) -> CALayer? { nil } }\n"];
         }
     }

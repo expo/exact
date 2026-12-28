@@ -79,20 +79,12 @@ fn input_labels() {
 #[test]
 #[ignore = "asks the focused control and its AppKit window to cancel selection"]
 fn accessibility_cancel() {
-    let source = r#"component App:
-  state selecting = true
-  state count = 0
-  action cancelSelection:
-    selecting = false
-    count = count + 1
-  view:
-    column:
-      button `Selected ${count}` press=cancelSelection testId="row"
-      button "Disabled" press=cancelSelection disabled=true -exact-accessibility-action="escape"
-      if selecting:
-        button "Cancel" press=cancelSelection -exact-accessibility-action="escape" testId="cancel"
-"#;
-    exercise_list_fixture(false, "Cancel", source, include_str!("CancelWindow.swift"));
+    exercise_list_fixture(
+        false,
+        "Cancel",
+        include_str!("cancel.contract"),
+        include_str!("CancelWindow.swift"),
+    );
 }
 
 #[test]

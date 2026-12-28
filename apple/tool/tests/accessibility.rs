@@ -482,9 +482,10 @@ fn system_actions_follow_the_presentation() -> Result<()> {
     assert_eq!(
         accessibility_steps("system-actions")?,
         serde_json::json!([
-            {"magic": false}, {"magic": true}, {"magic": false}, {"magic": false}, {"magic": false},
-            {"escape": false}, {"magic": true}, {"escape": true}, {"escape": false},
-            {"magic": false}
+            {"magic": false}, {"magic": false}, {"magic": true}, {"magic": false},
+            {"magic": false}, {"magic": false}, {"escape": false}, {"escape": false},
+            {"magic": true}, {"escape": true}, {"escape": false}, {"magic": false},
+            {"magic": true}
         ])
     );
     Ok(())

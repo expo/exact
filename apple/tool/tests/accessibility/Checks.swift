@@ -169,18 +169,24 @@ final class AccessibilityChecks {
     }
     func shows(_ text: String) -> Bool { scene.all.contains { scene.text($0) == text } }
     guard let window = host.window, window.isKeyWindow, let root = window.rootViewController,
-      let control = button(step == 0 || step == 10 ? "open" : "play"),
+      let control = button(step == 0 || step >= 10 ? "open" : "play"),
       let page = sequence(first: control as UIResponder, next: \.next)
         .compactMap({ $0 as? UIViewController }).first,
       let nav = page.navigationController, nav.topViewController === page,
       nav.transitionCoordinator == nil, control.window === window
     else { return poll() }
-    func gesture(_ magic: Bool) {
+    func gesture(_ magic: Bool, from bannerButton: UIView? = nil) {
       var posts = 0
       host.pressSink = { _ in posts += 1 }
       let focus = UIAccessibility.focusedElement(using: .notificationVoiceOver) as AnyObject?
-      let handled =
-        magic ? page.view.accessibilityPerformMagicTap() : page.view.accessibilityPerformEscape()
+      let handled: Bool
+      if let bannerButton {
+        handled = sequence(first: bannerButton as UIResponder, next: \.next)
+          .contains { ($0 as? UIView)?.accessibilityPerformMagicTap() == true }
+      } else {
+        handled =
+          magic ? page.view.accessibilityPerformMagicTap() : page.view.accessibilityPerformEscape()
+      }
       host.pressSink = nil
       if posts != (handled ? 1 : 0) { failures.append("step \(step) posted \(posts) times") }
       if focus !== UIAccessibility.focusedElement(using: .notificationVoiceOver) as AnyObject? {
@@ -188,22 +194,32 @@ final class AccessibilityChecks {
       }
       records.append([magic ? "magic" : "escape": handled])
     }
+    let other = page.toolbarItems?.first { $0.title == "Other" }
+    let cancel = page.navigationItem.rightBarButtonItems?.first { $0.title == "Cancel" }
     func tap(_ id: String) { button(id)?.sendActions(for: .touchUpInside) }
     switch step {
     case 0:
       gesture(true)
       tap("open")
     case 1:
+      guard
+        let scroll = sequence(first: control as UIView, next: \.superview)
+          .compactMap({ $0 as? UIScrollView }).first
+      else { return poll() }
+      let offset = scroll.contentOffset
+      scroll.contentOffset.y += 120
+      gesture(true)
+      scroll.contentOffset = offset
       gesture(true)
     case 2:
       guard shows("Press count 1") else { return poll() }
       tap("compete")
     case 3:
-      guard button("other")?.isEnabled == true else { return poll() }
+      guard other?.isEnabled == true else { return poll() }
       gesture(true)
       tap("compete")
     case 4:
-      guard button("other")?.isEnabled == false else { return poll() }
+      guard other?.isEnabled == false else { return poll() }
       tap("sheet")
     case 5:
       guard let sheet = root.presentedViewController, !sheet.isBeingPresented,
@@ -222,17 +238,34 @@ final class AccessibilityChecks {
       gesture(false)
       if !alert.view.accessibilityPerformEscape() { failures.append("alert refused Escape") }
     case 8:
-      guard root.presentedViewController == nil, button("cancel") != nil else { return poll() }
+      guard root.presentedViewController == nil else { return poll() }
+      if cancel == nil {
+        failures.append("missing Cancel in navigation bar")
+      }
+      host.acknowledgement = CFRunLoopObserverCreateWithHandler(nil, 0, false, 0) { _, _ in }
+      gesture(false)
+      host.acknowledgement = nil
       gesture(true)
       gesture(false)
     case 9:
-      guard shows("Press count 2"), button("cancel") == nil else { return poll() }
+      guard shows("Press count 2"), cancel == nil else { return poll() }
       gesture(false)
       if !nav.view.accessibilityPerformEscape() && !nav.navigationBar.accessibilityPerformEscape() {
         failures.append("navigation refused Escape")
       }
-    default:
+    case 10:
       gesture(true)
+      tap("present")
+    case 11:
+      guard let sheet = root.presentedViewController, !sheet.isBeingPresented,
+        sheet.transitionCoordinator == nil, button("show")?.window === window
+      else { return poll() }
+      tap("show")
+    case 12:
+      guard let listen = button("listen"), listen.window === window else { return poll() }
+      gesture(true, from: listen)
+    default:
+      guard shows("Heard 1") else { return poll() }
       return finish()
     }
     step += 1

@@ -9,33 +9,44 @@ extension SessionView {
     performSystemAction(SceneState.escapeAction, from: self)
   }
 
+  fileprivate func showsActionItem<T>(_ id: T, in container: UIView) -> Bool { false }
+
   func performSystemAction(_ action: UInt32, from source: UIView) -> Bool {
-    guard session != nil, let scene = snapshot, let window = source.window,
-      window.isKeyWindow, var front = window.rootViewController
+    guard session != nil, acknowledgement == nil, !applyingRevision,
+      let scene = snapshot, let window = source.window,
+      let container = window.actionContainer, source.isDescendant(of: container)
     else { return false }
-    while let next = front.presentedViewController {
-      guard !next.isBeingDismissed, !next.isBeingPresented else { return false }
-      front = next
-    }
-    guard let container = front.viewIfLoaded, source.isDescendant(of: container) else {
-      return false
-    }
 
     let covered = coveredSearchRoots(self)
     var match: ExactSceneNode?
     for id in scene.all where accessState(id) & action != 0 {
       guard let node = scene.node(id),
         scene.commandTarget(self, id, generation: node.generation) != nil,
-        !accessPathHidden(id, in: scene, covered: covered),
-        let button = views[id] as? UIControl, button.isEnabled,
-        button.isDescendant(of: container), button.showsSystemAction(in: window)
+        !accessPathHidden(id, in: scene, covered: covered)
       else { continue }
+      if !showsActionItem(id, in: container) {
+        guard let button = views[id] as? UIControl, button.isEnabled,
+          button.isDescendant(of: container) || button.inActionBanner(over: container),
+          button.showsSystemAction(in: window)
+        else { continue }
+      }
       guard match == nil else { return false }
       match = node
     }
     guard let match, snapshot === scene else { return false }
     dispatchPress(match.node, generation: match.generation, snapshot: scene)
     return true
+  }
+}
+
+extension UIWindow {
+  fileprivate var actionContainer: UIView? {
+    guard isKeyWindow, var front = rootViewController else { return nil }
+    while let next = front.presentedViewController {
+      guard !next.isBeingDismissed, !next.isBeingPresented else { return nil }
+      front = next
+    }
+    return front.viewIfLoaded
   }
 }
 

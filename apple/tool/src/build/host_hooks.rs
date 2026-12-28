@@ -48,7 +48,9 @@ impl SwiftHooks {
             self.shortcuts || self.accessibility_actions => [include_str!("../../../keyboard/CommandTarget.swift")];
             self.accessibility_actions => [
                 include_str!("../../../accessibility/SystemActions.swift"),
-                swift(self.scene_content, include_str!("../../../accessibility/PageActions.swift"), "")
+                swift(self.scene_content, include_str!("../../../accessibility/PageActions.swift"), ""),
+                swift(self.alerts, include_str!("../../../accessibility/BannerActions.swift"),
+                    "extension UIControl { fileprivate func inActionBanner(over container: UIView) -> Bool { false } }\n")
             ];
             self.shortcuts => [
                 include_str!("../../../keyboard/Shortcuts.swift"),
