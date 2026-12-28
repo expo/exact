@@ -29,6 +29,7 @@ fn command_capability(name: &str) -> Option<&'static str> {
         "playSound" | "playSounds" | "stopSounds" | "setSounds" => Some("audio"),
         "copyImage" | "copyText" => Some("clipboard"),
         "saveFile"
+        | "showFile"
         | "showOpenFilePicker"
         | "showDirectoryPicker"
         | "showSaveFilePicker"

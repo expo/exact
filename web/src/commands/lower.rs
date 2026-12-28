@@ -96,6 +96,7 @@ pub(crate) fn lower(
             ))
         }
         ("share", args) => return crate::outbound::share(plan, args),
+        ("showFile", [path, title]) => return crate::outbound::show_file(plan, path, title),
         ("copyText", [text]) if plan.facts.modules.copies => {
             if crate::admission::auth::declared(plan) {
                 return Ok(format!(

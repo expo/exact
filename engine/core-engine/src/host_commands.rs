@@ -126,6 +126,10 @@ pub enum HostCommand<Id = u32, Target = u32, Field = Id> {
     /// The `id` of a video to float above other apps, or none to close the floating window.
     #[cfg(any(not(exact_core_product), exact_video_picture))]
     FloatVideo(Option<Id>),
+    /// The path of a file of the app, which the host checks, and the name that its viewer shows,
+    /// empty for the name of the file.
+    #[cfg(exact_show_file)]
+    ShowFile(Box<(String, String)>),
     /// The authored URL. The host checks it, since only the host knows its schemes.
     OpenUrl(String),
     /// The receiver of a URL result, the address and whether to query without opening.
@@ -691,6 +695,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             "fastSeek" => (apple || cfg!(exact_media_seek)) && !authored && n == 2,
             #[cfg(exact_canvas_capture)]
             "captureScreenshot" => !authored && n == 3,
+            #[cfg(exact_show_file)]
+            "showFile" => !authored && n == 2,
             #[cfg(any(not(exact_core_product), exact_video_picture))]
             "requestPictureInPicture" | "exitPictureInPicture" => {
                 (apple || cfg!(exact_video_picture))
@@ -803,6 +809,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     let node = origin
                         .and_then(|id| numbers.held(id).or_else(|| session.reader().number(id)));
                     Share(share(args, node))
+                }
+                #[cfg(exact_show_file)]
+                ("showFile", [path, title]) => {
+                    let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
+                    ShowFile(Box::new((text(path), text(title))))
                 }
                 #[cfg(any(not(exact_core_product), exact_video_picture))]
                 ("exitPictureInPicture", []) => FloatVideo(None),
@@ -1452,6 +1463,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         query,
                     })
                 }
+                #[cfg(exact_show_file)]
+                ShowFile(file) => Some(ShowFile(file)),
                 #[cfg(exact_mac_text_export)]
                 TextExport(token, request) => Some(TextExport(token, request)),
                 SetScheme(s) => Some(SetScheme(s)),

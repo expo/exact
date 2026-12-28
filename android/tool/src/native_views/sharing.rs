@@ -1,10 +1,14 @@
-//! A private provider for the pictures of a share. A text or a URL needs no provider.
+//! Private providers for the pictures of a share and for a file that the app shows. A text or a
+//! URL needs no provider.
 
 use exact_module_schema::android::Component;
 use exact_plan::Plan;
 
 pub(super) const ID: &str = "@exact/share";
 pub(super) const PROVIDER: &str = include_str!("SharedPngs.kt");
+pub(super) const SHOWN_ID: &str = "@exact/show-file";
+pub(super) const SHOWN_PROVIDER: &str = include_str!("ShownFiles.kt");
+pub(super) const LENT_FILES: &str = include_str!("LentFiles.kt");
 
 pub(crate) fn used(plan: &Plan) -> bool {
     exact_core_plan::share_required(plan)
@@ -18,15 +22,25 @@ pub(crate) fn used(plan: &Plan) -> bool {
 
 pub(crate) const CLASS: &str = "exact.modules.exact_share.SharedPngs";
 
+pub(crate) const SHOWN_CLASS: &str = "exact.modules.exact_share.ShownFiles";
+
 pub(super) fn provider() -> Component {
+    component(CLASS, "${applicationId}.exact-share")
+}
+
+pub(super) fn shown_provider() -> Component {
+    component(SHOWN_CLASS, "${applicationId}.exact-show")
+}
+
+fn component(class: &str, authority: &str) -> Component {
     let attributes = [
-        ("authorities", "${applicationId}.exact-share"),
+        ("authorities", authority),
         ("exported", "false"),
         ("grantUriPermissions", "true"),
     ];
     Component {
         element: "provider".into(),
-        name: CLASS.into(),
+        name: class.into(),
         attributes: attributes.map(|(k, v)| (k.into(), v.into())).into(),
         metadata: Default::default(),
         properties: Default::default(),

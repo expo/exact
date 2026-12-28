@@ -200,6 +200,17 @@ A browser opens its share sheet only [shortly after a press](https://developer.m
 
 `canShareFiles` is true where the browser shares a text file. It can still refuse another type or a large file. When it does, nothing opens and the console says why.
 
+### Show a file
+
+`showFile("app:/data/7", title="Report")` asks the same `shareFiles` for one `File`. The `type` of the `File` decides where it goes:
+
+- PDF, plain text, PNG, JPEG, GIF, WebP, AVIF, BMP, audio and video open in a new tab.
+- HTML, SVG, XML and every other type are saved as a download. In a tab they could run scripts as your site.
+
+`title=` names a download. Exact adds the extension of the `File` if the title lacks it. Without a title, the download has the `name` of the `File`.
+
+Call `showFile` directly from a press and have the file ready, as above. If the press has expired when the file arrives, or the browser blocks the tab, the file is saved instead.
+
 ### Offline data on the web
 
 This section covers the app's data. The site itself opens without a connection with [`"host": {"web": {"offline": true}}`](REFERENCE.md#open-without-a-connection) in `app.json`.

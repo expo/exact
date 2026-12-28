@@ -218,7 +218,8 @@ than the beta still needs that reason answered.
   2026-12-23 covers moving a string-keyed row within one grouped section
   on iOS and the web. Other sections stay fixed. It also covers moving the
   selected rows of a virtualized list together on iOS and macOS (D5), and
-  moving a tile of a mounted grid on Android and the web (D4).
+  moving a tile of a mounted grid on Android and the web (D4). The same
+  waiver covers Option-drag to copy a row within a virtualized list on macOS.
 
 - **HTTP from a stateless TypeScript mutation** (LLP 1209.001 D1).
   The owner waiver of 2026-12-23 covers text, headers, binary bodies and
@@ -405,7 +406,9 @@ than the beta still needs that reason answered.
   The owner waiver of 2026-12-23 covers simulator development with
   local Swift providers and executable reuse across compatible Contract
   edits, including providers that import one Swift library, alone or
-  with pinned dependencies (LLP 1199 D3).
+  with pinned dependencies (LLP 1199 D3). The owner also released shared
+  Swift packages under `apple/SDK/` and their macros in Swift providers
+  for iOS and macOS under that waiver.
   Under the same waiver the owner released line bounds and language hints
   in the editable scanner on iOS and macOS, and a separate example of
   choosing a line with the live iOS camera.

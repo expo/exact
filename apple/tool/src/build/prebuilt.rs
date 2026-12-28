@@ -219,6 +219,8 @@ impl Recipe {
             (shared || app.box_edges, "exact_box_edges"),
             (shared || app.scroll_clip, "exact_scroll_clip"),
             (shared || app.inset_clip, "exact_inset_clip"),
+            (shared, "exact_motion_transaction"),
+            (shared, "exact_apple_motion"),
             (shared || app.text_size_limit, "exact_text_size_limit"),
             (true, "exact_scene_admission"),
             (canvas, "exact_canvas_draw"),

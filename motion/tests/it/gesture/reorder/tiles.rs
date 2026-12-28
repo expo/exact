@@ -101,6 +101,7 @@ fn tiles(keys: &[&str], scroll: f64) -> (ReorderListDesc, Vec<ReorderHandleDesc>
 
 fn drop_before(before: Option<&str>) -> Vec<GestureCommit> {
     let drop = ReorderDropCommit {
+        copy: false,
         item_key: "b".into(),
         before_key: before.map(Into::into),
         from_list_id: "tiles".into(),

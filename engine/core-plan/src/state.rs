@@ -196,6 +196,12 @@ struct State {
         any(exact_selection_events, not(exact_core_product))
     ))]
     selection_revision: u64,
+    /// The selection after the edit whose text comes next, where the host sends it first.
+    #[cfg(all(
+        not(exact_core_no_std),
+        any(exact_selection_events, not(exact_core_product))
+    ))]
+    edit_selection: [usize; 2],
     /// What the plan's actions read from the last layout.
     #[cfg(not(exact_core_no_std))]
     layout_reads: LayoutReads,
@@ -409,6 +415,15 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     ) -> Result<Vec<SlotsId>, ActionError> {
         let missing = ActionError::Event(EventError::UnknownTarget(target));
         self.sampled(now, missing, |s| {
+            #[allow(unused_mut)]
+            let mut selection = [0, 0];
+            #[cfg(all(
+                not(exact_core_no_std),
+                any(exact_selection_events, not(exact_core_product))
+            ))]
+            if let Some(state) = s.state.as_mut() {
+                selection = core::mem::take(&mut state.edit_selection);
+            }
             // Only the resolved action determines whether it takes a trailing record.
             let input = payload.is_some() && matches!(kind, EventKind::Input | EventKind::Change);
             let (action, mut args, context) = if kind == EventKind::Press {
@@ -420,13 +435,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 if let Some(value) = args.last().filter(|v| v.is_str()) {
                     // A full value alone supplies neither a caret nor an insertion.
                     args.push(crate::input_record(
-                        value,
-                        false,
-                        [0, 0],
-                        "none",
-                        "",
-                        None,
-                        composing,
+                        value, false, selection, "none", "", None, composing,
                     ));
                 }
             }

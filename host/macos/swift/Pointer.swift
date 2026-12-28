@@ -468,7 +468,7 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
     }
     switch event.type {
     case .scrollWheel: return wheelInput.route(host, event, sender ?? host.window)
-    case .keyDown: return key(event, activeWindow)
+    case .keyDown, .flagsChanged: return key(event, activeWindow)
     case .leftMouseDown:
       guard activeWindow() != nil else { return false }
       if pending != nil || held != nil { end(host) }

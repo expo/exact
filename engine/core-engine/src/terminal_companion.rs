@@ -406,6 +406,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     SeekMedia(..) => continue,
                     #[cfg(exact_canvas_capture)]
                     CaptureCanvas(..) => continue,
+                    #[cfg(exact_show_file)]
+                    ShowFile(_) => continue,
                     #[cfg(exact_motion_transaction)]
                     StillTransitions => continue,
                     #[cfg(exact_motion_results)]
