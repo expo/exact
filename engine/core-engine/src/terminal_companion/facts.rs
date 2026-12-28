@@ -292,6 +292,9 @@ pub struct TerminalNodeMeta {
     pub paragraph: Option<ParagraphFacts>,
     pub snap: Option<SnapFacts>,
     pub motion: Option<Box<crate::MotionStyle>>,
+    /// The declaration gives this node a color of its own, which can equal the one around it.
+    /// Read only in an app with motion.
+    pub own_ink: bool,
     /// The looks with the keyboard's focus and while pressed. Their rows name no node.
     #[cfg(not(any(target_os = "ios", target_os = "android", exact_no_scene_colours)))]
     pub held: Option<Box<HeldLooks>>,
@@ -307,6 +310,15 @@ pub struct PointerHandlers {
     pub moves: bool,
     pub up: bool,
     pub cancel: bool,
+    /// `touch-action="none"`: a finger on the element scrolls nothing.
+    pub keeps_touch: bool,
+}
+
+#[cfg(feature = "pointer-events")]
+impl PointerHandlers {
+    pub fn any(self) -> bool {
+        self.down || self.moves || self.up || self.cancel
+    }
 }
 
 /// A mouse over an element, in layout pixels.
@@ -366,51 +378,6 @@ pub struct AudioTrack {
     pub paused: bool,
 }
 
-/// Settings can change without replacing the track or its decoder.
-#[cfg(feature = "desktop-audio")]
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct PlaybackSettings {
-    pub volume: Option<f64>,
-    pub rate: Option<f64>,
-    pub part: Option<VideoPart>,
-}
-
-#[cfg(feature = "desktop-audio")]
-pub(super) fn playback_settings(row: &TextNode) -> Option<PlaybackSettings> {
-    let settings = PlaybackSettings {
-        volume: audio_volume(row),
-        rate: audio_rate(row),
-        part: video_part(row),
-    };
-    (settings != PlaybackSettings::default()).then_some(settings)
-}
-
-/// Absolute times in the source. A missing bound follows that end of the file.
-#[cfg(feature = "desktop-audio")]
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct VideoPart {
-    pub start: Option<f64>,
-    pub end: Option<f64>,
-    pub repeat: bool,
-    pub current: Option<f64>,
-}
-
-#[cfg(feature = "desktop-audio")]
-pub(super) fn video_part(row: &TextNode) -> Option<VideoPart> {
-    let set = row.properties.carried()?;
-    use PropId::{CurrentTime, EndTime, Loop, StartTime};
-    // A false loop can become true on the same load.
-    [StartTime, EndTime, Loop, CurrentTime]
-        .iter()
-        .any(|id| set.get(*id as u16).is_some())
-        .then(|| VideoPart {
-            start: crate::carried::number(set.as_ref(), StartTime),
-            end: crate::carried::number(set.as_ref(), EndTime),
-            repeat: carried_bool(row, Loop),
-            current: crate::carried::number(set.as_ref(), CurrentTime),
-        })
-}
-
 #[cfg(feature = "desktop-audio")]
 pub enum AudioEvent {
     Ended,
@@ -453,8 +420,12 @@ pub struct TerminalCompanion {
     pub nodes: BTreeMap<u32, Arc<TerminalNodeMeta>>,
     #[cfg(feature = "desktop-audio")]
     pub audio: BTreeMap<u32, AudioTrack>,
+    /// Effective level per media node, only for elements with volume or muted.
     #[cfg(feature = "desktop-audio")]
-    pub playback: BTreeMap<u32, Box<PlaybackSettings>>,
+    pub audio_volume: BTreeMap<u32, f64>,
+    /// Requested speed for elements with an explicit playbackRate.
+    #[cfg(feature = "desktop-audio")]
+    pub audio_rate: BTreeMap<u32, f64>,
     /// Each Markdown text. Its `Text` row holds the words it shows without their looks.
     #[cfg(feature = "markdown-pieces")]
     pub markdown: BTreeMap<u32, MarkdownText>,

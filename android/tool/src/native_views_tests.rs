@@ -11,6 +11,7 @@ use crate::tests::elf;
 use crate::PAGE;
 use std::ffi::OsString;
 
+mod car_tests;
 mod provider_dex_tests;
 
 fn compile_app(
@@ -721,6 +722,21 @@ fn stage_package(app: &std::path::Path, out: &std::path::Path) {
 }
 
 #[test]
+fn offline_refuses_local_network_discovery() {
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/packages/local-network/tests/speakers");
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("speakers");
+    let refusal =
+        crate::native_views::stage_or_check(&android_plan(&app), &app, Some(&out), None, true)
+            .unwrap_err();
+    assert!(
+        refusal.contains("@exact/local-network") && refusal.contains("--offline"),
+        "{refusal}"
+    );
+}
+
+#[test]
 fn recording_level_uses_the_packaged_recorder_and_no_camera() {
     let dir = tempfile::tempdir().unwrap();
     let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -747,7 +763,12 @@ component App:
     )
     .unwrap();
     let plain = dir.path().join("plain");
-    stage_package(&voice, &plain);
+    crate::native_views::stage_or_check(&android_plan(&voice), &voice, Some(&plain), None, true)
+        .unwrap();
+    let manifest = std::fs::read_to_string(plain.join("AndroidManifest.xml")).unwrap();
+    assert!(manifest.contains("android.permission.RECORD_AUDIO"));
+    assert!(!manifest.contains("android.permission.INTERNET"));
+    assert!(!manifest.contains("android.permission.ACCESS_NETWORK_STATE"));
     assert!(plain.join("RecordingProvider.kt").is_file());
     assert!(!plain.join("RecordingLevel.kt").exists());
 }
@@ -897,7 +918,12 @@ fn generated_calls_compile_against_the_listed_host_classes() {
         .env("stage", dir.path())
         .env("nv_stage", dir.path());
     let (kotlinc, stdlib) = tools::kotlin(&jdk);
-    let calls = ["location/tests/nearby", "media/tests/clip"].map(|app| {
+    let calls = [
+        "location/tests/nearby",
+        "media/tests/clip",
+        "media/tests/still",
+    ]
+    .map(|app| {
         let staged = dir.path().join(app.replace('/', "-"));
         stage_package(&root.join("../../modules/packages").join(app), &staged);
         let mut calls = kotlinc();
@@ -1127,6 +1153,22 @@ fn timed_reminders_through_generated_calls() {
         let row = format!("\"android.intent.action.{action}\"");
         assert!(receiver.contains(&row), "{row} is not in {receiver}");
     }
+
+    // Only an app that asks for exact alarms gets the permission.
+    let exact = "android.permission.USE_EXACT_ALARM";
+    assert!(!manifest.contains(exact), "{manifest}");
+    let asks = dir.path().join("asks");
+    std::fs::create_dir(&asks).unwrap();
+    std::fs::copy(app.join("app.contract"), asks.join("app.contract")).unwrap();
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(app.join("app.json")).unwrap()).unwrap();
+    json["permissions"][exact] = "Rings when your timer ends.".into();
+    json.as_object_mut().unwrap().remove("host");
+    std::fs::write(asks.join("app.json"), json.to_string()).unwrap();
+    let out = dir.path().join("asks-staged");
+    stage_package(&asks, &out);
+    let manifest = std::fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
+    assert!(manifest.contains(exact), "{manifest}");
 }
 
 #[test]

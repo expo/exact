@@ -638,6 +638,10 @@ pub fn stretches_a_ratio(
     if info.hints.intrinsic_depends_on_block == 0 || !flex && !s.display.is_grid_like() {
         return false;
     }
+    // As many rows as fill a height stand above each other in fewer columns.
+    if !flex && s.grid_container.auto_repeat[1].is_some() {
+        return true;
+    }
     // The rows of a grid give a ratio its width at either height. Only a row or a grid can ask for
     // the content width of `node` at its height.
     if laid_out
@@ -650,10 +654,6 @@ pub fn stretches_a_ratio(
         if parent.is_some_and(|p| p.display == Display::Flex && p.flex_direction.is_column()) {
             return false;
         }
-    }
-    // As many rows as fill a height stand above each other in fewer columns.
-    if !flex && s.grid_container.auto_repeat[1].is_some() {
-        return true;
     }
     let column = flex && s.flex_direction.is_column();
     // An item keeps a width of its own, unless its flex basis or a minimum that follows its ratio
@@ -722,7 +722,6 @@ fn stays_at_its_height(s: &BoxStyle) -> bool {
         && s.block.is_none()
         && s.float == FloatSide::None
         && s.position != Position::Fixed
-        && !s.uses_intrinsic_keyword(1)
         && !s.uses_stretch(1)
         && s.flex_item_keywords == FlexItemKeywords::default()
         && !matches!(s.leaf_sizing, LeafSizing::Block { .. })

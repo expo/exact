@@ -423,7 +423,7 @@ fn seeded_missing_host_kotlin_names_the_setting_without_a_traceback() {
     let output = std::process::Command::new("python3")
         .args(["-I", "-c", super::STAGE])
         .arg(tmp.path())
-        .args([super::KOTLIN, ""])
+        .args([super::KOTLIN, "", "false"])
         .env("KOTLIN_STDLIB", tmp.path().join("absent.jar"))
         .output()
         .unwrap();
@@ -452,6 +452,8 @@ fn seeded_library_manifest_requires_the_apps_exact_approval() {
           <intent><action android:name="example.BIND"/></intent>
           <intent><action android:name="example.TEST"/></intent>
           <package android:name="example.companion"/>
+          <provider android:authorities="com.my-app.provider"/>
+          <provider android:name="example.Link" android:authorities="example.link"/>
         </queries>
         <application>
           <meta-data android:name="example.version" android:value="9.1.0"/>
@@ -557,6 +559,8 @@ with zipfile.ZipFile("store.aar", "w") as z:
         "example.BIND",
         "example.TEST",
         "example.companion",
+        "example.Link",
+        r#"<provider android:authorities="com.my-app.provider"/>"#,
         "example.version",
         "example.ProxyV2",
         "android.hardware.wifi",
@@ -630,6 +634,8 @@ fn approved(app: &str, inputs: &[(&str, &str)]) -> Result<String, String> {
 #[test]
 fn seeded_protected_components_match_the_whole_declaration() {
     let xml = r#"
+        <provider android:name="sdk.Share" android:authorities="${applicationId}.share"
+            android:exported="false" android:grantUriPermissions="true"/>
         <provider android:name="sdk.Sync" android:authorities="${applicationId}.sync"
             android:enabled="false" android:exported="true" android:grantUriPermissions="false">
             <intent-filter><action android:name="sdk.SYNC"/></intent-filter>
@@ -656,6 +662,10 @@ fn seeded_protected_components_match_the_whole_declaration() {
     assert!(linked.contains("ExactDocumentActivity") && linked.contains("sdk.Entry"));
     for (value, changed) in [
         (".sync", ".other"),
+        (
+            r#"grantUriPermissions="true""#,
+            r#"grantUriPermissions="false""#,
+        ),
         (r#"exported="true""#, r#"exported="false""#),
         ("local", "remote"),
         ("sdk.INSTALL", "sdk.RUN"),
@@ -670,6 +680,10 @@ fn seeded_protected_components_match_the_whole_declaration() {
     }
     for unsafe_xml in [
         xml.replace(r#"android:permission="android.permission.DUMP""#, ""),
+        xml.replace(
+            r#"grantUriPermissions="false""#,
+            r#"grantUriPermissions="true""#,
+        ),
         xml.replace("sdk.SYNC", "android.intent.action.MAIN"),
         xml.replace(r#"enabled="false""#, r#"enabled="true""#),
         xml.replace("sdk.Entry", "sdk.Rationale"),
@@ -1138,7 +1152,7 @@ fn seeded_service_descriptors_require_selected_classes_and_valid_names() {
 fn refusals(library: &std::path::Path, r8: &std::path::Path) -> Vec<String> {
     let report = finish(
         std::process::Command::new("python3")
-            .args(["-I", "-c", super::STAGE, "", super::KOTLIN, ""])
+            .args(["-I", "-c", super::STAGE, "", super::KOTLIN, "", "false"])
             .arg(library)
             .env("R8_JAR", r8)
             .env("ANDROID_HOME", library.parent().unwrap()),
@@ -1226,7 +1240,7 @@ atexit.register(lambda: print(tracemalloc.get_traced_memory()[1], file=sys.stder
     let tmp = tempfile::tempdir().unwrap();
     let output = std::process::Command::new("python3")
         .args(["-I", "-c", &[ARCHIVE, super::STAGE].concat()])
-        .args(["", super::KOTLIN, ""])
+        .args(["", super::KOTLIN, "", "false"])
         .arg(tmp.path().join("lib.aar"))
         .output()
         .unwrap();
@@ -1426,4 +1440,21 @@ fn seeded_play_requires_the_module_release_and_its_service_and_kept_classes() {
     assert!(check_play_providers(dir, &dex)
         .unwrap_err()
         .contains("provider DEX disagrees"));
+}
+
+#[test]
+fn staging_uses_the_resolved_classes_even_if_the_lock_names_the_car_library() {
+    let tmp = tempfile::tempdir().unwrap();
+    let android = tmp.path();
+    std::fs::create_dir(android.join("SDK")).unwrap();
+    std::fs::write(
+        android.join("SDK/gradle.lockfile"),
+        "androidx.car.app:app:1.7.0=releaseRuntimeClasspath\n",
+    )
+    .unwrap();
+    let mut libraries = Libraries::default();
+    libraries
+        .link("local/one", android, &[], Some(android), 29)
+        .unwrap();
+    assert!(!libraries.has_car_library);
 }

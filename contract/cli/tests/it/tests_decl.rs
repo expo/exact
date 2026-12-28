@@ -363,6 +363,32 @@ fn a_test_wheels_back_toward_the_start() {
 }
 
 #[test]
+fn a_test_runs_an_accessibility_action_by_its_name() {
+    let src = "test \"t\"\n  tap \"qty\" action \"Reset quantity\"\n  tap \"qty\" action \"Add\" expect refusal\n";
+    let json = contract::tests_json(&contract::tests(src).unwrap());
+    let action = |name: &str| {
+        format!("{{\"op\":\"tap\",\"target\":\"qty\",\"form\":\"action\",\"name\":\"{name}\",")
+    };
+    for step in [
+        action("Reset quantity") + "\"line\":2}",
+        action("Add").trim_end_matches(',').to_owned() + ",\"expectRefusal\":true,\"line\":3}",
+    ] {
+        assert!(json.contains(&step), "{step} in {json}");
+    }
+    for (step, id) in [
+        ("action", "syntax-expected-string"),
+        ("action \" \"", "syntax-expected-step"),
+        (
+            "action \"Add\" modifiers \"Shift\"",
+            "syntax-expected-newline",
+        ),
+    ] {
+        let e = contract::tests(&format!("test \"t\"\n  tap \"a\" {step}\n")).unwrap_err();
+        assert_eq!(e.id, id, "{step}: {e}");
+    }
+}
+
+#[test]
 fn a_file_and_a_test_carry_their_launch_facts() {
     // the date, zone, locale, seed and viewport a
     // test needs are written in the file, not remembered as driver flags.
@@ -468,6 +494,28 @@ fn a_test_resizes_the_window_mid_test() {
 }
 
 #[test]
+fn a_test_names_the_bytes_of_a_file_that_a_request_sends() {
+    let line = |rest: &str| {
+        contract::tests(&format!(
+            "test \"t\"\n  expect request PUT \"/up\" {rest}\n"
+        ))
+    };
+    let json = |rest| contract::tests_json(&line(rest).unwrap());
+    let sent = r#""method":"PUT","url":"/up","body":null,"file":"a.jpg""#;
+    assert!(json(r#"file "a.jpg""#).contains(&format!("{sent},\"line\"")));
+    assert!(json(r#"file "a.jpg" bytes 2 6"#).contains(&format!("{sent},\"bytes\":[2,6],\"line\"")));
+    for rest in [
+        r#"file"#,
+        r#"file "a.jpg" bytes 2"#,
+        r#"file "a.jpg" bytes 6 2"#,
+        r#"file "a.jpg" bytes 0.5 2"#,
+        r#"file "a.jpg" {"a":1}"#,
+    ] {
+        assert!(line(rest).is_err(), "{rest}");
+    }
+}
+
+#[test]
 fn a_test_closes_the_window_as_its_close_button_does() {
     // `beforeunload` and "Save changes?" are driven.
     let tests = contract::tests("test \"t\"\n  type \"note\" \"x\"\n  close\n").unwrap();
@@ -507,6 +555,12 @@ fn a_test_answers_a_held_picker_by_its_node() {
     );
     assert!(
         json.contains("{\"op\":\"pick\",\"target\":\"open-directory\",\"paths\":[],\"line\":5}"),
+        "{json}"
+    );
+    let failed = contract::tests("test \"t\"\n  pick \"files\" error\n").unwrap();
+    let json = contract::tests_json(&failed);
+    assert!(
+        json.contains(r#""target":"files","paths":[],"error":true,"line":2}"#),
         "{json}"
     );
     let e = contract::tests("test \"t\"\n  pick \"folder-input\"\n").unwrap_err();

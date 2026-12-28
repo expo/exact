@@ -23,6 +23,9 @@ component App:
   state glass = false
   state look = "Canvas"
   state turns = 0
+  state ink = 0
+  action draw(dx: number, dy: number):
+    ink = ink + dy
   resource words = exactGeometry("words") as shape Pane
   resource notes = exactGeometry("notes") as shape Pane
   resource lines = exactGeometry("lines") as shape Pane
@@ -55,6 +58,7 @@ component App:
               button "Strip" press=show("strip")
               button "Margins" press=show("margins")
               button "Glass" press=see
+              button "Pad" press=show("pad")
             Facts()
           if screen == "panes":
             column align-items="center" gap=2:
@@ -87,6 +91,14 @@ component App:
                 else:
                   for n in noteRows key=n:
                     text `Note ${n}` height=40
+          if screen == "pad":
+            column hatch="arranged-panes" flex=1 min-height=0:
+              column flex=1 min-width=0 min-height=0:
+                view flex=1 pan=draw touch-action="none" background-color="Canvas":
+                  text `Ink ${ink}` pointer-events="none"
+              scroll flex=1 min-width=0 min-height=0:
+                for n in wordRows key=n:
+                  text `Example ${n}` height=40
           if screen == "strip":
             match guide:
               some(g):

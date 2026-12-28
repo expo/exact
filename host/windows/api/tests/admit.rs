@@ -83,9 +83,6 @@ fn a_text_app_with_a_translation_uses_the_standard_program() {
 fn a_package_round_trips() {
     let (app, plan) = hello();
     let bytes = encode(&app, &plan, &Art::default()).unwrap();
-    let header = bytes[32..].split(|&b| b == b'\n').next().unwrap();
-    let header: serde_json::Value = serde_json::from_slice(header).unwrap();
-    assert!(header["art"].get("video").is_none());
     let (read, back, _) = decode(&bytes, Runner::Plain).unwrap();
     assert_eq!((read, back.encode()), (app, plan.encode()));
 }
@@ -185,7 +182,15 @@ fn seeded_what_the_window_does_not_perform_is_refused() {
             "`border-style-top` only as a literal `solid`, `none`",
         ),
         ("text \"a\" box-shadow=\"0 1px 2px #000\"", "`box-shadow`"),
+        (
+            r#"image "symbol:play-fill" -exact-symbol-effect="replace""#,
+            "Remove `-exact-symbol-effect`",
+        ),
         ("text \"Photo\" rotate=5", "Remove `rotate`"),
+        (
+            "row -exact-max-text-size=\"xxx-large\"",
+            "Omit `-exact-max-text-size`",
+        ),
         ("text \"a\" text-fit=\"shrink 90%\"", "Put `text-fit`"),
         (
             "button \"a\" white-space=\"nowrap\" text-fit=\"shrink 90%\"",

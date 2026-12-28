@@ -241,6 +241,7 @@ final class SessionView: SessionViewBase {
 
   /// Returns the event for AppKit to dispatch, or nil if the page has taken it.
   func monitorInput(_ event: NSEvent) -> NSEvent? {
+    if monitorMacScrollDrag(self, event) { return event }
     if event.type == .keyUp {
       heldKeys.release(event, self)
       return event
@@ -786,7 +787,7 @@ final class SessionView: SessionViewBase {
   }
 
   func presentRefusal(_ message: String) {
-    selectPicks = MacSelectPicks()
+    finishSelectPicks(refused: true)
     routeSheets.retire()
     openingKeys.stop()
     shortcutInput.cancel()
@@ -1346,9 +1347,17 @@ final class SessionView: SessionViewBase {
             miss("Write key:<characters> or key:<characters>:<key code>.")
             continue
           }
+          var took = false
           _ = timed {
-            _ = dispatchMacKeyEvent(event)
+            took = dispatchMacKeyEvent(event)
             return true
+          }
+          let editor = macInputWindow(self)?.firstResponder as? NSTextView
+          if !took, editor?.isEditable == true {
+            miss(
+              "A field has the focus and the app took no key. A key step types nothing: write type:<testId>:<text>, submit:<testId> or tab."
+            )
+            continue
           }
         case "tab":
           let (owner, back) = (macInputWindow(self), parts.last == "back")

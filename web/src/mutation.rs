@@ -341,6 +341,8 @@ pub(crate) fn script(
             census.settings.as_ref(),
             census.app_id.as_deref(),
         )?);
+    } else if crate::commands::selected(plan).forgets {
+        js.push_str("const persistForget=(_,value)=>value;");
     }
     let adoption_inputs =
         crate::viewport_list::select(plan, !persisted_slots.is_empty(), page.window_baked);
@@ -520,6 +522,7 @@ pub(crate) fn script(
         shares: crate::commands::sends_share(plan),
         ranges: crate::text_ranges::commits(plan),
         timeouts: plan.has_timeouts(),
+        pictures: plan.has_pictures(),
         split_reads: &split_reads,
     };
     if transport.mutations {
@@ -590,7 +593,11 @@ pub(crate) fn script(
             late,
             (instances && instance_slots.snapshot(plan)).then_some(&instance_slots),
         )?;
-        let template = plan.facts.replies.transport(plan, template, launch)?;
+        let mut template = plan.facts.replies.transport(plan, template, launch)?;
+        if transport.pictures {
+            template.before("function release(){", include_str!("pictures.js"))?;
+            template.after("function release(){", "dropPictures();")?;
+        }
         let mut runtime = transaction_with_requests(
             &template,
             local,
@@ -987,7 +994,7 @@ pub(crate) fn script(
         )?;
     }
     // The guard covers the whole patch, including placing and starting exits.
-    crate::projection::nodes::specialize(plan, page, &mut dom)?;
+    crate::projection::nodes::specialize(plan, page, census.list_windows.lazy, &mut dom)?;
     if row_hooks.holds_leaving {
         let lists = crate::viewport_list::enabled(plan);
         crate::leaving::wire(&mut dom, &row_hooks, lists, plan.facts.leaving.get())?;

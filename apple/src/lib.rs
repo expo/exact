@@ -71,11 +71,15 @@ pub use settings::account_settings;
 #[cfg(all(target_vendor = "apple", not(exact_core_product)))]
 #[doc(hidden)]
 pub use settings::store as root_settings;
+#[cfg(exact_box_edges)]
+mod box_edges;
 #[cfg(all(exact_native, exact_slider_limits))]
 mod sliders;
 mod snapshot;
 #[cfg(all(exact_native, exact_suggestions))]
 mod suggestions;
+#[cfg(exact_text_size_limit)]
+mod text_sizes;
 #[cfg(all(
     target_vendor = "apple",
     not(exact_core_product),
@@ -84,8 +88,10 @@ mod suggestions;
 mod watch_clock;
 #[cfg(all(
     target_vendor = "apple",
-    not(exact_core_product),
-    any(test, not(feature = "captured-archive"))
+    any(
+        exact_watch_state,
+        all(not(exact_core_product), any(test, not(feature = "captured-archive")))
+    )
 ))]
 mod watch_state;
 #[cfg(all(
@@ -1128,6 +1134,7 @@ pub fn bundled_plan(bytes: &[u8]) -> Option<&'static [u8]> {
 
 #[doc(hidden)]
 pub type CoreEngine = core_product::Interim;
+pub use core_product::LAUNCH_TABLES;
 pub const ROUTES_LINKED: bool = cfg!(exact_apple_canvas) || core_product::ROUTES_LINKED;
 /// Give the engine what the host knows. Answers 1 when the session has something to take, 0 when
 /// nothing it reads changed or it is not open yet, and -1 with the session's error when it refuses.
@@ -1212,9 +1219,14 @@ pub unsafe extern "C" fn exact_mac_window_page(
 #[cfg(not(target_os = "android"))]
 #[doc(hidden)]
 pub use exact_core_engine::RowPairConfig;
+#[cfg(all(exact_native, not(exact_core_no_std)))]
+#[doc(hidden)]
+pub use exact_core_engine::{ends_held_state, GONE};
 #[cfg(not(exact_core_no_std))]
 #[doc(hidden)]
-pub use exact_core_engine::{ImageNodeRow, ListAnchor, ListDestination, VectorNodeRow};
+pub use exact_core_engine::{
+    ImageNodeRow, ListAnchor, ListDestination, ParkedInput, VectorNodeRow,
+};
 
 /// Default Apple list row-pair matcher callback (`LLP 1251.000`).
 #[cfg(not(target_os = "android"))]

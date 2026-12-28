@@ -54,6 +54,10 @@ impl StyleSite {
     ) -> Result<ComputedStyle, CoreFault> {
         let rules = self.0.as_ref().map_or(&[][..], |ir| ir.rules.as_slice());
         let safe_area = environment.map(|(e, _)| e.values);
+        let reader = body;
+        let outer = reader.limited(parent.map_or(0, ComputedStyle::text_limit));
+        #[cfg_attr(not(exact_text_limit), allow(unused_mut))]
+        let mut body = outer;
         let mut style = ComputedStyle::default();
         style.font_size = body.size.units;
         style.text.precise_size = body.size.precise;
@@ -118,6 +122,20 @@ impl StyleSite {
                 StyleOperand::Value(v) | StyleOperand::Implied(v) => Some(v),
                 StyleOperand::Var { token, fallback } => style.token(token).or(fallback),
             };
+            // Every size below reads the body, so the box's own limit comes first.
+            #[cfg(exact_text_limit)]
+            if let Some(StyleValue::Keyword(category)) = winners
+                [usize::from(StylePropId::MAX_TEXT_SIZE.0 - 1)]
+            .and_then(|op| resolve(&style, op))
+            .filter(|&v| StylePropId::MAX_TEXT_SIZE.accepts(v))
+            {
+                body = body.limited(category);
+                style.named = column.tracks_body();
+                if parent.is_none() {
+                    style.font_size = body.size.units;
+                    style.text.precise_size = body.size.precise;
+                }
+            }
             if safe_area.is_some() {
                 let display = winners[usize::from(StylePropId::DISPLAY.0 - 1)]
                     .and_then(|op| resolve(&style, op));
@@ -191,7 +209,7 @@ impl StyleSite {
                         style.named = true;
                         StyleValue::Points(column.length(id, body)?.to_bits())
                     } else if let StyleValue::Rem(bits) = v {
-                        style.named = column.tracks_body();
+                        style.named |= column.tracks_body();
                         let resolved = range::em_length(body.points(), f32::from_bits(bits))?;
                         if prop.border_width_side().is_some() {
                             StyleValue::Factor(resolved.to_bits())
@@ -323,7 +341,12 @@ impl StyleSite {
             style.set_extension(StylePropId::POINTER_EVENTS, StyleValue::Keyword(0))?;
         }
         // A style that is not computed again when the body changes cannot rely on having its size.
-        let at_body = style.named && style.text.size(style.font_size) == body.points();
+        let at_body = style.named && style.text.size(style.font_size) == reader.points();
+        // A host draws a text without a size row at the reader's size, so a limit sends one.
+        #[cfg(exact_text_limit)]
+        if body != outer {
+            style.text.presence |= 1;
+        }
         style.text.author(
             implied,
             style.written,

@@ -1,6 +1,6 @@
 //! What the widget extension reads of a session (LLP 1126.000 D5).
 use crate::Session;
-use exact_plan::{SlotsId, SlotsRow, TypeKind, Value};
+use exact_plan::{SlotsId, TypeKind, Value};
 use std::ffi::c_void;
 
 /// A `time` that ticks: 1 for `relative`, 2 for `timer` and 3 for `countdown`, with its instant
@@ -67,15 +67,7 @@ pub unsafe extern "C" fn exact_widget_settle(
         if let Some(state) = activity_state(plan, text) {
             return Ok(vec![state?]);
         }
-        let mut slots = plan.slots.iter();
-        let props = |slot: &SlotsRow| plan.str(slot.name) == "snapshot_props";
-        let index = slots.position(props).ok_or("the plan is no widget")?;
-        let id = SlotsId(index as u32);
-        let value = exact_plan_observe::restore(plan, plan.slot(id).ty, text);
-        Ok(vec![(
-            id,
-            value.ok_or("the saved props have another shape")?,
-        )])
+        exact_plan_observe::restore_snapshot(plan, text).map(|props| vec![props])
     })
 }
 

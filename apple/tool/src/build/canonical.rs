@@ -4,12 +4,13 @@ use super::*;
 
 /// The switches that the scene's generator reads. The renderer reads the rows of the app's engine,
 /// so both are built with the same ones.
-const SCENE: [&str; 32] = [
+const SCENE: [&str; 34] = [
     "access_sets",
     "advisory",
     "apple_backdrop",
     "audio",
     "background_layers",
+    "box_edges",
     "canvas_field_events",
     "canvas_images",
     "field_decorations",
@@ -33,6 +34,7 @@ const SCENE: [&str; 32] = [
     "suggestions",
     "text_language",
     "text_root",
+    "text_size_limit",
     "tier2_text",
     "typography",
     "vector_images",

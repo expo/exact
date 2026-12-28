@@ -34,9 +34,6 @@ than the beta still needs that reason answered.
 
 ## Platforms
 
-- **Refusing an undescribed image or dialog on every host** (LLP 1172.024 V11).
-  Every target checks both. The web refuses the app, and the other hosts warn
-  so that existing apps keep building.
 - **tvOS app host.** It follows the beta. Keep shared code compiling
   where it compiles today. The owner waiver of 2026-12-13 permits only the
   tvOS scorekeeper to use the shared runtime without a shipping app,
@@ -170,6 +167,8 @@ than the beta still needs that reason answered.
 - **`@exact/local-network`** (LLP 1133.036, the owner's standing waiver of 2026-12-23 for requested features). A companion app can find its device by the service that it announces on iOS, macOS, Android and Linux, and talk to it in plain HTTP from `app.ts`. On Linux the request comes from a module of the app. Announcing a service and Windows stay out.
 
 - **`@exact/dictionary`** (LLP 1172.008.000 §3.7, the owner's standing waiver of 2026-12-23 for requested features). Study cards can check for a definition and show it in the system dictionary on iOS and macOS. Android, the web, Linux and Windows stay out, because they have no system dictionary to open.
+
+- **The Car App Library service of an Android app** (LLP 1172.008.003, owner waiver of 2026-12-23 for requested improvements). A charging app can name a Kotlin service of its module in `host.android.carAppService`, and the host checks who binds it. Car screens written in Contract and CarPlay stay out.
 
 - **`@exact/maps`** (LLP 1172.008.000 §3.6, owner waiver 2026-12-23). The places directory can set the camera, read settled bounds and draw routes and areas under tappable markers on iOS and macOS with MapKit, on Android with MapLibre Native and on the web with MapLibre GL JS. The Google Maps provider for Android stays out. Markers can show pictures of the app and give way to each other. The owner released clustered GeoJSON points on all four hosts. The owner released `map-user` on all four hosts for a position, accuracy and heading supplied by the app. MapKit offers its map types. The owner also released bottom camera padding for MapKit, MapLibre Native and both web maps.
 
@@ -357,7 +356,8 @@ than the beta still needs that reason answered.
   `MouseEvent`, and `MouseEvent.pointerType`, on the web, macOS, iOS, Android and Linux.
   On the web and macOS it also covers `target`, `isPrimary`, the contact size, the
   movement and the lock keys of a `PointerEvent`. The other hosts refuse a
-  read at check.
+  read at check. The same waiver covers `PointerEvent.samples` on iOS
+  and the web, and the movement and the lock keys on Linux.
 
 - **Beta Notes voice notes on iOS and the web** (LLP 1209.003 D1, LLP 1172.008.000 §3.5).
   Granted on 2026-12-18 under the owner's delegation for the backlog run,
@@ -367,13 +367,17 @@ than the beta still needs that reason answered.
   remain outside this waiver. The owner waiver of 2026-12-23 also covers
   iOS and macOS providers that borrow a read-only URL for one async
   operation and release a picked file passed to the call. This includes
-  Finder drops on macOS. General temporary writes stay unavailable on macOS.
+  Finder drops on macOS. A macOS provider can also read a finished voice
+  note again until the session ends. General temporary writes stay
+  unavailable on macOS.
 
 - **Video recording on Android** (LLP 1172.008.000 §3.5). The owner waiver of
   2026-12-23 covers `startVideoRecording` and `stopVideoRecording` in an
   Android app, with the camera, size, frame rate and length that an app
-  chooses. A preview, muting on Android, and the options on other hosts
-  remain outside this waiver.
+  chooses. The owner released still capture from a live `Viewfinder` on iOS,
+  Android and the web under the same waiver. This includes
+  `object-fit` and `zoom` on the web. A preview during video recording,
+  muting on Android and the options on other hosts remain outside it.
 
 - **App-owned native modules** (owner waiver 2026-12-14, LLP 1172.008.003).
   Shop item lookup may use app-local packages on web, iOS and Android.
@@ -583,8 +587,8 @@ than the beta still needs that reason answered.
   `ratechange` on a `video`. `fastSeek` moves a `video` or `audio` on the Web and on
   Android and a video of a standalone iOS or Mac app. Videos in those standalone apps and on Android
   can float above other apps (picture in picture). The owner waiver of 2026-12-23 also covers playing
-  a part of a video with `startTime` and `endTime` on the web and in standalone iOS, macOS,
-  Android and Windows apps. The same waiver covers these times on standalone iOS `audio`.
+  a part of a video with `startTime` and `endTime` on the web and in standalone iOS, macOS and
+  Android apps. The same waiver covers these times on standalone iOS `audio`.
   It also covers `currentTime` on Android `audio` and `playing` with its position on each player.
   On standalone iOS `audio` it covers `waiting` and Now Playing seeks for background audio with
   `currentTime`. The same waiver covers `seeked` for video in standalone iOS and macOS apps.

@@ -395,6 +395,42 @@ impl Parser<'_> {
         }
     }
 
+    /// `file "photo.jpg" [bytes START END]` after the URL of `expect request`.
+    fn sent_file(&mut self) -> R<Option<crate::SentFile>> {
+        if !self.at_ident("file") {
+            return Ok(None);
+        }
+        self.next();
+        let path = self.str_lit("the file that the request sends")?;
+        let mut range = None;
+        if self.at_ident("bytes") {
+            self.next();
+            let (start, end) = (self.byte_offset()?, self.byte_offset()?);
+            if start > end {
+                return self.err(
+                    "syntax-expected-step",
+                    "`bytes START END` needs a START that is not after END",
+                );
+            }
+            range = Some((start, end));
+        }
+        Ok(Some(crate::SentFile { path, range }))
+    }
+
+    fn byte_offset(&mut self) -> R<u64> {
+        const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.;
+        match *self.peek_kind() {
+            TokenKind::Number(n) if n.fract() == 0. && (0. ..=MAX_SAFE_INTEGER).contains(&n) => {
+                self.next();
+                Ok(n as u64)
+            }
+            _ => self.err(
+                "syntax-expected-step",
+                "`bytes` takes two whole numbers: the first byte to compare, and the one after the last",
+            ),
+        }
+    }
+
     /// `request METHOD "/path" [json] [as persona]` (LLP 1116.006 D8): a
     /// write through the app's server as another person, by the driver.
     fn request_step(&mut self, span: Span) -> R<Step> {
@@ -639,6 +675,19 @@ impl Parser<'_> {
                         }
                     }
                     TokenKind::Ident(w) if w == "mediasession" => self.tap_media_session()?,
+                    TokenKind::Ident(w) if w == "action" => {
+                        self.next();
+                        let at = self.peek().span;
+                        let name = self.str_lit("the action's name, as a screen reader speaks it")?;
+                        if name.trim().is_empty() {
+                            return Err(SyntaxError {
+                                id: "syntax-expected-step",
+                                message: "`action` takes the nonblank name that a screen reader speaks, as `tap \"qty\" action \"Reset quantity\"`".into(),
+                                span: at,
+                            });
+                        }
+                        TapForm::Action(name)
+                    }
                     TokenKind::Ident(w) if w == "history" => {
                         self.next();
                         let delta = self.step_number("the history delta, a nonzero integer")?;
@@ -721,14 +770,15 @@ impl Parser<'_> {
                     }
                 }
             }
-            // `pick "id" "path"…` or `pick "id" cancel`.
+            // `pick "id" "path"…`, `pick "id" cancel` or `pick "id" error`.
             "pick" => {
                 let target = self.str_lit("the picker's node id, or its capability")?;
                 let mut paths = Vec::new();
-                if self.at_ident("cancel") {
+                let failed = self.at_ident("error");
+                if failed || self.at_ident("cancel") {
                     self.next();
                 } else {
-                    paths.push(self.str_lit("a path to choose, or `cancel`")?);
+                    paths.push(self.str_lit("a path to choose, `cancel` or `error`")?);
                     while let TokenKind::Str(path) = self.peek_kind().clone() {
                         self.next();
                         paths.push(path);
@@ -737,6 +787,7 @@ impl Parser<'_> {
                 Step::Pick {
                     target,
                     paths,
+                    failed,
                     span,
                 }
             }
@@ -1199,11 +1250,18 @@ impl Parser<'_> {
                     "request" => {
                         let method = self.request_method()?;
                         let url = self.str_lit("the full request URL")?;
+                        let file = self.sent_file()?;
                         let body = match self.peek_kind() {
                             TokenKind::Newline | TokenKind::Dedent | TokenKind::Eof => None,
+                            _ if file.is_some() => {
+                                return self.err(
+                                    "syntax-expected-step",
+                                    "end the line after the file, or after `bytes START END`",
+                                );
+                            }
                             _ => Some(self.json_value(true)?),
                         };
-                        Step::ExpectRequest { method, url, body, span }
+                        Step::ExpectRequest { method, url, body, file, span }
                     }
                     "no" if self.at_ident("requests") => {
                         self.next();

@@ -677,6 +677,13 @@ fn only_an_app_that_writes_or_shows_times_links_the_chosen_hours() {
         (clock, "clock.formatLocale", true),
     ] {
         let source = format!("component App:\n{state}  view:\n    text {text}\n");
+        // Without tables, only the tag needs the regional settings.
+        let plain = contract::compile(&source).unwrap();
+        assert_eq!(
+            exact_origin_state::time::reads_region(&plain),
+            text == "clock.formatLocale",
+            "{text}"
+        );
         let plan = contract::compile_path_source(&app, &source).unwrap();
         let mut links = emit_uikit(&plan, false, false, true, false).unwrap();
         assert_eq!(links.contains(FORMAT_HOURS), linked, "{text}");
@@ -891,16 +898,16 @@ component Inbox:
 }
 
 #[test]
-fn grouped_header_records_its_named_font_reader() {
+fn grouped_footer_records_its_named_font_reader() {
     let plan = contract::compile(
         r#"component App:
   view:
     list listStyle="inset-grouped":
       section:
-        header:
-          text "Card"
         row:
           text "Amount"
+        footer:
+          text "Card"
 "#,
     )
     .unwrap();
@@ -908,7 +915,7 @@ fn grouped_header_records_its_named_font_reader() {
     each_uikit_style(&plan, &mut |id, key| {
         if key == "named font" {
             let value = exact_core_plan::literal_value(&plan, &plan.binding(id)).unwrap();
-            named |= value.as_str() == Some("-exact-grouped-header-font");
+            named |= value.as_str() == Some("-exact-grouped-footer-font");
         }
     })
     .unwrap();

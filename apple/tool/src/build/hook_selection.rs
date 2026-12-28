@@ -53,6 +53,9 @@ impl SwiftHooks {
         self.page_grounds = navigation && (reloadable || selection::page_fills(plan));
         self.route_splits = window_hooks::route_split_specs(plan);
         self.route_detents = window_hooks::route_detent_specs(plan);
+        if sheets && !reloadable {
+            self.page_detents = exact_core_plan::native_tables::page_stops(plan).collect();
+        }
         self.sheet_options = window_hooks::sheet_options(plan);
         self.route_grabber = self.live_routes()
             || sheets
@@ -207,8 +210,10 @@ impl SwiftHooks {
         self.key_releases = shared || selection::listens(plan, exact_plan::EventKind::Keyup);
         self.hover = shared || selection::listens(plan, exact_plan::EventKind::Hover);
         self.pointer_events = shared || exact_core_plan::pointer_events(plan);
+        self.pointer_samples = shared || plan.names_samples();
         self.context_events = shared || selection::context_events(plan);
         self.group_opacity = appearance
+            || own.config.box_edges
             || selection::group_opacity(plan)
             || (self.alpha_shadow && selection::emits_paint(plan));
         self.spring_links = shared || selection::spring_links(plan);

@@ -261,6 +261,7 @@ fn an_ios_account_app_that_can_open_another_window_shares_its_origin() {
             access_focus: false,
             press_detail: false,
             pointer_events: false,
+            pointer_samples: false,
             context_events: false,
             apple_backdrop: false,
             popover_side: false,
@@ -1381,7 +1382,7 @@ fn an_account_origin_carries_each_stream_format() {
 }
 
 #[test]
-fn account_archive_folders_distinguish_stream_rows_on_both_hosts() {
+fn account_archive_folders_distinguish_stream_rows_and_readers_on_both_hosts() {
     let app = account_app(true);
     let dir = app.path();
     let (_, origin) = origin::compile_for_build(
@@ -1393,7 +1394,9 @@ fn account_archive_folders_distinguish_stream_rows_on_both_hosts() {
     )
     .unwrap();
     let mut origin = origin.unwrap();
-    let mut folders = |rows: &str| {
+    let mut folders = |(rows, modes, dials): (&str, bool, bool)| {
+        origin.archive.code.theme_modes = modes;
+        origin.archive.code.dials = dials;
         origin.account_streams = rows.into();
         let archive =
             origin_product::account_archive("rust", origin.archive, &origin, &Default::default());
@@ -1414,7 +1417,7 @@ fn account_archive_folders_distinguish_stream_rows_on_both_hosts() {
         };
         let mac = origin_product::target_directory(
             dir,
-            origin.archive.collection,
+            origin.archive,
             false,
             &plan,
             &origin_product::target_flags(&plan),
@@ -1422,10 +1425,13 @@ fn account_archive_folders_distinguish_stream_rows_on_both_hosts() {
         [ios, mac]
     };
     let choices = [
-        "",
-        "profile record - - 60000 0 0",
-        "profile record - - 60000 1 0",
-        "profile record - - 60000 0 socket",
+        ("", false, false),
+        ("", true, false),
+        ("", false, true),
+        ("", true, true),
+        ("profile record - - 60000 0 0", false, false),
+        ("profile record - - 60000 1 0", false, false),
+        ("profile record - - 60000 0 socket", false, false),
     ];
     let paths = choices.map(&mut folders);
     assert_eq!(paths, choices.map(folders));

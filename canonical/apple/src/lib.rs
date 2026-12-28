@@ -4,6 +4,7 @@
 #![allow(clippy::missing_safety_doc)] // `include/Canonical.h` says what a caller keeps to.
 
 mod encoded;
+mod fonts;
 pub mod layers;
 mod view;
 mod workers;
@@ -12,6 +13,7 @@ use encoded::Encoded;
 use exact_canonical::Scheme;
 use exact_gpu_device::Size;
 use exact_scene::{Array, Fill, Header, Revision};
+use fonts::{Fonts, Lend};
 use objc2::rc::Retained;
 use objc2_core_foundation::CFRetained;
 use objc2_core_graphics::CGImage;
@@ -101,6 +103,15 @@ pub unsafe extern "C" fn exact_canonical_drawings(
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn exact_canonical_fonts(
+    view: *mut c_void,
+    context: *mut c_void,
+    lend: Lend,
+) {
+    unsafe { held(view) }.fonts(Fonts { context, lend });
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn exact_canonical_picture(
     view: *mut c_void,
     source: *const u8,
@@ -139,6 +150,19 @@ pub unsafe extern "C" fn exact_canonical_part(view: *mut c_void, top: u32, layer
     if let Err(why) = unsafe { held(view).part(top, given(layer)) } {
         eprintln!("The canonical renderer cannot draw here: {why}");
     }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn exact_canonical_moving(
+    view: *mut c_void,
+    nodes: *mut u32,
+    most: usize,
+) -> usize {
+    let moving = unsafe { held(view) }.moving();
+    let count = moving.len().min(most);
+    // SAFETY: the header says that `most` numbers fit there.
+    unsafe { moving.as_ptr().copy_to(nodes, count) };
+    count
 }
 
 #[unsafe(no_mangle)]

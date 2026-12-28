@@ -255,6 +255,8 @@ pub struct Sites {
     pub field_suggestions: Option<Span>,
     /// First date picker with a list.
     pub date_suggestions: Option<Span>,
+    /// First date picker with multiple selection.
+    pub multiple_dates: Option<Span>,
     /// First element that defers a system gesture.
     pub gesture_edges: Option<Span>,
     /// First date picker that limits selection to listed days.

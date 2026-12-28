@@ -209,6 +209,7 @@ pub struct PaintInputs<'a> {
     pub popover_side: u32,
     pub foreground_blur: Option<f32>,
     pub symbol_rendering: u32,
+    pub symbol_replace: bool,
     pub symbol_palette: Option<Palette>,
     pub tint: Option<Tint>,
     pub corners: Corners,
@@ -272,7 +273,9 @@ impl PaintInputs<'_> {
             .then(|| self.symbol_palette.as_deref())
             .flatten()
             .unwrap_or_default();
-        (self.symbol_rendering, palette)
+        // ImageStyle reserves the low two bits for the kernel rendering mode.
+        let flags = self.symbol_rendering | (u32::from(self.symbol_replace) << 2);
+        (flags, palette)
     }
 }
 
@@ -388,6 +391,7 @@ impl PaintOp {
     scalar!(layout_duration, Transition, Points, optional_float);
     scalar!(fit => object_fit, ObjectFit, Fit, identity);
     scalar!(symbol_rendering, SymbolRendering, Fit, identity);
+    scalar!(symbol_replace, SymbolEffect, Fit, |n| n != 0);
     scalar!(press_haptic, PressHaptic, Fit, identity);
     #[cfg(any(not(exact_core_product), exact_popover_side, exact_core_dynamic))]
     scalar!(popover_side, PositionArea, Fit, identity);
@@ -523,8 +527,9 @@ impl PaintOp {
                 PaintField::Corner(i),
                 PaintValue::Rem(n.to_bits()),
                 |out, [n, _], [i, _], basis| {
-                    out.corners[i as usize] =
-                        [basis.core.body_font().points() * f32::from_bits(n); 2];
+                    let limit = basis.row.layout.map_or(0, |l| l.text_limit());
+                    let body = basis.core.body_font().limited(limit);
+                    out.corners[i as usize] = [body.points() * f32::from_bits(n); 2];
                     out.corners_written = true;
                 },
             )

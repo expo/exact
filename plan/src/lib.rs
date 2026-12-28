@@ -152,6 +152,10 @@ pub const COMMIT_TEXT_RANGE: &str = "commitTextRange";
 /// its own named `share`, and authored names exclude `@`.
 pub const SHARE_SEND: &str = "@share";
 
+/// The command that ends a `forget` statement, with the state's name (LLP 1172.009 E7). The
+/// turn that makes it stored the initial value first, and removes the kept value when it commits.
+pub const FORGET: &str = "forget";
+
 /// Commands drained together after a successful turn (LLP 1096).
 pub const SOUND_COMMANDS: [&str; 4] = ["playSound", "playSounds", "stopSounds", "setSounds"];
 
@@ -965,7 +969,7 @@ pub fn is_portable_asset_path(source: &str) -> bool {
 
 pub use sources::{
     account_field, account_source, host_owned_source, is_account_source, runner_owned_source,
-    ResourceSource, PLACED_WIDGETS, RUNNER_OWNED_SOURCES,
+    ResourceSource, PICTURE, PLACED_WIDGETS, RUNNER_OWNED_SOURCES,
 };
 
 impl Plan {

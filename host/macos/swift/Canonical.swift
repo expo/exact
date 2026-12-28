@@ -14,6 +14,11 @@ let canonicalLinkIsSteady = false
 
 @MainActor func canonicalDrawings(_ host: SessionView) -> Data { macCanonicalDrawings() }
 
+/// The engine's font for a face and a size that its lines of glyphs name.
+let canonicalFont: CanonicalFont = { session, face, size in
+  session.flatMap { macTier2FontRef($0, face, size) }
+}
+
 @MainActor func canonicalLink(_ host: SessionView, _ target: Any, _ step: Selector)
   -> CADisplayLink
 {

@@ -66,8 +66,6 @@ pub(crate) fn folder(app: &App) -> Result<PathBuf, String> {
 /// it keeps on this computer.
 #[derive(Default)]
 pub struct Standard {
-    #[cfg(feature = "video")]
-    video: Option<exact_windows::AudioFiles>,
     #[cfg(feature = "surfaces")]
     surface: Option<std::sync::Arc<std::fs::File>>,
     #[cfg(feature = "standard")]
@@ -105,6 +103,17 @@ pub type Notify = fn(&str);
 
 #[cfg(feature = "standard")]
 impl Standard {
+    /// Downloads and pictures must resolve an app address in the same folder.
+    #[cfg(feature = "script")]
+    pub fn script_files(&mut self, folder: Result<PathBuf, String>) {
+        if let Some(script) = &self.script {
+            if let Some(artwork) = &mut self.artwork {
+                std::sync::Arc::make_mut(artwork).folder = folder.as_ref().ok().cloned();
+            }
+            exact_windows::Requests::keep(&script.files, folder);
+        }
+    }
+
     /// Keep the app's values, rows and unfinished writes in `folder`.
     pub fn keep(&mut self, folder: saved::Folder, notify: Notify) -> Result<(), String> {
         let failed = move |e: String| notify(&format!("A setting could not be saved. {e}"));
@@ -182,21 +191,6 @@ impl Sources for Standard {
 
     const NAMES: &'static [&'static str] = &[];
     const DATA: bool = true;
-
-    #[cfg(feature = "video")]
-    const VIDEO: bool = true;
-    #[cfg(feature = "video")]
-    const MEDIA_TIME: bool = true;
-    #[cfg(feature = "video")]
-    const MEDIA_SEEK: bool = true;
-    #[cfg(feature = "video")]
-    const MEDIA_VOLUME: bool = true;
-    #[cfg(feature = "video")]
-    const MEDIA_RATE: bool = true;
-    #[cfg(feature = "video")]
-    fn audio(&self) -> Option<&exact_windows::AudioFiles> {
-        self.video.as_ref()
-    }
 
     #[cfg(feature = "script")]
     fn answers(&self, _: &str) -> bool {
@@ -285,16 +279,6 @@ pub fn check_linked(
 ) -> Result<(App, Plan, Standard), String> {
     let (app, plan, _art) = exact_windows_api::decode(bytes, runner)?;
     let mut page = Standard {
-        #[cfg(feature = "video")]
-        video: exact_windows_api::video_source(&plan)
-            .map_err(|e| e.message)?
-            .map(|key| {
-                let file = exact_windows::AudioFile {
-                    mime: "video/mp4",
-                    bytes: _art.video.into_boxed_slice(),
-                };
-                std::sync::Arc::new([(key.to_owned(), file)].into())
-            }),
         #[cfg(feature = "surfaces")]
         surface: None,
         #[cfg(feature = "standard")]
@@ -319,11 +303,7 @@ pub fn check_linked(
         place: None,
         #[cfg(feature = "script")]
         script: match exact_core_plan::has_app_sources(&plan) {
-            true => {
-                let script = exact_windows::Script::sending(&plan, app.module.clone())?;
-                exact_windows::Requests::keep(&script.files, folder(&app));
-                Some(script)
-            }
+            true => Some(exact_windows::Script::sending(&plan, app.module.clone())?),
             false => None,
         },
         #[cfg(feature = "modules")]
@@ -331,6 +311,10 @@ pub fn check_linked(
         #[cfg(feature = "web")]
         web: Some(web(&app, _art.documents)?),
     };
+    #[cfg(feature = "script")]
+    if page.script.is_some() {
+        page.script_files(folder(&app));
+    }
     link(&app, &plan, &mut page)?;
     match runner {
         Runner::Plain => Program::admit(plan.clone(), &app.start)?,

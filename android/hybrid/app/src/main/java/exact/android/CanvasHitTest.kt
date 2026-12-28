@@ -75,7 +75,7 @@ internal class CanvasHitResult(
     // The hit unwinds from child to parent. An outer policy cannot revoke an inner pan.
     fun include(node: SceneNode, x: Float, y: Float, height: Float) {
         if (HOVER_LOOK) over?.add(node.id)
-        if ((SWIPE_ROWS || INTEREST) && topId == 0) topId = node.id
+        if ((SWIPE_ROWS || INTEREST || APP_SURFACES) && topId == 0) topId = node.id
         if (TOGGLES) meet(node)
         if (KEY_SURFACES) meetKeys(node)
         if (CONTEXT_MENUS && contextId == 0 && node.asksContext) contextId = node.id
@@ -144,6 +144,13 @@ internal class CanvasHitResult(
         if (valid.isEmpty()) return ExactCanvasView.ScrollAxisLock(0, ExactCanvasView.SCROLL_AXIS_NONE)
         val ids = IntArray(valid.size) { valid[it].id }
         return pickCanvasScrollAxisLock(scene, ids, ids[0], dx, dy)
+    }
+
+    /** The same point for its scrollers alone. */
+    fun scrolling() = CanvasHitResult(rootOverride).also {
+        it.candidates.addAll(candidates)
+        it.scrollables.addAll(scrollables)
+        it.scrollId = scrollId
     }
 
     fun gestureChain(): IntArray =
@@ -346,6 +353,11 @@ private fun hitTestNode(
         }
     }
     if (node.inert || !inside || node.isPointerNone) return false
+    if (APP_SURFACES && scene.isSurface(node)) {
+        if (clipped || node.isDisabled || !pointInsideRoundedNativeNode(node, nx, ny, effH)) return false
+        out.include(node, nx, ny, effH)
+        return true
+    }
     // An editor owns its content box even when its background is transparent.
     if (node.isEditable) {
         out.fieldId = node.id
