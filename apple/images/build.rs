@@ -11,6 +11,8 @@ fn main() {
         "box_edges",
         "language",
         "sliders",
+        "keyboard_context",
+        "motion_transaction",
         "suggestions",
         "text_sizes",
     ] {

@@ -7,7 +7,9 @@ use crate::{root, strings};
 pub use exact_apple_stamp::plist::APPLE_SIGN_IN;
 use exact_apple_stamp::{plist::Entitlements, SdkTarget};
 pub use exact_module_schema::local::passkeys::GRANT as PASSKEYS;
-pub use exact_module_schema::local::{approves, check_apple_client, protocol_routes};
+pub use exact_module_schema::local::{
+    approves, check_apple_client, mounts_routes, protocol_routes,
+};
 pub use exact_module_schema::Target;
 use exact_module_schema::{codegen, local};
 use exact_plan::Plan;
@@ -22,6 +24,8 @@ use std::path::{Path, PathBuf};
 mod editor;
 #[cfg(target_os = "macos")]
 pub use editor::clear_ios_editor;
+#[cfg(target_os = "macos")]
+pub(in crate::build) use editor::publish as publish_commands;
 
 #[path = "provider_inputs.rs"]
 mod provider_inputs;
@@ -30,7 +34,9 @@ mod provider_inputs;
 pub struct Packages {
     providers: Vec<Provider>,
     #[cfg(target_os = "macos")]
-    editor: Option<PathBuf>,
+    pub(in crate::build) editor: Option<PathBuf>,
+    #[cfg(target_os = "macos")]
+    editor_sources: BTreeMap<String, Vec<PathBuf>>,
     #[cfg(test)]
     capture_access: Option<PathBuf>,
     temporary_files: bool,
@@ -87,6 +93,13 @@ pub(super) struct Provider {
     pub(super) sources: Vec<PathBuf>,
     /// A provider written in Rust has this and no Swift sources.
     library: Option<Library>,
+}
+
+impl Provider {
+    fn headers(&self) -> Option<PathBuf> {
+        let headers = self.directory.with_file_name("swift/include");
+        (!local::app_owned(&self.package) && headers.is_dir()).then_some(headers)
+    }
 }
 
 /// The calls of the app's own modules and of the packages whose Swift the build links.
@@ -486,7 +499,10 @@ impl Packages {
         if let Some(domain) = &self.passkey_domain {
             entitlements.enable_passkeys(domain);
         }
-        if self.push_notifications() || self.push_start {
+        if self.push_notifications()
+            || self.push_start
+            || self.signing_grants.contains_key(local::calls::PUSH)
+        {
             entitlements.enable_push(development);
         }
         entitlements
@@ -580,6 +596,12 @@ impl Packages {
             if files.any(|path| place(path).is_err()) {
                 let package = &provider.package;
                 return Ok(Err(format!("the files of {package} are outside the app")));
+            }
+            if provider.headers().is_some() {
+                return Ok(Err(format!(
+                    "{} uses C headers outside the Swift snapshot",
+                    provider.package
+                )));
             }
             let frameworks = provider.directory.join("Frameworks");
             if frameworks.is_symlink() || frameworks.try_exists()? {
@@ -862,6 +884,10 @@ impl Packages {
             && self.legacy_root.is_none()
     }
 
+    pub(in crate::build) fn has_swift_packages(&self) -> bool {
+        self.graph.has_packages()
+    }
+
     /// Whether the link takes the packages' files from these folders alone. A Swift package, a
     /// Rust module or the `#include` of a shader can name files that neither folder has.
     pub(in crate::build) fn reads_only(&self, folders: &[&Path]) -> bool {
@@ -975,8 +1001,7 @@ impl Packages {
         }
         for provider in &self.providers {
             // The C interface of the package's Rust, which the app's engine archive links.
-            let headers = provider.directory.with_file_name("swift/include");
-            if !local::app_owned(&provider.package) && headers.is_dir() {
+            if let Some(headers) = provider.headers() {
                 search.extend(["-I".into(), headers.display().to_string()]);
             }
             graph.frameworks(&provider.directory, ctx.sdk_name)?;

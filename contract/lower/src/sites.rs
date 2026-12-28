@@ -207,6 +207,8 @@ pub struct Sites {
     pub list_action: Option<Span>,
     /// First keyed list selection binding.
     pub list_selection: Option<Span>,
+    /// First list whose menu takes its keys.
+    pub list_menu: Option<Span>,
     /// First dialog bound to an item.
     pub dialog_bind: Option<Span>,
     /// First query of a split decision.
@@ -217,8 +219,9 @@ pub struct Sites {
     pub form_width: Option<Span>,
     /// First call that copies a mounted picture.
     pub copy_image: Option<Span>,
-    /// Literal file paths in share requests, keyed by action and command position.
-    pub share_files: std::collections::BTreeMap<(exact_plan::ActionsId, usize), Vec<Span>>,
+    /// Calls that can share app files. A computed list has no literal entries.
+    pub share_files:
+        std::collections::BTreeMap<(exact_plan::ActionsId, usize), Vec<(Span, String)>>,
     /// The `preview=` of each share, keyed the same way.
     pub share_previews: std::collections::BTreeMap<(exact_plan::ActionsId, usize), Span>,
     /// The `files=` of each `DataTransfer`, for a host that starts no drags.
@@ -263,6 +266,10 @@ pub struct Sites {
     pub computed_accept: Option<Span>,
     /// First bar button with an axis preference.
     pub bar_axis: Option<Span>,
+    /// First route or navigation root that chooses how Back looks.
+    pub back_display: Option<Span>,
+    /// First search tab that stands apart.
+    pub tab_placement: Option<Span>,
     /// First element that defers a system gesture.
     pub gesture_edges: Option<Span>,
     /// First date picker that limits selection to listed days.
@@ -334,6 +341,8 @@ pub struct Sites {
     pub scroll_clip_margin: Option<Span>,
     /// First `-exact-max-zoom`, for host admission.
     pub max_zoom: Option<Span>,
+    /// First `placeholder` or `fadeDuration` of an `image`, for host admission.
+    pub image_fade: Option<Span>,
     /// Authored translation calls that contribute keys to the locale tables.
     pub translations: Option<std::collections::BTreeSet<Span>>,
     /// Authored commands and sends keyed by action and instruction offset.

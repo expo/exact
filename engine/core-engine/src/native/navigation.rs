@@ -147,6 +147,8 @@ impl crate::publication::Projection {
                 sides.chrome.get_mut(&u64::from(route)).unwrap().0.back = back;
                 nav.watched_names.insert(name);
             }
+            #[cfg(any(not(exact_core_product), exact_back_display))]
+            nav.publish_back_titles(&reader, numbers, sides, pushed);
         }
         Ok(())
     }

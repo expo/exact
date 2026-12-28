@@ -116,7 +116,7 @@ Put a `header` first in the route's component, after an optional `head`. Give it
 
 For a wordmark, put the image and heading together in their own row. Use a transparent image whose opaque pixels form the lettering. UIKit fits it at 24 points high, preserves its proportions and tints it with the system label color. The heading still names the page for VoiceOver and Back history. Keep the buttons outside the row and leave the title position free of tabs.
 
-```contract
+```text
 header:
   row:
     image "assets/mark.png" alt="" height=24
@@ -134,7 +134,7 @@ On these hosts the `header` is an ordinary box, so its title and buttons stand u
 - In an iOS app with `viewport-fit="cover"`, a vertical `scroll` or `list` that reaches under the bar starts its content below it, and a short page bounces. Content exactly as tall as its `scroll`, for example with `min-height="100%"`, starts under the bar. Set `navigationScroll` to move it below.
 - To be told when a refactor takes the bar away, add `requires="navigation-bar"` to the `header`, for example in a component that your screens share. `exact check` then refuses the header with the reason, such as a view that comes before it. The attribute adds nothing to the app.
 - On iOS and macOS, a pushed screen with no `header` still gets a bar with a Back button. The first screen of a stack gets none.
-- A `header` in the navigation root, beside the screens, is no bar. Every host draws it as you wrote it, and it stays when the screen changes. On iOS, it starts below the navigation bar of the current screen. With `viewport-fit="cover"` on the root, or `navigationBar="transparent"` on that screen, the bar takes no space from the root, so a header at the top overlaps it. To show only the shared header, set `navigationBar="none"` on the screens.
+- A `header` in the navigation root, beside the screens, is no bar. Every host draws it as you wrote it, and it stays when the screen changes. On iOS, it starts below the navigation bar of the current screen. With `viewport-fit="cover"` on the root, or `navigationBar="transparent"` on that screen, the bar takes no space from the root, so a header at the top overlaps it. It also overlaps the bar if the header itself reads `var(--exact-safe-area-inset-top)`, which starts it at the top of the window. To show only the shared header, set `navigationBar="none"` on the screens.
 
 ### Offer recent searches on macOS
 
@@ -374,6 +374,8 @@ A screen under another one stays mounted and its values stay up to date. Nobody 
 
 `navigationBack="back"` on the root names a control by its `id`. While that control is on screen, Back presses it instead, so Back and Cancel do the same thing in the example's compose screen. The value is an `id`, not the name of an action: `lower-navigation-back-id` warns when nothing has it.
 
+On iOS the bar shows a chevron for that control. Write `navigationBackDisplay="text"` beside a pushed screen's `navigationKey`, or on the root for every pushed screen, to show the control's own title instead, such as Cancel in an editor. The edge swipe works as it does with the chevron: it goes back when the control's action is only `nav = back(nav)`, and is off when the action does more. `"automatic"` on a screen brings its chevron back. The other hosts refuse the word, so put it in an arm for iOS if the app has other targets.
+
 On iOS, adding `testId="detail-back"` to that control keeps the system Back button and its history menu. In an XCTest on iOS 17 or later, use `app.navigationBars.buttons["detail-back"]`. On iOS 16, find the system button with `app.navigationBars["detail-back"].buttons["BackButton"]`. If the control is disabled or has a nonblank `aria-label`, the bar shows a custom button with the identifier on the button itself.
 
 On Android, Back on the first screen of any tab leaves the app.
@@ -428,7 +430,8 @@ So the example has a native tab bar on iOS and a drawn row on the Mac. Without t
 - Text inside a box in a tab, such as `row: text "3"`, is its badge on iOS.
 - `aria-label` on a tab is what VoiceOver says in place of the visible text. The bar and the sidebar keep showing the text.
 - `inert` on a tab, or on the `tablist`, keeps it in the bar and in the sidebar, but VoiceOver and the keyboard pass it. The screens in the tab stay.
-- `rel="search"` marks one tab as the search tab on iOS 18 and later. Linux and Windows refuse `rel` on any tab. The web refuses it on a `button` tab and accepts it on a `link` tab. Leave it out in an app for a host that refuses it. On iOS, to let Cancel in the search field go back to the tab that the search was opened from, see [Return from a search tab](../../@main/contract/reference/docs/recipes/tabs.md#return-from-a-search-tab).
+- `rel="search"` marks one tab as the search tab on iOS 18 and later. On the web, Linux and Windows, which draw the row as you wrote it, that tab looks and works like the others. On iOS, to let Cancel in the search field go back to the tab that the search was opened from, see [Return from a search tab](../../@main/contract/reference/docs/recipes/tabs.md#return-from-a-search-tab).
+- iOS 26 sets the search tab apart from the others. iOS 27 keeps it among them. Write `tabPlacement="separate"` on the tab to set it apart there too. Before iOS 26 there is no such look. The other hosts refuse the word, and so does a tab without `rel="search"`.
 - `appearance="none"` on the `tablist` keeps your own drawing on iOS.
 - iOS does not show a row between the pages and its tab bar, such as "No connection" or a player. The bar covers the row, and its space stays empty. Write `navigationTabAccessory=true` on the row, and iOS 26 and later show it in a capsule above the tabs. For an earlier iOS, put the row inside each page.
 - `toolbarPlacement="sidebar-adaptable"` on the `tablist` asks for a sidebar. On iOS 18 and later a person can turn the tab bar of a wide iPad window into one and back. iPadOS picks the one that shows first. The selected tab and the screens in it stay, also if other tabs come, go or change their names. A narrow window and an iPhone keep the ordinary bar.

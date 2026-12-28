@@ -93,16 +93,21 @@ pub(crate) const NO_SELECTION: &str =
 
 /// `UIKit` commits what fits of a composition in this editor.
 pub fn length_override(editor: &str) -> String {
-    format!(
-        "{editor} {{
-  override func unmarkText() {{
-    limitMark {{ super.setMarkedText($0, selectedRange: $1) }}
-    super.unmarkText()
-  }}
-}}
-"
-    )
+    format!("{editor} {{\n{UNMARK}}}\n")
 }
+
+const UNMARK: &str = "  override func unmarkText() {
+    limitMark { super.setMarkedText($0, selectedRange: $1) }
+    super.unmarkText()
+  }
+";
+
+const CONTEXT: &str = "  override var textInputContextIdentifier: String? {
+    guard let scene = textInputHost?.snapshot else { return nil }
+    let role = keyboardContext(scene, UInt32(clamping: tag))
+    return role.isEmpty ? nil : role
+  }
+";
 
 pub fn standalone_search_hooks(padded_fields: bool) -> String {
     let hooks = SwiftHooks {
@@ -156,7 +161,11 @@ impl SwiftHooks {
 
     /// The class of a one-line field, and the class that a paste report extends.
     pub(super) fn line_field(&self) -> (&'static str, Option<&'static str>) {
-        let plain = swift(self.field_length, "LimitedTextField", "UITextField");
+        let plain = swift(
+            self.field_length || self.keyboard_context,
+            "LimitedTextField",
+            "UITextField",
+        );
         let base = swift(self.padded_fields, "InsetTextField", plain);
         if self.paste {
             ("PasteField", Some(base))
@@ -170,8 +179,7 @@ impl SwiftHooks {
         swift(self.switch_control, "SwitchHolder", "SceneControlBase")
     }
 
-    /// Every editor shortens a composition before `UIKit` commits it (LLP 1172.015).
-    fn emit_length_overrides(&self, out: &mut String) {
+    fn emit_editor_overrides(&self, out: &mut String) {
         let editors = [
             (self.textarea, "extension SceneTextArea"),
             (self.padded_fields, "extension InsetTextField"),
@@ -186,26 +194,29 @@ impl SwiftHooks {
             ),
         ];
         for (_, editor) in editors.into_iter().filter(|(linked, _)| *linked) {
-            *out += &length_override(editor);
+            let _ = writeln!(out, "{editor} {{");
+            out.when(self.field_length, UNMARK);
+            out.when(self.keyboard_context, CONTEXT);
+            out.push_str("}\n");
         }
     }
 
     pub(super) fn emit_press_activation(&self, out: &mut String) {
-        return_if!(!self.press_detail && !self.inset_clip);
+        return_if!(!self.press_activation && !self.inset_clip);
         if self.inset_clip && self.text_controls {
             out.push_str(include_str!("../../../clip/TextClip.swift"));
         }
-        let press = format!("final class PressControl: {}", self.plain_control());
+        let press = format!("class PressControl: {}", self.plain_control());
         let control = swift(self.appearance, "extension SceneControl", &press);
         for declaration in [
-            (self.press_detail || self.appearance).then_some(control),
+            (self.press_activation || self.appearance).then_some(control),
             self.button.then_some("extension SceneButton"),
             self.text_controls.then_some("extension TextControl"),
         ]
         .into_iter()
         .flatten()
         {
-            activation::emit(out, declaration, self.press_detail);
+            activation::emit(out, declaration, self.press_activation);
         }
     }
 
@@ -241,6 +252,9 @@ impl SwiftHooks {
             self.file_picker => [
                 &flag("FileCancel", self.file_cancel),
                 &flag("FileError", self.file_error)
+            ];
+            self.slider && !self.slider_marks => [
+                "extension SessionView { @inline(__always) func refreshSliderMarks(_: UInt32) {} }\n"
             ];
             self.slider || self.stepper => [&flag("SliderText", self.slider_text)];
             self.slider => [
@@ -420,6 +434,11 @@ impl SwiftHooks {
             if self.textarea && self.markdown {
                 let _ = writeln!(out, "typealias MarkdownTextAreaBase = {base}");
             }
+            if self.vertical_input {
+                let _ = writeln!(out, "typealias VerticalInputBase = {base}");
+                out.push_str(include_str!("../../../controls/VerticalInput.swift"));
+                types.push_str("    if node.flags & SceneFlag.fieldMultiline == 0, let hints: ExactSceneFieldHints = view.snapshot?.row(node.node, .fieldhints), hints.content_sizing == 1 { return VerticalInput.self }\n");
+            }
             out.push_str("@MainActor func installEditor(_ view: SessionView, _ child: UIView) {\n  if let field = child as? UITextField { view.installField(field) }\n");
             if self.textarea {
                 let area = swift(self.markdown, "MarkdownTextArea", base);
@@ -433,16 +452,17 @@ impl SwiftHooks {
             }
             out.push_str("}\n");
             let search = self.search_field && !self.padded_fields;
+            let subclass = self.field_length || self.keyboard_context;
             out.when(
-                search && self.field_length,
+                search && subclass,
                 "extension SessionView { typealias PlatformSearchField = LimitedSearchField }\n",
             );
             out.when(
-                search && !self.field_length,
+                search && !subclass,
                 "extension SessionView { typealias PlatformSearchField = UISearchTextField }\n",
             );
-            if self.field_length {
-                self.emit_length_overrides(out);
+            if subclass {
+                self.emit_editor_overrides(out);
             }
             swift_sources! { types;
                 self.search_field && self.alerts => ["    if view.adoptedPromptFields.contains(node.node), let prompt = view.views[node.node] { return type(of: prompt) }\n"];

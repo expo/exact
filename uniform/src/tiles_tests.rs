@@ -257,6 +257,80 @@ fn a_scroll_moves_the_layer_and_draws_only_what_comes_near() {
     assert_eq!(window.rest(-150), 0);
 }
 
+/// A phone's scale is seldom a whole number, and its screen is seldom a whole number of points.
+#[test]
+fn a_scroller_with_edges_between_two_pixels_is_a_layer() {
+    let scale = 2.4375;
+    let screen = (0., 0., 256. / scale, 640. / scale + 0.1);
+    let behind = Drawing {
+        rectangle: (0., 0., screen.2 + 0.1, screen.3 + 40.),
+        ..boxed(filled())
+    };
+    let row = |at| Drawing {
+        rectangle: (8., at as f32 * 50., 60., 40.),
+        within: Some(5),
+        ..boxed(filled())
+    };
+    let drawings: Vec<_> = std::iter::once(behind).chain((0..40).map(row)).collect();
+    let page = lower(
+        &drawings,
+        &[clipper(5, screen, 2000.)],
+        &Pictures::default(),
+        &Vectors::default(),
+        Scheme::Light,
+        scale,
+    );
+    let mut window = Window::new(&page.unwrap());
+    window.rest(0);
+    window.rest(-10);
+    let [still, moves] = &window.layers[..] else {
+        panic!("{:?}", window.layers)
+    };
+    assert_eq!((still.key.node, moves.key.node), (0, 5));
+    assert_eq!((moves.offset, moves.clip), ([0, -10], [0, 0, 256, 640]));
+    // What does not scroll has no tile that is off the screen.
+    let off = |tile: &&Tile| tile.edges[0] >= 256 || tile.edges[1] >= 640;
+    assert_eq!(still.tiles.iter().find(off), None);
+}
+
+#[test]
+fn a_host_is_told_which_layers_show_a_scroller() {
+    let row = |at: f32, within| Drawing {
+        rectangle: (0., at, 200., 40.),
+        within: Some(within),
+        ..boxed(filled())
+    };
+    let shelf = Clipper {
+        within: Some(5),
+        ..clipper(6, (0., 100., 200., 40.), 40.)
+    };
+    let clippers = [clipper(5, (0., 0., 200., 300.), 2000.), shelf];
+    let page = lower(
+        &[row(0., 5), row(100., 6), row(400., 5)],
+        &clippers,
+        &Pictures::default(),
+        &Vectors::default(),
+        Scheme::Light,
+        1.,
+    );
+    let mut window = Window::new(&page.unwrap());
+    assert_eq!(window.tiles.ports(), []);
+    window.rest(-10);
+    let port = |node, offset, clip| Port {
+        node,
+        mover: 5,
+        offset,
+        clip,
+        round: None,
+    };
+    // The one inside has moved with the one around it.
+    let ports = [
+        port(5, [0, 0], [0, 0, 200, 300]),
+        port(6, [0, -10], [0, 90, 200, 130]),
+    ];
+    assert_eq!(window.tiles.ports(), ports);
+}
+
 #[test]
 fn a_host_that_waits_for_the_gpu_shows_a_page_after_two_plans() {
     let mut window = Window::new(&rows(200, &[]));

@@ -168,15 +168,14 @@ fn packed(config: &serde_json::Value, file: &str) -> Result<()> {
 pub(super) fn record(
     plan: &exact_plan::Plan,
     style: &str,
-    shared: Option<&[(&'static str, &'static str)]>,
+    shared: Option<&[(&str, &str)]>,
 ) -> (ModuleSchema, BTreeMap<String, String>) {
     let level = Level::of(plan);
     let mut hash = Sha256::new();
-    for (_, text) in linked(level)
-        .copied()
-        .chain(shared.unwrap_or(&PROJECT).iter().copied())
-        .chain(REVIEWED)
-    {
+    for (_, text) in linked(level) {
+        hash.update(Sha256::digest(text));
+    }
+    for (_, text) in shared.unwrap_or(&PROJECT).iter().chain(&REVIEWED) {
         hash.update(Sha256::digest(text));
     }
     hash.update(Sha256::digest(style));

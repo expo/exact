@@ -27,6 +27,8 @@
 -keep class exact.android.StateWordsKt
 -keep class exact.android.DescriptionKt
 -keep class exact.android.ExactPickerHost
+-keep class exact.android.FileInputHost
+-keep class exact.android.ShowPickerKt
 -keep class exact.android.TimePickerKt
 -keep class exact.android.SelectHost
 -keep class exact.android.ExactActivity {
@@ -146,6 +148,9 @@
     public static <methods>;
 }
 -keep class exact.android.DynamicPaletteNative {
+    public static native <methods>;
+}
+-keep class exact.android.MarkdownNative {
     public static native <methods>;
 }
 -keep class exact.android.TextMeasurer {

@@ -425,6 +425,7 @@ component Meter:
   expect text "value" == "42"
   expect text "status" == "failed"
   expect sent samples times == 1
+  expect sent samples.0.sensor == "left"
   answer events "reading" with [at 1 43, at 2 false]
   tap "retry"
   expect sent samples times == 2
@@ -438,6 +439,7 @@ test "Changing sensors retires pending samples and errors":
   clock +99
   tap "change"
   expect sent samples times == 2
+  expect sent samples.0.sensor == "right"
   clock +98
   expect text "status" == "waiting"
   clock +1
@@ -448,20 +450,6 @@ test "Changing sensors retires pending samples and errors":
   expect text "status" == "failed"
 "#,
         "2 tests, 0 failed",
-    );
-    std::fs::write(
-        app.join("app.test.contract"),
-        r#"test "Read a subscription's argument":
-  answer events "reading" with []
-  expect sent samples.0 == "left"
-"#,
-    )
-    .unwrap();
-    let out = exact_test(app, "app.test.contract");
-    assert!(
-        failures(&out)[0].1[0].contains("`expect sent samples times == N`"),
-        "{:?}",
-        out.findings
     );
 }
 

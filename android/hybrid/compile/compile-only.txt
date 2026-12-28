@@ -9,7 +9,6 @@ BoundDashesStubKt.class
 BoundShapesStubKt.class
 BoxShadowStubKt.class
 ButtonValueStubKt.class
-UniformStubKt.class
 CanvasCaptureStubKt.class
 CanvasEffectsKt.class
 CaretStubKt.class
@@ -48,6 +47,8 @@ FieldCommandsStubKt.class
 FieldDecorationsStubKt.class
 FieldLengthStubKt.class
 FieldSchemeStubKt.class
+FilePickerStubKt.class
+MarkdownFieldStubKt.class
 FocusPairsStubKt.class
 FocusStopsStubKt.class
 FrameCountsStubKt.class
@@ -58,6 +59,7 @@ HitSlopStubKt.class
 HoverLookStubKt.class
 ImageBlurStubKt.class
 ImageEventsStubKt.class
+ImageFadeStubKt.class
 InlineControlsStubKt.class
 InputEditTextStubKt.class
 InterestStubKt.class
@@ -115,6 +117,7 @@ ShareStubKt.class
 SharedElementsStub.class
 SharedElementsStubKt.class
 ShortcutsStubKt.class
+ShowPickerStubKt.class
 SliderStubKt.class
 SnapChangesStubKt.class
 SocketStreamStubKt.class
@@ -136,6 +139,7 @@ TextureHolderKt.class
 TileReorderStubKt.class
 TimePickerStubKt.class
 TogglesStubKt.class
+UniformStubKt.class
 VectorLoopsStubKt.class
 VerticalInputStubKt.class
 VideoAlphaStubKt.class

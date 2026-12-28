@@ -6,6 +6,7 @@ use std::process::Command;
 mod features;
 mod images;
 mod interactive;
+mod shell_parity;
 
 fn prepare_stage(sdk: &Sdk, stage: &Path) {
     fs::create_dir_all(stage.join("unstripped")).unwrap();
@@ -366,7 +367,7 @@ fn checkout_build_dir() -> tempfile::TempDir {
 fn package_source(app: &Path) -> PathBuf {
     let (sdk, root) = crate::hybrid_sdk(true).unwrap();
     crate::windows_host::check_source(&root.unwrap(), &sdk, Some(app)).unwrap();
-    fs::create_dir(app.join("assets")).unwrap();
+    fs::create_dir_all(app.join("assets")).unwrap();
     fs::write(
         app.join("assets/sample.png"),
         include_bytes!("../../../../../apps/apple-images/assets/sample.png"),
@@ -376,7 +377,9 @@ fn package_source(app: &Path) -> PathBuf {
     let assets = android::stage(app, app, &plan).unwrap();
     let apk = app.join("app.apk");
     let sizes = package_hybrid_to(None, app, &apk, Some(&plan), Some(&assets)).unwrap();
-    assert_eq!(sizes.plan, plan.encode().len() as u64);
+    // The rows of its streams count with the plan.
+    let rows = fs::metadata(assets.join("assets/event-streams")).map_or(0, |file| file.len());
+    assert_eq!(sizes.plan, plan.encode().len() as u64 + rows);
     apk
 }
 
@@ -649,7 +652,10 @@ fn seeded_kotlin_omissions_match_the_plain_hybrid_builder() {
     let omitted = || compile_only_classes(src).collect::<HashSet<_>>();
     // Read the shell's literal paths even on hosts without a shell. An
     // additional removal must be noticed even if no fixture emits that class.
-    let build = include_str!("../../../../hybrid/build.sh");
+    let build = concat!(
+        include_str!("../../../../hybrid/build.sh"),
+        include_str!("../../../../hybrid/host-sources.sh")
+    );
     let products = include_str!("../../../../hybrid/host-products.sh");
     let commands = [build, products]
         .join("\n")
@@ -728,6 +734,7 @@ unzip -q "$stage/app-classes.jar" -d "$stage/archive"
     assert!(plain.contains("BorderPatternStubKt"));
     assert!(plain.contains("BoxShadowStubKt"));
     assert!(plain.contains("ImageBlurStubKt"));
+    assert!(plain.contains("ImageFadeStubKt"));
     assert!(plain.contains("HitSlopStubKt"));
     assert!(plain.contains("PressFeedbackStubKt"));
     assert!(plain.contains("KeyframesStubKt"));
@@ -965,7 +972,8 @@ fn source_pack(app: &Path, pack: &Path) {
     )
     .unwrap();
     let min_sdk = expected.min_sdk;
-    let jars = prepare_host(&sdk, None, pack, Some(&assets), Some(&plan), min_sdk).unwrap();
+    let features = Features::for_app(&plan, app).unwrap();
+    let jars = prepare_host(&sdk, None, pack, Some(&assets), Some(&features), min_sdk).unwrap();
     fs::create_dir(pack.join("dex")).unwrap();
     run(
         sdk.dex(pack, min_sdk, "dex").args(jars.unwrap()),

@@ -2,7 +2,7 @@
 
 Exact builds a native UIKit app for iPhone and iPad. `exact dev ios` runs it in the iOS Simulator while you edit, and `exact build ios` writes an app bundle.
 
-A slider can set [a run-time dial](../forma.md#let-a-person-change-a-dial) with `setDial("hue", value)`. Add `persist` to the dial in `app.forma` to open in the saved colours. Use fixed colours for widgets and Live Activities.
+A slider can set [a run-time dial](../forma.md#let-a-person-change-a-dial) with `setDial("hue", value)`. Add `persist` to the dial in `app.forma` to open in the saved colours. If the design's `AccentColor` follows the dial, the controls open in the saved colour too, while the app icon, widgets, Live Activities and notifications have the accent at the dial's default. Use fixed colours for the other tokens of a widget or a Live Activity.
 
 ## Install the tools
 
@@ -22,7 +22,9 @@ rustup target add aarch64-apple-ios-sim
 exact dev ios
 ```
 
-The first run can take several minutes to prepare the Simulator host. The terminal names each step that takes more than a few seconds, and then says how long it took. `exact dev ios` then boots a Simulator, installs the app and opens it, and relaunches it after each saved change to the app. Saving a file that the app is not built from, such as a script in its folder, leaves it running with its state. Press `r` to relaunch it.
+The first run can take several minutes to prepare the Simulator host. The terminal names each step that takes more than a few seconds, and then says how long it took. `exact dev ios` then boots a Simulator, installs the app and opens it. Saving a file outside the build leaves the app running.
+
+In a single-window Contract app on the prebuilt host without a canvas or `app.ts`, try changing `text "Hello world"` to `text "Hello again"`. On save the new text appears in the running session. If the change needs a rebuild, the terminal tells you and the app stays on the current screen. Press `r` to relaunch or run `exact dev ios` again. Apps with multiple windows, `app.ts`, a canvas or a separate native link still relaunch on changes.
 
 The app it installs has its own bundle ID, `org.exact.skeleton.<app.id>.development.dev-interactive`. The line that starts with `exact dev (iOS): running` shows it. Use that ID, not the one in `app.json`, for commands such as `xcrun simctl terminate` and for tools that drive the Simulator. An app that Exact [links whole](#link-the-whole-app-from-a-checkout) keeps the ID in `app.json`, and replaces an app that `exact build ios` installed with it.
 
@@ -60,6 +62,8 @@ Install the CLI from an Exact checkout, and `exact dev ios` runs an app that nee
 - change a Swift file, `app.json` or an asset
 - change the Exact checkout, Xcode, Rust or the CLI
 
+For a GPU canvas declared in `surfaces`, iOS shows the view behind transparent pixels, as on macOS. Pass `[0.0; 4]` as the clear color to `gpu.pass` to show the page wherever you leave the canvas empty. Use premultiplied colors for translucent pixels. A clear color with alpha `1.0` covers the page.
+
 For an app with a Swift provider and `surfaces` or `worlds`, Exact checks the Rust drawing on each save. A change to the compiled drawing triggers a new link. To try the optimized build in the Simulator, run `exact build ios --sdk simulator --release` from an Exact checkout.
 
 Exact links at every build for other apps with a canvas and for apps with a control, a share target, a watch app, `delivery.json`, a Swift package, a Rust module, a Metal shader or Swift files outside a declared module. An app with a collection, or one that draws a canvas and sends requests, still stops with `dev.refused`.
@@ -67,6 +71,8 @@ Exact links at every build for other apps with a canvas and for apps with a cont
 ### Build a standalone Simulator app
 
 Use this build for Swift files in `modules/apple/` and the other features above when you want the app itself, without `exact dev ios`. Install the [TypeScript tools](../start.md#typescript-tools) first if the app uses `app.ts`.
+
+If your [Rust data crate](../rust-data.md) draws a 2D canvas, register its name and argument count in `canvas_surfaces` and implement `draw_2d`. From the app directory, run `exact build ios --sdk simulator --plan` to check that Exact can link the app locally. Run it again without `--plan` to check the registrations and build the app. Omit `--host-pack` because a prebuilt host has no copy of your drawer.
 
 From the root of a fresh clone, prebuild the Simulator catalogue of Rust libraries. The first run can take several minutes. Cargo can download missing packages when it resolves the catalogue’s locked dependencies. For offline work, run `cargo fetch --locked` from the clone while online.
 

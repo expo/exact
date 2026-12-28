@@ -19,6 +19,7 @@ pub(crate) enum OriginCollection {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct OriginArchive {
     pub list_selection: bool,
+    pub markdown_runs: bool,
     /// The app hears `resize` or `intersect`.
     pub geometry: bool,
     pub collection: OriginCollection,
@@ -35,6 +36,7 @@ pub(crate) struct OriginArchive {
     pub text_size_limit: bool,
     pub conditional_pan: bool,
     pub slider_limits: bool,
+    pub keyboard_context: bool,
     pub suggestions: bool,
 }
 
@@ -42,6 +44,7 @@ impl OriginArchive {
     pub(crate) fn for_envelope(envelope: &[u8]) -> Result<Self> {
         let opened = open_collection(envelope)?;
         Ok(Self {
+            markdown_runs: super::markdown_labels(opened.plan()),
             localized: exact_origin_state::time::reads_region(opened.plan()),
             wall_clock: exact_engine_origin::reads_wall_clock(&opened),
             page: exact_core_plan::host_facts::reads_window_visibility(opened.plan()),
@@ -50,6 +53,7 @@ impl OriginArchive {
             system_spacing: exact_core_plan::needs_system_spacing(opened.plan()),
             conditional_pan: exact_core_plan::presentation::conditional_pan(opened.plan()),
             slider_limits: exact_core_plan::slider_limits(opened.plan()),
+            keyboard_context: super::keyboard_context(opened.plan()),
             suggestions: super::suggestions(opened.plan()),
             text_language: exact_core_plan::text_language(opened.plan()),
             box_edges: super::box_edges(opened.plan()),

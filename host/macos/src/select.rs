@@ -18,6 +18,18 @@ use exact_schema::PropId::{
 };
 use exact_schema::{NodeType, PropId, StyleId};
 
+pub(crate) fn mac_access_sets(plan: &Plan) -> bool {
+    selection::has_role(plan, &["tree", "treeitem"])
+        || selection::native_property(
+            plan,
+            &[
+                PropId::AccessibilityRowCount,
+                PropId::AccessibilityColCount,
+                PropId::AccessibilityRowIndex,
+            ],
+        )
+}
+
 #[derive(Default)]
 struct Requirements {
     hint: bool,
@@ -226,6 +238,7 @@ selection_flags! {
         reader_place: false [shown] derived(!base.reader_scrolls.is_empty()
             || crate::reader::opens_at_a_place(plan)),
         mac_table: false,
+        mac_access_sets: false [hint] from mac_access_sets(plan),
         list_selection: false [input] from exact_core_plan::lists::uses_selection(plan),
         mac_type_select: false [hint] from selection::native_property(plan, &[PropId::TypeSelect]),
         mac_first_click: true [hint] from exact_core_plan::accepts_first_click(plan),
@@ -241,6 +254,7 @@ selection_flags! {
         paste_html: true [shown] derived(base.field && handles(plan, &[Paste])
             && exact_core_plan::paste_html_required(plan)),
         writing_suggestions: true [hint] from selection::writing_suggestions(plan),
+        vertical_input: true [hint] from exact_core_link::plan_uses_vertical_input(plan),
         field_length: true from selection::field_length(plan),
         field_graphemes: true from selection::field_graphemes(plan),
         range_frames: true from exact_core_plan::uses_range_frame(plan),
@@ -291,6 +305,7 @@ selection_flags! {
         clipboard_html: true from local::writes_clipboard_html(plan),
         header_default: true [hint] from selection::header_default(plan),
         bar_axis: false,
+        back_display: false,
         title_segments: true from selection::headers::controls(plan).segments,
         destructive_button: true from exact_core_link::plan_uses_destructive_button(plan),
         button_hints: true [hint] from selection::native_property(plan, &[PropId::AccessibilityHint, PropId::AccessibilityInputLabels, PropId::AccessibilityValue]),
@@ -307,7 +322,7 @@ selection_flags! {
         slider_text: true from exact_core_plan::own_spinbutton(plan)
             || exact_core_plan::needs_slider_text(plan),
         slider_limits: true from exact_core_plan::slider_limits(plan),
-        suggestions: true from exact_core_plan::suggests(plan, exact_core_plan::SuggestionKind::Text),
+        suggestions: true derived(base.slider_marks || base.field_suggestions),
         slider_neutral: true from exact_core_plan::slider_neutral(plan),
         select_push: false,
         bound_path: true derived(base.vectors && (0..plan.nodes.len() as u32)
@@ -324,11 +339,14 @@ selection_flags! {
         localized: false from selection::reads_region(plan),
         wall_clock: true from plan.locale.is_some() || selection::reads_wall_clock(plan),
         bundle_version: true from exact_core_plan::host_facts::reads_bundle_version(plan),
+        motion_transaction: true [standard_library] from exact_core_plan::uses_motion_transaction(plan),
         reveal_results: true [input] from !plan.result_actions().is_empty(),
         text_ranges: true [input] from plan.uses_text_ranges(),
-        share_html: true from exact_core_plan::share_html_required(plan),
+        share_results: true [input] from exact_core_plan::share_results_required(plan),
+        share_html: true from selection::share_html_required(plan),
         share_preview: true from exact_core_plan::share_preview_required(plan),
         root_settings: true from plan.root_settings_required(),
+        restoration_state: true from plan.has_restoration_state(),
         // The scene's entry is for iOS; this host publishes its window itself.
         shared_settings: true derived(base.multi_window && base.archive_plan.root_settings),
         timer_delays: true from selection::timer_delays(plan, config.any_expression),
@@ -390,6 +408,8 @@ selection_flags! {
         access_details: true from exact_core_plan::access_details(plan),
         spoken_ranges: true from selection::spoken_ranges(plan),
         stepper: true from exact_core_plan::needs_stepper(plan),
+        slider_marks: true from exact_core_plan::suggests(plan, exact_core_plan::SuggestionKind::Range),
+        field_suggestions: true from exact_core_plan::suggests(plan, exact_core_plan::SuggestionKind::Text),
         range_text: true from exact_core_plan::needs_slider_text(plan),
         own_spinbutton: true from exact_core_plan::own_spinbutton(plan),
         live_regions: true from selection::native_property(plan, &[PropId::AccessibilityLive])
@@ -474,6 +494,7 @@ selection_flags! {
         status_items: true,
         search_menu: true,
         menu_submenus: true => "macMenuSubmenus" from menu_submenus(plan),
+        menu_palettes: true from role_inside(plan, "menuitemradio", "group"),
         menu_groups: true => "macMenuGroups" from menu_groups(plan),
         menu_alternates: true => "macMenuAlternates",
         menu_only: true => "macosHasMenuOnly",
@@ -516,13 +537,15 @@ selection_flags! {
         menu_languages: true from plan.locales.len() > 1,
         menu_language_choice: true derived(base.menu_titles && base.menu_languages && plan.chooses_locale()),
         protocol_handlers: true,
+        embedded_routes: false from embeds_routes(plan),
         multi_window: true [standard_library] => "macosHasMultiWindow" from exact_core_link::plan_uses_open_window(plan)
             || !plan.route_windows.is_empty()
-            || plan_uses_window_links(plan),
+            || plan_uses_window_links(plan)
+            || embeds_routes(plan),
         named_windows: true => "macosHasNamedWindows" from exact_core_plan::native_tables::plan_uses_named_windows(plan),
         host_commands: true [hint, standard_library] derived(base.reveal || base.share || base.open_url
             || base.archive_plan.mac_text_export || base.archive_plan.document_commands || base.video_seeks || base.video_picture || exact_core_link::plan_closes_window(plan) || exact_core_link::plan_uses_host_commands(plan)),
-        share: true from exact_core_plan::any_command(plan, |name, _| name == "share"),
+        share: true from exact_core_plan::share_required(plan),
         open_url: true from exact_core_plan::open_url_required(plan),
         indicator_flash: true from exact_core_plan::any_command(plan, |name, _| name == "flashScrollIndicators"),
         reveal: true from exact_core_link::plan_uses_element_scroll(plan)
@@ -627,6 +650,7 @@ selection_flags! {
         held_keys: true,
         key_capture: true from handles(plan, &[Keycapture]),
         list_delete: true from handles(plan, &[Delete]),
+        list_menus: false from exact_core_plan::lists::uses_menu(plan),
         focus_ring_override: true [hint] from config.store || exact_core_plan::uses_focus_ring_override(plan),
         audio: false [hint] from exact_core_plan::native_tables::uses_audio(plan),
         video: true [hint] from exact_core_link::plan_uses_video(plan),
@@ -767,11 +791,32 @@ pub fn select_for_plan(plan: &Plan, config: &MacosAppConfig, release: bool) -> S
         release,
         local::has_views(plan),
         local::has_calls(plan),
+        false,
     )
+}
+
+pub(crate) fn embeds_routes(plan: &Plan) -> bool {
+    local::mounts_routes(plan)
+        || plan.bindings.iter().any(|b| {
+            b.kind == exact_plan::BindingKind::Prop
+                && b.id == PropId::NativeViewModuleName as u16
+                && selection::literal_string(plan, b.expr) == Some("route-panel")
+        })
 }
 
 pub(crate) fn uses_page_zoom(plan: &Plan) -> bool {
     exact_core_plan::any_command(plan, |name, _| name == exact_core_plan::PAGE_ZOOM_COMMAND)
+}
+
+fn only_blank_links(plan: &Plan) -> bool {
+    use exact_apple_stamp::popovers::last_prop;
+    plan.nodes.iter().all(|node| {
+        last_prop(plan, &node, PropId::Href).is_none()
+            || (!exact_core_plan::handles(plan, &node, EventKind::Press)
+                && last_prop(plan, &node, PropId::Target)
+                    .and_then(|b| selection::literal_string(plan, b.expr))
+                    .is_some_and(|target| target.eq_ignore_ascii_case("_blank")))
+    })
 }
 
 fn handles(plan: &Plan, events: &[EventKind]) -> bool {
@@ -801,21 +846,22 @@ fn can_have_role(plan: &Plan, node: &exact_plan::NodesRow, role: &str) -> bool {
 }
 
 fn menu_groups(plan: &Plan) -> bool {
-    if !selection::has_role(plan, &["group"])
-        || !selection::has_role(plan, &["menu"])
-        || !(selection::menu_commands(plan)
-            || selection::native_property(plan, &[PropId::ContextPopover]))
-    {
+    (selection::menu_commands(plan) || selection::native_property(plan, &[PropId::ContextPopover]))
+        && role_inside(plan, "group", "menu")
+}
+
+fn role_inside(plan: &Plan, child: &str, parent: &str) -> bool {
+    if !selection::has_role(plan, &[child]) || !selection::has_role(plan, &[parent]) {
         return false;
     }
     let mut index = exact_core_plan::ComponentCache::default();
     let mounts = exact_core_plan::Mounts::new(plan, &mut index);
     plan.nodes.iter().any(|node| {
-        can_have_role(plan, &node, "group")
+        can_have_role(plan, &node, child)
             && mounts
                 .ancestors(&node)
                 .into_iter()
-                .any(|id| can_have_role(plan, &plan.node(id), "menu"))
+                .any(|id| can_have_role(plan, &plan.node(id), parent))
     })
 }
 
@@ -930,8 +976,14 @@ pub(crate) fn select_with_modules(
     release: bool,
     local_views: bool,
     app_modules: bool,
+    account: bool,
 ) -> SelectedPlan {
     let mut s = SelectedPlan::from_plan(plan, config, release, local_views, app_modules);
+    // The account view posts a press. Core resolves the window target itself.
+    // AppKit's href handler would send a native event this view cannot take.
+    if account && s.hrefs && s.multi_window && !s.external_links && only_blank_links(plan) {
+        s.hrefs = false;
+    }
     let images = s.archive_plan.images;
     let has_prop = |prop| selection::native_property(plan, &[prop]);
     let context_popover = has_prop(PropId::ContextPopover);

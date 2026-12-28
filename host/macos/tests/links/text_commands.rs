@@ -182,6 +182,7 @@ fn macos_multiline_input_links_only_for_a_textarea_record() {
   view:
     column:
       input input=editLine aria-label="Title"
+      input value=draft input=editLine aria-label="URL" -exact-text-axis="vertical" field-sizing="content"
       textarea value=draft input=edit(1) aria-label="Draft"
 "#
         );

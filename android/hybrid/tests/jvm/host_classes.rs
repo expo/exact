@@ -57,6 +57,8 @@ pub(super) fn check(jdk: &tools::Jdk, full_classes: &Path, stub_classes: &Path) 
             "BorderHost.class",
             "BorderStroke.class",
             "ImageBlurHost.class",
+            "ImageFadeHost.class",
+            "StandIn.class",
             "HitSlopHost.class",
             "ElementActionOwner.class",
             "AccessSetNode.class",
@@ -172,7 +174,7 @@ pub(super) fn check(jdk: &tools::Jdk, full_classes: &Path, stub_classes: &Path) 
         assert_eq!(activity.contains("OpenUrlKt.drainActions:"), selected);
         assert!(!activity.contains("OpenUrlStubKt."));
         assert_eq!(
-            activity.contains("extends exact.android.ShareActivity"),
+            activity.contains("extends exact.android.FileInputActivity"),
             selected
         );
         assert!(!activity.contains("VideoPictureStubKt."));

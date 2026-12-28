@@ -193,8 +193,12 @@ fn dev_host_keeps_build_products_outside_disposable_generations() {
     assert_ne!(first.bundle, next.bundle);
     assert!(first.executable.is_file() && next.executable.is_file());
     assert!(!dir.join("app-gen-2/work").exists());
-    check_app_modules(dir);
-    assert!(first.executable.is_file() && next.executable.is_file());
+}
+
+#[test]
+#[ignore = "builds and runs the AppKit module fixture"]
+fn native_panel_sessions() {
+    check_app_modules(&workspace_root().join("target/macos-native-panel"));
 }
 
 fn check_refusals(

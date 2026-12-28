@@ -271,6 +271,7 @@ impl SwiftHooks {
     ) {
         if let Some(pan) = self.layout_pan {
             sources.swift(true, "transform/LayoutPan");
+            sources.swift(self.native_views, "transform/TouchOwner");
             pan.companions(sources);
         }
         header.when(self.ibex_carrier, IBEX_CARRIER_C_HEADER);

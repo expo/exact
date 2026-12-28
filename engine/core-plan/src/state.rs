@@ -484,6 +484,32 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             )
             .map_err(ActionError::Event)?;
         let (action, args) = resolve_action_prop(&self.plan, &mut snapshot, action, args)?;
+        #[cfg(exact_list_selection)]
+        let args = if const { SELECT & crate::WINDOWS != 0 } {
+            let stale = || ActionError::Event(EventError::UnknownTarget(target));
+            let mut args = args;
+            let row = self.plan.action(action);
+            if kind == EventKind::Contextmenu && self.plan.str(row.name).starts_with("@listMenu/") {
+                args = vec![self.menu_snapshot(target).ok_or_else(stale)?];
+            } else if let [_, Value::Number(n)] = args.as_slice() {
+                if kind == EventKind::Press
+                    && *n < 0.
+                    && row
+                        .params
+                        .iter()
+                        .last()
+                        .is_some_and(|id| self.plan.str(self.plan.param(id).name) == "@list")
+                {
+                    let held = snapshot
+                        .slot(SlotsId((-1. - n) as u32), 0)
+                        .map_err(|_| stale())?;
+                    args[1] = self.menu_arm(&held).ok_or_else(stale)?;
+                }
+            }
+            args
+        } else {
+            args
+        };
         Ok((action, args, snapshot.context))
     }
 

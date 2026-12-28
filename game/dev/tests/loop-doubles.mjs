@@ -1,5 +1,31 @@
-import { readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+
+const ENGINE = resolve(import.meta.dir, '../../..');
+
+/** The temporary directories and games of one test file, which calls `clear` after each test. */
+export function makeTemps() {
+  const temps = [];
+  const makeTemp = prefix => {
+    const dir = mkdtempSync(join(tmpdir(), prefix));
+    temps.push(dir);
+    return dir;
+  };
+  return {
+    makeTemp,
+    makeFakeGame() {
+      const dir = makeTemp('exact-loop-game-');
+      mkdirSync(join(dir, 'src'), { recursive: true });
+      writeFileSync(join(dir, 'Cargo.toml'), '[package]\nname = "fake-game"\n');
+      writeFileSync(join(dir, 'src/lib.rs'), 'pub fn tick() -> u32 { 1 }\n');
+      return { dir, own: true, engine: ENGINE, name: 'fake-game' };
+    },
+    clear() {
+      while (temps.length) rmSync(temps.pop(), { recursive: true, force: true });
+    },
+  };
+}
 
 /** Deterministic in-memory O14 instance double for testing every reload law & failure mode. */
 export function makeDoubleFactory(behaviors) {

@@ -77,6 +77,20 @@ fn lift_geometry(a: &Attr) -> Option<(Expr, Expr)> {
     Some((inset, radius))
 }
 
+/// `-exact-control-size` with `regular` written as `medium`, which it means.
+pub(crate) fn control_size(a: &Attr) -> Result<Attr, LowerError> {
+    let mut attr = a.clone();
+    result_arms(&mut attr.value, false, &mut |value| {
+        if let Expr::Str(word, _) = value {
+            if word == "regular" {
+                *word = "medium".into();
+            }
+        }
+        Ok(())
+    })?;
+    Ok(attr)
+}
+
 // A condition or match subject can use the same string for a different purpose.
 fn result_arms(
     value: &mut Expr,
@@ -415,20 +429,7 @@ impl Lowerer<'_> {
                 return Ok(());
             }
             "delete" if tag == "list" => {
-                if let Some(own) = siblings.iter().find(|a| a.name == "aria-selected") {
-                    return err(
-                        "lower-attr-tag",
-                        "The `bind` of this list says which rows are selected. Remove `aria-selected`.",
-                        own.span,
-                    );
-                }
-                let held = self.holds_selection(a, siblings, scope)?;
-                let (held, _) = self.typed_code(&held, scope, locals)?;
-                bindings.push(prop_row(
-                    exact_kernel_style::PropId::AccessibilitySelected,
-                    held,
-                    crate::IMPLIED,
-                ));
+                bindings.push(self.selection_binding(a, siblings, scope, locals)?);
                 return self.handler(tag, "delete", None, a, scope, locals, handlers);
             }
             "keep-mounted" => return self.bind_keep_mounted(a, scope, locals, bindings),
@@ -498,11 +499,13 @@ impl Lowerer<'_> {
                 let sentinel = match &a.value {
                     Expr::Str(s, _) if s == "auto" => "_exact_auto",
                     Expr::Str(s, _) if s == "reuse" => "_exact_reuse",
+                    Expr::Str(s, _) if s == "tab" => "_exact_tab",
+                    Expr::Str(s, _) if s == "separate" => "_exact_separate",
                     Expr::Str(s, _) if s == "new" => "_exact_new",
                     _ => {
                         return err(
                             "lower-attr-value",
-                            "`window` on `link` accepts \"auto\", \"reuse\", or \"new\"",
+                            "`window` on `link` accepts \"auto\", \"reuse\", \"new\", \"tab\", or \"separate\"",
                             a.span,
                         );
                     }
@@ -519,9 +522,11 @@ impl Lowerer<'_> {
             _ => {}
         }
         // HTML's names: an `optgroup`'s heading, and an `option`'s state that CSS calls `:checked`.
+        // A field's `placeholder` is a text, and an image's is a picture.
         let own = match (tag, a.name.as_str()) {
             ("optgroup", "label") => Some(exact_kernel_style::PropId::AccessibilityLabel),
             ("option", "selected") => Some(exact_kernel_style::PropId::Checked),
+            ("image", "placeholder") => Some(exact_kernel_style::PropId::ImagePlaceholder),
             _ => None,
         };
         let known = own
@@ -838,18 +843,19 @@ impl Lowerer<'_> {
                         };
                         Some(vec![Attr { value, ..a.clone() }])
                     }
-                    _ if *rows == [StyleId::ControlSize] => {
+                    _ if *rows == [StyleId::LineHeight] => {
                         let mut attr = a.clone();
                         result_arms(&mut attr.value, false, &mut |value| {
                             if let Expr::Str(word, _) = value {
-                                if word == "regular" {
-                                    *word = "medium".into();
+                                if let Some(room) = line_room(word) {
+                                    *word = format!("-exact-gap({room})");
                                 }
                             }
                             Ok(())
                         })?;
                         Some(vec![attr])
                     }
+                    _ if *rows == [StyleId::ControlSize] => Some(vec![control_size(a)?]),
                     _ => None,
                 };
                 let a = written.as_ref().map_or(a, |m| &m[0]);
@@ -934,6 +940,22 @@ impl Lowerer<'_> {
                     asm.number(f64::from(mask));
                     bindings.push(prop_row(prop, self.b.code(asm), a.written));
                     return Ok(());
+                }
+                if prop == PropId::KeyboardContext {
+                    if !matches!(tag, "input" | "textarea") {
+                        return err(
+                            "lower-attr-tag",
+                            "`-exact-keyboard-context` belongs on an `input` or `textarea`",
+                            a.span,
+                        );
+                    }
+                    if !matches!(&a.value, Expr::Str(value, _) if !value.trim().is_empty()) {
+                        return err(
+                            "lower-attr-value",
+                            r#"`-exact-keyboard-context` needs a nonempty literal role such as "word""#,
+                            a.span,
+                        );
+                    }
                 }
                 if prop == PropId::KeyboardAccessory {
                     if tag != "textarea" {
@@ -1086,24 +1108,19 @@ impl Lowerer<'_> {
                         sites.button_value.get_or_insert(a.span);
                     }
                 }
-                if prop == PropId::Lang {
-                    if let Some(sites) = &mut self.sites {
-                        sites.text_language.get_or_insert(a.span);
-                    }
-                }
-                if prop == PropId::ScrollClipMargin {
-                    if let Some(sites) = &mut self.sites {
-                        sites.scroll_clip_margin.get_or_insert(a.span);
-                    }
-                }
-                if prop == PropId::MaxZoom {
-                    if let Some(sites) = &mut self.sites {
-                        sites.max_zoom.get_or_insert(a.span);
-                    }
-                }
-                if matches!(prop, PropId::EnabledMin | PropId::EnabledMax) {
-                    if let Some(sites) = &mut self.sites {
-                        sites.slider_limits.get_or_insert(a.span);
+                if let Some(sites) = &mut self.sites {
+                    let first = match prop {
+                        PropId::Lang => Some(&mut sites.text_language),
+                        PropId::ScrollClipMargin => Some(&mut sites.scroll_clip_margin),
+                        PropId::MaxZoom => Some(&mut sites.max_zoom),
+                        PropId::ImagePlaceholder | PropId::FadeDuration => {
+                            Some(&mut sites.image_fade)
+                        }
+                        PropId::EnabledMin | PropId::EnabledMax => Some(&mut sites.slider_limits),
+                        _ => None,
+                    };
+                    if let Some(first) = first {
+                        first.get_or_insert(a.span);
                     }
                 }
                 if prop == PropId::Multiple && control == Some("date multiple") {
@@ -1433,4 +1450,19 @@ pub(super) fn check_layout_pan(attrs: &[Attr]) -> Result<(), LowerError> {
         }
     }
     Ok(())
+}
+
+/// Only a natural line plus a pixel length denotes space between lines.
+/// Other properties keep their usual interpretation of `lh`.
+fn line_room(word: &str) -> Option<&str> {
+    let (name, terms) = word.trim().strip_suffix(')')?.split_once('(')?;
+    let mut parts = terms.split_ascii_whitespace();
+    if !name.eq_ignore_ascii_case("calc")
+        || !parts.next()?.eq_ignore_ascii_case("1lh")
+        || parts.next()? != "+"
+    {
+        return None;
+    }
+    let room = parts.next()?;
+    (parts.next().is_none() && room.to_ascii_lowercase().ends_with("px")).then_some(room)
 }

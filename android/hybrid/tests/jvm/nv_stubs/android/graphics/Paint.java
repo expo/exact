@@ -68,6 +68,7 @@ public class Paint {
     public Paint() {}
     public Paint(int flags) {}
     public Paint(Paint paint) { set(paint); }
+    public boolean isElegantTextHeight() { return false; }
     public void set(Paint paint) {
         size = paint.size;
         color = paint.color;
@@ -79,6 +80,8 @@ public class Paint {
 
     public int getColor() { return color; }
     public void setColor(int c) { color = c; }
+    public int getAlpha() { return color >>> 24; }
+    public void setAlpha(int alpha) { color = color & 0xFFFFFF | alpha << 24; }
     public float getStrokeWidth() { return strokeWidth; }
     public void setStrokeWidth(float w) { strokeWidth = w; }
     public Style getStyle() { return style; }

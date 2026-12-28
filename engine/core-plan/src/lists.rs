@@ -194,6 +194,26 @@ pub fn selection(p: &Plan, node: &exact_plan::NodesRow) -> Option<exact_plan::Ac
     (p.str(action.name).starts_with("@__bind_list_") && action.writes.len == 2).then_some(h.action)
 }
 
+/// Whether a button of this app's menus takes the keys of a list.
+pub fn uses_menu(p: &Plan) -> bool {
+    p.params.iter().any(|row| p.str(row.name) == "@listMenu")
+}
+
+/// Whether this button takes the keys that its list captured. A button of a row carries the arm
+/// of the row, and a button of a menu a negative number.
+pub fn takes_menu_keys(p: &Plan, node: &exact_plan::NodesRow) -> bool {
+    node.handlers.iter().map(|h| p.handler(h)).any(|h| {
+        let list = p.action(h.action).params.iter().last();
+        h.event == EventKind::Press
+            && list.is_some_and(|id| p.str(p.param(id).name) == "@list")
+            && h.args.iter().last().is_some_and(|arg| {
+                let code = p.code_at(p.arg(arg).expr);
+                code.first() == Some(&(exact_plan::Opcode::Number as u8))
+                    && code.get(8).is_some_and(|high| high & 0x80 != 0)
+            })
+    })
+}
+
 /// Whether the state of this list's `selection` holds one optional key and not a list of keys.
 pub fn selects_one(p: &Plan, selection: exact_plan::ActionsId) -> bool {
     use exact_plan::TypeKind::{List, Option};
@@ -973,6 +993,8 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         #[cfg(not(exact_core_product))]
         ("command.scrollBy", "The web, iOS, macOS, Android and Linux run `scrollBy`. Here, use `scrollIntoView(id)` with the element to show"),
         #[cfg(not(exact_core_product))]
+        ("command.showPicker", "The web, iOS and Linux run `showPicker`. Here, show an input that this host supports. A press on it opens its picker"),
+        #[cfg(not(exact_core_product))]
         ("stdlib.scrollMetrics", "The web, iOS, macOS, Android and Linux answer `scrollMetrics`. Here, use `reachend` on a virtualized list to act near its end"),
         #[cfg(not(exact_core_product))]
         ("resources.viewport-orientation", "Only the web and Android answer `orientationType` and `orientationAngle` so far. Remove both from the type that this entry reads. `width > height` tells landscape from portrait"),
@@ -981,9 +1003,11 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         #[cfg(not(exact_core_product))]
         ("prop.writingSuggestions", "Only the web, iOS, macOS and Windows read `writingsuggestions`. Omit it from this entry. `spellcheck` and `autocorrect` work here."),
         #[cfg(not(exact_core_product))]
-        ("handlers.file-error", "Remove `error` from the `input type=\"file\"`. iOS, Linux and macOS report a failed import to the app."),
+        ("handlers.file-error", "Remove `error` from the `input type=\"file\"`. Android, iOS, Linux and macOS report a failed import to the app."),
         #[cfg(not(exact_core_product))]
         ("handlers.drop-error", "Remove `error` from this drop target. Only macOS reports a failed Finder import. Use a file filter such as `dropAccept=\"text/csv,.csv\"` on macOS."),
+        #[cfg(not(exact_core_product))]
+        ("prop.keyboardContext", "Only iOS remembers keyboards by role. Omit `-exact-keyboard-context` on this host."),
         #[cfg(not(exact_core_product))]
         ("prop.keyboardAccessory", "Only iOS presents `-exact-keyboard-accessory`. Omit it and put a Done button beside the editor."),
         #[cfg(not(exact_core_product))]
@@ -991,7 +1015,7 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         #[cfg(not(exact_core_product))]
         ("prop.screenbrightness", "Only Android sets the brightness of its window so far. Put the element with `screenbrightness` under `if page.platform == \"android\":`, and on this host show the code large, dark on white."),
         #[cfg(not(exact_core_product))]
-        ("prop.textAxis", "Only Android wraps the text of an `input` so far. Omit `-exact-text-axis` and `field-sizing` from this entry. To show the whole value, put a `text` with the same value, `width=\"100%\"` and `overflow-wrap=\"break-word\"` below the input."),
+        ("prop.textAxis", "Only Android, iOS and macOS wrap the text of an `input` so far. Omit `-exact-text-axis` and `field-sizing` from this entry. To show the whole value, put a `text` with the same value, `width=\"100%\"` and `overflow-wrap=\"break-word\"` below the input."),
         #[cfg(not(exact_core_product))]
         ("handlers.event.pointercancel", "The web, iOS, macOS, Android, Linux and Windows report `pointercancel`. To show a preview while a person drags a range on this host, compare the value from its `input` with the value from its last `change`"),
         #[cfg(not(exact_core_product))]

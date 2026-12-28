@@ -244,6 +244,11 @@ pub fn check_plan_target(
             return Err(vec![error]);
         }
     }
+    if map.is_none() && exact_core_plan::image_fade(plan) {
+        if let Some(error) = image_fade_refusal(target, Span::default()) {
+            return Err(vec![error]);
+        }
+    }
     check_target(plan, target, map.map(|m| m.parts().1), input)
 }
 
@@ -312,6 +317,9 @@ fn uses_view_prop(plan: &Plan, tag: &str, prop: &str) -> bool {
     })
 }
 
+pub(crate) const RESTORE_REMEDY: &str =
+    "`restore` requires macOS, iOS or iPadOS. Use ordinary `state` for local values on this host.";
+
 fn check_target_with(
     plan: &Plan,
     target: &str,
@@ -319,6 +327,13 @@ fn check_target_with(
     input: &Path,
     declaration: impl Fn(&str, &str) -> Option<Value>,
 ) -> Result<(), Vec<CompileError>> {
+    if plan.has_restoration_state() && !matches!(target, "ios" | "macos") {
+        return Err(vec![name_error(
+            "lower-window-restore",
+            RESTORE_REMEDY.into(),
+            Span::default(),
+        )]);
+    }
     if let Some(error) =
         reminder_refusal(plan, target).or_else(|| crate::shader::target_refusal(plan, target))
     {
@@ -326,6 +341,11 @@ fn check_target_with(
     }
     if !can_select_rows(target) && exact_core_plan::lists::uses_selection(plan) {
         return Err(vec![list_selection_refusal(target, Span::default())]);
+    }
+    if exact_core_plan::lists::uses_menu(plan) {
+        if let Some(error) = list_menu_refusal(target, Span::default()) {
+            return Err(vec![error]);
+        }
     }
     if plan.pane_slots().next().is_some() {
         let names = "`showPane`, `hidePane` and `paneHidden`";

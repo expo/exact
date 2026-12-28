@@ -174,10 +174,13 @@ extension SessionView: UIContextMenuInteractionDelegate {
     guard let link = interaction as? LinkMenu, let opening = link.opening(self, location) else {
       return nil
     }
-    let configuration = UIContextMenuConfiguration(identifier: opening.id, previewProvider: nil) {
+    let providers = linkProviders(self, link, opening.id, opening.provider)
+    let configuration = UIContextMenuConfiguration(
+      identifier: opening.id, previewProvider: providers.preview
+    ) {
       [weak self, weak link] _ in
       guard let self, let link else { return nil }
-      return LinkMenu.menu(self, link, opening.provider)
+      return LinkMenu.menu(self, link, providers.actions)
     }
     let binding: ExactSceneContextMenu? = snapshot?.row(link.id, .contextmenu)
     configuration.preferredMenuElementOrder = menuElementOrder(binding?.menu_order)
@@ -188,3 +191,11 @@ extension SessionView: UIContextMenuInteractionDelegate {
 private func rowPreview(_: some UIView, _: LinkMenu, _: Snapshot, _: LinkMenu.PreviewID)
   -> UITargetedPreview?
 { nil }
+
+typealias LinkProviders = (
+  actions: LinkMenu.Provider, preview: UIContextMenuContentPreviewProvider?
+)
+
+@MainActor private func linkProviders(
+  _: some UIView, _: LinkMenu, _: LinkMenu.PreviewID, _ actions: @escaping LinkMenu.Provider
+) -> LinkProviders { (actions, nil) }

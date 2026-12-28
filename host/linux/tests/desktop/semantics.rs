@@ -371,21 +371,31 @@ fn seeded_keyboard_focus_clears_pinned_controls_without_pulling_pointer_focus() 
 
 #[test]
 fn seeded_links_dispatch_only_current_web_activations_to_the_window() {
+    links_dispatch(());
+    #[cfg(feature = "reader")]
+    links_dispatch(reader::Documents::default());
+}
+
+fn links_dispatch(pages: impl crate::Http + 'static) {
     let plan = contract::compile(
-        r#"component Reader:
+        r#"routes nav:
+  home "/"
+  blocked "/blocked"
+component Reader:
   state chosen = false
   action choose():
     chosen = true
   view:
     column:
+      text `at ${top(nav).name} ${top(nav).id}`
       link testId="choose" href="https://example.invalid/blocked" press=choose():
         text "Choose"
-      link testId="read" href=(chosen ? "https://example.invalid/current?p=1#top" : "https://example.invalid/old"):
+      link testId="read" target="_blank" href=(chosen ? "https://example.invalid/current?p=1#top" : "https://example.invalid/old"):
         text "Read"
 "#,
     )
     .unwrap();
-    let host = Host::boot(plan, "/", (), (), (320, 180)).unwrap();
+    let host = Host::boot(plan, "/", (), pages, (320, 180)).unwrap();
     let choose = target(&host, "choose");
     let read = target(&host, "read");
     let (send, opened) = mpsc::channel();
@@ -397,7 +407,7 @@ fn seeded_links_dispatch_only_current_web_activations_to_the_window() {
         Action::Press(read),
         Action::End,
     ];
-    worker_frames(Options::default(), actions, |mut channels| {
+    let frames = worker_frames(Options::default(), actions, |mut channels| {
         channels.open_web = Box::new(move |url| send.send(url).unwrap());
         drive::<false, _>(
             host,
@@ -416,6 +426,12 @@ fn seeded_links_dispatch_only_current_web_activations_to_the_window() {
         opened.try_iter().collect::<Vec<_>>(),
         ["https://example.invalid/current?p=1#top"]
     );
+    let route = |frame: &Frame| {
+        let mut texts = frame.controls.iter().map(|c| c.title.clone());
+        texts.find(|text| text.starts_with("at home "))
+    };
+    let first = route(&frames[0]);
+    assert!(first.is_some() && frames.iter().all(|frame| route(frame) == first));
 }
 
 #[test]
@@ -1120,6 +1136,8 @@ pub(super) fn button_window(input: Sender<Action>) -> WindowState {
         commands: None,
         #[cfg(feature = "commands")]
         workspace: None,
+        #[cfg(feature = "commands")]
+        unshown: Default::default(),
         #[cfg(feature = "tray")]
         tray: None,
         gesture: None,

@@ -703,6 +703,22 @@ extension ExactMacAppDelegate {
           value.doubleValue < 1
         else { fatalError("reversal did not start at the displayed scale") }
       }
+      let restore = host.testIds.first { $0.value == "restore" }!.key
+      precondition(host.performAccessiblePress(restore))
+      wait("restored model") { abs(pivot.affineTransform().a - 1) < 0.01 }
+      color.displayIfNeeded()
+      present()
+      precondition(idle() && color.layer?.animation(forKey: background) == nil)
+      precondition(slide.animation(forKey: "exact.transform.translation.x") == nil)
+      precondition(abs((cover.presentation()?.affineTransform().a ?? 0) - 1) < 0.01)
+      if !reduced {
+        precondition(nested.layer?.animation(forKey: "exact.layout.position.x") != nil)
+      }
+      precondition(host.performAccessiblePress(reverse.key))
+      wait("reset after restore") { abs(pivot.affineTransform().a - 0.5) < 0.01 }
+      if !reduced {
+        precondition(abs((cover.animation(forKey: key)?.duration ?? 0) - 0.35) < 0.001)
+      }
       precondition(host.performAccessiblePress(stop.key))
       wait("cancelled playback") {
         let row: ExactSceneTransform? = host.snapshot?.row(id, .transform)

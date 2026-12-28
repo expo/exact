@@ -29,7 +29,8 @@ impl<E: Encoded> Workers<E> {
         for _ in 0..THREADS {
             let (asks, give) = (asks.clone(), give.clone());
             // A thread ends with the view, which holds the other ends of its channels.
-            std::thread::spawn(move || {
+            let thread = std::thread::Builder::new().name("uniform picture".into());
+            let run = move || {
                 begin();
                 loop {
                     let asked = asks.lock().unwrap().recv();
@@ -38,7 +39,8 @@ impl<E: Encoded> Workers<E> {
                         return;
                     }
                 }
-            });
+            };
+            thread.spawn(run).expect("a thread for pictures");
         }
         Self {
             pictures: HashMap::new(),
@@ -50,6 +52,10 @@ impl<E: Encoded> Workers<E> {
 
     pub fn insert(&mut self, number: u32, picture: E) {
         self.pictures.insert(number, Arc::new(picture));
+    }
+
+    pub fn remove(&mut self, number: u32) {
+        self.pictures.remove(&number);
     }
 
     pub fn ask(&mut self, wanted: Vec<RasterKey>) {

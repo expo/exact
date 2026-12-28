@@ -616,13 +616,15 @@ impl Component {
 pub struct Persist {
     /// The state's name.
     pub name: String,
-    /// Where `persist` is written.
+    /// Whether the window owns this value.
+    pub restore: bool,
+    /// Where the modifier is written.
     pub span: Span,
 }
 impl Component {
     /// Whether the state `name` says `persist`.
     pub fn persists(&self, name: &str) -> bool {
-        self.persist.iter().any(|p| p.name == name)
+        self.persist.iter().any(|p| !p.restore && p.name == name)
     }
 }
 /// `name = expr`.

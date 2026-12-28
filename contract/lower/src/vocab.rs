@@ -52,7 +52,7 @@ pub fn host_note(name: &str) -> Option<&'static str> {
             r#"`text-overflow="-exact-middle"` puts the ellipsis in the middle of a line that is too long, so the end of a file name or an address stays in view. iOS, macOS, Android and Linux support it on a `text` that has a literal `white-space="nowrap"`, `overflow="hidden"` and no elements inside it. Screen readers and copied text have the whole line. On the web, on Windows and in the terminal, give the ending a `text` of its own or write `ellipsis`."#,
         ),
         "line-height" => Some(
-            r#"`line-height="-exact-gap(4px)"` puts 4 px between one line and the next, and every line keeps the height that its text style or font gives. One line is as high as without it, and three lines are 8 px higher, at every text size. iOS, macOS and Android support it. On the other targets write a height for every line, such as `line-height=1.5`."#,
+            r#"`line-height="-exact-gap(4px)"` puts 4 px between one line and the next, and every line keeps the height that its text style or font gives. One line is as high as without it, and three lines are 8 px higher, at every text size. iOS, macOS, Android and Windows support it. The literal `line-height="calc(1lh + 4px)"` gives the same spacing. On the other targets write a height for every line, such as `line-height=1.5`."#,
         ),
         "border-radius" => Some(
             r#"`border-radius="-exact-concentric"` gives a corner the radius of the box around it less the distance between the two edges, so both arcs have one centre. The nearest box with a round corner counts, also the card of a grouped list. `border-radius="max(6px, -exact-concentric)"` sets a least radius. iOS, macOS, Android, Linux and Windows support it. On the web and in the terminal, write the difference, such as `border-radius=16` in a card with `border-radius=24 padding=8`. `env(-exact-display-corner-radius, 0px)` is the corner radius of the display on Android 12 and later, alone or in `calc()` and `max()`. iOS refuses it, and elsewhere the fallback applies."#,
@@ -104,6 +104,12 @@ pub fn host_note(name: &str) -> Option<&'static str> {
         ),
         "-exact-scroll-clip-margin" => Some(
             r#"How many pixels, from 0 to 64, a `scroll` shows past its edges, for the shadows of its cards. `scroll overflow-x="scroll" overflow-y="hidden" -exact-scroll-clip-margin=8` shows 8 above and 8 below. Its size, its snap positions and the area that takes touches stay the same, and a box around it that clips still does. The web and Android support it. On the web the cards are the scroll's own children, in `display="flex" flex-direction="row"` with `scrollbar-width="none"`. On the other targets leave room inside the scroll, such as `padding-top=8 padding-bottom=8`."#,
+        ),
+        "navigationBackDisplay" => Some(
+            r#"On iOS, "text" on a route or the navigation root shows the title of the control that `navigationBack` names, such as Cancel, in place of the Back chevron. The press stays, and the edge swipe works as it does with the chevron. A route's own value wins over the root's, and "automatic" restores the chevron. A control without a visible title keeps it too."#,
+        ),
+        "tabPlacement" => Some(
+            r#""separate" on the tab with `rel="search"`, on iOS: the tab stands apart from the others, also when its screen has no search field, and a press opens no keyboard. iOS 26 does this by itself and iOS 27 does with this word. Earlier versions have no such look. It holds for as long as the tab bar exists."#,
         ),
         "-exact-bar-axis" => Some(r#"On iOS 27.1 or later, give a header or bottom toolbar button `-exact-bar-axis="horizontal-only"` to hide it when no horizontal bar is available, or `"vertical-preferred"` to favor the side bar. `"automatic"` restores the default."#),
         "-exact-button-role" => Some(
@@ -190,8 +196,8 @@ pub const COMPILE_ATTRS: &[CompileAttr] = &[
     CompileAttr {
         name: crate::dataset::FRAME_SIZING,
         accepts: r#"a literal "auto" or "content-height""#,
-        only: "an `iframe` on web, Android, macOS and standalone iOS",
-        note: "With content-height, the frame is as tall as its document. Leave height unset and use max-height to set a limit. The default is auto. On iOS and macOS, auto also fits a local document when height is unset. On web the document must permit the embedding origin.",
+        only: "an `iframe` on web, Android, macOS, Linux, Windows and standalone iOS",
+        note: "With content-height, the frame is as tall as its document. Leave height unset and use max-height to set a limit. The default is auto. Except on web and Android, auto also fits a local document when height is unset, and only a local document can set the height. On web the document must permit the embedding origin.",
     },
     CompileAttr {
         name: "class",
@@ -288,6 +294,7 @@ pub const CONTEXTUAL: &[(&str, &str)] = &[
         "a `button` with an `-exact-button-role`",
     ),
     ("-exact-max-zoom", "a `scroll` with one child"),
+    ("fadeDuration", "`image`"),
     ("-exact-lift-shape", "a draggable link"),
     ("-exact-lift-background", "a draggable link"),
     ("draggable", "`link` with `href` and `dataTransfer`"),
@@ -490,7 +497,8 @@ pub fn attributes<'a>(
                 "press" | "longpress" => matches!(tag, "button" | "link"),
                 "disabled" => field || matches!(tag, "button" | "link" | "select"),
                 "href" | "target" | "rel" => tag == "link",
-                "alt" => tag == "image",
+                "alt" | "fadeDuration" => tag == "image",
+                "placeholder" if tag == "image" => true,
                 "rows" => tag == "textarea",
                 "type" => tag == "input",
                 "value" if tag == "progress" => true,
