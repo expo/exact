@@ -51,11 +51,13 @@ fn scene_flags(recipe: &[String]) -> Vec<String> {
 }
 
 /// What a shipped app's object is built with. What draws text, pictures and the page itself is
-/// built for speed, and the rest for size.
-const RELEASE: [&str; 6] = [
+/// built for speed, and the rest for size. The archive is linked for speed: linking for size
+/// vectorizes no loop, whatever its crate asks for.
+const RELEASE: [&str; 7] = [
     "lto=\"fat\"",
     "codegen-units=1",
-    "opt-level=\"s\"",
+    "opt-level=3",
+    "package.\"*\".opt-level=\"s\"",
     "package.exact-canonical.opt-level=3",
     "package.exact-canonical-text.opt-level=3",
     "package.exact-painted.opt-level=3",

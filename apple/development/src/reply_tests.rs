@@ -164,6 +164,35 @@ fn stale_observation(generation: u32) -> Event {
 }
 
 #[test]
+fn seeded_action_needs_its_own_input_even_when_uikit_reports_success() {
+    let (mut session, mut resident) = (boot(), Resident::default());
+    let (_, generation) = show(&mut session);
+    let advance = Listener::node(&mut session, "advance".into())
+        .unwrap()
+        .unwrap();
+    let record = Record::Action {
+        test_id: "message".into(),
+        name: "Next".into(),
+    };
+    let events = [
+        Event::Press { node: advance },
+        stale_observation(generation),
+    ];
+    let (verdict, _) = answer_with(&mut resident, &mut session, record.clone(), events);
+    assert_eq!(verdict, Verdict::Accepted);
+
+    // A handler that returns true without posting input must not reuse the last press.
+    let action = resident.begin(&mut session, &serde_json::to_vec(&record).unwrap());
+    assert_eq!(action["action"], "Next");
+    assert_eq!(action["reads"], Value::Null);
+    let error = resident
+        .listener
+        .act(&mut session, Value::Null, true)
+        .unwrap_err();
+    assert!(error.contains("did not deliver"), "{error}");
+}
+
+#[test]
 fn a_press_answers_with_its_own_turn() {
     use Verdict::{Accepted, CommitRefused, Dropped};
     let (mut session, mut resident) = (boot(), Resident::default());
