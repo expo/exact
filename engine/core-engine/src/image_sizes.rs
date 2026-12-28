@@ -789,7 +789,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     /// The record of an image's `load`, from the `width,height` that the host read in the file.
-    /// A host sends no size for a symbol, whose natural size is one em square.
+    /// The Android canvas sends no size for a symbol, whose natural size is one em square.
     #[cfg(exact_load_sizes)]
     pub(crate) fn load_size(&self, node: u32, value: &str) -> Option<exact_plan::Value> {
         let size = match value.split_once(',') {
