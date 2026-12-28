@@ -191,6 +191,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             popover_side: false,
             popover_anchor: false,
             background_layers: false,
+            box_edges: false,
             localized: mask & 8192 != 0,
             wall_clock: mask & 8 != 0,
             page: mask & 16 != 0,
