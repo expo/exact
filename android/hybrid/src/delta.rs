@@ -328,6 +328,11 @@ impl Session {
                 not(any(target_os = "android", exact_no_scene_colours))
             ))]
             mark_rows!(scroll_zooms, MASK_GEOM | MASK_SCROLL);
+            #[cfg(any(
+                exact_image_fade,
+                not(any(target_os = "android", exact_no_scene_colours))
+            ))]
+            mark_rows!(image_stand_ins, MASK_META_STR);
             #[cfg(exact_native)]
             mark_rows!(effects, MASK_TEXT_STYLE);
             #[cfg(exact_native)]
@@ -584,6 +589,11 @@ impl Session {
                         not(any(target_os = "android", exact_no_scene_colours))
                     ))]
                     Some(Table::ScrollZoom) => MASK_GEOM | MASK_SCROLL,
+                    #[cfg(any(
+                        exact_image_fade,
+                        not(any(target_os = "android", exact_no_scene_colours))
+                    ))]
+                    Some(Table::ImageStandIn) => MASK_META_STR,
                     #[cfg(exact_native)]
                     Some(Table::Effect) => MASK_TEXT_STYLE,
                     #[cfg(exact_native)]
@@ -1036,6 +1046,7 @@ impl Session {
                 }
                 #[cfg(exact_native)]
                 self.encode_box_paint(&mut buf, id, shade);
+                sparse::push_stand_in(&mut buf, &self.snapshot, id);
                 #[cfg(all(exact_native, any(feature = "hit-slop", not(target_os = "android"))))]
                 if let Some((s, _)) = self.snapshot.row::<exact_scene::Slop>(id) {
                     buf.push(0x20);

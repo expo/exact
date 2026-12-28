@@ -335,6 +335,8 @@ pub struct Sites {
     pub scroll_clip_margin: Option<Span>,
     /// First `-exact-max-zoom`, for host admission.
     pub max_zoom: Option<Span>,
+    /// First `placeholder` or `fadeDuration` of an `image`, for host admission.
+    pub image_fade: Option<Span>,
     /// Authored translation calls that contribute keys to the locale tables.
     pub translations: Option<std::collections::BTreeSet<Span>>,
     /// Authored commands and sends keyed by action and instruction offset.

@@ -731,6 +731,12 @@ pub fn window_requests_required(plan: &Plan) -> bool {
     binds_property(plan, Screencapture) || binds_property(plan, Screenbrightness)
 }
 
+/// Whether an `image` has a stand-in or fades its picture in.
+pub fn image_fade(plan: &Plan) -> bool {
+    use crate::vocab::PropId::{FadeDuration, ImagePlaceholder};
+    binds_property(plan, ImagePlaceholder) || binds_property(plan, FadeDuration)
+}
+
 fn binds_property(plan: &Plan, prop: crate::vocab::PropId) -> bool {
     binds_column(plan, prop as u16)
 }

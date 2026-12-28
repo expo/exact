@@ -63,6 +63,8 @@ pub struct Node {
     /// One pattern tag a byte: the top side in the lowest, then clockwise.
     pub border_patterns: u32,
     pub image_blur: Option<f32>,
+    /// The fade in milliseconds and the source of an image's stand-in.
+    pub stand_in: Option<(f32, String)>,
     pub hit_slop: Option<[f32; 4]>,
     /// Whether a long press runs an action, and the menu it opens or zero.
     pub context: Option<(bool, u32)>,
@@ -516,6 +518,11 @@ impl Mirror {
                     let radius = r.f32();
                     has_hints = r.u8();
                     radius
+                });
+                node.stand_in = (has_hints == 0x2e).then(|| {
+                    let stand_in = (r.f32(), r.string());
+                    has_hints = r.u8();
+                    stand_in
                 });
                 node.hit_slop = (has_hints == 0x20).then(|| {
                     let edges = std::array::from_fn(|_| r.f32());
