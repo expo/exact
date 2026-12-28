@@ -2179,8 +2179,11 @@ names: qr, qr code, qr-code, qrcode, barcode, barcodes, scan, scanner, webcam, t
 
 Contract has no camera tag. A camera is a view of a package.
 
-- For a live picture on iOS, macOS and the web, run `exact module install camera`. It adds
+- For a live picture on iOS, macOS, Android and the web, run `exact module install camera`. It adds
   `requestCamera()` and the view `camera-preview` as `local/camera`.
+  Its `shutter` command holds a picture in the view for review. `retake` discards it
+  and resumes the preview. On Android, approve `android.permission.CAMERA` in
+  `android.permissions`.
 - To read a QR code or barcode from the live picture on iOS, Android and the web, list
   `@exact/barcode-scanner` in `packages` and import its view `barcode-scanner`. `facing="user"`
   scans with the front camera.

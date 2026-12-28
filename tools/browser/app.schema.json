@@ -112,10 +112,10 @@
     },
     "launch": {
       "type": "array",
-      "description": "On macOS, launch modules run in the order listed. Each module supplies Swift sources in modules/<name>/apple/launch/. iOS builds reject nonempty launch lists.",
+      "description": "On macOS, launch modules run in the order listed. Each module supplies Swift sources in modules/<name>/apple/launch/. iOS builds reject nonempty launch lists. An app for both lists the modules in host.macos.launch.",
       "items": {
         "type": "string",
-        "pattern": "^[a-z][a-z0-9]*$"
+        "pattern": "^[a-z][a-z0-9-]*$"
       },
       "x-ios-impact": "native-binary"
     },
@@ -2235,6 +2235,7 @@
             "increasedMemoryLimit": { "$ref": "#/$defs/memoryOutsideIos" },
             "mailClient": { "$ref": "#/$defs/mailClientOutsideIos" },
             "assets": { "$ref": "#/properties/assets" },
+            "launch": { "$ref": "#/properties/launch" },
             "mcpHttp": {
               "description": "Let the native store serve local MCP clients over HTTP at this URL.",
               "type": "string",

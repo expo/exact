@@ -32,7 +32,7 @@ pub const VIEWPORT_SLOT: &str = "snapshot_viewport";
 /// holds the chosen values, initially the defaults, and the host replaces
 /// them with the person's choices at render.
 pub const CONFIGURATION_SLOT: &str = "snapshot_configuration";
-pub use drawn::compile_drawn;
+pub use drawn::{compile_android, compile_drawn};
 pub(crate) use entry::{admitted_source_plan, inspect_entries};
 pub use entry::{
     compile, compile_entries, compile_entries_for_build, entry_build_warnings, write_entries,
