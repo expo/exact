@@ -605,6 +605,14 @@ fn build_impl_inputs(
                 );
             }
             inputs.impl_files.insert(web_rel.into(), web_bytes);
+            if spec.package_id == exact_pkg_media::PACKAGE_ID
+                && spec.slice == exact_pkg_media::CAMERA
+            {
+                let view = "web/viewfinder.mjs";
+                inputs
+                    .impl_files
+                    .insert(view.into(), read_non_empty(&pkg_dir.join(view)));
+            }
             let gen = generate_typescript_dts(schema);
             inputs
                 .generated_bindings

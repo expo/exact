@@ -213,6 +213,10 @@ iOS and macOS also add spaces around a pasted word and take the extra space away
 
 Browsers, iOS, macOS and Windows can offer to finish a sentence as a person types. Where the words must be their own, as in an answer to a question, write HTML's [`writingsuggestions=false`](https://html.spec.whatwg.org/multipage/interaction.html#writing-suggestions) on the `input` or `textarea`. It changes that field only and leaves spelling, correction and smart punctuation as they are. On the web, a field without it follows the page around it, and then the browser. On iOS and macOS it turns off inline predictions and Writing Tools, and the words above the iOS keyboard stay. On Windows, it asks the touch keyboard to turn off text prediction. Other keyboards and input methods may ignore the preference. `exact check` refuses it for Android and Linux.
 
+The web, iOS and macOS accept `resize="none"` on a `textarea`. iOS and macOS take only that literal value and refuse any other, including one chosen by a condition such as `resize=(page.platform == "web" ? "none" : "")`. The web also accepts CSS values such as `"vertical"`.
+
+Android, Linux and Windows refuse the `resize` style. For an app that also runs there, write the `textarea` with `resize="none"` under `if page.platform == "web":` and one without it in the `else:`. Declare `type Page = { platform: string }`, and read `page` with `resource page = exactPage() as shape Page`.
+
 ### Show a long value on several lines
 
 An `input` shows one line, so a long web address runs out of view. On Android, `-exact-text-axis="vertical"` wraps it. The field grows with its lines up to `max-height` and then scrolls. It is still an `input`: Return and the keyboard's action key run `submit`, and a pasted line break is dropped.
@@ -971,7 +975,7 @@ This app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows
 
 ### Props of the other parts
 
-Wrap an optional value in `some`, as in `tint=some("AccentColor")`. The last column says on which hosts a call inside a `column` with every option set to `none` passes `exact check`. Keep `AnswerTile` and `RoundButton` inside a parent element. Both choose what to draw with a conditional, which cannot be the root of a view.
+Wrap an optional value in `some`, as in `tint=some("AccentColor")`. The last column says on which hosts a call inside a `column` with every option set to `none` passes `exact check`. Keep `AnswerTile` and `RoundButton` inside a parent element in the app's root view. Both choose what to draw with a conditional, which cannot be the root of the app's view.
 
 | Part | Props | Passes `exact check` on |
 | --- | --- | --- |

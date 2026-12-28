@@ -295,6 +295,9 @@ pub struct TerminalNodeMeta {
     pub paragraph: Option<ParagraphFacts>,
     pub snap: Option<SnapFacts>,
     pub motion: Option<Box<crate::MotionStyle>>,
+    /// The declaration gives this node a color of its own, which can equal the one around it.
+    /// Read only in an app with motion.
+    pub own_ink: bool,
     /// The looks with the keyboard's focus and while pressed. Their rows name no node.
     #[cfg(not(any(target_os = "ios", target_os = "android", exact_no_scene_colours)))]
     pub held: Option<Box<HeldLooks>>,

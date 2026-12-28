@@ -375,8 +375,8 @@ fn pre_push_bar_items_back_guard_and_fixed_cover_insets_refuse_seeds() -> Result
         ),
         (
             "repeat-back",
-            "guard !posted, let (outlet, entries)",
-            "guard let (outlet, entries)",
+            "guard !posted, ",
+            "guard ",
             "Back delivery count differs at completion",
         ),
         (

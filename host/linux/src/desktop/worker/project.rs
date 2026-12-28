@@ -248,7 +248,8 @@ pub(super) fn project<const MOTION: bool>(
             in_dialog = true;
             if top == Some(node) {
                 let motion = meta.motion.take().filter(|_| MOTION);
-                let motion = motion.map(|m| motion::Motion::read(*m, host.engine.plan()));
+                let motion = motion
+                    .map(|m| motion::Motion::read(*m, host.engine.plan(), scene, companion, node));
                 dialog = Some(Modal {
                     target: Target {
                         visit: active,
@@ -309,7 +310,7 @@ pub(super) fn project<const MOTION: bool>(
         // The window lifts an open dialog out of the boxes around it.
         let card = top.filter(|_| in_dialog);
         let motion = if MOTION && kind != Kind::Svg && !meta.has_gesture {
-            meta.motion.take()
+            meta.motion.take().filter(|m| m.plays())
         } else {
             None
         };
@@ -450,6 +451,7 @@ pub(super) fn project<const MOTION: bool>(
                     &mut text,
                     target.visit,
                     &mut inline::Parts::default(),
+                    false,
                 );
                 if shown.next().is_none() && !runs.is_empty() {
                     return text;
@@ -485,6 +487,7 @@ pub(super) fn project<const MOTION: bool>(
                     &mut text,
                     target.visit,
                     &mut parts,
+                    motion.is_some(),
                 );
                 if scene.row::<exact_scene::Label>(node).is_none() {
                     name = if parts.spaces.is_empty() {
@@ -826,7 +829,9 @@ pub(super) fn project<const MOTION: bool>(
             language: spoken.map_or_else(Default::default, |id| text::language(scene, id)),
             style,
             meta,
-            motion: match motion.map(|m| motion::Motion::read(*m, host.engine.plan())) {
+            motion: match motion
+                .map(|m| motion::Motion::read(*m, host.engine.plan(), scene, companion, node))
+            {
                 Some(Ok(motion)) => Some(motion.place(scene, companion, node)),
                 Some(Err(why)) => {
                     unread.get_or_insert(why);
