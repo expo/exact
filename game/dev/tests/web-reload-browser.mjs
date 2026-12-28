@@ -162,11 +162,17 @@ try {
   // Observe messages at the worker boundary without changing the game or its input.
   await context.addInitScript(() => {
     window.inputs = [];
+    window.resizes = [];
     const send = Worker.prototype.postMessage;
     Worker.prototype.postMessage = function (record, ...rest) {
       if (record?.op === 'input') window.inputs.push(record.payload.kind);
       if (record?.op === 'warm') window.startArgs = record.payload.defaultArgs;
       if (record?.op === 'read') window.visibleWorker = this;
+      if (record?.op === 'resize') {
+        const resize = { width: record.payload.width, done: false };
+        window.resizes.push(resize);
+        this.addEventListener('message', ({ data }) => { if (data.id === record.id) resize.done = true; });
+      }
       if (record?.op === 'adopt') window.usesSchemaSeed = record.payload.seed === undefined;
       if (record?.op === 'hold' && window.releaseDuringHold) {
         document.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyD', bubbles: true }));
@@ -702,10 +708,12 @@ try {
   await metrics.send('Emulation.setEmulatedMedia', { media: 'screen' });
   await surfaceAt(1360, 860);
   assert.deepEqual(await bounds(), [[680, 430], [680, 430]]);
-  // The surface can change before the worker finishes drawing at its new size.
-  await hud.evaluate(async () => (await window.game).state());
+  // The surface can change before the page hears that the worker has finished drawing.
+  const resized = () => hud.waitForFunction(() => window.resizes.every(resize => resize.done), null, { timeout: 5000 });
+  await resized();
   // Hold the worker request across three observed sizes. Only the latest may follow it.
-  const sentSizes = await hud.evaluate(async () => {
+  const heldSizes = await hud.evaluate(async () => {
+    window.resizes.length = 0;
     const send = Worker.prototype.postMessage;
     const held = [];
     Worker.prototype.postMessage = function (message, ...rest) {
@@ -726,11 +734,23 @@ try {
     for (const call of held) call.send();
     return held.map(call => call.width);
   });
-  assert.deepEqual(sentSizes, [630]);
+  assert.deepEqual(heldSizes, [630]);
+  await resized();
+  assert.deepEqual(await hud.evaluate(() => window.resizes.map(resize => resize.width)), [630, 560]);
   await surfaceAt(1120, 860);
   await hud.waitForFunction(() => window.moves.length, null, { timeout: 3000 });
   assert.deepEqual(await hud.evaluate(() => window.moves), [0]);
   assert.equal(await hud.evaluate(() => window.startArgs.wide), 0n);
+  // waitForFunction takes the promise of an async predicate for true, so poll the tick from here.
+  const reachTick = async wanted => {
+    const deadline = Date.now() + 5000;
+    for (;;) {
+      const { tick } = await hud.evaluate(async () => (await window.game).state());
+      if (tick >= wanted) return;
+      assert(Date.now() < deadline, `the game stopped at tick ${tick} before tick ${wanted}`);
+      await Bun.sleep(25);
+    }
+  };
   // Withhold the next acknowledgement while the counter advances.
   await hud.evaluate(async () => {
     const send = Worker.prototype.postMessage;
@@ -743,7 +763,7 @@ try {
   });
   await hud.waitForFunction(() => window.acknowledge !== undefined);
   const tick = await hud.evaluate(async () => (await (await window.game).state()).tick);
-  await hud.waitForFunction(async tick => (await (await window.game).state()).tick >= tick + 4, tick);
+  await reachTick(tick + 4);
   assert.equal(await hud.evaluate(() => window.moves.length), 2);
   await hud.evaluate(() => window.acknowledge());
   await hud.waitForFunction(() => window.moves.length >= 3);
@@ -856,11 +876,8 @@ try {
   const hudRestart = await hud.evaluate(() => window.__exactReload.restart());
   assert(hudRestart.ok);
   // The counter answers in tick 0 and then rests.
-  await hud.evaluate(async () => {
-    const game = await window.game;
-    while ((await game.state()).tick === 0) await new Promise(requestAnimationFrame);
-    window.firstRead();
-  });
+  await reachTick(1);
+  await hud.evaluate(() => window.firstRead());
   await heard([7]);
   await hud.waitForFunction(() => window.moves.at(-1) === 0);
   assert((await hud.evaluate(() => window.__exactReload.back())).ok);
