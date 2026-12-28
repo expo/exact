@@ -700,6 +700,17 @@ pub(super) struct ContainerMetrics {
     /// Whether the width of a box in it can depend on a height.
     pub(super) reads_height: bool,
     pub(super) has_image: bool,
+    pub(super) lines: LineBreaks,
+}
+
+/// What a container asks of the lines of a wrapping column, itself or one inside it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum LineBreaks {
+    Keep,
+    /// It is a wrapping column of a known width, which its items fit.
+    Fit,
+    /// A line can break, and widen its column, once the height found is definite.
+    Break,
 }
 
 impl ContainerMetrics {
