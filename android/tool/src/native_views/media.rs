@@ -52,7 +52,13 @@ pub(super) fn stage(
         let (name, text) = source!("Viewfinder.kt");
         add(name, text)?;
         let package = "exact.modules.exact_media.photo";
-        let binding = bindings(&photo, package, None)?.ok_or("Missing photo operation")?;
+        let mut binding = bindings(&photo, package, None)?.ok_or("Missing photo operation")?;
+        if schema.slice(VIDEO).is_some() {
+            let (name, text) = source!("MoviePreview.kt");
+            add(name, text)?;
+        } else {
+            binding.push_str("\ninternal typealias Shutter = CameraShutter\n");
+        }
         add("PhotoBindings.kt", &binding)?;
         targets.push((format!("operation == \"{PHOTO}\""), package));
     }
@@ -104,8 +110,13 @@ pub(super) fn stage(
         let bindings = bindings(&part, "exact.android.app", Some((KOTLIN_PACKAGE, class)))?
             .ok_or("Missing recording operations")?;
         add(&format!("{class}Bindings.kt"), &bindings)?;
+        let preview = if slice == VIDEO && schema.slice(CAMERA).is_some() {
+            "{ context, lost -> exact.modules.exact_media.photo.borrowCamera(context, lost) }"
+        } else {
+            ""
+        };
         staged.held.push_str(&format!(
-            "    private val {field} = {KOTLIN_PACKAGE}.{class}()\n"
+            "    private val {field} = {KOTLIN_PACKAGE}.{class}({preview})\n"
         ));
         staged.closes.push(if slice == VIDEO {
             "camera.close()"

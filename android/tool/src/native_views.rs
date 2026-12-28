@@ -1,6 +1,7 @@
 //! Link app-owned Android providers from the resolved plan (LLP 1172.008.003 D2–D3).
 //! Kotlin checks the generated references against isolated provider sources.
 mod account;
+pub(crate) mod activities;
 pub(crate) mod car;
 use crate::Result;
 use exact_module_schema::codegen::{declared_ids, id_type, kotlin_id};
@@ -544,7 +545,9 @@ pub(crate) fn stage_or_check(
     let picture = exact_core_plan::native_tables::drives_picture(plan);
     let rtl = out.is_some() && crate::hybrid_verify::rtl_locale(plan);
     let car = car::declared(app, &config)?;
+    let activities = activities::used(plan, &config);
     let needs_activity = offline
+        || activities
         || orientation.is_some()
         || open_url.is_some()
         || captures.is_some()
@@ -677,7 +680,12 @@ pub(crate) fn stage_or_check(
             };
             let mut channels = channels::stage(&root, dir, settings)?;
             if pushes {
-                push::sources(dir, &channels, !schema.streams.is_empty())?;
+                push::sources(
+                    dir,
+                    &channels,
+                    !schema.streams.is_empty(),
+                    config["quiet_push_when_shown"] == true,
+                )?;
                 channels = format!("{}.pushChannels", notifications::KOTLIN_PACKAGE);
             }
             if push::waits(plan) {
@@ -941,6 +949,10 @@ pub(crate) fn stage_or_check(
     if let Some(car) = &car {
         car::stage(car, dir, &mut libraries)?;
         permissions.extend(car::permission(&car.category));
+    }
+    if activities {
+        activities::stage(&root, dir)?;
+        permissions.extend(activities::PERMISSIONS.map(String::from));
     }
     let playback =
         exact_core_link::android_background_playback(plan, config["audio_session"].as_str())?;

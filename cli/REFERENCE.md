@@ -18,7 +18,7 @@ Verbs:
   cache            Inspect and prune native development products.
   governs          Print the LLPs, properties, decisions and checks that govern a path.
   open             Open a URL. Start a session if needed.
-  press            Press the node with a test id, as one turn.
+  press            Press by test id.
   type             Set a field's text, as one turn.
   back             Go Back, as the platform's Back does.
   show             Read screen or node text.
@@ -1191,19 +1191,18 @@ Its result, when it passes:
 ```text
 exact dev: Preview the app with live reload and platform shortcuts.
 
-Usage: exact dev [host] [--port <integer>] [--sim <string>] [--pick] [--no-interactive] [--once] [--lan]
+Usage: exact dev [host] [--port <integer>] [--preview <string>] [--sim <string>] [--pick] [--no-interactive] [--once] [--lan]
 
-Reloads the app in this directory on edits. The web preview uses loopback
-HTTP by default. In a terminal, press w for web, i for iOS Simulator,
-Shift+I to pick a simulator, m for macOS, r to rebuild, l for logs or q
-to quit. The macOS host starts its web server only when you press w. Linux and
-Windows restart the native window on valid edits and keep development
-data separate.
+Reload on save. Keys open web (w), iOS (i), the Simulator picker (Shift+I)
+or macOS (m). Press r to rebuild, l for logs or q to quit. Web uses loopback.
+On Mac, w starts the server. Linux and Windows restart on valid edits with
+separate development data.
 
 Hosts: web, ios, macos, linux, windows; optional (with none, serves the app interactively).
 Target: none.
 Arguments:
-  --port <integer>  optional. HTTP port. Use 0 for an ephemeral port or omit the flag to scan 8765..=8864.
+  --port <integer>  optional. HTTP port (0 for ephemeral, default scans 8765–8864).
+  --preview <string>  optional. Open a named Contract preview using the Mac window’s settings.
   --sim <string>  optional. iOS Simulator UDID, exact name, or unambiguous iOS substring.
 Flags:
   --pick            Choose an iOS Simulator before launch.
@@ -1304,8 +1303,8 @@ exact module: Manage modules.
 Usage: exact module <action> <name> [--receipt <string>] [--app <string>]
 
 `new NAME` adds modules/NAME and updates app.json.
-`install NAME` adds a provider.
-Apple camera, contacts, reminders, scanner, speech
+`install NAME` providers
+Apple camera, contacts, reminders, scanner, speech, window-resize
 iOS scenes
 Android documents
 Web camera, maps, reading-text
@@ -1872,19 +1871,16 @@ Its result, when it passes:
 ### `press`
 
 ```text
-exact press: Press the node with a test id, as one turn.
+exact press: Press by test id.
 
 Usage: exact press [host] <test-id> [--action <string>]
 
-Presses the first node carrying the test id, and reports what its turn
-released and cancelled. With --action, runs the action that the node offers to
-a screen reader under that name, and leaves the focus where it was. `ios`
-refuses --action.
+Reports released and cancelled work. A named action keeps focus.
 
 Hosts: web, ios; or none, for the session's engine.
-Target: <test-id>, required. The node's test id.
+Target: <test-id>, required. The first matching node.
 Arguments:
-  --action <string>  optional. The action's name, as a screen reader speaks it.
+  --action <string>  optional. The name a screen reader speaks.
 Global flags: --json, --strict, --help.
 Side effects: none.
 Progress: none. Cancellation: instant.

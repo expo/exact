@@ -1099,7 +1099,10 @@ internal class ExactFieldHost(
             edit.setTextSize(TypedValue.COMPLEX_UNIT_DIP, fSize)
         }
         val spacing = node.letterSpacing / fSize
-        if (edit.letterSpacing != spacing) edit.letterSpacing = spacing
+        if (edit.letterSpacing != spacing) {
+            edit.letterSpacing = spacing
+            edit.fontFeatureSettings = letterFeatures(tabularNums = false, spacing != 0f)
+        }
         binding.typefaceKey = node.syncFieldTypeface(binding.typefaceKey) { family, weight, italic ->
             if (fonts != null) edit.typeface = fonts.resolveTypeface(family, weight, italic)
         }

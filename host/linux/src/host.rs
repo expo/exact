@@ -260,6 +260,8 @@ struct Editing {
 pub enum Aimed {
     Focus,
     Reveal,
+    /// Move a scroller by signed x and y distances, in finite float bits.
+    ScrollBy([u32; 2]),
     #[cfg(feature = "commands")]
     Edit(exact_core_engine::EditorCommand),
 }

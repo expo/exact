@@ -39,6 +39,7 @@ pub(crate) struct Part {
     pub role: Option<&'static str>,
     pub wrapper: Option<&'static str>,
     pub label: Option<(&'static str, usize)>,
+    pub optional_header: Option<usize>,
     computed: bool,
 }
 
@@ -56,6 +57,7 @@ fn classify(plan: &Plan) -> BTreeMap<usize, Part> {
         .filter(|b| is_prop(b, PropId::Id))
         .all(|b| crate::plan::literal_string(plan, b.expr).is_some_and(|s| !s.starts_with(HEADER)));
     let parent = |n: &NodesRow| crate::mode::parent(plan, n).map(|p| p.0 as usize);
+    let mut cards = BTreeMap::new();
     for (i, section) in plan.nodes.iter().enumerate() {
         let Some(list) = parent(&section).filter(|&p| props::has_prop(plan, p, PropId::ListStyle))
         else {
@@ -66,26 +68,30 @@ fn classify(plan: &Plan) -> BTreeMap<usize, Part> {
             None => parts.entry(list).or_default().computed = true,
             _ => continue,
         }
-        let mut label = None;
         for &site in plan.children(Some(NodesId(i as u32)), section.arm).0 {
-            match direct(plan, site, PropId::SemanticTag) {
-                Some("header") if references => {
-                    label = Some(("aria-labelledby", site));
-                    if !props::has_prop(plan, site, PropId::Id) {
-                        parts.entry(site).or_default().label = Some(("id", site));
-                    }
-                }
-                None => {
-                    let card = parts.entry(site).or_default();
-                    card.role = Some("list");
-                    card.label = label;
-                }
-                _ => {}
+            if direct(plan, site, PropId::SemanticTag).is_none() {
+                parts.entry(site).or_default().role = Some("list");
+                cards.insert(i, site);
             }
         }
     }
     for (i, node) in plan.nodes.iter().enumerate() {
-        if parent(&node).and_then(|p| parts.get(&p)?.role) != Some("list") {
+        let Some(p) = parent(&node) else { continue };
+        // A header in a region names the card only while that arm is present.
+        if let Some(&card) = cards
+            .get(&p)
+            .filter(|_| references && direct(plan, i, PropId::SemanticTag) == Some("header"))
+        {
+            if node.parent.is_none() {
+                parts.entry(p).or_default().optional_header = Some(i);
+            } else {
+                parts.entry(card).or_default().label = Some(("aria-labelledby", i));
+            }
+            if !props::has_prop(plan, i, PropId::Id) {
+                parts.entry(i).or_default().label = Some(("id", i));
+            }
+        }
+        if parts.get(&p).and_then(|part| part.role) != Some("list") {
             continue;
         }
         let row = parts.entry(i).or_default();
@@ -133,9 +139,12 @@ pub(crate) fn copied(plan: &Plan, site: usize) -> bool {
 pub(crate) fn needs_rows(plan: &Plan, site: usize) -> bool {
     let ancestors = crate::mode::ancestry(plan, Some(NodesId(site as u32)));
     !parts(plan).is_empty()
-        && ancestors.map(|id| id.0 as usize).any(|site| {
+        && ancestors.enumerate().any(|(depth, id)| {
+            let site = id.0 as usize;
             let p = part(plan, site);
-            p.computed || p.role == Some("list") && may_be_empty(plan, site)
+            p.computed
+                || depth == 1 && p.optional_header.is_some()
+                || p.role == Some("list") && may_be_empty(plan, site)
         })
 }
 
@@ -182,6 +191,15 @@ impl Part {
         let parent = |n: SsrNode| runner.view_node(n.parent.unwrap()).unwrap();
         let listed = |n: SsrNode| n.props.str(PropId::AccessibilityRole) == Some("list");
         let card_list = |card| listed(parent(parent(card)));
+        if self.role == Some("list") && self.label.is_none() {
+            let section = plan.node(NodesId(site as u32)).parent.unwrap();
+            if let Some(id) = part(plan, section.0 as usize).optional_header {
+                let first = parent(node).child_nodes().next().unwrap();
+                if first.props.str(PropId::SemanticTag) == Some("header") {
+                    self.label = Some(("aria-labelledby", id));
+                }
+            }
+        }
         if self.computed && listed(node)
             || self.role == Some("list") && (!card_list(node) || node.child_nodes().all(excluded))
         {
@@ -256,6 +274,10 @@ impl Part {
             }}");
             let body = body.lines().map(str::trim).collect::<String>();
             format!("({body})({row})")
+        } else if self.optional_header.is_some() {
+            let label = "s=>{const a=s.children,i=a[0].tag==='header'?1:0,c=a[i];\
+                a[i]={...c,attrs:{...c.attrs,'aria-labelledby':i?a[0].attrs.id:null}};return s}";
+            format!("({label})({row})")
         } else if self.role == Some("list") && may_be_empty(plan, site) {
             let excluded = format!("({})(i.attrs)", live_exclusion(plan));
             let test = through_ranges(plan, "i.children.every(visit)", &excluded);

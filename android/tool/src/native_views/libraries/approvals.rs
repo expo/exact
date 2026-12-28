@@ -1,9 +1,10 @@
 use super::{Requests, ANDROID};
 use crate::native_views::car;
-use exact_module_schema::android::Component;
+use exact_module_schema::android::{Component, BLUETOOTH_SCAN};
 use exact_module_schema::BundleContribution::{
-    self, AndroidApplication, AndroidComponent, AndroidFeature, AndroidMetadata, AndroidPermission,
-    AndroidQueryAction, AndroidQueryPackage, AndroidQueryProvider,
+    self, AndroidApplication, AndroidBluetoothScanNeverForLocation, AndroidComponent,
+    AndroidFeature, AndroidMetadata, AndroidPermission, AndroidQueryAction, AndroidQueryPackage,
+    AndroidQueryProvider,
 };
 use roxmltree::{Attribute, Node};
 use std::collections::{BTreeMap, BTreeSet};
@@ -332,8 +333,14 @@ impl Approvals {
         let contribution = own.or_else(|| parse(node, kind));
         if app {
             let contribution = contribution.ok_or_else(unsupported)?;
-            if let AndroidPermission { name } = &contribution {
-                requests.insert((name.clone(), source.into()));
+            if matches!(
+                contribution,
+                AndroidPermission { .. } | AndroidBluetoothScanNeverForLocation
+            ) {
+                requests.insert((name.into(), source.into()));
+            }
+            if contribution == AndroidBluetoothScanNeverForLocation {
+                self.selected.insert(contribution.clone());
             }
             if self.allowed.insert(key.clone(), contribution).is_some() {
                 return Err(format!(
@@ -372,6 +379,10 @@ impl Approvals {
                 if matches!(c.element.as_str(), "activity" | "activity-alias") {
                     self.check_routes(node, name)?;
                 }
+            }
+            // The module needs the permission by name. Only the app can make the assertion.
+            if contribution == AndroidBluetoothScanNeverForLocation {
+                requests.insert((name.into(), source.into()));
             }
             if let AndroidPermission { name } = contribution {
                 requests.insert((name, source.into()));
@@ -543,7 +554,14 @@ fn parse(node: Node, kind: (&str, &str)) -> Option<BundleContribution> {
         attrs.remove("name")?
     };
     let contribution = match kind {
-        ("", "uses-permission") => AndroidPermission { name },
+        ("", "uses-permission") => match (
+            name.as_str(),
+            attrs.remove("usesPermissionFlags").as_deref(),
+        ) {
+            (_, None) => AndroidPermission { name },
+            (BLUETOOTH_SCAN, Some("neverForLocation")) => AndroidBluetoothScanNeverForLocation,
+            _ => return None,
+        },
         ("", "uses-feature") => AndroidFeature {
             name,
             required: attrs

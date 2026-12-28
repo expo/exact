@@ -465,6 +465,19 @@ fn build_ios(
         }
     };
 
+    #[cfg(target_os = "macos")]
+    if !module_link {
+        // A plain stamp skips the module linker when the last import disappears.
+        if let Err(error) =
+            exact_apple_tool::build::native_views::local::clear_ios_editor(&request.cwd)
+        {
+            return refuse(
+                error,
+                "Check the app’s .exact/build/ios/work directory",
+                &plan,
+            );
+        }
+    }
     let signed = stamped.product.signed;
     let product = stamped.product.ipa.as_ref().unwrap_or(&stamped.bundle_path);
     Outcome::new(

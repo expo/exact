@@ -184,7 +184,12 @@ echo "app$rustflags""#
         let said = String::from_utf8(out.stdout).unwrap();
         <[String; 5]>::try_from(said.lines().map(str::to_owned).collect::<Vec<_>>()).unwrap()
     };
-    for name in ["text_language", "scroll_clip", "hover_look"] {
+    for name in [
+        "text_language",
+        "text_line_ink",
+        "scroll_clip",
+        "hover_look",
+    ] {
         let [plain, with] = [0, 1].map(|value| run(name, value));
         let flag = format!("--cfg exact_{name}");
         for ([link, _, key, installed, app], with) in [(&plain, false), (&with, true)] {
@@ -663,11 +668,11 @@ for profile in release web; do test "$(args app_java)" = "$plain"; done
 #[test]
 fn android_build_selects_matching_tools_or_reports_the_install_command() {
     let script = include_str!("../build.sh");
-    let start = script.find("require_build_tools() {").expect("tool checks");
-    let end = start + script[start..].find("\nrequire_build_tools\n").unwrap();
-    let checks = &script[start..end];
     let selection =
         include_str!("../kotlin.sh").replace("/Applications/Android Studio.app", "$root/Studio");
+    let checks = &selection[selection
+        .find("require_build_tools() {")
+        .expect("tool checks")..];
     let tools = script.find("\nrequire_kotlin\n").expect("Kotlin check");
     assert!(
         tools < script.find("\nhost_tool exact").unwrap(),
@@ -874,6 +879,7 @@ has_pan=0
 has_route_sheets=0
 has_native_views=0
 has_local_calls=0
+has_quiet_push=0
 has_clipboard_html=0
 has_clipboard_png=0
 has_color_scheme=0
@@ -900,6 +906,7 @@ has_text_box=0
 has_line_room=0
 has_text_decoration=0
 has_text_language=0
+has_text_line_ink=0
 has_scroll_clip=0
 has_hover_look=0
 has_atoms=0
@@ -1267,7 +1274,7 @@ plan_answers() {{
     done
     echo
 }}
-rustflags= app_dir=app has_collection=0 has_audio_level=0 has_event_streams=0 has_socket_streams=0 has_canvas_capture=0
+rustflags= app_dir=app has_collection=0 has_audio_level=0 has_event_streams=0 has_socket_streams=0 has_canvas_capture=0 has_live_updates=0
 {questions}
 {flags}
 done
@@ -1292,6 +1299,8 @@ printf '%s' "$rustflags""#
         "--has-pull-refresh",
         "--has-scroll-zoom",
         "--has-reveal-results",
+        "--has-scroll-metrics",
+        "--has-page-scroll",
         "--has-own-spinbutton",
         "--has-text-selection",
         "--has-selection-events",
@@ -1315,6 +1324,8 @@ printf '%s' "$rustflags""#
             "--cfg exact_pull_refresh ",
             "--cfg exact_scroll_zoom ",
             "--cfg exact_reveal_results ",
+            "--cfg exact_scroll_metrics ",
+            "--cfg exact_page_scroll ",
             "--cfg exact_own_spinbutton --cfg exact_slider_text ",
             "--cfg exact_android_selection ",
             "--cfg exact_selection_events ",

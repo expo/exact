@@ -48,6 +48,8 @@ mod kept_secrets;
 mod orientation;
 #[path = "jvm/pan.rs"]
 mod pan;
+#[path = "jvm/quiet.rs"]
+mod quiet;
 #[path = "jvm/steps.rs"]
 mod steps;
 use steps::{collect_files, native_event_tags, repo_root, run_checked, TempDir};
@@ -143,7 +145,9 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.retain(|p| !p.ends_with("RustSources.kt"));
     // An app has the host of a world or the one of its own surfaces.
     full_kt.retain(|p| {
-        !p.ends_with("world/ExactSurfaceHost.kt") && !p.ends_with("world/SurfaceNative.kt")
+        !p.ends_with("world/SurfaceKeyboard.kt")
+            && !p.ends_with("world/ExactSurfaceHost.kt")
+            && !p.ends_with("world/SurfaceNative.kt")
     });
     // An app without inline atoms has the first of these two files.
     full_kt.retain(|p| !p.ends_with("atoms/MarkdownLabels.kt"));
@@ -156,6 +160,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/tests/jvm/SceneDecodingTests.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/SoundSession.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/DeclaredWidgets.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/live_updates/Declared.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/HttpTransportTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/AppHttpRequestTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/PressAndPriorityTest.kt"));
@@ -179,11 +184,13 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/tests/jvm/DatePickerTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/SelectMenuTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/OptionMenusTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/TextLineInkTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/TogglesTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/SliderTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/TextSelectionTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ContextPressTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/PointerInputTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/TouchActionTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/GlyphBackgroundTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/BackdropBlurTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ImageEventsTest.kt"));
@@ -229,12 +236,14 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     surfaces.extend([
         host.join("world/ExactSurfaceHost.kt"),
         host.join("world/SurfaceNative.kt"),
+        host.join("world/SurfaceKeyboard.kt"),
         host.join("atoms/MarkdownLabels.kt"),
         host.join("TextDecorationStub.kt"),
         root.join("android/hybrid/tests/jvm/MarkdownLabelsTest.kt"),
     ]);
     surfaces.push(root.join("android/hybrid/tests/jvm/SoundSession.kt"));
     surfaces.push(root.join("android/hybrid/tests/jvm/DeclaredWidgets.kt"));
+    surfaces.push(root.join("android/hybrid/tests/jvm/live_updates/Declared.kt"));
     surfaces.push(root.join("modules/packages/clipboard/android/ClipboardText.kt"));
     surfaces.push(root.join("android/hybrid/tests/jvm/url/Grants.kt"));
     surfaces.push(root.join("android/hybrid/tests/jvm/capture/CaptureGrants.kt"));
@@ -445,6 +454,13 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
         jdk.command("java")
             .arg("-cp")
             .arg(&gesture_run_cp)
+            .arg("exact.android.TextLineInkTest"),
+        "java TextLineInkTest",
+    );
+    run_checked(
+        jdk.command("java")
+            .arg("-cp")
+            .arg(&gesture_run_cp)
             .arg("exact.android.ImageFitTest"),
         "java ImageFitTest",
     );
@@ -510,6 +526,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
                             "ExactVideoControlsStub.kt"
                                 | "PlaybackServiceStub.kt"
                                 | "ImageDataStub.kt"
+                                | "SurfaceKeyboardStub.kt"
                                 // It needs the page of an iframe.
                                 | "FrameTabsStub.kt"
                                 // It stands in for a part of EventStreams.kt.
@@ -803,6 +820,7 @@ object PlainStubParityTest {
         "LaunchingApplicationStubKt.class",
         "LineRoomStubKt.class",
         "ListRevealsStubKt.class",
+        "LiveUpdateStubKt.class",
         "MaterialBackdropStubKt.class",
         "NodeViewsStubKt.class",
         "OpenUrlStubKt.class",
@@ -838,6 +856,7 @@ object PlainStubParityTest {
         "TextDecorationStubKt.class",
         "TextGroupsStubKt.class",
         "TextLanguageStubKt.class",
+        "TextLineInkStubKt.class",
         "TextSelectionStubKt.class",
         "TimePickerStubKt.class",
         "TogglesStubKt.class",
@@ -1494,6 +1513,7 @@ fn a_widget_shows_the_last_values_of_the_app_and_opens_its_route() {
     let widget = hybrid.join("app/src/main/java/exact/android/widget");
     let mut sources = vec![
         widget.join("../CornerRadii.kt"),
+        widget.join("../LetterFeatures.kt"),
         widget.join("WidgetViews.kt"),
         widget.join("WidgetValues.kt"),
         widget.join("WidgetChoices.kt"),

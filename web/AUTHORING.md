@@ -175,6 +175,8 @@ component App:
       text problem
 ```
 
+The arguments of `world(every=1)` are the game’s start options, which only a game under `web_worlds` takes. The other hosts, and a game that only `worlds` names, refuse them.
+
 This example uses the bridge fixture’s `count` publication and text command. A canvas `message=` action takes one string containing a JSON object with the game’s `topic` and `payload`. The HUD inside the canvas takes input after the first record arrives. Removing the canvas closes its game. Put controls that must work during startup outside the canvas.
 
 Use `sendGameMessage("world", "topic", value)` for a named input. The publisher checks the topic and the Contract payload type against the bundle’s `bridge.json`. Record fields match by name, including nested records and lists. For the counter game, these two messages add 12 and emit two `added` edits in order.

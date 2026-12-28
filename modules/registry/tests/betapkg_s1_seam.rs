@@ -532,6 +532,21 @@ fn a_passkey_ceremony_answers_in_webauthn_json() {
     );
 }
 
+#[test]
+#[ignore = "needs an active AppKit session"]
+fn photos_belong_to_the_requesting_window() {
+    let package = modules_root().join("packages/photos");
+    mac_probe(
+        "photos",
+        &exact_pkg_photos::schema(),
+        &[
+            package.join("swift/ExactPhotos.swift"),
+            package.join("swift/PickerProvider.swift"),
+            package.join("tests/Windows.swift"),
+        ],
+    );
+}
+
 /// Builds `sources` with the app-module runtime and the generated interface, then runs them.
 fn mac_probe(name: &str, schema: &exact_module_schema::ModuleSchema, sources: &[PathBuf]) {
     let out = scratch().join(name);
@@ -547,7 +562,14 @@ fn mac_probe(name: &str, schema: &exact_module_schema::ModuleSchema, sources: &[
     };
     let sdk = modules_root().join("apple-runtime");
     let app = out.join("libExactAppModules.a");
-    run(swift()
+    let mut build = swift();
+    if name == "photos" {
+        build
+            .arg(sdk.join("ExactPickedFiles.swift"))
+            .arg(sdk.join("ExactTemporaryFiles.swift"))
+            .arg(modules_root().join("../apple/image-pipeline/ExactAppFiles.swift"));
+    }
+    run(build
         .args(["-emit-library", "-static", "-emit-module"])
         .args(["-module-name", "ExactAppModules", "-emit-module-path"])
         .arg(out.join("ExactAppModules.swiftmodule"))

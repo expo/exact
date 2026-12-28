@@ -147,7 +147,7 @@ pub(crate) fn compile_in(
 }
 
 /// Whether the Android host keeps this collection. It stores what the app writes itself.
-pub fn check_android_collection(app: &CollectionPlan, map: &SourceMap) -> Result<(), String> {
+pub fn check_android_collection(app: &CollectionPlan) -> Result<(), String> {
     let plan = app.plan();
     let refused = if app.account_partition().is_some() {
         "a collection per signed-in account. Remove `partition account keep-sealed`"
@@ -155,16 +155,10 @@ pub fn check_android_collection(app: &CollectionPlan, map: &SourceMap) -> Result
         "a collection that a source serves. Declare it `origin`"
     } else if plan.app_id.is_empty() {
         "a collection without the app's id. Set `app.id` in app.json"
-    } else if exact_core_plan::has_app_sources(plan)
-        || map.compiled_app_root().join("app.ts").exists()
-    {
-        "a collection beside `app.ts`. Move its logic into Contract"
-    } else if !plan.fetches.is_empty() {
-        "a collection beside a source that sends requests. Remove the source"
-    } else if !plan.modules.is_empty() || !plan.views.is_empty() || !plan.module_events.is_empty() {
-        "a collection beside a module. Remove the module"
-    } else if map.compiled_app_root().join("delivery.json").exists() {
-        "a collection in an app with signed updates. Remove delivery.json"
+    } else if let Some(source) = plan.account_call() {
+        return Err(format!(
+            "An Android collection belongs to the installation. Remove `{source}` and other account calls, or build for a host with account partitions."
+        ));
     } else {
         return Ok(());
     };

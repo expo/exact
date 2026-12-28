@@ -67,6 +67,7 @@ fn activity() -> Activity {
         description: None,
         push: true,
         frequent: false,
+        android: None,
     }
 }
 

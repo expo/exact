@@ -117,6 +117,12 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         message: "has no native stepper. Remove `appearance=\"-exact-stepper\"` to show a slider",
     },
     AppleOnly {
+        hosts: APPLE,
+        used: exact_core_plan::color_alpha,
+        site: |sites| sites.color_alpha,
+        message: "cannot edit the opacity of a color. Remove `alpha` and use a six-digit color",
+    },
+    AppleOnly {
         hosts: IOS,
         used: exact_core_plan::activation_point,
         site: |sites| sites.activation_point,
@@ -139,6 +145,12 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         used: exact_core_plan::speak_as,
         site: |sites| sites.speak_as,
         message: "cannot say how a screen reader reads a text. Remove `speak-as`",
+    },
+    AppleOnly {
+        hosts: (&["macos"], "a macOS"),
+        used: exact_core_plan::accepts_first_click,
+        site: |sites| sites.accepts_first_click,
+        message: "cannot choose whether the click that activates a window presses a button. Remove `-exact-accepts-first-click`",
     },
     AppleOnly {
         hosts: APPLE_AND_WEB,
@@ -325,15 +337,11 @@ pub(crate) fn option_refusals<'a>(
         let call = plan.str(row.declared);
         let options = match local::provider_interface(plan.str(row.package)) {
             CLIPBOARD => &local::CLIPBOARD_OPTIONS[..],
-            local::media::PACKAGE_ID => local::media::VIDEO_OPTIONS,
             _ => &[],
         };
         let passed = options.iter().copied().filter(|option| local::passes(plan.str(row.substitute), option));
         passed.filter_map(move |option| {
             let why = match (option, target) {
-                // The other targets refuse the call itself.
-                (option, "ios") if local::media::VIDEO_OPTIONS.contains(&option) => "it works on Android. iOS records with the front camera at 640 × 480 until `stopVideoRecording`".into(),
-                (option, _) if local::media::VIDEO_OPTIONS.contains(&option) => return None,
                 (EXPIRES_IN, "android") => "Android has no expiry to set. From Android 13 the system clears the clipboard by itself after about an hour".into(),
                 (EXPIRES_IN, "ios") => return None,
                 (EXPIRES_IN, _) => format!("the clipboard of `{target}` has no expiry"),

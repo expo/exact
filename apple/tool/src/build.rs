@@ -189,11 +189,10 @@ fn build_at(
     let qualify_origin =
         qualify_origin || matches!(action, BuildAction::OriginLinkSeed { origin: true, .. });
     let unpublished = compile_only || options.reference;
-    let app_dir = match source.parent() {
-        Some(dir) if dir.as_os_str().is_empty() => Path::new("."),
-        Some(dir) => dir,
-        None => return Err("app source needs a parent directory".into()),
-    };
+    let source = &std::path::absolute(source)?;
+    let app_dir = source
+        .parent()
+        .ok_or("app source needs a parent directory")?;
     let manifest = contract::Manifest::read(app_dir).map_err(Failure::check)?;
     let any = manifest
         .updates_use_any_expression("ios")
@@ -234,7 +233,7 @@ fn build_at(
         haptics,
         app_bytecode,
         share_code,
-        standalone_drawers,
+        app_canvas,
     } = admission::admit(
         &mut own,
         &action,
@@ -274,7 +273,7 @@ fn build_at(
     own.config.app_secrets = ibex_carrier && app_secrets(app_bytecode.as_deref());
     let (dedicated, mut session_archive) = own.select_session_archive(
         compiled.as_ref().map(|((plan, _), _, _)| plan),
-        origin.is_some() || resident.is_some() || !standalone_drawers.is_empty(),
+        origin.is_some() || resident.is_some() || !app_canvas.drawers.is_empty(),
         ibex_carrier,
         development.then_some(app_dir),
     );
@@ -312,6 +311,7 @@ fn build_at(
         matrix.as_deref(),
         &action,
     );
+    let out = std::path::absolute(out)?;
     let simulator_dev = simulator && development && !compile_only && resident.is_none();
     // A resident already owns its directory. Keep the generated include,
     // archive and bundle together until the release record is published.
@@ -353,9 +353,9 @@ fn build_at(
     let mut catalogue = String::new();
     let mut piece = "session";
     let mut selected_inputs = None;
-    let mut native_hints = is_resident || !standalone_drawers.is_empty();
+    let mut native_hints = is_resident || !app_canvas.drawers.is_empty();
     let mut keyboard_host = false;
-    let standalone_canvas = if standalone_drawers.is_empty() {
+    let standalone_canvas = if app_canvas.drawers.is_empty() {
         None
     } else {
         let ((plan, _), _, _) = compiled.as_ref().expect("Canvas plan");
@@ -363,7 +363,7 @@ fn build_at(
             app_dir,
             &out,
             options,
-            standalone_drawers,
+            app_canvas,
             canvas::Host::Standalone {
                 declares_activities,
                 ibex_carrier,
@@ -372,8 +372,8 @@ fn build_at(
                 app_download,
                 app_secrets: own.config.app_secrets,
             },
-            false,
             plan,
+            own.config.queries.as_deref(),
         )?)
     };
     let canvas_product = selected_canvas.or(standalone_canvas.as_ref());
@@ -889,7 +889,8 @@ fn build_at(
             let buttons = button_metrics::content(&plan);
             buttons.emit(worker_engine, &mut sources, &mut header, &mut registry);
         }
-        own.emit_wall_clock(session_archive, worker_engine, &mut header, &mut registry);
+        let archives = (session_archive, canvas_config);
+        own.emit_wall_clock(archives, worker_engine, &mut header, &mut registry);
         let account_page = account && origin.as_ref().is_some_and(|o| o.archive.page);
         let page = account_page
             || is_resident
@@ -1240,16 +1241,14 @@ fn build_at(
             "keyboard/KeyboardDrag",
         );
         hooks.select_editors(search && origin.is_none(), keyboard_host, &mut sources);
-        let chrome = flags.nav_chrome;
-        let menus = own.config.uikit.bar_menus && hooks.alerts;
-        let popover = [exact_schema::PropId::ContextPopover];
-        let contexts = hooks.hrefs && (reloadable || selection::native_property(&plan, &popover))
-            || hooks.native_tab_bar && selection::tab_menus(&plan)
-            || hooks.context_events && selection::tab_menu_actions(&plan);
-        hooks.select_chrome_extras(chrome, &plan, reloadable, &mut sources);
-        own.config.header_default = hooks.header_default;
-        own.config.bar_axis = hooks.bar_axis;
-        hooks.select_menus(&mut registry, &mut sources, chrome, menus, contexts);
+        hooks.select_plan_chrome(
+            &mut registry,
+            &mut sources,
+            &plan,
+            &mut own.config,
+            flags.nav_chrome,
+            reloadable,
+        );
         hooks.select_list_paint(&plan, dynamic_core || ordinary_resident, &mut sources);
         sources.element_actions();
         let sandbox = simulator || development;
