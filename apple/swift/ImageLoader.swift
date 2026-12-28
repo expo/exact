@@ -461,6 +461,7 @@ final class ImageLoader {
           // Always cache completed bundled-asset decodes even if scrolling outpaced the waiter,
           // so subsequent rows referencing the same bundled JPEG hit cache immediately.
           self.remember(loaded, cacheKey)
+          pictures.onRelease(name, cacheKey) { [weak self] in self?.forget(cacheKey) }
         }
         guard let entry = self.assetFlights.removeValue(forKey: flightKey) else { return }
         for waiter in entry.waiters.values { waiter.done(result) }

@@ -12,8 +12,14 @@ extension ExactMacAppDelegate {
         let image = view.currentImage
       {
         precondition(image.width == 40 && image.height == 20)
+        let loader = macWindowImages(host).loader
+        precondition(loader.decodedBytes > 0)
         precondition(host.deliverFieldText(nodeId: find("shown")!, value: "no"))
         precondition(find("photo") == nil)
+        while loader.decodedBytes > 0 && Date() < deadline {
+          RunLoop.main.run(mode: .default, before: deadline)
+        }
+        precondition(loader.decodedBytes == 0, "closed gate kept decoded pixels")
         return
       }
       guard Date() < deadline else { fatalError("missing thumbnail") }

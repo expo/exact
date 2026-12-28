@@ -26,7 +26,12 @@ pub fn image_readers(data: bool, cache_only: bool, pictures: bool) -> String {
     ) + if pictures {
         ""
     } else {
-        "struct SourcePictures {\n  func read(_: String) -> Data? { nil }\n  func expired(_: String) -> Bool { false }\n}\n"
+        "struct SourcePictures {
+  func read(_: String) -> Data? { nil }
+  func expired(_: String) -> Bool { false }
+  func onRelease<K: Hashable>(_: String, _: K, _: (() -> Void)?) {}
+}
+"
     }
 }
 

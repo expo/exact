@@ -14,6 +14,7 @@ final class SessionView: NSView {
   var session: UnsafeMutableRawPointer?
   var retired = false
   var isWindowKey = false
+  var picturesReady = false
   var updates = 0
   var mount = 0
   var asked = false
@@ -33,6 +34,7 @@ final class SessionView: NSView {
   required init?(coder: NSCoder) { fatalError() }
   func presentRefusal(_ why: String) { refusal = why }
   func mountPreparedOriginSession(_ raw: UnsafeMutableRawPointer) {
+    precondition(picturesReady, "first frame has no account pictures")
     session = raw
     mount = Int(bitPattern: raw)
   }
@@ -69,7 +71,9 @@ struct AccountOriginEntries {
   static func linked(
     record: String, support: String, appId: String, viewport: (Float, Float, Float), measure: Void
   ) -> Self {
-    Self(begin: { _, _ in UnsafeMutableRawPointer(bitPattern: 9)! }, pump: { _ in true })
+    Self(
+      showPictures: { ($0 as! SessionView).picturesReady = true },
+      begin: { _, _ in UnsafeMutableRawPointer(bitPattern: 9)! }, pump: { _ in true })
   }
 }
 

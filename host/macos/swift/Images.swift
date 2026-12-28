@@ -199,7 +199,7 @@ final class MacImageLoader {
 
   private var decoded: [CacheKey: Entry] = [:]
   private var oldest, newest: Entry?
-  private var decodedBytes = 0
+  private(set) var decodedBytes = 0
   private let decodedLimit: Int
   private let pressure: DispatchSourceMemoryPressure
   var originOverride = ""
@@ -274,6 +274,7 @@ final class MacImageLoader {
     unlink(entry)
     decoded.removeValue(forKey: entry.key)
     decodedBytes -= entry.image.bytes
+    if entry.key.bundled { pictures.onRelease(entry.key.source, entry.key, nil) }
   }
 
   private func remember(_ img: MacLoadedImage, _ key: CacheKey) {
@@ -285,6 +286,11 @@ final class MacImageLoader {
     decoded[key] = entry
     append(entry)
     decodedBytes += bytes
+    if key.bundled {
+      pictures.onRelease(key.source, key) { [weak self] in
+        if let entry = self?.decoded[key] { self?.evict(entry) }
+      }
+    }
   }
 
   private static let hexDigits: [UInt8] = Array("0123456789abcdef".utf8)

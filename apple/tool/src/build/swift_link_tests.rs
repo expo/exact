@@ -730,6 +730,17 @@ fn product_names_derive_from_manifest_and_keep_shared_hosts_fixed() {
 }
 
 #[test]
+fn a_picture_source_alone_links_only_the_pixel_reader() {
+    let pixels = crate::selection::SymbolIndex::parse("0000 T _ImagePixels\n").unwrap();
+    let mut hooks = SwiftHooks::default();
+    assert!(super::product::check_image_roots(&hooks, &pixels).is_err());
+    hooks.source_pictures = true;
+    super::product::check_image_roots(&hooks, &pixels).unwrap();
+    let loader = crate::selection::SymbolIndex::parse("0000 T _ImageLoader\n").unwrap();
+    assert!(super::product::check_image_roots(&hooks, &loader).is_err());
+}
+
+#[test]
 fn image_constructor_roots_require_a_name_boundary() {
     const ENTRY: &str = "exact_images_clock_shown_create";
     for suffix in ["", "_styled_inputs", "_guarded_dialogs", "Extra"] {
