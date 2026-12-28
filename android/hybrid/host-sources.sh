@@ -1,3 +1,4 @@
+# build.sh sources this loop to append each Kotlin host file or its stub to the compiler arguments.
 for f in "$host_dir"/*.kt; do
     base=$(basename "$f")
     if [ "$base" = CanvasCaptureStub.kt ] && [ "$has_canvas_capture" = 1 ]; then

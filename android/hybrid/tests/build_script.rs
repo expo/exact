@@ -1,10 +1,15 @@
 //! Runs shell functions of `build.sh` with stand-in tools and files. Together the tests whose names
 //! contain `packaged` exceed the 3.5 s measurement limit of a blocking unit, so they run hourly.
 
+const BUILD: &str = concat!(
+    include_str!("../build.sh"),
+    include_str!("../host-sources.sh")
+);
+
 #[cfg(unix)]
 #[test]
 fn packaged_native_library_must_match_the_link_recipe() {
-    let script = include_str!("../build.sh");
+    let script = BUILD;
     let start = script.find("android_recipe() {").unwrap();
     let end = script[start..].find("\nout_apk=").unwrap();
     let helper = &script[start..start + end];
@@ -156,7 +161,7 @@ done
 
 #[test]
 fn apk_contract_build_selects_android_package_admission() {
-    let script = include_str!("../build.sh").replace("\\\n", " ");
+    let script = BUILD.replace("\\\n", " ");
     let command = script
         .lines()
         .find_map(|line| line.split_once("host_tool contract"))
@@ -207,7 +212,7 @@ printf '%s' "$f""#
 #[cfg(unix)]
 #[test]
 fn a_scene_row_selects_its_own_link_tool_here_and_in_an_installed_toolchain() {
-    let script = include_str!("../build.sh");
+    let script = BUILD;
     let part = |from: &str, to: &str| {
         let start = script.find(from).unwrap();
         &script[start..start + script[start..].find(to).unwrap()]
@@ -257,7 +262,7 @@ echo "app$rustflags""#
 #[cfg(unix)]
 #[test]
 fn a_selection_builds_a_small_link_tool_unless_a_kit_ships_it() {
-    let script = include_str!("../build.sh");
+    let script = BUILD;
     let start = script
         .find("        export CARGO_TARGET_DIR=\"$link_dir\"")
         .unwrap();
@@ -285,7 +290,7 @@ host_tool() {{ :; }}
 #[cfg(unix)]
 #[test]
 fn a_build_that_compiles_the_host_again_says_why() {
-    let script = include_str!("../build.sh");
+    let script = BUILD;
     let from = script.find("# Cargo compiles the host again").unwrap();
     let to = from
         + script[from..]
@@ -343,7 +348,7 @@ fn a_build_that_compiles_the_host_again_says_why() {
 #[cfg(unix)]
 #[test]
 fn hybrid_link_keeps_the_version_script_path_in_one_argument() {
-    let script = include_str!("../build.sh");
+    let script = BUILD;
     let helper = &script[script.find("run_locked_cdylib_build() {").unwrap()..];
     let helper = &helper[..helper.find("\n}").unwrap() + 2];
     let play = &script[..script.find("\nrun_locked_cdylib_build()").unwrap()];
@@ -469,7 +474,7 @@ world_game=plant-life
 #[cfg(unix)]
 #[test]
 fn app_modules_compile_each_route_once_and_name_only_jars_that_exist() {
-    let script = include_str!("../build.sh");
+    let script = BUILD;
     let part = |from: &str, to: &str| {
         let part = &script[script.find(from).expect(from)..];
         &part[..part.find(to).expect(to) + to.len()]
@@ -534,7 +539,7 @@ done
 fn hybrid_build_script_handles_relative_out_paths_and_isolates_rustflags() {
     use std::process::Command;
 
-    let script = include_str!("../build.sh");
+    let script = BUILD;
     let block = |start| {
         script[script.find(start).unwrap()..]
             .split_once("\n\n")
@@ -726,7 +731,7 @@ for profile in release web; do test "$(args app_java)" = "$plain"; done
 #[cfg(unix)]
 #[test]
 fn android_build_selects_matching_tools_or_reports_the_install_command() {
-    let script = include_str!("../build.sh");
+    let script = BUILD;
     let selection =
         include_str!("../kotlin.sh").replace("/Applications/Android Studio.app", "$root/Studio");
     let checks = &selection[selection
@@ -903,7 +908,7 @@ mod widgets;
 #[cfg(unix)]
 #[test]
 fn product_selection_requires_complete_metadata_and_a_fixed_plan() {
-    let build = include_str!("../build.sh");
+    let build = BUILD;
     let section = |start, end| {
         build
             .split_once(start)
@@ -1326,7 +1331,7 @@ echo "$f"
 #[cfg(unix)]
 #[test]
 fn a_plan_with_sizing_titles_selects_their_layout() {
-    let script = include_str!("../build.sh");
+    let script = BUILD;
     assert!(script.contains("\n. \"$root/android/hybrid/plan-features.sh\"\n"));
     let questions = include_str!("../plan-features.sh");
     let flags = &script[script.find("for option in").unwrap()..];
@@ -1457,7 +1462,7 @@ test "$(cat "$stage/lib/arm64-v8a/libexact_android.so")" = stripped
 #[cfg(unix)]
 #[test]
 fn the_build_takes_the_newest_ndk_and_the_keep_rules_of_the_libraries() {
-    let script = include_str!("../build.sh");
+    let script = BUILD;
     let line = script.find("\nndk=$(").expect("NDK selection");
     let ndk = script[line + 1..].lines().next().unwrap();
     let start = script.find("        for rules in ").expect("keep rules");

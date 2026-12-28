@@ -135,7 +135,7 @@ test -e "$classes/SurfaceCanvas.class"
 
 #[test]
 fn only_a_text_surface_selects_both_halves_of_the_editor() {
-    let build = include_str!("../../build.sh");
+    let build = super::BUILD;
     let flags = &build[build
         .find("if [ \"$has_surfaces\" = 1 ]; then\n    rustflags=")
         .unwrap()..build.find("if [ \"$has_set_scheme\"").unwrap()];
