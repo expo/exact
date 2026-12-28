@@ -454,7 +454,7 @@ component App:
 
 ### Choose how a screen opens and closes
 
-Put `::view-transition-new` and `::view-transition-old` on the element with a screen's `navigationKey`. The first says how the screen comes in, and the second how it goes away on Back. Each takes one `animation`, as in CSS [view transitions](https://drafts.csswg.org/css-view-transitions-1/#named-and-transitioning). The screen below stands still.
+Put `::view-transition-new` and `::view-transition-old` on the element with a screen's `navigationKey`. The first says how the screen comes in, and the second how it goes away on Back. Each takes the `animation` property alone, as in CSS [view transitions](https://drafts.csswg.org/css-view-transitions-1/#named-and-transitioning). The screen below stands still.
 
 ```contract
 routes nav:
@@ -492,12 +492,12 @@ component App:
 | --- | --- | --- | --- | --- | --- | --- |
 | `::view-transition-new`, `::view-transition-old` | One client stack | Refused | At once | Yes | At once | At once |
 
-- **Keyframes:** `opacity`, `translate`, `scale` and `rotate`, because the screen moves as one picture. The animation must end.
+- **Keyframes:** `opacity`, `translate`, `scale` and `rotate`, because the screen moves as one picture. An `animation` can list several, separated by commas, and each must end.
 - **`animation="none"`** changes the screen at once.
 - **A missing block** leaves that direction to the platform.
 - **A choice** is between literals, as in `animation=(calm ? "none" : "fade-in 180ms ease-out both")`.
 - **Reduced motion** changes every screen at once.
-- **Android** also moves the screen along `::view-transition-old` during a Back gesture on Android 14 and later. A screen with a text field, a video, a camera or another native view fades but does not move as it opens, and its Back gesture shows the platform's preview.
+- **Android** also moves the screen along `::view-transition-old` during a Back gesture on Android 14 and later. A screen with a text field, a video, a camera or another native view fades but does not move as it opens, and its Back gesture shows the platform's preview. So does the gesture on a screen that shows the control named by [`navigationBack`](navigation.md#going-back), because that control can keep the screen open.
 - **The web** plays the blocks when one document serves every route: set `web_routes` to `{"client_shell": true}` in `app.json` and follow [the rules for one stack](../../@main/web/REFERENCE.md#slide-between-pages-in-one-document). A block wins over `web_routes.transition`. In any other web app the page changes at once.
 - **iOS** does not play them yet, and `exact check ios` refuses them. Choose the class by host, as in `class=(page.platform == "ios" ? none : Fades)` with `page` from `exactPage()`.
 - **Sheets** belong to the system, so a `modal`, `popover` or `inspector` screen takes no block. A `fullscreen` screen does. A screen with `navigationSource` takes none either, because it grows out of that element.

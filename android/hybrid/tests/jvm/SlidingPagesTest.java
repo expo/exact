@@ -290,6 +290,53 @@ final class SlidingPagesTest {
         trial.rests(RED, "the page beneath is in place");
     }
 
+    /** How a page looks that has gone down this part of its height. */
+    private static double[] look(double part, double opacity) {
+        return new double[]{0, 0, 0, part * 100, 1, 1, 0, opacity};
+    }
+
+    /** A field on the page beneath shows once the page that sinks has left its place. */
+    private static void uncoversAField() {
+        var looks = new double[21][];
+        for (int at = 0; at <= 20; at++) looks[at] = look(at / 20.0, 1);
+        PageKeyframesNative.LOOKS.put("lean", looks);
+        var trial = new SlidingPagesTest();
+        trial.plays = true;
+        trial.view(2, KIND_FIELD);
+        trial.open();
+        trial.rests(GREEN, "the new page is in place");
+        trial.close();
+        for (float[] seen : new float[][]{{0, 0}, {50, 0}, {50, 1}, {50, 1}}) {
+            trial.after((int) seen[0]);
+            same(seen[1], uncovered(trial.canvas, 22), "the field while its page is uncovered");
+        }
+        trial.rests(RED, "the page beneath is in place");
+        same(1f, uncovered(trial.canvas, 22), "the field at rest");
+    }
+
+    /** A page that a swipe let go while it could not be seen shows again if its keyframes say so. */
+    private static void showsAgainAfterTheSwipe() {
+        for (boolean seen : new boolean[]{true, false}) {
+            var looks = new double[21][];
+            for (int at = 0; at <= 20; at++) looks[at] = look(0, at > 10 || seen && at == 0 ? 1 : 0);
+            PageKeyframesNative.LOOKS.put("lean", looks);
+            var trial = new SlidingPagesTest();
+            trial.plays = true;
+            trial.open();
+            trial.rests(GREEN, "open");
+            onPredictiveBackStarted(trial.canvas, 0, 0, false);
+            trial.after(0);
+            onPredictiveBackProgressed(trial.canvas, 0.4f, 0, 0);
+            same(false, shows(trial.after(16), GREEN), "the finger holds a page that cannot be seen");
+            long token = onPredictiveBackInvoked(trial.canvas);
+            trial.close();
+            onPredictiveBackCommitSettled(trial.canvas, token, false);
+            var draw = trial.after(60);
+            same(true, shows(draw, GREEN) && shows(draw, RED), "the page shows again, seen before: " + seen);
+            trial.rests(RED, "closed");
+        }
+    }
+
     private static void turnsRoundOnTheWay() {
         var trial = new SlidingPagesTest();
         trial.open();
@@ -1142,6 +1189,8 @@ final class SlidingPagesTest {
         opens();
         closes();
         playsKeyframes();
+        uncoversAField();
+        showsAgainAfterTheSwipe();
         turnsRoundOnTheWay();
         waitsForTheChange();
         takesTheFinger();

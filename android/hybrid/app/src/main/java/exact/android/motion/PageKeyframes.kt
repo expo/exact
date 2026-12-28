@@ -5,6 +5,9 @@ import android.graphics.RenderNode
 import exact.android.ExactPredictiveBack.StackFrame
 import exact.android.ExactPredictiveBack.StackTarget
 import java.nio.ByteBuffer
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 
 internal const val PAGE_KEYFRAMES = true
 private const val PAGE_MOTION_TAIL_MAGIC = 0x4F4D4750
@@ -160,6 +163,32 @@ internal open class PageKeyframes {
 
 /** Whether this frame comes from the keyframes of a page that moves. */
 internal val StackFrame.plays get() = !scaleY.isNaN()
+
+/**
+ * How much the upper page shows of the view `id` of the page beneath, which has the same place and is
+ * drawn below that view. The view cannot be cut along an edge that turns, so it shows whole once the
+ * box around the upper page has left it.
+ */
+internal fun StackFrame.uncovers(scene: SceneState, id: Int, page: Int, density: Float): Float {
+    val view = scene.nodes[id]
+    if (!plays || view == null) return incomingAlpha
+    val at = ExactPredictiveBack.absOriginPx(scene, id, density)
+    val origin = ExactPredictiveBack.absOriginPx(scene, page, density)
+    val x = ExactPredictiveBack.unpackOriginX(at) - ExactPredictiveBack.unpackOriginX(origin)
+    val y = ExactPredictiveBack.unpackOriginY(at) - ExactPredictiveBack.unpackOriginY(origin)
+    val turn = Math.toRadians(degrees.toDouble())
+    val cos = abs(cos(turn)).toFloat()
+    val sin = abs(sin(turn)).toFloat()
+    val halfW = pivotXPx * abs(outgoingScale)
+    val halfH = pivotYPx * abs(scaleY)
+    val reachX = cos * halfW + sin * halfH
+    val reachY = sin * halfW + cos * halfH
+    val midX = pivotXPx + outgoingTxPx
+    val midY = pivotYPx + outgoingTyPx
+    val covers = x < midX + reachX && x + view.shownWidth * density > midX - reachX &&
+        y < midY + reachY && y + view.shownHeight * density > midY - reachY
+    return if (covers) incomingAlpha else 1f
+}
 
 /** Turn and scale the canvas about the pivot. */
 internal fun Canvas.turnPage(frame: StackFrame) {

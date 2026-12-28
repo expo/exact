@@ -85,6 +85,16 @@ fn the_check_refuses_what_a_page_cannot_do() {
         ),
         (block("animation=\"\""), "lower-attr-value", "write `none`"),
         (
+            block("animation=\"NONE\""),
+            "lower-attr-value",
+            "write `none`",
+        ),
+        (
+            block("animation=\"none, none\""),
+            "lower-attr-value",
+            "write `none`",
+        ),
+        (
             block("animation=\"fade-in 1s infinite\""),
             "lower-attr-value",
             "Remove `infinite`",

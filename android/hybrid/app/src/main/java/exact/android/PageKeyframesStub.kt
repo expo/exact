@@ -26,5 +26,6 @@ internal inline val PageKeyframes.holdsPage get() = false
 internal inline val PageKeyframes.playLength: Long? get() = null
 internal inline fun PageKeyframes.pageFrame(part: Float, over: Boolean, density: Float): StackFrame? = null
 internal inline val StackFrame.plays get() = false
+internal inline fun StackFrame.uncovers(scene: SceneState, id: Int, page: Int, density: Float) = incomingAlpha
 internal inline fun Canvas.turnPage(frame: StackFrame) {}
 internal inline fun RenderNode.placePage(frame: StackFrame) {}

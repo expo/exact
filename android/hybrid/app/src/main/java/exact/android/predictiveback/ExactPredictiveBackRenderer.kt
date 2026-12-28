@@ -133,7 +133,9 @@ internal class ExactPredictiveBackRenderer(
             canvas.isHardwareAccelerated &&
             rw <= MAX_EXIT_RENDER_NODE_PX &&
             rh <= MAX_EXIT_RENDER_NODE_PX
-        if (recordExit && pbFrame.outgoingAlpha <= 0f) {
+        // Keyframes can show the page again after it has left the scene, so they need its picture.
+        val needsPicture = PAGE_KEYFRAMES && pbFrame.plays && !exitHasSnapshot
+        if (recordExit && pbFrame.outgoingAlpha <= 0f && !needsPicture) {
             exitFrame = pbFrame
             return
         }

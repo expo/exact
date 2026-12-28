@@ -75,7 +75,8 @@ impl Lowerer<'_> {
         Ok(())
     }
 
-    /// Each value is a literal animation that ends and moves the page as one picture.
+    /// Each value is a literal animation that ends and moves the page as one picture. `none` has one
+    /// spelling, because the script of a web page compares it as text.
     fn check_page_animation(&self, part: &str, attr: &Attr) -> Result<(), LowerError> {
         let refused = |span, message| err("lower-attr-value", message, span);
         let Some(values) = crate::shorthands::literals(&attr.value) else {
@@ -84,7 +85,7 @@ impl Lowerer<'_> {
         };
         for (text, span) in values {
             let list = match Animations::parse(text) {
-                Ok(list) if !text.trim().is_empty() => list,
+                Ok(list) if !list.0.is_empty() || text == "none" => list,
                 _ => {
                     let message = format!("`{text}` is not an `animation`. In `{part}`, name `keyframes` and a duration, as in `fade-in 180ms ease-out both`, or write `none` to change the page at once.");
                     return refused(span, message);

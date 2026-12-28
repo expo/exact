@@ -17,7 +17,7 @@
 
 `::view-transition-new` says how a route comes in, and `::view-transition-old` how it goes away when the person leaves it. They have the names of the [CSS pseudo-elements](https://drafts.csswg.org/css-view-transitions-1/#pseudo) that hold the new and the old picture of a page. They stand on the element with the route's `navigationKey`, so a route carries its movement wherever it is opened from. An element that moves between two pages is LLP 1013.000.
 
-Each block takes `animation` alone. Its value is a literal or a choice between literals, so the check reads every animation that can play. The page moves as one picture, so its keyframes take the four properties that a compositor applies to a picture: `opacity`, `translate`, `scale` and `rotate`. The animation must end, because the page change lasts until it does. `none` changes the page at once.
+Each block takes `animation` alone. Its value is a literal or a choice between literals, so the check reads every animation that can play. It can list several animations, as in CSS. The page moves as one picture, so its keyframes take the four properties that a compositor applies to a picture: `opacity`, `translate`, `scale` and `rotate`. Every animation must end, because the page change lasts until it does. `none` changes the page at once, and that is its only spelling, because the web compares it as text.
 
 The page below stands still. A second animation for it would let two routes disagree about one change.
 
@@ -32,7 +32,7 @@ A route without a block keeps the movement of the platform in that direction.
 
 ## D3. How the hosts play them
 
-**Android.** The mover of pages samples the keyframes by its clock and draws the upper page as a picture. A Back gesture holds the page at the part of `::view-transition-old` that the finger has reached. A cancelled gesture returns from there, and an accepted one goes on from there for the rest of the length. A view of the platform, such as a field or a video, is drawn above the pictures and cannot follow them. A page with one is in its place at once and the old page fades out over it by the same opacity, and its Back gesture has the platform's preview.
+**Android.** The mover of pages samples the keyframes by its clock and draws the upper page as a picture. A Back gesture holds the page at the part of `::view-transition-old` that the finger has reached. A cancelled gesture returns from there, and an accepted one goes on from there for the rest of the length. A view of the platform, such as a field or a video, is drawn above the pictures and cannot follow them. A page with one is in its place at once and the old page fades out over it by the same opacity, and its Back gesture has the platform's preview. So has the gesture on a page that shows the control that `navigationBack` names, because that control can refuse to leave.
 
 **Web.** The page change runs in [`document.startViewTransition`](https://drafts.csswg.org/css-view-transitions-1/#dom-document-startviewtransition), and the block's `animation` goes to the root's `::view-transition-new` or `::view-transition-old`. This needs one document that serves every route as one stack, and a press or a browser traversal that only moves the router (LLP 1172.007.000). A block wins over `web_routes.transition`. Elsewhere the browser loads a document or the page has several stacks, and the page changes at once.
 
