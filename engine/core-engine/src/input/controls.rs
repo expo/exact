@@ -597,7 +597,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         drop(reader);
         use exact_engine_api::FieldAction::*;
         match action {
-            Focus(_) | Change(_) | Blur(_) | Submit | Select(_) => {}
+            Focus(_) | Change(_) | Blur(_) | Submit => {}
+            #[cfg(feature = "select-input")]
+            Select(selection) => {
+                let kind = exact_plan::EventKind::Select;
+                if session.handler(id, kind).is_none() || self.locked_field(id) {
+                    return Verdict::Dropped;
+                }
+                let record = super::markdown_selection(selection);
+                return self.deliver_action_args(id, kind, &[record], writes);
+            }
             #[cfg(feature = "form-controls")]
             Hover(bounds) => {
                 let kind = exact_plan::EventKind::Hover;
@@ -641,13 +650,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             );
         }
         let kind = super::field_kind(action);
-        let late = matches!(action, Change(_) | Select(_)) && self.locked_field(id);
+        let late = matches!(action, Change(_)) && self.locked_field(id);
         if session.handler(id, kind).is_none() || late {
             return Verdict::Dropped;
-        }
-        if let Select(selection) = action {
-            let record = super::markdown_selection(selection);
-            return self.deliver_action_args(id, kind, &[record], writes);
         }
         let value = match action {
             Change(text) => Some(Value::str(text)),

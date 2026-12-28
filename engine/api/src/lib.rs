@@ -307,6 +307,7 @@ pub enum FieldAction {
     Blur(Option<(Node, u32)>),
     Submit,
     /// The formats at the caret or across the selection of a Markdown field.
+    #[cfg(feature = "select-input")]
     Select(Box<MarkdownSelection>),
     Control(ControlEdit),
     /// The pointer over a shown element.
@@ -332,6 +333,7 @@ pub enum FieldAction {
 }
 
 /// What a Markdown field says of its selection. Its editor keeps the offsets.
+#[cfg(feature = "select-input")]
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MarkdownSelection {
     pub formats: String,

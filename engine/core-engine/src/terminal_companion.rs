@@ -626,6 +626,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     /// Report the formats at the selection of a Markdown field.
+    #[cfg(feature = "select-input")]
     pub fn terminal_select(
         &mut self,
         node: u32,
@@ -1270,6 +1271,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                             EventKind::Contextmenu => meta.has_context = true,
                             EventKind::Key => meta.has_key = true,
                             EventKind::Submit => meta.has_submit = true,
+                            #[cfg(feature = "select-input")]
                             EventKind::Select => meta.has_select = true,
                             _ => {}
                         }

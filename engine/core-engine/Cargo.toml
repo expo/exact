@@ -71,6 +71,8 @@ show-picker = []
 color-wells = ["form-controls", "exact-core-plan/color-wells"]
 # The pointer events, for a host that takes them from its native widgets.
 contact-input = ["form-controls", "pointer-events", "exact-engine-api/contact-input"]
+# `select` with the formats of a Markdown field, for a host that has such an editor.
+select-input = ["exact-engine-api/select-input"]
 # The declarations that a host reads when it samples transitions and keyframes itself.
 painted-motion = []
 canvas-draw = ["dep:exact-canvas"]
