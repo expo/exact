@@ -64,10 +64,15 @@ pub(crate) fn viewport_admit(
                 Some(Field::ReducedMotion | Field::ReducedTransparency | Field::Fullscreen) => {
                     (TypeKind::Bool, "bool")
                 }
-                Some(Field::ColorScheme | Field::Contrast | Field::DisplayMode) => {
-                    (TypeKind::String, "string")
+                Some(
+                    Field::ColorScheme
+                    | Field::Contrast
+                    | Field::DisplayMode
+                    | Field::OrientationType,
+                ) => (TypeKind::String, "string"),
+                Some(Field::KeyboardHeight | Field::SafeArea(..) | Field::OrientationAngle) => {
+                    (TypeKind::Number, "number")
                 }
-                Some(Field::KeyboardHeight | Field::SafeArea(..)) => (TypeKind::Number, "number"),
                 Some(Field::PixelRatio) => {
                     if ty.kind == TypeKind::Option
                         && ty

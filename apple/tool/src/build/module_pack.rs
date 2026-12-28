@@ -131,7 +131,8 @@ fn changed_input<'a>(old: &'a Inputs, new: &'a Inputs) -> Option<&'a str> {
     longer.get(common).map(|(name, _)| name.as_str())
 }
 
-/// Restore App Shortcuts and Swift package resources with the linked executable.
+/// Keep App Shortcuts and Swift package resources with the simulator executable.
+/// The signer seals restored frameworks again. Providers copy their own bundles on every build.
 fn package_resources(app: &Path, own: &BTreeSet<&OsStr>) -> Result<BTreeMap<PathBuf, Vec<u8>>> {
     let mut files = BTreeMap::new();
     let mut pending = vec![app.to_owned()];
@@ -140,6 +141,7 @@ fn package_resources(app: &Path, own: &BTreeSet<&OsStr>) -> Result<BTreeMap<Path
             let path = entry?.path();
             let own = path.file_name().is_some_and(|name| own.contains(name));
             if dir == app
+                && !path.ends_with("Frameworks")
                 && !path.ends_with("Metadata.appintents")
                 && (own || path.extension().is_none_or(|e| e != "bundle"))
             {
@@ -199,7 +201,12 @@ impl SimulatorLink {
         };
         write(Path::new(name), &old.executable, true)?;
         for (path, bytes) in &old.resources {
-            write(path, bytes, false)?;
+            let executable = path.starts_with("Frameworks")
+                && path.parent().is_some_and(|dir| {
+                    dir.extension() == Some(OsStr::new("framework"))
+                        && dir.file_stem() == path.file_name()
+                });
+            write(path, bytes, executable)?;
         }
         eprintln!("exact dev (iOS): reusing the linked simulator executable");
         Ok(true)

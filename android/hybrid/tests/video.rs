@@ -10,8 +10,8 @@ mod wire;
 fn each_kind_of_media_links_only_its_own_player_and_reader() {
     let hybrid = env!("CARGO_MANIFEST_DIR");
     let recipe = std::fs::read_to_string(format!("{hybrid}/build.sh")).unwrap();
-    let block = |test: &str| {
-        let start = format!("if [ {test} ]; then\n    set -- ");
+    let block = |test: &str, first: &str| {
+        let start = format!("if [ {test} ]; then\n    {first} ");
         assert_eq!(recipe.matches(&start).count(), 1, "{test}");
         let (_, rest) = recipe.split_once(&start).unwrap();
         format!("{start}{}\nfi\n", rest.split_once("\nfi\n").unwrap().0)
@@ -20,10 +20,10 @@ fn each_kind_of_media_links_only_its_own_player_and_reader() {
         "root=$1 has_video=$2 has_audio=$3 has_images=$4 has_background_playback=$5\n\
          has_image_data=$6 has_media_artwork=$6 has_image_events=0 has_image_sizes=0 has_video_controls=0 host_dir=$1/android/hybrid/app/src/main/java/exact/android\n\
          set --\n{}{}{}{}printf '%s\\n' \"$@\"",
-        block(r#""$has_video" = "1""#),
-        block(r#""$has_audio" = "1""#),
-        block(r#""$has_video$has_audio" != "00""#),
-        block(r#""$has_images" = "1""#)
+        block(r#""$has_video" = "1""#, "set --"),
+        block(r#""$has_audio" = "1""#, "set --"),
+        block(r#""$has_video$has_audio" != "00""#, "set --"),
+        block(r#""$has_images" = "1""#, "for imf in")
     );
     for (video, audio, images, service, data, expected) in [
         (

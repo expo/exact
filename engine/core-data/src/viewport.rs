@@ -239,6 +239,15 @@ pub fn project(plan: &Plan, ty: TypesId, sample: &Sample) -> Option<Value> {
                 _ => Value::str("normal"),
             },
             "gpuTier" => Value::str("unknown"),
+            // A product links these for a host that reports the turn.
+            #[cfg(any(not(exact_core_product), exact_screen_turn))]
+            "orientationType" => {
+                Value::str(exact_plan::orientation::screen_type(sample.preferences))
+            }
+            #[cfg(any(not(exact_core_product), exact_screen_turn))]
+            "orientationAngle" => {
+                Value::Number(exact_plan::orientation::screen_angle(sample.preferences).into())
+            }
             _ => return None,
         };
         value.conforms(plan, field.ty).then_some(value)

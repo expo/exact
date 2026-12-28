@@ -276,10 +276,12 @@ fn a_standard_package_keeps_the_link_while_its_files_stay_the_same() {
 #[test]
 fn a_reused_link_brings_back_the_resources_of_the_swift_packages() {
     let app = tempfile::tempdir().unwrap();
+    let binary = Path::new("Frameworks/Records.framework/Records");
     let intents = Path::new("Metadata.appintents/extract.actionsdata");
     let privacy = Path::new("Records_Records.bundle/PrivacyInfo.xcprivacy");
     let nested = Path::new("Words_Words.bundle/en.lproj/Localizable.strings");
     for (path, text) in [
+        (binary, "code"),
         (intents, "shortcuts"),
         (privacy, "privacy"),
         (nested, "words"),
@@ -296,7 +298,7 @@ fn a_reused_link_brings_back_the_resources_of_the_swift_packages() {
     let resources = package_resources(app.path(), &own).unwrap();
     assert_eq!(
         resources.keys().collect::<Vec<_>>(),
-        [intents, privacy, nested]
+        [binary, intents, privacy, nested]
     );
 
     let key = |lock: &str| vec![("modules/Package.resolved".to_owned(), lock.to_owned())];
@@ -311,8 +313,21 @@ fn a_reused_link_brings_back_the_resources_of_the_swift_packages() {
     assert!(!link.restore(&key("b2"), next.path(), "Meter").unwrap());
     assert_eq!(fs::read_dir(next.path()).unwrap().count(), 0);
     assert!(link.restore(&key("a1"), next.path(), "Meter").unwrap());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_ne!(
+            fs::metadata(next.path().join(binary))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o111,
+            0
+        );
+    }
     for (path, text) in [
         (Path::new("Meter"), "linked"),
+        (binary, "code"),
         (intents, "shortcuts"),
         (privacy, "privacy"),
         (nested, "words"),
