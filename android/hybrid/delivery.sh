@@ -71,11 +71,11 @@ strip_library() {
     fi
 }
 
-# Builds `libexact_$1.so`, which exports the native methods of the class $2. It holds no part of a
-# plan, so it is the same for every app.
+# Builds `libexact_$1.so`, which exports the native methods of the class $2, with the flags $3 for
+# the compiler. It holds no part of a plan, so it is the same for every app.
 host_library() {
     printf '{\n  global:\n    Java_exact_android_%s_*;\n  local:\n    *;\n};\n' "$2" > "$stage/$1.map"
-    library=$1
+    library=$1 library_options=${3-}
     library_map="$root/target/android/$1.map"
     if ! cmp -s "$stage/$1.map" "$library_map"; then
         # Another build can read the shared file meanwhile.
@@ -83,7 +83,7 @@ host_library() {
         mv "$library_map.$$" "$library_map"
     fi
     set --
-    library_flags="-C link-arg=-Wl,--gc-sections -C link-arg=-Wl,--icf=all -C link-arg=-Wl,--pack-dyn-relocs=android+relr -C link-arg=-Wl,--use-android-relr-tags -C link-arg=-Wl,--exclude-libs,ALL -C link-arg=-Wl,-z,max-page-size=16384"
+    library_flags="-C link-arg=-Wl,--gc-sections -C link-arg=-Wl,--icf=all -C link-arg=-Wl,--pack-dyn-relocs=android+relr -C link-arg=-Wl,--use-android-relr-tags -C link-arg=-Wl,--exclude-libs,ALL -C link-arg=-Wl,-z,max-page-size=16384 $library_options"
     if [ "$profile" = web ] && [ -n "$sysroot" ] && [ -d "$sysroot/lib/rustlib/src/rust/library/std" ]; then
         set -- -Z build-std=std,panic_abort
         library_flags="$library_flags -Zunstable-options -C panic=immediate-abort"

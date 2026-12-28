@@ -132,6 +132,7 @@ VideoPictureStubKt.class
 VideoPosterStubKt.class
 VirtualHitTestStubKt.class
 WheelScrollStubKt.class
+WidgetValuesStubKt.class
 WindowSchemeStubKt.class
 images/ImageDataStubKt.class
 images/ImageResultsStubKt.class

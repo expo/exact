@@ -75,7 +75,7 @@ pub(super) fn keeps(row: &Value) -> bool {
     if row["name"] == "Suggestion" {
         return named("suggestions");
     }
-    ["text_language", "scroll_clip", "hover_look", "scroll_zoom"]
+    ["text_language", "scroll_clip", "hover_look", "scroll_zoom", "text_size_limit"]
         .iter()
         .any(|f| row["feature"] == *f && named(f))
 }
@@ -100,5 +100,7 @@ pub(crate) fn selected_android(mut source: Value, runtime: &Runtime) -> Value {
     omit(&mut selected, &["tables"], "hover_look");
     #[cfg(all(target_os = "android", not(exact_scroll_zoom)))]
     omit(&mut selected, &["tables"], "scroll_zoom");
+    #[cfg(all(target_os = "android", not(exact_text_size_limit)))]
+    omit(&mut selected, &["tables"], "text_size_limit");
     runtime.reader_table(selected)
 }
