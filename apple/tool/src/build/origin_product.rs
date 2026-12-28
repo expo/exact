@@ -330,6 +330,7 @@ pub(super) fn command(
         (selected.localized, "-localized", "exact_localized"),
         (selected.text_language, "-language", "exact_text_language"),
         (selected.box_edges, "-box-edges", "exact_box_edges"),
+        (selected.inset_clip, "-inset-clip", "exact_inset_clip"),
         (
             selected.text_size_limit,
             "-text-size",

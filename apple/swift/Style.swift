@@ -98,7 +98,7 @@ final class SceneScroll: SceneScrollBase {
         #endif
         notifyScrollRebalanceImages(host)
       }
-      if origin != oldValue.origin { canonicalScrollHook(self) }
+      if origin != oldValue.origin { uniformScrollHook(self) }
     }
   }
   override func layoutSubviews() {
@@ -177,7 +177,7 @@ class SceneControl: SceneControlBase {
     menuHitHook(self, sceneHit(self, point, event))
   }
   override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-    bounds.inset(by: slop).contains(point)
+    bounds.inset(by: slop).contains(point) && leafClipContains(self, point)
   }
 }
 private let boxCorners: [CACornerMask] = [
@@ -221,6 +221,7 @@ private func sceneHitChild(
   _ scrollSurface: inout UIView?
 ) -> UIView? {
   let p = child.convert(point, from: view)
+  guard leafClipContains(child, p) else { return nil }
   if !mayHit(child, p, event) { return nil }
   guard
     let target = contextLabel(child, p, event)
@@ -652,10 +653,12 @@ extension SessionView {
   }
   func style(_ id: UInt32) {
     guard let snapshot = snapshot, let n = snapshot.node(id) else { return }
+    prepareLeafClip(self, id)
+    defer { applyLeafClip(self, id) }
     // Last, over all that the box paints.
     defer { scrollGroundHook(self, id) }
     defer { refreshDirectPaint(id) }
-    #if !CANONICAL
+    #if !UNIFORM
       defer { syncGradient(self, id, snapshot) }
     #endif
     defer { boxShadowFaceHook(self, id) }
@@ -701,10 +704,10 @@ extension SessionView {
       if views[id] != nil { removePaintLayer(id) }
       return clipPaintCorners(id, nil)
     }
-    #if CANONICAL
-      if !CanonicalPages.isGround(self, id, p) {
+    #if UNIFORM
+      if !UniformPages.isGround(self, id, p) {
         guard let view = views[id] else { return removePaintLayer(id) }
-        if CanonicalPages.draws(view) { p.removeInk() }
+        if UniformPages.draws(view) { p.removeInk() }
       }
     #endif
     adjustInspectorPaint(self, id, &p)
@@ -1086,7 +1089,7 @@ private func cornerCurveHook(_: some UIView, _: UInt32) -> CALayerCornerCurve { 
 private func scrollGroundHook(_: some UIView, _: UInt32) {}
 private func outerShadowLayers(_: some UIView, _: UInt32) -> [CALayer] { [] }
 private func notifyScrollRebalanceImages(_: some UIView) {}
-private func canonicalScrollHook(_: some UIView) {}
+private func uniformScrollHook(_: some UIView) {}
 private func paragraphOwner(_: some UIView, _: UInt32) -> Bool { false }
 private func isNativeViewContainer(_: some UIView) -> Bool { false }
 private func isInlineLabel(_: some UIView) -> Bool { false }
@@ -1144,3 +1147,7 @@ private func groupedColours(_: some UIView, _: UInt32, _: ExactScenePaint) -> (U
 @inline(__always) private func groupPaint(
   _: some UIView, _: CALayer, _: ExactSceneNode, _: ExactScenePaint
 ) -> Bool { false }
+
+@inline(__always) private func applyLeafClip(_: some UIView, _: UInt32) {}
+@inline(__always) private func leafClipContains(_: some UIView, _: CGPoint) -> Bool { true }
+@inline(__always) private func prepareLeafClip(_: some UIView, _: UInt32) {}

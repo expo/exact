@@ -191,13 +191,13 @@ pub(super) fn admit(
                 eprintln!("exact-apple-tool: {diagnostic}");
             }
         }
-        if manifest.json["renderer"] == "canonical" && resident.is_none() && !reference {
+        if manifest.json["renderer"] == "uniform" && resident.is_none() && !reference {
             let ordinary = origin.is_none() && !has_canvas && !has_world;
             if ordinary && (own.is_tier2() || own.promote_tier2()) {
-                own.config.canonical = true;
+                own.config.uniform = true;
             } else {
                 refusals.push(
-                    "The canonical renderer draws no iOS app with a canvas or a collection yet. \
+                    "The uniform renderer draws no iOS app with a canvas or a collection yet. \
                      Remove `renderer` from app.json."
                         .into(),
                 );

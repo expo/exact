@@ -25,7 +25,7 @@ mod value;
 mod wire;
 use crate::CoreFault::{self, MalformedStyle};
 use alloc::{rc::Rc, sync::Arc, vec::Vec};
-pub use face::TextFace;
+pub use face::{TextFace, TITLE_FAMILY};
 pub use language::{Language, TEXT_LANGUAGE};
 pub use presentation::TextPresentation;
 pub use typography::{apply_text_transform, TypographyRows};
@@ -1325,6 +1325,12 @@ impl ComputedStyle {
             }
             // Explicit inheritance keeps both the parent's family and its dependency bit.
             (P::FONT_FAMILY, StyleValue::Auto) => {}
+            // It stays dependent on the parent, whose family wins.
+            (P::FONT_FAMILY, StyleValue::Keyword(TITLE_FAMILY)) => {
+                if self.text.face.family == 0 {
+                    self.text.face.family = TITLE_FAMILY;
+                }
+            }
             (P::FONT_FAMILY, StyleValue::Keyword(k)) => {
                 self.text.face.family = k;
                 self.inherits &= !(1 << 9);

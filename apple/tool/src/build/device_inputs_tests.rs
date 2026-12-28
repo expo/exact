@@ -1092,6 +1092,7 @@ fn core_and_origin_archives_run_the_wrapper_snapshot() {
                 system_spacing: false,
                 text_language: false,
                 box_edges: false,
+                inset_clip: false,
                 text_size_limit: false,
                 conditional_pan: false,
                 slider_limits: false,
