@@ -171,6 +171,17 @@ component App:
 
 #[test]
 fn a_header_or_a_bottom_toolbar_selects_the_bars_of_a_page_that_uikit_presents() {
+    let keyed = r#"component App:
+  view:
+    main navigationKey="0":
+      column navigationKey="0":
+        header:
+          h1 "Books"
+"#;
+    for (routes, presented) in [("", false), ("routes nav:\n  home \"/\"\n", true)] {
+        let (_, plan) = compile_ios_plan(&format!("{routes}{keyed}"));
+        assert_eq!(crate::selection::headers::presented(&plan), presented);
+    }
     let selects = |root: &str, page: &str, header: &str| {
         let header = header.replace('\n', "\n          ");
         let (_, plan) = compile_ios_plan(&format!(
