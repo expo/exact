@@ -136,7 +136,7 @@ internal class ImageSizes(
     }
 
     fun decoded(key: ImageCacheKey, image: Decoded) {
-        if (LOAD_SIZES) measured(key.url, image.natural)
+        if (LOAD_SIZES) measured(key, image.natural)
         pending[key]?.natural = image.natural
     }
 

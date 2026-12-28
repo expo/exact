@@ -752,24 +752,25 @@ internal object ImageEventsTest {
             check(large?.width == 2048 && large.height == 2048) { "${large?.width} by ${large?.height}" }
 
             // A load tells the size of the file, whatever the size of its bitmap.
-            fun size(url: String, expected: String) {
-                val told = store.loadSize(url)
-                check(told == expected) { "$url is $told, not $expected" }
+            fun size(request: ImageRequest, expected: String) {
+                val told = store.loadSize(request.key)
+                check(told == expected) { "${request.key} is $told, not $expected" }
             }
-            size("assets/large.png", "2200,2200")
+            val big = queued
+            size(big, "2200,2200")
             check(store.loadSize(null) == "")
             show(good)
             drain()
             expect("${scene.revision}/1/1/$IMAGE_LOAD")
-            size(good.second, "2,1")
-            size("assets/large.png", "")
+            size(queued, "2,1")
+            size(big, "")
             show()
-            size(good.second, "")
+            size(queued, "")
             // The second mount finds its bitmap in memory.
             show(good)
             drain()
             expect("${scene.revision}/1/1/$IMAGE_LOAD")
-            size(good.second, "2,1")
+            size(queued, "2,1")
 
             // A result that waits for the owner keeps its size when its route is covered,
             // though a no-store bitmap is let go.
@@ -779,8 +780,25 @@ internal object ImageEventsTest {
             drain()
             val posted = scene.revision
             cover(true)
-            size(private, "64,64")
+            size(queued, "64,64")
             expect("$posted/1/1/$IMAGE_LOAD")
+
+            // The app replaces a file while a result waits for the owner, then shows it a second
+            // time with a blur, which reads it again. Each load tells the size of its own picture.
+            val swapped = "app:/data/swapped.png"
+            png.copyTo(File(data, "swapped.png"))
+            show(1 to swapped)
+            drain()
+            val first = queued
+            val told = scene.revision
+            File(assets, "halves.png").copyTo(File(data, "swapped.png"), overwrite = true)
+            show(1 to swapped, 2 to swapped, blurs = mapOf(2 to 4f))
+            while (store.getOrFetch(swapped, 32, 32, scene.imageFit(scene.nodes.getValue(2), 1f)) == null) batch()
+            size(first, "2,1")
+            expect("$told/1/1/$IMAGE_LOAD")
+            if (delivered.isEmpty()) drain()
+            size(queued, "64,64")
+            expect("${scene.revision}/2/1/$IMAGE_LOAD")
 
             // Too little memory is a failed image. A method missing from the framework is not.
             show(1 to "assets/too-large.png")

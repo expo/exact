@@ -241,6 +241,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/tests/jvm/GlyphBackgroundTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/BackdropBlurTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ImageEventsTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/ImageLoadTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/FontWeightAxisTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/FrameDocumentTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/FrameTabsTest.kt"));
@@ -1361,6 +1362,26 @@ object PlainStubParityTest {
         stdout.contains("AndroidHybridRegressionTest passed"),
         "unexpected JVM output: {stdout}"
     );
+    let native = stage.0.join("image-native");
+    run_checked(
+        jdk.command("javac")
+            .args(["--release", "17", "-d"])
+            .arg(&native)
+            .arg(root.join("android/hybrid/tests/jvm/images/Native.java")),
+        "javac images/Native.java",
+    );
+    let mut image_cp = native.into_os_string();
+    image_cp.push(":");
+    image_cp.push(&run_cp);
+    let events = run_checked(
+        jdk.command("java")
+            .arg("-cp")
+            .arg(image_cp)
+            .arg("exact.android.ImageLoadTest"),
+        "java ImageLoadTest",
+    );
+    let [load] = native_event_tags(["load"]);
+    assert_eq!(events, format!("event 7 3 1 2 {load} [40,30] 9\n"));
     for suite in [
         "exact.android.BackdropBlurTest",
         "exact.android.FieldDecorationsTest",

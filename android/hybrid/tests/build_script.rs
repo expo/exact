@@ -1287,6 +1287,7 @@ printf '%s' "$rustflags""#
         "--has-selection-events",
         "--has-text-groups",
         "--has-resize",
+        "--has-load-sizes",
         "",
     ]
     .map(build);
@@ -1309,6 +1310,7 @@ printf '%s' "$rustflags""#
             "--cfg exact_selection_events ",
             "--cfg exact_android_groups ",
             "--cfg exact_geometry_observers ",
+            "--cfg exact_load_sizes ",
             ""
         ]
     );

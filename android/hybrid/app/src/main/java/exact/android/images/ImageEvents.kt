@@ -41,7 +41,7 @@ internal fun ImageStore.bindImageEvents(
             if (h == 0L) return@post
             val mount = request.mount
             val retry = request.retryAfterDrain(kind, { Native.hasPendingRevision(h) }) {
-                val size = if (LOAD_SIZES) loadSize(request.key?.url) else ""
+                val size = if (LOAD_SIZES) loadSize(request.key) else ""
                 Native.nativeEvent(h, rev, mount.id, mount.generation, kind, size, nowMs())
             }
             drain { settled(retry) }
