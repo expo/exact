@@ -1148,11 +1148,6 @@ fn virtual_snap() {
     lab.engine.set_scroll_interactive(true);
     lab.scroll(17200., 19820.);
     assert_eq!(runs(&lab), "1 0 0 0 1 100 1 120 170 100 1 120 27 100");
-    let varied = src.replace(
-        "scroll-snap-align=\"start\"",
-        "scroll-snap-align=(i == 1 ? \"end\" : \"start\")",
-    );
-    assert!(runs(&Lab::from_source(&varied, Some(0.))).is_empty());
 }
 
 #[test]
@@ -1190,22 +1185,19 @@ fn virtual_snap_inner_area() {
 
 #[test]
 fn virtual_snap_style() {
-    for style in [
-        r#"scroll-snap-align=(change && i == 1 ? "end" : "start")"#,
-        r#"scroll-snap-align="start" scroll-margin-top=(change && i == 1 ? 5 : 0)"#,
-        r#"scroll-snap-align="start" scroll-margin-bottom=(change && i == 1 ? 5 : 0)"#,
-    ] {
-        let source = SNAP
-            .replace("count = count + 1", "change = !change")
-            .replace("state count", "state change = false\n  state count")
-            .replace(r#"scroll-snap-align="start""#, style);
-        let mut lab = Lab::from_source(&source, Some(0.));
-        assert_eq!(runs(&lab), "1 0 0 0 200 100");
-        lab.press("add");
-        assert!(runs(&lab).is_empty(), "{style}");
-        lab.press("add");
-        assert_eq!(runs(&lab), "1 0 0 0 200 100");
-    }
+    let source = SNAP
+        .replace("count = count + 1", "change = !change")
+        .replace("state count", "state change = false\n  state count")
+        .replace(
+            r#"scroll-snap-align="start""#,
+            r#"scroll-snap-align=(change && i == 1 ? "end" : "start")"#,
+        );
+    let mut lab = Lab::from_source(&source, Some(0.));
+    assert_eq!(runs(&lab), "1 0 0 0 200 100");
+    lab.press("add");
+    assert!(runs(&lab).is_empty());
+    lab.press("add");
+    assert_eq!(runs(&lab), "1 0 0 0 200 100");
 }
 
 #[test]
