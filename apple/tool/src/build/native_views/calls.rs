@@ -1,5 +1,6 @@
 //! Typed trampolines live in the provider target with its internal provider class.
 use exact_module_schema::{codegen, FieldDecl, ModuleSchema, StreamContract, TypeRef};
+use exact_plan::Plan;
 use std::fmt::Write;
 use std::path::Path;
 
@@ -41,6 +42,9 @@ pub(super) fn provider_type(schema: &ModuleSchema, module: &str, out: &mut Strin
             "ExactModule"
         };
         writeln!(out, "typealias PhotoBase = {base}").unwrap();
+        if schema.slice(media::VIDEO).is_some() {
+            out.push_str("extension PhotoProvider: MoviePreview {}\n");
+        }
         return "PhotoProvider".into();
     }
     provider
@@ -137,7 +141,12 @@ fn codable_record(name: &str, fields: &[FieldDecl], out: &mut String) {
     out.push_str("  }\n}\n");
 }
 
-pub(super) fn adapter(schema: &ModuleSchema, module: &str, provider_type: &str, out: &mut String) {
+pub(in crate::build) fn adapter(
+    schema: &ModuleSchema,
+    module: &str,
+    provider_type: &str,
+    out: &mut String,
+) {
     let slices: Vec<_> = schema.slices.iter().map(|s| s.name.as_str()).collect();
     let types = codegen::reachable_types(schema, &slices);
     for shape in types.shapes {
@@ -164,7 +173,7 @@ pub(super) fn adapter(schema: &ModuleSchema, module: &str, provider_type: &str, 
         writeln!(out, "extension {args}: Decodable {{}}").unwrap();
     }
     writeln!(out,r#"
-@MainActor public func {module}Invoke(_ instance: ExactModule, _ name: String, _ context: CallContext, _ bytes: Data, _ publish: @MainActor (Data) -> Bool = {{ _ in false }}) async throws -> Data {{
+@MainActor public func {module}Invoke(_ instance: ExactModule, _ name: String, _ context: CallContext, _ bytes: Data, _ publish: @MainActor (Data) async -> Bool = {{ _ in false }}) async throws -> Data {{
   guard let provider = instance as? {provider_type} else {{ throw ModuleCallError.declaredRefusal(reason: "wrong provider") }}
   switch name {{"#).unwrap();
     for op in &schema.operations {
@@ -234,7 +243,7 @@ pub(super) fn adapter(schema: &ModuleSchema, module: &str, provider_type: &str, 
     try await exactSamples(provider.{member}(context: context{args})) {{ (result: {item}) in
       try Swift.Task.checkCancellation()
       let sample = try {output}
-      guard publish(sample) else {{ throw CancellationError() }}
+      guard await publish(sample) else {{ throw CancellationError() }}
       last = sample
     }}
     guard let last else {{ throw ModuleCallError.declaredRefusal(reason: "empty stream") }}
@@ -504,4 +513,20 @@ extension SessionView {
 "#),
         (false,false) => {}
     }
+}
+
+/// UIKit reports a window drag from iOS 26, so an app that reads it cannot support less.
+pub(super) fn check_window_resize(plan: &Plan, app: &Path) -> Result<(), String> {
+    if !super::local::calls(plan).any(|m| {
+        plan.str(m.package) == "local/window-resize" && plan.str(m.declared) == "windowResize"
+    }) {
+        return Ok(());
+    }
+    let manifest = contract::Manifest::read(app)?;
+    if manifest.json.pointer("/host/ios/minimumOS").is_none()
+        || exact_apple_stamp::plist::minimum_os(&manifest, Some("26.0")).is_err()
+    {
+        return Err("windowResize needs iOS 26 or later. Set host.ios.minimumOS to \"26.0\" or remove windowResize.".into());
+    }
+    Ok(())
 }

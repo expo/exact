@@ -1,5 +1,27 @@
 use super::*;
 
+fn check_canvas_colours(dir: &Path) {
+    let source = |colour: &str| {
+        contract::compile(&format!(
+            "component App\n  state shade = \"display-p3\"\n  view\n    canvas surface=rectangle(2, \"red\") color-space={colour}\n"
+        ))
+        .unwrap()
+    };
+    for (colour, refused) in [("\"display-p3\"", "display-p3"), ("shade", "computed")] {
+        let plan = source(colour);
+        let result = crate::selection::canvas(&plan, dir, None)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            result.contains("Canvas plan node 0")
+                && result.contains("color-space")
+                && result.contains(refused),
+            "{result}"
+        );
+    }
+    crate::selection::canvas(&source(r#""srgb""#), dir, None).unwrap();
+}
+
 #[test]
 fn resident_preflight_admits_canvas_with_explicit_no_material_and_refuses_active_or_dynamic() {
     let fixture = crate::root().join("apple/tool/tests/canvas/resident");
@@ -49,6 +71,21 @@ fn resident_preflight_admits_canvas_with_explicit_no_material_and_refuses_active
         );
         assert!(!dir.join("canvas-workers").exists());
         assert!(!snapshot.join(".exact").exists());
+
+        // A build shows the children of a GPU surface only beside a registered drawer.
+        let source = include_str!("../../tests/canvas/undrawn.contract");
+        let wide = source.replace("shader()", r#"shader() color-space="display-p3""#);
+        let shown = crate::selection::canvas(&contract::compile(&wide).unwrap(), &dir, None)?;
+        assert_eq!(shown.drawers, ["rectangle"]);
+        assert!(shown.has_undrawn);
+        check_canvas_colours(&dir);
+        let alone = source.replace("rectangle(36, \"#d02020\")", "shader()");
+        let refusal = crate::selection::canvas(&contract::compile(&alone).unwrap(), &dir, None);
+        let refusal = refusal.unwrap_err().to_string();
+        assert!(
+            refusal.contains("Canvas surfaces [\"shader\"]"),
+            "{refusal}"
+        );
 
         // 2. Explicit `backgroundMaterial="none"` on parent preserves admission.
         fs::write(
@@ -329,5 +366,52 @@ fn ios_packs_and_resident_admission_use_the_running_hosts_column() {
     for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
         let pack = HostPackManifest::default_for(sdk);
         assert_eq!(Some(pack.hosts[0].parse_style_column().unwrap()), running);
+    }
+}
+
+#[test]
+fn only_the_uikit_resident_admits_reorder_lists() {
+    let app = crate::root().join("apple/tool/tests/canvas/resident");
+    let check = |view, draws| {
+        let source = format!(
+            r#"component App:
+  state last = ""
+  action moved(item: string, before: string?):
+    last = item
+  view:
+    {view}
+"#
+        );
+        let (plan, map) =
+            contract::compile_path_source_mapped(&app.join("app.contract"), &source).unwrap();
+        let mut canvas = crate::selection::CanvasSelection::default();
+        if draws {
+            canvas.drawers.push("rectangle".into());
+        }
+        let mut admission = Admission::default();
+        inspect(&plan, &map, &app, canvas, &mut admission, false);
+        admission.finish()
+    };
+    let list = r#"list id="items" virtualized=true height=80 reorderdrop=moved:
+      for item in ["a", "b"] key=item:
+        text item"#;
+    check(list, false).unwrap();
+    for (view, draws, reason) in [
+        (
+            list,
+            true,
+            "Gesture programs, drag handles and reorder lists",
+        ),
+        (
+            r#"view gesture="long-press""#,
+            false,
+            "Gesture programs and drag handles",
+        ),
+    ] {
+        let error = check(view, draws).unwrap_err().to_string();
+        assert!(
+            error.contains(&format!("{reason} require a per-app iOS gesture bridge")),
+            "{error}"
+        );
     }
 }

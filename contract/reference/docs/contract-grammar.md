@@ -501,7 +501,7 @@ Exact 3 runtimes do not yet execute all of them:
 
 - **Native core evaluator (`engine/core-eval/` and `engine/core-plan/`):**
   `elementFromPoint`, `elementsFromPoint`, `querySelectorAll` and `sharedFiles` are not yet
-  wired into the core evaluator. `rangeFrame` answers on iOS, macOS and Linux, and `scrollMetrics` on iOS and macOS.
+  wired into the core evaluator. `rangeFrame` answers on iOS, macOS and Linux, and `scrollMetrics` on iOS, macOS, Android and Linux.
   `frame`, `measure` and `langOf` answer on every host. On the web, iOS, macOS, Android
   and Linux, `langOf` reads the nearest
   [`lang`](../../../docs/site/pages/contract-grammar.md#the-language-of-a-text).
@@ -738,7 +738,7 @@ list. If the list still lacks focus when `j` arrives, the key step fails.
 | `clock until state PATH == VALUE within MS` | Waits in real time, with the clock stopped, until the state holds a string, number, `true`, `false` or `null`. Give a positive whole number of milliseconds, up to one hour. | `clock until state saved == true within 100` |
 | `resize WIDTHxHEIGHT` | Changes the viewport. | `resize 844x390` |
 | `rotate ORIENTATION` | `portrait`, `portraitUpsideDown`, `landscapeLeft` or `landscapeRight`. | `rotate landscapeLeft` |
-| `fold DEGREES` | The hinge angle, from 0 through 180. Between the two, the viewport has two panes. | `fold 130` |
+| `fold DEGREES` | The hinge angle, from 0 through 180. Between the two, the viewport has two panes. A hostless test also sends the angle to [`hingeChanges()`](../../../modules/PACKAGES.md#exactsensors), even when the split stays the same. | `fold 130` |
 | `keyboard height POINTS`, `keyboard height clear` | Covers the bottom of the viewport as a keyboard does, or stops. | `keyboard height 300` |
 | `pass fetch "<prefix>"` | Removes the answers and failures set for this prefix. | `pass fetch "https://api.example.com/"` |
 | `request METHOD "<path>" [JSON] [as NAME] [expect STATUS]` | The runner sends a setup request directly to [the test server](../../../docs/site/pages/testing.md#set-up-a-test-server). `as` keeps the cookies that replies set for this name and sends them, and the bearer token that `EXACT_TEST_PERSONAS` holds for it, if any. Any 2xx status passes unless `expect` names one. | `request POST "/meals" {"name": "Soup"} as shopper expect 409` |

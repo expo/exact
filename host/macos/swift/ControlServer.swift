@@ -344,7 +344,7 @@ final class MacControlServer {
       guard let id = field() else { return missing("field") }
       return show(deliverAppFieldSubmit(host, id))
     case "contextmenu":
-      guard let id = target(), let v = host.views[id] else { return missing("element") }
+      guard let id = target(), let v = mountedMacView(host, id) else { return missing("element") }
       let pt = v.convert(NSPoint(x: v.bounds.midX, y: v.bounds.midY), to: host)
       var res = show(host.triggerContextMenu(for: id, at: pt))
       res["items"] = host.lastContextMenuItems.map(\.title)

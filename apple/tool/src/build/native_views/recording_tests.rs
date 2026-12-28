@@ -240,6 +240,10 @@ fn compile_video_provider() {
             camera && pkg.temporary_files
         );
         assert_eq!(symbols.contains("PhotoProvider"), pkg.views);
+        let shares_preview = symbols
+            .lines()
+            .any(|s| s.contains("PhotoProvider") && s.contains("MoviePreview"));
+        assert_eq!(shares_preview, pkg.views && symbols.contains("MovieWriter"));
         let records = pkg.temporary_files;
         assert_eq!(symbols.contains("AVAudioRecorder"), records);
         assert_eq!(symbols.contains("playbackLevel"), pkg.playback_level);

@@ -21,7 +21,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// bit one selects the readable content guide. Bits two through five
     /// restrict regions to the requested families when nonzero. Bit six selects
     /// the arrangement of the pane around the view and bit seven the bar's guide.
-    pub fn next_view_geometry(&self, cursor: &mut usize) -> Option<(ContentOwnerId, u8)> {
+    /// Bit eight selects the local horizontal and vertical size classes.
+    pub fn next_view_geometry(&self, cursor: &mut usize) -> Option<(ContentOwnerId, u16)> {
         if self.view.status.in_flight() || self.view.status.recovering() {
             return None;
         }
@@ -49,8 +50,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         regions: exact_engine_api::LayoutRegions,
         guide: Option<SafeAreaInsets>,
         bar: Option<SafeAreaInsets>,
-        arrangement: u8,
+        placement: u16,
     ) -> Verdict {
+        let [arrangement, classes] = placement.to_le_bytes();
+        if classes & 15 > 2 || classes >> 4 > 2 {
+            return Verdict::AppRefused;
+        }
         let bands = regions.units();
         if regions.present && bands.is_none() {
             return Verdict::AppRefused;
@@ -68,6 +73,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             guide,
             bar,
             arrangement,
+            classes,
         };
         self.report_geometry(revision, owner, 0, |_, session, slot| {
             session.set_view_geometry(slot, owner.generation, sample)

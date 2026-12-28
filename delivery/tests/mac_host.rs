@@ -110,7 +110,7 @@ fn an_android_update_brings_the_files_its_features_need() {
         .iter()
         .find(|host| host.name == ANDROID_HOST)
         .unwrap();
-    let installed = linked(host, &["app-sources", "vectors"]);
+    let installed = linked(host, &["app-sources", "vectors", "collection"]);
     fixture.envelope.linked_capabilities.extend(installed);
     let mut store = fixture.open();
     let mut sequence = 1;
@@ -143,12 +143,21 @@ fn an_android_update_brings_the_files_its_features_need() {
         ),
         // The installed host reads the bytecode of every plan, and icons only for one that has them.
         (&[], &["app.plan"], "app-sources without app.ibc"),
+        (
+            &[],
+            &["app.plan", "app.ibc"],
+            "collection without app.collection",
+        ),
     ] {
         let error = stage(features, files).expect_err(reason);
         assert!(error.contains(reason), "{reason}: {error}");
     }
-    stage(&all, &["app.plan", "app.ibc", "vectors.bin"]).unwrap();
-    stage(&[], &["app.plan", "app.ibc"]).unwrap();
+    stage(
+        &all,
+        &["app.plan", "app.ibc", "vectors.bin", "app.collection"],
+    )
+    .unwrap();
+    stage(&[], &["app.plan", "app.ibc", "app.collection"]).unwrap();
 }
 
 /// An update brings nothing of a widget, so its widgets have to be the installed ones.

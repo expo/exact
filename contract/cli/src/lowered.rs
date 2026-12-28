@@ -331,6 +331,8 @@ pub(crate) fn compile_loaded(
     warned: Option<&mut Vec<CompileError>>,
 ) -> Result<(Plan, Option<SourceMap>), Vec<CompileError>> {
     let mut cx = CompileCx::empty();
+    let host = sources.watch_entry.then_some("watchos");
+    cx.page_target = host.map(str::to_owned);
     let mut refused = sources::Refused::default();
     let target = (
         capture,
@@ -338,7 +340,7 @@ pub(crate) fn compile_loaded(
         profile,
         false,
         ComponentTier::Frames,
-        None,
+        host,
     );
     let compiled = compile_loaded_lowered(
         &mut cx,
@@ -496,9 +498,7 @@ fn compile_loaded_once(
         host,
         Some("ios" | "macos" | "android" | "linux" | "windows")
     );
-    let draws = matches!(host, Some("ios" | "macos"));
-    let other = native && !draws || sources.allow_web_options;
-    if manifest.json["renderer"] == "canonical" && other {
+    if manifest.json["renderer"] == "canonical" && !matches!(host, None | Some("ios" | "macos")) {
         return Err(invalid_manifest(
             "Only the Mac and iOS hosts draw with the canonical renderer yet. Remove `renderer` from app.json."
                 .into(),

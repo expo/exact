@@ -7,6 +7,10 @@ public final class Log {
         return 0;
     }
 
+    public static int e(String tag, String message, Throwable cause) {
+        return w(tag, message + " " + cause);
+    }
+
     public static int i(String tag, String message) {
         return w(tag, message);
     }

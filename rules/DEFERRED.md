@@ -126,8 +126,8 @@ than the beta still needs that reason answered.
 - **Compile-time selection of `page.platform` beyond views, values, actions and packages** ([LLP 1258.003 D4](../llp/1258.003-button-sizing-layered-shadows-and-admission-parity.rfc.md)).
   The owner waiver of 2026-12-23 covers the arms of an `if`, the alternatives of a
   value, and the images and packages that only those arms use: a named target leaves
-  out what it never shows or runs. A comparison passed as a prop, a widget, a live
-  activity and a watch app keep both arms.
+  out what it never shows or runs. The same waiver covers the watch entry.
+  A comparison passed as a prop, a widget and a live activity keep both arms.
 - **Verification-only syntax in ordinary app source** (`Id<T, carrier>`, `parseId`, `formatId`;
   LLP 1196). It stays opt-in until real apps show it earns its place (D6).
 - **A second primary authoring surface.** Contract is the primary surface (LLP 1207 D6).
@@ -165,6 +165,8 @@ than the beta still needs that reason answered.
 - **`@exact/passkeys`** (LLP 1133.011, requested 2026-12-25). An app can register a passkey, sign in with it and derive a secret on iOS, macOS, Android 14 and the web. The owner waiver of 2026-12-23 covers reporting account name changes, preferring immediately available credentials and returning typed failure details. Conditional sign-in, security keys on Apple's systems, `largeBlob` and earlier Android stay out.
 
 - **`@exact/local-network`** (LLP 1133.036, the owner's standing waiver of 2026-12-23 for requested features). A companion app can find its device by the service that it announces on iOS, macOS, Android and Linux, and talk to it in plain HTTP from `app.ts`. On Linux the request comes from a module of the app. Announcing a service and Windows stay out.
+
+- **`@exact/sensors`** (LLP 1172.008.000 §3.6, the owner's standing waiver of 2026-12-23 for requested features). A page can follow the angle and status of a hinge on iOS and Android. Motion, steps and altitude stay out.
 
 - **`@exact/dictionary`** (LLP 1172.008.000 §3.7, the owner's standing waiver of 2026-12-23 for requested features). Study cards can check for a definition and show it in the system dictionary on iOS and macOS. Android, the web, Linux and Windows stay out, because they have no system dictionary to open.
 
@@ -371,13 +373,13 @@ than the beta still needs that reason answered.
   note again until the session ends. General temporary writes stay
   unavailable on macOS.
 
-- **Video recording on Android** (LLP 1172.008.000 §3.5). The owner waiver of
+- **Video recording on Android and iOS** (LLP 1172.008.000 §3.5). The owner waiver of
   2026-12-23 covers `startVideoRecording` and `stopVideoRecording` in an
-  Android app, with the camera, size, frame rate and length that an app
+  Android or iOS app, with the camera, size, frame rate and length that an app
   chooses. The owner released still capture from a live `Viewfinder` on iOS,
   Android and the web under the same waiver. This includes
-  `object-fit` and `zoom` on the web. A preview during video recording,
-  muting on Android and the options on other hosts remain outside it.
+  `object-fit` and `zoom` on the web. The owner also released recording from
+  the live preview on both phones and the web. Muting on Android remains outside it.
 
 - **App-owned native modules** (owner waiver 2026-12-14, LLP 1172.008.003).
   Shop item lookup may use app-local packages on web, iOS and Android.
@@ -409,7 +411,8 @@ than the beta still needs that reason answered.
 
 - **Native dialog backdrops** (LLP 1172.011 E6). The owner waiver of 2026-12-23
   releases `::backdrop` with blur on painted iOS panels, macOS panel previews
-  and Android, and the color on Linux. Windows still refuses the part.
+  and Android, and the color on Linux. The standing waiver for requested
+  improvements covers the color on Windows too.
 
 - **Sites sharing a web origin** (LLP 1172.011 E6). The panel granted a beta
   waiver on 2026-12-19 and extended it on 2026-12-20 pending owner
