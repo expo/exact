@@ -1,7 +1,7 @@
 use super::{parse_nm_symbol_line, HashSet, Result};
 use exact_core_plan::{
     lists, needs_date_picker, needs_time_picker, open_url_required, orientationlock_required,
-    share_required, wakelock_required,
+    share_required, wakelock_required, window_requests_required,
 };
 use exact_plan::Plan;
 
@@ -194,6 +194,11 @@ pub(crate) fn bridges(
             &["observe"],
         ),
         ("power.WakeNative", wakelock_required(plan), &["takeDelta"]),
+        (
+            "power.WindowNative",
+            window_requests_required(plan),
+            &["capture", "brightness"],
+        ),
         (
             "LiveUpdateNative",
             live_updates,

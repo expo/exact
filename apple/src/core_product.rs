@@ -544,16 +544,18 @@ pub unsafe extern "C" fn exact_session_refresh_wall_clock(raw: *mut core::ffi::c
 mod bundle_version_tests;
 
 /// # Safety
-/// The session owner lends the session exclusively, a readable UTF-8 buffer and a writable result.
+/// The session owner lends the session exclusively, a readable UTF-8 buffer and writable result and failure outputs.
 #[cfg(all(any(exact_app_intents, test), not(exact_apple_canvas)))]
 #[no_mangle]
 pub unsafe extern "C" fn exact_session_tool(
     raw: *mut crate::Session,
     action: u32,
     result: u32,
+    fails: u32,
     bytes: *const u8,
     len: usize,
     answer: *mut f64,
+    failed: *mut bool,
 ) -> bool {
     let session = &mut *raw;
     let mut call = || {
@@ -565,9 +567,13 @@ pub unsafe extern "C" fn exact_session_tool(
         };
         let settle = session.settler();
         let loaded = session.engine()?;
-        let value = loaded.engine.local_tool(action, result, input);
+        let value =
+            loaded
+                .engine
+                .local_tool(action, result, (fails != u32::MAX).then_some(fails), input);
         settle(loaded);
-        *answer = value.ok_or_else(|| String::from("App Intent failed to return a number"))?;
+        (*answer, *failed) =
+            value.ok_or_else(|| String::from("App Intent could not read the tool outcome"))?;
         Ok(())
     };
     let result = call();

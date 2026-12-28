@@ -41,6 +41,7 @@ pub(crate) struct Part {
     pub label: Option<(&'static str, usize)>,
     pub optional_header: Option<usize>,
     computed: bool,
+    auto_top: bool,
 }
 
 // The sheet puts the rows in one column between an optional header and footer.
@@ -63,6 +64,12 @@ fn classify(plan: &Plan) -> BTreeMap<usize, Part> {
         else {
             continue;
         };
+        if props::has_prop(plan, list, PropId::Virtualized)
+            && crate::mode::style(plan, &section, StyleId::MarginTop)
+                .is_some_and(|b| crate::plan::scalar_literal(plan, b.expr).is_none())
+        {
+            parts.entry(i).or_default().auto_top = true;
+        }
         match direct(plan, list, PropId::AccessibilityRole) {
             Some("list") => parts.entry(list).or_default().role = Some("group"),
             None => parts.entry(list).or_default().computed = true,
@@ -213,6 +220,9 @@ impl Part {
         if let Some(role) = self.role {
             write!(attrs, r#" role="{role}""#).unwrap();
         }
+        if self.auto_top {
+            attrs.push_str(" data-auto-top");
+        }
         if let Some((attr, id)) = self.label {
             let mut name = header_id(plan, id);
             if idref::repeated_site(plan, id) {
@@ -231,6 +241,9 @@ impl Part {
     pub(crate) fn live(self, plan: &Plan, site: usize, attrs: &mut Vec<String>) {
         if let Some(role) = self.role {
             attrs.push(format!("role:'{role}'"));
+        }
+        if self.auto_top {
+            attrs.push("'data-auto-top':''".into());
         }
         if let Some((attr, id)) = self.label {
             let value = idref::instance_id(plan, site, id, &header_id(plan, id));
@@ -734,7 +747,8 @@ fn stylesheet(plan: &Plan, leaves_copies: bool) -> String {
             .is_some_and(|w| w.section_spacing.is_some())
     });
     let gaps = included(plan).any(|(i, _)| {
-        crate::list_window::pitch(plan, NodesId(i as u32)).is_some_and(|w| w.section_gap.is_some())
+        crate::list_window::pitch(plan, NodesId(i as u32))
+            .is_some_and(|w| w.section_gap.is_some_and(|gap| gap.following.is_none()))
     });
     let cards_under = |list: &str| {
         if windowed {
@@ -752,12 +766,31 @@ fn stylesheet(plan: &Plan, leaves_copies: bool) -> String {
     let mut css = format!(
         "{list}{{--exact-background:Canvas;--exact-label:CanvasText;--exact-secondary-label:color-mix(in srgb,CanvasText 72%,Canvas);--exact-tertiary-label:GrayText;--exact-separator:{color}}}"
     );
+    if included(plan).any(|(i, node)| {
+        direct(plan, i, PropId::SemanticTag) == Some("strong")
+            && crate::mode::style(plan, &node, StyleId::FontWeight).is_none()
+            && crate::mode::parent(plan, &node)
+                .is_some_and(|p| direct(plan, p.0 as usize, PropId::SemanticTag) == Some("header"))
+    }) {
+        // A prominent heading gets its weight from the header. Browsers
+        // otherwise increase it again for the semantic strong element.
+        write!(
+            css,
+            ":where([{LIST}] section>header>strong){{font-weight:inherit}}"
+        )
+        .unwrap();
+    }
     if windowed {
         css.push_str("[data-section-pos]:not([data-section-pos='1'])>section{margin-top:var(--exact-section-top)!important}");
+        if parts(plan).values().any(|p| p.auto_top) {
+            css.push_str(
+                "[data-section-pos]>section[data-auto-top]:has(>header){--exact-section-top:0px}",
+            );
+        }
         // An empty box collapses the top margin of the next section with a bottom margin that
         // this one chooses. A hidden section has no such box.
         if gaps {
-            css.push_str("[data-section-pos]:not([data-section-end])>section::after{content:\"\";display:block;margin-bottom:var(--exact-section-gap)}");
+            css.push_str("[data-section-pos]:not([data-section-end])>section:not([data-auto-top])::after{content:\"\";display:block;margin-bottom:var(--exact-section-gap)}");
         }
     }
     let wrapped = included(plan).any(|(i, _)| part(plan, i).wrapper.is_some());
@@ -1199,4 +1232,32 @@ fn runs(
         }
     }
     Ok(state)
+}
+
+#[test]
+fn a_static_card_keeps_live_attributes_under_an_optional_heading() {
+    let app = contract::compile(
+        r#"component App:
+  state shown = true
+  view:
+    list listStyle="grouped":
+      section:
+        header:
+          if shown:
+            text "Title"
+        row:
+          text "Unchanged"
+"#,
+    )
+    .unwrap();
+    let mut plan = Plan::new(&app);
+    plan.facts.tx_split = true;
+    plan.facts.keeps_static.set(true);
+    let card = parts(&plan)
+        .iter()
+        .find(|(_, part)| part.role == Some("list"))
+        .unwrap()
+        .0;
+    assert!(crate::tx_opt::is_unconditional_static_keep(&plan, *card));
+    assert!(needs_rows(&plan, *card));
 }

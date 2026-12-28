@@ -1078,3 +1078,15 @@ fn supabase_through_generated_calls() -> exact_apple_tool::Result<()> {
     }
     Ok(())
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "taps and holds Undo on an owned iOS simulator"]
+fn repeat_button() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "f-modules-undo",
+        local_fixture::UNDO,
+        "testUndo",
+        include_str!("native_views/undo/Observe.swift"),
+    )
+}

@@ -125,6 +125,34 @@ fun main() {
         finder.setProps(mapOf("src" to photo))
         check(reason() == "expired")
     }
+    for (lens in listOf("environment", "user")) {
+        val preview = open(lens)
+        preview.display!!.rotation = 1
+        preview.surfaceTextureListener!!.onSurfaceTextureUpdated(texture)
+        val answer = java.util.concurrent.CompletableFuture<String>()
+        suspend { takeStillPhoto(context) }.startCoroutine(Continuation(EmptyCoroutineContext) {
+            it.fold(answer::complete, answer::completeExceptionally)
+        })
+        val path = answer.get(10, java.util.concurrent.TimeUnit.SECONDS)
+        check(path.startsWith("app:/tmp/"))
+        val file = java.io.File(activity.cacheDir, path.removePrefix("app:/"))
+        finder.setProps(mapOf("src" to path))
+        val review = view.children.single() as ImageView
+        val front = lens == "user"
+        check(review.image == Bitmap(4000, 3000, if (front) 360f else 0f, front))
+        check(file.exists() && CameraManager.last!!.closed)
+        finder.setProps(emptyMap())
+        check(!file.exists() && review.image == null)
+    }
+    val interrupted = open("environment")
+    interrupted.surfaceTextureListener!!.onSurfaceTextureUpdated(texture)
+    val closing = checkNotNull(CameraManager.last)
+    closing.onConfigure = { finder.setProps(mapOf("active" to "false")) }
+    val answers = mutableListOf<Result<String>>()
+    suspend { takeStillPhoto(context) }.startCoroutine(Continuation(EmptyCoroutineContext) { answers.add(it) })
+    check(answers.single().isFailure && closing.closed && android.os.Handler.timers.isEmpty())
+    activity.cacheDir.deleteRecursively()
+
     val live = open("environment")
     live.surfaceTextureListener!!.onSurfaceTextureUpdated(texture)
     val unused = capture().getOrThrow()
@@ -167,6 +195,13 @@ fun main() {
     check((retry.view as FrameLayout).children.single() is TextureView)
     other.destroy()
     retry.destroy()
+    context.retire()
+    val failures = listOf<suspend () -> String>({ takePhoto(context) }, { takeStillPhoto(context) }).map { call ->
+        var failure: Throwable? = null
+        call.startCoroutine(Continuation(EmptyCoroutineContext) { failure = it.exceptionOrNull() })
+        failure
+    }
+    check(failures.all { (it as? ExactCallFailure)?.code == "CameraUnavailable" }) { failures }
     context.close()
     check(view.children.isEmpty() && activity.watchers.isEmpty())
 }

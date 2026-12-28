@@ -11,7 +11,7 @@ pub(in crate::desktop) struct Port {
     pub quiet: Option<(f64, f64)>,
     /// Whether the window reports how far it has scrolled across, not down.
     pub across: bool,
-    pub rows: Option<(i32, i32)>,
+    pub rows: Option<Box<scroll::MountedRows>>,
     pub program: Option<Snapshot>,
     pub snap: [scroll::Stops; 2],
 }

@@ -2559,6 +2559,7 @@ flags = [
   { name = "dmg", help = "Package a macOS release as a UDZO image." },
 ]
 args = [
+  { name = "abis", type = "string", required = false, help = "Android APK ABIs, comma-separated." },
   { name = "store-input", type = "string", required = false, help = "Play module or App Store archive directory." },
   { name = "expect", type = "string", required = false, help = "Independently approved input.json SHA-256." },
   { name = "profile", type = "string", required = false, help = "app-store, play, enterprise, app-drop or direct." },
@@ -2875,7 +2876,7 @@ Android documents
 Web camera, maps, reading-text
 Windows global-shortcuts, screen-capture
 Linux process
-Mac desktop-accessibility
+Mac desktop-accessibility, system-audio
 Mac/Windows desktop-window, window-capture
 Apple/Android storage
 Android/web microphone

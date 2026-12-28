@@ -398,6 +398,8 @@ pub(crate) struct Facts {
     pub(crate) excluded_def_arms: OnceCell<BTreeSet<ArmsId>>,
     /// A route-name-only guard's selected arm; URL parameters stay live.
     pub(crate) route_arms: RouteArms,
+    /// This page's markup holds no popover that hears `toggle`, though it can show one later.
+    pub(crate) late_popovers: bool,
     /// The routes whose views this page leaves out. A link to one loads its document.
     pub(crate) undrawn_routes: BTreeSet<String>,
     /// The route-name arms that each route selects, for a live page beside documents.
@@ -592,6 +594,7 @@ impl Facts {
         target.mounted_turn = self.mounted_turn;
         target.viewport_bake = self.viewport_bake.clone();
         target.route_arms = (*self.route_arms).clone().into();
+        target.late_popovers = self.late_popovers;
         target.undrawn_routes = self.undrawn_routes.clone();
         target.tab_keys = self.tab_keys.clone();
         target.cold_region = self.cold_region.clone();
@@ -1097,6 +1100,17 @@ impl<'p> Plan<'p> {
             }
         }
         targets
+    }
+
+    /// Whether the page's markup can hold a popover that hears `toggle`, which a reader can open
+    /// before the script runs. One that the script creates starts closed.
+    pub(crate) fn popover_toggles(&self) -> bool {
+        !self.facts.late_popovers
+            && self.view_nodes().any(|(site, node)| {
+                crate::events::handles(self, &node, exact_plan::EventKind::Toggle)
+                    && crate::projection::props::has_prop(self, site, PropId::Popover)
+                    && crate::regions::emitted_node(self, &node)
+            })
     }
 
     pub(crate) fn view_handlers(

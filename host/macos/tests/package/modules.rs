@@ -632,3 +632,16 @@ enum GateLaunch: ExactLaunchPart {
         }
     }
 }
+
+#[test]
+#[ignore = "tabs to the mounted deck picker in an AppKit window"]
+fn tab_reaches_the_deck_picker() {
+    let ws = workspace_root();
+    exercise_window(
+        &ws.join("host/macos/tests/forms"),
+        &ws.join("target/macos-forms"),
+        "Forms",
+        include_str!("../forms/Tab.swift"),
+        false,
+    );
+}

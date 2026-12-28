@@ -1305,6 +1305,68 @@ fn window_scene_belongs_to_the_live_page_also_when_a_screen_covers_it() {
     }
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn system_audio_records_two_channels_and_refuses_invalid_processes() {
+    run_installed(
+        "system-audio",
+        include_str!("../../../tests/SystemAudioTest.swift"),
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn system_audio_builds_without_microphone_access() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    for (file, content) in local::install::files("system-audio").unwrap() {
+        let path = app.join("modules/system-audio").join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    }
+    let entry = app.join("app.contract");
+    fs::write(
+        &entry,
+        r#"use startProcessRecording, stopProcessRecording from "local/system-audio"
+
+component App:
+  mutation started as shape bool
+  mutation recording as shape bool
+  action start:
+    send started = startProcessRecording(pid=123)
+  action stop:
+    send recording = stopProcessRecording()
+  view:
+    column:
+      button "Record" press=start
+      button "Stop" press=stop
+"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.json"),
+        r#"{
+        "app":{"id":"dev.exact.meeting","name":"Meeting"},
+        "packages":["local/system-audio"],
+        "grants":["device.system-audio-recording"],
+        "apple":{"permissions":{"NSAudioCaptureUsageDescription":"Record the meeting."}}
+    }"#,
+    )
+    .unwrap();
+    let contract::PortCompiled::Ordinary(plan, _) =
+        contract::compile_path_ported_for_target(&entry, "macos").unwrap()
+    else {
+        panic!()
+    };
+    let selected = macos(&plan, app).unwrap();
+    assert_eq!(selected.purposes.len(), 1);
+    assert_eq!(
+        selected.purposes["NSAudioCaptureUsageDescription"],
+        "Record the meeting."
+    );
+    compile("macos", &selected);
+}
+
 #[test]
 fn live_text_tracks_the_displayed_page() {
     let dir = tempfile::tempdir().unwrap();
@@ -1372,5 +1434,46 @@ component App:
             Some(0) => assert_eq!(program.arg("--stale").status().unwrap().code(), Some(42)),
             other => panic!("Live Text check failed: {other:?}"),
         }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn ink_pad_compiles_for_ios() {
+    let app = root().join("apps/apple-gestures/ink");
+    compile("ios", &packages_for(&app, "ios"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn study_chart_replaces_the_ordered_series() {
+    let app = root().join("apps/apple-vectors/activity");
+    compile_app(&app);
+    run_provider(
+        include_str!("../../../tests/StudyChartCheck.swift"),
+        &fs::read_to_string(app.join("modules/activity/apple/StudyChart.swift")).unwrap(),
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn accessibility_examples_stay_in_their_apps() {
+    let uses_example = |app: &str| {
+        let packages = packages_for(&root().join(app), "ios");
+        packages.hatches.iter().any(|h| h == "playback")
+            || packages
+                .providers
+                .iter()
+                .any(|p| matches!(p.package.as_str(), "local/ink" | "local/activity"))
+    };
+    for app in ["apps/hello", "apps/shop"] {
+        assert!(!uses_example(app), "{app}");
+    }
+    for app in [
+        "apple/tool/tests/hatches/playback",
+        "apps/apple-gestures/ink",
+        "apps/apple-vectors/activity",
+    ] {
+        assert!(uses_example(app), "{app}");
     }
 }

@@ -163,6 +163,12 @@ pub const DEVICES: &[Device] = &[
         android: &["android.permission.RECORD_AUDIO"],
         ..ROW
     },
+    Device {
+        name: "system-audio-recording",
+        macos: &["NSAudioCaptureUsageDescription"],
+        tvos: false,
+        ..ROW
+    },
     // @ref LLP 1133.033 D3 — a microphone capture keeps running while the app
     // is in the background. iOS keeps the process for the `audio` mode, and
     // the capture reads `ExactCapturesInBackground`, since other lines derive

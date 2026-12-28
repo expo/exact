@@ -530,6 +530,7 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
         "../title/TitleView.swift",
         "../controls/RepeatTap.swift",
         "../title/TitleSegments.swift",
+        "../keyboard/CommandTarget.swift",
         "Control.swift",
         "NoTestIdentifiers.swift",
     ]
