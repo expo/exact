@@ -264,6 +264,11 @@ fn prompt(id: &str, operation: &str, permission: &str) -> String {
     format!("        \"{id}/{operation}\" -> setOf(\"{permission}\")\n")
 }
 
+/// An operation that shows something above the app, with the permissions that it can ask for.
+fn presented(id: &str, operation: &str, permissions: &str) -> String {
+    format!("        \"{id}/{operation}\" -> setOf<String>({permissions})\n")
+}
+
 fn needs_window_extensions(plan: &exact_plan::Plan) -> bool {
     use exact_plan::{bytecode::instructions, BindingKind, Opcode, StrId};
 
@@ -339,6 +344,7 @@ fn granted(plan: &exact_plan::Plan, id: &str, root: &Path) -> Result<(ModuleSche
         passkeys::PACKAGE_ID => local::passkeys_provider(plan, id, passkeys::schema()),
         photos::PACKAGE_ID => local::photos_provider(plan, id, photos::schema()),
         scanner::ID => local::scanner::linked(plan),
+        language_model::ID => local::language_model::linked(plan, id),
         _ => {
             exact_core_plan::native_tables::reads_audio_level(plan, local::reads_level)?;
             local::recording_schema(plan, id, exact_pkg_media::schema(), Target::Android)
@@ -452,6 +458,7 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
         | notifications::PACKAGE_ID
         | passkeys::PACKAGE_ID
         | photos::PACKAGE_ID
+        | language_model::ID
         | scanner::ID = local::provider_interface(id)
         {
             granted(plan, id, &root)?;
@@ -481,6 +488,9 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
     }
     if let Some(car) = car {
         car::check(&car, &mut libraries);
+    }
+    if language_model::provider(plan).is_some() {
+        libraries.check_package_removals(language_model::MANIFEST);
     }
     libraries.check(&crate::hybrid_verify::hybrid_package(&config)?)
 }
@@ -517,8 +527,9 @@ pub(crate) fn stage_or_check(
     let config = crate::hybrid_verify::app_config(app)?;
     let icons = app_icon::read(app, &config)?;
     let world = crate::world_table::parse_worlds_value(&config)?;
-    let surfaces = crate::world_table::surfaces::admit(&config, plan)?;
-    let draws = world.is_some() || !surfaces.is_empty();
+    crate::world_table::surfaces::admit(&config, plan)?;
+    // A shader canvas runs on every Android version that an app without one does.
+    let draws = world.is_some() || !crate::world_table::surfaces::declared(&config)?.is_empty();
     let min_sdk = crate::hybrid_verify::minimum_sdk(&config, draws)?;
     let packages = local::native_packages(plan)?;
     let mut providers = String::new();
@@ -628,21 +639,40 @@ pub(crate) fn stage_or_check(
             continue;
         }
         if local::provider_interface(id) == device::PACKAGE_ID {
-            // The calls of `exits` need no permission.
+            // Only the calls of `core` need the permission.
             let (schema, permission) = granted(plan, id, &root)?;
             let mut receivers = Vec::new();
-            if schema.slice(device::EXITS).is_some() {
-                let mut exits = slice_of(&schema, device::EXITS);
-                let types =
-                    exact_module_schema::codegen::reachable_types(&schema, &[device::EXITS]);
-                exits.shapes = types.shapes.into_iter().cloned().collect();
-                exits.enums.clear();
+            // Functions of the package answer these. The class below answers the network.
+            let mut plain = schema.clone();
+            plain.slices.retain(|slice| slice.name != device::CORE);
+            plain.operations.retain(|op| op.slice != device::CORE);
+            plain.streams.clear();
+            if !plain.slices.is_empty() {
+                let slices: Vec<_> = plain.slices.iter().map(|s| s.name.as_str()).collect();
+                let types = exact_module_schema::codegen::reachable_types(&schema, &slices);
+                plain.shapes = types.shapes.into_iter().cloned().collect();
+                plain.enums.clear();
                 let package = "exact.modules.exact_device";
                 receivers.push(package);
-                let bindings = bindings(&exits, package, None)?.ok_or("Missing exit operation")?;
-                write(dir, "ExitReasons.kt", device::ANDROID_EXIT_SOURCE)?;
-                write(dir, "ExitBindings.kt", &bindings)?;
-                sources += 2;
+                let bindings = bindings(&plain, package, None)?.ok_or("Missing operation")?;
+                write(dir, "DeviceCalls.kt", &bindings)?;
+                sources += 1;
+                for (slice, name, source) in [
+                    (device::EXITS, "ExitReasons.kt", device::ANDROID_EXIT_SOURCE),
+                    (device::PIN, "PinWidget.kt", device::ANDROID_PIN_SOURCE),
+                ] {
+                    if slices.contains(&slice) {
+                        write(dir, name, source)?;
+                        sources += 1;
+                    }
+                }
+                for op in plain
+                    .operations
+                    .iter()
+                    .filter(|op| op.requires_user_activation)
+                {
+                    presentations.push_str(&presented(id, &op.name, ""));
+                }
             }
             if schema.slice(device::CORE).is_some() {
                 // The permission is granted at install, so no call asks for it.
@@ -666,10 +696,12 @@ pub(crate) fn stage_or_check(
                 receivers.push("device");
             }
             let call = match receivers[..] {
-                [exits, core] => format!(
-                    "if (operation == \"{}\") {exits}.{INVOKE} else {core}.{INVOKE}",
-                    device::EXIT_REASONS
-                ),
+                [package, core] => {
+                    let names = plain.operations.iter();
+                    let named = names.map(|op| format!("operation == \"{}\"", op.name));
+                    let named = named.collect::<Vec<_>>().join(" || ");
+                    format!("if ({named}) {package}.{INVOKE} else {core}.{INVOKE}")
+                }
                 _ => format!("{}.{INVOKE}", receivers.concat()),
             };
             calls.push_str(&format!("        \"{id}\" -> {call}\n"));
@@ -826,18 +858,27 @@ pub(crate) fn stage_or_check(
             sources += 1;
             prompts.push_str(&prompt(id, location::POSITION, &permission));
             (schema, location::KOTLIN_PACKAGE.into(), vec![permission])
-        } else if local::provider_interface(id) == passkeys::PACKAGE_ID {
+        } else if matches!(
+            local::provider_interface(id),
+            passkeys::PACKAGE_ID | language_model::ID
+        ) {
             let (mut schema, _) = granted(plan, id, &root)?;
             let slices: Vec<_> = schema.slices.iter().map(|s| s.name.as_str()).collect();
             let types = exact_module_schema::codegen::reachable_types(&schema, &slices);
             let shapes = types.shapes.into_iter().cloned().collect();
             schema.enums = types.enums.into_iter().cloned().collect();
             schema.shapes = shapes;
-            for (name, source) in passkey_sources(&schema)? {
+            let (package, files) = if schema.package_id == language_model::ID {
+                permissions.insert(language_model::BIND.into());
+                (language_model::PACKAGE, language_model::sources(&schema)?)
+            } else {
+                (passkeys::KOTLIN_PACKAGE, passkey_sources(&schema)?)
+            };
+            for (name, source) in files {
                 write(dir, name, source)?;
                 sources += 1;
             }
-            (schema, passkeys::KOTLIN_PACKAGE.into(), Vec::new())
+            (schema, package.into(), Vec::new())
         } else if id == local::SCANNER_PROVIDER {
             // The view and the calls are two extensions of the package.
             if std::mem::replace(&mut scanned, true) {
@@ -898,10 +939,7 @@ pub(crate) fn stage_or_check(
         let names = kotlin_literals(&approved)?;
         for op in &schema.operations {
             if op.requires_user_activation {
-                let name = &op.name;
-                presentations.push_str(&format!(
-                    "        \"{id}/{name}\" -> setOf<String>({names})\n"
-                ));
+                presentations.push_str(&presented(id, &op.name, &names));
             }
         }
         permissions.extend(approved);
@@ -934,16 +972,30 @@ pub(crate) fn stage_or_check(
             calls.push_str(&format!("        \"{id}\" -> {pkg}.{INVOKE}\n"));
         }
     }
-    if pushes {
-        // After the app's modules, so that none of them uses what only this package approves.
-        push::link(&mut libraries, plan, dir, min_sdk)?;
-    }
-    if let Some((project, manifest)) = push::credential_manager(plan) {
-        libraries
-            .link_package(passkeys::PACKAGE_ID, project, manifest, None, dir, min_sdk)
-            .map_err(|e| {
-                format!("These passkey calls on Android link Credential Manager with Gradle. {e}")
-            })?;
+    // Link after the app's modules so none can use a standard package's approvals.
+    let model = language_model::provider(plan).is_some();
+    if model {
+        language_model::link(&mut libraries, plan, dir, min_sdk)?;
+    } else {
+        if pushes {
+            push::link(&mut libraries, plan, dir, min_sdk)?;
+        }
+        if let Some(credentials) = push::credential_manager(plan) {
+            libraries
+                .link_package(
+                    passkeys::PACKAGE_ID,
+                    credentials.project(),
+                    credentials.manifest(),
+                    None,
+                    dir,
+                    min_sdk,
+                )
+                .map_err(|e| {
+                    format!(
+                        "These passkey calls on Android link Credential Manager with Gradle. {e}"
+                    )
+                })?;
+        }
     }
     if push::waits(plan) {
         push::link_alarms(&mut libraries, dir, min_sdk)?;
@@ -958,7 +1010,7 @@ pub(crate) fn stage_or_check(
     if scanner::used(plan) {
         scanner::link(&mut libraries, dir, min_sdk)?;
     }
-    if maps::used(plan) {
+    if !model && maps::used(plan) {
         maps::link(&mut libraries, dir, min_sdk)?;
     }
     if let Some(car) = &car {
@@ -1257,6 +1309,7 @@ pub(crate) fn check_release_class(
 pub(crate) mod app_icon;
 pub(crate) mod channels;
 mod gradle;
+mod language_model;
 mod libraries;
 pub(crate) mod library;
 mod maps;

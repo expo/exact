@@ -99,6 +99,8 @@ pub struct Controls {
     pub search: bool,
     /// A tab list.
     pub segments: bool,
+    /// A decorative bundled image beside the heading.
+    pub wordmark: bool,
 }
 
 /// The controls that the engine can take out of a page with its header, by the rule of
@@ -158,9 +160,40 @@ pub fn controls(plan: &Plan) -> Controls {
         })
         .flat_map(|node| around(&node))
         .collect();
+    let mut groups = BTreeSet::new();
+    let mut pairs = BTreeSet::new();
+    mounts.visit_child_sites(|id, parent, _| {
+        if bars.contains(&parent) {
+            groups.insert(id);
+        }
+        let node = plan.node(id);
+        if node.node_type == NodeType::Text as u8
+            && is(&node, PropId::AccessibilityRole, "heading")
+            && !last_prop(plan, &node, PropId::AccessibilityHeadingLevel)
+                .is_some_and(|b| literal_value(plan, &b) == Some(Value::Number(1.0)))
+            && !never(&node)
+        {
+            pairs.insert(parent);
+        }
+    });
+    let mut wordmark = false;
+    mounts.visit_child_sites(|id, parent, _| {
+        let node = plan.node(id);
+        wordmark |= groups.contains(&parent)
+            && pairs.contains(&parent)
+            && node.node_type == NodeType::Image as u8
+            && last_prop(plan, &node, PropId::ImageSource).is_some_and(|b| {
+                literal_string(plan, b.expr).is_none_or(|src| src.starts_with("assets/"))
+            })
+            && last_prop(plan, &node, PropId::AccessibilityLabel)
+                .is_some_and(|b| literal_string(plan, b.expr).is_none_or(str::is_empty))
+            && !never(&node)
+            && !held(&node).is_empty();
+    });
     let mut tapped = BTreeSet::new();
     let mut nodes = (0..).map(NodesId).zip(plan.nodes.iter());
     Controls {
+        wordmark,
         action: nodes.any(|(id, node)| {
             if keeps(id) {
                 return false;

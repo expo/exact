@@ -79,6 +79,8 @@ component App
 - `"x mandatory"`, `"y mandatory"` and `"both mandatory"` always rest on an element. `"x"`,
   `"y"` and `"both"` do so only near one.
 - `scroll-snap-align` is `"start"`, `"center"` or `"end"`. `scroll-padding` moves the edges.
+  On macOS, `scroll-padding-bottom=80` keeps the end of an `iframe` document clear of a bar
+  over it. It works with both `sandbox=""` and `sandbox="allow-scripts"`.
 - `scroll-snap-stop="always"` stops a flick at the next element: the web, iOS and Android.
   `exact check` refuses it for macOS, Linux and Windows, which take the other two.
 - `scrollsnapchange=settled` tells an action which element the scroll came to rest on:
@@ -507,14 +509,13 @@ component App
 - An alert that only tells ("Couldn't save.") is a `text` and one closing button, no action:
   the platform's one-button alert. Set the message in state, then `showModal(id)`
   (`contract vocab error-alert`). Leave `closedby` unwritten: iOS has no dismissible form of it.
-- An alert has no outside: Escape and Back cancel it (the Mac's one-button alert takes Return,
-  not Escape, as AppKit's does), a tap beside it does nothing. Leave
-  `closedby` unwritten; `closedby="any"` asks for the platform's dismissible form in its place
-  (an action sheet on an iPhone, a dialog a click outside closes on the web).
-- Leave `press` off Cancel. With one it is another action, and a dialog with no cancel is not an
-  alert: iOS shows a sheet of actions, which a tap beside it closes. To act on a cancel, use the
-  dialog's `close=`. It runs after every way to close, so let each action's `press` set a state
-  that `close=` reads.
+- Escape and Back cancel an alert. A tap beside it does nothing. On the Mac, a lone
+  Cancel button also takes Return. Leave `closedby` unwritten. Use `closedby="any"`
+  for an action sheet on an iPhone or a dialog a click outside closes on the web.
+- A closing button without `press` is Cancel. To run an action on cancellation, give
+  that button a name and add `press=abandon -exact-button-role="cancel"`. Have
+  `abandon` take no parameter. Clicking the button, Escape or Back runs it once.
+  Save and programmatic close skip it. Use the dialog's `close=` for every close.
 - Several actions and no `text` make an action sheet (an "Open in…" chooser). An iPhone
   opens it at its button, or from the bottom before iOS 26. A tap outside closes it. If you
   write no Cancel, iOS and the Mac add one in the person's language; it runs `cancel`,
@@ -2607,3 +2608,32 @@ component App:
 - The value is one or more literal ids of `dl` elements in the same component and, in a `for`, in the same row.
 - Use it on a box with `role="group" a11y-merge=true`, a `text`, a `button`, a `link` or an element with a widget role. A list inside a merged box stays out of its name.
 - VoiceOver on iOS and macOS has each term and its description under More Content. On Linux and the web, a screen reader can follow the attribute to the list. Android and Windows refuse it.
+
+## files: a file that a person chooses, its bytes and its SHA-256
+names: Picked, file-input, file-picker, pickFiles, sha256, SHA-256, file-hash, checksum
+
+`input type="file"` hands its `change` action a list of `Picked` records. A record describes the
+file and holds no bytes: `path`, `name`, `type`, `size`, `width`, `height`, `duration` and
+`relativePath`.
+
+```contract
+component App:
+  state names: string[] = []
+  action loaded(files: Picked[]):
+    names = files.map(f => f.name)
+  view:
+    column:
+      input type="file" multiple change=loaded aria-label="Choose files"
+      for name in names key=name:
+        text name
+```
+
+- To send the file on iOS, macOS or Linux, pass its `path` to a function in `app.ts` that calls
+  `fetch(url, { method: "PUT", exactBodyFrom: path })`, with the grant `fs.read app:/tmp`
+  (`docs/site/pages/typescript.md#send-an-app-file`).
+- `app.ts` cannot read the bytes there. To compute a SHA-256 or read a header on iOS or macOS,
+  give the `path` to a Swift module of the app, whose `withFile` opens the file
+  (`modules/AUTHORING.md#hash-a-picked-file`).
+- On the web, `pickFiles(files)` in the page module receives the browser's `File` objects, which
+  `crypto.subtle.digest` can hash (`web/DATA.md#trusted-browser-sources`).
+- Android and Windows refuse `input type="file"`. Pick the file in a module there.

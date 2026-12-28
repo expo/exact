@@ -271,6 +271,21 @@ component Gauge(level: number, side: string):
 }
 
 #[test]
+fn a_list_of_numbers_reaches_the_surface_as_its_numbers() {
+    let source = r#"component App:
+  state level = 0.25
+  view:
+    canvas surface=fog(tint=[level, 1], names=["a"]) width=20 height=20 testId="fog"
+"#;
+    let mut engine = boot_plan(contract::compile(source).unwrap());
+    let fog = node(&mut engine, "fog");
+    let tint = [0.25f64, 1.0].map(f64::to_le_bytes).concat();
+    let expected = [("tint", tint), ("names", vec![])];
+    let expected = expected.map(|(name, value)| (name.into(), "list".into(), value));
+    assert_eq!(args(&engine, fog), expected);
+}
+
+#[test]
 fn touch_action_says_which_scrolls_a_canvas_leaves_to_the_page() {
     let source = r#"component App:
   view:

@@ -25,7 +25,7 @@ mod value;
 mod wire;
 use crate::CoreFault::{self, MalformedStyle};
 use alloc::{rc::Rc, sync::Arc, vec::Vec};
-pub use face::TextFace;
+pub use face::{TextFace, TITLE_FAMILY};
 pub use language::{Language, TEXT_LANGUAGE};
 pub use presentation::TextPresentation;
 pub use typography::{apply_text_transform, TypographyRows};
@@ -377,7 +377,7 @@ impl StylePropId {
             | Self::HYPHENS => {
                 matches!(v, Keyword(0..=2))
             }
-            Self::CONTROL_SIZE => matches!(v, Keyword(1..=4)),
+            Self::CONTROL_SIZE => matches!(v, Keyword(1..=5)),
             Self::CONTROL_CORNER_STYLE => matches!(v, Keyword(1..=6)),
             Self::BUTTON_STYLE => matches!(v, Keyword(1..=12)),
             Self::TEXT_WRAP_STYLE => matches!(v, Keyword(0..=2)),
@@ -428,7 +428,7 @@ impl StylePropId {
             {
                 true
             }
-            Self::MARGIN_TOP | Self::MARGIN_LEFT | Self::MARGIN_RIGHT
+            Self::MARGIN_TOP | Self::MARGIN_LEFT | Self::MARGIN_RIGHT | Self::PAD_TOP
                 if matches!(v, ControllerMargin(0..)) =>
             {
                 true
@@ -857,6 +857,7 @@ impl ComputedStyle {
         matches!(self.margin[0], ControllerMargin(_))
             || matches!(self.margin[1], ControllerMargin(_))
             || matches!(self.margin[3], ControllerMargin(_))
+            || matches!(self.padding[0], ControllerMargin(_))
             || matches!(self.padding[1], ControllerPadding(..))
             || matches!(self.padding[3], ControllerPadding(..))
     }
@@ -1032,7 +1033,7 @@ impl ComputedStyle {
             && (self.tokens.0.as_ref().map(Arc::as_ptr) == other.tokens.0.as_ref().map(Arc::as_ptr)
                 || (self.extension(StylePropId::SAFE_AREA)
                     == other.extension(StylePropId::SAFE_AREA)
-                    && (!(cfg!(exact_button_metrics) || crate::layout_seam::BUTTON_SUBTITLES)
+                    && (!(cfg!(any(exact_host_appkit, exact_button_metrics)) || crate::layout_seam::BUTTON_SUBTITLES)
                         || (self.button_configuration() == other.button_configuration()
                             && self.control_corner_style() == other.control_corner_style()))
                     && self.extension(StylePropId::FIXED_CONTAINER)
@@ -1067,12 +1068,17 @@ impl ComputedStyle {
         })
     }
 
-    /// Whether this snap port or area has other scroll spacing than `old`.
+    /// Whether a snap port, snap area or document has other scroll spacing than `old`.
     #[cfg(exact_native)]
-    pub(crate) fn snap_respaced(&self, old: &Self) -> bool {
+    pub(crate) fn respaced(&self, old: &Self, kind: crate::layout_seam::LayoutKind) -> bool {
+        let document = cfg!(any(
+            exact_reader_edges,
+            all(exact_host_appkit, not(exact_core_product))
+        )) && kind == crate::layout_seam::LayoutKind::WebView;
         let spacing = [StylePropId::SCROLL_MARGIN, StylePropId::SCROLL_PADDING];
         let mut edges = spacing.as_flattened().iter();
-        self.snap() != 0 && edges.any(|&edge| self.extension(edge) != old.extension(edge))
+        (document || self.snap() != 0)
+            && edges.any(|&edge| self.extension(edge) != old.extension(edge))
     }
 
     /// Track stop changes even when the alignment and frame stay fixed.
@@ -1319,6 +1325,12 @@ impl ComputedStyle {
             }
             // Explicit inheritance keeps both the parent's family and its dependency bit.
             (P::FONT_FAMILY, StyleValue::Auto) => {}
+            // It stays dependent on the parent, whose family wins.
+            (P::FONT_FAMILY, StyleValue::Keyword(TITLE_FAMILY)) => {
+                if self.text.face.family == 0 {
+                    self.text.face.family = TITLE_FAMILY;
+                }
+            }
             (P::FONT_FAMILY, StyleValue::Keyword(k)) => {
                 self.text.face.family = k;
                 self.inherits &= !(1 << 9);

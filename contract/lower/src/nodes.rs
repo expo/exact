@@ -2,6 +2,8 @@
 
 use super::*;
 
+mod checks;
+
 use crate::button_spinner::is_progress;
 use crate::class::omitted_style_rows;
 use crate::state_looks::StateLooks;
@@ -51,7 +53,7 @@ impl Lowerer<'_> {
         else {
             unreachable!("prepare_element only receives elements")
         };
-        let Some(t) = tags::tag(tag).or_else(|| native::tag(tag)) else {
+        let Some(mut t) = tags::tag(tag).or_else(|| native::tag(tag)) else {
             return Err(unknown_tag(tag, *span));
         };
         if matches!(tag.as_str(), "fieldset" | "legend") && self.profile == Profile::Terminal {
@@ -123,6 +125,9 @@ impl Lowerer<'_> {
             .iter()
             .any(|a| a.name.starts_with(grouped::MARK) || a.name.starts_with('$'))
         {
+            if tag == "strong" && attrs.iter().any(|a| a.name == grouped::HEADING) {
+                t.fixed_styles = &[];
+            }
             button_context = grouped::button_context(attrs);
             separated = grouped::row_separator(attrs);
             acting = grouped::actions::said(attrs);
@@ -294,6 +299,10 @@ impl Lowerer<'_> {
         if tag == "section" && sheet_len > 0 {
             let rows = expanded.as_mut().expect("section sheet");
             let (sheet, authored) = rows.split_at_mut(sheet_len);
+            // A fallback to a sheet metric clears the written bit on an optional margin.
+            if let Some(error) = crate::lint::inset_conflict(authored) {
+                return Err(error);
+            }
             grouped::section_margin(sheet, authored);
         }
         let expanded = expanded.as_deref().unwrap_or(attrs.as_slice());
@@ -327,26 +336,7 @@ impl Lowerer<'_> {
             merged.extend(inherited_ws);
             std::borrow::Cow::Owned(merged)
         };
-        if tag == "dialog" {
-            if let Some(pos) = expanded.iter().position(|a| a.name == "bind") {
-                let a = expanded.to_mut().remove(pos);
-                if let Some(sites) = &mut self.sites {
-                    sites.dialog_bind.get_or_insert(a.span);
-                }
-                if self.cx.shortcut_platform == Some("tvos") {
-                    return err("lower-attr-tag", "This host does not support dialog `bind`. Use an explicit confirmation view.", a.span);
-                }
-                let mut owner = arm;
-                while let Some(id) = owner {
-                    let plan = self.b.plan();
-                    let region = plan.region(plan.arm(id).region);
-                    if region.kind == exact_plan::RegionKind::Each {
-                        return err("lower-attr-tag", "Put the dialog with `bind` outside the repeated rows, beside their container.", a.span);
-                    }
-                    owner = region.arm;
-                }
-            }
-        }
+        self.check_dialog_bind(tag, &mut expanded, arm)?;
         let bindings = self.resolve_properties(tag, &mut expanded, scope)?;
         let scope = bindings.as_deref().unwrap_or(scope);
         let actions = swipe_rows::actions(tag, &mut expanded, children)?;
@@ -371,33 +361,8 @@ impl Lowerer<'_> {
             scope,
             (*span, *instance),
         )?;
-        decorations::check_field(tag, expanded)?;
+        self.check_field_and_menu(tag, parent_tag, expanded, span, &t)?;
         let in_text = matches!(parent_tag, Some("text" | "p" | "strong" | "em" | "time"));
-        if let Some(atoms) = atoms::check_field(tag, expanded)? {
-            if let Some(sites) = &mut self.sites {
-                sites.atoms.get_or_insert(atoms);
-                if !expanded.iter().any(|a| a.name == "atomFaces") {
-                    sites.undrawn_atoms.get_or_insert(atoms);
-                }
-                let has = |name| expanded.iter().any(|a| a.name == name);
-                let styled = atoms::is_markdown(expanded) || has("atompress");
-                if tag == "textarea" && styled {
-                    sites.apple_atoms.get_or_insert(atoms);
-                }
-            }
-        }
-        values::check_paragraph_dirs(tag, expanded)?;
-        menus::check_menu_remove(expanded, parent_tag.is_none())?;
-        menus::check_menu_keys(expanded, parent_tag.is_none())?;
-        self.anchors.record(
-            expanded,
-            self.cx.shortcut_platform,
-            t.node_type != NodeType::Head,
-        )?;
-        menus::check_invoker(tag, expanded)?;
-        crate::tips::check(&mut self.cx, expanded, *span)?;
-        crate::alert_parts::check_authored(expanded)?;
-        tags::check_exclusion(&t, expanded, self.parent_positioned)?;
         // @ref LLP 1121 D3 — a motion token an expansion carried in (a
         // component's prop, a sheet) is written in before the longhands
         // compose with their shorthand.
@@ -441,55 +406,7 @@ impl Lowerer<'_> {
         }
         self.check_svg(tag, parent_tag, expanded)?;
         let vertical =
-            shorthands::check_writing_mode(expanded, tag == "text" && !in_text && !in_svg)?;
-        if vertical.is_some() {
-            shorthands::check_vertical_spacing(expanded)?;
-            // A class choice can already have split logical pairs into physical sides.
-            if let Some(class) = attrs.iter().find(|a| a.name == "class") {
-                let tree = contract_syntax::class::fold_expr(&class.value);
-                for (name, _) in contract_syntax::class::style_names(&tree) {
-                    if let Some(rows) = self.styles.get(name) {
-                        shorthands::check_vertical_spacing(rows)?;
-                    }
-                }
-            }
-        }
-        shorthands::check_text_box(tag, parent_tag, expanded, vertical.is_some())?;
-        // @ref LLP 1011.002 D3 — the one box `vertical-align` moves.
-        let inline_image = tag == "image" && parent_tag.is_some_and(tags::paragraph);
-        crate::images::check_tag(tag, expanded, self.cx.shortcut_platform)?;
-        if inline_image {
-            crate::images::check_box_in_text(expanded)?;
-        }
-        if let Some(a) = expanded.iter().find(|a| a.name == "vertical-align") {
-            if !inline_image && !matches!(tag.as_str(), "th" | "td") {
-                return err(
-                    "lower-attr-tag",
-                    format!(
-                        "`vertical-align` aligns an `image` in a paragraph's text or a table cell's content, not `{tag}`"
-                    ),
-                    a.span,
-                );
-            }
-        }
-        // @ref LLP 1034 §8 — an inline run paints in its paragraph's
-        // scheme: no host gives a run an appearance of its own.
-        if in_text && matches!(tag.as_str(), "text" | "strong" | "em" | "time") {
-            if let Some(a) = expanded.iter().find(|a| a.name == "color-scheme") {
-                return Err(LowerError {
-                            id: "lower-attr-tag",
-                            message: "`color-scheme` on an inline `text` run: a run paints in its paragraph's scheme; set it on the paragraph or a box above".into(),
-                            span: a.span,
-                        });
-            }
-            if let Some(a) = expanded.iter().find(|a| a.name == "truncationchange") {
-                return Err(LowerError {
-                    id: "lower-attr-tag",
-                    message: "`truncationchange` on an inline `text` run: the whole paragraph is cut, not a run of it. Put it on the paragraph".into(),
-                    span: a.span,
-                });
-            }
-        }
+            self.check_inline_content(tag, parent_tag, attrs, expanded, in_text, in_svg)?;
         // @ref LLP 1055.000 D4 — an `svg` inside an `svg` is a viewport.
         // Inside an `svg`, `svg` is a viewport and `text` is SVG text
         // (LLP 1055.000 D4, D11).
@@ -564,30 +481,16 @@ impl Lowerer<'_> {
             Some((text, _)) => (std::slice::from_ref(text), &[][..]),
             None => (positional.as_slice(), children),
         };
-        search::check_results(tag, parent_tag, expanded)?;
-        search::check_placement(tag, self.in_header, expanded)?;
-        if let Some(axis) = expanded.iter().find(|a| a.name == "-exact-bar-axis") {
-            if let Some(sites) = &mut self.sites {
-                sites.bar_axis.get_or_insert(axis.span);
-            }
-            if !(self.in_header || self.in_bottom_toolbar) || tag != "button" {
-                return Err(LowerError {
-                    id: "lower-attr-tag",
-                    message: "Use `-exact-bar-axis` on a button in an iOS header or bottom toolbar. Remove it elsewhere.".into(),
-                    span: axis.span,
-                });
-            }
-        }
-        search::check_scopes(tag, self.in_header, expanded)?;
-        controls::check_slider_values(kind, expanded)?;
-        controls::check_suggestions(tag, kind, expanded)?;
-        crate::overflow::check_clip_margin(tag, expanded)?;
+        self.check_control_attributes(tag, parent_tag, expanded, kind)?;
         let popup = controls::pushed_select(tag, expanded, self.cx.ios_target)?;
         let expanded = popup.as_deref().unwrap_or(expanded);
         controls::check_link_interactions(tag, t.node_type, expanded)?;
         crate::tables::check(tag, parent_tag, self.in_dl_group, expanded, children, *span)?;
         controls::check_progress(tag, expanded, children)?;
         crate::live_time::check(tag, expanded, *span)?;
+        let (dialog, buttons) = menus::alert_cancel(tag, expanded, children)?.unzip();
+        let expanded = dialog.as_deref().unwrap_or(expanded);
+        let children = buttons.as_deref().unwrap_or(children);
         let alert = self.check_menu_shapes(tag, parent_tag, expanded, children, *span)?;
         let parted = self.alert_parts(tag, expanded, children, alert, *span, *instance);
         // The page refers to a title that lowering marks. A native alert shows its first text as
@@ -627,14 +530,6 @@ impl Lowerer<'_> {
                     },
                     &self.declaration_arms,
                 )?);
-                if let Some(sites) = &mut self.sites {
-                    let sections = sections.as_deref().unwrap_or_default();
-                    for (word, span) in list.look.uses(expanded, sections) {
-                        if let Some(span) = span {
-                            sites.list_looks.entry(word).or_insert(span);
-                        }
-                    }
-                }
                 (
                     listed.as_slice(),
                     sections.as_deref().expect("sections just set"),
@@ -734,6 +629,7 @@ impl Lowerer<'_> {
         // @ref LLP 1116.009 D3 — and a sheet is never transparent.
         let sheet_page = self.nav_place.sheet_page(expanded, *span);
         let expanded = sheet_page.as_deref().unwrap_or(expanded);
+        self.nav_place.sheet_edge(self.b.plan(), expanded)?;
         let nav_place = self
             .nav_place
             .enter(first, tag, expanded, children, *span)?;
@@ -1441,7 +1337,7 @@ impl Lowerer<'_> {
             std::borrow::Cow::Owned(rows)
         } else if let Some(face) = face {
             std::borrow::Cow::Owned(face)
-        } else if let Some(parts) = parted.or(disclosed) {
+        } else if let Some(parts) = parted.or(buttons).or(disclosed) {
             std::borrow::Cow::Owned(parts)
         } else if let Some(bodies) =
             crate::tables::implied_bodies(tag, authored_children, *span, *instance)

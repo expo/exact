@@ -1179,6 +1179,7 @@ extension FoldHostProbeMain {
 extension FoldHostProbeMain {
   static func verifyScrollGuides(in parent: UIView) {
     let host = SessionView(frame: parent.bounds)
+    verifyStatusBar(host)
     let scroll = GeometryScroll(frame: CGRect(x: 4, y: 12, width: 240, height: 120))
     scroll.tag = 94
     host.views[94] = scroll
@@ -1307,6 +1308,8 @@ extension FoldHostProbeMain {
     parent.addSubview(scroll)
     settle()
     check(probe_scroll().frame.height == 120, "reattachment lost scroll measurement")
+
+    verifyPhases(host, parent, scroll.frame)
 
     final class MovingDocument: GeometryScroll {
       let guide = FakeFoldSafeAreaGuide()

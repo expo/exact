@@ -34,7 +34,7 @@ const OPTIONAL_HOSTS: &[&str] = &[
     "appearance",
     "backdrop",
     "calendar",
-    "canonical",
+    "uniform",
     "confirmation",
     "embedding",
     "excerpt",
@@ -300,7 +300,7 @@ fn swift_preprocessor_flags_do_not_grow() {
         }
         all_flags.extend(flags);
     }
-    // Twelve choose what the canonical renderer draws in place of the applier's views.
+    // Twelve choose what the uniform renderer draws in place of the applier's views.
     assert!(
         total_directives <= 536,
         "apple/swift has {total_directives} #if/#elseif directives, ceiling 536; use generated Links.swift hooks instead of new #if matrices"
@@ -696,7 +696,10 @@ fn apple_ios_host_lifecycle_safety_and_parity_contracts_hold() {
     assert!(button_cfg.contains("func applyButtonFaceOverrides("));
 
     // 3. TabBarHost handles rebuilds, selection, disabled tabs and multi-column insets.
-    let tabs = include_str!("../tabs/TabBarHost.swift");
+    let tabs = concat!(
+        include_str!("../tabs/TabBarHost.swift"),
+        include_str!("../tabs/TabAccessory.swift")
+    );
     assert!(tabs.contains("where tbc.tabs[index] is UISearchTab"));
     assert!(tabs.contains("if spec.isSearch && !searchAssigned"));
     // On iOS 18.0–18.3, disabling the last authored tab must leave UIKit’s More item enabled.

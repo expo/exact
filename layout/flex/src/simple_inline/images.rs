@@ -112,6 +112,8 @@ pub(super) fn settle_images(
         if !it.basis_definite() {
             let width = it.cross_known.get().unwrap_or(it.clamp(0, natural));
             if width == natural {
+                // Another image as large in whole units can have another ratio.
+                it.tried = OptU::some(width);
                 continue;
             }
             if width > natural || !it.cross_known.is_some() {
@@ -122,6 +124,7 @@ pub(super) fn settle_images(
         let known = [None, Some(it.target)];
         let (width, ..) = measure_item_leaf(tree, it.node, src.as_ref(), env, known, leaf_memos)?;
         it.cross_known = OptU::some(it.clamp(0, width + it.edges[0]));
+        it.tried = it.cross_known;
     }
     Some(proved)
 }

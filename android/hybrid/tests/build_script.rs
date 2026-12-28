@@ -73,6 +73,34 @@ cmp "$stage/taken/libexact_sound.so" "$stage/libexact_sound.so"
 
 #[cfg(unix)]
 #[test]
+fn only_an_app_that_can_do_without_vulkan_installs_without_it() {
+    let script = include_str!("../package-apk.sh");
+    let (_, edit) = script.split_once("<<'PYEOF'\n").unwrap();
+    let (edit, _) = edit.split_once("\nPYEOF\n").unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let out = out.path().join("AndroidManifest.xml");
+    let manifest = |drawn, optional| {
+        let source = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/app/src/main/AndroidManifest.xml"
+        );
+        let status = std::process::Command::new("python3")
+            .args(["-c", edit, source])
+            .arg(&out)
+            .args(["org.example", "Fog", drawn, "", "29", "", "", optional])
+            .status();
+        assert!(status.unwrap().success());
+        std::fs::read_to_string(&out).unwrap()
+    };
+    let feature = |required| {
+        format!("android:name=\"android.hardware.vulkan.version\" android:version=\"0x401000\" android:required=\"{required}\"")
+    };
+    assert!(manifest("the app's surfaces", "").contains(&feature("true")));
+    assert!(manifest("the app's surfaces", "1").contains(&feature("false")));
+    assert!(!manifest("", "").contains("vulkan"));
+}
+
+#[test]
 fn an_installed_toolchain_packages_its_sound_library() {
     let delivery = include_str!("../delivery.sh");
     let strip = &delivery[delivery.find("strip_library() {").unwrap()..];
@@ -113,7 +141,7 @@ host_tool() { echo "$2 $4"; }
 for play_input in "" play; do
     . "$1"
     test "$icon_res" = "$nv_stage/icon"
-    for all_features in 0 1; do record_published_icons; done
+    for development in 0 1; do record_published_icons; done
 done
 "#;
     let out = std::process::Command::new("/bin/sh")
@@ -259,7 +287,10 @@ host_tool() {{ :; }}
 fn a_build_that_compiles_the_host_again_says_why() {
     let script = include_str!("../build.sh");
     let from = script.find("# Cargo compiles the host again").unwrap();
-    let to = from + script[from..].find("\nif [ \"$installed\" = 1 ]").unwrap();
+    let to = from
+        + script[from..]
+            .find("\nif [ \"$abis\" != arm64-v8a ]")
+            .unwrap();
     let block = &script[from..to];
     let done = script.lines().find(|l| l.contains(": > \"$compiled\""));
     let done = done.unwrap();
@@ -323,8 +354,8 @@ fn hybrid_link_keeps_the_version_script_path_in_one_argument() {
     let cfgs = script.find("world_cfgs=").unwrap();
     let cfgs = &script[cfgs..cfgs + script[cfgs..].find('\n').unwrap()];
     let builds = script
-        .split("\n    (\n")
-        .filter_map(|block| block.split_once("\n    )"))
+        .split("\n        (\n")
+        .filter_map(|block| block.split_once("\n        )"))
         .filter(|(block, _)| block.contains("run_locked_cdylib_build "))
         .map(|(block, _)| block.replace("cargo build ", "python3 probe.py "))
         .collect::<Vec<_>>();
@@ -354,6 +385,7 @@ android_lock="$storage/android.lock"
 world_lock="$storage/world.lock"
 pkg=test
 clang=clang
+rust_target=aarch64-linux-android
 ar_bin=ar
 links=""
 cat >probe.py <<'PY'
@@ -533,6 +565,7 @@ printf x > "$stage/classes/A.class"
 (cd "$stage/classes" && zip -q -r "$stage/app-classes.jar" .)
 test -f "$stage/app-classes.jar"
 host_dex() {{ touch "$stage/attempted"; return 1; }}
+mkdir -p "$stage/lib/arm64-v8a"
 touch "$stage/dex-key" "$stage/dex/classes.dex" "$stage/lib/arm64-v8a/libexact_android.so"
 printf verified > "$stage/signed.apk"
 {publish}
@@ -725,6 +758,8 @@ refused() {{
 }}
 refused require_build_tools "sdkmanager 'build-tools;37.0.0'"
 refused require_ndk "sdkmanager 'ndk;27.1.12297006'"
+clang=/missing/armv7a-linux-androideabi29-clang
+refused require_ndk "armv7a-linux-androideabi29-clang"
 api_level=36 refused require_ndk "host.android.minSdkVersion"
 mkdir tools
 for tool in aapt2 clang kotlinc; do printf '#!/bin/sh\n' > "tools/$tool"; chmod +x "tools/$tool"; done
@@ -898,6 +933,7 @@ app_dir=$stage
 dev_host=0
 use_core=1
 has_delivery=0
+has_uniform=0
 has_ibc=0
 has_collection=0
 rust_queries=0
@@ -906,6 +942,7 @@ has_route_sheets=0
 has_native_views=0
 has_local_calls=0
 has_quiet_push=0
+has_uniform=0
 has_clipboard_html=0
 has_clipboard_png=0
 has_color_scheme=0
@@ -949,7 +986,7 @@ has_markdown=0
 host_tool() {{ :; }}
 delivery_assets() {{ :; }}
 {queries}
-printf '%s\n' single_line_inputs=0 keyboard=0 child_order=0 image_data=0 tap_positions=0 field_length=0 viewport_scheme=0 shared_streams=0 "$1" "$2" "$4" $bound > "$stage/providers.meta"
+printf '%s\n' single_line_inputs=0 keyboard=0 child_order=0 image_data=0 tap_positions=0 field_length=0 viewport_scheme=0 shared_streams=0 lossless_changes=0 "$1" "$2" "$4" $bound > "$stage/providers.meta"
 {metadata}
 if [ "$3" = font ]; then
     mkdir -p "$stage/assets/fonts"
@@ -1248,6 +1285,11 @@ echo "$f"
             "dialogs/DialogBackdrop.kt",
         ),
         (
+            "FullSizeSheetsStub.kt",
+            "has_full_size_sheets",
+            "dialogs/FullSizeSheets.kt",
+        ),
+        (
             "PageKeyframesStub.kt",
             "has_page_keyframes",
             "motion/PageKeyframes.kt",
@@ -1450,52 +1492,5 @@ test "$4 $5" = "--pg-conf $nv_stage/src/layouts.pro"
         .success());
 }
 
-#[cfg(unix)]
-#[test]
-fn only_a_development_host_has_features_that_the_plan_does_not_use() {
-    let build = include_str!("../build.sh");
-    let (_, take) = build.split_once("app_ibc=$has_ibc").unwrap();
-    let (take, _) = take
-        .split_once(". \"$root/android/hybrid/sounds.sh\"")
-        .unwrap();
-    let probe = format!(
-        r#"set -eu
-all_features=$1 profile=$2 tier=$3 root=$4 installed=0 drawn= export_kit=
-stage=$(mktemp -d)
-trap 'rm -rf "$stage"' EXIT
-app_dir='app with spaces'
-plan_answers() {{
-    for arg do
-        case "$arg" in
-            --tier2-text) echo "$tier" ;;
-            --*) printf '0 ' ;;
-        esac
-    done
-}}
-. "$root/android/hybrid/plan-features.sh"
-app_ibc=$has_ibc{take}
-set | sed -n 's/^\(has_[a-z_0-9]*\)=.*1.*/\1/p'"#
-    );
-    let taken = |all: &str, profile: &str, tier2: &str| {
-        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
-        let output = std::process::Command::new("/bin/sh")
-            .args(["-c", &probe, "sh", all, profile, tier2, root])
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success() && output.stderr.is_empty(),
-            "{output:?}"
-        );
-        String::from_utf8(output.stdout).unwrap()
-    };
-    let every = taken("1", "host-dev", "0");
-    let has = |feature: &str| every.lines().any(|line| line == feature);
-    for feature in ["has_haptics", "has_ibc", "has_keyboard", "has_transforms"] {
-        assert!(has(feature), "{feature} is missing: {every}");
-    }
-    // These change the manifest, which the plan alone decides.
-    assert!(!has("has_share") && !has("has_background_playback"));
-    assert_eq!(taken("0", "host-dev", "0"), "");
-    assert_eq!(taken("1", "release", "0"), "");
-    assert_eq!(taken("1", "host-dev", "1"), "has_tier2\n");
-}
+#[path = "build_script/abis.rs"]
+mod abis;

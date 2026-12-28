@@ -144,6 +144,7 @@ fn measurement_fields(plan: &Plan, row: &ResourcesRow, family: &str) -> u16 {
     };
     named_fields(plan, ty).fold(view, |mask, (name, ty)| {
         mask | match name {
+            "phase" if family == "scroll" => 128,
             "adjustedContentInset" => 1,
             "readableContentGuide" => 2,
             "barGuide" => VIEW_BAR,
@@ -166,7 +167,7 @@ pub fn geometry_view(plan: &Plan) -> bool {
         .any(|row| measurement_fields(plan, row, "observations") != 0)
 }
 
-fn wants(plan: &Plan, row: &ResourcesRow, group: &str, name: &str) -> bool {
+pub(crate) fn wants(plan: &Plan, row: &ResourcesRow, group: &str, name: &str) -> bool {
     plan.str(row.source) == "exactGeometry"
         && named_fields(plan, row.ty).any(|(family, ty)| {
             family == group
@@ -181,6 +182,10 @@ fn any_wants(plan: &Plan, group: &str, name: &str) -> bool {
     plan.resources
         .iter()
         .any(|row| wants(plan, row, group, name))
+}
+
+pub fn geometry_scroll_phase(plan: &Plan) -> bool {
+    any_wants(plan, "scroll", "phase")
 }
 
 /// Select edge observation and sidebar availability independently.
@@ -426,8 +431,18 @@ pub(crate) fn project(plan: &Plan, row: &ResourcesRow, reading: Option<&Reading>
             ty,
             reading.scroll.is_some() || reading.visible.is_some(),
             |ty| {
-                let [insets, frame, content] = reading.scroll.unwrap_or_default();
+                let ([insets, frame, content], phase) = reading.scroll.unwrap_or_default();
                 project_record::<4>(plan, ty, |field, ty| {
+                    if field == "phase" && plan.type_(ty).kind == TypeKind::String {
+                        let names = [
+                            "idle",
+                            "tracking",
+                            "interacting",
+                            "decelerating",
+                            "animating",
+                        ];
+                        return Some(Value::str(names.get(phase as usize)?));
+                    }
                     if field == visible::FIELD {
                         return visible::keys(plan, ty, reading.visible.as_deref());
                     }
@@ -552,7 +567,7 @@ fn request<'a, T>(
 }
 
 // The clip adjustment and both guides describe one native layout.
-type ScrollValues = [[f32; 4]; 3];
+type ScrollValues = ([[f32; 4]; 3], u8);
 
 const WANTS_GEN: u8 = 1;
 const WANTS_GUIDE: u8 = 2;
@@ -951,7 +966,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             return false;
         };
         let req = &mut samples.scrolls[index];
-        let next = values.map(|mut rows| {
+        let next = values.map(|(mut rows, phase)| {
             for (i, row) in rows.iter_mut().enumerate() {
                 if req.fields & (1 << i) == 0 {
                     *row = [0.; 4];
@@ -966,7 +981,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     row[1] = 0.;
                 }
             }
-            (slot, generation, rows)
+            (
+                slot,
+                generation,
+                (rows, if req.fields & 128 != 0 { phase } else { 0 }),
+            )
         });
         core::mem::replace(&mut req.measured, next) != next
     }

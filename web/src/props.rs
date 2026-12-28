@@ -142,6 +142,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::SearchResultsPlacement =>
             Inert("the browser lays out the results in the authored tree and exposes aria-controls"),
         P::AcceptsFirstClick => NotYet("Remove `-exact-accepts-first-click` outside macOS."),
+        P::AccessibilityAction => NotYet("Remove `-exact-accessibility-action` and keep the visible button."),
         P::BarAxis => NotYet("Remove `-exact-bar-axis` outside iOS."),
         P::DeferredGestureEdges => NotYet("Remove `-exact-defer-system-gestures` outside iOS."),
         P::SelectWheel => NotYet("Remove `appearance=\"-exact-wheel\"` to show the menu."),
@@ -149,6 +150,10 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::KeyboardAccessory => NotYet("Only iOS presents `-exact-keyboard-accessory`. Omit it and put a Done button beside the editor."),
         P::TextAxis =>
             NotYet("only Android wraps an `input` with `-exact-text-axis`; put a `text` with the same value and `overflow-wrap=\"break-word\"` below it"),
+        P::Screencapture =>
+            NotYet("only Android keeps a window out of screenshots with `screencapture`; put the element under `if page.platform == \"android\":`, and here show the private value only after a press"),
+        P::Screenbrightness =>
+            NotYet("only Android sets the brightness of its window with `screenbrightness`; put the element under `if page.platform == \"android\":`, and here show the code large, dark on white"),
         P::SmartQuotes | P::SmartDashes | P::SmartInsertDelete | P::TextReplacement =>
             Inert("the browser controls text substitutions in its editor"),
         P::Webkitdirectory => Attribute("webkitdirectory", Printer::Presence, Target::Input),
@@ -222,6 +227,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::SemanticTag => Element,
         P::NavigationKey => Route,
         P::NavigationSelectedDetent | P::NavigationDetentRequest | P::NavigationGrabber => Inert("the browser has no native sheet detents or grabber"),
+        P::NavigationFullSizeContent => Inert("the browser has no status bar over a sheet"),
         P::NavigationBack => Inert("browser history owns Back; the native bar hint emits no element"),
         P::FocusGuide => Inert("browser focus and activation own the web path; the native focus guide emits no element"),
         P::FontShorthand => Elsewhere("the compiler expands font shorthand into its style rows"),
@@ -955,7 +961,7 @@ pub(crate) fn expression_scoped(
     if id == PropId::AlertPart {
         let part: String =
             serde_json::from_str(value).map_err(|_| "alertPart needs a compiler literal")?;
-        if part == "actions" {
+        if matches!(part.as_str(), "actions" | "cancel") {
             return Ok("...{}".into());
         }
         let name = idref::alert_id(plan, site)?;
@@ -1250,7 +1256,9 @@ pub(crate) fn attribute_at(
     };
     if matches!(id, PropId::Id | PropId::AlertPart) {
         let name = if id == PropId::AlertPart {
-            if value.as_str() == Some("actions") || node.props.str(PropId::Id).is_some() {
+            if matches!(value.as_str(), Some("actions" | "cancel"))
+                || node.props.str(PropId::Id).is_some()
+            {
                 return Ok(String::new());
             }
             let dialog = node.parent.ok_or("alert part has no dialog")?;

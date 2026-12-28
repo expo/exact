@@ -2,6 +2,7 @@
 //! `tests/theme_alloc.rs` stays its own binary: it installs a counting global
 //! allocator.
 
+mod accessibility_actions;
 mod account_cli;
 mod action_related;
 mod activation_point;
@@ -251,6 +252,7 @@ mod undescribed;
 mod unheard_failure;
 mod unmatched_address;
 mod unsaved;
+mod unshown_app;
 mod unused_components;
 mod r#use;
 mod visible_fields;

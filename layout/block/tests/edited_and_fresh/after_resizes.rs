@@ -278,6 +278,23 @@ impl MeasureLeaf for Offered {
     }
 }
 
+/// The source of so many [`Plain`] words.
+pub const PLAIN: i32 = 2_000_000;
+
+/// Words with a baseline that say nothing of themselves until they are measured.
+pub struct Plain(pub i32);
+
+impl MeasureLeaf for Plain {
+    fn natural_block_is_final(&self) -> bool {
+        true
+    }
+    fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
+        let mut metrics = Words(self.0).measure(known)?;
+        metrics.baseline = Some(units(12).min(metrics.size[1]));
+        Ok(metrics)
+    }
+}
+
 /// The layouts held after `root` has had each of `widths`.
 fn layouts_after(root: &Node, widths: impl Iterator<Item = BoxStyle>) -> usize {
     let mut registry = SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
@@ -449,4 +466,221 @@ fn a_row_laid_out_again_in_a_turn_is_measured_by_its_later_layout() {
         Edit::Text(5, 6),
     ];
     assert_fresh(root, &edits);
+}
+
+/// The grid measures its first item with a given height before the text in it, half as high, has
+/// changed. A resize back to that width finds a new question to the text, and an edit then asks
+/// again what every box above answered, however many there are.
+#[test]
+fn an_edit_after_a_resize_back_reaches_every_box_above() {
+    let page = |width| {
+        let mut s = grid(Display::Grid, 0);
+        s.size[0] = width;
+        s.grid.columns = vec![GridTrackSize::Length(px(23.)), GridTrackSize::Fr(2.)];
+        s
+    };
+    let half = BoxStyle {
+        min_size: [px(99.), LengthValue::Auto],
+        ..sized(px(144.), LengthValue::Percent(0.5))
+    };
+    let kinds: [fn(i32) -> i32; 4] = [|n| n, |n| -n, |n| OFFERED + n, |n| PLAIN + n];
+    for (rows, words) in (1..4).flat_map(|rows| kinds.map(|words| (rows, words))) {
+        let inner = text(half.clone(), words(5));
+        let item = (0..rows).fold(inner, |inner, _| row(vec![inner]));
+        let other = text(style(Display::Block), words(5));
+        let root = node(page(LengthValue::Auto), vec![item, other]);
+        let (inner, other) = (rows + 1, rows + 2);
+        let edits = [
+            Edit::Style(0, page(px(90.))),
+            Edit::Text(other, words(9)),
+            Edit::Text(inner, words(8)),
+            Edit::Style(0, page(px(250.))),
+            Edit::Text(other, words(9)),
+            Edit::Text(inner, words(3)),
+            Edit::Style(0, page(px(90.))),
+            Edit::Text(other, words(4)),
+            Edit::Text(inner, words(7)),
+        ];
+        assert_fresh(root, &edits);
+    }
+}
+
+/// The fast path declines the row of a page that grows to its least height, so each width of the
+/// page is measured and stands in the records below. An edit after many of them asks no more than
+/// one does before the first.
+#[test]
+fn an_edit_after_many_widths_asks_what_it_did_before_them() {
+    let words = |n| text(style(Display::Block), n);
+    let growing = BoxStyle {
+        flex_grow: 1.,
+        flex_basis: LengthValue::Percent(0.),
+        ..flex(FlexDirection::Column)
+    };
+    let page = BoxStyle {
+        min_size: [LengthValue::Auto, px(844.)],
+        ..flex(FlexDirection::Column)
+    };
+    let declined = BoxStyle {
+        align_items: AlignItems::LastBaseline,
+        ..flex(FlexDirection::Row)
+    };
+    let list = block((0..12).map(|_| block(vec![words(1)])).collect());
+    let page = node(page, vec![node(declined, vec![list, words(2)]), words(2)]);
+    let root = node(wide_column(300.), vec![node(growing, vec![page, words(2)])]);
+    let resize = |n: i32| Edit::Style(0, wide_column(300. - 5. * n as f32));
+    let turn = |n| [resize(n), Edit::Text(6, 2), Edit::Text(6, 1)];
+    let mut edits: Vec<_> = (0..3).flat_map(turn).collect();
+    edits.extend((3..17).map(resize));
+    edits.extend((17..20).flat_map(turn));
+    let [work, _] = assert_fresh(root, &edits);
+    for turns in work[4..10].chunks(3).chain(work[24..].chunks(3)) {
+        assert_eq!(turns[1..], [work[3]; 2], "{work:?}");
+    }
+}
+
+/// The grid is measured as high as its content, then laid out at its largest height, which is less.
+/// The record of its first item holds a question of each height, and an edit that wraps the text
+/// in it has to find both.
+#[test]
+fn a_text_wraps_after_a_resize_that_measured_its_grid_higher() {
+    let mut half = sized(LengthValue::Auto, LengthValue::Percent(0.5));
+    half.display = Display::Grid;
+    half.overflow = [Overflow::Hidden; 2];
+    half.grid.columns = vec![
+        GridTrackSize::Fr(1.),
+        GridTrackSize::Fr(1.),
+        GridTrackSize::Length(px(34.)),
+    ];
+    let mut limited = style(Display::Grid);
+    limited.grid.columns = vec![GridTrackSize::Fr(1.), GridTrackSize::Auto];
+    limited.size[0] = px(123.);
+    limited.max_size[1] = px(30.);
+    limited.flex_grow = 1.;
+    let page = |width| BoxStyle {
+        size: [width, LengthValue::Auto],
+        ..flex(FlexDirection::Row)
+    };
+    let words = |n| text(style(Display::Block), n);
+    let first = block(vec![block(vec![words(1)])]);
+    let tall = node(half, vec![block(vec![block(vec![words(2)])])]);
+    let root = node(
+        page(LengthValue::Auto),
+        vec![node(limited, vec![first, tall])],
+    );
+    let edits = [
+        Edit::Text(4, 1),
+        Edit::Style(0, page(px(150.))),
+        Edit::Text(4, 1),
+        Edit::Text(4, 6),
+        Edit::Text(4, 9),
+    ];
+    assert_fresh(root, &edits);
+}
+
+/// The row of the page is as high as the first item after the resize, then as the longer second
+/// text, and after the last edit as the first item again, whose text has grown since.
+#[test]
+fn an_item_gives_its_row_the_height_it_has_after_an_edit_that_kept_it() {
+    let words = |n| text(style(Display::Block), n);
+    let half = text(sized(LengthValue::Auto, LengthValue::Percent(0.5)), 5);
+    let grows = BoxStyle {
+        flex_grow: 1.,
+        ..style(Display::Block)
+    };
+    let unseen = text(style(Display::None), 5);
+    let grows = node(grows, vec![block(vec![half]), unseen]);
+    let page = |width| {
+        let mut s = grid(Display::Grid, 0);
+        s.size[0] = width;
+        s.grid.columns = vec![GridTrackSize::Auto, GridTrackSize::Fr(2.)];
+        s
+    };
+    let column = node(flex(FlexDirection::Column), vec![grows, words(7)]);
+    let root = node(page(LengthValue::Auto), vec![row(vec![column]), words(1)]);
+    let edits = [
+        Edit::Text(5, 1),
+        Edit::Style(0, page(px(250.))),
+        Edit::Text(6, 1),
+        Edit::Text(8, 9),
+        Edit::Text(5, 6),
+        Edit::Text(8, 1),
+    ];
+    assert_fresh(root, &edits);
+}
+
+/// Both resizes leave the clipped column to the general solver, which asks its first text twice.
+/// The second one asks only one of these questions anew. The record of the text still has to hold
+/// the other, which placed it: a debug build asserts that.
+#[test]
+fn a_text_keeps_the_question_that_placed_it_when_a_resize_asks_only_the_other() {
+    let words = |n| text(style(Display::Block), n);
+    let page = |width| BoxStyle {
+        size: [width, LengthValue::Auto],
+        ..style(Display::Block)
+    };
+    let mut clipped = flex(FlexDirection::Column);
+    clipped.overflow = [Overflow::Hidden; 2];
+    let half = text(sized(px(144.), LengthValue::Percent(0.5)), 4);
+    let column = node(clipped, vec![half, words(9)]);
+    let beside = block(vec![row(vec![column, words(7)])]);
+    let root = node(page(LengthValue::Auto), vec![beside, words(8)]);
+    let edits = [
+        Edit::Text(7, 8),
+        Edit::Style(0, page(px(230.))),
+        Edit::Text(7, 1),
+        Edit::Style(0, page(px(250.))),
+        Edit::Text(4, 9),
+    ];
+    assert_fresh_in(in_width(480), root, &edits);
+}
+
+/// The second turn is laid out at its new width, then again after its edit. The first layout hands
+/// the clipped column over, which records at once the question that placed the half as high box.
+/// What the turn before asked of it is recorded later, and must not take its place: a debug build
+/// asserts that.
+#[test]
+fn a_box_keeps_the_question_that_placed_it_when_an_older_resize_is_recorded_after_it() {
+    let words = |n| text(style(Display::Block), n);
+    let page = |width| BoxStyle {
+        size: [width, LengthValue::Auto],
+        ..style(Display::Block)
+    };
+    let mut clipped = flex(FlexDirection::Column);
+    clipped.overflow = [Overflow::Hidden; 2];
+    let half = sized(px(144.), LengthValue::Percent(0.5));
+    let column = node(clipped, vec![node(half, vec![words(2)]), words(3)]);
+    let beside = block(vec![row(vec![column, words(6)])]);
+    let root = node(page(LengthValue::Auto), vec![beside, words(2)]);
+    let edits = [
+        Edit::Text(8, 2),
+        Edit::Style(0, page(px(200.))),
+        Edit::Together(vec![Edit::Style(0, page(px(300.))), Edit::Text(5, 9)]),
+    ];
+    assert_fresh(root, &edits);
+}
+
+/// 0 grid > 1 block > { 2 box, 3 lanes, 4 text }
+/// The resize forgets what the block had asked of the text, and the text is then taken out.
+#[test]
+fn a_box_that_a_resize_measured_can_be_removed() {
+    let page = |width| {
+        let mut page = grid(Display::Grid, 2);
+        page.size[0] = px(width);
+        page
+    };
+    let words = |n| text(style(Display::Block), n);
+    let tree = node(
+        page(300.),
+        vec![block(vec![
+            node(sized(px(127.), LengthValue::Auto), vec![]),
+            node(grid(Display::GridLanes, 3), vec![]),
+            words(5),
+        ])],
+    );
+    for removed in [2, 3, 4] {
+        for width in [250., 310.] {
+            let edits = [Edit::Style(0, page(width)), Edit::Remove(removed)];
+            assert_fresh(tree.clone(), &edits);
+        }
+    }
 }

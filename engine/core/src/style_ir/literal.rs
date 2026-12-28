@@ -426,6 +426,7 @@ pub fn value_in(
             // Named state and derives keep their authored strings.
             "medium" | "regular" => 3,
             "large" => 4,
+            "extra-large" => 5,
             _ => return None,
         })),
         (P::CONTROL_CORNER_STYLE, Literal::Str(s)) => {
@@ -465,6 +466,10 @@ pub fn value_in(
         (P::WRITING_MODE, Literal::Str(s)) => keyword(s, &["horizontal-tb", "vertical-rl"]),
         (P::TEXT_TRANSFORM, Literal::Str(s)) => {
             keyword(s, &["none", "uppercase", "lowercase", "capitalize"])
+        }
+        // Lowering alone writes it.
+        (P::FONT_FAMILY, Literal::Str("-exact-title")) => {
+            Some(super::StyleValue::Keyword(super::TITLE_FAMILY))
         }
         (P::FONT_FAMILY, Literal::Str(s)) => keyword(
             s.trim(),

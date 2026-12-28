@@ -1048,6 +1048,20 @@
       "word": "no-drag",
       "uikit": "",
       "source": "app-region=\"no-drag\": a box inside such a region that leaves the window still (LLP 1252)."
+    },
+    {
+      "name": "magicTap",
+      "prop": "accessibilityAction",
+      "word": "magic-tap",
+      "uikit": "",
+      "source": "The button that handles accessibilityPerformMagicTap in this presentation."
+    },
+    {
+      "name": "escapeAction",
+      "prop": "accessibilityAction",
+      "word": "escape",
+      "uikit": "",
+      "source": "The button that handles accessibilityPerformEscape or AppKit accessibilityPerformCancel."
     }
   ],
   "relations": [
@@ -3168,8 +3182,8 @@
         [
           "sheet_grabber",
           "u32",
-          [0, 2],
-          "LLP 1212 D3. Sheet grabber visibility, 0 automatic, 1 visible, 2 hidden."
+          [0, 6],
+          "LLP 1212 D3. Sheet grabber visibility, 0 automatic, 1 visible, 2 hidden. Bit 2, on Android alone, lets the sheet reach the top of the screen."
         ],
         [
           "sheet_stops",
@@ -5093,9 +5107,9 @@
           "u32",
           [
             0,
-            4
+            5
           ],
-          "0 platform default, 1 mini, 2 small, 3 medium/regular, 4 large (1 + index in kernel ControlSize)"
+          "0 platform default, 1 mini, 2 small, 3 medium/regular, 4 large, 5 extra-large (1 + index in kernel ControlSize)"
         ],
         [
           "image_placement",
@@ -5574,6 +5588,23 @@
       ]
     },
     {
+      "name": "InsetClip",
+      "rows": "inset_clips",
+      "feature": "inset_clip",
+      "sparse_extension": true,
+      "presented": true,
+      "key": ["node"],
+      "fields": [
+        ["node", "u32"],
+        ["top", "f32"],
+        ["right", "f32"],
+        ["bottom", "f32"],
+        ["left", "f32"],
+        ["percent", "u32", [0, 15], "One bit per edge in field order."]
+      ],
+      "raises": {"uikit": "View", "appkit": "View", "painted": "Nothing", "android": "Nothing"}
+    },
+    {
       "name": "BoxEdges",
       "rows": "box_edges",
       "feature": "box_edges",
@@ -5624,6 +5655,7 @@
       "text_decoration_line",
       "text_transform",
       "box_shadow",
+      "clip_path",
       "cursor",
       "content_visibility",
       "contain_intrinsic_height",

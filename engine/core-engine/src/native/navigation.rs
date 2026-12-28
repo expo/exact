@@ -580,6 +580,15 @@ impl Navigation {
                             available = words.with_str(|words| plan.sheet_stop_set(route, words));
                         }
                     }
+                    // UIKit places its sheets itself and compares the whole word.
+                    #[cfg(all(
+                        any(exact_full_size_sheets, not(exact_core_product)),
+                        not(any(exact_host_appkit, target_os = "ios"))
+                    ))]
+                    if matches!(props.get(PropId::NavigationFullSizeContent as u16), Some(Value::Str(s)) if *s == "true")
+                    {
+                        grabber |= 4;
+                    }
                     let Value::Str(request) = props.get(PropId::NavigationSelectedDetent as u16)?
                     else {
                         return None;

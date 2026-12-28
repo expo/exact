@@ -28,6 +28,29 @@ fn shortcuts_add_a_row_and_hints_select_the_publisher_on_every_catalogue() {
 }
 
 #[test]
+fn only_a_designated_button_links_the_system_action_responder() {
+    for (attr, selected) in [
+        ("", false),
+        (r#"-exact-accessibility-action="escape""#, true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state n = 0\n  action stop:\n    n = 1\n  view:\n    button \"Stop\" press=stop {attr}\n"
+        )).unwrap();
+        let archive = SessionArchive::for_plan(&plan, false, None).unwrap_or_default();
+        let mut hooks = crate::build::swift_hooks::SwiftHooks::default();
+        hooks.configure_window_hosts(&plan, false, false, false, false, false);
+        let mut source = String::new();
+        hooks.emit(&mut source);
+        assert_eq!(
+            source.contains("override func accessibilityPerformEscape"),
+            selected
+        );
+        assert_eq!(archive.accessibility_actions, selected);
+        assert!(!hooks.shortcuts);
+    }
+}
+
+#[test]
 fn only_a_press_with_an_event_selects_the_click_count_reader() {
     for (signature, value, selected) in [("", "1", false), ("(e: MouseEvent)", "e.detail", true)] {
         let plan = contract::compile(&format!(
@@ -173,6 +196,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             select_control: mask & 4 != 0,
             live_options: false,
             suggestions: false,
+            inset_clip: false,
             text_size_limit: false,
             switch_control: mask & 32 != 0,
             grouped_rows: mask & 64 != 0,
@@ -183,6 +207,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             shortcuts: false,
             button_hints: false,
             access_options: false,
+            accessibility_actions: false,
             access_focus: false,
             press_detail: mask & 2048 != 0,
             layout_pan: mask & 4096 != 0,

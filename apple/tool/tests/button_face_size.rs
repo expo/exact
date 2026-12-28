@@ -25,6 +25,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "../src/build/activation.rs"]
+mod activation;
+
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -257,6 +260,7 @@ final class SessionView: UIView {
   var flushingButtonFaceSizes = false
   var reportedBatches: [[(UInt32, UInt32, Float, Float, String)]] = []
   var takeCount = 0
+  var sampled = Set<UInt32>()
 
   func platformFont(_ id: UInt32) -> UIFont {
     snapshot?.fonts[id] ?? .systemFont(ofSize: 17)
@@ -271,6 +275,9 @@ final class SessionView: UIView {
   func take() { takeCount += 1 }
 }
 
+@MainActor func reportListsHook(_ host: SessionView, above pictures: some Sequence<UInt32>) {
+  host.sampled = Set(pictures)
+}
 @MainActor func sceneButtonFace(_ s: Snapshot, _ id: UInt32) -> ButtonFaceOverride? { s.faces[id] }
 // PRODUCTION_HOOKS_PLACEHOLDER
 
@@ -487,6 +494,14 @@ struct ButtonFaceSizeMain {
     check(btn2.reportedFace == nil, "resetRecycledButton must clear reportedFace")
     host.controlFace(20)
     check(host.flushButtonFaceSizes(), "reused recycled button must report its face again")
+
+    // A decoded picture and the caption can share the synchronous flush.
+    host.sampled = []
+    host.queueImageSize(7, 1, 42, 1, "photo", CGSize(width: 60, height: 100))
+    host.reportButtonFaceSize(21, 1, "ellipsis", CGSize(width: 32, height: 32))
+    check(host.flushButtonFaceSizes(), "the mixed batch stayed pending")
+    check(host.sampled == [21, 42], "the mixed batch missed the scroll position")
+    check(Set(host.reportedBatches.last!.map { $0.0 }) == host.sampled, "the mixed batch split")
 
     snap.childrenMap[20] = [21]
     for symbol in ["chevron.forward", "ellipsis"] {
@@ -712,6 +727,89 @@ func packedControlColour(_ light: UInt32, _ dark: UInt32) -> UIColor { .label }
         seeded_symbols.contains("didMoveToWindow"),
         "W1 P9 seed must emit didMoveToWindow in nm output:\n{seeded_symbols}"
     );
+}
+
+#[test]
+#[ignore = "runs the UIKit clip and activation probe on an owned simulator"]
+fn ios_inset_clip_preserves_activation() -> exact_apple_tool::Result<()> {
+    let root = repo_root();
+    let apple = root.join("apple");
+    let tmp = tempfile::tempdir().unwrap();
+    let harness = tmp.path().join("Clip.swift");
+    let binary = tmp.path().join("clip");
+    let (types, _) = BUTTON_FACE_HARNESS.split_once("@main").unwrap();
+    let mut source = types.replace(
+        "// PRODUCTION_HOOKS_PLACEHOLDER",
+        &extract_production_button_hooks(&root),
+    );
+    source.push_str(r#"
+class SceneControl: UIControl {}
+struct ExactInsetClip {
+  var top, right, bottom, left: Float
+  var percent: UInt32
+}
+func suppressLayerActions(_ layer: CALayer) {}
+func exact_snapshot_inset_clip(_ raw: UnsafeMutableRawPointer, _ id: UInt32) -> UnsafePointer<ExactInsetClip>? { nil }
+extension SessionView { var layers: [UInt32: CALayer] { [:] } }
+
+@main @MainActor struct Probe {
+  static func main() {
+    let window = UIWindow(frame: UIScreen.main.bounds)
+    let host = SessionView(frame: window.bounds)
+    window.addSubview(host)
+    window.isHidden = false
+    let button = SceneButton(frame: CGRect(x: 20, y: 60, width: 100, height: 60))
+    button.isAccessibilityElement = true
+    button.accessibilityLabel = "Previous day"
+    var presses = 0
+    button.addAction(UIAction { _ in presses += 1 }, for: .touchUpInside)
+    host.addSubview(button)
+    let partial = ExactInsetClip(top: 3, right: 25, bottom: 5, left: 25, percent: 10)
+    for width in [100, 200] {
+      button.bounds.size.width = CGFloat(width)
+      maskLeaf(button.layer, partial)
+      let path = (button.layer.mask as? CAShapeLayer)?.path
+      precondition(path?.boundingBox == CGRect(x: width / 4, y: 3, width: width / 2, height: 52))
+      precondition(button.point(inside: CGPoint(x: width / 2, y: 30), with: nil))
+      precondition(!button.point(inside: CGPoint(x: width / 4 - 1, y: 30), with: nil))
+    }
+    let frame = button.frame
+    let empty = ExactInsetClip(top: 50, right: 50, bottom: 50, left: 50, percent: 15)
+    maskLeaf(button.layer, empty)
+    precondition(button.frame == frame && button.accessibilityFrame.size == frame.size)
+    precondition(button.isAccessibilityElement && button.accessibilityLabel == "Previous day")
+    precondition(host.hitTest(button.center, with: nil) === host)
+    precondition(button.accessibilityActivate() && presses == 1)
+    host.resetRecycledButton(button)
+    precondition(button.layer.mask == nil && host.hitTest(button.center, with: nil) === button)
+  }
+}
+"#);
+    activation::emit(&mut source, "extension SceneButton", false);
+    fs::write(&harness, source).unwrap();
+    compile_swift(
+        &[
+            &apple.join("swift/Button.swift"),
+            &apple.join("swift/ImageHost.swift"),
+            &apple.join("glass/ButtonConfiguration.swift"),
+            &apple.join("image-pipeline/ButtonSymbol.swift"),
+            &apple.join("clip/InsetClip.swift"),
+            &apple.join("clip/ButtonClip.swift"),
+            &harness,
+        ],
+        &binary,
+    );
+    let sim = Simulator::fresh_named("inset-clip")?;
+    let output = Command::new("xcrun")
+        .args(["simctl", "spawn", &sim.id, binary.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(())
 }
 
 #[test]
