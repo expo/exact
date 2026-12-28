@@ -1400,6 +1400,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
         page.cold.sent() + crate::preview::attached(plan),
         crate::press_keys::selected(plan),
         !plan.disabled_fieldsets().is_empty(),
+        plan.popover_toggles(),
         page.cold.inert,
     )?;
     crate::projection::nodes::specialize(plan, page, census.list_windows.lazy, &mut runtime)?;

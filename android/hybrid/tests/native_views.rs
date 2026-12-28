@@ -1178,6 +1178,7 @@ class ExactCanvasView(context: android.content.Context) : InterestCanvas(context
             .arg(root.join("app/src/main/java/exact/android/nativeviews/NativeViewBackdrop.kt"))
             .arg(root.join("app/src/main/java/exact/android/nativeviews/OcclusionSyncCache.kt"))
             .arg(root.join("app/src/main/java/exact/android/nativeviews/ExactNativeViewHost.kt"))
+            .arg(root.join("app/src/main/java/exact/android/nativeviews/NativeAccessibility.kt"))
             .arg(root.join("app/src/main/java/exact/android/localcalls/ExactLocalCalls.kt"))
             .output()
             .expect("invoke kotlinc for prod sources");

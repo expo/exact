@@ -3,6 +3,7 @@ gate = false
 paths = [
     "android/hybrid/Cargo.toml",
     "android/hybrid/build.sh",
+    "android/hybrid/abis.sh",
     "android/hybrid/kotlin.sh",
     "android/hybrid/host-products.sh",
     "android/hybrid/plan-features.sh",
@@ -10,6 +11,7 @@ paths = [
     "android/hybrid/icons.sh",
     "android/hybrid/package-apk.sh",
     "android/hybrid/tests/build_script.rs",
+    "android/hybrid/tests/build_script/abis.rs",
     "android/hybrid/tests/build_script/host_products.rs",
 ]
 reason = "The package and class cache checks need about 6 s of processor time, more than a blocking unit may measure."

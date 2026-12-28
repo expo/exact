@@ -15,7 +15,7 @@ private final class UIKitPlacement: AppliedPlacement {
   var start: Double?
 
   // A publication can cross several touch steps. Resolve it against the
-  // displayed wrappers, retaining Core's total for the acknowledgement.
+  // displayed rows, retaining Core's total for the acknowledgement.
   func resolve(_ snapshot: Snapshot, _ row: ListPlacementRow?) {
     guard incoming != 0 else { return }
     defer {
@@ -161,7 +161,7 @@ extension SessionView {
     let state = ListPlacementHost.on(snapshot).state(id, node.generation)
     let earlier: ListPlacementRow? = snapshot.row(id, .scrollplacement)
     guard row.sequence > state.sequence, row.sequence != earlier?.sequence,
-      state.asksWrappers(row)
+      state.asksRows(row)
     else { return }
     state.incoming = row.sequence
     state.origin = scroll.contentOffset.y
@@ -173,7 +173,7 @@ extension SessionView {
     }
     state.start = start <= 0 ? held ?? 0 : nil
     let end = start + Float(scroll.bounds.height - inset.top - inset.bottom)
-    state.visible.capture(snapshot, id, from: start, to: end)
+    state.visible.capture(snapshot, id, from: start, to: end, inside: row.kind == 2)
   }
 
   /// Track the lists whose placement rows a revision upserted or removed.

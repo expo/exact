@@ -263,3 +263,21 @@ collection notes: Note key id origin:
         "{refused:?}"
     );
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "builds local Swift providers and opens an AppKit window"]
+fn form_controls() -> exact_apple_tool::Result<()> {
+    forms::probe(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/forms"),
+        &["ImportBar", "DeckPopup"],
+        &[
+            "modules/import-bar/macos/ImportBar.swift",
+            "modules/deck-popup/macos/DeckPopup.swift",
+            "Probe.swift",
+        ],
+    )
+}
+
+#[cfg(target_os = "macos")]
+mod forms;

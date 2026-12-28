@@ -1311,6 +1311,7 @@ fn app_intent_returns_the_count_it_presents_once() {
   state last = ""
   tool addNote writes additive "Add a note by title." = addNote
     returns count
+    fails when count == 2
   action addNote(title: string):
     count = count + 1
     last = title
@@ -1327,29 +1328,35 @@ fn app_intent_returns_the_count_it_presents_once() {
         Session::boot::<true>(&plan.encode(), 5, 390., 700., 17., Box::new(Measured)).unwrap();
     presented(&mut session);
     let mut ignored = 0.;
+    let mut failed = false;
     assert!(!unsafe {
         core_product::exact_session_tool(
             &mut session,
             tool.action.0,
             u32::MAX,
+            u32::MAX,
             ptr::null(),
             0,
             &mut ignored,
+            &mut failed,
         )
     });
     assert!(!session.error.is_empty());
-    for (n, title) in [(1, "First"), (2, "Été")] {
+    for (n, title) in [(1, "First"), (2, "Été"), (3, "Third")] {
         let mut answer = 0.;
         assert!(unsafe {
             core_product::exact_session_tool(
                 &mut session,
                 tool.action.0,
                 result,
+                tool.fails.unwrap().0,
                 title.as_ptr(),
                 title.len(),
                 &mut answer,
+                &mut failed,
             )
         });
+        assert_eq!(failed, n == 2);
         assert!(session.error.is_empty());
         session
             .engine()
