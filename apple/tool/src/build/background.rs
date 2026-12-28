@@ -76,13 +76,10 @@ pub(in crate::build) fn prepare(
         .filter(|name| !handler_names.contains(*name))
         .map(|name| (*name).to_owned())
         .collect();
-    // A wake runs the handler in a carrier of its own, which has the app's secret store and no
-    // HTTP transport.
-    reject_if!(exact_js_ibex::fetch_grants(bytes).is_ok_and(|grants| !grants.is_empty()) =>
-        "background_tasks cannot run an app.ts that imports `exact:http`, because a background wake sends no requests from app.ts. Remove the import, or remove background_tasks from app.json");
-    exact_js_ibex::IbexAppCarrier::verify_keeping(plan, bytes, &other_sources).map_err(|e| {
-        format!("background_tasks bundled `app.ibc` failed export verification: {e}")
-    })?;
+    exact_js_ibex::IbexAppCarrier::verify_sending_and_keeping(plan, bytes, &other_sources)
+        .map_err(|e| {
+            format!("background_tasks bundled `app.ibc` failed export verification: {e}")
+        })?;
     Ok(tasks)
 }
 
@@ -120,21 +117,25 @@ pub(super) fn format_task_entries(tasks: &[BackgroundTaskSpec]) -> String {
 /// app-owned `ExactBackgroundCoordinator`, registering every installed physical slot via
 /// `BGTaskScheduler.shared.register`, and wiring bundled JS handler dispatch.
 /// Emits nothing when `tasks` is empty (`P9`).
-pub(super) fn emit_hooks(out: &mut String, tasks: &[BackgroundTaskSpec], app_modules: bool) {
+pub(super) fn emit_hooks(
+    out: &mut String,
+    tasks: &[BackgroundTaskSpec],
+    app_modules: bool,
+    http: bool,
+) {
     return_if!(tasks.is_empty());
     let task_entries = format_task_entries(tasks);
-    let (params, invoke_args, body) = if app_modules {
-        (
-            "  _ handlerName: String,\n  _ context: ExactBackgroundWakeContext\n",
-            "name, context in exactInvokeBundledBackgroundHandler(name, context)",
-            "  return exactInvokeBackgroundHandlerWithModules(handlerName, context, plan: plan, ibc: ibc)\n",
-        )
+    let params = "  _ handlerName: String,\n  _ context: ExactBackgroundWakeContext\n";
+    let invoke_args = "name, context in exactInvokeBundledBackgroundHandler(name, context)";
+    let prepare = if http {
+        ", prepareHTTP: { WakeHTTP($0, context, handlerName) }"
     } else {
-        (
-            "  _ handlerName: String\n",
-            "name, _ in exactInvokeBundledBackgroundHandler(name)",
-            "  return exactRunBundledCarrier(handlerName, plan: plan, ibc: ibc, invoke: exact_ibex_carrier_call)\n",
-        )
+        ""
+    };
+    let body = if app_modules {
+        format!("  return exactInvokeBackgroundHandlerWithModules(handlerName, context, plan: plan, ibc: ibc{prepare})\n")
+    } else {
+        format!("  return exactRunBundledCarrier(handlerName, plan: plan, ibc: ibc, invoke: exact_ibex_carrier_call, stillAuthorized: {{ context.isAuthorized }}{prepare})\n")
     };
     let (mut table, mut start) = (String::new(), String::new());
     if !task_entries.is_empty() {

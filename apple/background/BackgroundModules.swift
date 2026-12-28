@@ -178,7 +178,8 @@ func exactInvokeBackgroundHandlerWithModules(
   _ handlerName: String,
   _ context: ExactBackgroundWakeContext,
   plan: Data,
-  ibc: Data
+  ibc: Data,
+  prepareHTTP: ((UnsafeMutableRawPointer) -> AnyObject?)? = nil
 ) -> ExactBackgroundHandlerOutcome {
   guard !Thread.isMainThread else {
     NSLog("Exact background handler %@ refused: must run off the main thread", handlerName)
@@ -213,7 +214,8 @@ func exactInvokeBackgroundHandlerWithModules(
           outPtr, outLen
         )
       },
-      stillAuthorized: { context.isAuthorized }
+      stillAuthorized: { context.isAuthorized },
+      prepareHTTP: prepareHTTP
     )
   }
 }

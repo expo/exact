@@ -104,9 +104,11 @@ fn declared_tasks_deduplicate_physical_slots_and_emit_pre_scene_hook() {
     assert!(out.contains("import ExactBackgroundAdapter"));
     assert!(out.contains("exactStartBackgroundHost("));
     assert!(out.contains(
-        "exactRunBundledCarrier(handlerName, plan: plan, ibc: ibc, invoke: exact_ibex_carrier_call)"
+        "exactRunBundledCarrier(handlerName, plan: plan, ibc: ibc, invoke: exact_ibex_carrier_call, stillAuthorized: { context.isAuthorized })"
     ));
-    assert!(out.contains("invokeHandler: { name, _ in exactInvokeBundledBackgroundHandler(name) }"));
+    assert!(out.contains(
+        "invokeHandler: { name, context in exactInvokeBundledBackgroundHandler(name, context) }"
+    ));
     assert!(!out.contains("exactInvokeBackgroundHandlerWithModules("));
     assert!(out.contains("extension AppDelegate {"));
     assert!(out.contains("didFinishLaunchingWithOptions"));
@@ -190,12 +192,6 @@ fn a_handler_is_verified_with_what_a_wake_supplies() {
         };
         let verify = |ibc: &[u8]| prepare("com.example.dash", &manifest, &plan, Some(ibc), false);
         let verified = verify(&bytes("refreshVehicle"));
-        if !keeps {
-            // A wake has no HTTP transport, so the module could not load.
-            let refused = verified.unwrap_err().to_string();
-            assert!(refused.contains("imports `exact:http`"), "{refused}");
-            continue;
-        }
         assert_eq!(verified.unwrap().len(), 1);
         let missing = verify(&bytes("renamed")).unwrap_err().to_string();
         assert!(missing.contains("refreshVehicle"), "{missing}");
@@ -214,15 +210,15 @@ fn a_task_of_kind_module_reaches_its_handler_without_a_slot() {
     let tasks = prepare("com.example.dash", &manifest, &plan, Some(&ibc), false).unwrap();
     let serves = "exactServeModuleTasks(self, [\"nights\": \"drainOutbox\", ]) { name, context in exactInvokeBundledBackgroundHandler(name, context) }";
     let mut out = String::new();
-    emit_hooks(&mut out, &tasks, true);
+    emit_hooks(&mut out, &tasks, true, false);
     assert!(out.contains(serves), "{out}");
     assert!(!out.contains("(id: \"nights\""), "{out}");
     let mut plain = String::new();
-    emit_hooks(&mut plain, &tasks[1..], true);
+    emit_hooks(&mut plain, &tasks[1..], true, false);
     assert!(!plain.contains("exactServeModuleTasks"), "{plain}");
     // Without a scheduled task the app starts no scheduler.
     let mut own = String::new();
-    emit_hooks(&mut own, &tasks[..1], true);
+    emit_hooks(&mut own, &tasks[..1], true, false);
     assert!(
         own.contains(serves) && !own.contains("exactStartBackgroundHost"),
         "{own}"
@@ -303,7 +299,8 @@ fn emitted_background_hook_typechecks_against_ios_simulator_sdk_embedded_and_sep
                         fs::write(
                             &bridge,
                             format!(
-                                "#include <stdbool.h>\n#include <stddef.h>\n#include <stdint.h>\n{IBEX_CARRIER_C_HEADER}{extra_c}"
+                                "#include <stdbool.h>\n#include <stddef.h>\n#include <stdint.h>\n{IBEX_CARRIER_C_HEADER}{extra_c}void exact_mac_calls_close(void *);\n{}{}",
+                                crate::build::APP_HTTP_HEADER, crate::build::http_links::WAKE_HTTP_HEADER
                             ),
                         )
                         .unwrap();
@@ -320,7 +317,10 @@ fn emitted_background_hook_typechecks_against_ios_simulator_sdk_embedded_and_sep
                             );
                         }
                         // Only an app with modules can have a task of kind `module`.
-                        emit_hooks(&mut swift, if app_modules { own } else { tasks }, app_modules);
+                        emit_hooks(&mut swift, if app_modules { own } else { tasks }, app_modules, true);
+                        swift.push_str(crate::build::APP_UPLOAD_STUB);
+                        swift.push_str(crate::build::APP_DOWNLOAD_STUB);
+                        swift.push_str(crate::build::http_reader_link(false));
                         let file = dir.join(format!("Links_{app_modules}.swift"));
                         fs::write(&file, &swift).unwrap();
                         let mut cmd = std::process::Command::new("xcrun");
@@ -345,6 +345,8 @@ fn emitted_background_hook_typechecks_against_ios_simulator_sdk_embedded_and_sep
                         }
                         cmd.arg("-import-objc-header")
                             .arg(&bridge)
+                            .arg(root().join("apple/native-views/HttpSender.swift"))
+                            .arg(root().join("apple/background/WakeHTTP.swift"))
                             .arg(root().join("apple/background/BackgroundHost.swift"));
                         if app_modules {
                             cmd.arg(root().join("modules/apple-runtime/ExactAppModules.swift"))
@@ -1005,6 +1007,21 @@ func runOffMain(_ name: String, _ ctx: ExactBackgroundWakeContext) async -> Exac
 
 @main struct Probe {
   static func main() async {
+    for expire in [false, true] {
+      let context = ExactBackgroundWakeContext()
+      let outcome = exactRunBundledCarrier(
+        "refresh", plan: Data([1]), ibc: Data([1]),
+        invoke: { handle, _, _, _, _, out, count in
+          let carrier = Unmanaged<FakeCarrier>.fromOpaque(handle).takeUnretainedValue()
+          out.pointee = UnsafePointer(carrier.replyStorage.baseAddress!)
+          count.pointee = 2
+          if expire { context.triggerExpire() }
+          return true
+        },
+        stillAuthorized: { context.isAuthorized })
+      check(outcome == (expire ? .retry : .done), "late background reply escaped expiration")
+    }
+
     // 1. Main thread invocation must fail closed without deadlocking or starting providers.
     let mainOut = await MainActor.run {
       exactInvokeBackgroundHandlerWithModules("ok", ExactBackgroundWakeContext(), plan: Data([1]), ibc: Data([1]))

@@ -143,13 +143,11 @@ struct CachedEntry {
     module: CachedModule,
 }
 
-/// What a call may do through its capabilities: the `(mutation, source)` calls allowed to
-/// send `exact:http` requests and change kept secrets, the flag both carriers read, and the
-/// engine's own view of the secrets, which it has when a store backs the module's
-/// `secret.keep` lines.
+/// Only a wake carrier lists a source without a mutation. Its HTTP gate is
+/// independent of the permanently closed secret write gate.
 #[derive(Clone)]
 pub(crate) struct CallGate {
-    pub(crate) sends: Arc<[(String, String)]>,
+    pub(crate) sends: Arc<[(Option<String>, String)]>,
     pub(crate) armed: Arc<std::sync::atomic::AtomicBool>,
     pub(crate) secrets: Option<Arc<dyn capsec_secrets::Watch>>,
 }
@@ -287,11 +285,10 @@ impl IbexEngine {
         let Some(gate) = &self.call_gate else {
             return GateOpen(None);
         };
-        let sent = target.is_some_and(|target| {
-            gate.sends
-                .binary_search_by(|(m, s)| (m.as_str(), s.as_str()).cmp(&(target, export)))
-                .is_ok()
-        });
+        let sent = gate
+            .sends
+            .binary_search_by(|(m, s)| (m.as_deref(), s.as_str()).cmp(&(target, export)))
+            .is_ok();
         gate.armed.store(sent, Ordering::Release);
         if let Some(secrets) = &gate.secrets {
             if !resumed {
