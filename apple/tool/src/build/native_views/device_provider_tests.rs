@@ -456,6 +456,31 @@ fn builds_the_search_for_nearby_services_for_both_apple_hosts() {
 }
 
 #[cfg(target_os = "macos")]
+#[test]
+#[ignore = "compiles the AirPlay guide's Swift provider"]
+fn airplay_picker_guide() {
+    let app = root().join("apple/tool/tests/airplay");
+    let guide = fs::read_to_string(root().join("modules/AUTHORING.md")).unwrap();
+    let (_, recipe) = guide
+        .split_once("### Put the AirPlay button beside a player")
+        .unwrap();
+    let (recipe, _) = recipe.split_once("\n### ").unwrap();
+    for file in [
+        "app.json",
+        "app.contract",
+        "modules/route-picker/module.contract",
+        "modules/route-picker/ios/RoutePicker.swift",
+    ] {
+        let source = fs::read_to_string(app.join(file)).unwrap();
+        assert!(
+            recipe.contains(&source),
+            "the AirPlay guide differs from {file}"
+        );
+    }
+    compile("ios", &packages_for(&app, "ios"));
+}
+
+#[cfg(target_os = "macos")]
 fn compile_example(app: &str) {
     let app = root().join("modules/packages").join(app);
     compile_app(&app);
