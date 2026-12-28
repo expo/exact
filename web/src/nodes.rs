@@ -678,6 +678,7 @@ pub(crate) fn runtime(plan: &crate::plan::Plan, dom: &mut String) -> Result<(), 
                     || crate::press_keys::auto_index(plan, site)
                     || super::props::literal(plan, site, PropId::Type).as_deref() == Some("select"))
         }
+        Some(PropId::SemanticTag) => crate::grouped::part(plan, site).optional_header.is_some(),
         Some(PropId::NavigationPresentation) => crate::routes::split::has_route_modal(plan),
         Some(id) if id.widget_aria().is_some() => !widget_literal(plan, b.expr),
         Some(id) if super::props::is_presence(plan, site, id) => {
@@ -690,7 +691,6 @@ pub(crate) fn runtime(plan: &crate::plan::Plan, dom: &mut String) -> Result<(), 
     let mut presence = crate::routes::split::bound(plan);
     let mut muted = false;
     for (site, node) in plan.view_nodes() {
-        presence = presence || crate::grouped::part(plan, site).optional_header;
         for b in crate::plan::bindings(plan, &node) {
             if b.kind == exact_plan::BindingKind::Prop {
                 muted |= b.id == PropId::Muted as u16;

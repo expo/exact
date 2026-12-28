@@ -439,10 +439,12 @@ pub(super) fn project<const MOTION: bool>(
             _ => Some(node),
         };
         let mut runs = Vec::new();
+        let mut line_inks = Vec::new();
         let mut caption = || {
             let mut shown = item.children.iter().filter(|&&id| !scene.display_none(id));
             if let Some(&child) = shown.next() {
                 let mut text = String::new();
+                let mut parts = inline::Parts::default();
                 runs = text::runs(
                     scene,
                     companion,
@@ -450,9 +452,10 @@ pub(super) fn project<const MOTION: bool>(
                     child,
                     &mut text,
                     target.visit,
-                    &mut inline::Parts::default(),
+                    &mut parts,
                     false,
                 );
+                line_inks = parts.line_inks;
                 if shown.next().is_none() && !runs.is_empty() {
                     return text;
                 }
@@ -499,7 +502,7 @@ pub(super) fn project<const MOTION: bool>(
                         inline::spoken(scene, &text, &parts.spaces)
                     };
                 }
-                if !parts.is_empty() {
+                if !parts.is_empty() || !parts.line_inks.is_empty() {
                     for part in &mut parts.spaces {
                         if part.space.height > 0. {
                             part.graphic = drawings.remove(&part.node);
@@ -653,6 +656,10 @@ pub(super) fn project<const MOTION: bool>(
                 return false;
             }
         };
+        if !line_inks.is_empty() {
+            let parts = &mut inner.get_or_insert_with(Default::default).parts;
+            parts.line_inks = line_inks;
+        }
         let spills = (MOTION || hovers || fades) && !clips;
         // A box that has lost its last child still holds that child's exit.
         if rect.is_empty() && !(group && (fades || spills && kind == Kind::Box)) {

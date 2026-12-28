@@ -72,6 +72,12 @@ extension ExactSDKHost {
 }
 
 extension ExactModuleContext {
+  @_spi(Picker) public func registerPickedFiles(
+    _ directory: URL, paths: [(path: String, suffix: String)], for call: CallContext
+  ) throws {
+    try sdk(call).registerPickedFiles(directory, paths: paths)
+  }
+
   private func picked(_ path: String, _ call: CallContext) throws -> (
     app: ExactAppFiles, name: String
   ) {

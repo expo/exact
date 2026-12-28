@@ -2,7 +2,7 @@
 
 # Standard packages
 
-Exact includes 24 standard packages, named `@exact/<name>`. Their
+Exact includes 25 standard packages, named `@exact/<name>`. Their
 declarations ship with the toolchain. Check which operations your hosts can run
 before adding a package to
 [`packages` in `app.json`](../contract/reference/APP-JSON.md#packages-and-modules).
@@ -58,6 +58,8 @@ a host that cannot link these providers.
   can use [`@exact/passkeys`](#exactpasskeys).
 - Standalone iOS and macOS apps without collections can use
   [`@exact/dictionary`](#exactdictionary).
+- Standalone Android apps without collections can use
+  [`@exact/app-icon`](#exactapp-icon).
 - Standalone macOS and Android apps without collections can call
   `scheduleLocal` and `cancelLocal`. Those Android apps can also call
   `subscribePush` and `unsubscribePush`, and read `pushEvents`.
@@ -95,6 +97,7 @@ Check each package's entry for browser requirements.
 
 | Package | Declared purpose | On the web |
 |---|---|---|
+| [`@exact/app-icon`](#exactapp-icon) | Let a person choose the app's icon on Android | Refused |
 | [`@exact/auth-session`](#exactauth-session) | Sign in through the system browser | `openAuthSession` |
 | [`@exact/background`](#exactbackground) | Recurring and one-shot background sync on iOS | Refused |
 | [`@exact/barcode-scanner`](#exactbarcode-scanner) | Show the camera and report barcodes and QR codes | `barcode-scanner`, `getSupportedFormats` |
@@ -115,6 +118,7 @@ Check each package's entry for browser requirements.
 | [`@exact/passkeys`](#exactpasskeys) | Create a passkey and sign in with it | `create`, `get`, `isSupported`, `getClientCapabilities`, `signalCurrentUserDetails` |
 | [`@exact/pencil`](#exactpencil) | Handle Apple Pencil double taps and squeezes on iPad | Refused |
 | [`@exact/photos`](#exactphotos) | Pick photos and videos | `pickMedia` |
+| [`@exact/sensors`](#exactsensors) | Follow the hinge angle and status | Refused |
 | [`@exact/shader`](#exactshader) | Draw a WGSL fragment shader in a canvas | The `shader` surface, with WebGPU |
 | [`@exact/sign-in`](#exactsign-in) | Sign in with Apple or Google | `signInWithApple` and `signInWithGoogle` with the provider's SDK, plus `getAppleCredentialState` |
 | [`@exact/translation`](#exacttranslation) | Check and prepare language pairs and translate offline | Refused |
@@ -127,7 +131,8 @@ view from `@exact/barcode-scanner`, the iOS `pencil-interaction` view from
 `@exact/pencil`, the web
 `shader` surface from `@exact/shader`, the macOS `Browser` view from `@exact/webview`, the
 `audioLevel` and `playbackLevel` streams from `@exact/media`, the `networkChanges`
-stream from `@exact/device`, the `clipboardKinds` stream from
+stream from `@exact/device`, the `hingeChanges` stream from
+`@exact/sensors`, the `clipboardKinds` stream from
 `@exact/clipboard`, the `nearbyServices` stream from
 `@exact/local-network` and, on Android and the web, the `pushEvents`
 stream from `@exact/notifications`.
@@ -315,6 +320,81 @@ to `none` to cancel it. A later answer is then dropped.
 
 The tables list all declared operations, including those a host refuses.
 Each row includes the grants of the part of the package it belongs to.
+
+### `@exact/app-icon`
+
+Let a person choose the app's icon on Android. Use a standalone app without
+collections. `exact check` refuses the package on every other host. An iOS
+build packages `alternate_icons`, but the app cannot change its icon there.
+
+List the icons in `app.json`. Each needs a PNG:
+
+```json
+{
+  "packages": ["@exact/app-icon"],
+  "icons": [{ "src": "assets/icon.png", "sizes": "1024x1024" }],
+  "alternate_icons": [
+    { "name": "paper", "icons": [{ "src": "assets/icon-paper.png", "sizes": "1024x1024" }] }
+  ]
+}
+```
+
+| Operation | Options | Result | Grants |
+|---|---|---|---|
+| `appIcon` | none | `AppIcon` | none |
+| `setAppIcon` | `icon?: string` | `AppIcon` | none |
+
+```contract
+use appIcon, setAppIcon, AppIcon from "@exact/app-icon"
+
+component Settings:
+  resource current = appIcon() as shape AppIcon
+  mutation changed as shape AppIcon
+  derive now = changed ?? current
+  action paper:
+    send changed = setAppIcon(icon="paper")
+  action original:
+    send changed = setAppIcon()
+  view:
+    column:
+      if now.available:
+        button "Paper" press=paper aria-pressed=(now.icon == some("paper"))
+        button "Original" press=original aria-pressed=(now.icon == none)
+```
+
+`AppIcon` is `{ available: bool, icon: string?, icons: [string] }`. `icon` is
+`none` for the app's own icon, and `icons` has the names from `app.json`.
+`available` is `false` for an app without `alternate_icons`.
+
+Call `setAppIcon` from a press. The app stays open, and the launcher shows the
+new icon after a few seconds. Recents keeps the app's own icon. The compiler
+refuses a literal name that `app.json` does not list. If the app computes the
+name, the call checks it at runtime.
+
+#### Keep the icons of a release
+
+If an update lacks the icon that a person chose, their phone has no icon for
+the app. `exact build android --release` and `--profile app-drop` therefore
+add the names to `android-app-icons.txt` beside `app.json`. A build for Play
+stops after it adds one, so build again. Commit the file.
+
+If you run `android/hybrid/build.sh` directly, it records names even with
+`--profile host-dev`. For local testing, use `exact build android` or pass
+`--all-features` to the script. These development builds leave the file alone.
+
+To drop an icon, remove it from `alternate_icons` and write `retired` after
+its name in the file:
+
+```text
+paper retired
+```
+
+A phone that had it shows the app's own icon after the update. Keep the line in
+every later release. Choose a new name that differs from every current and
+retired name even when you ignore case. `AppIcon` is reserved.
+
+The first update with `alternate_icons` can remove the app from the home screen
+and add it again, because its launcher entry gets another name.
 
 ### `@exact/auth-session`
 
@@ -2865,9 +2945,9 @@ A contextual palette can offer undo and redo. Leave `ignore` and
 
 ### `@exact/photos`
 
-Use `pickMedia` on the web or in a standalone iOS or Android app without
-collections. Add `"@exact/photos"` to `packages` in `app.json`. The app
-receives only the files a person selects. All three targets refuse
+Use `pickMedia` on the web or in a standalone iOS, macOS or Android app
+without collections. Add `"@exact/photos"` to `packages` in `app.json`. The app
+receives only the files a person selects. All four targets refuse
 `queryLibrary` even with the `photos.library` grant. The other native
 targets refuse both calls.
 
@@ -2876,7 +2956,7 @@ targets refuse both calls.
 | `pickMedia` | none | `PhotoAsset[]` | none |
 | `queryLibrary` | none | `PhotoAsset[]` | `photos.library` |
 
-`PhotoAsset` is `{ id: string, kind: string }`, where `kind` is `"image"`
+`PhotoAsset` is `{ id: string, kind: string, path: string? }`, where `kind` is `"image"`
 or `"video"`. `pickMedia` opens the system picker and needs no grant. Call
 it from an action that a person starts. Closing the picker without choosing
 a file fails the call with `Cancelled`.
@@ -2889,12 +2969,113 @@ items of up to 50 MiB each. `image(...)` displays files up to 16 MiB.
 If Android has no system photo picker, a gallery can return a single
 MediaStore item. Without either, the call fails with `Unavailable`.
 
+On iOS and macOS, photos come back in selection order even when the
+first photo finishes downloading last. Each `path` names a copy under
+`app:/tmp/picked/` until the session ends or the app releases the file.
+On Android and the web, `path` is `none`. The web adapter supplies an
+`objectUrl` for the file.
+
+**Scan a photographed page on macOS or iOS.** Run `exact module install scanner`.
+In `app.json`, list both `"local/scanner"` and `"@exact/photos"` in `packages`
+and add `"fs.read app:/tmp"` to `grants`. Add these lines under `module:` in
+`modules/scanner/module.contract`.
+
+```contract
+  requires fs.read
+  async recognizePage(path: string) -> string[]
+```
+
+Append this operation to `modules/scanner/apple/Provider.swift` so it can
+use the same private decoder as `recognizeText`.
+
+```swift
+extension ScannerModule {
+  func recognizePage(context call: CallContext, args: LocalScanner_RecognizePageArgs) async throws
+    -> [String]
+  {
+    let bytes = try await context.readFile(args.path, for: call)
+    return try await Scan.text.read(Array(bytes))
+  }
+}
+```
+
+This button opens the picker in the requesting window. A list refresh
+leaves it open. Closing the window cancels the call. Choose a photo first
+to scan it without exporting it or granting access to the library.
+
+```contract
+use pickMedia, PhotoAsset from "@exact/photos"
+use recognizePage from "local/scanner"
+
+component App:
+  mutation pages as shape PhotoAsset[]
+  mutation lines as shape string[]
+  action choose:
+    send pages = pickMedia()
+  action scan(path: string):
+    send lines = recognizePage(path=path)
+  view:
+    column:
+      button "Choose a page" press=choose
+      match pages:
+        some(items):
+          for page in items.slice(0, 1) key=page.id:
+            if page.kind == "image":
+              match page.path:
+                some(file):
+                  button "Scan" press=scan(file)
+                none:
+                  text "No local copy"
+        none:
+          text "Choose a photo"
+      match lines:
+        some(words):
+          text words.slice(0, 500).join(" ")
+        none:
+          text "No text yet"
+```
+
+For early cleanup, see [how to release a picked file](AUTHORING.md#read-a-picked-file-in-place).
+
 On iOS, if the images are in Files, use
 `input type="file" accept="image/*" multiple change=picked aria-label="Choose images"`.
 The document picker passes the selected files to
 `action picked(files: Picked[])`. To respond when a person cancels the
 picker, add `cancel=stop` to the input and declare `action stop` without
 parameters.
+
+### `@exact/sensors`
+
+Add `"@exact/sensors"` to `packages` in `app.json` for a standalone iOS or
+Android app without collections. On iOS, omit Canvas drawers in `data/` and
+build with Xcode 27.1 or later.
+
+Mount the component that reads `hingeChanges()` while the page is visible.
+It gets the current reading and then the latest change each frame. The last
+reader to leave stops observation. For a component that stays mounted, use
+`when` on the resource to stop reading while the page is hidden. While the
+app is in the background, the page keeps its last reading.
+
+```contract
+use hingeChanges, HingeState from "@exact/sensors"
+
+component Page:
+  resource hinge = hingeChanges() as shape HingeState
+  derive degrees = match hinge.angle { case some(a) => a, case none => 0 }
+  view:
+    text "Page" translate=`${degrees}px 0px`
+```
+
+`angle` is in degrees. On iOS 27.1 and later, `status` is the system's
+`closed`, `partiallyOpen`, `fullyOpen` or `unknown`. On Android 11 and later,
+the sensor reports only the angle. Zero means `closed`, 180 or more means
+`fullyOpen` and an angle between them means `partiallyOpen`. When the hinge
+is unavailable, including on older systems, `status` is `"none"` and
+`angle` is absent.
+
+Use `exactViewport()` and the viewport segments for layout. In a hostless
+test, `fold 100` followed by `fold 120` turns the page without changing the
+split. Before the first `fold`, the test has no hinge.
 
 ### `@exact/shader`
 
@@ -2919,8 +3100,8 @@ has drawn, and `error` says why it cannot.
 
 ### `@exact/sign-in`
 
-Web only. The sign-in operations return an identity token for the app's
-server.
+Sign in with Apple on iOS, macOS or the web. Sign in with Google on the
+web. Both operations return an identity token for your server.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
@@ -2929,10 +3110,32 @@ server.
 | `signInWithGoogle` | `nonce: string` | `SignInCredential` | `signin.google` |
 
 `SignInCredential` is `{ provider: string, identityToken: string,
-userId: string }`, where `provider` is `"apple"` or `"google"`. Pass a new
+userId: string, authorizationCode?: string, email?: string, fullName?: string }`, where `provider` is `"apple"` or `"google"`. Pass a new
 nonce of 16 to 256 bytes to each sign-in. The Apple operations need
 `apple.clientId` under `config["@exact/sign-in"]`, and the Google operation
 needs `google.serverClientId` in the same object.
+
+For native Apple sign-in, use a standalone app without collections. Set
+`apple.clientId` to the signed app’s bundle identifier.
+The build uses `--bundle-id` when supplied, then `host.ios.bundleId`
+on iOS, then `app.id`. Enable Sign in with Apple for that App ID
+and sign with a profile that allows it. The build adds
+`com.apple.developer.applesignin` with the value `["Default"]`.
+On macOS use a development or Mac App Store profile.
+
+Start sign-in from a press. AuthenticationServices receives the lowercase
+hex SHA-256 digest of the nonce. Send the token and single-use
+`authorizationCode` to your server. Verify the signature, issuer, audience,
+expiry and nonce there before trusting the subject. Clear the mutation
+after the exchange and keep only the verified account ID. For a token
+that must never enter Contract, perform the exchange in an app-owned
+module. Apple can supply `fullName` and `email` only on first consent.
+Save them then if your app needs them. `getAppleCredentialState` asks the system for
+the current state of the returned `userId`.
+
+A dismissed sheet reports `Cancelled`. Check the account on the device for
+`AccountUnavailable` and the signing profile for `MissingEntitlement`.
+When the system gives no specific reason, the call reports `SignInFailed`.
 
 On the web, load Sign in with Apple JS (`AppleID.auth`) or Google Identity
 Services (`google.accounts.id`) before calling the corresponding operation.

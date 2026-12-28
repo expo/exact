@@ -65,9 +65,8 @@ fn safe_area(value: &Value, column: Column) -> Option<Declaration> {
     ))
 }
 
-// A class choice can omit a list's own padding on one arm, and a section's labels
-// choose the margins above and below it. The product evaluates each arm through the parser instead of
-// the literal metric link.
+// A class can omit a list's padding on one arm, and a conditional label can choose
+// a section margin. The product parses each arm instead of using the literal metric link.
 pub(super) fn product_literal(
     plan: &Plan,
     b: &BindingsRow,
@@ -101,10 +100,10 @@ pub(super) fn product_literal(
         // A list writes these spaces as literals too, which the session's column decides.
         Some(
             "-exact-grouped-compact-list-top"
-            | "-exact-grouped-section-top"
+            | "-exact-grouped-section-top-header-first"
             | "-exact-grouped-section-top-first"
             | "-exact-grouped-section-top-header"
-            | "-exact-grouped-section-top-header-first"
+            | "-exact-grouped-section-top"
             | "-exact-grouped-compact-section-top"
             | "-exact-grouped-section-bottom"
             | "-exact-grouped-section-bottom-footer"
@@ -681,6 +680,7 @@ fn set(
         K::MaxTextSize => Some(|p| p.max_text_size as u16),
         K::TextAlign => Some(|p| p.text_align as u16 + 1),
         K::TextColor
+        | K::TextDecorationColor
         | K::FontSize
         | K::LineHeight
         | K::FontWeight
@@ -794,6 +794,11 @@ fn set(
             .map(Declaration::Set);
     }
     let typed = match id {
+        K::TextDecorationColor => match patch.text_decoration_color {
+            None => return Some(Declaration::Clear),
+            Some(ColorValue::Role(role)) => StyleValue::ColorPair(resolve_role_pair(plan, role)?),
+            Some(c) => StyleValue::ColorPair(literal_pair(platform_fallback(c)?)?),
+        },
         K::TextColor => match patch.text_color {
             ColorValue::Role(id) if allow_roles.keeps(plan, id) => StyleValue::ColorRole(id + 1),
             ColorValue::Role(id) => StyleValue::ColorPair(resolve_role_pair(plan, id)?),

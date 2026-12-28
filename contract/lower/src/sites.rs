@@ -258,6 +258,10 @@ pub struct Sites {
     pub date_suggestions: Option<Span>,
     /// First date picker with multiple selection.
     pub multiple_dates: Option<Span>,
+    /// First file input that takes a folder.
+    pub folder_input: Option<Span>,
+    /// First file input whose `accept` the app computes.
+    pub computed_accept: Option<Span>,
     /// First bar button with an axis preference.
     pub bar_axis: Option<Span>,
     /// First element that defers a system gesture.
@@ -272,6 +276,8 @@ pub struct Sites {
     pub input_labels: Option<Span>,
     /// First button with a spoken value.
     pub button_value: Option<Span>,
+    /// First colour input that edits opacity.
+    pub color_alpha: Option<Span>,
     /// First slider whose fill starts at a neutral value.
     pub neutral_value: Option<Span>,
     /// First select that shows a wheel.

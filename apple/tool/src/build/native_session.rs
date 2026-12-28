@@ -348,6 +348,7 @@ impl Host {
         hooks.gesture_cues = hooks.gestures;
         hooks.swipe_haptics = hooks.gestures;
         hooks.percent_knees = exact_core_plan::presentation::percent_knees(plan);
+        hooks.destructive_button = exact_core_link::plan_uses_destructive_button(plan);
         hooks.field_length = selection::field_length(plan);
         hooks.select_typing(plan, false);
         hooks.middle_ellipsis = selection::middle_ellipsis(plan);
@@ -376,6 +377,7 @@ impl Host {
                 ]))
                 .collect(),
             required_cfgs: [
+                (hooks.destructive_button, "exact_destructive_button"),
                 (hooks.apple_backdrop, "exact_apple_backdrop"),
                 (hooks.text_size_limit, "exact_text_size_limit"),
                 (

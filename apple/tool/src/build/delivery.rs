@@ -119,7 +119,19 @@ pub fn linked_bodies(
     plan: &exact_plan::Plan,
     images: bool,
 ) -> std::result::Result<Vec<Vec<u8>>, String> {
-    let usage = exact_core_link::admit_ios(plan, images)?.used;
+    let usage = if plan.tools.is_empty() {
+        exact_core_link::admit_ios(plan, images)?
+    } else {
+        // UIKit has already linked these actions as App Intent entry points.
+        exact_core_link::admit_ios_product(
+            plan,
+            images,
+            exact_core_link::IosArchive::Standalone,
+            true,
+            &mut Default::default(),
+        )?
+    }
+    .used;
     let mut bodies = std::collections::BTreeSet::new();
     each_expression(plan, &usage, exact_core_link::DYNAMIC.opcodes, |_, key| {
         bodies.insert(key);

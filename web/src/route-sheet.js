@@ -64,7 +64,7 @@ function routeSheetMount(node,{sheet:stops,attrs}){
         [...owner.querySelectorAll('[id]')].find(n=>matches(n)&&!n.closest('[data-route-pane],[data-route-top]'));
       if(control){control.click();return}
     }
-    turn(()=>{nav=routeMove('back',nav);});
+    /*page-fade{*/routeSlide(()=>/*}else{*//*}page-fade*/turn(()=>{nav=routeMove('back',nav);})/*page-fade{*/)/*}else{*//*}page-fade*/;
   };
   node.addEventListener('cancel',e=>{
     if(e.defaultPrevented)return;

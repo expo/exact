@@ -127,7 +127,13 @@ pub fn provider_reply(success: bool, body: &[u8]) -> Result<&[u8], CallFailure> 
     let (kind, code) = match body {
         b"busy" => (CallFailureKind::Unavailable, Some("busy")),
         b"invalidArgument" => (CallFailureKind::BadArguments, Some("invalidArgument")),
-        b"PermissionDenied" => (CallFailureKind::Unavailable, Some("PermissionDenied")),
+        b"PermissionDenied"
+        | b"Cancelled"
+        | b"MissingEntitlement"
+        | b"AccountUnavailable"
+        | b"NonceMismatch"
+        | b"InvalidCredential"
+        | b"SignInFailed" => (CallFailureKind::Unavailable, std::str::from_utf8(body).ok()),
         _ => (CallFailureKind::Unavailable, None),
     };
     Err(CallFailure::with_source_code(

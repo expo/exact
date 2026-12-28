@@ -774,6 +774,13 @@ component App:
             if updated:
               row role="listitem":
                 text "New"
+        for name in ["Islands", "Rivers"] key=name:
+          section:
+            header:
+              if (name == "Rivers") == updated:
+                text name
+            row:
+              text "Map"
 "##
                 ),
             );
@@ -833,6 +840,9 @@ component App:
   view:
     list listStyle="inset-grouped":
       section:
+        header:
+          if name != "":
+            text "Deck details"
         row testId="named":
           input bind=name aria-label="Deck name" testId="field"
         footer:

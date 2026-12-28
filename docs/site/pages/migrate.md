@@ -62,7 +62,7 @@ Remove the parameter's `prompt` and the tool's `apple.openOnFailure`, along with
 
 If you keep a [tool descriptor](../../@main/contract/reference/APP-JSON.md#system-integration), each entry in `intents.tools` needs a `title`. Explain inputs with parameter `title` and `description`. String parameters can name an `entity` and numbers can specify `"type": "integer"`. The only Apple settings are `apple.phrases` (each phrase includes `${applicationName}`) and `apple.authentication` (`required`, `local` or `always`).
 
-The prebuilt iOS host cannot run these tools through Siri or Shortcuts. Run `exact build ios --plan --json` in the app directory. Even with a valid descriptor, the plan reports `stampable: false` with `/intents` and `table.tools` in `native_reasons`. Removing `intents` alone leaves `table.tools`.
+For a local action with one string argument and a numeric result, [build a standalone iOS app](agents.md#declare-tools-in-your-app) to offer the action in Shortcuts. The prebuilt iOS host cannot run these tools through Siri or Shortcuts. Run `exact build ios --plan --json` in the app directory. Even with a valid descriptor, the plan reports `stampable: false` with `/intents` and `table.tools` in `native_reasons`. Removing `intents` alone leaves `table.tools`.
 
 To use that host, remove both `intents` and the Contract `tool` declarations. Keep the actions and call them from the app's controls. Ask for missing values and let the user correct an error and retry in the app.
 
@@ -107,7 +107,7 @@ Then check the app for each platform you ship. A check without a host can pass e
 cargo run --locked -p exact-cli --bin exact -- check ios ../my-app/app.contract
 ```
 
-Exact 3 has 24 `@exact/*` packages: `auth-session`, `background`, `barcode-scanner`, `clipboard`, `contacts`, `device`, `dictionary`, `in-app-browser`, `keyboard`, `local-auth`, `local-network`, `local-server`, `location`, `maps`, `media`, `notifications`, `oauth`, `passkeys`, `pencil`, `photos`, `shader`, `sign-in`, `translation` and `webview`.
+Exact 3 has 26 `@exact/*` packages: `app-icon`, `auth-session`, `background`, `barcode-scanner`, `clipboard`, `contacts`, `device`, `dictionary`, `in-app-browser`, `keyboard`, `local-auth`, `local-network`, `local-server`, `location`, `maps`, `media`, `notifications`, `oauth`, `passkeys`, `pencil`, `photos`, `sensors`, `shader`, `sign-in`, `translation` and `webview`.
 
 Check [which operations run on each host](../../@main/modules/PACKAGES.md#where-packages-run) before porting a package call. Adding a grant cannot enable a missing operation.
 

@@ -120,6 +120,12 @@ const CASES: &[Case] = &[
         fixed: &[("", "list listStyle=\"inset-grouped\"\n  section\n    header\n      if on\n        text \"h\"\n    row\n      text \"x\"")],
     },
     Case {
+        wrote: ("  state who: option<string> = none\n", "list listStyle=\"grouped\"\n  section\n    match who\n      case some(n)\n        header\n          text n\n      case none\n    row\n      text \"x\""),
+        id: "lower-grouped-list",
+        leads: "move `header` to the section's first line and put the `match` inside it",
+        fixed: &[("  state who: option<string> = none\n", "list listStyle=\"grouped\"\n  section\n    header\n      match who\n        case some(n)\n          text n\n        case none\n    row\n      text \"x\"")],
+    },
+    Case {
         wrote: ("", "list listStyle=\"inset-grouped\"\n  section\n    row\n      text \"x\"\n    if on\n      footer\n        text \"f\""),
         id: "lower-grouped-list",
         leads: "move `footer` to the section's last line and put the `if` inside it",

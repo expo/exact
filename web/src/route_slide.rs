@@ -1,6 +1,6 @@
 use crate::{diagnostic::unsupported, plan::Plan};
 use exact_kernel_style::PropId;
-use exact_plan::{EventKind, HandlersRow, NodesId, Opcode, Stdlib};
+use exact_plan::{bytecode::Instruction, EventKind, HandlersRow, NodesId, Opcode, Stdlib};
 
 pub(crate) fn admit(plan: &Plan, standalone: bool) -> Result<(), Box<exact_diag::Diagnostic>> {
     if !plan.facts.route_options.slide {
@@ -65,7 +65,8 @@ pub(crate) fn shared_refusal(plan: &Plan, site: NodesId) -> Option<[&'static str
 }
 
 // The browser captures before starting this turn. Keep commands, event
-// arguments and unrelated writes on the synchronous event path.
+// arguments and unrelated writes on the synchronous event path. A fade also
+// waits with writes to other state, because every later turn ends its wait.
 pub(crate) fn press(plan: &Plan, handler: &HandlersRow) -> bool {
     if !plan.facts.route_options.slide || handler.event != EventKind::Press {
         return false;
@@ -80,6 +81,12 @@ pub(crate) fn press(plan: &Plan, handler: &HandlersRow) -> bool {
     let code = exact_plan::bytecode::instructions(plan.code(action.body))
         .flatten()
         .collect::<Vec<_>>();
+    if plan.facts.route_options.page_fade {
+        let router = u64::from(router.0);
+        let moves = |i: &Instruction| i.op == Opcode::StoreSlot && i.args[0] == router;
+        let other = |i: &Instruction| i.op != Opcode::StoreSlot && super::moves::statement(i.op);
+        return code.iter().any(moves) && !code.iter().any(other);
+    }
     let [args @ .., call, store, end] = code.as_slice() else {
         return false;
     };
@@ -95,11 +102,22 @@ pub(crate) fn press(plan: &Plan, handler: &HandlersRow) -> bool {
         && super::moves::stores_live(plan, &code, u64::from(router.0), true).is_some()
 }
 
+/// Whether the press of a link waits for the capture. The browser follows a link as soon as its
+/// event ends, so the event has to refuse that before the action runs.
+pub(crate) fn link_waits(plan: &Plan, h: &HandlersRow) -> bool {
+    plan.facts.route_options.page_fade && press(plan, h)
+}
+
 pub(crate) fn handler(plan: &Plan, h: &HandlersRow, mode: &str, body: &str, link: bool) -> String {
     let turn = format!("turn(({mode})=>{{{body}}})");
-    if !link && press(plan, h) {
-        format!("routeSlide(()=>{turn})")
+    let waits = if link {
+        link_waits(plan, h)
     } else {
-        turn
+        press(plan, h)
+    };
+    if !waits {
+        return turn;
     }
+    let plain = link.then(|| format!("if({})e.preventDefault();", super::plain_link(plan)));
+    plain.unwrap_or_default() + &format!("routeSlide(()=>{turn})")
 }

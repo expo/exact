@@ -39,8 +39,8 @@ pub(crate) struct Part {
     pub role: Option<&'static str>,
     pub wrapper: Option<&'static str>,
     pub label: Option<(&'static str, usize)>,
+    pub optional_header: Option<usize>,
     computed: bool,
-    pub optional_header: bool,
     auto_top: bool,
 }
 
@@ -58,50 +58,47 @@ fn classify(plan: &Plan) -> BTreeMap<usize, Part> {
         .filter(|b| is_prop(b, PropId::Id))
         .all(|b| crate::plan::literal_string(plan, b.expr).is_some_and(|s| !s.starts_with(HEADER)));
     let parent = |n: &NodesRow| crate::mode::parent(plan, n).map(|p| p.0 as usize);
-    let mut headings = BTreeMap::new();
-    for (site, node) in plan.nodes.iter().enumerate() {
-        if direct(plan, site, PropId::SemanticTag) == Some("header") {
-            if let Some(section) = parent(&node) {
-                headings.insert(section, site);
-            }
-        }
-    }
+    let mut cards = BTreeMap::new();
     for (i, section) in plan.nodes.iter().enumerate() {
         let Some(list) = parent(&section).filter(|&p| props::has_prop(plan, p, PropId::ListStyle))
         else {
             continue;
         };
-        let heading = headings.get(&i).copied();
-        let optional = heading.is_some_and(|site| plan.node(NodesId(site as u32)).parent.is_none());
-        if optional {
-            parts.entry(i).or_default().auto_top =
-                crate::mode::style(plan, &section, StyleId::MarginTop)
-                    .is_some_and(|b| crate::plan::scalar_literal(plan, b.expr).is_none());
+        if props::has_prop(plan, list, PropId::Virtualized)
+            && crate::mode::style(plan, &section, StyleId::MarginTop)
+                .is_some_and(|b| crate::plan::scalar_literal(plan, b.expr).is_none())
+        {
+            parts.entry(i).or_default().auto_top = true;
         }
         match direct(plan, list, PropId::AccessibilityRole) {
             Some("list") => parts.entry(list).or_default().role = Some("group"),
             None => parts.entry(list).or_default().computed = true,
             _ => continue,
         }
-        let label = heading.filter(|_| references).map(|site| {
-            if optional {
-                parts.entry(i).or_default().optional_header = true;
-            }
-            if !props::has_prop(plan, site, PropId::Id) {
-                parts.entry(site).or_default().label = Some(("id", site));
-            }
-            ("aria-labelledby", site)
-        });
         for &site in plan.children(Some(NodesId(i as u32)), section.arm).0 {
             if direct(plan, site, PropId::SemanticTag).is_none() {
-                let card = parts.entry(site).or_default();
-                card.role = Some("list");
-                card.label = label;
+                parts.entry(site).or_default().role = Some("list");
+                cards.insert(i, site);
             }
         }
     }
     for (i, node) in plan.nodes.iter().enumerate() {
-        if parent(&node).and_then(|p| parts.get(&p)?.role) != Some("list") {
+        let Some(p) = parent(&node) else { continue };
+        // A header in a region names the card only while that arm is present.
+        if let Some(&card) = cards
+            .get(&p)
+            .filter(|_| references && direct(plan, i, PropId::SemanticTag) == Some("header"))
+        {
+            if node.parent.is_none() {
+                parts.entry(p).or_default().optional_header = Some(i);
+            } else {
+                parts.entry(card).or_default().label = Some(("aria-labelledby", i));
+            }
+            if !props::has_prop(plan, i, PropId::Id) {
+                parts.entry(i).or_default().label = Some(("id", i));
+            }
+        }
+        if parts.get(&p).and_then(|part| part.role) != Some("list") {
             continue;
         }
         let row = parts.entry(i).or_default();
@@ -149,9 +146,12 @@ pub(crate) fn copied(plan: &Plan, site: usize) -> bool {
 pub(crate) fn needs_rows(plan: &Plan, site: usize) -> bool {
     let ancestors = crate::mode::ancestry(plan, Some(NodesId(site as u32)));
     !parts(plan).is_empty()
-        && ancestors.map(|id| id.0 as usize).any(|site| {
+        && ancestors.enumerate().any(|(depth, id)| {
+            let site = id.0 as usize;
             let p = part(plan, site);
-            p.computed || p.role == Some("list") && may_be_empty(plan, site)
+            p.computed
+                || depth == 1 && p.optional_header.is_some()
+                || p.role == Some("list") && may_be_empty(plan, site)
         })
 }
 
@@ -198,6 +198,15 @@ impl Part {
         let parent = |n: SsrNode| runner.view_node(n.parent.unwrap()).unwrap();
         let listed = |n: SsrNode| n.props.str(PropId::AccessibilityRole) == Some("list");
         let card_list = |card| listed(parent(parent(card)));
+        if self.role == Some("list") && self.label.is_none() {
+            let section = plan.node(NodesId(site as u32)).parent.unwrap();
+            if let Some(id) = part(plan, section.0 as usize).optional_header {
+                let first = parent(node).child_nodes().next().unwrap();
+                if first.props.str(PropId::SemanticTag) == Some("header") {
+                    self.label = Some(("aria-labelledby", id));
+                }
+            }
+        }
         if self.computed && listed(node)
             || self.role == Some("list") && (!card_list(node) || node.child_nodes().all(excluded))
         {
@@ -215,20 +224,13 @@ impl Part {
             attrs.push_str(" data-auto-top");
         }
         if let Some((attr, id)) = self.label {
-            let header = if id == site {
-                node
-            } else {
-                let Some(header) = parent(node)
-                    .child_nodes()
-                    .next()
-                    .filter(|h| h.props.str(PropId::SemanticTag) == Some("header"))
-                else {
-                    return self;
-                };
-                header
-            };
             let mut name = header_id(plan, id);
             if idref::repeated_site(plan, id) {
+                let header = if id == site {
+                    node
+                } else {
+                    parent(node).child_nodes().next().unwrap()
+                };
                 write!(name, "@{:?}", header.id).unwrap();
             }
             write!(attrs, r#" {attr}="{}""#, escape(&name)).unwrap();
@@ -244,9 +246,6 @@ impl Part {
             attrs.push("'data-auto-top':''".into());
         }
         if let Some((attr, id)) = self.label {
-            if attr == "aria-labelledby" && plan.node(NodesId(id as u32)).parent.is_none() {
-                return;
-            }
             let value = idref::instance_id(plan, site, id, &header_id(plan, id));
             attrs.push(format!("'{attr}':{value}"));
         }
@@ -288,14 +287,10 @@ impl Part {
             }}");
             let body = body.lines().map(str::trim).collect::<String>();
             format!("({body})({row})")
-        } else if self.optional_header {
-            // A cached card needs an explicit removal when its sibling leaves.
-            format!(
-                "(s=>{{const h=s.children.find(c=>c.tag==='header');\
-                s.children=s.children.map(c=>c.tag==='div'?\
-                {{...c,attrs:{{...c.attrs,'aria-labelledby':h?.attrs.id??null}}}}:c);\
-                return s}})({row})"
-            )
+        } else if self.optional_header.is_some() {
+            let label = "s=>{const a=s.children,i=a[0].tag==='header'?1:0,c=a[i];\
+                a[i]={...c,attrs:{...c.attrs,'aria-labelledby':i?a[0].attrs.id:null}};return s}";
+            format!("({label})({row})")
         } else if self.role == Some("list") && may_be_empty(plan, site) {
             let excluded = format!("({})(i.attrs)", live_exclusion(plan));
             let test = through_ranges(plan, "i.children.every(visit)", &excluded);
@@ -752,7 +747,8 @@ fn stylesheet(plan: &Plan, leaves_copies: bool) -> String {
             .is_some_and(|w| w.section_spacing.is_some())
     });
     let gaps = included(plan).any(|(i, _)| {
-        crate::list_window::pitch(plan, NodesId(i as u32)).is_some_and(|w| w.section_gap.is_some())
+        crate::list_window::pitch(plan, NodesId(i as u32))
+            .is_some_and(|w| w.section_gap.is_some_and(|gap| gap.following.is_none()))
     });
     let cards_under = |list: &str| {
         if windowed {
@@ -772,7 +768,7 @@ fn stylesheet(plan: &Plan, leaves_copies: bool) -> String {
     );
     if windowed {
         css.push_str("[data-section-pos]:not([data-section-pos='1'])>section{margin-top:var(--exact-section-top)!important}");
-        if parts(plan).values().any(|part| part.auto_top) {
+        if parts(plan).values().any(|p| p.auto_top) {
             css.push_str(
                 "[data-section-pos]>section[data-auto-top]:has(>header){--exact-section-top:0px}",
             );
@@ -780,7 +776,7 @@ fn stylesheet(plan: &Plan, leaves_copies: bool) -> String {
         // An empty box collapses the top margin of the next section with a bottom margin that
         // this one chooses. A hidden section has no such box.
         if gaps {
-            css.push_str("[data-section-pos]:not([data-section-end])>section::after{content:\"\";display:block;margin-bottom:var(--exact-section-gap)}");
+            css.push_str("[data-section-pos]:not([data-section-end])>section:not([data-auto-top])::after{content:\"\";display:block;margin-bottom:var(--exact-section-gap)}");
         }
     }
     let wrapped = included(plan).any(|(i, _)| part(plan, i).wrapper.is_some());
@@ -1222,4 +1218,32 @@ fn runs(
         }
     }
     Ok(state)
+}
+
+#[test]
+fn a_static_card_keeps_live_attributes_under_an_optional_heading() {
+    let app = contract::compile(
+        r#"component App:
+  state shown = true
+  view:
+    list listStyle="grouped":
+      section:
+        header:
+          if shown:
+            text "Title"
+        row:
+          text "Unchanged"
+"#,
+    )
+    .unwrap();
+    let mut plan = Plan::new(&app);
+    plan.facts.tx_split = true;
+    plan.facts.keeps_static.set(true);
+    let card = parts(&plan)
+        .iter()
+        .find(|(_, part)| part.role == Some("list"))
+        .unwrap()
+        .0;
+    assert!(crate::tx_opt::is_unconditional_static_keep(&plan, *card));
+    assert!(needs_rows(&plan, *card));
 }

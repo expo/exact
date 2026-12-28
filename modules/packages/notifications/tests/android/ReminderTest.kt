@@ -89,8 +89,9 @@ private fun Result<*>.denied() = exceptionOrNull() is ExactPermissionDenied
 private fun Notification.opens(path: String?) {
     val open = tap.intent
     check(open.data?.text == path?.let { "https://localhost$it" }) { "opens ${open.data}" }
-    check(open.action == if (path == null) "main:dev.exact.ring" else Intent.ACTION_VIEW)
-    check(open.flags == Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP) { "a tap opens a second page" }
+    check(open.action == if (path == null) Intent.ACTION_MAIN else Intent.ACTION_VIEW)
+    check(open.activity == "exact.android.ExactActivity") { "a tap needs a launcher entry" }
+    check(open.flags == Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP) { "a tap opens a second page" }
     check(tap.flags and PendingIntent.FLAG_IMMUTABLE != 0 && leavesOnTap)
 }
 

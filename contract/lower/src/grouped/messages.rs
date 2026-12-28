@@ -5,8 +5,7 @@ use contract_syntax::{Attr, Expr, Node, Span};
 use std::collections::HashSet;
 
 /// LLP 1116.014 D1: the edit that puts a `header` or `footer` where UIKit
-/// draws one. Its words may change (`text (on ? "A" : "B")`), and either
-/// may hold a text only while a condition does ([`conditional_label`]).
+/// draws one. Its text can come and go ([`conditional_label`]).
 pub(super) fn stray_message(stray: &Stray) -> String {
     let (tag, place) = (
         &stray.tag,
@@ -23,8 +22,11 @@ pub(super) fn stray_message(stray: &Stray) -> String {
         Some("for") => format!(
             "move `{tag}` to the section's {place} line, outside `for`: a section has one `{tag}`"
         ),
+        Some(flow @ ("if" | "match")) => format!(
+            "move `{tag}` to the section's {place} line and put the `{flow}` inside it, around its `text`: without a text the section has no {tag} and no space for one, and its rows stay as they are"
+        ),
         Some(flow) => format!(
-            "move `{tag}` to the section's {place} line and put the `{flow}` inside it, around its `text`. Without a text the section has no {tag} and its rows stay as they are"
+            "move `{tag}` to the section's {place} line, outside `{flow}`: a {tag} that changes is `text (cond ? \"A\" : \"B\")` in it"
         ),
     }
 }
@@ -82,7 +84,7 @@ pub(super) fn label(tag: &str, children: &[Node], span: Span) -> (String, Span) 
 }
 
 fn shape(tag: &str, children: &[Node]) -> String {
-    if tag == "header" && !matches!(children, [Node::When { .. }]) {
+    if tag == "header" && !matches!(children, [Node::When { .. } | Node::Match { .. }]) {
         return "Put one `text`, one `strong` for a prominent heading, or a `column` of text labels in the section header. A label in the column can be a `row` of one `text` and its images.".into();
     }
     match children {
@@ -91,7 +93,7 @@ fn shape(tag: &str, children: &[Node]) -> String {
                 "write this `{tag}`'s {n} texts as one `text` whose words the same conditions choose, in order: `text (first ? \"A\" : second ? \"B\" : \"C\")` for `if first` / `else if second` / `else`. UIKit draws a section's `{tag}` as one string"
             ),
             None if arm_tag(tag, chain) == "strong" => "put a `strong` in every case of this `header`, or write one `strong (cond ? \"A\" : \"B\")`: a heading is prominent in every case or in none".into(),
-            None if partial(children) => format!("a `{tag}` that comes and goes holds one `text` in each case that shows it. With more than one such case, their components have no `state`, `resource` or `mutation`"),
+            None if partial(children) => format!("a `{tag}` that comes and goes holds one `text` in each case that shows it; with more than one such case, their components have no `state`, `resource` or `mutation`"),
             None => format!("a section's `{tag}` holds one `text`, the words UIKit draws there"),
         },
         _ => format!(
