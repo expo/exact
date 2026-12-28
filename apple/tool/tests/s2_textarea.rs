@@ -121,6 +121,20 @@ fn seeded_sources(
         "selection followed focus into a newer scene",
     );
     seed(
+        "late-range",
+        "FieldRangeUIKit.swift",
+        "!unsettled.contains(id)",
+        "$active || !unsettled.contains(id)",
+        "selection for the text before the last key",
+    );
+    seed(
+        "lost-caret",
+        "Field.swift",
+        "guard isFirstResponder, let range else { return }",
+        "guard !$active, isFirstResponder, let range else { return }",
+        "caret after the app wrote かa🌊z",
+    );
+    seed(
         "skip-acknowledgement",
         "FieldCommands.swift",
         "if var ack {",
@@ -260,8 +274,8 @@ fn seeded_sources(
     seed(
         "silent-assignment",
         "Field.swift",
-        "if let observer, before != input.textInputSelection",
-        "if !$active, let observer, before != input.textInputSelection",
+        "if let observer = selectionObserver(input), before != input.textInputSelection",
+        "if !$active, let observer = selectionObserver(input), before != input.textInputSelection",
         "plain must report the replacement caret once with edits=false",
     );
     seed(

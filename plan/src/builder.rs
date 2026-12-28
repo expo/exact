@@ -1084,6 +1084,14 @@ impl PlanBuilder {
         self.plan.slots[id.0 as usize].late = true;
     }
 
+    /// Keep a root slot in the window restoration record.
+    #[cfg(exact_restoration_state)]
+    pub fn restore_slot(&mut self, slot: SlotsId) {
+        self.plan
+            .restoration_state
+            .push(RestorationStateRow { slot });
+    }
+
     /// Mark a root slot persisted (LLP 1116 D5), or not.
     pub fn set_slot_persist(&mut self, id: SlotsId, persist: bool) {
         self.plan.slots[id.0 as usize].persist = persist;

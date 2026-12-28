@@ -87,6 +87,38 @@ fn seeded_only_a_library_can_name_the_api_it_targets() {
 }
 
 #[test]
+fn seeded_an_aar_lint_suppression_does_not_lower_its_minimum() {
+    let check = |source: &str, sdk: &str| {
+        let xml = format!(
+            r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools" package="example.widgets"><uses-sdk tools:ignore="GradleOverrides" {sdk}/></manifest>"#
+        );
+        let mut errors = Vec::new();
+        manifest(
+            (source.into(), xml.into(), None),
+            29,
+            &mut Requests::new(),
+            &mut errors,
+            &mut Default::default(),
+        );
+        errors
+    };
+    let aar = "widgets.aar!/AndroidManifest.xml";
+    let min = r#"android:minSdkVersion="21""#;
+    let accepted = check(aar, min);
+    assert!(accepted.is_empty(), "{accepted:?}");
+    let errors = check(aar, r#"android:minSdkVersion="31""#);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].contains("requires API 31 but the app selects API 29"));
+    for errors in [
+        check("AndroidManifest.xml", min),
+        check(aar, r#"tools:node="remove""#),
+    ] {
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].contains("unsupported uses-sdk"));
+    }
+}
+
+#[test]
 fn seeded_an_override_does_not_lift_the_minimum_of_the_library_it_names() {
     let library = |package: &str, sdk: &str| {
         let xml = format!(

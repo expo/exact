@@ -77,7 +77,8 @@ fn non_ibc_boot_and_stub_isolation_contracts_hold() {
         !real.contains("UnsatisfiedLinkError"),
         "ExactIbexBoot must fail closed instead of falling back on UnsatisfiedLinkError (P13)"
     );
-    assert!(build_sh.contains("ExactIbexBootStub.kt"));
+    let sources = std::fs::read_to_string(root.join("host-sources.sh")).unwrap();
+    assert!(sources.contains("ExactIbexBootStub.kt"));
     assert!(build_sh.contains("ibex/ExactIbexBoot.kt"));
     assert!(build_sh.contains("Java_exact_android_IbexNative_*"));
     assert!(build_sh.contains("ibex-carrier"));

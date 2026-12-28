@@ -889,7 +889,8 @@ pub(crate) fn try_answer_cold_grid(
         // The general solver sizes rows above a maximum height again for content that reads them.
         let overflows = content > i64::from(inner_y.raw());
         let reads_rows = info.hints.intrinsic_depends_on_block != 0
-            && (overflows && (solvers.admits_tiles || geom.basis[1].is_none())
+            && (geom.has_maximum_height()
+                || overflows && (solvers.admits_tiles || geom.basis[1].is_none())
                 || solvers.admits_tiles && items.iter().any(wider));
         if reads_rows || geom.shrinks_rows(inner_y, content, false) {
             return None;

@@ -3,7 +3,11 @@ package exact.modules.exact_photos
 import android.content.ContentResolver
 import android.net.Uri
 import android.provider.OpenableColumns
+import exact.android.ExactCallFailure
 import java.io.File
+import java.io.FileNotFoundException
+
+internal fun missingPhoto() = ExactCallFailure("NotFound", "The library has no such photo for this app.")
 
 data class ExactPhotoPickPolicy(
     val maxCount: Int = 16,
@@ -19,13 +23,16 @@ internal class PhotoSelection(private val resolver: ContentResolver, private val
 
     fun inspect(uri: Uri): Info {
         validateMediaUri(uri)
-        val mime = requireNotNull(resolver.getType(uri)) { "Missing media type" }.trim().lowercase()
+        val mime = resolver.getType(uri)?.trim()?.lowercase() ?: throw missingPhoto()
         val kind = validateMime(mime)
-        val declared = querySize(uri)
-        require(declared <= policy.maxBytesPerItem) {
-            "attachment size $declared exceeds ${policy.maxBytesPerItem}"
-        }
+        checkSize(querySize(uri))
         return Info(mime, kind)
+    }
+
+    private fun checkSize(bytes: Long) {
+        if (bytes > policy.maxBytesPerItem) {
+            throw ExactCallFailure("TooLarge", "The file exceeds ${policy.maxBytesPerItem} bytes.")
+        }
     }
 
     private fun validateMediaUri(uri: Uri) {
@@ -71,14 +78,17 @@ internal class PhotoSelection(private val resolver: ContentResolver, private val
         return when {
             policy.allowImages && mime in images -> "image"
             policy.allowVideos && mime in videos -> "video"
-            else -> throw IllegalArgumentException("unsupported MIME type: $mime")
+            else -> throw ExactCallFailure("Unsupported", "The app cannot open this media type.")
         }
     }
 
     /** Copies in fixed chunks and stops as soon as the item passes its byte cap or the session ends. */
     fun copyBounded(uri: Uri, dest: File, current: () -> Boolean): Long {
-        val input = resolver.openInputStream(uri)
-            ?: throw IllegalStateException("unable to open media stream")
+        val input = try {
+            resolver.openInputStream(uri) ?: throw missingPhoto()
+        } catch (_: FileNotFoundException) {
+            throw missingPhoto()
+        }
         var total = 0L
         input.use { source ->
             dest.outputStream().use { sink ->
@@ -88,14 +98,12 @@ internal class PhotoSelection(private val resolver: ContentResolver, private val
                     val n = source.read(buffer)
                     if (n < 0) break
                     total += n
-                    require(total <= policy.maxBytesPerItem) {
-                        "attachment exceeds ${policy.maxBytesPerItem} bytes"
-                    }
+                    checkSize(total)
                     sink.write(buffer, 0, n)
                 }
             }
         }
-        require(total >= 1) { "attachment is empty" }
+        if (total == 0L) throw ExactCallFailure("Unsupported", "The file is empty.")
         return total
     }
 

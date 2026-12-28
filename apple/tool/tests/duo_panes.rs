@@ -29,6 +29,7 @@ fn panes_bar_and_margins_follow_the_fold() -> Result<()> {
         "testPanes",
         "testLooks",
         "testStripOverPlayer",
+        "testOverlayEdges",
         "testFit",
         "testStrip",
         "testMargins",

@@ -257,6 +257,42 @@ fn a_scroll_moves_the_layer_and_draws_only_what_comes_near() {
     assert_eq!(window.rest(-150), 0);
 }
 
+/// A phone's scale is seldom a whole number, and its screen is seldom a whole number of points.
+#[test]
+fn a_scroller_with_edges_between_two_pixels_is_a_layer() {
+    let scale = 2.4375;
+    let screen = (0., 0., 256. / scale, 640. / scale + 0.1);
+    let behind = Drawing {
+        rectangle: (0., 0., screen.2 + 0.1, screen.3 + 40.),
+        ..boxed(filled())
+    };
+    let row = |at| Drawing {
+        rectangle: (8., at as f32 * 50., 60., 40.),
+        within: Some(5),
+        ..boxed(filled())
+    };
+    let drawings: Vec<_> = std::iter::once(behind).chain((0..40).map(row)).collect();
+    let page = lower(
+        &drawings,
+        &[clipper(5, screen, 2000.)],
+        &Pictures::default(),
+        &Vectors::default(),
+        Scheme::Light,
+        scale,
+    );
+    let mut window = Window::new(&page.unwrap());
+    window.rest(0);
+    window.rest(-10);
+    let [still, moves] = &window.layers[..] else {
+        panic!("{:?}", window.layers)
+    };
+    assert_eq!((still.key.node, moves.key.node), (0, 5));
+    assert_eq!((moves.offset, moves.clip), ([0, -10], [0, 0, 256, 640]));
+    // What does not scroll has no tile that is off the screen.
+    let off = |tile: &&Tile| tile.edges[0] >= 256 || tile.edges[1] >= 640;
+    assert_eq!(still.tiles.iter().find(off), None);
+}
+
 #[test]
 fn a_host_that_waits_for_the_gpu_shows_a_page_after_two_plans() {
     let mut window = Window::new(&rows(200, &[]));

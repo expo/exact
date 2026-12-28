@@ -1063,11 +1063,31 @@ fn photo_provider() {
         ),
         (
             "retry",
-            "ArrayBlockingQueue(1)",
+            "ArrayBlockingQueue(64)",
             "java.util.concurrent.SynchronousQueue()",
             "retry succeeds",
         ),
-        ("limit", "total <= policy.maxBytesPerItem", "true", "limit"),
+        (
+            "partial",
+            "READ_MEDIA_VISUAL_USER_SELECTED) -> \"limited\"",
+            "READ_MEDIA_VISUAL_USER_SELECTED) -> \"granted\"",
+            "limited",
+        ),
+        ("row limit", "size < limit && ", "", "row limit"),
+        ("bounds", "DATE_TAKEN} < ?", "DATE_TAKEN} <= ?", "bounds"),
+        ("limit", "checkSize(total)", "", "limit"),
+        (
+            "session end",
+            "throw if (current()) it else cancelled()",
+            "throw it",
+            "session end",
+        ),
+        (
+            "late call",
+            "if (current()) busy else cancelled()",
+            "busy",
+            "call after the session",
+        ),
         (
             "fallback",
             "picker.resolveActivity(context.packageManager) != null",
@@ -1076,7 +1096,12 @@ fn photo_provider() {
         ),
     ] {
         let mut sources = entries(&package.join("tests/android"));
-        for file in ["Picker.kt", "PhotoSelection.kt"] {
+        for file in [
+            "Library.kt",
+            "PhotoFiles.kt",
+            "Picker.kt",
+            "PhotoSelection.kt",
+        ] {
             let path = out.join(file);
             let src = std::fs::read_to_string(package.join("android").join(file)).unwrap();
             std::fs::write(&path, src.replace(from, to)).unwrap();

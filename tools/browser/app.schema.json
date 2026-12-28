@@ -714,7 +714,7 @@
       "type": "array",
       "uniqueItems": true,
       "items": { "type": "string", "minLength": 1 },
-      "description": "Surfaces of `worlds` whose game receives every finger, up to sixteen, each in a slot it keeps until it lifts. Android. A web page opts in with `multiTouch: true` in its page.mjs.",
+      "description": "Surfaces of `worlds` whose game receives every finger, up to sixteen, each in a slot it keeps until it lifts. Android and iOS. A web page opts in with `multiTouch: true` in its page.mjs.",
       "x-ios-impact": "native-binary"
     },
     "$schema": {
