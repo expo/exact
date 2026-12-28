@@ -168,6 +168,7 @@ fn compile_swift(files: &[&Path], out_bin: &Path) {
     let mut args = vec![
         "swiftc".to_owned(),
         "-parse-as-library".to_owned(),
+        "-enable-actor-data-race-checks".to_owned(),
         "-sdk".to_owned(),
         sdk,
         "-target".to_owned(),
@@ -180,6 +181,8 @@ fn compile_swift(files: &[&Path], out_bin: &Path) {
         "swift/ShareRequest.swift",
         "clipboard/MountedPicture.swift",
         "swift/Share.swift",
+        "share-outcome/ShareAnswer.swift",
+        "share-outcome/ActivityResult.swift",
         "excerpt/Excerpt.swift",
         "excerpt/Sheet.swift",
         "share-preview/Preview.swift",
@@ -214,7 +217,7 @@ struct ExactScenePaint {
 }
 enum SceneKind: UInt32 { case box = 1, text = 2, button = 3, field = 4 }
 enum SceneFlag { static let disabled: UInt32 = 1 << 0 }
-enum SceneNativeEvent: UInt32 { case activate = 1, close = 2, requestclose = 3 }
+enum SceneNativeEvent: UInt32 { case activate = 1, close = 2, requestclose = 3, shareend }
 struct ExactSceneHeader { var session: UInt64 = 1; var revision: UInt64 = 1; var generation: UInt64 = 1 }
 struct ExactSceneTarget { var revision: UInt64 = 1; var node: UInt32 = 1; var generation: UInt32 = 1 }
 struct NativeTarget { var target: ExactSceneTarget }
@@ -245,6 +248,7 @@ final class Snapshot {
   deinit { raw.deallocate() }
   var header = ExactSceneHeader()
   var all: [UInt32] = []
+  var order: [UInt32] { all }
   var dialogs: [UInt32: ExactSceneDialog] = [:]
   var parts: [UInt32: ExactSceneDialogPart] = [:]
   var sizes: [UInt32: (Float, Float)] = [:]
@@ -310,10 +314,19 @@ final class SessionView: UIView {
   lazy var dialogues = DialogHost(self)
   func worked(_ name: String, _ id: UInt32) {}
   func refuse(_ msg: String) {}
+  var answers: [String] = []
+  var refusedPosts = 0
   @discardableResult func nativeInput(
     _ t: NativeTarget, _ k: SceneNativeEvent, request: UInt64 = 0, value: String = "",
     reportError: Bool = true
-  ) -> Bool { true }
+  ) -> Bool {
+    if k == .shareend && request == 6 {
+      refusedPosts += 1
+      return false
+    }
+    if k == .shareend { answers.append("\(request) \(value)") }
+    return true
+  }
 }
 
 extension DialogHost {
@@ -426,8 +439,50 @@ struct DialogPopoverAnchorMain {
       hero.isHidden = false
       host.applyFieldCommands(owner, ExactSceneAcknowledgement(revision: 3))
       check(child.shares.count == 2, "no partial request or stale delivery")
+      check(child.shares[0].completionWithItemsHandler == nil, "plain shares need no reply")
+      func attempt(_ id: UInt32, _ words: [(UInt32, UInt32)]) {
+        let commands: [(UInt32, UInt32)] = [(110, id), (111, 1)] + words
+        host.applyFieldCommands(owner, commands[...])
+      }
+      for id: UInt32 in 1...3 {
+        attempt(id, [(10, 77), (12, 65), (15, 1)])
+        let done = child.shares.last!.completionWithItemsHandler!
+        done(id == 1 ? .copyToPasteboard : nil, id != 2, nil,
+          id == 3 ? CocoaError(.fileWriteUnknown) : nil)
+        done(nil, false, nil, nil)
+      }
+      attempt(4, [(10, 77), (13, 65), (15, 1)])
+      attempt(5, [(15, 0)])
+      check(child.shares.count == 5, "refused shares present nothing")
+      let deadline = Date().addingTimeInterval(5)
+      while host.answers.count < 5 && Date() < deadline {
+        RunLoop.main.run(mode: .default, before: deadline)
+      }
+      check(host.answers == ["4294967297 completed", "4294967298 cancelled", "4294967299 failed",
+        "4294967300 failed", "4294967301 failed"], "one reply per ticket: \(host.answers)")
+      attempt(6, [(10, 77), (12, 65), (15, 1)])
+      let extensionReply = child.shares.last!.completionWithItemsHandler!
+      DispatchQueue.global().async {
+        extensionReply(nil, true, nil, CocoaError(.fileWriteUnknown))
+        extensionReply(nil, true, nil, nil)
+      }
+      while host.answers.count < 6 && Date() < deadline {
+        RunLoop.main.run(mode: .default, before: deadline)
+      }
+      check(host.answers.last == "4294967302 failed", "extension error wins")
+      weak var pending: ShareAnswer?
+      do {
+        let rejected = ShareAnswer(host, 6)
+        pending = rejected
+        rejected.finish("cancelled")
+      }
+      while pending != nil && host.refusedPosts < 16 && Date() < deadline {
+        RunLoop.main.run(mode: .default, before: deadline)
+      }
+      check(pending == nil && host.refusedPosts > 0, "stop posting a refused answer")
+      check(host.answers.count == 6, "duplicate extension reply")
       checkClipboardPicture(in: host, chart: hero, parent: child.view)
-      check(child.shares.count == 2, "copy without presenting a share sheet")
+      check(child.shares.count == 6, "copy without presenting a share sheet")
       checkExcerpt(in: host)
       checkPreview(in: host, report: hero)
       host.views[77] = nil

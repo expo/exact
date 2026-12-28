@@ -340,7 +340,8 @@ selection_flags! {
         bundle_version: true from exact_core_plan::host_facts::reads_bundle_version(plan),
         reveal_results: true [input] from !plan.result_actions().is_empty(),
         text_ranges: true [input] from plan.uses_text_ranges(),
-        share_html: true from exact_core_plan::share_html_required(plan),
+        share_results: true [input] from exact_core_plan::share_results_required(plan),
+        share_html: true from selection::share_html_required(plan),
         share_preview: true from exact_core_plan::share_preview_required(plan),
         root_settings: true from plan.root_settings_required(),
         restoration_state: true from plan.has_restoration_state(),
@@ -539,7 +540,7 @@ selection_flags! {
         named_windows: true => "macosHasNamedWindows" from exact_core_plan::native_tables::plan_uses_named_windows(plan),
         host_commands: true [hint, standard_library] derived(base.reveal || base.share || base.open_url
             || base.archive_plan.mac_text_export || base.archive_plan.document_commands || base.video_seeks || base.video_picture || exact_core_link::plan_closes_window(plan) || exact_core_link::plan_uses_host_commands(plan)),
-        share: true from exact_core_plan::any_command(plan, |name, _| name == "share"),
+        share: true from exact_core_plan::share_required(plan),
         open_url: true from exact_core_plan::open_url_required(plan),
         indicator_flash: true from exact_core_plan::any_command(plan, |name, _| name == "flashScrollIndicators"),
         reveal: true from exact_core_link::plan_uses_element_scroll(plan)
