@@ -1342,13 +1342,18 @@ pub fn recording_schema(
         allowed.push((media::PLAYBACK, &[media::PLAYBACK_LEVEL]));
         allowed.push((media::CAMERA, &[media::PHOTO]));
     }
-    linked_slice(
+    let mut schema = linked_slice(
         plan,
         id,
         schema,
         &allowed,
         include_bytes!("../../registry/declarations/media.json"),
-    )
+    )?;
+    for view in &mut schema.views {
+        view.props
+            .retain(|p| !media::WEB_VIEW_PROPS.contains(&p.name.as_str()));
+    }
+    Ok(schema)
 }
 
 /// Verify the declaration before generating a decoder. A stored plan can only

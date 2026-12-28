@@ -4840,6 +4840,8 @@ dependencies = [
  "exact-core-link",
  "exact-core-plan",
  "exact-core-route",
+ "exact-grants",
+ "exact-js-ibex",
  "exact-kernel-style",
  "exact-linux-api",
  "exact-plan",

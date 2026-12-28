@@ -303,7 +303,7 @@ extension SessionView {
             x: frame.origin.x + CGFloat(node.x), y: frame.origin.y + CGFloat(node.y))
         }
         #if NAVIGATION
-          parent = resultParent(self, UInt32(at))
+          parent = arrangedParent(self, UInt32(at)) ?? resultParent(self, UInt32(at))
           if parent == nil { entryPlacement(UInt32(at)) }
           if parent == nil { besidePage(UInt32(at)) }
         #endif
