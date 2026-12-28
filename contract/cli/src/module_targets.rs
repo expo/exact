@@ -365,18 +365,21 @@ fn check_target_with(
         .views
         .iter()
         .any(|v| plan.str(v.package) == local::MEDIA_PROVIDER);
-    if !preview
-        && matches!(target, "ios" | "android")
-        && plan.modules.iter().any(|m| {
-            local::provider_interface(plan.str(m.package)) == local::media::PACKAGE_ID
-                && plan.str(m.declared) == local::media::PHOTO
-        })
-    {
-        errors.push(at_use(
-            local::media::PHOTO,
-            "contract-module-target-unsupported",
-            "Place a Viewfinder from @exact/media to call takePhoto on the active camera.".into(),
-        ));
+    if !preview && matches!(target, "ios" | "android") {
+        for name in [local::media::PHOTO, local::media::STILL_PHOTO] {
+            if plan.modules.iter().any(|m| {
+                local::provider_interface(plan.str(m.package)) == local::media::PACKAGE_ID
+                    && plan.str(m.declared) == name
+            }) {
+                errors.push(at_use(
+                    name,
+                    "contract-module-target-unsupported",
+                    format!(
+                        "Place a Viewfinder from @exact/media to call {name} on the active camera."
+                    ),
+                ));
+            }
+        }
     }
     // Each reached slice is checked: a package can be admitted on a target while one of
     // its slices is refused there. A package-wide finding is reported once.

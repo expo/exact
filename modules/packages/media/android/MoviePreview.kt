@@ -43,7 +43,7 @@ internal class Shutter : CameraShutter() {
     }
 
     private inner class Lens(activity: Activity, facing: String, refuse: (Preview, String) -> Unit) :
-        Preview(activity, facing, refuse) {
+        LivePreview(activity, facing, refuse) {
         private var end: (() -> Unit)? = null
         private var retired: SurfaceTexture? = null
         val available get() = ready && end == null

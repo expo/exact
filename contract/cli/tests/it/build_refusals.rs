@@ -1382,6 +1382,22 @@ component Scan:
         );
     }
 
+    app.write(
+        "app.contract",
+        &shared.replace("takePhoto", "takeStillPhoto"),
+    );
+    contract::preflight(&app.0, Some("android")).unwrap();
+    for target in ["ios", "web", "macos"] {
+        let errors = contract::preflight(&app.0, Some(target)).unwrap_err();
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.remedy.contains("takeStillPhoto")
+                    && error.remedy.contains("takePhoto")),
+            "{target}: {errors:?}"
+        );
+    }
+
     let still = source
         .replace("Viewfinder as camera-view, ", "")
         .lines()

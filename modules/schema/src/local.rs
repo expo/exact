@@ -925,7 +925,10 @@ pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (
             photos::PACKAGE_ID if name == photos::PICK_MEDIA => Some((name, id)),
             media::PACKAGE_ID
                 if media::VIDEO_CALLS.contains(&name)
-                    || matches!(name, media::PLAYBACK_LEVEL | media::PHOTO) =>
+                    || matches!(
+                        name,
+                        media::PLAYBACK_LEVEL | media::PHOTO | media::STILL_PHOTO
+                    ) =>
             {
                 Some((name, id))
             }
@@ -1000,6 +1003,7 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         (background::PACKAGE_ID, background::SYNC, _) => target == "ios",
         (sensors::PACKAGE_ID, "core", sensors::HINGE) => matches!(target, "ios" | "android"),
         (media::PACKAGE_ID, media::VIDEO, media::MUTE_VIDEO) => target == "ios",
+        (media::PACKAGE_ID, media::STILL, media::STILL_PHOTO) => target == "android",
         (media::PACKAGE_ID, media::CAMERA, media::PHOTO)
         | (media::PACKAGE_ID, media::VIDEO, media::START_VIDEO | media::STOP_VIDEO)
         | (media::PACKAGE_ID, media::PLAYBACK, media::PLAYBACK_LEVEL) => {
@@ -1381,7 +1385,10 @@ pub fn recording_schema(
         vec![(media::AUDIO, &[media::START, media::STOP, media::LEVEL])];
     match target {
         Target::Ios => allowed.push((media::VIDEO, media::VIDEO_CALLS)),
-        Target::Android => allowed.push((media::VIDEO, &[media::START_VIDEO, media::STOP_VIDEO])),
+        Target::Android => {
+            allowed.push((media::VIDEO, &[media::START_VIDEO, media::STOP_VIDEO]));
+            allowed.push((media::STILL, &[media::STILL_PHOTO]));
+        }
         _ => {}
     }
     if matches!(target, Target::Ios | Target::Android) {
@@ -1459,6 +1466,9 @@ fn linked_slice(
         selected.insert(view.slice);
         schema.views.retain(|v| v.name == view.name);
     } else {
+        if id == MEDIA_PROVIDER && selected.contains(media::STILL) {
+            return Err("Place a Viewfinder from @exact/media to call takeStillPhoto.".into());
+        }
         if id == MEDIA_PROVIDER && selected.contains(media::CAMERA) {
             return Err("Place a Viewfinder from @exact/media to call takePhoto.".into());
         }

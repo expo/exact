@@ -33,7 +33,7 @@ import kotlin.math.max
 
 internal open class CameraShutter : AutoCloseable {
     open fun preview(activity: Activity, facing: String, refuse: (Preview, String) -> Unit) =
-        Preview(activity, facing, refuse)
+        LivePreview(activity, facing, refuse)
 
     var active: Finder? = null
     val waiting = linkedSetOf<Finder>()
@@ -65,6 +65,8 @@ suspend fun takePhoto(context: ExactModuleContext): String {
     }
 }
 
+internal class Picture(val id: String, val frame: Bitmap, val discard: () -> Unit = {})
+
 internal class Finder(
     private val activity: Activity, private val shutter: Shutter, events: ExactNativeEvents,
 ) : ExactNativeInstance(events), Application.ActivityLifecycleCallbacks {
@@ -76,7 +78,11 @@ internal class Finder(
     private var facing = "environment"
     var live: Preview? = null
         private set
-    private var photo: Pair<String, Bitmap>? = null
+    private var photo: Picture? = null
+        set(value) {
+            field?.discard()
+            field = value
+        }
     private val still = ImageView(activity).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
     override val view: FrameLayout = object : FrameLayout(activity) {
         override fun onVisibilityAggregated(visible: Boolean) {
@@ -98,10 +104,10 @@ internal class Finder(
         val previous = facing
         facing = props["facingMode"] ?: "environment"
         val src = props["src"].orEmpty()
-        val image = photo?.takeIf { it.first == src }
+        val image = photo?.takeIf { it.id == src }
         val expired = src.isNotEmpty() && image == null
         if (image != null) {
-            still.setImageBitmap(image.second)
+            still.setImageBitmap(image.frame)
             if (still.parent == null) view.addView(still)
         } else if (still.parent != null || expired) {
             view.removeView(still)
@@ -161,9 +167,9 @@ internal class Finder(
         shutter.active = null
         // The same turn may still bind the shutter result for review.
         if (still.parent == null && photo != null) {
-            val id = photo?.first
+            val id = photo?.id
             activity.mainExecutor.execute {
-                if (live == null && still.parent == null && photo?.first == id) photo = null
+                if (live == null && still.parent == null && photo?.id == id) photo = null
             }
         }
         while (shutter.active == null && shutter.waiting.isNotEmpty()) {
@@ -175,12 +181,19 @@ internal class Finder(
 
     private fun refuse(reason: String) = events.event("unavailable", reason)
 
-    fun capture(): String {
+    fun camera(): Preview {
         if (!allowed()) throw ExactCallFailure("PermissionDenied", "Allow camera access in Settings.")
-        val frame = live?.snapshot() ?: unavailable()
-        val id = UUID.randomUUID().toString()
-        photo = id to frame
-        return id
+        return live ?: unavailable()
+    }
+
+    fun keep(picture: Picture): String {
+        photo = picture
+        return picture.id
+    }
+
+    fun capture(): String {
+        val frame = camera().snapshot() ?: unavailable()
+        return keep(Picture(UUID.randomUUID().toString(), frame))
     }
 
     override fun destroy() {
@@ -224,7 +237,7 @@ internal open class Preview(
     private var size: Size? = null
     private var rotation = 0
     protected var ready = false
-    private var streaming = false
+    protected var streaming = false
 
     init {
         isOpaque = false
