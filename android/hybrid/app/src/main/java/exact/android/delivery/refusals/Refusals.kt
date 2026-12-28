@@ -17,11 +17,15 @@ internal object RefusalNative {
     @JvmStatic external fun show(app: Long, session: Long, nowMs: Long): Boolean
 }
 
-/** Records [reason] when the host's own [step] fails, unless the failure is [expected]. */
+/** Records [reason] when the host's own [step] fails. */
+internal inline fun <T> refusing(session: Long, reason: String, step: () -> T): T =
+    refusing(session, reason, { false }, step)
+
+/** As above, unless the failure is [expected]. */
 internal inline fun <T> refusing(
     session: Long,
     reason: String,
-    expected: (Throwable) -> Boolean = { false },
+    expected: (Throwable) -> Boolean,
     step: () -> T,
 ): T = try {
     step()

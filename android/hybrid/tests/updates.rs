@@ -200,27 +200,27 @@ fn an_app_keeps_its_ios_file_when_it_builds_for_android() {
     }
 }
 
-/// The step of a download whose failure names no reason, or the wrong one.
-fn unnamed_step(download: &str) -> Option<&'static str> {
+/// Windows need the system, so the calls that tell them of a refusal are checked in the source.
+fn tells_windows(delivery: &str) -> bool {
     [
-        r#"refusing(session, "network", { it.message == "$origin returned HTTP 404" }) { get(origin) }"#,
-        r#"refusing(session, "network") { get(URL(origin, "blobs/$digest")) }"#,
-        r#"refusing(session, "network") { input.read(buffer) }"#,
-        r#"refusing(session, "content") { throw IOException("The body is longer than"#,
-        r#"refusing(session, "storage") { file.outputStream() }"#,
-        r#"refusing(session, "storage") { output.write(buffer, 0, count) }"#,
-        r#"throw IOException("$url returned HTTP ${request.responseCode}")"#,
+        "UpdateDownload(app, session).run() }\n                    publishRefusal(session)",
+        "publishRefusal(session) { handle }\n            appHandle = handle",
+        "followRefusals()\n    return delivery.windows.open",
     ]
-    .into_iter()
-    .find(|step| !download.contains(step))
+    .iter()
+    .all(|call| delivery.contains(call))
 }
 
 #[test]
-fn each_step_of_a_download_that_the_store_does_not_see_names_its_reason() {
-    let download = read("delivery/UpdateDownload.kt");
-    assert_eq!(unnamed_step(&download), None);
-    for (from, to) in [("\"network\"", "\"storage\""), ("HTTP 404", "HTTP 503")] {
-        assert!(unnamed_step(&download.replacen(from, to, 1)).is_some());
+fn windows_hear_of_a_refusal_before_they_open_and_after_the_check() {
+    let delivery = read("delivery/ExactDelivery.kt");
+    assert!(tells_windows(&delivery));
+    for call in [
+        "publishRefusal(session) { sync",
+        "publishRefusal(session) { h",
+        "followRefusals()",
+    ] {
+        assert!(!tells_windows(&delivery.replacen(call, "", 1)), "{call}");
     }
 }
 
@@ -360,8 +360,15 @@ fn the_update_client_compiles_and_passes_on_the_jvm() {
     javac(
         &[&android],
         &stubs,
-        &["AssetManager.java", "Log.java", "DeliveryRefusals.java"]
-            .map(|name| hybrid.join("tests/updates").join(name)),
+        &[
+            "AssetManager.java",
+            "Context.java",
+            "DeliveryNative.java",
+            "DeliveryRefusals.java",
+            "JSONObject.java",
+            "Log.java",
+        ]
+        .map(|name| hybrid.join("tests/updates").join(name)),
     );
     javac(
         &[&stubs, &host, &android, &stdlib],
@@ -387,11 +394,22 @@ fn the_update_client_compiles_and_passes_on_the_jvm() {
     // The same client in an app that does not read why an update was refused.
     let mut plain = walk(&Path::new(HOST).join("delivery"), "kt");
     plain.retain(|path| !path.ends_with("refusals/Refusals.kt"));
-    kotlin(
-        &[&host, &android, &shell, &stdlib],
-        &folder("plain"),
-        &plain,
-    );
+    let classes = folder("plain");
+    kotlin(&[&host, &android, &shell, &stdlib], &classes, &plain);
+    // Without R8, the APK holds every class that the build does not remove.
+    let classes = classes.join("exact/android");
+    let removed = include_str!("../compile/compile-only.txt");
+    let stub = b"\0\x1cexact/android/RefusalsStubKt";
+    let left = walk(&classes, "class").into_iter().filter(|class| {
+        let name = class.strip_prefix(&classes).unwrap().to_str().unwrap();
+        !removed.lines().any(|line| line == name)
+            && (name.starts_with("RefusalsStub")
+                || std::fs::read(class)
+                    .unwrap()
+                    .windows(stub.len())
+                    .any(|w| w == stub))
+    });
+    assert_eq!(left.collect::<Vec<_>>(), [PathBuf::new(); 0]);
     const WINDOWS: &str = "ReleaseWindows.kt";
     for (file, protection, without, reason) in [
         (
@@ -429,6 +447,12 @@ fn the_update_client_compiles_and_passes_on_the_jvm() {
             "catch (failure: Throwable)",
             "catch (failure: Exception)",
             "a failed download ends the app",
+        ),
+        (
+            "UpdateDownload.kt",
+            "copy(it, METADATA_BYTES, metadata, ",
+            "copy(it, 1, metadata, ",
+            "the reason of a failed download",
         ),
         (
             "refusals/Refusals.kt",

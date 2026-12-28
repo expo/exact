@@ -33,17 +33,19 @@ internal class UpdateDownload(private val app: Context, private val session: Lon
         val metadata = java.io.ByteArrayOutputStream()
         // Without metadata there, no update is published (LLP 1030.006 §4).
         refusing(session, "network", { it.message == "$origin returned HTTP 404" }) { get(origin) }
-            .use { copy(it, METADATA_BYTES, metadata) }
+            .use { copy(it, METADATA_BYTES, metadata, "network") }
         val missing = String(DeliveryNative.stage(session, metadata.toByteArray())).lines()
         for (line in missing.filter { it.isNotEmpty() }) {
             val (digest, bytes) = line.split(' ')
             val embedded = line.split(' ', limit = 3).getOrNull(2)
             val file = File(app.cacheDir, "exact-update-$digest")
             try {
-                val source = if (embedded != null) app.assets.open(embedded) else
-                    refusing(session, "network") { get(URL(origin, "blobs/$digest")) }
+                val reading = if (embedded != null) "storage" else "network"
+                val source = refusing(session, reading) {
+                    if (embedded != null) app.assets.open(embedded) else get(URL(origin, "blobs/$digest"))
+                }
                 source.use { input ->
-                    refusing(session, "storage") { file.outputStream() }.use { copy(input, bytes.toLong(), it) }
+                    refusing(session, "storage") { file.outputStream() }.use { copy(input, bytes.toLong(), it, reading) }
                 }
                 DeliveryNative.blob(session, digest, file.path)
             } finally {
@@ -68,12 +70,12 @@ internal class UpdateDownload(private val app: Context, private val session: Lon
         return request.inputStream
     }
 
-    /** Copies a body that must not be longer than its signed length. */
-    private fun copy(input: InputStream, limit: Long, output: OutputStream) {
+    /** Copies a body that must not be longer than its signed length. A failed read is refused as [reading]. */
+    private fun copy(input: InputStream, limit: Long, output: OutputStream, reading: String) {
         val buffer = ByteArray(16 * 1024)
         var left = limit
         while (true) {
-            val count = refusing(session, "network") { input.read(buffer) }
+            val count = refusing(session, reading) { input.read(buffer) }
             if (count < 0) return
             left -= count
             if (left < 0) refusing(session, "content") { throw IOException("The body is longer than $limit bytes") }

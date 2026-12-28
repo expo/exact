@@ -140,7 +140,11 @@ pub(super) fn fetch(
         .truncate(false)
         .write(true)
         .open(app.config.store_root.join("download.lock"))
-        .map_err(|e| Failure::new(Storage, 0, e))?;
+        .map_err(|e| {
+            let failure = Failure::new(Storage, 0, e);
+            failure.record(&store);
+            failure
+        })?;
     lease.try_lock().map_err(detail)?;
     match download(app, &transfer, &mut store, before, now) {
         Ok(Some(id)) => Ok(Some(Pending { store, before, id })),

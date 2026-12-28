@@ -126,6 +126,19 @@ struct Refused {
 }
 
 impl Delivery {
+    /// Before a rollback in the store of an earlier build, which kept no record. `quarantine`
+    /// counts the releases that build rolled back.
+    pub(crate) fn begin_refusals(&self, quarantine: u64) {
+        if matches!(self.refused_record(), Ok(None)) {
+            let record = Refused {
+                last: None,
+                quarantine,
+            };
+            // The release is rolled back without the record too.
+            let _ = record::write(&self.refused_path(), &record);
+        }
+    }
+
     /// The last refusal since an update was selected.
     pub fn refused(&self) -> Result<Option<Refusal>> {
         let Some(record) = self.refused_record()? else {

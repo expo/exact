@@ -1,8 +1,14 @@
 package exact.android;
 
 import android.app.ApplicationExitInfo;
+import android.content.Context;
 import android.content.res.AssetManager;
+import com.sun.net.httpserver.HttpServer;
+import java.io.File;
 import java.io.FileNotFoundException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -11,6 +17,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import kotlin.Unit;
+import org.json.JSONObject;
 
 /** The parts of the update client that decide without the system. */
 public final class UpdatesTest {
@@ -23,6 +30,7 @@ public final class UpdatesTest {
         aLaunchOfAnotherApk();
         aFailedDownloadKeepsTheApp();
         aFailedStepIsReportedOnce();
+        aFailedDownloadNamesItsReason();
         System.out.println("UpdatesTest passed");
     }
 
@@ -185,6 +193,56 @@ public final class UpdatesTest {
             }
         }
         check(DeliveryRefusals.reported.equals("3 network;"), "a refusal is reported once: " + DeliveryRefusals.reported);
+    }
+
+    private static void aFailedDownloadNamesItsReason() throws Exception {
+        int[] status = {200, 200};
+        HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        server.createContext("/", request -> {
+            boolean blob = request.getRequestURI().getPath().startsWith("/blobs/");
+            request.sendResponseHeaders(status[blob ? 1 : 0], 4);
+            request.getResponseBody().write("body".getBytes());
+            request.close();
+        });
+        server.start();
+        JSONObject.value = "http://127.0.0.1:" + server.getAddress().getPort() + "/update.json";
+        File cache = Files.createTempDirectory("exact-updates").toFile();
+        File absent = new File(cache, "absent");
+        try {
+            taking(cache, "d1 4\nd2 11 app.ibc\n", "");
+            taking(cache, "d1 3\n", "content");
+            taking(absent, "d1 4\n", "storage");
+            taking(cache, "d1 4 absent\n", "storage");
+            taking(cache, "d1 4 damaged\n", "storage");
+            status[1] = 404;
+            taking(cache, "d1 4\n", "network");
+            status[0] = 503;
+            taking(cache, "", "network");
+            status[0] = 404;
+            taking(cache, "", "");
+        } finally {
+            server.stop(0);
+            cache.delete();
+        }
+        taking(cache, "", "network");
+    }
+
+    private static void taking(File cache, String missing, String reason) {
+        Context app = new Context();
+        app.cache = cache;
+        DeliveryNative.missing = missing;
+        DeliveryNative.activated = false;
+        DeliveryRefusals.reported = "";
+        String failure = "";
+        try {
+            new UpdateDownload(app, 3).run();
+        } catch (Exception thrown) {
+            failure = thrown.toString();
+        }
+        String expected = reason.isEmpty() ? "" : "3 " + reason + ";";
+        check(DeliveryRefusals.reported.equals(expected),
+            "the reason of a failed download: " + failure + " reads " + DeliveryRefusals.reported);
+        check(DeliveryNative.activated == failure.isEmpty(), "a failed download selects nothing: " + failure);
     }
 
     private static void end(int reason, int status, long boot, long crashed) {

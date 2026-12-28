@@ -143,18 +143,27 @@ fn a_rollback_is_the_last_refusal_until_the_next_one() {
     assert_eq!(refused(&store), None);
 }
 
+/// A store that a build without refusals wrote has no record of them.
 #[test]
-fn a_store_that_keeps_no_refusal_reports_none() {
+fn a_rollback_is_named_in_the_store_of_an_earlier_build_only_if_it_follows_the_upgrade() {
     let fixture = Fixture::new();
+    let record = fixture.dir.path().join("refused.json");
     let mut store = fixture.open();
-    fixture.install(&mut store, 1, ONE);
-    for _ in 0..3 {
-        store.begin_launch(SCHEMA).unwrap();
+    for (sequence, last) in [(1, None), (2, Some((Boot, 2)))] {
+        fixture.install(&mut store, sequence, ONE);
+        for _ in 0..2 {
+            store.begin_launch(SCHEMA).unwrap();
+            store = fixture.restart(store);
+        }
+        if last.is_none() {
+            store.begin_launch(SCHEMA).unwrap();
+        }
+        std::fs::remove_file(&record).ok();
         store = fixture.restart(store);
+        store.begin_launch(SCHEMA).unwrap();
+        assert_eq!(store.select_launch().unwrap(), ActiveRelease::Embedded);
+        assert_eq!(refused(&store), last);
     }
-    assert_eq!(store.select_launch().unwrap(), ActiveRelease::Embedded);
-    assert_eq!(refused(&store), None);
-    assert!(!fixture.dir.path().join("refused.json").exists());
 }
 
 #[test]

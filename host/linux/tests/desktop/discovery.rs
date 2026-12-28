@@ -232,7 +232,23 @@ fn seeded_network_gtk_says_why_it_refused_an_update_until_one_is_selected() {
     let old = signed(&f, 2, &package);
     assert_eq!(check(&mut app, vec![ok(&old)], false), is("sequence", 2));
 
-    let next = signed(&f, 5, &package);
+    // A folder is where the store writes a file, and then a file where it needs a folder.
+    let lock = app.config.store_root.join("download.lock");
+    fs::remove_file(&lock).unwrap();
+    fs::create_dir(&lock).unwrap();
+    assert_eq!(check(&mut app, vec![], false), is("storage", 0));
+    fs::remove_dir(&lock).unwrap();
+    let blobs = app.config.store_root.join("blobs");
+    fs::rename(&blobs, blobs.with_extension("kept")).unwrap();
+    fs::write(&blobs, "").unwrap();
+    let full = vec![ok(&signed(&f, 5, &package)), ok(&package)];
+    assert_eq!(check(&mut app, full, false), is("storage", 5));
+    fs::remove_file(&blobs).unwrap();
+    fs::rename(blobs.with_extension("kept"), &blobs).unwrap();
+    let old = signed(&f, 2, &package);
+    assert_eq!(check(&mut app, vec![ok(&old)], false), is("sequence", 2));
+
+    let next = signed(&f, 6, &package);
     serve(&mut app, vec![ok(&next), ok(&package)], |app| {
         let pending = online::fetch(app, active, &AtomicBool::new(false), || Some(NOW));
         let pending = pending.unwrap().unwrap();
@@ -244,5 +260,5 @@ fn seeded_network_gtk_says_why_it_refused_an_update_until_one_is_selected() {
         assert_eq!(refused::facts(&session), is("", 0));
         finish(session, false, false, false);
     }
-    assert_eq!(refused::facts(&app.launch().unwrap()), is("boot", 5));
+    assert_eq!(refused::facts(&app.launch().unwrap()), is("boot", 6));
 }
