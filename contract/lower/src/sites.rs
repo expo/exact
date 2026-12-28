@@ -235,8 +235,6 @@ pub struct Sites {
     pub undrawn_atoms: Option<Span>,
     /// First `textarea` with atoms and either Markdown or `atompress`, which Android refuses.
     pub apple_atoms: Option<Span>,
-    /// First `input` with decorations, which iOS paints on a `textarea` alone.
-    pub input_decorations: Option<Span>,
     /// The `::backdrop` of each dialog that has one, for host admission.
     pub backdrops: std::collections::BTreeSet<Backdrop>,
     /// First drop that needs a host with section-local row positions.

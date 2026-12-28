@@ -455,7 +455,7 @@ impl Measurer {
                 AxisOffer::Definite(w) => {
                     layout.set_wrap(pango::WrapMode::WordChar);
                     layout.set_width(units(w.max(1.)));
-                    if p.text_wrap_style as u8 != 0 {
+                    if p.balances_lines() {
                         balanced(&layout, w.ceil() as i32);
                     }
                 }
