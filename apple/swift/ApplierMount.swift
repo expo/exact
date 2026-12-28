@@ -45,6 +45,7 @@ extension SessionView {
       bindButtonMenu(self, view, nil)
       detachGestureBridge(id)
       retireTextSelection(self, view)
+      retireStatusBarPort(self, view)
       retireLinkedView(self, id, view, departing: departing, held: held)
       worked("removed", id)
     }
@@ -178,7 +179,7 @@ extension SessionView {
         type = inlineTextType(self, n, type)
         type = textBoxType(self, id, type)
       #endif
-      #if !CANONICAL  // The glyph view selects by the glyphs that the renderer draws.
+      #if !UNIFORM  // The glyph view selects by the glyphs that the renderer draws.
         if n.kind == SceneKind.text.rawValue { type = selectableParagraphType(self, id, type) }
       #endif
       type = foregroundTextType(self, id, type)
@@ -221,6 +222,7 @@ extension SessionView {
         if let identifier = testIdentifier(id) { view.accessibilityIdentifier = identifier }
         (views[id], view.tag) = (view, Int(id))
       }
+      registerStatusBarPort(self, view)
       applyBoxEdges(view, boxEdges(snapshot, id))
       applyViewMargins(self, view, id)
       updateHover(view, n)
@@ -235,7 +237,7 @@ extension SessionView {
     controlFace(id)
     applyControlFace(self, id, n.kind)
     bindPressFeedback(self, id)
-    #if !CANONICAL
+    #if !UNIFORM
       vectorFace(id)
     #endif
     hrefFace(id)
@@ -461,6 +463,7 @@ extension SessionView {
       // are known, including a wrapper that just changed tier or rank.
       if ordering || tail || moved, let snapshot { applyPaintOrder(id, snapshot) }
       mountBoxShadowHook(self, id)
+      if framing { mountLeafClip(self, id) }
       if framing { syncTransformHook(self, id) }
     #endif
     return target
@@ -555,3 +558,7 @@ private func chromeReadoutRoute<T>(_: T, _: UInt32, _: Snapshot) -> UInt32? {
 }
 private func paragraphOwner(_: some UIView, _: UInt32) -> Bool { false }
 private func scrollBorder<T>(_: T?) -> CGFloat { 0 }
+
+@inline(__always) private func mountLeafClip(_: some UIView, _: UInt32) {}
+@inline(__always) private func registerStatusBarPort(_: some UIView, _: UIView) {}
+@inline(__always) private func retireStatusBarPort(_: some UIView, _: UIView) {}

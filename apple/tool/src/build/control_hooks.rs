@@ -1,3 +1,5 @@
+#[path = "activation.rs"]
+mod activation;
 use super::{swift, SwiftFiles, SwiftHooks, SwiftSource};
 use std::fmt::Write;
 
@@ -189,25 +191,21 @@ impl SwiftHooks {
     }
 
     pub(super) fn emit_press_activation(&self, out: &mut String) {
-        return_if!(!self.press_detail);
+        return_if!(!self.press_detail && !self.inset_clip);
+        if self.inset_clip && self.text_controls {
+            out.push_str(include_str!("../../../clip/TextClip.swift"));
+        }
         let press = format!("final class PressControl: {}", self.plain_control());
         let control = swift(self.appearance, "extension SceneControl", &press);
         for declaration in [
-            Some(control),
+            (self.press_detail || self.appearance).then_some(control),
             self.button.then_some("extension SceneButton"),
             self.text_controls.then_some("extension TextControl"),
         ]
         .into_iter()
         .flatten()
         {
-            let _ = writeln!(out, "{declaration} {{");
-            out.push_str(r#"  override func accessibilityActivate() -> Bool {
-    guard isEnabled, allControlEvents.contains(.touchUpInside) else { return super.accessibilityActivate() }
-    sendActions(for: .touchUpInside)
-    return true
-  }
-}
-"#);
+            activation::emit(out, declaration, self.press_detail);
         }
     }
 

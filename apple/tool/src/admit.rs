@@ -22,7 +22,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use AdmissionSite::{Binding, NodeBinding};
 
-/// One structured iOS target admission refusal with actionable guidance.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct IosAdmissionRefusal {
     pub key: Option<String>,
@@ -62,7 +61,7 @@ const TRANSITION_HINT: &str = "Use a literal transition list or `none`. On iOS, 
 const SCALE_ORIGIN_HINT: &str = "Remove `transform-origin` from this node. For a scale pivot on iOS or macOS, put `scale` and a literal `transform-origin` on a wrapper. Keep rotation, translation, gestures and layout transitions on the child.";
 
 pub const CONTROL_SIZE_HINT: &str = "Choose mini, small, regular or large on a native button.";
-pub const AUDIO_BUFFER_HINT: &str = "Use `waiting` on an `audio` in a standalone iOS app or on the web. Remove it from other native elements.";
+pub const AUDIO_BUFFER_HINT: &str = "Use `waiting` on an `audio` in a standalone iOS or macOS app or on the web. Remove it from other native elements.";
 
 pub const TEXT_FIT_HINT: &str = r#"Put `text-fit` on a `text` without `markup`. Inside it, use only `text` elements without `markup`. For a native title, put `text-fit` on the `button` or its first `text`. Use `buttonStyle` or `appearance="auto"`, a literal `white-space="nowrap"` and no subtitle. To cut off a long line at full size, use `white-space="nowrap" overflow="hidden" text-overflow="ellipsis"`."#;
 
@@ -91,6 +90,8 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("value.style.resize", "use literal `resize=\"none\"` on a textarea or omit `resize` to leave sizing to layout"),
         ("value.style.symbol_effect", r#"Use `-exact-symbol-effect="replace"` on a symbol image or omit the effect."#),
         ("style.symbol_effect", "Remove `-exact-symbol-effect` on this host. The image will change immediately."),
+        ("value.style.clip_path", "On iOS, put clip-path on the enclosing text or button. Use a literal rectangular inset() or none. SVG shapes and groups accept a local url(#id)."),
+        ("style.clip_path", "Remove `clip-path` on this host. Keep the control visible to preserve its accessible name and action."),
         ("value.style.scroll_behavior", r#"On iOS, set `scroll-behavior` to the literal "auto" or "smooth" on a `scroll`."#),
         ("style.scroll_behavior", "Omit `scroll-behavior` on this host. Use `scrollLeft` or `scrollTop` for an immediate update."),
         ("style.backdrop_filter", "use `backgroundMaterial=\"thin\"` (or `\"regular\"` / `\"thick\"` / `\"ultra-thin\"`) for a system material or its translucent fallback"),
@@ -128,8 +129,7 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
     (None, None)
 }
 
-/// The guidance for a refused key. For a transition, it names the properties at `sites` that the
-/// host cannot animate.
+/// For a refused transition, name the properties at `sites` that the host cannot animate.
 pub fn refusal_guidance<'a>(
     plan: &Plan,
     key: &str,
@@ -551,9 +551,6 @@ pub(crate) fn playback(
     let policy = unlinked_video_policy(plan);
     let events = unlinked_video_events(plan);
     let part = unlinked_video_part(plan);
-    let audio_part = exact_core_plan::native_tables::media_parts(plan, true)
-        .next()
-        .is_some();
     let picture = unlinked_video_picture(plan);
     let button = mode && exact_core_plan::native_tables::picture_button(plan, false);
     let reason = policy
@@ -588,20 +585,7 @@ pub(crate) fn playback(
     if background && !(mode && matches!(session, Some("playback" | "playback-mix"))) {
         return Err((reason.0, "For background audio or audiovisualBackgroundPlaybackPolicy set to continuesIfPossible, set audio_session to playback or playback-mix and include audio in host.ios.backgroundModes."));
     }
-    let ticks = |n: &_| exact_core_plan::handles(plan, n, exact_plan::EventKind::Timeupdate);
     Ok(Playback {
-        audio: audio.is_some(),
-        audio_part,
-        audio_reports: audio_part
-            || seeks && audio.is_some()
-            || players().any(|n| {
-                !n.handlers.is_empty() || last_prop(plan, &n, PropId::CurrentTime).is_some()
-            }),
-        audio_ticks: players().any(|n| ticks(&n)),
-        audio_buffering: players()
-            .flat_map(|n| n.handlers.iter())
-            .map(|id| plan.handler(id))
-            .any(|h| buffering(h) || h.event == exact_plan::EventKind::Playing),
         remote_seek: background
             && session == Some("playback")
             && players().any(|n| last_prop(plan, &n, PropId::CurrentTime).is_some()),
@@ -616,6 +600,7 @@ pub(crate) fn playback(
         background,
         exclusive: mode && session == Some("playback"),
         artwork: link::plan_uses_media_artwork(plan),
+        ..Playback::foreground_audio(plan, seeks)
     })
 }
 
@@ -643,7 +628,7 @@ pub fn check_ios_plan(
     is_origin: bool,
     check_links: bool,
 ) -> Result<Vec<String>, Vec<IosAdmissionRefusal>> {
-    check_ios_product(plan, app_dir, is_origin, false, check_links)
+    check_ios_product(plan, app_dir, is_origin, false, check_links, false)
 }
 
 mod ios_product;

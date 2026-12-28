@@ -175,6 +175,27 @@ pub(super) fn playback_tree(tree: &str) -> Result<String> {
     Ok(rest)
 }
 
+/// Holds an app that draws with Vulkan to the one row that tells a store so.
+pub(crate) fn check_vulkan(tree: &str, required: bool) -> Result<()> {
+    const ANDROID: &str = "        A: http://schemas.android.com/apk/res/android:";
+    let rows: Vec<_> = (tree.split("      E: uses-feature ").skip(1))
+        .map(|row| {
+            let attributes = row.lines().skip(1);
+            let attributes = attributes.map_while(|line| line.strip_prefix(ANDROID));
+            attributes.collect::<Vec<_>>()
+        })
+        .filter(|row| {
+            row.iter()
+                .any(|a| a.contains("=\"android.hardware.vulkan.version\""))
+        })
+        .collect();
+    let wanted = format!("required(0x0101028e)={required}");
+    let version = "version(0x01010519)=0x00401000";
+    reject_if!(!matches!(&*rows, [row] if [&*wanted, version].iter().all(|a| row.contains(a))) =>
+        "AndroidManifest.xml must have one uses-feature row for android.hardware.vulkan.version 0x401000 with android:required=\"{required}\". Rebuild the APK.");
+    Ok(())
+}
+
 /// Separate the library subtrees from the launcher protocol audit. Hash the same
 /// AAPT2 output at preview and verification, including nested filters and metadata.
 pub(crate) fn component_tree(tree: &str) -> (Option<[u8; 32]>, String) {

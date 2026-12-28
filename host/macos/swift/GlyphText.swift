@@ -212,8 +212,8 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
       blue: channel(rgb.blueComponent), alpha: alpha)
   }
 
-  // Over the canonical renderer's drawing, only what covers its glyphs is drawn, with new ones.
-  private var draws: Bool { !macosIsCanonical || selectedRange != nil || textMark.range != nil }
+  // Over the uniform renderer's drawing, only what covers its glyphs is drawn, with new ones.
+  private var draws: Bool { !macosIsUniform || selectedRange != nil || textMark.range != nil }
 
   private func renderGlyphs(in ctx: CGContext, drawing: NSAppearance) {
     guard draws, !decodedLines.isEmpty, let session = host?.session else { return }
@@ -279,7 +279,7 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
   func updateLayer(allowDefer: Bool) {
     guard draws else { return clearDisplay() }
     let drawing = macViewAppearance(self)
-    if !macosIsCanonical, let boxPaint {
+    if !macosIsUniform, let boxPaint {
       applySurfacePaint(boxPaint.row, dark: macAppearanceIsDark(drawing), clampRadius: true)
     }
     guard !decodedLines.isEmpty, let session = host?.session else { return clearDisplay() }

@@ -32,10 +32,21 @@ test.each(['input', 'change', 'input change'])('a hidden file picker reports %s 
     const html = readFileSync(join(app, 'site/index.html'), 'utf8');
     // A file path lets the browser compare choices. A buffer always fires both events.
     writeFileSync(join(app, 'memo.txt'), 'memo');
+    await page.evaluate(() => {
+      const show = HTMLInputElement.prototype.showPicker;
+      HTMLInputElement.prototype.showPicker = function () {
+        window.pickerEvent = window.event?.type;
+        return show.call(this);
+      };
+    });
     async function pick(name) {
       const chooser = page.waitForEvent('filechooser');
       await page.getByRole('button', { name: 'Attach' }).click();
-      await (await chooser).setFiles(join(app, name));
+      const files = await chooser;
+      expect(await page.evaluate(() => window.pickerEvent)).toBe('click');
+      expect(files.isMultiple()).toBe(true);
+      expect(await files.element().isVisible()).toBe(false);
+      await files.setFiles(join(app, name));
     }
     expect(html.includes('dataTransfer')).toBe(false);
     await pick('app.json');

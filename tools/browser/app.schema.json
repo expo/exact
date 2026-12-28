@@ -844,9 +844,9 @@
     },
     "renderer": {
       "type": "string",
-      "enum": ["platform", "canonical"],
+      "enum": ["platform", "uniform"],
       "default": "platform",
-      "description": "Who draws what the app does not say. `platform` is each platform's own drawing. `canonical` draws the app the same on every platform, its controls included (LLP 1172.023.007).",
+      "description": "Who draws what the app does not say. `platform` is each platform's own drawing. `uniform` draws the app the same on every platform, its controls included (LLP 1172.023.007).",
       "x-ios-impact": "native-binary"
     },
     "orientation": {
@@ -1130,6 +1130,11 @@
           "type": "string",
           "pattern": "^[A-Za-z][A-Za-z0-9_-]*$",
           "description": "The root of the watch entry (LLP 1126.002 D4): the first component of `source`, compiled to its own live plan, which the watch app boots."
+        },
+        "independent": {
+          "type": "boolean",
+          "default": true,
+          "description": "Whether users can install and run the watch app without the iPhone app."
         },
         "sync": {
           "type": "object",

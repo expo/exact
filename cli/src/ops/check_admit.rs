@@ -32,26 +32,81 @@ pub(super) fn android_queries(
     request: &exact_op::Request,
     pack: bool,
     origin: bool,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     if let Some((manifest, _)) = ctx.map.admitted_manifest() {
         let standalone = !pack
             && request.flags.get("export-host-pack") != Some(&true)
             && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_none()
             && !(cfg!(windows) && request.verb == "build");
-        exact_android_tool::queries::select(
+        return exact_android_tool::queries::select(
             ctx.map.compiled_app_root(),
             manifest,
             ctx.plan,
             standalone,
             origin,
-        )?;
+        )
+        .map(|queries| queries.is_some());
     }
-    Ok(())
+    Ok(false)
+}
+
+pub(super) fn release_inputs(
+    ctx: &AdmissionContext<'_>,
+    origin: bool,
+    android_queries: bool,
+) -> Option<Diagnostic> {
+    let root = ctx.map.compiled_app_root();
+    let manifest = ctx.map.admitted_manifest().map(|(m, _)| m);
+    if ctx.host == "linux" {
+        return super::linux::release_manifest(root);
+    }
+    // admit_ios_collection already checks providers. Android checks a collection as an ordinary plan.
+    if origin || root.join("app.ts").is_file() || !exact_core_plan::has_app_sources(ctx.plan) {
+        return None;
+    }
+    let message = match ctx.host {
+        "ios" => {
+            if manifest
+                .is_some_and(|m| exact_apple_tool::build::queries::package(root, m).is_some())
+            {
+                return None;
+            }
+            let message =
+                exact_apple_tool::build::actor::check_module(ctx.plan, ctx.map, true).err()?;
+            if root.join("app.ibc").is_file() {
+                return Some(Diagnostic::new(ids::CHECK_FINDING, message));
+            }
+            message
+        }
+        "android" if !android_queries => {
+            // The APK stage gets app.ibc only from compiling app.ts.
+            let sources = exact_core_plan::app_sources(ctx.plan).join(", ");
+            format!("Android app sources require nonempty assets/app.ibc. Export {sources} from app.ts beside app.contract.")
+        }
+        _ => return None,
+    };
+    let names = exact_core_plan::app_source_names(ctx.plan).collect::<BTreeSet<_>>();
+    let sites = ctx
+        .plan
+        .sources
+        .iter()
+        .filter(|s| names.contains(ctx.plan.str(s.name)))
+        .map(|s| AdmissionSite::ModuleSource(s.name))
+        .collect();
+    Some(host_finding(
+        message,
+        None,
+        None,
+        mapped_ranges(ctx, &sites),
+    ))
 }
 
 /// Check grants before invoking the compiler so a refusal keeps its source
 /// range even on a machine without the TypeScript tools.
-pub(super) fn app_module(ctx: &AdmissionContext<'_>, verb: &str) -> Option<Diagnostic> {
+pub(super) fn app_module(
+    ctx: &AdmissionContext<'_>,
+    request: &exact_op::Request,
+) -> Option<Diagnostic> {
     if !matches!(ctx.host, "ios" | "android" | "preview")
         || !exact_core_plan::has_app_sources(ctx.plan)
     {
@@ -77,7 +132,7 @@ pub(super) fn app_module(ctx: &AdmissionContext<'_>, verb: &str) -> Option<Diagn
     }
     // `check_standalone` already requires the compiler for a data actor.
     if !matches!(ctx.host, "ios" | "android")
-        || verb != "check"
+        || request.verb != "check"
         || ctx
             .map
             .admitted_manifest()
@@ -92,7 +147,8 @@ pub(super) fn app_module(ctx: &AdmissionContext<'_>, verb: &str) -> Option<Diagn
         );
         return Some(Diagnostic::new(ids::CHECK_WARNING, message).actual(e.code()));
     }
-    let message = exact_apple_tool::build::actor::check(ctx.plan, ctx.map).err()?;
+    let release = request.flags.get("release") == Some(&true);
+    let message = exact_apple_tool::build::actor::check_module(ctx.plan, ctx.map, release).err()?;
     Some(Diagnostic::new(ids::CHECK_FINDING, message))
 }
 
@@ -346,7 +402,7 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         exact_core_plan::presentation::SWIPE_HAPTIC => "Omit `haptic` or write `haptic=none`. A swipe on this host plays no cue.",
         "prop.decorations" => "Omit `decorations` to keep the plain editable text on this host. Use a plain `textarea` or text `input` on the web or in a standalone Android, iOS or macOS app.",
         "value.SwipeActions" => "Use explicit action buttons on this host. SwipeActions requires iOS, macOS or the web.",
-        "node.Audio" => "Omit audio from this entry. Use audio on the web, on Android or in a standalone iOS app. On Android, omit the event handlers that this check refuses.",
+        "node.Audio" => "Use audio on the web, on Android or in a standalone iOS or macOS app. Omit controls on native hosts. On Android, omit the event handlers that this check refuses.",
         "timers.tolerance_ms" => "No host groups timers yet. Remove `tolerance=`, and the timer runs at its deadline.",
         "timers.wait.1" => "No host runs `wait=frame` yet. Remove it, and the timer runs at its deadline. To act on the next frame, use `every(frame, action)` in a task with `when`, and let the action end that condition.",
         "timers.wait.2" => "Only macOS runs `wait=update`. Remove it, and the timer runs at its deadline.",
@@ -548,7 +604,6 @@ pub(super) fn push_admission_missing(
     guidance_for: impl Fn(&str, usize, Option<&BTreeSet<AdmissionSite>>) -> Option<String>,
     findings: &mut Vec<Diagnostic>,
 ) {
-    use exact_core_plan::native_tables::{is_audio, listeners, BUFFER_EVENTS};
     let sources: BTreeMap<&Path, &str> = ctx.map.compiled_sources().collect();
     let mut module = admission_sites
         .get("modules.send")
@@ -563,15 +618,6 @@ pub(super) fn push_admission_missing(
             continue;
         }
         let host = ctx.host;
-        // Removing an unsupported audio element also removes its buffering handlers.
-        if host == "macos"
-            && missing.contains_key("node.Audio")
-            && BUFFER_EVENTS.iter().any(|&(event, name)| {
-                key == name && listeners(ctx.plan, event).all(|(_, n)| is_audio(ctx.plan, &n))
-            })
-        {
-            continue;
-        }
         let mut sites = admission_sites.get(key);
         let remaining;
         if let Some(ids) = sites.filter(|_| contract::percentages::applies(key)) {

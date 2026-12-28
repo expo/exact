@@ -466,6 +466,10 @@ pub fn value_in(
         (P::TEXT_TRANSFORM, Literal::Str(s)) => {
             keyword(s, &["none", "uppercase", "lowercase", "capitalize"])
         }
+        // Lowering alone writes it.
+        (P::FONT_FAMILY, Literal::Str("-exact-title")) => {
+            Some(super::StyleValue::Keyword(super::TITLE_FAMILY))
+        }
         (P::FONT_FAMILY, Literal::Str(s)) => keyword(
             s.trim(),
             &[
