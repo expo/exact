@@ -29,7 +29,7 @@ fn spaced_labels_and_fields_keep_only_required_ligatures() -> Result<()> {
             face.tabular = tabular;
             field.tabular = tabular;
             let mut runs = Runs::default();
-            runs.push(text, WhiteSpace::PreWrap, face, None);
+            runs.push(text, WhiteSpace::PreWrap, face, None, Default::default());
             let layout = || factory.CreateTextLayout(&runs.chars, &field.text, 300., 60.);
             let label = layout()?;
             runs.apply(&measure, &label, &face)?;

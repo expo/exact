@@ -812,6 +812,9 @@ component App:
             assert_eq!(lookup(key).is_some(), apple, "{key}");
             assert!(apple || expected.remove(key), "{key}");
         }
+        if host == AdmissionHost::UIKit && crate::support::KEYBOARD_CONTEXT {
+            assert!(expected.insert("prop.keyboardContext".into()));
+        }
         if host == AdmissionHost::UIKit && crate::support::KEYBOARD_ACCESSORY {
             assert!(expected.insert("prop.keyboardAccessory".into()));
         }

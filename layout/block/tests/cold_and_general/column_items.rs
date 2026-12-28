@@ -119,6 +119,71 @@ fn a_table_holds_a_column_to_the_width_of_its_cells() {
     }
 }
 
+/// A table keeps a height of its own beside its ratio, which gives it one only where it has none,
+/// and else a width.
+/// The numbers are Chromium's. Firefox has the same in a row; in a column its ratio always counts.
+#[test]
+fn a_ratio_leaves_the_height_that_a_table_has() {
+    let auto = LengthValue::Auto;
+    let half = LengthValue::Percent(0.5);
+    let least = LengthValue::Keyword(SizeKeyword::MinContent);
+    let twenty = [auto, px(20.), auto];
+    let row = style(Display::Flex);
+    let mut column = row.clone();
+    column.flex_direction = FlexDirection::Column;
+    let mut low = column.clone();
+    low.size[1] = px(10.);
+    let own = [160., 20.];
+    for (around, width, [min, height, max], cell, used) in [
+        (&row, [half, auto], twenty, 4., own),
+        (&row, [px(160.), auto], twenty, 4., own),
+        (&row, [half, auto], twenty, 44., [160., 44.]),
+        (
+            &row,
+            [half, auto],
+            [px(30.), px(20.), auto],
+            4.,
+            [160., 30.],
+        ),
+        (
+            &row,
+            [half, auto],
+            [auto, px(20.), px(12.)],
+            4.,
+            [160., 12.],
+        ),
+        (&row, [half, auto], [auto, half, auto], 4., [160., 160.]),
+        (&row, [auto; 2], twenty, 4., [20., 20.]),
+        (&row, [auto, px(0.)], twenty, 4., [20., 20.]),
+        (&row, [least, auto], twenty, 4., [20., 20.]),
+        (
+            &row,
+            [least, auto],
+            [auto, px(20.), px(12.)],
+            4.,
+            [12., 12.],
+        ),
+        (&column, [half, auto], twenty, 4., own),
+        (&column, [half, auto], twenty, 44., [160., 44.]),
+        (&column, [half, auto], [auto; 3], 4., [160., 160.]),
+        (&low, [half, auto], twenty, 4., own),
+        (&column, [least, px(35.)], twenty, 4., [35., 35.]),
+    ] {
+        let mut table = style(Display::Table);
+        table.box_sizing = BoxSizing::BorderBox;
+        table.grid.columns = vec![GridTrackSize::Auto];
+        table.aspect_ratio = Some(AspectRatio::new(1., 1.));
+        (table.size, table.min_size) = ([width[0], height], [width[1], min]);
+        table.max_size[1] = max;
+        let cell = node(style(Display::TableCell), vec![box_of(8., cell)]);
+        let root = node(around.clone(), vec![node(table, vec![cell])]);
+        let [cold, general, turn] = LAYOUTS.map(|solve| boxes(&solve(&root)));
+        assert_eq!(cold, general);
+        assert_eq!(turn, general);
+        assert_eq!(general[1][2..], used);
+    }
+}
+
 /// A percentage margin counts as nothing while the content width of a wrapping column is found, and
 /// a negative one then makes the column lower. Where the column is laid out again at that height, as
 /// in a box of a given height, its two items need a line each: 82px, as in Chromium. Firefox keeps

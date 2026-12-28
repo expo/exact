@@ -31,6 +31,22 @@ fn hello() -> (exact_windows_api::App, Plan) {
 }
 
 #[test]
+fn a_grading_button_keeps_its_two_captions() {
+    let p = plan(
+        r#"component App:
+  state next = "4 days"
+  action grade:
+    next = "9 days"
+  view:
+    button press=grade buttonStyle="bordered-prominent" flex-direction="column":
+      text "Good"
+      text next
+"#,
+    );
+    assert_eq!(refused(&p), "");
+}
+
+#[test]
 fn seeded_a_named_radio_needs_the_standard_program() {
     let radio = view(r#"input type="radio" name="size" aria-label="Small""#);
     assert_eq!(admit(&radio, &App::default()).unwrap(), Runner::Standard);
@@ -1389,4 +1405,18 @@ fn a_range_needs_a_field() {
         message.contains("setSelectionRange") && message.contains("input"),
         "{message}"
     );
+}
+
+#[test]
+fn windows_shapes_each_run_in_its_language() {
+    let plan = view("text lang=\"en\":\n        text \"Read \"\n        text \"骨\" lang=\"ja\"");
+    assert_eq!(refused(&plan), "");
+}
+
+#[test]
+fn windows_accepts_room_between_lines() {
+    for height in ["calc(1lh + 4px)", "-exact-gap(4px)"] {
+        let p = view(&format!("text \"one\" line-height=\"{height}\""));
+        assert_eq!(refused(&p), "");
+    }
 }
