@@ -10,13 +10,16 @@ private let unavailable = ModuleCallError.custom(
 
 final class PhotoProvider: PhotoBase {
   fileprivate weak var active: Finder?
+  fileprivate var waiting = [Finder]()
+  // A handoff must finish stopping one camera before starting the next.
+  fileprivate lazy var frames = FrameQueue()
 
   override class var views: [String: ExactNativeFactory] {
     [Finder.tag: Finder.factory { owner, events in Finder(owner, events) }]
   }
 
   func takePhoto(context call: CallContext, args: ExactMedia_TakePhotoArgs) async throws -> String {
-    guard call.foreground, let active else { throw unavailable }
+    guard !Task.isCancelled, call.foreground, let active else { throw unavailable }
     return try await active.capture()
   }
 }
@@ -64,7 +67,6 @@ private final class Picture: UIImageView {
 private final class Finder: ExactMedia_Viewfinder {
   private weak var owner: PhotoProvider?
   private let picture = Picture()
-  private let frames = FrameQueue()
   private var run: Lens?
   private var active = false
   private var front = false
@@ -117,33 +119,61 @@ private final class Finder: ExactMedia_Viewfinder {
     let visible = state == .foregroundActive || state == .foregroundInactive
     let wanted = active && visible && picture.image == nil
     if wanted, run?.front == front { return }
-    if owner?.active === self { owner?.active = nil }
-    picture.preview = nil
-    run?.stop()
-    run = nil
-    guard wanted else { return }
-    let lens = Lens(front: front, frames: frames)
+    stop()
+    guard wanted, let owner else { return release() }
+    if let current = owner.active, current !== self {
+      if !owner.waiting.contains(where: { $0 === self }) {
+        owner.waiting.append(self)
+        try? emitUnavailable("busy")
+      }
+      return
+    }
+    owner.active = self
+    let lens = Lens(front: front, frames: owner.frames)
     run = lens
-    guard owner?.active == nil else { return refuse("busy") }
-    owner?.active = self
     Task { [weak self, lens] in
       let allowed = await AVCaptureDevice.requestAccess(for: .video)
       guard let self, run === lens else { return }
       denied = !allowed
-      guard allowed else { return refuse("denied") }
+      guard allowed else {
+        try? emitUnavailable("denied")
+        return
+      }
       picture.preview = lens.preview
       lens.start { [weak self, weak lens] reason in
         guard let self, let lens, run === lens, picture.preview != nil else { return }
-        if let reason { return refuse(reason) }
+        if let reason {
+          stop()
+          release()
+          try? emitUnavailable(reason)
+          return
+        }
         picture.setNeedsLayout()
       }
     }
   }
 
-  private func refuse(_ reason: String) {
-    run?.stop()
+  private func stop() {
     picture.preview = nil
-    try? emitUnavailable(reason)
+    run?.stop()
+    run = nil
+  }
+
+  private func release() {
+    guard let owner else { return }
+    owner.waiting.removeAll { $0 === self }
+    guard owner.active === self else { return }
+    owner.active = nil
+    // The same turn may still bind the shutter result for review.
+    if picture.image == nil, let id = photo?.id {
+      DispatchQueue.main.async { [weak self] in
+        guard let self, run == nil, picture.image == nil, photo?.id == id else { return }
+        photo = nil
+      }
+    }
+    while owner.active == nil, !owner.waiting.isEmpty {
+      owner.waiting.removeFirst().sync()
+    }
   }
 
   func capture() async throws -> String {

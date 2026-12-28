@@ -24,7 +24,8 @@ extension UIWindow {
 // Camera boundaries for a simulator without a lens. Deliver one landscape frame on the camera queue.
 struct AVCaptureDevice {
   let position: AVFoundation.AVCaptureDevice.Position
-  static func requestAccess(for type: AVMediaType) async -> Bool { true }
+  static let allowed = TaskLocal(wrappedValue: true)
+  static func requestAccess(for type: AVMediaType) async -> Bool { allowed.get() }
   static func `default`(
     _ type: AVFoundation.AVCaptureDevice.DeviceType, for media: AVMediaType,
     position: AVFoundation.AVCaptureDevice.Position
@@ -128,13 +129,13 @@ final class CIContext: Sendable {
     let window = TestWindow(frame: CGRect(x: 0, y: 0, width: 300, height: 400))
     let scene = window.scene
     picture.frame = window.bounds
-    window.addSubview(picture)
+    AVCaptureDevice.allowed.withValue(false) { window.addSubview(picture) }
     defer { finder.destroy() }
     let call = CallContext(
       sessionId: 1, generation: 1, owner: 1, requestId: 1, origin: .app,
       userActivation: true, foreground: true)
-    func preview() -> AVCaptureVideoPreviewLayer? {
-      picture.layer.sublayers?.compactMap { $0 as? AVCaptureVideoPreviewLayer }.first
+    func preview(_ view: UIView = picture) -> AVCaptureVideoPreviewLayer? {
+      view.layer.sublayers?.compactMap { $0 as? AVCaptureVideoPreviewLayer }.first
     }
     func until(_ condition: () -> Bool) async throws {
       let deadline = ContinuousClock.now + .seconds(10)
@@ -146,6 +147,26 @@ final class CIContext: Sendable {
     func check(_ condition: Bool, _ message: String) {
       if !condition { failures.append(message) }
     }
+    func shutterError() async throws -> String {
+      do {
+        _ = try await module.takePhoto(context: call, args: ExactMedia_TakePhotoArgs())
+        return "captured"
+      } catch ModuleCallError.permissionDenied {
+        return "PermissionDenied"
+      } catch ModuleCallError.custom("CameraUnavailable", _) {
+        return "CameraUnavailable"
+      }
+    }
+    func nextTurn() async {
+      await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+    }
+    try await until { !events.isEmpty }
+    check(events == ["denied"], "permission event")
+    check(try await shutterError() == "PermissionDenied", "permission error")
+    events.removeAll()
+    try finder.setProps(["active": "false"])
+    check(try await shutterError() == "CameraUnavailable", "inactive camera")
+
     let cases: [(String, UIInterfaceOrientation, UIImage.Orientation)] = [
       ("environment", .landscapeRight, .up), ("user", .landscapeRight, .upMirrored),
       ("environment", .portrait, .right), ("user", .portrait, .leftMirrored),
@@ -164,8 +185,23 @@ final class CIContext: Sendable {
       check(live.connection?.videoOrientation == .landscapeRight, "half turn")
       check(live.connection?.isVideoMirrored == (facing == "user"), "preview mirror")
       scene.effectiveGeometry = .init(orientation)
+      if orientation == .landscapeRight && facing == "environment" {
+        let cancelled = Task {
+          try await module.takePhoto(context: call, args: ExactMedia_TakePhotoArgs())
+        }
+        cancelled.cancel()
+        let result = try? await cancelled.value
+        check(result == nil && renderers.withLock { $0 } == 0, "cancelled shutter rendered")
+      }
       let id = try await module.takePhoto(context: call, args: ExactMedia_TakePhotoArgs())
-      try finder.setProps(["src": id])
+      if facing == "user" {
+        try finder.setProps(["active": "false"])
+        try finder.setProps(["active": "false", "src": id])
+      } else {
+        try finder.setProps(["src": id])
+        try finder.setProps(["src": id, "active": "false"])
+      }
+      await nextTurn()
       try await until { !live.session.isRunning }
       check(preview() == nil && !live.session.isRunning, "review kept camera")
       check(picture.contentMode == .scaleAspectFill && picture.clipsToBounds, "still crop")
@@ -185,6 +221,14 @@ final class CIContext: Sendable {
     check(renderers.withLock { $0 } == 1, "retakes must reuse the renderer")
     try finder.setProps([:])
     try await until { preview()?.session.isRunning == true }
+    let unused = try await module.takePhoto(context: call, args: ExactMedia_TakePhotoArgs())
+    try finder.setProps(["active": "false", "src": ""])
+    await nextTurn()
+    try finder.setProps(["src": unused])
+    check(events == ["expired"] && picture.image == nil, "unreviewed picture survived stop")
+    events.removeAll()
+    try finder.setProps([:])
+    try await until { preview()?.session.isRunning == true }
     let first = preview()!.session
     scene.activationState = .background
     NotificationCenter.default.post(name: UIScene.didEnterBackgroundNotification, object: nil)
@@ -200,6 +244,31 @@ final class CIContext: Sendable {
     NotificationCenter.default.post(name: .AVCaptureSessionRuntimeError, object: second)
     try await until { !second.isRunning }
     check(events == ["failed"] && preview() == nil && !second.isRunning, "runtime error")
+    check(try await shutterError() == "CameraUnavailable", "failed camera")
+    events.removeAll()
+    try finder.setProps([:])
+    try await until { preview()?.session.isRunning == true }
+    check(preview()?.session.isRunning == true, "same lens retry")
+
+    let other = try PhotoProvider.views.values.first!.create(
+      module: module, props: [:], events: sink)
+    defer { other.destroy() }
+    window.addSubview(other.view)
+    check(events == ["busy"] && preview(other.view) == nil, "second preview")
+    events.removeAll()
+    try finder.setProps(["active": "false"])
+    try await until { preview(other.view)?.session.isRunning == true }
+    check(preview(other.view)?.session.isRunning == true && events.isEmpty, "busy recovery")
+    if let live = preview(other.view)?.session {
+      try finder.setProps([:])
+      check(events == ["busy"], "retry while occupied")
+      events.removeAll()
+      NotificationCenter.default.post(name: .AVCaptureSessionRuntimeError, object: live)
+      try await until { preview()?.session.isRunning == true }
+      check(
+        events == ["failed"] && !live.isRunning && preview()?.session.isRunning == true,
+        "handoff on failure")
+    }
     print(failures.isEmpty ? "passed" : failures.joined(separator: ", "))
   }
 }

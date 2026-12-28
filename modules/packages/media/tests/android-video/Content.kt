@@ -7,7 +7,7 @@ import java.nio.file.Files
 open class Context {
     val cacheDir by lazy { Files.createTempDirectory("clip").toFile() }
     val applicationContext get() = this
-    val mainExecutor = java.util.concurrent.Executor { it.run() }
+    var mainExecutor = java.util.concurrent.Executor { it.run() }
     val granted = mutableSetOf<String>()
 
     fun checkSelfPermission(name: String) =

@@ -1645,10 +1645,12 @@ to the same view's `src` to review the picture with the same crop. The
 camera stops during review and when the app enters the background.
 Keep any overlay in the page. It stays separate from the image.
 
-The string identifies one picture in memory. Clearing `src` discards the
-picture and restarts the preview. Set `active=false` too to keep the camera
-off. Removing the view discards the picture. No file goes to the photo
-library and the app needs no microphone access.
+The string identifies one picture in memory. You can set `active=false`
+and `src` together to review it. Stopping the preview without setting
+`src` discards the picture. Clearing `src` after review discards it too
+and restarts the preview if the view is active. Removing the view always
+discards the picture. No file goes to the photo library and the app needs
+no microphone access.
 
 The [camera example](packages/media/tests/still/app.contract) gives the
 view a tag with `use Viewfinder as camera-preview, takePhoto from "@exact/media"`.
@@ -1661,6 +1663,8 @@ camera-preview(active=running, facing=(front ? "user" : "environment"), src=phot
 The argument to `refused` is `"denied"` for a refused
 permission, `"missing"` for a missing lens, `"busy"` for a second preview,
 `"failed"` if the camera fails, or `"expired"` for an invalid picture.
+A second preview starts automatically when the first stops or fails.
+To retry a missing or failed camera, turn `active` off and back on.
 Wait for a live picture before pressing the shutter. A refused permission
 gives the mutation `PermissionDenied` on both hosts. Use the view’s event
 for the reason a picture is unavailable. Android reports `CameraUnavailable`

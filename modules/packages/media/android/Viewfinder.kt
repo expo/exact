@@ -33,7 +33,11 @@ import kotlin.math.max
 
 private class Shutter : AutoCloseable {
     var active: Finder? = null
-    override fun close() { active = null }
+    val waiting = linkedSetOf<Finder>()
+    override fun close() {
+        active = null
+        waiting.clear()
+    }
 }
 
 private fun ExactModuleContext.shutter() = service(Shutter::class.java, ::Shutter)
@@ -110,15 +114,14 @@ private class Finder(
     private fun sync(switched: Boolean = false) {
         val wanted = active && shown && !stopped && still.parent == null
         if (wanted && live?.facing == facing) return
-        live?.let {
-            live = null
-            it.close()
-            view.removeView(it)
+        stop()
+        if (!wanted) return release()
+        if (shutter.active != null && shutter.active !== this) {
+            if (shutter.waiting.add(this)) refuse("busy")
+            return
         }
-        if (shutter.active === this) shutter.active = null
-        if (!wanted || asking) return
-        if (shutter.active != null) return refuse("busy")
         shutter.active = this
+        if (asking) return
         if (!allowed()) {
             if (denied) {
                 if (switched) refuse("denied")
@@ -129,10 +132,41 @@ private class Finder(
             return
         }
         val preview = Preview(activity, facing) { source, reason ->
-            if (live === source) refuse(reason)
+            // Surface creation can fail while TextureView is drawing.
+            activity.mainExecutor.execute {
+                if (live !== source) return@execute
+                stop()
+                if (reason != "denied") release()
+                refuse(reason)
+            }
         }
         live = preview
         view.addView(preview)
+    }
+
+    private fun stop() {
+        val preview = live ?: return
+        live = null
+        preview.close()
+        view.removeView(preview)
+    }
+
+    private fun release() {
+        shutter.waiting.remove(this)
+        if (shutter.active !== this) return
+        shutter.active = null
+        // The same turn may still bind the shutter result for review.
+        if (still.parent == null && photo != null) {
+            val id = photo?.first
+            activity.mainExecutor.execute {
+                if (live == null && still.parent == null && photo?.first == id) photo = null
+            }
+        }
+        while (shutter.active == null && shutter.waiting.isNotEmpty()) {
+            val next = shutter.waiting.first()
+            shutter.waiting.remove(next)
+            next.sync()
+        }
     }
 
     private fun refuse(reason: String) = events.event("unavailable", reason)
@@ -205,17 +239,26 @@ private class Preview(
         refuse(this, reason)
     }
 
+    private fun choose(manager: CameraManager): Triple<String, CameraCharacteristics, Size>? {
+        val lens = if (facing == "user") CameraMetadata.LENS_FACING_FRONT else CameraMetadata.LENS_FACING_BACK
+        for (id in manager.cameraIdList) {
+            val info = manager.getCameraCharacteristics(id)
+            if (info[CameraCharacteristics.LENS_FACING] != lens) continue
+            val capabilities = info[CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES] ?: continue
+            if (CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_BACKWARD_COMPATIBLE !in capabilities) continue
+            val size = info[CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP]
+                ?.getOutputSizes(SurfaceTexture::class.java)
+                ?.minByOrNull { abs(it.width * it.height - 1280 * 720) } ?: continue
+            return Triple(id, info, size)
+        }
+        return null
+    }
+
     @SuppressLint("MissingPermission")
     override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
         try {
             val manager = activity.getSystemService(CameraManager::class.java)
-            val lens = if (facing == "user") CameraMetadata.LENS_FACING_FRONT else CameraMetadata.LENS_FACING_BACK
-            val id = manager.cameraIdList.firstOrNull {
-                manager.getCameraCharacteristics(it)[CameraCharacteristics.LENS_FACING] == lens
-            } ?: return fail("missing")
-            val info = manager.getCameraCharacteristics(id)
-            val sizes = checkNotNull(info[CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP])
-            val buffer = sizes.getOutputSizes(SurfaceTexture::class.java).minBy { abs(it.width * it.height - 1280 * 720) }
+            val (id, info, buffer) = choose(manager) ?: return fail("missing")
             texture.setDefaultBufferSize(buffer.width, buffer.height)
             val turn = info[CameraCharacteristics.SENSOR_ORIENTATION] ?: 0
             size = if (turn % 180 == 0) buffer else Size(buffer.height, buffer.width)

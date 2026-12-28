@@ -3,13 +3,19 @@ package exact.modules.exact_media.photo
 import android.app.Activity
 import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
+import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CameraMetadata
+import android.hardware.camera2.params.StreamConfigurationMap
+import android.util.Size
 import android.view.TextureView
 import android.widget.FrameLayout
 import android.widget.ImageView
+import exact.android.ExactCallFailure
 import exact.android.ExactModule
 import exact.android.ExactModuleContext
 import exact.android.ExactNativeEvents
+import java.util.concurrent.Executor
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.startCoroutine
@@ -37,6 +43,7 @@ fun main() {
         suspend { takePhoto(context) }.startCoroutine(Continuation(EmptyCoroutineContext) { answer = it })
         return checkNotNull(answer)
     }
+    fun errorCode() = (capture().exceptionOrNull() as ExactCallFailure).code
     view.onVisibilityAggregated(true)
     life.onActivityResumed(activity)
     check(reason() == "denied")
@@ -44,22 +51,36 @@ fun main() {
     check(requests == listOf("android.permission.CAMERA"))
     check(reason() == "denied")
     finder.setProps(mapOf("facing" to "user"))
-    check(JSONObject.sent.isEmpty() && capture().isFailure)
+    check(JSONObject.sent.isEmpty() && errorCode() == "PermissionDenied")
     finder.setProps(mapOf("active" to "false"))
     activity.granted.add(requests.single())
 
     val texture = SurfaceTexture()
+    fun start(preview: TextureView) {
+        preview.surfaceTextureListener!!.onSurfaceTextureAvailable(texture, preview.width, preview.height)
+    }
     fun open(facing: String): TextureView {
         finder.setProps(mapOf("facing" to facing))
         val preview = view.children.single() as TextureView
-        preview.surfaceTextureListener!!.onSurfaceTextureAvailable(texture, preview.width, preview.height)
+        start(preview)
         return preview
     }
+    fun sensor(capability: Int, sizes: Array<Size>) = CameraCharacteristics(
+        mapOf(
+            CameraCharacteristics.LENS_FACING to CameraMetadata.LENS_FACING_BACK,
+            CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES to intArrayOf(capability),
+            CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP to StreamConfigurationMap(sizes),
+        ),
+    )
     val lenses = CameraManager.cameras
-    CameraManager.cameras = lenses - "1"
-    open("user")
-    check(reason() == "missing" && capture().isFailure)
-    CameraManager.cameras = lenses
+    CameraManager.cameras = mapOf(
+        "depth" to sensor(CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_DEPTH_OUTPUT, arrayOf(Size(640, 480))),
+        "empty" to sensor(CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_BACKWARD_COMPATIBLE, emptyArray()),
+    )
+    open("environment")
+    check(reason() == "missing" && errorCode() == "CameraUnavailable")
+    check(view.children.isEmpty())
+    CameraManager.cameras += lenses
     for ((lens, id) in listOf("environment" to "0", "user" to "1")) {
         val preview = open(lens)
         val camera = checkNotNull(CameraManager.last)
@@ -76,7 +97,18 @@ fun main() {
         listener.onSurfaceTextureUpdated(texture)
         check(preview.placement?.angle == -90f)
         val photo = capture().getOrThrow()
-        finder.setProps(mapOf("src" to photo))
+        val posted = ArrayDeque<Runnable>()
+        val executor = activity.mainExecutor
+        activity.mainExecutor = Executor { posted.addLast(it) }
+        if (lens == "user") {
+            finder.setProps(mapOf("active" to "false"))
+            finder.setProps(mapOf("active" to "false", "src" to photo))
+        } else {
+            finder.setProps(mapOf("src" to photo))
+            finder.setProps(mapOf("src" to photo, "active" to "false"))
+        }
+        while (posted.isNotEmpty()) posted.removeFirst().run()
+        activity.mainExecutor = executor
         val review = view.children.single() as ImageView
         check(review.scaleType == ImageView.ScaleType.CENTER_CROP && review.image == Bitmap(720, 1280, -90f))
         check(camera.closed && capture().isFailure)
@@ -93,12 +125,42 @@ fun main() {
         finder.setProps(mapOf("src" to photo))
         check(reason() == "expired")
     }
+    val live = open("environment")
+    live.surfaceTextureListener!!.onSurfaceTextureUpdated(texture)
+    val unused = capture().getOrThrow()
+    finder.setProps(mapOf("active" to "false", "src" to ""))
+    finder.setProps(mapOf("src" to unused))
+    check(reason() == "expired" && view.children.isEmpty())
+
     open("environment")
+    val failed = checkNotNull(CameraManager.last)
+    failed.callback.onError(failed, 1)
+    check(reason() == "failed" && failed.closed && view.children.isEmpty())
+    check(errorCode() == "CameraUnavailable")
+    open("environment")
+    check(CameraManager.last !== failed)
     life.onActivityStopped(activity)
     check(CameraManager.last!!.closed && view.children.isEmpty() && capture().isFailure)
     life.onActivityResumed(activity)
     check(view.children.single() is TextureView)
+    val other = viewfinder(context).create(module, emptyMap(), events)
+    val waiting = other.view as FrameLayout
+    waiting.onVisibilityAggregated(true)
+    check(reason() == "busy" && waiting.children.isEmpty())
     finder.destroy()
+    val resumed = waiting.children.single() as TextureView
+    start(resumed)
+    resumed.surfaceTextureListener!!.onSurfaceTextureUpdated(texture)
+    check(capture().isSuccess && JSONObject.sent.isEmpty())
+    val atRisk = checkNotNull(CameraManager.last)
+    val retry = viewfinder(context).create(module, emptyMap(), events)
+    retry.view.onVisibilityAggregated(true)
+    check(reason() == "busy")
+    atRisk.callback.onDisconnected(atRisk)
+    check(reason() == "failed" && atRisk.closed)
+    check((retry.view as FrameLayout).children.single() is TextureView)
+    other.destroy()
+    retry.destroy()
     context.close()
     check(view.children.isEmpty() && activity.watchers.isEmpty())
 }
