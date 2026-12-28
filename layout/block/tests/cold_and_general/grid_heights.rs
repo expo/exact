@@ -353,3 +353,138 @@ fn a_grid_shares_its_content_size_again() {
     let lower = grid(1, |s| s.max_size[1] = px(300.));
     assert_eq!(starts(&lower, 1), [[109.5, 146.]; 3]);
 }
+
+/// A maximum height also shrinks the rows beside content that turns the height of its row into a
+/// width: a column that wraps, or a square without a width of its own. The item takes that height
+/// if it is stretched or its height is a percentage. Chromium's boxes. Firefox never shrinks the
+/// rows in a block.
+#[test]
+fn a_maximum_height_shrinks_the_rows_beside_content_that_reads_its_row() {
+    use AlignSelf::{Auto, Start};
+    let block = |size| {
+        let mut s = style(Display::Block);
+        s.size = size;
+        s
+    };
+    let auto = LengthValue::Auto;
+    let half = LengthValue::Percent(0.5);
+    let line = || node(block([px(20.), px(50.)]), vec![]);
+    let lines = || vec![line(), line()];
+    let square = |width, align| {
+        let mut s = block([width, auto]);
+        s.align_self = align;
+        s.aspect_ratio = Some(AspectRatio::new(1., 1.));
+        vec![node(s, vec![])]
+    };
+    let picture = |align| {
+        let mut s = block([auto; 2]);
+        s.align_self = align;
+        vec![image(s)]
+    };
+    let below = [[0., 0., 20., 50.], [0., 50., 20., 50.]];
+    let beside = [[0., 0., 20., 50.], [160., 0., 20., 50.]];
+    // The first row, the second one, the height of the item in it and the boxes in the item.
+    for (content, align, height, [first, second, item], inner) in [
+        (lines(), Auto, auto, [20., 100., 100.], &below[..]),
+        (lines(), Start, auto, [60., 100., 100.], &below),
+        (lines(), Start, half, [20., 100., 50.], &beside),
+        (square(auto, Auto), Auto, auto, [30., 0., 0.], &[[0.; 4]]),
+        (square(auto, Auto), Start, auto, [60., 0., 0.], &[[0.; 4]]),
+        (square(auto, Start), Auto, auto, [60., 0., 0.], &[[0.; 4]]),
+        (
+            square(half, Auto),
+            Auto,
+            auto,
+            [20., 160., 160.],
+            &[[0., 0., 160., 160.]],
+        ),
+        (
+            picture(Auto),
+            Auto,
+            auto,
+            [20., 20., 20.],
+            &[[0., 0., 40., 20.]],
+        ),
+        (
+            picture(Start),
+            Auto,
+            auto,
+            [60., 20., 20.],
+            &[[0., 0., 40., 20.]],
+        ),
+        (
+            square(px(40.), Auto),
+            Auto,
+            auto,
+            [60., 40., 40.],
+            &[[0., 0., 40., 40.]],
+        ),
+    ] {
+        let mut s = style(Display::Flex);
+        (s.align_self, s.size[1]) = (align, height);
+        if content.len() == 2 {
+            (s.flex_direction, s.flex_wrap) = (FlexDirection::Column, FlexWrap::Wrap);
+        }
+        let mut grid = style(Display::Grid);
+        grid.max_size[1] = px(100.);
+        grid.grid.rows = vec![GridTrackSize::MinMax(Box::new((
+            GridTrackSize::Length(px(20.)),
+            GridTrackSize::Length(px(60.)),
+        )))];
+        let items = vec![
+            node(block([auto, px(10.)]), vec![]),
+            node(s, content),
+            node(block([auto, px(70.)]), vec![]),
+        ];
+        let mut boxes = vec![
+            [0., 0., 320., 100.],
+            [0., 0., 320., 10.],
+            [0., first, 320., item],
+        ];
+        boxes.extend(inner);
+        boxes.push([0., first + second, 320., 70.]);
+        assert_boxes(node(grid, items), &boxes);
+    }
+}
+
+/// Two boxes below each other are 95px high in a grid of at most 80px. The rows shrink to 80px
+/// only if the column that wraps takes its width from them.
+#[test]
+fn a_column_of_a_given_width_keeps_its_height_in_a_grid_at_its_maximum() {
+    let [auto, half] = [LengthValue::Auto, LengthValue::Percent(0.5)];
+    let [least, most] =
+        [SizeKeyword::MinContent, SizeKeyword::MaxContent].map(LengthValue::Keyword);
+    // The width of the column and its limits, its size, and where its second box stands.
+    for (widths, size, second) in [
+        ([px(60.), auto, auto], [60., 95.], [0., 50.]),
+        ([half, auto, auto], [160., 80.], [80., 0.]),
+        ([least, auto, auto], [20., 80.], [20., 0.]),
+        ([px(60.), least, auto], [60., 80.], [30., 0.]),
+        ([px(60.), auto, most], [40., 80.], [20., 0.]),
+        ([auto, px(60.), auto], [320., 80.], [160., 0.]),
+        ([auto; 3], [320., 80.], [160., 0.]),
+    ] {
+        let mut s = style(Display::Flex);
+        s.flex_direction = FlexDirection::Column;
+        s.flex_wrap = FlexWrap::Wrap;
+        [s.size[0], s.min_size[0], s.max_size[0]] = widths;
+        s.min_size[1] = px(60.);
+        let inside = [50., 45.].map(|height| {
+            let mut s = style(Display::Block);
+            s.size = [px(20.), px(height)];
+            node(s, vec![])
+        });
+        let mut grid = style(Display::Grid);
+        grid.max_size[1] = px(80.);
+        let root = node(grid, vec![node(s, inside.into())]);
+        assert_boxes(
+            root,
+            &[
+                [0., 0., 320., 80.],
+                [0., 0., size[0], size[1]],
+                [0., 0., 20., 50.],
+                [second[0], second[1], 20., 45.],
+            ],
+        );
+    }
+}

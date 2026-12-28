@@ -455,6 +455,9 @@ fn builds_the_search_for_nearby_services_for_both_apple_hosts() {
     compile_example("local-network/tests/speakers");
 }
 
+#[path = "audio_provider_tests.rs"]
+mod audio;
+
 #[cfg(target_os = "macos")]
 fn compile_example(app: &str) {
     let app = root().join("modules/packages").join(app);
@@ -582,9 +585,6 @@ precondition(!again)
         );
     }
 }
-
-#[path = "call_tests.rs"]
-mod incoming;
 
 #[cfg(target_os = "macos")]
 #[test]

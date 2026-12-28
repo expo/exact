@@ -471,7 +471,6 @@ pub(super) struct SwiftHooks {
     pub background_calls: bool,
     pub menu_interactions: bool,
     pub select_control: bool,
-    pub sized_select: bool,
     pub live_options: bool,
     pub option_groups: bool,
     pub option_lines: bool,
@@ -512,6 +511,7 @@ pub(super) struct SwiftHooks {
     pub custom_fonts: bool,
     pub font_lines: bool,
     pub face_options: bool,
+    pub inset_clip: bool,
     /// A subtree stops the reader's text size from growing.
     pub text_size_limit: bool,
     pub symbol_variants: bool,
@@ -629,8 +629,8 @@ pub(super) struct SwiftHooks {
     pub window_split_acceptance: bool,
     pub tier2_text: bool,
     pub tier2_stress_lab: bool,
-    /// Whether the canonical renderer draws the pages (LLP 1172.023.007).
-    pub canonical: bool,
+    /// Whether the uniform renderer draws the pages (LLP 1172.023.007).
+    pub uniform: bool,
 }
 
 // A resident session keeps its turn records inside the constructor.

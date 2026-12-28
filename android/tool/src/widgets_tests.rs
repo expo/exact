@@ -84,7 +84,9 @@ fn each_entry_has_a_receiver_and_a_provider_that_follow_its_kind() {
             .contains(r#"Triple("a.values", "next", listOf("exact.android.ExactWidget_61")),"#));
         // Without a `configuration` the APK has no screen for the choices.
         assert!(!receivers.contains("<activity"));
-        assert!(files["Declared.kt"].contains("WIDGET_CHOICES = false"));
+        for off in ["WIDGET_CHOICES = false", "WIDGET_PINS = false"] {
+            assert!(files["Declared.kt"].contains(off));
+        }
         assert!(!files["res/xml/exact_widget_61.xml"].contains("configure"));
         assert!(!files.contains_key("res/values/exact_widget_configure.xml"));
     }
@@ -275,11 +277,33 @@ fn a_configuration_adds_its_screen_and_what_it_offers() {
         assert!(kotlin.contains(part), "{part}\n{kotlin}");
     }
 
+    // Without an offer the receivers store no choices for one.
+    assert!(kotlin.contains("WIDGET_PINS = false"));
+
     let [day, night] = ["values", "values-night"]
         .map(|dir| read(&format!("res/{dir}/exact_widget_configure.xml")));
     assert!(day.contains("DeviceDefault.Light.NoActionBar") && day.contains("#ffffffff"));
     assert!(day.contains(r##""android:colorAccent">#ff0a84ff<"##));
     assert!(night.contains("DeviceDefault.NoActionBar") && night.contains("#ff101010"));
+}
+
+#[test]
+fn an_offered_widget_takes_its_choices_and_needs_the_widgets() {
+    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules/packages/device/tests/pin");
+    let entry = app.join("app.contract");
+    let source = fs::read_to_string(&entry).unwrap();
+    let (plan, _) = contract::compile_path_source_mapped(&entry, &source).unwrap();
+    let out = tempfile::tempdir().unwrap();
+    stage_widgets(&app, &plan, out.path()).unwrap();
+    let kotlin = fs::read_to_string(out.path().join("Declared.kt")).unwrap();
+    assert!(kotlin.contains("WIDGET_PINS = true"));
+    assert!(kotlin.contains(r#"listedWidgets = listOf("forecast" to "666f726563617374")"#));
+    let refused = leaves_out_widgets(&app, &plan, "the reason").unwrap_err();
+    let text = refused.to_string();
+    assert!(
+        text.contains("`requestPinWidget` needs") && text.contains("the reason"),
+        "{text}"
+    );
 }
 
 /// `WidgetPaintTest.kt` draws with these layouts. `EXACT_UPDATE=1` writes them again.

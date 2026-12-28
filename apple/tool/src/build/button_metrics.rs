@@ -30,7 +30,7 @@ fn configurations_for(plan: &Plan, node: &exact_plan::NodesRow) -> Vec<(u32, u32
     for binding in node_bindings(plan, node) {
         if exact_core_plan::button_size_binding(&binding)
             && !exact_core_plan::button_sizes(plan, &binding, |size| {
-                sizes.insert(exact_core_plan::measured_button_size(size as u8, 0));
+                sizes.insert(size);
             })
         {
             return Vec::new();
