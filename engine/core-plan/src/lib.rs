@@ -176,9 +176,10 @@ pub use queries::{
     haptic_commands_required, has_app_sources, hears_paste, list_seek_required,
     modal_back_required, needs_dialogs, never_wakes, open_url_required, opens_find,
     paste_html_required, root_font_command_required, route_sheets, routes_keys,
-    secret_header_names, share_html_required, share_required, shares_stream, shares_streams,
-    shows_time, sounds_required, surface_resource_reads, uses_activities, uses_canvas_capture,
-    uses_media_seek, uses_motion_transaction, uses_range_frame, uses_scroll_metrics, FRAME_EVENTS,
+    secret_header_names, share_html_required, share_preview_required, share_required,
+    shares_stream, shares_streams, shows_time, sounds_required, surface_resource_reads,
+    uses_activities, uses_canvas_capture, uses_media_seek, uses_motion_transaction,
+    uses_range_frame, uses_scroll_metrics, FRAME_EVENTS,
 };
 mod button_subtitles;
 pub use button_subtitles::button_subtitles;
@@ -340,8 +341,9 @@ pub use theme::{
     colour_with as theme_colour_with, css_colours as theme_css_colours,
     fixed_literal as theme_fixed_literal, fixed_number as theme_fixed_number,
     fixed_scalar as theme_fixed_scalar, fixed_value as theme_fixed_value, generic_font_stack,
-    linked_colour as theme_linked_colour, paint_value as theme_paint_value,
-    takes_number as theme_takes_number, FULL_THEME,
+    linked_colour as theme_linked_colour, paint_value as theme_paint_value, scheme_colour,
+    surface_colour, surface_colour_value, takes_number as theme_takes_number, SurfaceColour,
+    FULL_THEME,
 };
 mod theme;
 use columns::rule_of;
@@ -1215,6 +1217,10 @@ impl Links {
             #[cfg(exact_time_zones)]
             if key == "table.time_zones" {
                 return Some(Lower::Metadata);
+            }
+            #[cfg(exact_surface_colors)]
+            if key == "table.surface_colors" {
+                return metadata(authored || host == AdmissionHost::AndroidCanvas);
             }
             #[cfg(exact_dials)]
             if key == "table.dials" {

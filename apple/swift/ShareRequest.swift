@@ -9,6 +9,7 @@ struct AppleShareDecoder {
     var url = ""
     var pictures: [UInt32] = []
     var excerpt = ShareExcerpt()
+    var preview = SharePreview()
     func initialItems() -> [Any]? {
       var items: [Any] = []
       if !text.isEmpty { items.append(excerpt.item(text)) }
@@ -45,7 +46,9 @@ struct AppleShareDecoder {
       let next = request
       request = nil
       return arg == 1 ? next : nil
-    default: request?.excerpt.read(kind, arg)
+    default:
+      request?.excerpt.read(kind, arg)
+      request?.preview.read(kind, arg)
     }
     return nil
   }

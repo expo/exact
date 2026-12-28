@@ -119,6 +119,9 @@ pub fn command_args<'e>(name: &str, args: &'e [Expr]) -> Vec<Option<&'e Expr>> {
     // The Web Share API's members, `stopSounds`' group and `setSounds`'
     // options, in a fixed order, `none` where the author gave none.
     let order: &[&str] = match name {
+        "share" if named("preview").is_some() => {
+            &["title", "text", "url", "files", "html", "preview"]
+        }
         "share" if named("html").is_some() => &["title", "text", "url", "files", "html"],
         "share" => &["title", "text", "url", "files"],
         "motion" => &["transition"],

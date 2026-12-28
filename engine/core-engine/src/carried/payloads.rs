@@ -234,7 +234,9 @@ pub(in super::super) fn publish_poster(
         exact_scene::ImageSource::new(node, u32::from(!remote)),
         source,
     );
-    if let Some(style) = exact_scene::ImageStyle::for_image(node, fit, 0, None, 0, 0, &[]) {
+    if let Some(style) =
+        exact_scene::ImageStyle::for_image(node, fit, 0, None, 0, Default::default())
+    {
         crate::publication::side(sides, style);
     }
     Ok(())

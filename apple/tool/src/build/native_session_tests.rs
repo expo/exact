@@ -1038,3 +1038,23 @@ fn only_a_plan_with_a_text_size_limit_links_it_and_captures_its_categories() {
         assert_eq!(found, sizes, "{limit}");
     }
 }
+
+#[test]
+fn title_sizing_is_opt_in() {
+    let plan = plan(r#"text "The next train to the city leaves in ten minutes""#);
+
+    for (host, expected) in [
+        (Host::default(), false),
+        (Host::default().title_sizing(), true),
+    ] {
+        let bindings = host.emit(&plan).unwrap();
+        for source in [
+            "embedding/TitleSurface",
+            "embedding/TitleFit",
+            "swift/FittingWidth",
+        ] {
+            let file = crate::root().join(format!("apple/{source}.swift"));
+            assert_eq!(bindings.required_sources.contains(&file), expected);
+        }
+    }
+}

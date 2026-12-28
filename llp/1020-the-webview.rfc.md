@@ -42,6 +42,8 @@ Two tests open one document in the sheet and in a plain web view. In the plain v
 - `cargo test -p exact-sdui-server --test artifact_network ios -- --ignored`
 - `EXACT_ANDROID_SERIAL=<serial> cargo test -p exact-sdui-server --test artifact_network android -- --ignored`
 
+The Android command also opens sheets through the Java bridge of the demo app and requires that closing one leaves the sheet below it open.
+
 ## 3. Typed Bridge, Chrome, and Bounds
 
 - In the iOS and Android sheets the document calls `window.exactArtifactBridge.postMessage(text)`. The app hears a string of at most 4096 UTF-8 bytes from the main frame, and at most 64 texts a second. The count starts again with the first text after each second. The host drops the others without an error. A text from a closed sheet does not reach the next one's action.

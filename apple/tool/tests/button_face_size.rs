@@ -152,7 +152,7 @@ final class SceneImageView: UIView {
   func shows(symbol: String, _ font: UIFont?) -> Bool { false }
   func configure(
     source: String, kind: UInt32, fit: UInt32, tint: UIColor?, label: String,
-    loader: ImageLoader, initialSize: CGSize?, lazy: Bool, symbolFont: UIFont?,
+    loader: ImageLoader, initialSize: CGSize?, lazy: Bool, symbolFont: UIFont?, symbolValue: UInt32,
     onNatural: @escaping (CGSize?) -> Void
   ) {
     if symbolFace.superview == nil { addSubview(symbolFace) }
