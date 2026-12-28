@@ -129,6 +129,9 @@ actor WatchDriver {
 }
 
 private final class Session {
+  #if WATCH_QUERIES
+    private let queries: UnsafeMutableRawPointer?
+  #endif
   private let raw: UnsafeMutableRawPointer
   private let snapshot: UnsafeMutableRawPointer
   private let date: () -> Date
@@ -145,6 +148,9 @@ private final class Session {
           size.width, size.height, size.font, measure, exact_links_create_deferred())
       })
     else { throw WatchRefusal("Cannot open watch session. Check the compiled entry.") }
+    #if WATCH_QUERIES
+      queries = exact_watch_queries_open()
+    #endif
     raw = handle
     snapshot = exact_snapshot_create()
     self.date = date
@@ -157,6 +163,9 @@ private final class Session {
   }
 
   deinit {
+    #if WATCH_QUERIES
+      exact_watch_queries_close(queries)
+    #endif
     exact_snapshot_free(snapshot)
     exact_session_free(raw)
   }
@@ -212,6 +221,11 @@ private final class Session {
   }
 
   func take() throws -> WatchFrame? {
+    #if WATCH_QUERIES
+      guard exact_watch_queries_run(queries, raw) else {
+        throw WatchRefusal(string { exact_session_error(raw, $0) })
+      }
+    #endif
     guard let revision = exact_session_take(raw) else { return nil }
     defer { exact_revision_release(revision) }
     guard exact_snapshot_apply(snapshot, revision) else {

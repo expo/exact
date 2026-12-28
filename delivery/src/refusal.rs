@@ -174,12 +174,12 @@ impl Delivery {
     }
 
     fn refused_sequence(&self, error: &Error, metadata: &SignedUpdateMetadata) -> Option<u64> {
-        let trust = self.stored_trust().ok()??;
         match error {
             Error::Trust(TrustError::TargetsRollback { seq, .. }) => Some(*seq),
             Error::Trust(
                 TrustError::TimestampRollback { seq, .. } | TrustError::ImmutableConflict { seq },
             ) => {
+                let trust = self.stored_trust().ok()??;
                 let (_, root) = exact_trust::parse_root(&trust.root_bytes).ok()?;
                 if let FreshnessPolicy::SignedHead { .. } = root.freshness {
                     return Some(*seq);
@@ -191,9 +191,10 @@ impl Delivery {
                 Some(timestamp.targets_sequence)
             }
             Error::Trust(_) => None,
-            // Later errors follow the acceptance of the targets.
-            _ => (trust.targets_sha256 == sha256_bytes(metadata.targets.as_bytes()))
-                .then_some(trust.targets_seq_floor),
+            _ => {
+                let (digest, sequence) = self.verified_targets?;
+                (digest == sha256_bytes(metadata.targets.as_bytes())).then_some(sequence)
+            }
         }
     }
 

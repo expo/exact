@@ -621,49 +621,7 @@ pub(crate) struct ColdRegion {
     pub(crate) slots: Vec<u32>,
 }
 
-/// Operands consumed and whether a value replaces them on the fallthrough path.
-/// Map and filter account for their callback as one operation. A return ends
-/// the path, leaving the result for the analysis to inspect.
-pub(crate) fn stack_effect(
-    plan: &exact_plan::Plan,
-    ins: &exact_plan::bytecode::Instruction,
-) -> Option<(usize, bool)> {
-    use exact_plan::Opcode as O;
-    let id = ins.args[0] as usize;
-    Some(match ins.op {
-        O::Jump
-        | O::JumpIfNone
-        | O::DropLocal
-        | O::Refresh
-        | O::MoreResource
-        | O::RetryResource
-        | O::Return => (0, false),
-        O::JumpIfFalse | O::Pop | O::BindLocal | O::StoreSlot | O::SendKey => (1, false),
-        O::Command | O::CallActionProp => (ins.args[1] as usize, false),
-        O::Send => (ins.args[2] as usize, false),
-        O::Call => (exact_plan::Stdlib::from_wire(id as u8)?.arity(), true),
-        O::Number
-        | O::Bool
-        | O::Str
-        | O::None
-        | O::Unit
-        | O::LoadSlot
-        | O::LoadDerive
-        | O::LoadParam
-        | O::LoadItem
-        | O::LoadIndex
-        | O::LoadBound
-        | O::LoadLocal => (0, true),
-        O::PendingKey => (1, true),
-        op if crate::active::reads_request_state(op) => (0, true),
-        O::Field | O::Some | O::Unwrap | O::Map | O::Filter => (1, true),
-        O::List => (id, true),
-        O::CallFn => (usize::from(plan.functions.get(id)?.arity), true),
-        O::NativeProps => (id * 2, true),
-        O::Record => (plan.types[id].fields.len as usize, true),
-        op => (crate::expr::primitive_arity(op)?, true),
-    })
-}
+pub(crate) use exact_plan_analysis::arguments::stack_effect;
 
 impl<'p> Plan<'p> {
     pub(crate) fn route_entry_type(&self) -> Option<TypesId> {

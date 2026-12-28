@@ -276,12 +276,14 @@ fn a_standard_package_keeps_the_link_while_its_files_stay_the_same() {
 #[test]
 fn a_reused_link_brings_back_the_resources_of_the_swift_packages() {
     let app = tempfile::tempdir().unwrap();
+    let span = Path::new("Frameworks/libswiftCompatibilitySpan.dylib");
     let binary = Path::new("Frameworks/Records.framework/Records");
     let intents = Path::new("Metadata.appintents/extract.actionsdata");
     let privacy = Path::new("Records_Records.bundle/PrivacyInfo.xcprivacy");
     let nested = Path::new("Words_Words.bundle/en.lproj/Localizable.strings");
     for (path, text) in [
         (binary, "code"),
+        (span, "runtime"),
         (intents, "shortcuts"),
         (privacy, "privacy"),
         (nested, "words"),
@@ -298,7 +300,7 @@ fn a_reused_link_brings_back_the_resources_of_the_swift_packages() {
     let resources = package_resources(app.path(), &own).unwrap();
     assert_eq!(
         resources.keys().collect::<Vec<_>>(),
-        [binary, intents, privacy, nested]
+        [binary, span, intents, privacy, nested]
     );
 
     let key = |lock: &str| vec![("modules/Package.resolved".to_owned(), lock.to_owned())];
@@ -314,7 +316,7 @@ fn a_reused_link_brings_back_the_resources_of_the_swift_packages() {
     assert_eq!(fs::read_dir(next.path()).unwrap().count(), 0);
     assert!(link.restore(&key("a1"), next.path(), "Meter").unwrap());
     #[cfg(unix)]
-    {
+    for binary in [binary, span] {
         use std::os::unix::fs::PermissionsExt;
         assert_ne!(
             fs::metadata(next.path().join(binary))
@@ -328,6 +330,7 @@ fn a_reused_link_brings_back_the_resources_of_the_swift_packages() {
     for (path, text) in [
         (Path::new("Meter"), "linked"),
         (binary, "code"),
+        (span, "runtime"),
         (intents, "shortcuts"),
         (privacy, "privacy"),
         (nested, "words"),

@@ -216,7 +216,7 @@ fn a_target_that_cannot_run_is_refused() {
 }
 
 #[test]
-fn the_web_takes_the_options_that_only_its_publisher_takes() {
+fn every_target_takes_the_options_that_only_the_web_publisher_reads() {
     let json = r#"{"app":{"id":"example.testplat","name":"TestPlat"},"packages":["{scope}/in-app-browser"],
         "web_routes":{"transition":"slide"},"event_streams":{"message":{"on_event":"received"}}}"#;
     let source = r#"type Message = { text: string }
@@ -236,13 +236,10 @@ test "stream":
   expect text "history" == "Hi"
 "#;
     let dir = app(tests, &[("app.json", json), ("app.contract", source)]);
-    for targets in [&["web"][..], &[]] {
+    for targets in [&["web"][..], &["macos"], &[]] {
         let out = on(&dir, None, targets);
         assert!(out.findings.is_empty(), "{:?}", out.findings);
     }
-    let macos = on(&dir, None, &["macos"]);
-    let why = &macos.findings[0].message;
-    assert!(why.contains("requires the web publisher"), "{why}");
 }
 
 #[test]

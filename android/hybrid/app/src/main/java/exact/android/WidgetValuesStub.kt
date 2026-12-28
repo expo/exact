@@ -6,3 +6,5 @@ import android.content.Context
 internal const val WIDGET_VALUES = false
 
 internal inline fun saveWidgetValues(context: Context, handle: Long) {}
+
+internal inline fun readPlacedWidgets(context: Context, handle: Long, now: Long) = false

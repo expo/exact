@@ -32,6 +32,10 @@ fn seeded_mac_relay_and_declared_helper_are_signed_before_their_app() {
     let helpers = dir.path().join("Contents/Helpers");
     fs::create_dir_all(&helpers).unwrap();
     fs::write(helpers.join("exact-mcp"), "").unwrap();
+    let frameworks = dir.path().join("Contents/Frameworks");
+    fs::create_dir(&frameworks).unwrap();
+    let library = frameworks.join("libswiftCompatibilitySpan.dylib");
+    fs::write(&library, "").unwrap();
     let mut signed = Vec::new();
     let speech = helpers.join("speech");
     sign_bundle(dir.path(), "test", Some(&speech), None, None, |cmd, _| {
@@ -44,7 +48,12 @@ fn seeded_mac_relay_and_declared_helper_are_signed_before_their_app() {
     .unwrap();
     assert_eq!(
         signed,
-        [helpers.join("exact-mcp"), speech, dir.path().into()]
+        [
+            library,
+            helpers.join("exact-mcp"),
+            speech,
+            dir.path().into()
+        ]
     );
 }
 
