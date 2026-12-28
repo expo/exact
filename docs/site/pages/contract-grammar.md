@@ -1141,7 +1141,7 @@ An option cannot hold another option directly (`syntax-nested-optional`, `type-o
 
 `book with { rating: 5 }` copies a record and changes the fields you name. The braces need at least one field (`syntax-record-empty-update`), and each uses `:` (`syntax-record-field-colon`).
 
-On iOS, call `showPicker("docs")` from a button to open Files for the input with `id="docs"`. For file inputs, a press, key down or menu choice lets you open one picker within five seconds. Other iOS pickers require a call in the press handler. A disabled or inert input opens nothing. See [Controls on each host](controls.md) for an Import button with a hidden file input.
+On iOS and Linux, call `showPicker("docs")` from a button to open the file picker for the input with `id="docs"`. For file inputs, a press, key down or menu choice lets you open one picker within five seconds. Other pickers require a call in the press handler. A disabled or inert input opens nothing. See [Controls on each host](controls.md) for an Import button with a hidden file input.
 
 On a file input, `accept=".zip"` or `accept="application/zip"` filters that picker without registering the app to open ZIP files. Separate extensions, MIME types and the wildcards `image/*`, `audio/*` and `video/*` with commas. Omit `accept`, leave it empty or write `*/*` for any file. The compiler checks a literal list. iOS and macOS skip types they cannot resolve and list them once in the development log. If none resolve, the picker offers every file. Check the contents before importing.
 
@@ -2607,7 +2607,7 @@ and returns immediately.
 | `share(title=, text=, html=, url=, files=, preview=)` | Opens the share sheet. It needs `text`, `url` or `files`. `html` is a formatted version of `text` and needs it. `preview="#id"` shows that element in the sheet and does not send it, on iOS and macOS only. | Web, iOS, macOS, Android. The web and Android share `text` without `html`. In `files`, iOS, macOS and Android accept only `"#id"` pictures of visible elements. The web accepts [files that the app holds](../../@main/web/DATA.md#share-a-file). |
 | `saveFile(id, text=, suggestedName=)` | Saves text to a file that the person picks. It needs the `fs.write doc:/` grant. | macOS, Windows |
 | `saveFile(id, path, name)` | Saves a copy of a file that the app holds. | Web, in an app whose `app.ts` or [web module](../../@main/web/DATA.md) exports `saveFile` |
-| `showPicker(id)` | Opens the named picker. A file input can have `display="none"`. | iOS for file, date, time, datetime-local, color and select. Web for files with a module that picks them. |
+| `showPicker(id)` | Opens the named picker. A file input can have `display="none"`. | iOS and Linux for file, date, time, color and select. iOS for datetime-local. Web for files with a module that picks them. |
 | `showOpenFilePicker(id[, multiple])`, `showDirectoryPicker(id)`, `showSaveFilePicker(id, name)` | Asks for a file, a folder or a place to save. | None yet. On Android, [install the documents module](../../@main/modules/AUTHORING.md#edit-documents-in-place-on-android). |
 | `requestPermission(id, path, mode)` | Asks to read (`"read"`) or change (`"readwrite"`) a picked file. | None yet |
 

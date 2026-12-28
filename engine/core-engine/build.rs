@@ -148,6 +148,9 @@ fn main() {
     if general && env::var_os("CARGO_FEATURE_SOCKET_STREAMS").is_some() {
         println!("cargo:rustc-cfg=exact_socket_streams");
     }
+    if general && env::var_os("CARGO_FEATURE_SHOW_PICKER").is_some() {
+        println!("cargo:rustc-cfg=exact_show_picker");
+    }
     println!("cargo:rustc-check-cfg=cfg(exact_names_issuers)");
     if !no_std && (development || enabled("IOS_DEVELOPMENT") || enabled("CORE_DEVELOPMENT")) {
         println!("cargo:rustc-cfg=exact_names_issuers");

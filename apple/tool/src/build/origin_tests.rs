@@ -1392,18 +1392,18 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
         let bound = selects.contains(&"-list-selection") || geometry;
         selected.account_images = bound;
         selected.account_secrets = selects.contains(&"-secrets");
-        let archive = selected.archive;
         let target = catalogue::target(true);
         let typography = crate::selection::typography(&plan);
         let catalogue = swift_hooks::scene_catalogue(bound, bound, false, typography, bound);
         let hooks = swift_hooks::SwiftHooks {
             access_focus: bound,
+            access_disabled: bound,
             images: bound,
             ..Default::default()
         };
         let account = delivery::AccountArchive {
             catalogue: &catalogue,
-            archive,
+            archive: selected.archive,
             origin: &selected,
             press_detail: false,
             pointer_events: true,
@@ -1417,6 +1417,7 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
             access_options: false,
             accessibility_actions: false,
             access_focus: hooks.access_focus,
+            access_disabled: hooks.access_disabled,
             live_options: false,
         };
         let (_, account) =
@@ -1439,7 +1440,7 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
                 &app.0,
                 (target, false),
                 (&catalogue, "shown"),
-                (false, archive, &hooks),
+                (false, selected.archive, &hooks),
             )?;
             archives.push(origin);
         }
@@ -1481,6 +1482,7 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
                 ("exact_geometry_observers", geometry),
                 ("exact_root_settings", selects.contains(&"-settings")),
                 ("exact_access_focus", bound),
+                ("exact_access_disabled", bound),
                 ("exact_native", bound),
                 ("exact_vectors", bound),
                 ("exact_canvas_images", bound),

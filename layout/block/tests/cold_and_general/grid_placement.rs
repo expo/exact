@@ -364,8 +364,8 @@ fn a_flexible_row_fills_a_minimum_height_around_an_item_without_a_place() {
         (&keywords, 60., None, true, as_content),
         (&keywords, 150., None, true, filled),
         (&shrinks, 60., None, true, as_content),
-        (&shrinks, 60., Some(90.), false, capped),
-        (&shrinks, 150., Some(160.), false, filled),
+        (&shrinks, 60., Some(90.), true, capped),
+        (&shrinks, 150., Some(160.), true, filled),
         (&half, 150., None, false, halved),
         (&two, 150., None, false, shared),
     ] {

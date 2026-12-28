@@ -111,6 +111,70 @@ fn check_product_on(
 }
 
 #[test]
+#[ignore = "taps and selects a sentence on an owned iOS simulator"]
+fn a_reading_keeps_its_base_selectable() -> exact_apple_tool::Result<()> {
+    use exact_apple_tool::{run_swift, simulator::simctl, strings};
+
+    let app = tempfile::tempdir()?;
+    for (name, content) in exact_module_schema::local::install::files("reading-text")? {
+        let file = app.path().join("modules/reading-text").join(name);
+        fs::create_dir_all(file.parent().unwrap())?;
+        fs::write(file, content)?;
+    }
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"example.reading","name":"Reading"},"packages":["local/reading-text"]}"#,
+    )?;
+    let entry = app.path().join("app.contract");
+    fs::copy(
+        repo_root().join("modules/schema/src/local/install/reading-text/sentence.contract"),
+        &entry,
+    )?;
+    let product = exact_apple_tool::build::build_simulator_app("reading-text", &entry)?;
+    let out = product.bundle.parent().unwrap();
+    let probe = app.path().join("layout");
+    let module = app.path().join("modules/reading-text");
+    let mut args = strings(&[
+        "--sdk",
+        "iphonesimulator",
+        "swiftc",
+        "-swift-version",
+        "6",
+        "-target",
+        "arm64-apple-ios17.0-simulator",
+        "-I",
+        out.to_str().unwrap(),
+        "-L",
+        out.to_str().unwrap(),
+        "-lExactAppModules",
+        "-lExactModules",
+    ]);
+    args.extend(
+        [
+            out.join("LocalReadingTextBindings.swift"),
+            module.join("apple/Reading.swift"),
+            module.join("ios/ReadingView.swift"),
+            repo_root().join("apple/tool/tests/native_views/ReadingLayout.swift"),
+        ]
+        .map(|path| path.display().to_string()),
+    );
+    args.extend(["-o".into(), probe.display().to_string()]);
+    run_swift(&args, out)?;
+    let mut device = Simulator::named("reading-text")?;
+    device.install(&product)?;
+    let output = device.run_probe(&probe)?;
+    assert!(
+        output.status.success() && output.stdout.starts_with(b"passed"),
+        "{output:?}"
+    );
+    assert_eq!(simctl(&["pbpaste", &device.id])?, "明日は東京に行きます。");
+    let source = include_str!("Readings.swift").replace("PRODUCT_IDENTIFIER", &product.identifier);
+    xctest::run_xctest(&device, "testReadings", &source)?;
+    assert_eq!(simctl(&["pbpaste", &device.id])?, "東京");
+    device.delete()
+}
+
+#[test]
 #[ignore = "reads the documents of an app in an owned iOS simulator"]
 fn a_reader_shows_the_documents_of_an_app() -> exact_apple_tool::Result<()> {
     check_native_fixture(
