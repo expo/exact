@@ -485,6 +485,11 @@ fn selectable_paragraph_only_links_the_native_reader_when_needed() {
             true,
             false,
         ),
+        (
+            "article user-select=\"text\":\n      text \"First\"\n      text \"Last\"",
+            true,
+            false,
+        ),
         (r#"text "Read" user-select="none""#, false, false),
         (r#"text "Read" user-select="text""#, true, false),
         (r#"text "Read" tabindex=0 user-select="none""#, false, false),
@@ -508,6 +513,11 @@ fn selectable_paragraph_only_links_the_native_reader_when_needed() {
             );
             assert_eq!(links.contains("text.enabledTextCheckingTypes = 0"), on);
             assert_eq!(links.contains("func replaceParagraph("), on, "{view}");
+            assert_eq!(
+                links.contains("func accessibilitySharedTextUIElements("),
+                view.starts_with("article "),
+                "{view}"
+            );
             assert_eq!(links.contains("struct ParagraphLinks:"), on, "{view}");
             assert_eq!(
                 links.contains("SceneTable.paragraphlinks"),

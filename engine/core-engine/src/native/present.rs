@@ -163,7 +163,19 @@ pub(in super::super) fn present<const SELECT: u32>(
         );
     }
     if let Some(enabled) = presentation.selection {
-        side(sides, exact_scene::TextSelection::new(node, enabled.into()));
+        // A reading scope changes selection ownership without adding an accessibility element.
+        let selection = if enabled
+            && !cfg!(exact_android_canvas)
+            && row
+                .properties
+                .string(StringProperty::SemanticTag)
+                .is_some_and(|tag| tag == "article")
+        {
+            2
+        } else {
+            enabled.into()
+        };
+        side(sides, exact_scene::TextSelection::new(node, selection));
     }
     // AppKit shares a gesture bridge for swipes and pans.
     if (!cfg!(exact_host_appkit) || cfg!(exact_mac_swipes))

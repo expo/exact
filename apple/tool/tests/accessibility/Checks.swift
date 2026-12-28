@@ -747,6 +747,22 @@ final class AccessibilityChecks {
       failures.append("missing or duplicate inline element")
       return finish()
     }
+    if #available(iOS 18, *) {
+      let middle = element("middle")
+      let order = [wrapped, middle, actions].compactMap { $0 }
+      if order.count != (step == 0 ? 3 : 2) {
+        failures.append("wrong paragraph count at step \(step)")
+      }
+      for (index, paragraph) in order.enumerated() {
+        let previous = index == 0 ? nil : order[index - 1]
+        let next = index + 1 == order.count ? nil : order[index + 1]
+        if paragraph.accessibilityNextTextNavigationElement as? UIView !== next
+          || paragraph.accessibilityPreviousTextNavigationElement as? UIView !== previous
+        {
+          failures.append("wrong neighbours for paragraph \(index) at step \(step)")
+        }
+      }
+    }
     let hint = step == 0 ? "Shows only favorites" : "Shows all items"
     if filter.accessibilityLabel != "Favorites" || filter.accessibilityHint != hint {
       failures.append("Expected Favorites with hint ‘\(hint)’ at step \(step)")
