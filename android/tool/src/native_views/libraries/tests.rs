@@ -452,6 +452,7 @@ fn seeded_library_manifest_requires_the_apps_exact_approval() {
           <intent><action android:name="example.BIND"/></intent>
           <intent><action android:name="example.TEST"/></intent>
           <package android:name="example.companion"/>
+          <provider android:name="example.Link" android:authorities="example.link"/>
         </queries>
         <application>
           <meta-data android:name="example.version" android:value="9.1.0"/>
@@ -557,6 +558,7 @@ with zipfile.ZipFile("store.aar", "w") as z:
         "example.BIND",
         "example.TEST",
         "example.companion",
+        "example.Link",
         "example.version",
         "example.ProxyV2",
         "android.hardware.wifi",

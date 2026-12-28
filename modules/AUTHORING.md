@@ -2344,7 +2344,7 @@ then removes one library’s permission request.
 </manifest>
 ```
 
-A library query can name a package or an intent with one literal action.
+A library query can name a package, a provider or an intent with one literal action.
 Inside `<application>`, copy a literal `<meta-data>` name and value or a
 private `<activity>` with a fully qualified class name, explicit
 `android:exported="false"` and no children. An activity can also specify
@@ -2399,7 +2399,8 @@ A `<uses-library>` names a library that some devices have, such as
 Without the value `false`, only devices with that library can install the app.
 
 An exported service, receiver, activity alias or enabled provider needs an
-explicit permission. If you have not approved a component, or your copy
+explicit permission. Only the [car service](#show-screens-on-android-auto)
+that `app.json` names has none. If you have not approved a component, or your copy
 differs, the error prints the element to add. Several libraries can declare
 parts of one service, such as the entries of a component registry. Approve
 one element that holds every part. Your copy of a service can also add
@@ -2608,6 +2609,90 @@ to match:
 The text cannot be a resource such as `@string/reason` or contain a backslash.
 Exact also accepts this property on a service that a library declares, and no
 other `<property>`.
+
+### Show screens on Android Auto
+
+Android Auto shows an app's
+[Car App Library](https://developer.android.com/training/cars/apps) templates.
+Write them in Kotlin in one of the app's modules, here for `local/stations`,
+and name the service in `app.json`:
+
+```json
+{ "host": { "android": { "carAppService": {
+  "name": "com.example.charge.ChargeCarService", "category": "POI", "minCarApiLevel": 1
+} } } }
+```
+
+`category` is `POI`, `NAVIGATION`, `WEATHER`, `IOT` or `MEDIA`. Android
+deprecates `CHARGING` and `PARKING`, so write `POI` for both.
+
+The class goes in `modules/stations/android/ChargeCarService.kt` and extends
+`dev.exact.car.PoiCarAppService`, whatever the category:
+
+```kotlin
+package com.example.charge
+
+import android.content.Intent
+import androidx.car.app.CarContext
+import androidx.car.app.Screen
+import androidx.car.app.Session
+import androidx.car.app.model.Action
+import androidx.car.app.model.Pane
+import androidx.car.app.model.PaneTemplate
+import androidx.car.app.model.Row
+import androidx.car.app.model.Template
+import dev.exact.car.PoiCarAppService
+import java.io.File
+
+class ChargeCarService : PoiCarAppService() {
+    override fun onCreateSession(): Session = object : Session() {
+        override fun onCreateScreen(intent: Intent): Screen = Station(carContext)
+    }
+}
+
+private class Station(context: CarContext) : Screen(context) {
+    override fun onGetTemplate(): Template {
+        val file = File(carContext.filesDir, "station.txt")
+        val name = if (file.exists()) file.readText() else "No station saved"
+        return PaneTemplate.Builder(Pane.Builder().addRow(Row.Builder().setTitle(name).build()).build())
+            .setTitle("Charge")
+            .setHeaderAction(Action.APP_ICON)
+            .build()
+    }
+}
+```
+
+The build writes the exported service with its intent filter, the metadata and
+the `automotive_app_desc.xml` resource. It adds the permission
+`androidx.car.app.MAP_TEMPLATES` for `POI` and
+`androidx.car.app.NAVIGATION_TEMPLATES` for `NAVIGATION`. The app has to import
+a call or a view of the module.
+
+**The library.** Add `androidx.car.app:app-projected:1.7.0` to the module's
+[Gradle library](#lock-a-gradle-library), and copy what it declares to the
+app's `android/AndroidManifest.xml`, or remove it there, as for
+[any library](#approve-android-library-declarations). Without the library,
+`exact check android` names it.
+
+**Who can bind.** Any app on the phone can find the service. The base class
+admits the [hosts that Google lists](https://developer.android.com/training/cars/apps#host-validation)
+and refuses every other caller before `onCreateSession` runs. A debuggable
+build admits any host. The class cannot override `createHostValidator`,
+`onBind`, `onCreate` or `onStartCommand`. Android creates the service before it
+knows the caller, so keep its constructor and properties empty and set up state
+in the `Session`.
+
+**The data.** The car screens run without an Exact session, also when the app
+is not open. They cannot show Contract views or read the app's state. Read the
+data in Kotlin, for example from a file that a call of the module wrote:
+
+```kotlin
+suspend fun save(context: ExactModuleContext, name: String): String {
+    val app = context.androidContext ?: return "unavailable"
+    File(app.filesDir, "station.txt").writeText(name)
+    return name
+}
+```
 
 ### Lock a Gradle library
 

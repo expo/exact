@@ -161,9 +161,9 @@ pub use exact_data_seam::DataSource;
 pub use image_sources::uses_image_data;
 pub use manifest::{
     admit_external_paths, external_paths, separate_routes, shared_urls_refusal, web_auth, Activity,
-    AuthManifest, CapturedManifest, Configuration, EntityKind, EventStream, Manifest, Parameter,
-    ResolvedStream, TooltipPlacement, TooltipSettings, WatchEntry, WebAuth, Widget, WEB_FIX,
-    WEB_OUTPUT_DIRECTORIES, WEB_PATHS,
+    AuthManifest, CapturedManifest, CarAppService, Configuration, EntityKind, EventStream,
+    Manifest, Parameter, ResolvedStream, TooltipPlacement, TooltipSettings, WatchEntry, WebAuth,
+    Widget, WEB_FIX, WEB_OUTPUT_DIRECTORIES, WEB_PATHS,
 };
 pub use map::{
     binding_declarations, by_message, cache_only_image, compile_path_mapped_inline,

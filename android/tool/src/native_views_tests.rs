@@ -12,6 +12,7 @@ use crate::PAGE;
 use std::ffi::OsString;
 
 mod provider_dex_tests;
+mod car_tests;
 
 fn compile_app(
     manifest_json: &str,

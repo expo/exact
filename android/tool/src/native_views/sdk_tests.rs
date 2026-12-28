@@ -1302,6 +1302,7 @@ fn component_jar(dir: &Path, init_access: &str) -> Vec<u8> {
         ),
         ("Install", "sdk", "private Install() {}"),
         ("Hidden", "sdk", "private Hidden() {}"),
+        ("Holder", "sdk", "private Holder() {}"),
         ("Init", "sdk", &format!("{init_access} Init() {{}}")),
     ] {
         fs::write(
@@ -1319,6 +1320,7 @@ fn component_jar(dir: &Path, init_access: &str) -> Vec<u8> {
             "Sync.java",
             "Install.java",
             "Hidden.java",
+            "Holder.java",
             "Init.java",
             "InitializationProvider.java",
             "Callback.java",
@@ -1339,6 +1341,7 @@ fn seeded_components_require_public_no_argument_constructors() {
         r#"
         <provider android:name="sdk.Sync" android:exported="false" android:authorities="sdk.sync"/>
         <receiver android:name="sdk.Install" android:exported="false" android:permission="android.permission.DUMP"/>
+        <service android:name="sdk.Holder" android:enabled="false" android:exported="false" android:process=""/>
         <provider android:name="androidx.startup.InitializationProvider"
             android:authorities="sdk.startup" android:exported="false">
             <meta-data android:name="sdk.Init" android:value="androidx.startup"/>
@@ -1360,7 +1363,10 @@ fn seeded_components_require_public_no_argument_constructors() {
             "{error}"
         );
     }
-    assert!(!error.contains("InitializationProvider"), "{error}");
+    // Android creates no disabled service.
+    for name in ["InitializationProvider", "sdk.Holder"] {
+        assert!(!error.contains(name), "{error}");
+    }
 }
 
 #[test]

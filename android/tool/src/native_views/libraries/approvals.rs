@@ -1,8 +1,9 @@
 use super::{Requests, ANDROID};
+use crate::native_views::car;
 use exact_module_schema::android::Component;
 use exact_module_schema::BundleContribution::{
     self, AndroidApplication, AndroidComponent, AndroidFeature, AndroidMetadata, AndroidPermission,
-    AndroidQueryAction, AndroidQueryPackage,
+    AndroidQueryAction, AndroidQueryPackage, AndroidQueryProvider,
 };
 use roxmltree::{Attribute, Node};
 use std::collections::{BTreeMap, BTreeSet};
@@ -55,9 +56,12 @@ fn location_service(c: &Component) -> bool {
     c.element == "service" && types.is_some_and(|types| types.split('|').any(|t| t == "location"))
 }
 
-/// The Android type of a component whose class is in the Kotlin of a local module or a standard
+/// The type of a component whose class is in the Kotlin of a local module or a standard
 /// package. Only a standard package can have a receiver of its own.
 pub(super) fn module_type(c: &Component) -> Option<&'static str> {
+    if car::is_service(c) {
+        return Some(car::BASE);
+    }
     let standard = c.name.starts_with("exact.modules.");
     let module = standard || c.name.starts_with("exact.local.");
     match c.element.as_str() {
@@ -227,9 +231,9 @@ impl Approvals {
         if archive.is_some() && !package.is_empty() {
             self.packages.insert(package.into());
         }
-        if parent == "queries/" && node.tag_name() != "package".into() {
+        if parent == "queries/" && !matches!(node.tag_name().name(), "package" | "provider") {
             if node.tag_name() != "intent".into() {
-                return Err("Use an intent with one action or a package in queries.".into());
+                return Err("Use an intent with one action, a package or a provider in queries.".into());
             }
             let action = node
                 .first_element_child()
@@ -264,7 +268,7 @@ impl Approvals {
                         | "service"
                         | "uses-library"
                 )
-                | ("queries/", "action" | "package")
+                | ("queries/", "action" | "package" | "provider")
         );
         let unsupported = || {
             let remedy = if removable && archive.is_some() {
@@ -540,6 +544,10 @@ fn parse(node: Node, kind: (&str, &str)) -> Option<BundleContribution> {
         },
         ("queries/", "action") => AndroidQueryAction { name },
         ("queries/", "package") => AndroidQueryPackage { name },
+        ("queries/", "provider") => AndroidQueryProvider {
+            name,
+            authorities: attrs.remove("authorities").filter(|v| identifier(v))?,
+        },
         ("application/", "uses-library") => {
             let required = attrs.remove("required").unwrap_or("true".into());
             if !matches!(required.as_str(), "true" | "false") {
@@ -608,6 +616,8 @@ fn component(node: Node, tag: &str) -> Option<BundleContribution> {
             (ANDROID, "name") => continue,
             // The default of every component.
             (ANDROID, "enabled") if value == "true" => continue,
+            // The process of the app, which is the default too.
+            (ANDROID, "process") if value.is_empty() => continue,
             // Android reads it from a view or a theme, not from an activity's declaration.
             (ANDROID, "fitsSystemWindows") if tag == "activity" && boolean => continue,
             (ANDROID, "exported" | "enabled") if boolean => true,

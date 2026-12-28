@@ -289,7 +289,15 @@ impl Runtime {
                 {
                     // The class of a module's own component is compiled later, with the release class.
                     let own = approvals::module_type(c).is_some();
-                    retain(if own { "module class" } else { &c.element }, &c.name);
+                    // Android never creates a disabled service. A library reads its metadata.
+                    let holder = c.element == "service"
+                        && c.attributes.get("enabled").is_some_and(|v| v == "false");
+                    let kind = match (own, holder) {
+                        (true, _) => "module class",
+                        (_, true) => "disabled service",
+                        _ => &c.element,
+                    };
+                    retain(kind, &c.name);
                     if c.element == "provider" && c.name == approvals::STARTUP {
                         for (name, value) in &c.metadata {
                             if value == "androidx.startup" {
@@ -331,17 +339,18 @@ pub(super) fn release_source(marker: &str, selected: &[BundleContribution]) -> S
         if let BundleContribution::AndroidComponent(c) = item {
             if let Some(kind) = approvals::module_type(c) {
                 let create = format!("`{}`()", c.name.replace(['.', '$'], "`.`"));
-                types.entry((&c.element, kind)).or_default().push(create);
+                types.entry(kind).or_default().push(create);
             }
         }
     }
     let mut source = format!("package exact.android.app\n\ninternal class {marker}");
     if !types.is_empty() {
         source.push_str(" {\n");
-        for ((element, kind), created) in types {
+        for (kind, created) in types {
             let created = created.join(", ");
+            let class = kind.rsplit('.').next().unwrap_or_default();
             source.push_str(&format!(
-                "    fun {element}s() = listOf<{kind}>({created})\n"
+                "    fun new{class}() = listOf<{kind}>({created})\n"
             ));
         }
         source.push('}');
@@ -450,6 +459,8 @@ pub(super) struct Libraries {
     pub(super) notices: Vec<u8>,
     pub(super) resources: Resources,
     pub(super) refusals: Vec<String>,
+    /// Whether a module links the Car App Library.
+    pub(super) has_car_library: bool,
 }
 
 impl Libraries {
@@ -663,6 +674,9 @@ impl Libraries {
             .collect();
         let has_sdk = inputs.iter().any(|p| p.starts_with(&sdk));
         self.approvals.pending_sdk |= has_sdk && out.is_none();
+        // Without Gradle, only the lockfile names the libraries.
+        let lock = std::fs::read_to_string(sdk.join("gradle.lockfile")).unwrap_or_default();
+        self.has_car_library |= lock.contains(&format!("{}:", super::car::LIBRARY));
         let has_binary = has_sdk && out.is_some()
             || artifacts
                 .iter()
@@ -720,6 +734,8 @@ impl Libraries {
         }
         self.refusals
             .extend(result.refusals.into_iter().map(|r| format!("{id} -> {r}")));
+        let mut classes = result.runtime.classes.values().flatten();
+        self.has_car_library |= classes.any(|name| name == "androidx.car.app.CarAppService");
         self.runtime.classes.extend(result.runtime.classes);
         self.runtime.rules.extend(result.runtime.rules);
         for (name, member) in result.runtime.origins {
@@ -1110,6 +1126,23 @@ def targeted_rule(source, name):
     return ((not low or version >= list(map(int, low.split('.'))))
             and (not high or version < list(map(int, high.split('.')))))
 
+def open_bind(data):
+    """Clear ACC_FINAL (JVMS 4.6) on `CarAppService.onBind`, which the host's base class overrides."""
+    names = {}
+    at = 10
+    for i in (indexes := iter(range(1, int.from_bytes(data[8:10], 'big')))):
+        tag = data[at]
+        size = int.from_bytes(data[at + 1:at + 3], 'big')
+        if tag == 1:
+            names[data[at + 3:at + 3 + size]] = i.to_bytes(2, 'big')
+        at += 3 + size if tag == 1 else 9 if tag in (5, 6) else 4 if tag == 15 else 3 if tag in (7, 8, 16, 19, 20) else 5
+        if tag in (5, 6):
+            next(indexes, None)
+    method = names.get(b'onBind', b'') + names.get(b'(Landroid/content/Intent;)Landroid/os/IBinder;', b'')
+    if len(method) != 4 or data.count(b'\0\x11' + method, at) != 1:
+        raise ValueError('CarAppService has no public final onBind. Use androidx.car.app:app 1.7.0 or 1.8.0')
+    return data[:at] + data[at:].replace(b'\0\x11' + method, b'\0\x01' + method)
+
 version = []
 def metadata(z, source, jars):
     legacy = []
@@ -1258,7 +1291,10 @@ def extract(z, source, data, jars, digest, product, member):
             with zipfile.ZipFile(target, 'x') as jar:
                 for name, entry in {e.filename: e for e in z.infolist()}.items():
                     if not name.startswith(rule_dirs + (service_dir,)):
-                        jar.writestr(entry, z.read(entry), zipfile.ZIP_STORED)
+                        code = z.read(entry)
+                        if name == 'androidx/car/app/CarAppService.class':
+                            code = open_bind(code)
+                        jar.writestr(entry, code, zipfile.ZIP_STORED)
         return
     if len(names) != len(set(names)) or 'AndroidManifest.xml' not in names:
         refuse(source, 'expected unique Android library entries and manifest', 'Supply a valid AAR with AndroidManifest.xml')

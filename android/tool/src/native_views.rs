@@ -1,6 +1,7 @@
 //! Link app-owned Android providers from the resolved plan (LLP 1172.008.003 D2–D3).
 //! Kotlin checks the generated references against isolated provider sources.
 mod account;
+mod car;
 use crate::Result;
 use exact_module_schema::codegen::{declared_ids, id_type, kotlin_id};
 use exact_module_schema::{local, BundleContribution, ModuleSchema, Target, TypeRef};
@@ -471,6 +472,9 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
         }
     }
     let config = crate::hybrid_verify::app_config(app)?;
+    if let Some(car) = car::declared(app, &config)? {
+        car::check(&car, &mut libraries);
+    }
     libraries.check(&crate::hybrid_verify::hybrid_package(&config)?)
 }
 
@@ -531,13 +535,15 @@ pub(crate) fn stage_or_check(
     let plain_http = network::sends(module)?;
     let picture = exact_core_plan::native_tables::drives_picture(plan);
     let rtl = out.is_some() && crate::hybrid_verify::rtl_locale(plan);
+    let car = car::declared(app, &config)?;
     let needs_activity = orientation.is_some()
         || open_url.is_some()
         || captures.is_some()
         || folds
         || plain_http
         || picture
-        || rtl;
+        || rtl
+        || car.is_some();
     if !has_account && !has_views && !has_local && routes.is_empty() && !needs_activity && !tabs {
         return Ok((0, min_sdk));
     }
@@ -863,6 +869,10 @@ pub(crate) fn stage_or_check(
     if maps::used(plan) {
         maps::link(&mut libraries, dir, min_sdk)?;
     }
+    if let Some(car) = &car {
+        car::stage(car, dir, &mut libraries)?;
+        permissions.extend(car::permission(car));
+    }
     let playback =
         exact_core_link::android_background_playback(plan, config["audio_session"].as_str())?;
     let (mut contributions, package) = libraries.publish(dir, permissions, playback, rtl)?;
@@ -893,6 +903,9 @@ pub(crate) fn stage_or_check(
     }
     if has_local && views.is_empty() && calls.is_empty() {
         return Err("no supported Android call or view for the selected local package".into());
+    }
+    if let Some(car) = &car {
+        contributions.push(car::metadata(car, &dir.join(channels::RESOURCES))?);
     }
     let declares_extensions = contributions.iter().any(|item| {
         matches!(item, BundleContribution::AndroidComponent(c) if c.element == "uses-library"

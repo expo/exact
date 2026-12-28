@@ -528,6 +528,10 @@ pub enum BundleContribution {
     AndroidQueryPackage {
         name: String,
     },
+    AndroidQueryProvider {
+        name: String,
+        authorities: String,
+    },
     AndroidMetadata {
         name: String,
         value: String,
