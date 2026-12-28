@@ -1050,29 +1050,16 @@ pub fn leases(_: &Request) -> Outcome {
 /// Report progress while waiting for the verdict (LLP 1172.010 E5).
 const WALK_PROGRESS_MS: u64 = 5_000;
 
-#[cfg(unix)]
-pub(super) fn executable() -> Result<(u64, u64), String> {
-    use std::os::unix::fs::MetadataExt;
-    let file = std::env::current_exe()
-        .and_then(std::fs::metadata)
-        .map_err(|e| format!("cannot identify the verifier executable: {e}"))?;
-    Ok((file.dev(), file.ino()))
-}
-
-#[cfg(not(unix))]
-pub(super) fn executable() -> Result<(u64, u64), String> {
-    Err("A resident session needs macOS or Linux.".into())
-}
-
 // StartVerify replaces any ongoing walk, so check on the same connection first.
 fn check_verifier(client: &Client) -> Result<(), Diagnostic> {
-    let local = executable().map_err(|why| explained(ids::SESSION_REFUSED, why))?;
-    let why = match client.call(Op::VerifierExecutable) {
-        Ok(Answer::VerifierExecutable { device, inode }) if (device, inode) == local => {
-            return Ok(())
+    let path = std::env::current_exe().map_err(|e| internal(&e.to_string()))?;
+    let why = match client.call(Op::VerifierExecutable { path }) {
+        Ok(Answer::VerifierExecutable(true)) => return Ok(()),
+        Ok(Answer::VerifierExecutable(false)) => "the app's session runs another build of Exact",
+        // A session of an earlier Exact does not know the question.
+        Err(r) if r.code == Code::Malformed => {
+            "the app's session cannot confirm that it runs this build of Exact"
         }
-        Ok(Answer::VerifierExecutable { .. }) => "another executable is serving this app",
-        Err(r) if r.code == Code::Malformed => "the session cannot identify its verifier",
         Err(r) => return Err(refused(r)),
         Ok(answer) => return Err(unexpected(answer)),
     };

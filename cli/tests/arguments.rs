@@ -480,43 +480,28 @@ fn renamed_executable_starts_and_verifies_sessions_without_an_alias() {
     .unwrap();
     let binary = tmp.path().join("combined-tool");
     std::fs::copy(env!("CARGO_BIN_EXE_exact"), &binary).unwrap();
-    let run = |exe: &std::path::Path, verb: &str| {
+    // The second walk asks the first one's session through an identical file.
+    let verified = [binary.as_path(), env!("CARGO_BIN_EXE_exact").as_ref()].map(|exe| {
         Command::new(exe)
-            .args([verb, "--json"])
+            .args(["verify", "--json"])
             .current_dir(&app)
             .env_remove("EXACT_TOOLCHAIN_ROOT")
             .output()
             .unwrap()
-    };
-    let verified = run(&binary, "verify");
-    // Model an installation replaced in place while its verifier stays alive.
-    let previous = tmp.path().join("previous");
-    std::fs::rename(&binary, &previous).unwrap();
-    std::fs::copy(env!("CARGO_BIN_EXE_exact"), &binary).unwrap();
-    let mismatch = run(&binary, "verify");
-    let original = run(&previous, "handles");
+    });
     let closed = Command::new(&binary)
         .arg("close")
         .current_dir(&app)
         .output()
         .unwrap();
-    assert!(
-        verified.status.success(),
-        "{}",
-        String::from_utf8_lossy(&verified.stdout)
-    );
+    for verified in verified {
+        assert!(
+            verified.status.success(),
+            "{}",
+            String::from_utf8_lossy(&verified.stdout)
+        );
+    }
     assert!(closed.status.success());
-    assert_eq!(mismatch.status.code(), Some(1));
-    let envelope: Value = serde_json::from_slice(&mismatch.stdout).unwrap();
-    let finding = &envelope["findings"][0];
-    assert_eq!(finding["id"], "session.refused", "{envelope}");
-    let fix = &finding["fixes"][0];
-    assert_eq!(fix["action"]["argv"], serde_json::json!(["exact", "close"]));
-    assert_eq!(fix["applicability"], "none");
-    let receipt: Value = serde_json::from_slice(&original.stdout).unwrap();
-    let handles = receipt["result"]["handles"].as_array().unwrap();
-    assert_eq!(handles.len(), 1, "{receipt}");
-    assert_eq!(handles[0]["state"], "passed", "{receipt}");
     assert!(!tmp.path().join("exact-session").exists());
     let dir = exact_session::default_dir(&app).unwrap();
     let child = Command::new(&binary)

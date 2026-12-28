@@ -211,8 +211,10 @@ pub enum Op {
         within_ms: u64,
     },
     Handles,
-    /// The local executable that will serve StartVerify.
-    VerifierExecutable,
+    /// Whether the session runs the program at `path`, and so walks as its caller would.
+    VerifierExecutable {
+        path: std::path::PathBuf,
+    },
     /// Walk the session's app from launch with no host (LLP 1172.025 A8), to `depth` inputs
     /// after each open and `states` states (the walk's own bound where none), on a worker of
     /// its own: a handle at once, whose verdict is the receipt.
@@ -394,10 +396,7 @@ pub enum Unmeasured {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Answer {
-    VerifierExecutable {
-        device: u64,
-        inode: u64,
-    },
+    VerifierExecutable(bool),
     Selection(Result<selection::Selection, String>),
     Studio(Result<exact_studio_api::Said, exact_studio_api::Refused>),
     StyleTrace(Result<exact_style_api::StyleTrace, String>),
