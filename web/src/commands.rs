@@ -83,6 +83,8 @@ pub(crate) struct Selection {
     module_command: bool,
     pub(crate) scheme: bool,
     pub(crate) locale: bool,
+    /// `forget`, which removes a kept value.
+    pub(crate) forgets: bool,
     pub(crate) root_font: bool,
     haptic: bool,
     /// `motion(transition="none")`, which ends the transitions that its update starts.
@@ -436,6 +438,10 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                 "setMode" => seen.window = true,
                 "setScheme" => seen.scheme = true,
                 "setLocale" => seen.locale = true,
+                exact_plan::FORGET => {
+                    seen.browser = true;
+                    seen.forgets = true;
+                }
                 "openWindow" => seen.open_window = true,
                 "postMessage" if plan.facts.worlds.enabled() => seen.post_message = true,
                 "sendGameMessage" => seen.game_message = true,
@@ -598,6 +604,7 @@ pub(crate) fn needs_activation(plan: &Plan, name: &str) -> bool {
             | "setScheme"
             | "setLocale"
             | "setRootFontSize"
+            | exact_plan::FORGET
             | "haptic"
             | "motion"
             | "showModal"
@@ -773,6 +780,10 @@ pub(crate) fn lower(
             return Err("setLocale needs one language tag".into());
         };
         return Ok(format!("setLocale({tag});"));
+    }
+    // The store before it takes the key away (`web_persist::forget`).
+    if name == exact_plan::FORGET {
+        return Ok(String::new());
     }
     if name == "setMode" {
         let [axis, value] = args else {
@@ -1034,6 +1045,7 @@ impl Selection {
             || self.module_command
             || self.root_font
             || self.locale
+            || self.forgets
             || self.haptic
             || self.still
             || self.sounds
