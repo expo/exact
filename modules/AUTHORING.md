@@ -3341,11 +3341,28 @@ In `android/SDK/`, lock both configurations in one run.
 gradle --write-locks --write-verification-metadata sha256 dependencies
 ```
 
+Check the report for `FAILED` even if Gradle exits successfully. If the SDK
+requests a different version of a direct package dependency, align the
+request with the version in `build.gradle` and run the command again.
+Keep metadata verification enabled without trusted artifact exemptions.
+
 Review and commit the project, lock and checksums. Gradle selects the
 versions on `runtimeClasspath`. The `exactLanguageModel` rows give Exact
 the part of that lock the standard packages use. The local module still
 needs the app's approval for its permissions and manifest entries.
 Regenerate both configurations when the SDK or the selected packages change.
+
+For maps or push, also [approve the native libraries](#approve-native-code-in-an-android-library)
+in `app.json` under `android.contributions`. Use the coordinates in
+`gradle.lockfile`. For example, an app with both packages and DataStore
+1.2.0 approves these two entries.
+
+```json
+{
+  "org.maplibre.gl:android-sdk-opengl:13.6.1": ["jni/arm64-v8a/libmaplibre.so"],
+  "androidx.datastore:datastore-core-android:1.2.0": ["jni/arm64-v8a/libdatastore_shared_counter.so"]
+}
+```
 
 ## Pin Swift dependencies
 

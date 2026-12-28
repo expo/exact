@@ -24,7 +24,9 @@ fn digests(xml: &str) -> BTreeMap<(String, String), Vec<String>> {
 fn the_sdk_adds_missing_artifacts_and_never_replaces_a_known_checksum() {
     // The package knows only the metadata of ViewModel 2.5.1 and all of Core 1.9.0.
     // A lock never lists the parent POM of a library.
-    let sdk = r#"<verification-metadata xmlns="https://schema.gradle.org/dependency-verification"><components>
+    let sdk = r#"<verification-metadata xmlns="https://schema.gradle.org/dependency-verification">
+    <configuration><verify-metadata>true</verify-metadata></configuration>
+    <components>
       <component group="androidx.core" name="core" version="1.9.0">
         <artifact name="core-1.9.0.aar"><sha256 value="changed"/></artifact>
       </component>

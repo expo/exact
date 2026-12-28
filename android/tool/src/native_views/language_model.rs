@@ -95,10 +95,23 @@ pub(super) fn shared_lock(app: &Path, plan: &exact_plan::Plan) -> Result<Option<
 fn verification(xml: &str) -> Result<String> {
     let reviewed = roxmltree::Document::parse(REVIEWED).map_err(|e| e.to_string())?;
     let sdk = roxmltree::Document::parse(xml).map_err(|e| e.to_string())?;
-    let mut known: BTreeSet<_> = artifacts(&reviewed).map(|(key, _)| key).collect();
+    let root = sdk.root_element();
+    let config = root.children().find(|n| n.has_tag_name("configuration"));
+    if !root.has_tag_name("verification-metadata")
+        || !config.is_some_and(|c| {
+            c.children()
+                .any(|n| n.has_tag_name("verify-metadata") && n.text() == Some("true"))
+                && !c.descendants().any(|n| n.has_tag_name("trust"))
+        })
+    {
+        bail!("Set verify-metadata to true and remove trusted-artifacts exemptions in the SDK.");
+    }
+    let mut known = artifacts(&reviewed)
+        .map(artifact_key)
+        .collect::<Result<BTreeSet<_>>>()?;
     let mut extra = String::new();
-    for (key, artifact) in artifacts(&sdk) {
-        if known.insert(key) {
+    for artifact in artifacts(&sdk) {
+        if known.insert(artifact_key(artifact)?) {
             let component = artifact.parent().ok_or("Expected a component")?;
             let start = component.range().start;
             let children = component.first_child().ok_or("Expected an artifact")?;
@@ -110,19 +123,32 @@ fn verification(xml: &str) -> Result<String> {
     Ok(REVIEWED.replace("</components>", &(extra + "</components>")))
 }
 
-// The group, name and version of the component, then the file name of the artifact.
 fn artifacts<'a, 'input>(
     doc: &'a roxmltree::Document<'input>,
-) -> impl Iterator<Item = ([&'a str; 4], roxmltree::Node<'a, 'input>)> {
+) -> impl Iterator<Item = roxmltree::Node<'a, 'input>> {
     doc.descendants()
         .filter(|node| node.has_tag_name("artifact"))
-        .filter_map(|artifact| {
-            let component = artifact.parent()?;
-            let [group, name, version] =
-                ["group", "name", "version"].map(|a| component.attribute(a).unwrap_or_default());
-            let file = artifact.attribute("name").unwrap_or_default();
-            Some(([group, name, version, file], artifact))
+}
+
+fn artifact_key<'a>(artifact: roxmltree::Node<'a, '_>) -> Result<[&'a str; 4]> {
+    let component = artifact.parent().ok_or("Expected a component")?;
+    let [group, name, version] =
+        ["group", "name", "version"].map(|a| component.attribute(a).unwrap_or_default());
+    let key = [
+        group,
+        name,
+        version,
+        artifact.attribute("name").unwrap_or_default(),
+    ];
+    if !component.has_tag_name("component")
+        || !component.parent().is_some_and(|p| {
+            p.has_tag_name("components") && p.parent() == Some(artifact.document().root_element())
         })
+        || key.iter().any(|s| s.trim().is_empty())
+    {
+        bail!("Put each named artifact under components/component with a group, name and version. Regenerate the SDK verification file with Gradle.");
+    }
+    Ok(key)
 }
 
 // Gradle resolves a single copy of Guava, AndroidX and the transport runtime for the app.
@@ -216,11 +242,15 @@ pub(super) fn link(
     dir: &Path,
     min_sdk: u32,
 ) -> Result<()> {
+    let shared = shared_lock(app, plan)?;
     let mut packages = Vec::new();
     if push::used(plan) {
         packages.push((
             notifications::ANDROID_PUSH_MANIFEST,
-            Some(notifications::ANDROID_PUSH_NATIVE),
+            // A shared SDK supplies its own approval for the DataStore version it locks.
+            shared
+                .is_none()
+                .then_some(notifications::ANDROID_PUSH_NATIVE),
         ));
     }
     if maps::used(plan) {
@@ -230,7 +260,6 @@ pub(super) fn link(
         packages.push((credentials.manifest(), None));
     }
     packages.push((MANIFEST, None));
-    let shared = shared_lock(app, plan)?;
     libraries
         .link_packages(ID, &project(plan, shared.as_ref()), &packages, dir, min_sdk)
         .map_err(|e| format!("The language model links ML Kit with Gradle. {e}"))
