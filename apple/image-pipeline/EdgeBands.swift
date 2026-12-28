@@ -8,7 +8,7 @@
 #endif
 
 /// The nearest scroller or controller around the box, whose insets size the bands.
-@MainActor
+@inline(__always) @MainActor
 func edgeOwner(_ box: EdgeView) -> EdgeView? {
   guard box.window != nil, var owner = box.superview else { return nil }
   #if os(macOS)
