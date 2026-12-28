@@ -553,6 +553,35 @@ pub(super) fn least_height(
     Some(height.max(least) + margins[0] + margins[2])
 }
 
+/// The automatic minimum of a row whose items have been measured: what scrolls adds only its own
+/// sizes (CSS Grid 2 §6.6). `None` if an item is over other rows too.
+#[cold]
+#[inline(never)]
+pub(super) fn least_row_height(
+    tree: &dyn LayoutTree,
+    items: &[PlacedGridItem],
+    row: usize,
+    (cols, start): (&[crate::tracks::Track], LayoutUnit),
+) -> Option<LayoutUnit> {
+    let calc = tree.calc_table();
+    let mut least = LayoutUnit::ZERO;
+    let over = |it: &&PlacedGridItem| (usize::from(it.row)..=it.last_row()).contains(&row);
+    for it in items.iter().filter(over) {
+        if it.more_rows > 0 {
+            return None;
+        }
+        let style = tree.style(it.node);
+        let width = col_span_area_x(cols, start, it.col_start.into(), it.col_end.into()).1;
+        least = least.max(if style.automatic_content_minimum(1) {
+            let margins = resolve_signed_edges(&style.margin, Some(width), calc).ok()?;
+            it.nat_size[1] + margins[0] + margins[2]
+        } else {
+            least_height(style, width, calc)?
+        });
+    }
+    Some(least)
+}
+
 #[inline]
 pub(super) fn col_span_area_x(
     cols: &[crate::tracks::Track],
