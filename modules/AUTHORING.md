@@ -221,9 +221,11 @@ call fails or the user declines.
   PID. It records only that process, including all its windows. If the
   process exits, stop and choose a new PID. From another button call
   `stopProcessRecording()` to release the tap and save a stereo CAF file.
-  If saving fails, call Stop again to retry. Canceling the sheet discards
-  the take and returns false. Closing the session discards an unfinished
-  take. For a separate microphone recording, use `@exact/media` with its own microphone grant.
+  Canceling the sheet returns false. After cancellation or a failed write,
+  call Stop again to retry or `discardProcessRecording()` to delete the take.
+  A cleanup error after a successful save says the file was saved and gives
+  the Core Audio error code. Closing the session discards any unsaved take.
+  For a separate microphone recording, use `@exact/media` with its own grant.
 - `startListening(locale="en-US")` needs on-device recognition for that
   locale. If it returns true, `stopListening()` releases the microphone and
   returns the words spoken until then. It waits up to five seconds for the

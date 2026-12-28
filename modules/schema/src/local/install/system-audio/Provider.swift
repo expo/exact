@@ -6,19 +6,41 @@ import ExactModules
 import Foundation
 import UniformTypeIdentifiers
 
+struct Take: Sendable {
+  let url: URL
+  let teardown: OSStatus
+}
+
+protocol Recorder: Sendable {
+  @available(macOS 14.2, *)
+  func start(_ pid: pid_t) async throws
+  func stop() async throws -> Take
+  func destroy() async
+}
+
 final class SystemAudioModule: ExactModule {
-  private let recorder = ProcessRecorder()
-  private var pending: URL?
-  private var stopping = false
+  private enum State {
+    case idle
+    case starting(Task<Void, Error>)
+    case recording, stopping, closed
+  }
+  private var state = State.idle
+  var recorder: any Recorder = ProcessRecorder()
+  private var pending: Take?
   private var panel: NSSavePanel?
-  private var destroyed = false
+
+  private func checkLive() throws {
+    if case .closed = state { throw CancellationError() }
+    try Task.checkCancellation()
+  }
 
   func startProcessRecording(
     context: CallContext, args: LocalSystemAudio_StartProcessRecordingArgs
   ) async throws -> Bool {
-    guard !destroyed else { throw CancellationError() }
-    guard !stopping, pending == nil else {
-      throw refusal("Finish saving the last recording with stopProcessRecording first.")
+    try checkLive()
+    guard case .idle = state else { throw ModuleCallError.busy(resource: "process audio") }
+    guard pending == nil else {
+      throw refusal("Save or discard the last recording first.")
     }
     guard #available(macOS 14.2, *) else {
       throw refusal("Process recording needs macOS 14.2 or later.")
@@ -26,52 +48,105 @@ final class SystemAudioModule: ExactModule {
     guard let pid = pid_t(exactly: args.pid), pid > 0, pid != getpid() else {
       throw refusal("Choose the PID of another process playing audio.")
     }
-    try await recorder.start(pid)
+    let setup = Task { [recorder] in try await recorder.start(pid) }
+    state = .starting(setup)
+    let result = await withTaskCancellationHandler {
+      await setup.result
+    } onCancel: {
+      setup.cancel()
+    }
+    guard case .starting(let current) = state, current == setup else { throw CancellationError() }
+    state = .idle
+    try result.get()
+    state = .recording
+    if Task.isCancelled {
+      state = .stopping
+      await recorder.destroy()
+      if case .stopping = state { state = .idle }
+      throw CancellationError()
+    }
     return true
   }
 
   func stopProcessRecording(
     context call: CallContext, args: LocalSystemAudio_StopProcessRecordingArgs
   ) async throws -> Bool {
-    guard !stopping else { throw ModuleCallError.busy(resource: "save panel") }
-    stopping = true
+    try checkLive()
+    let setup: Task<Void, Error>?
+    switch state {
+    case .starting(let task): setup = task
+    case .recording: setup = nil
+    case .idle where pending != nil: setup = nil
+    case .idle: throw refusal("Start a process recording first.")
+    default: throw ModuleCallError.busy(resource: "process audio")
+    }
+    state = .stopping
     defer {
-      stopping = false
-      if destroyed { discard() }
+      if case .closed = state { discard() } else { state = .idle }
     }
+    try await setup?.value
     if pending == nil { pending = try await recorder.stop() }
-    guard !destroyed, let url = pending else { throw CancellationError() }
-    try Task.checkCancellation()
-    let window = try self.context.window(call)
-    let panel = NSSavePanel()
-    self.panel = panel
-    defer { self.panel = nil }
-    panel.nameFieldStringValue = "Recording.caf"
-    panel.allowedContentTypes = [.init(filenameExtension: "caf")!]
-    let answer = await panel.beginSheetModal(for: window)
-    guard answer == .OK, let destination = panel.url else {
-      discard()
-      return false
-    }
-    guard !destroyed else { throw CancellationError() }
-    try Task.checkCancellation()
+    try checkLive()
+    guard let take = pending else { throw CancellationError() }
+    let destination = try await chooseDestination(call)
+    try checkLive()
+    guard let destination else { return false }
     try await Task.detached {
-      try Data(contentsOf: url, options: .alwaysMapped).write(to: destination, options: .atomic)
+      try Data(contentsOf: take.url, options: .alwaysMapped).write(
+        to: destination, options: .atomic)
     }.value
+    discard()
+    try checkLive()
+    if take.teardown != noErr {
+      throw refusal("Recording saved. Core Audio reported error \(take.teardown) during cleanup.")
+    }
+    return true
+  }
+
+  private func chooseDestination(_ call: CallContext) async throws -> URL? {
+    defer { panel = nil }
+    return try await context.present(call) { window, reply in
+      let panel = NSSavePanel()
+      self.panel = panel
+      panel.nameFieldStringValue = "Recording.caf"
+      panel.allowedContentTypes = [.init(filenameExtension: "caf")!]
+      panel.beginSheetModal(for: window) { answer in
+        _ = reply.send(answer == .OK ? panel.url : nil)
+      }
+      return { panel.cancel(nil) }
+    }
+  }
+
+  func discardProcessRecording(
+    context: CallContext, args: LocalSystemAudio_DiscardProcessRecordingArgs
+  ) async throws -> Bool {
+    try checkLive()
+    guard case .idle = state else { throw ModuleCallError.busy(resource: "process audio") }
+    guard pending != nil else { return false }
     discard()
     return true
   }
 
   private func discard() {
-    if let pending { try? FileManager.default.removeItem(at: pending) }
+    if let pending { try? FileManager.default.removeItem(at: pending.url) }
     pending = nil
   }
 
   override func destroy() {
-    destroyed = true
-    if !stopping { discard() }
-    panel?.cancel(nil)
-    Task { [recorder] in await recorder.destroy() }
+    let previous = state
+    state = .closed
+    switch previous {
+    case .idle: discard()
+    case .starting(let setup):
+      setup.cancel()
+      Task { [recorder] in
+        _ = await setup.result
+        await recorder.destroy()
+      }
+    case .recording: Task { [recorder] in await recorder.destroy() }
+    case .stopping: panel?.cancel(nil)
+    case .closed: break
+    }
   }
 }
 
@@ -86,8 +161,7 @@ private func check(_ status: OSStatus, _ operation: String) throws {
 }
 
 // Serialize setup and teardown off the main actor, including a stop during a permission prompt.
-private actor ProcessRecorder {
-  private var destroyed = false
+private actor ProcessRecorder: Recorder {
   private var tap = AudioObjectID(kAudioObjectUnknown)
   private var device = AudioObjectID(kAudioObjectUnknown)
   private var callback: AudioDeviceIOProcID?
@@ -104,7 +178,6 @@ private actor ProcessRecorder {
 
   @available(macOS 14.2, *)
   func start(_ pid: pid_t) throws {
-    guard !destroyed else { throw CancellationError() }
     guard output == nil else { throw ModuleCallError.busy(resource: "process audio") }
     try Task.checkCancellation()
     var address = AudioObjectPropertyAddress(
@@ -148,27 +221,26 @@ private actor ProcessRecorder {
         AudioDeviceStart(device, callback), "start capture. Check System Audio Recording access")
       try Task.checkCancellation()
     } catch {
-      try? disconnect()
+      _ = disconnect()
       throw error
     }
   }
 
-  func stop() throws -> URL {
+  func stop() throws -> Take {
     guard let file = output else { throw refusal("Start a process recording first.") }
-    try disconnect()
-    return try file.finish()
+    return try file.finish(teardown: disconnect())
   }
 
   func destroy() {
-    destroyed = true
-    try? disconnect()
+    _ = disconnect()
   }
 
-  private func disconnect() throws {
+  private func disconnect() -> OSStatus {
     var status = noErr
     if let callback {
-      AudioDeviceStop(device, callback)
-      status = AudioDeviceDestroyIOProcID(device, callback)
+      status = AudioDeviceStop(device, callback)
+      let result = AudioDeviceDestroyIOProcID(device, callback)
+      if status == noErr { status = result }
       self.callback = nil
     }
     if device != kAudioObjectUnknown {
@@ -182,14 +254,15 @@ private actor ProcessRecorder {
       tap = AudioObjectID(kAudioObjectUnknown)
     }
     output = nil
-    try check(status, "release the recording device")
+    return status
   }
 }
 
-// Only the serial I/O callback writes, and finish runs after its removal.
+// A failed disconnect can leave callbacks in flight. Never block the audio thread.
 private final class RecordingFile: @unchecked Sendable {
   let url = FileManager.default.temporaryDirectory.appendingPathComponent(
     UUID().uuidString + ".caf")
+  private let lock = NSLock()
   private let stride: UInt32
   private var file: ExtAudioFileRef?
   private var status = noErr
@@ -219,14 +292,24 @@ private final class RecordingFile: @unchecked Sendable {
   }
 
   func append(_ buffers: UnsafePointer<AudioBufferList>) {
-    guard buffers.pointee.mNumberBuffers > 0 else { return }
-    let frames = buffers.pointee.mBuffers.mDataByteSize / stride
+    guard lock.try() else { return }
+    defer { lock.unlock() }
+    guard let file else { return }
+    let list = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: buffers))
+    guard !list.isEmpty else { return }
+    var frames = UInt32.max
+    for buffer in list {
+      guard buffer.mData != nil else { return }
+      frames = min(frames, buffer.mDataByteSize / stride)
+    }
     guard status == noErr, frames > 0 else { return }
     received = true
-    status = ExtAudioFileWriteAsync(file!, frames, buffers)
+    status = ExtAudioFileWriteAsync(file, frames, buffers)
   }
 
-  func finish() throws -> URL {
+  func finish(teardown: OSStatus) throws -> Take {
+    lock.lock()
+    defer { lock.unlock() }
     try check(status, "write the recording")
     guard received else {
       throw refusal("No audio buffers arrived. Check the process and capture permission.")
@@ -235,7 +318,7 @@ private final class RecordingFile: @unchecked Sendable {
     file = nil
     try check(result, "finish the recording")
     saved = true
-    return url
+    return Take(url: url, teardown: teardown)
   }
 
   deinit {
