@@ -1428,7 +1428,8 @@ impl Packages {
                 runtime.push(sdk.join("ExactPickedFiles.swift"));
                 runtime.push(root().join("apple/image-pipeline/ExactAppFiles.swift"));
             }
-            if self.installed_abi || self.reads_hinge() {
+            let mac = ctx.sdk_name == "macosx";
+            if self.reads_hinge() || self.installed_abi && !mac {
                 runtime.push(sdk.join("ExactHinge.swift"));
             }
             if self.playback_level {
