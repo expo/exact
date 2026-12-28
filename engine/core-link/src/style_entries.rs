@@ -5,7 +5,7 @@ use super::*;
 pub(super) const ACCENT_READER: &str = ".with_accent_roles(";
 
 /// One plus the colour role that a declaration keeps.
-fn colour_role(declaration: &Declaration) -> Option<u8> {
+pub(super) fn colour_role(declaration: &Declaration) -> Option<u8> {
     use paint::PaintValue::{AccentRole, Role};
     match declaration {
         Declaration::Set(StyleValue::ColorRole(role)) => Some(*role),

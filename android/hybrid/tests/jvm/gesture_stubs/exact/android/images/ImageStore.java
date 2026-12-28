@@ -30,7 +30,12 @@ public final class ImageStore {
     /** The URLs that the scene wants now, drawn or not. */
     public final Set<String> wanted = new HashSet<>();
 
-    public void syncSceneNodes(List<ImageDemandSpec> specs) {
+    /** Has every scene walked. */
+    public boolean hasAll(long revision) {
+        return false;
+    }
+
+    public void syncSceneNodes(List<ImageDemandSpec> specs, long revision) {
         wanted.clear();
         for (var spec : specs) wanted.add(spec.getUrl());
     }

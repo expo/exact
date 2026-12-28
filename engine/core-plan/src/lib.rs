@@ -147,6 +147,8 @@ pub const SURFACES: bool = cfg!(any(
 ));
 /// Whether a field gives an action its range and takes it back (LLP 1258.001 D3.2).
 const TEXT_RANGES: bool = cfg!(any(not(exact_core_product), exact_text_ranges));
+/// Whether an action can ask which elements are under a point.
+pub const POINT_READS: bool = cfg!(any(not(exact_core_product), exact_point_reads));
 /// Whether an action can ask where a scroller is.
 pub const SCROLL_METRICS: bool = cfg!(any(not(exact_core_product), exact_scroll_metrics));
 /// Whether an action can ask the host where a field draws a range of its text.
@@ -175,11 +177,12 @@ pub use queries::{
     direct_dialog_commands_required, document_command, document_commands_required, frame_command,
     haptic_commands_required, has_app_sources, has_focus_stops, hears_paste, list_seek_required,
     lossless_changes, lossless_stream, modal_back_required, needs_dialogs, never_wakes,
-    open_url_required, opens_find, paste_html_required, root_font_command_required, route_sheets,
-    routes_keys, secret_header_names, share_html_required, share_preview_required, share_required,
-    share_results_required, shares_stream, shares_streams, shows_time, sounds_required,
-    surface_resource_reads, uses_activities, uses_canvas_capture, uses_media_seek,
-    uses_motion_transaction, uses_range_frame, uses_scroll_metrics, uses_show_picker, FRAME_EVENTS,
+    open_url_required, opens_find, paste_html_required, reads_points, root_font_command_required,
+    route_sheets, routes_keys, secret_header_names, share_html_required, share_preview_required,
+    share_required, share_results_required, shares_stream, shares_streams, show_file_required,
+    shows_time, sounds_required, surface_resource_reads, uses_activities, uses_canvas_capture,
+    uses_media_seek, uses_motion_transaction, uses_range_frame, uses_scroll_metrics,
+    uses_show_picker, FRAME_EVENTS,
 };
 mod button_subtitles;
 pub use button_subtitles::button_subtitles;
@@ -205,9 +208,10 @@ pub use sites::{
     needs_date_picker, needs_slider_text, needs_switch, needs_time_picker, needs_toggle,
     node_bindings, own_spinbutton, permanent_title, pinches, plain_line, pointer_events,
     pressed_look, pressed_row, pressed_rows, range_input, range_inputs, reads_display_corner,
-    reads_orientation, relative_paths, scroll_drags, selection_events, shrinking_titles,
-    shrinks_one_line, sizing_titles, snap_changes, takes_load_size, text_fields, unkept_date_step,
-    uses_display_corner, vertical_input, BindingKey, Site, DATE_STEP_REASON, DATE_STEP_REPAIR,
+    reads_orientation, reads_pointers, relative_paths, scroll_drags, selection_events,
+    shrinking_titles, shrinks_one_line, sizing_titles, snap_changes, takes_load_size, text_fields,
+    unkept_date_step, uses_display_corner, vertical_input, BindingKey, Site, DATE_STEP_REASON,
+    DATE_STEP_REPAIR,
 };
 pub use sites::{
     button, button_metrics_eligible_nodes, button_size, button_size_binding, button_sizes,
@@ -659,16 +663,22 @@ pub fn slider_neutral(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::NeutralValue)
 }
 
-/// Whether an inline calendar selects several days.
+/// Whether the app presents several days in an inline calendar.
 pub fn multiple_dates(plan: &Plan) -> bool {
+    multiple_control(plan, exact_core::layout_seam::LayoutKind::Date)
+}
+
+/// Whether a search field has removable options.
+pub fn search_tokens(plan: &Plan) -> bool {
+    multiple_control(plan, exact_core::layout_seam::LayoutKind::Select)
+}
+
+fn multiple_control(plan: &Plan, kind: exact_core::layout_seam::LayoutKind) -> bool {
     plan.nodes.iter().any(|n| {
         n.bindings
             .iter()
             .any(|id| plan.binding(id).is_prop(crate::vocab::PropId::Multiple))
-            && matches!(
-                sites::form_control(plan, &n),
-                Some(exact_core::layout_seam::LayoutKind::Date)
-            )
+            && sites::form_control(plan, &n) == Some(kind)
     })
 }
 
@@ -1152,16 +1162,17 @@ impl Links {
                 .or_else(|| metadata(FORGETS
                     && (matches!(host, AdmissionHost::Portable | AdmissionHost::Gtk) || authored && !cfg!(exact_native))
                     && key == "command.forget"))
-                .or_else(|| metadata(uikit && key == "handlers.event.accessibilityfocuschange"))
+                .or_else(|| metadata(uikit && matches!(key, "handlers.event.accessibilityfocuschange" | "handlers.event.-exact-detent-change")))
                 .or_else(|| metadata((uikit || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.selectionchange"))
-                .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.scrolldragstart" | "handlers.event.scrolldragend")))
-                .or_else(|| metadata(host == AdmissionHost::AndroidCanvas && matches!(key, "handlers.event.scrollsnapchange" | "handlers.event.pinch" | "handlers.event.pinchrelease")))
+                .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.scrolldragstart" | "handlers.event.scrolldragend" | "handlers.event.scrollsnapchange")))
+                .or_else(|| metadata(host == AdmissionHost::AndroidCanvas && matches!(key, "handlers.event.pinch" | "handlers.event.pinchrelease")))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.compositionstart" | "handlers.event.compositionend")))
                 .or_else(|| metadata(uikit && matches!(key, support::SIZE_CLASSES | support::SCROLL_PHASE)))
                 // A test has no layout and reads `none`.
                 .or_else(|| metadata((host == AdmissionHost::AndroidCanvas || authored && !cfg!(exact_native)) && key == support::VISIBLE_KEYS))
                 .or_else(|| metadata(PASTES && apple && key == "handlers.event.paste"))
                 .or_else(|| metadata(SCROLL_METRICS && (apple || matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas)) && key == "stdlib.scrollMetrics"))
+                .or_else(|| metadata(POINT_READS && matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas) && support::POINT_KEYS.contains(&key)))
                 .or_else(|| metadata(RANGE_FRAMES && (apple || host == AdmissionHost::Gtk) && key == "stdlib.rangeFrame"))
                 .or_else(|| metadata(support::ATOM_PRESS && (apple || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.atompress"))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && support::sound(key)))
@@ -1188,6 +1199,7 @@ impl Links {
                     "command.saveFile.text" => appkit && MAC_TEXT_EXPORT,
                     "command.fastSeek" => (apple && AUDIO_REPORTS) || (support::SEEK_ROWS && host == AdmissionHost::AndroidCanvas),
                     "command.captureScreenshot" => support::CAPTURE_ROWS && host == AdmissionHost::AndroidCanvas,
+                    "command.showFile" => support::SHOW_ROWS && host == AdmissionHost::AndroidCanvas,
                     "command.motion" => support::MOTION_ROWS && (apple || host == AdmissionHost::AndroidCanvas),
                     "command.motion.then" => support::MOTION_RESULTS,
                     "command.requestPictureInPicture" | "command.exitPictureInPicture" => (apple || host == AdmissionHost::AndroidCanvas) && VIDEO_PICTURE,
@@ -1205,7 +1217,7 @@ impl Links {
                     "command.navigate" | "command.traverseHistory" | "command.stopLoading" | "command.clearStorageData" | "command.replyMessage" => support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas,
                     "command.openFind" => apple && support::FIND_ROWS,
                     "command.showPicker" => {
-                        uikit
+                        apple
                             || host == AdmissionHost::Gtk
                             || (support::PICKER_ROWS && host == AdmissionHost::AndroidCanvas)
                     }
@@ -1344,7 +1356,7 @@ pub use tags::contains_fixed;
 pub mod lists;
 mod rows;
 mod support;
-pub use support::{DELIVERY_CHECK, DELIVERY_CHECK_KEY, PAGE_ZOOM_COMMAND};
+pub use support::{DELIVERY_CHECK, DELIVERY_CHECK_KEY, PAGE_ZOOM_COMMAND, POINT_KEYS};
 mod tags;
 mod terminal;
 mod translate;
@@ -1352,7 +1364,9 @@ use rows::Sources;
 #[cfg(not(exact_core_no_std))]
 pub use tags::{fixed_boundary, fixed_transition};
 pub use tags::{needs_conditional_descriptions, FIXED_EFFECTS};
-pub use translate::{fixed_position, href, mount_order, uses_fixed, valid_href_scheme};
+pub use translate::{
+    fixed_position, href, mount_order, uses_fixed, uses_safe_alignment, valid_href_scheme,
+};
 
 use exact_plan::{BindingKind, Opcode, Plan, SlotsId, Stdlib, Value};
 use support::Lower;

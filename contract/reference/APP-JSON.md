@@ -98,9 +98,9 @@ How the app appears outside its own window: the system's menus, share sheets, li
 
 | Key | Value | What it does |
 |---|---|---|
-| `shortcuts` | list of `{ name, url, short_name, description, icons }` | Menu items for the icon of an installed web app. Native builds do not use them, and `exact check` warns about them there. Each opens its `url` at the navigation root. Set `navigate=` on the root component's outermost node. |
+| `shortcuts` | list of `{ name, url, short_name, description, icons }` | Menu items for the app icon on iOS and the web. On iOS, set `apple.symbol` to an SF Symbol name for the icon. Each opens its `url` at the navigation root. Set `navigate=` on the root component's outermost node. |
 | `protocol_handlers` | list of `{ protocol, url }` | URL schemes the app opens. A native host delivers the whole incoming URL at the `%s` of `url`, an absolute app path such as `/open?u=%s`. On macOS, the app can [choose the window](#protocol-links-on-macos). `distribution_only: true` registers a handler in Apple bundles only for an archive or `--distribution` build (and skips registering it on local module routes). |
-| `file_handlers` | list of `{ action, accept, name }` | The file types an installed web app can open and the action to run for each. Native builds do not use them, and `exact check` warns about them there. |
+| `file_handlers` | list of `{ action, accept, name }` | The file types an installed web app can open and the action for each. A standalone Mac app can [register read-only types](#macos-document-type). |
 | `share_target` | `{ action, params, method, enctype, handle, claim }` | Set `action` to the receiving route. On the web, publish a [web app manifest](#identity-and-install) and give at least one of `params.title`, `params.text` and `params.url` a distinct query parameter name. The browser sends these fields by GET. Static sites cannot receive files. A [standalone iOS app](#receiving-a-share-on-ios) receives them too. |
 | `launch_handler` | `{ client_mode }` | Where a launch or an opened document lands: `navigate-existing` (default) delivers it to the front window, `navigate-new` opens a window per document, and `focus-existing` brings the front window forward. |
 | `open_url` | `{ schemes }` | URL schemes `openURL` may hand to the system beyond `http`, `https`, `mailto` and `tel`, such as an editor's `vscode`. An undeclared scheme stays refused. |
@@ -735,7 +735,7 @@ Contract accepts these standard package views.
 
 Contract accepts these standard package streams.
 
-- `audioLevel` and [`playbackLevel`](../../modules/PACKAGES.md#show-the-level-of-a-playing-sound) from `@exact/media`. Use `playbackLevel` on the web or in standalone iOS and Android apps without collections. On iOS, also omit Canvas drawers, `surfaces` and `worlds`.
+- `audioLevel` and [`playbackLevel`](../../modules/PACKAGES.md#show-the-level-of-a-playing-sound) from `@exact/media`. Use `playbackLevel` on the web or in standalone iOS, macOS and Android apps without collections. On iOS, also omit Canvas drawers, `surfaces` and `worlds`.
 - [`networkChanges`](../../modules/PACKAGES.md#send-again-after-a-reconnect) from `@exact/device`.
 - [`clipboardKinds`](../../modules/PACKAGES.md#show-paste-only-when-it-can-paste) from `@exact/clipboard` on iOS, macOS and Linux. On iOS and macOS the app must omit collections, and on iOS also Canvas drawers in `data/`. On Linux it must omit account collections.
 - [`nearbyServices`](../../modules/PACKAGES.md#exactlocal-network) from `@exact/local-network`.
@@ -1112,6 +1112,35 @@ The package must also have a Rust library target (`lib` or `rlib`), even when th
 
 ### macOS document type
 
+A Mac build treats every nonempty `file_handlers` list as a Finder registration, even
+when the app also ships on the web. Run `exact check macos` to check a shared manifest.
+The Mac requires a standalone build, `navigate-new`, a document read grant and one
+of the type pairs below. Omit `file_handlers` from the Mac build if only the web app
+opens those types.
+
+For a Mac reader, declare `read "/read" Reader` in `routes` and add these keys to
+`app.json`. Listing `macos` under `host` includes it in `exact check` without a target.
+Registration alone does not deliver the book to the window.
+
+```json
+{
+  "host": {"macos": {}},
+  "file_handlers": [{"action": "/read", "accept": {"application/epub+zip": [".epub"]}}],
+  "launch_handler": {"client_mode": "navigate-new"},
+  "grants": ["fs.read doc:/"]
+}
+```
+
+Each action must be a local route path without a query or fragment. A Mac viewer can also
+register `application/pdf` with `.pdf`, `text/plain` with `.txt` and `text/markdown` with `.md`.
+A workspace already edits plain text and Markdown. Give each type one handler.
+
+In a Swift module with `requires fs.read`, a call can use
+`try await self.context.readLaunchFile(context, offset: 0, count: 4096)`.
+The result is `Data?`. A window without a launch file gets `nil`. Each read returns up to
+1 MiB, with empty data at the end of the snapshot. The document grant gives no access
+to picked files under `app:/tmp`.
+
 `host.macos.document` declares the package that the app's Swift module saves. All three keys are required.
 
 - `name` is the kind that Finder shows, such as `"Lesson"`.
@@ -1168,7 +1197,7 @@ Switches for `exact --static-web build`. See the [web reference](../../web/REFER
 | `web_mounted_references` | boolean | Resolve dynamic ID references against unique targets in the mounted app. |
 | `web_previews` | `{ origin }` or `{ origins }` | The fixed origins of sandboxed web previews. `"data:"` stands for `data:text/html` documents that a bound `src` holds. |
 | `web_settings` | `{ namespace, version, slots }` | Root settings to import, share with another app on the origin or restart with a new `version`. `namespace` defaults to `app.id`. |
-| `web_shortcuts` | `{ in_editors, repeat, when_hidden }` | Activate visible buttons and links in the current document or modal. List `aria-keyshortcuts` chords in `in_editors` for text fields and in `repeat` for held keys. In both lists, `"Mod+K"` means Command+K on Apple devices and Control+K elsewhere. `when_hidden` names buttons whose shortcuts work while hidden. |
+| `web_shortcuts` | `{ in_editors, repeat, when_hidden }` | Activate visible buttons and links in the current document or modal. A text field keeps the keys that type or edit. List an `aria-keyshortcuts` chord in `in_editors` to take one of them, and in `repeat` for held keys. In both lists, `"Mod+K"` means Command+K on Apple devices and Control+K elsewhere. `when_hidden` names buttons whose shortcuts work while hidden. |
 | `web_source_worker` | worker name | A worker in `modules/web` that a live Markdown reader with app sources runs in. |
 | `web_styled_markdown` | boolean | Draw inserted Markdown fields as styled text with source offsets and local undo. |
 | `web_tooltips` | object | How manual tooltips and [`interestfor` hints](../../web/INTERACTIONS.md#show-a-tooltip) show on the web: `placement` (`above` or `below`), delays, `viewport_inset` and dismissal. macOS, Linux and Windows use only `hover_delay_ms` and `focus_delay_ms`, and only for `interestfor` hints. |

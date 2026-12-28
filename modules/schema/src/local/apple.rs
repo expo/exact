@@ -99,6 +99,8 @@ pub(super) const NO_PUSH: &str =
 pub(super) const RECORDING: &str = "geolocation.background-updates";
 /// The provider runs at each start of the process, before a window opens.
 pub const LAUNCH: &str = "app.launch";
+/// A Swift provider maps a selected search result to a local route.
+pub const SPOTLIGHT: &str = "app.spotlight";
 const PURPOSE: &str = "NSLocationWhenInUseUsageDescription";
 
 pub(super) fn check_provider_requirements(
@@ -142,6 +144,12 @@ pub(super) fn check_provider_requirements(
                 "Declare requires {base} alongside requires {capability} in module.contract."
             ));
         }
+    }
+    if requires(SPOTLIGHT) && !matches!(target, Target::Ios | Target::Macos) {
+        return Err(format!(
+            "{SPOTLIGHT} requires iOS or macOS. On {}, select a module without {SPOTLIGHT}.",
+            target.as_str()
+        ));
     }
     for (grant, instead) in [
         (ICLOUD_DOCUMENTS, "read a file that the person picks"),
@@ -483,23 +491,31 @@ pub fn check_ios_background(
     manifest: &Value,
     selected: &BTreeSet<GrantSpec>,
 ) -> Result<(), String> {
-    location_keys(manifest)?;
-    let granted = |name| {
-        let grants = manifest["grants"].as_array();
-        grants.is_some_and(|grants| grants.iter().any(|grant| grant == name))
-    };
-    for (name, requested) in [
-        (RECORDING, granted(RECORDING)),
-        (LAUNCH, granted(LAUNCH)),
-        (CALLS, ios_calls_requested(manifest)?),
-        (PUSH, granted(PUSH)),
-    ] {
+    check_apple_grants(manifest, selected, Target::Ios)
+}
+
+pub(super) fn check_apple_grants(
+    manifest: &Value,
+    selected: &BTreeSet<GrantSpec>,
+    target: Target,
+) -> Result<(), String> {
+    let check = |name: &str, requested: bool| {
         if requested && !selected.contains(&GrantSpec::Capability { name: name.into() }) {
             return Err(format!(
                 "Remove {name} from app.json grants or select a provider that requires it."
             ));
         }
+        Ok(())
+    };
+    check(SPOTLIGHT, approves(manifest, SPOTLIGHT))?;
+    if target != Target::Ios {
+        return Ok(());
     }
+    location_keys(manifest)?;
+    for name in [RECORDING, LAUNCH, PUSH] {
+        check(name, approves(manifest, name))?;
+    }
+    check(CALLS, ios_calls_requested(manifest)?)?;
     check_background_modes(manifest)
 }
 
@@ -526,10 +542,16 @@ pub fn apple_access(
     for grant in required {
         if let GrantSpec::Capability { name } = grant {
             if picked_file_grant(target, name) {
-                if !permits_temporary_files(&manifest, name) {
+                let viewer =
+                    target == Target::Macos && name == "fs.read" && permits_launch_file(&manifest);
+                if viewer {
+                    result.names.push("fs.read doc:/".into());
+                }
+                if permits_temporary_files(&manifest, name) {
+                    result.names.push(name.clone());
+                } else if !viewer {
                     return Err(format!("{id} requires {name} app:/tmp in app.json grants").into());
                 }
-                result.names.push(name.clone());
                 continue;
             }
         }

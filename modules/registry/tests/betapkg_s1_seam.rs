@@ -597,6 +597,7 @@ fn mac_probe(name: &str, schema: &exact_module_schema::ModuleSchema, sources: &[
     let mut build = swift();
     if name == "photos" {
         build
+            .arg(sdk.join("ExactFileSnapshot.swift"))
             .arg(sdk.join("ExactPickedFiles.swift"))
             .arg(sdk.join("ExactTemporaryFiles.swift"))
             .arg(modules_root().join("../apple/image-pipeline/ExactAppFiles.swift"));
@@ -687,4 +688,19 @@ fn bluetooth_virtual_sensor() {
             .arg(out.join("../Bindings.swift"))
             .args(sources.iter().map(|p| package.join(p))));
     }
+}
+
+#[test]
+#[ignore = "needs Xcode and a named macOS pasteboard"]
+fn ordered_clipboard_items() {
+    let package = modules_root().join("packages/clipboard");
+    mac_probe(
+        "clipboard-items",
+        &exact_pkg_clipboard::schema(),
+        &[
+            package.join("swift/ClipboardItems.swift"),
+            package.join("swift/Write.swift"),
+            package.join("tests/Items.swift"),
+        ],
+    );
 }

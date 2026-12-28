@@ -474,7 +474,7 @@
     },
     "web_shortcuts": {
       "type": "object",
-      "description": "Dispatch visible buttons' aria-keyshortcuts in the current document or modal. Chords listed in in_editors also act in editable fields. Chords listed in repeat may act on repeated keydown.",
+      "description": "Dispatch visible buttons' aria-keyshortcuts in the current document or modal. Editable fields keep the keys that type or edit, except the chords listed in in_editors. Chords listed in repeat may act on repeated keydown.",
       "additionalProperties": false,
       "properties": {
         "in_editors": {"type":"array","items":{"type":"string","minLength":1},"uniqueItems":true},
@@ -1480,7 +1480,7 @@
     },
     "shortcuts": {
       "type": "array",
-      "description": "The Web App Manifest's shortcuts: the app icon's menu, fixed per binary (LLP 1133.023 D3). Each opens its url at the navigation root, which the app must have. A browser shows them where it supports them. No native build uses them yet.",
+      "description": "The Web App Manifest's shortcuts: the app icon's menu, fixed per binary (LLP 1133.023 D3). Each opens its url at the navigation root, which the app must have. iOS lists them on the Home Screen. A browser shows them where it supports them.",
       "items": {
         "type": "object",
         "required": [
@@ -1559,7 +1559,7 @@
           }
         }
       },
-      "x-ios-impact": "metadata-only"
+      "x-ios-impact": "stamp-plist"
     },
     "intents": {
       "type": "object",
@@ -1715,7 +1715,7 @@
     },
     "file_handlers": {
       "type": "array",
-      "description": "The W3C Web App Manifest's file handling declaration: what this app opens. A browser reads it. No native build uses it yet.",
+      "description": "The W3C Web App Manifest's file handling declaration: what this app opens. A browser reads it. Standalone macOS apps register the declared types as viewers.",
       "items": {
         "type": "object",
         "required": [

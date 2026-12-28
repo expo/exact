@@ -162,6 +162,9 @@ impl Host {
 
     /// What the plan needs from this host, and what its presenters need from each other.
     fn needs(&self, plan: &Plan) -> Result<(impl IntoIterator<Item = Need>, Commands, SwiftFlags)> {
+        if exact_core_plan::snap_changes(plan) {
+            return Err(Failure::check(sharing::SNAP_CHANGE_REFUSAL));
+        }
         if let Some(row) = crate::admit::keyboard_context_refusal(plan) {
             return Err(Failure::check(row.message));
         }
@@ -367,6 +370,7 @@ impl Host {
         hooks.select_typing(plan, false);
         hooks.middle_ellipsis = selection::middle_ellipsis(plan);
         hooks.line_room = selection::line_room(plan);
+        hooks.numerals = selection::numerals(plan);
         hooks.face_options = selection::face_options(plan);
         let scroll_clip = exact_core_plan::scroll_clip_margin(plan);
         hooks.inset_clip = exact_core_plan::inset::inset_clip(plan);
@@ -482,7 +486,15 @@ impl Host {
         let keys = selection::window_keys(plan) || separator;
         let receiver = hooks.gesture_commits || hooks.layout_pan.is_some();
         let receivers = [flags.field_policy, submit, keys, hooks.hover, receiver];
-        captured_inputs::emit_installers(header, swift, carrier.prefix(), false, receivers);
+        let elapsed = !hooks.clock && exact_engine_origin::reads_elapsed_clock(plan);
+        captured_inputs::emit_session_installers(
+            header,
+            swift,
+            carrier.prefix(),
+            false,
+            receivers,
+            elapsed.then_some("session"),
+        );
         if hooks.test_identifiers {
             carrier.emit_identifiers(header, swift, false);
         }

@@ -593,6 +593,10 @@ A route line takes these fields:
 
 `detents`, `sizing` and the sheet options need `modal` or `modal-on-compact`. An `inspector` route also takes `detents`, and needs a parent route. See [Routes and overlays](contract.md#routes-and-overlays).
 
+Use `lookup "/lookup" modal detents="medium large" -exact-sheet-placement="trailing"` to keep the leading side visible when space allows. Choose `leading`, `center`, `trailing` or `automatic`. The edges follow the writing direction. iOS 27 and later decide where the sheet fits. Earlier versions keep automatic placement. The web applies the preference from 840 pixels wide. Omit it on other hosts.
+
+On iOS, put `-exact-detent-change=recordStop` on the sheet’s keyed root. The action `action recordStop(stop: string):` receives the declared word when the sheet opens and whenever the selected stop changes. Dragging leaves `navigationSelectedDetent` unchanged.
+
 Use `results "/results" modal sizing="form" width=640 detents="fit-content"` to fit the height to the text at the width the form gets. Compact presentations use the available width. On macOS, resizing the sheet by hand takes precedence over the preference.
 
 ### component
@@ -980,7 +984,7 @@ component App:
 - Put an element's content first: `text("Hi")`, `button("Save", …)`, `link("Docs", …)`, `image("symbol:…", …)`. The headings `h1` to `h6` take content too.
 - In the form without parentheses, put a value with operators in parentheses: `opacity=(on ? 1 : 0.5)`.
 - `tag#name` sets the element's `id`.
-- In parentheses, a bare name passes the value of the same name: `input(value, …)` is `input(value=value, …)`. Bare `autofocus` (on any element), `switch` (on `input`), `multiple` (on `input` and `select`), and `document` (on `scroll`) turn that setting on instead, as in `select(multiple, change=choose, aria-label="Filters")`. [`select multiple`](controls.md#choose-several-values-on-the-web) works only on the web.
+- In parentheses, a bare name passes the value of the same name: `input(value, …)` is `input(value=value, …)`. Bare `autofocus` (on any element), `switch` (on `input`), `multiple` (on `input` and `select`), and `document` (on `scroll`) turn that setting on instead, as in `select(multiple, change=choose, aria-label="Filters")`. [`select multiple`](controls.md#choose-several-values-on-the-web) shows a list on the web and tokens in an iOS search field.
 - Use `bind=stateName` or `bind=draft.front` to edit a state or one field of a record in that state. On `textarea`, `select` and `input`, the binding supplies the value and update action. Omit `value`, `checked`, `input` and `change`. An `input` can use a literal type of text, search, email, url, tel, password, checkbox, range, date, time or datetime-local.
 - On iOS and macOS, `bind=selected` on a `list virtualized=true` with one keyed loop keeps the selected keys in a state of the component that holds the list. Give each list its own list of keys, an optional list of keys, or an optional key to select one row at a time. `delete=ask` on that `list` runs the action for the selected rows on macOS: Edit > Delete and the two Delete keys send it.
 - `bind=pending` on a `dialog` with a literal `id` opens the dialog when an action assigns an item to `pending`, and clears `pending` when the dialog closes. See [Confirm before removing a row](interactions.md#confirm-before-removing-a-row).
@@ -1141,7 +1145,7 @@ An option cannot hold another option directly (`syntax-nested-optional`, `type-o
 
 `book with { rating: 5 }` copies a record and changes the fields you name. The braces need at least one field (`syntax-record-empty-update`), and each uses `:` (`syntax-record-field-colon`).
 
-On iOS, Android and Linux, call `showPicker("docs")` from a button to open the file picker for the input with `id="docs"`. For file inputs, a press, key down or menu choice lets you open one picker within five seconds. Other pickers require a call in the press handler. A disabled or inert input opens nothing. See [Controls on each host](controls.md) for an Import button with a hidden file input.
+On iOS, macOS, Android and Linux, call `showPicker("docs")` from a button to open the file picker for the input with `id="docs"`. For file inputs, a press, key down or menu choice lets you open one picker within five seconds. Other pickers require a call in the press handler. A disabled or inert input opens nothing. See [Controls on each host](controls.md) for an Import button with a hidden file input.
 
 On a file input, `accept=".zip"` or `accept="application/zip"` filters that picker without registering the app to open ZIP files. Separate extensions, MIME types and the wildcards `image/*`, `audio/*` and `video/*` with commas. Omit `accept`, leave it empty or write `*/*` for any file. The compiler checks a literal list. iOS and macOS skip types they cannot resolve and list them once in the development log. If none resolve, the picker offers every file. When Android knows no MIME type for an extension, its picker offers every file, and choosing one that `accept` does not take is a failed import. Check the contents before importing.
 
@@ -1161,7 +1165,7 @@ A file input passes a list of `Picked` records to its `change` action. To add a 
 
 On Android, iOS, Linux and macOS, add `error=failedImport` to handle a failed copy. If any chosen file cannot be copied, the action runs once with `"copy-failed"`. The app receives none of the files. The button keeps its title, and `input`, `change` and `cancel` stay silent. Keep the previous draft in place by updating it only in `change`, as in the example below.
 
-Without an `error` action, iOS posts an accessibility announcement, and Android, Linux and macOS show a message. On Linux, waiting for another import to finish shows a message without calling `error`. `exact check` refuses `error` on a file input when you name another host. The web takes `error` only on a folder input. A check without a host accepts it, also with `--strict`.
+Without an `error` action, iOS posts an accessibility announcement, and Android, Linux and macOS show a message. On Linux, waiting for another import to finish shows a message without calling `error`. `exact check` refuses `error` on a file input for the other hosts, whether you name one in the command or under `host` in `app.json`. The web takes `error` only on a folder input.
 
 ```contract
 component App:
@@ -1395,7 +1399,7 @@ A text uses the nearest `lang`, its own or that of an element around it. `lang="
 
 A screen reader also uses `lang` to choose its voice. See [Name the language of a word](accessibility.md#name-the-language-of-a-word).
 
-`lang` works on the web, iOS, macOS, Android, Linux and Windows. `contract build --target tvos` refuses it for tvOS. For an app that also runs there, put the text in a component and give tvOS [its own file](contract.md#use-another-file-on-one-platform) without `lang`.
+`lang` works on the web, iOS, macOS, Android, Linux and Windows. On Windows, `lang` does not change the text of a field while a person edits it, and a screen reader does not get the language. `contract build --target tvos` refuses `lang`. For an app that also runs on tvOS, put the text in a component and give tvOS [its own file](contract.md#use-another-file-on-one-platform) without `lang`.
 
 An app reads the first 11 characters of a tag, up to a whole subtag, so `zh-cmn-Hans-CN` is `zh-cmn-Hans`. On Linux a text area changes to a font that the system prefers for the language, so two languages with one font look the same there. On iOS and macOS the text in an editable field stays in the system's language, and so do the options of a `select` and the titles in bars and tabs.
 
@@ -1426,7 +1430,7 @@ On the vertical `text` itself, use physical sides such as `padding-top` and `mar
 | `label` | A title and one `input`, `textarea` or `select`. Put the title in a `text` inside the label. | All five. On Android, wrap only a text field, `textarea`, checkbox, switch or slider. |
 | `fieldset`, `legend` | A group of controls and its caption. Put `legend` directly inside `fieldset`. The group’s `disabled` setting applies to every control except those inside its first legend. | All five |
 | `input`, `textarea` | A field. `type` chooses its kind. | All five. [Controls on each host](controls.md) lists the types. |
-| `select`, `option` | A choice from a list. [`select multiple`](controls.md#choose-several-values-on-the-web) takes more than one. | All five. `multiple`: web |
+| `select`, `option` | A choice from a list. [`select multiple`](controls.md#choose-several-values-on-the-web) takes more than one. | All five. `multiple` works on the web and in iOS search |
 | `optgroup` | Options of a `select` [under a heading](controls.md#group-options-under-headings), as in `optgroup label="Installed":`. It needs a `label`. | All five, Windows |
 | `datalist` | Suggestions for an `input`, which names them with `list`. Its `option`s [mark a slider](controls.md#sliders-and-progress) or are [offered by a text, date, time or colour field](controls.md#offer-suggestions-under-a-field). It needs an `id` and shows nothing itself. | Web. iOS and macOS offer text and search suggestions, except on iOS when `data/` draws a `canvas`. iOS also marks suggested days in the calendar of a date field, but `exact check ios` refuses a date field beside such a `canvas`. iOS 26 and later, macOS, Linux and Windows mark a slider |
 | `details`, `summary` | A section that opens and closes. The `summary` comes first, names the section and opens it. Keep the state with `open` and `toggle`. On the web you can omit both, and the browser keeps it. | All five, Windows |
@@ -1556,6 +1560,20 @@ State can change these values of a shape. A choice is one between literals, as i
 | --- | --- | --- |
 | `d`, `points`, `r`, `cx`, `cy`, `x`, `y`, `rx`, `ry`, the `width` and `height` of a `rect`, the end points of a `line` | Yes | Yes |
 | `fill`, `stroke`, `stroke-width`, `stroke-opacity`, `stroke-dasharray`, `stroke-dashoffset` | A choice | Yes |
+
+Only the web takes a `viewBox` or a `preserveAspectRatio` that follows state. For a drawing that pans or zooms on the other hosts, write the `viewBox` as a literal and compute the points in its units:
+
+```contract
+component App:
+  state x = 0
+  action pan:
+    x = x + 20
+  view:
+    column gap=8:
+      svg width=200 height=100 viewBox="0 0 200 100" aria-label="Map":
+        path d=`M${10 - x} 10L${100 - x} 90` stroke="#245c43" stroke-width=2 fill="none"
+      button "Pan" press=pan
+```
 
 On iOS, macOS, Android, Linux and Windows, `pathLength` takes a literal above 0. On the web it can also follow state. [Animate a drawing](motion.md#animate-a-drawing) shows a ring and a line that fill up.
 
@@ -1756,7 +1774,7 @@ The tables give the values in order. **Hosts** lists the hosts whose `exact chec
 | --- | --- | --- | --- | --- |
 | `press` | A control or a hidden mark | | `MouseEvent` | Web, iOS, Android, macOS, Linux and Windows supply the [local point and click count](motion.md#locate-a-press). On iOS and Android, use an ordinary button. Native actions such as alert buttons have neither. |
 | `input`, `change` | A text field, `textarea` or `select` | `value: string`, or `value: Id<T>` from a [`select` with an ID as its value](controls.md#choose-one-entity-by-its-id) | `InputEvent` | All five |
-| `change` | A `select multiple` | `values: string[]` | `InputEvent` | Web |
+| `change` | A `select multiple` | `values: string[]` | `InputEvent` | Web and iOS search |
 | `input`, `change` | A range `input` | `value: number` | `InputEvent` | All five |
 | `change`, `input` | A checkbox or switch | `checked: bool` | `InputEvent` | All five for a switch (`input type="checkbox" switch`). iOS refuses a plain checkbox. |
 | `input`, `change` | A radio `input` | `value: string` | `InputEvent` | Windows |
@@ -1799,6 +1817,8 @@ component App:
 On the web, iOS, macOS, Android and Windows, `input` also runs for each change during composition, with `isComposing` true. Confirming the same text sends no second `input`. On Linux, `input` runs when the text is confirmed. Some Android keyboards compose every word, English ones too, so do not wait for the end to search as a person types.
 
 If your action gives the field another `value` in between, such as the text in capitals, the field on the web, macOS and Android keeps the marked text and takes the new value when the composition ends. A press on a button ends it first, so a Send button finds the whole text and a Clear button empties the field. Leaving the field or the app ends it too.
+
+`selectionStart` and `selectionEnd` of `input` are the selection after the edit on the web. They are too in a field on iOS and in a `textarea` on macOS that also has `selectionchange`. Everywhere else both are 0.
 
 There is no `compositionupdate`. `compositionstart` carries only the old text, so on its own it leaves an `input` or `textarea` with `value` read-only. Add `input`, `change` or `compositionend`. To leave Enter or Escape to the input method, read `isComposing` of the `KeyboardEvent`.
 
@@ -1930,7 +1950,7 @@ These events end a drag that resizes or moves an element:
 | `scrollend` | `scroll`, `list` | | | All five |
 | `scrolldragstart` | `scroll`, `list` | | | Standalone iOS, Android, macOS |
 | `scrolldragend` | `scroll`, `list` | | `ScrollDragEvent` | Standalone iOS, Android, macOS. See [when it runs](interactions.md#hold-new-rows-while-a-finger-drags-a-list). |
-| `scrollsnapchange` | `scroll`, `list` | | `SnapEvent` | Web, Android. See [when it runs](interactions.md#know-which-card-a-scroll-rests-on). |
+| `scrollsnapchange` | `scroll`, `list` | | `SnapEvent` | Web, standalone iOS, macOS, Android. See [when it runs](interactions.md#know-which-card-a-scroll-rests-on). |
 | `reachstart`, `reachend` | A virtualized `list` with one `for` | | | All five |
 | `refresh` | `scroll`, `list` | | | Web, iOS, macOS, Android. Linux accepts it without effect, so [use a button](interactions.md#pull-to-refresh) there. |
 | `resize` | Any element | `width: number`, `height: number` | `DOMRectReadOnly` | Web, macOS, Android, and iOS without a `canvas` drawer, `surfaces` or `worlds`. The web reports the border box and refuses the record. The other hosts report the content box, without padding and border. For the start and end of a window drag on iPad and Mac, read [`windowResize()`](windows.md#window-size-and-relaunch). |
@@ -2464,7 +2484,32 @@ A host can accept a command and do nothing. For example, [`haptic`](interactions
 | `setRangeText(id, text[, start, end[, mode]])` | Replaces a range of a field. The mode is `"select"`, `"start"`, `"end"` or `"preserve"`. | Web, iOS, macOS, Linux |
 | `removeAllRanges()` | Clears the selection. | macOS |
 
-When the app changes the value of a focused field, for example to merge another person's edit, the caret stays beside the text it was next to on the web, iOS and macOS. Such a merge needs no `setSelectionRange`. On iOS and macOS, the call does nothing while the field holds typing that the app has not received yet, because its offsets are for an older text.
+When the app changes the value of a focused field, the caret stays beside the text it was next to on the web, iOS and macOS, without `setSelectionRange`. On iOS and macOS, the call does nothing while the field holds typing that the app has not received yet, because its offsets are for an older text.
+
+#### Merge another person's edit
+
+Do not assign the merged text to a field while a person types in it. `input` brings the whole text of the field. On iOS and macOS, a letter typed before the merged text reaches the field brings the text without the other person's edit, and saving it removes that edit. A `setSelectionRange` after the merge can move the caret back by a letter that was typed in between, and the next letters land in the wrong place. Replace only the characters that changed, with the mode `"preserve"`:
+
+```contract
+component App:
+  state note = "Milk\nBread"
+  state typing = false
+  action edit(value: string):
+    note = value
+  action focused(on: bool):
+    typing = on
+  action merge(start: number, end: number, replacement: string):
+    if typing:
+      setRangeText("note", replacement, start, end, "preserve")
+    else:
+      note = note.slice(0, start) + replacement + note.slice(end)
+  view:
+    column:
+      textarea id="note" value=note input=edit focus=focused(true) blur=focused(false) aria-label="Note"
+      button "Add eggs" press=merge(0, 0, "Eggs\n")
+```
+
+The field keeps the caret and what the person typed, and `input` then brings the new text, so do not assign it as well. `setRangeText` gives the field the focus, so assign the value while the field does not have it. Android and Windows refuse `setRangeText`, so assign the merged text there. `start` and `end` count UTF-16 units in the text that the field holds when the command runs. If another edit is still on its way to the app, compare the next `input` with the text you expected before you send it on.
 
 #### Learn what a field selected
 
@@ -2615,9 +2660,10 @@ and returns immediately.
 | `openURL(url)` | Opens an address in the browser or another app. | Web, iOS, macOS, Android, Windows |
 | `openURL(url, id)` | The same, with an ID for the reply. | None yet |
 | `share(title=, text=, html=, url=, files=, preview=)` | Opens the share sheet. It needs `text`, `url` or `files`. `html` is a formatted version of `text` and needs it. `preview="#id"` shows that element in the sheet and does not send it, on iOS and macOS only. | Web, iOS, macOS, Android. The web and Android share `text` without `html`. In `files`, iOS, macOS and Android accept only `"#id"` pictures of visible elements. The web accepts [files that the app holds](../../@main/web/DATA.md#share-a-file). |
+| `showFile(path, title=)` | Shows a file of the app in another app, a new tab or a download. The path starts with `app:/`. [Show a file](../../@main/modules/BUILTINS.md#show-a-file) explains the grant and the types. | Android, in a standalone app. Web, in an app whose `app.ts` exports `shareFiles` |
 | `saveFile(id, text=, suggestedName=)` | Saves text to a file that the person picks. It needs the `fs.write doc:/` grant. | macOS, Windows |
 | `saveFile(id, path, name)` | Saves a copy of a file that the app holds. | Web, in an app whose `app.ts` or [web module](../../@main/web/DATA.md) exports `saveFile` |
-| `showPicker(id)` | Opens the named picker. A file input can have `display="none"`. | iOS, Android and Linux for file, date, time and select. iOS and Android for datetime-local. iOS and Linux for color. Web for files with a module that picks them. |
+| `showPicker(id)` | Opens the named picker. A file input can have `display="none"`. | iOS, Android and Linux for file, date, time and select. iOS and Android for datetime-local. iOS and Linux for color. macOS for files. Web for files with a module that picks them. |
 | `showOpenFilePicker(id[, multiple])`, `showDirectoryPicker(id)`, `showSaveFilePicker(id, name)` | Asks for a file, a folder or a place to save. | None yet. On Android, [install the documents module](../../@main/modules/AUTHORING.md#edit-documents-in-place-on-android). |
 | `requestPermission(id, path, mode)` | Asks to read (`"read"`) or change (`"readwrite"`) a picked file. | None yet |
 
@@ -2626,7 +2672,7 @@ and returns immediately.
 | Command | Does | Hosts |
 | --- | --- | --- |
 | `haptic(kind)` | Plays a haptic: `"selection"`, `"impact"`, `"impact-light"`, `"impact-medium"`, `"impact-heavy"`, `"impact-soft"`, `"impact-rigid"`, `"success"`, `"warning"` or `"error"`. | All five |
-| `motion(transition="none")` | Shows the changes of this action [without their transitions](motion.md#skip-the-transitions-of-one-update). | Web, Android |
+| `motion(transition="none")` | Shows the changes of this action [without their transitions](motion.md#skip-the-transitions-of-one-update). | Web, iOS, macOS, Android |
 | `motion(id, then=action)` | Runs `action` once the element [has finished the motion](motion.md#run-an-action-when-a-motion-ends) that this action starts. | Web |
 | `setScheme(scheme)` | Uses `"light"`, `"dark"` or `"system"` colours. | All five, Windows |
 | `setRootFontSize(size)` | Sets the size that `rem` follows: a number of pixels, a percentage such as `"125%"`, or `"medium"` for the host's own. | All five |

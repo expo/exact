@@ -853,6 +853,15 @@ struct ScrollPositionWrites {
   @inline(__always) func wheel(_ scroll: NSView, _ event: NSEvent) -> Bool { false }
 }
 "#);
+    swift_sources!(swift; selected.archive_plan.snap_changes && selected.snap && selected.scroll => [
+        include_str!("../../../apple/scroll/SnapChanges.swift"),
+        r#"@MainActor private func postSnapChange(
+  _ host: SessionView, _ scene: Snapshot, _ target: ExactSceneTarget, _ value: String
+) -> Bool {
+  guard let session = host.session else { return false }
+  return postAppNativeEvent(session, target, SceneNativeEvent.scrollsnapchange.rawValue, value, scene)
+}
+"#]);
     swift_sources!(swift; selected.snap && selected.scroll => [
         include_str!("../../../apple/swift/SnapAreas.swift"),
         include_str!("../../../apple/swift/SnapRests.swift"),
@@ -1231,6 +1240,8 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
     wire: snapshot.sideText(id, .glyphlines),
     lightInk: ink?.0 ?? 0, darkInk: ink?.1 ?? 0, hasInk: ink != nil, host: host,
     paint: snapshot.row(id, .paint), inks: inks)
+  let style: ExactSceneTextStyle? = snapshot.row(id, .textstyle)
+  bindMacNumber(glyphView, glyphView.sourceText.isEmpty ? 0 : snapshotTextStyleExtra(style ?? .init()).numeric >> 6)
   headMacText(glyphView, snapshot, id)
   glyphView.textMark.bind(id)
   glyphView.paragraphId = id

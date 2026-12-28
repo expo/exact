@@ -1,12 +1,14 @@
 use crate::{
-    Corners, Glyph, Gradient, Group, Image, Item, Outlined, Page, Quad, RasterKey, Shadow, Shape,
+    Corners, Glyph, Gradient, Group, Image, Item, Outlined, Page, Quad, QuickMap, QuickSet,
+    RasterKey, Shadow, Shape,
     atlas::{Atlas, MaskKey, Place},
     lower::{Placed, UNCLIPPED, placed},
+    parts::{Cross, Making, Needs, Part, splits_pixels},
 };
 use exact_gpu_device::*;
 use exact_uniform_text::Mask;
 use std::{
-    collections::{HashMap, HashSet},
+    cmp::Reverse,
     hash::{DefaultHasher, Hash, Hasher},
     ops::Range,
 };
@@ -24,9 +26,9 @@ const CHUNK: u32 = 64;
 const SIDES: [u32; 3] = [1024, 2048, 4096];
 /// Marks an instance that shows no texels, one that shows its own texture's from their first, and
 /// one that shows those at its own pixels.
-const NO_MASK: u32 = u32::MAX;
+pub(crate) const NO_MASK: u32 = u32::MAX;
 const PICTURE: u32 = u32::MAX - 1;
-const DRAWN: u32 = u32::MAX - 2;
+pub(crate) const DRAWN: u32 = u32::MAX - 2;
 /// Pictures this many screens away or nearer are wanted, and those this far or nearer kept.
 const WANTED: f32 = 1.;
 const KEPT: f32 = 2.;
@@ -168,8 +170,12 @@ pub(crate) enum Shows {
 }
 
 /// Consecutive instances of one group in one fade, and the box around them. What does not show
-/// the atlas is alone in its own.
+/// the atlas is alone in its own, and what the exact shader draws only the edges of.
 pub(crate) struct Chunk {
+    needs: Needs,
+    /// What is around the pixels that the exact shader does not draw, if it is for one instance: its
+    /// box, or its hole.
+    around: Option<Shape>,
     pub instances: Range<u32>,
     pub group: usize,
     /// The group that decides which layer this is in. A fade is in one layer, with all in it.
@@ -213,7 +219,7 @@ pub(crate) enum Texels {
     Sheet(usize),
 }
 
-type Draws = Vec<(Texels, Range<u32>)>;
+pub(crate) type Draws = Vec<(Texels, Part, Range<u32>)>;
 
 /// What is drawn into a target: the colour it is cleared to, premultiplied, and ranges of
 /// instances.
@@ -259,6 +265,16 @@ impl Chunk {
     }
 }
 
+/// A picture that the renderer has.
+struct Kept {
+    /// Its texture, view and bind group share one handle.
+    texture: u32,
+    /// The pixels to write into it, if it is not made yet.
+    new: Option<Vec<u8>>,
+    /// At which call of [`Renderer::forget`] it was needed last.
+    needed: u64,
+}
+
 /// Keeps a page and draws it into a texture view of one format, scrolled or not. It owns the
 /// handles of each kind from `first_handle` up, so the host's own are below, and submits
 /// nothing: the host submits the frames in order.
@@ -274,8 +290,9 @@ pub struct Renderer {
     /// The handle and side of the atlas's texture. A texture, its view and the bind group that
     /// shows it share one handle.
     texture: Option<(u32, u32)>,
-    /// The texture of each picture that is kept, and the pixels to write into a new one.
-    pictures: HashMap<RasterKey, (u32, Option<Vec<u8>>)>,
+    pictures: QuickMap<RasterKey, Kept>,
+    /// How many times [`Self::forget`] was called.
+    forgets: u64,
     next_texture: u32,
     pub(crate) groups: Vec<Group>,
     /// The groups that the page draws in, and those with rounded clips that cut them, in the
@@ -557,17 +574,28 @@ impl<'a> Instances<'a> {
                 colour: [red, green, blue],
             });
         }
+        let needs = Needs::of(&quad, mask);
         let joins = |last: &Chunk| {
             (last.group, last.fade, last.over) == (group, fade, self.over)
+                && last.needs == needs
+                && needs != Needs::Edges
                 && last.instances.len() < CHUNK as usize
                 && (last.shows, shows) == (Shows::Atlas, Shows::Atlas)
         };
         match self.chunks.last_mut() {
             Some(last) if joins(last) => {
                 last.instances.end = at + 1;
+                last.around = None;
                 last.bounds = around(last.bounds, edges);
             }
             _ => self.chunks.push(Chunk {
+                needs,
+                around: match needs {
+                    // A glyph has edges only where a clip cuts it, and the shader of a box's draws none.
+                    Needs::None if mask != NO_MASK && mask != PICTURE => None,
+                    Needs::None | Needs::Edges => Some(quad.outer),
+                    Needs::Box | Needs::All => Some(quad.hole).filter(|hole| !hole.is_empty()),
+                },
                 instances: at..at + 1,
                 group,
                 mover: match self.open.first() {
@@ -607,7 +635,8 @@ impl Renderer {
             ready: false,
             atlas: Atlas::new(SIDES[0]),
             texture: None,
-            pictures: HashMap::new(),
+            pictures: QuickMap::default(),
+            forgets: 0,
             next_texture: first_handle,
             groups: vec![],
             slots: vec![],
@@ -689,7 +718,7 @@ impl Renderer {
             .filter(|(away, key)| *away <= WANTED && !self.pictures.contains_key(key))
             .collect();
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let mut seen = HashSet::new();
+        let mut seen = QuickSet::default();
         near.retain(|(_, key)| seen.insert(*key));
         near.into_iter().map(|(_, key)| key).collect()
     }
@@ -704,7 +733,12 @@ impl Renderer {
             key.size.map(u64::from).iter().product::<u64>() * 4
         );
         if !self.pictures.contains_key(&key) {
-            self.pictures.insert(key, (self.next_texture, Some(pixels)));
+            let kept = Kept {
+                texture: self.next_texture,
+                new: Some(pixels),
+                needed: self.forgets,
+            };
+            self.pictures.insert(key, kept);
             self.next_texture += 1;
         }
     }
@@ -729,7 +763,7 @@ impl Renderer {
         let near = near.filter(|chunk| chunk.away(screen, &placed) <= KEPT);
         let near = near.filter_map(Chunk::picture).collect();
         let mut frame = self.begin();
-        self.forget(&mut frame, &near);
+        self.forget(&mut frame, &near, 0);
         self.upload(&mut frame);
         let [red, green, blue] = background;
         let pass = self.pass(screen, &placed, 0..u32::MAX, [red, green, blue, 255]);
@@ -868,13 +902,13 @@ impl Renderer {
         let atlas = self.texture.map_or(0, |(index, _)| index);
         let draws: Vec<_> = draws
             .into_iter()
-            .map(|(texels, range)| match texels {
-                Texels::Atlas => (atlas, range),
-                Texels::Picture(index) => (index, range),
-                Texels::Sheet(sheet) => (self.sheets[sheet].0, range),
+            .map(|(texels, part, range)| match texels {
+                Texels::Atlas => (atlas, part, range),
+                Texels::Picture(index) => (index, part, range),
+                Texels::Sheet(sheet) => (self.sheets[sheet].0, part, range),
             })
             .collect();
-        let mut reads: Vec<u32> = draws.iter().map(|(texture, _)| *texture).collect();
+        let mut reads: Vec<u32> = draws.iter().map(|(texture, ..)| *texture).collect();
         reads.sort_unstable();
         reads.dedup();
         frame.commands.push(Command::BeginRenderPass(PassDesc {
@@ -892,7 +926,6 @@ impl Renderer {
             pass: 0,
         }));
         if let (Some((buffer, _)), false) = (self.buffer, draws.is_empty()) {
-            frame.commands.push(Command::SetPipeline(self.handle()));
             if let Some([width, height]) = part {
                 let [zero, one, width, height] = [0., 1., width, height].map(Scalar::new);
                 frame.commands.push(Command::SetViewport(Viewport {
@@ -904,8 +937,13 @@ impl Renderer {
                     max_depth: one,
                 }));
             }
-            let mut bound = None;
-            for (texture, Range { start, end }) in draws {
+            let (mut bound, mut with) = (None, None);
+            for (texture, part, Range { start, end }) in draws {
+                let (pipeline, vertices) = part.drawn();
+                if with.replace(pipeline) != Some(pipeline) {
+                    let pipeline = Handle::new(self.first_handle + pipeline, 1);
+                    frame.commands.push(Command::SetPipeline(pipeline));
+                }
                 if bound.replace(texture) != Some(texture) {
                     let group = Handle::new(texture, 1);
                     frame.commands.push(Command::SetBindGroup(0, group));
@@ -916,7 +954,10 @@ impl Renderer {
                 frame.commands.extend([
                     Command::SetVertexBuffer(0, Handle::new(buffer, 1), bytes[0], bytes[1]),
                     Command::Draw(
-                        Span { start: 0, end: 4 },
+                        Span {
+                            start: 0,
+                            end: vertices,
+                        },
                         Span {
                             start: 0,
                             end: end - start,
@@ -1029,19 +1070,20 @@ impl Renderer {
             taken[at].push(shown);
             sheet[nth] = Some(at);
         }
-        let mut out: Draws = vec![];
-        let mut sheets: Vec<Draws> = vec![vec![]; taken.len()];
+        let mut out = Making::default();
+        let mut sheets: Vec<_> = taken.iter().map(|_| Making::default()).collect();
         for chunk in &self.chunks {
             let instances =
                 chunk.instances.start.max(among.start)..chunk.instances.end.min(among.end);
-            if instances.is_empty() || chunk.shown(screen, placed).is_none() {
+            let shown = chunk.shown(screen, placed);
+            let Some(shown) = shown.filter(|_| !instances.is_empty()) else {
                 continue;
-            }
+            };
             let texels = match chunk.shows {
                 Shows::Atlas => Some(Texels::Atlas),
                 Shows::Picture(key) => {
                     let known = self.pictures.get(&key);
-                    known.map(|(index, _)| Texels::Picture(*index))
+                    known.map(|kept| Texels::Picture(kept.texture))
                 }
                 Shows::Fade(fade) => sheet[fade].map(Texels::Sheet),
             };
@@ -1052,14 +1094,27 @@ impl Renderer {
             let (Some(texels), Some(into)) = (texels, into) else {
                 continue;
             };
-            match into.last_mut() {
-                Some((last, range)) if *last == texels && range.end == instances.start => {
-                    range.end = instances.end;
+            let cut = || splits_pixels(&self.groups, placed, chunk.group, chunk.bounds);
+            let parts = match (chunk.needs, &chunk.around) {
+                (Needs::All, _) => &[Part::Mixed][..],
+                (Needs::Box, _) => &[Part::Edge],
+                (Needs::Edges, _) => &[Part::Core, Part::Edge],
+                (Needs::None, _) if !cut() => &[Part::Whole],
+                (Needs::None, Some(_)) => &[Part::Core, Part::Edge],
+                (Needs::None, None) => &[Part::All],
+            };
+            let cross = match &chunk.around {
+                Some(around) if parts != [Part::Whole] => {
+                    Cross::of(around, (&self.groups, placed, chunk.group), shown)
                 }
-                _ => into.push((texels, instances)),
+                _ => Cross::none(shown),
+            };
+            for part in parts {
+                into.draw(texels, *part, instances.clone(), &cross);
             }
         }
-        (out, sheets)
+        let sheets = sheets.into_iter().map(Making::finish).collect();
+        (out.finish(), sheets)
     }
 
     /// Gives every mask of `items` a place in the atlas. An atlas that is full starts again,
@@ -1097,15 +1152,47 @@ impl Renderer {
         index
     }
 
-    /// Lets go of the pictures that are not in `keep`.
-    pub(crate) fn forget(&mut self, frame: &mut Frame, keep: &HashSet<RasterKey>) {
-        self.pictures.retain(|key, (index, new)| {
-            let kept = keep.contains(key);
-            if !kept && new.is_none() {
-                destroy(frame, *index);
+    /// Lets go of the pictures that are not in `keep`, but for as many of the last ones that were as
+    /// have `spare` pixels.
+    pub(crate) fn forget(&mut self, frame: &mut Frame, keep: &QuickSet<RasterKey>, spare: i64) {
+        self.forgets += 1;
+        if self.held() <= spare {
+            for key in keep {
+                if let Some(kept) = self.pictures.get_mut(key) {
+                    kept.needed = self.forgets;
+                }
             }
-            kept
-        });
+            return;
+        }
+        let mut others = vec![];
+        for (key, kept) in &mut self.pictures {
+            match keep.contains(key) {
+                true => kept.needed = self.forgets,
+                false => others.push((Reverse(kept.needed), kept.texture, *key)),
+            }
+        }
+        others.sort_unstable_by_key(|(needed, texture, _)| (*needed, *texture));
+        let mut room = spare;
+        for (.., key) in others {
+            room -= key.pixels();
+            if room < 0
+                && let Some(kept) = self.pictures.remove(&key)
+                && kept.new.is_none()
+            {
+                destroy(frame, kept.texture);
+            }
+        }
+    }
+
+    /// Whether it has every picture of the page, and [`Self::forget`] lets go of none.
+    pub(crate) fn has_all(&self, spare: i64) -> bool {
+        let mut pictures = self.chunks.iter().filter_map(Chunk::picture);
+        self.held() <= spare && pictures.all(|key| self.has(&key))
+    }
+
+    /// How many pixels its pictures have.
+    fn held(&self) -> i64 {
+        self.pictures.keys().map(RasterKey::pixels).sum()
     }
 
     pub(crate) fn has(&self, key: &RasterKey) -> bool {
@@ -1117,7 +1204,7 @@ impl Renderer {
         let mut new: Vec<_> = self
             .pictures
             .iter_mut()
-            .filter_map(|(key, (index, new))| Some((*index, key.size, new.take()?)))
+            .filter_map(|(key, kept)| Some((kept.texture, key.size, kept.new.take()?)))
             .collect();
         new.sort_unstable_by_key(|(index, ..)| *index);
         let bytes: usize = new.iter().map(|(_, _, pixels)| pixels.len()).sum();
@@ -1201,8 +1288,6 @@ impl Renderer {
     }
 
     fn create(&self, frame: &mut Frame) {
-        let vertex_entry = append(frame, b"vs_main");
-        let fragment_entry = Some(append(frame, b"fs_main"));
         let over = BlendComponent {
             src: BlendFactor::One,
             dst: BlendFactor::OneMinusSrcAlpha,
@@ -1233,30 +1318,35 @@ impl Renderer {
                 ],
             ),
             Command::CreatePipelineLayout(self.handle(), vec![self.handle()]),
-            Command::CreateRenderPipeline(
-                self.handle(),
-                PipelineDesc {
-                    layout: self.handle(),
-                    shader: self.handle(),
-                    vertex_entry,
-                    fragment_entry,
-                    vertices: vec![vertex_layout()],
-                    targets: vec![ColorTarget {
-                        format: self.format,
-                        blend: Some(BlendState {
-                            color: over.clone(),
-                            alpha: over,
-                        }),
-                        write_mask: 15,
-                    }],
-                    depth: None,
-                    topology: Topology::TriangleStrip,
-                    strip_index: None,
-                    samples: SampleCount::One,
-                    cull: Cull::None,
-                    front: FrontFace::Ccw,
-                },
-            ),
         ]);
+        for (nth, entries) in (0..).zip(Part::ENTRIES) {
+            let [vertex_entry, fragment_entry] =
+                entries.map(|entry| append(frame, entry.as_bytes()));
+            let pipeline = PipelineDesc {
+                layout: self.handle(),
+                shader: self.handle(),
+                vertex_entry,
+                fragment_entry: Some(fragment_entry),
+                vertices: vec![vertex_layout()],
+                targets: vec![ColorTarget {
+                    format: self.format,
+                    blend: Some(BlendState {
+                        color: over.clone(),
+                        alpha: over.clone(),
+                    }),
+                    write_mask: 15,
+                }],
+                depth: None,
+                topology: Topology::TriangleStrip,
+                strip_index: None,
+                samples: SampleCount::One,
+                cull: Cull::None,
+                front: FrontFace::Ccw,
+            };
+            frame.commands.push(Command::CreateRenderPipeline(
+                Handle::new(self.first_handle + nth, 1),
+                pipeline,
+            ));
+        }
     }
 }

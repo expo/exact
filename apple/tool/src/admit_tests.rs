@@ -310,6 +310,43 @@ component App:
 }
 
 #[test]
+fn ios_names_the_remedy_for_a_stop_outside_the_route_line() {
+    let source = r#"routes nav:
+  home "/":
+    detail "/detail" modal detents="120 medium large"
+component App:
+  state editing = false
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` navigationDetent=(editing ? "medium large" : "120 medium"):
+          text "Content"
+"#;
+    let (dir, plan) = compile_ios_plan(source);
+    admit_ios_plan(&plan, dir.path(), false).unwrap();
+    for (from, to, key, fix) in [
+        (
+            r#""120 medium""#,
+            r#""90 medium""#,
+            "value.prop.navigationDetent-stops",
+            "`detents` line",
+        ),
+        (
+            r#" detents="120 medium large""#,
+            "",
+            "prop.navigationDetent",
+            "detents=\"120 medium large\"",
+        ),
+    ] {
+        let (dir, plan) = compile_ios_plan(&source.replace(from, to));
+        let refused = admit_ios_plan(&plan, dir.path(), false).unwrap_err();
+        let refusal = refused.iter().find(|r| r.key.as_deref() == Some(key));
+        let guidance = refusal.and_then(|r| r.guidance.as_deref());
+        assert!(guidance.is_some_and(|g| g.contains(fix)), "{refused:?}");
+    }
+}
+
+#[test]
 fn ios_accepts_dialog_sheet_options_and_refuses_plain_columns() {
     let source = r#"component App:
   view:
@@ -711,7 +748,7 @@ component WordPreview:
 }
 
 #[test]
-fn context_menu_requires_a_link_and_actionable_submenu() {
+fn context_menu_requires_an_action_and_actionable_submenu() {
     let source = r#"routes nav:
   home "/"
 component App:
@@ -733,6 +770,7 @@ component App:
               button press=save popovertarget=`card-${e.id}` popovertargetaction="hide":
                 image "symbol:heart"
                 text "Save"
+                text "Personal"
               button popovertarget=`inner-${e.id}` testId="opener":
                 text "Collections"
               column id=`inner-${e.id}` popover="auto" role="menu" testId="inner":
@@ -742,8 +780,13 @@ component App:
 "#;
     let (dir, plan) = compile_ios_plan(source);
     admit_ios_plan(&plan, dir.path(), false).unwrap();
+    for tag in ["row", "column"] {
+        let rows = source.replace(r#"link href="/""#, tag);
+        let (dir, plan) = compile_ios_plan(&rows);
+        admit_ios_plan(&plan, dir.path(), false).unwrap();
+    }
     for (from, to) in [
-        ("link href=\"/\"", "column"),
+        (r#"link href="/" contextmenu=aim(item)"#, "row"),
         ("contextPopover=`card-${e.id}`", "contextPopover=\"other\""),
         (
             "contextPopover=`card-${e.id}`",

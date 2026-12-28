@@ -107,6 +107,39 @@ pub(super) fn save_file_args(
     Ok(())
 }
 
+/// `showFile(path, title=)` (LLP 1069.012): the `app:/` file, then the name that the viewer
+/// shows. Whether a grant covers the path is the host's to refuse.
+pub(super) fn show_file_args(
+    args: &[Expr],
+    scope: &Scope,
+    shapes: &Shapes,
+    span: Span,
+) -> Result<(), TypeError> {
+    let wrong = |at, why: &str| {
+        err(
+            "type-show-file-argument",
+            format!("`showFile` takes an `app:/` path and an optional name, `showFile(\"app:/data/plan.pdf\", title=\"Plan.pdf\")`{why}"),
+            at,
+        )
+    };
+    let (path, title) = match args {
+        [Expr::NamedArg(..), ..] => return wrong(span, ""),
+        [path] => (path, None),
+        [path, Expr::NamedArg(name, title, _)] if name == "title" => (path, Some(title.as_ref())),
+        _ => return wrong(span, ""),
+    };
+    for arg in [Some(path), title].into_iter().flatten() {
+        let t = infer(arg, scope, shapes)?;
+        if Ty::String.unify(&t).is_none() {
+            return wrong(arg.span(), &format!(", both strings, not `{t}`"));
+        }
+    }
+    match path {
+        Expr::Str(s, at) if !s.starts_with("app:/") => wrong(*at, &format!(", not \"{s}\"")),
+        _ => Ok(()),
+    }
+}
+
 /// `share(title=, text=, html=, url=, files=, preview=)` (LLP 1069.003 D1; LLP 1125 D12):
 /// the Web Share API's member names, named only, at least one of `text`,
 /// `url` and `files`; each a string but `files`, a list of strings. `html` is

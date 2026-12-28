@@ -44,12 +44,15 @@ const OPTIONAL_HOSTS: &[&str] = &[
     "panes",
     "pointer",
     "press",
+    "quick-actions",
     "reader",
     "reveal",
     "scroll",
     "search",
     "select-wheel",
     "share-outcome",
+    "sheet-stops",
+    "spotlight",
     "title",
 ];
 
@@ -855,6 +858,19 @@ fn scene_activity_preserves_url_components_and_window_precedence() {
     let export = method(window, "func exportRestorationActivity");
     let probe = r#"
 import Foundation
+SPOTLIGHT
+let savedID = "a:7/notes?x=%20#café"
+var selections: [String] = []
+func appSpotlightRoute(_ id: String) -> String {
+  selections.append(id)
+  if id == "external" { return "//example.org" }
+  return id == savedID ? "/article/7" : "/"
+}
+func selection(_ value: Any) -> NSUserActivity {
+  let item = NSUserActivity(activityType: CSSearchableItemActionType)
+  item.userInfo = [CSSearchableItemActivityIdentifier: value]
+  return item
+}
 var cli: String?
 func argument(_ name: String) -> String? { name == "--url" ? cli : nil }
 final class AppDelegate {
@@ -883,11 +899,16 @@ final class ScreenController: UIViewController {
   var isPrimaryScene = false
   var restorationActivity: NSUserActivity?
   var sessions: [SessionView] = []
+  var soleSession: SessionView? { sessions.count == 1 ? sessions.first : nil }
+  var opened: [String] = []
+  func open(_ route: String) { opened.append(route) }
 }
 struct Window { let rootViewController: UIViewController? }
 struct SessionView {
   let window: Window?
   let session: UnsafePointer<UInt8>?
+  func syncWindowAuthFence() {}
+  func isWindowAtURL(_ path: String) -> Bool { false }
   func exportWindowRestorationActivity() -> NSUserActivity? {
     WindowHost().exportRestorationActivity(self)
   }
@@ -900,20 +921,22 @@ struct WindowHost {
   }
   EXPORT
 }
-struct Scene {
+@MainActor struct Scene {
   var window: Window?
+  CONTINUE
   SAVE
   func sceneLocation(_ controller: ScreenController, _ raw: String, _ count: Int) -> String? {
     count > 1 || raw.hasPrefix("callback:") ? nil : raw
   }
   func connect(_ urls: [String] = [], _ activity: NSUserActivity? = nil,
+               other: NSUserActivity? = nil,
                saved: NSUserActivity? = NSUserActivity(activityType: "saved"),
                row: String? = nil,
                at expected: String = "exact3:///", restore: Bool = true,
                check: (ScreenController) -> Void = { _ in }) {
     let scene: Any = UIWindowScene()
     let session = Session(stateRestorationActivity: saved)
-    let options = Options(userActivities: [activity].compactMap { $0 },
+    let options = Options(userActivities: [activity, other].compactMap { $0 },
                           urlContexts: urls.map { Context(url: URL(string: $0)!) }, row: row)
     CONNECT
     precondition(controller.location == expected, "expected \(expected), got \(controller.location)")
@@ -981,12 +1004,47 @@ struct Scene {
     connect(saved: nil, at: "/gallery?x=1#top")
     connect(["exact3:///"], saved: nil)
     connect(["callback:///done"], saved: nil)
+    connect(["exact3:///context"], selection(savedID), at: "exact3:///context", restore: false)
+    connect([], selection(42))
+    connect([], selection(""))
+    precondition(selections.isEmpty)
+    let invalid = selection("external")
+    invalid.webpageURL = URL(string: "https://example.org/bypass")
+    connect([], invalid)
+    activity.userInfo = ["exactUrl": "/window"]
+    connect([], activity, other: selection(savedID), at: "/article/7", restore: false) { screen in
+      precondition(!screen.rootedLaunch)
+      let delegate = Scene(window: Window(rootViewController: screen))
+      screen.sessions = [SessionView(window: nil, session: nil)]
+      delegate.scene(UIWindowScene(), continue: selection("deleted"))
+      delegate.scene(UIWindowScene(), continue: selection(savedID))
+      delegate.scene(UIWindowScene(), continue: invalid)
+      precondition(screen.opened == ["/", "/article/7"])
+    }
+    connect { screen in
+      let delegate = Scene(window: Window(rootViewController: screen))
+      delegate.scene(UIWindowScene(), continue: selection(savedID))
+      precondition(screen.location == "/article/7" && screen.restorationActivity == nil)
+    }
+    precondition(selections == ["external", savedID, "deleted", savedID, "external", savedID])
   }
 }
-Scene().check()
+MainActor.assumeIsolated { Scene().check() }
 precondition(!supportsWindowRestoration(UIViewController()))
 "#;
     let probe = probe
+        .replace(
+            "SPOTLIGHT",
+            &format!(
+                "{}\n{}",
+                include_str!("../spotlight/Spotlight.swift"),
+                include_str!("../spotlight/SceneSpotlight.swift")
+            ),
+        )
+        .replace(
+            "CONTINUE",
+            &method(delegate, "func scene(_ scene: UIScene, continue"),
+        )
         .replace("METHOD", &method(delegate, "private func activityLocation"))
         .replace("SAVE", &method(delegate, "func stateRestorationActivity"))
         .replace("FIELDS", fields)
