@@ -306,7 +306,8 @@ extension ExactModuleContext {
   }
 
   extension ExactModuleContext {
-    /// Run synchronously if the original scene still shows this page and is active.
+    /// Run synchronously while the original scene is foreground-active and still
+    /// owns the page, including when another screen covers it as in windowScene(_:).
     /// This grants no user activation and reserves no presenter.
     public func withActiveScene(
       _ call: CallContext, _ perform: @MainActor (UIWindowScene) -> Void

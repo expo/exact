@@ -57,7 +57,7 @@ final class Screen: UIViewController {
     try module.withActiveScene(call) { _ in preconditionFailure("No scene at start") }
     host.retire(call.requestId)
     var live = true
-    host.begin(call) { live }
+    host.begin(call, resolve: { _ in preconditionFailure("Unexpected presenter lookup") }) { live }
     host.bind(module, call, grants: [])
     let other = bare(Window.self)
     let second = bare(Scene.self)
@@ -71,7 +71,10 @@ final class Screen: UIViewController {
           done.resume()
         }
       }
-      try module.withActiveScene(call) { reviews.append($0) }
+      try module.withActiveScene(call) {
+        precondition(host.ownsPresentation(call.requestId), "Unexpected presenter reservation")
+        reviews.append($0)
+      }
     }
     try await save { screen.page.screen = other }
     try await save { screen.page.screen = nil }
@@ -91,6 +94,8 @@ final class Screen: UIViewController {
     top.page.screen = window
     let covered = try module.windowScene(call)
     precondition(covered === scene, "The scene of a covered page")
+    try await save {}
+    precondition(reviews == [scene, scene], "The covering screen belongs to the same scene")
     do {
       try await save { live = false }
       preconditionFailure("The session ended during the save")
@@ -100,10 +105,22 @@ final class Screen: UIViewController {
       try await save { host.retire(call.requestId) }
       preconditionFailure("The request ended during the save")
     } catch ModuleCallError.cancelled {}
-    precondition(reviews == [scene])
+    precondition(reviews == [scene, scene])
     do {
       _ = try module.windowScene(call)
       preconditionFailure("A call that ended has a scene")
     } catch ModuleCallError.cancelled {}
+
+    weak var departed: Scene?
+    autoreleasepool {
+      let transient = class_createInstance(Scene.self, 0) as! Scene
+      departed = transient
+      window.shown = transient
+      host.begin(call) { true }
+      host.bind(module, call, grants: [])
+      window.shown = nil
+    }
+    precondition(departed == nil, "A live call kept its departed scene alive")
+    host.retire(call.requestId)
   }
 }
