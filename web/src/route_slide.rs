@@ -102,11 +102,22 @@ pub(crate) fn press(plan: &Plan, handler: &HandlersRow) -> bool {
         && super::moves::stores_live(plan, &code, u64::from(router.0), true).is_some()
 }
 
+/// Whether the press of a link waits for the capture. The browser follows a link as soon as its
+/// event ends, so the event has to refuse that before the action runs.
+pub(crate) fn link_waits(plan: &Plan, h: &HandlersRow) -> bool {
+    plan.facts.route_options.page_fade && press(plan, h)
+}
+
 pub(crate) fn handler(plan: &Plan, h: &HandlersRow, mode: &str, body: &str, link: bool) -> String {
     let turn = format!("turn(({mode})=>{{{body}}})");
-    if !link && press(plan, h) {
-        format!("routeSlide(()=>{turn})")
+    let waits = if link {
+        link_waits(plan, h)
     } else {
-        turn
+        press(plan, h)
+    };
+    if !waits {
+        return turn;
     }
+    let plain = link.then(|| format!("if({})e.preventDefault();", super::plain_link(plan)));
+    plain.unwrap_or_default() + &format!("routeSlide(()=>{turn})")
 }

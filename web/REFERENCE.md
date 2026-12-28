@@ -728,12 +728,12 @@ To fade each page out while the next one fades in, set `transition` to `"fade"` 
 The fade needs no change to the views. It takes 200 ms and plays for:
 
 - `push`, `replace`, `back`, `go` and `select` from a press, also if the action changes other state
-- links, and the browser’s Back and Forward buttons
+- links, also with their own `press`, and the browser’s Back and Forward buttons
 - pages in tabs and splits, and `modal` and `fullscreen` pages
 
-Scroll and focus are in place when the new page starts to show, and the new page takes clicks at once. A click or another visit ends the fade. If a page’s view has still to load, the fade starts once it is there. A change of the query alone keeps the page, so nothing fades.
+Scroll and focus are in place when the new page starts to show, and the new page takes clicks at once. A click or another visit ends the fade. If a page’s view has still to load, the fade starts once it is there. A `replace` that changes only the query keeps the page, so nothing fades, unless the value is marked `identity`.
 
-The page changes at once with reduced motion on and in a browser without [typed view transitions](https://developer.mozilla.org/en-US/docs/Web/CSS/:active-view-transition-type). It also does if the action runs a command, sends a mutation or calls an action that a component received as a prop, and if no press started the visit, as with a timer.
+The page changes at once with reduced motion on and in a browser without [typed view transitions](https://developer.mozilla.org/en-US/docs/Web/CSS/:active-view-transition-type). It also does if the action runs a command or sends a mutation, and if no press started the visit, as with a timer. A press on an action that a component received as a prop can change it at once too, because that action can differ at each use of the component.
 
 In an app with one stack, a route’s own [`::view-transition-new` and `::view-transition-old`](../docs/site/pages/motion.md#choose-how-a-screen-opens-and-closes) win over the fade. Other hosts ignore `transition`. An app that does not set it to `"fade"` publishes no code for the fade. A `sharedElement` needs the [slide](#slide-between-pages-in-one-document).
 

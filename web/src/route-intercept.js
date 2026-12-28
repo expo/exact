@@ -5,7 +5,7 @@
     /*prepares{*/const draft=await regionPrepare(destination,owner,event.signal);/*}else{*//*}prepares*//*}literal-region*/
     event.signal.throwIfAborted();
     /*early{*//*}else{*/traversing='link';/*}early*/
-    /*page-fade{*/routeSlide(()=>{try{traversing='link';/*}else{*//*}page-fade*//*literal-region{*/regionPrepareView(name,factory,destination)();/*}else{*//*prepares{*/turn(draft.apply);/*}else{*/routeInput(destination,owner);/*}prepares*//*}literal-region*//*page-fade{*/}catch(error){regionFallback(event,error);}finally{traversing=false;}},true);/*}else{*//*}page-fade*/
+    /*literal-region{*/regionPrepareView(name,factory,destination)();/*}else{*//*prepares{*/turn(draft.apply);/*}else{*/routeInput(destination,owner);/*}prepares*//*}literal-region*/
   }catch(error){regionFallback(event,error);}finally{traversing=false;}
 }});/*}else{*//*tx-split{*/async handler(){
   const seq=++regionNavSeq;

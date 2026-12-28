@@ -5,7 +5,7 @@ import { decodePng } from '../../../tools/browser/png.mjs';
 
 const source = `routes nav:
   tab home "/":
-    detail "/detail/:id"
+    detail "/detail/:id" ?q: string = ""
     card "/card" modal
   tab find "/find"
 
@@ -34,8 +34,10 @@ component App:
                 button "Count" press=both("/detail/1")
                 button "Card" press=show("/card")
                 link "Link" href="/detail/1"
+                link "Tally" href="/detail/1" press=both("/detail/1")
               else:
                 button "Replace" press=swap("/detail/2")
+                button "Filter" press=swap("/detail/2?q=a")
                 button "Return" press=close
                 input aria-label="Name"
       row role="tablist" position="absolute" left=0 bottom=0:
@@ -116,6 +118,7 @@ export function routeFades(build, visit) {
       for (const [move, from, to] of [
         [go('Push'), blue, red],
         [go('Replace'), red, green],
+        [go('Filter')],
         [go('Return'), green, blue],
         [() => page.goForward(), blue, green],
         [() => page.goBack(), green, blue],
@@ -125,8 +128,13 @@ export function routeFades(build, visit) {
         [() => page.goBack(), red, blue],
         [() => page.getByRole('link',{name:'Link'}).click(), blue, red],
         [go('Return'), red, blue],
+        [() => page.getByRole('link',{name:'Tally'}).click(), blue, red],
+        [go('Return'), red, blue],
       ]) {
-        mixed(await half(move), from, to);
+        const pixel = await half(move);
+        // A new query keeps the page.
+        if (from) mixed(pixel, from, to);
+        else expect(pixel).toBeNull();
         await finish();
       }
       // The page stays and nothing fades.
@@ -160,6 +168,45 @@ export function routeFades(build, visit) {
       // The press opens the page while the page below still fades in.
       await half(button(page, 'Push'));
       expect(new URL(page.url()).pathname).toBe('/detail/1');
+    });
+  });
+
+  test('route fade leaves an action with other effects in its press', async () => {
+    const text = source.replace('component App:\n', `source post() -> number[2]:
+  url "https://bounds.example/save"
+  method "POST"
+
+component App:
+  mutation saved as shape number[2]
+`).replace('  action swap(', `  action command(url: string):
+    nav = push(nav, url)
+    focus("name")
+  action request(url: string):
+    nav = push(nav, url)
+    send saved = post()
+$&`).replace('                button "Count"', `                button "Command" press=command("/detail/1")
+                button "Request" press=request("/detail/1")
+                Move(visit=show("/detail/1"))
+                Move(visit=close)
+$&`).replace('input aria-label="Name"', 'input id="name" aria-label="Name"') + `
+component Move(visit: action()):
+  view:
+    button "Prop" press=visit
+`;
+    await open(publish('effects', text), async page => {
+      const press = (name, typed = true) => page.evaluate(([name, typed]) => {
+        const supports = CSS.supports, count = trips.length;
+        if (!typed) CSS.supports = () => false;
+        [...document.querySelectorAll('button:not([inert] *)')].find(b => b.textContent === name).click();
+        CSS.supports = supports;
+        return [location.pathname, trips.length - count];
+      }, [name, typed]);
+      for (const name of ['Command', 'Request', 'Prop']) {
+        expect(await press(name), name).toEqual(['/detail/1', 0]);
+        await page.goBack();
+        await page.waitForFunction(() => document.querySelector('h1:not([inert] *)').textContent === 'home');
+      }
+      expect(await press('Push', false)).toEqual(['/detail/1', 0]);
     });
   });
 
@@ -244,7 +291,11 @@ component App:
   home "/" render=client
 ${names.slice(1).map(name => `  ${name} "/${name}" render=client\n${guard ? '    when open == "yes" else redirect home\n' : ''}`).join('')}component App:
   state open = "yes"
+  state count = 0
   action show(url: string):
+    nav = push(nav, url)
+  action both(url: string):
+    count = count + 1
     nav = push(nav, url)
   action close:
     nav = back(nav)
@@ -253,6 +304,7 @@ ${names.slice(1).map(name => `  ${name} "/${name}" render=client\n${guard ? '   
       button "Push" press=show("/page3")
       button "Return" press=close
       link "Link" href="/page4"
+      link "Tally" href="/page5" press=both("/page5")
 ${names.map(name => `      if top(nav).name == "${name}":
         h1 "${name}"
 ${Array.from({length: 24}, (_, row) => `        text "Screen ${name} row ${row}"`).join('\n')}
@@ -261,7 +313,8 @@ ${Array.from({length: 24}, (_, row) => `        text "Screen ${name} row ${row}"
     expect(result.exitCode, result.stdout.toString()).toBe(0);
     expect(JSON.parse(result.stdout.toString()).result.route_loading.separate).toContain('page3');
     await open(out, async (page, half, finish) => {
-      for (const [name, move] of [['page3', button(page, 'Push')], ['page4', () => page.getByRole('link').click()]]) {
+      const link = name => () => page.getByRole('link',{name}).click();
+      for (const [name, move] of [['page3', button(page, 'Push')], ['page4', link('Link')], ['page5', link('Tally')]]) {
         mixed(await half(move, page.getByRole('heading',{name})), blue, red);
         await finish();
         mixed(await half(() => page.goBack()), red, blue);
