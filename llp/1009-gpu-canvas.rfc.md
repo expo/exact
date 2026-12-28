@@ -72,6 +72,10 @@ never meets arguments older than the turn that posted it. A surface with `ARGS` 
 it has them. A Contract edited since the build can pass others; the surface then keeps the ones it
 has, and the log gets the refusal.
 
+The `canvas` of a game in `worlds` takes no arguments, and the check of each host with games refuses
+them by name. A game changes only by recorded inputs, so a value goes in as a message. On the web, a
+built game of `web_worlds` takes literal arguments as its start options.
+
 ## 2. Ownership and wake-up
 
 **D4. The app's own thread wakes the surface.** `cx.waker()` is `Send` and `Clone`. `wake()` asks for

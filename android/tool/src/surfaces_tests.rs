@@ -145,10 +145,12 @@ fn a_canvas_needs_its_type_in_app_json_and_only_a_surface_raises_errors() {
     let undrawn =
         "surface \"log\" has no drawer. Name its Rust type under \"surfaces\" in app.json.";
     let silent = "surface \"world\" raises no error. Remove error= from its canvas.";
+    let game = "surface \"world\" is a game, which takes no arguments. Write surface=world(), and send each value with postMessage(text, \"world\").";
     let world = json!({"worlds": {"world": "exact-game-plant-life"}});
     for (rest, canvas, why) in [
         (json!({"surfaces": {"meter": METER}}), "log()", undrawn),
-        (world, "world() error=failed", silent),
+        (world.clone(), "world() error=failed", silent),
+        (world, "world(seed=7)", game),
         (json!({}), "world() error=failed", silent),
     ] {
         let (dir, plan) = (app(rest), compile(canvas));

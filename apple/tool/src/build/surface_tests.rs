@@ -68,6 +68,15 @@ fn a_canvas_needs_a_declared_drawer_and_only_a_surface_raises_errors() {
             )]
         );
     }
+    let garden = "surface \"garden\" is a game, which takes no arguments. Write surface=garden(), and send each value with postMessage(text, \"garden\").";
+    assert_eq!(refusals("garden()", &worlds), [""; 0]);
+    assert_eq!(refusals("garden(seed=7)", &worlds), [garden]);
+    // The app's Rust data can draw a canvas that no row names, and that one takes arguments.
+    assert_eq!(refusals("terminal(size=7)", &worlds), [""; 0]);
+    let mut both = meter();
+    both.extend(worlds);
+    assert_eq!(refusals("garden(seed=7)", &both), [garden]);
+    assert_eq!(refusals("meter(level=1)", &both), [""; 0]);
 }
 
 /// The manifest and the rows of the table that the build writes.

@@ -345,6 +345,12 @@ For `canvas surface=term(focused=true)`, declare `Arg::boolean("focused")` in `A
 `args.boolean("focused")?` in `Surface::args`. In a stage test, pass
 `Args::default().with_boolean("focused", true)`.
 
+The `canvas` of a game under `worlds` takes no arguments. Write `surface=garden()` and send each value
+with `postMessage(text, "garden")`, which the game reads as a command. On the web, a game that
+[`web_worlds` mounts](../../../../web/AUTHORING.md#mount-a-built-game) takes literal arguments as its start
+options. If the app also runs on iOS, macOS or Android, put that `canvas` under
+`if page.platform == "web":` and one without arguments in the `else:`.
+
 `cx.send` never waits for the app. Up to 64 messages and 64 KiB can wait together; `send` answers
 `Err(Full)` for one more. Keep large data, such as a terminal's output, in your crate, and send
 small events such as a new title or an ended session.
@@ -568,6 +574,7 @@ that `device` makes everything again.
 | `surface "terminal" has no drawer. …` | Add the canvas's name to `surfaces`. |
 | `"terminal" is in "surfaces" and in "worlds". Keep one.` | Remove one of the two keys. |
 | `surface "garden" raises no error. …` | Remove `error=`. Only a canvas under `surfaces` raises it. |
+| `surface "garden" is a game, which takes no arguments. …` | Remove the arguments and send the values with `postMessage`. |
 | `surface terminal takes frame and font, not fnt.` | Correct the name, or declare it in `ARGS`. |
 | `surface terminal takes font as a number, not a string.` | Pass a number, or declare `Arg::string`. |
 | `terminal_view must also build on this machine, which bakes its shaders. …` | Move device-only dependencies under `[target.…dependencies]`. |
