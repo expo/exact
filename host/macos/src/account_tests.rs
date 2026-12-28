@@ -271,13 +271,13 @@ fn seeded_macos_capture_entitlements_remain_independent_of_apple_sign_in() {
             }
             packages.apple_sign_in = false;
             assert_eq!(
-                crate::plist::module_entitlements(&packages, "test.probe", true),
+                crate::plist::module_entitlements(&packages, "test.probe", true, &[]),
                 format!(
                     r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>{keys}</dict></plist>"#
                 )
             );
             packages.apple_sign_in = true;
-            let xml = crate::plist::module_entitlements(&packages, "test.probe", true);
+            let xml = crate::plist::module_entitlements(&packages, "test.probe", true, &[]);
             assert!(xml.contains(&keys));
             assert_eq!(xml.matches("com.apple.developer.applesignin").count(), 1);
         }
@@ -357,6 +357,14 @@ component App:
         "{missing}"
     );
 
+    let mut mixed: serde_json::Value = serde_json::from_str(approved).unwrap();
+    mixed["host"]["macos"]["appGroups"] = serde_json::json!(["ABC1234567.shared"]);
+    fs::write(&manifest, mixed.to_string()).unwrap();
+    let mut blockers = Vec::new();
+    let mut result = serde_json::json!({});
+    super::record_signing_plan(&mut result, root, &Default::default(), false, &mut blockers)
+        .unwrap();
+    assert_eq!(blockers, [build(false, false, None)]);
     fs::write(&manifest, approved).unwrap();
     let result = plan(false, None);
     let xml = result["entitlements"].as_str().unwrap();
@@ -748,4 +756,44 @@ fn seeded_an_app_sets_only_the_keys_that_the_mac_build_does_not_write() {
         let error = app(serde_json::json!({(key.clone()): "x"})).err();
         assert!(error.is_some(), "an app can replace {key}");
     }
+}
+
+#[test]
+fn app_group_checks_the_team_reported_by_codesign() {
+    let verify = |output: &str| super::plan::verify_team("ABC1234567.shared", output);
+    verify("Identifier=test.probe\nTeamIdentifier=ABC1234567\nSealed Resources=none").unwrap();
+    for output in [
+        "TeamIdentifier=XYZ1234567",
+        "Signature=adhoc\nTeamIdentifier=not set",
+        "",
+    ] {
+        assert!(verify(output).is_err());
+    }
+}
+
+#[test]
+fn a_macos_account_picture_reports_its_size_to_the_account_view() {
+    use super::{compile_presented_app, emit_links, root, MacosAppConfig};
+    let dir = tempfile::tempdir().unwrap();
+    let notes = root().join("apps/notes/release");
+    fs::copy(notes.join("app.json"), dir.path().join("app.json")).unwrap();
+    let source = fs::read_to_string(notes.join("app.contract"))
+        .unwrap()
+        .replace("whoAmI() -> Profile", "whoAmI() -> Image")
+        .replace(" as shape Profile else empty(subject=\"\")", "")
+        .replace(
+            "if current(profile) && profile.subject == account.subject:",
+            "if current(profile):",
+        )
+        .replace(
+            "text `Profile ${profile.subject}`",
+            "image profile.src alt=\"Profile\" width=40 height=40",
+        );
+    fs::write(dir.path().join("app.contract"), source).unwrap();
+    let app = compile_presented_app(dir.path(), None, false).unwrap();
+    let mut config = MacosAppConfig::load(dir.path()).unwrap();
+    let (header, swift) = emit_links(&app.select(&mut config, true));
+    assert!(header.contains("exact_account_view_image_sizes("));
+    assert!(swift.contains("entries.picture = store.receive"));
+    assert!(!swift.contains("exact_origin_view_"));
 }

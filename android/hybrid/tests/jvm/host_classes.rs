@@ -84,6 +84,9 @@ pub(super) fn check(jdk: &tools::Jdk, full_classes: &Path, stub_classes: &Path) 
             "WheelStep.class",
             "OpenUrlNative.class",
             "PageNative.class",
+            "FrameCountNative.class",
+            "FrameCountActivity.class",
+            "FrameCounter.class",
             "PlayerNative.class",
             "SchemeNative.class",
             "MotionNative.class",
@@ -204,7 +207,7 @@ pub(super) fn check(jdk: &tools::Jdk, full_classes: &Path, stub_classes: &Path) 
                 assert!(body.contains(on_screen), "{callback}");
             }
             assert!(bases.contains("HapticActivity extends exact.android.SoundActivity"));
-            assert!(bases.contains("MotionActivity extends exact.android.PageActivity"));
+            assert!(bases.contains("MotionActivity extends exact.android.FrameCountActivity"));
             assert!(bases.contains("HapticNative.take:"));
             assert!(bases.contains("OpenUrlNative.take:"));
         }
@@ -225,6 +228,8 @@ pub(super) fn check(jdk: &tools::Jdk, full_classes: &Path, stub_classes: &Path) 
         assert!(!activity.contains("OrientationActivityStubKt."));
         assert_eq!(activity.contains("Method bindPage"), selected);
         assert!(!activity.contains("ExactPageStubKt."));
+        assert_eq!(activity.contains("Method countFrames"), selected);
+        assert!(!activity.contains("FrameCountsStubKt."));
         assert!(!activity.contains("MotionPreferenceStubKt."));
         assert!(!activity.contains("WindowSchemeStubKt."));
         assert_eq!(activity.contains(".setDark:(JZJ)Z"), selected);

@@ -391,6 +391,7 @@ selection_flags! {
         window_background: true => "macosHasWindowBackground" from config.window.background.is_some(),
         accessory: true from config.accessory,
         image_data: true,
+        source_pictures: true from plan.has_pictures(),
         image_cache_only: true from contract::cache_only_image(plan).is_some(),
         image_edges: true from selection::image_edges(plan),
         symbol_paint: true from has_style(plan, StyleId::SymbolRendering),
@@ -470,6 +471,8 @@ selection_flags! {
         alert_icon: true,
         alert_checkboxes: true,
         dialog_commands: true from exact_core_link::dialog_commands_required(plan),
+        // The minimal engine pops the stack without a look at the page's own Back control.
+        back_guards: true [hint, input] from exact_core_plan::back_guards_required(plan),
         dialog_sheets: true,
         toggle_events: true => "macosHasToggleEvents" from handles(plan, &[Toggle]),
         shortcuts: true from selection::native_property(plan, &[PropId::AccessibilityKeyShortcuts]),

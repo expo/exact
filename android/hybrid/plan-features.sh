@@ -41,6 +41,7 @@ read_plan_features() {
         has_focus_pairs:--has-focus-pairs \
         has_font_typography:--has-font-typography \
         has_fonts:--has-fonts \
+        has_frame_counts:--has-frame-counts \
         has_frame_tabs:--has-frame-tabs \
         has_frames:--has-frames \
         has_gradients:--has-gradients \
