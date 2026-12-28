@@ -45,6 +45,7 @@ pub(crate) struct Features {
     language: bool,
     overflow: bool,
     scroll_clip: bool,
+    line_ink: bool,
     scroll_snap: bool,
     pull_refresh: bool,
     scroll_zoom: bool,
@@ -115,6 +116,7 @@ impl Features {
         let decoration = link::plan_uses_text_decoration(plan);
         let language = exact_core_plan::text_language(plan);
         let scroll_clip = exact_core_plan::scroll_clip_margin(plan);
+        let line_ink = exact_core_plan::decoration_ink(plan);
         let hover = exact_core_plan::hover_looks(plan);
         let typography =
             tier2 || images || material.is_some() || link::plan_uses_android_typography(plan);
@@ -146,6 +148,7 @@ impl Features {
         flags.extend(decoration.then_some("--cfg=exact_text_decoration"));
         flags.extend(language.then_some("--cfg=exact_text_language"));
         flags.extend(scroll_clip.then_some("--cfg=exact_scroll_clip"));
+        flags.extend(line_ink.then_some("--cfg=exact_text_line_ink"));
         flags.extend(hover.then_some("--cfg=exact_hover_look"));
         flags.extend(tier2.then_some("--cfg=exact_tier2_text"));
         flags.extend(images.then_some("--cfg=exact_canvas_images"));
@@ -228,6 +231,7 @@ impl Features {
             material_backdrop: crate::needs_material_backdrop(plan),
             overflow: link::plan_uses_android_overflow(plan),
             scroll_clip,
+            line_ink,
             scroll_snap: exact_core_plan::native_tables::uses_scroll_snap(plan),
             pull_refresh: link::plan_uses_refresh(plan),
             scroll_zoom: exact_core_plan::max_zoom(plan),
@@ -418,6 +422,7 @@ impl Features {
             (self.dials, "text", "DialPaints"),
             (self.decoration, "text", "TextDecoration"),
             (self.language, "text", "TextLanguage"),
+            (self.line_ink, "text", "TextLineInk"),
             (self.text_groups, "text", "TextGroups"),
             (self.text_selection, "text", "TextSelection"),
             (self.selection_events, "text", "SelectionEvents"),
@@ -770,6 +775,7 @@ fn compile_for(
         return Err("The Windows Android builder requires a plain Contract app.".into());
     };
     map.select_native_scroll_views(&mut plan, "android", |_, _| ());
+    crate::leaves_out_widgets(app, &plan, "a build on Windows has no widget library")?;
     let pack = pack.map(|root| {
         // The directory selects a candidate. Compatibility still requires the full plan check.
         if installed && link::plan_uses_images(&plan) {

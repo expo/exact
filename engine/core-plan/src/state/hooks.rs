@@ -516,11 +516,24 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
 
     /// The value now of the declaration that wins `style` on a mounted node.
     pub fn mounted_style(&self, slot: SlotId, style: crate::vocab::StyleId) -> Option<Value> {
+        self.mounted_binding(slot, |b| b.is_style(style))
+    }
+
+    /// Whether a mounted node is the page's own scroller now, as `scroll document` declares.
+    #[cfg(any(exact_page_scroll, not(exact_core_product)))]
+    pub fn scrolls_document(&self, slot: SlotId) -> bool {
+        self.mounted_binding(slot, |b| b.is_prop(crate::vocab::PropId::ScrollDocument))
+            == Some(Value::Bool(true))
+    }
+
+    fn mounted_binding(
+        &self,
+        slot: SlotId,
+        wins: impl Fn(&exact_plan::BindingsRow) -> bool,
+    ) -> Option<Value> {
         let (id, ctx) = self.mounted_context(slot)?;
-        let binding = node_bindings(&self.plan, &self.plan.node(id))
-            .filter(|b| b.is_style(style))
-            .last()?;
-        self.evaluate_mounted(ctx, binding.expr)
+        let bindings = node_bindings(&self.plan, &self.plan.node(id));
+        self.evaluate_mounted(ctx, bindings.filter(wins).last()?.expr)
     }
 
     /// Evaluate all currently mounted `Canvas` nodes whose declared surface is in `drawers`,

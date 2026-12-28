@@ -32,7 +32,7 @@ import kotlin.math.sqrt
 /** The room between a widget's edge and what it draws, which `res/layout/exact_widget.xml` leaves. */
 private const val INSET = 16f
 /** A narrower widget is one target, as a small widget of an iPhone is. */
-private const val SMALL = 200f
+internal const val NARROW = 200f
 /** The most sizes that one [RemoteViews] takes. */
 private const val SIZES = 16
 
@@ -43,6 +43,7 @@ private const val SIZES = 16
  */
 abstract class ExactWidget(private val kind: String, private val slug: String) : AppWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent) {
+        if (WIDGET_CHOICES) followWidgets(context, kind, intent)
         val manager = AppWidgetManager.getInstance(context)
         val provider = ComponentName(context, javaClass)
         val ids = manager.getAppWidgetIds(provider)
@@ -73,7 +74,7 @@ internal object WidgetNative {
     }
 
     @JvmStatic external fun frame(
-        plan: ByteArray, props: String?, width: Float, height: Float, font: Float,
+        plan: ByteArray, props: String?, choices: String?, width: Float, height: Float, font: Float,
         unixMs: Double, offset: Double, paper: WidgetText,
     ): Array<String>
 }
@@ -179,9 +180,9 @@ private fun across(start: Float, length: Float, density: Float) =
 internal class WidgetViews(
     private val context: Context, private val kind: String, private val slug: String,
     private val provider: ComponentName,
-    private val lay: (ByteArray, String, SizeF, Double, WidgetText) -> Array<String> = { plan, props, size, now, paper ->
+    private val lay: (ByteArray, String?, String?, SizeF, Double, WidgetText) -> Array<String> = { plan, props, choices, size, now, paper ->
         val offset = TimeZone.getDefault().getOffset(now.toLong()) / 60_000.0
-        WidgetNative.frame(plan, props, size.width, size.height, paper.body, now, offset, paper)
+        WidgetNative.frame(plan, props, choices, size.width, size.height, paper.body, now, offset, paper)
     },
 ) {
     private val metrics = context.resources.displayMetrics
@@ -200,14 +201,19 @@ internal class WidgetViews(
     private fun views(layout: String) = RemoteViews(context.packageName, id(layout, "layout"))
 
     fun show(manager: AppWidgetManager, ids: IntArray) {
-        val saved = read { widgetFile(context, kind).run { if (exists()) readText() else "" } }
+        val saved = read { widgetFile(context, "$kind.values").run { if (exists()) readText() else "" } }
         val entries = widgetEntries(saved.orEmpty())
         val plan = read { context.assets.open("widgets/$slug.plan").use { it.readBytes() } }
         val due = entries.lastOrNull { it.date <= now }
         next = entries.firstOrNull { it.date > now }?.date ?: next
         for (id in ids) {
             val sizes = sizes(manager.getAppWidgetOptions(id))
-            val frames = sizes.map { WidgetFrame(it, items(plan, due, it), metrics.density) }
+            val chosen = if (WIDGET_CHOICES) widgetConfigurations[provider.className]?.selection(context, id) else null
+            // The app has nothing for a row that is gone, so the widget shows `preview` without that choice.
+            val gone = chosen?.gone == true
+            val ready = plan.takeIf { gone || due != null }
+            val props = if (gone) null else due?.props
+            val frames = sizes.map { WidgetFrame(it, items(ready, props, chosen?.text, it), metrics.density) }
             WidgetPainter(context).paint(frames.flatMap { it.paintings.values + listOfNotNull(it.ground) })
             manager.updateAppWidget(id, RemoteViews(frames.associate { it.size to draw(it) }))
         }
@@ -233,19 +239,19 @@ internal class WidgetViews(
         return listOf(SizeF(if (width > 0) width.toFloat() else 110f, if (height > 0) height.toFloat() else 110f))
     }
 
-    /** Nothing for a widget without an entry or a plan. */
-    private fun items(plan: ByteArray?, due: WidgetEntry?, size: SizeF): List<WidgetItem>? {
-        if (plan == null || due == null) return null
+    /** Nothing without a `plan`. Without `props` the plan shows the values of `preview`. */
+    private fun items(plan: ByteArray?, props: String?, choices: String?, size: SizeF): List<WidgetItem>? {
+        if (plan == null) return null
         val room = SizeF(maxOf(1f, size.width - 2 * INSET), maxOf(1f, size.height - 2 * INSET))
         return try {
-            lay(plan, due.props, room, now, paper).asList().chunked(WidgetItem.FIELDS).map(::WidgetItem).ifEmpty { null }
+            lay(plan, props, choices, room, now, paper).asList().chunked(WidgetItem.FIELDS).map(::WidgetItem).ifEmpty { null }
         } catch (error: RuntimeException) {
             warn(error)
             null
         }
     }
 
-    /** Without items a placed widget shows the app's name, and never the values of `preview`. */
+    /** Without items a placed widget shows the app's name. */
     private fun draw(frame: WidgetFrame): RemoteViews {
         val (size, items, outer) = Triple(frame.size, frame.items, frame.outer)
         val views = views("")
@@ -261,7 +267,7 @@ internal class WidgetViews(
             views.setColorInt(android.R.id.background, "setBackgroundColor", outer.light, outer.dark)
         }
         val links = items.orEmpty().filter { it.link.isNotEmpty() }
-        val small = size.width < SMALL
+        val small = size.width < NARROW
         views.setOnClickPendingIntent(android.R.id.background, open(if (small) links.firstOrNull()?.link else null))
         if (items == null) {
             val name = views("_name")
@@ -427,7 +433,7 @@ internal class WidgetViews(
         val side = intArrayOf(Gravity.LEFT, Gravity.CENTER_HORIZONTAL, Gravity.RIGHT)[item.align]
         child.setInt(view, "setGravity", side or Gravity.TOP)
         child.setFloat(view, "setLetterSpacing", item.spacing / item.size)
-        if (item.flags and 2 != 0) child.setString(view, "setFontFeatureSettings", "tnum")
+        letterFeatures(item.flags and 2 != 0, item.spacing != 0f)?.let { child.setString(view, "setFontFeatureSettings", it) }
         var y = item.y
         if (item.lineHeight > 0) {
             child.setInt(view, "setLineHeight", Math.round(item.lineHeight * metrics.density))
@@ -439,7 +445,9 @@ internal class WidgetViews(
 
     /** A route arrives in the app as a link does. */
     private fun open(route: String?): PendingIntent {
-        val open = checkNotNull(context.packageManager.getLaunchIntentForPackage(context.packageName))
+        // The launcher entry can be an alias that a later choice of icon disables.
+        val open = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            .setClassName(context, "exact.android.ExactActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (!route.isNullOrEmpty()) open.setAction(Intent.ACTION_VIEW).setData(Uri.parse("https://localhost$route"))
         // Reach the open activity instead of starting a second one above it.
         open.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)

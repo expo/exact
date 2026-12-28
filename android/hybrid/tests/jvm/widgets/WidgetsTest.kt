@@ -55,24 +55,28 @@ private fun List<String>.with(vararg changed: Pair<Int, Any>) =
 private class Home(vararg sizes: SizeF) {
     val files: File = kotlin.io.path.createTempDirectory("exact-widgets").toFile()
     val context = Context(files)
-    val laid = ArrayList<Pair<String, SizeF>>()
+    val laid = ArrayList<Pair<String?, SizeF>>()
+    var chosen: String? = null
     var items = listOf<List<String>>()
     private val manager = AppWidgetManager(Bundle(ArrayList(sizes.toList())))
 
-    fun show(): Map<SizeF, RemoteViews> {
+    fun show(id: Int = 1): Map<SizeF, RemoteViews> {
         laid.clear()
-        val lay = { _: ByteArray, props: String, size: SizeF, _: Double, _: WidgetText ->
+        val lay = { _: ByteArray, props: String?, choices: String?, size: SizeF, _: Double, _: WidgetText ->
             laid.add(props to size)
+            chosen = choices
             items.flatten().toTypedArray()
         }
-        WidgetViews(context, "a", "61", ComponentName(context, "exact.android.ExactWidget_61"), lay).show(manager, intArrayOf(1))
+        WidgetViews(context, "a", "61", ComponentName(context, "exact.android.ExactWidget_61"), lay).show(manager, intArrayOf(id))
         return manager.shown.sizes
     }
 
-    fun write(values: String?) = saveWidgetValues(context, 1) { _, names ->
-        check(names == "next\u0000trains")
-        values
-    }
+    fun write(values: String?) = saveWidgetValues(context, 1) { _, names -> values.takeIf { names == "next\u0000trains" } }
+
+    fun offer(countries: String, cities: String) =
+        saveWidgetValues(context, 1) { _, names -> mapOf("countries" to countries, "cities" to cities)[names] }
+
+    fun choose(id: Int, vararg choices: Pair<String, String>) = check(saveChoices(context, "a", id, mapOf(*choices)))
 }
 
 private val SMALL = SizeF(150f, 150f)
@@ -123,6 +127,7 @@ private fun taps() {
     val shown = home.show()
     val small = shown.getValue(SMALL)
     check(small.opens!!.intent.route == "https://localhost/trains/7")
+    check(small.opens!!.intent.activity == "exact.android.ExactActivity") { "a tap needs a launcher entry" }
     check(small.children.none { it.opens != null })
     val wide = shown.getValue(WIDE)
     check(wide.opens!!.intent.route == null)
@@ -155,7 +160,7 @@ private fun unreadable() {
     check(name() == listOf("Trains") && home.laid.isEmpty())
     home.context.assets.broken = false
     check(name() == listOf("Oslo"))
-    val saved = widgetFile(home.context, "a")
+    val saved = widgetFile(home.context, "a.values")
     check(saved.delete() && saved.mkdir())
     check(name() == listOf("Trains") && home.laid.isEmpty())
 }
@@ -170,6 +175,82 @@ private fun removed() {
     // `getInstance` gives a launcher without this widget.
     Provider().onReceive(home.context, Intent())
     check(home.context.alarms.at == null)
+}
+
+private const val NORWAY = """{"id":"no","title":"Norway"}"""
+private const val OSLO = """{"id":"oslo","title":"Oslo","within":"no"}"""
+private const val PARIS = """{"id":"paris","title":"Paris","within":"fr"}"""
+
+/** The names and values that the component reads. */
+private fun read(vararg parts: String) = parts.joinToString("\u0000")
+
+private fun choices() {
+    val home = Home(SMALL)
+    home.items = listOf(box(), text("Oslo"))
+    home.write("0 [\"first\"]\n")
+    home.offer("[$NORWAY]", "[$OSLO,$PARIS]")
+    check(home.context.sent.size == 2)
+    home.show()
+    check(home.chosen == "" && home.laid.single().first == "[\"first\"]")
+    home.choose(1, "land" to "no", "city" to "oslo", "unit" to "f")
+    home.choose(2, "city" to "paris", "unit" to "kelvin")
+    repeat(2) {
+        home.show(1)
+        check(home.chosen == read("land", "no", "city", "oslo", "unit", "f"))
+        home.show(2)
+        // This version of the app has no such unit.
+        check(home.chosen == read("city", "paris"))
+        home.write("0 [\"second\"]\n")
+    }
+
+    // Without its row the widget shows `preview`, and the next sign-in brings the choice back.
+    home.offer("[$NORWAY]", "[$PARIS]")
+    home.show(1)
+    check(home.chosen == read("land", "no", "unit", "f") && home.laid.single().first == null)
+    home.show(2)
+    check(home.laid.single().first == "[\"second\"]")
+    // A city that moved to another country is not in the chosen one.
+    home.offer("[$NORWAY]", "[$PARIS,${OSLO.replace("no", "fr")}]")
+    home.show(1)
+    check(home.chosen == read("land", "no", "unit", "f") && home.laid.single().first != null)
+    home.offer("[$NORWAY]", "[$OSLO,$PARIS]")
+    home.show(1)
+    check(home.chosen == read("land", "no", "city", "oslo", "unit", "f"))
+}
+
+/** The choices are gone with their widget, and follow one that a restored device numbers again. */
+private fun follows() {
+    val home = Home(SMALL)
+    home.choose(1, "unit" to "c")
+    home.choose(2, "unit" to "f")
+    val folder = widgetFile(home.context, "a.choices")
+    Provider().onReceive(home.context, Intent(AppWidgetManager.ACTION_APPWIDGET_RESTORED)
+        .putExtra(AppWidgetManager.EXTRA_APPWIDGET_OLD_IDS, 1, 2).putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, 2, 3))
+    fun unit(id: Int) = savedChoices(home.context, "a", id)["unit"]
+    check(listOf(unit(1), unit(2), unit(3)) == listOf(null, "c", "f"))
+    Provider().onReceive(home.context, Intent(AppWidgetManager.ACTION_APPWIDGET_DELETED).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, 2))
+    check(folder.list()!!.toList() == listOf("3") && unit(3) == "f")
+}
+
+private fun placed() {
+    val home = Home(SMALL)
+    val answers = ArrayList<List<String>>()
+    fun read() = readPlacedWidgets(home.context, 1, 7) { _, now, kind, _, names, values ->
+        check(now == 7L && kind == "a" && names == read("family", "land", "city", "unit"))
+        answers.add(if (values.isEmpty()) emptyList() else values.split('\u0000').chunked(4).map { it.joinToString() })
+        true
+    }
+    home.choose(1, "city" to "oslo")
+    home.choose(2, "city" to "paris", "unit" to "f")
+    home.context.home = AppWidgetManager(Bundle(null, mapOf("appWidgetMinWidth" to 300, "appWidgetMaxHeight" to 200)), intArrayOf(1, 2, 3, 4))
+    check(read())
+    // Two widgets without a choice are one placement.
+    check(answers.single() == listOf("systemMedium, , oslo, c", "systemMedium, , paris, f", "systemMedium, , , c"))
+    home.offer("[]", "[$PARIS]")
+    home.context.home = AppWidgetManager(Bundle(null), intArrayOf(1))
+    check(read() && answers.last() == listOf("systemSmall, , , c"))
+    home.context.home = AppWidgetManager(Bundle(null))
+    check(read() && answers.last().isEmpty())
 }
 
 /** The parts of a target of [link], as left, top, width and height. */
@@ -254,6 +335,9 @@ private fun paintings() {
 
 fun main() {
     values()
+    choices()
+    follows()
+    placed()
     corners()
     fades()
     paintings()

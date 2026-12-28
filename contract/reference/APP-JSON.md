@@ -52,9 +52,9 @@ To offer a direct APK on Android TV, set `host.android.television` to `{ "banner
 
 To show screens on Android Auto, set `host.android.carAppService` to `{ "name": "com.example.charge.ChargeCarService", "category": "POI", "minCarApiLevel": 1 }`. `name` is a Kotlin class in one of the app's modules that [draws the screens with the Car App Library](../../modules/AUTHORING.md#show-screens-on-android-auto). `category` is `POI`, `NAVIGATION`, `WEATHER`, `IOT` or `MEDIA`. Use `POI` for charging and parking. `minCarApiLevel` is the lowest [Car App API level](https://developer.android.com/training/cars/apps#car-api-level) that the screens need, from 1 to 8.
 
-`host.android.notificationChannels` lists the channels on which [`scheduleLocal`](../../modules/PACKAGES.md#exactnotifications) can post. Each has an `id` and the `name` that Settings shows. `importance` is `min`, `low`, `default` or `high`. `sound` names a `.wav`, `.ogg` or `.mp3` file under `assets/` that plays at `default` and `high`.
+`host.android.notificationChannels` lists the channels on which [`scheduleLocal`](../../modules/PACKAGES.md#exactnotifications) and a [live activity](../../modules/BUILTINS.md#show-a-live-activity-on-android) can post. Each has an `id` and the `name` that Settings shows. `importance` is `min`, `low`, `default` or `high`. `sound` names a `.wav`, `.ogg` or `.mp3` file under `assets/` that plays at `default` and `high`.
 
-`host.android.notificationIcon` is the small icon of the app's notifications: a `.png` or `.webp` picture, best at 96 by 96 pixels, or a [vector drawable](https://developer.android.com/develop/ui/views/graphics/vector-drawable-resources) in `.xml`, under `assets/`. Android draws its opaque parts in one color, so use a white shape on a transparent background. Without it, a reminder shows a bell.
+`host.android.notificationIcon` is the small icon of the app's notifications: a `.png` or `.webp` picture, best at 96 by 96 pixels, or a [vector drawable](https://developer.android.com/develop/ui/views/graphics/vector-drawable-resources) in `.xml`, under `assets/`. Android draws its opaque parts in one color, so use a white shape on a transparent background. Without it, they show a bell.
 
 For a direct Android APK, set `app.version` to the display version, such as `"1.2.3"`. Set `host.android.buildNumber` to the Android version code, such as `"23"`. The code must be a decimal string from `"1"` through `"2100000000"` without leading zeros. If you omit it, the builder uses `app.buildNumber` under the same rules.
 
@@ -79,7 +79,7 @@ Use the optional `host.web.head` array for extra tags. Omitting it has the same 
 | `lang` | BCP 47 tag | Sets the page's initial `<html lang>` and, in an app without string tables, [the language an iOS or macOS bundle declares](#languages-of-an-apple-app). On the web it defaults to the base `strings` table's language, or `en` without tables. A live page with a `setLocale` picker starts in the base table’s language even when `lang` is set. While another table is active, the page uses its language. The active table determines `dir`, even when `lang` overrides the base tag. On macOS the default is `en`. Exact titles its standard macOS menus in Japanese for `ja` and tags such as `ja-JP`, and in English for other languages. |
 | `assets` | list of paths | Files and folders under `assets/` that the app's own modules read and Contract does not name, such as `["assets/words"]`. The web, iOS, macOS and Android builds package them, whatever their type. `exact check` refuses a path that does not exist. For files that only one platform reads, use `host.web.assets`, `host.ios.assets`, `host.macos.assets` or `host.android.assets`: the other apps leave them out and build without them. See [how a module reads them](../../modules/AUTHORING.md#package-the-files-that-a-module-reads). |
 | `icons` | list of `{ src, sizes, type, purpose }` | Put icons under `assets/`. Static web accepts PNG, SVG, ICO and WebP and uses the first icon as the favicon. macOS and local Android builds use the largest PNG. macOS prefers one for `any` and Android one for `maskable`. When the list has entries but no PNG for either purpose, their checks warn that the app has the system's default icon. `exact check`, `exact build` and `exact dev web` refuse a damaged PNG that the build would publish or package. For iOS, list an opaque PNG with `"sizes": "1024x1024"`: a build that links the app takes no other. For an iOS distribution build, supply an Icon Composer project in `host.ios.icon` or a square `maskable` or `any` icon of at least 1024 px. |
-| `alternate_icons` | list of `{ name, icons }` | iOS only. For example, `[{"name":"Alt","icons":[{"src":"assets/alt.png","sizes":"1024x1024"}]}]`. For the primary icon and each alternate, iOS picks the first opaque 1024 × 1024 PNG without the `monochrome` purpose. The store archive worker takes the primary icon from `--icon`. Use ASCII letters and digits, starting with a letter. Names must be unique ignoring case. `AppIcon` is reserved. Build on macOS with Xcode. |
+| `alternate_icons` | list of `{ name, icons }` | Icons for iOS and Android beside the app's own. For example, `[{"name":"Alt","icons":[{"src":"assets/alt.png","sizes":"1024x1024"}]}]`. On Android, a person can choose one with [`@exact/app-icon`](../../modules/PACKAGES.md#exactapp-icon), and each needs a PNG. The build takes the largest, one with the `maskable` purpose first. For the primary icon and each alternate, iOS picks the first opaque 1024 × 1024 PNG without the `monochrome` purpose. The store archive worker takes the primary icon from `--icon`. Use ASCII letters and digits, starting with a letter. Names must be unique ignoring case. `AppIcon` is reserved. For iOS, build on macOS with Xcode. For Android, build on macOS or Linux. |
 | `background_color` | `#RGB`, `#RRGGBB` or `#RRGGBBAA` | The first frame's background: the web page, the iOS launch screen and the Android launch window. Unset, each platform uses its own. On iOS it colors the light launch screen. Set `color_scheme_dark.background_color` for the dark one, which is black without it. An app with `userInterfaceStyle` set to `dark` always opens on its dark launch screen, and `background_color` colors that screen if you set no dark color. iOS draws a translucent color over black. Building the color needs Xcode; `exact build ios` without it leaves the launch screen white or black. |
 | `theme_color` | color | The web manifest's theme color, which a browser uses for its toolbar and an installed app's title bar. |
 | `color_scheme_dark` | object | Replacements in a dark scheme: `background_color`, `theme_color` and `icons`. |
@@ -103,8 +103,8 @@ How the app appears outside its own window: the system's menus, share sheets, li
 | `intents` | `{ entities, tools }` | Describes Contract tools for Apple App Intents, Android AppFunctions and WebMCP. A web page offers its tools to the browser's assistant. The prebuilt iOS host cannot run these tools through Siri or Shortcuts. |
 | `controls` | one entry with `kind`, `title`, `symbol`, `tool` and `authentication` | A [recording button](#recording-control-on-ios) and its Live Activity for a standalone iOS 18 or later development app. |
 | `widgets` | list of widget entries | [Home Screen and Lock Screen widgets](#iphone-widgets) of a standalone iOS app, and [home screen widgets on Android](#android-widgets): each a `kind`, the `component` that draws it, its `props`, `refresh`, `families` and `preview`. On iOS, add a `configuration` to offer [choices in Edit Widget](#choices-in-edit-widget). |
-| `quiet_push_when_shown` | boolean, default `false` | In a standalone iOS app with routes and `subscribePush()`, keep a [push](../../modules/PACKAGES.md#register-for-push) quiet when its path and query match the active window. |
-| `live_activities` | list of Live Activity entries | [Live Activities](../../modules/BUILTINS.md#show-a-live-activity) each have a `kind`, the `component` that draws it, its `state` and `preview`, with `push` for updates by push, and [starts by push on iOS](../../modules/BUILTINS.md#start-an-activity-by-push-on-ios). |
+| `quiet_push_when_shown` | boolean, default `false` | In a standalone iOS or Android app with routes and `subscribePush()`, keep a [push](../../modules/PACKAGES.md#register-for-push) quiet when its path and query match the active window. |
+| `live_activities` | list of Live Activity entries | [Live Activities](../../modules/BUILTINS.md#show-a-live-activity) each have a `kind`, the `component` that draws it, its `state` and `preview`, with `push` for updates by push, `android` for [the parts of its Android notification](../../modules/BUILTINS.md#show-a-live-activity-on-android), and [starts by push on iOS](../../modules/BUILTINS.md#start-an-activity-by-push-on-ios). |
 | `watch` | `{ source, component, sync? }` | The [Apple Watch app](#an-apple-watch-app) that `exact build ios` puts in the iPhone app. |
 | `purchases` | `{ catalog }` | In-app purchases: `catalog` is a JSON file of products, relative to `app.json`, whose ids are the products set up in App Store Connect and Play Console. |
 | `audio_session` | `ambient`, `playback` or `playback-mix` | The audio session the app's sounds share. `ambient` (default) mixes with other apps and obeys the silent switch, `playback` ignores the switch and interrupts other audio, and `playback-mix` ignores the switch and mixes with other audio. On Android and in a standalone iOS app, `playback` also lets an `audio` element, or a `video` whose policy asks for it, [keep playing in the background](../../modules/BUILTINS.md#keep-listening-in-the-background). iOS also needs `"audio"` in `host.ios.backgroundModes`, and accepts `playback-mix` for this too. On the web, both values let an audible `audio` play on while its page is hidden, where it otherwise pauses. |
@@ -194,15 +194,17 @@ The same entries give an app widgets on the home screen of Android 12 and later,
 
 Android draws all that an iPhone does except a `relative` time and italics on a time that ticks. It also draws `background-image` with linear and radial gradients, `dashed` and `dotted` borders, `opacity`, and `-exact-tint-color` on a picture. `exact check android` names the line of anything else, such as a `conic-gradient`. A system colour role has the colours of an app without the person's wallpaper palette.
 
-The system limits the pixels of the pictures in one update. Android counts every box with a gradient, a border, corners with different radii, an `image` or a `progress`, for each size of the widget, and twice where light and dark differ. A widget with more pixels than the limit draws these boxes less sharply. Its texts stay sharp. If anything around the texts of a widget sets `font-style="italic"`, write `font-style="normal"` on each `time` that ticks, also on one outside the italic part. A `configuration` keeps its default values, because Android has no Edit Widget sheet.
+The system limits the pixels of the pictures in one update. Android counts every box with a gradient, a border, corners with different radii, an `image` or a `progress`, for each size of the widget, and twice where light and dark differ. A widget with more pixels than the limit draws these boxes less sharply. Its texts stay sharp. If anything around the texts of a widget sets `font-style="italic"`, write `font-style="normal"` on each `time` that ticks, also on one outside the italic part.
 
 A widget keeps the values of the person who used the app last. When a person signs out, make the `refresh` value an empty list or the values for someone who is signed out.
 
-A `kind` has at most 100 letters. Keep it the same in later versions, because Android removes a placed widget whose `kind` is gone. An app with `delivery.json`, an installed toolchain and a build on Windows give an APK without widgets. `exact check android` warns of the first two.
+A `kind` has at most 100 letters. Keep it the same in later versions, because Android removes a placed widget whose `kind` is gone. An app with `delivery.json`, an installed toolchain and a build on Windows give an APK without widgets. `exact check android` warns of the first two. The check and each of these builds refuse an app that reads `placedWidgets`.
 
 #### Choices in Edit Widget
 
 Add a `configuration` to the widget entry to let people choose what each copy of the widget shows. Each parameter adds one row to Edit Widget. The menu shows the titles and the component reads the values.
+
+Android shows a screen of the app instead, with one list after the other. It opens when a person adds the widget, and again from the widget's edit or settings button in the launcher. A list of rows, or of more than eight values, has a search field. Leaving the screen before the last choice adds no widget and changes nothing. If every parameter is a menu, Android can add the widget with the defaults and without the screen. The screen uses `background_color` and `theme_color` of `app.json`, and those of `color_scheme_dark` in dark mode.
 
 ```json
 "configuration": {
@@ -236,7 +238,7 @@ component NextTrain:
 
 The gallery and a newly placed widget use the `default`, or the first value if you omit it. Every copy of a widget kind shares the same `refresh` data. Include everything the component needs for all choices in the props.
 
-Changing the menu requires a new iOS binary. Keep `kind`, `name` and `value` stable when you reorder options or change their titles. If a saved value is missing, the component gets the current default.
+Changing the menu requires a new binary. Keep `kind`, `name` and `value` stable when you reorder options or change their titles. If a saved value is missing, the component gets the current default.
 
 #### Rows of the app in Edit Widget
 
@@ -312,9 +314,11 @@ The app saves up to 256 KiB per list in the App Group. The sheet is empty until 
 
 iOS keeps the choice. A chosen row that the list no longer has keeps its `id`, so that signing out or a failed request does not undo the choice, and the sheet then shows the `title` of its kind. A chosen row whose `within` no longer matches the other choice reads as `none`. Its dependent choices also read as `none`. For example, if a country moves out of the chosen region, both the country and its city read as `none`.
 
+Android keeps the choice too. While the list lacks a chosen row, the widget shows `preview`, and the component reads `none` for that choice. In this case write a text such as "Open the app to choose a city" rather than the values of `preview`. The widget shows the row again when the app lists it again. Until the app has saved a list for the first time, the screen of choices asks the person to open the app.
+
 #### Which widgets a person placed
 
-In a standalone iOS 17 or later app without a collection or canvas drawers, read `placedWidgets` to refresh only the choices in use. For a widget of kind `forecast` with a menu named `unit`, the app can list the size and unit of each placement.
+In an Android app, or a standalone iOS 17 or later app without a collection or canvas drawers, read `placedWidgets` to refresh only the choices in use. For a widget of kind `forecast` with a menu named `unit`, the app can list the size and unit of each placement.
 
 ```text
 type Placement = { family: string, unit: string }
@@ -329,9 +333,13 @@ component App:
 - Give `kind` as a literal naming a widget with a `configuration`. Use one resource per kind.
 - `family` is the WidgetKit size name, such as `systemSmall`. Keep this name free when naming parameters. A menu field carries its saved `value` as a string. An entity field is a `string?` carrying its row id or `none`, just as in `snapshot_configuration`. You can omit fields you do not read.
 - Use an unbounded list (`Placement[]`) with one record per distinct combination of size and choices. Two small widgets with the same choices share a record.
-- `readAt` is the Unix time in milliseconds when WidgetKit first returned the current set of placements. Repeated reads of the same set leave it unchanged. Before the first read it is `none` and the list is empty.
+- `readAt` is the Unix time in milliseconds when the app first read the current set of placements. Repeated reads of the same set leave it unchanged. Before the first read it is `none` and the list is empty.
 
-The app asks iOS at launch and whenever the app becomes active. After an edit or removal, WidgetKit can keep the old choices for a minute or longer. An edit can leave both sets of choices in the list. Use the list to plan refreshes and keep saved data until you know it is safe to discard. Other hosts refuse `placedWidgets`. In `exact test`, the following step answers every kind, so include the fields each resource reads.
+The app asks iOS at launch and whenever the app becomes active. After an edit or removal, WidgetKit can keep the old choices for a minute or longer. An edit can leave both sets of choices in the list. Use the list to plan refreshes and keep saved data until you know it is safe to discard. Other hosts refuse `placedWidgets`.
+
+On Android 12 and later the app reads the list each time it comes to the front, and a removed widget is gone from the next read. `family` is `systemSmall`, `systemMedium` or `systemLarge`, whichever is nearest to the size that the person gave the widget. A choice whose row is gone reads as `none`.
+
+In `exact test`, the following step answers every kind, so include the fields each resource reads.
 
 ```text
 answer source "placedWidgets" with {"readAt": 1798761600000, "placements": [{"family": "systemSmall", "unit": "c"}]}
@@ -520,8 +528,28 @@ An iOS background handler can await an `async` operation from a `local/*` packag
 
 In `app.json`, set `"watch": {"source": "watch.contract", "component": "Workout"}`. Put
 `watch.contract` beside `app.contract` and declare `Workout` first. The watch app runs this
-Contract alone, also with the iPhone out of reach. `app.ts`, the app's Rust crates and its
-network requests stay on the phone, so `exact check ios` refuses a `resource` that asks them.
+Contract even with the iPhone out of reach. `app.ts` and network requests stay on the phone.
+For an app with a live Rust data source declared in `rust.module.package`, use the same
+`resource` calls on the watch. The first such call in the plan selects the data crate for
+the watch build. The watch opens its own instance, so use `watch.sync` for shared state.
+A watch that uses only built-in sources such as `exactTime()` links no app crate.
+
+To answer a call on the watch, put the Swift implementation of `local/pulse` in
+`modules/pulse/watchos/`. The phone uses `modules/pulse/ios/`. Both implementations
+share all operations, streams and grants in `module.contract`. Put native views
+and phone-only grants in a separate module. In shared components, test
+`page.platform == "watchos"` on a resource from `exactPage()`.
+
+The [pulse sample](../../apple/tool/tests/fixtures/watch-pulse/) uses simulated readings.
+It reads the initial value once, subscribes to a `latest-value` stream and starts a
+call from a button. The stream keeps its last sample in memory while the app sleeps.
+It sends nothing to the phone. For a HealthKit provider, declare `requires device.health-read`
+and include that grant in `grants` with `apple.permissions.NSHealthShareUsageDescription`.
+Writing workouts also needs `device.health-write` and `NSHealthUpdateUsageDescription`.
+For a workout that continues in the background, add `requires device.workout-processing`
+to the same module and `"device.workout-processing"` to `grants`. This adds
+`workout-processing` to the watch's `WKBackgroundModes`. Only targets that call a
+HealthKit provider need HealthKit in their profiles. Test real readings on a paired watch.
 
 ```contract
 component Workout:
@@ -650,7 +678,7 @@ Which packages and native modules the app links, and how each is configured.
 | `android` | `{ permissions, contributions }` | What the app approves for the local modules it selects. `permissions` is an array of the Android permissions that their `AndroidManifest.xml` fragments and libraries can request, without usage text. The top-level `permissions` is for the standard packages. `contributions` lists the [native libraries](../../modules/AUTHORING.md#approve-native-code-in-an-android-library) to take from each Android archive. |
 | `apple` | object | Apple build switches: `permissions` (usage text by permission name), `haptics` ([a haptic cue to an AHAP file](../../docs/site/pages/ios-haptics.md) under `haptics/`), `twoFingerWorlds` and `launchLink`. |
 | `surfaces` | object | [Canvases that your own Rust and shaders draw](docs/recipes/gpu-module.md) on the web, macOS, Android, Linux, Windows and [standalone iOS builds](../../docs/site/pages/platforms/ios.md#build-a-standalone-simulator-app): each Contract canvas surface name to its crate and type, such as `{ "meter": "meter_view::Meter" }`. Android takes either `worlds` or `surfaces`. A name can be in `surfaces` or in `worlds`, not in both. |
-| `worlds` | object | 3D game world surfaces on iOS, macOS, Android, Linux and the web: each Contract canvas surface name to its Rust world crate. Android supports a single `"world"` surface key. |
+| `worlds` | object | 3D game world surfaces on iOS, macOS, Android, Linux and the web: each Contract canvas surface name to its Rust world crate. The `canvas` takes no arguments, and `postMessage` sends the game its values. Android supports a single `"world"` surface key. |
 | `multiTouchWorlds` | list of surface names | The surfaces of `worlds` whose game receives [every finger](../../game/guide/TWO-FINGER.md#every-finger-on-android-and-the-web), up to sixteen, on Android. On the web, `page.mjs` opts in instead. The other hosts refuse this key. |
 
 ## Module capabilities
@@ -1096,7 +1124,7 @@ Switches for `exact --static-web build`. See the [web reference](../../web/REFER
 |---|---|---|
 | `web` | `{ url_states, snapshots }` | The finite URL states a static build publishes and their snapshots; see [URL snapshots](../../web/REFERENCE.md#url-snapshots). |
 | `web_host` | `patterns` or `exact-path` | Whether the host that serves the build routes by pattern (`patterns`, default) or only by exact path (`exact-path`). A single client shell needs `patterns`. |
-| `web_routes` | object | `client_shell` publishes one document for all routes, none of which can use `render=build`. In a web app with one stack, set `transition` to `"slide"` to [slide between visits](../../web/REFERENCE.md#slide-between-pages-in-one-document). For another site on this origin, list non-root prefixes in `external_paths` and individual paths in `external_exact`. Matching root-relative links use browser navigation and stay out of static publication. See [paths another site serves](#paths-another-site-serves). With `reserved_literals`, the literals of a table without typed parameters and redirects can have characters other than lowercase ASCII letters, digits and `-` on the web. [Overlapping routes](../../web/REFERENCE.md#overlapping-routes) need no option. `preserve_query_order` keeps query keys in order. `numbered_queries` lists keys that also accept a suffix such as `-1`. `separate` names routes that must load on their own; see [routes that load separately](#routes-that-load-separately). |
+| `web_routes` | object | `client_shell` publishes one document for all routes, none of which can use `render=build`. With it, set `transition` to `"fade"` to [cross-fade every page change](../../web/REFERENCE.md#fade-between-pages-in-one-document). In a web app with one stack, `"slide"` [slides between visits](../../web/REFERENCE.md#slide-between-pages-in-one-document). Other hosts ignore `transition`. For another site on this origin, list non-root prefixes in `external_paths` and individual paths in `external_exact`. Matching root-relative links use browser navigation and stay out of static publication. See [paths another site serves](#paths-another-site-serves). With `reserved_literals`, the literals of a table without typed parameters and redirects can have characters other than lowercase ASCII letters, digits and `-` on the web. [Overlapping routes](../../web/REFERENCE.md#overlapping-routes) need no option. `preserve_query_order` keeps query keys in order. `numbered_queries` lists keys that also accept a suffix such as `-1`. `separate` names routes that must load on their own; see [routes that load separately](#routes-that-load-separately). |
 | `web_entries` | list of paths | Paths to pre-render beyond `/`. |
 | `web_closure_limit` | integer from 1 to 4096 | The most URLs the build pre-renders as cold documents. Default: 512. |
 | `web_drawers` | object | Canvas 2D drawers by name, each `{ wasm, memory_pages }`: a WebAssembly file inside the app and its fixed memory, 1 to 65536 pages. |

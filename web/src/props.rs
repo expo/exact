@@ -141,6 +141,8 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::SearchBarPlacement | P::SearchScopeActivation => Inert("the page shows the authored control"),
         P::SearchResultsPlacement =>
             Inert("the browser lays out the results in the authored tree and exposes aria-controls"),
+        P::AcceptsFirstClick => NotYet("Remove `-exact-accepts-first-click` outside macOS."),
+        P::BarAxis => NotYet("Remove `-exact-bar-axis` outside iOS."),
         P::DeferredGestureEdges => NotYet("Remove `-exact-defer-system-gestures` outside iOS."),
         P::SelectWheel => NotYet("Remove `appearance=\"-exact-wheel\"` to show the menu."),
         P::ListOnly => NotYet("Remove `-exact-list-only` and check the chosen date in the change action. The browser offers listed days as suggestions."),
@@ -149,6 +151,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
             NotYet("only Android wraps an `input` with `-exact-text-axis`; put a `text` with the same value and `overflow-wrap=\"break-word\"` below it"),
         P::SmartQuotes | P::SmartDashes | P::SmartInsertDelete | P::TextReplacement =>
             Inert("the browser controls text substitutions in its editor"),
+        P::Webkitdirectory => Attribute("webkitdirectory", Printer::Presence, Target::Input),
         P::Accept => Attribute("accept", Printer::String, Target::Input),
         P::Min => Attribute("min", Printer::String, Target::Input),
         P::Max => Attribute("max", Printer::String, Target::Value),
@@ -215,7 +218,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::Text => Text,
         P::Markup => Elsewhere("constant reader pieces lower into ordinary child elements"),
         P::Atoms | P::AtomStyles | P::AtomFaces => Elsewhere("the editor projects atoms over source ranges, and read text draws them as labels"),
-        P::Decorations | P::DecorationStyles => Elsewhere("custom highlights paint the ranges of a field's text"),
+        P::Decorations | P::DecorationStyles => Elsewhere("custom highlights paint the ranges of a field's text, and the styled editor draws those that change its letters"),
         P::SemanticTag => Element,
         P::NavigationKey => Route,
         P::NavigationSelectedDetent | P::NavigationDetentRequest | P::NavigationGrabber => Inert("the browser has no native sheet detents or grabber"),
@@ -289,7 +292,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::SwipeContent => Elsewhere("the content of a swipe is the first child of its scroll"),
         P::SwipeLeading => Behaviour("swipeLeading needs a row that starts at the end of its leading actions; use swipeTrailing"),
         P::SwipeTrailing => Attribute(crate::swipes::ATTRIBUTE, Printer::String, Target::Any),
-        P::SharedElement => Behaviour("the web does not move an element from the place of another one; keep one element mounted with `-exact-layout-transition`"),
+        P::SharedElement => Attribute("data-exact-shared", Printer::String, Target::Any),
         P::MenuRemove => Behaviour("menuRemove needs a menu controller; use authored dialog buttons"),
         P::MenuKeys => Behaviour("menuKeys needs a menu keyboard controller; use authored dialog buttons"),
         P::MenuOrder => Inert("the browser keeps authored menu rows in document order"),
@@ -1171,6 +1174,10 @@ pub(crate) fn attribute_at(
         .view_site_path(node.id)
         .ok_or("property has no plan site")?;
     let site = source.0 as usize;
+    if id == PropId::DecorationStyles {
+        let fonts = crate::decorations::change_letters(plan, site);
+        return Ok(pick(fonts, " data-exact-fonts").into());
+    }
     if matches!(disposition(id), Disposition::GroupedRow) {
         let (name, text) = crate::grouped::row(plan, site, value.as_bool())?;
         return Ok(html_attribute(name, &text));

@@ -158,6 +158,76 @@ fn a_page_with_a_source_is_an_ordinary_page() {
     assert_eq!(refused(&page), "");
 }
 
+/// Pages change at once here, so a route may say how it moves elsewhere. The rest of a dataset is
+/// refused.
+#[test]
+fn a_route_may_say_how_it_enters_and_leaves() {
+    let page = |class: &str, more: &str| {
+        plan(&format!(
+            r#"routes nav:
+  home "/":
+    more "/more"
+keyframes appear:
+  from opacity=0
+style Fades:
+  ::view-transition-new:
+    animation="appear 180ms both"
+  ::view-transition-old:
+    animation="none"
+component App:
+  view:
+    column navigationKey=`${{top(nav).id}}` navigationBack="back":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${{e.id}}` class={class}{more}:
+          text e.name
+"#
+        ))
+    };
+    let chosen = r#"(e.name == "more" ? Fades : none)"#;
+    for class in ["Fades", chosen] {
+        assert_eq!(refused(&page(class, "")), "");
+        let more = refused(&page(class, r#" data-kind="page""#));
+        assert!(more.contains("Dataset"), "{more}");
+    }
+}
+
+#[test]
+fn a_dialog_backdrop_does_not_admit_other_data() {
+    use exact_core_plan::BindingKey;
+    use exact_schema::PropId;
+
+    let dialog = |more: &str| {
+        plan(&format!(
+            r##"component App:
+  view:
+    dialog aria-label="Edit"{more}:
+      ::backdrop:
+        background-color="#00000066"
+        backdrop-filter="blur(4px)"
+      text "Edit"
+"##
+        ))
+    };
+    assert_eq!(refused(&dialog("")), "");
+    assert!(refused(&dialog(r#" data-kind="edit""#)).contains("Dataset"));
+
+    // A saved plan may supply a second dataset after a literal backdrop.
+    let mixed = dialog(r#" id="edit" data-kind="edit""#);
+    let mut builder = exact_plan::builder::PlanBuilder::from_plan(mixed);
+    let veil = builder.constant(&exact_plan::Value::str(r#"{"exact-backdrop-color":"red"}"#));
+    let mut saved = builder.finish().unwrap();
+    let first = saved
+        .bindings
+        .to_mut()
+        .iter_mut()
+        .find(|b| b.is_prop(PropId::Id))
+        .unwrap();
+    first.id = PropId::Dataset as u16;
+    first.expr = veil;
+    let saved = Plan::decode(&saved.encode()).unwrap();
+    assert!(refused(&saved).contains("Dataset"));
+}
+
 /// An app for a Mac too asks for its sidebar only there. Windows draws the row.
 #[test]
 fn a_sidebar_for_another_host_is_admitted() {
@@ -374,6 +444,26 @@ fn a_pinch_is_refused_with_what_windows_has() {
             why.contains(&format!("`{event}`")) && why.contains("buttons"),
             "{why}"
         );
+    }
+}
+
+#[test]
+fn local_size_classes_are_refused_with_window_breakpoints() {
+    let why = refused(&plan(
+        r#"type Box = { horizontalSizeClass: string?, verticalSizeClass: string? }
+component App
+  resource box = exactGeometry("review") as shape Box
+  view
+    column id="review"
+      text (box.horizontalSizeClass ?? "compact")
+"#,
+    ));
+    for name in [
+        "horizontalSizeClass",
+        "verticalSizeClass",
+        "exactViewport()",
+    ] {
+        assert!(why.contains(name), "{why}");
     }
 }
 

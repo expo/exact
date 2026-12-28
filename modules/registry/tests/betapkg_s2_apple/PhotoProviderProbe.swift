@@ -12,6 +12,12 @@ final class Presentation {
   var dismissed = false
   var completion: (() -> Void)?
 
+  func registerPickedFiles(
+    _ directory: URL, paths: [(path: String, suffix: String)], for call: CallContext
+  ) {
+    precondition(paths.count == 2)
+  }
+
   func present(_ call: CallContext, start: (Presentation, Reply) throws -> () -> Void) async throws
     -> [PhotoAsset]
   {
@@ -116,7 +122,8 @@ struct PhotoProbe {
     for (index, item) in assets.enumerated() {
       let url = tmp.appendingPathComponent(String(item.id.dropFirst(9)))
       checks.that(
-        item.id.hasPrefix("app:/tmp/") && (try? Data(contentsOf: url)) == Data([UInt8(index + 1)]),
+        item.path == item.id && item.id.hasPrefix("app:/tmp/")
+          && (try? Data(contentsOf: url)) == Data([UInt8(index + 1)]),
         "temporary copy")
     }
     let handle = try FileHandle(forWritingTo: video)

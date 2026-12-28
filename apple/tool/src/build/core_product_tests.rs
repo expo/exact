@@ -994,6 +994,7 @@ fn bar_menu_reader_only_enters_selected_products() {
     for enabled in [false, true] {
         own.config.uikit.bar_menus = enabled;
         own.config.header_default = enabled;
+        own.config.bar_axis = enabled;
         own.config.uikit.leading_titles = !enabled;
         own.config.title_segments = enabled;
         own.config.uikit.shared_elements = enabled;
@@ -1001,6 +1002,7 @@ fn bar_menu_reader_only_enters_selected_products() {
         let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
         let selected = |flag: &str| args.iter().any(|arg| arg.contains(flag));
         assert_eq!(selected("exact_header_default"), enabled);
+        assert_eq!(selected("exact_bar_axis"), enabled);
         assert_eq!(selected("exact_bar_menus"), enabled);
         assert_eq!(selected("exact_leading_titles"), !enabled);
         assert_eq!(selected("exact_title_segments"), enabled);
@@ -1218,13 +1220,23 @@ component App:
         assert_eq!(ordinary.is_some_and(|archive| archive.wall_clock), selected);
         let own = registered_product(app, Own::Core, false, false);
         let shared = Selected::of(&BuildAction::Link);
-        for (product, archive, worker, entry) in [
-            (&own, None, false, "exact_session_"),
-            (&own, None, true, "exact_worker_"),
-            (&shared, ordinary, false, "exact_session_"),
+        let host = canvas::Host::Standalone {
+            declares_activities: false,
+            ibex_carrier: false,
+            app_http: false,
+            app_upload: false,
+            app_download: false,
+            app_secrets: false,
+        };
+        let drawing = canvas::Configuration::for_host(app, host);
+        for (product, archives, worker, entry) in [
+            (&own, (None, None), false, "exact_session_"),
+            (&own, (None, None), true, "exact_worker_"),
+            (&shared, (ordinary, None), false, "exact_session_"),
+            (&shared, (None, Some(drawing)), false, "exact_session_"),
         ] {
             let (mut header, mut registry) = (String::new(), String::new());
-            product.emit_wall_clock(archive, worker, &mut header, &mut registry);
+            product.emit_wall_clock(archives, worker, &mut header, &mut registry);
             let symbol = format!("{entry}refresh_wall_clock");
             assert_eq!(header.contains(&symbol), selected);
             assert_eq!(registry.contains(&symbol), selected);
@@ -1447,4 +1459,21 @@ fn a_language_links_its_reader_and_the_spoken_ranges() {
             .unwrap();
         assert_eq!(own.is_core(), linked, "{source}");
     }
+}
+
+#[test]
+fn canvas_queries_use_the_drawers_archive() {
+    let app = root().join("apps/caltrain");
+    let manifest = contract::Manifest::read(&app).unwrap();
+    let plan = contract::compile_path_ported_for_target(&app.join("app.contract"), "ios");
+    let contract::PortCompiled::Ordinary(plan, _) = plan.unwrap() else {
+        panic!("expected an ordinary plan");
+    };
+    let mut product = Selected::of(&BuildAction::Link);
+    product.config.queries = queries::ios(&app, &manifest, &plan, false).unwrap();
+    assert!(product.config.queries.is_some());
+    product
+        .configure_plan_providers(&plan, &manifest.json, (true, false, false))
+        .unwrap();
+    assert_eq!(product.own, None);
 }

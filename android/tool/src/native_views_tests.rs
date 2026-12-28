@@ -722,6 +722,32 @@ fn stage_package(app: &std::path::Path, out: &std::path::Path) {
 }
 
 #[test]
+fn only_a_hinge_reader_stages_the_sensor() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for (app, reads) in [
+        ("apps/hello", false),
+        ("modules/packages/sensors/tests/page", true),
+    ] {
+        let out = dir.path().join(if reads { "page" } else { "hello" });
+        stage_package(&root.join(app), &out);
+        assert_eq!(out.join("Hinge.kt").is_file(), reads);
+    }
+}
+
+#[test]
+fn manifest_check_refuses_a_stale_hinge_schema() {
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/packages/sensors/tests/page");
+    let mut plan = android_plan(&app);
+    crate::check_manifests(&plan, &app, 29).unwrap();
+    let row = &mut plan.modules[0];
+    row.request = row.declared;
+    let error = crate::check_manifests(&plan, &app, 29).unwrap_err();
+    assert!(error.contains("Recompile local/@exact/sensors"), "{error}");
+}
+
+#[test]
 fn offline_refuses_local_network_discovery() {
     let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../modules/packages/local-network/tests/speakers");
@@ -776,6 +802,8 @@ component App:
 #[path = "../../hybrid/tests/jvm/tools.rs"]
 mod tools;
 
+#[path = "native_views/app_icon_tests.rs"]
+mod app_icon;
 #[path = "native_views/maps_tests.rs"]
 mod maps;
 #[path = "native_views/media_tests.rs"]
@@ -895,6 +923,12 @@ fn nearby_services_through_generated_calls() {
     );
 }
 
+#[test]
+#[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
+fn hinge_changes_through_generated_calls() {
+    run_generated_calls("sensors", "page", "exact.android.HingeTestKt");
+}
+
 /// Writes the types that the host's calls take from the activity.
 fn activity_types(dir: &std::path::Path) -> std::path::PathBuf {
     let host = dir.join("Host.kt");
@@ -931,6 +965,7 @@ fn generated_calls_compile_against_the_listed_host_classes() {
         "location/tests/nearby",
         "media/tests/clip",
         "media/tests/still",
+        "sensors/tests/page",
     ]
     .map(|app| {
         let staged = dir.path().join(app.replace('/', "-"));
@@ -1129,13 +1164,27 @@ fn push_through_generated_calls() {
     if ran_with_kotlin("native_views_tests::push_through_generated_calls") {
         return;
     }
-    let doubles = &["android", "firebase"];
-    run_with_doubles(
-        "notifications",
-        "alarm",
-        "exact.android.PushTestKt",
-        doubles,
-    );
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/packages/notifications/tests");
+    let sample = fixtures.join("alarm");
+    let mut config = crate::hybrid_verify::app_config(&sample).unwrap();
+    let doubles = [fixtures.join("android"), fixtures.join("firebase")];
+    for quiet in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let staged = dir.path().join("alarm");
+        let app = dir.path().join("app");
+        std::fs::create_dir(&app).unwrap();
+        for name in ["app.contract", "google-services.json"] {
+            std::fs::copy(sample.join(name), app.join(name)).unwrap();
+        }
+        if quiet {
+            config["quiet_push_when_shown"] = true.into();
+        }
+        std::fs::write(app.join("app.json"), config.to_string()).unwrap();
+        stage_package(&app, &staged);
+        assert_eq!(staged.join("quiet-push").exists(), quiet);
+        run_staged(&staged, "exact.android.PushTestKt", &doubles);
+    }
 }
 
 #[test]

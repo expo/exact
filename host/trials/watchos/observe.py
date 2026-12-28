@@ -233,6 +233,52 @@ def observe_sync(watch, phone):
     watch.expect(SENT_LATER)
 
 
+def pulse(udid):
+    """Run after watch_swift_product on a booted paired simulator."""
+    app = "org.example.pulse.watchkitapp"
+    watch = Watch(udid)
+    simctl("install", udid, "target/watch-pulse/Watch.app")
+    simctl("launch", "--terminate-running-process", udid, app)
+    watch.expect({"watchos 93": True, "Live 99": True, "Start": True})
+    watch.press("Start")
+    started = {"watchos 93": True, "Live 107": True, "Started watchos": True}
+    watch.expect(started)
+    axe(udid, "button", "home")
+    simctl("launch", udid, app)
+    watch.expect(started)
+
+
+def caltrain(udid):
+    """Run after the caltrain_watch_product test on a booted paired simulator."""
+    bundle = "target/caltrain-query-watch/Watch.app"
+    app = "com.exact.caltrain.watchkitapp"
+    watch = Watch(udid)
+
+    def expect(*labels):
+        deadline = time.monotonic() + 60
+        while True:
+            controls = watch.controls()
+            if all(label in controls for label in labels):
+                return controls
+            if time.monotonic() >= deadline:
+                sys.exit(f"Expected {labels}, found {list(controls)}.")
+            time.sleep(0.5)
+
+    simctl("install", udid, bundle)
+    simctl("launch", "--terminate-running-process", udid, app)
+    expect("Change station")
+    watch.press("Change station")
+    expect("San Francisco", "Mountain View", "San Jose Diridon")
+    watch.press("San Francisco")
+    for launch in range(2):
+        if launch:
+            simctl("launch", "--terminate-running-process", udid, app)
+        board = expect("San Francisco", "Change station", "South")
+        if "North" in board or not any(label.startswith("#") for label in board):
+            sys.exit(f"Wrong departures at the end of the line: {list(board)}.")
+    print("Caltrain showed the stations and reopened on the selected departure board.")
+
+
 def main():
     for model in WATCHES:
         devices = []
@@ -259,4 +305,9 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if len(sys.argv) == 3 and sys.argv[1] == "--caltrain":
+        caltrain(sys.argv[2])
+    elif len(sys.argv) == 3 and sys.argv[1] == "--pulse":
+        pulse(sys.argv[2])
+    else:
+        main()

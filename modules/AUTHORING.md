@@ -172,6 +172,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | [`group-storage`](#share-files-between-ios-apps) | iOS, macOS | `group:<id>/` | App Group |
 | [`storage`](#keep-files-between-launches) | iOS, macOS, Android | `storage.files` | None |
 | [`window-capture`](#capture-one-window) | macOS 15.2+, Windows | `device.window-capture` | None |
+| [`window-resize`](https://exact.expo.dev/docs/learn/windows#window-size-and-relaunch) | Standalone iOS 26+, macOS | None | None |
 
 Import the members you use, for example
 `use { requestCamera, camera-preview } from "local/camera"`.
@@ -1956,6 +1957,36 @@ that is not called on the main thread and whose type is not marked
 given to `installTap`. Create the closure in a `nonisolated` function outside
 the class, and pass it what it needs as arguments.
 
+For completion and Go to Definition in SourceKit-LSP, make a development
+build for the target you edit. For example, in Stocktake’s app directory,
+run these commands once with no existing compilation database at the root.
+
+```sh
+exact build macos --unsigned
+ln -s .exact/build/macos/work/ExactEditor/compile_commands.json compile_commands.json
+```
+
+Open the app directory as the workspace. In `modules/stock/apple/Stock.swift`,
+Go to Definition on `LocalStock_TallyArgs` opens the generated Swift file.
+After changing `module.contract` or an import, rebuild and reopen the workspace.
+Exact writes the bindings and commands for all selected local providers before
+compiling the first one. Even if Swift rejects an old argument name, the editor
+can show the new one. Removing the last provider leaves an empty database.
+
+For the iOS Simulator, run `exact build ios --sdk simulator` with an installed
+toolchain. From a checkout, first build the simulator host with
+`cargo run --locked -p exact-apple-tool -- pack-dev-sim ../ios-host-simulator`
+and pass `--host-pack ../ios-host-simulator` to the build in the same app
+directory. Link the iOS database at the workspace root instead of the Mac one.
+
+```sh
+ln -s .exact/build/ios/work/ExactEditor/compile_commands.json compile_commands.json
+```
+
+The last development build for each platform sets its target, including the
+choice of simulator or device. The database stays in the app directory even
+with a custom output. Keep the link local and select one platform at a time.
+
 For a Swift package that returns records, see [Reuse a Swift package
 result](#reuse-a-swift-package-result).
 
@@ -2153,7 +2184,7 @@ and [its native code](#approve-native-code-in-an-android-library) under
 resource names for conflicts across packages. Libraries can declare a
 `declare-styleable` of the same name, and the app gets one with the attributes
 of all.
-Files in `res/raw` can also have no extension or end in `.binarypb`.
+Files in `res/raw` and its qualified variants can also have no extension or end in `.binarypb` or `.glsl`.
 
 The builder collects the nonempty files `third_party_licenses.txt`,
 `LICENSE`, `LICENSE.txt`, `NOTICE` and `NOTICE.txt` at the root of an AAR
@@ -3387,7 +3418,7 @@ plutil -p "$work/entitlements.plist"
 
 Check the expanded values against the profile. See Apple’s
 [`codesign` guidance on nested code and DER entitlements](https://developer.apple.com/documentation/xcode/using-the-latest-code-signature-format).
-Sign the listed frameworks in order, each without a profile or entitlements.
+Sign the listed frameworks and Swift runtime libraries in order, each without a profile or entitlements.
 Sign the app last with the original profile embedded. Start with a trusted
 unsigned build. Apple does not support command-line re-signing of iOS apps.
 
@@ -4702,25 +4733,14 @@ component App:
         button "Start" press=start
 ```
 
-Edit the installed `modules/camera/apple/Provider.swift`. In
-`Capture.start`, replace `AVCaptureDevice.default(for: .video)` with
-`previewCamera()`. This selects the rear camera on iPhone and keeps
-the default camera on Mac.
-
-Add these definitions at file scope. The label reports availability to the
-operator. Only the content inside `CameraCaptureAccessory` goes outside.
+The preview uses the rear camera on iPhone by default. Add these
+definitions at file scope in `modules/camera/apple/Provider.swift`.
+The label reports availability to the operator. Only the content inside
+`CameraCaptureAccessory` goes outside.
 Keep the registration in place while unavailable so iOS can report when
 it becomes available again.
 
 ```swift
-private func previewCamera() -> AVCaptureDevice? {
-  #if os(iOS)
-    return AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
-  #else
-    return AVCaptureDevice.default(for: .video)
-  #endif
-}
-
 #if os(iOS)
 import SwiftUI
 
@@ -4782,25 +4802,30 @@ camera view's nearest controller while the preview is in a window.
   #endif
 ```
 
-In `Feed`, add this method. Each mount keeps one model and hosting
-controller. Changing the sentence leaves the availability observer in
-place. The installed `destroy()` requests that capture stop on its queue.
+Add these lines at the start of the existing `Feed.update(_:)`, before
+`guard preview.select(props.front)`. Pressing **Next** changes the
+sentence even when the lens stays the same. The preview keeps its
+hosting controller and availability observer.
 
 ```swift
-  #if os(iOS)
-  override func update(_ props: Props) {
-    surface.model.sentence = props.sentence
-  }
-  #endif
+    #if os(iOS)
+      surface.model.sentence = props.sentence
+    #endif
 ```
 
 If a router keeps the camera screen mounted, set `active` to false
 when leaving it. In a recorder, mount the accessory on the existing
 camera view so both use one session.
 
-The simulator can check the inner screen and the unavailable state.
-Verify presentation on a fully open iPhone Duo with
-the app full screen on the inner display. Start the rear camera, press
+If the camera cannot start, the preview and its availability label stay
+hidden. To check the prompt in the simulator without a camera, temporarily
+set `state active = true` and set a breakpoint on the lens guard. It stops
+once when the preview mounts. Continue, press **Next** and check at the
+second stop that `surface.model.sentence` is the new sentence and
+`props.front` is still `false`.
+
+Restore `state active = false` and run the app full screen on the inner
+display of a fully open iPhone Duo. Start the rear camera, press
 **Next** and check that only the sentence changes outside. Check that
 the prompt disappears when availability ends, on **Stop** and on leaving
 the screen.
@@ -5043,6 +5068,20 @@ cannot require these grants. On Android, declare
 in the module's `android/AndroidManifest.xml` and approve them in
 `android.permissions`.
 
+If the app [never derives physical location from Bluetooth scans](https://developer.android.com/develop/connectivity/bluetooth/bt-permissions#assert-never-for-location),
+it can say so in the **app's** `android/AndroidManifest.xml`. Android may then
+filter some beacons out of scan results.
+
+```xml
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN"
+                     android:usesPermissionFlags="neverForLocation"/>
+</manifest>
+```
+
+Keep the permission in `android.permissions`. A module may request it with
+or without this flag. If a library sets the flag, the app must set it too.
+
 Changing a selected purpose requires a new native release. An update that only
 changes an optional text is accepted, but the installed app keeps its old one.
 
@@ -5121,6 +5160,40 @@ modal GTK dialog, `WriteText` for `clipboard.write` or `RequestCamera` for
 granted, the module's view calls `events.camera(mode, receive)` to stream
 frames or scan barcodes. A second presentation while one is pending returns
 a busy error.
+
+### Present an AppKit or SwiftUI sheet from a provider
+
+On macOS 26 or later, import `prepareTranslation` from `"@exact/translation"`
+and call `send setup = prepareTranslation(source="ja", target="fr")` from a
+press. Declare `mutation setup as shape string`. The [reader example](packages/translation/tests/reader/app.contract)
+checks the language pair first.
+
+For a provider of your own, use the window that `context.present` passes
+to the closure. The [translation provider](packages/translation/swift/Prepare.swift)
+hosts its SwiftUI view in a panel. For an AppKit view controller, pass that
+controller directly to `NSPanel(contentViewController:)`.
+
+```swift
+let _: Void = try await context.present(call) { window, reply in
+  let owner = Preparation(reply)
+  let view = Setup(pair: pair, owner: owner)
+  let sheet = NSPanel(contentViewController: NSHostingController(rootView: view))
+  sheet.styleMask = [.titled]
+  owner.dismiss = { [weak sheet, weak window] done in
+    if let sheet { window?.endSheet(sheet) }
+    done()
+  }
+  window.beginSheet(sheet) { _ in owner.finish(.failure(CancellationError())) }
+  return { owner.finish(.failure(CancellationError())) }
+}
+```
+
+The panel keeps the view and its `translationTask` alive. The task calls
+`try await session.prepareTranslation()` and passes success or failure
+to `owner.finish`. The Cancel button and the cleanup closure returned to
+`present` use the same owner. It takes the reply once, clears it before
+ending the sheet and ignores late completions. Switching windows leaves
+the sheet in place. Closing the requesting window revokes the call.
 
 ### Cover the page with a transparent Android view
 

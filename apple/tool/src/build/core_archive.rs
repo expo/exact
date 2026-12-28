@@ -68,15 +68,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
     let piece = plan.piece.as_str();
     let query = plan.queries.is_some();
     let mut args = if query {
-        let mut args = strings(&["rustc", "--message-format=json-render-diagnostics"]);
-        args.extend(staticlib_args(target, directory, "exact-query-product"));
-        for arg in args
-            .iter_mut()
-            .filter(|arg| **arg == catalogue::RELEASE_CONFIG)
-        {
-            *arg = canvas::release_config();
-        }
-        args
+        queries::archive_args(target, directory)
     } else {
         core_archive_args(directory, target, piece)
     };
@@ -201,6 +193,7 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
         ),
         (plan.uikit.watch_state, "exact_watch_state"),
         (plan.uikit.widget_values, "exact_widget_values"),
+        (plan.uikit.app_intents, "exact_app_intents"),
         (plan.wall_clock, "exact_wall_clock"),
         (plan.uikit.page, "exact_page"),
         (plan.uikit.activities, "exact_activities"),
@@ -239,6 +232,7 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
             (plan.uikit.bar_menus, "exact_bar_menus"),
             (plan.uikit.leading_titles, "exact_leading_titles"),
             (plan.header_default, "exact_header_default"),
+            (plan.bar_axis, "exact_bar_axis"),
             (plan.title_segments, "exact_title_segments"),
             (plan.uikit.shared_elements, "exact_shared_elements"),
             (plan.uikit.shortcut_rows, "exact_shortcuts"),
@@ -308,6 +302,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_bar_menus"),
         (true, "exact_leading_titles"),
         (true, "exact_header_default"),
+        (true, "exact_bar_axis"),
         (true, "exact_title_segments"),
         (true, "exact_shared_elements"),
         (true, "exact_arrangement"),
@@ -353,6 +348,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_context_events"),
         (true, "exact_press_detail"),
         (true, "exact_event_facts"),
+        (true, "exact_destructive_button"),
         (true, "exact_advisory"),
         (true, "exact_access_options"),
         (true, "exact_access_focus"),
@@ -474,6 +470,7 @@ pub struct UIKitFeatures {
     pub(super) show_picker: bool,
     pub(super) watch_state: bool,
     pub(super) widget_values: bool,
+    pub(super) app_intents: bool,
 }
 
 /// Shared single-archive Apple Core-product recipe plan (`LLP 1252` D1.2, `P11`).
@@ -514,6 +511,7 @@ pub struct CoreArchivePlan {
     pub mac_type_select: bool,
     /// A toolbar or a grid is one Tab stop and takes the arrow keys.
     pub mac_key_groups: bool,
+    pub mac_first_click: bool,
     /// An AppKit box moves under a drag and sends `swipeleft` or `swiperight`.
     pub mac_swipes: bool,
     pub font_smoothing: bool,
@@ -582,6 +580,7 @@ pub struct CoreArchivePlan {
     pub atom_press: bool,
     pub playback: crate::admit::Playback,
     pub header_default: bool,
+    pub bar_axis: bool,
     pub title_segments: bool,
     pub invokers: bool,
     pub layout_pan: bool,
@@ -597,6 +596,7 @@ pub struct CoreArchivePlan {
     pub bound_path: bool,
     pub sizing_titles: bool,
     pub button_subtitles: bool,
+    pub destructive_button: bool,
     pub button_hints: bool,
     pub access_options: bool,
     pub date_picker: bool,
@@ -712,13 +712,14 @@ impl CoreArchivePlan {
         } else {
             Reach::Plan
         };
-        let (links, mask) = exact_core_link::emit_apple_with_sites(
+        let (links, mask) = exact_core_link::emit_apple_product(
             plan,
             self.images,
             tier2,
             if self.appkit_host { AppKit } else { UIKit },
             scene_admission,
             reach,
+            self.uikit.app_intents,
             gaps,
         )?;
         self.layout_pan = exact_core_plan::presentation::conditional_pan(plan);
@@ -790,6 +791,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
     let mac = plan.appkit_host;
     cfgs([
         (plan.select_control, "exact_select_control"),
+        (plan.destructive_button, "exact_destructive_button"),
         (plan.button_hints, "exact_advisory"),
         (plan.access_options, "exact_access_options"),
         (plan.uikit.access_focus, "exact_access_focus"),
@@ -817,6 +819,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (mac && plan.mac_characters, "exact_mac_characters"),
         (mac && plan.mac_table, "exact_mac_table"),
         (mac && plan.mac_type_select, "exact_mac_type_select"),
+        (mac && plan.mac_first_click, "exact_mac_first_click"),
         (mac && plan.mac_key_groups, "exact_mac_key_groups"),
         (mac && plan.mac_swipes, "exact_mac_swipes"),
         (mac && plan.font_smoothing, "exact_font_smoothing"),

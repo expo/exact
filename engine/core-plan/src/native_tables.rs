@@ -1224,6 +1224,7 @@ pub fn binding_is_refreshing(p: &Plan, id: exact_plan::BindingsId) -> bool {
         && p.code_at(b.expr) != [Opcode::None as u8, Opcode::Return as u8]
 }
 
+/// Whether the host must read the size of a file: for a `load` action that takes it, or for layout.
 /// An intrinsic bound can need the image ratio even with two definite dimensions.
 #[inline]
 pub fn uses_image_sizes(plan: &Plan) -> bool {
@@ -1232,6 +1233,9 @@ pub fn uses_image_sizes(plan: &Plan) -> bool {
     use exact_schema::StyleId::*;
     let bounds = [MinWidth, MaxWidth, MinHeight, MaxHeight];
     plan.nodes.iter().any(|node| {
+        if crate::sites::takes_load_size(plan, &node) {
+            return true;
+        }
         let last = |key| {
             node_bindings(plan, &node)
                 .filter(|b| b.is_style(key))

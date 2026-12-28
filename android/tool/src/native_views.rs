@@ -1,6 +1,7 @@
 //! Link app-owned Android providers from the resolved plan (LLP 1172.008.003 D2–D3).
 //! Kotlin checks the generated references against isolated provider sources.
 mod account;
+pub(crate) mod activities;
 pub(crate) mod car;
 use crate::Result;
 use exact_module_schema::codegen::{declared_ids, id_type, kotlin_id};
@@ -323,6 +324,7 @@ fn permitted(plan: &exact_plan::Plan, id: &str, root: &Path) -> Result<(ModuleSc
 /// must grant its capabilities and explain the requests.
 fn granted(plan: &exact_plan::Plan, id: &str, root: &Path) -> Result<(ModuleSchema, Vec<String>)> {
     let mut schema = match local::provider_interface(id) {
+        app_icon::ID => local::app_icon_provider(plan, id),
         clipboard::PACKAGE_ID => {
             local::clipboard_provider(plan, id, clipboard::schema(), Target::Android)
         }
@@ -440,6 +442,7 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
     };
     for id in packages.into_values().filter(|id| id.starts_with("local/")) {
         if let local::media::PACKAGE_ID
+        | app_icon::ID
         | clipboard::PACKAGE_ID
         | contacts::PACKAGE_ID
         | device::PACKAGE_ID
@@ -452,6 +455,10 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
         | scanner::ID = local::provider_interface(id)
         {
             granted(plan, id, &root)?;
+            continue;
+        }
+        if local::provider_interface(id) == local::sensors::PACKAGE_ID {
+            local::sensors::linked(plan, id)?;
             continue;
         }
         if id == local::MAPS_PROVIDER {
@@ -508,6 +515,7 @@ pub(crate) fn stage_or_check(
     offline: bool,
 ) -> Result<(usize, u32)> {
     let config = crate::hybrid_verify::app_config(app)?;
+    let icons = app_icon::read(app, &config)?;
     let world = crate::world_table::parse_worlds_value(&config)?;
     let surfaces = crate::world_table::surfaces::admit(&config, plan)?;
     let draws = world.is_some() || !surfaces.is_empty();
@@ -540,7 +548,10 @@ pub(crate) fn stage_or_check(
     let picture = exact_core_plan::native_tables::drives_picture(plan);
     let rtl = out.is_some() && crate::hybrid_verify::rtl_locale(plan);
     let car = car::declared(app, &config)?;
+    let activities = activities::used(plan, &config);
     let needs_activity = offline
+        || !icons.is_empty()
+        || activities
         || orientation.is_some()
         || open_url.is_some()
         || captures.is_some()
@@ -553,7 +564,11 @@ pub(crate) fn stage_or_check(
     if !has_account && !has_views && !has_local && routes.is_empty() && !needs_activity && !tabs {
         return Ok((0, min_sdk));
     }
-    let out = out.ok_or("Android resource linking does not support generated host providers.")?;
+    let out = out.ok_or(if icons.is_empty() {
+        "Android resource linking does not support generated host providers."
+    } else {
+        "Build an app with alternate_icons for Android on macOS or Linux, or remove alternate_icons."
+    })?;
     let root = app.canonicalize().map_err(|e| e.to_string())?;
     let parent = out
         .parent()
@@ -573,6 +588,7 @@ pub(crate) fn stage_or_check(
     };
     let mut custom_tabs = false;
     let mut photo_picker = false;
+    let mut chooses_icon = false;
     let mut scanned = false;
     let mut media_linked = false;
     let pushes = push::used(plan);
@@ -673,7 +689,12 @@ pub(crate) fn stage_or_check(
             };
             let mut channels = channels::stage(&root, dir, settings)?;
             if pushes {
-                push::sources(dir, &channels, !schema.streams.is_empty())?;
+                push::sources(
+                    dir,
+                    &channels,
+                    !schema.streams.is_empty(),
+                    config["quiet_push_when_shown"] == true,
+                )?;
                 channels = format!("{}.pushChannels", notifications::KOTLIN_PACKAGE);
             }
             if push::waits(plan) {
@@ -757,6 +778,21 @@ pub(crate) fn stage_or_check(
                 libraries.declare(clipboard::android_pictures());
             }
             (schema, clipboard::KOTLIN_PACKAGE.into(), Vec::new())
+        } else if local::provider_interface(id) == app_icon::ID {
+            let (schema, _) = granted(plan, id, &root)?;
+            write(dir, "AppIcon.kt", local::app_icon::ANDROID_SOURCE)?;
+            sources += 1;
+            chooses_icon = true;
+            (schema, local::app_icon::KOTLIN_PACKAGE.into(), Vec::new())
+        } else if local::provider_interface(id) == local::sensors::PACKAGE_ID {
+            let schema = local::sensors::linked(plan, id)?;
+            write(
+                dir,
+                "Hinge.kt",
+                include_str!("../../../modules/packages/sensors/android/Hinge.kt"),
+            )?;
+            sources += 1;
+            (schema, "exact.modules.exact_sensors".into(), Vec::new())
         } else if local::provider_interface(id) == contacts::PACKAGE_ID {
             let (schema, _) = granted(plan, id, &root)?;
             write(dir, "Contacts.kt", contacts::ANDROID_SOURCE)?;
@@ -912,6 +948,10 @@ pub(crate) fn stage_or_check(
     if push::waits(plan) {
         push::link_alarms(&mut libraries, dir, min_sdk)?;
     }
+    if sharing::used(plan) {
+        libraries.declare(sharing::provider());
+        write(dir, "SharedPngs.kt", sharing::PROVIDER)?;
+    }
     if tabs {
         webkit::link(&mut libraries, dir, min_sdk)?;
     }
@@ -924,6 +964,10 @@ pub(crate) fn stage_or_check(
     if let Some(car) = &car {
         car::stage(car, dir, &mut libraries)?;
         permissions.extend(car::permission(&car.category));
+    }
+    if activities {
+        activities::stage(&root, dir)?;
+        permissions.extend(activities::PERMISSIONS.map(String::from));
     }
     let playback =
         exact_core_link::android_background_playback(plan, config["audio_session"].as_str())?;
@@ -1053,6 +1097,9 @@ pub(crate) fn stage_or_check(
         manifest = channels::name_icon(&root, &manifest)?;
     }
     crate::activity::stage_languages(plan, &dir.join(channels::RESOURCES), &mut manifest)?;
+    if chooses_icon || !icons.is_empty() {
+        app_icon::stage(dir, &dir.join(channels::RESOURCES), &icons)?;
+    }
     channels::pack(dir)?;
     write(dir, "AndroidManifest.xml", &manifest)?;
     if let Some(release) = push::record(&root, plan)? {
@@ -1083,11 +1130,14 @@ pub(crate) fn stage_or_check(
         write(dir, "release.kt", &class)?;
         write(dir, "ExactModules.json", release)?;
     }
+    // After the preview, so that the release covers only what a library adds.
     if rtl {
-        // After the preview, so that the release covers only what a library adds.
-        let manifest = crate::hybrid_verify::with_rtl(&manifest);
-        write(dir, "AndroidManifest.xml", &manifest)?;
+        manifest = crate::hybrid_verify::with_rtl(&manifest);
     }
+    if !icons.is_empty() {
+        manifest = app_icon::aliases(&manifest, &icons)?;
+    }
+    write(dir, "AndroidManifest.xml", &manifest)?;
     fs::rename(dir, out).map_err(|e| format!("cannot publish Android sources: {e}"))?;
     Ok((sources, min_sdk))
 }
@@ -1204,7 +1254,8 @@ pub(crate) fn check_release_class(
     Ok(())
 }
 
-mod channels;
+pub(crate) mod app_icon;
+pub(crate) mod channels;
 mod gradle;
 mod libraries;
 pub(crate) mod library;
@@ -1215,6 +1266,7 @@ pub(crate) mod protocol;
 pub(crate) mod push;
 pub(crate) mod resources;
 mod scanner;
+pub(crate) mod sharing;
 mod webkit;
 
 #[cfg(test)]

@@ -4,6 +4,9 @@
 //! per-publication `flight_seq` so consecutive theme-only refreshes and engine revisions can
 //! never alias settlement identity.
 
+#[cfg(feature = "canonical")]
+#[path = "flight/canonical.rs"]
+pub(crate) mod canonical;
 use crate::Session;
 use exact_engine_api::{Acknowledgement, Engine, Verdict};
 
@@ -56,10 +59,21 @@ impl FlightState {
     }
 }
 
-/// The title, and the one text an Android app reads from a share: the words, then the link.
-/// The Activity refuses a request that leaves no text, as it does a picture or a file.
+/// No URL starts with NUL. Only the engine writes the picture header, so even text with
+/// embedded NULs cannot name a node. Tie the node IDs to the scene that resolved them.
 #[cfg(exact_android_share)]
-fn share_text(request: exact_core_engine::ShareRequest<u32>) -> Option<[String; 2]> {
+fn share_entry(request: exact_core_engine::ShareRequest<u32>, revision: u64) -> Option<String> {
+    use std::fmt::Write;
+    if request.pictures.len() > 16 {
+        return None;
+    }
+    let mut entry = String::from("\0");
+    if !request.pictures.is_empty() {
+        write!(entry, "{revision}").ok()?;
+        for node in request.pictures {
+            write!(entry, ",{}", node as i32).ok()?;
+        }
+    }
     let mut text = request.text;
     if let Some(url) = request.url {
         if crate::window::url_scheme(&url)?.eq_ignore_ascii_case("file") {
@@ -70,7 +84,9 @@ fn share_text(request: exact_core_engine::ShareRequest<u32>) -> Option<[String; 
         }
         text.push_str(&url);
     }
-    request.pictures.is_empty().then_some([request.title, text])
+    let title = request.title.replace('\0', "");
+    write!(entry, "\0{title}\0{text}").ok()?;
+    Some(entry)
 }
 
 impl Session {
@@ -104,12 +120,11 @@ impl Session {
                     let url = if marked { String::new() } else { url };
                     self.engine.android_launches().push(url);
                 }
-                // NUL starts no URL, so it marks a share and ends the title.
                 #[cfg(exact_android_share)]
                 Share(request) => {
-                    let [title, text] = request.and_then(|r| share_text(*r)).unwrap_or_default();
-                    let title = title.replace('\0', "");
-                    let share = format!("\0{title}\0{text}");
+                    let share = request
+                        .and_then(|r| share_entry(*r, self.snapshot.header.revision))
+                        .unwrap_or_else(|| "\0\0\0".into());
                     self.engine.android_launches().push(share);
                 }
                 #[cfg(all(exact_native, exact_android_frames))]
@@ -121,7 +136,7 @@ impl Session {
                 #[cfg(exact_canvas_capture)]
                 CaptureCanvas(..) => self.host_commands.push(command),
                 #[cfg(exact_list_reveals)]
-                Reveal(..) | RevealInsets(..) => self.host_commands.push(command),
+                Reveal(..) | RevealInsets(..) | ScrollBy(..) => self.host_commands.push(command),
                 #[cfg(all(exact_list_reveals, any(not(exact_core_product), exact_reveal_results)))]
                 RevealTicket(..) => self.host_commands.push(command),
                 #[cfg(exact_field_commands)]
@@ -191,7 +206,7 @@ impl Session {
         self.prev_gesture_styles.clear();
         #[cfg(all(feature = "tier2-text", exact_tier2_text))]
         {
-            self.tier2_delta = crate::tier2_text::Tier2DeltaState::default();
+            self.tier2_delta.reset();
         }
         #[cfg(all(exact_native, exact_video))]
         self.live_videos.clear();
@@ -285,6 +300,7 @@ impl Session {
                 exact_native,
                 exact_dialogs,
                 any(
+                    exact_list_reveals,
                     exact_field_commands,
                     exact_android_frames,
                     exact_media_seek,
@@ -330,6 +346,7 @@ impl Session {
             exact_native,
             exact_dialogs,
             any(
+                exact_list_reveals,
                 exact_field_commands,
                 exact_android_frames,
                 exact_media_seek,
@@ -351,11 +368,6 @@ impl Session {
                 .then_some(|node| self.test_ids.get(&node).map(String::as_str));
             match self.engine.take_revision_with_test_ids(previous) {
                 Ok(Some((rev, renamed))) => {
-                    // The rows that show are known once the scene is laid out.
-                    #[cfg(exact_android_diagnostics)]
-                    while let Some(warning) = self.engine.next_limit() {
-                        crate::log_warning(Some(warning));
-                    }
                     let h = rev.header;
                     let ack = Acknowledgement::new(h.session, h.revision, h.generation);
                     #[cfg(not(exact_dynamic_colours))]
@@ -390,9 +402,21 @@ impl Session {
                         self.need_whole_delta = true;
                         continue;
                     }
+                    #[cfg(feature = "canonical")]
+                    if let Some(canonical) = &mut self.tier2_delta.canonical {
+                        canonical.apply(&rev, &self.engine);
+                    }
                     #[cfg(all(exact_native, any(exact_exit_motion, not(target_os = "android"))))]
                     {
                         self.leaving = leaving;
+                    }
+                    #[cfg(all(
+                        exact_native,
+                        any(exact_page_keyframes, not(target_os = "android"))
+                    ))]
+                    {
+                        self.snapshot_page_motion =
+                            crate::page_motion::read(&self.snapshot, &self.engine);
                     }
                     #[cfg(any(exact_back_fence, not(target_os = "android")))]
                     if !self.snapshot.entries().is_empty() {
@@ -437,6 +461,12 @@ impl Session {
                     return None;
                 }
             }
+        }
+        // The rows that show are known once the scene is laid out, and the page that
+        // `scrollBy(x, y)` moves once the commands are drained.
+        #[cfg(exact_android_diagnostics)]
+        while let Some(warning) = self.engine.next_limit() {
+            crate::log_warning(Some(warning));
         }
         #[cfg(any(exact_app_scheme, not(exact_core_product)))]
         self.follow_app_scheme();
@@ -499,6 +529,7 @@ impl Session {
             exact_native,
             exact_dialogs,
             any(
+                exact_list_reveals,
                 exact_field_commands,
                 exact_android_frames,
                 exact_media_seek,
@@ -520,6 +551,7 @@ impl Session {
             exact_native,
             exact_dialogs,
             any(
+                exact_list_reveals,
                 exact_field_commands,
                 exact_android_frames,
                 exact_media_seek,

@@ -796,6 +796,8 @@ component App:
             assert!(expected.insert("prop.atomFaces".into()));
             assert!(expected.insert("table.sounds".into()));
         }
+        assert_eq!(lookup("style.text_decoration_color").is_some(), !apple);
+        assert!(!apple || expected.remove("style.text_decoration_color"));
         assert_eq!(lookup("style.max_text_size").is_some(), apple);
         assert!(apple || expected.remove("style.max_text_size"));
         for key in [
@@ -815,7 +817,9 @@ component App:
         }
         for key in ["stdlib.rangeFrame", "stdlib.scrollMetrics"] {
             expected.remove(key);
-            let reads = apple || host == AdmissionHost::Gtk && key == "stdlib.rangeFrame";
+            let reads = apple
+                || host == AdmissionHost::Gtk
+                || host == AdmissionHost::AndroidCanvas && key == "stdlib.scrollMetrics";
             assert_eq!(lookup(key).is_some(), reads, "{key}");
             if reads {
                 expected.insert(key.into());

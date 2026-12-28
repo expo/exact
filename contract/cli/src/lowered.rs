@@ -331,6 +331,8 @@ pub(crate) fn compile_loaded(
     warned: Option<&mut Vec<CompileError>>,
 ) -> Result<(Plan, Option<SourceMap>), Vec<CompileError>> {
     let mut cx = CompileCx::empty();
+    let host = sources.watch_entry.then_some("watchos");
+    cx.page_target = host.map(str::to_owned);
     let mut refused = sources::Refused::default();
     let target = (
         capture,
@@ -338,7 +340,7 @@ pub(crate) fn compile_loaded(
         profile,
         false,
         ComponentTier::Frames,
-        None,
+        host,
     );
     let compiled = compile_loaded_lowered(
         &mut cx,
@@ -457,8 +459,8 @@ fn compile_loaded_once(
     if manifest.json["quiet_push_when_shown"] == true {
         let problem = if file.routes.is_none() {
             Some("Declare routes or remove quiet_push_when_shown from app.json.")
-        } else if host.is_some_and(|h| h != "ios") {
-            Some("Only iOS supports quiet_push_when_shown. Remove it from this target's app.json.")
+        } else if host.is_some_and(|h| !matches!(h, "ios" | "android")) {
+            Some("Only iOS and Android support quiet_push_when_shown. Remove it from this target's app.json.")
         } else {
             None
         };
@@ -476,11 +478,6 @@ fn compile_loaded_once(
     if sources.allow_web_options {
         manifest::admit_external_paths(&mut file, &manifest.json)
             .map_err(|message| invalid_manifest(message, &app_root.join("app.json")))?;
-    } else if host.is_some() && manifest.json["web_routes"].get("transition").is_some() {
-        return Err(invalid_manifest(
-            "web_routes.transition requires the web publisher. Remove it from this target's app.json.".into(),
-            &app_root.join("app.json"),
-        ));
     }
     if manifest.json.get("ndjson_posts").is_some() {
         return Err(vec![CompileError {
@@ -501,11 +498,11 @@ fn compile_loaded_once(
         host,
         Some("ios" | "macos" | "android" | "linux" | "windows")
     );
-    let draws = matches!(host, Some("ios" | "macos"));
-    let other = native && !draws || sources.allow_web_options;
-    if manifest.json["renderer"] == "canonical" && other {
+    if manifest.json["renderer"] == "canonical"
+        && !matches!(host, None | Some("android" | "ios" | "macos"))
+    {
         return Err(invalid_manifest(
-            "Only the Mac and iOS hosts draw with the canonical renderer yet. Remove `renderer` from app.json."
+            "Only the Mac, iOS and Android hosts draw with the canonical renderer yet. Remove `renderer` from app.json."
                 .into(),
             &app_root.join("app.json"),
         ));
@@ -641,6 +638,7 @@ fn compile_loaded_once(
     picker::check_manifest(&file, manifest)
         .and(orientationlock::check_manifest(&file, manifest))
         .and(reminders::check_manifest(&file, manifest))
+        .and(app_icons::check_manifest(&file, manifest))
         .map_err(|all| {
             all.into_iter()
                 .map(|e| sources.resolve(e))
@@ -776,14 +774,14 @@ fn compile_loaded_once(
                 return Err(vec![sources.resolve(err.into())]);
             }
         }
-        if let Some(target) = host.filter(|target| *target != "ios") {
+        if let Some(target) = host.filter(|target| !matches!(*target, "ios" | "android")) {
             if plan
                 .resources
                 .iter()
                 .any(|row| plan.str(row.source) == exact_plan::PLACED_WIDGETS)
             {
                 return Err(vec![crate::placed::refusal(
-                    format!("`placedWidgets` is unavailable on {target}. Remove the resource or build for iOS."),
+                    format!("`placedWidgets` is unavailable on {target}. Remove the resource or build for iOS or Android."),
                     Default::default(),
                 )]);
             }

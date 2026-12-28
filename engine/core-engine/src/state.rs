@@ -382,6 +382,9 @@ pub(super) struct TurnLog {
     /// The lines of `next_limit` that a device host has logged.
     #[cfg(any(test, exact_names_issuers, exact_android_diagnostics))]
     pub(super) limits: alloc::collections::BTreeSet<String>,
+    /// Whether a `scrollBy(x, y)` that `next_limit` has not reported found no scroller.
+    #[cfg(any(test, exact_names_issuers, exact_android_diagnostics))]
+    pub(super) no_page: bool,
     /// The solver's refusal of the last resize, if one refused it.
     pub(super) resize_refused: Option<LayoutRefusalKey>,
     /// Why the last measurement was refused, in a development build.

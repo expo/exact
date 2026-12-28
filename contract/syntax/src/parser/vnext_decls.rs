@@ -573,7 +573,7 @@ impl Parser<'_> {
     ) -> R<()> {
         self.next(); // `&`
         let colon = self.expect_punct(":")?;
-        let (state_name, sspan) = self.ident()?;
+        let (state_name, sspan) = self.state_name()?;
         let state = format!(":{state_name}");
         if !crate::state::STATES.contains(&state_name.as_str()) {
             return Err(SyntaxError {

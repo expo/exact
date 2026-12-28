@@ -17,6 +17,7 @@ import android.view.ViewGroup
 import android.widget.Chronometer
 import android.widget.FrameLayout
 import android.widget.ImageView
+import android.widget.TextView
 import exact.android.images.ImageStore
 import kotlin.math.abs
 import org.junit.Assert.assertEquals
@@ -55,14 +56,14 @@ class WidgetPaintTest {
             addActivityIfNotPresent(name)
             addIntentFilterForActivity(name, IntentFilter(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) })
         }
-        widgetFile(activity, "a").run { parentFile!!.mkdirs(); writeText("0 []\n") }
+        widgetFile(activity, "a.values").run { parentFile!!.mkdirs(); writeText("0 []\n") }
         val manager = AppWidgetManager.getInstance(activity)
         val id = shadowOf(manager).createWidget(TestWidget::class.java, activity.resources.getIdentifier("exact_widget_name", "layout", activity.packageName))
         val size = SizeF((width + 2 * INSET).toFloat(), (height + 2 * INSET).toFloat())
         manager.updateAppWidgetOptions(id, Bundle().apply {
             putParcelableArrayList(AppWidgetManager.OPTION_APPWIDGET_SIZES, arrayListOf(size))
         })
-        WidgetViews(activity, "a", "61", name) { _, _, _, _, _ -> fields.toTypedArray() }.show(manager, intArrayOf(id))
+        WidgetViews(activity, "a", "61", name) { _, _, _, _, _, _ -> fields.toTypedArray() }.show(manager, intArrayOf(id))
         val view = shadowOf(manager).getViewFor(id)
         return place(view, size.width.toInt(), size.height.toInt())
     }
@@ -153,6 +154,19 @@ class WidgetPaintTest {
         type.isInstance(this) -> listOf(type.cast(this)!!)
         this is ViewGroup -> (0 until childCount).flatMap { getChildAt(it).all(type) }
         else -> emptyList()
+    }
+
+    @Test fun aWidgetMeasuresAndShowsSeparateLettersWithTabularFigures() {
+        val label = item(
+            0, 0, 100, 24, 13 to "text", 14 to "office", 15 to 0, 16 to 16, 17 to 400,
+            18 to 0, 19 to 2, 20 to "${Color.BLACK} ${Color.WHITE}", 21 to 0, 22 to 0, 23 to 0.25f, 24 to 1,
+        )
+        val measured = WidgetText(activity.resources.displayMetrics).paint(16f, 400, 0, 2, 0.25f)
+        val shown = widget(100, 40, label).all(TextView::class.java).single { it.text.toString() == "office" }
+        for (paint in listOf(measured, shown.paint)) {
+            assertEquals(6, paint.officeAdvances())
+            assertTrue(paint.fontFeatureSettings.orEmpty().contains("tnum"))
+        }
     }
 
     /** A flattened widget would show the time of its last update for ever. */

@@ -2,6 +2,9 @@
 use super::*;
 pub(super) use crate::snap::{stops, Stops};
 #[cfg(all(test, feature = "context-menus"))]
+#[path = "scroll/action_tests.rs"]
+mod action_tests;
+#[cfg(all(test, feature = "context-menus"))]
 #[path = "scroll/fixed_tests.rs"]
 mod fixed_tests;
 pub(super) mod surface;
@@ -209,6 +212,7 @@ pub(super) struct Scroll {
     document: Overlay,
     snap: Rc<RefCell<[Stops; 2]>>,
     quiet: Rc<Cell<Option<(f64, f64)>>>,
+    across: Rc<Cell<bool>>,
 }
 
 fn report(axis: &Adjustment, target: Target, tx: &Sender<Action>) {
@@ -262,6 +266,7 @@ impl Scroll {
         window.vadjustment().connect_value_changed(place.clone());
         window.vadjustment().connect_page_size_notify(place);
         let quiet = Rc::new(Cell::new(None));
+        let across = Rc::new(Cell::new(false));
         let snap = Rc::new(RefCell::new([Stops::default(), Stops::default()]));
         for (i, axis) in [window.hadjustment(), window.vadjustment()]
             .into_iter()
@@ -271,6 +276,7 @@ impl Scroll {
             let timer = Rc::new(RefCell::new(None::<glib::SourceId>));
             let tx = tx.clone();
             let quiet = quiet.clone();
+            let across = across.clone();
             let port = window.downgrade();
             let wheels = wheels.clone();
             let live = rows.clone();
@@ -327,7 +333,9 @@ impl Scroll {
                     );
                     timer.replace(Some(settle));
                 }
+                // The engine holds one offset, along the axis that it names.
                 if live.local.get()
+                    || across.get() != (i == 0)
                     || quiet
                         .get()
                         .is_some_and(|(lo, hi)| lo <= offset && offset < hi)
@@ -346,6 +354,7 @@ impl Scroll {
             document,
             rows,
             quiet,
+            across,
             snap,
         }
     }
@@ -387,6 +396,7 @@ impl Scroll {
         self.rows.joins_press.set(port.joins_press);
         self.rows.bounds.set(port.rows);
         self.rows.place(&axis, &self.document);
+        self.across.set(port.across);
         let y = axis.value();
         self.quiet
             .set(port.quiet.filter(|&(lo, hi)| lo <= y && y < hi));
@@ -856,6 +866,16 @@ fn stop_kinetic(port: &Viewport) {
         // Cancel overshoot. Its next tick would restore the old end of the document.
         window.set_kinetic_scrolling(false);
         window.set_kinetic_scrolling(true);
+    }
+}
+
+/// Move a port by signed distances. The adjustments stop at both ends.
+pub(super) fn scroll_by(port: &ScrolledWindow, delta: [f32; 2]) {
+    if let Some(view) = port.child().and_downcast::<Viewport>() {
+        stop_kinetic(&view);
+    }
+    for (axis, by) in [port.hadjustment(), port.vadjustment()].iter().zip(delta) {
+        axis.set_value(axis.value() + f64::from(by));
     }
 }
 

@@ -31,7 +31,7 @@ nothing.
 | `orientationlock` attribute | [In full screen](#lock-the-orientation-of-a-web-page) | Yes | Yes | No | No | No |
 | `video` element | Yes | Yes | Yes | Yes | No | No |
 | `audio` element | Yes | Standalone only | Yes | No | No | No |
-| Live activities | No | [Built from source](#show-a-live-activity) | Accepted | Accepted | Yes | Accepted, but `exactActivities` is refused |
+| Live activities | No | [Built from source](#show-a-live-activity) | Accepted | [As a notification](#show-a-live-activity-on-android) | Yes | Accepted, but `exactActivities` is refused |
 | Account sign-in | Yes | Yes | Yes | Yes (unverified) | Yes | No |
 
 ## Read the time, the screen and the page
@@ -224,7 +224,7 @@ component App:
 | `hasFocus` | `bool` | Web, iOS, Android, macOS, Linux, Windows | `true` |
 | `canShare` | `bool` | Web | `true` on iOS, on macOS and in an Android app that calls `share`. `false` elsewhere |
 | `canShareFiles` | `bool` | Web | `false` |
-| `canSharePictures` | `bool` | None | `true` on iOS and macOS, `false` elsewhere |
+| `canSharePictures` | `bool` | None | `true` on iOS, on macOS and in an Android app that links picture sharing. `false` elsewhere |
 | [`pictureInPictureEnabled`](../web/INTERACTIONS.md#float-a-video) | `bool` | Web | `true` in an iOS, macOS or Android app that can float a video, `false` elsewhere |
 | `onLine` | `bool` | Web | `true` |
 | `navigationType` | `string` | Web | `""` |
@@ -552,10 +552,10 @@ collection, uses a `canvas` element or has a nonempty `worlds` object in
 opens the app's settings.
 
 `share(title=, text=, html=, url=, files=)` opens the system share sheet. Use
-`text=` for a message or `url=` for a link. On iOS and macOS, you can
-also share a picture of a visible element. Give it `id="card"` and pass
-`files=["#card"]`. The web and Android cannot share a picture. To share a
-text there from the same action, test the page's `canSharePictures` field:
+`text=` for a message or `url=` for a link. On iOS, macOS and Android,
+you can also share a picture of a visible element. Give it `id="card"` and
+pass `files=["#card"]`. To share text on the web from the same action,
+test the page's `canSharePictures` field.
 
 ```contract
 type Page = { canSharePictures: bool }
@@ -572,7 +572,12 @@ component App:
       button "Share" press=send
 ```
 
-The web and Android accept a picture only in a branch that cannot run there:
+Android links picture sharing when a `share` call with `files=` can run
+on Android, including inside `if page.canSharePictures`. An app that shares
+only text or links has `canShare` set to true and `canSharePictures` set
+to false.
+
+The web accepts a picture only in a branch that cannot run there, such as
 `if page.canSharePictures`, or a comparison of `page.platform` with a literal
 name.
 
@@ -590,10 +595,20 @@ On Android, the message and the link go to the other app as one text,
 with a space between them. Write a whole URL, such as
 `https://example.com`. Android refuses a `file` URL.
 
+Android draws each element and its children as one PNG. The receiving app
+has read access to those pictures for up to an hour. The PNG uses
+software drawing, so it omits hardware backdrop blur. An image still
+loading in the drawn area cancels the share, even if another child later
+paints over it. A share can hold up to 16 pictures and
+8,388,608 pixels in all. The sheet stays closed if an element is missing or
+out of view, or if a text field, video, frame or native view that the canvas
+cannot draw is visible in the picture. The app sends none of the
+accompanying text either.
+
 On iOS, macOS and Android, `exactPage().canShareFiles` is false even with an
 `fs.read` grant. The host check rejects a literal `app:/` path in `files=`
 outside `if page.canShareFiles`. If a computed value produces a path at run
-time, iOS and macOS refuse the whole request, including any text or pictures.
+time, all three refuse the whole request, including any text or pictures.
 
 A browser can lack a share sheet. Show the button where the `canShare` field
 of `exactPage()` is true, and a `copyText` button elsewhere. When a host
@@ -1298,7 +1313,8 @@ component that draws it and the shape of its state. Start, update and end
 an activity with `startActivity`, `updateActivity` and `endActivity`, and
 read the running activities with `exactActivities()`. An iPhone with iOS 17
 or later shows the activity on the Lock Screen and in the Dynamic Island.
-Linux shows each local (non-push) activity in a desktop window. The [Caltrain
+Linux shows each local (non-push) activity in a desktop window, and
+[Android](#show-a-live-activity-on-android) as a notification. The [Caltrain
 example](../apps/caltrain/app.contract) uses all four.
 
 ```json
@@ -1403,6 +1419,75 @@ component FastActivity:
 Build the iPhone app from source with `exact build ios --sdk simulator`, or
 with `--sdk device --unsigned` and sign it yourself. `exact dev` shows no
 activity. An iOS app that declares an origin collection cannot start one yet.
+
+### Show a live activity on Android
+
+Android shows each local activity as an ongoing notification. Android 16 can
+also show it as a
+[Live Update](https://developer.android.com/develop/ui/views/notifications/live-update),
+with a short text in the status bar. The component draws nothing there.
+Instead, `android` names the field of the state that fills each part:
+
+```json
+"host": {
+  "android": {
+    "notificationChannels": [{ "id": "deliveries", "name": "Deliveries" }]
+  }
+},
+"live_activities": [
+  {
+    "kind": "delivery",
+    "component": "Delivery",
+    "state": "DeliveryState",
+    "preview": { "place": "Kitchen", "status": "On its way", "done": 0.2, "short": "8 min", "eta": 1766490000000 },
+    "android": {
+      "channel": "deliveries",
+      "title": "place",
+      "text": "status",
+      "progress": "done",
+      "chip": "short",
+      "when": "eta"
+    }
+  }
+]
+```
+
+| Key | Field of the state | Where it shows |
+|---|---|---|
+| `title` | A string | The first line. Without it, the `title` of the entry, or the app's name |
+| `text` | A string | The second line |
+| `progress` | A number from 0 to 1 | A progress bar |
+| `chip` | A string | The status bar, on Android 16 and later |
+| `when` | A time in Unix milliseconds | The time beside the app's name |
+
+- `exact check android` refuses a name that is no field of the state, or a field
+  of another type. A field can be optional; its part is left out while it is
+  `none`.
+- `channel` is the `id` of one of the
+  [notification channels](../contract/reference/APP-JSON.md) of the app, with an
+  `importance` above `min`. Without it, the activity uses a quiet channel of its
+  own. An update with an alert plays the sound of the channel.
+- A locked phone shows only the app's name and the `title` of the entry. Write
+  `"visibility": "public"` to show all the parts.
+- A tap opens the first `link` in the `lockScreen` view of the component. Write
+  its `href` there as a path, such as `/orders`, or as `path("order", id)` with
+  string fields of the state. The link cannot be inside an `if`, a `match` or a
+  `for`. Without a link, a tap opens the app where it was.
+- The first `startActivity` asks for the permission to post notifications on
+  Android 13 and later. `failure(sent)` has the code `denied` when notifications
+  are off for the app or the channel, `size` when the state exceeds 4 KB,
+  `encoding` when it cannot be written as JSON or has another type, and
+  `unknown` for an unrecognized kind or id.
+- When the person swipes the notification away, the activity ends:
+  `exactActivities()` no longer lists it, and a later `updateActivity` fails
+  with `unknown`.
+- `endActivity` with `"default"` shows the final state for four hours, and with a
+  Unix time in milliseconds until then. The person can swipe it away before.
+  `"immediate"` removes the notification at once.
+- When the person signs out, end the activities of the account with
+  `"immediate"`. A notification stays after the app closes.
+- An Android app that shows live activities cannot have a collection or take
+  signed updates (`delivery.json`) yet.
 
 ### Start an activity by push on iOS
 

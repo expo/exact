@@ -78,6 +78,8 @@ struct Interface {
     push_line: Option<u32>,
 }
 
+#[path = "../../packages/app-icon/src/schema.rs"]
+pub mod app_icon;
 #[path = "../../packages/dictionary/src/schema.rs"]
 pub mod dictionary;
 #[path = "../../packages/maps/src/schema.rs"]
@@ -86,6 +88,8 @@ pub mod maps;
 pub mod pencil;
 #[path = "../../packages/barcode-scanner/src/schema.rs"]
 pub mod scanner;
+#[path = "../../packages/sensors/src/schema.rs"]
+pub mod sensors;
 #[path = "../../packages/shader/src/schema.rs"]
 pub mod shader;
 #[path = "../../packages/translation/src/schema.rs"]
@@ -791,7 +795,6 @@ pub const CLIPBOARD_OPTIONS: [&str; 3] = [
 pub fn records_presence(package: &str, option: &str) -> bool {
     match package {
         clipboard::PACKAGE_ID => CLIPBOARD_OPTIONS.contains(&option),
-        media::PACKAGE_ID => media::VIDEO_OPTIONS.contains(&option),
         passkeys::PACKAGE_ID => option == passkeys::IMMEDIATE,
         NOTIFICATIONS => option == REMINDER_PATH || REMINDER_TIMES.contains(&option),
         _ => false,
@@ -854,11 +857,13 @@ pub fn provider_interface(id: &str) -> &str {
             | NOTIFICATIONS
             | MAPS
             | webview::PACKAGE_ID
+            | app_icon::PACKAGE_ID
             | background::PACKAGE_ID
             | browser::PACKAGE_ID
             | clipboard::PACKAGE_ID
             | contacts::PACKAGE_ID
             | device::PACKAGE_ID
+            | sensors::PACKAGE_ID
             | local_auth::PACKAGE_ID
             | local_network::PACKAGE_ID
             | location::PACKAGE_ID
@@ -888,6 +893,7 @@ pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (
             | browser::PACKAGE_ID
             | contacts::PACKAGE_ID
             | device::PACKAGE_ID
+            | sensors::PACKAGE_ID
             | local_auth::PACKAGE_ID
             | local_network::PACKAGE_ID
             | location::PACKAGE_ID
@@ -968,6 +974,7 @@ pub fn reads_level(package: &str, declared: &str) -> bool {
 pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> bool {
     match (package, slice, declared) {
         (background::PACKAGE_ID, background::SYNC, _) => target == "ios",
+        (sensors::PACKAGE_ID, "core", sensors::HINGE) => matches!(target, "ios" | "android"),
         (media::PACKAGE_ID, media::VIDEO, media::MUTE_VIDEO) => target == "ios",
         (media::PACKAGE_ID, media::CAMERA, media::PHOTO)
         | (media::PACKAGE_ID, media::VIDEO, media::START_VIDEO | media::STOP_VIDEO)
@@ -978,6 +985,7 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         | (browser::PACKAGE_ID, browser::CORE, browser::OPEN)
         | (device::PACKAGE_ID, device::CORE, _)
         | (local_auth::PACKAGE_ID, local_auth::CORE, _)
+        | (photos::PACKAGE_ID, photos::PICKER, photos::PICK_MEDIA)
         | (passkeys::PACKAGE_ID, _, _) => {
             matches!(target, "ios" | "macos" | "android")
         }
@@ -985,7 +993,6 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
             matches!(target, "ios" | "macos" | "android" | "linux")
         }
         (contacts::PACKAGE_ID, contacts::CORE, contacts::SELECT)
-        | (photos::PACKAGE_ID, photos::PICKER, photos::PICK_MEDIA)
         | (location::PACKAGE_ID, location::CORE, location::POSITION | location::PERMISSION) => {
             matches!(target, "ios" | "android")
         }
@@ -1006,6 +1013,7 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         }
         (clipboard::PACKAGE_ID, clipboard::DETECT, _) => matches!(target, "ios" | "macos"),
         (webview::PACKAGE_ID, webview::BROWSER, _) => target == "macos",
+        (app_icon::PACKAGE_ID, _, _) => target == "android",
         (scanner::PACKAGE_ID, _, _) => matches!(target, "ios" | "android" | "web"),
         (dictionary::PACKAGE_ID | translation::PACKAGE_ID, _, _) => {
             matches!(target, "ios" | "macos")
@@ -1212,6 +1220,16 @@ pub fn device_provider(
             (device::EXITS, &[device::EXIT_REASONS]),
         ],
         include_bytes!("../../registry/declarations/device.json"),
+    )
+}
+
+pub fn app_icon_provider(plan: &exact_plan::Plan, id: &str) -> Result<ModuleSchema, String> {
+    linked_slice(
+        plan,
+        id,
+        app_icon::schema(),
+        &[(app_icon::CORE, app_icon::CALLS)],
+        include_bytes!("../../registry/declarations/app-icon.json"),
     )
 }
 

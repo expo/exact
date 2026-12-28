@@ -175,6 +175,8 @@ internal class ExactWorldHost {
 }
 
 internal const val APP_SURFACES = false
+internal const val SURFACE_KEYBOARD = false
+internal fun SurfaceCanvas.blurSurface(id: Int) {}
 internal typealias CanvasOwner = MotionOwner
 internal fun SceneState.isSurface(node: SceneNode) = false
 typealias SurfaceCanvas = KeyCanvas

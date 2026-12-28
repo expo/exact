@@ -22,7 +22,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 // Load libraries, decode the plan and run layout and network work off the UI thread (LLP 1207 Q2).
-open class ExactActivity : CaptureActivity() {
+open class ExactActivity : ShareActivity() {
     // One FIFO for every owner result. A pending traversal can still draw a ready scene.
     private val presentations = presentationHandler(Looper.getMainLooper())
 
@@ -102,13 +102,16 @@ open class ExactActivity : CaptureActivity() {
     private var reportedFullyDrawn: Boolean = false
     private lateinit var windowInsets: ExactWindowInsets
     internal var darkMode = false
-    @Volatile private var activityResumed = false
+    @Volatile internal var activityResumed = false
+        private set
     private var touching = false
     private val clipboard = if (ExactClipboardWriter.selected) {
         ExactClipboardWriter(this, owner, { sessionHandle }, { appHandle })
     } else null
     private val wallClock: WallClockSlot? =
         if (EXACT_WALL_CLOCK) wallClockHost(this, owner, { sessionHandle }, { nowMs() }) { drainOwner() } else null
+    private val liveUpdates: LiveUpdateSlot? =
+        if (LIVE_UPDATES) liveUpdateHost(this, owner, { sessionHandle }, { nowMs() }) { drainOwner() } else null
 
     private var streams: StreamSlot? = null
 
@@ -145,6 +148,7 @@ open class ExactActivity : CaptureActivity() {
         }
         if (EXACT_LOCAL_CALLS) localCalls?.restoreRequests(savedInstanceState)
         if (EXACT_WALL_CLOCK) wallClock?.register()
+        if (LIVE_UPDATES) liveUpdates?.listen()
         if (ORIENTATION_LOCK) bindOrientation { owner.scheduleDrain { drainOwner() } }
         if (EXACT_REDUCED_MOTION) bindMotion(owner, { sessionHandle }, ::nowMs) { drainOwner() }
         bootStartMs = SystemClock.elapsedRealtime()
@@ -254,6 +258,7 @@ open class ExactActivity : CaptureActivity() {
                     return@postBoot false
                 }
                 if (LIST_PLACEMENT) PlacementNative.scale(h, windowInsets.density)
+                if (CANONICAL) scene.canonical.join(h)
                 if (VIDEO_PICTURE) offerPicture(h)
                 if (FRAME_COUNTS) countFrames(h)
                 // `run` keeps the captures in the order of their first use, which R8 packs best.
@@ -272,6 +277,7 @@ open class ExactActivity : CaptureActivity() {
                 foldBridge?.latestGeometry?.takeIf { it.dualScreen }?.send(h)
                 sessionHandle = h
                 if (APP_HTTP) installAppHttp(h, applicationContext, waker)
+                if (LIVE_UPDATES) liveUpdates?.open(h)
                 run { reserved.join() }
                 drainOwner()
                 preloadCache.finishLaunch()
@@ -622,6 +628,7 @@ open class ExactActivity : CaptureActivity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         if (EXACT_LOCAL_CALLS && localCalls?.permissionResult(requestCode, permissions, grantResults) == true) return
+        if (LIVE_UPDATES && liveUpdates?.permissionResult(requestCode) == true) return
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
     }
 
@@ -668,6 +675,8 @@ open class ExactActivity : CaptureActivity() {
         worldHost.onResume()
         deadlineWake.onResume()
         if (EXACT_WALL_CLOCK) wallClock?.onResume()
+        if (LIVE_UPDATES) liveUpdates?.refresh()
+        if (WIDGET_VALUES) owner.execute { if (readPlacedWidgets(this, sessionHandle, nowMs())) drainOwner() }
         if (DATE_PICKERS) namePickers()
         // The system can change the mode of a paused activity without onConfigurationChanged.
         requestTheme(isNightMode(resources.configuration), themeState.sampleFrom(this))
@@ -1091,6 +1100,7 @@ open class ExactActivity : CaptureActivity() {
             dispatchWindowIntents(this, intents, appHandle, isPrimaryWindow)
         }
         if (ExactClipboardWriter.selected) clipboard?.drain()
+        if (LIVE_UPDATES) liveUpdates?.drain(h)
         if (ACTION_COMMANDS) drainActions(h, appHandle) {
             activityResumed && !activityDestroyed && sessionHandle == h
         }
@@ -1205,7 +1215,9 @@ open class ExactActivity : CaptureActivity() {
                                         run.revealOn(canvasView, sheetCanvas) { it.revealRows(run, last, inFront) }
                                     }, { id, anchor, edge -> fields?.selectRange(id, anchor, edge) }) { id, blur ->
                                         fields?.applyFieldCommand(id, blur)
-                                        if (KEY_SURFACES) (if (sheet) sheetCanvas else canvasView)?.commandKeys(id, blur)
+                                        if (KEY_SURFACES || SURFACE_KEYBOARD) {
+                                            (if (sheet) sheetCanvas else canvasView)?.commandKeys(id, blur)
+                                        }
                                     }
                                 } else {
                                     commands.revealOn(canvasView, sheetCanvas) { it.revealRows(commands, true, inFront) }
@@ -1400,6 +1412,7 @@ open class ExactActivity : CaptureActivity() {
         }
         deadlineWake.onDestroy()
         if (EXACT_WALL_CLOCK) wallClock?.onDestroy()
+        if (LIVE_UPDATES) liveUpdates?.retire()
         if (::dialogHost.isInitialized) dialogHost.onDestroy()
         // A view can still use a shared service as it goes. closeCalls closes the services.
         if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewHost?.onDestroyNativeViewHost()
@@ -1437,6 +1450,7 @@ open class ExactActivity : CaptureActivity() {
             val h = sessionHandle
             sessionHandle = 0L
             if (h != 0L) Native.destroy(h)
+            if (CANONICAL) scene.canonical.close()
             if (OWNS_APP && application !is ExactAppHost) {
                 val app = appHandle
                 appHandle = 0L

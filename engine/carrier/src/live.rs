@@ -203,8 +203,8 @@ pub fn unanswered(app: &Path) -> bool {
     !app.join("rust").is_dir() && !app.join("app.ts").is_file() && !app.join("app.ibc").is_file()
 }
 
-/// Resolve the worker of a standalone app. Sends to other providers stay with them.
-pub fn standalone(
+/// Check the resource provider independently of whether the host also links its drawer.
+pub fn resource_queries(
     app: &Path,
     package: &str,
     plan: &exact_plan::Plan,
@@ -241,12 +241,7 @@ pub fn standalone(
     if app.join("delivery.json").exists() {
         return Err(refusal("needs a build without delivery.json"));
     }
-    let selected = selection(app, package)
-        .map_err(|why| refusal(&format!("needs a live data crate. {why}")))?;
-    if selected.drawing {
-        return Err(refusal("cannot also export a Canvas drawer"));
-    }
-    Ok(selected)
+    selection(app, package).map_err(|why| refusal(&format!("needs a live data crate. {why}")))
 }
 
 pub fn selection(root: &Path, name: &str) -> Result<Selection, String> {

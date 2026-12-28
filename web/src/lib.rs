@@ -98,6 +98,7 @@ mod output_measure;
 mod page_data;
 pub use output_measure::{report_largest_page, Measure};
 mod offline;
+mod page_motion;
 mod page_scroll;
 mod paint_edit;
 mod paint_ranges;
@@ -521,7 +522,7 @@ fn prepare_inner(
                 .map_err(input_error("Choose a cookie-safe app base path"))?,
         });
     }
-    routes::slide::admit(&plan, standalone)?;
+    page_motion::admit(&mut plan, standalone)?;
     let mut collected = assets::collect(
         &plan,
         app,
@@ -1002,7 +1003,7 @@ fn prepare_inner(
         route_documents::project(&shared, &plan, census, &routes, alone, &mut out)?;
     }
     OpenStage::Assemble.report(options, census)?;
-    route_documents::project_large(
+    route_documents::project_early(
         &shared,
         &plan,
         census,
@@ -1335,6 +1336,8 @@ fn prepare_inner(
 
 #[cfg(test)]
 pub(crate) mod census_tests;
+#[cfg(test)]
+mod derive_chain_tests;
 #[cfg(test)]
 pub(crate) mod expr_tests;
 #[cfg(test)]

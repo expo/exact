@@ -4,6 +4,7 @@ import java.io.File
 import java.io.InputStream
 
 class ComponentName(val context: Context, val name: String) {
+    val className get() = name
     constructor(context: Context, type: Class<*>) : this(context, type.name)
 }
 
@@ -11,13 +12,23 @@ class Intent(val action: String? = null) {
     var target: ComponentName? = null
     var route: String? = null
     var flags = 0
+    private val extras = HashMap<String, IntArray>()
+    fun putExtra(name: String, vararg numbers: Int) = apply { extras[name] = numbers }
+    fun getIntExtra(name: String, other: Int) = extras[name]?.first() ?: other
+    fun getIntArrayExtra(name: String) = extras[name]
     fun setComponent(component: ComponentName) = apply { target = component }
     fun setAction(action: String) = this
     fun setData(data: android.net.Uri) = apply { route = data.text }
+    var activity: String? = null
+    fun addCategory(category: String) = apply { check(action == ACTION_MAIN && category == CATEGORY_LAUNCHER) }
+    fun setClassName(context: Context, name: String) = apply { activity = name }
     fun addFlags(more: Int) = apply { flags = flags or more }
 
     companion object {
+        const val ACTION_MAIN = "android.intent.action.MAIN"
         const val ACTION_VIEW = "android.intent.action.VIEW"
+        const val CATEGORY_LAUNCHER = "android.intent.category.LAUNCHER"
+        const val FLAG_ACTIVITY_NEW_TASK = 0x10000000
         const val FLAG_ACTIVITY_SINGLE_TOP = 0x20000000
         const val FLAG_ACTIVITY_CLEAR_TOP = 0x04000000
     }
@@ -31,13 +42,13 @@ class Context(val filesDir: File) {
     val resources = Resources()
     val alarms = android.app.AlarmManager()
     val sent = ArrayList<String>()
+    /** The home screen, which has no widget at first. */
+    var home = android.appwidget.AppWidgetManager(android.os.Bundle(null))
     fun <T> getSystemService(type: Class<T>): T = type.cast(alarms)
     fun sendBroadcast(intent: Intent) { sent.add(intent.target!!.name) }
 }
 
-class Packages {
-    fun getLaunchIntentForPackage(name: String) = Intent()
-}
+class Packages
 
 class Application {
     fun loadLabel(packages: Packages): CharSequence = "Trains"

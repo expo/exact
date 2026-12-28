@@ -50,6 +50,7 @@ final class SceneButton: SceneButtonBase {
 extension SessionView {
   func resetRecycledButton(_ view: UIView) {
     guard let button = view as? SceneButton else { return }
+    applyButtonRole(button, nil)
     button.slop = .zero
     #if IMAGES
       button.symbolImage = nil
@@ -134,6 +135,7 @@ extension SessionView {
     defer { shrinkButtonTitle(self, button, id) }
     if button.configuration != nil, button.faceSignature == signature { return }
     button.faceSignature = signature
+    applyButtonRole(button, face)
     var config = buttonConfiguration(style: style, size: size)
     // The metrics of a control size are captured with UIKit's own font.
     if size == 0 { applyMeasuredTitleFont(&config, traits) }
@@ -223,6 +225,8 @@ extension SessionView {
     }
   #endif
 }
+
+@inline(__always) private func applyButtonRole<T>(_: T, _: ButtonFaceOverride?) {}
 
 @inline(__always) private func sceneButtonFace<T>(_: T, _: UInt32) -> ButtonFaceOverride? { nil }
 /// The second of the two texts that a button stacks, as the button's subtitle.

@@ -11,7 +11,7 @@ use exact_plan::Plan;
 use std::{collections::HashSet, path::Path, sync::OnceLock};
 
 mod drawn;
-pub use drawn::compile_drawn;
+pub use drawn::{compile_drawn, compile_with_providers, compile_with_queries};
 
 /// The elements the driver draws: the snapshot driver's, and what a live
 /// session adds (a scroller, a button, a text field).
@@ -98,7 +98,7 @@ fn attrs<'a>(tag: &str, attrs: impl IntoIterator<Item = &'a Attr>, errors: &mut 
         // fold into ordinary rows, checked as they are; a host state (`:active`,
         // `:hover`, `:focus-visible`) is paint the driver does not draw.
         if let Some((state, row)) = contract_syntax::state::state_of(&a.name) {
-            if matches!(state, "disabled" | "checked") {
+            if contract_syntax::state::folded(state) {
                 let plain = Attr {
                     name: row.to_owned(),
                     ..a.clone()
@@ -314,7 +314,9 @@ fn load(app: &Path, entry: &WatchEntry) -> Result<(File, Sources), Vec<CompileEr
     let src = crate::read_source(&path).map_err(|e| vec![e])?;
     // The app directory's manifest and packages, wherever the source sits.
     let root = crate::app_root(&app.join("app.json"))?;
-    crate::sources::load(&path, &src, &root)
+    let mut cx = crate::cx::CompileCx::empty();
+    cx.page_target = Some("watchos".into());
+    crate::sources::load_in(&mut cx, &path, &src, &root)
 }
 
 pub(crate) fn compile_loaded_watch(
@@ -325,7 +327,7 @@ pub(crate) fn compile_loaded_watch(
     mut sources: Sources,
 ) -> Result<(Plan, Option<crate::SourceMap>), Vec<CompileError>> {
     let path = app.join(&entry.source);
-    check(&file).map_err(|all| {
+    check(sources.selected.as_deref().unwrap_or(&file)).map_err(|all| {
         all.into_iter()
             .map(|e| sources.resolve(e))
             .collect::<Vec<_>>()
@@ -553,6 +555,74 @@ pub(crate) mod tests {
     impl Drop for App {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn watch_admission_selects_calls_in_either_entry_order() {
+        let app = App::new(&[
+            ("app.json", r#"{"app":{"id":"dev.exact.w","name":"W"},"packages":["local/pulse","local/camera"],"watch":{"source":"watch.contract","component":"Workout"}}"#),
+            ("app.contract", "component App:\n  view:\n    text \"Camera\"\n"),
+            ("watch.contract", "use Shared from \"./shared.contract\"\ncomponent Workout:\n  view:\n    Shared()\n"),
+            ("shared.contract", r#"use pulse from "local/pulse"
+use camera from "local/camera"
+type Page = { platform: string }
+component Shared:
+  resource page = exactPage() as shape Page
+  view:
+    column:
+      if page.platform == "watchos":
+        WatchValue()
+      else:
+        PhoneValue()
+component WatchValue:
+  resource bpm = pulse() as shape number
+  view:
+    text `${bpm}`
+component PhoneValue:
+  resource count = camera() as shape number
+  view:
+    text `${count}`
+"#),
+        ]);
+        for (name, target, grant) in [
+            ("pulse", "watchos", ""),
+            ("camera", "ios", "  requires device.camera\n"),
+        ] {
+            let module = app.0.join("modules").join(name);
+            std::fs::create_dir_all(module.join(target)).unwrap();
+            std::fs::write(module.join(target).join("Provider.swift"), "").unwrap();
+            std::fs::write(
+                module.join("module.contract"),
+                format!("module:\n{grant}  read {name}() -> number\n"),
+            )
+            .unwrap();
+        }
+        for kind in [Some(crate::manifest::WATCH_KIND), None] {
+            let (manifest, loaded) =
+                crate::sources::load_snapshot_entries(&app.0, kind, Some("ios"), None).unwrap();
+            let (file, mut sources) = loaded.unwrap();
+            let (file, sources) = if kind.is_none() {
+                sources.admitted_watch.take().unwrap().unwrap()
+            } else {
+                (file, sources)
+            };
+            let watch = manifest.watch().unwrap().unwrap();
+            let (plan, _) = compile_loaded_watch(
+                &app.0,
+                &watch,
+                contract_lower::CaptureSites::None,
+                file,
+                sources,
+            )
+            .unwrap();
+            assert_eq!(
+                plan.modules
+                    .iter()
+                    .map(|m| plan.str(m.package))
+                    .collect::<Vec<_>>(),
+                ["local/pulse"]
+            );
         }
     }
 

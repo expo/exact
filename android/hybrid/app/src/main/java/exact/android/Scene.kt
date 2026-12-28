@@ -239,6 +239,7 @@ class SceneState : CanvasOwner() {
     var trackNativeViews: Boolean = false
     var nativeViewIds: HashSet<Int>? = null
     val scrollableIds = HashSet<Int>(8)
+    internal val canonical = canonicalPage()
     internal var scrollRequests: HashMap<Int, ScrollRequest>? = null
     val scrollAncestors = HashSet<Int>(32)
     internal val motionIds = HashSet<Int>()
@@ -633,6 +634,7 @@ class SceneState : CanvasOwner() {
             val oldMaxLines = node.maxLines
             val oldLetterSpacing = node.letterSpacing
             val oldLanguage = if (TEXT_LANGUAGE) node.language else ""
+            val oldLineInks = if (LINE_INKS) node.lineInks else null
             val oldLineHeight = node.lineHeight
             val oldTextAlign = node.textAlign
             val oldOpacity = node.opacity
@@ -756,6 +758,7 @@ class SceneState : CanvasOwner() {
             if (mask and MASK_TEXT_STYLE != 0) {
                 node.readTextStyle(buf)
                 if (TEXT_LANGUAGE) node.readLanguage(buf, this)
+                if (LINE_INKS) node.readLineInks(buf)
             }
 
             if ((mask and MASK_CLIP) != 0) {
@@ -958,6 +961,7 @@ class SceneState : CanvasOwner() {
                 oldMaxLines != node.maxLines ||
                 oldLetterSpacing != node.letterSpacing ||
                 (TEXT_LANGUAGE && oldLanguage != node.language) ||
+                (LINE_INKS && oldLineInks != node.lineInks) ||
                 oldLineHeight != node.lineHeight ||
                 oldTextAlign != node.textAlign
             if (isNew ||
@@ -1379,6 +1383,7 @@ class SceneState : CanvasOwner() {
                     if (nodeId != 0) entryByNode[nodeId] = entry
                 }
                 if (ROUTE_ZOOM) readRouteSources(buf)
+                if (PAGE_KEYFRAMES) readPageMotion(buf)
             } else {
                 buf.position(pos)
             }

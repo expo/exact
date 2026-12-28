@@ -1,8 +1,8 @@
-//! Surface capability queries, swapchain creation, and Linux desktop window attachment.
+//! Surface capability queries, swapchain creation, and desktop window attachment.
 use super::*;
 #[cfg(all(test, feature = "surface-tests"))]
 use crate::surface_boundary::Event;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 use exact_gpu_device::SurfaceId;
 use exact_gpu_device::{Format, Size};
 
@@ -389,10 +389,13 @@ impl NativeSurface {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 impl<M: crate::Mode> crate::GraphicsQueue<M> {
     /// Attaches an owned desktop window. The game's target is RGBA8. On a
     /// BGRA8-only window the presentation copy converts the channels.
+    /// On Windows provide both HWND and HINSTANCE. Keep dispatching window
+    /// messages while a worker presents or detaches. Destroy the window on
+    /// its owning thread after detachment.
     pub fn attach_window<W>(
         &mut self,
         id: SurfaceId,
@@ -445,6 +448,18 @@ impl<M: crate::Mode> crate::GraphicsQueue<M> {
         // call uses this instance's enabled extension and the default allocator.
         let raw = unsafe {
             match (self.cx.platform(), display.as_raw(), handle.as_raw()) {
+                #[cfg(target_os = "windows")]
+                (Some(SurfacePlatform::Win32), Display::Windows(_), Window::Win32(w)) => {
+                    let module = w.hinstance.ok_or(
+                        "missing HINSTANCE; fix: supply the window's GWLP_HINSTANCE in Win32WindowHandle",
+                    )?;
+                    let info = vk::Win32SurfaceCreateInfoKHR::default()
+                        .hinstance(module.get())
+                        .hwnd(w.hwnd.get());
+                    khr::win32_surface::Instance::new(&instance._entry, &instance.raw)
+                        .create_win32_surface(&info, None)
+                }
+                #[cfg(target_os = "linux")]
                 (Some(SurfacePlatform::Xlib), Display::Xlib(d), Window::Xlib(w)) => {
                     let display = d
                         .display
@@ -455,6 +470,7 @@ impl<M: crate::Mode> crate::GraphicsQueue<M> {
                     khr::xlib_surface::Instance::new(&instance._entry, &instance.raw)
                         .create_xlib_surface(&info, None)
                 }
+                #[cfg(target_os = "linux")]
                 (Some(SurfacePlatform::Wayland), Display::Wayland(d), Window::Wayland(w)) => {
                     let info = vk::WaylandSurfaceCreateInfoKHR::default()
                         .display(d.display.as_ptr().cast())

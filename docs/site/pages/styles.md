@@ -466,7 +466,10 @@ A state block restyles an element while it is in that state. Write it in a style
 | --- | --- | --- |
 | `:hover`, `:focus-visible` | The pointer is over the element, or it has keyboard focus. | `background-color`, `color`, `border-color`, `opacity`, `box-shadow`, `scale`, `outline` and its longhands |
 | `:active` | The element is pressed. | `background-color`, `color`, `cursor`, `opacity`, `scale` |
-| `:disabled`, `:checked` | `disabled` is true, or `checked`, `aria-checked`, `aria-selected` or `aria-pressed` is true. | `background-color`, `color`, `border-color`, `opacity`, `box-shadow`, `-exact-tint-color` |
+| `:has(:active)` | A descendant is pressed. | A literal `background-color` |
+| `:disabled`, `:checked`, `:destructive` | The matching flag is true. `:checked` also reads `aria-checked`, `aria-selected` and `aria-pressed`. | `background-color`, `color`, `border-color`, `opacity`, `box-shadow`, `-exact-tint-color` |
+
+Edit and Delete can share one button style. Put `:destructive:` in the style and write `destructive=true` on Delete. If the flag changes, the style follows it. Where several states set the same property, `:disabled` wins over `:checked`, which wins over `:destructive`. Only a `button` can use a style with `:destructive:`.
 
 On the web, `:hover` rows apply only on a device whose pointer can hover, so a tap on a phone doesn't leave them on. `:hover` and `:focus-visible` rows are literals. `:focus`, a combined state such as `:hover:active`, and a second block for the same state are refused (`syntax-state`).
 
@@ -508,7 +511,20 @@ A `:hover` look appears and goes away at once, unless the element has a [`transi
 | `:active` with `opacity` or `scale` | Yes | Yes | Yes | Yes | Yes |
 | `:active` with `color` or `cursor` | Yes | Refused | Refused | Refused | Refused |
 | `:active` with `#name:`, a child's rows | Yes | Yes | Not yet | Yes | Yes |
-| `:disabled`, `:checked` | Yes | Yes | Yes | Yes | Yes |
+| `:has(:active)` | Yes | Yes | Refused | Refused | Refused |
+| `:disabled`, `:checked`, `:destructive` | Yes | Yes | Yes | Yes | Yes |
+
+To highlight a whole row while either button is held, put `:has(:active)` on the row. Use `appearance="none"` so the buttons let the background show through. They keep their own actions and accessibility labels.
+
+```contract
+row height=60 background-color="#ffffff":
+  :has(:active):
+    background-color="#b9ddff"
+  button "Pie" press=mark width=60 appearance="none"
+  button "Entry" press=openEntry flex=1 appearance="none"
+```
+
+On iOS the fill follows the buttons as you drag out and back in. It clears when the last press leaves, ends or is cancelled. The web uses the browser’s `:has(:active)` selector.
 
 ### A child in its parent's state
 
@@ -536,7 +552,7 @@ component App:
 
 Each row restyles its own dot, and so does each use of a component. The child can be any depth inside the element, in an `if` too, but it is written in the same component and not in a `for` of its own. A name that isn't there is refused, with the names that are (`syntax-state`).
 
-A child takes the rows of `:hover`, `:focus-visible` and `:active` from the table above, as literals. `:disabled` and `:checked` are states your app knows, so choose the child's value there, as the dot's colour does here. If the child has the same state block itself, its own rows win on the web. On Android and Linux such a child takes only the rows of its own block. A native control's states restyle no child, a list's row takes `:active` only, and a named child can't be a native control, a run inside a paragraph or a shape in an `svg` (`lower-state-target`). Put one of those in a `view` with the name.
+A child takes the rows of `:hover`, `:focus-visible` and `:active` from the table above, as literals. `:disabled`, `:destructive` and `:checked` are states your app knows, so choose the child's value there, as the dot's colour does here. If the child has the same state block itself, its own rows win on the web. On Android and Linux such a child takes only the rows of its own block. A native control's states restyle no child, a list's row takes `:active` only, and a named child can't be a native control, a run inside a paragraph or a shape in an `svg` (`lower-state-target`). Put one of those in a `view` with the name.
 
 A component that you use more than once needs a name that nothing else refers to: an `id` that `aria-labelledby` or a link points at has to be the only one on the page.
 
@@ -558,6 +574,7 @@ A part block styles a piece of an element that has no element of its own. Write 
 | `::slider-thumb` | `input type="range"` | `width`, `background-color`, `box-shadow`, and a `transition` of `box-shadow`. `:hover::slider-thumb` and `:active::slider-thumb` take `box-shadow`. |
 | `::backdrop` | `dialog` | `background-color`, `backdrop-filter` |
 | `::color-swatch` | `input type="color"` | `border-width`, `border-radius` |
+| `::view-transition-new`, `::view-transition-old` | The element with a route's `navigationKey` | `animation`. See [how a screen opens and closes](motion.md#choose-how-a-screen-opens-and-closes). |
 
 Slider parts take a literal `#RRGGBB` or `#RRGGBBAA` for `background-color`. Widths, heights and radii are whole pixels. `::before` and `::after` are refused (`syntax-part`).
 
@@ -587,6 +604,7 @@ This app passes `exact check` on the web, iOS, Android and macOS. Linux refuses 
 | `::slider-*` | Yes | Not yet | Not yet | All but `box-shadow` and `transition` | Refused |
 | `::backdrop` | Yes | Painted panels | Panel previews | Yes | The colour |
 | `::color-swatch` | Yes | Not yet | Not yet | Not yet | Refused |
+| `::view-transition-new`, `::view-transition-old` | One client stack | Refused | At once | Yes | At once |
 
 "Not yet" means that `exact check` accepts the part, but the host does not draw it. A terminal app draws a hint in its `::placeholder` colour, or the nearest one that the terminal has.
 
@@ -618,11 +636,9 @@ On native hosts, open the dialog with `showModal()` or `command="show-modal"`.
 - macOS sheets keep the system’s dimming. The panel preview draws the backdrop over the document.
 - On both Apple hosts, any positive blur uses the system’s thinnest material under the colour. Reduce Transparency leaves the colour alone.
 - Android 12 and later blur the page by the radius. An older version, or a device that has window blurs turned off, shows the colour alone. A `backdrop-filter` without a colour goes over Android's own dimming.
-- Linux draws the colour and no blur. `exact check linux` accepts the `backdrop-filter` row and says so. In high contrast, Linux draws no backdrop colour either.
+- Linux and Windows draw the colour without a blur. `exact check` accepts the `backdrop-filter` row and points out the missing blur. In high contrast, both hosts keep their own dimming.
 - Alerts, action sheets, page sheets and popovers keep their system appearance. `exact check` explains this at the block.
 - For a native backdrop, use a named colour such as `red`, a hex, `rgb()`, `hsl()` or `hwb()` colour, a `light-dark()` pair of them, or a token with such a value. `exact check` accepts a theme token that holds an `oklch()` colour but refuses `oklch()` written directly in the block.
-
-Windows opens a dialog over its own dimming. `exact check windows` refuses this block.
 
 ## Style or press words in a paragraph
 
@@ -658,6 +674,26 @@ A `text` with `press` needs a `role`. A `button` or `link` cannot go inside a `t
 | `href`, or `press` with a `role` | Yes | Yes | No | Yes |
 
 `exact check` does not report the missing ones yet. On iOS, macOS and Linux, a percentage and the padding above and below an inner `text` have no effect. iOS and macOS draw only `solid` and `inset` borders there, and `exact check` refuses the others. Linux draws only `solid` borders, on any element, and `exact build linux` refuses the others. To open a card beside a word under the pointer, see [Place a card beside the hovered element](interactions.md#place-a-card-beside-the-hovered-element). On Linux, put a `button` or `link` beside the paragraph.
+
+### Colour an underline or a strike
+
+Put a colour beside the line in `text-decoration`, before or after it. The letters keep their own colour:
+
+```contract
+component Price:
+  view:
+    column padding=16 gap=12:
+      text text-decoration="underline light-dark(#245c46, #7fd1ae)":
+        text "Free delivery "
+        text "this week" font-weight=600
+      text "$48" color="-exact-secondary-label" text-decoration="line-through light-dark(#c0392b, #ff8a7a)"
+```
+
+`text-decoration-color` sets the colour alone, for example from state: `text-decoration-color=(late ? "light-dark(#c0392b, #ff8a7a)" : "currentcolor")`. Without a colour, or with `currentcolor`, the line has the colour of the letters. Both take a token from a theme, and the line changes with the colour scheme. In a native app the token cannot follow an [app mode](forma.md#app-modes) or a [dial that changes while the app runs](forma.md#let-a-person-change-a-dial), and `exact check` refuses one that does.
+
+An inner `text` stands on the line of the `text` around it, in that line's colour. A link in it keeps its own underline.
+
+The web, Android and Linux draw the colour. On Linux, the line is as opaque as the letters above it, and high contrast draws it in their colour. `exact check` refuses the colour on iOS, macOS and Windows. Omit it there, and `text-decoration="underline"` draws the line in the colour of the text.
 
 ### Put a symbol in front of a word
 

@@ -275,6 +275,13 @@ pub(crate) fn scrolls(plan: &Plan) -> bool {
     nodes.any(|(site, node)| is_scroller(plan, site, &node))
 }
 
+/// Whether a session saves and places the window and the scroll boxes. Without boxes it leaves the
+/// window to the browser, which places it as soon as it steps back. A fade shows the page after
+/// that, and the page that leaves can be too short for the offset.
+pub(crate) fn places(plan: &Plan) -> bool {
+    plan.facts.route_options.page_fade || !scroll_kinds(plan).is_empty()
+}
+
 /// The scroll boxes that a session saves and places.
 pub(crate) fn scroll_kinds(plan: &Plan) -> Vec<usize> {
     boxes(plan, false)
@@ -318,7 +325,7 @@ pub(crate) fn is_scroller(plan: &Plan, site: usize, node: &exact_plan::NodesRow)
 /// unless the session has scroll boxes. It then goes there once it has placed them.
 pub(crate) fn link_scroll(plan: &Plan, url: &str) -> String {
     let part = format!("{url}.hash?undefined:");
-    pick(scroll_kinds(plan).is_empty(), part) + "'manual'"
+    pick(!places(plan), part) + "'manual'"
 }
 
 /// A scalar script can leave before the first patch writes the row keys.
@@ -436,6 +443,9 @@ pub(crate) fn scroll_selector(plan: &Plan, kinds: &[usize], literal: bool) -> St
             selectors.push(format!("[data-k^=m{id}-]"));
         }
     }
+    if selectors.is_empty() {
+        selectors.push(":not(*)".to_owned());
+    }
     let selector = selectors.join(",");
     if literal {
         format!(":is({selector}):not([hidden],[inert],:scope :is([hidden],[inert]) *)")
@@ -481,7 +491,8 @@ pub(crate) fn scroll_session(
     let scroll = format!(
         "(fields??={{}}).scroll={{visit:routeTop()[0],window:[scrollX,scrollY],nodes:{nodes}}};"
     );
-    let (runtime, capture, restore, commit) = if kinds.is_empty() {
+    let places = places(plan);
+    let (runtime, capture, restore, commit) = if !places {
         (
             String::new(),
             format!("if(focus.length){SAVE}({FOCUS});"),
@@ -542,7 +553,9 @@ pub(crate) fn scroll_session(
         && crate::routes::has_navigate_handler(plan);
     let commit = select_template(commit, "tabs", crate::routes::expanded(plan));
     let slide = plan.facts.route_options.slide;
-    let slide_script = pick(slide, include_str!("route-slide.js"));
+    let shared = crate::routes::slide::shared(plan);
+    let slide_script = crate::page_motion::script(plan);
+    let slide_script = select_template(&slide_script, "shared", shared);
     let source = [
         paths.as_deref().unwrap_or_default(),
         &crate::page_scroll::session(plan, &crate::routes::session_template()?),
@@ -564,16 +577,19 @@ function routeRestore(record=/*private-rows{*/entryPaths/*}else{*/current/*}priv
         choose(plan.facts.leaving.get().any, "  dropGone();", "  "),
         if retained { "/*native-pop{*/if(!target)/*}else{*//*}native-pop*/routeScrollConfirm(tabChanged,top);" } else { "" },
         // A replacement can reuse the entry key while a restore still waits.
-        pick(!kinds.is_empty(), choose(task, "if(changed&&!moved)scrollCancel();", "if(changed&&!moved)routeScrollCancel();")),
+        pick(places, choose(task, "if(changed&&!moved)scrollCancel();", "if(changed&&!moved)routeScrollCancel();")),
         // The slide gets its type after its own commit. A later move interrupts it.
         pick(slide, "if(changed&&slideAnimation?.types.size)slideCancel();"),
         &commit,
         &select_template(include_str!("route-receipt.js"), "slide", slide),
-        &disabled_guard(slide_script, slide && !plan.disabled_fieldsets().is_empty()),
+        &optional(shared, || {
+            crate::events::compact_script(include_str!("route-shared.js"))
+        }),
+        &disabled_guard(&slide_script, slide && !plan.disabled_fieldsets().is_empty()),
     ]
     .concat();
     let simple = !private && !shell_travel && plan.route_guards.is_empty() && back_or_select(plan);
-    let plain = simple && kinds.is_empty();
+    let plain = simple && !places;
     let source = select_template(&source, "focus-only", plain);
     let source = select_template(&source, "recent-push", plain || simple && single);
     let source = select_template(&source, "private-rows", paths.is_some());
@@ -583,12 +599,12 @@ function routeRestore(record=/*private-rows{*/entryPaths/*}else{*/current/*}priv
     // `navigate(url)` of an embedded app is a link of the page around it.
     let opened = shell_travel || plan.facts.route_options.embedded;
     let source = select_template(&source, "opened", opened);
-    let source = select_template(&source, "route-scroll", !kinds.is_empty());
+    let source = select_template(&source, "route-scroll", places);
     let repeats = plan.regions.iter().any(|row| row.kind == RegionKind::Each);
     let source = select_template(&source, "wide-lookup", single && repeats);
     let source = select_template(&source, "stack-hash", plan.facts.route_options.stack_hash);
     let source = select_template(&source, "split-decl", columns);
-    let source = select_template(&source, "split-scroll-reader", split && !kinds.is_empty());
+    let source = select_template(&source, "split-scroll-reader", split && places);
     let source = select_template(&source, "split-placement", carry);
     let source = select_template(&source, "split-top", split);
     let (places, shown) = plan.places_of(kinds);

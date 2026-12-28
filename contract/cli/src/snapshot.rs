@@ -5,6 +5,7 @@ mod activities;
 mod drawn;
 mod entry;
 mod inline;
+mod live_updates;
 mod paragraphs;
 mod refresh;
 mod timeline;
@@ -38,6 +39,7 @@ pub use entry::{
     compile, compile_entries, compile_entries_for_build, entry_build_warnings, write_entries,
     Declaration, Entry,
 };
+pub use live_updates::{live_updates, PathPart, ShownActivity};
 pub use timeline::{row_lists, timelines, RowList, Timeline};
 
 use crate::CompileError;

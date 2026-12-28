@@ -225,6 +225,14 @@ fn letter_spacing(px: f32) -> LayoutUnit {
     finite.and_then(px_unit).unwrap_or(LayoutUnit::ZERO)
 }
 
+fn features(letter_spacing: LayoutUnit) -> FeatureSetId {
+    if letter_spacing == LayoutUnit::ZERO {
+        FeatureSetId(0)
+    } else {
+        FeatureSetId::SPACED
+    }
+}
+
 fn overflow_wrap(code: u8) -> OverflowWrap {
     match code {
         1 => OverflowWrap::BreakWord,
@@ -262,18 +270,19 @@ pub(crate) fn text_style(kind: LayoutKind, style: &ComputedStyle, lang: Lang) ->
     } else {
         TextWrap::Wrap
     };
+    let letter_spacing = letter_spacing(f32::from_bits(typo.spacing));
     TextStyle {
         font: FontStyle {
             font: face_font_id(style.text.face, size),
             size,
             weight,
-            features: FeatureSetId(0),
+            features: features(letter_spacing),
         },
         white_space,
         text_wrap,
         overflow_wrap: overflow_wrap(typo.overflow_wrap),
         text_align,
-        letter_spacing: letter_spacing(f32::from_bits(typo.spacing)),
+        letter_spacing,
         line_height,
         lang,
         ..TextStyle::default()
@@ -293,16 +302,17 @@ fn run_text_style(base: &TextStyle, run: &OwnedTextRun, lang: Lang) -> TextStyle
         .leading
         .filter(|h| h.is_finite() && *h > 0.0)
         .and_then(px_unit);
+    let letter_spacing = letter_spacing(run.letter_spacing);
     TextStyle {
         font: FontStyle {
             font,
             size,
             weight: run.weight,
-            features: base.font.features,
+            features: features(letter_spacing),
         },
         white_space: white_space(run.whitespace),
         overflow_wrap: overflow_wrap(run.overflow_wrap),
-        letter_spacing: letter_spacing(run.letter_spacing),
+        letter_spacing,
         line_height,
         lang,
         ..base.clone()

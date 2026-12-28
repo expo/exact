@@ -225,6 +225,52 @@ component App:
 }
 
 #[test]
+fn a_watch_only_call_needs_no_phone_provider() {
+    let app = tempfile::TempDir::new().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(app.path().join(name), text).unwrap();
+    std::fs::create_dir_all(app.path().join("modules/pulse/watchos")).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"org.example.pulse","name":"Pulse"},
+        "grants":["device.health-read"],
+        "apple":{"permissions":{"NSHealthShareUsageDescription":"Show your heart rate."}},
+        "packages":["local/pulse"],"watch":{"source":"watch.contract","component":"Workout"}}"#,
+    );
+    write(
+        "modules/pulse/module.contract",
+        "module:\n  requires device.health-read\n  read sampleBpm() -> number\n",
+    );
+    write(
+        "modules/pulse/watchos/Pulse.swift",
+        "final class PulseModule: ExactModule {}",
+    );
+    let call = r#"use sampleBpm from "local/pulse"
+component Workout:
+  resource bpm = sampleBpm() as shape number
+  view:
+    text `${bpm}`
+"#;
+    write("watch.contract", call);
+    write(
+        "app.contract",
+        "component App:\n  view:\n    text \"Camera\"\n",
+    );
+    let check = || {
+        crate::run(
+            &["check".into(), "ios".into(), "--strict".into()],
+            app.path(),
+        )
+    };
+    let watch = check();
+    assert!(watch.findings.is_empty(), "{watch:?}");
+    write("app.contract", call);
+    assert!(check()
+        .findings
+        .iter()
+        .any(|f| f.message.contains("modules/pulse/ios")));
+}
+
+#[test]
 fn a_watch_app_needs_a_source_build_and_a_profile_of_its_own() {
     let app = tempfile::TempDir::new().unwrap();
     let write = |name: &str, text: &str| std::fs::write(app.path().join(name), text).unwrap();
@@ -257,6 +303,19 @@ fn a_watch_app_needs_a_source_build_and_a_profile_of_its_own() {
         let named = findings.iter().any(|f| f.message.contains(said));
         assert!(named, "{cmd}: {findings:?}");
     }
+    write(
+        "watch.contract",
+        "type Set = { reps: number }\ncomponent Workout\n  resource set = currentSet() as shape Set\n  view\n    text `${set.reps}`\n",
+    );
+    let findings = run("check ios").findings;
+    assert!(
+        findings.iter().any(|f| f.message.contains("`currentSet`")
+            && f.message.contains("watch.sync")
+            && f.range
+                .as_ref()
+                .is_some_and(|r| r.file == "watch.contract" && r.line == 3)),
+        "{findings:?}"
+    );
     entry("progress value=1 max=2");
     assert!(run("check web").findings.is_empty());
     let findings = run("check ios").findings;
@@ -352,15 +411,18 @@ component Gym:
     text "${placed.placements.length}"
 "#,
     );
-    for host in ["android", "web", "macos", "linux", "windows"] {
+    let refused = |host: &str, said: &str| {
         let findings = run(&format!("check {host}"));
-        assert!(
-            findings
-                .iter()
-                .any(|f| f.message.contains("`placedWidgets` is unavailable")),
-            "{host}: {findings:?}"
-        );
+        let refused = findings.iter().any(|f| f.message.contains(said));
+        assert!(refused, "{host}: {findings:?}");
+    };
+    for host in ["web", "macos", "linux", "windows"] {
+        refused(host, "`placedWidgets` is unavailable");
     }
+    refused("android", "has the kind `next` and a `configuration`");
+    write("delivery.json", r#"{"target": "android-arm64"}"#);
+    refused("android", "`placedWidgets` needs the widgets of the app");
+    std::fs::remove_file(app.path().join("delivery.json")).unwrap();
     let next = "derive next = [Entry(date=0, props=NextProps(set=set))]";
     source(next, "text set");
     let findings = run("check ios --strict");
@@ -468,6 +530,26 @@ component Gym:
     let findings = run("check ios --strict");
     assert!(findings.is_empty(), "{findings:?}");
     assert!(warned(true).contains("live activity rest: an iPhone app with a collection"));
+    // Android takes the parts of its notification from the state.
+    for (field, said) in [
+        ("set", None),
+        (
+            "rest",
+            Some("`android.title` names \"rest\", which is no field of `NextProps`"),
+        ),
+    ] {
+        let part = format!(r#""kind": "rest", "android": {{"title": "{field}"}}"#);
+        write("app.json", &activity.replace(r#""kind": "rest""#, &part));
+        let findings = run("check android --strict");
+        match said {
+            None => assert!(findings.is_empty(), "{findings:?}"),
+            Some(said) => assert!(
+                matches!(&findings[..], [one] if one.message.contains(said)),
+                "{findings:?}"
+            ),
+        }
+    }
+    write("app.json", activity);
     let findings = run("build ios --sdk device --sign-identity me --provisioning-profile gym");
     let said = "live_activities needs a standalone iOS development build";
     assert!(

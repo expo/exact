@@ -291,6 +291,7 @@ impl<'a> NodeContext<'a> {
         });
         census.sides.pair |= crate::live_replies::pairs_face_colors(plan, id);
         let mut editor = crate::live_replies::editor(plan, id, tag, &mut attrs);
+        let mut editor_rows = None;
         let mut style_parts = crate::bindings::styles::Parts::default();
         let (mut split_key, mut split_width, mut split_ask) = (None, None, String::new());
         let form = crate::active::events::form(plan, &node);
@@ -546,7 +547,7 @@ impl<'a> NodeContext<'a> {
                     if prop == PropId::DecorationStyles {
                         let table = props::direct(plan, node_site, prop).unwrap_or("{}");
                         match crate::decorations::paints(plan, census, node_site, table) {
-                            Ok(paints) => editor.push_str(&format!(",paints:{paints}")),
+                            Ok(paints) => editor.push_str(&paints),
                             Err(why) => census.refuse(&site, why),
                         }
                         return Ok(());
@@ -619,8 +620,9 @@ impl<'a> NodeContext<'a> {
                             Some(id) => (id, "routeTop()[0]"),
                             None => (value.as_str(), outlet),
                         };
-                        if split::asks_over_loops(plan, node_site)
-                            && (!split || plan.route_splits.is_empty())
+                        if crate::routes::slide::names_page(plan, node_site)
+                            || split::asks_over_loops(plan, node_site)
+                                && (!split || plan.route_splits.is_empty())
                         {
                             // The key can be another text than the visit's id, such as its URL.
                             let entry = split::visit_entry(plan, scope, node.arm);
@@ -662,6 +664,11 @@ impl<'a> NodeContext<'a> {
                         || props::omitted(plan, node_site, prop, &value)
                             && !(prop == PropId::Checked && controlled()))
                     {
+                        if prop == PropId::Rows
+                            && crate::decorations::change_letters(plan, node_site)
+                        {
+                            editor_rows = Some(keep(census, value.clone())?);
+                        }
                         let expr = props::expression_scoped(
                             plan,
                             node_site,
@@ -706,7 +713,11 @@ impl<'a> NodeContext<'a> {
             paint_parts,
         } = style_parts;
         live_style_pairs.sort_by_key(|(style_id, _)| *style_id);
-        let live_styles: Vec<String> = live_style_pairs.into_iter().map(|(_, s)| s).collect();
+        let mut live_styles: Vec<String> = live_style_pairs.into_iter().map(|(_, s)| s).collect();
+        // `live_replies::FONTS` reads the height of the field from this.
+        live_styles.extend(
+            editor_rows.map(|v| format!("(({v})>=1?'--exact-rows:'+Math.trunc({v})+';':'')")),
+        );
         if census.control_paint.contains_key(&id) {
             attrs.push(format!("'data-exact-control':'{id}'"));
         }
@@ -864,7 +875,8 @@ impl<'a> NodeContext<'a> {
                 }
             };
             let link = tag == "a" && h.event == EventKind::Press;
-            if link && plan.router.is_some() {
+            let waits = link && crate::routes::slide::link_waits(plan, &h);
+            if link && !waits && plan.router.is_some() {
                 if plan.facts.route_options.client_shell {
                     body.insert_str(0, &format!("if({})e.preventDefault();", plain_link(plan)));
                 } else if census.development {
@@ -901,7 +913,7 @@ impl<'a> NodeContext<'a> {
                     .hoist_action(plan, &action_scope, &h, body)?;
                 body = crate::expr::event_arguments(plan, census, &action_scope, &h, &site, body);
                 let mut turn = crate::routes::slide::handler(plan, &h, mode_arg, &body, link);
-                if census.data_regions && link {
+                if census.data_regions && link && !waits {
                     turn = format!("/*split-blur{{*/if(/*}}split-blur*/{turn}/*split-blur{{*/==='Deferred'&&{})e.preventDefault();/*}}split-blur*/", plain_link(plan));
                 }
                 let transactional = census.development || transactional(plan);

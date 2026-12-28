@@ -90,6 +90,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-live-options", |plan| {
         features::select_mounts(plan).next().is_some()
     }),
+    ("--has-load-sizes", features::load_sizes),
     ("--has-markdown", features::shows_markdown),
     ("--has-media-artwork", link::plan_uses_media_artwork),
     ("--has-media-seek", features::uses_media_seek),
@@ -106,6 +107,13 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-orientationlock", features::orientationlock_required),
     ("--has-own-spinbutton", features::own_spinbutton),
     ("--has-page", features::host_facts::reads_window_visibility),
+    (
+        "--has-page-keyframes",
+        features::page_motion::has_page_motion,
+    ),
+    ("--has-page-scroll", |plan| {
+        exact_core_plan::any_command(plan, |name, n| name == "scrollBy" && n == 2)
+    }),
     ("--has-pan", features::presentation::hears_pan),
     ("--has-paragraphs", link::plan_uses_paragraphs),
     ("--has-pinch", features::pinches),
@@ -150,6 +158,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     }),
     ("--has-scroll-clip", features::scroll_clip_margin),
     ("--has-scroll-drags", features::scroll_drags),
+    ("--has-scroll-metrics", exact_core_plan::uses_scroll_metrics),
     ("--has-scroll-snap", native_tables::uses_scroll_snap),
     ("--has-scroll-zoom", features::max_zoom),
     ("--has-select", link::plan_uses_select),
@@ -179,6 +188,7 @@ const FLAGS: &[(&str, Predicate)] = &[
         features::uses_selection_group(p, false)
     }),
     ("--has-text-language", features::text_language),
+    ("--has-text-line-ink", features::decoration_ink),
     ("--has-text-selection", features::uses_text_selection),
     ("--has-tier2", link::plan_needs_tier2_text),
     ("--has-tile-reorder", features::lists::uses_tile_reorder),

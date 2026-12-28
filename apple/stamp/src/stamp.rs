@@ -132,7 +132,7 @@ pub struct SigningInputs {
     pub extensions: BTreeMap<PathBuf, crate::plist::Entitlements>,
 }
 
-/// The module linker admits only sibling frameworks. Sign each before the app.
+/// Sign sibling frameworks and Swift runtime libraries before the app.
 pub fn nested_code(bundle: &Path) -> Result<Vec<PathBuf>, StampError> {
     let root = join_confined(bundle, Path::new("Frameworks"))?;
     if !root
@@ -144,13 +144,16 @@ pub fn nested_code(bundle: &Path) -> Result<Vec<PathBuf>, StampError> {
     let mut code = Vec::new();
     for entry in crate::fs_confined::sorted_entries(&root)? {
         let path = entry.path();
-        if path.is_symlink()
-            || !path.is_dir()
-            || !path.extension().is_some_and(|e| e == "framework")
-        {
+        let framework = path.is_dir() && path.extension().is_some_and(|e| e == "framework");
+        let runtime = path.is_file()
+            && entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| name.starts_with("libswift") && name.ends_with(".dylib"));
+        if path.is_symlink() || !(framework || runtime) {
             return Err(StampError::new(
                 "stamp.unexpected-code",
-                "expected only Frameworks/*.framework",
+                "expected only frameworks and Swift runtime libraries in Frameworks",
             ));
         }
         code.push(Path::new("Frameworks").join(entry.file_name()));

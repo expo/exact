@@ -420,6 +420,8 @@ fn sheet_template(plan: &Plan, source: &str) -> String {
     // `showModal()` moves the focus to the first control. A command can have focused another one.
     let claims = crate::commands::selected(plan).claims_focus;
     let source = super::select_template(source, "focus-claim", claims);
+    let fades = plan.facts.route_options.page_fade;
+    let source = super::select_template(&source, "page-fade", fades);
     super::select_template(&source, "resize", resize)
 }
 
@@ -576,7 +578,12 @@ pub(crate) fn modal_attrs(value: &str, key: &str, role: bool, sizing: &str) -> S
 /// Compact Escape-key dismissal runtime for modal route panes (`LLP 1245`, P9: 0 B when unused).
 pub(crate) fn modal_escape_js(plan: &Plan) -> String {
     let modal = pick(crate::events::modal_keys(plan), "e._keyModal||");
-    format!("addEventListener('keydown',e=>{{if(e.key!=='Escape'||e.defaultPrevented||{modal}r.querySelector('dialog:modal,:popover-open'))return;if(r.querySelector('[data-route-modal]:not([inert])')){{e.preventDefault();turn(()=>{{nav=routeMove('back',nav);}});}}}});")
+    let back = "turn(()=>{nav=routeMove('back',nav);})";
+    let back = match plan.facts.route_options.slide {
+        true => format!("routeSlide(()=>{back})"),
+        false => back.into(),
+    };
+    format!("addEventListener('keydown',e=>{{if(e.key!=='Escape'||e.defaultPrevented||{modal}r.querySelector('dialog:modal,:popover-open'))return;if(r.querySelector('[data-route-modal]:not([inert])')){{e.preventDefault();{back};}}}});")
 }
 
 /// Append cold HTML attributes for a modal route pane (`data-route-modal`, `role="dialog"`, `aria-modal="true"`).
@@ -1195,10 +1202,7 @@ pub(crate) fn runtime_for(
         ("split-inert", crate::output::covered_inert(plan)),
         ("split-embed", embed),
         ("split-control", controls),
-        (
-            "split-position",
-            !crate::route_scroll::scroll_kinds(plan).is_empty(),
-        ),
+        ("split-position", crate::route_scroll::places(plan)),
         ("split-reading", development),
     ] {
         source = super::select_template(&source, choice, selected);

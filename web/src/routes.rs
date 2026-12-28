@@ -73,46 +73,7 @@ pub(crate) fn external_test(paths: &contract_syntax::ExternalPaths) -> Option<St
     ))
 }
 
-// Map and filter skip their callback bodies in these origin analyses.
-// The fragment proof also needs to know whether every target was reached.
-pub(crate) fn forward<T: Clone + Default>(
-    code: impl Iterator<Item = Option<exact_plan::bytecode::Instruction>>,
-    join: impl Fn(&mut T, T) -> Option<()>,
-    mut visit: impl FnMut(&mut T, &exact_plan::bytecode::Instruction) -> Option<()>,
-) -> Option<bool> {
-    use exact_plan::Opcode as O;
-    let mut stack = Some(T::default());
-    let mut joins = std::collections::BTreeMap::new();
-    for op in code {
-        let op = op?;
-        if let Some(incoming) = joins.remove(&op.pc) {
-            if let Some(stack) = &mut stack {
-                join(stack, incoming)?;
-            } else {
-                stack = Some(incoming);
-            }
-        }
-        let Some(current) = &mut stack else { continue };
-        visit(current, &op)?;
-        let branch = match op.op {
-            O::JumpIfFalse | O::JumpIfNone => current.clone(),
-            O::Jump | O::Map | O::Filter => stack.take()?,
-            O::Return => {
-                stack = None;
-                continue;
-            }
-            _ => continue,
-        };
-        let target = op.args[0] as usize;
-        (target > op.pc).then_some(())?;
-        if let Some(incoming) = joins.get_mut(&target) {
-            join(incoming, branch)?;
-        } else {
-            joins.insert(target, branch);
-        }
-    }
-    Some(joins.is_empty())
-}
+pub(crate) use exact_plan_analysis::arguments::forward;
 
 /// The attributes of a link with a computed address, and whether the browser can have to open it.
 pub(crate) fn link(plan: &Plan, code: exact_plan::Code, value: &str) -> (String, bool) {
@@ -298,6 +259,7 @@ fn navigation_helpers(
     let prepares = deferred && crate::regions::redirects(plan);
     let returns = authored && options.client_shell && plan.route_guards.is_empty();
     let choices = [
+        ("page-fade", options.page_fade),
         ("hover", crate::active::events::hover(plan)),
         ("authored", authored),
         ("startup", startup),
@@ -726,7 +688,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
         }
         if input(plan) && plan.facts.cold_region.is_none() {
             let body = script.strip_suffix(end).ok_or("route script wrapper")?;
-            let scroll = !scroll_kinds(plan).is_empty();
+            let scroll = crate::route_scroll::places(plan);
             let links = |deferred: bool| {
                 navigation_helpers(
                     &selected,

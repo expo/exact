@@ -72,6 +72,12 @@ fn a_stream_reaches_the_engine_in_order_and_each_seed_is_refused() {
             "        taken.release()",
         ),
         (
+            "chatty",
+            "a stopped stream closes its socket and says nothing more",
+            "        if (!host.holds(this)) return@execute\n",
+            "",
+        ),
+        (
             "greedy",
             "the engine takes one message at a time",
             "            taken.acquire()\n            if",

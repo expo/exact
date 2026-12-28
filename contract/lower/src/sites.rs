@@ -220,9 +220,8 @@ pub struct Sites {
     pub form_width: Option<Span>,
     /// First call that copies a mounted picture.
     pub copy_image: Option<Span>,
-    /// The `files=` of each share request and its literal file paths, keyed as `commands`, for
-    /// hosts that share less.
-    pub share_files: std::collections::BTreeMap<(exact_plan::ActionsId, usize), (Span, Vec<Span>)>,
+    /// Literal file paths in share requests, keyed by action and command position.
+    pub share_files: std::collections::BTreeMap<(exact_plan::ActionsId, usize), Vec<Span>>,
     /// The `files=` of each `DataTransfer`, for a host that starts no drags.
     pub drag_files: Vec<Span>,
     /// What the source says about the paths in them.
@@ -235,8 +234,12 @@ pub struct Sites {
     pub undrawn_atoms: Option<Span>,
     /// First `textarea` with atoms and either Markdown or `atompress`, which Android refuses.
     pub apple_atoms: Option<Span>,
+    /// First field whose decorations change its font, with the name of one and its property.
+    pub decoration_font: Option<(Span, String, &'static str)>,
     /// The `::backdrop` of each dialog that has one, for host admission.
     pub backdrops: std::collections::BTreeSet<Backdrop>,
+    /// First route that says how it enters or leaves, for host admission.
+    pub page_motion: Option<Span>,
     /// First drop that needs a host with section-local row positions.
     pub section_reorder: Option<Span>,
     /// First keyboard dismissal request on a multiline editor.
@@ -255,6 +258,12 @@ pub struct Sites {
     pub date_suggestions: Option<Span>,
     /// First date picker with multiple selection.
     pub multiple_dates: Option<Span>,
+    /// First file input that takes a folder.
+    pub folder_input: Option<Span>,
+    /// First file input whose `accept` the app computes.
+    pub computed_accept: Option<Span>,
+    /// First bar button with an axis preference.
+    pub bar_axis: Option<Span>,
     /// First element that defers a system gesture.
     pub gesture_edges: Option<Span>,
     /// First date picker that limits selection to listed days.
@@ -267,6 +276,8 @@ pub struct Sites {
     pub input_labels: Option<Span>,
     /// First button with a spoken value.
     pub button_value: Option<Span>,
+    /// First colour input that edits opacity.
+    pub color_alpha: Option<Span>,
     /// First slider whose fill starts at a neutral value.
     pub neutral_value: Option<Span>,
     /// First select that shows a wheel.
@@ -289,6 +300,8 @@ pub struct Sites {
     pub severity: Option<Span>,
     /// First picture in an alert.
     pub alert_icon: Option<Span>,
+    /// First button with a window activation policy.
+    pub accepts_first_click: Option<Span>,
     /// First box that moves the window.
     pub app_region: Option<Span>,
     /// Native buttons outside a menu that can stack two texts, for host admission.
