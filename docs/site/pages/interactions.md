@@ -1678,7 +1678,7 @@ component App:
 - A row that leaves while it is open says that it closed, so `open` does not keep the name of a row that is gone.
 - On iOS and macOS the same `toggle` works on a `scroll` with `swipeLeading` or `swipeTrailing` actions of your own. It does not say which side opened.
 - On the web it works on a `scroll` with `swipeTrailing=SwipeActions(ids=[…])`. The web has no `swipeLeading`, `allowsFullSwipe=true` or `delete=`, and `exact check web` refuses them. A tap anywhere, a choice, another row that opens and keyboard focus that leaves the row all close it. Scrolling the page leaves it open.
-- On iOS and macOS a tap elsewhere, a choice and another row that opens all close a card or a row with actions of your own. Delete in a list stays open until the person drags the row back, the app closes it or the row leaves. In a grouped list on iOS the next sideways drag closes it too.
+- On iOS and macOS, scrolling the enclosing page, tapping elsewhere, choosing an action or opening another row closes a card or a row with actions of your own. A layout change that closes the actions sends `toggle` alone. Delete in a list stays open until the person drags the row back, the app closes it or the row leaves. In a grouped list on iOS the next sideways drag closes it too.
 - On Android a row closes when the person drags it back, drags another row or taps elsewhere, when the app closes it or when it leaves. A tap on its Delete leaves it open until the row leaves or the app closes it.
 - Linux and Windows have no swipe actions and refuse this `toggle` in `exact check`.
 
