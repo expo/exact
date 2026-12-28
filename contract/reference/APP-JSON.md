@@ -367,7 +367,9 @@ To keep an existing SwiftUI [`WidgetBundle`](https://developer.apple.com/documen
 }
 ```
 
-For Swift files and resources alone, use `"widgetBundle": "ios/Widgets"`. To share a Swift library, name one product from a provider the app uses. Shelf puts [ShelfKit](../../apple/tool/tests/fixtures/widget-bundle/modules/shelf/ios/SDK/ShelfKit) in `modules/shelf/ios/SDK/ShelfKit/`. Its folder and library product have the same name. Both targets `import ShelfKit` to use the same Codable type and App Group store. Exact builds that product and its dependencies separately with extension API restrictions. The extension cannot import the app's Exact modules.
+For Swift files and resources alone, use `"widgetBundle": "ios/Widgets"`. To share a Swift library, name one product whose package is in the `apple/SDK/` or `ios/SDK/` folder of a provider the app uses. Shelf puts [ShelfKit](../../apple/tool/tests/fixtures/widget-bundle/modules/shelf/ios/SDK/ShelfKit) in `modules/shelf/ios/SDK/ShelfKit/`. Its folder and library product have the same name.
+
+Both targets `import ShelfKit` to use the same Codable type and App Group store. Exact builds that product and its dependencies separately with extension API restrictions. The extension cannot import the app's Exact modules.
 
 The folder supplies one `@main` entry point. Exact compiles the Swift files together in Swift 5 mode and uses the app's minimum iOS version. Set `minimumOS` to at least `"17.0"` to use `containerBackground` without an availability check. Exact builds one widget extension, so omit `widgets`, `live_activities` and `controls` when you supply the bundle.
 
@@ -778,6 +780,10 @@ For an [app-owned iOS call transport](../../modules/AUTHORING.md#bring-a-call-tr
 For an [iOS or web provider that reads recordings](../../modules/PACKAGES.md#exactmedia), declare `requires fs.read` in the local module and list `"fs.read app:/tmp"` in `app.json` grants. To delete a clip, declare `requires fs.write` and grant `"fs.write app:/tmp"`.
 
 To [run a command-line tool](../../modules/AUTHORING.md#run-a-command-line-tool) from a Linux app, install `local/process` and name each program in `grants`, as in `"process.run git node"`. A call of any other program is refused.
+
+To [open a route from a Spotlight result](../../modules/AUTHORING.md#open-a-link-in-the-app) on iOS or macOS, declare `requires app.spotlight` in the `module.contract` of one Swift module and list `"app.spotlight"` in `grants`. The app must declare `routes`, and only one of its modules can require this grant. Build a standalone app without collections. On iOS, also omit Canvas drawers in `data/`, `surfaces` and `worlds`.
+
+The other hosts refuse a module that requires `app.spotlight`. In an app that also runs there, call the module under `if page.platform == "ios" || page.platform == "macos":`, with `page` from [`exactPage()`](../../modules/BUILTINS.md). The grant can stay in `app.json`.
 
 To [export text with `saveFile`](../../docs/site/pages/platforms/macos.md#export-a-text-file) from a standalone macOS app or a Windows app, add `"fs.write doc:/"` to `grants` in `app.json`. `exact check macos` and `exact check windows` refuse the call if you grant only a narrower path such as `"fs.write doc:/nested"`.
 
