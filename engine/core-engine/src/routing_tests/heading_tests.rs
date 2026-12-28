@@ -676,3 +676,39 @@ component App
         }
     }
 }
+
+#[test]
+fn only_the_marked_search_tab_stands_apart() {
+    let source = r#"routes nav:
+  tab home "/"
+  tab find "/find"
+component App:
+  action pick(name: string):
+    nav = select(nav, name)
+  view:
+    main navigationKey=`${top(nav).id}`:
+      column flex=1 navigationKey=`${top(nav).id}`:
+        text "Page"
+      row role="tablist" height=56:
+        button role="tab" press=pick("home") testId="home":
+          image "symbol:home"
+          text "Home"
+        button role="tab" rel="search" tabPlacement="separate" press=pick("find") testId="find":
+          image "symbol:search"
+          text "Find"
+"#;
+    for (source, apart) in [
+        (source.to_owned(), true),
+        (source.replace(r#" tabPlacement="separate""#, ""), false),
+    ] {
+        let mut h = Host::new(&contract::compile(&source).unwrap());
+        h.apply(&Op::Open("/"));
+        h.apply(&Op::Present);
+        let flags = ["home", "find"].map(|id| {
+            let tab = h.node(id);
+            let row = h.scene.row::<exact_scene::TabBarItem>(tab);
+            row.unwrap().0.flags & (1 << 2 | 1 << 5)
+        });
+        assert_eq!(flags, [0, 1 << 2 | u32::from(apart) << 5]);
+    }
+}

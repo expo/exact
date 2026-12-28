@@ -256,6 +256,7 @@ selection_flags! {
         paste_html: true [shown] derived(base.field && handles(plan, &[Paste])
             && exact_core_plan::paste_html_required(plan)),
         writing_suggestions: true [hint] from selection::writing_suggestions(plan),
+        vertical_input: true [hint] from exact_core_link::plan_uses_vertical_input(plan),
         field_length: true from selection::field_length(plan),
         field_graphemes: true from selection::field_graphemes(plan),
         range_frames: true from exact_core_plan::uses_range_frame(plan),
@@ -306,6 +307,7 @@ selection_flags! {
         clipboard_html: true from local::writes_clipboard_html(plan),
         header_default: true [hint] from selection::header_default(plan),
         bar_axis: false,
+        back_display: false,
         title_segments: true from selection::headers::controls(plan).segments,
         destructive_button: true from exact_core_link::plan_uses_destructive_button(plan),
         button_hints: true [hint] from selection::native_property(plan, &[PropId::AccessibilityHint, PropId::AccessibilityInputLabels, PropId::AccessibilityValue]),

@@ -45,6 +45,7 @@ fn chrome_nominates_lone_native_root_scroll_and_refuses_drop_seed() -> Result<()
         chrome_path.clone(),
         r.join("apple/tool/tests/navigation/NativeRootScrollProbe.swift"),
         r.join("apple/tool/tests/navigation/BarStandIns.swift"),
+        r.join("apple/title/NoBackTitle.swift"),
     ];
     let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
     let bin = tmp.path().join("native_root_scroll");
@@ -240,6 +241,7 @@ fn pre_push_bar_items_back_guard_and_fixed_cover_insets_refuse_seeds() -> Result
         r.join("apple/swift/BackStack.swift"),
         r.join("apple/swift/HistoryPop.swift"),
         r.join("apple/tool/tests/navigation/BarStandIns.swift"),
+        r.join("apple/title/NoBackTitle.swift"),
     ];
     let defines = [
         "NAV_CHROME",
