@@ -63,7 +63,7 @@ internal fun showIcon(context: Context, name: String?) = require(name == null)
 }
 
 /// Move the launcher entry of the app's activity to the aliases.
-pub(super) fn aliases(manifest: &str, icons: &LauncherIcons) -> Result<String> {
+pub(crate) fn aliases(manifest: &str, icons: &LauncherIcons) -> Result<String> {
     let missing = "Alternate icons need one Android launch activity";
     let (start, end) = manifest.split_once(FILTER).ok_or(missing)?;
     let (body, tail) = end.split_once("</application>").ok_or(missing)?;
