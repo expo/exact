@@ -258,6 +258,7 @@ impl Recipe {
             (shared || app.markdown, "exact_apple_markdown"),
             (development && canvas, "exact_canvas_measure"),
             (development, IOS_DEVELOPMENT),
+            (app.update_script, "exact_update_script"),
             (app.app_http || self.live, "exact_app_http"),
             (app.app_upload || self.live, "exact_app_upload"),
             (app.app_download || self.live, "exact_app_download"),

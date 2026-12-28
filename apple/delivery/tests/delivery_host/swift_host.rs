@@ -77,7 +77,7 @@ fn swift_delivery_host_streams_bounded_update_refuses_redirects_and_rolls_back()
         build_signed_bundle(&keys, 5, base_now + 110, b"unlinked"),
         build_release(&keys, 6, base_now + 110, b"linked", Some(b"good")),
         build_release(&keys, 7, base_now + 110, b"unlinked", Some(b"new")),
-        build_release(&keys, 8, base_now + 110, b"linked", Some(b"throws")),
+        build_release(&keys, 8, base_now + 110, b"new plan", Some(b"throws")),
         build_signed_bundle(&keys, 9, base_now + 110, b"without its file"),
     ]
     .map(|update| {
@@ -205,6 +205,17 @@ fn seeded_swift_host_mutations_are_refused() {
             "host.planFilesRefusal(h) ?? deliverySessionRefusal(data)",
             "deliverySessionRefusal(data)",
             Some(-66),
+        ),
+        (
+            "skips_loading_the_staged_script",
+            r#"            ?? deliveryScriptRefusal(
+              data,
+              {
+                files["app.ibc"] ?? (try? readAssets(h, ["app.ibc"]))?["app.ibc"]
+              })
+"#,
+            "",
+            Some(-67),
         ),
         (
             "latches_first_pixel_on_failure",

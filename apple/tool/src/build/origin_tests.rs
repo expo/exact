@@ -1348,6 +1348,7 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
             ..Default::default()
         };
         let account = delivery::AccountArchive {
+            update_script: false,
             catalogue: &catalogue,
             archive: selected.archive,
             origin: &selected,

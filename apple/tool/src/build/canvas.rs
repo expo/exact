@@ -23,6 +23,7 @@ pub(super) struct Configuration {
     pub(super) activities: bool,
     pub(super) system_spacing: bool,
     pub(super) markdown: bool,
+    pub(super) update_script: bool,
     pub(super) app_http: bool,
     pub(super) app_upload: bool,
     pub(super) app_download: bool,
@@ -155,6 +156,7 @@ impl Configuration {
             activities: !resident && exact_core_plan::uses_activities(plan),
             system_spacing: exact_core_plan::needs_system_spacing(plan),
             markdown: crate::selection::markdown_labels(plan),
+            update_script: false,
             app_http: false,
             app_upload: false,
             app_download: false,
@@ -247,6 +249,13 @@ pub(super) fn prepare(
     } = options;
     let mut configuration = Configuration::for_host(plan, host);
     configuration.live_queries = queries.is_some();
+    configuration.update_script = matches!(
+        host,
+        Host::Standalone {
+            ibex_carrier: true,
+            ..
+        }
+    ) && app.join("delivery.json").is_file();
     let shim = Shim::write(app, out, host, selected.has_undrawn, queries)?;
     let target = catalogue::target(simulator);
     let flags = configuration.rust_flags(host, development);

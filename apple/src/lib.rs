@@ -1393,6 +1393,8 @@ pub mod mac_calls;
 mod share_handler;
 #[cfg(all(feature = "tier2-text", exact_core_product, exact_tier2_text))]
 pub mod tier2_text;
+#[cfg(exact_update_script)]
+pub mod update_script;
 #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
 mod url_session;
 #[cfg(any(test, all(exact_live_queries, target_os = "watchos")))]
