@@ -207,6 +207,7 @@ fn both_rust_printers_use_camel_case_for_scoped_shape_names() {
 
 #[test]
 fn llp1260_rust_plan_value_typed_sources_and_zero_dep_json() {
+    use std::process::Command;
     let src = r#"type Hud = {
   score: number,
   label: string,
@@ -220,14 +221,35 @@ component App:
 "#;
     let plan = contract::compile(src).unwrap();
 
-    // 1. ValueCrate::Plan + emit_sources: true
-    let opts = contract::RustOptions {
-        value_crate: contract::ValueCrate::Plan,
-        emit_value: true,
-        emit_sources: true,
-        emit_json: false,
+    let run = |command: &mut Command| {
+        let out = command.output().unwrap();
+        assert!(
+            out.status.success(),
+            "{command:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
     };
-    let generated = contract::rust_with_options(&plan, &Default::default(), &opts).unwrap();
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("exact_llp1260_json_{nanos}"));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("app.contract"), src).unwrap();
+    let rust = || {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_contract"));
+        cmd.current_dir(&dir).args(["rust", "app.contract"]);
+        cmd
+    };
+    assert_eq!(
+        run(&mut rust()),
+        contract::rust(&plan, &Default::default()).unwrap()
+    );
+    for flags in [&["--sources", "--sources"][..], &["--check"]] {
+        assert_eq!(rust().args(flags).output().unwrap().status.code(), Some(2));
+    }
+    let generated = run(rust().arg("--sources"));
     assert!(generated.contains("::exact_plan::Value"), "{generated}");
     assert!(
         !generated.contains("::exact_data_seam::Value"),
@@ -240,18 +262,12 @@ component App:
         "{generated}"
     );
 
-    // 2. rust_json compiles with ZERO external crates (--extern empty) and handles escaping, None -> null, NaN refusal.
+    // Compile without external crates and check escaping, null and NaN.
     let json_code = contract::rust_json(&plan, &Default::default()).unwrap();
     assert!(!json_code.contains("exact_plan"), "{json_code}");
     assert!(!json_code.contains("exact_data_seam"), "{json_code}");
     assert!(!json_code.contains("serde"), "{json_code}");
 
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!("exact_llp1260_json_{nanos}"));
-    std::fs::create_dir_all(&dir).unwrap();
     let rs = dir.join("hud_json.rs");
     let bin = dir.join("hud_json_bin");
     std::fs::write(
@@ -270,25 +286,11 @@ component App:
         ),
     )
     .unwrap();
-    let compile = std::process::Command::new("rustc")
+    run(Command::new("rustc")
         .arg("--edition=2021")
         .arg(&rs)
         .arg("-o")
-        .arg(&bin)
-        .output()
-        .expect("invoke rustc");
-    assert!(
-        compile.status.success(),
-        "rustc failed:\n{}",
-        String::from_utf8_lossy(&compile.stderr)
-    );
-    let run = std::process::Command::new(&bin)
-        .output()
-        .expect("run hud_json_bin");
-    let _ = std::fs::remove_dir_all(&dir);
-    assert!(
-        run.status.success(),
-        "hud_json_bin failed:\n{}",
-        String::from_utf8_lossy(&run.stderr)
-    );
+        .arg(&bin));
+    run(&mut Command::new(&bin));
+    std::fs::remove_dir_all(&dir).unwrap();
 }
