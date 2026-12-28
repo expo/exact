@@ -150,6 +150,15 @@ fn interestfor_tables_and_invoker_selection_follow_the_product() {
 }
 
 #[test]
+fn window_request_names_follow_the_product() {
+    use exact_schema::PropId::{Screenbrightness, Screencapture};
+    let selected = cfg!(any(not(exact_core_product), exact_window_requests));
+    for id in [Screencapture as u16, Screenbrightness as u16] {
+        assert_eq!(catalog::name(catalog::PROPS, id).is_some(), selected);
+    }
+}
+
+#[test]
 #[cfg(exact_invokers)]
 fn element_actions_select_the_invoker_tables() {
     let plan = contract::compile(

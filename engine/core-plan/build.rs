@@ -14,10 +14,15 @@ mod product;
 fn properties() -> impl Iterator<Item = PropId> {
     let interest = env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
         || env::var_os("CARGO_CFG_EXACT_INTEREST").is_some();
+    let window = env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
+        || env::var_os("CARGO_CFG_EXACT_WINDOW_REQUESTS").is_some();
     let invokers = opens_invokers() || env::var_os("CARGO_CFG_EXACT_INVOKERS").is_some();
     PropId::ALL
         .into_iter()
         .filter(move |&id| interest || id != PropId::Interestfor)
+        .filter(move |&id| {
+            window || !matches!(id, PropId::Screencapture | PropId::Screenbrightness)
+        })
         .filter(move |&id| {
             invokers
                 || !matches!(
