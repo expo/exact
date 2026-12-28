@@ -814,9 +814,9 @@ export async function loadPageShellOptions(gameDir) {
   const defaultArgs =
     typeof desc.start === 'function' ? desc.start({}) : desc.defaultArgs;
   const presentation = presentationPath(desc);
-  const files = desc.files?.map(assetName) ?? [];
-  if (presentation) files.push(presentation);
-  return { descriptor, keyMap, defaultArgs, files, presentation, htmlFile: desc.html && posix.normalize(desc.html) };
+  const files = desc.files?.map(assetName);
+  const htmlFile = desc.html && posix.normalize(desc.html);
+  return { descriptor, keyMap, defaultArgs, files: presentation ? [...files ?? [], presentation] : files, presentation, htmlFile };
 }
 
 // Coalesce edits while the compilers share one snapshot. Publish the Wasm and schema together.
