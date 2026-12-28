@@ -160,6 +160,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/tests/jvm/SceneDecodingTests.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/SoundSession.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/DeclaredWidgets.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/live_updates/Declared.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/HttpTransportTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/AppHttpRequestTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/PressAndPriorityTest.kt"));
@@ -183,6 +184,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/tests/jvm/DatePickerTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/SelectMenuTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/OptionMenusTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/TextLineInkTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/TogglesTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/SliderTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/TextSelectionTest.kt"));
@@ -241,6 +243,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     ]);
     surfaces.push(root.join("android/hybrid/tests/jvm/SoundSession.kt"));
     surfaces.push(root.join("android/hybrid/tests/jvm/DeclaredWidgets.kt"));
+    surfaces.push(root.join("android/hybrid/tests/jvm/live_updates/Declared.kt"));
     surfaces.push(root.join("modules/packages/clipboard/android/ClipboardText.kt"));
     surfaces.push(root.join("android/hybrid/tests/jvm/url/Grants.kt"));
     surfaces.push(root.join("android/hybrid/tests/jvm/capture/CaptureGrants.kt"));
@@ -446,6 +449,13 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
             .arg(&gesture_run_cp)
             .arg("exact.android.OptionMenusTest"),
         "java OptionMenusTest",
+    );
+    run_checked(
+        jdk.command("java")
+            .arg("-cp")
+            .arg(&gesture_run_cp)
+            .arg("exact.android.TextLineInkTest"),
+        "java TextLineInkTest",
     );
     run_checked(
         jdk.command("java")
@@ -810,6 +820,7 @@ object PlainStubParityTest {
         "LaunchingApplicationStubKt.class",
         "LineRoomStubKt.class",
         "ListRevealsStubKt.class",
+        "LiveUpdateStubKt.class",
         "MaterialBackdropStubKt.class",
         "NodeViewsStubKt.class",
         "OpenUrlStubKt.class",
@@ -845,6 +856,7 @@ object PlainStubParityTest {
         "TextDecorationStubKt.class",
         "TextGroupsStubKt.class",
         "TextLanguageStubKt.class",
+        "TextLineInkStubKt.class",
         "TextSelectionStubKt.class",
         "TimePickerStubKt.class",
         "TogglesStubKt.class",

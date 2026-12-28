@@ -128,7 +128,9 @@ impl Runtime {
                 Err(error) => Self::unavailable(error),
             };
         }
-        #[cfg(feature = "ibex-carrier")]
+        #[cfg(all(feature = "ibex-carrier", exact_live_queries))]
+        compile_error!("Choose either ibex-carrier or exact_live_queries for app calls.");
+        #[cfg(all(feature = "ibex-carrier", not(exact_live_queries)))]
         {
             match &mut self.ibex {
                 Ok(ibex) => ibex.reply(target, name, args),

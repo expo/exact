@@ -211,8 +211,8 @@ pub use sites::{
     button_symbol, computes_translate, implicit_control_size, measured_button_style,
     needs_button_face, needs_button_metrics, needs_system_spacing, writes_system_spacing,
 };
+pub use sites::{color_alpha, needs_color_well, needs_slider, needs_stepper, pushes_select};
 pub use sites::{editor_sizing, literal_text};
-pub use sites::{needs_color_well, needs_slider, needs_stepper, pushes_select};
 pub mod visibility;
 
 pub use computed::math_px_sum;
@@ -611,6 +611,13 @@ pub fn text_size_limit(plan: &Plan) -> bool {
     plan.bindings
         .iter()
         .any(|b| b.is_style(vocab::StyleId::MaxTextSize))
+}
+
+/// Whether a text draws its lines in a colour of their own.
+pub fn decoration_ink(plan: &Plan) -> bool {
+    plan.bindings
+        .iter()
+        .any(|b| b.is_style(vocab::StyleId::TextDecorationColor))
 }
 
 /// Whether a slider limits selection independently of its track.

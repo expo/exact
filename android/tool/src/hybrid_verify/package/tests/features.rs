@@ -515,6 +515,26 @@ fn a_scroll_clip_margin_selects_its_scene_row_and_the_canvas_that_reads_it() {
 }
 
 #[test]
+fn a_line_colour_selects_its_scene_row_and_its_painter() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (line, selected) in [("underline #245c46", true), ("underline", false)] {
+        let body = format!("text \"Read\" text-decoration=\"{line}\"");
+        let features = Features::for_plan(&hello_plan(dir.path(), &body));
+        let sources = features.kotlin_sources(&root, dir.path()).unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(
+            features.link_flags.contains(&"--cfg=exact_text_line_ink"),
+            selected
+        );
+        assert_eq!(has("TextLineInk.kt"), selected);
+        assert_eq!(has("TextLineInkStub.kt"), !selected);
+        assert!(has("TextDecoration.kt"));
+    }
+    assert!(!compile_only_classes(&root).any(|name| name == "TextLineInkKt"));
+}
+
+#[test]
 fn a_hover_look_selects_its_scene_row_and_brings_the_roles_that_it_names() {
     let dir = tempfile::tempdir().unwrap();
     for (look, selected, plain) in [

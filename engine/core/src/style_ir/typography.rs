@@ -104,6 +104,9 @@ pub fn apply_text_transform(text: &str, transform: u8) -> alloc::borrow::Cow<'_,
 
 #[cfg(exact_typography)]
 const ANCESTOR_DECORATION: P = P(0x7ffc);
+/// The colours of the underline and the line through a text, each from the box that draws the line.
+#[cfg(exact_decoration_ink)]
+const LINE_INKS: [P; 2] = [P(0x7ffa), P(0x7ffb)];
 
 /// Resolved rows for native text measurement and presentation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -122,6 +125,9 @@ pub struct TypographyRows {
     pub text_box: u8,
     /// `0` = `none`, `1` = `uppercase`, `2` = `lowercase`, `3` = `capitalize`.
     pub text_transform: u8,
+    /// Counts the changes of [`ComputedStyle::line_inks`], outside the layout wire format.
+    #[cfg(exact_decoration_ink)]
+    pub line_inks: u8,
     pub language: super::Language,
 }
 
@@ -264,6 +270,34 @@ impl ComputedStyle {
         self.decoration() | ancestor
     }
 
+    /// The light and dark colour of the underline and of the line through the text, where the box
+    /// that draws the line sets one. The others have the colour of the letters.
+    pub fn line_inks(&self) -> [Option<[u32; 2]>; 2] {
+        #[cfg(exact_decoration_ink)]
+        return LINE_INKS.map(|line| match self.extension(line) {
+            Some(V::ColorPair(ink)) => Some(ink),
+            _ => None,
+        });
+        #[cfg(not(exact_decoration_ink))]
+        [None; 2]
+    }
+
+    #[cfg(exact_decoration_ink)]
+    fn resolve_line_inks(&mut self, parent: Option<&Self>) -> Result<(), CoreFault> {
+        let own = self.decoration();
+        for (i, line) in LINE_INKS.into_iter().enumerate() {
+            let ink = if own & (1 << i) != 0 {
+                self.extension(P::TEXT_DECORATION_COLOR)
+            } else {
+                parent.and_then(|p| p.extension(line))
+            };
+            if let Some(ink) = ink {
+                self.set_extension(line, ink)?;
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn typography_changes(&self, other: &Self) -> bool {
         if !self.may_have_typography() && !other.may_have_typography() {
             return false;
@@ -288,6 +322,10 @@ impl ComputedStyle {
             P::SYMBOL_VARIANT,
             #[cfg(exact_text_limit)]
             P::MAX_TEXT_SIZE,
+            #[cfg(exact_decoration_ink)]
+            LINE_INKS[0],
+            #[cfg(exact_decoration_ink)]
+            LINE_INKS[1],
         ]
         .iter()
         .any(|&p| self.extension(p) != other.extension(p))
@@ -310,6 +348,8 @@ impl ComputedStyle {
                 && P::LANGUAGE.0 >= P::LETTER_SPACING.0
         );
         self.inherit_typography(parent, kind)?;
+        #[cfg(exact_decoration_ink)]
+        self.resolve_line_inks(parent)?;
         #[cfg(exact_face_options)]
         {
             use crate::layout_seam::LayoutKind::Image;

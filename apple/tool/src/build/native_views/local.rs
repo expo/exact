@@ -8,7 +8,8 @@ pub use exact_apple_stamp::plist::APPLE_SIGN_IN;
 use exact_apple_stamp::{plist::Entitlements, SdkTarget};
 pub use exact_module_schema::local::passkeys::GRANT as PASSKEYS;
 pub use exact_module_schema::local::{approves, protocol_routes};
-use exact_module_schema::{codegen, local, Target};
+pub use exact_module_schema::Target;
+use exact_module_schema::{codegen, local};
 use exact_plan::Plan;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
@@ -16,9 +17,20 @@ use std::fmt::Write;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+#[cfg(target_os = "macos")]
+#[path = "editor.rs"]
+mod editor;
+#[cfg(target_os = "macos")]
+pub use editor::clear_ios_editor;
+
+#[path = "provider_inputs.rs"]
+mod provider_inputs;
+
 #[derive(Debug, Default)]
 pub struct Packages {
     providers: Vec<Provider>,
+    #[cfg(target_os = "macos")]
+    editor: Option<PathBuf>,
     #[cfg(test)]
     capture_access: Option<PathBuf>,
     temporary_files: bool,
@@ -1211,10 +1223,14 @@ impl Packages {
             graph.frameworks(&provider.directory, ctx.sdk_name)?;
         }
         let mut libs = vec![];
-        search.extend(graph.build(ctx, &self.lock, &mut libs).map_err(readable)?);
+        #[cfg(target_os = "macos")]
+        let deps = &self.dependency_build(ctx);
+        #[cfg(not(target_os = "macos"))]
+        let deps = ctx;
+        search.extend(graph.build(deps, &self.lock, &mut libs).map_err(readable)?);
         for provider in &self.providers {
             if let Some(library) = &provider.library {
-                let built = library.build(&provider.module, ctx)?;
+                let built = library.build(&provider.module, deps)?;
                 search.extend(["-I".into(), built.interface.display().to_string()]);
                 libs.extend(built.link);
             }
@@ -1232,50 +1248,27 @@ impl Packages {
                 .flatten()
                 .cloned(),
         );
-        let compile = |provider: &Provider| {
-            let name = &provider.module;
-            let glue = ctx.out.join(format!("{name}Bindings.swift"));
-            fs::write(&glue, &provider.bindings).map_err(|e| e.to_string())?;
-            let mut files = provider.sources.clone();
-            if provider.package == local::MAPS && files.iter().any(|p| p.ends_with("MapUser.swift"))
-            {
-                for file in &mut files {
-                    let name = file.file_name().unwrap().to_string_lossy();
-                    if let Some(source) = local::maps::under_user(&name) {
-                        *file = ctx.out.join(&*name);
-                        fs::write(file, source).map_err(|e| e.to_string())?;
-                    }
-                }
-            }
-            files.push(glue);
-            let mut options = flags.to_vec();
-            if ctx.sdk_name != "macosx"
-                && local::app_owned(&provider.package)
-                && provider.library.is_none()
-            {
-                crate::build::widgets::collect_shortcuts(
-                    ctx.out,
-                    name,
-                    &provider.sources,
-                    &mut options,
-                )
-                .map_err(|e| e.to_string())?;
-            }
-            ctx.compile(name, &files, &search, product, &options)
+        let inputs = self.provider_inputs(ctx, mode, &search)?;
+        let compile = |(provider, files): &(&Provider, Vec<PathBuf>)| {
+            let options = provider.compiler_flags(ctx, flags)?;
+            ctx.compile(&provider.module, files, &search, product, &options)
                 .map_err(|error| readable(at_class(error, provider)))
         };
         let parallel = matches!(mode, Composition::Development)
             && ctx.sdk_name == "macosx"
             && self.independent_providers();
-        for group in self.providers.chunks(if parallel { 6 } else { 1 }) {
+        let batch = if parallel { 6 } else { 1 };
+        for group in inputs.chunks(batch) {
             let outputs = std::thread::scope(|scope| {
                 let jobs: Vec<_> = group.iter().map(|p| scope.spawn(|| compile(p))).collect();
                 jobs.into_iter()
                     .map(|job| job.join().map_err(|_| "Swift provider build panicked")?)
                     .collect::<Result<Vec<_>, String>>()
             })?;
-            for (provider, output) in group.iter().zip(outputs) {
+            for ((provider, _), output) in group.iter().zip(outputs) {
                 let name = &provider.module;
+                #[cfg(target_os = "macos")]
+                self.snapshot_provider(ctx, mode, name)?;
                 if separate {
                     registry.push_str("internal ");
                 }

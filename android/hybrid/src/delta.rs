@@ -319,6 +319,11 @@ impl Session {
             ))]
             mark_rows!(text_languages, MASK_TEXT_STYLE);
             #[cfg(any(
+                exact_text_line_ink,
+                not(any(target_os = "android", exact_no_scene_colours))
+            ))]
+            mark_rows!(text_line_inks, MASK_TEXT_STYLE);
+            #[cfg(any(
                 exact_scroll_zoom,
                 not(any(target_os = "android", exact_no_scene_colours))
             ))]
@@ -569,6 +574,11 @@ impl Session {
                         not(any(target_os = "android", exact_no_scene_colours))
                     ))]
                     Some(Table::TextLanguage) => MASK_TEXT_STYLE,
+                    #[cfg(any(
+                        exact_text_line_ink,
+                        not(any(target_os = "android", exact_no_scene_colours))
+                    ))]
+                    Some(Table::TextLineInk) => MASK_TEXT_STYLE,
                     #[cfg(any(
                         exact_scroll_zoom,
                         not(any(target_os = "android", exact_no_scene_colours))
@@ -1067,12 +1077,17 @@ impl Session {
                 if !language.is_empty() {
                     text_align |= 0x20;
                 }
+                let line_inks = sparse::line_inks(&self.snapshot, id, dark, &mut text_flags);
+                if line_inks.is_some() {
+                    text_align |= 0x10;
+                }
                 push_u32(&mut buf, text_color_opt.unwrap_or(0));
                 push_f32(&mut buf, font_size);
                 push_u16(&mut buf, font_weight);
                 push_f32(&mut buf, line_height);
                 // The alignment byte also has the place of the ellipsis, and announces an optional
-                // spacing after the line limit. Bit 5 announces a language after the spacing.
+                // spacing after the line limit. Bit 5 announces a language after the spacing, and bit 4
+                // the colours of the lines after the language.
                 buf.push(text_align | (u8::from(spacing != 0.) << 7));
                 // Bits 2 and 3 carry underline and line-through.
                 buf.push(text_flags | (has_text_color << 4));
@@ -1087,6 +1102,9 @@ impl Session {
                 }
                 if !language.is_empty() {
                     push_str(&mut buf, language);
+                }
+                for ink in line_inks.into_iter().flatten() {
+                    push_u32(&mut buf, ink);
                 }
             }
 

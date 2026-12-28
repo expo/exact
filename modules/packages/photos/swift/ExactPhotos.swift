@@ -1,4 +1,4 @@
-// ExactPhotos: iOS Swift 6 PHPickerViewController adapter for `@exact/photos`
+// ExactPhotos: Apple Swift 6 PHPickerViewController adapter for `@exact/photos`
 // (`picker` Beta slice, LLP 1209.003 D1, LLP 1172.008.000 §3.5).
 // Permissionless system photo/video picker with MIME/UTType + byte-size validation,
 // session-scoped temp-file handoff, and deterministic `destroy()` cleanup (P12).
@@ -6,8 +6,13 @@
 import ExactModules
 import Foundation
 import PhotosUI
-import UIKit
 import UniformTypeIdentifiers
+
+#if os(macOS)
+  import AppKit
+#else
+  import UIKit
+#endif
 
 public struct ExactPhotoPickPolicy: Sendable, Equatable {
   public let maxCount: Int
@@ -125,9 +130,7 @@ struct ExactPhotosSelection {
 /// Routes one controller's callbacks to the pick it was presented for, so a controller whose
 /// pick was retired can never settle a later pick.
 @MainActor
-final class ExactPhotosPickerDelegate: NSObject, PHPickerViewControllerDelegate,
-  UIAdaptivePresentationControllerDelegate
-{
+final class ExactPhotosPickerDelegate: NSObject, PHPickerViewControllerDelegate {
   private weak var pick: PendingPick?
   private weak var session: ExactPhotosSession?
 
@@ -137,24 +140,35 @@ final class ExactPhotosPickerDelegate: NSObject, PHPickerViewControllerDelegate,
   }
 
   func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
-    picker.dismiss(animated: true)
     finish(
       results.map {
         ExactPhotosSelection(provider: $0.itemProvider, assetIdentifier: $0.assetIdentifier)
       })
   }
 
-  func presentationControllerDidDismiss(_ controller: UIPresentationController) {
-    finish([])
-  }
-
   func finish(_ selection: [ExactPhotosSelection]) {
     guard let pick, let session else { return }
+    if let controller = pick.controller { dismissPicker(controller) }
     session.finishPicking(pick, selection: selection)
   }
 }
 
-/// Session-scoped iOS PHPicker adapter (`@exact/photos`, `picker` slice)
+#if os(macOS)
+  @MainActor private func dismissPicker(_ picker: PHPickerViewController) {
+    if let sheet = picker.viewIfLoaded?.window { sheet.sheetParent?.endSheet(sheet) }
+  }
+#else
+  extension ExactPhotosPickerDelegate: UIAdaptivePresentationControllerDelegate {
+    func presentationControllerDidDismiss(_ controller: UIPresentationController) {
+      finish([])
+    }
+  }
+  @MainActor private func dismissPicker(_ picker: PHPickerViewController) {
+    picker.dismiss(animated: true)
+  }
+#endif
+
+/// Session-scoped Apple PHPicker adapter (`@exact/photos`, `picker` slice)
 /// conforming directly to the schema-generated `ExactPhotosPickerSlice` protocol.
 /// Holds zero process-wide mutable state (P12).
 public final class ExactPhotosSession: NSObject, ExactPhotosPickerSlice, @unchecked Sendable {
@@ -239,7 +253,7 @@ public final class ExactPhotosSession: NSObject, ExactPhotosPickerSlice, @unchec
       progress.cancel()
     }
     if let controller = claimed.controller {
-      Task { @MainActor in controller.dismiss(animated: true) }
+      Task { @MainActor in dismissPicker(controller) }
     }
     claimed.completion?(.failure(ModuleCallError.cancelled(requestId: claimed.requestId)))
   }
@@ -297,7 +311,9 @@ public final class ExactPhotosSession: NSObject, ExactPhotosPickerSlice, @unchec
     let picker = PHPickerViewController(configuration: makeConfiguration())
     let delegate = ExactPhotosPickerDelegate(pick: pick, session: self)
     picker.delegate = delegate
-    picker.presentationController?.delegate = delegate
+    #if os(iOS)
+      picker.presentationController?.delegate = delegate
+    #endif
     try state.lock.withLock {
       if state.destroyed {
         throw ModuleCallError.cancelled(requestId: context.requestId)
