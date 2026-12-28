@@ -241,13 +241,12 @@ pub(super) fn embed(
         }
     }
     if !dynamic.is_empty() {
-        let (base, rpath) = if triple.contains("-apple-macos") {
-            (
-                resources.parent().ok_or("expected Contents/Resources")?,
-                "@executable_path/../Frameworks",
-            )
+        let mac = triple.contains("-apple-macos");
+        let rpath = runtime_path(mac);
+        let base = if mac {
+            resources.parent().ok_or("expected Contents/Resources")?
         } else {
-            (resources, "@executable_path/Frameworks")
+            resources
         };
         let root = base.join("Frameworks");
         reject_if!(root.is_symlink() => "framework destination may not be a symlink");
@@ -262,6 +261,96 @@ pub(super) fn embed(
         args.extend(strings(&["-Xlinker", "-rpath", "-Xlinker", rpath]));
     }
     Ok(archives)
+}
+
+/// Only the linked image tells us which back-deployed Swift libraries survived
+/// stripping. Reserve one LC_RPATH (48 bytes aligned) because incremental
+/// Swift can skip a second link when only the linker flags change.
+pub(in crate::build) fn link_with_runtime(
+    args: &mut Vec<String>,
+    executable: &Path,
+    link: impl FnOnce(&[String]) -> crate::Result<String>,
+) -> crate::Result<()> {
+    // The compiler can run in the app directory and the scanner in the checkout.
+    let executable = std::path::absolute(executable)?;
+    let path = executable.to_str().ok_or("non-UTF-8 Swift executable")?;
+    let output = args
+        .windows(2)
+        .rposition(|pair| pair[0] == "-o")
+        .ok_or("missing Swift output")?;
+    args[output + 1] = path.into();
+    if !cfg!(target_os = "macos") {
+        return link(args).map(drop);
+    }
+    let [flag, sdk, ..] = args.as_slice() else {
+        return Err("missing Swift SDK".into());
+    };
+    reject_if!(flag != "--sdk" => "expected --sdk before swiftc");
+    let sdk = sdk.clone();
+    let mac = sdk == "macosx";
+    let rpath = runtime_path(mac);
+    let needs_path = !args
+        .windows(4)
+        .any(|a| a == ["-Xlinker", "-rpath", "-Xlinker", rpath]);
+    if needs_path {
+        args.extend(strings(&["-Xlinker", "-headerpad", "-Xlinker", "30"]));
+    }
+    link(args)?;
+    let device = sdk == "iphoneos";
+    let libraries = crate::run(
+        "xcrun",
+        &strings(&[
+            "swift-stdlib-tool",
+            "--print",
+            "--platform",
+            &sdk,
+            "--scan-executable",
+            path,
+        ]),
+    )?;
+    if libraries.is_empty() {
+        return Ok(());
+    }
+    let bin = executable.parent().ok_or("missing executable directory")?;
+    let base = if mac {
+        bin.parent().ok_or("missing Contents directory")?
+    } else {
+        bin
+    };
+    let root = base.join("Frameworks");
+    reject_if!(root.is_symlink() => "framework destination may not be a symlink");
+    fs::create_dir_all(&root)?;
+    for source in libraries.lines() {
+        let name = Path::new(source)
+            .file_name()
+            .ok_or("missing Swift library name")?;
+        let dest = root.join(name);
+        reject_if!(dest.is_symlink() || dest.exists() => "Swift library destination already exists: {}", dest.display());
+        let dest = dest.to_str().ok_or("non-UTF-8 Swift library path")?;
+        crate::run(
+            "/usr/bin/ditto",
+            &strings(&["--arch", "arm64", source, dest]),
+        )?;
+        if device {
+            // The device signer verifies every image is unsigned before it starts.
+            crate::run("/usr/bin/codesign", &strings(&["--remove-signature", dest]))?;
+        }
+    }
+    if needs_path {
+        crate::run(
+            "xcrun",
+            &strings(&["install_name_tool", "-add_rpath", rpath, path]),
+        )?;
+    }
+    Ok(())
+}
+
+fn runtime_path(mac: bool) -> &'static str {
+    if mac {
+        "@executable_path/../Frameworks"
+    } else {
+        "@executable_path/Frameworks"
+    }
 }
 
 /// The app's entitlements apply only to its executable. Each nested image

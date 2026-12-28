@@ -399,26 +399,16 @@ fn native_hosts_refuse_the_files_they_cannot_share_where_they_are_written() {
     let mut session = contract::CompileSession::new();
     session.set_contract_overlay(path, source);
     let paths = ["\"app:/data/", "\"app:/cache/", "`app:/data/"];
-    let apple = ["cannot share files yet", "canShareFiles", "`text=`"];
-    let android = [
-        "cannot share pictures or files yet",
-        "canShareFiles",
-        "`url=`",
-    ];
-    for (host, words, starts) in [
-        ("ios", apple, &paths[..]),
-        ("macos", apple, &paths),
-        // A list's span is its opening bracket.
-        ("android", android, &["[", "[", "[", "cards"]),
-    ] {
+    let words = ["cannot share files yet", "canShareFiles", "`text=`"];
+    for host in ["ios", "macos", "android"] {
         let errors = session
             .check_target(path, Some(host), &mut Default::default())
             .err()
             .expect("a share with files that the host cannot read");
         let build = contract::check_plan_target(&plan, host, Some(&map), path).unwrap_err();
         assert_eq!(errors, build);
-        assert_eq!(errors.len(), starts.len(), "{errors:?}");
-        for ((error, start), line) in errors.iter().zip(starts).zip(5..) {
+        assert_eq!(errors.len(), paths.len(), "{errors:?}");
+        for ((error, start), line) in errors.iter().zip(paths).zip(5..) {
             assert_eq!(error.span.line, line);
             let text = source.lines().nth(line as usize - 1).unwrap();
             let entry = &text[error.span.col as usize - 1..error.span.end_col as usize - 1];
@@ -433,13 +423,20 @@ fn native_hosts_refuse_the_files_they_cannot_share_where_they_are_written() {
         .replace(r#", "app:/cache/export.txt""#, "")
         .replace("`app:/data/notes.txt`", "`${file}`");
     session.set_contract_overlay(path, fixed);
-    for host in ["ios", "macos"] {
+    for host in ["ios", "macos", "android"] {
         session
             .check_target(path, Some(host), &mut Default::default())
             .unwrap();
     }
-    let mut android = |test: &str| {
-        let source = r##"type Page = { canSharePictures: bool, platform: string }
+    // Only the web shares a file by its path, so a guarded call is for the web alone.
+    for host in ["ios", "macos", "android"] {
+        for (test, admitted) in [
+            ("page.canShareFiles", true),
+            (r#"page.platform == "web""#, true),
+            ("!page.canShareFiles", false),
+            ("page.canSharePictures", false),
+        ] {
+            let source = r##"type Page = { canShareFiles: bool, canSharePictures: bool, platform: string }
 component App:
   view:
     column:
@@ -454,39 +451,11 @@ component Card:
   resource page = exactPage() as shape Page
   action send:
     if TEST:
-      share(files=["#card"])
-    else:
-      share(title="Notes", text="Hello", url="https://example.com/")
-  view:
-    button "Share" id="card" press=send
-"##;
-        session.set_contract_overlay(path, source.replace("TEST", test));
-        session.check_target(path, Some("android"), &mut Default::default())
-    };
-    for test in ["page.canSharePictures", r#"page.platform == "ios""#] {
-        android(test).unwrap();
-    }
-    for test in ["!page.canSharePictures", r#"page.platform == "android""#] {
-        let errors = android(test).err().expect("a picture that Android shares");
-        assert_eq!((errors.len(), errors[0].span.line), (1, 16), "{errors:?}");
-    }
-    // Only the web shares a file by its path, so a guarded call is for the web alone.
-    for host in ["ios", "macos", "android"] {
-        for (test, admitted) in [
-            ("page.canShareFiles", true),
-            (r#"page.platform == "web""#, true),
-            ("!page.canShareFiles", false),
-        ] {
-            let source = r##"type Page = { canShareFiles: bool, platform: string }
-component App:
-  resource page = exactPage() as shape Page
-  action send:
-    if TEST:
       share(files=["app:/data/notes.txt"])
     else:
-      share(text="Notes")
+      share(files=["#card"])
   view:
-    button "Share" press=send
+    button "Share" id="card" press=send
 "##;
             session.set_contract_overlay(path, source.replace("TEST", test));
             let checked = session.check_target(path, Some(host), &mut Default::default());

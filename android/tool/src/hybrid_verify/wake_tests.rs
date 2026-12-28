@@ -577,3 +577,21 @@ fn an_app_keeps_only_the_sanitizers_that_it_calls() {
         }
     }
 }
+
+#[test]
+fn only_a_picture_app_has_the_png_provider_in_dex() {
+    for (args, pictures) in [(r#"text="Hi""#, false), (r##"files=["#card"]"##, true)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  action go:\n    share({args})\n  view:\n    button \"Go\" id=\"card\" press=go\n"
+        ))
+        .unwrap();
+        let mut classes = ["exact.android.OpenUrlNative", "exact.android.ShareKt"]
+            .map(String::from)
+            .into_iter()
+            .collect();
+        let symbol = "00000100 T Java_exact_android_OpenUrlNative_take";
+        assert_eq!(verify(&plan, false, &classes, symbol).is_ok(), !pictures);
+        classes.insert("exact.modules.exact_share.SharedPngs".into());
+        assert_eq!(verify(&plan, false, &classes, symbol).is_ok(), pictures);
+    }
+}
