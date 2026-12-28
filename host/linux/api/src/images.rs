@@ -5,12 +5,17 @@ use exact_plan::{Opcode, TypeKind};
 use image::{ImageDecoder, ImageFormat};
 use std::collections::{BTreeMap, BTreeSet};
 
+#[cfg(feature = "photos")]
+mod copied;
+#[cfg(feature = "photos")]
+pub use copied::copied_png;
+
 const MIB: usize = 1024 * 1024;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Images {
-    #[cfg(feature = "transfers")]
+    #[cfg(feature = "photos")]
     #[serde(skip)]
     pub photos: photos::Photos,
     /// The app's folder, once a presenter with the app's own modules opens the package.
@@ -411,7 +416,7 @@ impl Images {
 
     pub(super) fn collect(root: &Path, plan: &Plan) -> Result<Self, String> {
         let mut images = Self::baked(plan)?;
-        #[cfg(feature = "transfers")]
+        #[cfg(feature = "photos")]
         {
             images.photos = photos::Photos::collect(root, plan)?;
         }
