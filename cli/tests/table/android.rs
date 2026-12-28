@@ -572,19 +572,43 @@ fn android_and_preview_admit_open_url_without_a_reply() {
 }
 
 #[test]
-fn android_points_each_scroll_refusal_at_its_own_call() {
+fn windows_names_what_works_instead_of_reading_and_moving_a_scroller() {
+    let read =
+        r#"top = (match scrollMetrics("feed") { case some(m) => m.scrollTop, case none => 0 })"#;
+    for (call, name, instead) in [
+        (
+            "scrollBy(\"feed\", 0, 200)",
+            "`scrollBy`",
+            "`scrollIntoView(id)`",
+        ),
+        ("scrollBy(0, 200)", "`scrollBy`", "`scrollIntoView(id)`"),
+        (read, "scrollMetrics", "`reachend`"),
+    ] {
+        let source = format!(
+            "component App:\n  state top = 0\n  action go:\n    {call}\n  view:\n    scroll id=\"feed\" height=200:\n      button \"Go\" press=go\n      text `${{top}}`\n"
+        );
+        let out = run_app("exact check windows", &source);
+        let said = format!("{:?}", out.findings);
+        assert!(said.contains(name) && said.contains(instead), "{said}");
+    }
+}
+
+#[test]
+fn ios_points_a_scroll_refusal_at_its_own_call() {
     let (page, element) = ("scrollBy(0, 200)", "scrollBy(\"feed\", 0, 200)");
-    for (first, second, lines) in [(page, element, [3, 4]), (element, page, [4, 3])] {
+    for (first, second, line) in [(page, element, 3), (element, page, 4)] {
         let source = format!(
             "component App:\n  action go:\n    {first}\n    {second}\n  view:\n    scroll id=\"feed\" height=200:\n      button \"Go\" press=go\n"
         );
-        let out = run_app("exact check android", &source);
-        assert_eq!(out.findings.len(), 2, "{:?}", out.findings);
-        for (key, line) in ["command.scrollBy.page", "command.scrollBy"]
-            .into_iter()
-            .zip(lines)
-        {
-            assert_eq!(finding_sites(&out, key), [("app.contract", line)], "{key}");
+        let out = run_app("exact check ios", &source);
+        assert_eq!(out.findings.len(), 1, "{:?}", out.findings);
+        let key = "command.scrollBy.page";
+        assert_eq!(finding_sites(&out, key), [("app.contract", line)]);
+        let said = &finding(&out, key).unwrap().message;
+        assert!(said.contains("`scrollBy(id, x, y)`"), "{said}");
+        for host in ["android", "linux"] {
+            let out = run_app(&format!("exact check {host}"), &source);
+            assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
         }
     }
 }

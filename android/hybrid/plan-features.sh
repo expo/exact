@@ -97,6 +97,7 @@ read_plan_features() {
         has_scene_overflow:--has-scene-overflow \
         has_scroll_clip:--has-scroll-clip \
         has_scroll_drags:--has-scroll-drags \
+        has_scroll_metrics:--has-scroll-metrics \
         has_scroll_snap:--has-scroll-snap \
         has_scroll_zoom:--has-scroll-zoom \
         has_select:--has-select \

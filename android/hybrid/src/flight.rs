@@ -121,7 +121,7 @@ impl Session {
                 #[cfg(exact_canvas_capture)]
                 CaptureCanvas(..) => self.host_commands.push(command),
                 #[cfg(exact_list_reveals)]
-                Reveal(..) | RevealInsets(..) => self.host_commands.push(command),
+                Reveal(..) | RevealInsets(..) | ScrollBy(..) => self.host_commands.push(command),
                 #[cfg(all(exact_list_reveals, any(not(exact_core_product), exact_reveal_results)))]
                 RevealTicket(..) => self.host_commands.push(command),
                 #[cfg(exact_field_commands)]
@@ -342,11 +342,6 @@ impl Session {
                 .then_some(|node| self.test_ids.get(&node).map(String::as_str));
             match self.engine.take_revision_with_test_ids(previous) {
                 Ok(Some((rev, renamed))) => {
-                    // The rows that show are known once the scene is laid out.
-                    #[cfg(exact_android_diagnostics)]
-                    while let Some(warning) = self.engine.next_limit() {
-                        crate::log_warning(Some(warning));
-                    }
                     let h = rev.header;
                     let ack = Acknowledgement::new(h.session, h.revision, h.generation);
                     #[cfg(not(exact_dynamic_colours))]
@@ -428,6 +423,12 @@ impl Session {
                     return None;
                 }
             }
+        }
+        // The rows that show are known once the scene is laid out, and the page that
+        // `scrollBy(x, y)` moves once the commands are drained.
+        #[cfg(exact_android_diagnostics)]
+        while let Some(warning) = self.engine.next_limit() {
+            crate::log_warning(Some(warning));
         }
         #[cfg(any(exact_app_scheme, not(exact_core_product)))]
         self.follow_app_scheme();
