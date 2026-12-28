@@ -41,7 +41,9 @@ import UIKit
         let swipe = self.replaceSwipe(view("swipe"), in: host)
         let session = GestureSessionHost.forHost(host)
         var time = CACurrentMediaTime() + 30
-        @MainActor func follow(_ handle: String, _ target: String, _ label: String) -> [CGFloat] {
+        @MainActor func follow(
+          _ handle: String, _ target: String, _ label: String, ends: [UInt32] = [3, 2]
+        ) -> [CGFloat] {
           var node = UInt64(view(handle).tag)
           let source = view(target)
           let mark = view(label)
@@ -52,7 +54,7 @@ import UIKit
               session.raw, 1, phase, x, 0, time, .infinity, .infinity, &node, 1)
             session.display(at: time)
           }
-          for end: UInt32 in [3, 2] {
+          for end in ends {
             step(0, 0)
             step(1, 12)
             let start = 12 - source.transform.tx
@@ -71,8 +73,11 @@ import UIKit
           }
           return samples
         }
+        let pair = ["grip", "handle"].map { follow($0, "image", "second", ends: [3]) }
+        ExactGestureBridge.detach(view("grip"))
         let samples: [String: Any] = [
           "direct": follow("direct", "direct", "first"),
+          "pair": pair,
           "handle": follow("handle", "image", "second"),
           "swipe": swipe,
           "mounted": mounted, "competing": onMount || onEdit, "fade": fading,

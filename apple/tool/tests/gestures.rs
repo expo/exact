@@ -122,6 +122,13 @@ fn gesture_timing_follows_the_current_style() -> Result<()> {
     device.delete()?;
     let samples = result?;
     eprintln!("{samples}");
+    let pair = samples["pair"].as_array().unwrap();
+    assert_eq!(pair.len(), 2);
+    for drag in pair {
+        // The hint stays with the displayed photo across a sync, whichever handle moved it.
+        assert_eq!(drag[1], drag[2]);
+        assert_eq!(drag[2].as_f64().unwrap(), drag[0].as_f64().unwrap() / 64.);
+    }
     assert_eq!(samples["handle"], samples["direct"]);
     assert_eq!(
         samples["direct"],

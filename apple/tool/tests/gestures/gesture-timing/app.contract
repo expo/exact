@@ -30,5 +30,6 @@ component App:
         text "Direct" testId="first" animation="fade 1s linear both" animation-timeline="--direct" animation-range="0px 64px"
       column width=200 height=60 overflow="hidden":
         box id="image" testId="image" width=200 height=60 -exact-drag-timeline="--image x":
-          box testId="handle" width=200 height=60 transformDragFor="image" transformgeometry=measure transformrelease=place touch-action="none":
+          box testId="handle" width=200 height=30 transformDragFor="image" transformgeometry=measure transformrelease=place touch-action="none":
             text "Handle" testId="second" animation="fade 1s linear both" animation-timeline="--image" animation-range="0px 64px"
+          box testId="grip" width=200 height=30 transformDragFor="image" transformgeometry=measure transformrelease=place touch-action="none":
