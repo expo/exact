@@ -167,7 +167,7 @@ pub(super) fn hooks(
     row_hooks.block_handles = !plan.facts.replies.handle_sites.is_empty();
     row_hooks.layout_pan = events::layout_pan(plan);
     row_hooks.inert = crate::control::Inert::for_plan(plan);
-    row_hooks.popover_toggles = events::popover_toggles(plan);
+    row_hooks.popover_toggles = plan.popover_toggles();
     row_hooks.swipe_toggles = exact_core_plan::swipes::has_swipe_toggles(plan);
     row_hooks.pan_start = events::pan_start(plan);
     row_hooks.pan_switch = events::pan_switch(plan);

@@ -656,6 +656,7 @@ pub(crate) fn runtime_for_plan(
     early: String,
     press_keys: bool,
     fieldset: bool,
+    popover_toggles: bool,
     inert: Inert,
 ) -> String {
     runtime_for(
@@ -672,7 +673,7 @@ pub(crate) fn runtime_for_plan(
             press_keys,
             layout_pan: layout_pan(plan),
             inert,
-            popover_toggles: popover_toggles(plan),
+            popover_toggles,
             swipe_toggles: exact_core_plan::swipes::has_swipe_toggles(plan),
             pan_start: pan_start(plan),
             pan_switch: pan_switch(plan),
@@ -1321,9 +1322,19 @@ pub(crate) fn wire(
     early: String,
     press_keys: bool,
     fieldset: bool,
+    popover_toggles: bool,
     inert: Inert,
 ) -> Result<String, String> {
-    let helper = runtime_for_plan(plan, multi, true, early, press_keys, fieldset, inert);
+    let helper = runtime_for_plan(
+        plan,
+        multi,
+        true,
+        early,
+        press_keys,
+        fieldset,
+        popover_toggles,
+        inert,
+    );
     if helper.is_empty() {
         return Ok(runtime.into());
     }

@@ -30,22 +30,6 @@ pub(crate) fn media(plan: &Plan, node: &NodesRow) -> Vec<&'static str> {
         .collect()
 }
 
-fn holds(plan: &Plan, node: &NodesRow, id: exact_kernel_style::PropId, word: Option<&str>) -> bool {
-    node.bindings.iter().map(|b| plan.binding(b)).any(|b| {
-        b.kind == exact_plan::BindingKind::Prop
-            && b.id == id as u16
-            && word.is_none_or(|word| mentions(plan, &b, word))
-    })
-}
-
-pub(crate) fn popover_toggles(plan: &Plan) -> bool {
-    plan.handlers.iter().any(|h| h.event == EventKind::Toggle)
-        && plan.nodes.iter().any(|node| {
-            handles(plan, &node, EventKind::Toggle)
-                && holds(plan, &node, exact_kernel_style::PropId::Popover, None)
-        })
-}
-
 /// Whether a field sends the presses on its atoms. The compiler admits them on a `text` and a
 /// `textarea`.
 pub(crate) fn presses_field(plan: &Plan) -> bool {
@@ -59,9 +43,15 @@ pub(crate) fn presses_field(plan: &Plan) -> bool {
 /// route in place, with the event runtime it has.
 pub(crate) fn chooses_several(plan: &Plan) -> bool {
     use exact_kernel_style::PropId;
+    let holds = |node: &NodesRow, id: PropId, word: Option<&str>| {
+        node.bindings.iter().map(|b| plan.binding(b)).any(|b| {
+            b.kind == exact_plan::BindingKind::Prop
+                && b.id == id as u16
+                && word.is_none_or(|word| mentions(plan, &b, word))
+        })
+    };
     plan.nodes.iter().any(|node| {
-        holds(plan, &node, PropId::Multiple, None)
-            && holds(plan, &node, PropId::Type, Some("select"))
+        holds(&node, PropId::Multiple, None) && holds(&node, PropId::Type, Some("select"))
     })
 }
 
