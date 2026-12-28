@@ -625,6 +625,12 @@ extension Revision { var macTransformNodes: EmptyCollection<(UInt32, Bool)> { .i
 }
 @inline(__always) private func runFrame<T: NSView>(_: T, _ box: CGRect) -> CGRect { box }
 "#);
+    if selected.archive_plan.motion_transaction && selected.transitions {
+        header.push_str("bool exact_revision_still(const void *);\n");
+        swift.push_str(include_str!(
+            "../../../apple/transform/MotionTransaction.swift"
+        ));
+    }
     let worker_layout = selected.layout_transitions && selected.worker_engine;
     swift_sources!(header; worker_layout => ["bool exact_worker_frame_resized(void *);\n"]);
     swift_sources! { swift;
@@ -664,7 +670,7 @@ struct MacHeights {
 "# }
     ] else r#"
 struct MacBackground {
-  @inline(__always) mutating func configure(_ snapshot: Snapshot, _ node: ExactSceneNode) {}
+  @inline(__always) mutating func configure(_ snapshot: Snapshot, _ node: ExactSceneNode, still: Bool) {}
   @inline(__always) mutating func reset() {}
   @inline(__always) func detach() {}
   var active: Bool { false }
@@ -919,7 +925,14 @@ struct MacSelectPicks {
 }
 extension SessionView { @inline(__always) func finishSelectPicks(refused: Bool = false) {} }
 "#);
+    swift_sources!(swift; selected.slider_marks => [
+        include_str!("../../../apple/scene/SliderMarks.swift"),
+        include_str!("../swift/SliderMarks.swift")
+    ]);
     if selected.form_controls && selected.native_hints {
+        swift_sources!(swift; !selected.slider_marks => [
+            "@inline(__always) func markMacSlider(_: SceneRangeView, _: ExactSceneFormControl?) {}\n"
+        ]);
         swift_sources! { swift;
             selected.archive_plan.control_label => [include_str!("../swift/ControlLabel.swift")];
             selected.archive_plan.date_picker => [PICKER_VALUE];

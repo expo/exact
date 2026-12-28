@@ -244,6 +244,8 @@ component App:
             link href="/" contextmenu=aim(item) contextPopover=`card-${e.id}` testId=item:
               text item
           column id=`card-${e.id}` popover="auto" role="menu" testId="root":
+            button appearance="none" contextPreview=true press=save testId="preview":
+              text aimed
             button press=save popovertarget=`card-${e.id}` popovertargetaction="hide":
               image "symbol:heart"
               text "Save"
@@ -253,7 +255,26 @@ component App:
               button role="menuitemcheckbox" aria-checked=(saved == aimed) press=save popovertarget=`inner-${e.id}` popovertargetaction="hide" testId="Trip":
                 text "Trip"
 "#;
+    let preview_row = "            button appearance";
     for mutation in [
+        source.replace("testId=\"preview\"", "popovertargetaction=\"hide\""),
+        source.replace(
+            "button popovertarget=`inner-",
+            "button contextPreview=true popovertarget=`inner-",
+        ),
+        source.replace("testId=\"preview\"", "popovertarget=`card-${e.id}`"),
+        source
+            .replace(
+                preview_row,
+                "            column role=\"group\":\n              button appearance",
+            )
+            .replace("              text aimed", "                text aimed"),
+        source.replace(
+            preview_row,
+            r#"            button appearance="none" contextPreview=true press=save:
+              text aimed
+            button appearance"#,
+        ),
         source.replace(
             "contextPopover=`card-${e.id}`",
             "contextPopover=`other-${e.id}`",
@@ -267,7 +288,10 @@ component App:
         let plan = contract::compile(&mutation).unwrap();
         let mut h = Host::new(&plan);
         h.apply(&Op::Open("/"));
-        assert!(h.apply(&Op::Present).contains("UIKit requires"));
+        assert!(
+            h.apply(&Op::Present).contains("UIKit requires"),
+            "{mutation}"
+        );
     }
     let plan = contract::compile(source).unwrap();
     let mut h = Host::new(&plan);
@@ -277,6 +301,9 @@ component App:
     let root = h.node("root");
     let opener = h.node("opener");
     let inner = h.node("inner");
+    let button = h.node("preview");
+    let preview = h.scene.row::<exact_scene::DialogPart>(button).unwrap().0;
+    assert_eq!((preview.owner, preview.preferred), (root, 1));
     let trip = h.node("Trip");
     for (card, saved) in [
         ("Lake", false),

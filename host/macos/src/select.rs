@@ -321,7 +321,7 @@ selection_flags! {
         slider_text: true from exact_core_plan::own_spinbutton(plan)
             || exact_core_plan::needs_slider_text(plan),
         slider_limits: true from exact_core_plan::slider_limits(plan),
-        suggestions: true from exact_core_plan::suggests(plan, exact_core_plan::SuggestionKind::Text),
+        suggestions: true derived(base.slider_marks || base.field_suggestions),
         slider_neutral: true from exact_core_plan::slider_neutral(plan),
         select_push: false,
         bound_path: true derived(base.vectors && (0..plan.nodes.len() as u32)
@@ -338,6 +338,7 @@ selection_flags! {
         localized: false from selection::reads_region(plan),
         wall_clock: true from plan.locale.is_some() || selection::reads_wall_clock(plan),
         bundle_version: true from exact_core_plan::host_facts::reads_bundle_version(plan),
+        motion_transaction: true [standard_library] from exact_core_plan::uses_motion_transaction(plan),
         reveal_results: true [input] from !plan.result_actions().is_empty(),
         text_ranges: true [input] from plan.uses_text_ranges(),
         share_results: true [input] from exact_core_plan::share_results_required(plan),
@@ -406,6 +407,8 @@ selection_flags! {
         access_details: true from exact_core_plan::access_details(plan),
         spoken_ranges: true from selection::spoken_ranges(plan),
         stepper: true from exact_core_plan::needs_stepper(plan),
+        slider_marks: true from exact_core_plan::suggests(plan, exact_core_plan::SuggestionKind::Range),
+        field_suggestions: true from exact_core_plan::suggests(plan, exact_core_plan::SuggestionKind::Text),
         range_text: true from exact_core_plan::needs_slider_text(plan),
         own_spinbutton: true from exact_core_plan::own_spinbutton(plan),
         live_regions: true from selection::native_property(plan, &[PropId::AccessibilityLive])

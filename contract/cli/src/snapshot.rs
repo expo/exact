@@ -149,6 +149,8 @@ fn check(file: &File, styles: &HashSet<String>) -> Result<(), Vec<CompileError>>
     let colours: Vec<_> = contract_lower::lint_folding(file)
         .into_iter()
         .flat_map(|folded| folded.tokens)
+        // A snapshot has the accent at the default.
+        .filter(|token| token.role.as_deref() != Some("AccentColor"))
         .filter(|token| {
             token
                 .values
