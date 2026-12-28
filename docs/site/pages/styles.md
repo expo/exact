@@ -682,6 +682,10 @@ A `text` with `press` needs a `role`. A `button` or `link` cannot go inside a `t
 
 `exact check` does not report the missing ones yet. On iOS, macOS and Linux, a percentage and the padding above and below an inner `text` have no effect. iOS and macOS draw only `solid` and `inset` borders there, and `exact check` refuses the others. Linux draws only `solid` borders, on any element, and `exact build linux` refuses the others. To open a card beside a word under the pointer, see [Place a card beside the hovered element](interactions.md#place-a-card-beside-the-hovered-element). On Linux, put a `button` or `link` beside the paragraph.
 
+### Make the links of a Markdown text work
+
+A `text` with `markup="markdown"` shows `[the walk](https://example.org/walk)` as a link on the web. On iOS and macOS it shows only the words, which look like the rest and cannot be pressed. To make them links there, declare `"data": ["markdown-links"]` in `app.json` and write `user-select="text" data-markdown-links="true"` on the `text`. They then have the system's link colour, and on macOS an underline.
+
 ### Colour an underline or a strike
 
 Put a colour beside the line in `text-decoration`, before or after it. The letters keep their own colour:

@@ -4,9 +4,9 @@
 //! per-publication `flight_seq` so consecutive theme-only refreshes and engine revisions can
 //! never alias settlement identity.
 
-#[cfg(feature = "canonical")]
-#[path = "flight/canonical.rs"]
-pub(crate) mod canonical;
+#[cfg(feature = "uniform")]
+#[path = "flight/uniform.rs"]
+pub(crate) mod uniform;
 use crate::Session;
 use exact_engine_api::{Acknowledgement, Engine, Verdict};
 
@@ -402,9 +402,9 @@ impl Session {
                         self.need_whole_delta = true;
                         continue;
                     }
-                    #[cfg(feature = "canonical")]
-                    if let Some(canonical) = &mut self.tier2_delta.canonical {
-                        canonical.apply(&rev, &self.engine);
+                    #[cfg(feature = "uniform")]
+                    if let Some(uniform) = &mut self.tier2_delta.uniform {
+                        uniform.apply(&rev, &self.engine);
                     }
                     #[cfg(all(exact_native, any(exact_exit_motion, not(target_os = "android"))))]
                     {

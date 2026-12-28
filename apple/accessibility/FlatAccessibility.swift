@@ -12,6 +12,7 @@ extension SessionView {
         while at >= 0 && at != Int64(root) { at = snapshot.parent(at) }
         if at < 0 { return nil }
       }
+      if hiddenPicker(snapshot, id) { return nil }
       if spokenByParagraph(self, id, forAutomation) { return nil }
       let role = snapshot.role(id)
       // The button already speaks its caption, even through layout-only wrappers.
@@ -74,3 +75,5 @@ private func isSystemPicker(_: some UIView, _: UIView) -> Bool { false }
 private func isSpokenSurface(_: some UIView, _: UIView) -> Bool { false }
 
 @inline(__always) private func withTaskBoxes<T>(_ content: T) -> T { content }
+
+private func hiddenPicker<T>(_: T, _: UInt32) -> Bool { false }

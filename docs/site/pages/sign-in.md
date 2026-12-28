@@ -63,6 +63,7 @@ component Note(id: string):
 ```
 
 - A guard also covers the routes indented under its route.
+- A guard can read states and resources of the root, also through a `derive`. A resource that it reads takes no arguments, `when`, `for` or `pages` (`route-guard-resource-shape`). A row that belongs to the signed-in person usually has the first two. [Guard on an answer that needs a token](#guard-on-an-answer-that-needs-a-token) shows what to do then.
 - The query `next` of the login route receives the address that the guard refused. A person who opens a link to `/note/groceries` while signed out signs in and arrives at that note. Without `?next`, the address is lost.
 - A link can carry any `next`. An action that calls `reset` with an address outside the app is refused and its changes are undone, so such a link opens no other site and signs nobody in.
 - A sign-out clears what the root holds about the person and calls `reset` in the same action. The browser's Back then opens none of the last person's screens. In an app without `partition account`, `reset` also deletes every answer that `keep` stored, and public content is stored again when it next loads. On iOS, macOS and Android it does so from any window, also without a connection.
@@ -73,6 +74,53 @@ component Note(id: string):
 - A guard chooses the screen and protects no data. The server must still check who asks before it answers.
 - If the guard reads a resource with `keep`, the last answer opens the guarded screen at the next launch and in a new window when the server cannot be reached. An answer 401 or 403 from the server deletes it, and the guard refuses. In an app without `partition account`, `reset` deletes it too. A state of the app, such as `locked`, does not: it starts at its declared value in the next window, which then opens the screen. Let the server or a sign-out with `reset` end the access.
 - Keep what a person types [where the next person cannot see it](forms.md).
+
+### Guard on an answer that needs a token
+
+Here the server decides who is a member, and the request for that needs the token. The guard cannot read `me`, which has an argument and a `when`. It reads a state instead, which an action sets once the answer has arrived:
+
+```contract
+type Me = { id: string, name: string }
+source getMe(token: string) -> Me:
+  url "https://notes.example/me"
+  header "Authorization" "Bearer {token}"
+
+routes nav:
+  notes "/" Notes:
+    when member != "" else redirect login
+  login "/login" Login
+  notfound render=build
+
+component App:
+  state token = "" persist
+  state member = "" persist
+  resource me = getMe(token) when token != ""
+  derive found = match me { case Ok(m) => m.id, case _ => "" }
+  task arrived when found != "" && found != member key=found:
+    after(1, enter)
+  provide:
+    signIn
+  action signIn(value: string):
+    token = value
+  action enter:
+    member = found
+    nav = reset(nav, "/")
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      outlet
+
+component Login:
+  inject:
+    signIn: action(string)
+  view:
+    button "Sign in" press=signIn("t1") testId="sign-in"
+
+component Notes:
+  view:
+    h1 "Notes"
+```
+
+`member` is kept with `persist`, so a member opens the app on `notes` without waiting for the answer. If the server can end a membership, clear `member` and call `reset` when an answer says so. When the sign-in's own reply says who the person is, set the state in the action of its `then` and leave out the task.
 
 ## Configure sign-in
 

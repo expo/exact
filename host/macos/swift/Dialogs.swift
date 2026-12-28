@@ -508,7 +508,7 @@ final class MacDialogHost {
       spec.kind != 3 || macDialogCanOpen(snapshot, dialogId, modal),
       let dTarget = snapshot.dialogTarget(dialogId)
     else { return }
-    defer { MainActor.assumeIsolated { showMacCanonical(host) } }
+    defer { MainActor.assumeIsolated { showMacUniform(host) } }
 
     let parent = stack.last { openSheets[$0.node] != nil }
     let sheet = background ? nil : parent.flatMap { openSheets[$0.node] }
