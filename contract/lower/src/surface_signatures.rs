@@ -1,5 +1,6 @@
 //! Checked surface argument types for a host's build.
 
+use crate::theme::ThemeEntry;
 use crate::{edits, LowerError, Lowerer};
 use contract_syntax::{Expr, Span};
 use contract_types::{Scope, Shapes, Ty};
@@ -149,7 +150,11 @@ impl Lowerer<'_> {
                     signature[index] = SurfaceType::Color;
                 }
                 colours.push(index as u32);
-                self.expr_code(&Expr::Str(canonical(text, span)?, span), scope, locals)?
+                self.expr_code(
+                    &Expr::Str(canonical(&self.theme, text, span)?, span),
+                    scope,
+                    locals,
+                )?
             } else {
                 self.expr_code(value, scope, locals)?
             };
@@ -174,14 +179,20 @@ impl Lowerer<'_> {
 }
 
 /// The text that the plan holds for `color("text")`: a token's name or a role's as it is declared,
-/// and any other colour as sRGB hex, one or a `light-dark()` pair.
-fn canonical(text: &str, span: Span) -> Result<String, LowerError> {
+/// and any other colour as sRGB hex, one or a `light-dark()` pair. A token with one value outside
+/// sRGB is hex too, since a running app reads no other CSS colour.
+fn canonical(design: &[ThemeEntry], text: &str, span: Span) -> Result<String, LowerError> {
     let text = text.trim();
     let (value, read) = theme::recorded(|| {
         ColorValue::parse_light_dark(text).or_else(|| Color::parse(text).map(ColorValue::Fixed))
     });
-    if theme::names(text) && value.is_some() {
-        return Ok(read[0].to_string());
+    if let Some(name) = read.first().filter(|_| value.is_some()) {
+        let named = |e: &&ThemeEntry| *e.name == **name || e.role.as_deref() == Some(name);
+        let varies = |e: &ThemeEntry| !e.slices.is_empty() || !e.open.is_empty();
+        let wide = matches!(value, Some(ColorValue::Wide(_)));
+        if !wide || design.iter().find(named).is_none_or(varies) {
+            return Ok(name.to_string());
+        }
     }
     let hex = |c: Color| format!("#{:08x}", c.0);
     match value {

@@ -2,7 +2,7 @@
 //! One module holds every surface of the app, and a canvas's options say which one it is.
 use super::{bundle::Delivery, shader};
 use crate::diagnostic::{input_error, refusal, INPUT, STATIC};
-use crate::projection::styles::{self, Printer};
+use crate::projection::styles::{self, Printer, Sides};
 use crate::{plan::Plan, ResolveInput};
 use exact_kernel_style::StyleId;
 use exact_plan::{BindingKind, BindingsRow, Code, Value as PlanValue};
@@ -148,18 +148,23 @@ impl super::Worlds {
             let mut args = Vec::new();
             let mut live = Vec::new();
             let mut colours = Vec::new();
+            let mut sides = Sides::default();
             for (index, arg) in plan.surface(id).args.iter().enumerate() {
                 let colour_text = exact_core_plan::surface_colour(plan, arg);
                 let arg = plan.surface_arg(arg);
                 let name = plan.str(arg.name).to_owned();
                 args.push(json!([name, types.get(index).map_or("", |ty| ty.word())]));
                 match colour_text {
-                    Some(text) => colours.push((index, colour(plan, text).map_err(input)?)),
+                    Some(text) => {
+                        let (css, of) = colour(plan, text).map_err(input)?;
+                        sides |= of;
+                        colours.push((index, css));
+                    }
                     None => live.push((name, arg.expr)),
                 }
             }
             if !colours.is_empty() {
-                worlds.colours.insert(site, declarations(&colours));
+                worlds.colours.insert(site, (declarations(&colours), sides));
             }
             let options = json!({ "row": row, "args": args, "fonts": fonts });
             worlds.options.insert(site, options.to_string());
@@ -210,8 +215,8 @@ impl Compiler {
     }
 }
 
-/// A colour of the canvas's place as CSS, in sRGB.
-fn colour(plan: &Plan, text: &str) -> Result<String, String> {
+/// A colour of the canvas's place as CSS, in sRGB, and what it says about the page's scheme.
+fn colour(plan: &Plan, text: &str) -> Result<(String, Sides), String> {
     let binding = BindingsRow {
         kind: BindingKind::Style,
         id: StyleId::BackgroundColor as u16,
@@ -220,7 +225,8 @@ fn colour(plan: &Plan, text: &str) -> Result<String, String> {
     };
     let (style, _) = crate::mode::read(plan, &binding, &PlanValue::str(text), 0)?;
     let css = styles::value(&style, StyleId::BackgroundColor, Printer::Color, plan)?;
-    Ok(format!("color(from {css} srgb r g b / alpha)"))
+    let sides = styles::sides(style.get(StyleId::BackgroundColor));
+    Ok((format!("color(from {css} srgb r g b / alpha)"), sides))
 }
 
 /// Custom properties that the browser resolves for the canvas, by the index of the argument. Their

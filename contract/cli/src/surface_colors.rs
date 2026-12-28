@@ -20,10 +20,10 @@ pub(crate) fn refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Ve
                 continue;
             };
             let name = plan.str(plan.surface_arg(arg).name);
-            let why = if !matches!(target, "web" | "android") {
-                format!("passes a colour to a surface, which {target} does not do yet. The web and Android do. For {target}, keep the colours in the surface and pass a number or a boolean that says which to draw")
+            let message = if !matches!(target, "web" | "android") {
+                format!("`{name}=color(…)` passes a colour to a surface, which {target} does not do yet. The web and Android do. For {target}, keep the colours in the surface and pass a number or a boolean that says which to draw")
             } else if surface_colour_value(plan, text).is_none() {
-                "names a token that follows a mode or a dial, which a surface does not get yet. Name a token with one value, or with one for each scheme".into()
+                format!("`{name}=color(\"{text}\")` names a token that follows a mode or a dial, which a surface does not get yet. Name a token with one value, or with one for each scheme")
             } else {
                 continue;
             };
@@ -32,7 +32,7 @@ pub(crate) fn refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Ve
                 span: map
                     .and_then(|map| map.node(index))
                     .map_or(Span::default(), |(_, (span, _))| span),
-                message: format!("`{name}=color(\"{text}\")` {why}"),
+                message,
             }));
         }
     }

@@ -620,7 +620,7 @@ that `device` makes everything again.
 | `surface terminal takes frame and font, not fnt.` | Correct the name, or declare it in `ARGS`. |
 | `surface terminal takes font as a number, not a string.` | Pass a number, or declare `Arg::string`. |
 | ``color("board.dt")`: `board.dt` is no colour token …` | Correct the name. The message ends with the nearest one. |
-| ``dot=color("board.dot")` passes a colour to a surface, which macos does not do yet. …` | Pass a boolean or a number for that host. |
+| ``dot=color(…)` passes a colour to a surface, which macos does not do yet. …` | Pass a boolean or a number for that host. |
 | `surface "garden" takes no color(…). …` | Only a type under `surfaces` gets a colour, not a game, a shader or a 2D drawer. |
 | `terminal_view must also build on this machine, which bakes its shaders. …` | Move device-only dependencies under `[target.…dependencies]`. |
 | `terminal_view PIPELINES[0], cells.wgsl:14: …` | Fix the shader at that line. |

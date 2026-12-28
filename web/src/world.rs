@@ -4,6 +4,7 @@ use crate::control_emission::{optional, pick};
 use crate::diagnostic::input_error;
 use crate::diagnostic::reject_if;
 use crate::events::Template;
+use crate::projection::styles::Sides;
 use crate::routes::select_template;
 use crate::{plan::Plan, resource::quote};
 use exact_kernel_style::NodeType;
@@ -42,8 +43,9 @@ pub(crate) struct Worlds {
     live: BTreeMap<u32, Vec<(String, exact_plan::Code)>>,
     /// The nodes whose own `touch-action` their canvas takes.
     touch: BTreeSet<usize>,
-    /// The declarations of the colours that a canvas passes its surface, by its node.
-    colours: BTreeMap<usize, String>,
+    /// The declarations of the colours that a canvas passes its surface, by its node, and what the
+    /// colours say about the scheme of a page that has the canvas.
+    colours: BTreeMap<usize, (String, Sides)>,
     /// Whether a canvas is drawn from a worker of the page's origin.
     workers: bool,
 }
@@ -215,7 +217,7 @@ impl Worlds {
 fn canvas_style(plan: &Plan, name: &str, site: usize) -> String {
     let colours = plan.facts.worlds.colours.get(&site);
     let mut style = canvas_box(plan, name, site);
-    style.push_str(colours.map_or("", String::as_str));
+    style.push_str(colours.map_or("", |(css, _)| css));
     style
 }
 
@@ -304,6 +306,9 @@ pub(crate) fn children(
     let Some(name) = worlds.surface_name(plan, node) else {
         return children;
     };
+    if let Some((_, sides)) = worlds.colours.get(&site) {
+        census.sides |= *sides;
+    }
     let attrs = worlds.canvas_attrs(name, site, ",tabindex:'0'", |s| {
         format!(",'data-world-options':{}", quote(s))
     });

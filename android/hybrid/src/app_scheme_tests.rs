@@ -305,6 +305,17 @@ component App
         canvas surface=board(a=color("surface.board"), on=on, b=color("-exact-label")) width=20 height=20
 "##;
 
+/// An app whose `app.forma` has the one token.
+#[cfg(all(exact_native, exact_scene_admission))]
+fn designed(token: &str, source: &str) -> AndroidApp {
+    let dir = tempfile::tempdir().unwrap();
+    let design = format!("forma t\n\ntheme\n  {token}\n");
+    std::fs::write(dir.path().join("app.forma"), design).unwrap();
+    std::fs::write(dir.path().join("app.contract"), source).unwrap();
+    let plan = contract::compile_path(&dir.path().join("app.contract")).unwrap();
+    AndroidApp::from_bytes(&plan.encode()).unwrap()
+}
+
 /// The colours in the arguments of each canvas, in the order of the page.
 #[cfg(all(exact_native, exact_scene_admission))]
 fn passed(rows: &[u8]) -> Vec<[u8; 4]> {
@@ -318,14 +329,7 @@ fn passed(rows: &[u8]) -> Vec<[u8; 4]> {
 #[test]
 #[cfg(all(exact_native, exact_scene_admission))]
 fn a_surface_gets_the_colours_of_its_place_and_each_change_once() {
-    let dir = std::env::temp_dir().join(format!("exact-surface-colours-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let theme = "forma t\n\ntheme\n  surface.board = light-dark(#fafafa, #102030)\n";
-    std::fs::write(dir.join("app.forma"), theme).unwrap();
-    std::fs::write(dir.join("app.contract"), BOARDS).unwrap();
-    let plan = contract::compile_path(&dir.join("app.contract")).unwrap();
-    std::fs::remove_dir_all(&dir).unwrap();
-    let app = AndroidApp::from_bytes(&plan.encode()).unwrap();
+    let app = designed("surface.board = light-dark(#fafafa, #102030)", BOARDS);
     let mut session = open(&app, 1, || {});
 
     // A canvas has no place, and so no colour, before the host has the scene.
@@ -357,5 +361,36 @@ fn a_surface_gets_the_colours_of_its_place_and_each_change_once() {
         let palette = passed(&session.take_shown_surfaces().unwrap());
         assert_eq!(palette[3], [0x12, 0x34, 0x56, 255]);
         assert_eq!(palette[..3], dark[..3]);
+    }
+}
+
+#[test]
+#[cfg(all(exact_native, exact_scene_admission))]
+fn a_surface_gets_a_token_outside_srgb_and_the_designs_colour_for_a_role() {
+    for (token, colour, light, dark) in [
+        (
+            "board = light-dark(#fafafa, oklch(0.3 0.04 250))",
+            "board",
+            [0xfa, 0xfa, 0xfa, 255],
+            [0x1e, 0x2f, 0x41, 255],
+        ),
+        (
+            "board = color(display-p3 1 0 0 / 50%)",
+            "board",
+            [255, 0, 0, 128],
+            [255, 0, 0, 128],
+        ),
+        (
+            "label = #123456",
+            "-exact-label",
+            [0x12, 0x34, 0x56, 255],
+            [0x12, 0x34, 0x56, 255],
+        ),
+    ] {
+        let source = format!("component App\n  view\n    column\n      canvas surface=board(a=color(\"{colour}\")) width=20 height=20\n      column color-scheme=\"dark\"\n        canvas surface=board(a=color(\"{colour}\")) width=20 height=20\n");
+        let mut session = open(&designed(token, &source), 1, || {});
+        session.take_and_acknowledge_delta().unwrap();
+        let rows = session.take_shown_surfaces().unwrap_or_default();
+        assert_eq!(passed(&rows), [light, dark], "{token}");
     }
 }

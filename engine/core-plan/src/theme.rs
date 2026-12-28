@@ -169,11 +169,11 @@ pub fn surface_colour_value<'p>(p: &'p Plan, text: &'p str) -> Option<&'p str> {
     };
     let value = entry_of(p, text, |k| k == 0).map_or(Some(text), fixed)?;
     // The value can be a role that the design gives a colour of its own.
-    let name = value.strip_prefix("-exact-").unwrap_or(value);
+    let bare = |name: &'p str| name.strip_prefix("-exact-").unwrap_or(name);
     let role = p
         .theme
         .iter()
-        .find(|r| p.str(r.role).eq_ignore_ascii_case(name));
+        .find(|r| bare(p.str(r.role)).eq_ignore_ascii_case(bare(value)));
     role.map_or(Some(value), fixed)
 }
 

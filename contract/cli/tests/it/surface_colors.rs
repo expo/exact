@@ -124,6 +124,30 @@ fn a_wrong_colour_is_refused_at_the_text() {
 }
 
 #[test]
+fn a_token_outside_srgb_is_hex_unless_it_varies() {
+    let design = "forma t
+
+axes
+  density = cozy | compact
+
+dials
+  hue: number = 295 in 0..360 step=1 runtime
+
+theme
+  wide = light-dark(#fafafa, oklch(0.3 0.04 250))
+  modes = oklch(0.3 0.04 250)
+    when density=compact: #112233
+  dial = oklch(0.8 0.15 hue)
+";
+    let source = "component App:\n  view:\n    canvas surface=board(a=color(\"wide\"), b=color(\"modes\"), c=color(\"dial\")) height=8\n";
+    let (plan, _) = App::new(design, source).compile();
+    assert_eq!(
+        colours(&plan),
+        ["light-dark(#fafafaff, #1e2f41ff)", "modes", "dial"]
+    );
+}
+
+#[test]
 fn an_app_function_named_color_keeps_its_meaning() {
     let source = "fn color(n: string) -> number = n.length\ncomponent App:\n  view:\n    canvas surface=board(a=color(\"four\")) height=8\n";
     let (plan, map) = App::new(DESIGN, source).compile();
@@ -134,7 +158,7 @@ fn an_app_function_named_color_keeps_its_meaning() {
 
 #[test]
 fn each_host_without_it_refuses_the_colour_by_its_name() {
-    let app = App::board("a=color(\"board.dot\")");
+    let app = App::board("a=color(\"oklch(0.3 0.04 250)\")");
     let (plan, map) = app.compile();
     for &target in contract::MODULE_TARGETS {
         let checks = [
@@ -148,7 +172,9 @@ fn each_host_without_it_refuses_the_colour_by_its_name() {
             }
             let why = format!("{:?}", checked.unwrap_err());
             assert!(why.contains("surface-color-target"), "{target}: {why}");
-            let named = format!("passes a colour to a surface, which {target} does not do yet");
+            let named = format!(
+                "`a=color(…)` passes a colour to a surface, which {target} does not do yet"
+            );
             assert!(why.contains(&named), "{why}");
         }
     }
