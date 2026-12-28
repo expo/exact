@@ -117,18 +117,88 @@ component App:
   view:
     column:
       button "Edit" class=Tool press=toggle testId="edit"
-      button "Apply" class=Tool press=toggle destructive=remove aria-pressed=true testId="apply"
+      button "Apply" class=Tool press=toggle destructive=remove testId="apply"
+      button "Selected" class=Tool press=toggle destructive=remove aria-pressed=true testId="selected"
       button "Delete" class=Tool press=toggle destructive=true disabled=true testId="off"
 "#,
     );
     let edit = r.kernel().find_by_test_id("edit")[0];
-    for opacity in [0.75, 0.5, 0.75] {
+    for opacity in [1.0, 0.5, 1.0] {
         assert_eq!(style_of(&r, "edit").opacity, 1.0);
         assert_eq!(style_of(&r, "apply").opacity, opacity);
+        assert_eq!(style_of(&r, "selected").opacity, 0.75);
         assert_eq!(style_of(&r, "off").opacity, 0.25);
         let id = r.kernel().node_by_key(edit).unwrap().id;
         r.dispatch(id, crate::exact_runner::Event::Press).unwrap();
     }
+}
+
+#[test]
+fn destructive_style_costs_no_choice_for_a_literal() {
+    let style = "style Tool:\n  appearance=\"none\" padding=8\n";
+    let state = "  :destructive:\n    color=\"-exact-system-red\"\n";
+    let view = "\ncomponent App:\n  view:\n    button \"Delete\" class=Tool";
+    for (role, ink) in [
+        ("", ""),
+        (" destructive=false", ""),
+        (" destructive=true", " color=\"-exact-system-red\""),
+    ] {
+        let direct = format!("{style}{view}{role}{ink}\n");
+        let folded = format!("{style}{state}{view}{role}\n");
+        let expected = contract::compile(&direct).unwrap().encode();
+        assert_eq!(
+            contract::compile(&folded).unwrap().encode(),
+            expected,
+            "{role}"
+        );
+        for source in [direct, folded] {
+            let (mapped, map) =
+                contract::compile_path_source_mapped(Path::new("app.contract"), &source).unwrap();
+            assert_eq!(mapped.encode(), expected, "{role}");
+            assert_eq!(map.selection_keys().count(), 0, "{role}");
+        }
+    }
+}
+
+#[test]
+fn destructive_style_requires_a_button() {
+    let invalid = r#"style Tool:
+  :destructive:
+    color="red"
+
+component App:
+  view:
+    text "Delete" class=Tool
+"#;
+    let error = contract::compile(invalid).unwrap_err();
+    assert_eq!(error.id, "lower-state-target");
+    assert!(error.message.contains("remove `:destructive`"));
+}
+
+#[test]
+fn literal_destructive_style_normalizes_an_unset_arm() {
+    let source = r#"component App:
+  state off = false
+  view:
+    button "Delete" destructive=true appearance="none":
+      :destructive:
+        color=(off ? none : "red")
+"#;
+    let button = source.split_once(":\n      :destructive:").unwrap().0;
+    let direct = format!("{button} color=(!off ? \"red\" : none)\n");
+    let expected = contract::compile(&direct).unwrap().encode();
+    assert_eq!(contract::compile(source).unwrap().encode(), expected);
+    let path = std::path::Path::new("app.contract");
+    let (mapped, _) = contract::compile_path_source_mapped(path, source).unwrap();
+    assert_eq!(mapped.encode(), expected);
+    let partial = source.replace(
+        "off ? none : \"red\"",
+        "match some(off) { case some(x) => \"red\", case none => none }",
+    );
+    assert_eq!(
+        contract::compile(&partial).unwrap_err().id,
+        "lower-state-row"
+    );
 }
 
 #[test]

@@ -4,7 +4,7 @@
 //! (`:disabled background-color`, `contract_syntax::state`).
 //!
 //! - A runner-known state folds into the rows an author can write:
-//!   per longhand, `disabled ? D : destructive ? R : checked ? C : B`,
+//!   per longhand, `disabled ? D : checked ? C : destructive ? R : B`,
 //!   where B is the base the class and the node compose (a `border-color` its
 //!   four sides, a side a `border` writes its component), so a state row
 //!   overrides each side the base wrote, longhand or not.
@@ -431,26 +431,35 @@ fn cases(
     }
 }
 
+pub(crate) fn literal_role(state: Option<&str>, condition: &Expr) -> bool {
+    state == Some("destructive") && matches!(condition, Expr::Bool(true, _))
+}
+
+/// An absent condition applies the row unconditionally.
 /// `condition ? value : under`, a state's row over its base, written as a
 /// node's row may be: an arm of `value` that is no value is `under`'s, and
 /// where `under` is none too the choice is a chain whose last arm alone is
 /// none (`busy && on ? 0.5 : none`), the one place a row takes no value.
 pub(crate) fn choose(
-    condition: Expr,
+    condition: Option<Expr>,
     value: Expr,
     under: Expr,
     span: Span,
 ) -> Result<Expr, LowerError> {
     if !matches!(under, Expr::None(_)) || !unset_in(&value) {
+        let value = over(value, &under);
+        let Some(condition) = condition else {
+            return Ok(value);
+        };
         return Ok(Expr::Ternary(
             Box::new(condition),
-            Box::new(over(value, &under)),
+            Box::new(value),
             Box::new(under),
             span,
         ));
     }
     let mut chosen = Vec::new();
-    if !cases(&value, Some(condition), span, &mut chosen) {
+    if !cases(&value, condition, span, &mut chosen) {
         return err(
             "lower-state-row",
             "a state's row chooses no value in a `match` arm, and the node writes no base row for it to keep: write the row on the node too, or give each arm a value",
@@ -539,6 +548,7 @@ impl Lowerer<'_> {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn fold_states(
         &mut self,
+        tag: &str,
         expanded: &[Attr],
         target: Option<StateTarget>,
         implied: &[(&str, Expr)],
@@ -563,6 +573,15 @@ impl Lowerer<'_> {
         let Some((_, first, _)) = parts.first() else {
             return Ok(None);
         };
+        if tag != "button" {
+            if let Some((_, row, _)) = parts.iter().find(|(state, ..)| *state == "destructive") {
+                return err(
+                    "lower-state-target",
+                    format!("`:destructive` reads a button’s `destructive` flag. Use this style on a `button` or remove `:destructive` from the style on `{tag}`."),
+                    row.span,
+                );
+            }
+        }
         if let Some(target) = target {
             let refused = parts
                 .iter()
@@ -670,8 +689,11 @@ impl Lowerer<'_> {
         }
         // Later states win per row. Within a state the node follows its class.
         for (state, condition) in [
+            (
+                "destructive",
+                written("destructive").filter(|e| !matches!(e, Expr::Bool(false, _))),
+            ),
             ("checked", checked),
-            ("destructive", written("destructive")),
             ("disabled", written("disabled")),
         ] {
             let Some(condition) = condition else { continue };
@@ -715,6 +737,7 @@ impl Lowerer<'_> {
                     // (Two parts of one state each stay: a later one with a
                     // `none` arm, or over fewer sides, leaves the earlier's.)
                     fold.parts.push((state, row.span));
+                    let literal = literal_role(Some(state), &condition);
                     if self.sites.is_some() {
                         let base = fold.selection.take().unwrap_or_else(|| match &fold.base {
                             Some((span, _)) => crate::selection::Choice::row(&under, *span),
@@ -731,15 +754,19 @@ impl Lowerer<'_> {
                             None
                         }
                         .unwrap_or_else(|| crate::selection::Choice::row(&v, row.span));
-                        fold.selection = Some(crate::selection::Choice::choose(
-                            condition.clone(),
-                            selected,
-                            base,
-                            Some(state),
-                            None,
-                        )?);
+                        fold.selection = Some(if literal && !unset_in(&v) {
+                            selected
+                        } else {
+                            crate::selection::Choice::choose(
+                                condition.clone(),
+                                selected,
+                                base,
+                                Some(state),
+                                None,
+                            )?
+                        });
                     }
-                    let value = choose(condition.clone(), v, under, row.span)?;
+                    let value = choose((!literal).then(|| condition.clone()), v, under, row.span)?;
                     folded.push((l, value, row.span, row.written && !metric, by_class, fold));
                 }
             }
