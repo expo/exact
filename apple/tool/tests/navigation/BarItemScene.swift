@@ -393,6 +393,13 @@ struct ChromeBarItemsMain {
         check(leave.style != .prominent, "Close must not look like the confirmation")
       }
     }
+    if #available(iOS 27.1, *) {
+      for axis in [UIBarButtonItem.AxisBehavior.horizontalOnly, .verticalPreferred, .automatic] {
+        snap.chromeItems[34]?.flags = 1 | 3 << 13 | UInt32(axis.rawValue) << 18
+        session.applyModalChrome()
+        check(sheet.navigationItem.rightBarButtonItem?.axisBehavior == axis, "stale bar axis")
+      }
+    }
     // An app's own symbol stays, and the overflow menu cannot press a disabled button.
     for (spec, name, own) in [
       ("0:0:11:Close Draft", "Close Draft", false), ("0:6:pencil0:", "Close", true),

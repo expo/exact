@@ -926,6 +926,7 @@ component App:
     }
     for invalid in [
         view.replace("horizontal-only", "vertical-only"),
+        view.replace("vertical-preferred", "vertcal-preferred"),
         view.replace("header:", "column:"),
     ] {
         std::fs::write(&path, invalid).unwrap();

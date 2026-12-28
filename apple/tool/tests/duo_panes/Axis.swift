@@ -1,31 +1,24 @@
 import XCTest
 
 final class Axis: XCTestCase {
-  @MainActor func testAxis() throws {
+  @MainActor func testAxis() {
     let app = XCUIApplication(bundleIdentifier: "BUNDLE_ID")
-    let device = XCUIDevice.shared
-    let hinge = try XCTUnwrap(device.hinge)
-    device.orientation = .portrait
-    hinge.angle = 0
     app.launch()
+    XCUIDevice.shared.orientation = .portrait
     let play = app.buttons["Play"]
     let count = app.buttons["12 of 40"]
-    func report(_ name: String) {
-      print(
-        "AXIS \(name) \(app.frame) count \(count.exists ? count.frame : .null) play \(play.exists ? play.frame : .null)"
-      )
+    for (index, state) in ["Reset", "Restore", "Reset"].enumerated() {
+      guard app.buttons[state].waitForExistence(timeout: 10) else {
+        return XCTFail("Missing \(state) in \(app.debugDescription)")
+      }
+      XCTAssertTrue(play.isHittable)
+      XCTAssertTrue(count.isHittable)
+      print("AXIS \(state) \(app.frame) count \(count.frame) play \(play.frame)")
+      let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+      shot.name = state
+      shot.lifetime = .keepAlways
+      add(shot)
+      if index < 2 { play.tap() }
     }
-    XCTAssertTrue(play.waitForExistence(timeout: 10))
-    report("outer")
-    XCTAssertTrue(count.exists)
-    hinge.angle = .pi
-    report("inner")
-    print("AXIS \(app.debugDescription)")
-    app.buttons["Reset"].tap()
-    report("automatic")
-    device.orientation = .landscapeLeft
-    report("tall")
-    app.buttons["Restore"].tap()
-    report("preferred")
   }
 }
