@@ -4,7 +4,8 @@ use super::*;
 const HOST: &str = "app/src/main/java/exact/android/world/ExactSurfaceHost.kt";
 
 /// A fault of the host that the test must refuse: its name, and a text to replace once.
-const SEEDS: [(&str, &str, &str); 65] = [
+const SEEDS: [(&str, &str, &str); 66] = [
+    ("lost_exit", "hovered = at", "hovered = null"),
     ("page_key", "!focused || !page.isFocused", "!page.isFocused"),
     ("back_touch", "page.predictiveBackTakes(event)", "false"),
     ("page_hears_all", "page.handleTouch(event, hit.scrolling())", "page.handleTouch(event, null)"),

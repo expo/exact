@@ -470,7 +470,7 @@ component App:
 
 ### Keep a setting across launches
 
-Add `persist` to a state to keep its value across launches on [hosts that save settings](data.md#save-a-small-value). Only the root component's state can persist (`type-persist-child`). Use a number, a string, a bool, a record, or an option or list of these (`type-persist-type`). [Changing a saved record type](data.md#save-a-small-value) starts the state from its declared value.
+Add `persist` to a state to keep its value across launches on [hosts that save settings](data.md#save-a-small-value). Only the root component's state can persist (`type-persist-child`). Use a number, a string, a bool, a record, or an option or list of these (`type-persist-type`). [Changing a saved record type](data.md#save-a-small-value) starts the state from its declared value. On the web and Linux, [`forget units`](data.md#save-a-small-value) in an action removes the saved value.
 
 ```contract
 component App:
@@ -486,7 +486,7 @@ component App:
 
 ### Evaluation limits
 
-One evaluation, such as one action or the update of one derive, may take at most 65,536 list steps. Past that, iOS, macOS, Android, Linux and Windows refuse the update and the page keeps what it showed, or a text that needed the value is left empty. If the update came from a reply, `failed(x)` becomes true for that resource, although the network worked, and `exact test` warns with the derive or list and its line. A development page on the web refuses it too and prints `IterationLimit` in the browser console. A published web page usually finishes the work and only gets slow.
+One evaluation, such as one action or the update of one derive, may take at most 65,536 list steps. Past that, iOS, macOS, Android, Linux and Windows refuse the update and the page keeps what it showed, or a text that needed the value is left empty. If the update came from a reply, `failed(x)` becomes true for that resource, although the network worked, and `exact test` warns with the derive or list and its line. A development page on the web refuses it too and prints `IterationLimit` in the browser console. `exact dev ios` shows the reason over the page until the next update, and `exact dev macos` prints it. A published web page usually finishes the work and only gets slow.
 
 Steps multiply when a list is read for each item of another. `items.filter(i => items.some(j => j.id == i.id))` passes the limit at 181 items, and so does a lookup in a list of ids, `items.filter(i => !gone.includes(i.id))`, at 256 items and as many ids when none is found. A search in a text takes no list steps, so look the ids up in one text, with a mark around each:
 
@@ -1163,6 +1163,8 @@ component App:
 
 Every screen that shows a live resource sends about one request a second unless your server holds the requests, so give each one an answer that is cheap to compute. Writes sent more often than the server can answer delay other people's changes until a pause.
 
+On iOS, macOS, Android, Linux and Windows, declare a live resource in the root and `provide` its value. A live source that a route's screen or a row of a `for` reads is asked only once there, and `exact check` warns about it (`lower-live-page`). The web keeps those up to date too.
+
 `live` works on a source that only reads: a `GET`, a `POST` or a GraphQL query. Its resource holds one answer. For a `send`, a resource with `for` or `pages`, a collection or a placeholder, declare a second source without `live`. [Keep a long list up to date](#keep-a-long-list-up-to-date) uses both for one list. [Test a live read](testing.md#test-a-live-read) shows how a test moves the clock.
 
 #### Hold a live request
@@ -1409,11 +1411,13 @@ component DishRow(dish: Dish, busy: bool, failed: bool, take: action(string)):
         text("Could not save. Try again.")
 ```
 
-- `refreshes items` asks the named resources again after a reply or a failure.
+- `refreshes items` asks the named resources again after a reply or a failure. It reaches only resources that the same component declares. See [Refresh a page from its sheet](#refresh-a-page-from-its-sheet).
 - `then act` calls an action after a reply with a 2xx status and the declared shape. If the reply says that the server did nothing, as in `{"kind":"Busy"}`, `then` still runs, so test the reply there. An action such as `action act(r: Reply):` receives that reply.
 - Give each mutation its own action after `then` when the action has to know which of them answered, and put what they share in another action that both call. Each mutation keeps its last reply, so in one action with `if accepted(added)` and `elif accepted(removed)`, the first branch stays true after the first addition and later removals take it too (`lower-shared-then`).
 - `on failed(e):` runs its actions when the request fails, such as after a lost connection or a 503 status. `then` does not run. So say there that it failed, and set back what the action set before the send, such as a state that turns buttons off. A "could not" message in the action of `then` is not shown after a lost connection. In a chain, where each `then` sends the next request, every mutation needs its own `on failed`. `exact check` names the requests that a person starts and whose failure nothing reads (`lower-unheard-failure`).
-- A server that limits the bytes of a text refuses a longer one every time, so "Try again" does not help. `maxlength` counts UTF-16 code units, and one can take 3 bytes in UTF-8. Set `maxlength` to a third of the limit, or count the bytes before the send:
+- A server that limits the bytes of a text refuses a longer one every time, so "Try again" does not help. `maxlength` counts UTF-16 code units, and one can take 3 bytes in UTF-8. Set `maxlength` to a third of the limit, or count the bytes of the text that you send.
+
+  Text can grow when the app changes it before the send. Set `maxlength` to a sixth of the limit for `toUpperCase`, a ninth for `foldAccents` or `normalize`, and a 33rd for `normalize` with `"NFKC"` or `"NFKD"`. If the app makes several of these changes, use the smallest fraction. To count the bytes instead, pass the changed text to this function:
 
   ```text
   fn byteLength(text: string) -> number = 2 * encodeURIComponent(text).replaceAll("%", "").length - encodeURIComponent(text).length
@@ -1438,6 +1442,24 @@ After a `timeout` or a lost connection, you don't know whether the server made t
 - In a `queue`, the next send leaves as soon as the one before it ends, even at its limit or offline. The server may still be working on the earlier write and can apply the two in either order. If the order matters, send a sequence number for the server to check.
 
 For an editor that saves as the person types, see [Send text as a person types](data.md#send-text-as-a-person-types). It keeps the unsent words through a lost connection, a closed screen and a relaunch.
+
+#### Refresh a page from its sheet
+
+Two components that ask the same source hold two answers. If a page and the sheet over it each declare the resource, a save in the sheet with `refreshes` leaves the page's answer as it was. Declare the resource and the mutation once in the root, and `provide` the answer and the action to both:
+
+```text
+component App:
+  derive openId = stack(nav).slice(-20).find(e => e.name == "batch")?.params?.id ?? ""
+  resource open = getBatch(openId) when openId != ""
+  mutation saved as shape Saved refreshes open
+  action save(size: number):
+    send saved = resize(openId, size)
+  provide:
+    open = open
+    save
+```
+
+`stack(nav)` still holds the page while its sheet is on top, so `openId` stays the same.
 
 ### Data from a file at build time
 
@@ -1500,7 +1522,7 @@ Both forms pass `exact check` without a host. The host checks differ.
 
 | `origin` collection | Accepted by `exact check` | Refused by `exact check` |
 | --- | --- | --- |
-| Unpartitioned | `macos`, `linux` | `web`, `ios`, `android` |
+| Unpartitioned | `macos`, `linux`, `android` | `web`, `ios` |
 | Partitioned by account | `ios`, `linux` | `web`, `macos`, `android` |
 
 ## Time and localization
@@ -1743,7 +1765,7 @@ This shows `ja-JP, en`. `langOf` gives the nearest `lang` on the element or arou
 
 A component finds its own place with `localId`: `derive own = localId("own")`, `column id=own` and `langOf(own)`. Give each row of a list an `id` of its own too. `canonicalLocale` writes a tag in its usual form and gives `""` for text that is no language tag.
 
-The web, iOS, macOS, Android and Linux accept `lang` and also [choose glyphs and line breaks by it](contract-grammar.md#the-language-of-a-text). `exact check` refuses `lang` for Windows and tvOS. Leave it out for those hosts, where `langOf` then gives the page’s language. If the app also runs on a host that accepts `lang`, put the section in a component and [use another file on one platform](#use-another-file-on-one-platform).
+The web, iOS, macOS, Android and Linux accept `lang` and also [choose glyphs and line breaks by it](contract-grammar.md#the-language-of-a-text). `exact check windows` and `contract build --target tvos` refuse `lang`. For those targets, [give the component its own file](#use-another-file-on-one-platform) without `lang`. On Windows, `langOf` gives the page’s language.
 
 #### Plural forms
 

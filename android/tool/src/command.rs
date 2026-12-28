@@ -1,14 +1,14 @@
 //! The commands of `exact-android-tool`, which the Android build script runs.
 use crate::{
     self as host, build, build_game, build_rust_modules, generate_world_table,
-    parse_verify_hybrid_args, preflight, read_plan, stage_assets, stage_delivery, stage_hybrid,
-    surfaces, verify_hybrid_apk, Baker, Product, Result,
+    parse_verify_hybrid_args, preflight, read_plan, stage_assets, stage_delivery, surfaces,
+    verify_hybrid_apk, Baker, Product, Result,
 };
 use std::ffi::OsString;
 use std::path::Path;
 use std::process::ExitCode;
 
-const USAGE: &str = "use exact-android-tool preflight, exact-android-tool hybrid-manifest <app-dir> <apk|play>, exact-android-tool stage-icon <app-dir> <res-dir>, exact-android-tool package-hybrid <stage> <app-dir> (Windows), exact-android-tool build <hello|reference> <build-directory>, exact-android-tool game <build-directory>, exact-android-tool gen-world-table <app-dir> <out-dir>, exact-android-tool ibex-links <bytecode>, exact-android-tool ibex-features <bytecode> [app-dir], exact-android-tool bake-surfaces <app-dir> <plan-file> <table-dir> <target-dir>, exact-android-tool event-streams <plan-file> <app-dir>, exact-android-tool gen-launch-exls <plan-file> <out-file> [<event-streams>], exact-android-tool bake-vectors <plan-file> <out-file>, exact-android-tool stage-native-views <plan-file> <app-dir> <out-dir> [<bytecode>], exact-android-tool build-queries <app-dir> <stage> <target-dir> <profile> [--features name]..., exact-android-tool build-rust-modules <plan-file> <app-dir> <cache-dir> <out-dir>, exact-android-tool stage-assets <app-dir> <assets-dir>, exact-android-tool stage-widgets <app-dir> <plan-file> <out-dir> <reason to leave them out, or \"\">, exact-android-tool stage-delivery <app-dir> <stage> <facts-file> <module-sources-dir>, exact-android-tool check-hybrid-entries <apk> | --play-input <stage>, or exact-android-tool verify-hybrid <apk> [--host-dev] [--app-dir <dir>] [--package <pkg>] [--expect-world <name> | --no-world] [--expect-native-views | --no-native-views] [--unstripped-android <so>] [--unstripped-surface <so>] [--allow-cleartext] [--expect-dynamic-colours] [--expect-delivery]";
+const USAGE: &str = "use exact-android-tool preflight, exact-android-tool hybrid-manifest <app-dir> <apk|play>, exact-android-tool stage-icon <app-dir> <res-dir>, exact-android-tool package-hybrid <stage> <app-dir> (Windows), exact-android-tool build <hello|reference> <build-directory>, exact-android-tool game <build-directory>, exact-android-tool gen-world-table <app-dir> <out-dir>, exact-android-tool ibex-links <bytecode>, exact-android-tool ibex-features <bytecode> [app-dir], exact-android-tool bake-surfaces <app-dir> <plan-file> <table-dir> <target-dir>, exact-android-tool event-streams <plan-file> <app-dir>, exact-android-tool gen-launch-exls <plan-file> <out-file> [<event-streams>], exact-android-tool bake-vectors <plan-file> <out-file>, exact-android-tool stage-native-views <plan-file> <app-dir> <out-dir> [<bytecode>] [--offline], exact-android-tool build-queries <app-dir> <stage> <target-dir> <profile> [--features name]..., exact-android-tool build-rust-modules <plan-file> <app-dir> <cache-dir> <out-dir>, exact-android-tool stage-assets <app-dir> <assets-dir>, exact-android-tool stage-widgets <app-dir> <plan-file> <out-dir> <reason to leave them out, or \"\">, exact-android-tool stage-delivery <app-dir> <stage> <facts-file> <module-sources-dir>, exact-android-tool check-hybrid-entries <apk> | --play-input <stage>, or exact-android-tool verify-hybrid <apk> [--host-dev] [--app-dir <dir>] [--package <pkg>] [--expect-world <name> | --no-world] [--expect-native-views | --no-native-views] [--unstripped-android <so>] [--unstripped-surface <so>] [--allow-cleartext] [--expect-dynamic-colours] [--expect-delivery]";
 
 fn command(args: Vec<OsString>) -> Result<()> {
     match args.as_slice() {
@@ -142,18 +142,22 @@ fn command(args: Vec<OsString>) -> Result<()> {
                 .map_err(|e| format!("write vectors {}: {e}", Path::new(out_file).display()))?;
             println!("vectors_bytes={}", baked.len());
         }
-        [command, plan_file, app_dir, out_dir, module @ ..]
-            if command == "stage-native-views" && module.len() <= 1 =>
-        {
+        [command, plan_file, app_dir, out_dir, module @ ..] if command == "stage-native-views" => {
             let plan = read_plan(Path::new(plan_file))?;
+            let offline = module.last().is_some_and(|arg| arg == "--offline");
+            let module = &module[..module.len() - usize::from(offline)];
+            if module.len() > 1 {
+                return Err(USAGE.into());
+            }
             let module = module.first().map(|file| {
                 std::fs::read(file).map_err(|e| format!("read {}: {e}", Path::new(file).display()))
             });
-            let (count, min_sdk) = stage_hybrid(
+            let (count, min_sdk) = host::native_views::stage_or_check(
                 &plan,
                 Path::new(app_dir),
-                Path::new(out_dir),
+                Some(Path::new(out_dir)),
                 module.transpose()?.as_deref(),
+                offline,
             )?;
             println!("staged_native_views={count}");
             println!("min_sdk={min_sdk}");
@@ -219,7 +223,7 @@ fn command(args: Vec<OsString>) -> Result<()> {
         }
         [command, app, plan, out, no_widgets] if command == "stage-widgets" => {
             let app = Path::new(app);
-            let (widgets, pictures) = if no_widgets.is_empty() {
+            let staged = if no_widgets.is_empty() {
                 host::stage_widgets(app, &read_plan(Path::new(plan))?, Path::new(out))?
             } else {
                 if host::has_widgets(app)? {
@@ -228,10 +232,14 @@ fn command(args: Vec<OsString>) -> Result<()> {
                         no_widgets.display()
                     );
                 }
-                (0, false)
+                host::Staged::default()
             };
-            let (widgets, pictures) = (u8::from(widgets > 0), u8::from(pictures));
-            println!("has_widgets={widgets} widget_pictures={pictures}");
+            println!(
+                "has_widgets={} widget_pictures={} widget_painters='{}'",
+                u8::from(staged.widgets > 0),
+                u8::from(staged.pictures),
+                staged.painters.join(" ")
+            );
         }
         [command, app, stage, facts, modules] if command == "stage-delivery" => {
             let path = |arg| Path::new(arg);

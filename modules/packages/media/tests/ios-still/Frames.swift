@@ -172,7 +172,7 @@ final class CIContext: Sendable {
       ("environment", .portrait, .right), ("user", .portrait, .leftMirrored),
     ]
     for (facing, orientation, expected) in cases {
-      try finder.setProps(["facing": facing])
+      try finder.setProps(["facingMode": facing])
       try await until { preview()?.session.isRunning == true }
       guard let live = preview() else { fatalError("no preview") }
       picture.layoutIfNeeded()

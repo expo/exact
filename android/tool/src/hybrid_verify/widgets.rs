@@ -10,6 +10,16 @@ pub(crate) const PLANS: &str = "assets/widgets/";
 pub(crate) const NATIVE: &str = "exact.android.WidgetNative";
 const RECEIVER: &str = "          E: receiver ";
 
+/// The plans of the widgets.
+pub(crate) fn plans(entries: &HashMap<&str, &[u8]>) -> Result<Vec<exact_plan::Plan>> {
+    (entries.iter())
+        .filter(|(name, _)| name.starts_with(PLANS))
+        .map(|(name, plan)| {
+            exact_plan::Plan::decode(plan).map_err(|e| format!("{name} decode failed: {e}"))
+        })
+        .collect()
+}
+
 /// Checks the receivers of the widgets, and gives the rest of the manifest's `tree`.
 pub(crate) fn check(
     tree: &str,
