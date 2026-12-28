@@ -20,6 +20,24 @@ enum ModuleCallError: Error { case invalidArgument(field: String, detail: String
 }
 struct Reply { func send(_ urls: [URL]) {} }
 
+private final class Presenter: NSObject, NSFilePresenter {
+  let presentedItemURL: URL?
+  let presentedItemOperationQueue = OperationQueue()
+  let beforeRead: @Sendable () -> Void
+
+  init(_ url: URL, beforeRead: @escaping @Sendable () -> Void) {
+    presentedItemURL = url
+    self.beforeRead = beforeRead
+  }
+
+  func relinquishPresentedItem(
+    toReader reader: @escaping @Sendable ((@Sendable () -> Void)?) -> Void
+  ) {
+    beforeRead()
+    reader(nil)
+  }
+}
+
 @main struct Test {
   @MainActor static func main() async throws {
     let files = FileManager.default
@@ -35,6 +53,28 @@ struct Reply { func send(_ urls: [URL]) {} }
     precondition(!id.contains(url.path) && picks[0].access == "readwrite")
     let before = try await module.readText(context: call, args: .init(id: id))
     precondition(before == "first draft")
+    for metadata in [false, true] {
+      let pending = Task {
+        if metadata {
+          _ = try await module.accept([url])
+        } else {
+          _ = try await module.readText(context: call, args: .init(id: id))
+        }
+      }
+      let release = DispatchSemaphore(value: 0)
+      let blocker = Presenter(url) {
+        pending.cancel()
+        precondition(
+          release.wait(timeout: .now() + 15) == .success, "Cancellation waited for the presenter")
+      }
+      NSFileCoordinator.addFilePresenter(blocker)
+      defer { NSFileCoordinator.removeFilePresenter(blocker) }
+      do {
+        try await pending.value
+        preconditionFailure("Delivered a cancelled read")
+      } catch is CancellationError {}
+      release.signal()
+    }
     let other = try? await DocumentsModule().readText(context: call, args: .init(id: id))
     precondition(other == nil)
     let cancelled = try await module.openDocuments(

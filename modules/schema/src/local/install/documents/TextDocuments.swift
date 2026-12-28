@@ -2,6 +2,7 @@ import ExactAppModules
 import ExactModules
 import Foundation
 import UniformTypeIdentifiers
+import os
 
 #if os(macOS)
   import AppKit
@@ -76,26 +77,25 @@ final class DocumentsModule: ExactModule {
   }
 
   func accept(_ urls: [URL]) async throws -> [ChosenDocument] {
-    let documents = try await Task.detached {
-      try urls.map { url in
-        let id = UUID().uuidString
-        return try coordinated(url) { file in
-          let values = try file.resourceValues(forKeys: [
-            .isRegularFileKey, .isReadableKey, .isWritableKey, .contentTypeKey, .fileSizeKey,
-            .contentModificationDateKey,
-          ])
-          guard values.isRegularFile == true, values.isReadable == true else {
-            throw CocoaError(.fileReadNoPermission)
-          }
-          return ChosenDocument(
-            id: id, name: file.lastPathComponent,
-            mime: values.contentType?.preferredMIMEType ?? "", folder: false,
-            access: values.isWritable == true ? "readwrite" : "read",
-            size: values.fileSize.map(Int64.init),
-            modifiedMs: values.contentModificationDate.map { $0.timeIntervalSince1970 * 1000 })
+    var documents: [ChosenDocument] = []
+    for url in urls {
+      let document = try await coordinated(url) { file in
+        let values = try file.resourceValues(forKeys: [
+          .isRegularFileKey, .isReadableKey, .isWritableKey, .contentTypeKey, .fileSizeKey,
+          .contentModificationDateKey,
+        ])
+        guard values.isRegularFile == true, values.isReadable == true else {
+          throw CocoaError(.fileReadNoPermission)
         }
+        return ChosenDocument(
+          id: UUID().uuidString, name: file.lastPathComponent,
+          mime: values.contentType?.preferredMIMEType ?? "", folder: false,
+          access: values.isWritable == true ? "readwrite" : "read",
+          size: values.fileSize.map(Int64.init),
+          modifiedMs: values.contentModificationDate.map { $0.timeIntervalSince1970 * 1000 })
       }
-    }.value
+      documents.append(document)
+    }
     try Task.checkCancellation()
     for (document, url) in zip(documents, urls) { chosen[document.id] = url }
     return documents
@@ -108,36 +108,31 @@ final class DocumentsModule: ExactModule {
 
   func readText(context: CallContext, args: LocalDocuments_ReadTextArgs) async throws -> String {
     let url = try file(args.id)
-    return try await Task.detached {
-      try coordinated(url) { file in
-        let handle = try openFile(file, O_RDONLY)
-        defer { try? handle.close() }
-        let limit = 16 << 20
-        var data = Data()
-        while let chunk = try handle.read(upToCount: 65536), !chunk.isEmpty {
-          guard data.count + chunk.count <= limit else { throw CocoaError(.fileReadTooLarge) }
-          data.append(chunk)
-        }
-        guard let text = String(data: data, encoding: .utf8) else {
-          throw CocoaError(.fileReadInapplicableStringEncoding)
-        }
-        return text
+    return try await coordinated(url) { file in
+      let handle = try openFile(file, O_RDONLY)
+      defer { try? handle.close() }
+      let limit = 16 << 20
+      var data = Data()
+      while let chunk = try handle.read(upToCount: 65536), !chunk.isEmpty {
+        guard data.count + chunk.count <= limit else { throw CocoaError(.fileReadTooLarge) }
+        data.append(chunk)
       }
-    }.value
+      guard let text = String(data: data, encoding: .utf8) else {
+        throw CocoaError(.fileReadInapplicableStringEncoding)
+      }
+      return text
+    }
   }
 
   func writeText(context: CallContext, args: LocalDocuments_WriteTextArgs) async throws -> Bool {
     let url = try file(args.id)
-    try Task.checkCancellation()
-    return try await Task.detached {
-      try coordinated(url, writing: true) { file in
-        let handle = try openFile(file, O_WRONLY)
-        try handle.truncate(atOffset: 0)
-        try handle.write(contentsOf: Data(args.text.utf8))
-        try handle.close()
-        return true
-      }
-    }.value
+    return try await coordinated(url, writing: true) { file in
+      let handle = try openFile(file, O_WRONLY)
+      try handle.truncate(atOffset: 0)
+      try handle.write(contentsOf: Data(args.text.utf8))
+      try handle.close()
+      return true
+    }
   }
 }
 
@@ -153,21 +148,36 @@ private func openFile(_ url: URL, _ flags: Int32) throws -> FileHandle {
   return handle
 }
 
-private func coordinated<T>(_ url: URL, writing: Bool = false, _ work: (URL) throws -> T) throws
-  -> T
-{
+private func coordinated<T: Sendable>(
+  _ url: URL, writing: Bool = false, _ work: @escaping @Sendable (URL) throws -> T
+) async throws -> T {
   let scoped = url.startAccessingSecurityScopedResource()
   defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-  let coordinator = NSFileCoordinator()
-  var failure: NSError?
-  var result: Result<T, Error>?
-  func access(_ file: URL) { result = Result { try work(file) } }
-  if writing {
-    coordinator.coordinate(writingItemAt: url, options: [], error: &failure, byAccessor: access)
-  } else {
-    coordinator.coordinate(readingItemAt: url, options: [], error: &failure, byAccessor: access)
+  // Serialize submission with cancellation. A write that has started must finish.
+  let request = OSAllocatedUnfairLock(uncheckedState: NSFileCoordinator())
+  let result: Result<T, Error> = await withTaskCancellationHandler {
+    await withCheckedContinuation { reply in
+      request.withLock { coordinator in
+        guard !Task.isCancelled else {
+          reply.resume(returning: .failure(CancellationError()))
+          return
+        }
+        let intent =
+          writing
+          ? NSFileAccessIntent.writingIntent(with: url, options: [])
+          : NSFileAccessIntent.readingIntent(with: url, options: [])
+        coordinator.coordinate(with: [intent], queue: OperationQueue()) { error in
+          reply.resume(
+            returning: Result {
+              if let error { throw error }
+              return try work(intent.url)
+            })
+        }
+      }
+    }
+  } onCancel: {
+    if !writing { request.withLock { $0.cancel() } }
   }
-  if let failure { throw failure }
-  guard let result else { throw CocoaError(.userCancelled) }
+  if !writing { try Task.checkCancellation() }
   return try result.get()
 }
