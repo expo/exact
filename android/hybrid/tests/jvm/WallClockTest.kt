@@ -214,7 +214,8 @@ object WallClockTest {
             listOf(long, "24", "h a", long),
         )) {
             val locale = Locale.forLanguageTag(tag!!)
-            requireHybridEquals(expected, formatTag(locale, chosen) { pattern!! }, "$tag with $chosen")
+            val plain = ExactWallClock.normalizeLanguageTag(locale)
+            requireHybridEquals(expected, formatTag(plain, locale, chosen) { pattern!! }, "$tag with $chosen")
         }
     }
 

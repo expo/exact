@@ -5,14 +5,13 @@ import android.provider.Settings
 import android.text.format.DateFormat
 import java.util.Locale
 
-internal fun formatTag(context: Context?, locale: Locale): String {
+internal fun formatTag(tag: String, locale: Locale, context: Context?): String {
     val chose = context?.let { Settings.System.getString(it.contentResolver, Settings.System.TIME_12_24) }
-    return formatTag(locale, chose) { DateFormat.getBestDateTimePattern(it, "j") }
+    return formatTag(tag, locale, chose) { DateFormat.getBestDateTimePattern(it, "j") }
 }
 
-/** The tag of [locale], with the hours that a person [chose] ("12" or "24") where its [pattern] has others. */
-internal fun formatTag(locale: Locale, chose: String?, pattern: (Locale) -> String): String {
-    val tag = ExactWallClock.normalizeLanguageTag(locale)
+/** The [tag] of [locale], with the hours that a person [chose] ("12" or "24") where its [pattern] has others. */
+internal fun formatTag(tag: String, locale: Locale, chose: String?, pattern: (Locale) -> String): String {
     val cycle = when (chose) {
         "12" -> "h12"
         "24" -> "h23"

@@ -192,7 +192,7 @@ internal class ExactWallClock(
             utcOffsetMinutes = offsetMinutes(timeZone, epochMs),
             timeZone = timeZone.id ?: "",
             locale = normalizeLanguageTag(displayLocale),
-            formatLocale = formatTag(context, formatLocale),
+            formatLocale = formatTag(normalizeLanguageTag(formatLocale), formatLocale, context),
         )
     }
 }
