@@ -44,7 +44,7 @@ impl Lowerer<'_> {
         for declaration in &file.decorations {
             let mut rows = Vec::new();
             for attr in &declaration.attrs {
-                if !PAINT.contains(&attr.name.as_str()) {
+                if !PAINT.contains(&attr.name.as_str()) && !FONTS.contains(&attr.name.as_str()) {
                     return unsupported(attr);
                 }
                 let expanded: Vec<(StyleId, Expr)> = match tags::attr(&attr.name) {
@@ -106,6 +106,7 @@ impl Lowerer<'_> {
 
     pub(super) fn bind_decorations(
         &mut self,
+        tag: &str,
         attr: &Attr,
         scope: &Scope,
         locals: u16,
@@ -138,6 +139,23 @@ impl Lowerer<'_> {
             }
             None => {}
         }
+        if let Some((name, font)) = table.iter().find_map(|(name, rows)| {
+            let set = |id: StyleId| rows.as_array()?.iter().find(|row| row[0] == id as u16);
+            let ids = [StyleId::FontStyle, StyleId::FontWeight];
+            let at = ids.iter().position(|&id| set(id).is_some())?;
+            Some((name, FONTS[at]))
+        }) {
+            if tag == "input" {
+                return err(
+                    "lower-decoration-field",
+                    format!("An `input` has one font, so it cannot draw the `{font}` of `decoration {name}`. Use a `textarea`, or remove `{font}`"),
+                    attr.span,
+                );
+            }
+            if let Some(sites) = &mut self.sites {
+                (sites.decoration_font).get_or_insert_with(|| (attr.span, name.clone(), font));
+            }
+        }
         let value = Expr::Str(Value::Object(table).to_string(), attr.span);
         let (code, _) = self.typed_code(&value, scope, locals)?;
         bindings.push(prop_row(PropId::DecorationStyles, code, false));
@@ -146,8 +164,7 @@ impl Lowerer<'_> {
 }
 
 /// What CSS's `::highlight()` admits (CSS Pseudo-Elements 4 §3.2) and the
-/// kernel has rows for: nothing that moves a line break, so a decorated field
-/// measures, wraps and edits as it does without decorations.
+/// kernel has rows for: nothing that moves a line break.
 const PAINT: [&str; 5] = [
     "color",
     "background-color",
@@ -156,11 +173,14 @@ const PAINT: [&str; 5] = [
     "text-shadow",
 ];
 
+/// What also changes the letters of a range, and with them the line breaks of a `textarea`.
+const FONTS: [&str; 2] = ["font-style", "font-weight"];
+
 fn unsupported<T>(attr: &Attr) -> Result<T, LowerError> {
     err(
         "lower-decoration-style",
         format!(
-            "`{}` cannot style a decoration: a decoration paints and never moves text, so it takes what CSS's `::highlight()` admits: `color`, `background-color`, `text-decoration`, `text-decoration-line` or `text-shadow`",
+            "`{}` cannot style a decoration. Use `color`, `background-color`, `text-decoration`, `text-decoration-line`, `font-style` or `font-weight`",
             attr.name
         ),
         attr.span,

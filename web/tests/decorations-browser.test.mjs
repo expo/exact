@@ -65,8 +65,9 @@ const painted=field=>field.evaluate(n=>{
   }
   const runs=[];
   for(const [name,marks] of CSS.highlights)for(const mark of marks)
-    if(mark.field===n)runs.push([mark.startOffset,mark.endOffset,rules[name]]);
-  return runs.sort((a,b)=>a[0]-b[0]||a[1]-b[1]||(a[2]<b[2]?-1:1)).map(([from,to,css])=>[n.value.slice(from,to),css]);
+    if(mark.field===n)runs.push([mark.startOffset,mark.endOffset,rules[name],mark]);
+  return runs.sort((a,b)=>a[0]-b[0]||a[1]-b[1]||(a[2]<b[2]?-1:1))
+    .map(([from,to,css,mark])=>[n._styled?String(mark):n.value.slice(from,to),css]);
 });
 const PINK='color: light-dark(rgb(213, 32, 82), rgb(255, 133, 173));';
 const caret=field=>field.evaluate(n=>[n.selectionStart,n.selectionEnd]);
@@ -182,16 +183,20 @@ test('a check names what a host cannot paint',()=>{
   try{
     writeFileSync(join(dir,'app.json'),JSON.stringify({name:'Note',app:{name:'Note',id:'dev.exact.note'}}));
     const [input,area]=['input','textarea'].map(tag=>source(tag));
-    for(const host of ['web','android'])for(const field of [input,area])expect(check(host,field)).toBe('');
-    expect(check('ios',area)).toBe('');
-    expect(check('ios',input)).toMatch(/Use a `textarea`/);
-    for(const host of ['macos','linux','windows'])expect(check(host,area)).toMatch(/Omit `decorations`|support `decorations`/);
+    for(const host of ['web','android','ios','macos'])for(const field of [input,area])expect(check(host,field)).toBe('');
+    for(const host of ['linux','windows'])expect(check(host,area)).toMatch(/Omit `decorations`|support `decorations`/);
     for(const host of ['web','android'])for(const [from,to,why] of [
       [' input=typed','',/`value` and an `input` handler/],
       ['color="#227799"','text-shadow="1px 1px #fff"',/text-shadow/],
       ['background-color="currentcolor" color="#0000ff"','background-color="currentcolor"',/explicit `color`/],
     ])expect(check(host,input.replace(from,to))).toMatch(why);
     expect(check('web',input.replace(' aria-label',' type="password" aria-label'))).toMatch(/`text`, `search`/);
+    const italic=code(SOURCE);
+    expect(check('web',italic)).toBe('');
+    for(const host of ['ios','macos','android'])
+      expect(check(host,italic)).toMatch(/cannot draw the `font-style` of `decoration comment`.*Remove `font-style` from the declaration to keep its colours, or target web/);
+    for(const host of ['linux','windows'])expect(check(host,italic)).toMatch(/cannot draw the `font-style` of `decoration comment`/);
+    expect(check('web',italic.replace('textarea id','input id'))).toMatch(/An `input` has one font/);
   }finally{rmSync(dir,{recursive:true,force:true});}
 },30000);
 
@@ -242,6 +247,180 @@ test('a range keeps whole characters when a neighbour shares half of one',()=>op
     expect((await painted(field)).map(([run])=>run)).toEqual([run]);
   }
 }),30000);
+
+// A plain field beside the decorated one gets the same keys.
+const code=(draft,{style='font-style="italic"',field='',name='comment'}={})=>`decoration comment color="#15803d" ${style}
+component App:
+  state draft = ${JSON.stringify(draft)}
+  state plain = ${JSON.stringify(draft)}
+  derive at = draft.indexOf("//")
+  derive start = at < 0 ? draft.length : at
+  derive line = draft.slice(start).indexOf("\\n")
+  derive end = line < 0 ? draft.length : start + line
+  action edit(value: string):
+    draft = value
+  action other(value: string):
+    plain = value
+  action insert:
+    setRangeText("note", "/* new */")
+  view:
+    column:
+      textarea id="note" value=draft input=edit decorations=TextDecorations(value=draft, spans=[TextDecorationSpan(name="${name}", start=start, end=end)]) aria-label="Note" ${field}
+      textarea value=plain input=other aria-label="Plain" ${field}
+      text draft testId="out"
+      button "Insert" press=insert
+`;
+const SOURCE='let x = 1;\n// note\n\nreturn x;';
+/** The value of a field, and its selection. */
+const state=field=>field.evaluate(n=>[n.value,n.selectionStart,n.selectionEnd]);
+/** The text of each run that a font changes. */
+const slanted=field=>field.evaluate(n=>[...n.querySelectorAll('span')]
+  .filter(span=>getComputedStyle(span).fontStyle==='italic').map(span=>span.textContent));
+
+test('italic ranges edit as the plain field does',()=>open(code(SOURCE,{field:'font-family="monospace"'}),async(page,field)=>{
+  const plain=page.getByLabel('Plain');
+  const box=async name=>{const {width,height}=await page.getByLabel(name).boundingBox();return [width,height];};
+  expect(await box('Note')).toEqual(await box('Plain'));
+  expect(await slanted(field)).toEqual(['// note']);
+  expect(await painted(field)).toEqual([['// note','color: rgb(21, 128, 61);']]);
+  /** Do the same in both fields, and compare each step. */
+  const both=async(at,steps)=>{
+    const seen=[];
+    for(const n of [plain,field]){
+      const states=[];
+      await n.focus();
+      await n.evaluate((n,[from,to])=>n.setSelectionRange(from,to),[at,at].flat().slice(0,2));
+      for(const step of steps){
+        if(step.startsWith('+'))await page.keyboard.type(step.slice(1));
+        else await n.press(step);
+        states.push([step,...await state(n)]);
+      }
+      seen.push(states);
+    }
+    expect(seen[1]).toEqual(seen[0]);
+    expect(await page.getByTestId('out').textContent()).toBe(await field.evaluate(n=>n.value));
+  };
+  const undo='ControlOrMeta+z',redo='ControlOrMeta+Shift+z',slash=SOURCE.indexOf('//'),end=slash+7;
+  // Inside the comment, before it and after it.
+  await both(slash+4,['+ab',undo]);
+  await both(slash,['+ab',undo]);
+  await both(end,['+ab']);
+  expect(await slanted(field)).toEqual(['// noteab']);
+  await both(end+2,[undo,redo,undo]);
+  expect(await slanted(field)).toEqual(['// note']);
+  await both(slash+2,['Enter',undo,'+x',undo]);
+  await both(slash,['Backspace',undo,'Delete',undo]);
+  await both(end,['Delete',undo]);
+  await both(end+1,['ArrowUp','Home','ArrowLeft','Shift+ArrowRight','Shift+ArrowRight','ArrowDown','End','ArrowRight','ArrowRight']);
+  await both([slash-3,slash+3],['+y',undo]);
+  await both(SOURCE.length,['Enter','Enter','+z','Backspace','Backspace']);
+  await both(0,['ControlOrMeta+a','Backspace']);
+  expect(await slanted(field)).toEqual([]);
+  await both(0,['+a // b','Enter','+c']);
+  expect(await slanted(field)).toEqual(['// b']);
+}),60000);
+
+test('an action writes into a field with italic ranges',()=>open(code(SOURCE),async(page,field)=>{
+  await field.focus();
+  await field.evaluate(n=>n.setSelectionRange(0,3));
+  await page.getByRole('button',{name:'Insert'}).evaluate(n=>n.click());
+  const text='/* new */'+SOURCE.slice(3);
+  await page.getByTestId('out').filter({hasText:'new'}).waitFor();
+  expect(await field.evaluate(n=>n.value)).toBe(text);
+  expect(await page.getByTestId('out').textContent()).toBe(text);
+  expect(await slanted(field)).toEqual(['// note']);
+}),30000);
+
+test('a composition crosses the start of an italic range',()=>open(code(SOURCE),async(page,field)=>{
+  const input=await page.context().newCDPSession(page),slash=SOURCE.indexOf('//'),seen=[];
+  const compose=text=>input.send('Input.imeSetComposition',{text,selectionStart:text.length,selectionEnd:text.length});
+  for(const n of [page.getByLabel('Plain'),field]){
+    const states=[];
+    for(const [from,to] of [[slash-2,slash+3],[slash,slash]]){
+      await n.focus();
+      await n.evaluate((n,[from,to])=>n.setSelectionRange(from,to),[from,to]);
+      for(const text of ['に','にほ','にほん']){
+        await compose(text);
+        states.push(await state(n));
+      }
+      await input.send('Input.insertText',{text:'日本'});
+      states.push(await state(n));
+      await n.press('ControlOrMeta+z');
+      const [value,...selection]=await state(n);
+      states.push(value);
+      // Chromium leaves another selection in a `textarea`.
+      if(n===field)expect(selection).toEqual([from,to]);
+    }
+    seen.push(states);
+  }
+  expect(seen[1]).toEqual(seen[0]);
+  expect(await page.getByTestId('out').textContent()).toBe(SOURCE);
+  expect(await slanted(field)).toEqual(['// note']);
+  expect((await painted(field)).map(([run])=>run)).toEqual(['// note']);
+}),30000);
+
+test('copy and cut give the plain source of italic ranges',()=>open(code(SOURCE),async(page,field)=>{
+  await field.focus();
+  for(const type of ['copy','cut']){
+    await field.evaluate(n=>n.setSelectionRange(4,n.value.length-2));
+    expect(await field.evaluate((n,type)=>{
+      const event=new ClipboardEvent(type,{bubbles:true,cancelable:true,clipboardData:new DataTransfer()});
+      n.dispatchEvent(event);
+      return [event.defaultPrevented,event.clipboardData.types.join(),event.clipboardData.getData('text/plain')];
+    },type)).toEqual([true,'text/plain',SOURCE.slice(4,-2)]);
+  }
+  expect(await page.getByTestId('out').textContent()).toBe('let x;');
+}),30000);
+
+const LONG='Words // '+'ill '.repeat(120);
+test('the caret stands at the letters of a line that a bold range wraps',()=>open(
+  code(LONG,{style:'font-weight=700',field:'width="250px" font-size="16px" field-sizing="content"'}),async(page,field)=>{
+    const lines=n=>n.scrollHeight;
+    expect(await field.evaluate(lines)).toBeGreaterThan(await page.getByLabel('Plain').evaluate(lines));
+    const last=LONG.length-2;
+    // A press on the left of a letter puts the caret there.
+    for(const at of [8,last-3,last]){
+      const [x,y]=await field.evaluate((n,at)=>{
+        const {left,top,bottom}=n.createValueRange(at,at+1).getBoundingClientRect();
+        return [left+1,(top+bottom)/2];
+      },at);
+      await page.mouse.click(x,y);
+      expect((await state(field)).slice(1)).toEqual([at,at]);
+    }
+    const drawn=await field.evaluate(n=>{
+      const caret=getSelection().getRangeAt(0).getBoundingClientRect(),first=n.createValueRange(0,1).getBoundingClientRect();
+      return caret.top>first.top;
+    });
+    expect(drawn).toBe(true);
+  }),30000);
+
+test('a field with italic ranges scrolls to the caret as a person types',()=>open(code(SOURCE),async(page,field)=>{
+  await field.focus();
+  await field.evaluate(n=>n.setSelectionRange(n.value.length,n.value.length));
+  for(let i=0;i<12;i++)await page.keyboard.press('Enter');
+  await page.keyboard.type('end');
+  const seen=()=>field.evaluate(n=>{
+    const box=n.getBoundingClientRect(),caret=getSelection().getRangeAt(0).getBoundingClientRect();
+    return caret.top>=box.top&&caret.bottom<=box.bottom;
+  });
+  expect(await seen()).toBe(true);
+  await field.press('ControlOrMeta+Home');
+  await page.keyboard.type('x');
+  expect(await seen()).toBe(true);
+}),30000);
+
+test('only a field whose decorations change its letters leaves the `textarea`',()=>open(
+  code(SOURCE,{style:'text-decoration-line="underline"'}),async(page,field)=>{
+    expect(await field.evaluate(n=>n.localName)).toBe('textarea');
+    expect(await page.content()).not.toContain('styledEditor');
+  }),30000);
+
+test('a browser without a plain text editor keeps the `textarea`',()=>open(code(SOURCE),async(page,field)=>{
+  expect(await field.evaluate(n=>n.localName)).toBe('textarea');
+  await field.press('ControlOrMeta+End');
+  await page.keyboard.type('!');
+  expect(await page.getByTestId('out').textContent()).toBe(SOURCE+'!');
+},{init:()=>Object.defineProperty(HTMLElement.prototype,'contentEditable',{get:()=>'inherit'})}),30000);
 
 // The cases of `kernel/schema/src/decorations.rs`.
 test('ranges of an earlier text follow the change to the current one',()=>open(`decoration mention color="#d52052"

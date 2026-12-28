@@ -1076,6 +1076,20 @@ impl SourceMap {
                 format!("`{target}` cannot draw inline atoms. Remove `atoms` and `atomFaces` to show the source, or target web, iOS, macOS or Android."),
             ));
         }
+        if let Some((span, name, font)) = sites.decoration_font.as_ref().filter(|_| target != "web")
+        {
+            let keep = match target {
+                "ios" | "macos" | "android" => {
+                    format!("`{font}` from the declaration to keep its colours")
+                }
+                _ => "`decorations` to keep the plain field".into(),
+            };
+            errors.push(refusal(
+                "lower-decoration-style",
+                *span,
+                format!("`{target}` cannot draw the `{font}` of `decoration {name}` in a field. Remove {keep}, or target web."),
+            ));
+        }
         for (tag, uses) in &sites.svg_filters {
             let mut uses = uses.iter().copied();
             let Some(span) = uses.next() else { continue };

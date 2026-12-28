@@ -400,6 +400,8 @@ pub(crate) struct Hooks {
     managed_textarea: bool,
     caret: bool,
     upgrades: bool,
+    /// Some of those fields have only `data-exact-fonts`.
+    fonts: bool,
     text_writer: bool,
     typed_input: bool,
     unbound_text: bool,
@@ -472,7 +474,9 @@ pub(crate) fn activate(plan: &Plan, page: &mut crate::projection::Page) -> Resul
 
 impl Hooks {
     fn textarea_targets(&self) -> &'static str {
-        if self.upgrades {
+        if self.fonts {
+            "input,select,textarea,[data-exact-editor],[data-exact-fonts]"
+        } else if self.upgrades {
             "input,select,textarea,[data-exact-editor]"
         } else {
             "input,select,textarea"
@@ -516,6 +520,7 @@ impl Hooks {
         let any_prop = |prop| (0..plan.nodes.len()).any(|site| props::has_prop(plan, site, prop));
         let mut hooks = Self {
             upgrades: plan.facts.replies.upgrades(),
+            fonts: plan.facts.replies.fonts,
             selected: crate::projection::nodes::controlled(plan),
             input_detail: plan.handlers.iter().any(|h| {
                 matches!(h.event, Input | Change)

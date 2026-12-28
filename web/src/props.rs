@@ -215,7 +215,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::Text => Text,
         P::Markup => Elsewhere("constant reader pieces lower into ordinary child elements"),
         P::Atoms | P::AtomStyles | P::AtomFaces => Elsewhere("the editor projects atoms over source ranges, and read text draws them as labels"),
-        P::Decorations | P::DecorationStyles => Elsewhere("custom highlights paint the ranges of a field's text"),
+        P::Decorations | P::DecorationStyles => Elsewhere("custom highlights paint the ranges of a field's text, and the styled editor draws those that change its letters"),
         P::SemanticTag => Element,
         P::NavigationKey => Route,
         P::NavigationSelectedDetent | P::NavigationDetentRequest | P::NavigationGrabber => Inert("the browser has no native sheet detents or grabber"),
@@ -1171,6 +1171,14 @@ pub(crate) fn attribute_at(
         .view_site_path(node.id)
         .ok_or("property has no plan site")?;
     let site = source.0 as usize;
+    if id == PropId::DecorationStyles {
+        let sizing = crate::decorations::sizing(plan, site);
+        return Ok(if crate::decorations::change_letters(plan, site) {
+            format!(" data-exact-fonts=\"{sizing}\"")
+        } else {
+            String::new()
+        });
+    }
     if matches!(disposition(id), Disposition::GroupedRow) {
         let (name, text) = crate::grouped::row(plan, site, value.as_bool())?;
         return Ok(html_attribute(name, &text));

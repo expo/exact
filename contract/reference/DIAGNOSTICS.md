@@ -6986,6 +6986,7 @@ component A:
 
 ```text
 A field draws either `atoms` or `decorations`. Remove one
+An `input` has one font, so it cannot draw the `…` of `decoration …`. Use a `textarea`, or remove `…`
 `decorations` paints a plain `textarea` or an `input` whose `type` is `text`, `search`, `email`, `url` or `tel`. A `markup="markdown"` field's paint is its Markdown editor's
 ```
 
@@ -6993,7 +6994,8 @@ A field draws either `atoms` or `decorations`. Remove one
 
 ```text
 `decoration …`'s `…` takes a literal value
-`…` cannot style a decoration: a decoration paints and never moves text, so it takes what CSS's `::highlight()` admits: `color`, `background-color`, `text-decoration`, `text-decoration-line` or `text-shadow`
+`…` cannot draw the `…` of `decoration …` in a field. Remove …, or target web.
+`…` cannot style a decoration. Use `color`, `background-color`, `text-decoration`, `text-decoration-line`, `font-style` or `font-weight`
 ```
 
 ### `lower-default-surface`
