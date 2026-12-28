@@ -187,6 +187,15 @@ component App:
     let out = dir.path().join("out");
     stage_package(app, &out);
     let manifest = std::fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
+    let offline = dir.path().join("offline");
+    let refusal =
+        crate::native_views::stage_or_check(&android_plan(app), app, Some(&offline), None, true)
+            .unwrap_err();
+    assert!(
+        refusal.contains("ACCESS_NETWORK_STATE") && refusal.contains("--offline"),
+        "{refusal}"
+    );
+    assert!(!offline.exists());
     for permission in ["ACCESS_NETWORK_STATE", "RECORD_AUDIO"] {
         assert!(manifest.contains(permission), "{manifest}");
     }

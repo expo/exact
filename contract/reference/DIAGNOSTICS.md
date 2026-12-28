@@ -700,6 +700,37 @@ font "Bad":
 2:3 [syntax-font-weight] font face weight `1001` is not a whole number from 1 to 1000
 ```
 
+### `syntax-forget-name`
+
+```contract
+component A:
+  state start = 1
+  state count = start + 1 persist
+  action reset(start: number):
+    forget count
+  view:
+    button count.toString() press=reset(2)
+```
+
+```text
+5:12 [syntax-forget-name] the initial value of `count` reads `start`, which is another value in `reset`. Rename it in the action
+```
+
+### `syntax-forget-target`
+
+```contract
+component A:
+  state units = "C"
+  action reset:
+    forget units
+  view:
+    button units press=reset
+```
+
+```text
+4:12 [syntax-forget-target] `forget` removes a kept value; `units` is not kept. Assign its initial value
+```
+
 ### `syntax-fragment-cycle`
 
 ```contract
@@ -6956,7 +6987,6 @@ component A:
 ```text
 A field draws either `atoms` or `decorations`. Remove one
 `decorations` paints a plain `textarea` or an `input` whose `type` is `text`, `search`, `email`, `url` or `tel`. A `markup="markdown"` field's paint is its Markdown editor's
-`ios` paints `decorations` in a plain `textarea`, not in an `input`. Use a `textarea`, or remove `decorations` to keep the plain field. The web and Android paint both.
 ```
 
 ### `lower-decoration-style`
@@ -7924,6 +7954,12 @@ List `bind` requires `virtualized=true` and one keyed loop.
 `reach-margin` sets how far ahead of an edge a virtualized list's `reachstart` and `reachend` fire; it goes on `list virtualized=true`
 `…` is a virtualized list's estimate; add `virtualized=true` (the windowed list without it is deleted)
 `…` is a virtualized list's; it goes on `list virtualized=true` (a chat's transcript: `contract vocab chat-thread`)
+```
+
+### `lower-live-page`
+
+```text
+`…` is `live`, but in a route's page or a list's row the native apps ask for it once and do not see later changes. Declare it in the root component and pass its value here, or `refresh` it
 ```
 
 ### `lower-lowest-param`
@@ -10101,7 +10137,6 @@ Remove tapUrl from scheduleLocal on …. Only iOS, macOS, Android and Linux open
 Remove … for `…` or choose a supported target. ….
 Remove … from … for `…` or choose a supported target. Contract cannot call it on ….
 Use … from … on … in a standalone app without ….
-Viewfinder from @exact/media needs iOS or Android. On the web remove the view and call takePhoto directly.
 `Browser` from `@exact/webview` is unavailable on `…`. Remove the view and its commands or build a standalone macOS app.
 `audioLevel` is unavailable on `…`. Remove `…` and its imports for this target or use iOS, macOS, Android or the web.
 `shader` of `@exact/shader` is not supported on `…`: a shader canvas draws on the web only
@@ -10924,7 +10959,7 @@ Write a nonempty usage description for `…`.
 
 ```text
 Add the required array entries.
-Choose one of … instead of ….
+Choose one of … instead of …. …
 Declare `…` in `worlds` or remove it from `multiTouchWorlds`.
 Remove U+FEFF. This byte order mark is invisible, and iOS refuses the signature of an app whose name starts with it.
 Remove U+…. An associated domain cannot contain this character.

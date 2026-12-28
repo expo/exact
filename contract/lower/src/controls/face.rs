@@ -116,7 +116,13 @@ fn takes(tag: &str, a: &contract_syntax::Attr) -> bool {
         ),
         _ => matches!(
             row,
-            TintColor | FontSize | FontWeight | SymbolRendering | SymbolPalette | SymbolVariant
+            TintColor
+                | FontSize
+                | FontWeight
+                | SymbolRendering
+                | SymbolEffect
+                | SymbolPalette
+                | SymbolVariant
         ),
     })
 }

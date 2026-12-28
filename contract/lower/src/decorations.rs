@@ -8,9 +8,9 @@ const TEXT_TYPES: [&str; 5] = ["text", "search", "email", "url", "tel"];
 
 /// The `decorations` of a plain `textarea` or a text `input`. Any other field is refused, even
 /// when its `markup` or `type` is computed.
-pub(super) fn check_field(tag: &str, attrs: &[Attr]) -> Result<Option<Span>, LowerError> {
+pub(super) fn check_field(tag: &str, attrs: &[Attr]) -> Result<(), LowerError> {
     let Some(decoration) = attrs.iter().find(|a| a.name == "decorations") else {
-        return Ok(None);
+        return Ok(());
     };
     let only = |name: &str, words: &[&str]| {
         attrs.iter().all(|a| {
@@ -36,7 +36,7 @@ pub(super) fn check_field(tag: &str, attrs: &[Attr]) -> Result<Option<Span>, Low
             atoms.span,
         );
     }
-    Ok(Some(decoration.span))
+    Ok(())
 }
 
 impl Lowerer<'_> {

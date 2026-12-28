@@ -367,13 +367,7 @@ impl Lowerer<'_> {
             scope,
             (*span, *instance),
         )?;
-        if let (Some(decorations), Some(sites), "input") = (
-            decorations::check_field(tag, expanded)?,
-            &mut self.sites,
-            tag.as_str(),
-        ) {
-            sites.input_decorations.get_or_insert(decorations);
-        }
+        decorations::check_field(tag, expanded)?;
         let in_text = matches!(parent_tag, Some("text" | "p" | "strong" | "em" | "time"));
         if let Some(atoms) = atoms::check_field(tag, expanded)? {
             if let Some(sites) = &mut self.sites {
@@ -459,7 +453,7 @@ impl Lowerer<'_> {
         shorthands::check_text_box(tag, parent_tag, expanded, vertical.is_some())?;
         // @ref LLP 1011.002 D3 — the one box `vertical-align` moves.
         let inline_image = tag == "image" && parent_tag.is_some_and(tags::paragraph);
-        crate::images::check_tag(tag, expanded)?;
+        crate::images::check_tag(tag, expanded, self.cx.shortcut_platform)?;
         if inline_image {
             crate::images::check_box_in_text(expanded)?;
         }
@@ -590,7 +584,8 @@ impl Lowerer<'_> {
         let expanded = closedby.as_deref().unwrap_or(expanded);
         let menu_only = menus::menu_only(self, tag, expanded, *span, scope)?;
         let expanded = menu_only.as_deref().unwrap_or(expanded);
-        let sheet = scroll_bounds::sheet_column(tag, expanded, children, *span);
+        let sheet =
+            scroll_bounds::sheet_column((tag, expanded), children, &self.file.components, *span);
         let expanded = sheet.as_deref().unwrap_or(expanded);
         let numeric = controls::range_attrs(tag, control, expanded);
         let expanded = numeric.as_deref().unwrap_or(expanded);

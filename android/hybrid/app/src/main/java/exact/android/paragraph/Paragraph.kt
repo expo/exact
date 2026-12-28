@@ -99,7 +99,7 @@ internal class InlineStyle(val style: LabelPaint, private val background: Int = 
 
     companion object {
         /** Draw the backgrounds of the runs, then what [between] draws, then their letters. */
-        fun drawApart(layout: Layout, canvas: Canvas, between: () -> Unit) {
+        fun drawApart(layout: Layout, canvas: Canvas, letters: (() -> Unit)? = null, between: () -> Unit) {
             val text = layout.text as Spanned
             val runs = text.getSpans(0, text.length, InlineStyle::class.java)
             fun show(backgrounds: Boolean, letters: Boolean) {
@@ -113,7 +113,7 @@ internal class InlineStyle(val style: LabelPaint, private val background: Int = 
             layout.draw(canvas)
             between()
             show(backgrounds = false, letters = true)
-            layout.draw(canvas)
+            if (letters == null) layout.draw(canvas) else letters()
             show(backgrounds = true, letters = true)
         }
     }

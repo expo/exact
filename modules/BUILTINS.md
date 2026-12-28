@@ -19,7 +19,7 @@ nothing.
 | `exactDelivery` | Build fields | Yes | Build fields | Build fields | Yes | No |
 | `openURL` | Yes | Yes | Standalone only | Yes | No | Yes |
 | `share` | Yes | Yes | Standalone only | Yes | No | No |
-| `copyText` | Not with account operations | Not with a canvas drawn in Rust | Yes | Not with a `collection` | [Not with every window](#copy-text) | Yes |
+| `copyText` | Yes | Not with a canvas drawn in Rust | Yes | Not with a `collection` | [Not with every window](#copy-text) | Yes |
 | [`copyImage`](#copy-a-picture) | No | Not with a `collection` or a canvas drawn in Rust | No | Not with a `collection` | No | No |
 | `openWindow` | Yes | Yes | Yes | Yes | Yes | No |
 | `saveFile` | With an app module | No | No | Text only | No | Text only |
@@ -498,6 +498,19 @@ of `exactPage()` is true, and a `copyText` button elsewhere. When a host
 refuses a share, nothing opens and its log says why. Closing the sheet is
 not an error.
 
+On the web, a mutation can take the outcome of a share. Declare
+`mutation outcome as shape string`, then write
+`send outcome = share(url=link)` in the action.
+[Read how a share ended](../web/DATA.md#read-how-a-share-ended) lists the
+answers.
+
+`exact check` refuses this `send` for iOS, macOS, Android, Linux and Windows,
+even inside `if page.platform == "web"`. In an app that also runs there, put
+the `send` in a `.web.contract` file and choose it with
+[`by platform`](../docs/site/pages/contract.md#use-another-file-on-one-platform).
+On iOS, macOS and Android, call `share` without `send`. On Linux and Windows,
+use `copyText`.
+
 This example runs on the web, iOS, Android and macOS.
 
 ```contract
@@ -516,9 +529,17 @@ component App:
 
 `copyText(text)` writes plain text to the clipboard after the action
 completes. Add the `clipboard.write` grant to `app.json`. The app does not
-need to list `@exact/clipboard`.
+need to list `@exact/clipboard`. See the
+[clipboard limits by host](PACKAGES.md#clipboard-limits-by-host).
 
-The web refuses `copyText` alongside account operations. iOS refuses it with
+On web pages with account sign-in, use `copyText` from a Contract action.
+You can also import `writeText` or `writeHtml` from the
+[clipboard package](PACKAGES.md#exactclipboard) in Contract or in a default
+`app.ts` source. To show whether the browser allowed the copy in Contract,
+send `writeHtml` to a string mutation and check `failed` on that mutation.
+Clipboard reads are unavailable on account pages.
+
+iOS refuses `copyText` with
 `surfaces`, `worlds` or a `canvas` drawer, and macOS refuses it with a
 `collection`. On Linux, an app that uses `copyText` can have
 plain views, text fields, HTTP requests, context menus, a status item,
@@ -870,6 +891,32 @@ The web also accepts `poster`, `preload`, `crossorigin`, `controlslist`,
 `playbackVisibilityThreshold` on `video`. Of these, iOS, macOS and Android
 accept `disablepictureinpicture`, and Android also accepts `poster`.
 
+On Android, the `poster` picture shows until the video first plays or moves
+to another time and its player has drawn a frame. A new `src` shows it again
+until then.
+
+iOS and macOS refuse `poster`. In a standalone iOS or Mac app, lay an
+`image` over the video and hide it when `play` arrives. The image also covers
+the playback controls, so add a button that starts the video:
+
+```contract
+component App:
+  state paused = true
+  state waits = true
+  action start:
+    paused = false
+  action ran:
+    waits = false
+  view:
+    column:
+      box width=320 height=180 position="relative":
+        video src="https://example.com/movie.mp4" controls=true paused=paused width=320 height=180 play=ran
+        if waits:
+          image "https://example.com/cover.jpg" alt="" position="absolute" top=0 left=0 width=320 height=180 pointer-events="none"
+      if waits:
+        button "Play" press=start
+```
+
 `startTime` and `endTime` play one part of a video on the web and in a
 standalone iOS, Mac or Android app. Linux and Windows refuse both settings.
 A character can keep all its moves in one file and go from one to the next.
@@ -963,6 +1010,34 @@ component App:
 Seeks stay inside the range. Omit both times for normal playback and
 set `currentTime` to the position where the lesson should resume.
 
+- `loop=true` repeats the range without sending `ended`.
+- The compiler refuses a literal negative `startTime`, a literal
+  `endTime` of 0 or less, and a literal `endTime` at or before a literal
+  `startTime`. When the app computes such a time, the sound stops and
+  `error` fires.
+- The web, Android, macOS, Linux and Windows refuse both times on
+  `audio`. To play the whole file on the web and Android, put the range
+  in a branch for iOS:
+
+```contract
+type Page = { platform: string }
+
+component App:
+  state paused = true
+  resource page = exactPage() as shape Page
+  action play:
+    paused = false
+  action halted:
+    paused = true
+  view:
+    column:
+      if page.platform == "ios":
+        audio "assets/chapter.wav" id="lesson" startTime=12.4 endTime=13.05 paused=paused pause=halted ended=halted
+      else:
+        audio "assets/chapter.wav" id="lesson" paused=paused pause=halted ended=halted
+      button "Play" press=play
+```
+
 On iOS and the web, use `waiting=waitForData playing=resume` to show
 a spinner while the sound buffers. A slow start sends `play`, then
 `waiting`, then `playing` when the sound starts. A later stall sends
@@ -1035,6 +1110,11 @@ A bundled file must be `.mp3`, `.m4a`, `.aac`, `.wav`, `.flac` or `.ogg`.
 
 On the web, iOS and Android, a level bar or a mouth can
 [follow how loud the sound is](PACKAGES.md#show-the-level-of-a-playing-sound).
+
+To record a voice note, use [`@exact/media`](PACKAGES.md#exactmedia).
+On iOS, macOS and the web, `stopAudioRecording()` returns the finished
+note's temporary path in `result.path`. A local provider with
+`fs.read app:/tmp` can read it again until the session ends.
 
 ### Keep listening in the background
 

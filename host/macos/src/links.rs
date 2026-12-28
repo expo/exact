@@ -201,6 +201,10 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
              @inline(__always) func macMarkdownFormat(_: NSView, _: String) -> (() -> Void)? { nil }\n",
         );
     }
+    swift_sources!(swift; selected.archive_plan.field_decorations => [
+        include_str!("../../../apple/controls/FieldSpans.swift"),
+        include_str!("../swift/FieldDecorations.swift")
+    ] else "@inline(__always) func paintMacLine<T>(_ field: T, owner: SessionView? = nil, clear: Bool = false) {}\n");
     if selected.field_atoms && !selected.markdown_editor {
         swift.push_str("class MacMarkdownArea: SceneTextAreaView {}\n");
     }
@@ -1064,6 +1068,7 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
         recipient("    (field as? SceneRecipientField)?.configure(snapshot, hints: hints)\n"),
         "    if hasValue, macFieldSettled(host, node) { draft.applyControlledValue(snapshot.text(id)) }\n",
         optional(selected.spaced_field, "    field.applyMacSpacing(CGFloat(ts?.spacing ?? 0))\n"),
+        optional(selected.archive_plan.field_decorations, "    if let line = field as? SceneTextField { paintMacLine(line) }\n"),
         r#"  } else if let areaScroll = scroll {
     let area = areaScroll.textArea
     area.isEditable = editable
@@ -1089,6 +1094,7 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
     area.applyPlaceholder(hints?.placeholder ?? "", colour: phColor, dark: dark)
     smoothMacEditor(area, area)
 "#,
+        optional(selected.archive_plan.field_decorations, "    paintMacField(area, area)\n"),
         optional(selected.archive_plan.font_smoothing, "    area.placeholderField?.needsDisplay = true\n"),
         optional(selected.growing_textarea, "    area.applyGrowingEditor(ts, grows: growing)\n"),
         r#"  }
@@ -1181,6 +1187,13 @@ pub(crate) fn hash_shared_images(hash: &mut sha2::Sha256) {
 }
 
 fn emit_media_and_vector_links(selected: &SelectedPlan, header: &mut String, swift: &mut String) {
+    exact_apple_tool::build::emit_edges(
+        selected.archive_plan.box_edges,
+        selected.image_edges,
+        false,
+        header,
+        swift,
+    );
     let events = selected.image_events;
     swift_sources!(swift; events.any() => [IMAGE_LOAD, include_str!("../swift/ImageEvents.swift")]
         else r#"enum MacImageResults {
@@ -1197,7 +1210,7 @@ fn emit_media_and_vector_links(selected: &SelectedPlan, header: &mut String, swi
         "isMacImageView(_ view: NSView) -> Bool" => ["{ view is SceneImageView }"], "false";
         "macPictureReady(_ view: NSView) -> Bool" => [r#"{
   guard let image = view as? SceneImageView else { return true }
-  return image.currentImage != nil
+  return image.hasPicture
 }"#], "true";
         "macClippedRowImage(_ view: NSView) -> Bool" => [r#"{
   guard let image = view as? SceneImageView else { return false }
@@ -1213,7 +1226,6 @@ fn emit_media_and_vector_links(selected: &SelectedPlan, header: &mut String, swi
 }"#];
     }
     if selected.archive_plan.images {
-        swift_sources!(swift; selected.image_edges => [include_str!("../../../apple/image-pipeline/ImageEdges.swift")]);
         swift.push_str(IMAGE_PIXELS);
         swift.push_str(&image_loader_swift(
             selected.image_data,
@@ -1221,6 +1233,10 @@ fn emit_media_and_vector_links(selected: &SelectedPlan, header: &mut String, swi
         ));
         swift.push_str(include_str!("../swift/ImageReports.swift"));
 
+        let replacement = optional(
+            selected.symbol_replace,
+            "replace: style.map { $0.symbol_rendering & 4 != 0 && $0.extend == 0 } ?? false,",
+        );
         let status_image = optional(
             selected.status_items,
             "if let host { refreshMacStatusImage(host, id) }",
@@ -1296,7 +1312,7 @@ fn emit_media_and_vector_links(selected: &SelectedPlan, header: &mut String, swi
     source: source, kind: row?.kind ?? 0, fit: style?.fit ?? 0, tint: tint, drawing: drawing, generation: gen,
     label: snapshot.name(id), symbolPointSize: row?.kind == 2 ? snapshot.font(id).map {{ CGFloat($0) }} : nil,
     symbolWeight: row?.kind == 2 ? macSymbolWeight(snapshot, id) : .regular,
-    hintSize: node.frame.size, scale: host.textScale,
+    {replacement} hintSize: node.frame.size, scale: host.textScale,
     loader: macWindowImages(host).loader
   ) {{ [weak host{capture}] size in
     {outcome}

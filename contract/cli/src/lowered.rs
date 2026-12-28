@@ -457,7 +457,7 @@ fn compile_loaded_once(
     if manifest.json["quiet_push_when_shown"] == true {
         let problem = if file.routes.is_none() {
             Some("Declare routes or remove quiet_push_when_shown from app.json.")
-        } else if host.is_some_and(|h| h != "ios") || sources.allow_web_options {
+        } else if host.is_some_and(|h| h != "ios") {
             Some("Only iOS supports quiet_push_when_shown. Remove it from this target's app.json.")
         } else {
             None
@@ -849,7 +849,10 @@ fn compile_loaded_once(
             let ships_ios = || manifest.json.pointer("/host/ios").is_some();
             if host.map_or_else(ships_ios, |host| host == "ios") {
                 let layouts = &exact_core_plan::presentation::PANE_LAYOUTS;
-                let panes = contract_analyze::check_arranged_panes(&file, layouts);
+                let panes = contract_analyze::check_arranged_panes(&file, layouts, |tag| {
+                    contract_lower::tags::tag(tag)
+                        .is_some_and(|t| t.node_type == exact_kernel_style::NodeType::View)
+                });
                 own.extend(panes.into_iter().map(|e| CompileError {
                     pass: "warning",
                     ..e.into()

@@ -70,8 +70,18 @@ abstract class SurfaceCanvas(context: android.content.Context) : KeyCanvas(conte
         for (view in surfaces) view.input.recheck()
     }
 
-    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean =
-        surfaces.any { it.input.wheel(event) } || super.dispatchGenericMotionEvent(event)
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_SCROLL -> if (surfaces.any { it.input.wheel(event) }) return true
+            MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE, MotionEvent.ACTION_HOVER_EXIT ->
+                if (event.isFromSource(InputDevice.SOURCE_MOUSE)) {
+                    // The previous pane must hear the exit even if the new pane comes first.
+                    val over = surfaces.count { it.input.hover(event) } > 0
+                    return super.dispatchGenericMotionEvent(event) || over
+                }
+        }
+        return super.dispatchGenericMotionEvent(event)
+    }
 
     override fun draw(canvas: Canvas) {
         for (view in surfaces) view.beginFrame()
@@ -484,6 +494,7 @@ internal class SurfaceInput(
     private val path = longArrayOf(row.node.toLong())
     /** The keys whose press the surface heard. */
     private val held = ArrayList<KeyEvent>()
+    private var hovered: FloatArray? = null
     private var captured = false
     private var watching = false
     private var focused = false
@@ -530,8 +541,26 @@ internal class SurfaceInput(
         releaseKeys()
     }
 
+    fun hover(event: MotionEvent): Boolean {
+        val at = if (event.actionMasked != MotionEvent.ACTION_HOVER_EXIT && live() && hits(event).topId == row.node)
+            local(event.x, event.y) else null
+        if (at == null) {
+            leave()
+            return false
+        }
+        hovered = at
+        surface.pointer(event.actionMasked, 0, at[0], at[1])
+        return true
+    }
+
+    private fun leave() {
+        val at = hovered ?: return
+        hovered = null
+        surface.pointer(MotionEvent.ACTION_HOVER_EXIT, 0, at[0], at[1])
+    }
+
     fun wheel(event: MotionEvent): Boolean {
-        if (event.actionMasked != MotionEvent.ACTION_SCROLL || !event.isFromSource(InputDevice.SOURCE_CLASS_POINTER) ||
+        if (!event.isFromSource(InputDevice.SOURCE_CLASS_POINTER) ||
             !live() || hits(event).topId != row.node) return false
         val at = local(event.x, event.y) ?: return false
         val config = ViewConfiguration.get(page.context)
@@ -674,6 +703,7 @@ internal class SurfaceInput(
     /** Ends the contacts. Neither the surface nor the page hears the rest of a touch that is still down. */
     fun cancel() {
         unwatch()
+        leave()
         if (pinching) pinch(MotionEvent.ACTION_CANCEL, 1f) else pointers(MotionEvent.ACTION_CANCEL)
         fingers.fill(null)
         pinching = false

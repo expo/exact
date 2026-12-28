@@ -178,6 +178,7 @@ final class Snapshot {
   func place(_ id: UInt32) -> Int? { all.firstIndex(of: id) }
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
     switch table {
+    case .label: return names[id].map { _ in ExactSceneLabel() } as? T
     case .chrome: return chromes[id] as? T
     case .chromeitem: return chromeItems[id] as? T
     default: return nil
@@ -562,6 +563,7 @@ struct PrePushAndInsetProbeMain {
         node: 28, route: 20, header: 25, ordinal: 0, flags: chromeReadoutFlag)
       let status = UILabel()
       session.views[28] = status
+      scene.names[22] = "Return"
       scene.nodes[22] = ExactSceneNode(node: 22, flags: SceneFlag.disabled)
       let edge = nav.interactivePopGestureRecognizer!
       let stock = edge.delegate

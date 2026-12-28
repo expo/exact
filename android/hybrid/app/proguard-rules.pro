@@ -68,6 +68,9 @@
 -keep class exact.android.MotionNative {
     public static native <methods>;
 }
+-keep class exact.android.CollectionNative {
+    public static native <methods>;
+}
 -keep class exact.android.StreamNative {
     public static native <methods>;
 }

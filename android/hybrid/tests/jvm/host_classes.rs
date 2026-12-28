@@ -103,6 +103,15 @@ pub(super) fn check(jdk: &tools::Jdk, full_classes: &Path, stub_classes: &Path) 
         ] {
             assert_eq!(host.join(name).exists(), selected, "{name} in {classes:?}");
         }
+        let activity = fs::read(host.join("ExactActivity.class")).unwrap();
+        for name in ["Collection.kt", "CollectionStub.kt"] {
+            let expected = selected && name == "Collection.kt";
+            assert_eq!(
+                activity.windows(name.len()).any(|w| w == name.as_bytes()),
+                expected,
+                "{name}"
+            );
+        }
         let fields = fs::read(host.join("ExactFieldHost.class")).unwrap();
         let sync = b"syncCaret";
         assert_eq!(fields.windows(sync.len()).any(|w| w == sync), selected);

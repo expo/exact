@@ -236,6 +236,7 @@ selection_flags! {
         scroll_metrics: true from exact_core_plan::uses_scroll_metrics(plan),
         swipe_toggles: true from presentation::has_swipe_toggles(plan),
         text_language: true from exact_core_plan::text_language(plan),
+        box_edges: true from selection::box_edges(plan),
         apple_backdrop: true from exact_core_plan::backdrops::has_backdrops(plan),
         popover_side: true from selection::mac_popover_side(plan),
         text_popover: true from selection::text_popover(plan),
@@ -270,6 +271,7 @@ selection_flags! {
         wakelock: false from exact_core_plan::wakelock_required(plan),
         sounds: true from exact_core_plan::sounds_required(plan),
         worker_haptics: false,
+        field_decorations: false [hint] from exact_core_plan::field_decorations(plan),
         inline_atoms: false from exact_core_plan::atom_faces(plan),
         atom_press: false [shown] from exact_core_plan::atom_press(plan),
         copy_image: true from exact_core_plan::copy_image_required(plan),
@@ -390,8 +392,9 @@ selection_flags! {
         accessory: true from config.accessory,
         image_data: true,
         image_cache_only: true from contract::cache_only_image(plan).is_some(),
-        image_edges: true from selection::native_property(plan, &[PropId::SafeAreaExtend]),
+        image_edges: true from selection::image_edges(plan),
         symbol_paint: true from has_style(plan, StyleId::SymbolRendering),
+        symbol_replace: true from selection::symbol_replace(plan),
         face_options: true from selection::face_options(plan),
         symbol_variants: true from selection::symbol_variants(plan),
         item_order: true from has_style(plan, StyleId::Order),
@@ -978,7 +981,6 @@ pub(crate) fn select_with_modules(
     // Every selected entry must accept a WorkerSession. Companions with
     // direct engine access stay on the ordinary captured session.
     s.worker_engine = config.worker_engine
-        && !s.canonical
         && release
         && s.scroll
         && !s.no_std

@@ -83,6 +83,8 @@ pub(crate) struct Selection {
     module_command: bool,
     pub(crate) scheme: bool,
     pub(crate) locale: bool,
+    /// `forget`, which removes a kept value.
+    pub(crate) forgets: bool,
     pub(crate) root_font: bool,
     haptic: bool,
     /// `motion(transition="none")`, which ends the transitions that its update starts.
@@ -436,6 +438,10 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                 "setMode" => seen.window = true,
                 "setScheme" => seen.scheme = true,
                 "setLocale" => seen.locale = true,
+                exact_plan::FORGET => {
+                    seen.browser = true;
+                    seen.forgets = true;
+                }
                 "openWindow" => seen.open_window = true,
                 "postMessage" if plan.facts.worlds.enabled() => seen.post_message = true,
                 "sendGameMessage" => seen.game_message = true,
@@ -598,6 +604,7 @@ pub(crate) fn needs_activation(plan: &Plan, name: &str) -> bool {
             | "setScheme"
             | "setLocale"
             | "setRootFontSize"
+            | exact_plan::FORGET
             | "haptic"
             | "motion"
             | "showModal"
@@ -774,6 +781,10 @@ pub(crate) fn lower(
         };
         return Ok(format!("setLocale({tag});"));
     }
+    // The store before it takes the key away (`web_persist::forget`).
+    if name == exact_plan::FORGET {
+        return Ok(String::new());
+    }
     if name == "setMode" {
         let [axis, value] = args else {
             return Err("setMode needs an axis and a value".into());
@@ -843,7 +854,12 @@ pub(crate) fn lower(
         }
         ("share", args) => return crate::outbound::share(plan, args),
         ("copyText", [text]) if plan.facts.modules.copies => {
-            return Ok(format!("browserCommands.push([copyText,{text}]);"))
+            if crate::admission::auth::declared(plan) {
+                return Ok(format!(
+                    "browserCommands.push([text=>{{if(!accountHold)copyText(text)}},{text}]);"
+                ));
+            }
+            return Ok(format!("browserCommands.push([copyText,{text}]);"));
         }
         ("copyText", _) => {
             return Err("`copyText(value)` needs the `clipboard.write` grant in app.json.".into())
@@ -1029,6 +1045,7 @@ impl Selection {
             || self.module_command
             || self.root_font
             || self.locale
+            || self.forgets
             || self.haptic
             || self.still
             || self.sounds

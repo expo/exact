@@ -26,6 +26,7 @@ func menuElementOrder(_ scene: Snapshot, _ id: UInt32) -> UIContextMenuConfigura
 }
 
 private func materialMountTargetHook(_: some UIView, _ view: UIView) -> UIView { view }
+private func boxEdgeContent(_ view: some UIView) -> UIView { view }
 
 /// The menu's `aria-label`, which UIKit shows over its rows.
 @MainActor
@@ -191,7 +192,7 @@ func bindButtonMenu(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?
   let button =
     control as? SceneButton ?? ControlMenuButton.of(control) ?? ControlMenuButton(control, host)
   if button !== control {
-    let mount = materialMountTargetHook(host, control)
+    let mount = boxEdgeContent(materialMountTargetHook(host, control))
     if button.superview !== mount {
       button.frame = mount.bounds
       mount.addSubview(button)

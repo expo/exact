@@ -44,6 +44,13 @@ extension CALayer {
 private func sharePagePan(_: some UIScrollView, _: CGPoint, _ hit: UIView?, _: UIEvent?) -> UIView?
 { hit }
 
+#if FIELD
+  private func endAnimations(_ layer: CALayer) {
+    layer.removeAllAnimations()
+    layer.sublayers?.forEach(endAnimations)
+  }
+#endif
+
 final class SceneScroll: SceneScrollBase {
   weak var host: SessionView?
   var hasClipMask = false
@@ -97,6 +104,17 @@ final class SceneScroll: SceneScrollBase {
     super.layoutSubviews()
     if hasClipMask { host?.clip(UInt32(tag), self) }
   }
+  #if FIELD
+    // UIKit can move an edge effect and then remove it in one keyboard animation. Core Animation
+    // sometimes reports two starts and one end for a layer that left the window. A UI test then
+    // waits a minute for the other end before each step.
+    override func willRemoveSubview(_ view: UIView) {
+      super.willRemoveSubview(view)
+      if UIView.areAnimationsEnabled, UIView.inheritedAnimationDuration > 0 {
+        endAnimations(view.layer)
+      }
+    }
+  #endif
   // Include wrapper backgrounds and shadows, leaving UIKit's own layers in place.
   func sceneContentLayers() -> Set<CALayer> {
     guard let host, let snapshot = host.snapshot else { return [] }
@@ -473,7 +491,7 @@ extension SessionView {
   func clip(_ id: UInt32, _ view: UIView) {
     let r: ExactSceneClipRect? = snapshot?.row(id, .cliprect)
     let scroll = view as? SceneScroll
-    let layer = view.layer
+    let layer = boxEdgeContent(view).layer
     // Glyphs draw in the paragraph's own backing store, which ends at the same bounds.
     let boundsClipping =
       view is SceneBox || isGlyphTextHook(self, view) || isVectorViewHook(self, view)
@@ -659,9 +677,10 @@ extension SessionView {
     }
     func directBackground(_ color: UIColor?, _ radius: CGFloat = 0) {
       guard let view = views[id], view is SceneBox || view is UILabel else { return }
-      let layer = view.layer
+      let target = boxEdgeFace(view)
+      let layer = target.layer
       if view is SceneBox {
-        if view.backgroundColor != color { view.backgroundColor = color }
+        if target.backgroundColor != color { target.backgroundColor = color }
         if color == nil {
           if layer.backgroundColor != nil { layer.backgroundColor = nil }
           return
@@ -699,7 +718,7 @@ extension SessionView {
     #endif
     if solidDirect, let view = views[id], view is SceneBox || view is UILabel,
       !separateTextPaint(self, view), !(view is UILabel && castsTextShadow(snapshot, id)),
-      view.layer.mask == nil,
+      boxEdgeContent(view).layer.mask == nil,
       p.top == 0 && p.right == 0 && p.bottom == 0 && p.left == 0
         && p.top_left_x == p.top_left_y && p.top_left_x == p.top_right_x
         && p.top_left_x == p.top_right_y && p.top_left_x == p.bottom_right_x
@@ -709,7 +728,7 @@ extension SessionView {
       removePaintLayer(id)
       let r = min(CGFloat(max(0, p.top_left_x)), min(n.frame.width, n.frame.height) / 2)
       directBackground(fill ?? dynamicColor(p.background_light, p.background_dark), r)
-      clipMaterialCornersHook(self, id, r > 0 ? view.layer : nil)
+      clipMaterialCornersHook(self, id, r > 0 ? boxEdgeFace(view).layer : nil)
       return
     }
     directBackground(nil)
@@ -759,7 +778,7 @@ extension SessionView {
       if layer.cornerCurve != curve { layer.cornerCurve = curve }
     }
     shape(layers[id])
-    shape(views[id]?.layer)
+    if let view = views[id] { shape(boxEdgeFace(view).layer) }
   }
 
   private func clipPaintCorners(_ id: UInt32, _ layer: CALayer?) {
@@ -1059,6 +1078,8 @@ private func paintInspectorSheet(_: some UIView, _: UInt32) {}
 private func paintFitSheet(_: some UIView, _: UInt32) {}
 private func refreshLinkedStyles(_: some UIView) {}
 private func presentsTransforms(_: some UIView) -> Bool { false }
+private func boxEdgeFace(_ view: some UIView) -> UIView { view }
+private func boxEdgeContent(_ view: some UIView) -> UIView { view }
 private func boxShadowFaceHook(_: some UIView, _: UInt32) {}
 private func cornerCurveHook(_: some UIView, _: UInt32) -> CALayerCornerCurve { .circular }
 private func scrollGroundHook(_: some UIView, _: UInt32) {}

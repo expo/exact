@@ -27,6 +27,7 @@ def host = tasks.register('hostSources', Sync) {
     from("$repo/android/hybrid/tests/jvm/capture/CaptureGrants.kt")
     // The build writes these constants from the app's configuration.
     from("$repo/android/hybrid/tests/jvm/SoundSession.kt")
+    from("$repo/android/hybrid/tests/jvm/DeclaredWidgets.kt")
     from("$repo/modules/packages/clipboard/android/ClipboardText.kt")
     into layout.buildDirectory.dir('host')
 }
@@ -42,6 +43,11 @@ android {
     sourceSets.main {
         java.srcDirs = ["$repo/android/shell/java"]
         kotlin.srcDirs = [layout.buildDirectory.dir('host').get().asFile]
+    }
+    // WidgetPaintTest draws with the layouts that the build gives a widget.
+    sourceSets.debug {
+        res.srcDirs = ['widget/res']
+        assets.srcDirs = ['widget/assets']
     }
     // DocumentsTest declares the types that a build generates for the provider.
     sourceSets.test.kotlin.srcDirs = [projectDir, "$repo/modules/schema/src/local/install/documents"]

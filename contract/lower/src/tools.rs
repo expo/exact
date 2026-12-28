@@ -31,6 +31,7 @@ pub const SKIPPED: &[&str] = &[
 ];
 /// The commands it runs as a press would.
 pub const RUN: &[&str] = &[
+    contract_syntax::inline::forget::FORGET,
     "postMessage",
     "sendGameMessage",
     "motion",

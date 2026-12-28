@@ -256,6 +256,7 @@ fn sections(choices: &Choices) -> gio::ListModel {
 }
 
 use exact_core_engine::forms::{ControlEdit, FormState};
+use exact_core_engine::PointerHandlers;
 use exact_engine_api::{Contact, ContactEdge, PointerType};
 
 pub(super) fn input(
@@ -297,17 +298,18 @@ pub(super) enum Kept {
 
 impl Kept {
     pub fn new(
-        kind: Kind,
-        target: Target,
+        c: &Control,
         tx: &Sender<Action>,
         applying: &LazyCell<Rc<Cell<bool>>>,
     ) -> Option<Self> {
-        match kind {
+        let target = c.target;
+        match c.kind {
             Kind::Select => Some(Self::Select(Select::new(target, tx.clone()))),
             Kind::Range => Some(Self::Range(Slide::new(
                 target,
                 tx.clone(),
                 Rc::clone(applying),
+                c.meta.pointer,
             ))),
             _ => None,
         }
@@ -355,6 +357,8 @@ pub(super) struct Slide {
     marks: RefCell<Vec<f64>>,
     padding: RefCell<native::Background>,
     drag: RefCell<Option<Drag>>,
+    pub trail: Rc<contacts::Trail>,
+    hears: PointerHandlers,
     target: Target,
     tx: Sender<Action>,
 }
@@ -371,7 +375,12 @@ pub(super) fn slider_height() -> f32 {
 }
 
 impl Slide {
-    pub fn new(target: Target, tx: Sender<Action>, applying: Rc<Cell<bool>>) -> Rc<Self> {
+    pub fn new(
+        target: Target,
+        tx: Sender<Action>,
+        applying: Rc<Cell<bool>>,
+        hears: PointerHandlers,
+    ) -> Rc<Self> {
         let widget = scale();
         widget.set_round_digits(-1);
         // Leave scrolling to the list containing the range.
@@ -389,6 +398,8 @@ impl Slide {
             marks: RefCell::default(),
             padding: RefCell::default(),
             drag: RefCell::new(None),
+            trail: Rc::default(),
+            hears,
             target,
             tx,
         });
@@ -430,9 +441,9 @@ impl Slide {
             };
             match event.event_type() {
                 ButtonPress | TouchBegin => slide.press(event),
-                MotionNotify | TouchUpdate => slide.follow(event),
+                MotionNotify | TouchUpdate => slide.follow(event, true),
                 ButtonRelease | TouchEnd if slide.held_by(event) => {
-                    slide.follow(event);
+                    slide.follow(event, false);
                     slide.release();
                 }
                 TouchCancel if slide.held_by(event) => lose(true),
@@ -496,7 +507,7 @@ impl Slide {
         }
     }
 
-    fn follow(&self, event: &gdk::Event) {
+    fn follow(&self, event: &gdk::Event, tells: bool) {
         let mut drag = self.drag.borrow_mut();
         let Some(drag) = drag.as_mut() else { return };
         // A motion names no button. Another finger on the slider moves no thumb.
@@ -505,19 +516,18 @@ impl Slide {
             None => matches!(drag.holder, Holder::Button(_)),
         };
         if let Some(at) = drag.contact.as_mut().filter(|_| follows) {
+            let before = at.at.client;
             *at = contact(self.widget.upcast_ref(), event).unwrap_or(*at);
+            if tells && at.at.client != before {
+                self.tell(Some(*at), ContactEdge::Move);
+            }
         }
     }
 
     fn tell(&self, contact: Option<Contact>, edge: ContactEdge) {
         if let Some(contact) = contact {
-            let pressure = f32::from(edge == ContactEdge::Down) * contact.pressure;
-            let contact = Contact {
-                edge,
-                pressure,
-                ..contact
-            };
-            let _ = (self.tx).send(Action::Contact(self.target, Box::new(contact)));
+            let contact = Contact { edge, ..contact };
+            (self.trail).tell(self.hears, self.target, &self.tx, contact);
         }
     }
 
@@ -558,8 +568,8 @@ fn holder(event: &gdk::Event) -> Option<Holder> {
 }
 
 /// The pointer of an event, pressed.
-fn contact(slider: &Widget, event: &gdk::Event) -> Option<Contact> {
-    let at = native::aim::place(slider, event, 1)?;
+pub(super) fn contact(widget: &Widget, event: &gdk::Event) -> Option<Contact> {
+    let at = native::aim::place(widget, event, 1)?;
     let pen = event
         .device()
         .is_some_and(|device| device.source() == gdk::InputSource::Pen);
@@ -569,12 +579,16 @@ fn contact(slider: &Widget, event: &gdk::Event) -> Option<Contact> {
         _ => PointerType::Mouse,
     };
     // A device without a sensor reports half (https://www.w3.org/TR/pointerevents3/#dom-pointerevent-pressure).
-    let pressure = event.axis(gdk::AxisUse::Pressure);
+    // GTK can give zero for a mouse.
+    let pressure = event
+        .axis(gdk::AxisUse::Pressure)
+        .filter(|_| pointer != PointerType::Mouse);
     Some(Contact {
         edge: ContactEdge::Down,
         at,
         pointer,
         pressure: pressure.map_or(0.5, |p| p.clamp(0., 1.) as f32),
+        moved: [0.; 2],
     })
 }
 

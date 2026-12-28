@@ -201,7 +201,7 @@ Write each `testId` as a literal, and use it once. `exact check macos` names a `
 exact build macos
 ```
 
-The build writes an ad hoc signed app bundle, `.exact/build/macos/<name>.app`, which runs on the Mac that built it. It also carries features that the app does not use, so that a later edit compiles nothing. Measure the size of a `--release` build, and give others only that one. Pass `--out <dir>` to write it elsewhere.
+The build writes an ad hoc signed app bundle, `.exact/build/macos/<name>.app`, which runs on the Mac that built it. It also carries features that the app does not use, so that a later edit compiles nothing. Measure the size of a `--release` build, and give others only that one. A release links only what the app's own expressions need, so it compiles the host again, for some minutes, after an edit to an expression or to a value in one. Pass `--out <dir>` to write it elsewhere.
 
 Two exports of the same app to different `--out` directories share a compiler cache. Keep `.exact/build/macos/work` in the app’s directory between release builds. A development build can also reuse a host shared across apps. To find the Swift files for a particular build, read `result.compiler_work` in the `--json` output. It gives the directory the compiler used, even if both the app and the export directory contain a `work` folder. With `--plan` it is `null`.
 

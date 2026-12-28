@@ -5,7 +5,7 @@ An app can keep two kinds of data on the device: a small value, such as a settin
 | Data | Declare it with | Web | iOS | Android | macOS | Linux | Windows |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | A small value | `state name = value persist` | Saved | Saved | Saved | Saved | Saved | Saved |
-| Records | `collection` and `write` | Refused | Only per signed-in account | Refused | Saved | Saved | Refused |
+| Records | `collection` and `write` | Refused | Only per signed-in account | Saved | Saved | Saved | Refused |
 
 "Refused" means that `exact check <host>` stops at the declaration.
 
@@ -40,6 +40,7 @@ component Settings:
 - The app gets no signal when a value is not saved or not read, and goes on with the value it has, so the person sees the loss only at the next launch. The browser's console or the device's log names the state and the reason, never the value. That is also so in a released app, except that a packaged Windows app shows a message the first time. `exact test` prints the line, and the test fails only if it uses `reload`. A browser can refuse because its storage is full, or blocked by a setting or a private window. iOS, macOS and Android write to disk after the action, and the system logs a write that fails: iOS and macOS name the state under `cfprefsd`, and Android names only the file, `exact.state.xml`, under `SharedPreferencesImpl`. Android writes about a tenth of a second after the action and [finishes the write](https://developer.android.com/reference/android/content/SharedPreferences.Editor) when the person leaves the app, so only a process that ends while the app is on the screen, as after a crash or `adb shell am force-stop`, can lose the last change.
 - A string can have a fixed set of values, as in `state level: enum<"low", "high"> = "low" persist`. A declared type such as `enum Level = Low | High` gets `type-persist-type`, also inside a record. Save the selected case as a string.
 - Only the root component's state can be persisted. A child component's state is refused with `type-persist-child`.
+- On the web and Linux, `forget units` in an action removes the saved value and gives the state its declared value again. The next launch starts from the value that its version of the app declares, until an action saves another one. Other open tabs and windows of the app follow. On the other hosts `exact check` refuses `forget`. Assign the declared value there, as in `units = "metric"`, which saves it.
 - A design's dial that a person can change takes the same word, as in `hue: number = 295  in 0..360  step=1  runtime persist`. See [Let a person change a dial](forma.md#let-a-person-change-a-dial).
 - A persisted value stays for whoever uses the app next, unless the app saves it for each account. An iOS or macOS app with [a collection for each signed-in account](sign-in.md#keep-records-per-account) does so, and so does a web page without routes that uses [Exact's sign-in](sign-in.md#sign-in-on-the-web). For what a person typed in any other app, [write the owner into the record](forms.md#keep-a-form-after-the-app-closes).
 - The web keeps each value in the browser's `localStorage` under `app.id`, and a new publication still reads it. [Offline data on the web](../../@main/web/DATA.md#offline-data-on-the-web) covers how to import or share a value.
@@ -268,21 +269,23 @@ A `for` placed directly in a `list virtualized=true` reads the collection, in th
 
 That loop is the only way to read a collection. Reading it anywhere else, such as `books.length`, a `derive` over it or a second loop, is refused with `type-collection-window`, and an `if` around a row is refused with `lower-collection-template`. A collection has no lookup by key, filter or count.
 
+The list shows the first records in the collection's order: as many as fill the window's height at the estimated row height, and 128 more, up to 256.
+
 `pending(books)` is true while the store opens, and `failed(books)` is true when it cannot open.
 
 ### Check which hosts run it
 
-`contract build` refuses any app with a collection (`lower-collection-port`). Check one with `exact check <host> app.contract` instead.
+`contract build` refuses an app with a collection (`lower-collection-port`), except with `--target android`. Check one with `exact check <host> app.contract` instead.
 
 - **macOS** runs the app above when `app.json` has an `app.id`, and the app has no `app.ts`, no `store.rs`, no app-owned Swift calls and no `copyText` or `copyImage` command.
 - **Linux** requires an `app.id` in `app.json`. [Sign-in and secrets](sign-in.md) covers the Linux account provider. A device-local collection can use local routes, `exactTime()` and `exactViewport()`. The app can read a `resource` from `app.ts`, and a mutation in `app.ts` can [send requests](typescript.md#what-a-function-can-use). The collection cannot use HTTP sources declared in Contract or other host sources, such as `exactPage()`. It can [copy text](../../@main/modules/BUILTINS.md#copy-text) unless the collection belongs to an account.
   - A `link` can open a local path in an app with `routes`, or an `https:` address without credentials. A `link` with a `press` handler runs the handler and does not open its `href`. An `https:` address that the app computes opens only when a `link` in the app also has it as a literal `href`.
   - A button can open or close a `dialog` with `commandfor` and `command`. The `dialog` accepts `cancel` and `close`.
-  - The app accepts `press`, `input`, `change`, `scroll`, `hover` and `contextmenu`, plus `focusin` and `focusout` on containers. Text fields accept `focus` and `blur`, and single-line fields accept `submit`. A range input accepts `pointerdown`, `pointerup` and `pointercancel`, and a file input accepts `cancel` and `error`.
+  - The app accepts `press`, `input`, `change`, `scroll`, `hover` and `contextmenu`, plus `focusin` and `focusout` on containers. Text fields accept `focus` and `blur`, and single-line fields accept `submit`. Elements accept [`pointerdown`, `pointermove`, `pointerup` and `pointercancel`](interactions.md#track-one-hold), and a file input accepts `cancel` and `error`.
   - An app that calls `scheduleLocal` or `cancelLocal` cannot use links, dialog commands, `cancel` or `close` on a `dialog`, or `hover`. It also cannot use `openWindow`, text selection commands, Markdown editing on a `textarea`, menu bar items, `label`, `title`, `aria-keyshortcuts`, `select`, or a range, file, checkbox, switch, date, time or color input. [Linux reminders](../../@main/modules/PACKAGES.md#exactnotifications) have more limits.
 - **iOS** requires an account partition for origin collections. Keep the same id, fields and order. Add `partition account keep-sealed` after `order` and [configure sign-in](sign-in.md#keep-records-per-account).
 - **The web** refuses a collection with `web.input-invalid` and publishes no site. To keep many records in a browser, store them in IndexedDB from an app-owned view, as [Offline data on the web](../../@main/web/DATA.md#offline-data-on-the-web) describes.
-- **Android** refuses a collection with `lower-collection-port`.
+- **Android** requires an `app.id` in `app.json`. The app can use `exactTime()` and the other host sources. It cannot have an `app.ts`, a module, a source that sends requests, an account partition or signed updates (`delivery.json`). One window at a time holds the records. A second window shows why the store refused it and closes.
 - **Windows** refuses a collection.
 
 ## Where the records are stored
@@ -291,6 +294,7 @@ Exact keeps a collection in its own store, a folder of files in the app's data f
 
 - macOS: the `<bundle id>/Origin` folder in the app's Application Support folder.
 - Linux: `$XDG_DATA_HOME/exact/apps/<app id>/Origin`, or `$HOME/.local/share/exact/apps/<app id>/Origin` when `XDG_DATA_HOME` is not set.
+- Android: the `exact/<app id>` folder in the app's internal storage (`Context.getFilesDir`). Android's Auto Backup includes it, for an app with up to 25 MB of data. Uninstalling the app or clearing its storage deletes the records.
 - With an account partition, each account's records are in a folder of their own.
 
 The store files the records under the app id and the collection's name. With a new `app.id` or a new collection name, the app no longer reads the earlier records.

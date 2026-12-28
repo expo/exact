@@ -438,6 +438,7 @@ pub(super) struct SwiftHooks {
     pub image_cache_only: bool,
     pub image_edges: bool,
     pub symbol_paint: bool,
+    pub symbol_replace: bool,
     pub reader: Option<super::reader::Reader>,
     pub video: bool,
     pub playback: crate::admit::Playback,
@@ -853,6 +854,10 @@ struct HistoryPop {
             (self.field, "fieldFace(id);"),
             (
                 self.field_decorations,
+                " (views[id] as? UITextField)?.applyDecorations();",
+            ),
+            (
+                self.field_decorations && self.textarea,
                 " (views[id] as? DecoratedTextArea)?.applyDecorations();",
             ),
             (
@@ -1036,6 +1041,7 @@ struct HistoryPop {
                 self.line_field().0
             );
             out.when(!self.padded_fields, "  @inline(__always) func applyFieldInsets(_ field: UITextField, _ id: UInt32) {}\n  @inline(__always) func fieldContentInsets(_ id: UInt32) -> UIEdgeInsets { .zero }\n");
+            out.when(self.field_decorations, "  func retireDecorations(_ input: TextInputView) { FieldPaintCompletion.cancel(input) }\n");
             let listens = self.field_input
                 || self.development
                 || self.navigation_acceptance
