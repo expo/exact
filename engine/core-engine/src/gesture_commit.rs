@@ -381,8 +381,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         value: &str,
         writes: &mut Vec<Write>,
     ) -> Verdict {
-        let cancelled =
-            || kind == NativeEvent::PointerCancel || self.live_native_slot(target, true).is_none();
+        // A finger lifted from a refused frame does not press.
+        let cancelled = || {
+            kind == NativeEvent::PointerCancel
+                || target.revision == submit::GONE
+                || self.live_native_slot(target, true).is_none()
+        };
         #[cfg(exact_pointer_samples)]
         let cancelled = cancelled();
         #[cfg(exact_pointer_samples)]
@@ -472,7 +476,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         {
             return None;
         }
-        self.displayed(target, |scene, t| Self::mounted_item(scene, t).is_some())
+        self.unshown_end(target)
+            .or_else(|| self.displayed(target, |scene, t| Self::mounted_item(scene, t).is_some()))
             .filter(|id| *id == slot)
     }
 
@@ -607,6 +612,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             });
         #[cfg(not(exact_layout_pan))]
         let off = false;
+        // The release of a refused frame ends the pan as an interruption does.
+        let off = off || kind == NativeEvent::PanRelease && target.revision == submit::GONE;
         if off && kind == NativeEvent::Pan {
             return Verdict::Dropped;
         }

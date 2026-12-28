@@ -123,6 +123,7 @@ AnswerTile(label="Paris", status="idle", press=pick("Paris"), testId="paris")
 test steps (app.test.contract; contract/reference/docs/contract-grammar.md)
 expect refusal "saved"
 tap "id" (… contextmenu)
+tap "id" action "name"
 type "id" "text"
 type "id" key "Enter"
 expect text "id" == "…"
@@ -211,7 +212,7 @@ reading and writing data: Draw rows while `current(x)`; `match` (`Ok`, `Pending`
       text(items.join(", "))
     if failed(items):
       text("Failed")
-a dated record: `formatDay` says Today. `time.utcOffset` is now's: stored times take `time.timeZone`. Tests pin `epoch`, `time-zone`.
+a dated record: `formatDay` says Today. `time.utcOffset` is now's: stored times take `time.timeZone`.
   state days = []
   resource time = exactTime()
   action log:

@@ -341,23 +341,7 @@ if [ "$offline" = 1 ]; then set -- "$@" --offline; fi
 EXACT_AAPT2="$build_tools/aapt2" EXACT_ANDROID_JAR="$android_jar" EXACT_ANDROID_PACKAGE="$pkg" \
     R8_JAR="$r8_jar" KOTLIN_STDLIB="$kotlin_stdlib" host_tool exact-android-tool \
     stage-native-views "$@" > "$stage/providers.meta"
-provider_flag() {
-    value=$(sed -n "s/^$1=//p" "$stage/providers.meta")
-    case "$value" in
-        0|1) echo "$value" ;;
-        *) echo "Update exact-android-tool to report $1 as 0 or 1." >&2; exit 1 ;;
-    esac
-}
-has_inputs=$(provider_flag single_line_inputs)
-has_keyboard=$(provider_flag keyboard)
-has_image_data=$(provider_flag image_data)
-for name in child_order material_backdrop text_root tap_positions gestures bound_shapes \
-    bound_dashes bound_outlines vector_loops field_length viewport_scheme shared_streams
-do
-    eval "$name=\$(provider_flag $name)"
-done
-api_level=$(sed -n 's/^min_sdk=//p' "$stage/providers.meta")
-: "${api_level:?Update exact-android-tool to report the app minimum API}"
+. "$root/android/hybrid/provider-flags.sh"
 clang="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin/aarch64-linux-android${api_level}-clang"
 [ "$installed" = 1 ] || require_ndk
 for name in ExactModules.json ExactResources.json ExactNotices.txt ExactKeep.json; do
