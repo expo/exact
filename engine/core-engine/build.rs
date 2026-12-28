@@ -122,6 +122,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_scroll_clip)");
     println!("cargo:rustc-check-cfg=cfg(exact_hover_look)");
     println!("cargo:rustc-check-cfg=cfg(exact_scroll_zoom)");
+    println!("cargo:rustc-check-cfg=cfg(exact_mac_meter)");
     println!("cargo:rustc-check-cfg=cfg(exact_inset_clip)");
     println!("cargo:rustc-check-cfg=cfg(exact_shared_labels)");
     println!("cargo:rustc-check-cfg=cfg(exact_box_edges)");
@@ -281,7 +282,7 @@ fn sides_visit() -> String {
                 Some("sdui") => {
                     "#[cfg(all(not(any(target_os = \"ios\", exact_no_scene_colours)), any(not(target_os = \"android\"), exact_sdui)))] ".into()
                 }
-                Some(named @ ("text_language" | "scroll_clip" | "hover_look" | "scroll_zoom" | "text_size_limit" | "text_line_ink" | "image_fade")) => format!(
+                Some(named @ ("text_language" | "scroll_clip" | "hover_look" | "scroll_zoom" | "text_size_limit" | "text_line_ink" | "image_fade" | "mac_meter")) => format!(
                     "#[cfg(any(exact_{named}, not(any(target_os = \"android\", target_os = \"ios\", exact_no_scene_colours))))] "
                 ),
                 Some(other) => panic!("map the sparse scene feature {other} to its selection"),
@@ -311,7 +312,7 @@ fn sides_visit() -> String {
         visits += &format!("{cfg}add::<exact_scene::{name}>(scene, identities, {rows});\n");
     }
     let any =
-        "#[cfg(any(all(exact_native, any(exact_slider_limits, exact_suggestions, exact_keyboard_context, exact_list_rotors)), exact_text_language, exact_scroll_clip, exact_hover_look, exact_scroll_zoom, exact_text_size_limit, exact_text_line_ink, exact_image_fade, exact_shared_labels, exact_box_edges, exact_inset_clip, not(any(target_os = \"ios\", exact_no_scene_colours))))] ";
+        "#[cfg(any(all(exact_native, any(exact_slider_limits, exact_suggestions, exact_keyboard_context, exact_list_rotors)), exact_text_language, exact_scroll_clip, exact_hover_look, exact_scroll_zoom, exact_text_size_limit, exact_text_line_ink, exact_image_fade, exact_shared_labels, exact_box_edges, exact_mac_meter, exact_inset_clip, not(any(target_os = \"ios\", exact_no_scene_colours))))] ";
     let destructure = format!(
         "let exact_scene::Sides {{\n{fields}{any}sparse,\n}} = sides;\n\
          {any}let exact_scene::SparseSides {{\n{sparse}}} = sparse.take();\n"

@@ -339,11 +339,8 @@ pub(crate) fn limit(
     let text = crate::carried::column_text(set, id)?;
     text.with_str(|text| match id {
         PropId::Step => {
-            let supported = if cfg!(exact_native) {
-                kind != Kind::Date
-            } else {
-                cfg!(feature = "form-controls") && matches!(kind, Kind::Date | Kind::Time)
-            };
+            let supported = cfg!(exact_native)
+                || cfg!(feature = "form-controls") && matches!(kind, Kind::Date | Kind::Time);
             supported.then(|| step_units(kind, text)).flatten()
         }
         _ => time_units(kind, text),
@@ -425,7 +422,7 @@ pub(crate) fn accepts_time(kind: Kind, text: &str, bound: impl Fn(PropId) -> Opt
     }
 }
 
-/// The bounds of a date or time control and its step in minutes as its scene row, whose floats
+/// The bounds of a date or time control and its step in days or minutes as a scene row, whose floats
 /// count days exactly but not the minutes since 1970. A local date and time puts its minute of
 /// the day into the flags.
 #[cfg(all(exact_native, any(not(exact_core_product), exact_date_input)))]
@@ -572,6 +569,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         #[cfg(feature = "contact-input")]
         if let exact_engine_api::FieldAction::Contact(contact) = action {
             return match self.contact_event(node, contact) {
+                Some((id, kind, record)) => self.deliver_action_args(id, kind, &[record], writes),
+                None => Verdict::Dropped,
+            };
+        }
+        #[cfg(feature = "contact-input")]
+        if let exact_engine_api::FieldAction::Select(selection) = action {
+            return match self.selection_event(node, selection) {
                 Some((id, kind, record)) => self.deliver_action_args(id, kind, &[record], writes),
                 None => Verdict::Dropped,
             };

@@ -60,6 +60,8 @@ mod shown_again;
 mod shown_items;
 #[path = "edited_and_fresh/two_roots.rs"]
 mod two_roots;
+#[path = "edited_and_fresh/unloaded_images.rs"]
+mod unloaded_images;
 #[path = "edited_and_fresh/wrappers.rs"]
 mod wrappers;
 #[path = "edited_and_fresh/wrapping_columns.rs"]

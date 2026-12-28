@@ -287,8 +287,8 @@ final class TransformHost {
     return active.remove(id) != nil
   }
 
-  func retire(_ id: UInt32, on session: SessionView) {
-    if release(id) {
+  func retire(_ id: UInt32, on session: SessionView, keepingDisplay: Bool = false) {
+    if release(id) && !keepingDisplay {
       withoutActions { applyMatrix(CATransform3DIdentity, to: id, on: session) }
     }
   }
@@ -372,8 +372,8 @@ extension SessionView {
     }
   }
 
-  func retireTransform(_ id: UInt32) {
-    TransformHost.attached(to: self)?.retire(id, on: self)
+  func retireTransform(_ id: UInt32, keepingDisplay: Bool = false) {
+    TransformHost.attached(to: self)?.retire(id, on: self, keepingDisplay: keepingDisplay)
   }
 
   func resetRecycledTransformView(_ id: UInt32, _ view: UIView) {
