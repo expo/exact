@@ -25,7 +25,22 @@ pub const RUNNER_OWNED_SOURCES: &[&str] = &[
     crate::SHARE_SEND,
 ];
 
+/// The `document` of a source that answers an `Image`, which has no GraphQL operation: the reply is
+/// a picture's bytes and not JSON.
+pub const PICTURE: &str = "image/*";
+
 impl crate::Plan {
+    /// Whether the reply to `fetch` is a picture. Its host keeps the bytes and answers the resource
+    /// with the JSON of an `Image`: `src`, `width` and `height`.
+    pub fn answers_picture(&self, fetch: &crate::FetchesRow) -> bool {
+        self.str(fetch.document) == PICTURE && self.str(fetch.body) != "graphql"
+    }
+
+    /// Whether any source answers an `Image`.
+    pub fn has_pictures(&self) -> bool {
+        self.fetches.iter().any(|f| self.answers_picture(f))
+    }
+
     /// Whether this is the built-in `TextRange`. An app's own type of that name has no such field.
     pub fn is_text_range(&self, id: crate::TypesId) -> bool {
         let ty = self.type_(id);

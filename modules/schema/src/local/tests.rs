@@ -750,6 +750,7 @@ fn installed_web_players_follow_the_active_take_or_utterance() {
             "./src/local/install/audio/transport.test.mjs",
             "./src/local/install/midi/input.test.mjs",
             "./src/local/install/microphone/tap.test.mjs",
+            "./src/local/install/camera/preview.test.mjs",
         ])
         .output()
         .unwrap();
