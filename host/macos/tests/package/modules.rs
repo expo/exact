@@ -39,11 +39,34 @@ final class OneModule: ExactModule {
     started = true
   }
 
+  override func destroy() {
+    print("destroy", started)
+  }
+
   func status(context: CallContext, args: LocalOne_StatusArgs) async throws -> String {
     precondition(self.context.displayView?.window != nil)
     print("page", context.sessionId, started)
-    if context.sessionId != 1 { exit(0) }
+    if context.sessionId != 1 {
+      DispatchQueue.main.async { NSApp.terminate(nil) }
+    }
     return "ready"
+  }
+}
+"#,
+    )
+    .unwrap();
+    let watch = app.join("modules/watch/apple/launch");
+    fs::create_dir_all(&watch).unwrap();
+    fs::write(
+        watch.join("Watch.swift"),
+        r#"import AppKit
+enum WatchLaunch: ExactLaunchPart {
+  static func launch() throws -> () -> Void {
+    print("start")
+    return {
+      precondition(AppModuleHost.attached(to: NSApp.delegate!) == nil)
+      print("stop")
+    }
   }
 }
 "#,
@@ -54,14 +77,18 @@ final class OneModule: ExactModule {
             (
                 vec!["app.launch"],
                 "  requires app.launch\n",
-                "launch\npage 1 true\npage 2 false\n",
+                "start\nlaunch\npage 1 true\npage 2 false\ndestroy true\ndestroy false\nstop\n",
             )
         } else {
-            (vec![], "", "page 1 false\npage 2 false\n")
+            (
+                vec![],
+                "",
+                "start\npage 1 false\npage 2 false\ndestroy false\ndestroy false\nstop\n",
+            )
         };
         let manifest = serde_json::json!({
             "app":{"id":"test.exact.launch","name":"Launch"},
-            "packages":["local/one"], "grants":grants
+            "packages":["local/one"], "grants":grants, "launch":["watch"]
         });
         fs::write(app.join("app.json"), manifest.to_string()).unwrap();
         fs::write(

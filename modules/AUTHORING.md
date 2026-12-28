@@ -6268,6 +6268,8 @@ start a crash reporter before the first window opens. The method runs once
 per process, after any launch parts listed in the manifest. The first window
 uses that instance. Other windows get their own instances without another
 call to `launch()`. Wait for a page call before using the window.
+A shared app manifest can keep the grant for iOS or Android. The Mac app
+links the hook only when it uses a module that requires the grant.
 
 Android has the same hook, [described below](#run-a-module-at-launch-on-android).
 `exact check` refuses a module that requires the grant on other hosts.

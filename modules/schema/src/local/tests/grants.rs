@@ -90,6 +90,10 @@ fn seeded_launch_needs_the_app_its_provider_and_a_supported_host() {
     let unused = provider_release(&app, grants[0], &doc(&grants)).unwrap_err();
     assert!(unused.contains(&format!("Remove {LAUNCH} ")), "{unused}");
     provider_release(&app, LAUNCH, &doc(&[LAUNCH])).unwrap();
+    let empty = exact_plan::Plan::default();
+    assert!(release(&app.0, &empty, Target::Macos).unwrap().is_none());
+    let unused = release(&app.0, &empty, Target::Ios).unwrap_err();
+    assert!(unused.contains("Remove app.launch"), "{unused}");
     for path in ["macos/Scanner.swift", "android/Scanner.kt", "web/index.js"] {
         app.file(&format!("modules/scanner/{path}"), "");
     }
