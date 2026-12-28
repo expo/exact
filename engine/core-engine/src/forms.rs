@@ -232,12 +232,10 @@ mod desktop {
                 }
                 options.push(option(scene, child, 0)?);
             }
-            let value = text(scene, node);
-            let selected = options
-                .iter()
-                .position(|c| c.value == value)
-                .or_else(|| options.iter().position(|c| c.enabled))
-                .or_else(|| (!options.is_empty()).then_some(0));
+            let selected = match scene.row::<exact_scene::Text>(node) {
+                Some((_, value)) => options.iter().position(|c| c.value == *value),
+                None => options.iter().position(|c| c.enabled),
+            };
             Some(Self {
                 options,
                 selected,

@@ -77,7 +77,6 @@ pub fn unsupported(plan: &Plan, missing: &BTreeMap<String, usize>) -> String {
     let mut advice = format!("Remove {names} from the Linux entry");
     lists::repair::<{ u32::MAX }>(missing, &mut advice);
     for hint in missing.keys().filter_map(|key| match key.as_str() {
-        "select.options" => Some("Use fixed options or put a button for each choice in a column."),
         "handlers.event.compositionend" => Some("Use submit instead."),
         "command.hideWindow" => Some(HIDE_REPAIR),
         "value.prop.dropAccept" => Some(DROP_REPAIR),
@@ -713,16 +712,6 @@ impl App {
 }
 
 #[test]
-fn changing_select_options_suggest_fixed_choices() {
-    let missing = &[("select.options".to_owned(), 1)].into();
-    let error = unsupported(&Plan::default(), missing);
-    assert!(
-        error.contains("select.options") && error.contains("Use fixed options"),
-        "{error}"
-    );
-}
-
-#[test]
 fn a_select_takes_headings_and_second_lines_and_a_textarea_no_rows() {
     let root = tempfile::tempdir().unwrap();
     let manifest = r#"{"app":{"id":"org.example.types","name":"Types"}}"#;
@@ -738,6 +727,11 @@ fn a_select_takes_headings_and_second_lines_and_a_textarea_no_rows() {
             text "Audio on front"
 "#;
     assert_eq!(check(select), Ok(()));
+    let live = r#"      select bind=kind aria-label="Type":
+        for id in ["a", "b"] key=id:
+          option id value=id
+"#;
+    assert_eq!(check(live), Ok(()));
     let field = "      textarea bind=kind rows=3 aria-label=\"Notes\"\n";
     assert!(check(field).unwrap_err().contains("Rows"));
 }
