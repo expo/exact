@@ -141,6 +141,7 @@ const RESERVED_BUNDLE_ENTRIES: &[&str] = &[
     "vectors.bin",
     "font-stacks.json",
     "ExactDragReads.json",
+    "ExactShareReads.json",
     "default.metallib",
     "launch.exls",
     "fixtures.json",

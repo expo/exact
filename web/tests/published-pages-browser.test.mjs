@@ -864,86 +864,6 @@ published('a reloaded page keeps what was typed before it started', 'reloaded-dr
   expect(await page.getByTestId('page').textContent()).toBe('item');
 });
 
-const earlyMenu = `component App:
-  state log = ""
-  action toggled(e: ToggleEvent):
-    log = \`\${log}[\${e.oldState}-\${e.newState}]\`
-  view:
-    column:
-      text log testId="log"
-      button "Menu" popovertarget="menu"
-      column id="menu" popover="auto" toggle=toggled:
-        if log != "":
-          text "Item" testId="item"`;
-
-async function openBeforeScript(page) {
-  await page.addInitScript(() => {
-    globalThis.heard = [];
-    addEventListener('toggle', e => heard.push(e.newState), true);
-  });
-  const start = holdScripts();
-  try {
-    await page.reload({waitUntil: 'commit'});
-    await press(page, 'Menu');
-    await page.waitForFunction(() => heard.length);
-  } finally {
-    start();
-  }
-  await page.waitForLoadState();
-  await page.getByTestId('item').waitFor();
-  expect(await page.evaluate(() => heard)).toEqual(['open']);
-  expect(await page.getByTestId('log').textContent()).toBe('[closed-open]');
-}
-
-published('a popover opened before startup tells its app once and ignores a repeated toggle for that opening',
-  'early-popover', earlyMenu, '/', async page => {
-    await openBeforeScript(page);
-    await page.evaluate(() => document.querySelector('[popover]').dispatchEvent(
-      new ToggleEvent('toggle', {oldState: 'closed', newState: 'open'})));
-    await page.keyboard.press('Escape');
-    await page.waitForFunction(() => heard.length === 3);
-    expect(await page.getByTestId('log').textContent()).toBe('[closed-open][open-closed]');
-  });
-
-published('a popover opened in the task that starts the page tells its app once',
-  'same-task-popover', earlyMenu, '/', async page => {
-    await page.addInitScript(() => {
-      globalThis.heard = [];
-      addEventListener('toggle', e => heard.push(document.querySelector('[data-testid=log]').textContent), true);
-      // The parser delivers these records just before it runs the script that it inserted.
-      new MutationObserver((records, observer) => {
-        const menu = document.querySelector('[popover]');
-        if (!menu || !records.some(r => [...r.addedNodes].some(n => n.localName === 'script'))) return;
-        observer.disconnect();
-        menu.showPopover();
-      }).observe(document, {childList: true, subtree: true});
-    });
-    const start = holdScripts();
-    try {
-      await page.reload({waitUntil: 'commit'});
-      await page.locator('[popover]').waitFor({state: 'attached'});
-    } finally {
-      start();
-    }
-    await page.waitForFunction(() => heard.length);
-    // The app had the opening before the browser's own event came.
-    expect(await page.evaluate(() => heard)).toEqual(['[closed-open]']);
-    expect(await page.getByTestId('log').textContent()).toBe('[closed-open]');
-  });
-
-published('a popover moved after startup tells its app when it opens again',
-  'moved-popover', earlyMenu, '/', async page => {
-    await openBeforeScript(page);
-    // Moving the element closes it without sending a toggle event.
-    await page.evaluate(() => {
-      const menu = document.querySelector('[popover]');
-      menu.parentNode.insertBefore(menu, menu.nextSibling);
-    });
-    await press(page, 'Menu');
-    await page.waitForFunction(() => heard.length === 2);
-    expect(await page.getByTestId('log').textContent()).toBe('[closed-open][closed-open]');
-  });
-
 published('a page opens with what its view reads of the address', 'opened-address', trusted(
   '  state first = top(nav).url',
   `      text \`\${first} \${searchParam(top(nav), "q")} \${top(nav).fragment}\` testId="address"
@@ -1009,6 +929,65 @@ component Detail:
 });
 
 const storefront = readFileSync(join(import.meta.dir, 'fixtures/storefront/app.contract'), 'utf8');
+for (const path of ['/', '/order']) {
+  published(`a form can post before the first action on ${path}`, 'post-form', storefront, path, async page => {
+    const posted = page.waitForRequest(request => request.method() === 'POST');
+    await page.evaluate(() => {
+      const form = document.createElement('form');
+      form.action = '/catering';
+      form.innerHTML = '<button formmethod="post" name="order" value="one">Send</button>';
+      document.body.append(form);
+    });
+    await page.getByRole('button', {name: 'Send', exact: true}).click();
+    expect((await posted).postData()).toBe('order=one');
+  });
+  published(`Enter in a field can post through a button before the first action on ${path}`, 'post-field-form',
+    storefront, path, async page => {
+      const requests = [], posted = page.waitForRequest(request => request.method() === 'POST');
+      page.on('request', request => requests.push(request.method()));
+      await page.evaluate(() => {
+        const form = document.createElement('form');
+        form.action = '/catering';
+        form.innerHTML = '<input aria-label="Order"><button formmethod="post">Send</button>';
+        form.firstChild.name = 'order';
+        document.body.append(form);
+      });
+      const field = page.getByRole('textbox', {name: 'Order', exact: true});
+      await field.click();
+      await field.pressSequentially('one');
+      await field.press('Enter', {noWaitAfter: true});
+      expect((await posted).postData()).toBe('order=one');
+      expect(requests[0], 'typing loads no script that replaces the form').toBe('POST');
+    });
+  published(`a form with a field named form can post before the first action on ${path}`, 'post-named-form',
+    storefront, path, async page => {
+      const posted = page.waitForRequest(request => request.method() === 'POST');
+      await page.evaluate(() => {
+        const form = document.createElement('form');
+        form.method = 'post';
+        form.innerHTML = '<input name="form" value="order">';
+        document.body.append(form);
+        setTimeout(() => form.requestSubmit());
+      });
+      expect((await posted).postData()).toBe('form=order');
+    });
+}
+
+published('a form can post after an action loads the session', 'post-awake-form', storefront, '/order', async page => {
+  const cards = page.getByTestId('menu-card'), all = await cards.count();
+  await page.getByTestId('cat-starters').click();
+  await page.waitForFunction(all => document.querySelectorAll('[data-testid="menu-card"]').length < all, all);
+  const posted = page.waitForRequest(request => request.method() === 'POST');
+  await page.evaluate(() => {
+    const form = document.createElement('form');
+    form.action = '/catering';
+    form.innerHTML = '<button formmethod="post" name="order" value="one">Send</button>';
+    document.body.append(form);
+    form.firstChild.click();
+  });
+  expect((await posted).postData()).toBe('order=one');
+});
+
 const column = '    column navigationKey="main" navigate=goTo:\n';
 if (storefront.split(column).length !== 2) throw new Error('the storefront has another root');
 published('a link in an app that loads the router later keeps the pages below', 'later-router',

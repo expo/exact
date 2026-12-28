@@ -1,7 +1,23 @@
 //! A `share` whose outcome a mutation takes (LLP 1069.003).
 use crate::{CompileError, SourceMap};
 use contract_syntax::{Expr, File, Span, Stmt};
-use exact_plan::{Opcode, Plan, StrId, SHARE_SEND};
+use exact_plan::{ActionsId, Opcode, Plan, StrId, SHARE_SEND};
+use exact_plan_analysis::page;
+
+/// Whether a share never runs on `host`. `files` says whether that host delivers app files.
+pub(crate) fn skips_share(
+    plan: &Plan,
+    (id, pc): (ActionsId, usize),
+    host: &str,
+    files: bool,
+) -> bool {
+    let body = plan.code_at(plan.action(id).body);
+    let ops: Vec<_> = exact_plan::bytecode::instructions_of(body)
+        .flatten()
+        .collect();
+    let at = ops.iter().position(|op| op.pc == pc);
+    at.is_some_and(|at| page::skips_with_file_sharing(plan, &ops, at, host, files))
+}
 
 /// Tell the built-in `send outcome = share(url=link)` from an app's own `share`, which takes its
 /// arguments in order or is declared. `shown` is the file of a declaration, as a refusal names it.
