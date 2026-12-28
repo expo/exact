@@ -54,7 +54,7 @@ pub(crate) fn package(
     let features = features.as_ref();
     if assets.is_some() {
         let plan = plan.ok_or("Missing Android plan")?;
-        check_resources(stage, plan, installed)?;
+        check_resources(stage, plan, installed, features.map_or("", |f| &f.streams))?;
         link(sdk, dir, &expected, &opts, plan)?;
     } else {
         let pack = stage.ok_or("Missing Android stage")?;
@@ -348,12 +348,18 @@ fn link(
 }
 
 pub fn check_resource_plan(stage: Option<&Path>, plan: &Plan) -> Result<()> {
-    check_resources(stage, plan, false)
+    check_resources(stage, plan, false, "")
 }
 
-pub(crate) fn check_resources(stage: Option<&Path>, plan: &Plan, installed: bool) -> Result<()> {
+/// `streams` has the rows of `event_streams` for a build without a stage.
+pub(crate) fn check_resources(
+    stage: Option<&Path>,
+    plan: &Plan,
+    installed: bool,
+    streams: &str,
+) -> Result<()> {
     let Some(stage) = stage else {
-        return exact_core_link::check_android_source_plan(plan);
+        return exact_core_link::check_android_source_plan(plan, streams);
     };
     let archive = stage.join("unsigned.apk");
     let bytes = io(fs::read(archive), "read Android host pack")?;

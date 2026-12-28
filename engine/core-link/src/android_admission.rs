@@ -4,8 +4,9 @@ use super::*;
 #[path = "android_interactive.rs"]
 mod interactive;
 
-/// Admission for the Android source host (LLP 1209.002 D1).
-pub fn check_android_source_plan(plan: &Plan) -> Result<(), String> {
+/// Admission for the Android source host (LLP 1209.002 D1). `streams` has the rows of
+/// `event_streams`. Every other resource needs a host pack.
+pub fn check_android_source_plan(plan: &Plan, streams: &str) -> Result<(), String> {
     use exact_core_plan::vocab::{NodeType, PropId, StyleId::*};
     use exact_plan::EventKind;
 
@@ -138,17 +139,17 @@ pub fn check_android_source_plan(plan: &Plan) -> Result<(), String> {
                 .all(|b| image_label(&n, b) || supported(b, button, field))
     }) || !looks().all(|id| supported(plan.binding(id), false, false))
         || !interactive::supported(plan)
-        || !plan.resources.is_empty()
+        || !(plan.resources.iter()).all(|r| interactive::stream(plan, &r, streams))
+        || !(plan.sources.iter()).all(|s| plan.resources.iter().any(|r| r.source == s.name))
         || !plan.routes.is_empty()
         || !plan.timers.is_empty()
-        || !plan.sources.is_empty()
         || !plan.keyframes.is_empty()
         || plan.root_settings_required()
         || exact_core_plan::wakelock_required(plan)
         || exact_core_plan::window_requests_required(plan)
         || (paragraphs && crate::plan_needs_tier2_text(plan))
     {
-        return Err("Windows source builds support views, text, bundled images, buttons, keyed rows and text inputs with local state and declared sounds. Supply --host-pack STAGE for another app.".into());
+        return Err("Windows source builds support views, text, bundled images, buttons, keyed rows and text inputs with local state, declared sounds and `event_streams`. Supply --host-pack STAGE for another app.".into());
     }
     Ok(())
 }

@@ -95,6 +95,8 @@ pub(crate) struct Features {
     material: Option<String>,
     /// How the app's sounds share the speaker. None in an app without a sound.
     sound_session: Option<String>,
+    /// The rows of `event_streams`, which the engine takes from the APK.
+    pub(crate) streams: String,
     pub link_flags: Vec<&'static str>,
 }
 
@@ -293,6 +295,7 @@ impl Features {
             set_scheme: link::plan_uses_set_scheme(plan),
             material,
             sound_session: None,
+            streams: String::new(),
             link_flags: flags,
         }
     }
@@ -302,8 +305,21 @@ impl Features {
         let mut features = Self::for_plan(plan);
         features.sound_session = link::app_sound_session(plan, &app.join("app.json"))?;
         let sounds = features.sound_session.is_some();
-        (features.link_flags).extend(sounds.then_some("--cfg=exact_sounds"));
+        features.streams = stream_rows(app, plan)?;
+        let streams = !features.streams.is_empty();
+        for (selected, flag) in [
+            (sounds, "--cfg=exact_sounds"),
+            (streams, "--cfg=exact_event_streams"),
+            (streams, "--cfg=exact_packaged_streams"),
+            (features.sockets(), "--cfg=exact_socket_streams"),
+        ] {
+            features.link_flags.extend(selected.then_some(flag));
+        }
         Ok(features)
+    }
+
+    fn sockets(&self) -> bool {
+        self.streams.lines().any(|row| row.ends_with(" socket"))
     }
 
     /// The Cargo features of `exact-android` that build.sh takes from the plan too.
@@ -319,6 +335,7 @@ impl Features {
             (self.image_blur, "image-blur"),
             (self.hit_slop, "hit-slop"),
             (self.press, "press"),
+            (!self.streams.is_empty(), "app-modules"),
         ]
         .into_iter()
         .filter_map(|(selected, name)| selected.then_some(name))
@@ -355,6 +372,9 @@ impl Features {
         }
         if self.sound_session.is_some() {
             map.push_str(" Java_exact_android_SoundNative_*;");
+        }
+        if !self.streams.is_empty() {
+            map.push_str(" Java_exact_android_StreamNative_*;");
         }
         map.push_str(" local: *; };");
         map
@@ -477,6 +497,7 @@ impl Features {
             (self.caret, "fields", "Caret"),
             (self.disclosures, "fields", "Disclosure"),
             (self.sound_session.is_some(), "sounds", "Sounds"),
+            (!self.streams.is_empty(), "streams", "EventStreams"),
         ] {
             if selected {
                 let stub = format!("{name}Stub.kt");
@@ -491,6 +512,10 @@ impl Features {
             let body = format!("package exact.android\n\ninternal const val SOUND_SESSION = \"{session}\"\ninternal const val BACKGROUND_AUDIO = false\n");
             io(fs::write(&file, body), "stage the Android sound session")?;
             sources.push(file);
+        }
+        if !self.streams.is_empty() {
+            let suffix = if self.sockets() { "" } else { "Stub" };
+            sources.push(src.join(format!("streams/SocketStream{suffix}.kt")));
         }
         if self.markdown && !self.atoms {
             sources.retain(|p| !p.ends_with("AtomsStub.kt"));
@@ -870,7 +895,7 @@ fn compile_for(
         return Ok((plan, pack));
     }
     if pack.is_none() {
-        crate::check_plain_app(app)?;
+        crate::check_contract_app(app)?;
     }
     if link::plan_uses_custom_fonts(&plan)
         || link::plan_uses_vectors(&plan)
@@ -886,7 +911,11 @@ fn compile_for(
         );
     }
     crate::native_views::stage_or_check(&plan, app, None, None, false)?;
-    crate::hybrid_verify::package::check_resources(pack.as_deref(), &plan, installed)?;
+    let streams = match pack {
+        Some(_) => String::new(),
+        None => stream_rows(app, &plan)?,
+    };
+    crate::hybrid_verify::package::check_resources(pack.as_deref(), &plan, installed, &streams)?;
     images(app, &plan, None)?;
     Ok((plan, pack))
 }
@@ -930,13 +959,25 @@ pub fn stage(app: &Path, dir: &Path, plan: &Plan) -> Result<PathBuf> {
     fs::create_dir_all(&assets).map_err(|e| e.to_string())?;
     let bytes = plan.encode();
     fs::write(assets.join("app.plan"), &bytes).map_err(|e| e.to_string())?;
-    if let Some(manifest) = exact_loader::exls::encode_for_plan(&bytes) {
+    let streams = stream_rows(app, plan)?;
+    if !streams.is_empty() {
+        io(
+            fs::write(assets.join("event-streams"), &streams),
+            "stage event streams",
+        )?;
+    }
+    if let Some(manifest) = exact_loader::exls::encode_without(&bytes, &streams) {
         fs::write(assets.join("launch.exls"), manifest).map_err(|e| e.to_string())?;
     }
     images(app, plan, Some(&assets.join("app_assets")))?;
     clips(app, plan, &assets)?;
     crate::stage_assets(app, &assets)?;
     Ok(payload)
+}
+
+/// The rows of `event_streams` in `app.json`, which the APK carries. Empty without a stream.
+fn stream_rows(app: &Path, plan: &Plan) -> Result<String> {
+    Ok(contract::Manifest::read(app)?.android_streams(plan, true)?)
 }
 
 /// Copies the files of the declared sounds, which compiling the plan has read.

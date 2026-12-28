@@ -377,7 +377,9 @@ fn package_source(app: &Path) -> PathBuf {
     let assets = android::stage(app, app, &plan).unwrap();
     let apk = app.join("app.apk");
     let sizes = package_hybrid_to(None, app, &apk, Some(&plan), Some(&assets)).unwrap();
-    assert_eq!(sizes.plan, plan.encode().len() as u64);
+    // The rows of its streams count with the plan.
+    let rows = fs::metadata(assets.join("assets/event-streams")).map_or(0, |file| file.len());
+    assert_eq!(sizes.plan, plan.encode().len() as u64 + rows);
     apk
 }
 

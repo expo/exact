@@ -321,7 +321,7 @@ fn answers(plan: &exact_plan::Plan) -> Vec<(&'static str, String)> {
     }
     out.push((
         "Android source",
-        format!("{:?}", check_android_source_plan(plan)),
+        format!("{:?}", check_android_source_plan(plan, "")),
     ));
     // The rest of the links hold the values and the string ids, which differ by design.
     let units = |links: Result<String, String>| match links {

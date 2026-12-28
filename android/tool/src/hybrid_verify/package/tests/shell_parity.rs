@@ -1,4 +1,4 @@
-//! Input and sound on Windows take the sources and the libraries of `build.sh`.
+//! Input, sound and streams on Windows take the sources and the libraries of `build.sh`.
 use super::*;
 
 const FIELDS: &str = r#"component App:
@@ -42,10 +42,48 @@ component App:
       button "Quiet" press=quiet
 "#;
 
+const STREAM: &str = r#"type Line = { text: string? }
+source lines(room: string) -> Line:
+  url "https://127.0.0.1:4433/{room}"
+  header "Accept" "application/x-ndjson"
+component App:
+  state room = "one"
+  state live = true
+  state log = ""
+  state rows = ["First"]
+  resource line = lines(room) when live as shape Line?
+  action record:
+    match line:
+      case some(l):
+        log = log + (l.text ?? "")
+        rows = rows.append(l.text ?? "")
+      case none:
+        log = ""
+  action stop:
+    live = false
+  view:
+    column padding=24 gap=24:
+      text log testId="log"
+      button "Stop" press=stop
+      for row in rows key=row:
+        text row
+"#;
+
+const ROWS: &str = r#","event_streams":{"line":{"on_event":"record"}}"#;
+
 fn write(app: &Path, source: &str) {
     write_contract(app, source);
-    let json = r#"{"app":{"id":"com.exact.parity","name":"Parity"}}"#;
-    fs::write(app.join("app.json"), json).unwrap();
+    let streams = if source.contains("resource line") {
+        ROWS
+    } else {
+        ""
+    };
+    let grants = r#","grants":["net.websocket wss://127.0.0.1:4433"]"#;
+    fs::write(
+        app.join("app.json"),
+        format!(r#"{{"app":{{"id":"com.exact.parity","name":"Parity"}}{streams}{grants}}}"#),
+    )
+    .unwrap();
     fs::create_dir_all(app.join("assets")).unwrap();
     // One sample of 16-bit PCM at 48 kHz.
     let mut tick = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0".to_vec();
@@ -91,11 +129,25 @@ fn each_app_has_the_kotlin_of_the_shell_build() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
     let root = crate::workspace().unwrap().join(android::KOTLIN);
-    // `plan-features.sh` answers most variables from the plan. `build.sh` sets these others.
-    for (source, selected) in [
-        (FIELDS, &["has_inputs", "has_keyboard"][..]),
-        (TURNED, &[]),
-        (SOUND, &["has_sounds"]),
+    let socket = STREAM
+        .replace("https:", "wss:")
+        .replace("  header \"Accept\" \"application/x-ndjson\"\n", "");
+    // `plan-features.sh` answers most variables from the plan. `build.sh` sets these others,
+    // and adds the files of the last column after the loop.
+    for (source, selected, after) in [
+        (FIELDS, &["has_inputs", "has_keyboard"][..], &[][..]),
+        (TURNED, &[], &[]),
+        (SOUND, &["has_sounds"], &[]),
+        (
+            STREAM,
+            &["has_event_streams"],
+            &["streams/SocketStreamStub.kt"],
+        ),
+        (
+            &socket,
+            &["has_event_streams"],
+            &["streams/SocketStream.kt"],
+        ),
     ] {
         let built = features(app, source).kotlin_sources(&root, app).unwrap();
         let built: std::collections::BTreeSet<_> = (built.iter())
@@ -114,7 +166,8 @@ fn each_app_has_the_kotlin_of_the_shell_build() {
         selected.extend(rows.filter_map(|(name, query)| {
             exact_core_link::command::answer(&plan, &format!("--{query}"))?.then_some(name)
         }));
-        let expected = shell_sources(&root, &selected);
+        let mut expected = shell_sources(&root, &selected);
+        expected.extend(after.iter().map(|file| root.join(file)));
         assert_eq!(built, expected, "{source}");
     }
 }
@@ -123,11 +176,13 @@ fn each_app_has_the_kotlin_of_the_shell_build() {
 fn each_app_links_its_flags_and_exports_alone() {
     let dir = tempfile::tempdir().unwrap();
     let counter = TURNED.replace(" rotate=\"30deg\"", "");
-    let features = [&counter, FIELDS, SOUND].map(|source| features(dir.path(), source));
+    let features = [&counter, FIELDS, SOUND, STREAM].map(|source| features(dir.path(), source));
     for (flag, app) in [
         ("exact_transforms", 1),
         ("exact_clock", 2),
         ("exact_sounds", 2),
+        ("exact_event_streams", 3),
+        ("exact_packaged_streams", 3),
     ] {
         let flag = format!("--cfg={flag}");
         for (i, features) in features.iter().enumerate() {
@@ -138,10 +193,14 @@ fn each_app_links_its_flags_and_exports_alone() {
             );
         }
     }
-    for (class, app) in [("SoundNative", 2)] {
+    for (class, app) in [("SoundNative", 2), ("StreamNative", 3)] {
         for (i, features) in features.iter().enumerate() {
             assert_eq!(features.jni_map().contains(class), i == app, "{class} {i}");
         }
+    }
+    for (i, features) in features.iter().enumerate() {
+        let modules = features.cargo_features().any(|name| name == "app-modules");
+        assert_eq!(modules, i == 3, "{i}");
     }
 }
 
@@ -165,19 +224,39 @@ fn a_sound_session_comes_from_the_manifest() {
 }
 
 #[test]
-fn a_build_stages_the_clips() {
+fn a_build_stages_the_clips_and_the_rows_of_the_streams() {
     let dir = tempfile::tempdir().unwrap();
-    let app = dir.path();
-    write(app, SOUND);
-    let plan = android::compile(app, None, true).unwrap();
-    let assets = android::stage(app, app, &plan).unwrap().join("assets");
-    assert!(assets.join("app_assets/tick.wav").is_file());
-    // A host pack has no mixer.
-    assert!(android::compile(app, Some(app), true).is_err());
+    for (source, clip, rows) in [
+        (SOUND, true, None),
+        (STREAM, false, Some("line record - - 60000 0 1")),
+    ] {
+        let app = &dir.path().join(if clip { "sound" } else { "stream" });
+        fs::create_dir(app).unwrap();
+        write(app, source);
+        let plan = android::compile(app, None, true).unwrap();
+        let assets = android::stage(app, app, &plan).unwrap().join("assets");
+        assert_eq!(assets.join("app_assets/tick.wav").is_file(), clip);
+        let staged = fs::read_to_string(assets.join("event-streams")).ok();
+        assert_eq!(staged.as_deref(), rows);
+        // The host opens a stream itself, so no request of it starts before the engine.
+        assert!(!assets.join("launch.exls").exists());
+    }
 }
 
 #[test]
-fn an_input_or_sound_app_keeps_the_other_refusals() {
+fn a_host_pack_has_no_mixer_and_no_reader() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    write(app, SOUND);
+    assert!(android::compile(app, Some(app), true).is_err());
+    write(app, STREAM);
+    crate::check_contract_app(app).unwrap();
+    let error = crate::check_plain_app(app).unwrap_err();
+    assert!(error.contains("event_streams"), "{error}");
+}
+
+#[test]
+fn an_input_sound_or_stream_app_keeps_the_other_refusals() {
     let dir = tempfile::tempdir().unwrap();
     for source in [
         FIELDS.replace("submit=send", "change=edit"),
@@ -191,6 +270,10 @@ fn an_input_or_sound_app_keeps_the_other_refusals() {
         let error = android::compile(dir.path(), None, true).unwrap_err();
         assert!(error.contains("host-pack"), "{error}\n{source}");
     }
+    // Only a resource that `event_streams` names has a reader.
+    write(dir.path(), STREAM);
+    let plan = android::compile(dir.path(), None, true).unwrap();
+    assert!(check_resource_plan(None, &plan).is_err());
 }
 
 fn package_app(source: &str, export: &str) -> Vec<u8> {
@@ -224,4 +307,11 @@ fn source_build_packages_sound_from_checkout() {
     // The dynamic loader maps the library from the APK.
     assert_eq!(entries[sounds::LIB], 0);
     assert_eq!(entries["assets/app_assets/tick.wav"], 0);
+}
+
+#[test]
+#[ignore = "requires Android SDK, JDK, Kotlin, pinned Android Rust target and offline Cargo dependencies"]
+fn source_build_packages_stream_from_checkout() {
+    let entries = entries(&package_app(STREAM, "EXACT_ANDROID_STREAM_APK"));
+    assert!(entries.contains_key(STREAMS_ASSET));
 }
