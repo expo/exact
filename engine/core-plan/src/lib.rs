@@ -1221,6 +1221,7 @@ impl Links {
                             || host == AdmissionHost::Gtk
                             || (support::PICKER_ROWS && host == AdmissionHost::AndroidCanvas)
                     }
+                    "command.canOpenURL" | "command.openURL.reply" => uikit && cfg!(any(not(exact_core_product), exact_url_results)),
                     "command.openURL" => url_opener(host, apple, preview),
                     _ => appkit && key.strip_prefix("command.").is_some_and(appkit_command),
                 }))

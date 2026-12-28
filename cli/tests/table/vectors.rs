@@ -406,9 +406,16 @@ fn a_changing_child_of_an_svg_is_refused_with_a_drawing_that_the_host_accepts() 
         let hide = "hide it with a value: fill=(on ? colour : \"none\")";
         let named = ["an `if` on `whole` inside an SVG", hide];
         refused(&twice, &named, &[11, 13]);
-        refused(&grouped, &named, &[12]);
+        if matches!(host, "ios" | "macos") {
+            for nested in [&grouped, &chosen] {
+                let (code, text) = check(nested);
+                assert_eq!(code, 0, "{host}: {text}");
+            }
+        } else {
+            refused(&grouped, &named, &[12]);
+            refused(&chosen, &["an `if` inside an SVG", hide], &[12]);
+        }
         let repairs = [&painted, &around, &sized, &joined, &each, &sized_items];
-        refused(&chosen, &["an `if` inside an SVG", hide], &[12]);
         for repair in repairs {
             let (code, text) = check(repair);
             assert_eq!(code, 0, "{host}: {text}");

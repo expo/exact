@@ -6308,7 +6308,17 @@ a new instance without a call to `launch()`.
 Return quickly, because the app's first frame waits for `launch()`. Don't ask
 for a permission there: no window can show the prompt. A module that requires
 the grant and has no `launch()` does not compile. Adding the grant requires a
-new binary. Android has the same hook, [described below](#run-a-module-at-launch-on-android).
+new binary.
+
+On macOS, a Swift module can use the same grant and `launch()` method to
+start a crash reporter before the first window opens. The method runs once
+per process, after any launch parts listed in the manifest. The first window
+uses that instance. Other windows get their own instances without another
+call to `launch()`. Wait for a page call before using the window.
+A shared app manifest can keep the grant for iOS or Android. The Mac app
+links the hook only when it uses a module that requires the grant.
+
+Android has the same hook, [described below](#run-a-module-at-launch-on-android).
 `exact check` refuses a module that requires the grant on other hosts.
 
 Run `exact build ios --sdk simulator --plan --json` to check the module SDK.
