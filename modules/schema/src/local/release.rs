@@ -579,7 +579,12 @@ pub fn check_ios_calls(app: &Path, plan: &exact_plan::Plan) -> Result<(), String
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect::<Vec<_>>();
-    selected_release(app, plan, Target::Ios, "calls", &packages, vec![]).map(drop)
+    let providers = standalone_apple_calls(plan)
+        .any(|(_, id)| provider_interface(id) == calls::PACKAGE_ID)
+        .then(|| (calls::schema(), BTreeMap::new()))
+        .into_iter()
+        .collect();
+    selected_release(app, plan, Target::Ios, "calls", &packages, providers).map(drop)
 }
 
 fn inspect_selected(

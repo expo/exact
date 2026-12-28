@@ -6,8 +6,18 @@ fn native_panes_default_to_automatic_and_can_return_to_authored_layout() {
         ("", true),
         (r#"data-safe-area-adjustment="automatic""#, true),
         (r#"data-pane-layout="automatic""#, true),
+        (
+            r#"data-pane-layout="automatic 25% 33% 45% / 20% 40% 50%""#,
+            true,
+        ),
+        (
+            r#"data-pane-layout="automatic 40% 33% 45% / 20% 40% 50%""#,
+            false,
+        ),
         (r#"data-pane-layout="split fit""#, true),
         (r#"data-pane-layout="overlay horizontal""#, true),
+        (r#"data-pane-layout="overlay bottom trailing""#, true),
+        (r#"data-pane-layout="overlay top right""#, false),
         (r#"data-pane-layout="css""#, false),
         (r#"data-pane-layout="unsupported""#, false),
     ] {

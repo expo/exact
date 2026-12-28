@@ -400,7 +400,10 @@ fn seeded_source_selects_link_flags_independently() {
 fn a_status_bar_style_and_a_shadow_select_the_parts_that_build_sh_selects() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);
-    let script = include_str!("../../../../../hybrid/build.sh");
+    let script = concat!(
+        include_str!("../../../../../hybrid/build.sh"),
+        include_str!("../../../../../hybrid/host-sources.sh")
+    );
     let status = r#" status-bar-style="light-content""#;
     let shadow = r##" box-shadow="0 2px 4px #000000""##;
     for (styles, bar, shade) in [
@@ -1331,7 +1334,7 @@ fn a_growing_field_has_the_sources_and_flags_of_the_shell_build() {
     let probe = [
         part("if [ \"$has_field_sizing\" = \"1\" ]", "\nfi\n"),
         part("if [ \"$has_vertical_input\" = \"1\" ]", "\nfi\n"),
-        part("for f in \"$host_dir\"/*.kt; do", "\ndone\n"),
+        include_str!("../../../../../hybrid/host-sources.sh"),
         "printf '%s\\n' $rustflags \"$@\"",
     ]
     .concat();

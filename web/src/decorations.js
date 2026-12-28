@@ -9,7 +9,10 @@ function syncDecorations(n,row){
 /*fonts{*/  // A composition moves the ranges with the text that it changes.
   if(row.fonts&&n._styled?.follow()||!globalThis.CSS?.highlights)return;
 /*}else{*//*}fonts*/  for(const [name,marks] of CSS.highlights)if(name.startsWith('exact-'))
-    for(const mark of marks)if(mark.field===n||!mark.field.isConnected)marks.delete(mark);
+    for(const mark of marks)if(/*fonts{*/
+      // WebKit can return a fresh Range wrapper without `field`.
+      !(mark.field??=mark.startContainer?.parentElement?.closest('[data-exact-fonts]'))||
+      /*}else{*//*}fonts*/mark.field===n||!mark.field.isConnected)marks.delete(mark);
 /*fonts{*/  const layers=decorationLayers(n,row),length=n.value.length;
   if(!layers)return;
 /*}else{*//*layers*//*}fonts*/  for(const [layer,marks] of Object.entries(layers))for(let i=0,j;i<length;i=j){

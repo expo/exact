@@ -38,6 +38,20 @@ extension TextInputView {
     else { return nil }
     return textRange(from: start, to: end)
   }
+  /// Puts back the selection that a write by the app moved to the end. An edge keeps its distance
+  /// from the end if the text after it stayed, and otherwise from the start.
+  fileprivate func restoreSelection(_ range: NSRange?, in old: String) {
+    guard isFirstResponder, let range else { return }
+    let (old, new) = (Array(old.utf16), Array(textInputText.utf16))
+    func place(_ offset: Int) -> Int {
+      let after = old.dropFirst(offset)
+      let stayed = new.suffix(after.count).elementsEqual(after)
+      return stayed ? new.count - after.count : min(offset, new.count)
+    }
+    let start = place(range.location)
+    let kept = NSRange(start..<max(start, place(NSMaxRange(range))))
+    if kept != textInputSelection { selectedTextRange = textInputRange(kept) }
+  }
 }
 extension Snapshot {
   // A native editor can cross its own header cover. The scene still checks
@@ -321,6 +335,7 @@ extension SessionView: UITextFieldDelegate {
     worked("field-write", id)
     forgetFieldLength(input)
     if !equivalent, fieldCompletion(input, .cancel) { clearTextInputChange(id) }
+    let before = input.textInputSelection
     if let field = input as? UITextField, field.isFirstResponder, field.delegate === self,
       listensToFieldEdits(),
       let range = field.textRange(from: field.beginningOfDocument, to: field.endOfDocument)
@@ -328,6 +343,7 @@ extension SessionView: UITextFieldDelegate {
       // Assigning text can drop pending keys. Suppress the live replacement's echo.
       field.removeTarget(self, action: #selector(edit(_:)), for: .editingChanged)
       field.replace(range, withText: value)
+      field.restoreSelection(before, in: live)
       field.addTarget(self, action: #selector(edit(_:)), for: .editingChanged)
       // Clearing the selection to reveal a wider reply can send pending keys to the start.
       let canvas = field.textInputView
@@ -340,10 +356,11 @@ extension SessionView: UITextFieldDelegate {
         }
       }
     } else {
-      let observer = selectionObserver(input)
-      let before = observer == nil ? nil : input.textInputSelection
       input.textInputText = value
-      if let observer, before != input.textInputSelection { observer.observe(input) }
+      input.restoreSelection(before, in: live)
+      if let observer = selectionObserver(input), before != input.textInputSelection {
+        observer.observe(input)
+      }
     }
     editorChanged(input)
     if let field = input as? UITextField { clearUnpostedFieldCapture(field) }

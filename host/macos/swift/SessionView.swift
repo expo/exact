@@ -605,6 +605,7 @@ final class SessionView: SessionViewBase {
     window?.appearance = next
     appearance = next
     refreshAllAppearances()
+    applyEmbeddedScheme(self, scheme)
   }
 
   /// Apply host commands in action order after their scene is accepted (LLP 1258.001 D3).
@@ -1025,14 +1026,12 @@ final class SessionView: SessionViewBase {
 
   /// The mounted element with this testId. The page of another tab and the page under the top one
   /// stay mounted, so the element that is easiest to reach comes first.
-  func nodeByTestId(_ tid: String, drawn: Bool = true) -> UInt32? {
+  func nodeByTestId(_ tid: String) -> UInt32? {
     guard macosHasTestIdentifiers, let snapshot else { return nil }
-    let named = testIds.filter { id, value in
-      guard value == tid else { return false }
-      return !drawn || views[id] != nil || appSearchField(self, id) != nil
-        || snapshot.node(id).map { macDrawsTextAlone(self, snapshot, $0) } == true
+    // A box that only lays out has no view. It gives way to a control with the same testId.
+    let ranks = testIds.filter { $0.value == tid }.keys.map {
+      ($0, (reach($0), views[$0] == nil ? 1 : 0, snapshot.place($0) ?? .max))
     }
-    let ranks = named.keys.map { ($0, (reach($0), snapshot.place($0) ?? .max)) }
     return ranks.min { $0.1 < $1.1 }?.0
   }
 
@@ -1053,8 +1052,8 @@ final class SessionView: SessionViewBase {
   }
 
   /// The element that a step of a script takes, or why there is none.
-  func stepTarget(_ tid: String, drawn: Bool = true) -> (id: UInt32?, refusal: String) {
-    guard let id = nodeByTestId(tid, drawn: drawn) else {
+  func stepTarget(_ tid: String) -> (id: UInt32?, refusal: String) {
+    guard let id = nodeByTestId(tid) else {
       return (nil, "No element with this testId is mounted.")
     }
     guard reach(id) < 2 else {

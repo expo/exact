@@ -157,6 +157,65 @@ fn lanes_with_a_ratio_in_a_row_are_the_general_solvers() {
     assert_eq!(second, [8., 0., 8., 16.]);
 }
 
+/// A wrapping column breaks its line at the height by its ratio, 6⅔px. It keeps the two lines where it
+/// is already as high as the row gets, unless the row has that height by itself, or gives the column
+/// its width by it. Both browsers lay it out so.
+#[test]
+fn a_wrapping_column_keeps_the_lines_by_its_ratio_in_a_row() {
+    let sized = |width, height| {
+        let mut s = style(Display::Block);
+        s.size = [px(width), px(height)];
+        node(s, vec![])
+    };
+    let mut column = flex(FlexDirection::Column);
+    let mut wraps = column.clone();
+    wraps.flex_wrap = FlexWrap::Wrap;
+    wraps.size[0] = px(20.);
+    wraps.aspect_ratio = Some(AspectRatio::new(3., 1.));
+    let second =
+        |around: Option<&BoxStyle>, wraps: &BoxStyle, [height, basis]: [LengthValue; 2], beside| {
+            let first = node(style(Display::Block), vec![sized(8., 16.)]);
+            let item = node(
+                wraps.clone(),
+                vec![first, node(style(Display::Block), vec![])],
+            );
+            let mut row = flex(FlexDirection::Row);
+            (row.size[1], row.flex_basis) = (height, basis);
+            let mut root = node(row, vec![item, sized(3., beside)]);
+            if let Some(around) = around {
+                root = node(around.clone(), vec![root]);
+            }
+            let [cold, general, turn] = LAYOUTS.map(|solve| boxes(&solve(&root)));
+            assert_eq!(cold, general);
+            assert_eq!(turn, general);
+            general[general.len() - 2]
+        };
+    let [block, grid] = [Display::Block, Display::Grid].map(style);
+    let two_lines = [14., 0., 6., 0.];
+    let one_line = [0., 16., 20., 0.];
+    let auto = LengthValue::Auto;
+    for around in [None, Some(&block), Some(&grid)] {
+        assert_eq!(second(around, &wraps, [px(16.), auto], 5.), one_line);
+    }
+    let low = column.clone();
+    column.size[1] = px(100.);
+    for around in [None, Some(&block), Some(&grid), Some(&low), Some(&column)] {
+        assert_eq!(second(around, &wraps, [auto; 2], 16.), two_lines);
+        assert_eq!(second(around, &wraps, [auto; 2], 40.), one_line);
+    }
+    let mut centred = low.clone();
+    centred.align_items = AlignItems::Center;
+    let second_in_basis = |wraps: &BoxStyle| second(Some(&centred), wraps, [auto, px(0.)], 5.);
+    assert_eq!(second_in_basis(&wraps), two_lines);
+    wraps.size[0] = LengthValue::Percent(0.5);
+    assert_eq!(second_in_basis(&wraps), [0., 16., 25.5, 0.]);
+    (wraps.size[0], wraps.max_size[0]) = (auto, px(12.));
+    assert_eq!(
+        second(Some(&grid), &wraps, [auto; 2], 5.),
+        [0., 16., 12., 0.]
+    );
+}
+
 /// Beside keys of a given height, the ratios cost less than one more layout of the row, also where
 /// it stands in a box that is as wide as its content.
 #[test]

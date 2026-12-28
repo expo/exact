@@ -49,14 +49,7 @@ fn build_at(
 ) -> Result<Option<Product>> {
     let compile_only = matches!(action, BuildAction::Compile);
     let mut own = core_product::Selected::for_build(&action, options.development);
-    let probe = match action {
-        BuildAction::LinkOriginProbe(source) => Some(source),
-        _ => None,
-    };
-    let qualify_origin = matches!(action, BuildAction::LinkOrigin) || probe.is_some();
-    #[cfg(test)]
-    let qualify_origin =
-        qualify_origin || matches!(action, BuildAction::OriginLinkSeed { origin: true, .. });
+    let (qualify_origin, probe) = origin_product::qualification(&action);
     let unpublished = compile_only || options.reference;
     let source = &std::path::absolute(source)?;
     let app_dir = source
@@ -570,7 +563,7 @@ fn build_at(
         {
             return Err(message.into());
         }
-        // A collection without an account is built only to qualify its archive, over one scene.
+        // Only the account door can share one writer between scenes.
         multiple_scenes = publication::supports_multiple_scenes(&plan)
             && origin.as_ref().is_none_or(|o| o.account.is_some());
         // A header that the bar shows needs a view to hide it in the page.
@@ -592,7 +585,11 @@ fn build_at(
         flags.box_paint = plan_paints || reloadable || hooks.notes_acceptance;
         flags.routed_paint = navigation && (reloadable || plan_paints);
         typography |= canvas;
-        let text_styles = hooks.field || typography || selection::text_styles(&plan);
+        // OriginStartup always passes measureStyledText, even for unstyled rows.
+        let text_styles = origin.is_some() && !account
+            || hooks.field
+            || typography
+            || selection::text_styles(&plan);
         (hooks.inline_controls, hooks.text_controls) = swift_link::text_sources(
             &mut sources,
             text_styles,
@@ -903,7 +900,7 @@ fn build_at(
                     &mut header,
                     &mut registry,
                     &mut sources,
-                    simulator,
+                    options,
                     clock,
                     probe,
                     origin.as_ref().and_then(origin::Origin::signs_in),
@@ -998,7 +995,7 @@ fn build_at(
                 field_submit,
                 keys,
                 hooks.hover,
-                hooks.gesture_commits && !account,
+                hooks.gesture_commits && origin.is_none(),
             ],
         );
         hooks.fields_acceptance =

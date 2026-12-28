@@ -7,7 +7,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     crate::CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
     /// Settle the `writes` that differ in one turn. A refused turn leaves every slot alone.
-    #[cfg(any(not(exact_core_product), exact_shared_settings, exact_watch_state))]
+    #[cfg(any(
+        not(exact_core_product),
+        exact_shared_settings,
+        exact_watch_state,
+        exact_restoration_state
+    ))]
     pub fn settle_root_state(&mut self, mut writes: Vec<(SlotsId, Value)>) -> Verdict {
         let Some(session) = self.session.as_ref() else {
             return Verdict::Dropped;
