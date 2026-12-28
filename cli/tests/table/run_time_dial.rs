@@ -39,7 +39,7 @@ fn the_preview_and_native_hosts_admit_a_run_time_dial() {
 }
 
 #[test]
-fn android_refuses_a_dial_on_an_atom_by_token_name() {
+fn native_atoms_refuse_a_dial_by_token_name() {
     let app = br#"atom chip link="chip:" color="text.page"
 component App:
   view:
@@ -50,13 +50,15 @@ component App:
         ("app.forma", DESIGN),
         ("app.json", MANIFEST),
     ];
-    let (out, _scratch) = run("exact check android", files);
-    assert_ne!(out.exit_code, 0);
-    assert!(
-        out.findings
-            .iter()
-            .any(|d| d.message.contains("`text.page` follows a dial")),
-        "{:?}",
-        out.findings
-    );
+    for host in ["android", "ios", "macos"] {
+        let (out, _scratch) = run(&format!("exact check {host}"), files);
+        assert_ne!(out.exit_code, 0);
+        assert!(
+            out.findings
+                .iter()
+                .any(|d| d.message.contains("`text.page` follows a dial")),
+            "{host}: {:?}",
+            out.findings
+        );
+    }
 }
