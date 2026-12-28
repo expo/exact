@@ -39,6 +39,9 @@ pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> 
             uses.push((site, format!("{message}{instead}")));
         }
     }
+    if matches!(target, "ios" | "macos") {
+        uses.extend(dead_links(plan, target));
+    }
     let reader = match target {
         "ios" => "iOS",
         "macos" => "macOS",
@@ -189,4 +192,44 @@ fn heard_keys(plan: &Plan) -> BTreeSet<HandlersId> {
         }
     }
     heard
+}
+
+/// The Markdown texts that show a web link of their own code as plain words. A link that arrives
+/// in state or in a reply cannot be known here, unless the text asks for links.
+fn dead_links(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> {
+    use exact_core_plan::BindingKey as _;
+    let holds = |binding: &exact_plan::BindingsRow, part: &str| {
+        exact_plan::bytecode::instructions(plan.code(binding.expr)).any(|op| {
+            op.is_ok_and(|op| {
+                op.op == Opcode::Str && plan.str(StrId(op.args[0] as u32)).contains(part)
+            })
+        })
+    };
+    let reader = if target == "ios" { "iOS" } else { "macOS" };
+    let mut uses = Vec::new();
+    for (index, node) in plan.nodes.iter().enumerate() {
+        let find = |test: &dyn Fn(&exact_plan::BindingsRow) -> bool| {
+            node.bindings.iter().find(|&id| test(&plan.binding(id)))
+        };
+        let markdown =
+            |b: &exact_plan::BindingsRow| b.is_prop(PropId::Markup) && holds(b, "markdown");
+        if node.node_type != NodeType::Text as u8 || find(&markdown).is_none() {
+            continue;
+        }
+        let asks =
+            find(&|b| b.is_prop(PropId::Dataset) && holds(b, "markdown-links") && holds(b, "true"));
+        let selects = find(&|b| exact_core_plan::selection_binding(plan, b)).is_some();
+        let written =
+            find(&|b| b.is_prop(PropId::Text) && (holds(b, "](http://") || holds(b, "](https://")));
+        let id = match (asks, written) {
+            (Some(_), _) if selects => continue,
+            (Some(id), _) | (None, Some(id)) => id,
+            _ => continue,
+        };
+        uses.push((
+            AdmissionSite::NodeBinding(NodesId(index as u32), id),
+            format!("{reader} shows a link in this Markdown as plain words that cannot be pressed. To make it a link, write `user-select=\"text\" data-markdown-links=\"true\"` on the `text` and add \"markdown-links\" to `data` in app.json."),
+        ));
+    }
+    uses
 }
