@@ -1,3 +1,4 @@
+import {rejectionMessage} from './support/differential.mjs';
 import {beforeAll,afterAll,test as browserTest,expect} from 'bun:test';
 import {readFileSync,mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -725,6 +726,6 @@ for (const [engine, check, seeds] of [
   const does = check === chosenValues ? 'puts the value of a chosen suggestion into its field' : 'reads the suggestions of the state';
   for (const mode of ['release', 'development'])
     browserTest(`${engine} ${mode} ${does}`, () => suggestionValues(engine, mode, check), 60000);
-  for (const [fault, seed] of seeds) browserTest(`${engine} ${does}: a suggestion that ${fault} is refused`, () =>
-    expect(suggestionValues(engine, 'release', check, seed)).rejects.toThrow(/toEqual/), 60000);
+  for (const [fault, seed] of seeds) browserTest(`${engine} ${does}: a suggestion that ${fault} is refused`, async () =>
+    expect(await rejectionMessage(suggestionValues(engine, 'release', check, seed))).toMatch(/toEqual/), 60000);
 }
