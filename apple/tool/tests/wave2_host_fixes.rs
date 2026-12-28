@@ -182,6 +182,46 @@ fn nonfinite_rect_json_guard_and_live_region_debounce_pass_with_w1_seeds() {
     fs::write(&ungrouped_path, ungrouped).unwrap();
     compile(&obs_path, &ungrouped_path, &ungrouped_bin);
 
+    let group_seeds = [
+        (
+            "if passive { return [element] }",
+            "if passive && !forAutomation { return [element] }",
+            "empty tabs, automation true",
+        ),
+        (
+            "covered?.contains(child) != true, accessExposed(child",
+            "accessExposed(child",
+            "covered button",
+        ),
+        (
+            "silentDivider || spokenByParagraph",
+            "false && silentDivider || spokenByParagraph",
+            "silent divider",
+        ),
+        (
+            "spokenByParagraph(self, child, false)",
+            "false",
+            "paragraph text",
+        ),
+        (
+            "role.access?.element == false && !named(child, role)",
+            "false",
+            "empty tabs, automation false",
+        ),
+    ];
+    let seeded_groups = group_seeds
+        .iter()
+        .enumerate()
+        .map(|(i, (old, new, failure))| {
+            let changed = acc_src.replacen(old, new, 1);
+            assert_ne!(changed, acc_src, "missing group seed {old}");
+            let output = tmp.path().join(format!("group_{i}"));
+            fs::write(&seeded_acc_path, changed).unwrap();
+            compile(&obs_path, &seeded_acc_path, &output);
+            (output, failure)
+        })
+        .collect::<Vec<_>>();
+
     let Some(sim) = acquire_simulator() else {
         eprintln!("no simulator runtime; verified compilation only");
         return;
@@ -193,6 +233,15 @@ fn nonfinite_rect_json_guard_and_live_region_debounce_pass_with_w1_seeds() {
         res.status.success() && stdout.contains("OBSERVATION_AND_LIVE_REGION_PASSED"),
         "Observation + Accessibility test failed:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
+
+    for (binary, failure) in seeded_groups {
+        let result = run_on_sim(&sim, &binary);
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            !result.status.success() && error.contains(*failure),
+            "expected {failure}, got {error}"
+        );
+    }
 
     let silent = run_on_sim(&sim, &dropped_bin);
     assert!(
@@ -639,6 +688,8 @@ fn detail_search_keeps_a_push_visible_across_result_replacement() {
     let options = root.join("apple/scene/SearchOptions.swift");
     let segments = root.join("apple/controls/SearchSegments.swift");
     let scopes = root.join("apple/controls/HeaderScopes.swift");
+    let filters = root.join("apple/scene/SearchFilters.swift");
+    let tokens = root.join("apple/search/SearchTokens.swift");
     let field = include_str!("../../swift/Field.swift");
     let offsets = &field[field.find("extension TextInputView {").unwrap()
         ..field.find("extension Snapshot {").unwrap()];
@@ -650,16 +701,29 @@ fn detail_search_keeps_a_push_visible_across_result_replacement() {
     let bars = navigation.find("  func barsMoving(").unwrap();
     let end = bars + navigation[bars..].find("\n  }").unwrap() + 4;
     let applier = fs::read_to_string(root.join("apple/swift/ApplierApply.swift")).unwrap();
+    let gates = &applier[applier.find("  typealias HiddenProjection").unwrap()
+        ..applier.find("  @discardableResult").unwrap()];
+    let retire = &field[field
+        .find("    if let field = input as? UITextField {\n      retireSuggestions")
+        .unwrap()
+        ..field
+            .find("    (fieldValues[id], dirtyFields[id], composingFields[id])")
+            .unwrap()];
     let search = applier.find("    prepareHeaderSearch(").unwrap();
     let after = search + applier[search..].find("\n    var ancestors").unwrap();
     let text = format!(
         r#"{}
 {detach}
 typealias TextInputView = UITextField
+extension UITextField {{ var textInputText: String {{ text ?? "" }} }}
 {offsets}
 {}
 extension SessionView {{
 {}
+{gates}
+  func retireEditor(_ input: UIView) {{
+{retire}
+  }}
   func applySearchRemoval(_ snapshot: Snapshot) {{
     let navChanged = false, generations: Set<UInt32> = [], itemRoutes: Set<UInt32> = [10]
     var revision = Revision()
@@ -713,7 +777,8 @@ extension SessionView {{
     let build = |field: &Path| {
         compile_swift(
             &[
-                &seed, field, &controls, &options, &segments, &scopes, &margins, &probe,
+                &seed, field, &controls, &options, &segments, &scopes, &filters, &tokens, &margins,
+                &probe,
             ],
             &[],
             &bin,

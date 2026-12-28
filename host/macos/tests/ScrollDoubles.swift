@@ -31,7 +31,7 @@ struct ExactSceneScrollPlacement {
   var total: Float
 }
 enum MacBoxBorder {
-  static func suppress(_ layer: CAShapeLayer) -> CAShapeLayer { layer }
+  static func suppress<T: CALayer>(_ layer: T) -> T { layer }
 }
 func macViewIsDark(_ view: NSView) -> Bool { false }
 struct PixelGrid {

@@ -13,6 +13,7 @@ extension SessionView {
         applySearchGate(view, snapshot, n)
         continue
       }
+      if gateSearchTokens(self, id, view) { continue }
       applyScrollIndicators(view, n)
       worked("gates", id)
       let available = n.flags & SceneFlag.disabled == 0
@@ -361,6 +362,7 @@ extension SessionView {
     #endif
     if !whole { addTextBoxFrames(self, revision, &geometry) }
     captureListPlacementsHook(self, revision)
+    let displayChanges = nativeDisplayChanges(self, snapshot, revision, movedRoots)
     #if DEVELOPMENT && COLOUR_SCOPES
       if appliesScopes {
         try snapshot.applyMeasuring(revision, &scopeTraversals)
@@ -912,6 +914,7 @@ extension SessionView {
     syncTabBarHostHook(self)
     joining(joins) { syncArrangements(self, revision) }
     settleLinkedHosts(self, revision, snapshot, touched.union(gates))
+    refreshNativeFrames(self, whole, displayChanges, movedSubtrees)
     #if SCROLL || NOTES
       joining(joins) { rests.restore(self, snapshot) }
     #endif
@@ -991,6 +994,7 @@ private func applyKeySurface(_: some UIView, _: UIView, _: ExactSceneNode, enabl
 private func applyTextSelection(_: some UIView, _: UInt32, _: UIView, _: Bool) {}
 private func refreshTextSelection(_: some UIView) {}
 private func isWheelSelect(_: some UIView) -> Bool { false }
+private func gateSearchTokens(_: some UIView, _: UInt32, _: UIView) -> Bool { false }
 private func isSearchSegments(_: some UIView) -> Bool { false }
 private func tracksFieldSwaps(_: some UIView) -> Bool { false }
 private func finishFieldSwap(
@@ -1012,6 +1016,12 @@ private func applyFoldLayout<T: UIView>(
 @inline(__always) private func joinsFieldResize(_: some UIView) -> Bool { false }
 private func publishesLayout(_: some UIView) -> Bool { false }
 private func resignHiddenEditor(_: some UIView, _: Snapshot, _: Set<UInt32>) {}
+@inline(__always) private func nativeDisplayChanges(
+  _: some UIView, _: Snapshot, _: Revision, _: [UInt32]
+) -> [UInt32] { [] }
+@inline(__always) private func refreshNativeFrames(
+  _: some UIView, _: Bool, _: [UInt32], _: [UInt32]
+) {}
 private func syncListSelection(_: some UIView, _: Set<UInt32>, _: Set<UInt32>) {}
 /// An app with `lang` links the concrete overload.
 private func withLanguages<T>(_ nodes: T, _: some SceneRevision) -> T { nodes }

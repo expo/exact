@@ -211,6 +211,39 @@ impl Host {
 }
 
 #[test]
+fn the_image_snapshot_exports_the_shelf_margin() {
+    unsafe extern "C" {
+        fn exact_images_snapshot_scroll_clip(
+            raw: *const c_void,
+            node: u32,
+        ) -> *const scene::ScrollClip;
+    }
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    scroll height=120 overflow-x="scroll" overflow-y="hidden" -exact-scroll-clip-margin=8:
+      image "symbol:star" alt="" width=500 height=120
+"#,
+    )
+    .unwrap();
+    let mut engine = engine_for(&plan.encode()).unwrap();
+    engine.open("/").unwrap();
+    let mut images = ImageScene::new(SESSION).unwrap();
+    let revision = images.take(&mut engine).unwrap().unwrap();
+    let mut held = snapshot::Held::default();
+    held.scene.apply(&revision).unwrap();
+    let node = held.scene.tables().roots[0];
+    let raw = std::ptr::from_ref(&held).cast();
+    unsafe {
+        let row = exact_images_snapshot_scroll_clip(raw, node)
+            .as_ref()
+            .unwrap();
+        assert_eq!((row.node, row.x, row.y), (node, 0., 8.));
+        assert!(exact_images_snapshot_scroll_clip(raw, u32::MAX).is_null());
+    }
+}
+
+#[test]
 fn safe_area_changes_reuse_the_core_projection_for_images() {
     for rows in [8, 512] {
         let source = format!(
