@@ -23,6 +23,7 @@ fn seeded_app_image_files_are_read_afresh_inside_their_roots() {
         include_str!("../../../../apple/image-pipeline/ExactAppFiles.swift"),
         include_str!("../../../../apple/image-pipeline/ImagePixels.swift"),
         include_str!("../../swift/ActualSize.swift"),
+        include_str!("../../swift/NoAccessSets.swift"),
         include_str!("../../swift/IdentifiedView.swift"),
         include_str!("../../swift/Borders.swift"),
         include_str!("../../../../modules/apple-runtime/ExactAppModules.swift"),

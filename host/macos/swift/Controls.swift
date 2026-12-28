@@ -146,6 +146,7 @@ class SceneBoxView: SceneLayerNode {
   }
 
   func resetForRecycle(newId: UInt32) {
+    clearMacCollection()
     applyBoxEdges(self, 0)
     // The old view's resize rule must not move or stretch the next row.
     autoresizingMask = []

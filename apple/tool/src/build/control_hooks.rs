@@ -205,7 +205,7 @@ impl SwiftHooks {
         .into_iter()
         .flatten()
         {
-            activation::emit(out, declaration, self.press_detail);
+            activation::emit(out, declaration, self.press_activation);
         }
     }
 

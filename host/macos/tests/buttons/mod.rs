@@ -621,9 +621,13 @@ fn desktop_aria_roles_present_their_appkit_roles_and_subroles() {
         8,
         "column",
         "treeitem",
-        " aria-expanded=true aria-posinset=3:",
+        " aria-expanded=(!shifted) aria-posinset=3:",
     ));
     view.push_str("          box role=\"treeitem\" aria-label=\"Child\" testId=\"child\" aria-expanded=false height=4 background-color=\"red\"\n");
+    view.push_str(r##"        box role="treeitem" aria-label="Leaf" testId="leaf" height=4 background-color="#eee"
+      box role="grid" testId="unknown" aria-rowcount=-1 height=4 background-color="#eee"
+      box role="grid" testId="empty" aria-rowcount=0 height=4 background-color="#eee"
+"##);
     view.push_str(&node(
         6,
         "column",
@@ -659,6 +663,7 @@ fn desktop_aria_roles_present_their_appkit_roles_and_subroles() {
       precondition(toggle.accessibilityPerformPress())
       window.layoutIfNeeded()
       precondition(host.views[id] === toggle && host.snapshot!.name(id) == caption)
+      precondition(element("treeitem").isAccessibilityDisclosed() == (caption == "More"))
       precondition(element("grid").isAccessibilityElement())
       precondition(element("gridrow").isAccessibilityElement())
       precondition(element("grid").accessibilityRowCount() == (caption == "Less" ? 100 : 200))
@@ -694,6 +699,16 @@ fn desktop_aria_roles_present_their_appkit_roles_and_subroles() {
       ("tree", .outline, nil), ("treeitem", .row, "AXOutlineRow"), ("table", .table, nil),
       ("row", .row, nil), ("columnheader", .cell, nil), ("cell", .cell, nil),
     ]
+    let disclosed = #selector(NSView.isAccessibilityDisclosed)
+    let index = #selector(NSView.accessibilityIndex)
+    let rows = #selector(NSView.accessibilityRowCount)
+    precondition(element("child").isAccessibilitySelectorAllowed(disclosed))
+    precondition(!element("child").isAccessibilitySelectorAllowed(index), "missing index")
+    precondition(!element("leaf").isAccessibilitySelectorAllowed(disclosed), "leaf")
+    precondition(!element("unknown").isAccessibilitySelectorAllowed(rows), "unknown rows")
+    precondition(!element("unknown").isAccessibilitySelectorAllowed(#selector(NSView.accessibilityColumnCount)))
+    precondition(element("empty").isAccessibilitySelectorAllowed(rows))
+    precondition(element("empty").accessibilityRowCount() == 0)
     precondition(element("child").accessibilityDisclosureLevel() == 1, "nested tree item")
     precondition(element("treeitem").accessibilityDisclosureLevel() == 0)
     precondition(element("treeitem").accessibilityIndex() == 2)
@@ -710,6 +725,14 @@ fn desktop_aria_roles_present_their_appkit_roles_and_subroles() {
         fatalError("\(name): \(String(describing: view.accessibilityRole())) \(String(describing: view.accessibilitySubrole()))")
       }
     }
+    let recycled = element("treeitem") as! SceneBoxView
+    recycled.resetForRecycle(newId: id)
+    precondition(!recycled.isAccessibilitySelectorAllowed(index), "recycled index")
+    precondition(!recycled.isAccessibilitySelectorAllowed(disclosed), "recycled disclosure")
+    precondition(!recycled.isAccessibilitySelectorAllowed(#selector(NSView.accessibilityDisclosureLevel)))
+    let table = element("table")
+    applyMacAccessSet(table, host.snapshot!, id)
+    precondition(!table.isAccessibilitySelectorAllowed(rows), "changed role")
   }
 }
 "#,
