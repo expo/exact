@@ -5,6 +5,9 @@ keyframes fade:
 component App:
   state result = ""
   state short = false
+  state off = false
+  action disable:
+    off = true
   action shorten:
     short = true
   action note(mark: string):
@@ -12,10 +15,11 @@ component App:
   view:
     column timeline-scope="--grade" gap=12:
       box testId="card" width=320 height=100 -exact-drag-timeline="--grade x":
-        gesture=(short ? "swipe(both, knee=56, haptic=none)" : "swipe(both, knee=64, cancel-press=knee)")
+        gesture=(off ? "" : short ? "swipe(both, knee=56, haptic=none)" : "swipe(both, knee=64, cancel-press=knee)")
         transition="translate 2s linear" swipeleft=note("L") swiperight=note("R")
         text "Good" testId="good" animation="fade 1s linear both" animation-timeline="--grade" animation-range="0px 64px"
         button "Answer" width=320 height=56 testId="answer" press=note("A")
       text "Again" testId="again" animation="fade 1s linear both" animation-timeline="--grade" animation-range="0px -64px"
       button "Shorten" press=shorten testId="change"
+      button "Disable" press=disable testId="disable"
       text result testId="result"

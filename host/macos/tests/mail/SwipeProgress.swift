@@ -111,5 +111,14 @@ extension ExactMacAppDelegate {
     send(.leftMouseDown, 0)
     send(.leftMouseUp, 0)
     until("a drag takes the press and a click answers") { result() == "RA" }
+    send(.leftMouseDown, 0)
+    send(.leftMouseDragged, 36)
+    check(32)
+    guard host.performAccessiblePress(id("disable")!) else { fail("missing disable") }
+    until("the swipe to be removed") {
+      host.snapshot?.row(id("card")!, .gesture) as ExactSceneGesture? == nil
+    }
+    check(0)
+    send(.leftMouseUp, 36)
   }
 }

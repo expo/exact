@@ -29,8 +29,9 @@
     }
     for source in targets.keys {
       let gesture: ExactSceneGesture? = scene.row(source, .gesture)
-      let distance = host.swiped(.zero, source, scene).origin
-      follow(source, CGFloat(gesture?.tx ?? 0) + distance.x, host)
+      // Input still has the old distance until it sees this revision.
+      let x = gesture.map { CGFloat($0.tx) + host.swiped(.zero, source, scene).origin.x }
+      follow(source, x ?? 0, host)
     }
   }
 
