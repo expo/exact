@@ -15,7 +15,7 @@ mkdir -p target/android android/hybrid/compile "$stage" "$nv_stage" jdk/bin jdk/
 export JAVA_HOME="$root/jdk" PATH="$root/jdk/bin:$PATH"
 touch jdk/bin/java jdk/bin/javac jdk/lib/modules
 set -- android/hybrid/build.sh android/hybrid/host-products.sh android/hybrid/plan-features.sh \
-    android/hybrid/provider-flags.sh android/hybrid/abis.sh android/hybrid/rust-queries.sh android/hybrid/sounds.sh \
+    android/hybrid/provider-flags.sh android/hybrid/abis.sh android/hybrid/host-sources.sh android/hybrid/rust-queries.sh android/hybrid/sounds.sh \
     android/hybrid/widgets.sh android/hybrid/icons.sh android/hybrid/offline.sh
 omissions=android/hybrid/compile/compile-only.txt
 touch "$@" "$omissions"
@@ -135,7 +135,7 @@ test -e "$classes/SurfaceCanvas.class"
 
 #[test]
 fn only_a_text_surface_selects_both_halves_of_the_editor() {
-    let build = include_str!("../../build.sh");
+    let build = super::BUILD;
     let flags = &build[build
         .find("if [ \"$has_surfaces\" = 1 ]; then\n    rustflags=")
         .unwrap()..build.find("if [ \"$has_set_scheme\"").unwrap()];

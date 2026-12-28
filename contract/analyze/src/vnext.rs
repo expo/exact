@@ -214,7 +214,7 @@ pub(crate) fn check_capabilities(
             }
         }
         for p in &comp.persist {
-            if !has_storage {
+            if !p.restore && !has_storage {
                 push_once(
                     "storage",
                     p.span,

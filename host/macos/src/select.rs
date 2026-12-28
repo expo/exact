@@ -329,6 +329,7 @@ selection_flags! {
         share_html: true from exact_core_plan::share_html_required(plan),
         share_preview: true from exact_core_plan::share_preview_required(plan),
         root_settings: true from plan.root_settings_required(),
+        restoration_state: true from plan.has_restoration_state(),
         // The scene's entry is for iOS; this host publishes its window itself.
         shared_settings: true derived(base.multi_window && base.archive_plan.root_settings),
         timer_delays: true from selection::timer_delays(plan, config.any_expression),
@@ -516,9 +517,11 @@ selection_flags! {
         menu_languages: true from plan.locales.len() > 1,
         menu_language_choice: true derived(base.menu_titles && base.menu_languages && plan.chooses_locale()),
         protocol_handlers: true,
+        embedded_routes: false from embeds_routes(plan),
         multi_window: true [standard_library] => "macosHasMultiWindow" from exact_core_link::plan_uses_open_window(plan)
             || !plan.route_windows.is_empty()
-            || plan_uses_window_links(plan),
+            || plan_uses_window_links(plan)
+            || embeds_routes(plan),
         named_windows: true => "macosHasNamedWindows" from exact_core_plan::native_tables::plan_uses_named_windows(plan),
         host_commands: true [hint, standard_library] derived(base.reveal || base.share || base.open_url
             || base.archive_plan.mac_text_export || base.archive_plan.document_commands || base.video_seeks || base.video_picture || exact_core_link::plan_closes_window(plan) || exact_core_link::plan_uses_host_commands(plan)),
@@ -768,6 +771,15 @@ pub fn select_for_plan(plan: &Plan, config: &MacosAppConfig, release: bool) -> S
         local::has_views(plan),
         local::has_calls(plan),
     )
+}
+
+pub(crate) fn embeds_routes(plan: &Plan) -> bool {
+    local::mounts_routes(plan)
+        || plan.bindings.iter().any(|b| {
+            b.kind == exact_plan::BindingKind::Prop
+                && b.id == PropId::NativeViewModuleName as u16
+                && selection::literal_string(plan, b.expr) == Some("route-panel")
+        })
 }
 
 pub(crate) fn uses_page_zoom(plan: &Plan) -> bool {
