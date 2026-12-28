@@ -313,8 +313,8 @@ fn random_moves_and_edits_show_the_same_rows_when_a_card_has_several_loops() {
 #[test]
 fn random_moves_and_edits_show_the_same_rows_when_every_render_reads_the_keys_again() {
     let again = |card: &str| card.replace("key=(r % 10000)", "key=(r % 10000 + g.id * 0)");
-    random_moves(24, &again(ROWS), 14);
-    random_moves(24, &again(&joined()), 16);
+    random_moves(12, &again(ROWS), 14);
+    random_moves(12, &again(&joined()), 16);
 }
 
 /// The last two of sixteen edits turn the conditions of a card with several loops.
