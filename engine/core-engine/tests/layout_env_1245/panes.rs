@@ -37,7 +37,7 @@ component App:
 
 #[test]
 fn measured_pane_starts_in_its_own_controller_below_a_toolbar() {
-    for root in ["scroll", "column"] {
+    for root in ["image", "button", "scroll", "column"] {
         measured_pair(root, "split");
     }
     for layout in ["vertical-fit", "split fit"] {
@@ -82,7 +82,7 @@ component App:
             ..Default::default()
         },
     };
-    if layout != "split" {
+    if layout != "split" || matches!(root, "image" | "button") {
         assert_eq!(e.update_owner(pane, Some(report)), Verdict::AppRefused);
         return;
     }

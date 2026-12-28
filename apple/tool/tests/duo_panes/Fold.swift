@@ -72,13 +72,27 @@ final class Fold: XCTestCase {
   }
 
   @MainActor func testFixedPad() throws {
+    try drawOnPad(folding: false)
+  }
+
+  @MainActor func testFoldedPad() throws {
+    try drawOnPad(folding: true)
+  }
+
+  @MainActor private func drawOnPad(folding: Bool) throws {
     app.launch()
     app.buttons["Pad"].tap()
     let ink = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Ink '")).firstMatch
     var mark = "Ink 0"
     var offset: CGFloat?
     for side in [UIDeviceOrientation.portrait, .landscapeLeft, .portrait] {
-      pose("Pad", angle: 110, side)
+      if folding {
+        pose("Pad", angle: 110, side)
+      } else {
+        XCUIDevice.shared.orientation = side
+        rest(app.buttons["Ask"])
+        app.buttons["Ask"].tap()
+      }
       let pair = panes()
       XCTAssertEqual(pair.count, 2)
       let pad = try XCTUnwrap(pair.first?.frame)

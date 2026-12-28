@@ -191,11 +191,18 @@ private final class Arrangements {
 
   // A plain box can have no UIView. Its layer and its first mounted descendants
   // then move together when the pane gains or releases its controller.
-  private func mount(_ host: SessionView, _ id: UInt32, ordering: Bool) {
-    host.mount(id, ordering: ordering)
-    if host.views[id] == nil, let scene = host.snapshot {
-      for child in scene.children(id) { mount(host, child, ordering: ordering) }
+  private func mount(_ host: SessionView, _ panes: [ContentPane]) {
+    guard let scene = host.snapshot else { return }
+    var views: [ObjectIdentifier: UIView] = [:]
+    var layers: [ObjectIdentifier: CALayer] = [:]
+    func visit(_ id: UInt32) {
+      host.mount(
+        id, ordering: true, tail: false, framing: true, lastView: &views, lastLayer: &layers)
+      if host.views[id] == nil {
+        for child in host.paintChildren(id, in: scene) { visit(child) }
+      }
     }
+    for pane in panes { visit(pane.root) }
   }
 
   static func sync(_ host: SessionView, _ scene: Snapshot, _ revision: Revision) {
@@ -214,9 +221,10 @@ private final class Arrangements {
       let fitted = settings?.layout == "vertical-fit" || settings?.layout == "split fit"
       guard binding != nil, let settings, children.count == 2,
         let first = scene.node(children[0]), let second = scene.node(children[1]),
-        first.kind == SceneKind.box.rawValue || host.views[children[0]] is UIScrollView,
+        first.kind == SceneKind.box.rawValue
+          || (first.kind == SceneKind.scroll.rawValue && host.views[children[0]] is UIScrollView),
         (!fitted && second.kind == SceneKind.box.rawValue)
-          || host.views[children[1]] is UIScrollView,
+          || (second.kind == SceneKind.scroll.rawValue && host.views[children[1]] is UIScrollView),
         let (owner, ownerNode) = owner(host, scene, id),
         let (target, frame) = host.views[id].map({ ($0, $0.bounds) }) ?? host.placement(id)
       else {
@@ -259,9 +267,11 @@ private final class Arrangements {
       let primary = host.views[children[0]]
       let secondary = host.views[children[1]] as? UIScrollView
       let front = pair.panes[0].view!
+      let effect: ExactSceneEffect? = primary == nil ? scene.row(children[0], .effect) : nil
       let clear =
         settings.resolvedLayout.hasPrefix("overlay")
-        && ((primary?.alpha ?? 1) < 1 || needsFullscreenBackdrop(host, children[0]))
+        && ((primary?.alpha ?? CGFloat(effect?.opacity ?? 1)) < 1
+          || needsFullscreenBackdrop(host, children[0]))
       if front.isOpaque == clear {
         (front.isOpaque, front.backgroundColor) = (!clear, clear ? .clear : .systemBackground)
       }
@@ -294,7 +304,7 @@ private final class Arrangements {
       }
       if initial {
         controller.didMove(toParent: owner)
-        for child in children { state.mount(host, child, ordering: false) }
+        state.mount(host, pair.panes)
       }
       pair.bar.apply(settings, to: owner, primary: primary as? UIScrollView, secondary: secondary)
       pair.ownerNode = ownerNode
@@ -338,9 +348,9 @@ private final class Arrangements {
     pair.controller.willMove(toParent: nil)
     for pane in pair.panes where roots[pane.root] === pane {
       roots[pane.root] = nil
-      mount(host, pane.root, ordering: true)
-      pane.releaseOwner()
     }
+    mount(host, pair.panes)
+    for pane in pair.panes { pane.releaseOwner() }
     pair.controller.view.removeFromSuperview()
     pair.controller.removeFromParent()
   }

@@ -66,16 +66,18 @@ pub fn check_arranged_panes(
             .any(|&(word, _)| matches!(word, "vertical-fit" | "split fit"));
         for pane in other.iter().filter(|pane| !(own && pane.conditional)) {
             let tag = &pane.tag;
-            let reason = if !is_box(tag) {
-                format!("`arranged-panes` takes boxes or scroll views, and this one is a `{tag}`.")
-            } else if fitted && pane.index == Some(1) {
-                "A fitted layout measures the second pane from its scroll content.".to_owned()
+            // A variable child count leaves the index unknown. Only warn about
+            // a fixed secondary pane when its position is certain.
+            let reason = if fitted && pane.index == Some(1) {
+                "A fitted layout measures the second pane from its scroll content. Put it in a `scroll`".to_owned()
+            } else if !is_box(tag) {
+                format!("`arranged-panes` takes boxes or scroll views, and this one is a `{tag}`. Put it in a box or a `scroll`")
             } else {
                 continue;
             };
             out.push(finding(
                 pane.span,
-                format!("{reason} Put it in a `scroll`, or choose the app's own layout with `data-pane-layout=\"{OWN}\"`."),
+                format!("{reason}, or choose the app's own layout with `data-pane-layout=\"{OWN}\"`."),
             ));
         }
         if let Some((least, most)) = count.filter(|&(least, most)| least > 2 || most < 2) {

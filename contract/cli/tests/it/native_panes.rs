@@ -163,3 +163,22 @@ fn only_fitted_layouts_need_a_scrolling_second_pane() {
         );
     }
 }
+
+#[test]
+fn fixed_panes_require_a_box() {
+    for child in ["text \"B\"", "image", "button", "textarea"] {
+        let found = told(r#""split""#, &format!("Words()\n{child}"), Some("ios"));
+        assert!(
+            matches!(found.as_slice(), [(_, message)] if message.contains("a box or a `scroll`")),
+            "{child}: {found:?}"
+        );
+    }
+    assert_eq!(
+        told(
+            r#""vertical-fit""#,
+            "if open:\n  Words()\nNotes()",
+            Some("ios")
+        ),
+        []
+    );
+}
