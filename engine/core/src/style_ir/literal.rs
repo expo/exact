@@ -461,7 +461,7 @@ pub fn value_in(
                 "ex-alphabetic",
             ],
         ),
-        (P::TEXT_WRAP_STYLE, Literal::Str(s)) => keyword(s, &["auto", "balance"]),
+        (P::TEXT_WRAP_STYLE, Literal::Str(s)) => keyword(s, &["auto", "balance", "pretty"]),
         (P::WRITING_MODE, Literal::Str(s)) => keyword(s, &["horizontal-tb", "vertical-rl"]),
         (P::TEXT_TRANSFORM, Literal::Str(s)) => {
             keyword(s, &["none", "uppercase", "lowercase", "capitalize"])

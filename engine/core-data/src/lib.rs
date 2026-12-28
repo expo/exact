@@ -273,7 +273,7 @@ struct Asked {
     active: Option<Capability>,
     closed: bool,
     unmounted: bool,
-    in_flight_http: Option<HttpRequest>,
+    http: Http,
     #[cfg(exact_rereads)]
     reread: bool,
     // The ticket whose reply is `answered`.
@@ -341,7 +341,7 @@ impl Resource {
                     .map(|m| run(m, plan, scope).map_err(|t| t.asking(QuestionSite::Gate)))
                     .transpose()?
                     .is_some_and(|v| v != Value::Bool(true));
-                return Ok(if unmounted {
+                return Ok(if unmounted || matches!(held.http, Http::Picture { .. }) {
                     (!held.unmounted).then(|| Question::Unmount(self.placeholder.clone()))
                 } else {
                     (!held.closed).then_some(Question::Close)
@@ -371,13 +371,8 @@ impl Resource {
                 return Ok(Some(Question::Baked { args, value }));
             }
         }
-        let mut question = self.request(
-            plan,
-            args,
-            held.in_flight_http.as_ref(),
-            force || held.closed,
-            seal,
-        );
+        let mut question =
+            self.request(plan, args, held.http.pending(), force || held.closed, seal);
         if let Question::Ask {
             work: Work::Call(call),
             ..
@@ -442,11 +437,13 @@ impl Resource {
                             .is_some_and(exact_plan::launch_set::is_readonly_graphql_document),
                         _ => false,
                     });
+            let picture = plan.answers_picture(row);
             Work::Http(HttpWork {
                 target: self.name.clone(),
                 request,
                 forced,
-                cacheable,
+                cacheable: cacheable && !picture,
+                picture: picture.then(Default::default),
                 #[cfg(exact_timeouts)]
                 timeout: plan.request_timeout(row.source),
             })
@@ -722,7 +719,7 @@ struct PreparedQuestion {
     index: usize,
     question: Question,
     cap: Option<Capability>,
-    http: Option<HttpRequest>,
+    http: Http,
     // Tickets released and cancelled in this turn before `cap`, for a target refreshed again.
     early: Vec<(Capability, Work)>,
 }
@@ -894,8 +891,8 @@ impl<
                 Question::Ask {
                     work: Work::Http(w),
                     ..
-                } => Some(w.request.clone()),
-                _ => None,
+                } => self.resources[index].held.http.ask(w),
+                _ => Http::Idle,
             };
             prepared.changes.push(PreparedQuestion {
                 index,
@@ -979,7 +976,7 @@ impl<
                 row.held.answered = None;
             }
             row.held.active = q.cap;
-            row.held.in_flight_http = q.http;
+            row.held.http = q.http;
             row.held.closed = matches!(&q.question, Question::Close | Question::Unmount(_));
             row.held.unmounted = matches!(&q.question, Question::Unmount(_));
             if let Some(baked) = &row.baked {

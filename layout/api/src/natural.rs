@@ -674,15 +674,11 @@ pub fn stretches_a_ratio(
     }
     // The rows of a grid give a ratio its width at either height. Only a row or a grid can ask for
     // the content width of `node` at its height.
-    if laid_out
-        && s.display == Display::Grid
-        && !s.size[0].is_auto()
-        && !s.uses_intrinsic_keyword(0)
-        && !s.has_intrinsic_bounds(0)
-        && !shares_minimum(s)
-    {
+    if laid_out && s.display == Display::Grid && !shares_minimum(s) {
         let parent = tree.parent(node).map(|parent| tree.style(parent));
-        if parent.is_some_and(|p| p.display == Display::Flex && p.flex_direction.is_column()) {
+        if parent.is_some_and(|p| {
+            p.display == Display::Flex && p.flex_direction.is_column() && s.keeps_width_in_column(p)
+        }) {
             return false;
         }
     }

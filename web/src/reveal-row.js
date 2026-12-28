@@ -62,7 +62,7 @@ function seek([id,item,block,inline,behavior,,offset],key){
     state.glide=null;
     if(state.resize&&(behavior&&behavior!=='auto'?behavior:getComputedStyle(port).scrollBehavior)==='smooth'){
       const {key}=state.next[i];
-      let at=i,to,way,last,still=0;
+      let at=i,to,way,last=port.scrollTop,still=0,retry=true,retried=false/*across{*/,lastTop/*}else{*//*}across*/;
       const edges=()=>/*across{*/sides(at)/*}else{*/[offsetAt(at),offsetAt(at+1)-port.clientHeight]/*}across*/;
       const aim=()=>{
         const [start,end]=edges();
@@ -81,12 +81,20 @@ function seek([id,item,block,inline,behavior,,offset],key){
           const y=port.scrollTop,left=Math.abs(y-to);
           /*across{*/
           // The scrollers around a strip can move first.
-          const place=y+' '+built()?.getBoundingClientRect().top;
-          still=place===last?still+1:0;
-          last=place;
-          /*}else{*/still=y===last?still+1:0;
+          const top=state.across&&built()?.getBoundingClientRect().top;
+          still=y===last&&(!state.across||top===lastTop)?still+1:0;
+          lastTop=top;
+          /*}else{*/still=y===last?still+1:0;/*}across*/
+          // The compositor can start late. A shrinking rail can also stop it at
+          // the new limit. Retry once at either position, never after reader input.
+          if(y!==last)retry=last>y&&y>=port.scrollHeight-port.clientHeight-1;
           last=y;
-          /*}across*/// A scroll that rests elsewhere was interrupted. Rows mounted on arrival need a frame to
+          if(at>=0&&still>9&&retry&&!retried&&left>=1){
+            retried=true;
+            still=0;
+            go();
+          }
+          // A scroll that rests elsewhere was interrupted. Rows mounted on arrival need a frame to
           // be measured.
           if(at<0||still>(left<1?2:9)){
             state.glide=null;

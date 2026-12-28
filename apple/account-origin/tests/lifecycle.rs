@@ -17,6 +17,8 @@
 //! mount, and a view or an answer of a retired one is refused; a retired mount's request in
 //! flight, and a retired sign-in's token exchange, are cancelled at the carrier by their ids.
 //! Each law has a seed it refuses.
+#[path = "lifecycle/picture.rs"]
+mod picture;
 mod support;
 use exact_apple_account_origin::{wait_ns, AccountOrigin, Carrier, Request, Startup, Trying};
 use exact_auth_door::Phase;
@@ -1034,6 +1036,7 @@ fn seeded_early_cancel_without_gate_lets_retired_exchange_send() {
     carrier.send(
         Request {
             id: 1,
+            picture: None,
             method: "POST".into(),
             url: world.auth().token_endpoint,
             headers: vec![(

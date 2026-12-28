@@ -1,11 +1,11 @@
-//! A source that answers an `Image` (LLP 1162.003), which only the web shows yet.
+//! A source that answers an `Image` (LLP 1162.003).
 use crate::{CompileError, SourceMap};
 use contract_syntax::Span;
 use exact_plan::{Plan, ResourcesId};
 
 /// One refusal for each resource that reads such a source on another host.
 pub(crate) fn refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<CompileError> {
-    if target == "web" {
+    if matches!(target, "web" | "ios" | "macos") {
         return Vec::new();
     }
     let mut errors = Vec::new();
@@ -17,7 +17,7 @@ pub(crate) fn refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Ve
         let site = map.and_then(|m| m.resource_source(ResourcesId(index as u32)));
         let mut error = CompileError::from(contract_lower::LowerError {
             id: "source-image-target",
-            message: format!("`{target}` cannot show the picture that `{source}` answers yet. Only the web takes `-> Image`. Give `image` an address there that needs no header, such as a signed URL from the server."),
+            message: format!("`{target}` cannot show the picture that `{source}` answers yet. The web, iOS and macOS take `-> Image`. Give `image` an address there that needs no header, such as a signed URL from the server."),
             span: site.map_or_else(Span::default, |(_, span)| span),
         });
         error.file = site.map(|(file, _)| file.into());
