@@ -787,6 +787,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // transcript), CSS Scroll Snap 2's container-level `scroll-start`.
         "scroll-start" => Prop(ScrollStart),
         "-exact-max-zoom" => Prop(MaxZoom),
+        "fadeDuration" => Prop(FadeDuration),
         // @ref LLP 1145 D4 — how far ahead a virtualized list's edges fire.
         "reach-margin" => Prop(ReachMargin),
         // @ref LLP 1010 §6.11 — the rows a virtualized list keeps mounted.

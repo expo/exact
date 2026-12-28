@@ -264,6 +264,16 @@ impl Lowerer<'_> {
         Ok(())
     }
 
+    fn record_share_files(&mut self, action: ActionsId, asm: &Asm, files: Option<&Expr>) {
+        if let (Some(files), Some(sites)) = (files, &mut self.sites) {
+            if let Some(paths) = share_paths(files) {
+                sites
+                    .share_files
+                    .insert((action, asm.position() as usize), paths);
+            }
+        }
+    }
+
     fn record_host_call(&mut self, action: ActionsId, asm: &Asm, span: Span) {
         if let Some(commands) = self
             .sites
@@ -562,6 +572,9 @@ impl Lowerer<'_> {
                     asm.op(Opcode::SendKey, &[exact_plan::asm::Arg::Idx(m.0)]);
                 }
                 self.record_host_call(action, asm, *span);
+                if shares {
+                    self.record_share_files(action, asm, args[3]);
+                }
                 asm.send(m, source, arguments(count, *span)?);
             }
             Stmt::Refresh { target, .. }
@@ -740,12 +753,7 @@ impl Lowerer<'_> {
                         locals,
                     )?;
                 }
-                if let (Some(files), Some(sites)) = (files, &mut self.sites) {
-                    let call = (action, asm.position() as usize);
-                    if let Some(paths) = share_paths(files) {
-                        sites.share_files.insert(call, paths);
-                    }
-                }
+                self.record_share_files(action, asm, files);
                 if let (Some(preview), Some(sites)) = (preview, &mut self.sites) {
                     let call = (action, asm.position() as usize);
                     sites.share_previews.insert(call, preview.span());

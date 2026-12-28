@@ -46,6 +46,7 @@ impl SwiftHooks {
         self.access_options = reloadable || exact_core_plan::access_options(plan);
         self.accessibility_actions = reloadable || exact_core_plan::accessibility_actions(plan);
         self.access_focus = reloadable || selection::accessibility_focus(plan);
+        self.access_disabled = reloadable || selection::access_disabled(plan);
         self.search_field = self.field && (reloadable || selection::search_field(plan));
         self.in_app_abi = in_app_abi;
         self.in_app_styled = styled;
@@ -106,6 +107,11 @@ impl SwiftHooks {
             || self.native_tab_bar && selection::tab_menus(plan)
             || self.context_events && selection::tab_menu_actions(plan);
         self.select_menus(out, sources, chrome, menus, contexts);
+        let previews = menus
+            && contexts
+            && self.hrefs
+            && (reloadable || selection::native_property(plan, &[PropId::ContextPreview]));
+        sources.swift(previews, "swift/LinkContentPreview");
         let rows = menus && contexts && (reloadable || selection::row_menus(plan));
         sources.swift(rows, "swift/RowPreview");
         swift_sources! { out;
@@ -273,6 +279,7 @@ impl SwiftHooks {
                 | "tab-hints"
                 | "editor-hints"
                 | "disclosure-access"
+                | "collection-items"
                 | "system-actions"
                 | "input-labels"
                 | "access-focus"

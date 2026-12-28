@@ -1233,14 +1233,28 @@ fn local_auth_answers_on_supported_hosts() {
         ("app.contract", &entry[..]),
         ("app.test.contract", &tests[..]),
     ];
-    for op in [
-        "exact check ios",
-        "exact check android",
-        "exact check macos",
-        "exact test",
-    ] {
-        let (out, _) = run(op, &files);
-        assert_eq!(out.exit_code, 0, "{op}: {:?}", out.findings);
+    // Hides what it showed when the person leaves. The next prompt waits for a press.
+    let relock = [
+        ("app.json", &manifest[..]),
+        (
+            "app.contract",
+            include_bytes!("../../../modules/packages/local-auth/tests/relock/app.contract"),
+        ),
+        (
+            "app.test.contract",
+            include_bytes!("../../../modules/packages/local-auth/tests/relock/app.test.contract"),
+        ),
+    ];
+    for app in [files, relock] {
+        for op in [
+            "exact check ios",
+            "exact check android",
+            "exact check macos",
+            "exact test",
+        ] {
+            let (out, _) = run(op, &app);
+            assert_eq!(out.exit_code, 0, "{op}: {:?}", out.findings);
+        }
     }
     for host in ["web", "linux", "windows"] {
         let (out, _) = run(&format!("exact check {host}"), &files);

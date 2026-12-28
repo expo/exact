@@ -94,7 +94,7 @@ pub(crate) fn refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Ve
         op.op == Opcode::Send && plan.str(StrId(op.args[1] as u32)) == SHARE_SEND
     };
     let code = plan.code_bytes();
-    if target == "web"
+    if matches!(target, "web" | "ios" | "macos")
         || !exact_plan::bytecode::instructions(&code)
             .flatten()
             .any(|op| sends(&op))
@@ -102,13 +102,13 @@ pub(crate) fn refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Ve
         return Vec::new();
     }
     let instead = match target {
-        "ios" | "macos" | "android" => {
+        "android" => {
             "Call `share(…)` without `send` there: the sheet opens and the app gets no answer"
         }
         _ => "Copy the text or the link with `copyText` there",
     };
     let message = format!(
-        "`{target}` cannot answer `send … = share(…)` yet. Only the web says how a share ended. {instead}."
+        "`{target}` cannot answer `send … = share(…)` yet. iOS, macOS and the web report the outcome. {instead}."
     );
     let refused = |file: Option<&std::path::Path>, span| {
         let mut error = CompileError::from(contract_lower::LowerError {

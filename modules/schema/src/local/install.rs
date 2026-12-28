@@ -153,6 +153,18 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
         ],
         "reading-text" => vec![
             (
+                "apple/Reading.swift".into(),
+                include_str!("install/reading-text/Reading.swift").into(),
+            ),
+            (
+                "ios/ReadingView.swift".into(),
+                include_str!("install/reading-text/ios/ReadingView.swift").into(),
+            ),
+            (
+                "macos/ReadingView.swift".into(),
+                include_str!("install/reading-text/macos/ReadingView.swift").into(),
+            ),
+            (
                 "module.contract".into(),
                 include_str!("install/reading-text/module.contract").into(),
             ),
