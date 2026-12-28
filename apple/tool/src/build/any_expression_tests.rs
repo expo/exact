@@ -109,15 +109,7 @@ fn a_record_leaves_out_instructions_whose_table_the_build_cannot_read() {
         })
         .map(|f| f.name())
         .collect();
-    assert_eq!(
-        calls,
-        [
-            "map",
-            "filter",
-            "querySelectorAll",
-            "sharedFiles"
-        ]
-    );
+    assert_eq!(calls, ["map", "filter", "querySelectorAll", "sharedFiles"]);
 }
 
 #[test]
@@ -245,4 +237,23 @@ fn only_a_release_with_a_dial_links_the_dial_reader() {
         assert_eq!(archive.to_string().ends_with("+theme-modes+dials"), follows);
         assert_eq!(archive.dials, follows);
     }
+}
+
+fn saved_record(plan: &Plan, any: bool) -> BuildRecord {
+    let record = release(plan, any).1;
+    serde_json::from_slice(&serde_json::to_vec(&record).unwrap()).unwrap()
+}
+
+#[test]
+fn a_swipe_toggle_needs_row_reporting_even_with_another_toggle() {
+    let source = include_str!("../../tests/delivery/search.contract");
+    let before = contract::compile(source).unwrap();
+    let next = contract::compile(&source.replace("delete=go", "delete=go toggle=changed")).unwrap();
+    let old = saved_record(&before, true);
+    assert_eq!(missing(&old, &next), 0);
+    assert_eq!(old.missing_kinds(&next).unwrap(), ["handlers.swipe-toggle"]);
+    assert!(saved_record(&next, true)
+        .missing_kinds(&next)
+        .unwrap()
+        .is_empty());
 }

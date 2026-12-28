@@ -49,6 +49,9 @@ pub fn kinds(plan: &Plan, used: &Counts) -> Vec<String> {
             kinds.push(format!("prop.semanticTag.{tag}"));
         }
     }
+    if crate::swipes::has_swipe_toggles(plan) {
+        kinds.push("handlers.swipe-toggle".into());
+    }
     if crate::any_run(plan, |_| true) {
         kinds.push("layout.run".into());
     }

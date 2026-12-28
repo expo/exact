@@ -1454,3 +1454,19 @@ fn check_read_update(mac: bool, share: bool) {
         .stage_update(fixture.signed(2, &update).input(), signed::SCHEMA)
         .unwrap();
 }
+
+#[test]
+fn a_signed_update_needs_row_toggle_reporting() {
+    let source = include_str!("../../tests/delivery/search.contract");
+    let before = contract::compile(source).unwrap();
+    let after =
+        contract::compile(&source.replace("delete=go", "delete=go toggle=changed")).unwrap();
+    let needed = ios_needs(&after);
+    let refused = stage(&ios_needs(&before), &after, needed.clone());
+    assert!(refused.contains("swipe_toggles"), "{refused}");
+    assert_eq!(stage(&needed, &after, needed.clone()), "staged");
+    let legacy = signed::Fixture::new().manifest(&[]);
+    let reason = check_ios_update(Some(&before), &after, &legacy).unwrap_err();
+    assert!(reason.contains("handlers.swipe-toggle"), "{reason}");
+    check_ios_update(Some(&after), &after, &legacy).unwrap();
+}

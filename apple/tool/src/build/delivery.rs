@@ -293,7 +293,13 @@ pub fn ios_needs(plan: &exact_plan::Plan) -> std::collections::BTreeSet<String> 
         .filter_map(|row| exact_core_plan::host_facts::literal_target(plan, row))
         .map(|kind| format!("{PLACED_KIND}{kind}"));
     let routes = route_settings(plan);
-    vectors.chain(fonts).chain(placed).chain(routes).collect()
+    let swipes = exact_core_plan::swipes::has_swipe_toggles(plan).then(|| SWIPE_TOGGLES.to_owned());
+    vectors
+        .chain(fonts)
+        .chain(placed)
+        .chain(routes)
+        .chain(swipes)
+        .collect()
 }
 
 fn route_settings(plan: &exact_plan::Plan) -> Option<String> {
@@ -362,6 +368,7 @@ fn file_grants(
     Ok(())
 }
 
+const SWIPE_TOGGLES: &str = "host.ios.v1.swipe_toggles";
 const PLACED_KIND: &str = "host.ios.v1.placed:";
 
 pub(super) fn record_ios_needs(
@@ -451,6 +458,9 @@ pub fn check_ios_update(
     };
     let mut missing = needs.difference(listed);
     match missing.find(|name| !kept(name)) {
+        Some(name) if name == SWIPE_TOGGLES => Err(format!(
+            "The update needs handlers.swipe-toggle to report row gestures. Ship a binary with swipe reporting. {COPY}"
+        )),
         Some(name) if name.starts_with(PLACED_KIND) => Err(format!(
             "The update reads a widget without listing {name}. {COPY}"
         )),
