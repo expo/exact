@@ -323,6 +323,10 @@ component playSound:
     for (file, reason) in [
         ("beat", "no host runs `exactTransport()`"),
         ("beat", "standalone iOS, Android and web"),
+        (
+            "beat",
+            "standalone iOS, macOS, Android and web, run `exact module install audio`",
+        ),
         ("app", "ready"),
         ("midi", "no host runs `requestMIDIAccess()`"),
         ("sequence", "no host runs `sequence`"),

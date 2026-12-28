@@ -17,6 +17,7 @@ private final class Samples: @unchecked Sendable {
   private var written = 0
   private var taken = 0
   private var start = 0
+  private var gaps: ArraySlice<(end: Int, ms: Double)> = []
   private var endMs: Double?
   private var next: AVAudioFramePosition?
 
@@ -34,27 +35,44 @@ private final class Samples: @unchecked Sendable {
     lock.lock()
     defer { lock.unlock() }
     if let endMs, abs(endMs - ms) > 2 || (time.isSampleTimeValid && next != time.sampleTime) {
-      start = written
+      gaps.append((written, endMs))
     }
     next = time.isSampleTimeValid ? time.sampleTime + Int64(count) : nil
     endMs = ms + Double(count) * 1000 / Double(rate)
     let n = Int(buffer.format.channelCount)
-    let stride = buffer.stride
+    let interleaved = buffer.format.isInterleaved
     for i in 0..<count {
       var sum: Float = 0
-      for c in 0..<n { sum += channels[c][i * stride] }
+      for c in 0..<n {
+        sum += interleaved ? channels[0][i * n + c] : channels[c][i]
+      }
       ring[written % ring.count] = min(1, max(-1, sum / Float(n)))
       written += 1
     }
+    discardGaps(through: max(taken, written - ring.count))
   }
 
-  func read(_ overlap: Int, state: String) -> MicrophoneRead {
+  // Keep overlap inside the current segment and bound the queue even if every tap skips.
+  private func discardGaps(through frame: Int) {
+    while let gap = gaps.first, gap.end <= frame {
+      start = gaps.removeFirst().end
+    }
+    if gaps.isEmpty {
+      gaps = []
+    } else if gaps.startIndex > gaps.count {
+      gaps = ArraySlice(Array(gaps))
+    }
+  }
+
+  func read(_ overlap: Int, state: String) -> (MicrophoneRead, more: Bool) {
     lock.lock()
     defer { lock.unlock() }
     let oldest = max(start, written - ring.count)
     let fresh = max(taken, oldest)
     let from = fresh == written ? fresh : max(oldest, fresh - overlap * rate / 1000)
-    let count = written - from
+    let end = gaps.first?.end ?? written
+    let clock = gaps.first?.ms ?? endMs
+    let count = end - from
     var bytes = [UInt8](repeating: 0, count: count * 4)
     if count > 0 {
       let index = from % ring.count
@@ -70,11 +88,15 @@ private final class Samples: @unchecked Sendable {
         }
       }
     }
-    defer { taken = written }
-    return MicrophoneRead(
+    defer {
+      taken = end
+      discardGaps(through: taken)
+    }
+    let block = MicrophoneRead(
       samples: bytes, sampleRate: Int64(rate),
-      clockMs: count == 0 ? nil : endMs! - Double(count) * 1000 / Double(rate),
+      clockMs: count == 0 ? nil : clock! - Double(count) * 1000 / Double(rate),
       repeated: Int64(fresh - from), missed: Int64(fresh - taken), state: state)
+    return (block, end < written)
   }
 }
 
@@ -124,7 +146,9 @@ final class MicrophoneModule: ExactModule {
       let mode = session.mode
       let options = session.categoryOptions
       let wanted: AVAudioSession.Mode = echo ? .voiceChat : .measurement
-      try session.setCategory(.playAndRecord, mode: wanted, options: [.defaultToSpeaker])
+      try session.setCategory(
+        .playAndRecord, mode: wanted,
+        options: echo ? [.defaultToSpeaker, .allowBluetoothHFP] : [.defaultToSpeaker])
       restore = {
         guard session.category == .playAndRecord && session.mode == wanted else { return }
         try? session.setCategory(category, mode: mode, options: options)
@@ -162,6 +186,12 @@ final class MicrophoneModule: ExactModule {
     let token = NotificationCenter.default.addObserver(forName: name, object: object, queue: nil) {
       [weak self, weak engine] notification in
       #if os(iOS)
+        if name == AVAudioSession.interruptionNotification,
+          notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+            != AVAudioSession.InterruptionType.began.rawValue
+        {
+          return
+        }
         // Setting our own category also posts a route change.
         if name == AVAudioSession.routeChangeNotification,
           notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
@@ -201,8 +231,9 @@ final class MicrophoneModule: ExactModule {
         samples: [], sampleRate: 0, clockMs: nil, repeated: 0, missed: 0, state: "closed")
     }
     if engine != nil && (engine?.isRunning == false || !foreground) { pause() }
-    let result = samples.read(Int(args.overlapMs), state: engine == nil ? "paused" : "listening")
-    if engine == nil && ContinuousClock.now >= retry {
+    let (result, more) = samples.read(
+      Int(args.overlapMs), state: engine == nil ? "paused" : "listening")
+    if !more && engine == nil && ContinuousClock.now >= retry {
       guard foreground else { return result }
       retry = ContinuousClock.now + .seconds(1)
       do { try listen() } catch { pause() }
