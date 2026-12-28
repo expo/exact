@@ -566,8 +566,14 @@ fn build_at(
         let mut delivery_header = String::new();
         delivery_json =
             delivery::prepare(app_dir, &mut delivery_header, &mut sources, &own.packages)?;
-        delivery_json =
-            delivery::record_ios_needs(&bundle, delivery_json, &plan, app_dir, &manifest)?;
+        delivery_json = delivery::record_ios_needs(
+            &bundle,
+            delivery_json,
+            &plan,
+            app_dir,
+            &manifest,
+            own.config.app_secrets || origin.as_ref().is_some_and(|app| app.account_secrets),
+        )?;
         own.config.uikit.delivery_check = delivery_json.is_some();
         if let Some((_, message)) =
             delivery::check_ios(&plan, || Ok(own.config.uikit.delivery_check))
@@ -1168,6 +1174,10 @@ fn build_at(
         let haptic_commands = own.select_haptic_commands(&plan, &hooks);
         let prefix = haptics::action_prefix(origin.as_ref(), selected_inputs, worker_engine);
         if own.config.uikit.delivery_check {
+            if ibex_carrier && !own.config.app_secrets {
+                header += "bool exact_ibex_update_without_store(const uint8_t *, size_t);\n";
+                registry += include_str!("../../delivery/swift/ScriptCheck.swift");
+            }
             if worker_engine || canvas {
                 header += "size_t exact_apple_check_update(const uint8_t *, size_t, const uint8_t *, size_t, uint8_t *, size_t);\n";
                 let kinds = if canvas {

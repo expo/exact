@@ -770,6 +770,8 @@ impl CoreArchivePlan {
             Reach::Development
         } else if self.any_expression {
             Reach::Expressions
+        } else if self.uikit.delivery_check {
+            Reach::Updates
         } else {
             Reach::Plan
         };

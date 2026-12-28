@@ -197,7 +197,7 @@ mod state;
 pub use exact_core::layout_seam::{measured_button_size, read_border};
 pub use exact_core::style_ir::named::NAMED_STYLES;
 pub use exact_core_regions::mounted::EventError;
-pub use kinds::kinds;
+pub use kinds::{kinds, plan_uses_inline_controls};
 pub use mounts::{ancestor_nodes, leaf_test, ComponentCache, Mounts};
 pub use runs::{any_run, inline_pills, pads_runs, run_binds, run_images, symbol_runs};
 pub use sites::{

@@ -97,14 +97,12 @@ impl Build {
         });
         expressions["missing_uses"] = json!(bodies);
         out.result["ios_expressions"] = expressions;
-        if any {
-            let mut native = coverage.clone();
-            native["status"] = json!(if kinds == 0 { "checked" } else { "refused" });
-            native["scope"] =
-                json!("hello.plan kinds of element, attribute, event, command and declaration");
-            native["missing_kinds"] = json!(kinds);
-            out.result["ios_kinds"] = native;
-        }
+        let mut native = coverage.clone();
+        native["status"] = json!(if kinds == 0 { "checked" } else { "refused" });
+        native["scope"] =
+            json!("hello.plan kinds of element, attribute, event, command and declaration");
+        native["missing_kinds"] = json!(kinds);
+        out.result["ios_kinds"] = native;
         coverage["status"] = json!(style_status);
         coverage["scope"] =
             json!("hello.plan generated UIKit style cases and selected reader keys");

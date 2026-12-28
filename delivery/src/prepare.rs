@@ -35,9 +35,10 @@ pub trait PlanCheck {
     fn verify(&self, bootstrap_sha256: &str, plan: &[u8]) -> std::result::Result<(), String>;
 }
 
-/// Checks that an iOS manifest brings and lists what its plan needs, given the plan files of the
-/// recovery release and its own. An installed app cannot tell that a publisher left either out.
-pub type PlanNeeds = fn(&BundleManifest, &[u8], &[u8]) -> std::result::Result<(), String>;
+/// Check the manifest against the recovery plan, the candidate plan and the candidate's
+/// optional app.ibc. Read each asset by its signed digest before passing it to the checker.
+pub type PlanNeeds =
+    fn(&BundleManifest, &[u8], &[u8], Option<&[u8]>) -> std::result::Result<(), String>;
 
 fn check_plan_needs(
     app: &DeliveryBootstrap,
@@ -55,8 +56,22 @@ fn check_plan_needs(
         name.map(|name| asset(dir, manifest, name)).transpose()
     };
     let (prior, plan) = (plan(prior)?, plan(next)?);
-    let Some(plan) = plan else { return Ok(()) };
-    needs(next.1, &prior.unwrap_or_default(), &plan).map_err(invalid)
+    let ibc = next
+        .1
+        .assets
+        .contains_key("app.ibc")
+        .then(|| asset(next.0, next.1, "app.ibc"))
+        .transpose()?;
+    if plan.is_none() && ibc.is_none() {
+        return Ok(());
+    }
+    needs(
+        next.1,
+        &prior.unwrap_or_default(),
+        &plan.unwrap_or_default(),
+        ibc.as_deref(),
+    )
+    .map_err(invalid)
 }
 
 fn invalid(message: impl Into<String>) -> Error {
@@ -244,7 +259,7 @@ pub fn compare(
     stage: Option<(&str, PathBuf)>,
 ) -> Result<Comparison> {
     let linux = "Use a publisher with Linux support.";
-    let needs: PlanNeeds = |_, _, _| Ok(());
+    let needs: PlanNeeds = |_, _, _, _| Ok(());
     compare_with(
         bootstrap,
         recovery,

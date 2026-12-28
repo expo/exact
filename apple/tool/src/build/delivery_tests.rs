@@ -1104,7 +1104,7 @@ fn an_ios_update_keeps_the_canvas_worlds_of_the_installed_app() {
         }
         let data = bootstrap(&signed_root()).to_string().into_bytes();
         let path = bundle.path();
-        let bytes = record_ios_needs(path, Some(data), plan, path, &manifest);
+        let bytes = record_ios_needs(path, Some(data), plan, path, &manifest, false);
         let recorded: exact_delivery::DeliveryBootstrap =
             serde_json::from_slice(&bytes.unwrap().unwrap()).unwrap();
         let mut names = recorded.linked_capabilities;
@@ -1218,8 +1218,15 @@ component Status
         fs::write(app.path().join(table), r#"["app:/data"]"#).unwrap();
     }
     let bootstrap = bootstrap(&signed_root()).to_string().into_bytes();
-    let bytes =
-        record_ios_needs(app.path(), Some(bootstrap), &plan, app.path(), &manifest).unwrap();
+    let bytes = record_ios_needs(
+        app.path(),
+        Some(bootstrap),
+        &plan,
+        app.path(),
+        &manifest,
+        false,
+    )
+    .unwrap();
     let list: exact_delivery::DeliveryBootstrap = serde_json::from_slice(&bytes.unwrap()).unwrap();
     let names = list.linked_capabilities.iter().filter_map(|name| {
         let (name, _digest) = name.split_once('#')?;
@@ -1348,6 +1355,7 @@ fn an_ios_picture_update_needs_no_installed_drag_grants() {
                 &next,
                 bundle.path(),
                 &contract::Manifest::default(),
+                false,
             )
             .unwrap();
         }
@@ -1423,6 +1431,7 @@ fn check_read_update(mac: bool, share: bool) {
                 &plan,
                 root,
                 &contract::Manifest::default(),
+                false,
             )
             .unwrap()
             .unwrap()
@@ -1469,4 +1478,23 @@ fn a_signed_update_needs_row_toggle_reporting() {
     let reason = check_ios_update(Some(&before), &after, &legacy).unwrap_err();
     assert!(reason.contains("handlers.swipe-toggle"), "{reason}");
     check_ios_update(Some(&after), &after, &legacy).unwrap();
+}
+
+#[test]
+fn only_a_binary_with_a_store_can_stage_a_secret_call() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    let plan = contract::compile("component App:\n  view:\n    text \"Title\"\n").unwrap();
+    let manifest = contract::Manifest::default();
+    let linked = |store| {
+        let boot = Some(bootstrap(&signed_root()).to_string().into_bytes());
+        let bytes = record_ios_needs(path, boot, &plan, path, &manifest, store).unwrap();
+        let app: exact_delivery::DeliveryBootstrap =
+            serde_json::from_slice(&bytes.unwrap()).unwrap();
+        app.linked_capabilities
+    };
+    let needed = linked(true);
+    let reason = stage(&linked(false), &plan, needed.clone());
+    assert!(reason.contains("exact:secrets"), "{reason}");
+    assert_eq!(stage(&needed, &plan, needed.clone()), "staged");
 }

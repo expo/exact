@@ -249,11 +249,88 @@ fn a_swipe_toggle_needs_row_reporting_even_with_another_toggle() {
     let source = include_str!("../../tests/delivery/search.contract");
     let before = contract::compile(source).unwrap();
     let next = contract::compile(&source.replace("delete=go", "delete=go toggle=changed")).unwrap();
-    let old = saved_record(&before, true);
+    for any in [true, false] {
+        let old = saved_record(&before, any);
+        assert_eq!(missing(&old, &next), 0);
+        assert_eq!(old.missing_kinds(&next).unwrap(), ["handlers.swipe-toggle"]);
+        assert!(saved_record(&next, any)
+            .missing_kinds(&next)
+            .unwrap()
+            .is_empty());
+    }
+}
+
+fn check_control(before: &Plan, next: &Plan, kind: &str) {
+    let mut manifest = signed::Fixture::new().manifest(&[]);
+    let error = check_ios_update(Some(before), next, &manifest).unwrap_err();
+    assert!(error.contains(kind), "{error}");
+    check_ios_update(Some(next), next, &manifest).unwrap();
+    manifest.linked_capabilities = ios_needs(next);
+    assert!(manifest
+        .linked_capabilities
+        .iter()
+        .any(|name| name.ends_with(kind)));
+    check_ios_update(Some(before), next, &manifest).unwrap();
+}
+
+#[test]
+fn an_inline_press_needs_inline_controls_even_with_other_buttons() {
+    let source = r#"component App:
+  state count = 1
+  action more:
+    count = 2
+  view:
+    column:
+      button "More" role="button" press=more
+      text:
+        text "See "
+        text "more"
+"#;
+    let before = contract::compile(source).unwrap();
+    let next = contract::compile(
+        &source.replace("text \"more\"", "text \"more\" role=\"button\" press=more"),
+    )
+    .unwrap();
+    check_control(&before, &next, "layout.run-control");
+    for any in [true, false] {
+        let old = saved_record(&before, any);
+        assert_eq!(old.missing_kinds(&next).unwrap(), ["layout.run-control"]);
+        assert!(saved_record(&next, any)
+            .missing_kinds(&next)
+            .unwrap()
+            .is_empty());
+    }
+}
+
+#[test]
+fn a_fixed_evaluator_can_reuse_every_body_for_a_first_input() {
+    let source = r#"component App:
+  state count = 1
+  action more:
+    count = 2
+  view:
+    column:
+      button "Name" aria-label="Name" press=more
+"#;
+    let before = contract::compile(source).unwrap();
+    let next = contract::compile(&format!("{source}      input aria-label=\"Name\"\n")).unwrap();
+    check_control(&before, &next, "node.TextInput");
+    let mut old = saved_record(&before, false);
     assert_eq!(missing(&old, &next), 0);
-    assert_eq!(old.missing_kinds(&next).unwrap(), ["handlers.swipe-toggle"]);
-    assert!(saved_record(&next, true)
+    assert_eq!(old.missing_kinds(&next).unwrap(), ["node.TextInput"]);
+    assert!(saved_record(&next, false)
         .missing_kinds(&next)
         .unwrap()
         .is_empty());
+    old.links.kinds = None;
+    let legacy: BuildRecord = serde_json::from_slice(&serde_json::to_vec(&old).unwrap()).unwrap();
+    assert!(legacy.missing_kinds(&next).unwrap_err().contains("Rebuild"));
+    let mut archive = core_archive::CoreArchivePlan::default();
+    archive.uikit.delivery_check = true;
+    let links = archive
+        .emit_links(&before, false, None, &mut Default::default())
+        .unwrap();
+    assert!(links.contains(exact_plan::code_links::KINDS));
+    assert!(!links.contains("node.TextInput"));
+    assert!(!links.contains("lower: exact_core_eval::lower"));
 }

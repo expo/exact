@@ -950,17 +950,12 @@ pub fn plan_uses_paragraphs(p: &Plan) -> bool {
         .any(|id| p.node(id).node_type == NodeType::Text as u8)
 }
 
-/// A press handler or href on a run needs the geometry of its enclosing paragraph.
-pub fn plan_uses_inline_controls(plan: &Plan) -> bool {
-    exact_core_plan::any_run(plan, |n| exact_core_plan::has_press_action(plan, n))
-}
-
 /// Whether `p` declares any inline `<svg>` vector node (`vectors.bin`).
 pub fn plan_uses_vectors(p: &Plan) -> bool {
     p.nodes.iter().any(|n| n.node_type == NodeType::Svg as u8)
 }
 
-pub use exact_core_plan::{plan_uses_hrefs, plan_uses_link_role};
+pub use exact_core_plan::{plan_uses_hrefs, plan_uses_inline_controls, plan_uses_link_role};
 
 /// The only member of a constant gesture dataset. Conditional values and
 /// additional properties require a host that can rebind the whole program.

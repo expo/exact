@@ -1,12 +1,15 @@
-//! The kinds of element, attribute, event, command and declaration in a plan. A release that
-//! takes any expression links native code for the kinds of its own plan alone, and admission
-//! passes an element that the app has no view for. So the build's record and the installed
-//! app compare an update's kinds with the release's (LLP 1172.014 E2).
+//! The build record and the installed app compare an update's kinds with the release's
+//! (LLP 1172.014 E2). Even a plan that reuses every expression can need a new native view.
 use crate::{sites, sites::BindingKey, vocab::PropId, Counts};
 use alloc::{format, string::String, vec::Vec};
 use exact_core::layout_seam::LayoutKind;
 use exact_core::SmallSort;
 use exact_plan::Plan;
+
+/// A press handler or href on a run needs the geometry of its enclosing paragraph.
+pub fn plan_uses_inline_controls(plan: &Plan) -> bool {
+    crate::any_run(plan, |n| crate::has_press_action(plan, n))
+}
 
 /// The keys of the census that an expression can add, and those that another check covers: a
 /// record holds each style value. An entry with a final dot names a whole group. A first
@@ -55,7 +58,9 @@ pub fn kinds(plan: &Plan, used: &Counts) -> Vec<String> {
     if crate::any_run(plan, |_| true) {
         kinds.push("layout.run".into());
     }
-    // The selection of native sources asks these two questions as well.
+    if plan_uses_inline_controls(plan) {
+        kinds.push("layout.run-control".into());
+    }
     if crate::pads_runs(plan) {
         kinds.push("layout.run-padding".into());
     }

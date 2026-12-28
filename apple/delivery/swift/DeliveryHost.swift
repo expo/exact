@@ -1,8 +1,12 @@
 import Dispatch
 import Foundation
 
-// Products with a synchronous session constructor supply the concrete hook in Links.swift.
+// Each product supplies the checks for its linked code in Links.swift.
 @inline(__always) private func deliverySessionRefusal<T>(_ plan: T) -> String? { nil }
+@inline(__always) private func deliveryScriptRefusal<T>(_: T, _ read: () throws -> Data?) -> String?
+{
+  nil
+}
 @inline(__always) private func deliveryPlanFiles<T>(_: T) -> [String] { [] }
 
 /// Coordinates cancellation from `DeliveryHost.close()` into any active `BoundedDeliveryFetcher`.
@@ -505,9 +509,12 @@ public final class DeliveryHost: @unchecked Sendable {
   }
 
   /// A binary can find a release that an earlier one selected, and that brought no such file.
-  private func planFilesRefusal(_ h: UnsafeMutableRawPointer) -> String? {
+  private func planFilesRefusal(_ h: UnsafeMutableRawPointer, _ files: [String: Data]) -> String? {
     do { try pinPlanFiles(h) } catch { return error.localizedDescription }
-    return nil
+    return deliveryScriptRefusal(self) {
+      if let script = files["app.ibc"] { return script }
+      return try Self.readAssets(h, ["app.ibc"])["app.ibc"]
+    }
   }
 
   private static func launchAssets(
@@ -524,7 +531,7 @@ public final class DeliveryHost: @unchecked Sendable {
           return files
         }
         while exact_delivery_is_staged(h), let data = files[plan],
-          let refusal = host.planFilesRefusal(h) ?? deliverySessionRefusal(data)
+          let refusal = host.planFilesRefusal(h, files) ?? deliverySessionRefusal(data)
         {
           NSLog("ExactDelivery: session refused the update: %@", refusal)
           guard exact_delivery_reject_launch(h) else { throw Self.lastErr(h) }

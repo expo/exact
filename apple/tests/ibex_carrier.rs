@@ -1290,3 +1290,18 @@ export async function bgExpire() {
         exact_ibex_carrier_free(handle);
     }
 }
+
+#[test]
+fn a_script_cannot_add_a_keychain_store_at_launch() {
+    use exact_apple_session::ibex_carrier::exact_ibex_update_without_store;
+    let accepts =
+        |bytes: &[u8]| unsafe { exact_ibex_update_without_store(bytes.as_ptr(), bytes.len()) };
+    let module = compile_module("app.ts", MODULE).unwrap();
+    assert!(accepts(&module.bytes));
+    assert!(!accepts(
+        &module
+            .with_secret_grants(&["secret.keep example".into()])
+            .bytes
+    ));
+    assert!(!accepts(b"invalid"));
+}

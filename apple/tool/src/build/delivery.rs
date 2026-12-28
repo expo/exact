@@ -9,6 +9,9 @@ pub const EXPRESSION_RECORD: &str = "linked-expressions.json";
 pub struct LinkedValues {
     pub bodies: Vec<Vec<u8>>,
     pub styles: Vec<String>,
+    /// A fixed evaluator records these beside its bodies. Older records omit the list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kinds: Option<Vec<String>>,
     /// What a build that takes any expression records in place of bodies.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub any_expression: Option<AnyExpression>,
@@ -46,6 +49,11 @@ impl LinkedValues {
         })?;
         Ok(Self {
             bodies,
+            kinds: if any_expression.is_none() {
+                Some(exact_core_link::kinds(plan)?)
+            } else {
+                None
+            },
             styles: styles.into_iter().collect(),
             any_expression,
         })
@@ -55,6 +63,10 @@ impl LinkedValues {
         let open = self.any_expression.as_ref();
         self.bodies.is_sorted()
             && self.styles.is_sorted()
+            && self
+                .kinds
+                .as_ref()
+                .is_none_or(|kinds| open.is_none() && kinds.is_sorted())
             && open.is_none_or(|open| open.instructions.is_sorted() && open.kinds.is_sorted())
     }
 
@@ -155,17 +167,22 @@ impl BuildRecord {
         })
     }
 
-    /// The kinds in `plan` that the build has no code for. Only a build that takes any
-    /// expression names its own. In another, new content also brings a missing expression.
+    /// The kinds in `plan` that the build has no code for.
     pub fn missing_kinds(
         &self,
         plan: &exact_plan::Plan,
     ) -> std::result::Result<Vec<String>, String> {
-        let Some(open) = &self.links.any_expression else {
-            return Ok(Vec::new());
-        };
+        let own = self
+            .links
+            .any_expression
+            .as_ref()
+            .map(|open| &open.kinds)
+            .or(self.links.kinds.as_ref())
+            .ok_or(
+                "iOS plan kinds not checked. Rebuild the app to record the controls it links.",
+            )?;
         let mut kinds = exact_core_link::kinds(plan)?;
-        kinds.retain(|kind| open.kinds.binary_search(kind).is_err());
+        kinds.retain(|kind| own.binary_search(kind).is_err());
         Ok(kinds)
     }
 
@@ -293,12 +310,26 @@ pub fn ios_needs(plan: &exact_plan::Plan) -> std::collections::BTreeSet<String> 
         .filter_map(|row| exact_core_plan::host_facts::literal_target(plan, row))
         .map(|kind| format!("{PLACED_KIND}{kind}"));
     let routes = route_settings(plan);
+    let field = plan
+        .nodes
+        .iter()
+        .any(|n| n.node_type == exact_schema::NodeType::TextInput as u8);
+    let controls = [
+        field.then_some("node.TextInput"),
+        exact_core_plan::plan_uses_inline_controls(plan).then_some("layout.run-control"),
+    ];
     let swipes = exact_core_plan::swipes::has_swipe_toggles(plan).then(|| SWIPE_TOGGLES.to_owned());
     vectors
         .chain(fonts)
         .chain(placed)
         .chain(routes)
         .chain(swipes)
+        .chain(
+            controls
+                .into_iter()
+                .flatten()
+                .map(|kind| format!("{CONTROL}{kind}")),
+        )
         .collect()
 }
 
@@ -368,6 +399,8 @@ fn file_grants(
     Ok(())
 }
 
+const CONTROL: &str = "host.ios.v1.control:";
+const SECRET_STORE: &str = "host.ios.v1.exact:secrets";
 const SWIPE_TOGGLES: &str = "host.ios.v1.swipe_toggles";
 const PLACED_KIND: &str = "host.ios.v1.placed:";
 
@@ -377,10 +410,14 @@ pub(super) fn record_ios_needs(
     plan: &exact_plan::Plan,
     app_dir: &Path,
     manifest: &contract::Manifest,
+    secrets: bool,
 ) -> Result<Option<Vec<u8>>> {
     let_or_return!(Some(bytes) = bootstrap => Ok(None));
     let mut cfg: exact_delivery::DeliveryBootstrap = serde_json::from_slice(&bytes)?;
     cfg.linked_capabilities.extend(ios_needs(plan));
+    if secrets {
+        cfg.linked_capabilities.insert(SECRET_STORE.into());
+    }
     file_grants(&mut cfg.linked_capabilities, "host.ios.v1", bundle, plan)?;
     let worlds = publication::worlds(&manifest.json)?;
     let shown = worlds.keys().next();
@@ -392,6 +429,20 @@ pub(super) fn record_ios_needs(
     exact_delivery::DeliveryBootstrap::parse_and_validate(&bytes)
         .map_err(|e| format!("generated delivery.json: {e}"))?;
     Ok(Some(bytes))
+}
+
+/// The signed manifest must name the store so that the installed app can check its links
+/// before loading the code. A publisher can omit this name even from a valid manifest.
+pub fn check_ios_bytecode(
+    manifest: &exact_delivery::BundleManifest,
+    bytes: &[u8],
+) -> std::result::Result<(), String> {
+    let grants = exact_js_ibex::secret_grants(bytes)
+        .map_err(|e| format!("Cannot verify app.ibc ({e:?}). Recompile the app's TypeScript."))?;
+    if !grants.is_empty() && !manifest.linked_capabilities.contains(SECRET_STORE) {
+        return Err(format!("app.ibc needs exact:secrets. Ship a binary with the Keychain store and copy {SECRET_STORE} from its delivery.json into the update."));
+    }
+    Ok(())
 }
 
 /// Refuses an iOS update that brings another plan's drawings, or that leaves out what its plan
@@ -458,6 +509,9 @@ pub fn check_ios_update(
     };
     let mut missing = needs.difference(listed);
     match missing.find(|name| !kept(name)) {
+        Some(name) if name.starts_with(CONTROL) => Err(format!(
+            "plan.kind-unlinked: {} needs a native control absent from the recovery release. Ship a new binary. {COPY}", &name[CONTROL.len()..]
+        )),
         Some(name) if name == SWIPE_TOGGLES => Err(format!(
             "The update needs handlers.swipe-toggle to report row gestures. Ship a binary with swipe reporting. {COPY}"
         )),
