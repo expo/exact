@@ -65,7 +65,7 @@ fn settings_offer_the_catalogs_even_when_both_read_left_to_right() {
 
 #[test]
 fn an_apk_supports_right_to_left_layouts_exactly_with_the_language() {
-    let verify = |languages: &[&str], flag: &str, tags: &[&str]| {
+    let check = |languages: &[&str], flag: &str, tags: &[&str], edit: fn(&mut MockTools)| {
         let opts = HybridVerifyOptions {
             unstripped_android: Some("android.so".into()),
             ..Default::default()
@@ -95,6 +95,7 @@ fn an_apk_supports_right_to_left_layouts_exactly_with_the_language() {
             }
             tools.languages = Some(xml);
         }
+        edit(&mut tools);
         let apk = build_zip(
             &[
                 (crate::activity::LOCALES, b"config", 0),
@@ -112,10 +113,23 @@ fn an_apk_supports_right_to_left_layouts_exactly_with_the_language() {
         );
         verify_hybrid_with(&apk, &opts, &exp, &tools).map(|_| ())
     };
+    let verify =
+        |languages: &[&str], flag: &str, tags: &[&str]| check(languages, flag, tags, |_| {});
     let ar = &["en", "ar"];
     let fr = &["en", "fr"];
     verify(ar, FLAG, ar).unwrap();
     verify(fr, "", fr).unwrap();
+    let wrong_file = check(ar, FLAG, ar, |tools| {
+        tools.tree = tools.tree.replace("@0x7f010000", "@0x7f010001");
+    });
+    let wrong_element = check(ar, FLAG, ar, |tools| {
+        let xml = tools.languages.as_mut().unwrap();
+        *xml = xml.replacen("E: locale ", "E: other ", 1);
+    });
+    assert!(
+        wrong_file.is_err() && wrong_element.is_err(),
+        "wrong file {wrong_file:?}, wrong element {wrong_element:?}"
+    );
     for tags in [&[][..], &["en"][..], fr] {
         assert!(verify(ar, FLAG, tags).unwrap_err().contains("localeConfig"));
     }

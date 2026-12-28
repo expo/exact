@@ -1100,18 +1100,11 @@ fn relink_writes_the_arabic_layout_flag() {
     )
     .unwrap();
     rtl_tree(&tree).unwrap();
-    assert!(tree.contains("android:localeConfig("), "{tree}");
-    let languages = run(
-        sdk.command(&sdk.aapt2)
-            .args(["dump", "xmltree", "--file", "res/xml/exact_locales.xml"])
-            .arg(app.join("unsigned.apk")),
-        "read linked languages",
-    )
-    .unwrap();
-    for name in ["en", "ar"] {
-        assert!(
-            languages.contains(&format!(r#"name(0x01010003)="{name}""#)),
-            "{languages}"
-        );
-    }
+    let tools = ApkTools {
+        sdk: &sdk,
+        workspace: None,
+        apk: &app.join("unsigned.apk"),
+        scratch: tempfile::tempdir().unwrap(),
+    };
+    manifest::check_languages(&plan, &tree, true, &tools).unwrap();
 }

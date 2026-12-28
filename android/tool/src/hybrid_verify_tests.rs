@@ -82,6 +82,13 @@ impl HybridTools for MockTools {
         Ok((self.badge.clone(), self.tree.clone()))
     }
 
+    fn resource_table(&self) -> Result<String> {
+        Ok("    resource 0x7f010000 xml/exact_locales
+      () (file) res/xml/exact_locales.xml type=XML
+"
+        .into())
+    }
+
     fn compiled_xml(&self, file: &str) -> Result<String> {
         if file == crate::activity::LOCALES {
             if let Some(xml) = &self.languages {
