@@ -502,6 +502,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // HTML's `cancel` when its picker is dismissed.
         "accept" => Prop(Accept),
         "multiple" => Prop(Multiple),
+        "webkitdirectory" => Prop(Webkitdirectory),
         // @ref LLP 1069.001 D1 — a range's and a date's bounds, HTML's.
         "min" => Prop(Min),
         "max" => Prop(Max),
@@ -716,6 +717,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "aria-actions" => Prop(AccessibilityActions),
         "aria-details" => Prop(AccessibilityDetails),
         "speak-as" => Prop(AccessibilitySpeakAs),
+        "-exact-accepts-first-click" => Prop(AcceptsFirstClick),
         "app-region" => Prop(AppRegion),
         "-exact-menu" => Prop(MenuPlacement),
         "-exact-menu-remove" => Prop(MenuRemove),

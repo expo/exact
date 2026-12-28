@@ -1,6 +1,7 @@
 //! Link app-owned Android providers from the resolved plan (LLP 1172.008.003 D2–D3).
 //! Kotlin checks the generated references against isolated provider sources.
 mod account;
+pub(crate) mod activities;
 pub(crate) mod car;
 use crate::Result;
 use exact_module_schema::codegen::{declared_ids, id_type, kotlin_id};
@@ -454,6 +455,10 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
             granted(plan, id, &root)?;
             continue;
         }
+        if local::provider_interface(id) == local::sensors::PACKAGE_ID {
+            local::sensors::linked(plan, id)?;
+            continue;
+        }
         if id == local::MAPS_PROVIDER {
             let config = crate::hybrid_verify::app_config(app)?;
             maps::style(&config, &root)?;
@@ -540,7 +545,9 @@ pub(crate) fn stage_or_check(
     let picture = exact_core_plan::native_tables::drives_picture(plan);
     let rtl = out.is_some() && crate::hybrid_verify::rtl_locale(plan);
     let car = car::declared(app, &config)?;
+    let activities = activities::used(plan, &config);
     let needs_activity = offline
+        || activities
         || orientation.is_some()
         || open_url.is_some()
         || captures.is_some()
@@ -762,6 +769,15 @@ pub(crate) fn stage_or_check(
                 libraries.declare(clipboard::android_pictures());
             }
             (schema, clipboard::KOTLIN_PACKAGE.into(), Vec::new())
+        } else if local::provider_interface(id) == local::sensors::PACKAGE_ID {
+            let schema = local::sensors::linked(plan, id)?;
+            write(
+                dir,
+                "Hinge.kt",
+                include_str!("../../../modules/packages/sensors/android/Hinge.kt"),
+            )?;
+            sources += 1;
+            (schema, "exact.modules.exact_sensors".into(), Vec::new())
         } else if local::provider_interface(id) == contacts::PACKAGE_ID {
             let (schema, _) = granted(plan, id, &root)?;
             write(dir, "Contacts.kt", contacts::ANDROID_SOURCE)?;
@@ -933,6 +949,10 @@ pub(crate) fn stage_or_check(
     if let Some(car) = &car {
         car::stage(car, dir, &mut libraries)?;
         permissions.extend(car::permission(&car.category));
+    }
+    if activities {
+        activities::stage(&root, dir)?;
+        permissions.extend(activities::PERMISSIONS.map(String::from));
     }
     let playback =
         exact_core_link::android_background_playback(plan, config["audio_session"].as_str())?;

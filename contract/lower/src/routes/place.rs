@@ -24,6 +24,7 @@ pub(crate) enum NavPlace {
     InRoute {
         scroll: Option<std::rc::Rc<str>>,
         bar_child: bool,
+        in_toolbar: bool,
         cover_sides: bool,
     },
 }
@@ -385,6 +386,7 @@ impl NavPlace {
                 _ => {
                     return Ok(NavPlace::InRoute {
                         scroll: check_scroll(tag, attrs, children)?,
+                        in_toolbar: false,
                         bar_child: attrs.iter().rev().find(|a| a.name == "navigationBar")
                             .is_none_or(|a| shorthands::literals(&a.value)
                                 .is_some_and(|modes| modes.iter().all(|(mode, _)| *mode != "none"))),
@@ -422,9 +424,17 @@ impl NavPlace {
             NavPlace::InRoute {
                 scroll,
                 cover_sides,
-                ..
+                bar_child,
+                in_toolbar,
             } => NavPlace::InRoute {
                 bar_child: false,
+                in_toolbar: *in_toolbar
+                    || (*bar_child
+                        && tag == "header"
+                        && !attrs
+                            .iter()
+                            .rfind(|a| a.name == "appearance")
+                            .is_some_and(|a| matches!(&a.value, Expr::Str(s, _) if s == "none"))),
                 scroll: scroll.clone(),
                 cover_sides: *cover_sides || attrs.iter().any(covers_sides),
             },

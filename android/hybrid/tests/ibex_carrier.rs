@@ -565,6 +565,68 @@ component App:
         }
     }
 
+    /// Android shows the children of a canvas whose drawer the app's crate exports.
+    #[cfg(exact_rust_sources)]
+    #[test]
+    fn a_canvas_shows_the_answers_of_the_crate_that_draws_it() {
+        use exact_engine_api::Reply;
+        use exact_plan::Value;
+        let plan = contract::compile(
+            r#"component App:
+  state page = 1
+  action next:
+    page = page + 1
+  resource article = articles(page) as shape string
+  view:
+    column:
+      canvas surface=mark(article) width=80 height=20:
+        text article
+      button "Next" press=next
+"#,
+        )
+        .unwrap()
+        .encode();
+        let (notify, wakes) = std::sync::mpsc::channel();
+        let inputs = exact_android::BootInputs::default().with_linked_sources(
+            (&["articles"], |wake| {
+                Box::new(exact_android::query_worker(wake, || {
+                    |source, args| {
+                        assert_eq!(source, "articles");
+                        let args = Value::from_bytes(args).unwrap();
+                        Reply::Called(Ok(Value::from(format!("read {args:?}")).to_bytes()))
+                    }
+                }))
+            }),
+            std::sync::Arc::new(move || notify.send(()).unwrap()),
+        );
+        let mut session = Session::boot_with_inputs(
+            &plan,
+            1,
+            viewport(),
+            SafeAreaInsets::default(),
+            FixedMeasure,
+            inputs,
+        )
+        .unwrap();
+        session.take_and_acknowledge_delta();
+        for page in [1., 2.] {
+            if page == 2. {
+                let (button, generation) = button_id_and_gen(session.snapshot());
+                let revision = session.snapshot().header.revision;
+                assert!(session.press(revision, button, generation, 3));
+            }
+            let answer = format!("read {:?}", Value::list(vec![Value::Number(page)]));
+            // Before the worker answers, the canvas does not show this page.
+            assert!(!scene_texts(session.snapshot()).contains(&answer));
+            wakes
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .unwrap();
+            assert!(session.owner_wake(4));
+            session.take_and_acknowledge_delta();
+            assert!(scene_texts(session.snapshot()).contains(&answer));
+        }
+    }
+
     #[cfg(all(
         exact_native,
         exact_local_calls,

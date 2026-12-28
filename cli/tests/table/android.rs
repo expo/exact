@@ -572,19 +572,43 @@ fn android_and_preview_admit_open_url_without_a_reply() {
 }
 
 #[test]
-fn android_points_each_scroll_refusal_at_its_own_call() {
+fn windows_names_what_works_instead_of_reading_and_moving_a_scroller() {
+    let read =
+        r#"top = (match scrollMetrics("feed") { case some(m) => m.scrollTop, case none => 0 })"#;
+    for (call, name, instead) in [
+        (
+            "scrollBy(\"feed\", 0, 200)",
+            "`scrollBy`",
+            "`scrollIntoView(id)`",
+        ),
+        ("scrollBy(0, 200)", "`scrollBy`", "`scrollIntoView(id)`"),
+        (read, "scrollMetrics", "`reachend`"),
+    ] {
+        let source = format!(
+            "component App:\n  state top = 0\n  action go:\n    {call}\n  view:\n    scroll id=\"feed\" height=200:\n      button \"Go\" press=go\n      text `${{top}}`\n"
+        );
+        let out = run_app("exact check windows", &source);
+        let said = format!("{:?}", out.findings);
+        assert!(said.contains(name) && said.contains(instead), "{said}");
+    }
+}
+
+#[test]
+fn ios_points_a_scroll_refusal_at_its_own_call() {
     let (page, element) = ("scrollBy(0, 200)", "scrollBy(\"feed\", 0, 200)");
-    for (first, second, lines) in [(page, element, [3, 4]), (element, page, [4, 3])] {
+    for (first, second, line) in [(page, element, 3), (element, page, 4)] {
         let source = format!(
             "component App:\n  action go:\n    {first}\n    {second}\n  view:\n    scroll id=\"feed\" height=200:\n      button \"Go\" press=go\n"
         );
-        let out = run_app("exact check android", &source);
-        assert_eq!(out.findings.len(), 2, "{:?}", out.findings);
-        for (key, line) in ["command.scrollBy.page", "command.scrollBy"]
-            .into_iter()
-            .zip(lines)
-        {
-            assert_eq!(finding_sites(&out, key), [("app.contract", line)], "{key}");
+        let out = run_app("exact check ios", &source);
+        assert_eq!(out.findings.len(), 1, "{:?}", out.findings);
+        let key = "command.scrollBy.page";
+        assert_eq!(finding_sites(&out, key), [("app.contract", line)]);
+        let said = &finding(&out, key).unwrap().message;
+        assert!(said.contains("`scrollBy(id, x, y)`"), "{said}");
+        for host in ["android", "linux"] {
+            let out = run_app(&format!("exact check {host}"), &source);
+            assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
         }
     }
 }
@@ -979,6 +1003,66 @@ fn android_text_shadow_needs_a_label_with_visible_overflow() {
                 .unwrap()
                 .message
                 .contains("visible overflow"));
+        }
+    }
+}
+
+#[test]
+fn a_line_colour_is_admitted_or_refused_by_host() {
+    for line in [
+        r##"text-decoration="#245c46 underline""##,
+        r##"text-decoration-line="underline" text-decoration-color=(on ? "#245c46" : "currentcolor")"##,
+    ] {
+        let source =
+            format!("component App:\n  state on = false\n  view:\n    text \"Sale\" {line}\n");
+        for host in ["web", "android", "linux"] {
+            let out = run_app(&format!("exact check {host}"), &source);
+            assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+        }
+        for host in ["ios", "macos", "windows"] {
+            let out = run_app(&format!("exact check {host}"), &source);
+            assert_ne!(out.exit_code, 0, "{host}");
+            let repair = "the line in the text's own colour";
+            assert!(
+                (out.findings.iter()).any(|f| format!("{f:?}").contains(repair)),
+                "{host}: {:?}",
+                out.findings
+            );
+        }
+    }
+}
+
+#[test]
+fn a_line_colour_token_cannot_change_while_a_native_app_runs() {
+    let check = |host: &str, token: &str| {
+        let source = format!(
+            "component App:\n  view:\n    text \"Sale\" color=\"plain\" text-decoration=\"underline {token}\"\n"
+        );
+        let design = "forma lines\n\ndials\n  hue: number = 295  in 0..360  step=1  runtime\n\naxes\n  dark-style = black | dim  under scheme=dark\n\ntheme\n  plain = light-dark(#245c46, #7fd1ae)\n  moded = light-dark(#245c46, #7fd1ae)\n    when dark-style=dim: light-dark(#245c46, #40a0ff)\n  dialled = light-dark(oklch(0.5 0.1 hue), #7fd1ae)\n";
+        run(
+            &format!("exact check {host}"),
+            &[
+                ("app.contract", source.as_bytes()),
+                ("app.forma", design.as_bytes()),
+                (
+                    "app.json",
+                    br#"{"app":{"id":"org.exact.test","name":"Test"}}"#,
+                ),
+            ],
+        )
+        .0
+    };
+    for host in ["android", "linux", "web"] {
+        let fixed = check(host, "plain");
+        assert_eq!(fixed.exit_code, 0, "{host}: {:?}", fixed.findings);
+        for token in ["moded", "dialled"] {
+            let out = check(host, token);
+            if host == "web" {
+                assert_eq!(out.exit_code, 0, "{token}: {:?}", out.findings);
+                continue;
+            }
+            let sites = finding_sites(&out, "value.style.text_decoration_color");
+            assert_eq!(sites, [("app.contract", 3)], "{host} {token}");
         }
     }
 }

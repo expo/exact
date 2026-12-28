@@ -71,6 +71,7 @@ LayoutPanStubKt.class
 LineRoomStubKt.class
 LinkRoleStubKt.class
 ListRevealsStubKt.class
+LiveUpdateStubKt.class
 MaterialBackdropStubKt.class
 MediaSeekStubKt.class
 MotionPreferenceStubKt.class
@@ -128,6 +129,7 @@ TextDecorationKt.class
 TextDecorationStubKt.class
 TextGroupsStubKt.class
 TextLanguageStubKt.class
+TextLineInkStubKt.class
 TextSelectionStubKt.class
 TextureHolderKt.class
 TileReorderStubKt.class
