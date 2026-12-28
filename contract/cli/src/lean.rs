@@ -1307,6 +1307,9 @@ impl Emitter<'_> {
                     s.span(),
                 ))
             }
+            Stmt::Command { name, .. } if name == contract_syntax::inline::forget::FORGET => {
+                return Err(refuse("`forget` is outside the model", s.span()))
+            }
             Stmt::Command { name, args, .. } => {
                 // The arguments in the order the runner receives them, `none`
                 // where a named one is left to its default.

@@ -505,9 +505,10 @@ Exact 3 runtimes do not yet execute all of them:
   wired into the core evaluator. `rangeFrame` answers on iOS, macOS and Linux, and `scrollMetrics` on iOS and macOS.
   `frame`, `measure` and `langOf` answer on every host. On the web, iOS, macOS, Android
   and Linux, `langOf` reads the nearest
-  [`lang`](../../../docs/site/pages/contract-grammar.md#the-language-of-a-text). `exact check`
-  refuses `lang` for Windows and tvOS. Leave it out for those hosts, where `langOf` then
-  gives the page's language.
+  [`lang`](../../../docs/site/pages/contract-grammar.md#the-language-of-a-text).
+  `exact check windows` and `contract build --target tvos` refuse `lang`. Omit it in
+  [platform-specific files](../../../docs/site/pages/contract.md#use-another-file-on-one-platform).
+  On Windows, `langOf` gives the page's language.
   `formatTime`, `formatDate`, `formatDateRange`, `formatDuration`, `formatNumber`, `formatDay`
   and `relativeTime` use the selected table on every host.
 - **Static web compiler (`web/`)** — For expressions that run in the browser,

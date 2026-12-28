@@ -52,9 +52,13 @@ impl Options {
     }
 }
 
-pub fn run_product(commands: bool) -> Result<(), String> {
-    let provider = api::Provider::origin(commands && cfg!(feature = "commands"));
-    run_presenter(
+/// `MOTION` is for a collection whose boxes move.
+pub fn run_product<const MOTION: bool>(commands: bool) -> Result<(), String> {
+    let provider = match MOTION {
+        true => api::MotionWindow::Origin.presenter(true),
+        false => api::Provider::origin(commands && cfg!(feature = "commands")),
+    };
+    run_presenter::<MOTION>(
         provider,
         commands,
         |bytes| decode(bytes, provider),
@@ -73,10 +77,10 @@ pub fn run_script_product<S: crate::worker::Requests + Default>() -> Result<(), 
         true => admitted(api::origin::decode_sending(bytes)?, provider),
         false => decode(bytes, provider),
     };
-    run_presenter(provider, true, read, script::connect::<S>)
+    run_presenter::<false>(provider, true, read, script::connect::<S>)
 }
 
-fn run_presenter(
+fn run_presenter<const MOTION: bool>(
     provider: api::Provider,
     commands: bool,
     read: impl Fn(&[u8]) -> Result<Opened, String> + Sync,
@@ -86,7 +90,7 @@ fn run_presenter(
         script::Connect,
     >,
 ) -> Result<(), String> {
-    let Some((bundle, dev, entry)) = package_for::<false>(provider)? else {
+    let Some((bundle, dev, entry)) = package_for::<MOTION>(provider)? else {
         return Ok(());
     };
     #[cfg_attr(not(any(feature = "script", feature = "providers")), allow(unused_mut))]
@@ -113,6 +117,9 @@ fn run_presenter(
     }
     options.entry = entry;
     options.hint_delays = app.hint_delays;
+    if MOTION {
+        options.motion = Some(motion::install);
+    }
     #[cfg(feature = "surfaces")]
     {
         options.surfaces = surface::App::new(&app);
@@ -120,7 +127,7 @@ fn run_presenter(
     #[cfg(any(feature = "script", feature = "providers"))]
     let calls = connect(&mut app);
     window(app.name.clone(), options, move |font, channels| {
-        run(
+        run::<MOTION>(
             data_dir(&app)?,
             app,
             plan,
@@ -140,6 +147,7 @@ pub(super) fn decode(bytes: &[u8], provider: api::Provider) -> Result<Opened, St
     let opened = match provider {
         #[cfg(feature = "script")]
         api::Provider::OriginScript => api::origin::decode_script(bytes)?,
+        api::Provider::MotionWindow(_) => api::origin::decode_moving(bytes)?,
         _ => api::origin::decode(bytes)?,
     };
     admitted(opened, provider)
@@ -243,7 +251,7 @@ pub(super) fn first_size(
     }
 }
 
-pub(super) fn run(
+pub(super) fn run<const MOTION: bool>(
     directory: std::path::PathBuf,
     app: api::App,
     envelope: exact_plan::collection::CollectionPlan,
@@ -284,7 +292,7 @@ pub(super) fn run(
         },
     };
     host.settle()?;
-    worker::drive::<false, _>(
+    worker::drive::<MOTION, _>(
         host,
         Default::default(),
         catalogue,

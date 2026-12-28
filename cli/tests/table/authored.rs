@@ -617,6 +617,47 @@ component App:
 mod linux_planning;
 
 #[test]
+fn a_test_reads_that_a_forgotten_setting_is_not_kept() {
+    let contract = br#"component App:
+  state units = "C" persist
+  state forget = 0
+  action choose:
+    units = "F"
+  action reset:
+    if units != "C":
+      forget units
+  action forgetAll:
+    reset()
+    forget = forget + 1
+  view:
+    column:
+      text `${units} ${forget}` testId="shown"
+      button "F" press=choose testId="choose"
+      button "Reset" press=forgetAll testId="reset"
+"#;
+    let suite = r#"test "forgets":
+  stored units "K"
+  expect text "shown" == "K 0"
+  tap "reset"
+  expect text "shown" == "C 1"
+  reload
+  expect text "shown" == "C 0"
+  tap "choose"
+  reload
+  expect text "shown" == "F 0"
+"#;
+    let (out, _) = run(
+        "exact test",
+        &[
+            ("app.contract", contract),
+            ("app.test.contract", suite.as_bytes()),
+        ],
+    );
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    assert_eq!(out.result["tests"].as_array().unwrap().len(), 1);
+}
+
+#[test]
 fn seeded_live_rust_queries_cannot_be_repaired_by_generating_a_snapshot() {
     let contract = br#"component App:
   resource answer = countLetters("a") as shape number
