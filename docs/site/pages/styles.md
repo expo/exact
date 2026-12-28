@@ -1149,9 +1149,11 @@ Declare the hatch and the data key in `app.json`:
 ```
 
 - `automatic` and `split` divide the box between the panes, and UIKit chooses the axis. Leaving out `data-pane-layout` does the same.
+- `automatic 25% 33% 45% / 20% 40% 50%` lets UIKit choose the axis. The second pane asks for 33% of the width beside the first, between 25% and 45%, or 40% of the height below it, between 20% and 50%. Give each minimum, preferred and maximum in order from 0% to 100%.
 - `horizontal` places the panes side by side, and `vertical` stacks them.
 - `split fit` and `vertical-fit` require a `scroll` as the second pane and ask for its content height where the panes are stacked. `split fit` lets UIKit choose the axis, and `vertical-fit` only stacks.
 - `overlay` places the first pane over the second, and separates them in a partial fold. `overlay horizontal` separates them only in a fold like a book, and `overlay vertical` only in a fold like a laptop. While the panes overlap, an opaque first pane hides the second.
+- `overlay bottom trailing` gives the first pane a preferred edge for portrait, then landscape. When the panes separate, the first prefers the bottom in portrait and the trailing side in landscape. Choose `top`, `bottom`, `leading` or `trailing` for each. UIKit mirrors `leading` and `trailing` in right-to-left layouts.
 - `css` keeps the app's own layout.
 
 To adapt the transcript to its position, read `exactGeometry("transcript")`. When UIKit arranges the panes, `arrangement.inFront` tells you whether the transcript overlaps the player from above. In a split, `arrangement.axis` is `"horizontal"` or `"vertical"`. In an overlay the axis is `none`. Without a mounted arrangement, `arrangement` is `none`.

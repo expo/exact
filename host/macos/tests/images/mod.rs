@@ -29,6 +29,7 @@ fn seeded_app_image_files_are_read_afresh_inside_their_roots() {
         include_str!("../../swift/ImageOriginal.swift"),
         include_str!("../../swift/Images.swift"),
         include_str!("../../../../apple/image-pipeline/SymbolVariantStub.swift"),
+        include_str!("../../../../apple/share-files/ShareCopies.swift"),
         include_str!("AppImageFiles.swift"),
         "final class SessionView: NSView {}\n",
         "MainActor.assumeIsolated { try! MacImageLoader.checkAppFiles() }\n",
@@ -130,6 +131,30 @@ fn seeded_app_image_files_are_read_afresh_inside_their_roots() {
                 "    return original.read(source)\n  }\n\n  private func clearImage() {\n",
             ),
             "a symbol exported the last file",
+        ),
+        (
+            "a file from a sibling directory",
+            r#"path.utf8.starts(with: ($0 + "/").utf8)"#,
+            "path.utf8.starts(with: $0.utf8)",
+            "shared drafts/words.csv",
+        ),
+        (
+            "a partial export",
+            "copy.st_size == info.st_size, ",
+            "",
+            "shared a short copy",
+        ),
+        (
+            "the folder of a failed copy",
+            "if !copied {",
+            "if false {",
+            "a failed copy blocked the next file",
+        ),
+        (
+            "more files than a request allows",
+            "count < 20,",
+            "",
+            "shared a twenty-first file",
         ),
         (
             "no check after the read",

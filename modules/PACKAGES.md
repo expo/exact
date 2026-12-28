@@ -1352,12 +1352,13 @@ Web only. Removes focus from a text field in the app. Contract's
 
 Add `"packages": ["@exact/language-model"]` to `app.json` in a standalone
 iOS, macOS or Android app without collections. The package sends prompts only to
-the on-device model. It never falls back to a network model or starts a
-download. Each prompt starts a new conversation.
+the on-device model. Each prompt starts a new conversation. Neither a status
+read nor a prompt starts a download or falls back to a network model.
 
 | Operation | Arguments | Result | Grant |
 |---|---|---|---|
 | `availability` | None | `LanguageModelAvailability` | None |
+| `downloadModel` | None | `bool` (Android only) | None |
 
 Read `status.availability` before offering to generate. It is `available`
 when the model is ready. Otherwise show `status.reason`. Apple devices can
@@ -1369,6 +1370,39 @@ The Android build uses Gradle to link ML Kit. AICore can report
 `downloadable` or `downloading`, both with reason `model-not-ready`.
 If the feature is unavailable, `device-not-eligible` can also mean
 the device has yet to receive its configuration. Check again later.
+
+On Android, offer `downloadModel()` from a button when the model is
+`downloadable`. It requires a foreground gesture. It returns true if the
+model was already available or the download completed. Otherwise it
+returns false. Refresh availability after either result and if the host
+rejects the call. Offer a retry while the model is still downloadable.
+
+While the call is pending, Android rejects other presentation requests,
+including pickers and a second download. Leaving the screen ends the call.
+AICore can continue downloading, so check availability when you return.
+On iOS and macOS the system manages installation.
+
+```contract
+use availability, LanguageModelAvailability, downloadModel from "@exact/language-model"
+
+component App:
+  resource status = availability() as shape LanguageModelAvailability
+  mutation downloaded as shape bool then recheck
+    on failed(e):
+      refresh status
+  action install:
+    send downloaded = downloadModel()
+  action recheck:
+    refresh status
+  view:
+    column:
+      text status.availability
+      if pending(downloaded):
+        text "Downloading"
+      elif status.availability == "downloadable":
+        button "Download model" press=install
+```
+
 On models without a separate system instruction, the instructions precede
 the prompt as plain text.
 

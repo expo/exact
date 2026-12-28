@@ -217,8 +217,9 @@ pub struct Sites {
     pub form_width: Option<Span>,
     /// First call that copies a mounted picture.
     pub copy_image: Option<Span>,
-    /// Literal file paths in share requests, keyed by action and command position.
-    pub share_files: std::collections::BTreeMap<(exact_plan::ActionsId, usize), Vec<Span>>,
+    /// Calls that can share app files. A computed list has no literal entries.
+    pub share_files:
+        std::collections::BTreeMap<(exact_plan::ActionsId, usize), Vec<(Span, String)>>,
     /// The `preview=` of each share, keyed the same way.
     pub share_previews: std::collections::BTreeMap<(exact_plan::ActionsId, usize), Span>,
     /// The `files=` of each `DataTransfer`, for a host that starts no drags.
