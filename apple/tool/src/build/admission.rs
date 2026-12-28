@@ -83,8 +83,6 @@ pub(super) fn admit(
             origin::compile_for_build(None, source, target, qualify_origin, |errors| {
                 Failure::compilation_refusals(errors, &fix)
             })?;
-        reject_if!(qualify_origin && selected.is_none() =>
-            "origin qualification requires a collection envelope".into());
 
         haptics = haptics::Patterns::for_plan(app_dir, &manifest.json, &compiled.0)
             .map_err(|e| Failure::finding(e, &["exact", "check", "ios"]))?;

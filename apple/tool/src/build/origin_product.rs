@@ -1,4 +1,4 @@
-//! A qualified origin product links a session archive of its own.
+//! An origin product links a session archive of its own.
 
 use super::*;
 use crate::selection::{OriginArchive, OriginCollection};
@@ -42,6 +42,16 @@ pub fn build(options: Options) -> Result<Product> {
 pub(super) struct Probe<'a> {
     pub name: &'a str,
     pub source: &'a Path,
+}
+
+pub(super) fn qualification<'a>(action: &BuildAction<'a>) -> (bool, Option<Probe<'a>>) {
+    match action {
+        BuildAction::LinkOrigin => (true, None),
+        BuildAction::LinkOriginProbe(probe) => (true, Some(*probe)),
+        #[cfg(test)]
+        BuildAction::OriginLinkSeed { origin, .. } => (*origin, None),
+        _ => (false, None),
+    }
 }
 
 /// Build simulator-only instrumentation with the release flags and a separate bundle identity.
@@ -248,27 +258,20 @@ pub(super) fn command(
     let mut flags = Vec::new();
     let images = selected.list_selection && hooks.images;
     catalogue_flags(&mut flags, catalogue, images);
-    let supported = if selected.list_selection
+    let needs_native = selected.list_selection
         || selected.slider_limits
         || selected.suggestions
         || hooks.apple_backdrop
-    {
-        flags.contains(&"exact_native")
-    } else if hooks.press_detail
+        || hooks.press_detail
         || hooks.context_events
         || hooks.pointer_events
-        || hooks.access_focus
-    {
-        catalogue == "rust-native"
-    } else if selected.system_spacing || selected.text_language {
-        // A system gap counts on the line height of a text style, which only typography measures.
-        // A text in a language is drawn there too.
-        catalogue == "rust-typography"
-    } else {
-        catalogue == "rust"
-    };
+        || hooks.access_focus;
+    // Native controls also carry typography, including the line height for system gaps.
+    let supported = (!needs_native || flags.contains(&"exact_native"))
+        && (!(selected.system_spacing || selected.text_language)
+            || flags.contains(&"exact_typography"));
     reject_if!(!supported || !matches!(piece, "shown" | "inputs") =>
-        "origin qualification needs the shown or inputs Rust archive, but this plan selects {catalogue}/{piece}");
+        "The iOS collection host needs the shown or inputs archive, but this plan selects {catalogue}/{piece}.");
     let private = std::env::var_os("EXACT_HOURLY_PRIVATE_TARGET").map(PathBuf::from);
     let mut directory = archive_directory(
         out,
@@ -313,10 +316,14 @@ pub(super) fn command(
     if images {
         directory.as_mut_os_string().push("-img");
     }
+    if catalogue != "rust" {
+        directory.as_mut_os_string().push(format!("-{catalogue}"));
+    }
     if selected.list_selection {
-        directory
-            .as_mut_os_string()
-            .push(format!("-{catalogue}-list-selection"));
+        directory.as_mut_os_string().push("-list-selection");
+    }
+    if selected.root_settings {
+        directory.as_mut_os_string().push("-settings");
     }
     if selected.localized {
         directory.as_mut_os_string().push("-localized");
@@ -368,6 +375,7 @@ pub(super) fn command(
         (hooks.button_hints, "exact_advisory"),
         (hooks.access_options, "exact_access_options"),
         (hooks.access_focus, "exact_access_focus"),
+        (selected.root_settings, "exact_root_settings"),
         (selected.localized, "exact_localized"),
         (selected.text_language, "exact_text_language"),
         (selected.box_edges, "exact_box_edges"),
@@ -462,7 +470,7 @@ pub(super) fn startup(
     header: &mut String,
     swift: &mut String,
     sources: &mut Vec<PathBuf>,
-    simulator: bool,
+    options: Options,
     clock: bool,
     probe: Option<Probe<'_>>,
     account: Option<(&str, bool)>,
@@ -471,6 +479,14 @@ pub(super) fn startup(
         return super::account_origin::startup(header, swift, sources, record, windows);
     }
     origin_session_links(header, swift, clock);
+    if options.development {
+        *header += "bool exact_origin_view_development_sites(void *, const uint8_t *, size_t);\n";
+        *swift += r#"let exact_session_development_sites = exact_origin_view_development_sites
+@MainActor func installOriginSites(_: OriginStartup, _ session: UnsafeMutableRawPointer) throws {
+  try SessionView.installDevelopmentSites(session)
+}
+"#;
+    }
     *swift += r#"@inline(__always) func appSceneDelegate(_: SceneDelegate.Type) -> AnyClass { OriginStartup.self }
 @inline(__always) func defersAppSession(_: SessionView.Type) -> Bool { true }
 func createAppSession(_ b: UnsafePointer<UInt8>?, _ n: Int, _ id: UInt64, _ w: Float, _ h: Float, _ font: Float, _ openAtCreation: Bool = true) -> UnsafeMutableRawPointer? { preconditionFailure("mount a certified origin session") }
@@ -478,7 +494,7 @@ let exact_session_scroll_quiet = exact_origin_view_scroll_quiet
 let exact_session_scroll_interactive = exact_origin_view_scroll_interactive
 let exact_session_take_renewed = exact_origin_view_take_renewed
 "#;
-    if simulator {
+    if options.simulator {
         *header += "#include \"Clock.h\"\n";
         sources.push(root().join("apple/tool/tests/origin/Observe.swift"));
     } else {
@@ -489,7 +505,7 @@ let exact_session_take_renewed = exact_origin_view_take_renewed
         sources.push(probe.source.to_owned());
     } else {
         sources.push(root().join("apple/swift/OriginStartup.swift"));
-        if simulator {
+        if options.simulator {
             *swift += "@inline(__always) func originProbeControl(_ startup: OriginStartup, _ control: OriginProbeControl) {}\n";
             *swift += "@inline(__always) func originProbeDraft(_ app: SessionView, _ draft: UITextField) {}\n";
             *swift +=

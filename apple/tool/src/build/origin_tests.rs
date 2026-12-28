@@ -8,7 +8,7 @@ const OPTIONS: Options = Options {
 };
 
 const ACCOUNT_REQUIRED: &str =
-    "iOS requires an account partition for origin collections. \
+    "Sign-in on iOS requires an account partition for origin collections. \
     Keep the same id, fields and order. Add `partition account keep-sealed` after `order`. \
     Declare an `exactAccount()` resource in the root component and configure `oauth2-pkce` in the `auth` block of `app.json`.";
 
@@ -60,6 +60,15 @@ impl App {
         Self(dir)
     }
 
+    fn with_sign_in(self) -> Self {
+        fs::copy(
+            root().join("contract/tests/fixtures/account/app.json"),
+            self.0.join("app.json"),
+        )
+        .unwrap();
+        self
+    }
+
     fn source(&self) -> PathBuf {
         self.0.join("app.contract")
     }
@@ -109,22 +118,15 @@ fn refuse_publication(source: &Path, declaration: &Path, at: (usize, usize), exp
 fn notebook_admits_its_origin_envelope_for_apple_selection() {
     let app = root().join("apps/notes/fixtures/local");
     let source = app.join("app.contract");
-    refuse_publication(&source, &source, (11, 1), ACCOUNT_REQUIRED);
-    let error = build_app_from(OPTIONS, "notebook", &source).unwrap_err();
-    assert_eq!(error.class(), exact_diag::Class::Finding);
-    refuse(error, &source, (11, 1), ACCOUNT_REQUIRED);
-    let contract::PortCompiled::Collection(compiled) =
-        contract::compile_path_ported(&source).unwrap()
-    else {
-        panic!("Notebook must select a collection envelope");
-    };
-    let (_, selected) = origin::Origin::select(
+    let (_, selected) = origin::compile_for_build(
+        None,
         &source,
         origin::Target::Standalone(&app, false),
-        compiled,
-        origin::collection_declaration_range,
+        false,
+        |errors| contract::format_compile_errors(&errors).into(),
     )
     .unwrap();
+    let selected = selected.unwrap();
     let decoded = CollectionPlan::decode(&selected.envelope, Admission::Open).unwrap();
     assert!(selected.check_view(false, true).is_err());
     selected.check_view(true, true).unwrap();
@@ -195,8 +197,60 @@ fn frame_health_requires_the_app_window_delegate() {
 }
 
 #[test]
-fn another_origin_declaration_names_the_account_partition() {
-    let app = App::new("other-origin", &ORIGIN.replace("notes", "journal"));
+fn standalone_ios_selects_local_rows_without_account_links() {
+    use crate::selection::OriginCollection::{Flat, Projected};
+    let source = r#"type Note = { id: string, body: string }
+collection notes: Note key id origin:
+  order (id desc)
+component App:
+  state draft = ""
+  action edit(value: string):
+    draft = value
+  action add:
+    write added = notes.add(Note(body=draft))
+  view:
+    column:
+      input value=draft input=edit aria-label="Note" placeholder="Note"
+      button "Add" press=add
+      list virtualized=true height=384 estimated-item-height=48:
+        for n in notes:
+          row height=48:
+            text n.body
+"#;
+    for (order, archive) in [("id desc", Projected), ("id", Flat)] {
+        let app = App::new("outbox", &source.replace("id desc", order));
+        fs::write(
+            app.0.join("app.json"),
+            r#"{"app":{"id":"com.example.sample","name":"Sample"},"host":{"ios":{}}}"#,
+        )
+        .unwrap();
+        let manifest = contract::Manifest::read(&app.0).unwrap();
+        for options in [Options::development(true), Options::release(false)] {
+            let (own, product) = account_origin::tests::admit_origin(
+                &app.0,
+                &manifest,
+                BuildAction::LinkPath {
+                    core: true,
+                    out: None,
+                },
+                options,
+                false,
+            )
+            .unwrap();
+            assert!(!own.is_core());
+            let origin = product.origin.unwrap();
+            assert!(origin.account.is_none());
+            assert_eq!(origin.archive.collection, archive);
+            let opened = CollectionPlan::decode(&origin.envelope, Admission::Open).unwrap();
+            assert_eq!(opened.plan().app_id, "com.example.sample");
+            assert!(opened.account_partition().is_none());
+        }
+    }
+}
+
+#[test]
+fn sign_in_requires_a_partition_even_with_no_account_calls() {
+    let app = App::new("other-origin", &ORIGIN.replace("notes", "journal")).with_sign_in();
     let source = app.source();
     refuse_publication(&source, &source, (5, 1), ACCOUNT_REQUIRED);
 }
@@ -209,7 +263,7 @@ fn sized(source: &str) -> String {
 }
 
 #[test]
-fn origin_qualification_refuses_what_its_archive_lacks_at_the_collection() {
+fn local_origin_refuses_what_its_archive_lacks_at_the_collection() {
     let child = |node: &str| ORIGIN.replace("    column:", &format!("    column:\n      {node}"));
     let command = child(r#"button "Show" press=show"#).replace(
         "  view:",
@@ -221,8 +275,7 @@ fn origin_qualification_refuses_what_its_archive_lacks_at_the_collection() {
             "routes nav:\n  home \"/\"\n  detail \"/detail\"\ncomponent App:",
         )
         .replace("    column:", "    column navigationBack=\"back\":");
-    let dialogs = "alerts, dialogs or Back guards. Remove them from the qualification app.";
-    let mut admitted = Vec::new();
+    let dialogs = "alerts, dialogs or Back guards";
     for (name, text, lacks) in [
         (
             "dialog",
@@ -235,36 +288,51 @@ fn origin_qualification_refuses_what_its_archive_lacks_at_the_collection() {
             dialogs,
         ),
         ("command", command, dialogs),
+        (
+            "submit",
+            child(r#"input value=draft input=edit submit=post aria-label="Note""#).replace(
+                "  view:",
+                "  state draft = \"\"\n  action edit(value: string):\n    draft = value\n  action post:\n    draft = \"\"\n  view:",
+            ),
+            "a field's `submit` handler",
+        ),
+        (
+            "remote",
+            ORIGIN.replace(
+                "component App:",
+                "source remote() -> Note:\n  url \"https://example.org/note\"\ncomponent App:",
+            ).replace("  view:", "  resource item = remote()\n  view:"),
+            "HTTP requests",
+        ),
+        (
+            "image",
+            child(r#"image "https://example.org/picture.png" alt="Cover" width=22 height=22"#),
+            "images or vector drawings",
+        ),
+        (
+            "page",
+            ORIGIN.replace("component App:", "type Page = { visibilityState: string }\ncomponent App:").replace(
+                "  view:",
+                "  resource page = exactPage() as shape Page\n  view:",
+            ),
+            "`exactPage()`",
+        ),
         ("guard", guard, dialogs),
         (
             "sized",
             sized(ORIGIN),
-            "`resize`, `intersect` or `truncationchange`.",
+            "`resize`, `intersect` or `truncationchange`",
         ),
     ] {
         let app = App::new(name, &text);
         let source = app.source();
-        refuse_publication(&source, &source, (5, 1), ACCOUNT_REQUIRED);
-        match origin::compile_for_build(
-            None,
+        refuse_publication(
             &source,
-            origin::Target::Standalone(&app.0, false),
-            true,
-            |errors| contract::format_compile_errors(&errors).into(),
-        ) {
-            Ok(_) => admitted.push(name),
-            Err(error) => refuse(
-                error,
-                &source,
-                (5, 1),
-                &format!("The iOS origin qualification archive does not support {lacks}"),
-            ),
-        }
+            &source,
+            (5, 1),
+            &format!("A local iOS collection does not support {lacks}. Remove the unsupported feature or build without the collection."),
+        );
     }
-    assert!(
-        admitted.is_empty(),
-        "origin qualification admitted {admitted:?}"
-    );
 }
 
 #[test]
@@ -369,7 +437,8 @@ fn an_origin_refusal_prints_the_compilers_byte_column_after_a_bom() {
     let app = App::new(
         "byte-column",
         &format!("\u{feff}{collection}{shape}{component}"),
-    );
+    )
+    .with_sign_in();
     let source = app.source();
     let Err(diagnostic) = contract::compile_path_mapped(&source) else {
         panic!("the unported compiler must locate the collection");
@@ -418,7 +487,8 @@ fn a_collection_refusal_points_to_its_imported_declaration() {
     let app = App::new(
         "imported",
         "use App from \"./rows.contract\"\ncomponent Root\n  view\n    App()\n",
-    );
+    )
+    .with_sign_in();
     let declaration = app.0.join("rows.contract");
     fs::write(&declaration, ORIGIN).unwrap();
     refuse_publication(&app.source(), &declaration, (5, 1), ACCOUNT_REQUIRED);
@@ -429,7 +499,7 @@ fn a_resident_app_source_refuses_its_collection_before_publication() {
     let app = App::new("resident", ORIGIN);
     let source = app.source();
     let out = app.0.join("out");
-    let expected = "Apple's resident host does not yet carry the collection `notes`.";
+    let expected = "Apple's resident host does not yet carry the collection `notes`. Run `exact build ios --sdk simulator` and install its bundle with `xcrun simctl install booted <bundle>`.";
     refuse(
         resident::Resident::preflight("origin", &app.0).unwrap_err(),
         &source,
@@ -452,7 +522,8 @@ fn canvas_source() -> String {
 fn a_canvas_control_without_a_data_crate_admits_its_origin_collection() {
     let app = App::new("canvas-control", &canvas_source());
     let source = app.source();
-    refuse_publication(&source, &source, (5, 1), ACCOUNT_REQUIRED);
+    let compiled = contract::compile_path_collection_mapped(&source).unwrap();
+    origin::admit_ios_collection(&source, compiled).unwrap();
 }
 
 #[test]
@@ -600,6 +671,32 @@ fn ordered(name: &str, order: &str) -> (App, contract::CompiledCollection) {
     let app = App::new(name, &ORIGIN.replacen("  order (id)\n", order, 1));
     let compiled = contract::compile_path_collection_mapped(&app.source()).unwrap();
     (app, compiled)
+}
+
+#[test]
+fn local_archives_with_and_without_native_controls_build_separately() -> Result<()> {
+    let (app, compiled) = ordered("local-controls", "  order (id desc)\n");
+    let archive = crate::selection::OriginArchive::for_envelope(&compiled.envelope)?;
+    let command = |catalogue| {
+        let (_, args) = origin_product::command(
+            &app.0,
+            (catalogue::target(true), true),
+            (catalogue, "shown"),
+            (false, archive, &swift_hooks::SwiftHooks::default()),
+        )
+        .unwrap();
+        args
+    };
+    let plain = command("rust");
+    let fields = command("rust-native");
+    let directory =
+        |args: &[String]| args.windows(2).find(|a| a[0] == "--target-dir").unwrap()[1].clone();
+    assert_ne!(directory(&plain), directory(&fields));
+    for flag in ["exact_native", "exact_typography"] {
+        assert!(!plain.iter().any(|s| s.contains(flag)));
+        assert!(fields.iter().any(|s| s.contains(flag)));
+    }
+    Ok(())
 }
 
 #[test]
@@ -1323,7 +1420,7 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
             assert_eq!(account.iter().any(|s| s.contains(flag)), expected, "{flag}");
         }
         let mut archives = vec![account];
-        // The qualification archive has no geometry reports or account worker.
+        // The local archive has no geometry reports or account worker.
         if !geometry && !selected.account_secrets {
             let (_, origin) = origin_product::command(
                 &app.0,
@@ -1351,6 +1448,7 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
                 "-spacing",
                 "-list-selection",
                 "-geometry",
+                "-settings",
             ] {
                 assert_eq!(dir.contains(suffix), selects.contains(&suffix), "{dir}");
             }
@@ -1368,6 +1466,7 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
                 ("exact_typography", spacing || bound || language),
                 ("exact_list_selection", selects.contains(&"-list-selection")),
                 ("exact_geometry_observers", geometry),
+                ("exact_root_settings", selects.contains(&"-settings")),
                 ("exact_access_focus", bound),
                 ("exact_native", bound),
                 ("exact_vectors", bound),

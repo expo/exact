@@ -161,6 +161,14 @@ final class OriginStartup: UIViewController, UIWindowSceneDelegate {
           dropStart()
           return
         }
+        do {
+          try installOriginSites(self, session)
+        } catch {
+          exact_session_free(session)
+          dropStart()
+          show(String(describing: error), retry: ExactOriginNever)
+          return
+        }
         let font = bodyFont
         let host = SessionView(frame: area, identity: 1, openAtCreation: false)
         transferOriginDelivery(self, to: host)
@@ -292,8 +300,9 @@ final class OriginStartup: UIViewController, UIWindowSceneDelegate {
   }
 }
 
-// Delivery hooks for an origin product without `delivery.json`; one with it gets non-generic
-// hooks in `Links.swift`, which outrank these and resolve the delivered plan before the start.
+// Links.swift supplies a more specific hook for development sites and for signed updates.
+private func installOriginSites(_: some UIViewController, _: UnsafeMutableRawPointer) throws {}
+
 private func originDeliveryPlan(_: some UIViewController) -> String? { nil }
 
 private func transferOriginDelivery(_: some UIViewController, to _: SessionView) {}

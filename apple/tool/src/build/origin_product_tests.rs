@@ -195,13 +195,36 @@ fn origin_archive_matches_the_swift_readers() {
 }
 
 #[test]
+fn local_origin_binds_site_installation_only_in_development() {
+    for options in [Options::development(true), Options::release(false)] {
+        let (mut header, mut swift) = (String::new(), String::new());
+        origin_product::startup(
+            &mut header,
+            &mut swift,
+            &mut Vec::new(),
+            options,
+            false,
+            None,
+            None,
+        );
+        let entry = "exact_origin_view_development_sites";
+        assert_eq!(header.contains(entry), options.development);
+        assert_eq!(swift.contains(entry), options.development);
+        assert_eq!(
+            swift.contains("SessionView.installDevelopmentSites"),
+            options.development
+        );
+    }
+}
+
+#[test]
 fn scroll_reports_use_the_origin_session_for_every_callback() {
     let (mut header, mut swift) = (String::new(), String::new());
     origin_product::startup(
         &mut header,
         &mut swift,
         &mut Vec::new(),
-        false,
+        Options::release(false),
         false,
         None,
         None,
