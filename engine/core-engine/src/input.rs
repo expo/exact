@@ -88,7 +88,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
     /// The canvas must project even changes that may leave the revision unchanged.
-    #[cfg(exact_android_image_events)]
+    #[cfg(any(exact_android_image_events, feature = "intersections"))]
     pub fn image_scene_pending(&self) -> bool {
         #[cfg(exact_dialogs)]
         if self.has_pending_dialog_commands() {

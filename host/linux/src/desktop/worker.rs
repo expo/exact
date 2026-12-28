@@ -11,7 +11,7 @@ mod input;
 mod intersect;
 pub(super) mod lines;
 mod project;
-mod sizes;
+pub(super) mod sizes;
 use input::Visits;
 pub(super) use input::{watch_parent, Action, Interactions, Jump, Port, Receipt, Target};
 #[cfg(test)]
