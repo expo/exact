@@ -196,6 +196,7 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
             "exact_root_settings",
         ),
         (plan.uikit.watch_state, "exact_watch_state"),
+        (plan.restoration_state, "exact_restoration_state"),
         (plan.uikit.widget_values, "exact_widget_values"),
         (plan.uikit.app_intents, "exact_app_intents"),
         (plan.wall_clock, "exact_wall_clock"),
@@ -643,6 +644,7 @@ pub struct CoreArchivePlan {
     pub text_language: bool,
     pub text_size_limit: bool,
     pub root_settings: bool,
+    pub restoration_state: bool,
     /// A plan that opens a second window or scene and persists root state: its
     /// windows tell each other about a save (`exact_shared_settings`, LLP 1172.009 E7).
     pub shared_settings: bool,
@@ -747,6 +749,7 @@ impl CoreArchivePlan {
             self.uikit.app_intents,
             gaps,
         )?;
+        self.restoration_state = plan.has_restoration_state();
         self.layout_pan = exact_core_plan::presentation::conditional_pan(plan);
         self.invokers = exact_core_plan::native_tables::uses_invokers(plan);
         self.paint_order = mask & exact_core_plan::PAINT_ORDER != 0;
@@ -766,6 +769,7 @@ impl CoreArchivePlan {
             && !self.paint_order
             && !self.bundle_version
             && !self.root_settings
+            && !self.restoration_state
             && !self.uikit.watch_state
             && !self.uikit.button_metrics
             && !self.uikit.widget_values

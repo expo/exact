@@ -1,4 +1,5 @@
-//! What the glyphs of Android's own fonts draw, read from the files that its shaper names.
+//! What the glyphs of Android's fonts draw, read from the files that its shaper names, and those of
+//! the app's own fonts, whose bytes the host gives.
 use exact_vector::record::Seg;
 use memmap2::Mmap;
 use skrifa::{
@@ -7,11 +8,12 @@ use skrifa::{
     instance::{Location, Size},
     outline::{DrawSettings, OutlinePen},
 };
-use std::fs::File;
+use std::{fs::File, sync::Arc};
 
 /// A face of the engine's catalogue.
+#[derive(Clone)]
 pub struct Font {
-    file: Mmap,
+    file: Arc<dyn AsRef<[u8]>>,
     index: u32,
     place: Location,
 }
@@ -36,7 +38,17 @@ impl Font {
         let opened = File::open(path).map_err(|why| format!("a font named {key}: {why}"))?;
         // SAFETY: Android's fonts are files of its read-only system image.
         let file = unsafe { Mmap::map(&opened) }.map_err(|why| format!("{path}: {why}"))?;
-        let font = FontRef::from_index(&file, index).map_err(|why| format!("{path}: {why}"))?;
+        Self::of(Arc::new(file), index, axes).map_err(|why| format!("{path}: {why}"))
+    }
+
+    /// Whether the font that a key names has no file, because it is in the app.
+    pub fn is_app(key: &str) -> bool {
+        !key.starts_with('/')
+    }
+
+    /// The font of this number in a file, at the axes that the end of a key has.
+    pub fn of(file: Arc<dyn AsRef<[u8]>>, index: u32, axes: &str) -> Result<Self, String> {
+        let font = FontRef::from_index((*file).as_ref(), index).map_err(|why| why.to_string())?;
         let axes = axes.split(',').filter_map(|axis| {
             let (tag, value) = axis.split_once(' ')?;
             let tag = Tag::new_checked(tag.trim_matches('\'').as_bytes()).ok()?;
@@ -46,9 +58,13 @@ impl Font {
         Ok(Self { file, index, place })
     }
 
+    fn face(&self) -> FontRef<'_> {
+        FontRef::from_index((*self.file).as_ref(), self.index).expect("a font that was opened")
+    }
+
     /// What a glyph draws at a size in CSS pixels. Nothing for one without ink.
     pub fn draw(&self, glyph: u16, size: f32) -> Drawn {
-        let font = FontRef::from_index(&self.file, self.index).expect("a font that was opened");
+        let font = self.face();
         let glyph = GlyphId::from(glyph);
         let picture = font
             .bitmap_strikes()
@@ -139,9 +155,11 @@ mod tests {
     );
 
     fn edges(key: &str, glyph: char, size: f32) -> [f32; 4] {
-        let font = Font::open(key).unwrap();
-        let face = FontRef::from_index(&font.file, font.index).unwrap();
-        let glyph = face.charmap().map(glyph).unwrap().to_u32() as u16;
+        ink(&Font::open(key).unwrap(), glyph, size)
+    }
+
+    fn ink(font: &Font, glyph: char, size: f32) -> [f32; 4] {
+        let glyph = font.face().charmap().map(glyph).unwrap().to_u32() as u16;
         let Drawn::Form(form) = font.draw(glyph, size) else {
             panic!("an outline");
         };
@@ -165,6 +183,16 @@ mod tests {
         assert!(bold[2] - bold[0] > 1.3 * (regular[2] - regular[0]));
         let small = edges(INTER, 'I', 50.);
         assert!((small[1] * 2. - regular[1]).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_font_of_the_app_is_read_from_its_bytes() {
+        assert!(Font::is_app("stack:Inter:w700") && !Font::is_app(INTER));
+        let axes = "'opsz' 14.0,'wght' 700.0";
+        let font = Font::of(Arc::new(std::fs::read(INTER).unwrap()), 0, axes).unwrap();
+        let named = edges(&format!("{INTER}#0?{axes}"), 'I', 100.);
+        assert_eq!(ink(&font, 'I', 100.), named);
+        assert!(Font::of(Arc::new(vec![0; 9]), 0, "").is_err());
     }
 
     #[test]

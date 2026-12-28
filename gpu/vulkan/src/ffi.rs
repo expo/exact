@@ -22,6 +22,8 @@ mod copies;
 mod encode;
 #[cfg(test)]
 mod layer_fault;
+#[cfg(target_os = "android")]
+pub(super) mod layer_memory;
 mod legacy_barriers;
 #[cfg(target_os = "android")]
 pub(super) mod pacing;
@@ -42,6 +44,8 @@ mod reopen;
 #[cfg(any(target_os = "android", feature = "frame-pacing", test))]
 pub(super) use reopen::ReopenInstance;
 mod resources;
+#[cfg(target_os = "android")]
+use resources::Backing;
 pub(super) use resources::{Descriptor, Destroy, Image, Owned};
 use resources::{Memory, MemoryPools};
 mod submit;
@@ -586,7 +590,8 @@ impl Context {
                 physical_device: a.physical,
                 debug_settings: Default::default(),
                 buffer_device_address: false,
-                allocation_sizes: AllocationSizes::new(16 << 20, 4 << 20),
+                allocation_sizes: AllocationSizes::new(4 << 20, 4 << 20)
+                    .with_max_device_memblock_size(16 << 20),
             })
             .map_err(|e| format!("initialize Vulkan memory: {e}"))
         };
