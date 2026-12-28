@@ -11,6 +11,8 @@ fn seeded_service_insertion_queries_agree_with_writes() -> Result<()> {
         (&[13], Some("\n"), true),
         (&[13, 10], Some("\n"), true),
         (&[0xd83e, 0xdd8a], Some("🦊"), false),
+        (&[0xd83e, 0xdd8a, 97], Some("🦊"), true),
+        (&[97, 0xd83e, 0xdd8a, 98], Some("a"), false),
         (&[], Some(""), false),
     ] {
         let mut doc = field().with_limit(3);

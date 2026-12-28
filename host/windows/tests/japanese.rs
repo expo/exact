@@ -190,7 +190,7 @@ fn exercise(case: Case) -> Result<Option<(RECT, RECT)>> {
         Store::multiline(hwnd, doc)
     } else {
         let limit = match case {
-            Case::Leave { limit } => limit,
+            Case::Leave { .. } | Case::Typing => 2,
             Case::Clauses => 128,
             _ => 1,
         };
@@ -334,6 +334,9 @@ fn exercise(case: Case) -> Result<Option<(RECT, RECT)>> {
         ][..]
     };
     for &(key, composing, expected) in steps {
+        if matches!(case, Case::Typing) {
+            store.set_limit(if key == VK_RETURN { 1 } else { 2 });
+        }
         send(
             hwnd,
             KEYBDINPUT {
@@ -499,6 +502,7 @@ fn exercise(case: Case) -> Result<Option<(RECT, RECT)>> {
     let rebound;
     if let Case::Leave { limit } = case {
         assert!(store.is_composing());
+        store.set_limit(limit);
         let next = desktop::window()?;
         show(next.0)?;
         assert!(!store.is_composing(), "marked range survived focus loss");

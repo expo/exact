@@ -4397,8 +4397,8 @@ the thick stroke without changing the text. Enter clears both strokes.
 
 For a field with a UTF-16 length limit, retain the starting rope and
 selection during composition. Track the untouched prefix and suffix
-across every change, including moves of the marked range. If a commit
-exceeds both the limit and the starting length, wait for the current
+across every change, including moves of the marked range. If the app lowers the limit and a commit
+exceeds both that limit and the starting length, wait for the current
 TSF lock to end. The service can still read the proposed text and set
 its final caret after ending composition. Refuse further text changes
 in that lock. Restore the original selection, active end and side of
@@ -4417,7 +4417,7 @@ If there was no matching view, bring the restored caret into view.
 [Select twenty wrapped rows](../host/windows/tests/multiline/reflow/composition.rs)
 in a mixed-direction note. Move the active end down one row and replace
 the selection with 東京. Convert it to a string of 東京🦊 groups over the
-UTF-16 limit. Rejection must preserve the visible ranges, selection
+new UTF-16 limit set just before commit. Rejection must preserve the visible ranges, selection
 rectangles, TSF hit, pixels and Redo. Check at 96, 120, 144 and 192 DPI
 and with a layout reply pending at 96 DPI. Without the saved row the
 first visible offset moved from 7,148 to 7,200 at 96 DPI. Using the
@@ -4963,11 +4963,13 @@ entry.
     any length the store can address. A lower limit preserves existing
     text and permits edits that leave it the same length or shorten it.
     Apply the limit to the private document before masking.
-  - Reject an oversized insertion as a whole. Keep the selection, edit
-    revision and history cursor. Use the same rule for [TSF insertion
-    queries](https://learn.microsoft.com/en-us/windows/win32/api/textstor/nf-textstor-itextstoreacp-queryinsert)
-    and writes. During composition allow marked updates, then check the
-    current limit against the pre-composition length at commit. Test a
+  - After subtracting the selection, take the longest prefix of a paste
+    or marked update that fits in UTF-16 units without splitting a pair.
+    If no character fits, leave the selection and history alone.
+    [QueryInsert](https://learn.microsoft.com/en-us/windows/win32/api/textstor/nf-textstor-itextstoreacp-queryinsert)
+    knows only the count. With the text, report the same end for an
+    insertion query, the edit and its mark. At commit also check for a
+    limit lowered since the last update. Test a
     [limit change during composition](../host/windows/editor/tests/document.rs)
     and [paste and typing at the last unit](../host/windows/form/tests/desktop/services.rs).
   - Give each ordinary field one [input scope](../host/windows/editor/src/tsf/scope.rs)

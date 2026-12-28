@@ -15,7 +15,7 @@ impl ITfCompositionSink_Impl for Ended_Impl {
 }
 
 #[implement(ITfEditSession)]
-struct Pick(ITfContext);
+struct Pick(ITfContext, windows_core::ComObject<Store>, usize);
 
 impl ITfEditSession_Impl for Pick_Impl {
     fn DoEditSession(&self, cookie: u32) -> Result<()> {
@@ -30,7 +30,9 @@ impl ITfEditSession_Impl for Pick_Impl {
             let owner: ITfContextComposition = self.0.cast()?;
             let sink: ITfCompositionSink = Ended.into();
             let composition = owner.StartComposition(cookie, &range, &sink)?;
-            range.SetText(cookie, 0, &"🦊".encode_utf16().collect::<Vec<_>>())?;
+            range.SetText(cookie, 0, &"🦊xy".encode_utf16().collect::<Vec<_>>())?;
+            assert_eq!(self.1.composition(), Some(1..3));
+            self.1.set_limit(self.2);
             composition.EndComposition(cookie)?;
             // The picker selects the end of its text after the composition.
             range.Collapse(cookie, TF_ANCHOR_END)?;
@@ -76,7 +78,7 @@ fn replace(limit: usize) -> Result<()> {
         generation: 2,
         node: 3,
     };
-    let mut doc = Document::new(field, 1, "a_b").unwrap().with_limit(limit);
+    let mut doc = Document::new(field, 1, "a_b").unwrap().with_limit(4);
     doc.select(1..2).unwrap();
     let store = Store::new(hwnd, doc);
     store.enable_history();
@@ -92,7 +94,7 @@ fn replace(limit: usize) -> Result<()> {
     line.paint(&store, area, 96)?;
     let before = pixels(hwnd, area);
     let context = binding.context();
-    let pick: ITfEditSession = Pick(context.clone()).into();
+    let pick: ITfEditSession = Pick(context.clone(), store.clone(), limit).into();
     let write = TF_ES_SYNC | TF_ES_READWRITE;
     asked(hwnd)?;
     assert!(!asked(hwnd)?);
@@ -118,6 +120,8 @@ fn replace(limit: usize) -> Result<()> {
     assert!(pixels(hwnd, area) != before);
     assert!(store.undo()?);
     assert_eq!(store.selection(), 1..2);
+    assert_eq!(store.value()?, "a_b");
+    assert!(!store.undo()?);
     assert!(store.redo()?);
     store.navigate(Motion::SelectAll, false)?;
     assert_eq!(store.selected_text()?, "a🦊b");

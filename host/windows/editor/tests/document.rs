@@ -122,14 +122,14 @@ fn seeded_composition_projects_only_whole_scalars_inside_the_windows_range() {
 }
 
 #[test]
-fn seeded_composition_cannot_be_truncated_or_overwritten() {
+fn seeded_shortened_composition_cannot_be_overwritten() {
     let mut doc = Document::new(FIELD, 1, "a").unwrap().with_limit(2);
     assert!(matches!(doc.replace(1..1, "🦊"), Err(Refused::TooLong)));
     doc.mark(Some(1..1)).unwrap();
     assert!(doc.replace(1..1, "きょう").unwrap().unwrap().composing);
-    assert_eq!(doc.composition(), Some(1..4));
+    assert_eq!(doc.composition(), Some(1..2));
     assert!(!doc.reconcile(FIELD, 2, 1, "overwritten"));
-    assert!(doc.replace(1..4, "京").unwrap().unwrap().composing);
+    assert!(doc.replace(1..2, "京").unwrap().unwrap().composing);
     assert_eq!(doc.composition(), Some(1..2));
     doc.mark(None).unwrap();
     assert!(doc.reconcile(FIELD, 3, 2, "a京"));
@@ -322,13 +322,14 @@ fn seeded_overlong_commit_restores_selected_text_and_keeps_adjacent_lines() {
         let at = side.len();
         let mut doc = Document::new(FIELD, 1, &text)
             .unwrap()
-            .with_limit(lines * 64 + 2);
+            .with_limit(lines * 64 + 4);
         doc.select(at..at + 2).unwrap();
         doc.mark(Some(doc.selection())).unwrap();
         doc.replace(at..at + 2, "きょう").unwrap();
         doc.mark(Some(at + 1..at + 3)).unwrap();
         doc.replace(at + 1..at + 3, "ょうと").unwrap();
         assert_eq!(doc.units(), lines * 64 + 4);
+        doc.set_limit(lines * 64 + 2);
         let undo = doc.mark(None).unwrap();
         assert_eq!(doc.units(), lines * 64 + 2, "overlong commit survived");
         assert_eq!(doc.selection(), at..at + 2);
@@ -416,4 +417,34 @@ fn an_action_selects_whole_characters_in_the_live_document() {
     let edit = doc.replace(doc.selection(), "a").unwrap().unwrap();
     assert_eq!(edit.replaced, 2..3);
     assert_eq!(doc.selection(), 3..3);
+}
+
+#[test]
+fn fitting_prefix_of_paste() {
+    fitting_prefix(false);
+}
+
+#[test]
+fn fitting_prefix_of_composition() {
+    fitting_prefix(true);
+}
+
+fn fitting_prefix(marked: bool) {
+    let mut doc = Document::new(FIELD, 1, "abcd").unwrap().with_limit(6);
+    doc.select(1..3).unwrap();
+    if marked {
+        doc.mark(Some(doc.selection())).unwrap();
+    }
+    let edit = doc.replace(doc.selection(), "x😀🦊!").unwrap().unwrap();
+    assert_eq!(edit.inserted, "x😀");
+    assert_eq!(edit.replaced, 1..3);
+    if marked {
+        assert_eq!(doc.composition(), Some(1..4));
+        assert!(doc.mark(None).unwrap().is_none());
+    }
+    assert_eq!(doc.revision(), 1);
+    assert_eq!(doc.selection(), 4..4);
+    let mut out = [0; 5];
+    assert_eq!(doc.read(0..5, &mut out), Ok(5));
+    assert_eq!(String::from_utf16(&out).unwrap(), "ax😀d");
 }

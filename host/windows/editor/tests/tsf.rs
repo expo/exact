@@ -853,7 +853,8 @@ impl ITextStoreACPSink_Impl for Sink_Impl {
                     )?;
                     check((start, end, s.GetEndACP()?) == (3, 4, 3))?;
                     s.QueryInsert(1, 3, 2, &mut start, &mut end)?;
-                    check(s.QueryInsert(3, 3, 2, &mut start, &mut end).is_err())?;
+                    s.QueryInsert(3, 3, 2, &mut start, &mut end)?;
+                    check((start, end) == (3, 3))?;
                     for flags in [TS_IAS_QUERYONLY, 0] {
                         let mut change = TS_TEXTCHANGE::default();
                         check(
@@ -1013,6 +1014,7 @@ struct Session {
     context: ITfContext,
     store: windows_core::ComObject<Store>,
     read_back: Rc<Cell<bool>>,
+    lower_limit: bool,
     geometry: bool,
 }
 
@@ -1057,6 +1059,9 @@ impl ITfEditSession_Impl for Session_Impl {
             let query = |units| service.InsertTextAtSelection(cookie, TF_IAS_QUERYONLY, units);
             query(&[0xd83e, 0xdd8a])?;
             check(query(&[13]).is_err())?;
+            if self.lower_limit {
+                self.store.set_limit(2);
+            }
             composition.EndComposition(cookie)?;
             let mut out = [0; 2];
             let mut read = 0;
@@ -1206,21 +1211,21 @@ fn windows_text_services_edit_and_read_the_same_store() -> Result<()> {
             let binding = Binding::focus(&store)?;
             let context = binding.context();
             let read_back = Rc::new(Cell::new(false));
-            let session: ITfEditSession = Session {
-                context: context.clone(),
-                store: store.clone(),
-                read_back: read_back.clone(),
-                geometry: false,
-            }
-            .into();
-            let write = || {
+            let write = |lower_limit| {
+                let session: ITfEditSession = Session {
+                    context: context.clone(),
+                    store: store.clone(),
+                    read_back: read_back.clone(),
+                    lower_limit,
+                    geometry: false,
+                }
+                .into();
                 context
                     .RequestEditSession(binding.client(), &session, TF_ES_SYNC | TF_ES_READWRITE)?
                     .ok()
             };
             assert!(!binding.character(0xd83e)?);
-            store.set_limit(2);
-            write()?;
+            write(true)?;
             assert!(read_back.replace(false));
             assert_eq!(store.selection(), 0..0);
             let rejected = store.take_edits();
@@ -1229,9 +1234,9 @@ fn windows_text_services_edit_and_read_the_same_store() -> Result<()> {
             assert!(!rejected[1].composing);
             assert_eq!(rejected[1].replaced, 0..2);
             assert!(rejected[1].inserted.is_empty());
-            store.set_limit(4);
+            store.set_limit(6);
             assert!(!binding.character(0xdd8a)?);
-            write()?;
+            write(false)?;
             assert_eq!(store.selection(), 2..2);
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
             seeded_caret_waits_for_the_copy(hwnd)?;
@@ -1250,6 +1255,7 @@ fn windows_text_services_edit_and_read_the_same_store() -> Result<()> {
                 context: context.clone(),
                 store: store.clone(),
                 read_back: read_back.clone(),
+                lower_limit: false,
                 geometry: true,
             }
             .into();

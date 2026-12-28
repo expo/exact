@@ -143,8 +143,8 @@ fn seeded_redo_keeps_the_selection_at_unlock() -> Result<()> {
         assert!(!store.undo()?);
         if compose {
             let length = text.encode_utf16().count();
-            store.set_limit(length);
             let rejected = write(Action::Begin(2, 1, "東京"))?.unwrap();
+            store.set_limit(length);
             write(Action::Commit(rejected))?;
             assert!(!store.is_composing());
             assert_eq!(store.value()?, text);
@@ -410,7 +410,6 @@ fn reject(hwnd: HWND, text: &str, dpi: u32, view: FieldView) -> Result<()> {
     store.insert("Z")?;
     assert!(store.undo()?);
     assert_eq!(store.take_edits().len(), 2);
-    store.set_limit(end);
     draw()?;
 
     // Move the active end away from the edge of the field.
@@ -459,6 +458,7 @@ fn reject(hwnd: HWND, text: &str, dpi: u32, view: FieldView) -> Result<()> {
     } else {
         draw()?;
     }
+    store.set_limit(end);
     assert_eq!(store.composition(), Some(start..start + length));
     assert!(!store.undo()?);
     write(&binding, Action::Commit(comp))?;
@@ -546,8 +546,8 @@ fn seeded_candidate_changes_use_only_the_spare_layout() -> Result<()> {
         assert!(committed.3 != registry.3);
         if copies == 512 && !prior {
             // The previous candidate belongs only to the composition that ended.
-            store.set_limit(text.encode_utf16().count());
             let next = write(&binding, Action::Begin(2, 2, "とうき"))?.unwrap();
+            store.set_limit(text.encode_utf16().count());
             assert_eq!(paint()?, 1, "kept an uncommitted candidate");
             write(&binding, Action::End(next))?;
             assert_eq!(paint()?, 0);

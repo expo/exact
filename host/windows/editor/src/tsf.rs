@@ -881,6 +881,13 @@ impl Store {
         else {
             return Ok(false);
         };
+        if !self
+            .document
+            .borrow()
+            .fits(edit.at.len(), edit.text.encode_utf16().count())
+        {
+            return Ok(false);
+        }
         let mut change = None;
         self.with_service_history(|| {
             change = self.replace(edit.at, &edit.text, Kind::Atomic)?;
@@ -1048,7 +1055,9 @@ impl ITextStoreACP_Impl for Store_Impl {
         let at = range(start, end)?;
         let doc = self.document.borrow();
         doc.chars(&at).map_err(position)?;
-        if self.rejecting.get() || !doc.fits(at.len(), units as usize) {
+        // QueryInsert has only a count. A service with text asks for the
+        // precise endpoint through InsertTextAtSelection.
+        if self.rejecting.get() || (units != 0 && doc.available(at.len()) == 0) {
             return Err(E_FAIL.into());
         }
         unsafe {
@@ -1175,16 +1184,21 @@ impl ITextStoreACP_Impl for Store_Impl {
         let first = at.start as i32;
         unsafe {
             let text = decode(*text, n, self.typeface().is_some())?;
-            let n = text.encode_utf16().count();
-            require(self.document.borrow().fits(at.len(), n))?;
-            if query {
+            let last = if query {
                 self.check_line_breaks(&text)?;
+                let (_, units) = self
+                    .document
+                    .borrow()
+                    .fitting(at.len(), &text)
+                    .map_err(position)?;
+                first + units as i32
             } else {
                 *change = self.replace(at, &text, Kind::Atomic)?.ok_or(E_INVALIDARG)?;
-            }
+                (*change).acpNewEnd
+            };
             if flags != TS_IAS_NOQUERY {
                 *start = first;
-                *end = first + n as i32;
+                *end = last;
             }
         }
         Ok(())

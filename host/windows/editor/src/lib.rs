@@ -289,8 +289,8 @@ impl Document {
             .is_some_and(|old| self.units() > self.limit.max(old.text.len_utf16_cu()))
     }
 
-    /// Marked updates are unconditional. On an overlong commit, return the
-    /// corrective splice and restore the selection before the composition.
+    /// If the app lowered the limit after the last marked update, restore
+    /// the original text and selection together when the service commits.
     pub fn mark(&mut self, at: Option<Range<usize>>) -> Result<Option<Edit>, Refused> {
         if let Some(range) = &at {
             self.chars(range)?;
@@ -357,14 +357,28 @@ impl Document {
     // truncates existing text or prevents the user from shortening it.
     fn available(&self, removed: usize) -> usize {
         let units = self.units();
-        let limit = if self.marked.is_some() {
-            i32::MAX as usize
-        } else {
-            self.limit.max(units)
-        };
-        limit - (units - removed)
+        self.limit.max(units) - (units - removed)
     }
 
+    /// A prefix must contain at least one scalar. A failed insertion
+    /// must not delete the selection.
+    fn fitting<'a>(&self, removed: usize, text: &'a str) -> Result<(&'a str, usize), Refused> {
+        let room = self.available(removed);
+        let mut units = 0;
+        for (index, ch) in text.char_indices() {
+            if units + ch.len_utf16() > room {
+                return if index == 0 {
+                    Err(Refused::TooLong)
+                } else {
+                    Ok((&text[..index], units))
+                };
+            }
+            units += ch.len_utf16();
+        }
+        Ok((text, units))
+    }
+
+    #[cfg(windows)]
     fn fits(&self, removed: usize, inserted: usize) -> bool {
         inserted <= self.available(removed)
     }
@@ -386,10 +400,7 @@ impl Document {
 
     pub fn replace(&mut self, at: Range<usize>, inserted: &str) -> Result<Option<Edit>, Refused> {
         let chars = self.chars(&at)?;
-        let units = inserted.encode_utf16().count();
-        if !self.fits(at.len(), units) {
-            return Err(Refused::TooLong);
-        }
+        let (inserted, units) = self.fitting(at.len(), inserted)?;
         let end = at.start + units;
         if self.text.slice(chars.clone()) == inserted {
             self.selection = end..end;
