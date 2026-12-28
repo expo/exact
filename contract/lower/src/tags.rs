@@ -1109,6 +1109,7 @@ pub fn renamed(old: &str) -> Option<&'static str> {
         }
         "-exact-press-color" | "press-color" => ":active color",
         "content-transition" => "-exact-content-transition",
+        "max-text-size" | "maximumContentSizeCategory" => "-exact-max-text-size",
         "scroll-edge-effect" => "-exact-scroll-edge-effect",
         "hover-effect" => "-exact-hover-effect",
         "smart-invert" => "-exact-smart-invert",

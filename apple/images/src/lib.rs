@@ -37,6 +37,10 @@ mod sliders {
 mod suggestions {
     include!(concat!(env!("OUT_DIR"), "/suggestions.rs"));
 }
+#[cfg(exact_text_size_limit)]
+mod text_sizes {
+    include!(concat!(env!("OUT_DIR"), "/text_sizes.rs"));
+}
 use captured::run_captured;
 use std::collections::{BTreeSet, VecDeque};
 

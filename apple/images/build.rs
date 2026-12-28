@@ -10,6 +10,7 @@ fn main() {
         "language",
         "sliders",
         "suggestions",
+        "text_sizes",
     ] {
         let source = format!("../src/{name}.rs");
         println!("cargo:rerun-if-changed={source}");
