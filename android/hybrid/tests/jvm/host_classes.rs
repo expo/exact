@@ -318,6 +318,7 @@ pub(super) fn panel(
             .args(["-p", "-c"])
             .arg(panel_classes.join("exact/android/ExactPickerHostKt.class"))
             .arg(panel_classes.join("exact/android/ExactActivity.class"))
+            .arg(panel_classes.join("exact/android/OwnerRepliesKt.class"))
             .arg(panel_classes.join("exact/android/ExactIbexBoot.class")),
         "javap of date pickers, linked source launch and wake",
     );
