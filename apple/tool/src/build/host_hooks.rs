@@ -296,11 +296,12 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
                 "@MainActor @inline(__always) func buttonSymbolIdentityHook(_ view: SessionView, _ button: SceneButton) -> (UInt32, UInt32, String)? { view.buttonSymbolIdentity(button) }\n\
                  @MainActor @inline(__always) func queueButtonFaceSizeHook(_ view: SessionView, _ node: UInt32, _ generation: UInt32, _ source: String, _ size: CGSize?) { view.reportButtonFaceSize(node, generation, source, size) }\n"
             ];
+            self.symbol_replace => [include_str!("../../../symbol-replace/Image.swift")];
+            self.symbol_replace && self.button => [include_str!("../../../symbol-replace/Button.swift")];
             self.images && self.symbol_paint => [
                 exact_scene_images::SYMBOL_INK_SWIFT,
                 include_str!("../../../image-pipeline/SymbolPaint.swift")
             ];
-            self.image_edges => [crate::build::images::IMAGE_EDGES];
         }
         self.image_events.emit(out);
         out.when(self.later_rows, LATER_ROWS_HOOK);

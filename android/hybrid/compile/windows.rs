@@ -245,7 +245,7 @@ impl Features {
             selection_events,
             context,
             border_patterns: link::plan_uses_border_patterns(plan),
-            box_shadows: link::plan_uses_box_shadow(plan),
+            box_shadows: link::plan_uses_canvas_shadow(plan),
             status_bar: link::plan_uses_status_bar_style(plan),
             image_blur: link::plan_uses_foreground_blur(plan),
             hit_slop: link::plan_uses_hit_slop(plan),
@@ -801,7 +801,7 @@ fn compile_for(
             "Android resource linking requires a plain Contract app with text or images.".into(),
         );
     }
-    crate::native_views::stage_or_check(&plan, app, None, None)?;
+    crate::native_views::stage_or_check(&plan, app, None, None, false)?;
     crate::hybrid_verify::package::check_resources(pack.as_deref(), &plan, installed)?;
     images(app, &plan, None)?;
     Ok((plan, pack))

@@ -869,15 +869,16 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 {
                     Some("handlers.dragend-event")
                 }
-                #[cfg(not(exact_core_no_std))]
-                E::Pointerdown | E::Pointerup | E::Pointercancel
-                    if host == AdmissionHost::Gtk && !sites::range_input(p, &n) =>
+                // GTK sends the pointer to a button and not to what the button shows.
+                #[cfg(any(not(exact_core_product), target_os = "linux"))]
+                E::Pointerdown | E::Pointermove | E::Pointerup | E::Pointercancel
+                    if host == AdmissionHost::Gtk && runs::in_button(&opt_outs.mounts, &n) =>
                 {
                     Some("handlers.pointer-target")
                 }
                 #[cfg(not(exact_core_no_std))]
                 E::Pointerdown | E::Pointermove | E::Pointerup | E::Pointercancel
-                    if matches!(host, AndroidCanvas | UIKit)
+                    if matches!(host, AndroidCanvas | UIKit | AdmissionHost::Gtk)
                         && (matches!(name, Some("TextInput" | "NativeView" | "WebView"))
                             || name == Some("Text") && runs::in_text(&opt_outs.mounts, &n)) =>
                 {
@@ -1261,7 +1262,10 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             }
             // A container declaration needs inherited invalidation on all its symbol descendants.
             if name != Some("Image")
-                && (b.is_style(StyleId::SymbolRendering) || b.is_style(StyleId::SymbolPalette))
+                && matches!(
+                    b.style_id(),
+                    Some(StyleId::SymbolRendering | StyleId::SymbolPalette | StyleId::SymbolEffect)
+                )
             {
                 mark(location, &format!("value.{bname}"), true);
             }
