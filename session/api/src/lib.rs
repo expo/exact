@@ -164,6 +164,8 @@ pub enum Op {
     /// The controls with this accessible name that a person could press in the settled
     /// hostless scene, in reading order.
     Named(String),
+    /// The actions that assistive technology offers on this node in the settled hostless scene.
+    ElementActions(u32),
     TestName(String),
     TestFocus(String),
     DragOffer(String),
@@ -406,6 +408,8 @@ pub enum Answer {
     ImageNodes(Vec<u32>),
     Layout(Result<Vec<f64>, Unmeasured>),
     Named(Result<Vec<u32>, String>),
+    /// Each action's name, the button that it presses and whether that button is disabled.
+    ElementActions(Result<Vec<(String, u32, bool)>, String>),
     TestName(Result<String, String>),
     TestFocus(Result<bool, String>),
     TestPointerMount(Option<u32>),
