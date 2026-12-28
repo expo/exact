@@ -1152,7 +1152,7 @@ fn edit_reply_waits_for_its_frame_and_belongs_to_its_client() {
     let source = include_str!("../../../development/Listener.swift");
     let method = &source
         [source.find("  func receive()").unwrap()..source.find("  func disconnect()").unwrap()];
-    let probe = include_str!("edit_reply.swift").replace("// receiveEdit", method);
+    let probe = include_str!("../../tests/EditReply.swift").replace("// receiveEdit", method);
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("main.swift");
     std::fs::write(&file, probe).unwrap();
