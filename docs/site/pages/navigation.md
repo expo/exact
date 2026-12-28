@@ -539,7 +539,7 @@ On iOS, a solid `background-color` on the route's outer element fills the whole 
 
 The bar and the toolbar of a pushed screen follow the `color-scheme` of its outer element too. If such a screen has no `background-color` and its title could not be read on the app's background, the screen gets the background of the system.
 
-In a browser narrower than 840 pixels, `medium` opens halfway up the window. `large` leaves a gap at the top. `fit-content` fits the contents up to that same limit. With two stops, press Resize or drag the handle to switch heights. From 840 pixels on, the sheet is a centered card.
+In a browser narrower than 840 pixels, `medium` opens halfway up the window. `large` leaves a gap at the top. `120` is 120 pixels high and `45%` is a share of the window’s height. `fit-content` fits the contents. No sheet passes the limit of `large`. With two stops, press Resize or drag the handle to switch heights. From 840 pixels on, the sheet is a centered card.
 
 The browser names the dialog after its heading and moves focus inside. Escape and a press on the dimmed page use the sheet's Back control, if present. Going back in a browser returns focus to the opener, unless the action also calls `focus` or `selectText`:
 

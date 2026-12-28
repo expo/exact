@@ -474,6 +474,31 @@ pub(crate) fn sheet_selector(plan: &Plan) -> Option<&'static str> {
     }
 }
 
+/// The heights of the stops that a route gives in points or as a share of the window.
+fn stop_heights(plan: &Plan) -> String {
+    let rules: std::collections::BTreeSet<_> = plan
+        .routes
+        .iter()
+        .filter(|route| plan.facts.route_options.sheets.contains(plan.str(route.name)))
+        .flat_map(|route| plan.sheet_stops(&route).map(str::to_owned).collect::<Vec<_>>())
+        .filter_map(|stop| {
+            let (number, unit) = match stop.strip_suffix('%') {
+                Some(share) => (share, "dvh"),
+                None => (&*stop, "px"),
+            };
+            let height: f64 = number.parse().ok()?;
+            Some(format!(
+                r#"[data-route-sheet]{MODAL}[navigationdetent="{stop}"]{{height:{height}{unit}!important}}"#
+            ))
+        })
+        .collect();
+    if rules.is_empty() {
+        return String::new();
+    }
+    let rules = Vec::from_iter(rules).concat();
+    format!("@media (width < 840px){{{rules}}}\n")
+}
+
 pub(crate) fn sheet_style(plan: &Plan, selector: &str) -> String {
     use std::fmt::Write;
     let css = super::select_template(
@@ -484,6 +509,7 @@ pub(crate) fn sheet_style(plan: &Plan, selector: &str) -> String {
     let mut out = css.replace(MODAL, selector);
     if declared_sheets(plan) {
         out.push_str(&sheet_template(plan, include_str!("route-dialog.css")));
+        out.push_str(&stop_heights(plan));
     }
     if !has_form_width(plan) {
         return out.replace("var(--sheet-width,35rem)", "35rem");

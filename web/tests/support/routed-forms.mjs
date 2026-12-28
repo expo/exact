@@ -197,6 +197,22 @@ component SettingsSheet(routeKey: string, onOther: action(string)):
     });
   }
 
+  test('a sheet rests at heights in points and in percent', async () => {
+    const source = sheetSource.replace('medium,large', '120 45% large');
+    await open('sheet-heights',source,false,shell,async (page,url) => {
+      await page.setViewportSize({width:412,height:800});
+      await page.goto(url.href);
+      await page.getByText('Open settings').click();
+      const dialog = page.getByRole('dialog',{name:'Settings'});
+      for (const height of [120,360,788]) {
+        expect((await dialog.boundingBox()).height).toBe(height);
+        await dialog.getByRole('button',{name:'Resize'}).click();
+      }
+      await page.setViewportSize({width:840,height:800});
+      expect((await dialog.boundingBox()).height).toBe(720);
+    });
+  });
+
   test('a text-only sheet keeps its contents when resized', async () => {
     await open('sheet-text',sheetApp + '    text "Details"\n',false,shell,async (page,url) => {
       await page.setViewportSize({width:412,height:823});
