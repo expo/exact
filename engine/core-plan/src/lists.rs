@@ -177,6 +177,10 @@ pub fn scroll_opens_at_end(props: &exact_core::scene_delta::Properties) -> bool 
     })
 }
 
+pub fn uses_pins(p: &Plan) -> bool {
+    p.bindings.iter().any(|b| b.is_prop(PropId::KeepMounted))
+}
+
 pub fn uses_selection(p: &Plan) -> bool {
     p.nodes.iter().any(|n| selection(p, &n).is_some())
 }
@@ -358,10 +362,8 @@ fn window_policy_gap(p: &Plan, b: &BindingsRow, across: bool, end: bool) -> Opti
         let allowed = matches!(word(), Some(s) if s == "start" || (end && s == "end"));
         return (!allowed).then_some("list.window-policy");
     }
-    (option(b, PropId::ScrollRestoration)
-        || option(b, PropId::KeepMounted)
-        || !across && option(b, PropId::EstimatedItemWidth))
-    .then_some("list.window-policy")
+    (option(b, PropId::ScrollRestoration) || !across && option(b, PropId::EstimatedItemWidth))
+        .then_some("list.window-policy")
 }
 
 fn window_option(b: &BindingsRow) -> Option<&'static str> {
@@ -370,6 +372,7 @@ fn window_option(b: &BindingsRow) -> Option<&'static str> {
             Some(PropId::Virtualized) => Some("virtualized"),
             Some(PropId::InitialItemCount) => Some("initialItemCount"),
             Some(PropId::ReachMargin) => Some("reachMargin"),
+            Some(PropId::KeepMounted) => Some("keepMounted"),
             _ => None,
         })
         .flatten()
@@ -595,9 +598,19 @@ pub fn enabled(p: &Plan, id: NodesId) -> bool {
         && bindings(p, id).any(|b| sets_virtualized(p, &b, true))
 }
 
-pub(crate) struct FollowReader {
-    pub body: Rc<[exact_core_eval::Step]>,
+#[derive(Clone, Default)]
+pub(crate) struct PolicyReader {
+    pub follow: Option<Rc<[exact_core_eval::Step]>>,
+    #[cfg(exact_list_pins)]
+    pub pins: Option<ListPins>,
     pub reads: BTreeSet<usize>,
+}
+
+#[cfg(exact_list_pins)]
+#[derive(Clone)]
+pub(crate) struct ListPins {
+    pub body: Rc<[exact_core_eval::Step]>,
+    pub keys: BTreeSet<String>,
 }
 
 /// Admission proves the expression in the list's scope. A mounted window
@@ -619,7 +632,7 @@ pub(crate) struct Options {
     pub initial: usize,
     pub margin: Margin,
     pub follow_end: bool,
-    pub follow_reader: Option<Rc<FollowReader>>,
+    pub policy: Option<Rc<PolicyReader>>,
     /// `scroll-start="end"`, admitted only where a host places the list.
     pub start_end: bool,
 }
@@ -678,7 +691,7 @@ impl Options {
             initial: 0,
             margin: Margin::default(),
             follow_end: false,
-            follow_reader: None,
+            policy: None,
             start_end: false,
         };
         let mut initial = None;
@@ -688,6 +701,36 @@ impl Options {
             };
             let expr = match prop {
                 _ if prop == estimated => estimate_expr(p, b.expr)?,
+                PropId::KeepMounted => {
+                    if !cfg!(exact_list_pins)
+                        || !matches!(
+                            host,
+                            AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::Portable
+                        )
+                    {
+                        return Err("list.keep-mounted");
+                    }
+                    match follow {
+                        Follow::Check(_, lower) => {
+                            lower(&p.code_at(b.expr)).map_err(|_| "list.keep-mounted")?;
+                        }
+                        Follow::Mount(bodies) => {
+                            #[cfg(exact_list_pins)]
+                            {
+                                let reader = opt.policy.get_or_insert_with(Default::default);
+                                Rc::make_mut(reader).pins = Some(ListPins {
+                                    body: bodies
+                                        .resolve(p, b.expr)
+                                        .map_err(|_| "list.keep-mounted")?,
+                                    keys: BTreeSet::new(),
+                                });
+                            }
+                            #[cfg(not(exact_list_pins))]
+                            let _ = bodies;
+                        }
+                    }
+                    continue;
+                }
                 InitialItemCount | ReachMargin | ScrollFollowEnd | ScrollStart => b.expr,
                 _ => continue,
             };
@@ -718,17 +761,17 @@ impl Options {
                     if host == AdmissionHost::AppKit
                         || host == AdmissionHost::Portable && !cfg!(target_family = "wasm") =>
                 {
-                    opt.follow_reader = match follow {
+                    match follow {
                         Follow::Check(prove, lower) => {
                             if !prove(p, p.node(id).arm, &b) || lower(&bytes).is_err() {
                                 return Err("list.follow-end");
                             }
-                            None
                         }
-                        Follow::Mount(bodies) => Some(Rc::new(FollowReader {
-                            body: bodies.resolve(p, expr).map_err(|_| "list.follow-end")?,
-                            reads: BTreeSet::new(),
-                        })),
+                        Follow::Mount(bodies) => {
+                            let reader = opt.policy.get_or_insert_with(Default::default);
+                            Rc::make_mut(reader).follow =
+                                Some(bodies.resolve(p, expr).map_err(|_| "list.follow-end")?);
+                        }
                     };
                 }
                 (ScrollFollowEnd, _) => return Err("list.follow-end"),
@@ -907,9 +950,13 @@ pub(super) fn inspect<const SELECT: u32>(
     let whole = links.regions.is_some_and(|r| r.hostless_lists())
         && !handles_edge(p, &n)
         && !bindings(p, id).any(|b| {
-            [PropId::ScrollFollowEnd, PropId::ScrollStart]
-                .iter()
-                .any(|&prop| b.is_prop(prop))
+            [
+                PropId::ScrollFollowEnd,
+                PropId::ScrollStart,
+                PropId::KeepMounted,
+            ]
+            .iter()
+            .any(|&prop| b.is_prop(prop))
         });
     if !whole && ancestors(p, id).any(|n| enabled(p, n)) {
         count("list.nested-window".into(), AdmissionSite::Node(id));
@@ -1027,7 +1074,8 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         ("list.percentage-box", "Give the list fixed lengths for percentage flex basis, horizontal flex padding and rounded corners"),
         ("list.window-axis", "Use a vertical block list, or omit `virtualized=true` so that the strip builds every item. Only the web keeps a horizontal list to the items near the screen. There it is one row, from left to right, without `reorderdrop`"),
         ("list.window-insets", "Put padding and spacing inside each row"),
-        ("list.window-policy", "Use `scroll-start=\"start\"`, or `\"end\"` on iOS or in standalone macOS and Android apps, and omit `scroll-restoration`, `keep-mounted` and `estimated-item-width`. `scrollFollowEnd` controls later updates separately."),
+        ("list.keep-mounted", "Omit `keep-mounted` on this host. For a bounded collection, use a keyed loop in a `scroll` to keep every row mounted."),
+        ("list.window-policy", "Use `scroll-start=\"start\"`, or `\"end\"` on iOS or in standalone macOS and Android apps, and omit `scroll-restoration` and `estimated-item-width`. `scrollFollowEnd` controls later updates separately."),
         ("list.edge-without-window", "Attach reachend to a virtualized list"),
         ("list.estimate", "Give the row estimate a positive number, or one from a derive without inputs"),
         ("list.estimate-precision", "Give the estimate in 1/64-point steps within the signed layout range"),
@@ -1037,6 +1085,7 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         ("value.prop.virtualized", "Set virtualized to a literal boolean on a list"),
         ("value.prop.initialItemCount", "Set initialItemCount on a virtualized list"),
         ("value.prop.reachMargin", "Set reachMargin on a virtualized list"),
+        ("value.prop.keepMounted", "Set `keep-mounted` on a virtualized list"),
     ];
     REPAIRS.iter().copied()
 }

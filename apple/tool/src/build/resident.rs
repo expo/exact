@@ -537,6 +537,7 @@ fn inspect(
     let checks = [
         sharing::command_refusal(plan, !canvas.drawers.is_empty(), false),
         classify::unlinked_list_placement(plan),
+        classify::unlinked_list_pins(plan),
         classify::unlinked_list_selection(plan),
         classify::unlinked_geometry(plan),
         classify::unlinked_wakelock(plan),

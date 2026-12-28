@@ -331,7 +331,7 @@ impl Selected {
             && !(standalone && self.config.clipboard_writer)
             && !(per_app && self.config.uikit.show_picker)
             && !(standalone && self.config.geometry_observers)
-            && !(standalone && self.config.list_selection)
+            && !(standalone && (self.config.list_selection || self.config.list_pins))
             && !screen
             && !self.config.sounds
             && !self.config.reader
@@ -393,6 +393,10 @@ impl Selected {
         reject_if!(!app_host && self.uses_local_provider(plan) =>
             "Local Swift providers require a standalone UIKit app".into());
         let standalone = app_host && !self.config.worlds;
+        if let Some((_, message)) = exact_apple_stamp::classify::unlinked_list_pins(plan) {
+            reject_if!(!(standalone || origin) || matches!(self.own, Some(Own::Seed | Own::DynamicCore)) => message.into());
+            self.config.list_pins = true;
+        }
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_list_selection(plan) {
             reject_if!(!(standalone || origin) || matches!(self.own, Some(Own::Seed | Own::DynamicCore)) => message.into());
             self.config.list_selection = true;

@@ -317,6 +317,9 @@ pub(super) fn command(
     if images {
         directory.as_mut_os_string().push("-img");
     }
+    if selected.list_pins {
+        directory.as_mut_os_string().push("-list-pins");
+    }
     if selected.list_selection {
         directory
             .as_mut_os_string()
@@ -386,6 +389,7 @@ pub(super) fn command(
         (selected.suggestions, "exact_suggestions"),
         (selected.bundle_version, "exact_bundle_version"),
         (!selected.system_spacing, super::NO_SYSTEM_SPACING),
+        (selected.list_pins, "exact_list_pins"),
         (selected.list_selection, "exact_list_selection"),
     ]));
     push_rustflags(&mut args, &flags);

@@ -95,7 +95,7 @@ fn literals_have_no_reader_or_policy_subscription() {
     for enabled in [true, false] {
         let (mut s, id) = chat(&CHAT.replace(CONDITION, &enabled.to_string()));
         let list = s.list(id).unwrap();
-        assert!(list.options.follow_reader.is_none());
+        assert!(list.options.policy.is_none());
         assert_eq!(list.subject.len(), 1);
         s.action(ActionsId(1), &[]).unwrap();
         assert_eq!(following(&s, id), enabled);
@@ -125,7 +125,7 @@ fn pane_and_fold_changes_update_only_the_live_policy_reads() {
         s.list(id)
             .unwrap()
             .options
-            .follow_reader
+            .policy
             .as_ref()
             .unwrap()
             .reads
@@ -173,15 +173,11 @@ fn check_panes(p: &Plan) {
     let mut s = crate::boot(p, 1, Constraints::new(120 * 64, 200 * 64)).unwrap();
     let a = s.target("pane-1").unwrap();
     let b = s.target("pane-2").unwrap();
-    let reader = |id| {
-        s.list(id)
-            .unwrap()
-            .options
-            .follow_reader
-            .as_deref()
-            .unwrap()
-    };
-    assert!(Rc::ptr_eq(&reader(a).body, &reader(b).body));
+    let reader = |id| s.list(id).unwrap().options.policy.as_deref().unwrap();
+    assert!(Rc::ptr_eq(
+        reader(a).follow.as_ref().unwrap(),
+        reader(b).follow.as_ref().unwrap()
+    ));
     for id in [a, b] {
         settle(&mut s, id, 60.);
     }
@@ -215,7 +211,7 @@ fn host_admission_keeps_unrelated_window_refusals() {
         }
     }
     for (option, reason) in [
-        ("keep-mounted=[2]", "list.window-policy"),
+        ("scroll-restoration=\"manual\"", "list.window-policy"),
         ("padding-left=3", "list.window-insets"),
     ] {
         let p = plan(&CHAT.replace("virtualized=true", &format!("virtualized=true {option}")));
@@ -407,3 +403,83 @@ fn admission_names_a_selection_that_the_engine_does_not_link() {
 #[cfg(exact_list_selection)]
 #[path = "selection_tests.rs"]
 mod selection_tests;
+
+const PINNED: &str = r#"component App:
+  state editing = -1
+  state rows: number[] = range(200)
+  action begin:
+    editing = 150
+  action prepend:
+    rows = [999].concat(rows)
+  action finish:
+    editing = -1
+  action remove:
+    rows = rows.filter(n => n != 150)
+  view:
+    list virtualized=true height=100 width=120 estimated-item-height=20 keep-mounted=[some(editing), some(editing), some(500), rows.at(501)] testId="chat":
+      for i in rows key=i:
+        view height=20 testId=`row-${i}`
+"#;
+
+#[test]
+fn sparse_pins_track_identity_across_insertions() {
+    let (mut s, id) = chat(PINNED);
+    let count = |s: &Session| s.list(id).unwrap().mounted_row_indices().count();
+    let ordinary = count(&s);
+    assert!(ordinary < 30 && s.target("row-150").is_none());
+    s.action(ActionsId(0), &[]).unwrap();
+    let row = s.target("row-150").unwrap();
+    assert_eq!(count(&s), ordinary + 1);
+    let mut other = crate::boot(&plan(PINNED), 2, Constraints::new(120 * 64, 100 * 64)).unwrap();
+    assert!(other.target("row-150").is_none());
+    other.action(ActionsId(0), &[]).unwrap();
+    let second = other.target("row-150").unwrap();
+    s.action(ActionsId(1), &[]).unwrap();
+    assert_eq!(s.target("row-150"), Some(row));
+    assert!(count(&s) < 30);
+    settle(&mut s, id, 3000.);
+    assert_eq!(s.target("row-150"), Some(row));
+    settle(&mut s, id, 0.);
+    assert_eq!(s.target("row-150"), Some(row));
+    s.action(ActionsId(2), &[]).unwrap();
+    assert!(s.target("row-150").is_none());
+    assert_eq!(other.target("row-150"), Some(second));
+    other.action(ActionsId(3), &[]).unwrap();
+    assert!(other.target("row-150").is_none());
+    assert!(other.target("row-151").is_none());
+}
+
+#[test]
+fn sparse_pins_limit_is_atomic() {
+    let source = PINNED.replace(
+        "[some(editing), some(editing), some(500), rows.at(501)]",
+        "range(editing + 65)",
+    );
+    let (mut s, id) = chat(&source);
+    let mounted = |s: &Session| {
+        s.list(id)
+            .unwrap()
+            .mounted_row_indices()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(mounted(&s), (0..64).collect::<Vec<_>>());
+    let error = s.action(ActionsId(0), &[]).unwrap_err();
+    assert!(format!("{error:?}").contains("64 keys"), "{error:?}");
+    assert_eq!(mounted(&s), (0..64).collect::<Vec<_>>());
+}
+
+#[test]
+fn sparse_pins_admission_names_the_unsupported_policy() {
+    let app = plan(PINNED);
+    for host in [Host::AppKit, Host::UIKit, Host::Gtk, Host::AndroidCanvas] {
+        let gaps = crate::tests::DYNAMIC
+            .admit_on(host, &app, |_, _| {})
+            .unwrap()
+            .missing;
+        if matches!(host, Host::AppKit | Host::UIKit) {
+            assert!(gaps.is_empty(), "{gaps:?}");
+        } else {
+            assert_eq!(gaps.get("list.keep-mounted"), Some(&1), "{gaps:?}");
+        }
+    }
+}

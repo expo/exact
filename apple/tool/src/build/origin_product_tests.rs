@@ -99,6 +99,7 @@ fn origin_archive_matches_the_swift_readers() {
         hooks.emit(&mut swift);
         let mut selected = crate::selection::OriginArchive {
             collection: OriginCollection::Flat,
+            list_pins: false,
             list_selection: false,
             geometry: false,
             code: Default::default(),
