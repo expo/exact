@@ -85,7 +85,7 @@ than the beta still needs that reason answered.
   `layout/`, `ibex3` + `TypedSlab`, Exact's store, and `game/` + `gpu/`). Last commit holding the
   retired copied `data/` (`exact-data`) composer crate and unused `secrets/broker` feature:
   `72d12feec` (live `data/crypto/`, `data/actor-api/`, `data/seam/`, and `data/storage.d.ts` remain).
-  The owner's standing waiver of 2026-12-23 for requested features admits `canonical/`, a renderer
+  The owner's standing waiver of 2026-12-23 for requested features admits `uniform/`, a renderer
   that an app may choose for the same picture on every platform (LLP 1172.023.007). No app links it
   until step 3 of that document, where `apps/shop` does. The platform's drawing stays the default.
 - **SQLite in an app.** `store/sqlite` is the yardstick Exact's store is measured against and an arm
@@ -497,6 +497,9 @@ than the beta still needs that reason answered.
 - **`exitReasons` in `@exact/device`** (LLP 1209.004 D1, owner waiver of 2026-12-23 for requested
   improvements). An Android app can read how its earlier processes ended, as the system recorded
   it. iOS and macOS follow with MetricKit. Stacks and symbols stay out.
+- **`requestPinWidget` in `@exact/device`** (LLP 1126.000 D16, owner waiver of 2026-12-23 for
+  requested improvements). An Android app can ask the launcher to offer one of its widgets, with
+  its choices. No other platform has such a request.
 - **App-owned Sentry reporting** (LLP 1209.004 D3). The owner waiver of
   2026-12-23 covers the [checkout example](../apps/sentry/GUIDE.md) on
   web, iOS, macOS and Android. The app selects the SDK and controls
@@ -598,7 +601,10 @@ than the beta still needs that reason answered.
   `"modules"` backed by `modules/web/index.js` on Web and `modules/apple/*.swift` on iOS/Apple
   (`ExactModule` / `ExactNativeInstance` / `NativeViewHost`), plus pay-for-use Web `<video>` /
   `<audio>` playback, media events, local asset hashing, and gallery/route transition pause/cleanup,
-  preserving `+0 B` on `apps/hello` (`P9`) and session-scoped isolation (`P12`). Standalone iOS
+  preserving `+0 B` on `apps/hello` (`P9`) and session-scoped isolation (`P12`). The owner waiver of 2026-12-23
+  also releases standalone macOS `audio` with the same controls, ranges, seeks and
+  playback events as foreground iOS `audio`. It covers `audio_session` for foreground
+  iOS playback too. Standalone iOS
   `audio` reports `play`, `pause`, `ended`, `error`, `timeupdate` and `durationchange`, and moves with
   `currentTime` and `fastSeek`. A `video` in a standalone iOS or Mac app reports the same events, and
   so do both elements in an Android app. A standalone iOS or Mac app can also listen for
