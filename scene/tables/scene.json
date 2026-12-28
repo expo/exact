@@ -5101,9 +5101,9 @@
           "u32",
           [
             0,
-            4
+            5
           ],
-          "0 platform default, 1 mini, 2 small, 3 medium/regular, 4 large (1 + index in kernel ControlSize)"
+          "0 platform default, 1 mini, 2 small, 3 medium/regular, 4 large, 5 extra-large (1 + index in kernel ControlSize)"
         ],
         [
           "image_placement",
@@ -5610,6 +5610,18 @@
         ["extend", "u32", [1, 15], "LLP 1263.001 D2. The same physical bands as ImageStyle.extend."]
       ],
       "raises": {"uikit": "View", "appkit": "View", "painted": "Nothing", "android": "Nothing"}
+    },
+    {
+      "name": "ImageStandIn",
+      "rows": "image_stand_ins",
+      "feature": "image_fade",
+      "sparse_extension": true,
+      "key": ["node"],
+      "fields": [
+        ["node", "u32"],
+        ["fade", "f32", "The milliseconds in which the image's picture fades in, 0 without a fade."],
+        ["source", "str", "The picture that shows until the image's own is ready, empty without one."]
+      ]
     }
   ],
   "uikit_styles": {

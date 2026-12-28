@@ -212,7 +212,7 @@ Use a Contract `keyframes` declaration and the `animation` shorthand on a standa
 
 | Contract style | Web projection |
 |---|---|
-| `-exact-additional-safe-area`, `-exact-glass-tint`, `-exact-safe-area-ignore`, `-exact-safe-area-padding`, `-exact-safe-area`, `-exact-scroll-edge-effect-hidden`, `-exact-scroll-edge-effect-style`, `-exact-scroll-edge-effect` | Accepted without effect (a native host's behaviour, with no CSS property) |
+| `-exact-additional-safe-area`, `-exact-control-size`, `-exact-glass-tint`, `-exact-safe-area-ignore`, `-exact-safe-area-padding`, `-exact-safe-area`, `-exact-scroll-edge-effect-hidden`, `-exact-scroll-edge-effect-style`, `-exact-scroll-edge-effect` | Accepted without effect (a native host's behaviour, with no CSS property) |
 | `translate` | CSS `translate` for x and y offsets. Static pages refuse a nonzero z offset |
 | `--exact-safe-area-inset-bottom`, `--exact-safe-area-inset-left`, `--exact-safe-area-inset-right`, `--exact-safe-area-inset-top`, `-webkit-font-smoothing`, `-webkit-text-stroke-color`, `-webkit-text-stroke-width`, `accent-color`, `align-content`, `align-items`, `align-self`, `animation-range` | CSS property of the same name |
 | `animation-timeline`, `animation`, `appearance`, `aspect-ratio`, `backdrop-filter`, `backface-visibility`, `background-attachment`, `background-clip`, `background-color`, `background-image`, `border-bottom-color`, `border-bottom-left-radius` | CSS property of the same name |
@@ -243,8 +243,7 @@ Use a Contract `keyframes` declaration and the `animation` shorthand on a standa
 | `press_background_color`, `press_color`, `press_cursor`, `press_scale` | No direct style attribute |
 | `-exact-exit-animation` | Plays a finite animation on an inert copy of the departing element, or on a closing dialog or popover |
 | `-exact-layout-transition` | Plays when an ordinary element takes another place or size. A dialog or popover changes immediately |
-| `-exact-allows-tightening`, `-exact-content-transition`, `-exact-control-size`, `-exact-corner-style`, `-exact-hover-effect`, `-exact-max-text-size`, `-exact-smart-invert`, `-exact-symbol-effect`, `-exact-symbol-palette`, `-exact-symbol-rendering`, `-exact-symbol-value`, `-exact-symbol-variant` | Refused by the CSS projector (a native host's behaviour, with no CSS property) |
-| `-exact-tint-adjustment` | Refused by the CSS projector (a native host's behaviour, with no CSS property) |
+| `-exact-allows-tightening`, `-exact-content-transition`, `-exact-corner-style`, `-exact-hover-effect`, `-exact-max-text-size`, `-exact-smart-invert`, `-exact-symbol-effect`, `-exact-symbol-palette`, `-exact-symbol-rendering`, `-exact-symbol-value`, `-exact-symbol-variant`, `-exact-tint-adjustment` | Refused by the CSS projector (a native host's behaviour, with no CSS property) |
 | `-exact-press-opacity` | Refused by the CSS projector (a pressed look the host applies while a press is held) |
 | `shape-outside` | Refused by the CSS projector (a structured value needing a dedicated CSS printer and browser cases) |
 | `wrap-flow` | Refused by the CSS projector (absolute exclusions need layout integration; Chrome does not implement wrap-flow) |

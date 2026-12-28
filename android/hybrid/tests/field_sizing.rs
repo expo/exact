@@ -175,9 +175,14 @@ fn only_content_sizing_selects_the_growing_editor_without_expanding_paged_code()
             "{line}"
         );
     }
-    let build_sh = ["build.sh", "plan-features.sh", "compile/compile-only.txt"]
-        .map(|file| fs::read_to_string(root.join("android/hybrid").join(file)).unwrap())
-        .concat();
+    let build_sh = [
+        "build.sh",
+        "host-sources.sh",
+        "plan-features.sh",
+        "compile/compile-only.txt",
+    ]
+    .map(|file| fs::read_to_string(root.join("android/hybrid").join(file)).unwrap())
+    .concat();
     for needle in [
         "--has-field-sizing",
         "rustflags=\"--cfg exact_field_sizing $rustflags\"",

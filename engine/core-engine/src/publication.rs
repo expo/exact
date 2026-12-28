@@ -514,7 +514,22 @@ impl<const SELECT: u32> Sites<SELECT> {
                 isolates
             });
         #[cfg(exact_native)]
-        if kind == Kind::Button {
+        if kind == Kind::Select || cfg!(exact_host_appkit) && kind == Kind::Field {
+            if let Some(control_size) = computed_style
+                .as_deref()
+                .map(|s| s.button_configuration()[1])
+                .filter(|&size| size != 0)
+            {
+                side(
+                    sides,
+                    exact_scene::ButtonFace {
+                        node,
+                        control_size,
+                        ..Default::default()
+                    },
+                );
+            }
+        } else if kind == Kind::Button {
             let reader = core.reader();
             let order = reader.child_order(row.id);
             let mut seen_text = false;
@@ -1154,16 +1169,11 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         #[cfg(any(
             exact_scroll_zoom,
+            exact_image_fade,
             not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
         ))]
-        if let Some(max) = carried_ref
-            .filter(|_| kind == Kind::Scroll)
-            .and_then(|set| carried::number(set, PropId::MaxZoom))
-        {
-            side(
-                sides,
-                exact_scene::ScrollZoom::new(node, max.max(1.) as f32),
-            );
+        if let Some(set) = carried_ref {
+            carried::publish_optional(sides, node, kind, set).map_err(fault)?;
         }
         #[cfg(all(exact_native, exact_host_appkit))]
         if let Some(carried) = carried_ref {
@@ -1308,6 +1318,20 @@ impl<const SELECT: u32> Sites<SELECT> {
             // Native headings keep their own size, even with an app-defined root.
             let resolved = cfg!(exact_android_canvas)
                 || (SELECT & exact_core_plan::ROOT_FONT != 0 && self.root_font);
+            #[cfg(exact_host_appkit)]
+            let resolved = resolved
+                && (core.body_font().app_selected()
+                    || match kind {
+                        Kind::Field | Kind::Select => computed_style
+                            .as_deref()
+                            .is_none_or(|style| style.button_configuration()[1] == 0),
+                        Kind::Text => row
+                            .layout
+                            .and_then(|layout| layout.parent)
+                            .and_then(|parent| core.computed_style(parent))
+                            .is_none_or(|style| style.button_configuration()[1] == 0),
+                        _ => true,
+                    });
             let size = text.font.or_else(|| {
                 row.layout
                     .filter(|_| resolved && fields.heading.is_none())

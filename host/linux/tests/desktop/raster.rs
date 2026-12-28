@@ -1072,7 +1072,8 @@ component App:
             let root = tempfile::tempdir().unwrap();
             std::fs::create_dir(root.path().join("assets")).unwrap();
             if let Some(bytes) = packed {
-                std::fs::write(root.path().join(source), bytes).unwrap();
+                let file = source.split('"').next().unwrap();
+                std::fs::write(root.path().join(file), bytes).unwrap();
             }
             let app = api::describe(root.path(), &plan, false).unwrap();
             let mut host: crate::Host =
@@ -1098,11 +1099,16 @@ component App:
             (photo, sizes.first().map(|s| (s.width, s.height)))
         }
 
-        fn arrive(&mut self) {
+        fn answer(&mut self) -> (String, u64, Loaded) {
             let limit = std::time::Duration::from_secs(20);
             let Ok(Action::Image(url, serial, image)) = self.events.recv_timeout(limit) else {
                 panic!("expected a picture")
             };
+            (url, serial, image)
+        }
+
+        fn arrive(&mut self) {
+            let (url, serial, image) = self.answer();
             self.cache.finish(url, serial, image);
         }
 
@@ -1112,7 +1118,7 @@ component App:
             deliver(&mut self.host.engine, outcomes).unwrap();
             self.host.settle().unwrap();
             self.host.frame().unwrap();
-            self.host.text("told").unwrap()
+            self.host.text("told").unwrap_or_default()
         }
     }
 
@@ -1165,6 +1171,57 @@ component App:
                 assert_eq!(window.told(), said, "{orientation}");
             }
         }
+    }
+
+    /// The stand-in is shown until the photo is here, or for good when it fails. Only the photo
+    /// has a size and runs a handler.
+    #[test]
+    fn seeded_a_stand_in_shows_until_the_photo_is_here() {
+        let (photo, small) = (jpeg(400, 300), jpeg(40, 30));
+        let small_url = "https://photos.example/small.jpg";
+        let page = format!("{URL}\" placeholder=\"{small_url}");
+        for loads in [true, false] {
+            let answer = if loads { photo.clone() } else { vec![0] };
+            let mut window = Window::open(&page, vec![answer, small.clone()], None);
+            window.resolve();
+            let mut answers = [window.answer(), window.answer()];
+            answers.sort_by_key(|(url, ..)| url == URL);
+            let [stand_in, own] = answers;
+            window.cache.finish(stand_in.0, stand_in.1, stand_in.2);
+            let (shown, size) = window.resolve();
+            assert_eq!((width(&shown), size), (40, None));
+            assert_eq!(window.told(), "");
+            window.cache.finish(own.0, own.1, own.2);
+            let (shown, size) = window.resolve();
+            if loads {
+                assert_eq!((width(&shown), size), (400, Some((400., 300.))));
+                assert_eq!(window.told(), "400x300.");
+                window.resolve();
+                assert!(!window.cache.current.contains_key(small_url));
+            } else {
+                assert_eq!((width(&shown), size), (40, None));
+                let told = window.told();
+                assert_ne!(told, "");
+                window.resolve();
+                assert_eq!(window.told(), told, "the failure is told once");
+            }
+        }
+    }
+
+    /// A photo that is here at once does not ask for its stand-in.
+    #[test]
+    fn seeded_a_photo_from_the_package_needs_no_stand_in() {
+        let page = "assets/a.png\" placeholder=\"https://photos.example/small.jpg";
+        let mut png = Vec::new();
+        let mut encoder = png::Encoder::new(&mut png, 4, 3);
+        encoder.set_color(png::ColorType::Rgba);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&[255; 48]).unwrap();
+        writer.finish().unwrap();
+        let mut window = Window::open(page, vec![], Some(&png));
+        let (_, size) = window.resolve();
+        assert_eq!(size, Some((4., 3.)));
+        assert_eq!(window.cache.current.len(), 1);
     }
 
     #[test]

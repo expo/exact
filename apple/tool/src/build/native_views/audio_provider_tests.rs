@@ -50,17 +50,18 @@ component App:
       button "Call" press=connect
 "#;
     let entry = app.join("app.contract");
-    let classify_app = || {
+    let classify_sdk = |sdk| {
         classify(&ClassifyRequest {
             app_dir: app,
             overrides: Default::default(),
-            sdk: exact_apple_stamp::SdkTarget::Simulator,
+            sdk,
             host_target: Target::MacArm64,
             host_env: Default::default(),
             development_host: None,
             keeps_secrets: false,
         })
     };
+    let classify_app = || classify_sdk(exact_apple_stamp::SdkTarget::Simulator);
     fs::write(&entry, contract).unwrap();
     for calls in [false, true] {
         let extra = if calls {
@@ -77,7 +78,10 @@ component App:
         fs::write(app.join("app.json"), doc.to_string()).unwrap();
         let plan = contract::compile_path(&entry).unwrap();
         crate::admit_ios_plan(&plan, app, false).unwrap();
-        classify_app().unwrap();
+        assert!(!classify_app()
+            .unwrap()
+            .entitlements
+            .contains("aps-environment"));
         let pkg = ios(&plan, app).unwrap();
         let mut opts = PlistOptions::minimal("org.example.calls", "Calls");
         pkg.apply_plist(&mut opts);
@@ -151,6 +155,51 @@ component App:
     classify_app().unwrap();
     ios(&plan, app).unwrap();
 
+    let mut incoming = doc.clone();
+    let calls = local::calls::PACKAGE_ID;
+    incoming["packages"][1] = calls.into();
+    fs::write(app.join("app.json"), incoming.to_string()).unwrap();
+    let events = contract.replace(
+        "  view:",
+        "  resource events = callEvents() as shape CallEvent\n  view:",
+    );
+    fs::write(
+        &entry,
+        format!("use callEvents, CallEvent from \"{calls}\"\n{events}      text events.kind\n"),
+    )
+    .unwrap();
+    for grant in [local::LAUNCH, local::calls::PUSH] {
+        let errors = contract::compile_path_ported_for_target(&entry, "ios")
+            .err()
+            .unwrap();
+        assert!(errors.iter().any(|error| error.message.contains(grant)));
+        incoming["grants"]
+            .as_array_mut()
+            .unwrap()
+            .push(grant.into());
+        fs::write(app.join("app.json"), incoming.to_string()).unwrap();
+    }
+    let contract::PortCompiled::Ordinary(plan, _) =
+        contract::compile_path_ported_for_target(&entry, "ios").unwrap()
+    else {
+        panic!()
+    };
+    let pkg = ios(&plan, app).unwrap();
+    assert!(pkg.launches() && !pkg.push_notifications());
+    for (sdk, value) in [
+        (exact_apple_stamp::SdkTarget::Device, "production"),
+        (exact_apple_stamp::SdkTarget::Simulator, "development"),
+    ] {
+        let planned = classify_sdk(sdk).unwrap().entitlements;
+        assert!(
+            planned.contains("aps-environment") && planned.contains(value),
+            "{planned}"
+        );
+        let entitlements =
+            pkg.ios_entitlements(&Default::default(), "org.example.calls", sdk, false, false);
+        assert_eq!(entitlements.aps_environment.as_deref(), Some(value));
+    }
+
     let media = local::media::PACKAGE_ID;
     doc["packages"][1] = media.into();
     for grant in ["fs.read app:/tmp", "fs.write app:/tmp"] {
@@ -172,4 +221,18 @@ component App:
             "{error}"
         );
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn ios_calls_push_before_a_view_and_after_shutdown() {
+    let folder = root().join("modules/packages/calls");
+    let fixture = fs::read_to_string(folder.join("tests/Receiver.swift")).unwrap();
+    let source = fs::read_to_string(folder.join("swift/Calls.swift")).unwrap();
+    let provider = source
+        .lines()
+        .filter(|line| !line.starts_with("import "))
+        .collect::<Vec<_>>()
+        .join("\n");
+    run_provider(&fixture, &provider);
 }

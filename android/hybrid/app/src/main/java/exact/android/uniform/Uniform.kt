@@ -3,11 +3,13 @@ package exact.android
 import android.graphics.Bitmap
 import android.graphics.BlendMode
 import android.graphics.Canvas
+import android.graphics.ColorSpace
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
+import android.hardware.HardwareBuffer
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -28,9 +30,12 @@ internal object UniformNative {
     @JvmStatic external fun close(view: Long)
     @JvmStatic external fun end(view: Long, top: Int)
     @JvmStatic external fun drawings(view: Long, catalogue: ByteArray)
-    @JvmStatic external fun picture(view: Long, source: String, width: Int, height: Int, pixels: ByteBuffer)
+    @JvmStatic external fun picture(view: Long, source: String, bitmap: Bitmap)
+    @JvmStatic external fun forget(view: Long, source: String)
+    @JvmStatic external fun face(view: Long): String?
+    @JvmStatic external fun font(view: Long, face: String, file: ByteBuffer?, index: Int, axes: String)
     @JvmStatic external fun wanted(view: Long): String?
-    @JvmStatic external fun letter(view: Long, width: Int, height: Int, pixels: ByteBuffer, edges: FloatArray)
+    @JvmStatic external fun letter(view: Long, bitmap: Bitmap, edges: FloatArray)
     @JvmStatic external fun scroll(view: Long, node: Int, x: Float, y: Float)
     @JvmStatic external fun refresh(
         view: Long, top: Int, revision: Long, width: Int, height: Int, scale: Float, dark: Boolean, ground: Int,
@@ -38,7 +43,7 @@ internal object UniformNative {
     ): Boolean
     @JvmStatic external fun still(view: Long, node: Int, width: Int, height: Int)
     @JvmStatic external fun shown(view: Long, node: Int): IntArray
-    @JvmStatic external fun pixels(view: Long, texture: Int, into: ByteBuffer): Boolean
+    @JvmStatic external fun tile(view: Long, texture: Int): HardwareBuffer?
 }
 
 internal object UniformScenes {
@@ -81,14 +86,13 @@ internal class UniformPage {
     @Volatile private var view = 0L
     private var opened = false
     /** The tiles that are shown or can be shown again, by their textures. */
-    private val tiles = HashMap<Int, Bitmap>()
+    private val tiles = HashMap<Int, Bitmap?>()
     /** What the last refresh shows of the page for 0 and of each dialog or sheet, and of the boxes that move in it. */
     private val shows = HashMap<Int, HashMap<Int, Shown>>()
     private var page: ExactCanvasView? = null
-    private var given = HashMap<String, Bitmap>()
-    private var copy = ByteBuffer.allocateDirect(0)
+    /** The width of each picture that the renderer has, by its source. */
+    private val given = HashMap<String, Int>()
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    private val fonts = GlyphTextRenderer()
     private val whole = Rect()
     private val round = Path()
     private val matrix = Matrix()
@@ -126,9 +130,11 @@ internal class UniformPage {
             val drawings = runCatching { host.context.assets.open("vectors.bin").use { it.readBytes() } }
             drawings.getOrNull()?.let { UniformNative.drawings(view, it) }
         }
+        val fonts = scene.tier2.renderer
+        giveFonts(fonts)
         givePictures(host)
         val density = host.resources.displayMetrics.density
-        giveLetters(density)
+        giveLetters(fonts, density)
         val top = host.renderRootOverride
         if (top !in shows) begin(host, top)
         val moves = moves(host)
@@ -136,7 +142,8 @@ internal class UniformPage {
             host.postInvalidateOnAnimation()
         }
         val gone = UniformNative.shown(view, -1)
-        for (at in 1..gone[0]) tiles.remove(gone[at])
+        // Not left to the garbage collector, which does not count the memory of a tile.
+        for (at in 1..gone[0]) tiles.remove(gone[at])?.recycle()
         val shown = HashMap<Int, Shown>()
         collect(top, shown)
         shows[top] = shown
@@ -222,9 +229,11 @@ internal class UniformPage {
                     paint.color = shows
                     canvas.drawRect(left.toFloat(), upper.toFloat(), right.toFloat(), bottom.toFloat(), paint)
                 } else {
-                    val tile = tiles.getOrPut(shows) { tile(shows, right - left, bottom - upper) }
+                    val tile = tiles.getOrPut(shows) { tile(shows) } ?: return@repeat
+                    // Only the system's GPU draws from this memory.
+                    val shown = if (canvas.isHardwareAccelerated) tile else tile.copy(Bitmap.Config.ARGB_8888, false)
                     paint.alpha = 255
-                    canvas.drawBitmap(tile, left.toFloat(), upper.toFloat(), paint)
+                    canvas.drawBitmap(shown, left.toFloat(), upper.toFloat(), paint)
                 }
             }
             paint.blendMode = null
@@ -314,20 +323,29 @@ internal class UniformPage {
     /** Gives the bitmaps that the store has for the scene and that the view does not have yet. */
     private fun givePictures(host: ExactCanvasView) {
         val scene = host.scene
+        given.keys.removeAll { url -> (url !in scene.imageNodesByUrl).also { if (it) UniformNative.forget(view, url) } }
         for ((url, nodes) in scene.imageNodesByUrl) {
             val picture = nodes.mapNotNull { id -> scene.nodeById(id)?.let(host::imageBitmap) }
                 .maxByOrNull { it.width } ?: continue
-            val last = given[url]
-            if (last != null && last.width >= picture.width) continue
+            if (given.getOrDefault(url, 0) >= picture.width) continue
             val bytes = if (picture.config == Bitmap.Config.ARGB_8888) picture else picture.copy(Bitmap.Config.ARGB_8888, false)
-            bytes.copyPixelsToBuffer(room(bytes.width * bytes.height * 4))
-            UniformNative.picture(view, url, bytes.width, bytes.height, copy)
-            given[url] = picture
+            UniformNative.picture(view, url, bytes)
+            given[url] = picture.width
+        }
+    }
+
+    /** Gives the fonts that are in the app, which have no file that the renderer could open. */
+    private fun giveFonts(fonts: GlyphTextRenderer) {
+        while (true) {
+            val face = UniformNative.face(view) ?: return
+            val font = if (Build.VERSION.SDK_INT >= 31) fonts.resolveApi31Font(face) else null
+            val axes = font?.axes.orEmpty().joinToString(",") { "'${it.tag}' ${it.styleValue}" }
+            UniformNative.font(view, face, font?.buffer, font?.ttcIndex ?: 0, axes)
         }
     }
 
     /** Draws the glyphs in colours of their own that the renderer asks for. */
-    private fun giveLetters(density: Float) {
+    private fun giveLetters(fonts: GlyphTextRenderer, density: Float) {
         while (true) {
             val (glyph, size, face) = UniformNative.wanted(view)?.split(' ', limit = 3) ?: return
             // A font has such glyphs from Android 13 on, and this draws them from Android 12 on.
@@ -340,24 +358,14 @@ internal class UniformPage {
             val picture = Bitmap.createBitmap(whole.width(), whole.height(), Bitmap.Config.ARGB_8888)
             val at = floatArrayOf(-whole.left.toFloat(), -whole.top.toFloat())
             Canvas(picture).drawGlyphs(intArrayOf(glyph.toInt()), 0, at, 0, 1, font, paint)
-            picture.copyPixelsToBuffer(room(whole.width() * whole.height() * 4))
             val points = floatArrayOf(
                 whole.left / density, whole.top / density, whole.right / density, whole.bottom / density,
             )
-            UniformNative.letter(view, whole.width(), whole.height(), copy, points)
+            UniformNative.letter(view, picture, points)
         }
     }
 
-    private fun room(size: Int): ByteBuffer {
-        if (copy.capacity() != size) copy = ByteBuffer.allocateDirect(size)
-        copy.rewind()
-        return copy
-    }
-
-    private fun tile(texture: Int, width: Int, height: Int): Bitmap {
-        room(width * height * 4)
-        val tile = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        if (UniformNative.pixels(view, texture, copy)) tile.copyPixelsFromBuffer(copy)
-        return tile
-    }
+    /** A tile's picture, in the memory that the renderer drew it into. */
+    private fun tile(texture: Int): Bitmap? =
+        UniformNative.tile(view, texture)?.use { Bitmap.wrapHardwareBuffer(it, ColorSpace.get(ColorSpace.Named.SRGB)) }
 }

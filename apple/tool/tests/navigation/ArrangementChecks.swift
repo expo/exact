@@ -29,7 +29,8 @@ struct ExactContentOwnerId {
 struct Revision { var native_views: [ExactSceneNativeViewData] = [] }
 
 final class Snapshot {
-  let raw = UnsafeMutableRawPointer(bitPattern: 1)!
+  var raw: Snapshot { self }
+  var layout = "overlay"
   var parents: [Int64: Int64] = [9: 1, 10: 9, 11: 10, 12: 10]
   var childMap: [UInt32: [UInt32]] = [10: [11, 12]]
   var nodes: [UInt32: ExactSceneNode] = [1: .init(), 10: .init(), 11: .init(), 12: .init()]
@@ -49,15 +50,13 @@ final class Snapshot {
   }
 }
 
-func stringBytes(_ read: (UnsafeMutablePointer<UInt8>?) -> Int) -> String {
-  let text =
-    "arranged-panes\0"
-    + #"{"pane-layout":"overlay","title-display":"inline","content-scroll":"secondary"}"#
-  return text
-}
+func stringBytes(_ read: (UnsafeMutablePointer<UInt8>?) -> String) -> String { read(nil) }
 func exact_snapshot_side_text(
-  _: UnsafeMutableRawPointer, _: UInt32, _: UInt64, _: UnsafeMutablePointer<UInt8>?
-) -> Int { 0 }
+  _ scene: Snapshot, _: UInt32, _: UInt64, _: UnsafeMutablePointer<UInt8>?
+) -> String {
+  return "arranged-panes\0"
+    + #"{"pane-layout":"\#(scene.layout)","title-display":"inline","content-scroll":"secondary"}"#
+}
 func exact_session_update_owner(
   _: UnsafeMutableRawPointer, _: ExactContentOwnerId, _: UnsafeRawPointer?
 )
@@ -262,6 +261,50 @@ struct ArrangementChecks {
     precondition(reparented.superview === targetB, "arrangement stayed in old parent")
     assertSnapped(reparented, width: 520, "reparented arrangement animated")
     closeArrangements(host)
+    let scene = host.snapshot!
+    let scrollers = [primary, secondary]
+    for (index, scroll) in scrollers.enumerated() {
+      scroll.contentSize = CGSize(width: 200, height: 2000)
+      scroll.contentOffset.y = CGFloat(160 + index * 100)
+      host.views[UInt32(11 + index)] = scroll
+    }
+    func split(_ width: Int, _ height: Int, _ ranges: String, _ fraction: CGFloat)
+      -> UIArrangementViewController
+    {
+      scene.layout = "automatic " + ranges
+      scene.nodes[10]?.frame = CGRect(x: 0, y: 0, width: width, height: height)
+      UIView.performWithoutAnimation {
+        syncArrangements(host, rev)
+        window.layoutIfNeeded()
+      }
+      let controller = owner.children.first as! UIArrangementViewController
+      let pane = controller.viewController(for: .secondary)!.view!
+      let horizontal = width > height
+      precondition(
+        controller.state(for: .secondary)?.splitAxis == (horizontal ? .horizontal : .vertical))
+      let size = horizontal ? pane.bounds.width : pane.bounds.height
+      precondition(abs(size - 951 * fraction) < 1, "secondary size \(size) for \(ranges)")
+      for (index, scroll) in scrollers.enumerated() {
+        precondition(scroll.superview === arrangedParent(host, UInt32(11 + index)))
+        precondition(scroll.contentOffset.y == CGFloat(160 + index * 100), "scroll moved")
+      }
+      return controller
+    }
+    let ranges = "25% 33% 45% / 20% 40% 50%"
+    let bounds = ArrangementSettings(layout: "automatic " + ranges).secondaryRanges!
+    precondition(
+      bounds.width.minimum == .fractional(0.25) && bounds.width.maximum == .fractional(0.45))
+    precondition(
+      bounds.height.minimum == .fractional(0.20) && bounds.height.maximum == .fractional(0.50))
+    let pair = split(951, 669, ranges, 0.33)
+    let firstPane = arrangedParent(host, 11)
+    let secondPane = arrangedParent(host, 12)
+    precondition(split(951, 669, "45% 50% 55% / 20% 40% 50%", 0.50) === pair)
+    precondition(split(669, 951, ranges, 0.40) === pair)
+    precondition(split(669, 951, "25% 33% 45% / 20% 25% 30%", 0.25) === pair)
+    precondition(firstPane === arrangedParent(host, 11) && secondPane === arrangedParent(host, 12))
+    closeArrangements(host)
+    scene.layout = "overlay"
     let pad = UIView(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
     let stroke = CAShapeLayer()
     stroke.path = UIBezierPath(ovalIn: pad.bounds).cgPath
@@ -285,7 +328,6 @@ struct ArrangementChecks {
       precondition(secondary.contentOffset.y == 320)
     }
     closeArrangements(host)
-    let scene = host.snapshot!
     scene.nodes[12]?.kind = SceneKind.box.rawValue
     host.views[12] = UIView()
     for kind in [SceneKind.image, .pressable, .field] {

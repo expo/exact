@@ -630,6 +630,15 @@ fn midi_notes_keep_the_time_of_their_virtual_source() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn seeded_shortcut_holds_release_once_and_limit_escape_to_the_hold() {
+    run_installed(
+        "shortcut-holds",
+        include_str!("../../../tests/ShortcutHoldsTest.swift"),
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn seeded_focused_text_checks_the_caret_before_and_after_the_read() {
     run_installed(
         "desktop-accessibility",
@@ -922,11 +931,24 @@ fn live_video_plays_generated_frames() {
 
 #[cfg(target_os = "macos")]
 fn build_view(app: &Path, selected: &Packages, fixture: Option<&str>) -> std::process::Command {
+    build_view_for(app, selected, fixture, None)
+}
+
+#[cfg(target_os = "macos")]
+fn build_view_for(
+    app: &Path,
+    selected: &Packages,
+    fixture: Option<&str>,
+    simulator: Option<&str>,
+) -> std::process::Command {
     use std::process::Command;
     let provider = &selected.providers[0];
     fs::write(app.join("Bindings.swift"), &provider.bindings).unwrap();
     let swift = || {
         let mut cmd = Command::new("xcrun");
+        if simulator.is_some() {
+            cmd.args(["--sdk", "iphonesimulator"]);
+        }
         cmd.current_dir(app).args([
             "swiftc",
             "-swift-version",
@@ -935,6 +957,9 @@ fn build_view(app: &Path, selected: &Packages, fixture: Option<&str>) -> std::pr
             "-I",
             ".",
         ]);
+        if let Some(target) = simulator {
+            cmd.args(["-target", target]);
+        }
         cmd
     };
     for name in ["ExactModules", "ExactAppModules"] {
@@ -1161,7 +1186,20 @@ fn window_scene_belongs_to_the_live_page_also_when_a_screen_covers_it() {
     let covered = r"next: \.presentedViewController";
     assert_eq!(source.matches(covered).count(), 1);
     let own_only = source.replace(covered, "next: { _ in nil }");
-    for (name, source, passes) in [("sdk", &source, true), ("own", &own_only, false)] {
+    let strong = source.replace(
+        "weak var scene: UIWindowScene?",
+        "var scene: UIWindowScene?",
+    );
+    let reserved = source.replace(
+        "perform(scene)",
+        "host.requests[call.requestId]?.presenting = true\n      perform(scene)",
+    );
+    for (name, source, passes) in [
+        ("sdk", &source, true),
+        ("own", &own_only, false),
+        ("strong", &strong, false),
+        ("reserved", &reserved, false),
+    ] {
         fs::write(dir.path().join("ExactSDK.swift"), source).unwrap();
         output(
             swift()
@@ -1353,3 +1391,10 @@ fn accessibility_examples_stay_in_their_apps() {
         assert!(uses_example(app), "{app}");
     }
 }
+
+#[path = "scanner_tests.rs"]
+mod scanner;
+
+#[cfg(target_os = "macos")]
+#[path = "outline_tests.rs"]
+mod outline;
