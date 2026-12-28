@@ -18,14 +18,14 @@ const LAYERS: usize = 12;
 /// How many tiles are drawn ahead of a scroll, and how many are kept behind it.
 const AHEAD: i32 = 2;
 const BEHIND: i32 = 1;
-/// Tiles away from what shows are kept too, those shown last: as many screens' worth, or this
-/// many pixels where that is more. A scroll back to one draws nothing, and makes none of its
-/// pictures again.
+/// Tiles away from what shows are kept too, and those of a page that is gone, the ones shown last:
+/// as many screens' worth, or this many pixels where that is more. A scroll or a page back to one
+/// draws nothing, and makes none of its pictures again.
 const SPARE: i64 = 4;
 const SPARE_PIXELS: i64 = 12 << 20;
 /// The shortest side of a tile in device pixels, unless its layer shows less.
 const SHORTEST: i32 = 128;
-/// How far ahead of a scroll, in parts of the view, pictures are wanted.
+/// How far ahead of a scroll, in parts of the view, pictures are wanted once it has begun.
 const WANTED: f32 = 1.;
 /// How many plans a tile on the screen shows what it did before while a picture is not there.
 const PATIENCE: u8 = 3;
@@ -122,12 +122,26 @@ impl Kept {
     /// How many pixels it holds, if it shows all that it should and nothing is drawn for it.
     fn settled(&self) -> Option<i64> {
         let (look, shows) = self.shown.filter(|(look, _)| look.whole)?;
-        let [left, top, right, bottom] = look.edges.map(i64::from);
         self.drawing.is_none().then_some(match shows {
             Shows::Colour(_) => 0,
-            Shows::Drawn(_) => (right - left) * (bottom - top),
+            Shows::Drawn(_) => pixels(look.edges),
         })
     }
+}
+
+fn pixels(edges: [i32; 4]) -> i64 {
+    let [left, top, right, bottom] = edges.map(i64::from);
+    (right - left) * (bottom - top)
+}
+
+/// A tile that was drawn, for whatever place next shows the same.
+struct Left {
+    look: Look,
+    view: Handle<TextureView>,
+    /// The number of the last plan that it was near in.
+    near: u64,
+    /// Whether its place shows something else now. The page of any other is gone.
+    changed: bool,
 }
 
 /// A run of the page's instances that move together.
@@ -142,6 +156,14 @@ struct Plane {
     bounds: [f32; 4],
     /// The opaque colour behind all that shows of it.
     behind: Option<[u8; 3]>,
+}
+
+/// How a layer has moved.
+struct Moved {
+    offset: [i32; 2],
+    /// On each axis, whether what shows last moved forward in it, and whether it moved at all.
+    forward: [bool; 2],
+    ever: [bool; 2],
 }
 
 /// A column or a row of tiles.
@@ -177,10 +199,11 @@ pub struct Tiles {
     /// Counts the changes to the page and to `placed`.
     read: u64,
     kept: HashMap<(LayerKey, [i32; 2]), Kept>,
+    /// Tiles without a place, by the hash of what they show.
+    left: HashMap<u64, Left>,
     /// How many plans were made.
     plans: u64,
-    /// Where each layer was, and on each axis whether what shows last moved forward in it.
-    moved: HashMap<LayerKey, ([i32; 2], [bool; 2])>,
+    moved: HashMap<LayerKey, Moved>,
     /// The number of the last frame planned, and of the last that the GPU has done.
     planned: u64,
     done: u64,
@@ -222,6 +245,7 @@ impl Tiles {
             placed: vec![],
             read: 0,
             kept: HashMap::new(),
+            left: HashMap::new(),
             plans: 0,
             moved: HashMap::new(),
             planned: 0,
@@ -285,11 +309,16 @@ impl Tiles {
             let latest = kept.and_then(Kept::latest);
             let wants = kept.map_or(0, |kept| kept.wants);
             let same = latest.is_some_and(|look| look.hash == wants);
-            if same && latest.is_some_and(|look| look.whole) {
+            if same && latest.is_some_and(|look| look.whole) || self.take(cell.key, wants) {
                 continue;
             }
             let pictures = self.pictures(cell);
             let missing = pictures.iter().any(|key| !self.renderer.has(key));
+            // One that is farther ahead was not read.
+            if missing && !cell.near && self.left.contains_key(&self.hash(cell)) {
+                continue;
+            }
+            let kept = self.kept.get(&cell.key);
             let shows = cell.away == 0;
             let waits = kept.is_none_or(|kept| {
                 // A tile is drawn into one texture at a time, and without a picture only when it
@@ -325,10 +354,10 @@ impl Tiles {
             let kept = self.kept.get_mut(&cell.key).expect("a tile that is kept");
             if pass.draws.is_empty() && look.opaque {
                 let [red, green, blue, _] = pass.clear;
-                let colour = Shows::Colour([red, green, blue]);
-                if let Some((_, Shows::Drawn(view))) = kept.shown.replace((look, colour)) {
-                    self.free.push(view);
-                }
+                let before = kept
+                    .shown
+                    .replace((look, Shows::Colour([red, green, blue])));
+                self.leave(before, self.plans, true);
                 continue;
             }
             let view = target(sides);
@@ -373,15 +402,50 @@ impl Tiles {
         plan
     }
 
+    /// Shows a tile that was drawn before in this place, if it shows what the place wants.
+    fn take(&mut self, key: (LayerKey, [i32; 2]), wants: u64) -> bool {
+        let Some(kept) = self.kept.get_mut(&key) else {
+            return false;
+        };
+        let Some(Left { look, view, .. }) = self.left.remove(&wants) else {
+            return false;
+        };
+        let before = kept.shown.replace((look, Shows::Drawn(view)));
+        let drawing = kept.drawing.take();
+        self.leaving
+            .extend(drawing.map(|(frame, _, view)| (frame, view)));
+        self.leave(before, self.plans, true);
+        true
+    }
+
+    /// Keeps what a place showed, if it was drawn whole.
+    fn leave(&mut self, shown: Option<(Look, Shows)>, near: u64, changed: bool) {
+        let Some((look, Shows::Drawn(view))) = shown else {
+            return;
+        };
+        let left = Left {
+            look,
+            view,
+            near,
+            changed,
+        };
+        let gone = match look.whole {
+            true => self.left.insert(look.hash, left),
+            false => Some(left),
+        };
+        self.free.extend(gone.map(|left| left.view));
+    }
+
     /// Takes in what the GPU has done.
     fn settle(&mut self) {
+        let mut before = vec![];
         for kept in self.kept.values_mut() {
-            if let Some((_, look, view)) = kept.drawing.take_if(|(frame, ..)| *frame <= self.done)
-                && let Some((_, Shows::Drawn(before))) =
-                    kept.shown.replace((look, Shows::Drawn(view)))
-            {
-                self.free.push(before);
+            if let Some((_, look, view)) = kept.drawing.take_if(|(frame, ..)| *frame <= self.done) {
+                before.push(kept.shown.replace((look, Shows::Drawn(view))));
             }
+        }
+        for shown in before {
+            self.leave(shown, self.plans, true);
         }
         self.leaving.retain(|(frame, view)| {
             let done = *frame <= self.done;
@@ -529,16 +593,19 @@ impl Tiles {
             plane.bounds[2].ceil() as i32,
             plane.bounds[3].ceil() as i32,
         ];
-        let forward = {
-            let (last, forward) = self.moved.entry(plane.key).or_insert((offset, [true; 2]));
-            for axis in 0..2 {
-                if offset[axis] != last[axis] {
-                    forward[axis] = offset[axis] < last[axis];
-                }
+        let moved = self.moved.entry(plane.key).or_insert(Moved {
+            offset,
+            forward: [true; 2],
+            ever: [false; 2],
+        });
+        for axis in 0..2 {
+            if offset[axis] != moved.offset[axis] {
+                moved.forward[axis] = offset[axis] < moved.offset[axis];
+                moved.ever[axis] = true;
             }
-            *last = offset;
-            *forward
-        };
+        }
+        moved.offset = offset;
+        let (forward, ever) = (moved.forward, moved.ever);
         let axis = |axis: usize| {
             let view = [clip[axis] - offset[axis], clip[axis + 2] - offset[axis]];
             let long = view[1] - view[0];
@@ -555,7 +622,10 @@ impl Tiles {
             let tile = |at: i32| (at - from[axis]).div_euclid(side);
             let content = tile(bounds[axis])..tile(bounds[axis + 2] - 1) + 1;
             let seen = tile(view[0])..tile(view[1] - 1) + 1;
-            let ahead = (long as f32 * WANTED) as i32 / side;
+            let ahead = match ever[axis] {
+                true => (long as f32 * WANTED) as i32 / side,
+                false => 0,
+            };
             let [before, after] = match forward[axis] {
                 true => [BEHIND, ahead.max(AHEAD)],
                 false => [ahead.max(AHEAD), BEHIND],
@@ -617,24 +687,42 @@ impl Tiles {
             .collect();
         self.plans += 1;
         let layers: HashSet<_> = self.planes.iter().map(|plane| plane.key).collect();
+        let gone: Vec<_> = self
+            .kept
+            .extract_if(|key, _| !layers.contains(&key.0))
+            .collect();
+        for (_, kept) in gone {
+            self.leave(kept.shown, kept.near, false);
+            self.leaving
+                .extend(kept.drawing.map(|(frame, _, view)| (frame, view)));
+        }
+        let screen = i64::from(self.size.width) * i64::from(self.size.height);
+        // The second is for tiles whose place shows something else.
+        let mut room = [(SPARE * screen).max(SPARE_PIXELS), screen];
         let mut away = vec![];
         for (key, kept) in &mut self.kept {
             if near.contains(key) {
                 kept.near = self.plans;
-            } else if let Some(pixels) = kept.settled().filter(|_| layers.contains(&key.0)) {
-                away.push((kept.near, *key, pixels));
+            } else if let Some(pixels) = kept.settled() {
+                away.push((kept.near, key.1, Ok(*key), pixels, false));
             }
         }
-        away.sort_unstable_by_key(|(near, key, _)| (std::cmp::Reverse(*near), key.1));
-        let screen = i64::from(self.size.width) * i64::from(self.size.height);
-        let mut room = (SPARE * screen).max(SPARE_PIXELS);
-        let spare = away.into_iter().take_while(|(.., pixels)| {
-            room -= pixels;
-            room >= 0
-        });
-        let spare: HashSet<_> = spare.map(|(_, key, _)| key).collect();
+        for (hash, left) in &self.left {
+            let [x, y, ..] = left.look.edges;
+            let pixels = pixels(left.look.edges);
+            away.push((left.near, [x, y], Err(*hash), pixels, left.changed));
+        }
+        away.sort_unstable_by_key(|(near, at, ..)| (std::cmp::Reverse(*near), *at));
+        let mut spare = HashSet::new();
+        for (.., which, pixels, changed) in away {
+            let room = &mut room[usize::from(changed)];
+            *room -= pixels;
+            if *room >= 0 {
+                spare.insert(which);
+            }
+        }
         self.kept.retain(|key, kept| {
-            let stays = near.contains(key) || spare.contains(key);
+            let stays = near.contains(key) || spare.contains(&Ok(*key));
             if !stays {
                 if let Some((_, Shows::Drawn(view))) = kept.shown {
                     self.free.push(view);
@@ -644,16 +732,27 @@ impl Tiles {
             }
             stays
         });
+        self.left.retain(|hash, left| {
+            let stays = spare.contains(&Err(*hash));
+            if !stays {
+                self.free.push(left.view);
+            }
+            stays
+        });
         self.moved
             .retain(|key, _| self.planes.iter().any(|plane| plane.key == *key));
     }
 
     /// Hashes what a tile shows of the page, if the page or a place in it has changed.
     fn read(&mut self, cell: &Cell) {
-        let kept = self.kept.entry(cell.key).or_default();
-        if kept.read == self.read {
-            return;
+        if self.kept.entry(cell.key).or_default().read != self.read {
+            let wants = self.hash(cell);
+            let kept = self.kept.get_mut(&cell.key).expect("a tile that is kept");
+            (kept.read, kept.wants) = (self.read, wants);
         }
+    }
+
+    fn hash(&self, cell: &Cell) -> u64 {
         let plane = &self.planes[cell.plane];
         let tile = floats(cell.edges);
         let mut hash = DefaultHasher::new();
@@ -681,7 +780,7 @@ impl Tiles {
                 }
             }
         }
-        (kept.read, kept.wants) = (self.read, hash.finish());
+        hash.finish()
     }
 
     /// The pictures that a tile shows.

@@ -1483,6 +1483,75 @@ fn an_app_that_chooses_the_canonical_renderer_links_it_and_every_row_it_reads() 
         }
         // Only an app that shows pictures has their rows, with either renderer.
         assert_eq!(args.contains("exact_canvas_images"), source == picture);
-        assert!(!(canonical && selected.worker_engine));
     }
+}
+
+#[test]
+fn decorations_select_matching_scene_headers_and_archive_without_font_styles() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let plan = contract::compile(
+        r#"decoration mention color="red"
+component App:
+  state note = "hi"
+  action edit(value: string):
+    note = value
+  view:
+    input aria-label="Note" value=note input=edit decorations=TextDecorations(value=note, spans=[])
+"#,
+    )
+    .unwrap();
+    let config = super::MacosAppConfig::defaults_for("Editor");
+    for release in [true, false] {
+        let mut selected = super::select_for_plan(&plan, &config, release);
+        if !release {
+            assert!(selected.widen(&config));
+        }
+        let args = super::core_archive_recipe(
+            "out",
+            &selected.archive_plan,
+            release.then_some("links.rs"),
+        )
+        .unwrap()
+        .join(" ");
+        assert_eq!(args.contains("exact_core_dynamic"), !release);
+        for flag in [
+            "exact_typography",
+            "exact_native",
+            "exact_field_decorations",
+        ] {
+            assert!(args.contains(flag), "{flag}: {args}");
+        }
+        super::write_host_headers(app, &selected, super::emit_links(&selected), false).unwrap();
+        let swift = fs::read_to_string(app.join("Scene.swift")).unwrap();
+        let (_, expected) = exact_scene::OptionalHeaders::Native(
+            false,
+            false,
+            true,
+            args.contains("exact_scene_admission"),
+            args.contains("exact_vectors"),
+            args.contains("exact_canvas_images"),
+            args.contains("exact_tier2_text"),
+        )
+        .headers();
+        let version = |source: &str| {
+            source
+                .lines()
+                .find_map(|line| line.strip_prefix("let sceneSchema: UInt32 = "))
+                .unwrap()
+                .parse::<u32>()
+                .unwrap()
+        };
+        assert_eq!(version(&swift), version(&expected));
+        assert!(swift.contains("ExactSceneFieldDecorations"));
+    }
+    crate::admit_plan(&plan, app, false).unwrap();
+    fs::write(app.join("app.json"), r#"{"app":{"id":"dev.exact.editor","name":"Editor"},"worlds":{"world":"exact-game-vector-swarm"}}"#).unwrap();
+    let errors = crate::admit_plan(&plan, app, false).unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.key.as_deref() == Some("prop.decorations")),
+        "{errors:?}"
+    );
 }

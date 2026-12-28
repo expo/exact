@@ -14,6 +14,33 @@ const ANDROID: &str = "xmlns:android=\"http://schemas.android.com/apk/res/androi
 /// `widget/WidgetText.kt` measures with the same choices.
 const LINE: &str = "android:id=\"@+id/exact_widget_view\" android:layout_width=\"wrap_content\" android:layout_height=\"wrap_content\" android:includeFontPadding=\"false\"";
 
+/// The variables of `build.sh` that select a painter, and whether a plan needs it. The app's own
+/// library does not change for its widgets, so these select Kotlin sources alone.
+type Painter = (&'static str, fn(&Plan) -> bool);
+const PAINTERS: [Painter; 5] = [
+    ("has_gradients", exact_core_link::plan_uses_gradient),
+    (
+        "has_background_layers",
+        exact_core_link::plan_uses_background_layers,
+    ),
+    (
+        "has_border_patterns",
+        exact_core_link::plan_uses_border_patterns,
+    ),
+    ("has_progress", exact_core_link::plan_uses_android_progress),
+    ("has_symbols", exact_core_link::plan_uses_images),
+];
+
+/// What [`stage_widgets`] staged, for the scripts of the build.
+#[derive(Debug, Default, PartialEq)]
+pub struct Staged {
+    pub widgets: usize,
+    /// Whether one draws a picture.
+    pub pictures: bool,
+    /// The names in `PAINTERS` that they need.
+    pub painters: Vec<&'static str>,
+}
+
 /// The part of a kind in the names of its class, its plan and its resources. Android knows a placed
 /// widget by its class, so the name does not depend on the order of the entries.
 pub(crate) fn slug(kind: &str) -> String {
@@ -102,7 +129,7 @@ fn layouts() -> Vec<(String, String)> {
         format!("<TextView {ANDROID} {LINE} android:breakStrategy=\"simple\" android:hyphenationFrequency=\"none\" android:ellipsize=\"end\" {more}/>\n")
     };
     let mut all = vec![
-        ("".into(), ground("<FrameLayout android:id=\"@+id/exact_widget_content\" android:layoutDirection=\"ltr\" android:layout_width=\"match_parent\" android:layout_height=\"match_parent\" android:layout_margin=\"16dp\" />")),
+        ("".into(), ground("<ImageView android:id=\"@+id/exact_widget_ground\" android:layout_width=\"match_parent\" android:layout_height=\"match_parent\" android:scaleType=\"fitXY\" android:importantForAccessibility=\"no\" /><FrameLayout android:id=\"@+id/exact_widget_content\" android:layoutDirection=\"ltr\" android:layout_width=\"match_parent\" android:layout_height=\"match_parent\" android:layout_margin=\"16dp\" />")),
         ("_box".into(), format!("<FrameLayout {ANDROID} android:id=\"@+id/exact_widget_view\" android:layout_width=\"0dp\" android:layout_height=\"0dp\" />\n")),
         ("_hidden".into(), format!("<FrameLayout {ANDROID} android:id=\"@+id/exact_widget_view\" android:layout_width=\"match_parent\" android:layout_height=\"match_parent\" android:importantForAccessibility=\"noHideDescendants\" />\n")),
         ("_picture".into(), format!("<ImageView {ANDROID} android:id=\"@+id/exact_widget_view\" android:layout_width=\"0dp\" android:layout_height=\"0dp\" android:scaleType=\"fitXY\" />\n")),
@@ -136,15 +163,14 @@ pub fn has_widgets(app_dir: &Path) -> Result<bool> {
     Ok(widgets.iter().any(Widget::on_home_screen))
 }
 
-/// Writes to `out` what the widgets add: `assets`, `res`, `receivers.xml` and `Declared.kt`. Gives
-/// the number of widgets, and whether one draws a picture. An app without a widget for a home
-/// screen gets nothing.
-pub fn stage_widgets(app_dir: &Path, app: &Plan, out: &Path) -> Result<(usize, bool)> {
+/// Writes to `out` what the widgets add: `assets`, `res`, `receivers.xml` and `Declared.kt`. An app
+/// without a widget for a home screen gets nothing.
+pub fn stage_widgets(app_dir: &Path, app: &Plan, out: &Path) -> Result<Staged> {
     let manifest = contract::Manifest::read(app_dir)?;
     let refused = |errors: Vec<_>| contract::format_compile_errors(&errors);
     let entries = compile_android(app_dir, &manifest).map_err(refused)?;
     if entries.is_empty() {
-        return Ok((0, false));
+        return Ok(Staged::default());
     }
     let saved = timelines(&entries, app).map_err(refused)?;
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
@@ -226,7 +252,16 @@ pub fn stage_widgets(app_dir: &Path, app: &Plan, out: &Path) -> Result<(usize, b
         )?;
         io(fs::write(file, bytes), "stage the widgets")?;
     }
-    Ok((entries.len(), pictures))
+    let needed = |(_, uses): &&Painter| entries.values().any(|entry| uses(&entry.plan));
+    Ok(Staged {
+        widgets: entries.len(),
+        pictures,
+        painters: PAINTERS
+            .iter()
+            .filter(needed)
+            .map(|(name, _)| *name)
+            .collect(),
+    })
 }
 
 #[cfg(test)]
