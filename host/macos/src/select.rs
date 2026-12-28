@@ -132,7 +132,7 @@ macro_rules! selection_flags {
                     worker_font_weights: worker_font_weights($plan),
                     launch: $config.launch.clone(),
                     tooltip_delays: $config.tooltip_delays,
-                    world_selector: exact_apple_tool::build::world_surface_selector($plan, "world"),
+                    world_selector: exact_apple_tool::build::world_surface_selector($plan, crate::links::updates::DEFAULT_WORLD),
                     ..Self::default()
                 };
                 Self {

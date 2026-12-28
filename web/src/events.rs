@@ -656,7 +656,6 @@ pub(crate) fn runtime_for_plan(
     early: String,
     press_keys: bool,
     fieldset: bool,
-    popover_toggles: bool,
     inert: Inert,
 ) -> String {
     runtime_for(
@@ -673,7 +672,6 @@ pub(crate) fn runtime_for_plan(
             press_keys,
             layout_pan: layout_pan(plan),
             inert,
-            popover_toggles,
             swipe_toggles: exact_core_plan::swipes::has_swipe_toggles(plan),
             pan_start: pan_start(plan),
             pan_switch: pan_switch(plan),
@@ -1245,16 +1243,6 @@ fn runtime_for(
          n.addEventListener('ratechange',e=>{const next=(e._media??n).playbackRate;\
          rate??=e._media?1:initial;if(rate!==next){rate=next;run(e)}});return;}",
     );
-    // A declarative opener can run before the page script. After adoption, tell only
-    // the app. A queued toggle belongs to that opening until the next beforetoggle.
-    out.push_if(
-        hooks.popover_toggles,
-        "if(row.event[0]==='toggle'&&n.popover&&n.matches(':popover-open')){let initial=true;\
-         n.addEventListener('beforetoggle',()=>initial=false,{once:true});\
-         n.addEventListener('toggle',e=>{if(!initial)run(e)});\
-         queueMicrotask(()=>{if(initial&&n.matches(':popover-open'))\
-         run({target:n,oldState:'closed',newState:'open',stopPropagation(){}})});return;}",
-    );
     out.push_str("n.addEventListener(row.event[0],");
     // A short key handler stops propagation implicitly. A stopped key still
     // gets its default action unless the handler canceled it.
@@ -1322,19 +1310,9 @@ pub(crate) fn wire(
     early: String,
     press_keys: bool,
     fieldset: bool,
-    popover_toggles: bool,
     inert: Inert,
 ) -> Result<String, String> {
-    let helper = runtime_for_plan(
-        plan,
-        multi,
-        true,
-        early,
-        press_keys,
-        fieldset,
-        popover_toggles,
-        inert,
-    );
+    let helper = runtime_for_plan(plan, multi, true, early, press_keys, fieldset, inert);
     if helper.is_empty() {
         return Ok(runtime.into());
     }

@@ -108,11 +108,6 @@ path = "docs"
 owner = "contract"
 
 [[owner]]
-path = "fonts"
-owner = "contract"
-prose = true
-
-[[owner]]
 path = "forma"
 owner = "contract"
 

@@ -222,7 +222,6 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::SemanticTag => Element,
         P::NavigationKey => Route,
         P::NavigationSelectedDetent | P::NavigationDetentRequest | P::NavigationGrabber => Inert("the browser has no native sheet detents or grabber"),
-        P::NavigationFullSizeContent => Inert("the browser has no status bar over a sheet"),
         P::NavigationBack => Inert("browser history owns Back; the native bar hint emits no element"),
         P::FocusGuide => Inert("browser focus and activation own the web path; the native focus guide emits no element"),
         P::FontShorthand => Elsewhere("the compiler expands font shorthand into its style rows"),
