@@ -62,6 +62,7 @@ func exact_session_free(_ raw: UnsafeMutableRawPointer) { fatalError() }
 }
 
 struct AccountOriginEntries {
+  var showPictures: ((AnyObject) -> Void)?
   var begin: (Void, String) -> UnsafeMutableRawPointer
   var pump: (UnsafeMutableRawPointer) -> Bool
 

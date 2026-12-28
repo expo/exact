@@ -276,3 +276,63 @@ fn image_source_from_input() {
         false,
     );
 }
+
+#[test]
+#[ignore = "loads a protected thumbnail into a release AppKit window"]
+fn source_picture_in_a_window() {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"Thumbnail","id":"org.example.thumbnail"}}"#,
+    )
+    .unwrap();
+    let source = r#"source thumb(id: string, token: string) -> Image
+  url "http://ADDRESS/{id}"
+  header "Authorization" "Bearer {token}"
+
+component App
+  state shown = "yes"
+  resource photo = thumb("test", "ticket") when shown == "yes"
+  action edit(value: string)
+    shown = value
+  view
+    column
+      input value=shown input=edit aria-label="Shown" testId="shown"
+      if photo.width == 16 && photo.height == 16
+        image photo.src width=64 height=64 alt="Thumbnail" testId="photo"
+"#;
+    fs::write(
+        app.path().join("app.contract"),
+        source.replace("ADDRESS", &listener.local_addr().unwrap().to_string()),
+    )
+    .unwrap();
+    let home = build_window_fixture(
+        app.path(),
+        &workspace_root().join("target/macos-source-picture"),
+        "Thumbnail",
+        include_str!("SourcePicture.swift"),
+        WindowMode::Offscreen,
+    );
+    let server = std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let request: Vec<_> = BufReader::new(&socket)
+            .lines()
+            .map(Result::unwrap)
+            .take_while(|l| !l.is_empty())
+            .collect();
+        assert!(request[0].starts_with("GET /test HTTP/"));
+        assert!(request
+            .iter()
+            .any(|l| l.eq_ignore_ascii_case("authorization: Bearer ticket")));
+        let png = include_bytes!("../../../../web/tests/pictures/assets/thumb.png");
+        write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", png.len()).unwrap();
+        socket.write_all(png).unwrap();
+    });
+    run_window(&home, "Thumbnail", ["--exact-background"]);
+    server.join().unwrap();
+}

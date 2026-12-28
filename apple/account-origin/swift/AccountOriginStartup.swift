@@ -106,6 +106,7 @@ class AccountOriginStartup: ScreenController, UIWindowSceneDelegate {
     let area = view.safeAreaLayoutGuide.layoutFrame
     let shown = SessionView(frame: area, identity: 1, openAtCreation: false)
     shown.session = session
+    host?.entries.showPictures?(shown)
     attachRangeReader(shown, session)
     shown.font = bodyFont
     view.addSubview(shown)

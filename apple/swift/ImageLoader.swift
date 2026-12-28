@@ -16,6 +16,7 @@ final class LoadedImage {
 
 // URLSession + ImageDiskCache own encoded bytes; bounded concurrent priority scheduler owns decodes.
 final class ImageLoader {
+  var pictures = SourcePictures()
   struct Demand {
     let pixels: CGSize
     let fit: UInt32
@@ -412,6 +413,11 @@ final class ImageLoader {
     dispatchPrecondition(condition: .onQueue(.main))
     let (cacheKey, maxBucket) = assetKey(name, pixels)
     let appFile = name.utf8.starts(with: "app:/".utf8)
+    let pictures = self.pictures
+    guard !pictures.expired(name) else {
+      done(.failure(URLError(.resourceUnavailable)))
+      return nil
+    }
     if let cached = lookupAsset(cacheKey) {
       done(.success(cached))
       return nil
@@ -428,7 +434,9 @@ final class ImageLoader {
     let traits = UITraitCollection.current
     let jobId = scheduler.enqueue(priority: priority) { [weak self] in
       let result: Result<LoadedImage, Error> = Result {
-        if let loaded = try ImageDiskCache.decodeAsset(name, appFile: appFile, bucket: maxBucket) {
+        if let loaded = try ImageDiskCache.decodeAsset(
+          name, appFile: appFile, bucket: maxBucket, picture: pictures.read(name))
+        {
           return loaded
         }
         guard let image = UIImage(named: name, in: .main, compatibleWith: traits) else {
@@ -447,6 +455,7 @@ final class ImageLoader {
       }
       DispatchQueue.main.async {
         guard let self else { return }
+        let result = pictures.expired(name) ? .failure(URLError(.resourceUnavailable)) : result
         // An older read can end after a newer one. Its file is no longer the one at the path.
         if case .success(let loaded) = result, !appFile || loaded.file?.isCurrent == true {
           // Always cache completed bundled-asset decodes even if scrolling outpaced the waiter,

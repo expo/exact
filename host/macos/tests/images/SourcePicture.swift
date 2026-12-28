@@ -1,0 +1,23 @@
+extension ExactMacAppDelegate {
+  @MainActor func exerciseWindow() {
+    applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+    guard let window, let host = sessionView else { fatalError("missing window") }
+    func find(_ name: String) -> UInt32? {
+      host.testIds.first(where: { $0.value == name })?.key
+    }
+    let deadline = Date().addingTimeInterval(10)
+    while true {
+      window.layoutIfNeeded()
+      if let id = find("photo"), let view = host.views[id] as? SceneImageView,
+        let image = view.currentImage
+      {
+        precondition(image.width == 16 && image.height == 16)
+        precondition(host.deliverFieldText(nodeId: find("shown")!, value: "no"))
+        precondition(find("photo") == nil)
+        return
+      }
+      guard Date() < deadline else { fatalError("missing thumbnail") }
+      RunLoop.main.run(mode: .default, before: deadline)
+    }
+  }
+}

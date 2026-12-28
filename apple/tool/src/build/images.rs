@@ -6,6 +6,10 @@ use exact_schema::{PropId, StyleId};
 
 /// Generate both Apple loaders from the same headers as Contract admission.
 pub fn image_loader_swift(data: bool, cache_only: bool) -> String {
+    image_readers(data, cache_only, false)
+}
+
+pub fn image_readers(data: bool, cache_only: bool, pictures: bool) -> String {
     // Erase the AppKit flight discriminator and UIKit waiter rank in ordinary image builds.
     let (test, field) = if cache_only {
         (
@@ -19,7 +23,54 @@ pub fn image_loader_swift(data: bool, cache_only: bool) -> String {
         "@inline(__always) func cacheOnlyImage(_ kind: UInt32) -> Bool {{ {test} }}\n\
          struct CacheOnlyField<T: Hashable>: Hashable {{\n  {field}\n}}\n{}",
         image_data_swift(data)
-    )
+    ) + if pictures {
+        ""
+    } else {
+        "struct SourcePictures {\n  func read(_: String) -> Data? { nil }\n  func expired(_: String) -> Bool { false }\n}\n"
+    }
+}
+
+/// Select the same ImageIO reader on both hosts, including for a resource whose
+/// view reads only its dimensions.
+pub fn link_source_pictures(
+    header: &mut String,
+    swift: &mut String,
+    mac: bool,
+    images: bool,
+    account: bool,
+) {
+    *header += "bool exact_request_picture(const void *, void *, void (*)(void *));\n";
+    if !images {
+        *swift += include_str!("../../../image-pipeline/ImagePixels.swift");
+    }
+    *swift += include_str!("../../../image-pipeline/SourcePictures.swift");
+    let loader = if mac {
+        "macWindowImages(host).loader"
+    } else {
+        "host.imageLoader"
+    };
+    if account {
+        *swift += r#"func linkAccountPictures(_ entries: inout AccountOriginEntries) {
+  let store = SourcePictures()
+  entries.picture = store.receive
+"#;
+        if images {
+            *swift += &format!("  entries.showPictures = {{ view in if let host = view as? SessionView {{ {loader}.pictures = store }} }}\n");
+        }
+        *swift += "}\n";
+    } else {
+        let transport = if mac {
+            "MacTransportHost"
+        } else {
+            "TransportOwner"
+        };
+        let store = if images {
+            format!("{loader}.pictures")
+        } else {
+            "SourcePictures()".into()
+        };
+        *swift += &format!("func linkSourcePictures(_ host: SessionView, _ owner: {transport}) {{ owner.carrier.picture = {store}.receive }}\n");
+    }
 }
 
 fn image_data_swift(enabled: bool) -> String {

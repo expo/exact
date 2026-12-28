@@ -94,6 +94,7 @@ typealias Bytes = UnsafePointer<UInt8>
 }
 
 struct AccountOriginEntries {
+  var showPictures: ((AnyObject) -> Void)?
   var begin: (Void, String) -> Raw
   var pump: (Raw) -> Bool
 }

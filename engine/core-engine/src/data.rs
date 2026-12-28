@@ -18,6 +18,7 @@ use exact_plan::page::Page;
 #[derive(Clone, Debug)]
 pub struct Capability {
     pub(super) record: WorkCapability,
+    pub picture: Option<Picture>,
     info: CapabilityInfo,
     stamp: reply_authority::ReplyStamp,
 }
@@ -166,7 +167,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .map_or_else(Vec::new, |s| s.take_http());
         let mut out = Vec::with_capacity(work.len());
         for mut issued in work {
-            let cap = self.capability(issued.capability);
+            let mut cap = self.capability(issued.capability);
+            cap.picture = issued.work.picture();
             if !issued.work.forced {
                 self.attach_validators(&cap, &mut issued.work.request.headers);
             }
@@ -960,6 +962,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .expect("selected data carrier")
             .issue_for_owner(self.view.scene.session(), record.ticket(), record.ticket());
         Capability {
+            picture: None,
             record,
             info,
             stamp,

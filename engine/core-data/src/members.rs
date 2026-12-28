@@ -185,7 +185,14 @@ fn apply_question(
     if let Some(old) = member.asked.active.take() {
         cancel.push(old);
     }
-    member.asked.in_flight_http = None;
+    member.asked.http = match &question {
+        Question::Ask {
+            work: Work::Http(work),
+            ..
+        } => member.asked.http.ask(work),
+        _ => Http::Idle,
+    };
+    member.asked.unmounted = matches!(question, Question::Unmount(_));
     member.asked.closed = matches!(question, Question::Close | Question::Unmount(_));
     member.failure = None;
     member.asked.asked = match question {
@@ -198,9 +205,6 @@ fn apply_question(
             Some(args)
         }
         Question::Ask { args, work, .. } => {
-            if let Work::Http(http) = &work {
-                member.asked.in_flight_http = Some(http.request.clone());
-            }
             calls.insert(id, work);
             Some(args)
         }
@@ -306,6 +310,7 @@ impl Live {
             if let Some(value) = update.value {
                 member.value = value;
             }
+            member.asked.http.finish(update.answered);
             if update.answered {
                 member.asked.answered = member.asked.asked.clone();
                 #[cfg(exact_shared_answers)]
@@ -321,7 +326,6 @@ impl Live {
                 continue;
             }
             member.asked.active = None;
-            member.asked.in_flight_http = None;
         }
     }
 }
@@ -417,6 +421,7 @@ impl Family {
             return Err(Trap::Malformed { pc: 0 });
         };
         let key_pc = self.key.last().map_or(0, |step| step.pc);
+        let mut cleared = false;
         let mut same_order = prior.is_none() && items.len() == self.live.order.len();
         let mut cancel = Vec::new();
         let mut live = (!same_order).then(|| {
@@ -542,6 +547,12 @@ impl Family {
                 let was_pending = member.asked.active.is_some();
                 let was_stale = !member.asked.is_current_asked(resource.context);
                 let had_failure = member.failure.is_some();
+                if matches!(question, Question::Unmount(_))
+                    && matches!(member.asked.http, Http::Picture { .. })
+                {
+                    member.value = self.initial.clone();
+                    cleared = true;
+                }
                 apply_question(
                     member,
                     id,
@@ -572,7 +583,10 @@ impl Family {
             reads.append(&mut argument_reads);
         }
         let values_changed = if same_order {
-            false
+            if cleared {
+                live.as_mut().unwrap().aggregate.take();
+            }
+            cleared
         } else {
             let live = live.as_mut().unwrap();
             live.pending = 0;
@@ -628,7 +642,8 @@ impl Family {
             let order_changed = order != *self.live.order;
             live.order = Rc::new(order);
             live.positions = Rc::new(positions);
-            let values_changed = prior.is_some_and(|l| l.changed)
+            let values_changed = cleared
+                || prior.is_some_and(|l| l.changed)
                 || order_changed
                     && (live.order.len() != self.live.order.len()
                         || live

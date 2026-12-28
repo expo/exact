@@ -59,6 +59,7 @@ enum MacAccountStartup {
       planData: Data(), startURL: url, frame: old.frame, sessionId: old.sessionId,
       isPrimary: old.isPrimaryWindow)
     next.originStartupStorage = old.originStartupStorage
+    (next.originStartupStorage as? AccountOriginHost)?.entries.showPictures?(next)
     next.autoresizingMask = [.width, .height]
     next.appearance = old.appearance
     window.contentView = next

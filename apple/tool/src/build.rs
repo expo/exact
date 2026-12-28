@@ -81,7 +81,7 @@ pub use core_product::{
     CoreArchivePlan,
 };
 pub mod dev_host;
-pub(crate) mod images;
+pub mod images;
 pub mod module_pack;
 pub use images::{image_loader_swift, plan_uses_image_load, uses_image_data, ImageEvents};
 mod origin;
@@ -1007,8 +1007,10 @@ fn build_at(
             header += &image_header;
             registry += &image_swift;
         }
+        hooks.source_pictures = plan.has_pictures() || reloadable && transport;
+        let app_files = media || app_upload || app_download || hooks.drag_files;
         sources.swift(
-            images || media || app_upload || app_download || hooks.drag_files,
+            images || hooks.source_pictures || app_files,
             "image-pipeline/ExactAppFiles",
         );
         if images {
@@ -1307,6 +1309,9 @@ fn build_at(
         );
         let transport = account_origin::transport(transport, origin.as_ref());
         let launch_transport = transport::should_link(transport, reloadable, &plan);
+        if hooks.source_pictures {
+            images::link_source_pictures(&mut header, &mut registry, false, images, account);
+        }
         launch_marks = development && launch_transport;
         registry += &swift_hooks::launch_hooks(
             launch_marks,

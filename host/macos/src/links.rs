@@ -342,6 +342,15 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
     swift_sources!(swift; selected.growing_textarea => [include_str!("../swift/GrowingEditor.swift")]);
     emit_field_and_tier2_links(selected, &mut swift);
     emit_media_and_vector_links(selected, &mut header, &mut swift);
+    if selected.source_pictures {
+        exact_apple_tool::build::images::link_source_pictures(
+            &mut header,
+            &mut swift,
+            true,
+            selected.archive_plan.images,
+            selected.account.is_some(),
+        );
+    }
     emit_canonical_links(selected, &mut swift);
     crate::reader::emit(selected, &mut header, &mut swift);
     crate::native_views::emit(selected, &mut header, &mut swift);
@@ -1176,6 +1185,9 @@ const IMAGE_LOAD: &str = include_str!("../../../apple/swift/ImageLoad.swift");
 pub(crate) fn hash_shared_images(hash: &mut sha2::Sha256) {
     use sha2::Digest;
     hash.update(IMAGE_PIXELS);
+    hash.update(include_str!(
+        "../../../apple/image-pipeline/SourcePictures.swift"
+    ));
     hash.update(image_loader_swift(true, true));
     hash.update(IMAGE_LOAD);
 }
@@ -1215,9 +1227,10 @@ fn emit_media_and_vector_links(selected: &SelectedPlan, header: &mut String, swi
     if selected.archive_plan.images {
         swift_sources!(swift; selected.image_edges => [include_str!("../../../apple/image-pipeline/ImageEdges.swift")]);
         swift.push_str(IMAGE_PIXELS);
-        swift.push_str(&image_loader_swift(
+        swift.push_str(&exact_apple_tool::build::images::image_readers(
             selected.image_data,
             selected.image_cache_only,
+            selected.source_pictures,
         ));
         swift.push_str(include_str!("../swift/ImageReports.swift"));
 

@@ -104,6 +104,7 @@ class AccountWindows: NSObject {
       if mount != 0 { windows[id]?.opened = true }
       window.replace(
         at: shown.url, with: mount == 0 ? nil : exact_account_origin_window_view(origin, id))
+      if let page = window.page { host?.entries.showPictures?(page) }
     }
   }
 
