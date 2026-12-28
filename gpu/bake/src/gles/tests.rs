@@ -170,3 +170,12 @@ fn a_resource_that_the_text_does_not_name_has_no_unit() {
     }
     assert!(shader.facts.is_empty());
 }
+
+#[test]
+fn default_override_is_resolved_before_gles_lowering() {
+    let shader = baked(
+        "override scale: f32 = 0.75;
+         @vertex fn vs() -> @builtin(position) vec4f { return vec4f(scale); }",
+    );
+    assert!(shader.glsl.contains("0.75"), "{}", shader.glsl);
+}

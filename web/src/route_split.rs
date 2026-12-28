@@ -356,13 +356,16 @@ fn owns_stops(plan: &Plan, site: usize) -> bool {
     props::has_prop(plan, site, PropId::NavigationDetent) && !limits_stops(plan, site)
 }
 
-pub(crate) fn has_form_width(plan: &Plan) -> bool {
-    !plan.route_form_widths.is_empty()
+pub(crate) fn has_sheet_preferences(plan: &Plan) -> bool {
+    !plan.route_form_widths.is_empty() || !plan.route_sheet_placements.is_empty()
 }
 
 // The sheet stylesheet applies to siblings too. Keep a fitted first stop
 // independent of whether that route requests a width.
-fn sheet_rows<'a>(plan: &'a Plan<'a>, site: usize) -> impl Iterator<Item = (&'a str, f64, bool)> {
+fn sheet_rows<'a>(
+    plan: &'a Plan<'a>,
+    site: usize,
+) -> impl Iterator<Item = (&'a str, f64, bool, Option<&'a str>)> {
     let mut sizes = plan.route_form_widths.iter().peekable();
     let infer = !owns_stops(plan, site);
     plan.routes
@@ -373,7 +376,9 @@ fn sheet_rows<'a>(plan: &'a Plan<'a>, site: usize) -> impl Iterator<Item = (&'a 
                 .next_if(|s| s.route.0 as usize == i)
                 .map_or(0., |s| s.width);
             let fit = infer && plan.sheet_stops(route).next() == Some("fit-content");
-            (width > 0. || fit).then(|| (plan.str(route.name), width, fit))
+            let placement = plan.sheet_placement(i);
+            (width > 0. || fit || placement.is_some())
+                .then(|| (plan.str(route.name), width, fit, placement))
         })
 }
 
@@ -433,7 +438,9 @@ fn sheet_template(plan: &Plan, source: &str) -> String {
     });
     // `showModal()` moves the focus to the first control. A command can have focused another one.
     let claims = crate::commands::selected(plan).claims_focus;
-    let source = super::select_template(source, "focus-claim", claims);
+    let source =
+        super::select_template(source, "placement", !plan.route_sheet_placements.is_empty());
+    let source = super::select_template(&source, "focus-claim", claims);
     let fades = plan.facts.route_options.page_fade;
     let source = super::select_template(&source, "page-fade", fades);
     let limit = (0..plan.nodes.len()).any(|site| limits_stops(plan, site));
@@ -457,7 +464,11 @@ pub(crate) fn sheet_runtime(plan: &Plan) -> String {
             }
             let stops: Vec<_> = plan.sheet_stops(route).collect();
             // Prefix names so a route cannot match an inherited property.
-            Some((format!("${name}"), serde_json::json!([stops, width])))
+            let mut spec = serde_json::json!([stops, width]);
+            if let Some(word) = plan.sheet_placement(i) {
+                spec.as_array_mut().unwrap().push(word.into());
+            }
+            Some((format!("${name}"), spec))
         })
         .collect();
     let specs =
@@ -480,13 +491,14 @@ pub(crate) fn sheet_selector(plan: &Plan) -> Option<&'static str> {
         || declared_sheets(plan) && !has_route_modal(plan)
     {
         Some(MODAL)
-    } else if declared_sheets(plan) {
-        Some("[navigationpresentation=modal]:where([data-route-sheet],[data-sheet-width],[navigationdetent])")
     } else {
-        // A width alone must not turn unrelated modal pages into cards.
-        has_form_width(plan).then_some(
-            "[navigationpresentation=modal]:where([data-sheet-width],[navigationdetent])",
-        )
+        // A preference on one route must not turn unrelated modal pages into cards.
+        match (declared_sheets(plan), !plan.route_sheet_placements.is_empty()) {
+            (true, true) => Some("[navigationpresentation=modal]:where([data-route-sheet],[data-sheet-width],[data-sheet-placement],[navigationdetent])"),
+            (true, false) => Some("[navigationpresentation=modal]:where([data-route-sheet],[data-sheet-width],[navigationdetent])"),
+            (false, true) => Some("[navigationpresentation=modal]:where([data-sheet-width],[data-sheet-placement],[navigationdetent])"),
+            (false, false) => has_sheet_preferences(plan).then_some("[navigationpresentation=modal]:where([data-sheet-width],[navigationdetent])"),
+        }
     }
 }
 
@@ -522,12 +534,14 @@ pub(crate) fn sheet_style(plan: &Plan, selector: &str) -> String {
         "dialog",
         declared_sheets(plan),
     );
+    let placed = !plan.route_sheet_placements.is_empty();
+    let css = super::select_template(&css, "placement", placed);
     let mut out = css.replace(MODAL, selector);
     if declared_sheets(plan) {
         out.push_str(&sheet_template(plan, include_str!("route-dialog.css")));
         out.push_str(&stop_heights(plan));
     }
-    if !has_form_width(plan) {
+    if plan.route_form_widths.is_empty() {
         return out.replace("var(--sheet-width,35rem)", "35rem");
     }
     let mut seen = std::collections::BTreeSet::new();
@@ -564,14 +578,17 @@ pub(crate) fn form_attrs(
     scope: &crate::expr::Scope,
     key: &str,
 ) -> String {
-    if !has_form_width(plan) || !owns_modal_presentation(plan, site) {
+    if !has_sheet_preferences(plan) || !owns_modal_presentation(plan, site) {
         return String::new();
     }
     let mut rows = serde_json::Map::new();
-    for (name, width, fitted) in sheet_rows(plan, site) {
+    for (name, width, fitted, placement) in sheet_rows(plan, site) {
         let mut row = serde_json::json!({});
         if width > 0. {
             row["data-sheet-width"] = width.to_string().into();
+        }
+        if let Some(word) = placement {
+            row["data-sheet-placement"] = word.into();
         }
         if fitted {
             row["navigationdetent"] = "fit-content".into();
@@ -591,7 +608,11 @@ pub(crate) fn form_attrs(
         None => visit_by_key(plan, key, true),
     };
     let clear = pick(!owns_stops(plan, site), ",navigationdetent:null");
-    format!(",'data-sheet-width':null{clear},...$p==='modal'&&({forms})[{name}]")
+    let placement = pick(
+        !plan.route_sheet_placements.is_empty(),
+        ",'data-sheet-placement':null",
+    );
+    format!(",'data-sheet-width':null{placement}{clear},...$p==='modal'&&({forms})[{name}]")
 }
 
 // Cold regions and stateless URL readers expose just one visit. A fixed
@@ -642,7 +663,8 @@ pub(crate) fn append_cold_modal_attrs(
     {
         attrs.push_str(" data-route-modal=\"\"");
         if let Some(key) = node.props.str(PropId::NavigationKey).filter(|_| {
-            node.props.str(PropId::NavigationPresentation) == Some("modal") && has_form_width(plan)
+            node.props.str(PropId::NavigationPresentation) == Some("modal")
+                && has_sheet_preferences(plan)
         }) {
             let key = visit.unwrap_or(key);
             let name = tabs(plan, runner).and_then(|tabs| {
@@ -650,11 +672,14 @@ pub(crate) fn append_cold_modal_attrs(
                     .find(|visit| visit_key(visit).as_deref() == Some(key))
                     .and_then(visit_route_name)
             });
-            if let Some((_, width, fit)) =
-                sheet_rows(plan, site).find(|(route, _, _)| Some(*route) == name)
+            if let Some((_, width, fit, placement)) =
+                sheet_rows(plan, site).find(|(route, _, _, _)| Some(*route) == name)
             {
                 if width > 0. {
                     attrs.push_str(&format!(r#" data-sheet-width="{width}""#));
+                }
+                if let Some(word) = placement {
+                    attrs.push_str(&format!(r#" data-sheet-placement="{word}""#));
                 }
                 attrs.push_if(fit, " navigationdetent=\"fit-content\"");
             }
