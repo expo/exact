@@ -1987,6 +1987,7 @@ dependencies = [
  "exact-stdlib",
  "exact-store-file-host",
  "exact-surface-build",
+ "exact-toolchain",
  "exact-toolchain-api",
  "exact-trust",
  "exact-vector",

@@ -262,31 +262,46 @@ pub(super) fn embed(
 }
 
 /// Only the linked image tells us which back-deployed Swift libraries survived
-/// stripping. Let the linker add the run path so it also covers it in the UUID
-/// and the ad hoc signature of an unsigned Mac release.
+/// stripping. Reserve one LC_RPATH (48 bytes aligned) because incremental
+/// Swift can skip a second link when only the linker flags change.
 pub(in crate::build) fn link_with_runtime(
     args: &mut Vec<String>,
     executable: &Path,
-    link: impl Fn(&[String]) -> crate::Result<String>,
+    link: impl FnOnce(&[String]) -> crate::Result<String>,
 ) -> crate::Result<()> {
-    link(args)?;
+    // The compiler can run in the app directory and the scanner in the checkout.
+    let executable = std::path::absolute(executable)?;
+    let path = executable.to_str().ok_or("non-UTF-8 Swift executable")?;
+    let output = args
+        .windows(2)
+        .rposition(|pair| pair[0] == "-o")
+        .ok_or("missing Swift output")?;
+    args[output + 1] = path.into();
     if !cfg!(target_os = "macos") {
-        return Ok(());
+        return link(args).map(drop);
     }
     let [flag, sdk, ..] = args.as_slice() else {
         return Err("missing Swift SDK".into());
     };
     reject_if!(flag != "--sdk" => "expected --sdk before swiftc");
+    let sdk = sdk.clone();
     let mac = sdk == "macosx";
+    let rpath = runtime_path(mac);
+    let needs_path = !args
+        .windows(4)
+        .any(|a| a == ["-Xlinker", "-rpath", "-Xlinker", rpath]);
+    if needs_path {
+        args.extend(strings(&["-Xlinker", "-headerpad", "-Xlinker", "30"]));
+    }
+    link(args)?;
     let device = sdk == "iphoneos";
-    let path = executable.to_str().ok_or("non-UTF-8 Swift executable")?;
     let libraries = crate::run(
         "xcrun",
         &strings(&[
             "swift-stdlib-tool",
             "--print",
             "--platform",
-            sdk,
+            &sdk,
             "--scan-executable",
             path,
         ]),
@@ -319,10 +334,11 @@ pub(in crate::build) fn link_with_runtime(
             crate::run("/usr/bin/codesign", &strings(&["--remove-signature", dest]))?;
         }
     }
-    let path = runtime_path(mac);
-    if !args.iter().any(|arg| arg == path) {
-        args.extend(strings(&["-Xlinker", "-rpath", "-Xlinker", path]));
-        link(args)?;
+    if needs_path {
+        crate::run(
+            "xcrun",
+            &strings(&["install_name_tool", "-add_rpath", rpath, path]),
+        )?;
     }
     Ok(())
 }
