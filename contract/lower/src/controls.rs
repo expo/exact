@@ -389,7 +389,7 @@ pub(crate) fn separate_tab(
             _ => None,
         })
     };
-    if word("role") != Some("tab")
+    if !word("role").is_some_and(|role| exact_kernel_style::bars::rel_has(role, "tab"))
         || !word("rel").is_some_and(|rel| exact_kernel_style::bars::rel_has(rel, "search"))
     {
         return err(

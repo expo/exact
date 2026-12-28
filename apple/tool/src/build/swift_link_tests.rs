@@ -1089,6 +1089,7 @@ fn radio_segments_follow_the_plan_and_reloadable_host() {
 
 #[test]
 fn native_tabs_link_only_the_behavior_the_list_uses() {
+    use crate::build::{core_archive_recipe, core_product::Selected, BuildAction};
     let page = |tabs: &str| {
         format!(
             r#"
@@ -1112,6 +1113,7 @@ component App:
     let selects = |source: &str, dynamic_core| {
         let mut sources = Vec::new();
         let plan = contract::compile(source).unwrap();
+        let mut own = Selected::of(&BuildAction::Link);
         let hooks = select_opt_in_hosts(
             &plan,
             &super::root().join("apps/hello"),
@@ -1119,9 +1121,12 @@ component App:
             false,
             dynamic_core,
             &mut sources,
-            &super::core_product::Selected::of(&super::BuildAction::Link),
+            &own,
         )
         .unwrap();
+        own.config.select_controls(&hooks);
+        let core = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
+        let args = core_archive_recipe("out", &core, Some("links.rs")).unwrap();
         let linked = |name: &str| sources.iter().any(|s| s.ends_with(name));
         assert_eq!(
             linked("tabs/TabBarLayout.swift"),
@@ -1130,6 +1135,10 @@ component App:
         assert_eq!(
             linked("tabs/SeparateTab.swift"),
             dynamic_core || source.contains("tabPlacement")
+        );
+        assert_eq!(
+            args.iter().any(|arg| arg.contains("exact_tab_placement")),
+            linked("tabs/SeparateTab.swift")
         );
         (
             linked("tabs/TabBarHost.swift"),

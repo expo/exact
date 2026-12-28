@@ -612,8 +612,9 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.remote_tab_icons, "tabs/TabPhotos");
     let sidebar = hooks.native_tab_bar && (reloadable || link::plan_uses_sidebar_tabs(plan));
     sources.swift(sidebar, "tabs/SidebarTabs");
-    let separate = hooks.native_tab_bar && (reloadable || exact_core_plan::tab_placement(plan));
-    sources.swift(separate, "tabs/SeparateTab");
+    hooks.tab_placement =
+        hooks.native_tab_bar && (reloadable || exact_core_plan::tab_placement(plan));
+    sources.swift(hooks.tab_placement, "tabs/SeparateTab");
     let inert = hooks.native_tab_bar && (reloadable || super::prebuilt::authored_inert(plan));
     sources.swift(inert, "tabs/InertTabs");
     let menus = hooks.native_tab_bar

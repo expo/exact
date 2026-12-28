@@ -156,9 +156,6 @@ impl Lowerer<'_> {
         ) {
             sites.back_display.get_or_insert(a.span);
         }
-        if let (Some(a), Some(sites)) = (controls::separate_tab(expanded)?, &mut self.sites) {
-            sites.tab_placement.get_or_insert(a.span);
-        }
         search::check_scopes(tag, self.in_header, expanded)?;
         controls::check_slider_values(kind, expanded)?;
         controls::check_suggestions(tag, kind, expanded)?;

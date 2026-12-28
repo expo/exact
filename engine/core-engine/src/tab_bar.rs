@@ -366,8 +366,9 @@ fn publish(
             | (u32::from(tab.disabled) << 1)
             | (u32::from(tab.is_search) << 2)
             | (u32::from(tab.untitled) << 3)
-            | (u32::from(tab.inert) << 4)
-            | (u32::from(tab.separate) << 5);
+            | (u32::from(tab.inert) << 4);
+        #[cfg(any(not(exact_core_product), exact_tab_placement))]
+        let flags = flags | (u32::from(tab.separate) << 5);
         let spec = encode_tab_spec(&tab.title, &tab.symbol, &tab.badge);
         insert(
             &mut tables.sides,
@@ -409,6 +410,7 @@ struct TabSpec {
     selected: bool,
     disabled: bool,
     is_search: bool,
+    #[cfg(any(not(exact_core_product), exact_tab_placement))]
     separate: bool,
     untitled: bool,
     inert: bool,
@@ -473,6 +475,7 @@ fn collect_tabs(
             selected,
             disabled,
             is_search,
+            #[cfg(any(not(exact_core_product), exact_tab_placement))]
             separate: prop(PropId::TabPlacement).is_some(),
             untitled,
             inert: inert || tables.items[*item_index.get(&cid)?].node.flags & AUTHOREDINERT != 0,
