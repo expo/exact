@@ -275,7 +275,7 @@ pub fn check_ios_product(
         Ok(_) => None,
     }
     .filter(is_new);
-    let info_keys = modules::info_keys(&manifest.json, exact_module_schema::Target::Ios);
+    let info_keys = exact_apple_stamp::plist::ios_info_keys(&manifest.json);
     let invalid = [
         ("host.ios.backgroundModes", mode_error),
         ("host.ios.infoPlist", info_keys.err()),
@@ -302,7 +302,11 @@ pub fn check_ios_product(
         match local::check_with_requests(plan, app_dir, exact_module_schema::Target::Ios, requests)
         {
             Ok(mut packages) => {
-                if let Err(message) = build::widgets::check_shortcuts(&manifest, plan, &packages) {
+                if let Err(message) = build::widgets::check_shortcuts(
+                    &build::activities::for_plan(&manifest, plan, is_origin),
+                    plan,
+                    &packages,
+                ) {
                     refusals.push(app_error(Some("packages".into()), message, None));
                 }
                 if let Err(message) = packages.check_widget_product(&manifest) {
