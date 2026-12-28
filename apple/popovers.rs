@@ -786,6 +786,31 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
                     .is_some_and(|(&label, rest)| text_label(id, label) && rest.iter().all(extra))
             })
     };
+    // Walk mounted children so a component or an outlet cannot hide an action.
+    let preview_content = |button| {
+        let mut pending = child_ids(button).to_vec();
+        let mut visited = BTreeSet::new();
+        let mut text = false;
+        while let Some(id) = pending.pop() {
+            if !visited.insert(id) {
+                continue;
+            }
+            let node = plan.node(id);
+            let label = node.node_type == NodeType::Text as u8;
+            if (!label && node.node_type != NodeType::View as u8)
+                || node.handlers.len != 0
+                || !standalone(plan, &node)
+                || has(id, Popovertarget)
+                || has(id, ContextPreview)
+                || exact_core_plan::binds_focus_or_link(plan, &node)
+            {
+                return false;
+            }
+            text |= label;
+            pending.extend_from_slice(child_ids(id));
+        }
+        text
+    };
     // The rows of a menu and of the submenus that they open. A submenu is inside the menu or
     // beside it, and opens no other.
     let items = |root| -> Option<Vec<NodesId>> {
@@ -797,12 +822,11 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
             if has(id, ContextPreview) {
                 let n = plan.node(id);
                 let marked = [Opcode::Bool as u8, 1, Opcode::Return as u8];
-                let_or_return!([label] = child_ids(id) => None);
                 return_if!(preview || n.parent != Some(root) || n.arm != plan.node(root).arm
                     || expr(id, ContextPreview).as_deref() != Some(marked.as_slice())
                     || !bare_button(id) || !handles(&n, EventKind::Press)
                     || has(id, Popovertarget) || has(id, Popovertargetaction)
-                    || !text_label(id, *label) || plan.node(*label).handlers.len != 0 => None);
+                    || !preview_content(id) => None);
                 preview = true;
                 continue;
             }

@@ -211,6 +211,7 @@ func bindButtonMenu(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?
 // UIKit calls back only while the menu is open.
 @MainActor
 func refreshButtonMenus(_ host: SessionView) {
+  refreshLinkContent(host)
   guard let open = OpenMenu.of(host) else { return }
   open.button?.contextMenuInteraction?.updateVisibleMenu { [weak host] in open.refresh(host, $0) }
 }
@@ -425,3 +426,5 @@ func menuElements(
 }
 
 @inline(__always) private func rememberPickerMenu<T>(_: T, _: UInt32, _: UInt32) {}
+
+@MainActor private func refreshLinkContent(_: some UIView) {}

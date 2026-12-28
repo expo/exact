@@ -84,11 +84,12 @@ final class Snapshot {
     let inert = id == 2 && menuInert || id == 20 && sectionInert
     let flags: UInt32 = inert ? SceneFlag.authoredInert : 0
     return ExactSceneNode(node: id, generation: id == 3 ? generation : id >= 30 ? dialogGeneration : 1,
-      flags: id == 3 && !enabled ? SceneFlag.disabled : flags, kind: id == 14 ? 2 : id >= 12 ? 1 : 0)
+      flags: id == 3 && !enabled ? SceneFlag.disabled : flags, kind: id == 14 ? 2 : id >= 12 && id != 16 ? 1 : 0)
   }
   func children(_ id: UInt32) -> [UInt32] {
     if id == 2 { return preview ? [9, 3, 4] : [3, 4] }
-    if id == 9 { return [12] }
+    if id == 9 { return [16] }
+    if id == 16 { return [12, 13] }
     if id == 3 { return decorated ? [14, 12, 13] : [12] }
     if grouped && id == 4 { return [6, 20, 6] }
     if id == 20 { return heading == nil ? [5] : [15, 5] }

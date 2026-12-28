@@ -804,9 +804,16 @@ pub(super) fn link_menu() -> Probe {
       func addCompletion(_ completion: @escaping () -> Void) { completion() }
     }
     scene.preview = true
-    _ = prepare(8)
+    scene.label = "Lake · /leɪk/"
+    scene.detail = "We swam in the lake."
+    let list = UIScrollView(frame: host.bounds)
+    list.contentSize.height = 3000
+    host.addSubview(list)
+    list.contentOffset.y = 120
+    _ = prepare(8, in: list)
     let source = host.views[8]!
     let interaction = source.interactions.compactMap { $0 as? LinkMenu }.first!
+    var shown: UIViewController!
     func preview(_ first: Bool) -> () -> Void {
       let before = host.aims
       let config = host.contextMenuInteraction(interaction, configurationForMenuAtLocation: .zero)!
@@ -821,18 +828,33 @@ pub(super) fn link_menu() -> Probe {
       check(host.aims == before + [8], "the two providers aimed twice")
       check(choices?.children.count == 1 && choices?.children.first is UIMenu,
             "the preview appeared among the menu actions")
-      check(tap.previewViewController?.view.subviews.first is UILabel, "missing preview content")
+      shown = tap.previewViewController
+      let lines = (shown.view as! UIStackView).arrangedSubviews.compactMap { ($0 as? UILabel)?.text }
+      check(lines == [scene.label, scene.detail!], "missing preview content")
       return {
         host.contextMenuInteraction(interaction, willPerformPreviewActionForMenuWith: config, animator: tap)
       }
     }
     let cancelled = preview(true)
     check(host.presses.isEmpty, "a cancelled preview activated")
-    let tap = preview(false)
+    let size = shown.preferredContentSize
+    check(size.width > 32 && size.height > 32, "the preview had no intrinsic size")
+    scene.detail = String(repeating: "The lake was calm. ", count: 14)
+    scene.header.revision += 1
+    refreshButtonMenus(host)
+    let label = (shown.view as! UIStackView).arrangedSubviews.last as! UILabel
+    check(label.text?.hasSuffix(scene.detail!) == true && shown.preferredContentSize.height > size.height,
+          "the preview missed a longer example")
+    shown.viewDidDisappear(false)
     cancelled()
+    check(host.presses.isEmpty && list.contentOffset.y == 120 && source.superview === list,
+          "dismissal activated or moved the source")
+    let tap = preview(false)
+    let nextTap = preview(true)
+    tap()
     check(host.presses.isEmpty, "the previous preview activated")
-    tap()
-    tap()
+    nextTap()
+    nextTap()
     check(host.presses == [9], "the preview did not press its button exactly once")
     host.presses = []
     let oldPreview = preview(true)
@@ -845,7 +867,10 @@ pub(super) fn link_menu() -> Probe {
     recycled()
     host.views[8] = source
     check(host.presses.isEmpty, "a replaced link activated")
+    let retiredPreview = preview(true)
     scene.preview = false
+    retiredPreview()
+    check(host.presses.isEmpty, "a retired preview activated")
     host.aims = []
     print("Link menu passed")
   }
@@ -872,6 +897,12 @@ pub(super) fn link_menu() -> Probe {
         &["FIELD", "ALERTS"],
         "Link menu passed",
         &[
+            Mutation {
+                file: "ButtonMenu.swift",
+                anchor: "refreshLinkContent(host)",
+                replacement: "if !$active { refreshLinkContent(host) }",
+                failure: "the preview missed a longer example",
+            },
             Mutation {
                 file: "LinkContentPreview.swift",
                 anchor: "guard !committed,",

@@ -1,25 +1,71 @@
 import UIKit
 
+private final class VisiblePreview {
+  static let key = NSObject()
+  weak var controller: LinkContentPreview?
+}
+
+@MainActor func refreshLinkContent(_ host: SessionView) {
+  let key = Unmanaged.passUnretained(VisiblePreview.key).toOpaque()
+  (objc_getAssociatedObject(host, key) as? VisiblePreview)?.controller?.refresh?()
+}
+
 @MainActor private final class LinkContentPreview: UIViewController {
   var commit: (() -> Void)?
+  var refresh: (() -> Void)?
+  private let stack = UIStackView()
+  private(set) var displayed: [String]?
+  private(set) var dismissed = false
 
-  func display(_ text: String) {
-    let label = UILabel()
-    label.text = text
-    label.font = .preferredFont(forTextStyle: .body)
-    label.numberOfLines = 0
-    let size = label.sizeThatFits(CGSize(width: 300, height: CGFloat.greatestFiniteMagnitude))
-    preferredContentSize = CGSize(width: ceil(size.width) + 32, height: ceil(size.height) + 32)
-    view.backgroundColor = .systemBackground
-    label.translatesAutoresizingMaskIntoConstraints = false
-    view.addSubview(label)
-    NSLayoutConstraint.activate([
-      label.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
-      label.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
-      label.topAnchor.constraint(equalTo: view.topAnchor, constant: 16),
-      label.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -16),
-    ])
+  func attach(_ host: SessionView) {
+    let visible = VisiblePreview()
+    visible.controller = self
+    let key = Unmanaged.passUnretained(VisiblePreview.key).toOpaque()
+    objc_setAssociatedObject(host, key, visible, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    stack.axis = .vertical
+    stack.spacing = 6
+    stack.isLayoutMarginsRelativeArrangement = true
+    stack.layoutMargins = UIEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
+    stack.backgroundColor = .systemBackground
+    view = stack
   }
+
+  override func viewDidDisappear(_ animated: Bool) {
+    super.viewDidDisappear(animated)
+    dismissed = true
+    refresh = nil
+    commit = nil
+  }
+
+  func display(_ lines: [String]?) {
+    guard displayed != lines else { return }
+    displayed = lines
+    for view in stack.arrangedSubviews { view.removeFromSuperview() }
+    for text in lines ?? [] {
+      let label = UILabel()
+      label.text = text
+      label.font = .preferredFont(forTextStyle: .body)
+      label.numberOfLines = 0
+      label.preferredMaxLayoutWidth = 300
+      stack.addArrangedSubview(label)
+    }
+    preferredContentSize = stack.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
+  }
+}
+
+@MainActor private func content(_ scene: Snapshot, _ id: UInt32) -> [String] {
+  var lines = [String]()
+  var pending = Array(scene.children(id).reversed())
+  while let child = pending.popLast() {
+    let authored: ExactSceneAuthored? = scene.row(child, .authored)
+    if (authored?.state ?? 0) & SceneState.displayNone != 0 { continue }
+    if scene.node(child)?.kind == SceneKind.text.rawValue {
+      lines.append(scene.text(child))
+    } else {
+      pending.append(contentsOf: scene.children(child).reversed())
+    }
+  }
+  return lines
 }
 
 @MainActor func linkProviders(
@@ -34,21 +80,22 @@ import UIKit
     }), let row = scene.node(id)
   else { return (actions, nil) }
 
-  @MainActor func current(_ host: SessionView, _ link: LinkMenu) -> String? {
+  @MainActor func current(_ host: SessionView, _ link: LinkMenu) -> [String]? {
     guard let live = host.snapshot, opening.matches(link, live),
       let part: ExactSceneDialogPart = live.row(id, .dialogpart),
       part.owner == menu.node, part.part == 4, part.preferred == 1,
       live.parent(id) == Int64(menu.node), live.acceptsTarget(id, generation: row.generation),
-      let node = live.node(id), node.flags & SceneFlag.disabled == 0,
-      let child = live.children(id).first
+      let node = live.node(id), node.flags & SceneFlag.disabled == 0
     else { return nil }
-    return live.text(child)
+    return content(live, id)
   }
 
   // UIKit may ask for either provider first, including while the aim is in flight.
   var waiting: [([UIMenuElement]) -> Void] = []
   var result: [UIMenuElement]?
-  let once: LinkMenu.Provider = { complete in
+  let once: LinkMenu.Provider = { [weak host, weak link] complete in
+    guard let host, let link, let live = host.snapshot, opening.matches(link, live)
+    else { return complete([]) }
     if let result { return complete(result) }
     waiting.append(complete)
     guard waiting.count == 1 else { return }
@@ -66,11 +113,19 @@ import UIKit
       guard let host, let link, current(host, link) != nil else { return nil }
       let controller = LinkContentPreview()
       once { [weak host, weak link, weak controller] items in
-        guard !items.isEmpty, let host, let link, let controller, let text = current(host, link)
+        guard !items.isEmpty, let host, let link, let controller, !controller.dismissed,
+          let live = host.snapshot,
+          opening.matches(link, live)
         else { return }
-        controller.display(text)
-        controller.commit = { [weak host, weak link] in
-          guard !committed, let host, let link, current(host, link) == text,
+        controller.attach(host)
+        controller.refresh = { [weak host, weak link, weak controller] in
+          guard let host, let link else { return }
+          controller?.display(current(host, link))
+        }
+        controller.refresh?()
+        controller.commit = { [weak host, weak link, weak controller] in
+          guard !committed, let host, let link, let shown = controller?.displayed,
+            current(host, link) == shown,
             let target = host.snapshot?.nativeTarget(id)
           else { return }
           committed = true

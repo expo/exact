@@ -647,6 +647,63 @@ fn context_popover_refusal_locates_the_button_even_without_a_menu() {
 }
 
 #[test]
+fn context_preview_is_a_single_read_only_component() {
+    let source = r#"routes nav:
+  home "/"
+  detail "/words/:word"
+component App:
+  state aimed = ""
+  action aim(word: string):
+    aimed = word
+  action open(word: string):
+    nav = push(nav, path("detail", word))
+  view:
+    main:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          link href="/words/lake" contextmenu=aim("lake") contextPopover="wordMenu":
+            text "Lake"
+          column id="wordMenu" popover="auto" role="menu":
+            button appearance="none" contextPreview=true press=open(aimed):
+              WordPreview(word=aimed)
+            button press=open(aimed) popovertarget="wordMenu" popovertargetaction="hide":
+              text "Open"
+component WordPreview:
+  props:
+    word: string
+  view:
+    column:
+      text `${word} · /leɪk/`
+      text "We swam in the lake."
+"#;
+    let (dir, plan) = compile_ios_plan(source);
+    admit_ios_plan(&plan, dir.path(), false).unwrap();
+    for invalid in [
+        source.replace(
+            "button press=open",
+            "button appearance=\"none\" contextPreview=true press=open",
+        ),
+        source
+            .replace(
+                "text \"We swam in the lake.\"",
+                "button \"Play\" press=play",
+            )
+            .replace(
+                "    word: string",
+                "    word: string\n  state plays = 0\n  action play:\n    plays = plays + 1",
+            ),
+    ] {
+        let (dir, plan) = compile_ios_plan(&invalid);
+        let errors = admit_ios_plan(&plan, dir.path(), false).unwrap_err();
+        assert!(errors.iter().any(|r| r.message.contains("contextPreview")
+            && r.guidance
+                .as_deref()
+                .unwrap_or_default()
+                .contains("ordinary menu rows")));
+    }
+}
+
+#[test]
 fn context_menu_requires_a_link_and_actionable_submenu() {
     let source = r#"routes nav:
   home "/"
@@ -666,8 +723,6 @@ component App:
               text item
           column:
             column id=`card-${e.id}` popover="auto" role="menu" testId="root":
-              button appearance="none" contextPreview=true press=save:
-                text aimed
               button press=save popovertarget=`card-${e.id}` popovertargetaction="hide":
                 image "symbol:heart"
                 text "Save"
