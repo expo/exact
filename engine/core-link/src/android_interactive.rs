@@ -1,5 +1,7 @@
 //! Local state and row expressions use the shared Android session linker.
-use exact_plan::{bytecode, Code, EventKind, Opcode, Plan, RegionKind, SlotsId, Stdlib, TypeKind};
+use exact_plan::{
+    bytecode, Code, EventKind, Opcode, Plan, RegionKind, SlotsId, Stdlib, StrId, TypeKind,
+};
 
 #[derive(PartialEq)]
 enum Body {
@@ -16,7 +18,13 @@ fn supports(plan: &Plan, code: Code, body: Body) -> bool {
         match step.op {
             Number | Bool | Str | Return => {}
             List | Neg if body == Body::Initializer => {}
-            LoadParam | Field if body == Body::Action => {}
+            LoadParam | List | Record | Field | None if body == Body::Action => {}
+            Command if body == Body::Action => {
+                let name = plan.str(StrId(step.args[0] as u32));
+                if !exact_plan::SOUND_COMMANDS.contains(&name) {
+                    return false;
+                }
+            }
             LoadItem if body == Body::Read => reads = true,
             LoadSlot if body != Body::Initializer => reads = true,
             Add | Sub | Eq | Ne | Lt | Le | Gt | Ge | Not | Concat => {}
@@ -48,7 +56,6 @@ pub(super) fn supported(plan: &Plan) -> bool {
                     TypeKind::String | TypeKind::Record
                 )
             })
-            && !a.writes.is_empty()
             && supports(plan, a.body, Body::Action)
     }) && plan.handlers.iter().all(|h| {
         let param = plan

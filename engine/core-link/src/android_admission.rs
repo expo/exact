@@ -148,7 +148,7 @@ pub fn check_android_source_plan(plan: &Plan) -> Result<(), String> {
         || exact_core_plan::window_requests_required(plan)
         || (paragraphs && crate::plan_needs_tier2_text(plan))
     {
-        return Err("Windows source builds support views, text, bundled images, buttons, keyed rows and text inputs with local state. Supply --host-pack STAGE for another app.".into());
+        return Err("Windows source builds support views, text, bundled images, buttons, keyed rows and text inputs with local state and declared sounds. Supply --host-pack STAGE for another app.".into());
     }
     Ok(())
 }

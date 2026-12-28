@@ -77,6 +77,7 @@ pub(crate) struct Features {
     hit_slop: bool,
     hit_test: bool,
     transforms: bool,
+    clock: bool,
     keyframes: bool,
     exits: bool,
     press: bool,
@@ -92,6 +93,8 @@ pub(crate) struct Features {
     viewport_scheme: bool,
     set_scheme: bool,
     material: Option<String>,
+    /// How the app's sounds share the speaker. None in an app without a sound.
+    sound_session: Option<String>,
     pub link_flags: Vec<&'static str>,
 }
 
@@ -174,6 +177,9 @@ impl Features {
         flags.extend(drags.then_some("--cfg=exact_android_drag_timelines"));
         let transforms = link::plan_uses_android_transforms(plan);
         flags.extend(transforms.then_some("--cfg=exact_transforms"));
+        // A sound has a time on the session's clock.
+        let clock = !exact_core_plan::never_wakes(plan) || exact_core_plan::sounds_required(plan);
+        flags.extend(clock.then_some("--cfg=exact_clock"));
         let layers = link::plan_uses_background_layers(plan);
         flags.extend(layers.then_some("--cfg=exact_background_layers"));
         let exits = link::plan_uses_exits(plan);
@@ -262,6 +268,7 @@ impl Features {
             // This development host always has the gesture controller, which moves boxes.
             hit_test: true,
             transforms,
+            clock,
             keyframes,
             exits,
             press: link::plan_uses_press_feedback(plan),
@@ -285,8 +292,18 @@ impl Features {
             viewport_scheme: crate::reads_viewport_scheme(plan),
             set_scheme: link::plan_uses_set_scheme(plan),
             material,
+            sound_session: None,
             link_flags: flags,
         }
+    }
+
+    /// Adds what the plan and `app.json` select together.
+    pub(crate) fn for_app(plan: &Plan, app: &Path) -> Result<Self> {
+        let mut features = Self::for_plan(plan);
+        features.sound_session = link::app_sound_session(plan, &app.join("app.json"))?;
+        let sounds = features.sound_session.is_some();
+        (features.link_flags).extend(sounds.then_some("--cfg=exact_sounds"));
+        Ok(features)
     }
 
     /// The Cargo features of `exact-android` that build.sh takes from the plan too.
@@ -336,6 +353,9 @@ impl Features {
         if self.exits {
             map.push_str(" Java_exact_android_ExitNative_*;");
         }
+        if self.sound_session.is_some() {
+            map.push_str(" Java_exact_android_SoundNative_*;");
+        }
         map.push_str(" local: *; };");
         map
     }
@@ -368,6 +388,7 @@ impl Features {
             sources.push(src.join("clock/ChosenHoursStub.kt"));
         }
         for (selected, directory, name) in [
+            (self.clock, "clock", "DeadlineWake"),
             (self.localized, "clock", "ExactWallClock"),
             (self.overflow, "scroll", "WheelScroll"),
             (self.overflow, "scroll", "SceneOverflow"),
@@ -455,12 +476,21 @@ impl Features {
             (self.vertical_input, "fields", "VerticalInput"),
             (self.caret, "fields", "Caret"),
             (self.disclosures, "fields", "Disclosure"),
+            (self.sound_session.is_some(), "sounds", "Sounds"),
         ] {
             if selected {
                 let stub = format!("{name}Stub.kt");
                 sources.retain(|p| !p.ends_with(&stub));
                 sources.push(src.join(directory).join(format!("{name}.kt")));
             }
+        }
+        if let Some(session) = &self.sound_session {
+            sources.push(src.join("sounds/SoundOutput.kt"));
+            // This builder refuses the media that can play in the background.
+            let file = dir.join("SoundSession.kt");
+            let body = format!("package exact.android\n\ninternal const val SOUND_SESSION = \"{session}\"\ninternal const val BACKGROUND_AUDIO = false\n");
+            io(fs::write(&file, body), "stage the Android sound session")?;
+            sources.push(file);
         }
         if self.markdown && !self.atoms {
             sources.retain(|p| !p.ends_with("AtomsStub.kt"));
@@ -643,6 +673,26 @@ pub(crate) fn check_source(root: &Path, sdk: &Sdk, app: Option<&Path>) -> Result
     crate::kotlin_lib(&root.join(KOTLIN)).map(drop)
 }
 
+const LINKER: &str = "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER";
+
+const LIBRARY_ARGS: [&str; 4] = [
+    "--target",
+    RUST_TARGET,
+    "--config",
+    "profile.host-dev.strip=false",
+];
+
+/// The version script follows the last argument.
+const LINK_ARGS: [&str; 4] = [
+    "-Clink-arg=-Wl,--gc-sections,--icf=all",
+    "-Clink-arg=-Wl,--pack-dyn-relocs=android+relr,--use-android-relr-tags",
+    "-Clink-arg=-Wl,--exclude-libs,ALL,-z,max-page-size=16384",
+    "-Clink-arg=-Xlinker",
+];
+
+/// The unstripped sound library that [`compile_rust`] leaves beside `host.so`.
+pub(crate) const SOUND: &str = "sound.so";
+
 pub(crate) fn compile_rust(
     root: &Path,
     sdk: &Sdk,
@@ -719,17 +769,16 @@ pub(crate) fn compile_rust(
             flags.push(flag);
         }
     }
-    let script = format!("-Clink-arg=--version-script={}", map.display());
+    let script = |map: &Path| format!("-Clink-arg=--version-script={}", map.display());
+    let map = script(&map);
     flags.extend([
         "--cfg=exact_core_product",
         "--cfg=exact_android_diagnostics",
         "-Cforce-unwind-tables=no",
-        "-Clink-arg=-Wl,--gc-sections,--icf=all,--no-eh-frame-hdr",
-        "-Clink-arg=-Wl,--pack-dyn-relocs=android+relr,--use-android-relr-tags",
-        "-Clink-arg=-Wl,--exclude-libs,ALL,-z,max-page-size=16384,--build-id=sha1",
-        "-Clink-arg=-Xlinker",
-        &script,
+        "-Clink-arg=-Wl,--no-eh-frame-hdr,--build-id=sha1",
     ]);
+    flags.extend(LINK_ARGS);
+    flags.push(&map);
     run(
         command("build", "exact-android")
             .args(
@@ -737,17 +786,32 @@ pub(crate) fn compile_rust(
                     .cargo_features()
                     .flat_map(|name| ["--features", name]),
             )
-            .args(["--target", RUST_TARGET])
-            .args(["--config", "profile.host-dev.strip=false"])
-            .env("CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER", clang)
+            .args(LIBRARY_ARGS)
+            .env(LINKER, &clang)
             .env("CARGO_ENCODED_RUSTFLAGS", flags.join("\x1f"))
             .env("EXACT_CORE_LINKS", links),
         "compile Android Rust host",
     )?;
-    let lib = target
-        .join(RUST_TARGET)
-        .join("host-dev/libexact_android.so");
-    io(fs::rename(lib, dir.join("host.so")), step)
+    let built = target.join(RUST_TARGET).join("host-dev");
+    let host = built.join("libexact_android.so");
+    io(fs::rename(host, dir.join("host.so")), step)?;
+    if features.sound_session.is_none() {
+        return Ok(());
+    }
+    let map = dir.join("sound.map");
+    let exports = "{ global: Java_exact_android_SoundOutput_*; local: *; };";
+    io(fs::write(&map, exports), step)?;
+    let map = script(&map);
+    let flags: Vec<_> = LINK_ARGS.into_iter().chain([&*map]).collect();
+    run(
+        command("build", "exact-android-sound")
+            .args(LIBRARY_ARGS)
+            .env(LINKER, &clang)
+            .env("CARGO_ENCODED_RUSTFLAGS", flags.join("\x1f")),
+        "compile the Android sound library",
+    )?;
+    let sound = built.join("libexact_android_sound.so");
+    io(fs::rename(sound, dir.join(SOUND)), step)
 }
 
 /// Check the installed recipe without fetching the builder. Setup checks Hello itself.
@@ -812,7 +876,7 @@ fn compile_for(
         || link::plan_uses_vectors(&plan)
         || link::plan_uses_video(&plan)
         || exact_core_plan::native_tables::uses_audio(&plan)
-        || exact_core_plan::sounds_required(&plan)
+        || (pack.is_some() && exact_core_plan::sounds_required(&plan))
         || link::plan_uses_native_views(&plan)
         || plan.account_call().is_some()
         || !plan.package_extensions().is_empty()
@@ -870,8 +934,23 @@ pub fn stage(app: &Path, dir: &Path, plan: &Plan) -> Result<PathBuf> {
         fs::write(assets.join("launch.exls"), manifest).map_err(|e| e.to_string())?;
     }
     images(app, plan, Some(&assets.join("app_assets")))?;
+    clips(app, plan, &assets)?;
     crate::stage_assets(app, &assets)?;
     Ok(payload)
+}
+
+/// Copies the files of the declared sounds, which compiling the plan has read.
+fn clips(app: &Path, plan: &Plan, assets: &Path) -> Result<()> {
+    for sound in plan.sounds.iter() {
+        let src = plan.str(sound.src);
+        let to = assets.join(format!("app_{src}"));
+        io(
+            fs::create_dir_all(to.parent().unwrap()),
+            "stage Android sounds",
+        )?;
+        io(fs::copy(app.join(src), to), "stage Android sounds")?;
+    }
+    Ok(())
 }
 
 fn images(app: &Path, plan: &Plan, dest: Option<&Path>) -> Result<()> {

@@ -970,7 +970,8 @@ fn source_pack(app: &Path, pack: &Path) {
     )
     .unwrap();
     let min_sdk = expected.min_sdk;
-    let jars = prepare_host(&sdk, None, pack, Some(&assets), Some(&plan), min_sdk).unwrap();
+    let features = Features::for_app(&plan, app).unwrap();
+    let jars = prepare_host(&sdk, None, pack, Some(&assets), Some(&features), min_sdk).unwrap();
     fs::create_dir(pack.join("dex")).unwrap();
     run(
         sdk.dex(pack, min_sdk, "dex").args(jars.unwrap()),

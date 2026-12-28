@@ -47,6 +47,11 @@ pub(crate) fn package(
     }
     .with_version_env()?;
     let expected = resolve_expectations(&opts)?;
+    let features = match (stage, plan) {
+        (None, Some(plan)) => Some(Features::for_app(plan, app)?),
+        _ => None,
+    };
+    let features = features.as_ref();
     if assets.is_some() {
         let plan = plan.ok_or("Missing Android plan")?;
         check_resources(stage, plan, installed)?;
@@ -58,7 +63,7 @@ pub(crate) fn package(
             "copy linked resources",
         )?;
     }
-    let from_host_jars = assemble(sdk, stage, dir, assets, plan, expected.min_sdk)?;
+    let from_host_jars = assemble(sdk, stage, dir, assets, features, expected.min_sdk)?;
     if stage.is_some() {
         let apk = io(fs::read(dir.join("aligned.apk")), "read aligned APK")?;
         let archive = hybrid_directory(Cursor::new(&apk), 4)?;
@@ -89,12 +94,12 @@ fn assemble(
     stage: Option<&Path>,
     dir: &Path,
     assets: Option<&Path>,
-    plan: Option<&Plan>,
+    features: Option<&Features>,
     min_sdk: u32,
 ) -> Result<bool> {
     let payload = dir.join("payload");
     io(fs::create_dir(&payload), "stage hybrid APK inputs")?;
-    let jars = prepare_host(sdk, stage, dir, assets, plan, min_sdk)?;
+    let jars = prepare_host(sdk, stage, dir, assets, features, min_sdk)?;
     let from_host_jars = jars.is_some();
     if let Some(jars) = jars {
         run(
@@ -123,12 +128,16 @@ fn assemble(
     }
     let library = payload.join(HYBRID_LIB);
     crate::build::strip_library(sdk, &dir.join("host.so"), &library)?;
+    let sound = dir.join(crate::windows_host::SOUND);
+    if sound.is_file() {
+        crate::build::strip_library(sdk, &sound, &payload.join(sounds::LIB))?;
+    }
     // Windows AAPT2 -A writes backslashes in nested asset names. Package mode uses slashes.
     run(
         aapt()
             .current_dir(dir)
             .args([
-                "package", "-u", "-0", "dex", "-0", "so", "-0", "plan", "-0", "exls",
+                "package", "-u", "-0", "dex", "-0", "so", "-0", "plan", "-0", "exls", "-0", "wav",
             ])
             // Staging already filtered the assets. AAPT defaults also drop _* and CVS directories.
             .args(["--ignore-assets", "!.git"])
@@ -147,11 +156,12 @@ fn prepare_host(
     stage: Option<&Path>,
     dir: &Path,
     assets: Option<&Path>,
-    plan: Option<&Plan>,
+    features: Option<&Features>,
     min_sdk: u32,
 ) -> Result<Option<[PathBuf; 2]>> {
     use crate::windows_host::{compile_rust, KOTLIN};
     use crate::{host_code, kotlin_lib, HostCode, HOST_JARS, STAGED_HOST};
+    let staged = Features::default();
     let (src, lib, features) = if let Some(pack) = stage {
         io(
             fs::copy(pack.join(STAGED_HOST), dir.join("host.so")),
@@ -164,20 +174,20 @@ fn prepare_host(
                 let pack = absolute()?;
                 return Ok(Some(HOST_JARS.map(|name| pack.join(name))));
             }
-            HostCode::Kotlin(lib) => (absolute()?.join("kotlin"), lib, Features::default()),
+            HostCode::Kotlin(lib) => (absolute()?.join("kotlin"), lib, &staged),
         }
     } else {
         let root = contract::root::checkout();
         let src = tool_path(&root.join(KOTLIN))?;
         let lib = kotlin_lib(&src)?;
-        let features = Features::for_plan(plan.ok_or("Missing Android plan")?);
+        let features = features.ok_or("Missing Android plan")?;
         let input = assets
             .ok_or("Missing Android assets")?
             .join("assets/app.plan");
-        compile_rust(&root, sdk, dir, &input, &features, min_sdk)?;
+        compile_rust(&root, sdk, dir, &input, features, min_sdk)?;
         (src, lib, features)
     };
-    compile_kotlin(sdk, &src, dir, &tool_path(&lib)?, &features).map(Some)
+    compile_kotlin(sdk, &src, dir, &tool_path(&lib)?, features).map(Some)
 }
 
 fn compile_kotlin(

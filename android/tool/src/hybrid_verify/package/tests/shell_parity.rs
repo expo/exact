@@ -1,4 +1,4 @@
-//! Input on Windows takes the sources of `build.sh`.
+//! Input and sound on Windows take the sources and the libraries of `build.sh`.
 use super::*;
 
 const FIELDS: &str = r#"component App:
@@ -30,16 +30,33 @@ const TURNED: &str = r#"component App:
       button "Turn" press=turn rotate="30deg"
 "#;
 
+const SOUND: &str = r#"sound "assets/tick.wav"
+component App:
+  action play:
+    playSound("assets/tick.wav", group="ticks", gain=0.5)
+  action quiet:
+    stopSounds(group="ticks")
+  view:
+    column padding=24 gap=24:
+      button "Play" press=play
+      button "Quiet" press=quiet
+"#;
+
 fn write(app: &Path, source: &str) {
     write_contract(app, source);
     let json = r#"{"app":{"id":"com.exact.parity","name":"Parity"}}"#;
     fs::write(app.join("app.json"), json).unwrap();
+    fs::create_dir_all(app.join("assets")).unwrap();
+    // One sample of 16-bit PCM at 48 kHz.
+    let mut tick = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0".to_vec();
+    tick.extend(b"\x80\xbb\0\0\0\x77\x01\0\x02\0\x10\0data\x02\0\0\0\0\0");
+    fs::write(app.join("assets/tick.wav"), tick).unwrap();
 }
 
 fn features(app: &Path, source: &str) -> Features {
     write(app, source);
     let plan = android::compile(app, None, true).unwrap_or_else(|e| panic!("{e}\n{source}"));
-    Features::for_plan(&plan)
+    Features::for_app(&plan, app).unwrap()
 }
 
 /// The files that `host-sources.sh` picks for a development host with these features alone.
@@ -75,7 +92,11 @@ fn each_app_has_the_kotlin_of_the_shell_build() {
     let app = dir.path();
     let root = crate::workspace().unwrap().join(android::KOTLIN);
     // `plan-features.sh` answers most variables from the plan. `build.sh` sets these others.
-    for (source, selected) in [(FIELDS, &["has_inputs", "has_keyboard"][..]), (TURNED, &[])] {
+    for (source, selected) in [
+        (FIELDS, &["has_inputs", "has_keyboard"][..]),
+        (TURNED, &[]),
+        (SOUND, &["has_sounds"]),
+    ] {
         let built = features(app, source).kotlin_sources(&root, app).unwrap();
         let built: std::collections::BTreeSet<_> = (built.iter())
             .map(|path| match path.strip_prefix(app) {
@@ -99,22 +120,64 @@ fn each_app_has_the_kotlin_of_the_shell_build() {
 }
 
 #[test]
-fn a_turned_control_alone_links_the_transforms() {
+fn each_app_links_its_flags_and_exports_alone() {
     let dir = tempfile::tempdir().unwrap();
-    for (source, turned) in [
-        (TURNED.replace(" rotate=\"30deg\"", ""), false),
-        (FIELDS.into(), true),
+    let counter = TURNED.replace(" rotate=\"30deg\"", "");
+    let features = [&counter, FIELDS, SOUND].map(|source| features(dir.path(), source));
+    for (flag, app) in [
+        ("exact_transforms", 1),
+        ("exact_clock", 2),
+        ("exact_sounds", 2),
     ] {
-        let features = features(dir.path(), &source);
-        assert_eq!(
-            features.link_flags.contains(&"--cfg=exact_transforms"),
-            turned
-        );
+        let flag = format!("--cfg={flag}");
+        for (i, features) in features.iter().enumerate() {
+            assert_eq!(
+                features.link_flags.contains(&&*flag),
+                i == app,
+                "{flag} {i}"
+            );
+        }
+    }
+    for (class, app) in [("SoundNative", 2)] {
+        for (i, features) in features.iter().enumerate() {
+            assert_eq!(features.jni_map().contains(class), i == app, "{class} {i}");
+        }
     }
 }
 
 #[test]
-fn an_input_app_keeps_the_other_refusals() {
+fn a_sound_session_comes_from_the_manifest() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (key, session) in [("", "ambient"), ("playback", "playback")] {
+        write(app, SOUND);
+        if !key.is_empty() {
+            let json = format!(r#"{{"app":{{"id":"a.b","name":"A"}},"audio_session":"{key}"}}"#);
+            fs::write(app.join("app.json"), json).unwrap();
+        }
+        let plan = android::compile(app, None, true).unwrap();
+        let features = Features::for_app(&plan, app).unwrap();
+        features.kotlin_sources(&root, app).unwrap();
+        let made = fs::read_to_string(app.join("SoundSession.kt")).unwrap();
+        assert!(made.contains(&format!("SOUND_SESSION = \"{session}\"\n")));
+    }
+}
+
+#[test]
+fn a_build_stages_the_clips() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    write(app, SOUND);
+    let plan = android::compile(app, None, true).unwrap();
+    let assets = android::stage(app, app, &plan).unwrap().join("assets");
+    assert!(assets.join("app_assets/tick.wav").is_file());
+    // A host pack has no mixer.
+    assert!(android::compile(app, Some(app), true).is_err());
+}
+
+#[test]
+fn an_input_or_sound_app_keeps_the_other_refusals() {
     let dir = tempfile::tempdir().unwrap();
     for source in [
         FIELDS.replace("submit=send", "change=edit"),
@@ -122,6 +185,7 @@ fn an_input_app_keeps_the_other_refusals() {
             "rotate=\"30deg\"",
             "rotate=(turns > 0 ? \"30deg\" : \"0deg\")",
         ),
+        SOUND.replace("    stopSounds(group=\"ticks\")", "    blur()"),
     ] {
         write(dir.path(), &source);
         let error = android::compile(dir.path(), None, true).unwrap_err();
@@ -137,8 +201,27 @@ fn package_app(source: &str, export: &str) -> Vec<u8> {
     fs::read(apk).unwrap()
 }
 
+/// Each name with its ZIP method, which is 0 for a stored entry.
+fn entries(apk: &[u8]) -> HashMap<String, u16> {
+    let zip = verify::zip_directory(Cursor::new(apk)).unwrap();
+    zip.entries(apk, None, INVALID_ZIP)
+        .map(|entry| entry.unwrap())
+        .map(|entry| (entry.name.to_owned(), entry.method))
+        .collect()
+}
+
 #[test]
 #[ignore = "requires Android SDK, JDK, Kotlin, pinned Android Rust target and offline Cargo dependencies"]
 fn source_build_packages_fields_from_checkout() {
-    package_app(FIELDS, "EXACT_ANDROID_FIELDS_APK");
+    let apk = package_app(FIELDS, "EXACT_ANDROID_FIELDS_APK");
+    assert!(!entries(&apk).contains_key(sounds::LIB));
+}
+
+#[test]
+#[ignore = "requires Android SDK, JDK, Kotlin, pinned Android Rust target and offline Cargo dependencies"]
+fn source_build_packages_sound_from_checkout() {
+    let entries = entries(&package_app(SOUND, "EXACT_ANDROID_SOUND_APK"));
+    // The dynamic loader maps the library from the APK.
+    assert_eq!(entries[sounds::LIB], 0);
+    assert_eq!(entries["assets/app_assets/tick.wav"], 0);
 }
