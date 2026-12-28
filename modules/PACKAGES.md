@@ -1651,19 +1651,20 @@ playing `audio`.
 |---|---|---|---|
 | `startAudioRecording` | none | none | `media.microphone` |
 | `stopAudioRecording` | none | `RecordingOutput` | `media.microphone` |
-| `startVideoRecording` | on Android: `facingMode`, `width`, `height`, `frameRate`, `maxDuration` | none | `media.camera`, `media.microphone` |
+| `startVideoRecording` | on Android and iOS: `facingMode`, `width`, `height`, `frameRate`, `maxDuration` | none | `media.camera`, `media.microphone` |
 | `setVideoRecordingMuted` | on iOS: `muted: bool` | none | `media.camera`, `media.microphone` |
 | `stopVideoRecording` | none | `RecordingOutput` | `media.camera`, `media.microphone` |
 | `takePhoto` | none | `string` | `media.camera` |
 
 On iOS, add both `NSCameraUsageDescription` and `NSMicrophoneUsageDescription`
 under `apple.permissions` for video. Call `startVideoRecording()` from a button
-press to record the front camera at 640 × 480 and the microphone together.
-The first video frame starts the file. On iOS 16, video follows the app
-window’s orientation at the start of the take and defaults to portrait
-when the orientation is unknown.
+press to record the camera and microphone together.
+The recording clock starts when the first picture and sound are both
+available. On iOS 16, video follows the app window’s orientation at the
+start of the take and defaults to portrait when the orientation is unknown.
 Use `setVideoRecordingMuted(muted=true)` for silence and `muted=false` to
-restore sound. Finish with `send stopped = stopVideoRecording()`, where
+restore sound. After capture ends, a mute request fails and the file
+remains available. Finish with `send stopped = stopVideoRecording()`, where
 `stopped` is a mutation of shape `RecordingOutput`. The result points to one
 MP4 with H.264 video and AAC audio.
 
@@ -1675,17 +1676,14 @@ request for the camera or microphone gives `PermissionDenied` in
 Video asks for the camera first. If the iOS recorder fails to start after
 access is granted, the code is `error`.
 
-On iOS, stop before ten minutes and keep the app in the foreground. An
-interruption, a clock failure or reaching the limit discards the take. You can start
-again immediately. Muting or stopping a discarded take reports
-`NotRecording`. Only one recording can run at a time.
-
-On Android, [choose the camera, size and frame
-rate](#record-video-on-android).
+On iOS and Android, [choose the camera, size and frame rate](#record-video-on-android).
+Keep the app in the foreground. An interruption stops capture. Call
+`stopVideoRecording()` to collect the part recorded so far. If the camera
+stops before the first picture, or the iOS capture clock fails, start again.
 
 `RecordingOutput` is `{ durationMs: number, fragmentedMp4: bool, path: string?,
-width: number?, height: number?, frameRate: number?, size: number? }`. A video
-recorded on Android fills the last four. They are `none` on iOS and for sound.
+width: number?, height: number?, frameRate: number?, size: number? }`. Both
+phones report the last four fields for video. They are `none` for sound.
 Each finished video has its own `app:/tmp/` file. So does each voice note
 on iOS, macOS and the web. Match `result.path` and pass the string in
 `some(path)` to a `local/` provider. Cancelling before the microphone opens
@@ -1807,8 +1805,11 @@ A shutter press after a refusal retries the camera.
 
 #### Record video on Android
 
+The calls and the preview work on iOS too. Set the two iOS usage descriptions
+[above](#exactmedia) if the app also runs there.
+
 Explain both permissions in `app.json`. The app asks for the camera first
-and then for the microphone, on the first recording.
+and then for the microphone. Opening the preview needs only camera access.
 
 ```json
 {
@@ -1823,17 +1824,20 @@ and then for the microphone, on the first recording.
 ```
 
 ```contract
-use startVideoRecording, stopVideoRecording, RecordingOutput from "@exact/media"
+use Viewfinder as camera-view, startVideoRecording, stopVideoRecording, RecordingOutput from "@exact/media"
 
 component App:
   mutation started as shape unit
   mutation clip as shape RecordingOutput
   action begin:
-    send started = startVideoRecording(facingMode="environment", width=1280, height=720, frameRate=60, maxDuration=5000)
+    send started = startVideoRecording(width=1280, height=720, frameRate=60, maxDuration=5000)
   action finish:
     send clip = stopVideoRecording()
   view:
     column:
+      box position="relative" width="100%" height=260:
+        camera-view facingMode="environment" width="100%" height=260
+        box position="absolute" inset="20% 10%" border="4px solid light-dark(white, silver)" border-radius=16
       button "Record" press=begin
       button "Stop" press=finish
       if failure(started)?.code == some("PermissionDenied"):
@@ -1844,6 +1848,17 @@ component App:
         case none:
           text "No clip yet"
 ```
+
+The `Viewfinder` active after both permission prompts chooses the camera,
+even if the call asks for another one. On Android, if the preview is opening
+or restarting, Record waits up to five seconds for a live picture. If none
+arrives, the call fails. A frame or countdown over the view stays out of
+the MP4. The file holds the full camera image, so the view's crop and
+front camera mirror apply only on screen. Closing the preview or changing its lens
+ends the take. Stopping the recording leaves the preview live.
+
+Without a preview the call chooses the camera. The other options apply
+with or without a preview.
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -1873,24 +1888,8 @@ no recording to stop, `failure(clip)?.code` reports only `error`.
 Only one recording can run at a time, with or without pictures. A second start
 fails, and the first recording goes on.
 
-`exact check ios` refuses these options, and `exact check android` refuses
-`setVideoRecordingMuted`. In an app for both, choose the call by platform:
-
-```contract
-use startVideoRecording from "@exact/media"
-
-type Page = { platform: string }
-
-component App:
-  resource page = exactPage() as shape Page
-  action begin:
-    if page.platform == "android":
-      startVideoRecording(facingMode="environment", frameRate=60)
-    else:
-      startVideoRecording()
-  view:
-    button "Record" press=begin
-```
+`exact check android` refuses `setVideoRecordingMuted`. That call is available
+on iOS only.
 
 #### Offer a recording control on iOS
 

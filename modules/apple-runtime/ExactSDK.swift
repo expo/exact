@@ -312,6 +312,19 @@ extension ExactModuleContext {
   }
 #else
   extension ExactModuleContext {
+    /// The window scene showing the calling page, while its request is live.
+    public func windowScene(_ call: CallContext) throws -> UIWindowScene {
+      let page = try sdk(call).anchor.map { sequence(first: $0 as UIResponder, next: \.next) }
+      let owner = page?.lazy.compactMap { $0 as? UIViewController }.first
+      // UIKit detaches the page under an opaque full-screen route. A presented screen has the window.
+      let shown = owner.map { sequence(first: $0, next: \.presentedViewController) }
+      guard let scene = shown?.lazy.compactMap({ $0.viewIfLoaded?.window?.windowScene }).first
+      else {
+        throw ModuleCallError.declaredRefusal(reason: "The page has no window scene.")
+      }
+      return scene
+    }
+
     /// Attach an interaction to the session that owns the call. Remove it when the stream ends.
     public func attach(_ interaction: UIInteraction, for call: CallContext) throws {
       guard let view = try sdk(call).anchor else {

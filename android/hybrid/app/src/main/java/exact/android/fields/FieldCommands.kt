@@ -68,9 +68,9 @@ internal inline fun ByteBuffer.applyFieldCommands(
 ) {
     val end = limit()
     var start = position()
-    // Only the last reveal may start a glide, even with field commands in between.
+    // Only the last move may start a glide, even with field commands in between.
     var last = end - 24
-    while (last >= start && getInt(last + 4) !in 1..2) last -= 24
+    while (last >= start && !movesScroller(last)) last -= 24
     while (start < end) {
         if (commandsField(start)) {
             val kind = getInt(start + 4)

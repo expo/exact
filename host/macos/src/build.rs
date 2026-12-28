@@ -667,7 +667,7 @@ fn build_compiled(
     app_dir: &Path,
     mut config: MacosAppConfig,
     options: &MacosBuildOptions,
-    compiled: PresentedApp,
+    mut compiled: PresentedApp,
     release: &ReleaseOptions<'_>,
     generation: Option<u64>,
     mut decision: Option<(&Path, serde_json::Value)>,
@@ -677,6 +677,12 @@ fn build_compiled(
     let origin = compiled.origin_envelope.as_deref();
     let documents =
         crate::reader::documents(plan, app_dir, origin.is_some()).map_err(BuildError::Admission)?;
+    #[cfg(target_os = "macos")]
+    if !options.release {
+        compiled
+            .packages
+            .prepare_editor(app_dir, local::Target::Macos)?;
+    }
     let packages = &compiled.packages;
     let use_pack = release.host_pack.is_some() || release.export_host_pack;
     let admitted = config.workspace_columns(plan);

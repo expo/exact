@@ -1,6 +1,8 @@
 package android.graphics
 
 class SurfaceTexture {
+    var released = false
+    fun release() { released = true }
     fun setDefaultBufferSize(width: Int, height: Int) {}
 }
 

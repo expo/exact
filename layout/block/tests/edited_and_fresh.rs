@@ -201,6 +201,16 @@ enum Lay {
 
 /// The boxes after each turn, and what it was charged.
 fn turns(space: &ConstraintSpace, root: &Node, edits: &[Edit], how: Lay) -> (Vec<Boxes>, Vec<u32>) {
+    let (_, _, out, work) = job_after(space, root, edits, how);
+    (out, work)
+}
+
+fn job_after(
+    space: &ConstraintSpace,
+    root: &Node,
+    edits: &[Edit],
+    how: Lay,
+) -> (LayoutSession, Vec<NodeKey>, Vec<Boxes>, Vec<u32>) {
     let fresh = matches!(how, Lay::Fresh | Lay::FreshInSteps);
     let mut registry = SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
     let in_steps = matches!(how, Lay::EditedInSteps | Lay::FreshInSteps);
@@ -338,7 +348,7 @@ fn turns(space: &ConstraintSpace, root: &Node, edits: &[Edit], how: Lay) -> (Vec
         }
         out.push(now);
     }
-    (out, work)
+    (job, all, out, work)
 }
 
 std::thread_local! {
@@ -360,16 +370,35 @@ std::thread_local! {
     static QUESTIONS: std::cell::RefCell<Vec<u32>> = const { std::cell::RefCell::new(vec![]) };
 }
 
+/// After each edit, the record of each box holds what a fresh layout answers. The edits add and
+/// take out no box.
+#[track_caller]
+fn assert_kept(root: &Node, edits: &[Edit]) {
+    let space = in_width(320);
+    for n in 1..=edits.len() {
+        let [(job, all, ..), (mut fresh, same, ..)] =
+            [Lay::Edited, Lay::Fresh].map(|how| job_after(&space, root, &edits[..n], how));
+        for (node, same) in all.into_iter().zip(same) {
+            if let Err(kept) = job.compare_observations(node, &mut fresh, same) {
+                panic!("edit {n}: {node:?} {kept}");
+            }
+        }
+    }
+}
+
 /// Returns what the first layout and each edit were charged, in whole turns and in steps.
 #[track_caller]
 fn assert_fresh(root: Node, edits: &[Edit]) -> [Vec<u32>; 2] {
-    let space = ConstraintSpace {
-        available: [Available::Definite(units(320)), Available::MaxContent],
-        percent_basis: [Some(units(320)), None],
+    assert_fresh_in(in_width(320), root, edits)
+}
+
+fn in_width(width: i32) -> ConstraintSpace {
+    ConstraintSpace {
+        available: [Available::Definite(units(width)), Available::MaxContent],
+        percent_basis: [Some(units(width)), None],
         new_formatting_context: true,
         ..Default::default()
-    };
-    assert_fresh_in(space, root, edits)
+    }
 }
 
 #[track_caller]

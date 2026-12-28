@@ -802,19 +802,29 @@ fn live_rust_queries_require_a_linked_provider() {
         );
     }
 
-    for command in [
-        "exact check android",
-        "exact check macos",
-        "exact check ios",
-        "exact build ios --sdk simulator --plan",
+    let mut drawing = files.clone();
+    let logic = drawing.last_mut().unwrap();
+    assert_eq!(logic.0, "logic/src/lib.rs");
+    logic.1 = b"exact_logic_abi::export!(sample_data::Queries,sample_data::Queries);exact_logic_abi::export_draw!(sample_data::Queries);";
+    for (command, files) in [
+        ("exact check android", &files),
+        ("exact check android", &drawing),
+        ("exact check macos", &files),
+        ("exact check ios", &files),
+        ("exact check ios", &drawing),
+        ("exact build ios --sdk simulator --plan", &files),
     ] {
-        let (answer, dir) = run(command, &files);
+        let (answer, dir) = run(command, files);
         assert_eq!(answer.exit_code, 0, "{command}: {:?}", answer.findings);
         assert!(!dir.0.join("target").exists());
         if command.contains("build") {
             assert_eq!(answer.result["build_mode"], "local-xcode");
         }
     }
+    let (mac, _) = run("exact check macos", &drawing);
+    assert_ne!(mac.exit_code, 0);
+    let refused = |d: &exact_diag::Diagnostic| d.message.contains("cannot show its canvas");
+    assert!(mac.findings.iter().any(refused), "{:?}", mac.findings);
     let (store, _) = run(
         "exact build ios --release --profile app-store --plan",
         &files,
