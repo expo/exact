@@ -188,14 +188,39 @@ fn seeded_a_literal_download_path_needs_a_writer() {
       button "Show" press=show
       image "app:/data/photos/7/1.png" alt="Cover"
 "#;
-    let root = Path::new(".");
-    let art =
-        |source: &str| exact_windows_api::Art::collect(root, &contract::compile(source).unwrap());
-    art(page).unwrap();
+    use exact_windows_api::{encode, keeps, Art, Runner};
+    let root = tempfile::tempdir().unwrap();
+    let plan = contract::compile(page).unwrap();
+    let pictures = Art::collect(root.path(), &plan).unwrap();
+    let mut app = App {
+        script: true,
+        ..describe(root.path(), false).unwrap()
+    };
+    let source = SAVES
+        .replace("ORIGIN", "https://photos.example.com")
+        .replace("clips/", "photos/");
+    let mut grants = vec!["net.fetch https://photos.example.com".into()];
+    app.module = granted(&source, &grants);
+    assert!(!keeps(&app, &plan));
+    grants.push("fs.write app:/data/photos".into());
+    app.module = granted(&source, &grants);
+    assert!(encode(&app, &plan, &pictures)
+        .unwrap_err()
+        .contains("Set app.id"));
+    app.id = "org.example.photos".into();
+    assert!(keeps(&app, &plan));
+    let bytes = encode(&app, &plan, &pictures).unwrap();
+    let (_, _, checked) = exact_windows_app::check(&bytes, Runner::Script).unwrap();
+    let expected = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .map(|path| path.join("Exact/apps").join(&app.id));
+    assert_eq!(checked.artwork.unwrap().folder, expected);
     let plain = r#"component App:
   view:
     image "app:/data/photos/7/1.png" alt="Cover"
 "#;
+    let art = |source: &str| Art::collect(root.path(), &contract::compile(source).unwrap());
     assert!(art(plain).is_err());
     assert!(art(&page.replace("app:/data/", "app:/tmp/")).is_err());
 }
