@@ -5,25 +5,25 @@ import ExactModules
 import os
 
 final class ShortcutHoldsModule: ExactModule {
-  private var current: Holds?
+  private weak var current: Holds?
 
   func shortcutHolds(
     context: CallContext, args: LocalShortcutHolds_ShortcutHoldsStreamInput
   ) -> AsyncThrowingStream<ShortcutHold, Error> {
     AsyncThrowingStream(bufferingPolicy: .bufferingOldest(16)) { output in
-      if let current, current.retired.withLock({ $0 }) { destroy() }
-      guard current == nil else {
+      if let current, !current.retired {
         output.yield(ShortcutHold(phase: "unavailable", keys: "", reason: "busy"))
         output.finish()
         return
       }
       let holds = Holds(output, args.cancelOnEscape == true)
       current = holds
-      output.onTermination = { [weak self, weak holds, retired = holds.retired] _ in
-        retired.withLock { $0 = true }
-        Task { @MainActor in
-          if let holds, self?.current === holds { self?.destroy() }
-        }
+      // The taps borrow holds. Keep it alive through removal and any callback
+      // already running on the main actor when a reader retires elsewhere.
+      output.onTermination = { reason in
+        guard case .cancelled = reason else { return }
+        holds.retire()
+        Task { @MainActor in holds.stop() }
       }
       holds.start(args.keys)
     }
@@ -35,12 +35,27 @@ final class ShortcutHoldsModule: ExactModule {
   }
 }
 
+private struct Tap {
+  let port: CFMachPort
+  let source: CFRunLoopSource
+
+  func remove() {
+    CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
+    CFMachPortInvalidate(port)
+  }
+}
+
+private struct Taps {
+  var modifiers, escape: Tap?
+}
+
 @MainActor private final class Holds {
   private static let extraModifiers: CGEventFlags = [.maskShift, .maskCommand, .maskAlternate]
-  let retired = OSAllocatedUnfairLock(initialState: false)
+  private nonisolated let taps = OSAllocatedUnfairLock(uncheckedState: Taps?(.init()))
+  var retired: Bool { taps.withLockUnchecked { $0 == nil } }
+  private var armed: Bool { taps.withLockUnchecked { $0?.escape != nil } }
   let output: AsyncThrowingStream<ShortcutHold, Error>.Continuation
   let exclusive: Bool
-  var modifiers, escape: CFMachPort?
   var observers = [NSObjectProtocol]()
   var watchdog: Timer?
   enum Position: String {
@@ -68,8 +83,7 @@ final class ShortcutHoldsModule: ExactModule {
     }
     guard !bindings.isEmpty else { return fail("unsupported") }
     guard authorized() else { return }
-    modifiers = tap(.flagsChanged, .listenOnly)
-    guard modifiers != nil else { return fail("unsupported") }
+    guard tap(.flagsChanged) else { return fail("unsupported") }
     let center = NotificationCenter.default
     observers = [
       center.addObserver(
@@ -87,15 +101,16 @@ final class ShortcutHoldsModule: ExactModule {
   }
 
   private func authorized() -> Bool {
+    guard let current = taps.withLockUnchecked({ $0 }) else { return false }
     if !CGPreflightListenEventAccess() {
       fail("input-monitoring")
     } else if exclusive && !AXIsProcessTrusted() {
       fail("accessibility")
     } else if IsSecureEventInputEnabled() {
       fail("secure-input")
-    } else if let modifiers, !CGEvent.tapIsEnabled(tap: modifiers) {
+    } else if let modifiers = current.modifiers, !CGEvent.tapIsEnabled(tap: modifiers.port) {
       fail("unsupported")
-    } else if let escape, !CGEvent.tapIsEnabled(tap: escape) {
+    } else if let escape = current.escape, !CGEvent.tapIsEnabled(tap: escape.port) {
       fail("unsupported")
     } else {
       return true
@@ -103,40 +118,54 @@ final class ShortcutHoldsModule: ExactModule {
     return false
   }
 
-  private func tap(_ type: CGEventType, _ options: CGEventTapOptions) -> CFMachPort? {
+  private func tap(_ type: CGEventType) -> Bool {
     guard
       let port = CGEvent.tapCreate(
-        tap: .cgSessionEventTap, place: .headInsertEventTap, options: options,
+        tap: .cgSessionEventTap, place: .headInsertEventTap,
+        options: type == .flagsChanged ? .listenOnly : .defaultTap,
         eventsOfInterest: 1 << type.rawValue,
         callback: { _, kind, event, data in
-          let code = Int(event.getIntegerValueField(.keyboardEventKeycode))
+          let keyEvent = kind == .keyDown || kind == .flagsChanged
+          let code = keyEvent ? Int(event.getIntegerValueField(.keyboardEventKeycode)) : 0
           if kind == .keyDown
             && (code != kVK_Escape || event.getIntegerValueField(.keyboardEventAutorepeat) != 0)
           {
             return Unmanaged.passUnretained(event)
           }
           let holds = Unmanaged<Holds>.fromOpaque(data!).takeUnretainedValue()
-          let flags = event.flags
+          let flags = keyEvent ? event.flags : []
           let consumed = MainActor.assumeIsolated { holds.handle(kind, code, flags) }
           return consumed ? nil : Unmanaged.passUnretained(event)
         }, userInfo: Unmanaged.passUnretained(self).toOpaque()
       )
-    else { return nil }
+    else { return false }
     guard let source = CFMachPortCreateRunLoopSource(nil, port, 0) else {
       CFMachPortInvalidate(port)
-      return nil
+      return false
     }
-    CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
-    return port
+    return taps.withLockUnchecked { current in
+      guard current != nil else {
+        CFMachPortInvalidate(port)
+        return false
+      }
+      let tap = Tap(port: port, source: source)
+      if type == .flagsChanged {
+        current?.modifiers = tap
+      } else {
+        current?.escape = tap
+      }
+      CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+      return true
+    }
   }
 
   private func handle(_ kind: CGEventType, _ code: Int, _ flags: CGEventFlags) -> Bool {
-    guard !retired.withLock({ $0 }), authorized() else { return false }
+    guard authorized() else { return false }
     switch kind {
     case .flagsChanged:
       change(code, flags)
     case .keyDown:
-      guard escape != nil, flags.contains(.maskSecondaryFn),
+      guard armed, flags.contains(.maskSecondaryFn),
         flags.intersection(Self.extraModifiers).isEmpty,
         flags.contains(.maskControl) == (position == .chord)
       else { return false }
@@ -155,11 +184,12 @@ final class ShortcutHoldsModule: ExactModule {
   private func change(_ code: Int, _ flags: CGEventFlags) {
     // Navigation keys can carry the Fn flag. Only a physical Fn edge starts a hold.
     let control = code == kVK_Control || code == kVK_RightControl
-    guard code == kVK_Function || (control && position != .up) else { return }
+    let extra = !flags.intersection(Self.extraModifiers).isEmpty
+    guard code == kVK_Function || (position != .up && (control || extra)) else { return }
     let previous = active
     if !flags.contains(.maskSecondaryFn) {
       position = .up
-    } else if position == .waitForUp || !flags.intersection(Self.extraModifiers).isEmpty {
+    } else if position == .waitForUp || extra {
       position = .waitForUp
     } else if flags.contains(.maskControl) {
       position = .chord
@@ -170,12 +200,9 @@ final class ShortcutHoldsModule: ExactModule {
     if active.isEmpty { disarm() }
     if !previous.isEmpty && !send("released", previous) { return }
     guard !active.isEmpty else { return }
-    if exclusive && escape == nil {
-      escape = tap(.keyDown, .defaultTap)
-      guard escape != nil else {
-        position = .waitForUp
-        return fail("unsupported")
-      }
+    if exclusive && !armed && !tap(.keyDown) {
+      position = .waitForUp
+      return fail("unsupported")
     }
     // Secure input or a revoked grant can hide the release without disabling the tap.
     if watchdog == nil {
@@ -191,14 +218,15 @@ final class ShortcutHoldsModule: ExactModule {
   private func disarm() {
     watchdog?.invalidate()
     watchdog = nil
-    if let escape { CFMachPortInvalidate(escape) }
-    escape = nil
+    taps.withLockUnchecked {
+      $0?.escape?.remove()
+      $0?.escape = nil
+    }
   }
 
   private func fail(_ reason: String) {
-    disarm()
-    send(active.isEmpty ? "unavailable" : "cancelled", active, reason)
-    stop()
+    retire()
+    if send(active.isEmpty ? "unavailable" : "cancelled", active, reason) { stop() }
   }
 
   @discardableResult
@@ -206,20 +234,27 @@ final class ShortcutHoldsModule: ExactModule {
     switch output.yield(ShortcutHold(phase: phase, keys: keys, reason: reason)) {
     case .enqueued: return true
     case .dropped:
-      output.finish(
+      stop(
         throwing: ModuleCallError.declaredRefusal(reason: "Shortcut hold stream overflow."))
-    default: break
+    default: stop()
     }
-    stop()
     return false
   }
 
-  func stop() {
-    disarm()
-    if let modifiers { CFMachPortInvalidate(modifiers) }
-    modifiers = nil
+  nonisolated func retire() {
+    taps.withLockUnchecked {
+      $0?.escape?.remove()
+      $0?.modifiers?.remove()
+      $0 = nil
+    }
+  }
+
+  func stop(throwing error: Error? = nil) {
+    retire()
+    watchdog?.invalidate()
+    watchdog = nil
     observers.forEach(NotificationCenter.default.removeObserver)
     observers.removeAll()
-    output.finish()
+    output.finish(throwing: error)
   }
 }

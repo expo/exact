@@ -17,6 +17,8 @@ enum ModuleCallError: Error { case declaredRefusal(reason: String) }
   var listen = true
   var trusted = true
   var refuse: CGEventType?
+  var disabled: CFMachPort?
+  weak var owner: AnyObject?
   var secure = false
   var taps = [CGEventType: (CFMachPort, CGEventTapCallBack, UnsafeMutableRawPointer?)]()
 
@@ -66,11 +68,14 @@ private let keyboard = TaskLocal<Keyboard?>(wrappedValue: nil)
     if type == board.refuse { return nil }
     var context = CFMachPortContext()
     let port = CFMachPortCreate(nil, { _, _, _, _ in }, &context, nil)!
+    board.owner = Unmanaged<AnyObject>.fromOpaque(userInfo!).takeUnretainedValue()
     board.taps[type] = (port, callback, userInfo)
     return port
   }
 
-  static func tapIsEnabled(tap: CFMachPort) -> Bool { CFMachPortIsValid(tap) }
+  static func tapIsEnabled(tap: CFMachPort) -> Bool {
+    CFMachPortIsValid(tap) && keyboard.get()!.disabled !== tap
+  }
 }
 
 @main struct Main {
@@ -101,8 +106,11 @@ private let keyboard = TaskLocal<Keyboard?>(wrappedValue: nil)
       board.listen = false
       try await check(open([]), ["unavailable unsupported"])
       try await check(open(["Escape"]), ["unavailable unsupported"])
-      try await check(open(keys), ["unavailable input-monitoring"])
+      let denied = open(keys)
       board.listen = true
+      let retry = open(keys)
+      try await check(retry, ["ready"])
+      try await check(denied, ["unavailable input-monitoring"])
       board.refuse = .flagsChanged
       try await check(open(keys), ["unavailable unsupported"])
       board.refuse = nil
@@ -158,6 +166,44 @@ private let keyboard = TaskLocal<Keyboard?>(wrappedValue: nil)
       board.send(kVK_Function, [])
       try await check(modified, ["ready", "pressed Fn", "released Fn"])
 
+      let single = open(["Fn", "Globe"], true)
+      board.send(kVK_Function, fn)
+      board.send(kVK_Control, both)
+      precondition(!board.live(.keyDown))
+      board.send(kVK_Control, fn)
+      board.send(kVK_Function, [])
+      board.send(kVK_Function, both)
+      board.send(kVK_Control, fn)
+      try await check(single, ["ready", "pressed Fn", "released Fn"])
+
+      for (code, flag) in [
+        (kVK_Shift, CGEventFlags.maskShift), (kVK_Option, .maskAlternate),
+        (kVK_Command, .maskCommand),
+      ] {
+        let chord = open(["Control+Fn"], true)
+        board.send(kVK_Function, fn)
+        board.send(code, [fn, flag])
+        board.send(code, fn)
+        board.send(kVK_Control, both)
+        precondition(!board.live(.keyDown))
+        board.send(kVK_Function, .maskControl)
+        board.send(kVK_Function, both)
+        precondition(board.live(.keyDown))
+        board.send(code, [both, flag])
+        precondition(!board.live(.keyDown))
+        board.send(code, both)
+        board.send(kVK_Function, .maskControl)
+        try await check(chord, ["ready", "pressed Control+Fn", "released Control+Fn"])
+
+        let plain = open(keys, true)
+        board.send(kVK_Function, fn)
+        board.send(code, [fn, flag])
+        precondition(!board.live(.keyDown))
+        board.send(code, fn)
+        board.send(kVK_Control, both)
+        try await check(plain, ["ready", "pressed Fn", "released Fn"])
+      }
+
       board.refuse = .keyDown
       let failed = open(keys, true)
       board.send(kVK_Function, fn)
@@ -173,6 +219,16 @@ private let keyboard = TaskLocal<Keyboard?>(wrappedValue: nil)
           lost, ["ready", "pressed Fn", "cancelled Fn " + (loss ? "accessibility" : "unsupported")])
       }
       board.trusted = true
+      for type: CGEventType in [.flagsChanged, .keyDown] {
+        let disabled = open(keys, true)
+        board.send(kVK_Function, fn)
+        board.disabled = board.taps[type]?.0
+        precondition(board.live(type))
+        NotificationCenter.default.post(
+          name: NSApplication.didBecomeActiveNotification, object: nil)
+        precondition(!board.live(.keyDown) && !board.live(.flagsChanged))
+        try await check(disabled, ["ready", "pressed Fn", "cancelled Fn unsupported"])
+      }
       for activate in [true, false] {
         let secure = open(keys, true)
         board.send(kVK_Function, fn)
@@ -189,12 +245,26 @@ private let keyboard = TaskLocal<Keyboard?>(wrappedValue: nil)
         board.secure = false
       }
 
-      // Retirement takes effect before the main actor gets to detach the old tap.
-      let lastFilter = board.taps[.keyDown]?.0
-      _ = open(keys, true)
+      // The stream owns the callbacks even if the module goes away first.
+      var other: ShortcutHoldsModule? = ShortcutHoldsModule()
+      let orphan = other!.shortcutHolds(
+        context: CallContext(), args: .init(keys: keys, cancelOnEscape: true))
       board.send(kVK_Function, fn)
-      precondition(board.taps[.keyDown]?.0 === lastFilter)
+      let sources = board.taps.values.map { CFMachPortCreateRunLoopSource(nil, $0.0, 0)! }
+      func installed(_ source: CFRunLoopSource) -> Bool {
+        CFRunLoopContainsSource(CFRunLoopGetMain(), source, .defaultMode)
+      }
+      other = nil
+      precondition(board.owner != nil && sources.allSatisfy(installed))
+      NotificationCenter.default.post(name: NSApplication.willTerminateNotification, object: nil)
+      precondition(board.owner == nil && !sources.contains(where: installed))
+      try await check(orphan, ["ready", "pressed Fn"])
+
+      // Check synchronously, before a queued main actor task can run.
+      _ = open(keys, true)
+      precondition(!board.live(.flagsChanged))
       withExtendedLifetime(open(keys, true)) { board.send(kVK_Function, fn) }
+      precondition(!board.live(.keyDown) && !board.live(.flagsChanged))
       board.send(kVK_Escape, fn, .keyDown)
       let next = open(keys, true)
       await Task { @MainActor in }.value

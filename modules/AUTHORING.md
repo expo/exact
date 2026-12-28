@@ -258,12 +258,14 @@ component App:
         text hold.phase
 ```
 
-Use either binding or both. `Globe` means `Fn` and `Fn+Control` means
-`Control+Fn`. After `ready`, each `pressed` names the binding in `keys`.
+Use either binding or both. The stream accepts `Globe` and `Fn+Control`
+as aliases. After `ready`, each `pressed`, `released` or `cancelled`
+reports `Fn` or `Control+Fn` in `keys`, even when you use an alias.
 Adding Control releases Fn before pressing Control+Fn. With Control
 already down, Fn starts Control+Fn directly. Lifting either key sends
-one `released`. Press Fn again to start another hold. Holding Shift,
-Option or Command prevents either binding from starting.
+one `released`. Shift, Option or Command ends an active hold and
+prevents either binding from starting. Press Fn again without those
+modifiers to start another hold, even if you listen only for Control+Fn.
 
 Omit `cancelOnEscape` to listen only for modifier changes. With it set
 to true, the first Escape with just the held keys cancels the take.
@@ -272,8 +274,9 @@ Discard the take on `cancelled` or stream failure. Releasing the keys
 after cancellation sends no further event. Escape works normally outside
 the hold.
 
-For `unavailable` or a cancellation with a `reason`, stop the stream before
-retrying. For `input-monitoring` or `accessibility`, allow the app under
+An `unavailable` event or a cancellation with a `reason` ends the stream.
+You can retry as soon as you correct the problem.
+For `input-monitoring` or `accessibility`, allow the app under
 System Settings → Privacy & Security → Input Monitoring or Accessibility,
 respectively. Exclusive cancellation needs Accessibility. For `secure-input`,
 leave the secure field or unlock the Mac. For `busy`, close the other
