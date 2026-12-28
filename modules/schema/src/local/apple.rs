@@ -661,8 +661,10 @@ pub fn apple_provider(
         local_network_schema,
         location_schema,
         passkeys_schema,
+        photos_schema,
         background_schema,
     ): (
+        impl FnOnce() -> ModuleSchema,
         impl FnOnce() -> ModuleSchema,
         impl FnOnce() -> ModuleSchema,
         impl FnOnce() -> ModuleSchema,
@@ -747,7 +749,8 @@ pub fn apple_provider(
     | local_auth::PACKAGE_ID
     | local_network::PACKAGE_ID
     | location::PACKAGE_ID
-    | passkeys::PACKAGE_ID) = provider_interface(id)
+    | passkeys::PACKAGE_ID
+    | photos::PACKAGE_ID) = provider_interface(id)
     {
         let schema = match package {
             background::PACKAGE_ID => background_provider(plan, id, background_schema()),
@@ -758,6 +761,7 @@ pub fn apple_provider(
             local_auth::PACKAGE_ID => local_auth_provider(plan, id, local_auth_schema()),
             local_network::PACKAGE_ID => local_network_provider(plan, id, local_network_schema()),
             location::PACKAGE_ID => location_provider(plan, id, location_schema()),
+            photos::PACKAGE_ID => photos_provider(plan, id, photos_schema()),
             _ => passkeys_provider(plan, id, passkeys_schema()),
         }?;
         let name = &package["@exact/".len()..];

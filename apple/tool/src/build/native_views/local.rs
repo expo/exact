@@ -333,6 +333,7 @@ fn resolve_packages(
             exact_pkg_local_network::schema,
             exact_pkg_location::schema,
             exact_pkg_passkeys::schema,
+            exact_pkg_photos::schema,
             exact_pkg_background::schema,
         );
         let provider = local::apple_provider(app, target, plan, id, &root(), schemas)?;

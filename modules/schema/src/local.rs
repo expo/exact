@@ -26,6 +26,8 @@ pub mod location;
 pub mod media;
 #[path = "../../packages/passkeys/src/identity.rs"]
 pub mod passkeys;
+#[path = "../../packages/photos/src/identity.rs"]
+pub mod photos;
 #[path = "../../packages/notifications/src/test_permission.rs"]
 pub mod test_permission;
 
@@ -863,6 +865,7 @@ pub fn provider_interface(id: &str) -> &str {
             | dictionary::PACKAGE_ID
             | passkeys::PACKAGE_ID
             | pencil::PACKAGE_ID
+            | photos::PACKAGE_ID
             | scanner::PACKAGE_ID
             | translation::PACKAGE_ID),
         ) => name,
@@ -892,6 +895,7 @@ pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (
             | passkeys::PACKAGE_ID
             | scanner::PACKAGE_ID
             | translation::PACKAGE_ID => Some((name, id)),
+            photos::PACKAGE_ID if name == photos::PICK_MEDIA => Some((name, id)),
             media::PACKAGE_ID
                 if media::VIDEO_CALLS.contains(&name)
                     || matches!(name, media::PLAYBACK_LEVEL | media::PHOTO) =>
@@ -981,6 +985,7 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
             matches!(target, "ios" | "macos" | "android" | "linux")
         }
         (contacts::PACKAGE_ID, contacts::CORE, contacts::SELECT)
+        | (photos::PACKAGE_ID, photos::PICKER, photos::PICK_MEDIA)
         | (location::PACKAGE_ID, location::CORE, location::POSITION | location::PERMISSION) => {
             matches!(target, "ios" | "android")
         }
@@ -1175,6 +1180,20 @@ pub fn contacts_provider(
         schema,
         &[(contacts::CORE, &[contacts::SELECT])],
         include_bytes!("../../registry/declarations/contacts.json"),
+    )
+}
+
+pub fn photos_provider(
+    plan: &exact_plan::Plan,
+    id: &str,
+    schema: ModuleSchema,
+) -> Result<ModuleSchema, String> {
+    linked_slice(
+        plan,
+        id,
+        schema,
+        &[(photos::PICKER, &[photos::PICK_MEDIA])],
+        include_bytes!("../../registry/declarations/photos.json"),
     )
 }
 
