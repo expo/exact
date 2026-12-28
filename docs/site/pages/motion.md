@@ -490,7 +490,7 @@ component App:
               button press=show(p.id) aria-label=p.title:
                 image p.url aria-label="" sharedElement=p.id class=Move width=120 height=120 object-fit="cover" border-radius=8
       else:
-        for p in photos().filter(x => x.id == shown) key=p.id:
+        for p in photos().filter(x => x.id == shown).slice(0, 1) key=p.id:
           button press=close aria-label="Close":
             image p.url aria-label=p.title sharedElement=p.id class=Move width="100%" height=300 object-fit="contain"
 ```

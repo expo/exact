@@ -38,6 +38,7 @@ object SharedElementsTest {
         fun frame(part: Double) {
             along(part)
             scene.layoutMotion.doFrame(0)
+            scene.shared.fades?.doFrame(0)
         }
         fun named(testId: String) = scene.nodes.values.single { it.testId == testId && !isCovered(scene, it) }
 
@@ -248,7 +249,7 @@ object SharedElementsTest {
         same(listOf(thumbnail), photo(), "opened, closed and opened at once")
         frame(1.0)
         same(emptyList<String>(), photo(), "no copy stays behind")
-        same(1f, scene.shared.opacity(scene, named("large").id), "and the photo shows")
+        same(1f, scene.shared.opacity(named("large").id), "and the photo shows")
         change("close")
         frame(1.0)
 
@@ -256,16 +257,16 @@ object SharedElementsTest {
         val grid = named("grid")
         grid.scrollY = 300f
         change("cell-2")
-        fun fade(testId: String) = named(testId).let { scene.shared.opacity(scene, it.id) to scene.shared.hides(it) }
+        fun fade(testId: String) = named(testId).let { scene.shared.opacity(it.id) to scene.shared.hides(it) }
         same(emptyList<String>(), photo(), "a cut thumbnail does not fly")
         same(0f to false, fade("large"), "the photo begins to fade in")
         same(false, named("large").animatingLayout, "in its place from the first frame")
         frame(0.5)
         same(0.5f to false, fade("large"), "half way in")
-        same(0.5f, scene.shared.faded(scene, named("large").id, null)!!.opacity, "as the canvas draws it")
+        same(0.5f, scene.shared.faded(named("large").id, null)!!.opacity, "as the canvas draws it")
         frame(1.0)
         same(1f to false, fade("large"), "the photo is there")
-        same(null, scene.shared.faded(scene, named("large").id, null), "without a layer")
+        same(null, scene.shared.faded(named("large").id, null), "without a layer")
         change("close")
         same(listOf("[0, 0, 390, 306] [0, 56, 390, 195] 0 50"), photo(), "the thumbnail shows whole again")
         frame(1.0)

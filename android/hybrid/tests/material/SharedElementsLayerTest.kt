@@ -169,7 +169,7 @@ class SharedElementsLayerTest {
         show()
         scene.shared.picture(photo, pixels)
         assertEquals(listOf(Color.MAGENTA), colours(80))
-        scene.layoutMotion.fadeIn(photo.id)
+        scene.shared.fading[photo.id] = 0f
         scene.markEnclosingRowDirty(photo.id)
         canvas.layoutFrame()
         assertEquals("before the first frame of the fade", listOf(Color.WHITE), colours(80))
