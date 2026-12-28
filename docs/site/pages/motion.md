@@ -964,7 +964,7 @@ For the release alone, put `gesture="photo-transform(...)"` on the moving elemen
 
 - **Web:** prints every CSS value. On an element with `gesture`, the page replaces your value with the one that the gesture needs. A `heightDragFor` or `transformDragFor` handle has a default value, and yours takes its place.
 - **iOS:** takes literal `auto`, `none`, `pan-x` and `pan-y`, which choose the pans an enclosing scroll view can take. It refuses computed values and every other value, such as `manipulation`, `pinch-zoom` and `pan-left`, with `host.ios.node.N.style.touch_action`.
-- **Android:** takes every literal CSS value. `none` and the `pan-` words narrow what an enclosing scroll view can take from a finger, but not from a mouse wheel. `pinch-zoom` and `manipulation` do not narrow a scroll.
+- **Android:** takes every literal CSS value. `none` and the `pan-` words narrow what an enclosing scroll view can take from a finger, but not from a mouse wheel. `pinch-zoom` and `manipulation` do not narrow a scroll, except on a `canvas`, as said below.
 - **macOS:** uses `none`, `pan-x` and `pan-y` to pick the axis of a `pan=` mouse drag. On an element with `pan` and on a `canvas` it refuses a value that names one direction or adds `pinch-zoom` to one axis, and on a `canvas` also `pan-x pan-y`, with `host.macos.touch-action`.
 - **Linux:** takes only `none`, and only on a `heightDragFor` or `reorderFor` handle. The canvases below take more.
 - **Windows:** refuses it.
@@ -983,11 +983,14 @@ component App:
       text "Swipe me to the left"
 ```
 
-On iOS, macOS, Linux and the web, a `canvas` declared under [`surfaces` in `app.json`](../../@main/contract/reference/docs/recipes/gpu-module.md) keeps every scroll that starts on it by default. Write a literal `touch-action` to leave some scrolls to the page around it:
+On iOS, Android, macOS, Linux and the web, a `canvas` declared under [`surfaces` in `app.json`](../../@main/contract/reference/docs/recipes/gpu-module.md) keeps every scroll that starts on it by default. Write a literal `touch-action` to leave some scrolls to the page around it:
 
 - `touch-action="pan-y"` leaves scrolls up and down.
 - `touch-action="pan-x"` leaves scrolls to the sides.
 - `touch-action="auto"` leaves both.
+- On Android and the web, the values with one direction leave the scrolls that they name.
+
+On Android, a `canvas` with `pinch-zoom` or `manipulation` keeps every scroll.
 
 ## Haptic patterns on iOS
 

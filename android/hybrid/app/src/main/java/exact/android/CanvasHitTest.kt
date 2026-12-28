@@ -150,6 +150,7 @@ internal class CanvasHitResult(
 
     /** The same point for its scrollers alone. */
     fun scrolling() = CanvasHitResult(rootOverride).also {
+        it.open = open
         it.candidates.addAll(candidates)
         it.scrollables.addAll(scrollables)
         it.scrollId = scrollId
