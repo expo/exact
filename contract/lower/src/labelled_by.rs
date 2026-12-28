@@ -4,6 +4,7 @@ use crate::a11y_merge::{
     a11y_visibility, as_string_expr, join_two, mark_aria_hidden, A11yVisibility,
 };
 use crate::button_spinner::{narrow_progress, spinner_as_image};
+use crate::components_styles::free_names;
 use contract_syntax::{Attr, BinOp, Component, Expanded, Expr, File, Node, Span, VisitSpans};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -62,18 +63,55 @@ impl crate::Lowerer<'_> {
 /// expanded. The page has one call of such a component expanded, which shows the IDs that the body
 /// writes, but not those that the other calls pass.
 pub(crate) fn is_hidden(file: &File, full: &Expanded, describes: bool) -> bool {
-    full.unexpanded.iter().any(|name| writes_id(file, name))
-        && has_reference(&full.root.view, describes)
-        && (passes_id(file, &referenced(&full.root.view, describes))
+    if full.unexpanded.is_empty() || !has_reference(&full.root.view, describes) {
+        return false;
+    }
+    let called = reached(file, &full.unexpanded);
+    called.iter().any(|c| writes_id(c))
+        && (passes_id(file, &called, &referenced(&full.root.view, describes))
             || Calls::read(&[], &BTreeSet::new(), full, describes).missing)
 }
 
-/// Whether a call passes one of these IDs as a literal.
-fn passes_id(file: &File, ids: &BTreeSet<&str>) -> bool {
-    let is = |a: &Attr| matches!(untyped(&a.value), Expr::Str(id, _) if ids.contains(id.as_str()));
+/// Whether a call of one of the components `called` can write one of these IDs: it passes one as a
+/// literal, or an ID depends on a value that only the expanded page shows.
+fn passes_id(file: &File, called: &[&Component], ids: &BTreeSet<&str>) -> bool {
+    let writes: BTreeMap<_, _> = (called.iter())
+        .map(|c| (c.name.as_str(), id_names(c)))
+        .collect();
     (file.components.iter())
         .flat_map(|c| Node::walk(&c.view))
-        .any(|node| matches!(node, Node::Use { args, .. } if args.iter().any(is)))
+        .any(|node| {
+            let Node::Use { name, args, .. } = node else {
+                return false;
+            };
+            let props = writes.get(name.as_str());
+            args.iter()
+                .filter(|arg| props.is_some_and(|props| props.contains(&arg.name)))
+                .any(|arg| match untyped(&arg.value) {
+                    Expr::Str(id, _) => ids.contains(id.as_str()),
+                    _ => true,
+                })
+        })
+}
+
+/// The names that an `id` in the body depends on.
+fn id_names(c: &Component) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    let mut next: Vec<_> = Node::walk(&c.view)
+        .filter_map(|node| match node {
+            Node::Element { attrs, .. } => attr(attrs, "id"),
+            _ => None,
+        })
+        .collect();
+    while let Some(value) = next.pop() {
+        for name in free_names(value) {
+            if !names.contains(&name) {
+                next.extend(c.derives.iter().filter(|d| d.name == name).map(|d| &d.expr));
+                names.insert(name);
+            }
+        }
+    }
+    names
 }
 
 /// The literal IDs that the elements in the view refer to.
@@ -95,22 +133,28 @@ fn referenced(nodes: &[Node], describes: bool) -> BTreeSet<&str> {
         .collect()
 }
 
-/// Whether the component or one that it calls writes an `id`.
-fn writes_id(file: &File, name: &str) -> bool {
-    let mut called = vec![name];
+/// These components and those that they call.
+fn reached<'a>(file: &'a File, names: &BTreeSet<String>) -> Vec<&'a Component> {
+    let find = |name: &str| file.components.iter().find(|c| c.name == name);
+    let mut found: Vec<_> = names.iter().filter_map(|name| find(name)).collect();
     let mut next = 0;
-    while let Some(name) = called.get(next) {
+    while let Some(c) = found.get(next) {
         next += 1;
-        let c = file.components.iter().find(|c| c.name == *name);
-        for node in Node::walk(c.map_or(&[], |c| &c.view)) {
-            match node {
-                Node::Element { attrs, .. } if attr(attrs, "id").is_some() => return true,
-                Node::Use { name, .. } if !called.contains(&name.as_str()) => called.push(name),
-                _ => {}
+        for node in Node::walk(&c.view) {
+            if let Node::Use { name, .. } = node {
+                if !found.iter().any(|c| c.name == *name) {
+                    found.extend(find(name));
+                }
             }
         }
     }
-    false
+    found
+}
+
+/// Whether the component writes an `id`.
+fn writes_id(c: &Component) -> bool {
+    Node::walk(&c.view)
+        .any(|node| matches!(node, Node::Element { attrs, .. } if attr(attrs, "id").is_some()))
 }
 
 /// The calls around an element that stay calls, outermost first: the component, which call of
@@ -195,15 +239,14 @@ impl<'a> Calls<'a> {
         }
         for link in &links {
             calls.missing |= link.ids.iter().any(Vec::is_empty);
-            let elsewhere = |titles: &[Title]| {
-                let counts = titles.len() > 1 || titles.iter().any(|t| t.text.is_some());
-                let mut apart = titles.iter().filter(|t| counts && t.place != link.place);
-                apart.next().map(|t| t.place.clone())
-            };
             let apart: Vec<_> = (link.ids.iter())
-                .filter_map(|titles| elsewhere(titles))
+                .filter(|titles| titles.len() > 1 || titles.iter().any(|t| t.text.is_some()))
+                .flatten()
+                .filter(|title| title.place != link.place)
                 .collect();
-            apart.iter().for_each(|at| calls.join(at, &link.place));
+            for title in &apart {
+                calls.join(&title.place, &link.place);
+            }
             let body = link.place.iter().rev().find(|(_, _, child)| !child);
             if let (true, Some((name, ..))) = (apart.is_empty(), body) {
                 let known = bodies.get(&(name.as_str(), link.control));

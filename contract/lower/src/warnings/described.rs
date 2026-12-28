@@ -126,6 +126,9 @@ fn image(tag: &str, attrs: &[Attr], at: &Call<'_>) -> Option<String> {
         if at.blank(&label.value)? == Blank::Space {
             return Some(r#"This image alternative contains only whitespace. Describe the image or remove the whitespace to write `alt=""` for decoration"#.into());
         }
+    }
+    // Only `alt` can mark decoration: an empty `aria-label` is the same as none.
+    if has(attrs, "alt") {
         let conflict = if has(attrs, "tabindex") {
             "tabindex"
         } else if literal(attrs, "role") == Some("img") {

@@ -234,3 +234,23 @@ fn each_call_is_refused_for_the_alternative_that_it_passes() {
         }
     }
 }
+
+/// Only `alt=""` marks decoration, as in HTML.
+#[test]
+fn an_empty_label_does_not_make_an_image_decorative() {
+    let page = |image: &str| format!("component App:\n  view:\n    column:\n      {image}\n");
+    for (attrs, accepted) in [
+        ("aria-label=\"\"", false),
+        ("aria-label=\"\" alt=\"\"", true),
+        ("alt=\"\" aria-label=\"\"", true),
+        ("aria-label=\"\" alt=\"A harbour\"", true),
+        ("aria-label=\"\" aria-hidden=true", true),
+    ] {
+        for target in ["android", "ios", "web"] {
+            let (refused, found) = found(&page(&format!("image \"/a.png\" {attrs}")), Some(target));
+            assert_eq!(!refused, accepted, "{attrs}, {target}: {found:?}");
+            let missing = |e: &CompileError| e.message.contains("no text alternative");
+            assert!(found.iter().all(missing), "{attrs}, {target}: {found:?}");
+        }
+    }
+}

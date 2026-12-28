@@ -326,33 +326,89 @@ fn each_element_that_shares_a_referenced_id_is_warned_of() {
     }
 }
 
+/// The name of the field on this page, and the lines with an ambiguous ID.
+fn field_name(source: &str) -> (Option<String>, Vec<u32>) {
+    use crate::compiled_components::{boot, find_by_test_id};
+    let (plan, warnings) = contract::compile_warned(source);
+    let runner = boot(plan.unwrap()).unwrap();
+    let field = find_by_test_id(&runner, "field").unwrap();
+    let props = &runner.kernel().node(field).unwrap().props;
+    let name = props.str(exact_kernel_style::PropId::AccessibilityLabel);
+    let repeated = warnings.iter().filter(|w| w.id == "lower-repeated-id");
+    let lines = repeated.map(|w| w.span.line).collect();
+    (name.map(str::to_owned), lines)
+}
+
 /// From eight calls on, the type pass expands only one call of a plain component.
 #[test]
 fn an_id_that_one_of_many_calls_repeats_names_nothing() {
-    use crate::compiled_components::{boot, find_by_test_id};
-    for calls in [2, 8, 60] {
-        for same in [0, calls - 1] {
-            let mut source = String::from("component App:\n  view:\n    column:\n      text \"A\" id=\"t\"\n      input aria-labelledby=\"t\" aria-label=\"Own\" testId=\"field\"\n");
-            for i in 0..calls {
-                let id = if i == same {
-                    "t".into()
+    let row =
+        "component Row(label: string, id: string):\n  view:\n    column:\n      text label id=id\n";
+    let part = "component Row(label: string, id: string):\n  view:\n    column:\n      text label id=`x-${id}`\n";
+    let default = "component Wrap(id: string = \"t\"):\n  view:\n    column:\n      Row(label=\"Z\", id=id)\n";
+    let derive = "component Wrap():\n  derive id = \"t\"\n  view:\n    column:\n      Row(label=\"Z\", id=id)\n";
+    for (id, call, row, wrap, repeats) in [
+        ("\"t\"", "Row(label=\"Z\", id=\"t\")", row, "", true),
+        ("\"t\"", "Wrap(id=\"t\")", row, default, true),
+        ("\"t\"", "Wrap()", row, default, true),
+        ("\"t\"", "Wrap()", row, derive, true),
+        ("known", "Row(label=\"Z\", id=known)", row, "", true),
+        ("`x-${known}`", "Row(label=\"Z\", id=known)", part, "", true),
+        // Only the running app has the value, so the field keeps the title that is known.
+        ("\"t\"", "Row(label=\"Z\", id=known)", row, "", false),
+    ] {
+        for calls in [2, 8, 60] {
+            for same in [0, calls - 1] {
+                let mut source = format!("component App:\n  state known = \"t\"\n  view:\n    column:\n      text \"A\" id={id}\n      input aria-labelledby={id} aria-label=\"Own\" testId=\"field\"\n");
+                for i in 0..calls {
+                    source += &if i == same {
+                        format!("      {call}\n")
+                    } else {
+                        format!("      Row(label=\"L{i}\", id=\"t{i}\")\n")
+                    };
+                }
+                source += &format!("{row}{wrap}");
+                let expected = if repeats {
+                    (Some("Own".into()), vec![5, 10 + calls])
                 } else {
-                    format!("t{i}")
+                    (Some("A".into()), vec![])
                 };
-                source += &format!("      Row(label=\"L{i}\", id=\"{id}\")\n");
+                assert_eq!(field_name(&source), expected, "{call}, {same} of {calls}");
             }
-            source += "component Row(label: string, id: string):\n  view:\n    column:\n      text label id=id\n";
-            let (plan, warnings) = contract::compile_warned(&source);
-            let runner = boot(plan.unwrap()).unwrap();
-            let field = find_by_test_id(&runner, "field").unwrap();
-            let props = &runner.kernel().node(field).unwrap().props;
-            let name = props.str(exact_kernel_style::PropId::AccessibilityLabel);
-            let repeated = warnings.iter().filter(|w| w.id == "lower-repeated-id");
-            let lines: Vec<_> = repeated.map(|w| w.span.line).collect();
+        }
+    }
+}
+
+#[test]
+fn an_id_that_two_components_hold_names_nothing() {
+    for calls in [1, 2, 8] {
+        for (field_in, page, body) in [
+            (
+                "page",
+                "input aria-labelledby=\"t\" aria-label=\"Own\" testId=\"field\"",
+                "text label",
+            ),
+            (
+                "body",
+                "text \"Page\"",
+                "input aria-labelledby=\"t\" aria-label=\"Own\" testId=field",
+            ),
+        ] {
+            let mut source = format!("component App:\n  view:\n    column:\n      {page}\n");
+            for i in 0..calls {
+                let field = if i == 0 {
+                    "field".into()
+                } else {
+                    format!("field{i}")
+                };
+                source += &format!("      First(label=\"B{i}\", field=\"{field}\")\n      Second(label=\"C{i}\")\n");
+            }
+            source += &format!("component First(label: string, field: string):\n  view:\n    column testId=`box-${{field}}`:\n      text label id=\"t\"\n      {body}\ncomponent Second(label: string):\n  view:\n    column:\n      text label id=\"t\"\n");
+            let lines = vec![8 + 2 * calls, 13 + 2 * calls];
             assert_eq!(
-                (name, lines),
-                (Some("Own"), vec![4, 9 + calls]),
-                "call {same} of {calls}"
+                field_name(&source),
+                (Some("Own".into()), lines),
+                "{field_in}, {calls} calls"
             );
         }
     }
