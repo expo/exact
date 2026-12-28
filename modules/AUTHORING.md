@@ -3312,6 +3312,58 @@ Align the versions and checksums of shared libraries. If two JARs define a
 class, keep one copy or share
 the same JAR byte for byte, as the Stocktake camera and labels providers do.
 
+**Share the language model's dependencies.** If a local SDK and
+`@exact/language-model` need different versions of AndroidX, resolve them
+together in one selected module's `android/SDK/`. Copy
+[`build.gradle`](packages/language-model/android/prompt/build.gradle) and
+[`settings.gradle`](packages/language-model/android/prompt/settings.gradle)
+there. Put your extra dependencies in `sdk.gradle` beside them. The
+project already requests ML Kit and Android coroutines.
+
+```groovy
+dependencies {
+    runtimeClasspath 'androidx.credentials:credentials:1.6.0'
+    runtimeClasspath 'androidx.credentials:credentials-play-services-auth:1.6.0'
+    runtimeClasspath 'com.google.android.libraries.identity.googleid:googleid:1.2.0'
+    runtimeClasspath 'com.revenuecat.purchases:purchases:11.11.1'
+    runtimeClasspath 'androidx.media3:media3-transformer:1.11.2'
+}
+```
+
+If the app also uses Exact's maps or push package, set `partner=maps`,
+`partner=push` or `partner=both` in `gradle.properties`. For immediate
+passkey sign-in set `passkeys=immediate`. For account change signals
+set `passkeys=signal` instead.
+
+In `android/SDK/`, lock both configurations in one run.
+
+```sh
+gradle --write-locks --write-verification-metadata sha256 dependencies
+```
+
+Check the report for `FAILED` even if Gradle exits successfully. If the SDK
+requests a different version of a direct package dependency, align the
+request with the version in `build.gradle` and run the command again.
+Keep metadata verification enabled without trusted artifact exemptions.
+
+Review and commit the project, lock and checksums. Gradle selects the
+versions on `runtimeClasspath`. The `exactLanguageModel` rows give Exact
+the part of that lock the standard packages use. The local module still
+needs the app's approval for its permissions and manifest entries.
+Regenerate both configurations when the SDK or the selected packages change.
+
+For maps or push, also [approve the native libraries](#approve-native-code-in-an-android-library)
+in `app.json` under `android.contributions`. Use the coordinates in
+`gradle.lockfile`. For example, an app with both packages and DataStore
+1.2.0 approves these two entries.
+
+```json
+{
+  "org.maplibre.gl:android-sdk-opengl:13.6.1": ["jni/arm64-v8a/libmaplibre.so"],
+  "androidx.datastore:datastore-core-android:1.2.0": ["jni/arm64-v8a/libdatastore_shared_counter.so"]
+}
+```
+
 ## Pin Swift dependencies
 
 If two modules depend on remote Swift packages, resolve them together.
@@ -4186,6 +4238,31 @@ another animation: on iOS one that moves the page, such as the keyboard, a
 rotation, a window resize or a sheet, and on macOS an animation group with
 `allowsImplicitAnimation`. To animate then, start the animation in
 `DispatchQueue.main.async`.
+
+On iOS and macOS, call `events.frames` on the `events` object the host passes
+to your widget. Keep the ticket because releasing or stopping it ends the calls.
+
+```swift
+private var ticket: ExactTicket?
+
+override init(events: ExactNativeEvents) {
+  super.init(events: events)
+  ticket = events.frames { [weak self] tick in self?.draw(tick) }
+}
+```
+
+`tick.now` is the frame time and `tick.dt` is the time since the last tick of
+the module clock, both in milliseconds. Calls pause while another page or pane
+covers the widget's page, or while the widget or an ancestor has
+`display="none"`. The same instance resumes with its drawing intact.
+
+On iOS, calls also pause while search results cover the page. A Back swipe
+that reveals the page resumes calls. Cancelling the swipe pauses them again.
+The host tracks which pages participate in the presentation. Scrolling out of sight or
+drawing another box on top keeps the calls going. So do sheets and iOS
+overlays that keep the page behind a backdrop, even if the overlay paints
+over every pixel.
+`context.frames` in an `ExactModule` follows the module's lifetime.
 
 On iOS and macOS, if a Swift widget fails its first update, the app shows
 “Native view unavailable” in its place. In a development build, look for

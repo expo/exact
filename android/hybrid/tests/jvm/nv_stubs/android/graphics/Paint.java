@@ -68,6 +68,7 @@ public class Paint {
     public Paint() {}
     public Paint(int flags) {}
     public Paint(Paint paint) { set(paint); }
+    public boolean isElegantTextHeight() { return false; }
     public void set(Paint paint) {
         size = paint.size;
         color = paint.color;

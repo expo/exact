@@ -317,6 +317,7 @@ fn only_the_pressed_glass_gets_room_outside_the_scroll_clip() {
         &[
             &root().join("apple/swift/Style.swift"),
             &root().join("apple/glass/GlassHost.swift"),
+            &root().join("apple/clip/ScrollPaint.swift"),
             &root().join("apple/image-pipeline/EdgeBands.swift"),
             &root().join("apple/image-pipeline/BoxEdges.swift"),
             &harness,

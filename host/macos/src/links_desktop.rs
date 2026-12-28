@@ -355,6 +355,10 @@ pub(crate) fn emit_desktop_links(selected: &SelectedPlan, header: &mut String, s
     }
     if selected.archive_plan.wakelock {
         exact_apple_tool::build::wakelock::register(prefix, header, swift);
+        swift.push_str(include_str!(
+            "../../../apple/wakelock/WindowVisibility.swift"
+        ));
+        swift.push_str(include_str!("../swift/DisplayVisibility.swift"));
         swift.push_str(include_str!("../../../apple/wakelock/WakeCombiner.swift"));
         swift.push_str(include_str!("../swift/Wakelock.swift"));
     } else {
@@ -625,6 +629,12 @@ extension Revision { var macTransformNodes: EmptyCollection<(UInt32, Bool)> { .i
 }
 @inline(__always) private func runFrame<T: NSView>(_: T, _ box: CGRect) -> CGRect { box }
 "#);
+    if selected.archive_plan.motion_transaction && selected.transitions {
+        header.push_str("bool exact_revision_still(const void *);\n");
+        swift.push_str(include_str!(
+            "../../../apple/transform/MotionTransaction.swift"
+        ));
+    }
     let worker_layout = selected.layout_transitions && selected.worker_engine;
     swift_sources!(header; worker_layout => ["bool exact_worker_frame_resized(void *);\n"]);
     swift_sources! { swift;
@@ -664,7 +674,7 @@ struct MacHeights {
 "# }
     ] else r#"
 struct MacBackground {
-  @inline(__always) mutating func configure(_ snapshot: Snapshot, _ node: ExactSceneNode) {}
+  @inline(__always) mutating func configure(_ snapshot: Snapshot, _ node: ExactSceneNode, still: Bool) {}
   @inline(__always) mutating func reset() {}
   @inline(__always) func detach() {}
   var active: Bool { false }
@@ -1156,6 +1166,17 @@ fn emit_shortcut_and_context_menu_links(selected: &SelectedPlan, swift: &mut Str
     if !selected.character_ranges {
         swift.push_str("@inline(__always) func macCharacterRange(_ view: NSView?, _ location: NSPoint?) -> String { \"\" }\n");
     }
+    if selected.collects_menu_rows() && selected.archive_plan.images && selected.menu_palettes {
+        writeln!(
+            swift,
+            "let macHorizontalGroup: UInt32 = {}",
+            exact_scene::state::HORIZONTALGROUP
+        )
+        .unwrap();
+        swift.push_str(include_str!("../swift/MenuPalettes.swift"));
+    } else if selected.has_menu_host() {
+        swift.push_str("@inline(__always) func macMenuPalettes(_ scene: Snapshot, _ owner: UInt32, _ menu: NSMenu) {}\n");
+    }
     hooks! { swift, selected.collects_menu_rows();
         "macSubmenu(_ snapshot: Snapshot, _ id: UInt32) -> UInt32?" => [r#"{
   guard let inv: ExactSceneInvocation = snapshot.row(id, .invocation),
@@ -1172,7 +1193,7 @@ fn emit_shortcut_and_context_menu_links(selected: &SelectedPlan, swift: &mut Str
   var nested = submenus ? Set(nodes.compactMap { macSubmenu(snapshot, $0) }) : []
   for sub in nodes where sub != menuId {
     let parent = UInt32(exactly: snapshot.parent(sub))
-    if nested.contains(sub) || parent.map({ $0 != menuId && nested.contains($0) }) == true {
+    if snapshot.displayNone(sub) || nested.contains(sub) || parent.map({ $0 != menuId && nested.contains($0) }) == true {
       nested.insert(sub)
       continue
     }

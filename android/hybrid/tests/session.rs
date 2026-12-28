@@ -315,6 +315,7 @@ fn line_limits_set_the_frame_and_keep_the_full_label() {
       text "A line with enough words to wrap over several rows." width=160 font-size=16 line-height="24px" white-space="nowrap" text-overflow="ellipsis" overflow="hidden" testId="nowrap"
       text "A line with enough words to wrap over several rows." width=160 font-size=16 line-height="24px" testId="normal"
       text "A line with enough words to wrap over several rows." width=160 font-size=16 line-height="24px" line-clamp=1 testId="clamp"
+      text "A line with enough words to wrap over several rows." width=160 font-size=16 line-height="24px" line-clamp=1 white-space="nowrap" testId="nowrap-clamp"
       text "A line with enough words to wrap over several rows." width=160 font-size=16 line-height="24px" line-clamp=2 text-overflow="ellipsis" testId="two"
       text "A line with enough words to wrap over several rows." width=160 font-size=16 line-height="24px" white-space="nowrap" overflow="hidden" testId="clip"
 "#;
@@ -336,7 +337,8 @@ fn line_limits_set_the_frame_and_keep_the_full_label() {
     for (id, height, flags, lines) in [
         ("nowrap", 24.0, 0xc0, 1),
         ("normal", 72.0, 0, 0),
-        ("clamp", 24.0, 0xc0, 1),
+        ("clamp", 24.0, 0x80, 1),
+        ("nowrap-clamp", 24.0, 0xc0, 1),
         ("two", 48.0, 0x80, 2),
         ("clip", 24.0, 0x40, 1),
     ] {
@@ -372,7 +374,7 @@ fn single_line_labels_shrink_next_to_an_icon() {
     mirror.apply(&session.take_and_acknowledge_delta().unwrap());
     let title = &mirror.nodes[&mirror.by_test_id("title").unwrap()];
     assert_eq!(title.frame, [40.0, 0.0, 160.0, 24.0]);
-    assert_eq!(title.text_flags & 0xc0, 0xc0);
+    assert_eq!((title.text_flags & 0xc0, title.max_lines), (0x80, 1));
 }
 
 #[test]

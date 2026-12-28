@@ -76,11 +76,12 @@ fn field_property(plan: &Plan, prop: PropId, matches: impl Fn(&BindingsRow) -> b
 
 pub(super) fn textareas(plan: &Plan) -> impl Iterator<Item = NodesRow> + '_ {
     inputs(plan).filter(|node| {
-        node_bindings(plan, node).any(|b| {
-            b.is_prop(PropId::SemanticTag)
-                && literal_string(plan, b.expr)
-                    .is_none_or(|tag| tag.eq_ignore_ascii_case("textarea"))
-        })
+        exact_core_plan::vertical_input(plan, node)
+            || node_bindings(plan, node).any(|b| {
+                b.is_prop(PropId::SemanticTag)
+                    && literal_string(plan, b.expr)
+                        .is_none_or(|tag| tag.eq_ignore_ascii_case("textarea"))
+            })
     })
 }
 
@@ -90,12 +91,13 @@ pub fn textarea(plan: &Plan) -> bool {
 
 pub fn textarea_input(plan: &Plan) -> bool {
     textareas(plan).any(|node| {
-        node.handlers.iter().any(|id| {
-            let handler = plan.handler(id);
-            handler.event == EventKind::Input
-                && (handles(plan, &node, EventKind::Selectionchange)
-                    || plan.takes_record(std::iter::once(handler), 1, |_| true))
-        })
+        !exact_core_plan::vertical_input(plan, &node)
+            && node.handlers.iter().any(|id| {
+                let handler = plan.handler(id);
+                handler.event == EventKind::Input
+                    && (handles(plan, &node, EventKind::Selectionchange)
+                        || plan.takes_record(std::iter::once(handler), 1, |_| true))
+            })
     })
 }
 
@@ -176,6 +178,9 @@ pub fn field_without_value(plan: &Plan) -> bool {
 /// A field that can refuse an edit: it is read-only, or it shows a value that nothing here changes.
 pub(crate) fn field_refuses(plan: &Plan) -> bool {
     use exact_plan::{Opcode as Op, Value};
+    if exact_core_link::plan_uses_vertical_input(plan) {
+        return true;
+    }
     // Contract lowers readonly to editable = !readonly.
     let editable = [Op::Bool as u8, 0, Op::Not as u8, Op::Return as u8];
     let edits = [
@@ -214,11 +219,12 @@ fn field_type_may_be_secure(plan: &Plan, expr: exact_plan::Code) -> bool {
     literal_string(plan, expr).is_none_or(|value| value.eq_ignore_ascii_case("password"))
 }
 
-fn line_fields(plan: &Plan) -> impl Iterator<Item = NodesRow> + '_ {
+pub(super) fn line_fields(plan: &Plan) -> impl Iterator<Item = NodesRow> + '_ {
     inputs(plan).filter(|node| {
-        !node_bindings(plan, node).any(|b| {
-            b.is_prop(PropId::SemanticTag) && literal_string(plan, b.expr) == Some("textarea")
-        })
+        !exact_core_plan::vertical_input(plan, node)
+            && !node_bindings(plan, node).any(|b| {
+                b.is_prop(PropId::SemanticTag) && literal_string(plan, b.expr) == Some("textarea")
+            })
     })
 }
 
@@ -296,6 +302,38 @@ pub(crate) fn alert_nodes(plan: &Plan, selected: impl Fn(&NodesRow) -> bool) -> 
                 && std::iter::once(*id)
                     .chain(mounts.ancestors(field))
                     .any(alert)
+        })
+        .map(|(id, _)| id)
+        .collect()
+}
+
+pub(crate) fn unsupported_keyboard_contexts(plan: &Plan) -> Vec<NodesId> {
+    if !super::keyboard_context(plan) {
+        return Vec::new();
+    }
+    let selected = |node: &NodesRow| super::has_prop(plan, node, PropId::KeyboardContext);
+    let alerts = alert_nodes(plan, selected);
+    let mut cache = ComponentCache::default();
+    let mounts = Mounts::new(plan, &mut cache);
+    (0..)
+        .map(NodesId)
+        .zip(plan.nodes.iter())
+        .filter(|(_, node)| selected(node))
+        .filter(|(id, node)| {
+            if super::native_kind(plan, node) != Some(exact_scene_images::Kind::Field)
+                || alerts.contains(id)
+            {
+                return true;
+            }
+            let search = plan.router.is_some()
+                && node_props(plan, node)
+                    .any(|b| b.is_prop(PropId::Type) && can_have_type(plan, &b, "search"));
+            search
+                && mounts.ancestors(node).into_iter().any(|id| {
+                    let parent = plan.node(id);
+                    is_header(plan, &parent) && projects_bar(plan, &parent)
+                        || super::bars::bottom_toolbar(plan, &parent)
+                })
         })
         .map(|(id, _)| id)
         .collect()

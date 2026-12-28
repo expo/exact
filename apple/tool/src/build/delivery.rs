@@ -744,12 +744,20 @@ pub(super) fn archive_command(
             "-slider-limits",
         ),
         (
+            account.is_some_and(|a| a.archive.keyboard_context),
+            "-keyboard-context",
+        ),
+        (
             account.is_some_and(|a| a.archive.suggestions),
             "-suggestions",
         ),
         (account.is_some_and(|a| a.archive.localized), "-localized"),
         (account.is_some_and(|a| a.archive.inset_clip), "-inset-clip"),
         (account.is_some_and(|a| a.archive.box_edges), "-box-edges"),
+        (
+            account.is_some_and(|a| a.archive.scroll_clip),
+            "-scroll-clip",
+        ),
         (
             account.is_some_and(|a| a.archive.text_language),
             "-language",
@@ -822,6 +830,7 @@ pub(super) fn archive_command(
             (account.archive.localized, "exact_localized"),
             (account.archive.text_language, "exact_text_language"),
             (account.archive.box_edges, "exact_box_edges"),
+            (account.archive.scroll_clip, "exact_scroll_clip"),
             (account.archive.inset_clip, "exact_inset_clip"),
             (account.archive.text_size_limit, "exact_text_size_limit"),
             (
@@ -829,6 +838,7 @@ pub(super) fn archive_command(
                 "exact_layout_pan",
             ),
             (account.archive.slider_limits, "exact_slider_limits"),
+            (account.archive.keyboard_context, "exact_keyboard_context"),
             (account.archive.suggestions, "exact_suggestions"),
             (account.archive.bundle_version, "exact_bundle_version"),
             (

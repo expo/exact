@@ -1074,10 +1074,18 @@ fn gesture_owner<const PRESENCE: bool>(plan: &Plan, node: &NodesRow) -> Option<D
 const GESTURE: &str = "exact-gesture";
 const MARKDOWN_LINKS: &str = "markdown-links";
 
+const FRAME_SIZING: &str = "exact-frame-sizing";
+
 /// Whether an `iframe` takes the height of its document, with `frame-sizing="content-height"`.
 pub fn fits_document(plan: &Plan, node: &NodesRow) -> bool {
-    let sizing = dataset_key::<false>(plan, node, "exact-frame-sizing", Some("content-height"));
+    let sizing = dataset_key::<false>(plan, node, FRAME_SIZING, Some("content-height"));
     sizing == Some(DatasetKey::Present)
+}
+
+/// Whether [`fits_document`] holds and the dataset says nothing else.
+#[cfg(not(exact_core_no_std))]
+pub fn only_fits_document(plan: &Plan, node: &NodesRow) -> bool {
+    fits_document(plan, node) && crate::page_motion::only_keys(plan, node, [FRAME_SIZING])
 }
 
 /// A data value may spell the reserved key. Only fall back to the string pool

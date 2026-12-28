@@ -1683,8 +1683,15 @@ component App:
 
 ### `syntax-state-storage`
 
+```contract
+component App:
+  state selection = "" persist window
+  view:
+    text selection
+```
+
 ```text
-Choose one modifier. Use `persist` for shared state or `restore` for this window.
+2:32 [syntax-state-storage] Write `restore`. It keeps the value with its window.
 ```
 
 ### `syntax-statement-depth`
@@ -7488,9 +7495,13 @@ component Composer:
 ### `lower-handler-type`
 
 ```text
+A `ListActionEvent` in a menu needs string keys. Use a string key and bind the list to its string selection.
+A `ListActionEvent` in the menu of a list takes its keys when the menu opens. Remove `contextmenu`, and write `contextPopover` on the list alone.
 A `ListActionEvent` needs string keys. Use a string key or pass the row key to a button action explicitly.
 Omit `scrollLeft` on a swipe row with a `ListActionEvent`. Its action closes the row when it finishes.
-Use a `ListActionEvent` on a button in a keyed list row. Outside the row, pass the key explicitly to an action taking a string.
+On `…`, a menu cannot take the selection of a list. Put the `ListActionEvent` button into the keyed row, or pass the row key explicitly.
+Two lists name this menu in `contextPopover`. Give each list with `bind` its own menu for a `ListActionEvent`.
+Use a `ListActionEvent` on a button in a keyed list row, or in the `role="menu"` that a `list` with `bind` names in `contextPopover`. Elsewhere, pass the key explicitly to an action taking a string.
 `reorderdrop` supplies string and option<string>, then optionally a `ReorderEvent`. To move all the rows that the list's `bind` selects, take their keys as `string[]` in place of the string
 `…` cannot complete a `ListActionEvent`. Pass the row key to an explicit button, for example `press=archive(card.id)` with `action archive(id: string)`, and send `archiveCards([id])`.
 `…` moves one row at a time, so `reorderdrop=…` cannot take `string[]`. Take the key of the row, `action …(key: string, before: string?)`, or target iOS or macOS.
@@ -9965,7 +9976,7 @@ component App:
 ### `lower-window-restore`
 
 ```text
-`restore` requires macOS, iOS or iPadOS. Use ordinary `state` for local values on this host.
+`restore` requires the web, macOS, iOS, iPadOS, Android or Linux. Use ordinary `state` for local values on this host.
 ```
 
 ### `lower-zero-size`

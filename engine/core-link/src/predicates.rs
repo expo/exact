@@ -72,7 +72,10 @@ pub fn select_tab_bars(p: &Plan, photos: bool, include: impl Fn(NodesId) -> bool
     }
     let role = |n: &NodesRow, word: &str| {
         node_bindings(p, n).any(|b| {
-            b.is_prop(PropId::AccessibilityRole) && b.direct_text(p).is_none_or(|r| r == word)
+            // The compiler admits tabPlacement only on a search tab, including fallback roles.
+            word == "tab" && b.is_prop(PropId::TabPlacement)
+                || b.is_prop(PropId::AccessibilityRole)
+                    && b.direct_text(p).is_none_or(|r| r == word)
         })
     };
     let drawn = |n: &NodesRow| {

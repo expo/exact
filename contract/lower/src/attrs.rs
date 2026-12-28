@@ -429,20 +429,7 @@ impl Lowerer<'_> {
                 return Ok(());
             }
             "delete" if tag == "list" => {
-                if let Some(own) = siblings.iter().find(|a| a.name == "aria-selected") {
-                    return err(
-                        "lower-attr-tag",
-                        "The `bind` of this list says which rows are selected. Remove `aria-selected`.",
-                        own.span,
-                    );
-                }
-                let held = self.holds_selection(a, siblings, scope)?;
-                let (held, _) = self.typed_code(&held, scope, locals)?;
-                bindings.push(prop_row(
-                    exact_kernel_style::PropId::AccessibilitySelected,
-                    held,
-                    crate::IMPLIED,
-                ));
+                bindings.push(self.selection_binding(a, siblings, scope, locals)?);
                 return self.handler(tag, "delete", None, a, scope, locals, handlers);
             }
             "keep-mounted" => return self.bind_keep_mounted(a, scope, locals, bindings),
@@ -512,11 +499,13 @@ impl Lowerer<'_> {
                 let sentinel = match &a.value {
                     Expr::Str(s, _) if s == "auto" => "_exact_auto",
                     Expr::Str(s, _) if s == "reuse" => "_exact_reuse",
+                    Expr::Str(s, _) if s == "tab" => "_exact_tab",
+                    Expr::Str(s, _) if s == "separate" => "_exact_separate",
                     Expr::Str(s, _) if s == "new" => "_exact_new",
                     _ => {
                         return err(
                             "lower-attr-value",
-                            "`window` on `link` accepts \"auto\", \"reuse\", or \"new\"",
+                            "`window` on `link` accepts \"auto\", \"reuse\", \"new\", \"tab\", or \"separate\"",
                             a.span,
                         );
                     }
@@ -951,6 +940,22 @@ impl Lowerer<'_> {
                     asm.number(f64::from(mask));
                     bindings.push(prop_row(prop, self.b.code(asm), a.written));
                     return Ok(());
+                }
+                if prop == PropId::KeyboardContext {
+                    if !matches!(tag, "input" | "textarea") {
+                        return err(
+                            "lower-attr-tag",
+                            "`-exact-keyboard-context` belongs on an `input` or `textarea`",
+                            a.span,
+                        );
+                    }
+                    if !matches!(&a.value, Expr::Str(value, _) if !value.trim().is_empty()) {
+                        return err(
+                            "lower-attr-value",
+                            r#"`-exact-keyboard-context` needs a nonempty literal role such as "word""#,
+                            a.span,
+                        );
+                    }
                 }
                 if prop == PropId::KeyboardAccessory {
                     if tag != "textarea" {

@@ -481,3 +481,89 @@ fn tab_menu_readers_follow_the_presentation_and_action() {
 
 #[path = "../../tests/appearance/hit.rs"]
 mod hit;
+
+#[test]
+fn only_a_restore_with_transitions_links_the_motion_transaction() {
+    let app = tempfile::tempdir().unwrap();
+    let source = app.path().join("app.contract");
+    for (command, timing) in [(true, true), (true, false), (false, true)] {
+        let policy = if command {
+            "motion(transition=\"none\")\n    "
+        } else {
+            ""
+        };
+        let style = if timing {
+            "scale=(picked ? 1.2 : 1) transition=\"scale 200ms ease\""
+        } else {
+            ""
+        };
+        fs::write(
+            &source,
+            format!(
+                r#"component App:
+  state picked = false
+  action restore:
+    {policy}picked = true
+  view:
+    column:
+      button "Restore" press=restore
+      box width=48 height=48 {style}
+"#
+            ),
+        )
+        .unwrap();
+        let build = BuildAction::LinkOwn(Own::Core);
+        let linked = Linked::of(build, Options::release(false), &source, &Included::new()).unwrap();
+        assert_eq!(
+            linked
+                .names
+                .contains("apple/transform/MotionTransaction.swift"),
+            command && timing,
+        );
+    }
+}
+
+#[test]
+fn only_motion_actions_override_vector_timing_after_creation() {
+    let app = tempfile::tempdir().unwrap();
+    let source = app.path().join("app.contract");
+    let host = include_str!("../../../vectors/Host.swift");
+    let (creation, update) = host.split_once("guard let vector = view.vector").unwrap();
+    assert_eq!(creation.matches("vector.animation =").count(), 1);
+    assert!(!update.contains("vector.animation ="));
+    for policy in ["", "motion(transition=\"none\")\n    "] {
+        fs::write(
+            &source,
+            format!(
+                r#"component App:
+  state radius = 2
+  action grow:
+    {policy}radius = 4
+  view:
+    column:
+      button "Grow" press=grow
+      svg width=9 height=9:
+        circle r=radius transition="r 1s"
+"#
+            ),
+        )
+        .unwrap();
+        let linked = Linked::of(
+            BuildAction::LinkOwn(Own::Core),
+            Options::release(false),
+            &source,
+            &Included::new(),
+        )
+        .unwrap();
+        assert!(linked.names.contains("apple/vectors/Timing.swift"));
+        assert_eq!(
+            linked.links.contains("vector.animation ="),
+            !policy.is_empty()
+        );
+        // A build with the image archive reads the policy from that archive's revision.
+        let link = BuildAction::LinkOwn(Own::Seed);
+        let linked = Linked::of(link, Options::release(false), &source, &Included::new()).unwrap();
+        let reader = "let exact_revision_still = exact_images_revision_still";
+        assert_eq!(linked.links.contains(reader), !policy.is_empty());
+    }
+}

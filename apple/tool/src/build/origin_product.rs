@@ -263,6 +263,7 @@ pub(super) fn command(
     let needs_native = selected.list_selection
         || selected.markdown_runs
         || selected.slider_limits
+        || selected.keyboard_context
         || selected.suggestions
         || hooks.gestures
         || hooks.select_control
@@ -336,6 +337,7 @@ pub(super) fn command(
         (selected.localized, "-localized", "exact_localized"),
         (selected.text_language, "-language", "exact_text_language"),
         (selected.box_edges, "-box-edges", "exact_box_edges"),
+        (selected.scroll_clip, "-scroll-clip", "exact_scroll_clip"),
         (selected.inset_clip, "-inset-clip", "exact_inset_clip"),
         (
             selected.text_size_limit,
@@ -351,6 +353,11 @@ pub(super) fn command(
             selected.slider_limits,
             "-slider-limits",
             "exact_slider_limits",
+        ),
+        (
+            selected.keyboard_context,
+            "-keyboard-context",
+            "exact_keyboard_context",
         ),
         (selected.suggestions, "-suggestions", "exact_suggestions"),
         (selected.bundle_version, "-version", "exact_bundle_version"),

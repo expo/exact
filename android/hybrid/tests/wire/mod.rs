@@ -120,6 +120,8 @@ pub struct Node {
     pub interest: u32,
     pub description: String,
     pub picker: Option<(u8, i32, i32)>,
+    /// The flags of a file input. Its text is the `accept`.
+    pub file: Option<u32>,
     /// Whether a time has a date, its bounds and its step.
     pub time: Option<(bool, [i64; 2], i32)>,
     /// A select's chosen index, then the row, title, value and state of each option.
@@ -181,6 +183,7 @@ pub struct Applied {
     pub picture: Option<u32>,
     /// The canvases to save, each with its file, its clip and whether it has a surface.
     pub captures: Vec<(u32, String, Option<[f32; 4]>, bool)>,
+    pub pickers: Vec<u32>,
     pub still: bool,
 }
 
@@ -343,6 +346,7 @@ impl Mirror {
                 seeks: Vec::new(),
                 picture: None,
                 captures: Vec::new(),
+                pickers: Vec::new(),
                 still: false,
             };
         }
@@ -596,6 +600,7 @@ impl Mirror {
                     has_hints -= 8;
                 }
                 node.picker = None;
+                node.file = None;
                 node.time = None;
                 node.choices = None;
                 node.range = None;
@@ -611,6 +616,10 @@ impl Mirror {
                         node.markdown = traits & (1 << 24) != 0;
                         node.caret_color = (traits & CARET_COLOURED_BIT != 0).then(|| r.u32());
                         Some(hints)
+                    }
+                    15 => {
+                        node.file = Some(r.u32());
+                        None
                     }
                     2 => {
                         node.picker = Some((has_hints, r.u32() as i32, r.u32() as i32));
@@ -881,6 +890,13 @@ impl Mirror {
                 captures.push((node, path, clip, flags & 2 != 0));
             }
         }
+        let mut pickers = Vec::new();
+        if bytes[r.at..].starts_with(b"PSXE") {
+            let _ = r.u32();
+            let count = r.u32();
+            assert!(count > 0, "the EXSP tail has an input");
+            pickers.extend((0..count).map(|_| r.u32()));
+        }
         if r.at + 4 <= bytes.len()
             && u32::from_le_bytes(bytes[r.at..r.at + 4].try_into().unwrap()) == VECTOR_TAIL_MAGIC
         {
@@ -1039,6 +1055,7 @@ impl Mirror {
             seeks,
             picture,
             captures,
+            pickers,
             still,
         }
     }
