@@ -4,6 +4,7 @@ mod delivery_tests;
 #[cfg(unix)]
 mod game_tests;
 mod hybrid_verify_assets_tests;
+mod hybrid_verify_canonical_tests;
 mod hybrid_verify_delivery_tests;
 mod hybrid_verify_ibc_tests;
 mod hybrid_verify_sounds_tests;

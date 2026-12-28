@@ -11,6 +11,7 @@
 //! `apksigner verify`, and `ExactWorldSurface` DEX P9 zero-world isolation.
 
 pub(crate) mod assets;
+pub(crate) mod canonical;
 mod collection;
 pub(crate) mod delivery;
 mod identity;
@@ -47,7 +48,8 @@ use std::io::{Cursor, Read, Seek};
 use std::path::{Path, PathBuf};
 use symbols::{check_dynamic_colour_symbols, exports, parse_nm_symbol_line};
 pub(crate) use symbols::{no_naga_symbols, no_wgsl_payload};
-pub use version::{hybrid_settings, stage_icon};
+pub(crate) use version::adaptive_icon;
+pub use version::{draws_canonically, hybrid_settings, record_icons, stage_icon};
 
 pub(crate) const HYBRID_LIB: &str = "lib/arm64-v8a/libexact_android.so";
 const SURFACE_LIB: &str = "lib/arm64-v8a/libexact_surface.so";
@@ -812,7 +814,9 @@ pub(crate) fn verify_hybrid_with(
                 sizes.plan += len;
             }
             collection::ASSET => {
-                records = Some(item);
+                let mut bytes = Vec::new();
+                item.extract(&mut bytes)?;
+                records = Some(bytes);
                 sizes.plan += len;
             }
             HYBRID_VECTORS => {
@@ -870,7 +874,7 @@ pub(crate) fn verify_hybrid_with(
                 sizes.plan += len;
                 continue;
             }
-            name if [delivery::LIB, sounds::LIB, widgets::LIB].contains(&name)
+            name if [canonical::LIB, delivery::LIB, sounds::LIB, widgets::LIB].contains(&name)
                 || library::is_library(name) =>
             {
                 item.require_stored("zip -0")?;
@@ -943,6 +947,10 @@ pub(crate) fn verify_hybrid_with(
             "hybrid APK has more than {HYBRID_MAX_CORE_ENTRIES} non-image entries; rebuild the APK");
     }
     reject_if!(!listed.is_empty() => "hybrid APK lacks files that app.json lists: {listed:?}");
+    // Delivery binds the uncompressed declaration, just as it binds the plan.
+    if let Some(bytes) = records.as_deref() {
+        entries.insert(collection::ASSET, bytes);
+    }
     let payload = |name: &str| entries.get(name).copied();
     let missing = "required hybrid APK entries are missing";
     payload("AndroidManifest.xml").ok_or(missing)?;
@@ -1180,6 +1188,11 @@ pub(crate) fn verify_hybrid_with(
         &dex_classes,
         &android_dynsym,
     )?;
+    if let Some(manifest) = &expected.manifest {
+        let shown = crate::native_views::activities::used(&decoded_plan, &manifest.json);
+        reject_if!(dex_classes.contains(jni::LIVE_UPDATES) != shown =>
+            "{} in DEX disagrees with the live_activities of app.json. Rebuild the APK.", jni::LIVE_UPDATES);
+    }
     let streams = (expected.manifest.as_ref())
         .map(|manifest| manifest.android_streams(&decoded_plan, true))
         .transpose()?;
@@ -1189,7 +1202,7 @@ pub(crate) fn verify_hybrid_with(
         &dex_classes,
         &android_dynsym,
     )?;
-    collection::check(records.as_ref(), raw_plan, &dex_classes, &android_dynsym)?;
+    collection::check(records.as_deref(), raw_plan, &dex_classes, &android_dynsym)?;
     // Native-view P9 isolation / presence check (LLP 1024).
     let uses_native_views = local_views || exact_core_link::plan_uses_native_views(&decoded_plan);
     if let Some(expected_nv) = options.expect_native_views {
@@ -1287,7 +1300,12 @@ pub(crate) fn verify_hybrid_with(
         reject_if!(!dex_classes.contains(WORLD_SURFACE_CLASS) =>
             "{}: DEX is missing {WORLD_SURFACE_CLASS}", expected.package);
     }
-    jni::surfaces(expected.surfaces, &dex_classes, &android_dynsym)?;
+    jni::surfaces(
+        expected.surfaces,
+        &decoded_plan,
+        &dex_classes,
+        &android_dynsym,
+    )?;
     if let Some(source) = &expected.world {
         let world = &source.spec.stem;
         let package = &source.spec.package;
@@ -1318,12 +1336,19 @@ pub(crate) fn verify_hybrid_with(
 
     // Cryptographic signature, alignment, badging, extractNativeLibs, and cleartext policy.
     let (badge, tree) = tools.inspect()?;
+    let icons = match (&expected.manifest, &options.app_dir) {
+        (Some(manifest), Some(app)) => Some(manifest.launcher_icons(app)?),
+        _ => None,
+    };
+    let aliased = native_views::app_icon::check(&tree, icons.as_ref(), &entries, &dex_classes)?;
+    let activity = aliased.is_none().then_some(HYBRID_ACTIVITY);
+    let tree = aliased.unwrap_or(tree);
     launchable(
         &badge,
         &expected.package,
         expected.min_sdk,
         TARGET_SDK,
-        HYBRID_ACTIVITY,
+        activity,
     )?;
     if let Some(manifest) = &expected.manifest {
         options.apk_version(manifest)?.verify(&tree)?;
@@ -1366,6 +1391,7 @@ pub(crate) fn verify_hybrid_with(
         tree: &tree,
     };
     delivery::check(&apk, tools)?;
+    canonical::check(expected.manifest.as_ref(), &entries, tools)?;
     if !options.all_features || exact_core_plan::sounds_required(&decoded_plan) {
         sounds::check(&decoded_plan, &entries, tools)?;
     }

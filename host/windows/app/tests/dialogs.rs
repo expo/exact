@@ -120,6 +120,44 @@ fn seeded_cancel_can_keep_a_dialog_open_and_closedby_rules_the_rest() {
 }
 
 #[test]
+fn seeded_a_backdrop_changes_scheme_around_the_same_draft() {
+    use exact_windows_editor::draft::Draft;
+    let mut display = open(
+        r##"theme:
+  veil="light-dark(#00000066, #00000099)"
+style Editor:
+  ::backdrop:
+    background-color="veil"
+component App:
+  state draft = ""
+  action edit(value: string):
+    draft = value
+  view:
+    column background-color="#ffffff" height="100%":
+      button "Open" commandfor="edit" command="show-modal" testId="open"
+      dialog id="edit" class=Editor aria-label="Editor" width=200 height=100:
+        input value=draft input=edit aria-label="Draft" autofocus testId="draft"
+"##,
+    );
+    click(&mut display, "open");
+    let field = display.host.find("draft").unwrap();
+    let active = display.forms().active.unwrap();
+    let mut draft = Draft::new(active.face.field, &active.published);
+    let message = display.targets().draft(draft.edit(0..0, "River"));
+    display.deliver(message, |frame, _| Ok(frame)).unwrap();
+    for (dark, tint) in [(false, 0x999999), (true, 0x666666), (false, 0x999999)] {
+        display.host.set_dark(dark);
+        show(&mut display);
+        assert_eq!(pixel(&display, 390, 390), tint);
+        assert_eq!(display.host.focus(), Some(field));
+        assert_eq!(display.host.field_text(field), "River");
+    }
+    key(&mut display, "Escape");
+    assert_eq!(pixel(&display, 390, 390), 0xffffff);
+    assert_eq!(display.host.focus(), display.host.find("open"));
+}
+
+#[test]
 fn seeded_an_action_opens_and_closes_a_dialog() {
     let source = r##"component App:
   state name = ""

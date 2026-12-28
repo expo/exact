@@ -398,6 +398,12 @@ pub(crate) fn classify_and_compile(
             }
         }
     }
+    if local::check_apple_client(&plan, &manifest.json, &plist.bundle_id)
+        .map_err(|e| StampError::new("stamp.manifest-invalid", e))?
+        && local::approves(&manifest.json, APPLE_SIGN_IN)
+    {
+        entitlements.enable_apple_sign_in();
+    }
     if packages
         .values()
         .any(|id| local::provider_interface(id) == local::passkeys::PACKAGE_ID)

@@ -951,6 +951,8 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
     const REPAIRS: &[(&str, &str)] = &[
         ("list.section-reorder", "Use a flat virtualized list, or remove reorderdrop and reorderFor"),
         #[cfg(not(exact_core_product))]
+        (crate::support::SIZE_CLASSES, "Only iOS reports `horizontalSizeClass` and `verticalSizeClass`. Omit these fields here or read `frame.width` and `frame.height` for a size breakpoint"),
+        #[cfg(not(exact_core_product))]
         ("command.forget", "Assign the state its initial value here, which this host keeps. Only the web and Linux can remove a kept value"),
         #[cfg(not(exact_core_product))]
         ("resource.exactMIDI", MIDI),
@@ -962,6 +964,12 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         ("command.sendMIDI", MIDI),
         #[cfg(not(exact_core_product))]
         ("resources.repeated-stream", "Only the web can open a module stream for each row, or for each visit to a screen in an `outlet`. Declare this resource in the root component, without `pages`. `provide` its value there and `inject` it in the screen, or pass it to the row as a prop"),
+        #[cfg(not(exact_core_product))]
+        ("command.scrollBy.page", "Give the page's scroller an `id` and write `scrollBy(id, x, y)`, which works on the web, iOS, macOS, Android and Linux. Only the web, Android and Linux scroll the page without an `id`."),
+        #[cfg(not(exact_core_product))]
+        ("command.scrollBy", "The web, iOS, macOS, Android and Linux run `scrollBy`. Here, use `scrollIntoView(id)` with the element to show"),
+        #[cfg(not(exact_core_product))]
+        ("stdlib.scrollMetrics", "The web, iOS, macOS, Android and Linux answer `scrollMetrics`. Here, use `reachend` on a virtualized list to act near its end"),
         #[cfg(not(exact_core_product))]
         ("resources.viewport-orientation", "Only the web and Android answer `orientationType` and `orientationAngle` so far. Remove both from the type that this entry reads. `width > height` tells landscape from portrait"),
         #[cfg(not(exact_core_product))]

@@ -110,6 +110,8 @@ open class ExactActivity : ShareActivity() {
     } else null
     private val wallClock: WallClockSlot? =
         if (EXACT_WALL_CLOCK) wallClockHost(this, owner, { sessionHandle }, { nowMs() }) { drainOwner() } else null
+    private val liveUpdates: LiveUpdateSlot? =
+        if (LIVE_UPDATES) liveUpdateHost(this, owner, { sessionHandle }, { nowMs() }) { drainOwner() } else null
 
     private var streams: StreamSlot? = null
 
@@ -146,6 +148,7 @@ open class ExactActivity : ShareActivity() {
         }
         if (EXACT_LOCAL_CALLS) localCalls?.restoreRequests(savedInstanceState)
         if (EXACT_WALL_CLOCK) wallClock?.register()
+        if (LIVE_UPDATES) liveUpdates?.listen()
         if (ORIENTATION_LOCK) bindOrientation { owner.scheduleDrain { drainOwner() } }
         if (EXACT_REDUCED_MOTION) bindMotion(owner, { sessionHandle }, ::nowMs) { drainOwner() }
         bootStartMs = SystemClock.elapsedRealtime()
@@ -255,6 +258,7 @@ open class ExactActivity : ShareActivity() {
                     return@postBoot false
                 }
                 if (LIST_PLACEMENT) PlacementNative.scale(h, windowInsets.density)
+                if (CANONICAL) scene.canonical.join(h)
                 if (VIDEO_PICTURE) offerPicture(h)
                 if (FRAME_COUNTS) countFrames(h)
                 // `run` keeps the captures in the order of their first use, which R8 packs best.
@@ -273,6 +277,7 @@ open class ExactActivity : ShareActivity() {
                 foldBridge?.latestGeometry?.takeIf { it.dualScreen }?.send(h)
                 sessionHandle = h
                 if (APP_HTTP) installAppHttp(h, applicationContext, waker)
+                if (LIVE_UPDATES) liveUpdates?.open(h)
                 run { reserved.join() }
                 drainOwner()
                 preloadCache.finishLaunch()
@@ -623,6 +628,7 @@ open class ExactActivity : ShareActivity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         if (EXACT_LOCAL_CALLS && localCalls?.permissionResult(requestCode, permissions, grantResults) == true) return
+        if (LIVE_UPDATES && liveUpdates?.permissionResult(requestCode) == true) return
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
     }
 
@@ -669,6 +675,7 @@ open class ExactActivity : ShareActivity() {
         worldHost.onResume()
         deadlineWake.onResume()
         if (EXACT_WALL_CLOCK) wallClock?.onResume()
+        if (LIVE_UPDATES) liveUpdates?.refresh()
         if (WIDGET_VALUES) owner.execute { if (readPlacedWidgets(this, sessionHandle, nowMs())) drainOwner() }
         if (DATE_PICKERS) namePickers()
         // The system can change the mode of a paused activity without onConfigurationChanged.
@@ -1093,6 +1100,7 @@ open class ExactActivity : ShareActivity() {
             dispatchWindowIntents(this, intents, appHandle, isPrimaryWindow)
         }
         if (ExactClipboardWriter.selected) clipboard?.drain()
+        if (LIVE_UPDATES) liveUpdates?.drain(h)
         if (ACTION_COMMANDS) drainActions(h, appHandle) {
             activityResumed && !activityDestroyed && sessionHandle == h
         }
@@ -1207,7 +1215,9 @@ open class ExactActivity : ShareActivity() {
                                         run.revealOn(canvasView, sheetCanvas) { it.revealRows(run, last, inFront) }
                                     }, { id, anchor, edge -> fields?.selectRange(id, anchor, edge) }) { id, blur ->
                                         fields?.applyFieldCommand(id, blur)
-                                        if (KEY_SURFACES) (if (sheet) sheetCanvas else canvasView)?.commandKeys(id, blur)
+                                        if (KEY_SURFACES || SURFACE_KEYBOARD) {
+                                            (if (sheet) sheetCanvas else canvasView)?.commandKeys(id, blur)
+                                        }
                                     }
                                 } else {
                                     commands.revealOn(canvasView, sheetCanvas) { it.revealRows(commands, true, inFront) }
@@ -1402,6 +1412,7 @@ open class ExactActivity : ShareActivity() {
         }
         deadlineWake.onDestroy()
         if (EXACT_WALL_CLOCK) wallClock?.onDestroy()
+        if (LIVE_UPDATES) liveUpdates?.retire()
         if (::dialogHost.isInitialized) dialogHost.onDestroy()
         // A view can still use a shared service as it goes. closeCalls closes the services.
         if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewHost?.onDestroyNativeViewHost()
@@ -1439,6 +1450,7 @@ open class ExactActivity : ShareActivity() {
             val h = sessionHandle
             sessionHandle = 0L
             if (h != 0L) Native.destroy(h)
+            if (CANONICAL) scene.canonical.close()
             if (OWNS_APP && application !is ExactAppHost) {
                 val app = appHandle
                 appHandle = 0L

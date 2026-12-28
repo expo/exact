@@ -54,6 +54,7 @@ pub fn assert_route_source(limits: &toml::Value) {
         "route-receipt.js",
         "route-shared.css",
         "route-shared.js",
+        "route-fade.css",
         "route-slide.css",
         "route-slide.js",
         "route_slide.rs",

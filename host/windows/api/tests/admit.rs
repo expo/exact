@@ -191,6 +191,43 @@ component App:
     }
 }
 
+#[test]
+fn a_dialog_backdrop_does_not_admit_other_data() {
+    use exact_core_plan::BindingKey;
+    use exact_schema::PropId;
+
+    let dialog = |more: &str| {
+        plan(&format!(
+            r##"component App:
+  view:
+    dialog aria-label="Edit"{more}:
+      ::backdrop:
+        background-color="#00000066"
+        backdrop-filter="blur(4px)"
+      text "Edit"
+"##
+        ))
+    };
+    assert_eq!(refused(&dialog("")), "");
+    assert!(refused(&dialog(r#" data-kind="edit""#)).contains("Dataset"));
+
+    // A saved plan may supply a second dataset after a literal backdrop.
+    let mixed = dialog(r#" id="edit" data-kind="edit""#);
+    let mut builder = exact_plan::builder::PlanBuilder::from_plan(mixed);
+    let veil = builder.constant(&exact_plan::Value::str(r#"{"exact-backdrop-color":"red"}"#));
+    let mut saved = builder.finish().unwrap();
+    let first = saved
+        .bindings
+        .to_mut()
+        .iter_mut()
+        .find(|b| b.is_prop(PropId::Id))
+        .unwrap();
+    first.id = PropId::Dataset as u16;
+    first.expr = veil;
+    let saved = Plan::decode(&saved.encode()).unwrap();
+    assert!(refused(&saved).contains("Dataset"));
+}
+
 /// An app for a Mac too asks for its sidebar only there. Windows draws the row.
 #[test]
 fn a_sidebar_for_another_host_is_admitted() {
@@ -407,6 +444,26 @@ fn a_pinch_is_refused_with_what_windows_has() {
             why.contains(&format!("`{event}`")) && why.contains("buttons"),
             "{why}"
         );
+    }
+}
+
+#[test]
+fn local_size_classes_are_refused_with_window_breakpoints() {
+    let why = refused(&plan(
+        r#"type Box = { horizontalSizeClass: string?, verticalSizeClass: string? }
+component App
+  resource box = exactGeometry("review") as shape Box
+  view
+    column id="review"
+      text (box.horizontalSizeClass ?? "compact")
+"#,
+    ));
+    for name in [
+        "horizontalSizeClass",
+        "verticalSizeClass",
+        "exactViewport()",
+    ] {
+        assert!(why.contains(name), "{why}");
     }
 }
 
@@ -863,21 +920,13 @@ fn seeded_only_json_writes_to_a_safe_address_are_accepted() {
 }
 
 #[test]
-fn changing_options_name_the_select_once_and_offer_fixed_options() {
+fn a_select_accepts_conditional_and_repeated_options() {
     let menu = |options| view(&format!("select aria-label=\"Plan\":\n        {options}"));
     assert_eq!(refused(&menu("option \"Team\"")), "");
     let changing = menu(
         "if true:\n          option \"Team\"\n        for id in [\"pro\"] key=id:\n          option id",
     );
-    let refusals = admit(&changing, &App::default()).unwrap_err();
-    assert_eq!(refusals.len(), 1, "{refusals:?}");
-    assert!(refusals[0].message.contains("select.options"));
-    assert!(refusals[0].message.contains("Use fixed options"));
-    let parent = changing.regions[0].parent.unwrap();
-    assert_eq!(
-        refusals[0].sites,
-        [exact_core_plan::AdmissionSite::Node(parent)]
-    );
+    assert_eq!(refused(&changing), "");
 }
 
 #[test]

@@ -9,6 +9,7 @@ BoundDashesStubKt.class
 BoundShapesStubKt.class
 BoxShadowStubKt.class
 ButtonValueStubKt.class
+CanonicalStubKt.class
 CanvasCaptureStubKt.class
 CanvasEffectsKt.class
 CaretStubKt.class
@@ -50,6 +51,7 @@ FieldSchemeStubKt.class
 FocusPairsStubKt.class
 FocusStopsStubKt.class
 FrameCountsStubKt.class
+FullSizeSheetsStubKt.class
 GrowingFieldStubKt.class
 HapticsStubKt.class
 HitSlopStubKt.class
@@ -62,6 +64,7 @@ InterestStubKt.class
 KeptSecretsStubKt.class
 KeySurfaceStubKt.class
 KeyboardDismissalStubKt.class
+KeyboardMotionKt.class
 KeyboardMotionStubKt.class
 KeyframesStubKt.class
 LaunchingApplicationStubKt.class
@@ -69,6 +72,7 @@ LayoutPanStubKt.class
 LineRoomStubKt.class
 LinkRoleStubKt.class
 ListRevealsStubKt.class
+LiveUpdateStubKt.class
 MaterialBackdropStubKt.class
 MediaSeekStubKt.class
 MotionPreferenceStubKt.class
@@ -118,6 +122,7 @@ SoundsStubKt.class
 SpinbuttonStubKt.class
 StateWordsStubKt.class
 StatusBarStubKt.class
+SurfaceKeyboardStubKt.class
 SwipeRowsStubKt.class
 TapPositionsStubKt.class
 TextBoxStubKt.class
@@ -125,6 +130,7 @@ TextDecorationKt.class
 TextDecorationStubKt.class
 TextGroupsStubKt.class
 TextLanguageStubKt.class
+TextLineInkStubKt.class
 TextSelectionStubKt.class
 TextureHolderKt.class
 TileReorderStubKt.class

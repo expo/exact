@@ -15,7 +15,7 @@ def host = tasks.register('hostSources', Sync) {
         exclude '**/*Stub.kt', '**/delivery/**', '**/RustSources.kt', '**/FrameTabs.kt'
         // The tests take the markdown text with inline atoms.
         exclude '**/atoms/MarkdownLabels.kt'
-        exclude '**/world/ExactSurfaceHost.kt', '**/world/SurfaceNative.kt'
+        exclude '**/world/SurfaceKeyboard.kt', '**/world/ExactSurfaceHost.kt', '**/world/SurfaceNative.kt'
         if (plain) exclude '**/FieldLength.kt', '**/WindowScheme.kt', '**/AppScheme.kt', '**/settings/**'
     }
     from("$repo/android/hybrid/app/src/main/java") {
@@ -28,6 +28,7 @@ def host = tasks.register('hostSources', Sync) {
     // The build writes these constants from the app's configuration.
     from("$repo/android/hybrid/tests/jvm/SoundSession.kt")
     from("$repo/android/hybrid/tests/jvm/DeclaredWidgets.kt")
+    from("$repo/android/hybrid/tests/jvm/live_updates/Declared.kt")
     from("$repo/modules/packages/clipboard/android/ClipboardText.kt")
     into layout.buildDirectory.dir('host')
 }

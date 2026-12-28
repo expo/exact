@@ -548,7 +548,7 @@ fn drawn_back(route: &[Attr], children: &[Node], name: &str, out: &mut Vec<Lower
                 if literal(attrs, "id") == Some(name) {
                     out.push(LowerError {
                         id: "lower-back-twice",
-                        message: format!("this is the route's Back control (`id=\"{name}\"`, which the root's `navigationBack` names), drawn in the page: on iOS a pushed route's navigation bar has the system Back button, which presses this one, so the screen shows two. Delete it, and the platform's Back still goes back (the bar's button, the edge swipe, the browser's Back), through the root's `navigate` or the router's own back; or move it into the route's `header` beside one `text role=\"heading\"`, where it is the bar's Back button; or, for a full-bleed screen that draws its own chrome, say `navigationBar=\"none\"` on the route (docs/recipes/navigation-stack.md)"),
+                        message: format!("this is the route's Back control (`id=\"{name}\"`, which the root's `navigationBack` names), drawn in the page: on iOS a pushed route's navigation bar has the system Back button, which presses this one, so the screen shows two. Delete it, and the platform's Back still goes back (the bar's button, the edge swipe, the browser's Back), through the root's `navigate` or the router's own back; or move it into the route's `header` beside one `text role=\"heading\"`, where it is the bar's Back button; or, for a full-bleed screen that draws its own chrome, say `navigationBar=\"none\"` on the route (`contract vocab navigation-stack`)"),
                         span: node.span(),
                     });
                     continue;
@@ -592,7 +592,8 @@ impl Paints {
             | StyleId::BorderColorRight
             | StyleId::BorderColorBottom
             | StyleId::BorderColorLeft
-            | StyleId::ColumnRuleColor => Some(Paints::Line),
+            | StyleId::ColumnRuleColor
+            | StyleId::TextDecorationColor => Some(Paints::Line),
             StyleId::AccentColor | StyleId::TintColor => Some(Paints::Accent),
             _ => None,
         })

@@ -13,6 +13,7 @@ const ID: &str = "analyze-surface-shader";
 /// Check each shader canvas's own arguments, and give it and its readers one surface name.
 pub(crate) fn name_surfaces(file: &mut File, errors: &mut Vec<CompileError>) {
     let mut canvases = BTreeMap::<String, usize>::new();
+    let own_color = file.fns.iter().any(|f| f.name == "color");
     for component in &mut file.components {
         canvas_attrs(&mut component.view, &mut |attrs| {
             let id = attrs.iter().find_map(|a| match &a.value {
@@ -30,7 +31,12 @@ pub(crate) fn name_surfaces(file: &mut File, errors: &mut Vec<CompileError>) {
                 name.push_str(id);
                 *canvases.entry(id.to_owned()).or_default() += 1;
                 errors.extend(args.iter().filter_map(|arg| {
-                    let why = check(arg).err()?;
+                    let why = match arg {
+                        Expr::NamedArg(_, value, _) if !own_color && is_color(value) => {
+                            crate::surfaces::takes_no_colour(name)
+                        }
+                        _ => check(arg).err()?,
+                    };
                     Some(error(ID, why, arg.span()))
                 }));
                 if !args
@@ -71,6 +77,10 @@ fn canvas_attrs(nodes: &mut [Node], visit: &mut impl FnMut(&mut Vec<contract_syn
             canvas_attrs(list, visit);
         }
     }
+}
+
+fn is_color(value: &Expr) -> bool {
+    matches!(value, Expr::Call(name, ..) if name == "color")
 }
 
 /// The rule for one of the surface's own arguments. The web build holds a computed number to

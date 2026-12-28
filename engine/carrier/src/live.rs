@@ -203,20 +203,6 @@ pub fn unanswered(app: &Path) -> bool {
     !app.join("rust").is_dir() && !app.join("app.ts").is_file() && !app.join("app.ibc").is_file()
 }
 
-/// Resolve the worker of a standalone app. Sends to other providers stay with them.
-pub fn standalone(
-    app: &Path,
-    package: &str,
-    plan: &exact_plan::Plan,
-    origin: bool,
-) -> Result<Selection, String> {
-    let selected = resource_queries(app, package, plan, origin)?;
-    if selected.drawing {
-        return Err(format!("rust.module.package `{package}` cannot also export a Canvas drawer. Use resource queries in a standalone app or export the sources from app.ts instead."));
-    }
-    Ok(selected)
-}
-
 /// Check the resource provider independently of whether the host also links its drawer.
 pub fn resource_queries(
     app: &Path,

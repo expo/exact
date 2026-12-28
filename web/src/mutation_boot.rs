@@ -105,7 +105,7 @@ pub(super) fn activate(
             &adoption,
             launch,
             development,
-            !crate::route_scroll::scroll_kinds(plan).is_empty(),
+            crate::route_scroll::places(plan),
             restore_controls,
             page.cold.actions(),
             crate::control::large_presses::forget(page.cold),

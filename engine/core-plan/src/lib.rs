@@ -202,8 +202,8 @@ pub use sites::{
     needs_date_picker, needs_slider_text, needs_switch, needs_time_picker, needs_toggle,
     node_bindings, own_spinbutton, permanent_title, pinches, plain_line, pointer_events,
     pressed_look, pressed_row, pressed_rows, range_input, range_inputs, reads_display_corner,
-    reads_orientation, scroll_drags, selection_events, shrinking_titles, shrinks_one_line,
-    sizing_titles, snap_changes, takes_load_size, text_fields, unkept_date_step,
+    reads_orientation, relative_paths, scroll_drags, selection_events, shrinking_titles,
+    shrinks_one_line, sizing_titles, snap_changes, takes_load_size, text_fields, unkept_date_step,
     uses_display_corner, vertical_input, BindingKey, Site, DATE_STEP_REASON, DATE_STEP_REPAIR,
 };
 pub use sites::{
@@ -211,8 +211,8 @@ pub use sites::{
     button_symbol, computes_translate, implicit_control_size, measured_button_style,
     needs_button_face, needs_button_metrics, needs_system_spacing, writes_system_spacing,
 };
+pub use sites::{color_alpha, needs_color_well, needs_slider, needs_stepper, pushes_select};
 pub use sites::{editor_sizing, literal_text};
-pub use sites::{needs_color_well, needs_slider, needs_stepper, pushes_select};
 pub mod visibility;
 
 pub use computed::math_px_sum;
@@ -235,10 +235,11 @@ pub use state::OpenSwipe;
 pub use state::{
     boot_linked, boot_product, boot_selected, direct, geometry_auxiliary, geometry_bar,
     geometry_bar_guide, geometry_chrome, geometry_hierarchy, geometry_insets, geometry_keyboard,
-    geometry_keyboard_guide, geometry_keyboard_tracking, geometry_view, is_carryable_root_slot,
-    mouse_record, needs_session, plain_text_root, reads_resource, types_compatible, ActionError,
-    Admitted, CarryReport, GeometryInsets, NativeBand, NativeReport, NativeSnapshot, OwnerBlock,
-    ReservedRegion, Session, TabGuardVerdict, TerminalCarry, ViewSample, WindowFeedback, MAX_CLOCK,
+    geometry_keyboard_guide, geometry_keyboard_tracking, geometry_size_classes, geometry_view,
+    is_carryable_root_slot, mouse_record, needs_session, plain_text_root, reads_resource,
+    types_compatible, ActionError, Admitted, CarryReport, GeometryInsets, NativeBand, NativeReport,
+    NativeSnapshot, OwnerBlock, ReservedRegion, Session, TabGuardVerdict, TerminalCarry,
+    ViewSample, WindowFeedback, MAX_CLOCK,
 };
 pub use state::{with_facts, CAPS_LOCK, NUM_LOCK, PLACEMENT_PIXEL, PLACES};
 #[cfg(not(exact_core_product))]
@@ -339,8 +340,9 @@ pub use theme::{
     colour_with as theme_colour_with, css_colours as theme_css_colours,
     fixed_literal as theme_fixed_literal, fixed_number as theme_fixed_number,
     fixed_scalar as theme_fixed_scalar, fixed_value as theme_fixed_value, generic_font_stack,
-    linked_colour as theme_linked_colour, paint_value as theme_paint_value,
-    takes_number as theme_takes_number, FULL_THEME,
+    linked_colour as theme_linked_colour, paint_value as theme_paint_value, scheme_colour,
+    surface_colour, surface_colour_value, takes_number as theme_takes_number, SurfaceColour,
+    FULL_THEME,
 };
 mod theme;
 use columns::rule_of;
@@ -612,6 +614,13 @@ pub fn text_size_limit(plan: &Plan) -> bool {
         .any(|b| b.is_style(vocab::StyleId::MaxTextSize))
 }
 
+/// Whether a text draws its lines in a colour of their own.
+pub fn decoration_ink(plan: &Plan) -> bool {
+    plan.bindings
+        .iter()
+        .any(|b| b.is_style(vocab::StyleId::TextDecorationColor))
+}
+
 /// Whether a slider limits selection independently of its track.
 pub fn slider_limits(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::EnabledMin)
@@ -633,6 +642,28 @@ pub fn multiple_dates(plan: &Plan) -> bool {
                 sites::form_control(plan, &n),
                 Some(exact_core::layout_seam::LayoutKind::Date)
             )
+    })
+}
+
+/// Whether a file input can take a whole folder.
+pub fn folder_input(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| takes_folder(plan, &node))
+}
+
+/// Whether `node` is a file input that can take a whole folder.
+pub fn takes_folder(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+    file_input(plan, node)
+        && node_bindings(plan, node).any(|b| {
+            b.is_prop(crate::vocab::PropId::Webkitdirectory)
+                && exact_plan::bytecode::can_be_true(&plan.code_at(b.expr))
+        })
+}
+
+/// Whether a file input has an `accept` that the app computes.
+pub fn computed_accept(plan: &Plan) -> bool {
+    plan.bindings.iter().any(|b| {
+        b.is_prop(crate::vocab::PropId::Accept)
+            && exact_plan::bytecode::computes_string(&plan.code_at(b.expr))
     })
 }
 
@@ -743,6 +774,11 @@ pub fn speak_as(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilitySpeakAs)
 }
 
+/// Whether a button chooses how to handle the click that activates its window.
+pub fn accepts_first_click(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::AcceptsFirstClick)
+}
+
 /// Whether a box moves the window by its empty space.
 pub fn app_region(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AppRegion)
@@ -817,6 +853,11 @@ pub fn activation_point(plan: &Plan) -> bool {
 /// Whether a `scroll` draws its content past the edges beside its axis.
 pub fn scroll_clip_margin(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::ScrollClipMargin)
+}
+
+/// Whether a page asks its sheet to reach the top of the screen.
+pub fn full_size_content(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::NavigationFullSizeContent)
 }
 
 /// Whether a `scroll` lets a person zoom its child.
@@ -1181,6 +1222,10 @@ impl Links {
             if key == "table.time_zones" {
                 return Some(Lower::Metadata);
             }
+            #[cfg(exact_surface_colors)]
+            if key == "table.surface_colors" {
+                return metadata(authored || host == AdmissionHost::AndroidCanvas);
+            }
             #[cfg(exact_dials)]
             if key == "table.dials" {
                 return Some(Lower::Metadata);
@@ -1219,10 +1264,11 @@ impl Links {
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.scrolldragstart" | "handlers.event.scrolldragend")))
                 .or_else(|| metadata(host == AdmissionHost::AndroidCanvas && matches!(key, "handlers.event.scrollsnapchange" | "handlers.event.pinch" | "handlers.event.pinchrelease")))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.compositionstart" | "handlers.event.compositionend")))
+                .or_else(|| metadata(uikit && key == support::SIZE_CLASSES))
                 // A test has no layout and reads `none`.
                 .or_else(|| metadata((host == AdmissionHost::AndroidCanvas || authored && !cfg!(exact_native)) && key == support::VISIBLE_KEYS))
                 .or_else(|| metadata(PASTES && apple && key == "handlers.event.paste"))
-                .or_else(|| metadata(SCROLL_METRICS && apple && key == "stdlib.scrollMetrics"))
+                .or_else(|| metadata(SCROLL_METRICS && (apple || matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas)) && key == "stdlib.scrollMetrics"))
                 .or_else(|| metadata(RANGE_FRAMES && (apple || host == AdmissionHost::Gtk) && key == "stdlib.rangeFrame"))
                 .or_else(|| metadata(support::ATOM_PRESS && (apple || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.atompress"))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && support::sound(key)))
@@ -1258,7 +1304,9 @@ impl Links {
                     // A test answers it. No native host can yet.
                     "send.@share" | "completion.@share" => authored && !cfg!(exact_native),
                     "command.scrollIntoView" | "command.selectText" | "command.setSelectionRange" => apple || host == AdmissionHost::AndroidCanvas,
-                    "command.format" | "command.scrollBy" | "command.setRangeText" => apple,
+                    "command.format" | "command.setRangeText" => apple,
+                    "command.scrollBy" => apple || matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas),
+                    "command.scrollBy.page" => matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas),
                     "command.navigate" | "command.traverseHistory" | "command.stopLoading" | "command.clearStorageData" | "command.replyMessage" => support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas,
                     "command.openFind" => apple && support::FIND_ROWS,
                     "command.showPicker" => uikit,

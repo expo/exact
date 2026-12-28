@@ -904,7 +904,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     let id = listener(event)?;
                     let reader = session.reader();
                     let row = reader.get(id)?;
-                    let payload = crate::native::local_drop(&row.properties, value, event)?;
+                    let payload =
+                        crate::native::local_drop(&row.properties, value, event, &self.plan)?;
                     Some((id, event, payload))
                 };
                 // A queued edit can disable the target or add the same member.
@@ -1069,7 +1070,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 if self.locked_field(id) {
                     return Verdict::Dropped;
                 }
-                let sample = self.prepare_input();
+                let sample = self.prepare_input(Some(id));
                 let result =
                     self.session
                         .as_mut()
@@ -1144,7 +1145,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 if session.handler(id, event_kind).is_none() {
                     #[cfg(exact_list_selection)]
                     if let (NativeEvent::ControlChange, Ok(selected)) = (kind, value.parse()) {
-                        let sample = self.prepare_input();
+                        let sample = self.prepare_input(Some(id));
                         let session = self.session.as_mut().expect("mounted target");
                         if let Some(result) = session.set_row_selected(id, selected, sample) {
                             return self.finish_input(id, event_kind, None, result, writes);
@@ -1172,12 +1173,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             #[cfg(exact_paste)]
             NativeEvent::Paste => {
                 #[cfg(not(exact_paste_html))]
-                let record = controls::clipboard_event(value).filter(|_| request == 0);
+                let record =
+                    controls::clipboard_event(value, exact_core_plan::relative_paths(&self.plan))
+                        .filter(|_| request == 0);
                 #[cfg(exact_paste_html)]
                 let record = controls::clipboard_html_event(
                     value,
                     request,
                     exact_core_plan::paste_html_required(&self.plan),
+                    exact_core_plan::relative_paths(&self.plan),
                 );
                 let Some(record) = record else {
                     return Verdict::AppRefused;

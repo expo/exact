@@ -1342,3 +1342,121 @@ fn installed_scenes_require_ios() {
         }
     }
 }
+
+#[test]
+fn window_resize_finishes_without_another_size() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let manifest = app.join("app.json");
+    fs::write(
+        &manifest,
+        r#"{"app":{"id":"example.reader","name":"Reader"}}"#,
+    )
+    .unwrap();
+    let run = |args: &[&str]| {
+        let args: Vec<_> = args.iter().map(|s| s.to_string()).collect();
+        exact_cli::run(&args, app)
+    };
+    let install = run(&["module", "install", "window-resize"]);
+    assert_eq!(install.verdict, Verdict::Pass, "{:?}", install.findings);
+    let page =
+        include_str!("../../../modules/schema/src/local/install/window-resize/reader.contract");
+    assert!(include_str!("../../../docs/site/pages/windows.md").contains(page));
+    fs::write(app.join("app.contract"), page).unwrap();
+    for host in ["ios", "web", "android", "linux", "windows"] {
+        let out = run(&["check", host]);
+        let remedy = if host == "ios" {
+            "host.ios.minimumOS"
+        } else {
+            "exactViewport"
+        };
+        assert!(
+            out.verdict != Verdict::Pass
+                && out
+                    .findings
+                    .iter()
+                    .any(|d| { d.message.contains("windowResize") && d.message.contains(remedy) }),
+            "{host}: {:?}",
+            out.findings
+        );
+    }
+    let mut doc: serde_json::Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    for (minimum, verdict) in [("25.9", Verdict::Findings), ("26.0", Verdict::Pass)] {
+        doc["host"] = serde_json::json!({"ios":{"minimumOS":minimum},"macos":{}});
+        fs::write(&manifest, doc.to_string()).unwrap();
+        let out = run(&["check", "ios"]);
+        assert_eq!(out.verdict, verdict, "{minimum}: {:?}", out.findings);
+        assert_eq!(
+            verdict == Verdict::Pass,
+            !out.findings
+                .iter()
+                .any(|d| d.message.contains("windowResize needs iOS 26 or later")),
+            "{minimum}: {:?}",
+            out.findings
+        );
+    }
+    let out = run(&["check", "macos"]);
+    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+    fs::write(app.join("app.test.contract"), r#"test "release after a pause":
+  answer events "drag" with [at 0 {"active":false,"completed":0}, at 1 {"active":true,"completed":0}, at 3002 {"active":false,"completed":1}]
+  size 800x600
+  clock +1
+  resize 640x600
+  clock +3000
+  expect text "status" == "Resizing"
+  expect state thumbnails == 0
+  clock +1
+  expect text "status" == "Ready"
+  clock settle
+  expect state thumbnails == 1
+  resize 800x600
+  expect state thumbnails == 1
+  expect no failures
+"#).unwrap();
+    let out = run(&["test", "--target", "ios", "--target", "macos"]);
+    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+}
+
+#[test]
+fn seeded_focused_text_needs_both_grants_and_a_mac() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let manifest = app.join("app.json");
+    let mut doc = serde_json::json!({"app":{"id":"example.dictation","name":"Dictation"}});
+    fs::write(&manifest, doc.to_string()).unwrap();
+    let install = ["module", "install", "desktop-accessibility"].map(String::from);
+    let out = exact_cli::run(&install, app);
+    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+    let page = include_str!(
+        "../../../modules/schema/src/local/install/desktop-accessibility/example.contract"
+    );
+    assert!(include_str!("../../../modules/AUTHORING.md").contains(page));
+    fs::write(app.join("app.contract"), page).unwrap();
+    doc = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    let check = |host: &str| exact_cli::run(&["check".into(), host.into()], app);
+    let grants = ["device.desktop-accessibility", "device.global-shortcuts"];
+    for [given, missing] in [grants, [grants[1], grants[0]]] {
+        doc["grants"] = serde_json::json!([given]);
+        fs::write(&manifest, doc.to_string()).unwrap();
+        let out = check("macos");
+        assert_ne!(out.verdict, Verdict::Pass);
+        assert!(
+            format!("{:?}", out.findings).contains(missing),
+            "{:?}",
+            out.findings
+        );
+    }
+    doc["grants"] = serde_json::json!(grants);
+    fs::write(&manifest, doc.to_string()).unwrap();
+    let out = check("macos");
+    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+    for host in ["web", "ios", "android", "linux", "windows"] {
+        let out = check(host);
+        let why = format!("{:?}", out.findings);
+        assert_ne!(out.verdict, Verdict::Pass, "{host}");
+        assert!(
+            why.contains("focusedTextContext") && why.contains("macos"),
+            "{host}: {why}"
+        );
+    }
+}

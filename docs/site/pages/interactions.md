@@ -288,8 +288,9 @@ With `inputmode="text"`, a focused canvas on iOS or Android opens the software k
 
 Each software key calls `keydown` once, with the character, `Enter` or `Backspace` as the key and an empty `code`. The keyboard does not correct, capitalize or replace what a person types, and Backspace always arrives. A held hardware key repeats with `repeat` set to `true`.
 
-A canvas does not show text while a person composes it, as in Japanese or Chinese, and has no selection or paste menu. The page hears only the finished characters. Use an `input` or a `textarea` for messages, names and any other text that people write in their own language.
+A page listening for `keydown` hears only finished characters. The canvas has no selection or paste menu. Use an `input` or a `textarea` for messages, names and any other text that people write in their own language.
 
+- On Android, a [GPU surface](../../@main/contract/reference/docs/recipes/gpu-module.md#on-android) with `inputmode="text"` takes text on a tap without a page key handler. Its Rust drawer hears `Input::Edit` for composition, committed text and deletion. The keyboard uses the same inset as a field.
 - `exact check` for the web and iOS refuses a `canvas` that nothing draws, such as the one above. Give it a `surface` from a [drawing module or a game](contract-grammar.md#media-and-embedded-content), or on iOS from the app's Rust data crate.
 - On Windows, pressing a canvas declared in `surfaces` gives its Rust drawer the physical keys. Linux refuses `tabindex`. Use an `input` for typing. On Linux, a canvas under [`surfaces` in `app.json`](../../@main/contract/reference/docs/recipes/gpu-module.md) takes the focus without `tabindex`: at a press, or when it appears and nothing else in the window has the focus. The Rust that draws it hears the keys, and a `keydown` action on the canvas does not run.
 - On iOS, the canvas takes the focus only when the app's Rust data crate (`data/Cargo.toml`) draws it. The canvas of a game, or of a type under `surfaces` in `app.json`, passes `exact check ios`, but a tap or `focus("id")` does not give it the focus.
@@ -896,8 +897,10 @@ component Chapters:
 - When two screens that stay mounted use the same `id`, `scrollIntoView` takes the one on the open screen.
 - A `testId` does not replace the `id`, except on Linux and Windows. `exact check` warns when `scrollIntoView`, `focus` or `showModal` names an `id` that nothing in the app has.
 - If no element on the screen has the `id`, nothing moves. A development build says so on the web in the browser console, on macOS in the terminal and on iOS in the device log.
-- `scrollBy("id", x, y)` works on the web, iOS and macOS. On the web, `scrollBy(x, y)` without an `id` moves the page itself and leaves the scrollers inside it alone. An app that another page embeds names a scroller of its own, unless it is built with `--history document`.
-- On the web, iOS and macOS, [`scrollMetrics("id")`](geometry.md#is-there-more-below) tells an action where a scroller is and how much it holds.
+- `scrollBy("id", x, y)` moves one scroller by a distance and stops at its ends. A person's fling on it stops, and the scrollers inside it stay where they are. It works on the web, iOS, Android, macOS and Linux.
+- On Android and Linux, `scrollBy(x, y)` without an `id` moves the `scroll document` of the open screen. A screen without one moves nothing, and a development build on Android and any Linux app say so in the log. A scroller that is `inert` or under another screen stays where it is, also when `scrollBy` names it. On the web, `scrollBy(x, y)` without an `id` moves the page itself and leaves the scrollers inside it alone. An app that another page embeds names a scroller of its own, unless it is built with `--history document`.
+- `exact check linux` refuses both forms of `scrollBy` in an app that keeps a [collection](data.md#keep-records-in-a-collection).
+- On the web, iOS, Android, macOS and Linux, [`scrollMetrics("id")`](geometry.md#is-there-more-below) tells an action where a scroller is and how much it holds.
 - On iOS, the vertical offset of a `scroll` goes below 0 while the content bounces at the top and past the end while it bounces at the bottom. For a value that must stay in range, such as a progress bar, clamp it: `max(0, min(y, e.scrollHeight - e.clientHeight))`, where `e` is the action's [`ScrollEvent`](contract-grammar.md#scrolling-and-layout).
 - There is no `scrollTo`.
 
@@ -1577,11 +1580,14 @@ section:
     text "Amount"
 ```
 
-A section's `footer` can come and go while its rows stay. Put the `if`
-inside the `footer`, around its `text`:
+A section's `header` and `footer` can come and go while its rows stay.
+Put the `if` inside each one, around its `text`:
 
 ```text
 section:
+  header:
+    if name != "":
+      text "Deck details"
   row:
     input value=name input=edit aria-label="Deck name"
   footer:
@@ -1589,12 +1595,22 @@ section:
       text "Enter a deck name"
 ```
 
-While the condition is false, the section has no footer and no space for
-one. The field in the row stays mounted. A `header` needs a `text` for every
-case, as in `text (busy ? "Saving" : "Details")`.
+Typing a name shows the title and removes the hint. Clearing the field
+restores the hint and the spacing of a section without a header. The same
+field keeps focus throughout. The section reads the header's condition to
+choose its top margin. Keep that condition outside a component with its own
+`state`, `resource` or `mutation`, or set a fixed `margin-top` on the section.
+When an authored margin evaluates to `none`, the section chooses its usual
+spacing for the current header.
 
-A `virtualized=true` list takes such a footer too, and each section keeps the
-platform's space with and without it. A condition inside a component that has
+Give a `header` a `text` for every case, as in `text (busy ? "Saving" : "Details")`,
+in a `virtualized=true` list styled `grouped` or `inset-grouped`, or in a
+`compact` list that starts with a loop or condition. These lists set the
+opening gap outside the section. A `plain` list can show a conditional
+header even when virtualized.
+
+A `virtualized=true` list takes a conditional footer too, and each section keeps
+the platform's space with and without it. A condition inside a component that has
 a `state`, `resource` or `mutation` of its own cannot decide it there
 (`lower-grouped-list`). Move that condition to the `footer`, or set a fixed
 `margin-bottom` on the section. The footer and its text take no

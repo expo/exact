@@ -622,6 +622,7 @@ fn main() {
         "hover_look",
         "scroll_zoom",
         "text_size_limit",
+        "text_line_ink",
         "tier2_text",
     ] {
         println!("cargo:rustc-check-cfg=cfg(exact_{cfg})");
@@ -752,9 +753,15 @@ fn main() {
     select_standalone(&mut table, |name| !runtime.native && optional::named(name));
     runtime.filter(&mut table);
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
-        for feature in
-            ["sdui", "text_language", "scroll_clip", "hover_look", "scroll_zoom", "text_size_limit"]
-        {
+        for feature in [
+            "sdui",
+            "text_language",
+            "scroll_clip",
+            "hover_look",
+            "scroll_zoom",
+            "text_size_limit",
+            "text_line_ink",
+        ] {
             if !optional::named(feature) {
                 omit(&mut table, &["tables"], feature);
             }
@@ -1265,6 +1272,10 @@ fn generate_catalogue(table: &Value, suffix: &str, colours: bool) {
         if let Some(bit) = r["accent_shift"].as_u64() {
             w!(rust, "impl BorderPattern {{ pub const ACCENT_SHIFT: u32 = {bit}; }}\n");
             w!(swift, "extension ExactSceneBorderPattern {{\n    var accentMask: UInt32 {{ styles >> {bit} }}\n    var patterns: UInt32 {{ styles & ((1 << {bit}) - 1) }}\n}}\n");
+        }
+        if let Some(bit) = r["color_flags"]["alpha"].as_u64() {
+            w!(rust, "impl FormControl {{ pub const COLOR_ALPHA: u32 = 1 << {bit}; }}\n");
+            w!(swift, "extension ExactSceneFormControl {{\n    var colorAlpha: Bool {{ flags & (1 << {bit}) != 0 }}\n}}\n");
         }
         codegen_entry::order(r, &mut rust, &mut swift, &mut c);
     }

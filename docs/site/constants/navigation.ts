@@ -87,7 +87,7 @@ export const sections: NavSection[] = [
         route: 'packages',
         path: '/docs/packages',
         source: '@main/modules/PACKAGES.md',
-        description: 'Add a standard @exact package to an app and call its operations from Contract.',
+        description: 'Call standard packages from Contract and follow changes such as the angle of a folding screen.',
       },
       {
         route: 'builtins',
@@ -285,7 +285,7 @@ export const sections: NavSection[] = [
         route: 'rustData',
         path: '/docs/learn/rust-data',
         source: 'site/pages/rust-data.md',
-        description: 'Answer a resource from a Rust crate, with answers saved before the build or a live query on Linux.',
+        description: 'Answer a resource from a Rust crate, with answers saved before the build or live queries while the app runs.',
       },
       {
         route: 'serverDrivenUi',
@@ -825,7 +825,7 @@ export const homeCards: { route: string; path: string; title: string; descriptio
     route: 'packages',
     path: '/docs/packages',
     title: 'Standard packages',
-    description: 'Add a standard @exact package to an app and call its operations from Contract.',
+    description: 'Call standard packages from Contract and follow changes such as the angle of a folding screen.',
     icon: 'symbol:icon.package',
   },
   {

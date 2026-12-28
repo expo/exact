@@ -1217,7 +1217,9 @@ The web, Android, Linux and Windows refuse this `appearance`. Remove it there fo
 names: color-well, colour-picker, UIColorWell, UIColorPickerViewController, NSColorWell, NSColorPanel
 
 `input type="color"` opens the picker of the browser, iOS, macOS or Linux. Its value is
-`#rrggbb` text without opacity. `input` runs for each color a person tries and
+`#rrggbb` text by default. On iOS and macOS, add `alpha=true` to edit opacity
+and receive `#rrggbbaa`, such as `"#ffff0099"` for yellow at 60% opacity.
+`input` runs for each color a person tries and
 `change` once, when the picker closes on another color:
 
 ```contract

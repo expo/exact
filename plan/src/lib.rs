@@ -116,6 +116,19 @@ impl Plan {
     }
 }
 
+/// The commands a call's commit does not run: each moves the person's view
+/// (LLP 1111 D4a; the runner's `modules/calls.rs` skips them).
+pub const TOOL_SKIPS: &[&str] = &[
+    "focus",
+    "blur",
+    "scrollIntoView",
+    "selectText",
+    "setSelectionRange",
+    "fastSeek",
+    "load",
+    "haptic",
+];
+
 /// Static routes store this sentinel in `routes.pages` (LLP 1235 D2).
 /// `routes.pages_args` holds a `Value::List` of strings. Authored identifiers exclude `@`.
 pub const STATIC_PAGES: &str = "@static";
@@ -195,6 +208,7 @@ pub use schema::TypeSchema;
 pub mod shared;
 pub mod strings;
 pub mod surface_arguments;
+mod surface_colors;
 pub mod value;
 
 /// Generated from `tables/format.json`.
@@ -390,6 +404,8 @@ impl Plan {
         self.validate_send_keys_in(&mut code)?;
         #[cfg(exact_dials)]
         self.validate_dials()?;
+        #[cfg(exact_surface_colors)]
+        self.validate_surface_colors()?;
         self.validate_mutation_failures()?;
         self.validate_resource_pages_in(&mut code)?;
         #[cfg(exact_functions)]

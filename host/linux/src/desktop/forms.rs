@@ -62,11 +62,11 @@ pub(super) fn label_click(row: &Widget) {
 struct Display {
     frame: u64,
     choices: Option<Arc<Choices>>,
-    applying: bool,
 }
 
 pub(super) struct Select {
     pub widget: DropDown,
+    selection: gtk4::glib::SignalHandlerId,
     display: Rc<RefCell<Display>>,
 }
 
@@ -119,11 +119,8 @@ impl Select {
         });
         widget.set_list_factory(Some(&factory));
         let current = display.clone();
-        widget.connect_selected_notify(move |menu| {
+        let selection = widget.connect_selected_notify(move |menu| {
             let state = current.borrow();
-            if state.applying {
-                return;
-            }
             let Some(choices) = state.choices.as_ref() else {
                 return;
             };
@@ -147,7 +144,11 @@ impl Select {
                 menu.set_selected(previous.map_or(gtk4::INVALID_LIST_POSITION, |i| i as u32));
             }
         });
-        Self { widget, display }
+        Self {
+            widget,
+            display,
+            selection,
+        }
     }
 
     pub fn update(&self, choices: Arc<Choices>, frame: u64, name: &str) {
@@ -179,13 +180,14 @@ impl Select {
         self.display.replace(Display {
             frame,
             choices: Some(choices),
-            applying: true,
         });
+        // Replacing the model can select its first item synchronously.
+        self.widget.block_signal(&self.selection);
         if let Some(model) = model {
             self.widget.set_model(Some(&model));
         }
         self.widget.set_selected(index);
-        self.display.borrow_mut().applying = false;
+        self.widget.unblock_signal(&self.selection);
     }
 
     /// The label over each group, and a line over the options that follow one.

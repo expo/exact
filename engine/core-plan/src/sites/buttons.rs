@@ -122,7 +122,8 @@ pub fn needs_button_face(p: &Plan, active_style: impl Fn(&BindingsRow) -> bool) 
         if button(p, &node) {
             buttons[i] = true;
             if node_bindings(p, &node).any(|b| {
-                b.is_prop(PropId::ButtonStyle) && active_style(&b)
+                b.is_prop(PropId::Destructive)
+                    || b.is_prop(PropId::ButtonStyle) && active_style(&b)
                     || written_style(&b).is_some_and(|id| {
                         face_geometry(id)
                             || matches!(

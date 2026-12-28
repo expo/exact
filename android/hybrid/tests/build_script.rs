@@ -102,6 +102,30 @@ cmp "$stage/lib/arm64-v8a/libexact_sound.so" "$stage/unstripped/libexact_sound.s
     assert!(status.success());
 }
 
+#[cfg(unix)]
+#[test]
+fn a_build_shows_the_icon_names_that_it_records_with_its_steps() {
+    let probe = r#"set -eu
+exec 3>&1 > /dev/null
+root=$PWD app_dir=app nv_stage=$(mktemp -d)
+trap 'rm -rf "$nv_stage"' EXIT
+host_tool() { echo "$2 $4"; }
+for play_input in "" play; do
+    . "$1"
+    test "$icon_res" = "$nv_stage/icon"
+    for all_features in 0 1; do record_published_icons; done
+done
+"#;
+    let out = std::process::Command::new("/bin/sh")
+        .args(["-c", probe, "sh"])
+        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/icons.sh"))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    // The log of the builder is silent. Only an APK for other people adds names.
+    assert_eq!(out.stdout, b"record-icons apk\nrecord-icons apk\n");
+}
+
 #[test]
 fn apk_contract_build_selects_android_package_admission() {
     let script = include_str!("../build.sh").replace("\\\n", " ");
@@ -184,7 +208,12 @@ echo "app$rustflags""#
         let said = String::from_utf8(out.stdout).unwrap();
         <[String; 5]>::try_from(said.lines().map(str::to_owned).collect::<Vec<_>>()).unwrap()
     };
-    for name in ["text_language", "scroll_clip", "hover_look"] {
+    for name in [
+        "text_language",
+        "text_line_ink",
+        "scroll_clip",
+        "hover_look",
+    ] {
         let [plain, with] = [0, 1].map(|value| run(name, value));
         let flag = format!("--cfg exact_{name}");
         for ([link, _, key, installed, app], with) in [(&plain, false), (&with, true)] {
@@ -414,7 +443,7 @@ fn app_modules_compile_each_route_once_and_name_only_jars_that_exist() {
         &part[..part.find(to).expect(to) + to.len()]
     };
     let host = part(
-        "if [ -f \"$nv_stage/src/ExactProtocol.kt\" ]; then\n    if",
+        "if [ \"$has_native_views$has_local_calls\" = 00 ]; then\n    for",
         "\nfi\n",
     );
     let modules = part(
@@ -430,7 +459,7 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 nv_stage="$stage/nv"
 mkdir -p "$nv_stage/src"
-touch "$nv_stage/src/ExactProtocol.kt" "$nv_stage/src/release.kt"
+touch "$nv_stage/src/ExactProtocol.kt" "$nv_stage/src/LauncherIcons.kt" "$nv_stage/src/release.kt"
 compile_kotlin() {{ printf '%s\n' "$@" >> "$stage/compiled"; }}
 for choices in 0000 0001 0010 0011 0100 0101 0110 0111 1000 1001 1010 1011 1100 1101 1110 1111; do
     used=${{choices%?}}
@@ -448,6 +477,7 @@ for choices in 0000 0001 0010 0011 0100 0101 0110 0111 1000 1001 1010 1011 1100 
 {modules}
     if [ "$(grep -cxF "$nv_stage/src/SharedPngs.kt" "$stage/compiled")" != "$has_share_pictures" ] ||
         [ "$(grep -cxF "$nv_stage/src/ExactProtocol.kt" "$stage/compiled")" != 1 ] ||
+        [ "$(grep -cxF "$nv_stage/src/LauncherIcons.kt" "$stage/compiled")" != 1 ] ||
         grep -q exact-native-api.jar "$stage/compiled"; then
         echo "views, calls, tabs, pictures $choices:" >&2
         cat "$stage/compiled" >&2
@@ -494,6 +524,7 @@ fn hybrid_build_script_handles_relative_out_paths_and_isolates_rustflags() {
 root={tmp:?}
 storage="$root/target/android"
 export_kit=""
+record_published_icons() {{ :; }}
 ln -s . alias
 out_apk=alias/rel/sub/app.apk
 {prepare}
@@ -663,11 +694,11 @@ for profile in release web; do test "$(args app_java)" = "$plain"; done
 #[test]
 fn android_build_selects_matching_tools_or_reports_the_install_command() {
     let script = include_str!("../build.sh");
-    let start = script.find("require_build_tools() {").expect("tool checks");
-    let end = start + script[start..].find("\nrequire_build_tools\n").unwrap();
-    let checks = &script[start..end];
     let selection =
         include_str!("../kotlin.sh").replace("/Applications/Android Studio.app", "$root/Studio");
+    let checks = &selection[selection
+        .find("require_build_tools() {")
+        .expect("tool checks")..];
     let tools = script.find("\nrequire_kotlin\n").expect("Kotlin check");
     assert!(
         tools < script.find("\nhost_tool exact").unwrap(),
@@ -874,6 +905,7 @@ has_pan=0
 has_route_sheets=0
 has_native_views=0
 has_local_calls=0
+has_quiet_push=0
 has_clipboard_html=0
 has_clipboard_png=0
 has_color_scheme=0
@@ -900,6 +932,7 @@ has_text_box=0
 has_line_room=0
 has_text_decoration=0
 has_text_language=0
+has_text_line_ink=0
 has_scroll_clip=0
 has_hover_look=0
 has_atoms=0
@@ -1215,6 +1248,11 @@ echo "$f"
             "dialogs/DialogBackdrop.kt",
         ),
         (
+            "FullSizeSheetsStub.kt",
+            "has_full_size_sheets",
+            "dialogs/FullSizeSheets.kt",
+        ),
+        (
             "PageKeyframesStub.kt",
             "has_page_keyframes",
             "motion/PageKeyframes.kt",
@@ -1267,7 +1305,7 @@ plan_answers() {{
     done
     echo
 }}
-rustflags= app_dir=app has_collection=0 has_audio_level=0 has_event_streams=0 has_socket_streams=0 has_canvas_capture=0
+rustflags= app_dir=app has_collection=0 has_audio_level=0 has_event_streams=0 has_socket_streams=0 has_canvas_capture=0 has_live_updates=0
 {questions}
 {flags}
 done
@@ -1292,6 +1330,8 @@ printf '%s' "$rustflags""#
         "--has-pull-refresh",
         "--has-scroll-zoom",
         "--has-reveal-results",
+        "--has-scroll-metrics",
+        "--has-page-scroll",
         "--has-own-spinbutton",
         "--has-text-selection",
         "--has-selection-events",
@@ -1315,6 +1355,8 @@ printf '%s' "$rustflags""#
             "--cfg exact_pull_refresh ",
             "--cfg exact_scroll_zoom ",
             "--cfg exact_reveal_results ",
+            "--cfg exact_scroll_metrics ",
+            "--cfg exact_page_scroll ",
             "--cfg exact_own_spinbutton --cfg exact_slider_text ",
             "--cfg exact_android_selection ",
             "--cfg exact_selection_events ",

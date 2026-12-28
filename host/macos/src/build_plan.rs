@@ -39,7 +39,7 @@ pub fn record_signing_plan(
     if helper && !permits_helper(options) {
         blockers.push(HELPER_SIGNING.into());
     }
-    let (plan, map, envelope, account) = compile_mapped_app(app_dir, None)?;
+    let (plan, map, envelope, account) = compile_mapped_app(None, app_dir, None)?;
     let (whole, sites) = match map.unpruned() {
         Some((plan, map)) => (plan, map),
         None => (&plan, &map),
@@ -55,7 +55,7 @@ pub fn record_signing_plan(
     )
     .map_err(|refusals| presentation(whole.clone(), sites.clone(), refusals))?;
     let (manifest, _) = admit_manifest(
-        app_dir,
+        mapped_manifest(app_dir, Some(&map)).map_err(BuildError::Admission)?,
         &plan,
         !use_pack && !origin,
         !use_pack && account.is_some(),
@@ -73,6 +73,8 @@ pub fn record_signing_plan(
     let packages = local::macos(&plan, app_dir).map_err(BuildError::Admission)?;
     let unused = (&mut String::new(), &mut Vec::new());
     admit_updates(app_dir, unused, &packages, origin, use_pack).map_err(BuildError::Admission)?;
+    local::check_apple_client(&plan, &manifest.json, &config.bundle_id)
+        .map_err(BuildError::Admission)?;
     let groups = app_groups(&manifest);
     if let Err(error) = check_signing(options, packages.needs_profile(), account.is_some())
         .and_then(|_| check_groups(&groups, options, packages.needs_profile()))
