@@ -78,19 +78,29 @@ pub(super) fn playback_permission(item: &BundleContribution) -> bool {
 }
 
 impl Approvals {
+    /// The app's libraries have already been read. A matching package marker handles the
+    /// remaining permission request, including when several archives each drop their own.
+    pub(super) fn cover_permissions(&mut self, package: &Self) {
+        self.removals.retain(|(key, selector), matches| {
+            !key.starts_with("uses-permission ")
+                || matches.len() > 1
+                || !package.removals.keys().any(|(name, scope)| {
+                    scope.is_some() && name == key && (selector.is_none() || selector == scope)
+                })
+        });
+    }
+
     /// Add what a standard package approves and return its keys. What the app's manifest keeps, sets
     /// or removes itself stays that way.
     pub(super) fn adopt(&mut self, package: Self) -> Vec<String> {
+        self.cover_permissions(&package);
         let dropped: BTreeSet<_> = self.removals.keys().map(|(key, _)| key.clone()).collect();
         for (key, matches) in package.removals {
-            // A scoped marker drops only that archive's permission request. The app keeps its own.
-            let keep = match self.allowed.get(&key.0) {
-                None => false,
-                Some(AndroidPermission { .. }) => key.1.is_none(),
-                Some(_) => true,
-            };
-            if !keep && !dropped.contains(&key.0) {
-                self.removals.insert(key, matches);
+            let scoped_permission = key.1.is_some() && key.0.starts_with("uses-permission ");
+            if scoped_permission
+                || (!self.allowed.contains_key(&key.0) && !dropped.contains(&key.0))
+            {
+                self.removals.entry(key).or_insert(matches);
             }
         }
         let mut keys = Vec::new();

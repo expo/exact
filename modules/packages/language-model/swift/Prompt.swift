@@ -65,12 +65,16 @@ extension ExactLanguageModelModule {
   func observe(_ context: ExactModuleContext, _ call: CallContext) -> Bool {
     let center = NotificationCenter.default
     #if os(macOS)
-      guard let window = try? context.window(call), window.isVisible, NSApp.isActive else {
+      guard let window = try? context.window(call), window.isVisible, NSApp.isActive,
+        !NSApp.isHidden
+      else {
         return false
       }
       center.addObserver(
         self, selector: #selector(stop), name: NSApplication.willResignActiveNotification,
         object: NSApp)
+      center.addObserver(
+        self, selector: #selector(stop), name: NSApplication.willHideNotification, object: NSApp)
       center.addObserver(
         self, selector: #selector(stop), name: NSWindow.willCloseNotification, object: window)
       center.addObserver(

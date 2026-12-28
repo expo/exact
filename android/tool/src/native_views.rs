@@ -484,6 +484,9 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
     if let Some(car) = car {
         car::check(&car, &mut libraries);
     }
+    if language_model::provider(plan).is_some() {
+        libraries.check_package_removals(language_model::MANIFEST);
+    }
     libraries.check(&crate::hybrid_verify::hybrid_package(&config)?)
 }
 
@@ -949,15 +952,26 @@ pub(crate) fn stage_or_check(
     let model = language_model::provider(plan).is_some();
     if model {
         language_model::link(&mut libraries, plan, dir, min_sdk)?;
-    } else if pushes {
-        push::link(&mut libraries, plan, dir, min_sdk)?;
-    }
-    if let Some((project, manifest)) = push::credential_manager(plan) {
-        libraries
-            .link_package(passkeys::PACKAGE_ID, project, manifest, None, dir, min_sdk)
-            .map_err(|e| {
-                format!("These passkey calls on Android link Credential Manager with Gradle. {e}")
-            })?;
+    } else {
+        if pushes {
+            push::link(&mut libraries, plan, dir, min_sdk)?;
+        }
+        if let Some(credentials) = push::credential_manager(plan) {
+            libraries
+                .link_package(
+                    passkeys::PACKAGE_ID,
+                    credentials.project(),
+                    credentials.manifest(),
+                    None,
+                    dir,
+                    min_sdk,
+                )
+                .map_err(|e| {
+                    format!(
+                        "These passkey calls on Android link Credential Manager with Gradle. {e}"
+                    )
+                })?;
+        }
     }
     if push::waits(plan) {
         push::link_alarms(&mut libraries, dir, min_sdk)?;

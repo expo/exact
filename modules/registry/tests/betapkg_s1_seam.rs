@@ -439,6 +439,12 @@ fn apple_probe(name: &str, schema: exact_module_schema::ModuleSchema) {
         // Check the real SDK before the probe supplies its own language assets.
         run(swift().arg("-typecheck").args(&sources));
         if host == Target::Ios {
+            if name == "language-model" {
+                run(swift()
+                    .arg("-typecheck")
+                    .args(&sources)
+                    .arg(package.join("tests/Offline.swift")));
+            }
             continue;
         }
         let probe = out.join("offline");

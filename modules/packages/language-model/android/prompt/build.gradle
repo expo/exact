@@ -1,7 +1,8 @@
 // Resolve the model and any other selected SDKs together so they share Guava and AndroidX.
 // Run Gradle with --write-locks --write-verification-metadata sha256 dependencies
-// --configuration runtimeClasspath for each of -Ppartner=model, maps, push and both.
-// Keep gradle.lockfile for model and save the others as maps.lockfile, push.lockfile and both.lockfile.
+// --configuration runtimeClasspath for each partner (model, maps, push or both) with
+// -Ppartner=<partner> and optionally -Ppasskeys=immediate or -Ppasskeys=signal.
+// Save gradle.lockfile as <partner>[-<passkeys>].lockfile except for the model alone.
 plugins {
     id 'base'
     id 'jvm-ecosystem'
@@ -48,6 +49,15 @@ dependencies {
     }
     if (findProperty('partner') in ['push', 'both']) {
         runtimeClasspath 'com.google.firebase:firebase-messaging:26.0.1'
+    }
+    if (findProperty('passkeys') == 'signal') {
+        runtimeClasspath('androidx.credentials:credentials-play-services-auth:1.6.0') {
+            exclude group: 'androidx.biometric'
+        }
+    } else if (findProperty('passkeys') == 'immediate') {
+        runtimeClasspath('androidx.credentials:credentials:1.6.0') {
+            exclude group: 'androidx.biometric'
+        }
     }
     runtimeClasspath 'com.google.mlkit:genai-prompt:1.0.0'
     runtimeClasspath 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2'

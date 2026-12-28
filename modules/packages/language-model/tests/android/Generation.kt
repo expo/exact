@@ -7,12 +7,17 @@ import kotlinx.coroutines.flow.flow
 object Generation {
     var open = 0
     var status = FeatureStatus.UNAVAILABLE
+    var failure: Exception? = null
     var separate = true
     fun getClient() = GenerativeModel().also { open++ }
 }
 
 class GenerativeModel {
-    suspend fun checkStatus() = Generation.status
+    suspend fun checkStatus(): Int {
+        Generation.failure?.let { throw it }
+        return Generation.status
+    }
+
     suspend fun getAvailableFeatures() = if (Generation.separate) listOf(Feature.SYSTEM_PROMPT) else emptyList()
     fun close() { Generation.open-- }
 
@@ -24,6 +29,7 @@ class GenerativeModel {
         } else {
             check(request.systemInstruction == null && prompt.startsWith("Briefly\n\n"))
         }
+        if (prompt == "empty") return@flow
         emit(Sample("First"))
         when (prompt.substringAfterLast('\n')) {
             "wait" -> awaitCancellation()

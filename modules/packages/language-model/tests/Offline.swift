@@ -1,6 +1,11 @@
-import AppKit
 import ExactAppModules
 import ExactModules
+
+#if os(macOS)
+  import AppKit
+#else
+  import UIKit
+#endif
 
 @MainActor struct SystemLanguageModel {
   enum Reason { case deviceNotEligible, appleIntelligenceNotEnabled, modelNotReady }
@@ -42,19 +47,38 @@ import ExactModules
   }
 }
 
-final class ForegroundApp: NSApplication {
-  override var isActive: Bool { true }
-}
+#if os(macOS)
+  final class ForegroundApp: NSApplication {
+    override var isActive: Bool { true }
+  }
 
-@main struct Offline {
-  @MainActor static func main() async throws {
-    _ = ForegroundApp.shared
-    let window = NSWindow(
-      contentRect: .init(x: 0, y: 0, width: 80, height: 80),
-      styleMask: [.titled], backing: .buffered, defer: false)
-    window.orderFront(nil)
-    defer { window.orderOut(nil) }
-    let host = ExactSDKHost(anchor: window.contentView!)
+  @main struct Probe {
+    @MainActor static func main() async throws {
+      _ = ForegroundApp.shared
+      let window = NSWindow(
+        contentRect: .init(x: 0, y: 0, width: 80, height: 80),
+        styleMask: [.titled], backing: .buffered, defer: false)
+      window.orderFront(nil)
+      defer { window.orderOut(nil) }
+      try await Offline.check(
+        ExactSDKHost(anchor: window.contentView!), owner: NSApp,
+        stops: [NSApplication.willResignActiveNotification, NSApplication.willHideNotification]
+      ) { window.orderOut(nil) }
+    }
+  }
+#else
+  @MainActor func checkScene(_ view: UIView) async throws {
+    try await Offline.check(
+      ExactSDKHost(anchor: view), owner: view.window!.windowScene!,
+      stops: [UIScene.willDeactivateNotification]
+    ) { view.removeFromSuperview() }
+  }
+#endif
+
+@MainActor private enum Offline {
+  static func check(
+    _ host: ExactSDKHost, owner: AnyObject, stops: [Notification.Name], hide: () -> Void
+  ) async throws {
     let module = ExactLanguageModelModule(context: .init())
     func call(_ id: UInt64) -> CallContext {
       let call = CallContext(
@@ -92,14 +116,19 @@ final class ForegroundApp: NSApplication {
     precondition(empty == .init(state: .failed, text: ""))
     let failed = await last(ask(5, "fail"))
     precondition(failed?.state == .failed)
-    var reader = ask(6, "wait").makeAsyncIterator()
-    let first = await reader.next()
-    precondition(first == .init(state: .generating, text: "A"))
-    NotificationCenter.default.post(name: NSApplication.willResignActiveNotification, object: NSApp)
-    let aborted = await reader.next()
-    precondition(aborted?.state == .aborted)
-    let end = await reader.next()
-    precondition(end == nil)
+    for (offset, name) in stops.enumerated() {
+      let id = UInt64(20 + offset)
+      var reader = ask(id, "wait").makeAsyncIterator()
+      let first = await reader.next()
+      precondition(first == .init(state: .generating, text: "A"))
+      let producer = module.requests[id]!
+      NotificationCenter.default.post(name: name, object: owner)
+      precondition(producer.isCancelled)
+      let aborted = await reader.next()
+      precondition(aborted?.state == .aborted)
+      let end = await reader.next()
+      precondition(end == nil)
+    }
     let waiting = ask(8, "wait")
     let producer = module.requests[8]!
     let page = Task {
@@ -112,7 +141,12 @@ final class ForegroundApp: NSApplication {
     precondition(producer.isCancelled)
     await producer.value
     precondition(module.requests.isEmpty)
-    window.orderOut(nil)
+    let pending = ask(9, "must never start")
+    let task = module.requests[9]!
+    module.destroy()
+    let retired = await last(pending)
+    precondition(retired == nil && task.isCancelled && module.requests.isEmpty)
+    hide()
     let hidden = await last(ask(7, "hidden"))
     precondition(hidden?.state == .aborted)
   }

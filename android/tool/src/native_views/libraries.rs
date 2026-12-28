@@ -620,6 +620,23 @@ impl Libraries {
         local::android_permissions(app, schema, &requests)
     }
 
+    fn reviewed(&mut self, xml: &str, allowed: &mut Requests) -> Approvals {
+        let mut approvals = Approvals::default();
+        manifest(
+            (APP.into(), xml.into(), None),
+            0,
+            allowed,
+            &mut self.refusals,
+            &mut approvals,
+        );
+        approvals
+    }
+
+    pub(super) fn check_package_removals(&mut self, xml: &str) {
+        let package = self.reviewed(xml, &mut Requests::new());
+        self.approvals.cover_permissions(&package);
+    }
+
     /// Link the locked project of a standard package. The package approves what its libraries
     /// declare in `reviewed`, so the app does not have to.
     pub(super) fn link_package(
@@ -654,14 +671,7 @@ impl Libraries {
         let mut allowed = Requests::new();
         let mut keys = Vec::new();
         for &(reviewed, native) in packages {
-            let mut approvals = Approvals::default();
-            manifest(
-                (APP.into(), reviewed.into(), None),
-                0,
-                &mut allowed,
-                &mut self.refusals,
-                &mut approvals,
-            );
+            let approvals = self.reviewed(reviewed, &mut allowed);
             keys.extend(self.approvals.adopt(approvals));
             if let Some(entry) = native {
                 self.natives.allow(entry);

@@ -1,5 +1,5 @@
 //! The on-device prompt client and its locked ML Kit libraries (LLP 1133.016).
-use super::{libraries::Libraries, maps, push, Result};
+use super::{libraries::Libraries, maps, push, push::Credentials, Result};
 use exact_module_schema::{
     local::{self, language_model},
     ModuleSchema, Target,
@@ -13,19 +13,30 @@ pub(super) const PACKAGE: &str = "exact.modules.exact_language_model";
 pub(super) const BIND: &str = "com.google.android.apps.aicore.service.BIND_SERVICE";
 
 macro_rules! files {
-    ($dir:literal: $($name:literal),*) => {
+    ($dir:literal: $($name:expr),*) => {
         [$(($name, include_str!(concat!(
             "../../../../modules/packages/language-model/android/", $dir, $name
         )))),*]
     };
 }
 // Gradle resolves a single copy of Guava, AndroidX and the transport runtime for the app.
-fn project(plan: &exact_plan::Plan) -> [(&'static str, &'static str); 5] {
+pub(super) fn project(plan: &exact_plan::Plan) -> [(&'static str, &'static str); 5] {
+    macro_rules! variant {
+        ($partner:literal, $lock:literal) => {{
+            let [plain, immediate, signal] = files!["prompt/": $lock,
+                concat!($partner, "-immediate.lockfile"), concat!($partner, "-signal.lockfile")];
+            match push::credential_manager(plan) {
+                None => (concat!("partner=", $partner), plain.1),
+                Some(Credentials::Immediate) => (concat!("partner=", $partner, "\npasskeys=immediate"), immediate.1),
+                Some(Credentials::Signal) => (concat!("partner=", $partner, "\npasskeys=signal"), signal.1),
+            }
+        }};
+    }
     let (options, lock) = match (maps::used(plan), push::used(plan)) {
-        (false, false) => ("partner=model", files!["prompt/": "gradle.lockfile"]),
-        (true, false) => ("partner=maps", files!["prompt/": "maps.lockfile"]),
-        (false, true) => ("partner=push", files!["prompt/": "push.lockfile"]),
-        (true, true) => ("partner=both", files!["prompt/": "both.lockfile"]),
+        (false, false) => variant!("model", "gradle.lockfile"),
+        (true, false) => variant!("maps", "maps.lockfile"),
+        (false, true) => variant!("push", "push.lockfile"),
+        (true, true) => variant!("both", "both.lockfile"),
     };
     let [build, settings, checksums] = files![
         "prompt/": "build.gradle", "settings.gradle", "gradle/verification-metadata.xml"
@@ -35,10 +46,10 @@ fn project(plan: &exact_plan::Plan) -> [(&'static str, &'static str); 5] {
         settings,
         checksums,
         ("gradle.properties", options),
-        ("gradle.lockfile", lock[0].1),
+        ("gradle.lockfile", lock),
     ]
 }
-const MANIFEST: &str = files!["prompt/": "AndroidManifest.xml"][0].1;
+pub(super) const MANIFEST: &str = files!["prompt/": "AndroidManifest.xml"][0].1;
 const SOURCES: [(&str, &str); 3] = files!["": "Model.kt", "Availability.kt", "Prompt.kt"];
 
 pub(super) fn provider(plan: &exact_plan::Plan) -> Option<&str> {
@@ -68,12 +79,13 @@ pub(super) fn sources(schema: &ModuleSchema) -> Result<BTreeMap<&str, &'static s
 pub(super) fn record(
     plan: &exact_plan::Plan,
     id: &str,
+    project: &[(&str, &str)],
 ) -> Result<(ModuleSchema, BTreeMap<String, String>)> {
     let schema = language_model::linked(plan, id)?;
     let mut hash = Sha256::new();
-    for text in project(plan)
-        .map(|(_, text)| text)
-        .into_iter()
+    for text in project
+        .iter()
+        .map(|&(_, text)| text)
         .chain([MANIFEST])
         .chain(sources(&schema)?.into_values())
     {
@@ -100,6 +112,9 @@ pub(super) fn link(
     }
     if maps::used(plan) {
         packages.push((maps::REVIEWED[0].1, Some(maps::NATIVE)));
+    }
+    if let Some(credentials) = push::credential_manager(plan) {
+        packages.push((credentials.manifest(), None));
     }
     packages.push((MANIFEST, None));
     libraries
