@@ -742,6 +742,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // HTML's attribute is `inputmode`; the kernel's prop keeps the DOM
         // property's spelling, as the schema does for every prop.
         "inputmode" => Prop(InputMode),
+        "-exact-keyboard-context" => Prop(KeyboardContext),
         "-exact-keyboard-accessory" => Prop(KeyboardAccessory),
         "enterkeyhint" => Prop(EnterKeyHint),
         "autocomplete" => Prop(Autocomplete),

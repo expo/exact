@@ -729,6 +729,7 @@ impl Lowerer<'_> {
                 a.span,
             );
         }
+        self.list_actions.instance = *instance;
         let disabled = if tag == "button" && !self.list_actions.actions.is_empty() {
             self.list_disabled(expanded)
         } else {
@@ -771,6 +772,14 @@ impl Lowerer<'_> {
         let mut bindings: Vec<BindingsRow> =
             Vec::with_capacity(t.fixed_styles.len() + t.fixed_props.len() + expanded.len());
         let mut handlers: Vec<(EventKind, exact_plan::ActionsId, Vec<Code>)> = Vec::new();
+        if let Some(&action) = self.list_actions.captures.get(&(*span, *instance)) {
+            handlers.push((EventKind::Contextmenu, action, vec![]));
+            // A menu command is disabled while no row is selected.
+            let menu = expanded.iter().find(|a| a.name == "contextPopover");
+            if let Some(menu) = menu.filter(|_| !expanded.iter().any(|a| a.name == "delete")) {
+                bindings.push(self.selection_binding(menu, expanded, scope, locals)?);
+            }
+        }
         let mut surface: Option<exact_plan::SurfacesId> = None;
         for (style, value) in t.fixed_styles.iter().chain(accent) {
             bindings.push(style_row(*style, self.fixed(true, value), IMPLIED));

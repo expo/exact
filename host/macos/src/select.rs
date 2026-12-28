@@ -338,6 +338,7 @@ selection_flags! {
         localized: false from selection::reads_region(plan),
         wall_clock: true from plan.locale.is_some() || selection::reads_wall_clock(plan),
         bundle_version: true from exact_core_plan::host_facts::reads_bundle_version(plan),
+        motion_transaction: true [standard_library] from exact_core_plan::uses_motion_transaction(plan),
         reveal_results: true [input] from !plan.result_actions().is_empty(),
         text_ranges: true [input] from plan.uses_text_ranges(),
         share_results: true [input] from exact_core_plan::share_results_required(plan),
@@ -492,6 +493,7 @@ selection_flags! {
         status_items: true,
         search_menu: true,
         menu_submenus: true => "macMenuSubmenus" from menu_submenus(plan),
+        menu_palettes: true from role_inside(plan, "menuitemradio", "group"),
         menu_groups: true => "macMenuGroups" from menu_groups(plan),
         menu_alternates: true => "macMenuAlternates",
         menu_only: true => "macosHasMenuOnly",
@@ -647,6 +649,7 @@ selection_flags! {
         held_keys: true,
         key_capture: true from handles(plan, &[Keycapture]),
         list_delete: true from handles(plan, &[Delete]),
+        list_menus: false from exact_core_plan::lists::uses_menu(plan),
         focus_ring_override: true [hint] from config.store || exact_core_plan::uses_focus_ring_override(plan),
         audio: false [hint] from exact_core_plan::native_tables::uses_audio(plan),
         video: true [hint] from exact_core_link::plan_uses_video(plan),
@@ -842,21 +845,22 @@ fn can_have_role(plan: &Plan, node: &exact_plan::NodesRow, role: &str) -> bool {
 }
 
 fn menu_groups(plan: &Plan) -> bool {
-    if !selection::has_role(plan, &["group"])
-        || !selection::has_role(plan, &["menu"])
-        || !(selection::menu_commands(plan)
-            || selection::native_property(plan, &[PropId::ContextPopover]))
-    {
+    (selection::menu_commands(plan) || selection::native_property(plan, &[PropId::ContextPopover]))
+        && role_inside(plan, "group", "menu")
+}
+
+fn role_inside(plan: &Plan, child: &str, parent: &str) -> bool {
+    if !selection::has_role(plan, &[child]) || !selection::has_role(plan, &[parent]) {
         return false;
     }
     let mut index = exact_core_plan::ComponentCache::default();
     let mounts = exact_core_plan::Mounts::new(plan, &mut index);
     plan.nodes.iter().any(|node| {
-        can_have_role(plan, &node, "group")
+        can_have_role(plan, &node, child)
             && mounts
                 .ancestors(&node)
                 .into_iter()
-                .any(|id| can_have_role(plan, &plan.node(id), "menu"))
+                .any(|id| can_have_role(plan, &plan.node(id), parent))
     })
 }
 

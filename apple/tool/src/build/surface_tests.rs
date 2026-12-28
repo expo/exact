@@ -129,7 +129,11 @@ fn a_turn_passes_arguments_before_the_messages_that_it_posts() {
         out
     };
     let with = hooks(true);
-    assert!(with.contains("as? SurfaceView)?.attach(to: self, id)"));
+    let (_, surface) = with
+        .split_once("if let view = world as? SurfaceView {")
+        .unwrap();
+    let attach = surface.find("view.attach(to: self, id)").unwrap();
+    assert!(surface[..attach].contains("view.isOpaque = false"));
     let turned = with.find("as? SurfaceView)?.turned()").unwrap();
     assert!(turned < with.find("exact_session_take_surface_message").unwrap());
     assert!(!hooks(false).contains("SurfaceView"));

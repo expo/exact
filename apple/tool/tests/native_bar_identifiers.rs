@@ -711,6 +711,9 @@ fn page_menu_compiles_without_navigation() {
       row role="tablist" appearance="none":
         button "First" role="tab" aria-selected=true press=pick contextPopover="options"
         button "Second" role="tab" aria-selected=false press=pick
+      button "Filters" popovertarget="filters"
+      column id="filters" popover="auto" role="menu":
+        button "Unseen" role="menuitemcheckbox" aria-checked=picked press=pick
       column id="options" popover="auto" role="menu":
         button "Save" press=pick popovertarget="options" popovertargetaction="hide"
 "#,
