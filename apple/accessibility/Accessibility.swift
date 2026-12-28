@@ -313,7 +313,7 @@ import UIKit
             return children()
           }
           if !forAutomation, let port = scroller(id), role.access?.element != true,
-            !passiveGroup(id, in: snapshot)
+            !passiveGroup(id, in: snapshot, covered: covered)
           {
             listScroller(port, id)
             if port.accessibilityViewIsModal { modal = port }

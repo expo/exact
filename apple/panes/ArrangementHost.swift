@@ -1,6 +1,8 @@
 import ObjectiveC
 import UIKit
 
+@inline(__always) private func nativeViewsShown(_: some UIView) {}
+
 @MainActor
 func arrangementCapability(_ host: SessionView) -> UInt32 {
   if #available(iOS 27.1, *) { return 1 << 31 }
@@ -355,12 +357,14 @@ private final class Arrangements {
         settings.resolvedLayout.hasPrefix("overlay")
         && ((primary?.alpha ?? CGFloat(effect?.opacity ?? 1)) < 1
           || needsFullscreenBackdrop(host, children[0]))
-      if front.isOpaque == clear {
+      let opacityChanged = front.isOpaque == clear
+      if opacityChanged {
         (front.isOpaque, front.backgroundColor) = (!clear, clear ? .clear : .systemBackground)
       }
       (pair.panes[1].view as? SecondaryPaneView)?.contentHeight =
         fitted ? secondary?.contentSize.height : nil
-      if settings.resolvedLayout != pair.bar.settings?.resolvedLayout {
+      let layoutChanged = settings.resolvedLayout != pair.bar.settings?.resolvedLayout
+      if layoutChanged {
         let animated =
           !initial && controller.view.window != nil && !UIAccessibility.isReduceMotionEnabled
         let edges = settings.overlayEdges
@@ -396,6 +400,8 @@ private final class Arrangements {
         controller.didMove(toParent: owner)
         state.mount(host, pair.panes)
       }
+      // A pane can cover its sibling without either view leaving the window or changing size.
+      if opacityChanged || layoutChanged { nativeViewsShown(host) }
       pair.bar.apply(settings, to: owner, primary: primary as? UIScrollView, secondary: secondary)
       pair.ownerNode = ownerNode
       syncArrangementTitle(host, owner, ownerNode)
@@ -440,6 +446,7 @@ private final class Arrangements {
       roots[pane.root] = nil
     }
     mount(host, pair.panes)
+    nativeViewsShown(host)
     for pane in pair.panes { pane.releaseOwner() }
     pair.controller.view.removeFromSuperview()
     pair.controller.removeFromParent()

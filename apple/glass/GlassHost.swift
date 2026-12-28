@@ -64,18 +64,21 @@ private final class GlassPress: UIGestureRecognizer {
     guard room?.superlayer == nil, let view,
       let scroll = sequence(first: view, next: \.superview).dropFirst().first(where: {
         $0 is SceneScroll
-      }) as? SceneScroll, let host = scroll.host,
-      scroll.clipsToBounds || hasGlassRoom(scroll)
+      }) as? SceneScroll, let host = scroll.host
     else { return }
-    let rect = scroll.convert(view.bounds, from: view).offsetBy(
-      dx: -scroll.bounds.minX, dy: -scroll.bounds.minY)
-    let current = scroll.layer.mask as? CAShapeLayer
-    let port = current?.path?.boundingBoxOfPath ?? CGRect(origin: .zero, size: scroll.bounds.size)
+    let current = scroll.layer.mask
+    let shape = current as? CAShapeLayer
+    // The mask of `-exact-scroll-clip-margin` has no path. Its frame is the visible area.
+    let hasMargin = current != nil && shape == nil
+    guard hasMargin || scroll.clipsToBounds || hasGlassRoom(scroll) else { return }
+    let frame = hasMargin ? current!.frame : scroll.bounds
+    let rect = scroll.convert(view.bounds, from: view).offsetBy(dx: -frame.minX, dy: -frame.minY)
+    let port = shape?.path?.boundingBoxOfPath ?? CGRect(origin: .zero, size: frame.size)
     let expanded = rect.insetBy(dx: -8, dy: -8)
     guard port.contains(rect), !port.contains(expanded) else { return }
     let mask = current ?? CAShapeLayer()
     suppressLayerActions(mask)
-    mask.frame = scroll.bounds
+    mask.frame = frame
     let room = GlassRoom()
     suppressLayerActions(room)
     room.frame = expanded
