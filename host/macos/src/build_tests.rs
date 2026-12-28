@@ -1483,6 +1483,5 @@ fn an_app_that_chooses_the_canonical_renderer_links_it_and_every_row_it_reads() 
         }
         // Only an app that shows pictures has their rows, with either renderer.
         assert_eq!(args.contains("exact_canvas_images"), source == picture);
-        assert!(!(canonical && selected.worker_engine));
     }
 }

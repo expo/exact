@@ -980,7 +980,6 @@ pub(crate) fn select_with_modules(
     // Every selected entry must accept a WorkerSession. Companions with
     // direct engine access stay on the ordinary captured session.
     s.worker_engine = config.worker_engine
-        && !s.canonical
         && release
         && s.scroll
         && !s.no_std
