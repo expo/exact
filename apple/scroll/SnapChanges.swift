@@ -17,7 +17,7 @@ extension SnapAreas {
       let distance = abs(max(low, min(high, stop)) - at)
       guard port.mandatory != 0 || distance <= length / 3 else { continue }
       // At a clamped edge take the first area along the axis, independent of dictionary order.
-      let start = vertical ? area.y : rtl ? -area.x : area.x
+      let start = vertical ? area.y : rtl ? -(area.x + area.width) : area.x
       let entry = (distance, start, area.node)
       if best.map({ entry < $0 }) ?? true { best = entry }
     }
@@ -29,21 +29,23 @@ extension SnapAreas {
   static let key = unsafeBitCast(SnapSelection.self, to: UnsafeRawPointer.self)
   let owner: UInt32
   let generation: UInt32
-  var elements: String
+  // A shelf can mount empty. Only its first targets establish the initial selection.
+  static let empty = "0,0,0,0"
+  var elements: String?
 
   init(_ node: ExactSceneNode, _ elements: String) {
     owner = node.node
     generation = node.generation
-    self.elements = elements
+    self.elements = elements == Self.empty ? nil : elements
   }
 }
 
 @MainActor private func snapElements(
-  _ host: SessionView, _ scene: Snapshot, _ node: ExactSceneNode
+  _ host: SessionView, _ scene: Snapshot, _ node: ExactSceneNode, completed: Bool
 ) -> String? {
   let id = node.node
   guard let port: ExactSceneSnapPort = scene.row(id, .snapport),
-    let rest = snapRest(host, scene, id)
+    let rest = snapRest(host, scene, id, completed: completed)
   else { return nil }
   func axis(_ vertical: Bool) -> String {
     let rtl = node.flags & SceneFlag.layoutRtl != 0
@@ -56,17 +58,19 @@ extension SnapAreas {
 }
 
 @MainActor func noteSnapStarts(_ host: SessionView, _ scene: Snapshot, _ revision: Revision) {
-  for port in revision.snapports {
-    let id = port.node
+  var owners = Set(revision.snapports.lazy.map(\.node))
+  owners.formUnion(revision.snapareas.lazy.map(\.owner))
+  for id in owners {
     guard let view = host.views[id], let node = scene.node(id),
-      node.flags & SceneFlag.scrollCompletion != 0
+      let extent: ExactSceneScrollExtent = scene.row(id, .scrollextent),
+      extent.scroll_events & 2 != 0
     else { continue }
     if let last = objc_getAssociatedObject(view, SnapSelection.key) as? SnapSelection,
-      last.owner == id, last.generation == node.generation
+      last.owner == id, last.generation == node.generation, last.elements != nil
     {
       continue
     }
-    guard let value = snapElements(host, scene, node) else { continue }
+    guard let value = snapElements(host, scene, node, completed: false) else { continue }
     objc_setAssociatedObject(
       view, SnapSelection.key, SnapSelection(node, value), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   }
@@ -78,7 +82,8 @@ extension SnapAreas {
     let last = objc_getAssociatedObject(view, SnapSelection.key) as? SnapSelection,
     last.owner == target.node, last.generation == target.generation,
     let node = scene.node(target.node), node.generation == target.generation,
-    let now = snapElements(host, scene, node), now != last.elements
+    let now = snapElements(host, scene, node, completed: true),
+    now != (last.elements ?? SnapSelection.empty)
   else { return }
   if postSnapChange(host, scene, target, now) { last.elements = now }
 }

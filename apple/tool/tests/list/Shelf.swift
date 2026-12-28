@@ -18,6 +18,8 @@ final class Observe: XCTestCase {
         withVelocity: 220, thenHoldForDuration: 0.3)
     }
     expect("-")
+    app.buttons["Load"].tap()
+    XCTAssertTrue(app.staticTexts["Book A"].waitForExistence(timeout: 10))
     let first = app.staticTexts["Book A"].frame
     drag("Book A", 105)
     expect("-BB_!")

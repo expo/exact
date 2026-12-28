@@ -658,7 +658,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             _ => 0,
         };
         let mut listeners = 0;
-        let mut drags = false;
+        let mut scroll_events = 0;
         if SELECT & exact_core_plan::SCROLL_ACTIONS != 0
             && kind == Kind::Scroll
             && site.declaration != exact_core_plan::lists::VIEW
@@ -667,9 +667,13 @@ impl<const SELECT: u32> Sites<SELECT> {
             for id in declaration.handlers.iter() {
                 match self.plan.handler(id).event {
                     exact_plan::EventKind::Scrolldragstart
-                    | exact_plan::EventKind::Scrolldragend => drags = true,
+                    | exact_plan::EventKind::Scrolldragend => scroll_events |= 1,
                     exact_plan::EventKind::Scroll => listeners |= exact_scene::flag::SCROLLCHANGES,
-                    exact_plan::EventKind::Scrollend | exact_plan::EventKind::Scrollsnapchange => {
+                    exact_plan::EventKind::Scrollsnapchange => {
+                        scroll_events |= 2;
+                        listeners |= exact_scene::flag::SCROLLCOMPLETION
+                    }
+                    exact_plan::EventKind::Scrollend => {
                         listeners |= exact_scene::flag::SCROLLCOMPLETION
                     }
                     #[cfg(any(not(exact_core_product), exact_swipe_toggles))]
@@ -896,7 +900,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 sides,
                 &host,
                 clips,
-                drags,
+                scroll_events,
                 extended,
                 &item,
                 computed_style.as_deref(),

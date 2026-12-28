@@ -120,7 +120,7 @@ impl Session {
             && self
                 .snapshot
                 .row::<exact_scene::ScrollExtent>(id)
-                .is_some_and(|(extent, _)| extent.drag_start != 0)
+                .is_some_and(|(extent, _)| extent.scroll_events & 1 != 0)
         {
             wire_flags |= crate::FLAG_SCROLL_DRAGS;
         }

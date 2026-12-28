@@ -31,6 +31,8 @@ extension ExactMacAppDelegate {
       post(NSScrollView.didEndLiveScrollNotification)
     }
     expect("-")
+    precondition(host.performAccessiblePress(id("load")!))
+    expect("-") { port("books").mainAxis().maximum == 372 }
     swipe("books", [24, 0])
     expect("-!")
     swipe("books", [106])
@@ -42,9 +44,13 @@ extension ExactMacAppDelegate {
     expect("-!BB_!!") { port("books").mainAxis().offset == 264 }
     swipe("books", [310, 264])
     expect("-!BB_!!!")
-    swipe("pages", [240])
-    expect("-!BB_!!!1_")
-    swipe("edge", [120])
+    // Both handlers change the trace before this batch of completions is acknowledged.
+    for (name, x) in [("pages", 240), ("edge", 120)] {
+      let scroll = port(name)
+      scroll.contentView.scrollToPosition(CGPoint(x: CGFloat(x), y: 0))
+      host.enqueueMacScroll(scroll, allowQuiet: false, interactive: false)
+    }
+    host.flushMacScrollReports()
     expect("-!BB_!!!1_ee_")
     swipe("rows", [47])
     expect("-!BB_!!!1_ee___next")

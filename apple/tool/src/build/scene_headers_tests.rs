@@ -442,7 +442,7 @@ fn audio_changes_only_the_audio_bit_of_each_native_schema_version() {
             own.config.playback.audio = enabled;
             own.config.button_hints = true;
             let (header, swift) = own.scene_headers(admission, vectors, true, true, images);
-            assert!(header.contains("drag_start"), "{flags:?}");
+            assert!(header.contains("scroll_events"), "{flags:?}");
             assert!(header.contains("ExactSceneAdvisoryTitle"), "{flags:?}");
             assert_eq!(
                 header.contains("ExactSceneAudioPlayback"),
@@ -466,7 +466,7 @@ fn hatches_changes_only_the_hatches_bit_of_each_native_schema_version() {
         let [plain, hatches] = [false, true].map(|enabled| {
             own.config.uikit.hatches = enabled;
             let (header, swift) = own.scene_headers(admission, vectors, true, true, images);
-            assert!(header.contains("drag_start"), "{flags:?}");
+            assert!(header.contains("scroll_events"), "{flags:?}");
             assert_eq!(header.contains("ExactSceneHatch"), enabled, "{flags:?}");
             version(swift)
         });

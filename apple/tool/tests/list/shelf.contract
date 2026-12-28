@@ -1,6 +1,8 @@
 component App:
-  state books = ["A", "B", "C", "D"]
+  state books: string[5] = []
   state trace = "-"
+  action load:
+    books = ["A", "B", "C", "D"]
   action insert:
     books = ["Z", "A", "B", "C", "D"]
   action settled(e: SnapEvent):
@@ -11,7 +13,9 @@ component App:
   view:
     column width="100%" height="100%" padding-top=80 gap=10:
       text trace testId="trace"
-      button "Insert" press=insert testId="insert"
+      row:
+        button "Load" press=load testId="load"
+        button "Insert" press=insert testId="insert"
       scroll width=240 height=90 overflow-x="scroll" overflow-y="hidden" scroll-snap-type="x mandatory" scrollsnapchange=settled scrollend=ended testId="books":
         row gap=12:
           for name in books key=name:
