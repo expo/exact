@@ -203,6 +203,16 @@ fn a_macos_collection_app_binds_the_scroll_entries_of_its_own_view() {
 /// and so does a window's name.
 #[test]
 fn a_macos_account_app_is_refused_the_windows_that_it_cannot_have() {
+    for placement in [r#"window="tab""#, r#"window="separate""#] {
+        let app = tempfile::tempdir().unwrap();
+        let path = editor_with(app.path(), &format!(r#"link href="/notes/42" {placement}"#));
+        let compiled = contract::compile_path_collection_mapped(&path).unwrap();
+        let error = crate::admit::admit_collection(&compiled).unwrap_err();
+        assert!(
+            error.contains(placement) && error.contains(r#"target="_blank""#),
+            "{error}"
+        );
+    }
     for link in [
         r#"link href="https://example.org/" target="_blank""#,
         r#"link href="/notes/42""#,

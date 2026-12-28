@@ -38,13 +38,13 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         hosts: WEB_AND_LINUX,
         used: exact_core_plan::folder_input,
         site: |sites| sites.folder_input,
-        message: "cannot choose a folder in a file input. On iOS and macOS, replace `webkitdirectory` with `multiple` so that a person can choose the files",
+        message: "cannot choose a folder in a file input. On Android, iOS and macOS, replace `webkitdirectory` with `multiple` so that a person can choose the files",
     },
     AppleOnly {
         hosts: WEB_AND_LINUX,
         used: exact_core_plan::computed_accept,
         site: |sites| sites.computed_accept,
-        message: "cannot read a computed `accept` in a file input. On iOS and macOS, write one list, or put a file input with its own list in each branch of an `if`",
+        message: "cannot read a computed `accept` in a file input. On Android, iOS and macOS, write one list, or put a file input with its own list in each branch of an `if`",
     },
     AppleOnly {
         hosts: IOS,

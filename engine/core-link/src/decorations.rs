@@ -15,6 +15,10 @@ pub fn check_decorations(plan: &Plan, host: AdmissionHost) -> Result<(), String>
 
 const COLOUR_REPAIR: &str = "Use a literal colour or a `light-dark` pair.";
 
+fn follows_a_dial(token: &str, kind: &str) -> String {
+    format!("`{token}` follows a dial that changes while the app runs, and a native `{kind}` keeps one colour. Use a token that reads no such dial.")
+}
+
 /// The light and dark values of a colour that `owner` declares.
 pub(super) fn pair(plan: &Plan, owner: &str, colour: ColorValue) -> Result<[u32; 2], String> {
     match colour {
@@ -26,7 +30,15 @@ pub(super) fn pair(plan: &Plan, owner: &str, colour: ColorValue) -> Result<[u32;
                 profile.text
             ));
         }
-        ColorValue::Role(id) => style::resolve_role_pair(plan, id),
+        ColorValue::Role(id) => {
+            // A read of the accent is recorded only where it follows a dial.
+            #[cfg(exact_dials)]
+            if let [name, ..] = &*theme::recorded(|| style::resolve_role_pair(plan, id)).1 {
+                let kind = owner.split(' ').next().unwrap_or(owner);
+                return Err(follows_a_dial(name, kind));
+            }
+            style::resolve_role_pair(plan, id)
+        }
         ColorValue::Wide(_) | ColorValue::Platform(_) => style::literal_pair(colour.fallback()),
         other => style::literal_pair(other),
     }
@@ -94,9 +106,7 @@ pub(super) fn decode(plan: &Plan, kind: &str, table: &str) -> Result<StyleTable,
         let texts = slices.map(|at| plan.theme_slices[at].value);
         let mut texts = texts.chain([row.value]);
         if texts.any(|text| exact_color::dial::follows(plan.str(text))) {
-            return Err(format!(
-                "`{name}` follows a dial that changes while the app runs, and a native `{kind}` keeps one colour. Use a token that reads no such dial."
-            ));
+            return Err(follows_a_dial(&name, kind));
         }
         if row.slices.len != 0 {
             return Err(format!(

@@ -107,6 +107,37 @@ fn inherited_caret_colour_clears_and_follows_recycled_fields() {
     );
 }
 
+// LLP 1172.020 E3: an alert takes its tint from the window, which holds the built accent.
+#[test]
+#[ignore = "compiles the colour scopes and tints a window on an iOS Simulator"]
+fn the_window_takes_the_accent_of_the_root_only_where_it_follows_a_dial() {
+    let tmp = tempfile::tempdir().unwrap();
+    let harness = tmp.path().join("Harness.swift");
+    let bin = tmp.path().join("window");
+    let probe = include_str!("WindowAccentProbe.swift");
+    fs::write(&harness, [BOX_HOST, COLOUR_SCOPE_HOST, probe].concat()).unwrap();
+    compile_scene_with_defines(
+        &[
+            &root().join("apple/swift/Style.swift"),
+            &root().join("apple/swift/ColourScopes.swift"),
+            &root().join("apple/swift/RowRecycle.swift"),
+            &root().join("apple/accent/WindowAccent.swift"),
+            &harness,
+        ],
+        &bin,
+        false,
+        true,
+        &["COLOUR_SCOPES"],
+    );
+    let sim = Simulator::named("window-accent").unwrap();
+    let key = "<key>ExactAccentFollowsDial</key><true/>";
+    for (key, mode) in [("", "fixed"), (key, "follows")] {
+        let plist = format!("<plist version=\"1.0\"><dict>{key}</dict></plist>");
+        fs::write(tmp.path().join("Info.plist"), plist).unwrap();
+        simctl(&["spawn", &sim.id, bin.to_str().unwrap(), mode]).unwrap();
+    }
+}
+
 const DYNAMIC_DIRECT_HARNESS: &str = r#"
 @main
 @MainActor
