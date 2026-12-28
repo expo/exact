@@ -174,3 +174,38 @@ fn leaving_a_live_field_is_heard_after_an_earlier_press_disables_it() {
         }
     }
 }
+
+#[test]
+fn a_press_is_dropped_when_a_due_timer_covers_its_button() {
+    let source = r#"routes nav
+  home "/"
+    edit "/edit" modal detents="medium"
+component App
+  state trace = "!"
+  action mark(name: string)
+    trace = trace + name
+  action cover
+    trace = trace + "T"
+    nav = push(nav, "/edit")
+  task alarm mount
+    after(5, cover)
+  view
+    main width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        column navigationKey=`${e.id}`
+          image "symbol:star"
+          if e.name == "home"
+            button "A" press=mark("A") testId="a"
+"#;
+    for direct in [true, false] {
+        for (at, trace) in [(4., "!AT"), (6., "!T")] {
+            let mut host = Clocked::new(source, direct);
+            host.post(at, "a", press);
+            host.finish(10.);
+            if let Some(arm) = host.engine().armed_deadline() {
+                host.engine().post_deadline(arm, 10.);
+            }
+            assert_eq!(host.finish(10.), trace, "at={at} direct={direct}");
+        }
+    }
+}

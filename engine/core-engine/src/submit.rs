@@ -919,7 +919,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         identity: ShownIdentity,
         target: exact_scene::Target,
         event: Event,
-        accepts: impl FnOnce(&Self, exact_scene::Target) -> bool,
+        accepts: impl Fn(&Self, exact_scene::Target) -> bool,
     ) -> Verdict {
         if let Err(v) = self.check_shown(identity) {
             return v;
@@ -935,13 +935,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.run_published_shown(identity, target, input, accepts)
     }
 
-    /// As `dispatch_published_shown`, for an input that the companion parked.
+    /// As `dispatch_published_shown`, for an input that the companion parked. The due work before
+    /// the input can cover its target, so the target is judged after that work.
     pub fn run_published_shown(
         &mut self,
         identity: ShownIdentity,
         target: exact_scene::Target,
         mut input: ParkedInput,
-        accepts: impl FnOnce(&Self, exact_scene::Target) -> bool,
+        accepts: impl Fn(&Self, exact_scene::Target) -> bool,
     ) -> Verdict {
         if let Err(v) = self.check_shown(identity) {
             return v;
@@ -974,17 +975,20 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             _ => {}
         }
-        let eligible = match input.event() {
-            Event::Press { .. } | Event::Text { .. } => self
-                .displayed_by(target, accepts, exact_scene::Snapshot::accepts_target)
-                .is_some(),
-            _ => accepts(self, target),
-        };
-        if !eligible {
-            return Verdict::Dropped;
-        }
+        let mounted = matches!(input.event(), Event::Press { .. } | Event::Text { .. });
         input.item.captured = true;
-        self.run_parked(input)
+        self.run_parked_if(
+            input,
+            Some(&|engine| {
+                if !mounted {
+                    return accepts(engine, target);
+                }
+                let published = |engine: &Self, target| accepts(engine, target);
+                engine
+                    .displayed_by(target, published, exact_scene::Snapshot::accepts_target)
+                    .is_some()
+            }),
+        )
     }
 
     pub(super) fn queue_shown(

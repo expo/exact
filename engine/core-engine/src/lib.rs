@@ -466,11 +466,13 @@ impl CoreEngine {
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
-    /// Dispatch an input that has left the queue, after the work due before it.
+    /// Dispatch an input that has left the queue, after the work due before it. `accepts` then
+    /// says whether a companion's published target still takes it.
     fn run_input(
         &mut self,
         #[cfg_attr(exact_core_no_std, allow(unused_mut))] mut queued: QueuedInput,
         #[cfg(exact_back_fence_active)] back_fence: Option<Option<u64>>,
+        #[cfg(not(exact_core_no_std))] accepts: Option<&dyn Fn(&Self) -> bool>,
     ) -> Verdict {
         #[cfg(all(exact_native, exact_host_appkit))]
         if let Event::Native {
@@ -529,6 +531,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             Ok(event) => event,
             Err(verdict) => return self.refuse_input(verdict, due_verdict),
         };
+        #[cfg(not(exact_core_no_std))]
+        if accepts.is_some_and(|accepts| !accepts(self)) {
+            return self.refuse_input(Verdict::Dropped, due_verdict);
+        }
         #[cfg(exact_core_no_std)]
         let mut event = queued.event;
         let input = if let Event::Shown {
@@ -1243,6 +1249,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             queued,
             #[cfg(exact_back_fence_active)]
             back_fence,
+            #[cfg(not(exact_core_no_std))]
+            None,
         )
     }
 

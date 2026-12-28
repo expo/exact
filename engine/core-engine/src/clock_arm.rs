@@ -213,6 +213,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     /// Run an input as `run` does when it is the first in the queue.
     pub fn run_parked(&mut self, input: ParkedInput) -> Verdict {
+        self.run_parked_if(input, None)
+    }
+
+    pub(super) fn run_parked_if(
+        &mut self,
+        input: ParkedInput,
+        accepts: Option<&dyn Fn(&Self) -> bool>,
+    ) -> Verdict {
         self.sync_auth_fence();
         // As in the queue, a sign-in or sign-out retires the inputs before it.
         if input.auth_epoch != self.window.seen_auth_epoch {
@@ -222,6 +230,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             input.item,
             #[cfg(exact_back_fence_active)]
             input.fence,
+            accepts,
         )
     }
 
