@@ -165,6 +165,11 @@ extension SessionView {
   }
 }
 
+typealias GestureSessionHost = GestureInput
+@MainActor func exact_gesture_style_active(_ raw: GestureInput, _ id: UInt64, _: UInt32) -> Bool {
+  raw.bridges[id]?.active == true
+}
+
 extension SessionView {
   func checkMotionResult(_ done: @escaping () -> Void) {
     let id: UInt32 = 89
@@ -221,12 +226,12 @@ extension SessionView {
         precondition(finished)
         return record()
       }
-      // Discarding both tracks before display leaves the model at its destination.
+      // The engine runs the action for discarded tracks if no later update changed the card.
       place(0, 0.5)
       precondition(card.layer.animation(forKey: key) != nil)
       card.layer.removeAllAnimations()
       results.follow(id) { _, finished in
-        precondition(finished && card.layer.transform.m41 == 0)
+        precondition(!finished && card.layer.transform.m41 == 0)
         return record()
       }
       precondition(answers == 0)

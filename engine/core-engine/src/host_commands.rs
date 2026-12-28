@@ -1486,13 +1486,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     let node = match target(&id) {
                         Some(t) if t.unique => t.node,
                         Some(_) => 0,
-                        None => self
-                            .window
-                            .motion_exits
-                            .get(&id)
-                            .copied()
-                            .filter(|&n| self.view.scene.snapshot().item(n).is_none())
-                            .unwrap_or(0),
+                        None => self.departed(&id).unwrap_or(0),
                     };
                     motions.push((ticket, node, id));
                     Some(AwaitMotion(ticket, node))

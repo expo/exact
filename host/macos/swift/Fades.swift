@@ -205,7 +205,7 @@ private let scaleAxes: [String: CAValueFunctionName] = [
       if old?.enter != decoded.enter || previous != basis {
         old?.clear()
         play(decoded.enter, layer, basis, now, clocks: clocks, channels: channels) {
-          watchEntry(host, id, $0)
+          watchEntry(host, id, $0, $1, $2)
         }
       }
       states[id] = State(
@@ -216,7 +216,7 @@ private let scaleAxes: [String: CAValueFunctionName] = [
 
   func play(
     _ specs: [MotionAnimSpec], _ layer: CALayer, _ b: Basis, _ now: Double, clocks: [Clock]? = nil,
-    channels: Channels? = nil, observe: (CAAnimation) -> Void = { _ in }
+    channels: Channels? = nil, observe: (CAAnimation, String, Bool) -> Void = { _, _, _ in }
   ) {
     let writers = channels ?? Channels(specs)
     let prefix = clocks == nil ? "exact.exit" : "exact.keyframe"
@@ -225,7 +225,7 @@ private let scaleAxes: [String: CAValueFunctionName] = [
       let elapsed = clocks.map { now - $0[i].start } ?? 0
       let key = "\(prefix).\(i).\(track.path)"
       play(specs[i], layer, key, elapsed, b.reduced, clocks == nil, now, track) {
-        if elapsed == 0 && !specs[i].infinite { observe($0) }
+        if !specs[i].infinite { observe($0, key, elapsed > 0) }
       }
     }
     install(writers.opacity, ("opacity", { $0.opacity.map(Double.init) }))
@@ -427,4 +427,6 @@ private let scaleAxes: [String: CAValueFunctionName] = [
 }
 
 @inline(__always) private func exitMotionResult<T>(_: T, _: UInt32) -> () -> Void { {} }
-@inline(__always) private func watchEntry<T>(_: T, _: UInt32, _: CAAnimation) {}
+@inline(__always) private func watchEntry<T>(
+  _: T, _: UInt32, _: CAAnimation, _: String, _: Bool
+) {}

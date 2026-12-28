@@ -201,6 +201,11 @@ impl Host {
                 "command.showPicker requires the iOS product builder to link the native picker controls",
             ));
         }
+        if commands.motion_results {
+            return Err(Failure::check(
+                "command.motion.then requires the iOS product builder to link motion completion",
+            ));
+        }
         if exact_core_plan::any_command(plan, |name, _| name == "format") {
             return Err(Failure::check(
                 "command.format requires the product builder, which links the Markdown editor",
@@ -514,7 +519,6 @@ impl Host {
             ..commands
         };
         let answers = commands.reveal_results
-            || commands.motion_results
             || commands.selection_results
             || commands.text_ranges
             || commands.share_results

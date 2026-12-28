@@ -97,7 +97,8 @@ final class SessionView: UIView {
           DispatchQueue.main.async { next() }
         }
       }
-      if name == "baseline" { probe.checkMotionResult(run) } else { run() }
+      guard name == "baseline" else { return run() }
+      GestureInput().checkResults(in: probe) { probe.checkMotionResult(run) }
     }
     DispatchQueue.main.async { next() }
   }

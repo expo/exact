@@ -25,6 +25,8 @@
   }
 }
 
-@MainActor func watchEntry(_ host: SessionView, _ id: UInt32, _ animation: CAAnimation) {
-  watchMotion(host, id, animation)
+@MainActor func watchEntry(
+  _ host: SessionView, _ id: UInt32, _ animation: CAAnimation, _ track: String, _ resumes: Bool
+) {
+  watchMotion(host, id, animation, track, resumes)
 }

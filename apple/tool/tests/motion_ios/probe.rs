@@ -485,6 +485,8 @@ import UIKit
 {mock_scene}
 {gesture_input}
 typealias ExactGestureBridge = GestureProbe
+func gestureEnded(_: GestureInput, _: UInt64?) {{}}
+func gestureStarted(_: GestureInput, _: UInt64, _: UInt32, _: UInt32, _: Bool) {{}}
 enum GestureSessionHost {{
   @MainActor static func sample(in view: SessionView, for id: UInt32) -> GestureProbe.Sample? {{
     guard let gesture = view.gesture, gesture.nodeId == id else {{ return nil }}
@@ -1015,6 +1017,44 @@ func runProbe() {{
   imgView.removeFromSuperview()
   session.views.removeValue(forKey: imgId)
   host.resetRecycled(0, session, on: session)
+
+  // A new paint layer starts the running entry again. The first update keeps its answer.
+  let entryId: UInt32 = 97
+  let entry = UIView(frame: CGRect(x: 0, y: 0, width: 100, height: 40))
+  session.addSubview(entry)
+  session.views[entryId] = entry
+  snap.nodes[entryId] = ExactSceneNode(node: entryId, generation: 1, width: 100, height: 40)
+  snap.keyframeAnims[entryId] = ExactSceneKeyframeAnim(node: entryId, flags: 1)
+  snap.keyframeWires[entryId] = Array(enterWire.utf8)
+  beginMotionResults(session)
+  session.syncMotionApply([entryId])
+  var entries: [Bool] = []
+  results.follow(entryId) {{ _, finished in
+    entries.append(finished)
+    return true
+  }}
+  CATransaction.flush()
+  RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+  let entryPaint = CALayer()
+  entryPaint.frame = entry.frame
+  session.layer.addSublayer(entryPaint)
+  session.layers[entryId] = entryPaint
+  beginMotionResults(session)
+  session.syncMotionApply([entryId])
+  check(entryPaint.animationKeys()?.isEmpty == false, "the entry must run on its new paint layer")
+  check(results.groups[entryId] == nil, "a later update must not wait for the running entry")
+  RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+  check(entries.isEmpty, "the entry answered before its end: \(entries)")
+  let entryEnd = Date().addingTimeInterval(5)
+  while entries.isEmpty && Date() < entryEnd {{ RunLoop.main.run(mode: .default, before: entryEnd) }}
+  check(entries == [true], "the entry must finish once, got \(entries)")
+  session.layers.removeValue(forKey: entryId)
+  entryPaint.removeFromSuperlayer()
+  entry.removeFromSuperview()
+  session.views.removeValue(forKey: entryId)
+  snap.nodes.removeValue(forKey: entryId)
+  snap.keyframeAnims.removeValue(forKey: entryId)
+  snap.keyframeWires.removeValue(forKey: entryId)
 
   // Parent-removed, off-window, and 2048px giant ghost checks:
   let childId: UInt32 = 31

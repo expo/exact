@@ -55,7 +55,11 @@ struct Screen {
 
 impl Screen {
     fn open() -> Self {
-        let plan = contract::compile(DECK).unwrap();
+        Self::with(DECK)
+    }
+
+    fn with(source: &str) -> Self {
+        let plan = contract::compile(source).unwrap();
         let mut engine = grid_engine(&plan, 7, 400.);
         engine.open("/").unwrap();
         let mut screen = Self {
@@ -281,4 +285,61 @@ fn restoring_the_card_during_its_exit_retires_the_answer() {
     screen.show(&[]);
     assert_eq!(screen.end(ticket, "exit"), Some(Verdict::Dropped));
     assert_eq!(screen.log(), "");
+}
+
+#[test]
+fn an_exit_is_found_by_the_id_that_the_card_had_last() {
+    // Neither change writes the card's animation again.
+    for (id, twin, change) in [
+        (
+            r#""card""#,
+            r#"      if !changed
+        box id="card" height=10
+"#,
+            "a duplicate leaves",
+        ),
+        (r#"(changed ? "card" : "old")"#, "", "the id changes"),
+    ] {
+        let source = DECK
+            .replace(r#"id="card" testId"#, &format!("id={id} testId"))
+            .replace(
+                "  state count = 0",
+                "  state changed = false\n  state count = 0",
+            )
+            .replace("    log = `${log}tick, `", "    changed = true")
+            + twin;
+        let mut screen = Screen::with(&source);
+        let card = screen.node("card");
+        screen.press("tick");
+        screen.show(&[]);
+        screen.press("dismiss");
+        assert_eq!(screen.show(&["exit"])[0].1, card, "{change}");
+    }
+}
+
+#[test]
+fn an_exit_that_leaves_with_its_parent_never_runs_its_action() {
+    let source = DECK.replace(
+        "      if !away\n        box",
+        "      if !graded\n        column\n          if !away\n            box",
+    );
+    let mut screen = Screen::with(&source);
+    screen.press("dismiss");
+    let (ticket, node) = screen.show(&["exit"])[0];
+    assert_ne!(node, 0);
+    screen.press("grade");
+    screen.show(&[]);
+    assert_eq!(screen.end(ticket, "exit"), Some(Verdict::Dropped));
+    assert_eq!(screen.log(), "");
+}
+
+#[test]
+fn playback_that_the_system_discards_still_runs_the_action() {
+    let mut screen = Screen::open();
+    screen.press("grade");
+    let ticket = screen.show(&["opacity"])[0].0;
+    screen.press("tick");
+    screen.show(&[]);
+    assert_eq!(screen.answer(ticket, "cancelled"), Verdict::Accepted);
+    assert_eq!(screen.log(), "tick, 1, ");
 }

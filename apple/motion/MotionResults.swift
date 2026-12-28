@@ -8,6 +8,7 @@ import QuartzCore
   private static let key = unsafeBitCast(MotionResults.self, to: UnsafeRawPointer.self)
   var ticket: UInt32 = 0
   var groups: [UInt32: MotionGroup] = [:]
+  private var keyframes: [String: MotionStop] = [:]
 
   static func of(_ host: SessionView) -> MotionResults {
     if let current = objc_getAssociatedObject(host, key) as? MotionResults { return current }
@@ -27,6 +28,21 @@ import QuartzCore
     let group = groups[id] ?? MotionGroup()
     group.follow { post(ticket, $0) }
   }
+
+  func begin() {
+    groups.removeAll(keepingCapacity: true)
+    keyframes = keyframes.filter { $0.value.end != nil }
+  }
+
+  /// A host plays the rest of a keyframe track again when its element takes a new size. The
+  /// answer stays with the update that started the track.
+  func watch(_ id: UInt32, _ animation: CAAnimation, _ track: String, resumes: Bool) {
+    let key = "\(id).\(track)"
+    let held = resumes ? keyframes[key]?.release() : nil
+    let stop = MotionStop(animation, held ?? group(id).start())
+    animation.delegate = stop
+    keyframes[key] = stop
+  }
 }
 
 @MainActor final class MotionGroup {
@@ -34,15 +50,8 @@ import QuartzCore
   private var cancelled = false
   private var answers: [(Bool) -> Bool] = []
 
-  var current = true
-
   func watch(_ animation: CAAnimation) {
-    let end = start()
-    animation.delegate = MotionStop(animation) { finished in
-      // AppKit can discard a track as it attaches the layer to a window.
-      // With no later update to take it over, that is skipped playback.
-      end(finished || self.current)
-    }
+    animation.delegate = MotionStop(animation, start())
   }
 
   func start() -> (Bool) -> Void {
@@ -63,7 +72,7 @@ import QuartzCore
   }
 
   private func flush() {
-    guard pending == 0 || cancelled, !answers.isEmpty else { return }
+    guard pending == 0, !answers.isEmpty else { return }
     let ready = answers
     answers.removeAll()
     // Never reenter the runner during paint or while it drains commands.
@@ -82,16 +91,21 @@ import QuartzCore
 
 private final class MotionStop: NSObject, CAAnimationDelegate {
   let previous: CAAnimationDelegate?
-  let end: @MainActor (Bool) -> Void
+  private(set) var end: ((Bool) -> Void)?
 
-  init(_ animation: CAAnimation, _ end: @escaping @MainActor (Bool) -> Void) {
+  init(_ animation: CAAnimation, _ end: @escaping (Bool) -> Void) {
     previous = animation.delegate
     self.end = end
   }
 
+  func release() -> ((Bool) -> Void)? {
+    defer { end = nil }
+    return end
+  }
+
   func animationDidStop(_ anim: CAAnimation, finished flag: Bool) {
     previous?.animationDidStop?(anim, finished: flag)
-    DispatchQueue.main.async { self.end(flag) }
+    DispatchQueue.main.async { self.release()?(flag) }
   }
 }
 
@@ -99,10 +113,14 @@ private final class MotionStop: NSObject, CAAnimationDelegate {
   MotionResults.of(host).group(id).watch(animation)
 }
 
+@MainActor func watchMotion(
+  _ host: SessionView, _ id: UInt32, _ animation: CAAnimation, _ track: String, _ resumes: Bool
+) {
+  MotionResults.of(host).watch(id, animation, track, resumes: resumes)
+}
+
 @MainActor func beginMotionResults(_ host: SessionView) {
-  let results = MotionResults.of(host)
-  for group in results.groups.values { group.current = false }
-  results.groups.removeAll(keepingCapacity: true)
+  MotionResults.of(host).begin()
 }
 
 @MainActor func exitMotionResult(_ host: SessionView, _ id: UInt32) -> () -> Void {

@@ -1,0 +1,45 @@
+keyframes grow:
+  from scale=0.5
+keyframes turn:
+  from rotate="-90deg"
+keyframes swing:
+  from scale="0.5 0.25" rotate="-90deg" translate="50% 0"
+
+component App:
+  state log = ""
+  state count = 0
+  state moved = ""
+  state wide = false
+  action done(name: string):
+    log = log + name
+  action start(name: string):
+    moved = moved + name
+    motion(name, then=done(name))
+  action tick:
+    count = count + 1
+  action widen:
+    wide = true
+  view:
+    column:
+      for name in ["scale", "turn", "steps", "swing", "fill", "round", "edge", "fade"] key=name:
+        button name testId=`go-${name}` press=start(name)
+      button "Tick" testId="tick" press=tick
+      button "Widen" testId="widen" press=widen
+      text count testId="count"
+      text log testId="log"
+      box id="scale" testId="scale" width=40 height=10 background-color="red":
+        animation=(moved.includes("scale") ? "grow 300ms linear" : "none")
+      box id="turn" testId="turn" width=40 height=10 background-color="red":
+        animation=(moved.includes("turn") ? "turn 300ms linear" : "none")
+      box id="steps" testId="steps" width=40 height=10 background-color="red":
+        animation=(moved.includes("steps") ? "grow 300ms steps(3, end) both" : "none")
+      box id="swing" testId="swing" width=(wide ? 80 : 40) height=10 background-color="red":
+        animation=(moved.includes("swing") ? "swing 600ms linear" : "none")
+      box id="fill" testId="fill" width=40 height=10 transition="background-color 300ms linear"
+        background-color=(moved.includes("fill") ? "red" : "blue")
+      box id="round" testId="round" width=40 height=10 transition="background-color 300ms linear"
+        background-color=(moved.includes("round") ? "red" : "blue") border-radius=4 border="1px solid black"
+      box id="edge" testId="edge" width=40 height=10 transition="background-color 300ms linear"
+        background-color=(moved.includes("edge") ? "red" : "blue") border-radius=4 border-left="3px solid black"
+      box id="fade" testId="fade" width=40 height=10 background-color="red":
+        opacity=(moved.includes("fade") ? 0.2 : 1) transition="opacity 600ms linear"

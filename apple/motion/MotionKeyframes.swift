@@ -560,7 +560,9 @@ extension MotionHost: AppleKeyframeTracks {
         anim.delegate = exitDelayDelegate
       }
       let key = "exact.keyframe.\(idx).delay"
-      if !isExit, let session { watchMotion(session, nodeId, anim) }
+      if !isExit, let session {
+        watchMotion(session, nodeId, anim, String(idx), initialLocalTime > 0)
+      }
       target.add(anim, forKey: key)
       delayedKeys.append(key)
       return .delayedZeroActive(delayedKeys)
@@ -593,7 +595,7 @@ extension MotionHost: AppleKeyframeTracks {
             host: self, nodeId: nodeId, specIndex: idx, runToken: runToken)
         }
         if !isExit && !spec.infinite && addedKeys.isEmpty && li == 0, let session {
-          watchMotion(session, nodeId, anim)
+          watchMotion(session, nodeId, anim, String(idx), initialLocalTime > 0)
         }
         target.add(anim, forKey: key)
       }
@@ -785,4 +787,6 @@ extension MotionHost: AppleKeyframeTracks {
 
 private func resolveSystemBackground(_: some UIView, _: inout ExactScenePaint) {}
 
-@inline(__always) private func watchMotion(_: some UIView, _: UInt32, _: CAAnimation) {}
+@inline(__always) private func watchMotion(
+  _: some UIView, _: UInt32, _: CAAnimation, _: String, _: Bool
+) {}
