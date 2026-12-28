@@ -34,6 +34,18 @@ impl Parser<'_> {
         )
     }
 
+    pub(super) fn state_name(&mut self) -> R<(String, Span)> {
+        let (name, mut span) = self.ident()?;
+        if name != "has" {
+            return Ok((name, span));
+        }
+        self.expect_punct("(")?;
+        self.expect_punct(":")?;
+        self.expect_word("active")?;
+        span.end_col = self.expect_punct(")")?.end_col;
+        Ok(("has(:active)".into(), span))
+    }
+
     /// `:state`, through its block, its rows added to `attrs`; `literal` in
     /// a `style`. `owner` names the style or element.
     pub(super) fn state_part(
@@ -44,12 +56,9 @@ impl Parser<'_> {
     ) -> R<()> {
         let sm = self.mark();
         let colon = self.next().span;
-        let at = self.next();
-        let TokenKind::Ident(name) = at.kind.clone() else {
-            unreachable!("at_state saw a name");
-        };
+        let (name, at) = self.state_name()?;
         let span = Span {
-            end_col: at.span.end_col,
+            end_col: at.end_col,
             ..colon
         };
         let state = format!(":{name}");
@@ -163,6 +172,9 @@ impl Parser<'_> {
         // An element's owner is its tag. A declaration (`style Row`) and a media block have two words.
         if owner.contains(' ') {
             return refuse(format!("`{child}` in {owner}: a child is named only in an element's own `{state}` block, outside `@media`"));
+        }
+        if state == ":has(:active)" {
+            return refuse(format!("`{state}` paints the container. Put `background-color` directly in its block, or give `{child}` its own `:active` block."));
         }
         if crate::state::folded(state.trim_start_matches(':')) {
             return refuse(format!("`{child}` in `{state}`: the app knows this state, so choose the value on the child, as `opacity=(on ? 1 : 0.5)`. A name goes in `:active`, `:hover` or `:focus-visible`"));
