@@ -481,3 +481,44 @@ fn tab_menu_readers_follow_the_presentation_and_action() {
 
 #[path = "../../tests/appearance/hit.rs"]
 mod hit;
+
+#[test]
+fn only_a_restore_with_transitions_links_the_motion_transaction() {
+    let app = tempfile::tempdir().unwrap();
+    let source = app.path().join("app.contract");
+    for (command, timing) in [(true, true), (true, false), (false, true)] {
+        let policy = if command {
+            "motion(transition=\"none\")\n    "
+        } else {
+            ""
+        };
+        let style = if timing {
+            "scale=(picked ? 1.2 : 1) transition=\"scale 200ms ease\""
+        } else {
+            ""
+        };
+        fs::write(
+            &source,
+            format!(
+                r#"component App:
+  state picked = false
+  action restore:
+    {policy}picked = true
+  view:
+    column:
+      button "Restore" press=restore
+      box width=48 height=48 {style}
+"#
+            ),
+        )
+        .unwrap();
+        let build = BuildAction::LinkOwn(Own::Core);
+        let linked = Linked::of(build, Options::release(false), &source, &Included::new()).unwrap();
+        assert_eq!(
+            linked
+                .names
+                .contains("apple/transform/MotionTransaction.swift"),
+            command && timing,
+        );
+    }
+}

@@ -1329,7 +1329,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 SetWindowOpacity(bits) => Some(SetWindowOpacity(bits)),
                 Fullscreen(on) => Some(Fullscreen(on)),
                 #[cfg(exact_motion_transaction)]
-                StillTransitions => Some(StillTransitions),
+                StillTransitions => (!cfg!(exact_apple_motion)).then_some(StillTransitions),
                 #[cfg(exact_motion_results)]
                 AwaitMotion(ticket, id) => {
                     let node = target(&id).filter(|t| t.unique).map_or(0, |t| t.node);

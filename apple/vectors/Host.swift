@@ -175,13 +175,13 @@ extension SessionView {
       let vector = VectorView(record: record)
       (vector.isUserInteractionEnabled, vector.isAccessibilityElement) = (false, false)
       vector.accessibilityElementsHidden = true
-      #if VECTOR_MOTION
-        vector.animation = ExactSceneTransitionTiming.animation
-      #endif
       view.addSubview(vector)
       (view.vector, view.site, vector.frame) = (vector, row.site, view.bounds)
     }
     guard let vector = view.vector else { return }
+    #if VECTOR_MOTION
+      vector.animation = skipsTransitions(self) ? nil : ExactSceneTransitionTiming.animation
+    #endif
     #if VECTOR_ACCEPTANCE
       if seeded("vector-extra-work") {
         vector.textColor = .magenta
@@ -321,3 +321,5 @@ extension SessionView {
     }
   }
 #endif
+
+@inline(__always) private func skipsTransitions(_: some UIView) -> Bool { false }
