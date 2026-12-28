@@ -78,7 +78,10 @@ impl Context {
             pages: Some(Box::new(SparseDepth {
                 pages: RefCell::new(pages),
                 unmapped: self.binary()?,
-                bound: self.fence()?,
+                bound: self.binary()?,
+                prior: (self.semaphore == vk::Semaphore::null())
+                    .then(|| self.binary())
+                    .transpose()?,
             })),
         }))
     }
@@ -88,8 +91,8 @@ impl Context {
         image: &Image,
         old: &Pages,
         next: &Pages,
-        prior: Option<u64>,
-    ) -> Result<()> {
+        prior: u64,
+    ) -> Result<Option<vk::Semaphore>> {
         let sync = image.pages.as_ref().unwrap();
         let allocation = image.owned_memory().allocation.as_ref().unwrap();
         let mut remove = old.binds_except(next);
@@ -97,13 +100,8 @@ impl Context {
         for bind in &mut remove {
             bind.memory_offset = 0;
         }
-        // Sparse binds have no implicit ordering against draws or one another.
-        // Wait for the last submission and order slot reuse on the GPU.
-        if let Some(serial) = prior {
-            self.wait(serial)?;
-        }
-        // SAFETY: Slots belong to this image. The fence retires both batches.
-        // On timeout closure must drain the queue before releasing the backing.
+        // SAFETY: Slots belong to this image. Both paths order the previous
+        // upload's wait on bound before reusing any slot or binary semaphore.
         unsafe {
             for bind in &mut add {
                 bind.memory = allocation.memory();
@@ -123,16 +121,28 @@ impl Context {
                 unmap = unmap.signal_semaphores(&semaphore);
                 map = map.wait_semaphores(&semaphore);
             }
-            let batches = [unmap, map];
-            let active = &batches[usize::from(remove.is_empty())..2 - usize::from(add.is_empty())];
-            let fence = sync.bound.raw;
-            self.raw.reset_fences(&[fence])?;
-            self.raw.queue_bind_sparse(self.queue, active, fence)?;
-            self.sparse_bind_pending.set(true);
+            let timeline = [self.semaphore];
+            let prior_value = [prior];
+            // A binary signal still needs an entry in the timeline value array.
+            let mut values = vk::TimelineSemaphoreSubmitInfo::default()
+                .wait_semaphore_values(&prior_value)
+                .signal_semaphore_values(&[0]);
+            let ready = [sync.bound.raw];
+            let mut batches = [unmap, map];
+            let active =
+                &mut batches[usize::from(remove.is_empty())..2 - usize::from(add.is_empty())];
+            if let Some(signal) = &sync.prior {
+                self.signal_sparse_prior(signal)?;
+                active[0] = active[0].wait_semaphores(std::slice::from_ref(&signal.raw));
+            } else {
+                active[0] = active[0].wait_semaphores(&timeline).push_next(&mut values);
+            }
+            let last = active.last_mut().unwrap();
+            *last = last.signal_semaphores(&ready);
             self.raw
-                .wait_for_fences(&[fence], true, crate::present::BOUND.as_nanos() as u64)?;
-            self.sparse_bind_pending.set(false);
-            Ok(())
+                .queue_bind_sparse(self.queue, active, vk::Fence::null())?;
+            self.sparse_bind_pending.set(true);
+            Ok(Some(sync.bound.raw))
         }
     }
 }

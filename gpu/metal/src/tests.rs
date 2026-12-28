@@ -782,12 +782,30 @@ fn prepared_upload_replays_with_distinct_submissions() {
         assert_eq!(replies[0].body, ReplyBody::Committed);
     }
     let work = template.into_frame();
+    {
+        let mut rebound = d.prepare(&work).unwrap();
+        rebound.replay(SubmissionId(4));
+        assert_eq!(rebound.poll()[0].body, ReplyBody::Committed);
+    }
     commit(
         &mut d,
-        4,
+        5,
         &frame(vec![Command::Destroy(Kind::Buffer, Handle::new(1, 1))]),
     );
-    assert!(d.prepare(work).is_err());
+    let missing = d.prepare(&work).err().unwrap();
+    assert!(missing.reason.contains("unknown Buffer handle"));
+    d.lose_device();
+    let _ = d.poll();
+    d.recover_device().unwrap();
+    let mut replacement = create(1);
+    let Command::CreateBuffer(handle, _) = &mut replacement else {
+        unreachable!()
+    };
+    handle.generation = d.generation();
+    d.submit(SubmissionId(6), &frame(vec![replacement]));
+    assert_eq!(d.poll()[0].body, ReplyBody::Committed);
+    let stale = d.prepare(&work).err().unwrap();
+    assert!(stale.reason.contains("stale generation"));
 }
 
 #[test]
@@ -861,6 +879,53 @@ fn placed_texture_clears_between_logical_owners() {
     }
 }
 
+#[cfg(debug_assertions)]
+#[test]
+fn atlas_stream_is_bounded_and_loses_partial_mappings_on_failure() {
+    let mut d = device();
+    let h = Handle::new(7, 1);
+    let size = Size {
+        width: 512,
+        height: 512,
+    };
+    if d.create_atlas(h, size, 1).unwrap().is_none() {
+        return;
+    }
+    let a = [AtlasTile { x: 0, y: 0 }];
+    d.reset_counters();
+    d.hold_completion_at(Some(0));
+    for tiles in [&a[..], &[], &a] {
+        assert_eq!(
+            d.enqueue_atlas_tiles(h, AtlasUpdate::Replace(tiles))
+                .unwrap(),
+            AtlasEnqueue::Queued
+        );
+    }
+    assert_eq!(
+        d.enqueue_atlas_tiles(h, AtlasUpdate::Replace(&[])).unwrap(),
+        AtlasEnqueue::Busy
+    );
+    assert_eq!(
+        d.enqueue_atlas_tiles(h, AtlasUpdate::Replace(&a)).unwrap(),
+        AtlasEnqueue::Unchanged
+    );
+    assert_eq!(d.commands_in_flight(), 3);
+    let calls = d.counters();
+    assert_eq!(
+        (
+            calls.command_buffers_created,
+            calls.command_buffers_committed
+        ),
+        (3, 3)
+    );
+    d.fail_next_command_buffer();
+    d.hold_completion_at(None);
+    assert!(d.set_atlas_tiles(h, &a).is_err());
+    assert!(d.lost);
+    d.recover_device().unwrap();
+    assert!(d.enqueue_atlas_tiles(h, AtlasUpdate::Replace(&a)).is_err());
+}
+
 #[test]
 fn atlas_evicts_and_zeroes_remapped_tiles() {
     let mut d = device();
@@ -918,7 +983,7 @@ fn atlas_evicts_and_zeroes_remapped_tiles() {
         )
         .is_err()
     );
-    d.update_atlas_tiles(
+    d.enqueue_atlas_tiles(
         h,
         AtlasUpdate::Delta {
             remove: &[a],
@@ -927,7 +992,9 @@ fn atlas_evicts_and_zeroes_remapped_tiles() {
     )
     .unwrap();
     assert!(d.prepare(write).is_err());
-    d.set_atlas_tiles(h, &[a]).unwrap();
+    assert!(d.has_pending_work());
+    d.enqueue_atlas_tiles(h, AtlasUpdate::Replace(&[a]))
+        .unwrap();
     assert_eq!(atlas_pixel(&mut d, h, 3), [0; 4]);
 }
 
@@ -955,6 +1022,82 @@ fn atlas_bytes(d: &mut MetalDevice, h: Handle<Texture>, id: u64) -> Vec<u8> {
             }
         }
         assert!(std::time::Instant::now() < deadline);
+    }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn failed_dense_atlas_clear_loses_the_generation() {
+    let mut d = device();
+    d.fail_next_command_buffer();
+    assert!(
+        d.create_atlas(
+            Handle::new(1, 1),
+            Size {
+                width: 64,
+                height: 64
+            },
+            0
+        )
+        .is_err()
+    );
+    assert!(d.lost);
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn atlas_waits_only_for_a_valid_call_and_faults_the_failed_submission() {
+    let mut d = device();
+    commit(&mut d, 1, &frame(vec![create(0)]));
+    d.hold_completion_at(Some(0));
+    for id in 2..=4 {
+        commit(&mut d, id, &upload(0));
+    }
+    assert_eq!(d.commands_in_flight(), 3);
+    // A command buffer that fails never signals its serial.
+    d.flight[0].serial = u64::MAX;
+    assert!(d.set_atlas_tiles(Handle::new(9, 1), &[]).is_err());
+    assert!(!d.lost, "an unknown atlas must be refused without a wait");
+
+    let size = Size {
+        width: 64,
+        height: 64,
+    };
+    d.fail_next_command_buffer();
+    assert!(d.create_atlas(Handle::new(1, 1), size, 0).is_err());
+    let replies = d.poll();
+    let fault = replies
+        .iter()
+        .find(|r| matches!(r.body, ReplyBody::Fault { .. }));
+    assert_eq!(fault.map(|r| r.submission), Some(SubmissionId(2)));
+    assert!(d.lost);
+}
+
+/// A signaled buffer without its timestamps still holds a slot. The window is
+/// short, so the queue is filled many times to meet it.
+#[cfg(debug_assertions)]
+#[test]
+fn measured_atlas_updates_wait_for_a_slot() {
+    let mut d = device();
+    let h = Handle::new(7, 1);
+    let size = Size {
+        width: 512,
+        height: 512,
+    };
+    if d.create_atlas(h, size, 1).unwrap().is_none() {
+        return;
+    }
+    d.measure_gpu_elapsed(true);
+    let a = [AtlasTile { x: 0, y: 0 }];
+    for _ in 0..200 {
+        d.hold_completion_at(Some(0));
+        for tiles in [&a[..], &[], &a] {
+            d.enqueue_atlas_tiles(h, AtlasUpdate::Replace(tiles))
+                .unwrap();
+        }
+        d.hold_completion_at(None);
+        d.set_atlas_tiles(h, &[]).unwrap();
+        assert_eq!(d.commands_in_flight(), 0);
     }
 }
 

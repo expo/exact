@@ -102,3 +102,28 @@ fn one_batch_records_on_the_caller() {
         assert_eq!(frame.commands.len(), 2 * passes.len());
     }
 }
+
+#[test]
+fn binding_borrows_recorded_commands_and_owned_templates_return_their_storage() {
+    let mut device = Recorder::new(1, Capabilities::default());
+    let frame = record_passes(&[1], 1.try_into().unwrap(), compute).unwrap();
+    let commands = frame.commands.as_ptr();
+    for id in [1, 2] {
+        let mut bound = CommandTemplate::checked(&mut device, &frame, move |device, id, work| {
+            assert_eq!(work.commands.as_ptr(), commands);
+            device.submit(id, work);
+        })
+        .unwrap();
+        bound.replay(SubmissionId(id));
+        assert_eq!(bound.poll()[0].body, ReplyBody::Committed);
+    }
+    let owned = CommandTemplate::checked(&mut device, frame, Recorder::submit).unwrap();
+    let mut work = owned.into_frame();
+    assert_eq!(work.commands.as_ptr(), commands);
+    work.commands
+        .push(Command::Destroy(Kind::Buffer, Handle::new(1, 1)));
+    let refusal = CommandTemplate::checked(&mut device, &work, Recorder::submit)
+        .err()
+        .unwrap();
+    assert_eq!(refusal.command_index, 2);
+}

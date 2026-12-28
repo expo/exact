@@ -1,5 +1,18 @@
 //! Record pass bodies on CPU workers. Only the ordered result reaches the executor.
 use crate::*;
+use std::borrow::Cow;
+
+impl From<Frame> for Cow<'_, Frame> {
+    fn from(frame: Frame) -> Self {
+        Self::Owned(frame)
+    }
+}
+
+impl<'a> From<&'a Frame> for Cow<'a, Frame> {
+    fn from(frame: &'a Frame) -> Self {
+        Self::Borrowed(frame)
+    }
+}
 
 /// Each callback owns one complete render or compute pass. Workers can borrow
 /// scene data. Command indices and validation order follow the input order.
@@ -62,7 +75,7 @@ pub fn record_passes<T: Sync>(
 /// replacement of any validated binding or device generation between replays.
 pub struct CommandTemplate<'a, D> {
     device: &'a mut D,
-    frame: Frame,
+    frame: Cow<'a, Frame>,
     submit: Box<ReplayFn<D>>,
 }
 type ReplayFn<D> = dyn Fn(&mut D, SubmissionId, &Frame);
@@ -72,9 +85,10 @@ impl<'a, D: Device> CommandTemplate<'a, D> {
     /// check device loss and use the normal submission and retirement paths.
     pub fn checked(
         device: &'a mut D,
-        frame: Frame,
+        frame: impl Into<Cow<'a, Frame>>,
         submit: impl Fn(&mut D, SubmissionId, &Frame) + 'static,
     ) -> Result<Self, Refusal> {
+        let frame = frame.into();
         for (i, c) in frame.commands.iter().enumerate() {
             if create_key(c).is_some()
                 || matches!(c, Command::Destroy(..) | Command::Present { .. })
@@ -97,7 +111,9 @@ impl<'a, D: Device> CommandTemplate<'a, D> {
     pub fn poll(&mut self) -> Vec<Reply> {
         self.device.poll()
     }
+    /// Returns the original owned frame or clones a borrowed one. To reuse a
+    /// borrowed recording without copying, drop the template and bind it again.
     pub fn into_frame(self) -> Frame {
-        self.frame
+        self.frame.into_owned()
     }
 }
