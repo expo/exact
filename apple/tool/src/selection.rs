@@ -364,7 +364,7 @@ pub(crate) fn uikit_native_hints(plan: &Plan, list_placement: bool) -> bool {
         || exact_core_link::plan_uses_alpha_shadow(plan)
         || control_label(plan)
         || menu_commands(plan)
-        || list_placement && icon_rows(plan)
+        || icon_rows(plan)
         || selection_actions(plan)
         || marked_input(plan)
         || composition(plan)
@@ -549,9 +549,15 @@ fn paint_style(style: StyleId) -> bool {
 
 pub(crate) use exact_core_link::plan_uses_background_layers as background_layers;
 pub use exact_core_plan::native_tables::popover_anchor as mac_popover_anchor;
-pub(crate) use exact_core_plan::native_tables::{
-    uikit_popover_anchor as popover_anchor, uikit_popover_side as popover_side,
-};
+pub(crate) fn popover_anchor(plan: &Plan) -> bool {
+    exact_core_plan::native_tables::uikit_popover_anchor(plan)
+        || exact_apple_stamp::popovers::page_menu_anchor(plan, crate::admit::inactive_site)
+}
+
+pub(crate) fn popover_side(plan: &Plan) -> bool {
+    exact_core_plan::native_tables::uikit_popover_side(plan)
+        || exact_apple_stamp::popovers::page_menu_anchor(plan, crate::admit::inactive_site)
+}
 
 pub fn mac_popover_side(plan: &Plan) -> bool {
     mac_popover_anchor(plan) || selects_style(plan, |style| style == StyleId::PositionArea)
@@ -1285,8 +1291,8 @@ pub(crate) fn may_return_word(plan: &Plan, binding: &exact_plan::BindingsRow, wo
 
 mod bars;
 pub(crate) use bars::{
-    back_title, clear_bars, large_titles, late_bar, leading_titles, prominent_header_button,
-    tab_menu_actions, tab_targets, uikit_navigation_chrome,
+    back_title, clear_bars, context_menu_actions, large_titles, late_bar, leading_titles,
+    prominent_header_button, tab_targets, uikit_navigation_chrome,
 };
 pub use bars::{
     header_search, header_shortcuts, header_subtitle, hidden_bars, navigation_chrome,
@@ -1385,3 +1391,8 @@ pub(crate) fn sdui(plan: &Plan) -> bool {
 #[cfg(test)]
 #[path = "selection_border_tests.rs"]
 mod border_tests;
+
+pub fn shared_labels(plan: &Plan) -> bool {
+    exact_core_plan::shared_elements(plan)
+        && exact_core_plan::presentation::uses_layout_motion(plan)
+}

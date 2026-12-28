@@ -382,10 +382,24 @@ fn a_check_says_where_a_shared_element_does_not_move() {
         };
         assert_eq!(found, expected, "{host}: {:?}", out.findings);
         if host != "android" {
+            let label = source.replace(
+                "box shared",
+                r#"text "Find" -exact-layout-transition="300ms ease" shared"#,
+            );
+            let checked = run_app(&format!("exact check {host}"), &label);
+            assert_eq!(checked.exit_code, 0);
+            assert!(checked.findings.is_empty(), "{:?}", checked.findings);
+            for timing in ["none", "0s"] {
+                let still = label.replace("300ms ease", timing);
+                let out = run_app(&format!("exact check {host}"), &still);
+                assert_eq!(out.exit_code, 0);
+                assert_eq!(out.findings.len(), 1, "{host} {timing}: {:?}", out.findings);
+                assert_eq!(out.findings[0].id, "check.warning");
+            }
             for (element, instead) in [
                 (
                     "text \"Find\"",
-                    "keep it mounted in one row with `-exact-layout-transition`",
+                    "give both texts the same name and an `-exact-layout-transition`",
                 ),
                 (
                     "image \"https://example.com/p.png\" aria-label=\"Photo\" width=100",

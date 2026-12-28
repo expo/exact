@@ -68,6 +68,7 @@ final class Snapshot {
   var symbol = "star"
   /// The row that opens the submenu has a symbol and `detail` too.
   var decorated = false
+  var named = false
   var title: String?
   var order: UInt32 = 0
   var horizontal = true
@@ -90,7 +91,7 @@ final class Snapshot {
   func node(_ id: UInt32) -> ExactSceneNode? {
     if id == 40 || id == 41 { return nil }
     let inert = id == 9 && previewInert || id == 2 && menuInert || id == 20 && sectionInert
-    let flags: UInt32 = inert ? SceneFlag.authoredInert : 0
+    let flags: UInt32 = id == 18 ? SceneFlag.nativeContextMenu : inert ? SceneFlag.authoredInert : 0
     return ExactSceneNode(node: id, generation: id == 3 ? generation : id >= 30 ? dialogGeneration : 1,
       flags: id == 3 && !enabled ? SceneFlag.disabled : flags, kind: id == 14 ? 2 : id >= 12 && id != 16 ? 1 : 0)
   }
@@ -135,7 +136,7 @@ final class Snapshot {
   }
   func inert(_ id: UInt32) -> Bool { covered || grouped && id == 5 && sectionInert }
   func acceptsTarget(_ id: UInt32, generation: UInt32) -> Bool {
-    !inert(id) && node(id)?.generation == generation
+    id != 18 && !inert(id) && node(id)?.generation == generation
   }
   func nativeTarget(_ id: UInt32) -> UInt32? { id }
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
@@ -150,9 +151,9 @@ final class Snapshot {
       guard parents[id] == 12 else { return nil }
       return ExactSceneSite(grouped_edges: 3) as? T
     case .contextmenu: return ExactSceneContextMenu(target: 2, menu_order: order) as? T
-    // Each context menu here belongs to a link.
-    case .href: return ExactSceneHref() as? T
+    case .href: return id == 18 ? nil : ExactSceneHref() as? T
     case .dialogpart:
+      if id == 4 && named { return ExactSceneDialogPart(owner: 29, part: 5) as? T }
       return id == 4 ? nil : ExactSceneDialogPart(
         owner: id == 3 || (preview && id == 9) ? 2 : 4,
         part: preview && id == 9 ? previewPart : (persistent && id == 5 ? 6 : 4),
@@ -220,4 +221,20 @@ extension SessionView {
   func styledButtonSymbol(_ source: String, _ style: ExactSceneImageStyle?) -> UIImage? {
     UIImage(systemName: source)
   }
+}
+
+struct ExactSceneDialog {}
+class AnchoredPanel: UIViewController {
+  func follow(_: UIPopoverPresentationController, _: UIView, _: UIView) {}
+}
+class SceneContent: UIView { weak var host: SessionView? }
+@MainActor class SheetOpener { func view(in _: SessionView) -> UIView? { nil } }
+extension SessionView {
+  func placement(_: UInt32) -> (UIView, CGRect)? { nil }
+}
+@MainActor final class DialogHost {
+  static func visibleRect(_ frame: CGRect, of view: UIView, in container: UIView) -> (CGRect, Bool)? {
+    (view.convert(frame, to: container), true)
+  }
+  static func centerPopover(_: UIPopoverPresentationController, in _: UIView) {}
 }

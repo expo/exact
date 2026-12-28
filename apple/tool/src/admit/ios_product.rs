@@ -275,7 +275,7 @@ pub fn check_ios_product(
         Ok(_) => None,
     }
     .filter(is_new);
-    let info_keys = modules::info_keys(&manifest.json, exact_module_schema::Target::Ios);
+    let info_keys = exact_apple_stamp::plist::ios_info_keys(&manifest.json);
     let invalid = [
         ("host.ios.backgroundModes", mode_error),
         ("host.ios.infoPlist", info_keys.err()),

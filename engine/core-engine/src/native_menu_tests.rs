@@ -1211,8 +1211,13 @@ component App:
 fn rows_and_a_button_share_one_menu_that_waits_for_them() {
     use crate::failure_tests::{Host, Op};
     use exact_scene::{ContextMenu, DialogPart, Invocation};
-    for place in ["inside", "around"] {
-        let source = shared_menu_app(place);
+    for (place, opener) in [
+        ("inside", r#"link href="/detail""#),
+        ("around", r#"link href="/detail""#),
+        ("inside", "row"),
+        ("around", "column"),
+    ] {
+        let source = shared_menu_app(place).replace(r#"link href="/detail""#, opener);
         let plan = contract::compile(&source).unwrap();
         let mut h = Host::new(&plan);
         h.apply(&Op::Open("/"));
