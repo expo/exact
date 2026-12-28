@@ -1003,6 +1003,22 @@ component App:
         r#"navigationBack="back" navigationBackDisplay="text""#,
     );
     contract::compile(&root).unwrap();
+    let (prefix, _) = view.split_once("        column").unwrap();
+    let arms = format!(
+        r#"{prefix}        if page.platform == "ios":
+          column navigationKey=`${{e.id}}` navigationBackDisplay="text":
+            text "Editor"
+        else:
+          column navigationKey=`${{e.id}}`:
+            text "Editor"
+"#
+    );
+    let mut session = contract::CompileSession::new();
+    session.set_contract_overlay(path, arms);
+    for host in ["ios", "android", "macos"] {
+        let admitted = session.check_target(path, Some(host), &mut Default::default());
+        assert!(admitted.is_ok(), "{host}: {:?}", admitted.err());
+    }
     let chosen = r#" navigationBackDisplay=(draft ? "text" : "automatic")"#;
     contract::compile(&view.replace(display, chosen)).unwrap();
     for (bad, reason) in [

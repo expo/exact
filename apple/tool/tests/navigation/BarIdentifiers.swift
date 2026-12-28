@@ -902,6 +902,9 @@ enum Main {
         && detailVC.navigationItem.leftBarButtonItem?.accessibilityLabel == "Discard draft",
       "a label must name a titled Back and leave its title")
     snap.labels[30] = nil
+    snap.store.texts[(UInt64(SceneTable.chromeitem.rawValue) << 32) | 30] = "0:0:0:"
+    session.applyNavigationChrome(changed: false, coverage: [], itemRoutes: [20])
+    check(detailVC.navigationItem.leftBarButtonItem == nil, "an empty title must keep UIKit Back")
     snap.chromeItems[30] = nil
     session.applyNavigationChrome(changed: false, coverage: [], itemRoutes: [20])
     check(

@@ -557,7 +557,7 @@ component App:
   action leave:
     nav = back(nav)
   action rename:
-    word = word == "Cancel" ? "Discard" : ""
+    word = word == "Cancel" ? "Discard" : (word == "Discard" ? " " : "Cancel")
   action hide:
     shown = !shown
   view:
@@ -590,7 +590,7 @@ component App:
                 spec.clone()
             })
     };
-    let open = |root: &str, route: &str| {
+    let open = |source: &str, root: &str, route: &str| {
         let mut host = presented(&source.replace("ROOT", root).replace("ROUTE", route));
         let close = host.node("close");
         let close = host.scene.row::<ChromeItem>(close).unwrap().0;
@@ -611,15 +611,31 @@ component App:
             None,
         ),
     ] {
-        assert_eq!(title(&mut open(root, route)), expected, "{root} / {route}");
+        assert_eq!(
+            title(&mut open(source, root, route)),
+            expected,
+            "{root} / {route}"
+        );
     }
-    for (root, route) in [("", chosen), (chosen, "")] {
-        let mut host = open(root, route);
+    // An image makes a change to the title refresh the whole button.
+    let inline = source
+        .replace(
+            "header:\n              button id",
+            "row:\n              button id",
+        )
+        .replace(r#"image "symbol:close""#, "");
+    for (view, root, route) in [
+        (source, "", chosen),
+        (source, chosen, ""),
+        (inline.as_str(), "", chosen),
+    ] {
+        let mut host = open(view, root, route);
         for (press, expected) in [
             ("hide", None),
             ("hide", cancel.clone()),
             ("rename", Some("7:Discard0:0:".to_owned())),
-            ("rename", None),
+            ("rename", Some("0:0:0:".to_owned())),
+            ("rename", cancel.clone()),
         ] {
             assert!(host.apply(&Op::Press(press)).contains("Accepted"));
             host.apply(&Op::Present);

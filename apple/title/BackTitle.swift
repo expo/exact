@@ -5,5 +5,6 @@ import UIKit
   guard let row: ExactSceneChromeItem = host.snapshot?.row(id, .chromeitem),
     row.flags & 1 << 20 != 0
   else { return nil }
-  return decodeChromeItemSpec(host.chromeSideText(.chromeitem, id)).0
+  let title = decodeChromeItemSpec(host.chromeSideText(.chromeitem, id)).0
+  return title.isEmpty ? nil : title
 }

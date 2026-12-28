@@ -69,10 +69,8 @@ impl Navigation {
                 continue;
             }
             let (title, ..) = self.chrome_item_spec(back, sides);
-            if title.is_empty() {
-                continue;
-            }
-            // An item without a header has no place of its own in the bar.
+            // Keep the row even for an empty title so BarReads tracks edits to text
+            // inside a Back control outside the header.
             let item = ChromeItem::new(back, route.node, 0, 0, 0, 0);
             let row = (sides.chrome_items.entry(u64::from(back)))
                 .or_insert_with(|| (item, encode_chrome_spec(&title, "", "")));
