@@ -392,7 +392,14 @@ component App:
         assert!(hint.contains("app.json") && hint.contains(&field), "{hint}");
         manifest["apple"]["permissions"][key] = "Find an item.".into();
         fs::write(root.join("app.json"), manifest.to_string()).unwrap();
-        let package = ios(&plan, root).unwrap();
+        let mut warnings = Vec::new();
+        let package = ios_with_warnings(&plan, root, |w| warnings.push(w)).unwrap();
+        if grant.starts_with("device.health-") {
+            assert_eq!(warnings.len(), 1);
+            assert!(warnings[0].contains(&field));
+        } else {
+            assert!(warnings.is_empty());
+        }
         assert_eq!(package.purposes.len(), 1);
         assert_eq!(package.purposes[key], "Find an item.");
         assert_eq!(package.needs_capture_permission(), capture);
@@ -647,4 +654,26 @@ fn two_providers_cannot_both_receive_a_spotlight_selection() {
         error.contains("Only one module can require app.spotlight"),
         "{error}"
     );
+}
+
+#[test]
+fn short_health_purposes_warn_before_launch() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sleep-probe");
+    let plan = contract::compile_path(&fixture.join("app.contract")).unwrap();
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(fixture.join("app.json")).unwrap()).unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    crate::build::resident::copy_dir(&fixture, root, true).unwrap();
+    let key = "NSHealthShareUsageDescription";
+    for (reason, risky) in [("Shows sleep.", true), ("Shows how long you slept.", false)] {
+        manifest["apple"]["permissions"][key] = reason.into();
+        fs::write(root.join("app.json"), manifest.to_string()).unwrap();
+        let mut warnings = Vec::new();
+        ios_with_warnings(&plan, root, |w| warnings.push(w)).unwrap();
+        assert_eq!(warnings.len(), usize::from(risky));
+        if risky {
+            assert!(warnings[0].contains(key) && warnings[0].contains("full sentence"));
+        }
+    }
 }

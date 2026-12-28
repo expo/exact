@@ -206,7 +206,29 @@ pub(crate) fn reachable_ios_app_hatches(plan: &Plan) -> Vec<String> {
 }
 
 pub fn ios(plan: &Plan, app: &Path) -> Result<Packages, String> {
-    resolve(plan, app, Target::Ios)
+    ios_with_warnings(plan, app, |warning| eprintln!("warning: {warning}"))
+}
+
+fn ios_with_warnings(
+    plan: &Plan,
+    app: &Path,
+    mut warn: impl FnMut(String),
+) -> Result<Packages, String> {
+    let packages = resolve(plan, app, Target::Ios)?;
+    for key in [
+        "NSHealthShareUsageDescription",
+        "NSHealthUpdateUsageDescription",
+    ] {
+        // A short purpose has ended an app during authorization. This is a heuristic.
+        if packages
+            .purposes
+            .get(key)
+            .is_some_and(|reason| reason.trim().chars().count() < 20)
+        {
+            warn(format!("app.json apple.permissions.{key} is very short. HealthKit may end the app when it asks for access. Write a full sentence explaining how the app uses the data."));
+        }
+    }
+    Ok(packages)
 }
 
 pub fn macos(plan: &Plan, app: &Path) -> Result<Packages, String> {
