@@ -164,6 +164,9 @@ test("pause follows the current voice callback and replacement clears it", async
   const engine = {
     speak(u) { spoken.push(u); },
     cancel() {},
+    speaking: true,
+    paused: false,
+    getVoices() { return []; },
     pause() { this.paused = true; },
     resume() { this.paused = false; },
   };
@@ -181,9 +184,18 @@ test("pause follows the current voice callback and replacement clears it", async
   first.onstart();
   first.onboundary({charIndex: 4, charLength: 4});
   const mark = {utterance: a.id, charIndex: 4, charLength: 4, paused: false};
+  assert.throws(() => reader.speak({...args, voice: "missing"}), {code: "invalidArgument"});
+  assert.throws(() => reader.speak({...args, lang: ""}));
+  assert.throws(() => reader.speak({...args, lang: "bad tag"}));
+  assert.deepEqual(await sample(), mark);
   assert.equal(reader.pauseSpeech(b), false);
+  assert.equal(reader.resumeSpeech(a), false);
+  engine.speaking = false;
+  assert.equal(reader.pauseSpeech(a), false);
+  engine.speaking = true;
   assert.equal(reader.pauseSpeech(a), true);
   assert.deepEqual(await sample(), mark);
+  assert.equal(reader.pauseSpeech(a), false);
   first.onpause();
   first.onboundary({charIndex: 0, charLength: 3});
   assert.equal(reader.resumeSpeech(a), true);
@@ -195,6 +207,10 @@ test("pause follows the current voice callback and replacement clears it", async
   second.onstart();
   assert.equal((await sample()).utterance, b.id);
   assert.equal(spoken.length, 2);
+  const pause = engine.pause;
+  engine.pause = () => {};
+  assert.equal(reader.pauseSpeech(b), false);
+  engine.pause = pause;
   reader.pauseSpeech(b);
   second.onpause();
   const c = reader.speak(args);
@@ -225,9 +241,20 @@ test("an absent saved voice is refused until it returns", async () => {
     if (list.length) reader.enqueueSpeech(args);
     else assert.throws(() => reader.speak(args), {code: "invalidArgument"});
   }
+  const warm = reader.speechSynthesisVoices();
+  assert.equal((await warm.next()).value[0].voiceURI, "tea");
+  warm.return();
   assert.deepEqual(spoken.map(u => u.voice), [chosen, chosen]);
   reader.destroy();
   assert.equal((await voices.next()).done, true);
   engine.getVoices = () => assert.fail("still observing");
   engine.dispatchEvent(new Event("voiceschanged"));
+});
+
+test("voice discovery and speech give the same refusal without a synthesizer", () => {
+  const reader = implementation({}, {});
+  const reason = /Speech requires a voice, text and language/;
+  assert.throws(() => reader.speak({text: "Tea", lang: "en"}), reason);
+  assert.throws(() => reader.speechSynthesisVoices(), reason);
+  reader.destroy();
 });

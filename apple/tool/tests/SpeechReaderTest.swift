@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import os
 
@@ -92,6 +93,7 @@ struct ReadAlong {
       print("Speech request did not retire")
       exit(1)
     }
+    precondition(SpeechReader.activation == NSApplication.didBecomeActiveNotification)
     let reader = SpeechReader()
     var states = reader.states().makeAsyncIterator()
     let idle = await states.next()!
@@ -130,6 +132,13 @@ struct ReadAlong {
     precondition(reader.control(first.id, pause: true))
     reader.speechSynthesizer(voice, didPause: old)
     await check(first.id, 2, 1, paused: true)
+    for uri in ["missing", ""] {
+      do {
+        _ = try await reader.speak("B", lang: "missing", uri: uri)
+        fatalError("Accepted an unavailable replacement")
+      } catch is ModuleCallError {}
+      await check(first.id, 2, 1, paused: true)
+    }
     let next = try await reader.speak("本を読む", lang: "ja-JP")
     precondition(next.id != first.id)
     precondition(!voice.isPaused && !reader.control(first.id, pause: false))

@@ -1,5 +1,6 @@
 export function implementation(context, host = globalThis) {
   const voice = host.speechSynthesis;
+  const unavailable = "Speech requires a voice, text and language";
   const readers = new Set();
   const listeners = new Set();
   let voices;
@@ -44,15 +45,17 @@ export function implementation(context, host = globalThis) {
 
   function control(id, action) {
     if (!pending.has(id) || state.utterance !== id) return false;
+    const pause = action === "pause";
+    if (!voice.speaking || voice.paused === pause) return false;
     voice[action]();
-    return true;
+    return voice.paused === pause;
   }
 
   function speak({text, lang, rate, queue, voice: uri}) {
-    if (!voice || !text || !lang) throw Error("Speech requires a voice, text and language");
+    if (!voice || !text || !lang) throw Error(unavailable);
     if (rate != null && !(rate >= 0.1 && rate <= 10)) throw Error("Choose a rate from 0.1 to 10");
     const u = new host.SpeechSynthesisUtterance(text);
-    u.lang = lang;
+    u.lang = Intl.getCanonicalLocales(lang)[0];
     if (uri) {
       const selected = voice.getVoices().find(v => v.voiceURI === uri);
       if (!selected) throw Object.assign(Error("Choose an installed voice"), {code: "invalidArgument"});
@@ -131,6 +134,7 @@ export function implementation(context, host = globalThis) {
       return subscribe(readers, () => state);
     },
     speechSynthesisVoices() {
+      if (!voice) throw Error(unavailable);
       if (!listeners.size) {
         refresh();
         voice.addEventListener("voiceschanged", refresh);

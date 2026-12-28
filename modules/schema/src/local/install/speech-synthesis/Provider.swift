@@ -3,6 +3,10 @@ import ExactAppModules
 import ExactModules
 import Foundation
 
+#if os(macOS)
+  import AppKit
+#endif
+
 final class SpeechSynthesisModule: ExactModule {
   private let reader = SpeechReader()
 
@@ -73,7 +77,7 @@ final class SpeechReader: NSObject, AVSpeechSynthesizerDelegate {
   }
 
   private typealias Reply = CheckedContinuation<SpeechUtteranceInfo, Error>
-  private var loading: [(request: Request, reply: Reply)] = []
+  private var loading: [(request: Request, reply: Reply, replace: Bool)] = []
   private var submitted = [Request]()
   /// How the last utterances ended, for a caller that asks later.
   private var ends = [SpeechSynthesisEnd]()
@@ -91,6 +95,14 @@ final class SpeechReader: NSObject, AVSpeechSynthesizerDelegate {
   private var observer: NSObjectProtocol?
   private var lookup: Task<Void, Never>?
 
+  static var activation: Notification.Name {
+    #if os(macOS)
+      NSApplication.didBecomeActiveNotification
+    #else
+      Notification.Name("UIApplicationDidBecomeActiveNotification")
+    #endif
+  }
+
   func voices() -> AsyncStream<[SpeechSynthesisVoice]> {
     let key = UUID()
     return AsyncStream(bufferingPolicy: .bufferingNewest(1)) { listener in
@@ -107,7 +119,7 @@ final class SpeechReader: NSObject, AVSpeechSynthesizerDelegate {
         if #available(iOS 17, macOS 14, *) {
           change = AVSpeechSynthesizer.availableVoicesDidChangeNotification
         } else {
-          change = Notification.Name("UIApplicationDidBecomeActiveNotification")
+          change = Self.activation
         }
         observer = NotificationCenter.default.addObserver(
           forName: change, object: nil, queue: nil
@@ -168,13 +180,13 @@ final class SpeechReader: NSObject, AVSpeechSynthesizerDelegate {
       throw ModuleCallError.declaredRefusal(reason: "Choose a rate from 0.1 to 10.")
     }
     try Task.checkCancellation()
-    if !queue { stop() }
+    if !queue { cancelLookups() }
     let request = Request(text, rate: rate)
     let id = request.id
     // A stalled voice lookup must leave Stop and the next lookup free to run.
     return try await withTaskCancellationHandler {
       try await withCheckedThrowingContinuation { reply in
-        loading.append((request, reply))
+        loading.append((request, reply, !queue))
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
           let selected =
             uri.isEmpty
@@ -217,9 +229,10 @@ final class SpeechReader: NSObject, AVSpeechSynthesizerDelegate {
 
   // Voice lookups may finish out of order. Give the synthesizer the original order.
   private func submitReady() {
-    while let (request, reply) = loading.first, let selected = request.selected {
+    while let (request, reply, replace) = loading.first, let selected = request.selected {
       request.words.voice = selected
       loading.removeFirst()
+      if replace { stopSubmitted() }
       submitted.append(request)
       voice.delegate = self
       voice.speak(request.words)
@@ -242,15 +255,24 @@ final class SpeechReader: NSObject, AVSpeechSynthesizerDelegate {
   }
 
   func stop() {
+    cancelLookups()
+    stopSubmitted()
+    clearIfIdle()
+  }
+
+  private func cancelLookups() {
     for item in loading { item.reply.resume(throwing: CancellationError()) }
     loading.removeAll()
+  }
+
+  private func stopSubmitted() {
     if !submitted.isEmpty {
       for request in submitted { settle(request, request.cancellation) }
       submitted.removeAll()
       voice.stopSpeaking(at: .immediate)
       if voice.isPaused { _ = voice.continueSpeaking() }
+      state = SpeechSynthesisState(utterance: "", charIndex: 0, charLength: 0, paused: false)
     }
-    clearIfIdle()
   }
 
   func close() {

@@ -870,8 +870,10 @@ previous mark stays until the next sentence starts or the queue empties.
 replace it by omitting `queue`.
 
 On iOS, macOS and the web, call `pauseSpeech(id=word.utterance)` and
-`resumeSpeech(id=word.utterance)`. A true result means the host accepted
-the request. Switch the button when `word.paused` changes. The highlight
+`resumeSpeech(id=word.utterance)`. On Apple, true means the host accepted
+the request. On the web, true means the browser reported an immediate
+change in pause state. A browser may report the change later.
+Switch the button when `word.paused` changes. The highlight
 stays in place and queued sentences wait. Use `speak` to skip ahead.
 Both calls return false for an old ID and on Android, where the engine
 cannot resume at the playback position.
@@ -888,9 +890,10 @@ queue. Calling `cancelSpeech()` while the module is idle leaves the
 queue alone.
 
 Save the `voiceURI` and check it against `speechSynthesisVoices()` before
-each sentence. The list starts empty. Apple and the web refresh it when
-voices change. On Android and iOS 16 it refreshes when the app returns
-to the foreground. Each entry includes the voice name, language, quality
+each sentence. The list may be empty while voices load. On iOS 17 and
+macOS 14 or later and on the web, it refreshes when voices change. On
+Android, iOS 16 and macOS 13 it refreshes on return to the app.
+Each entry includes the voice name, language, quality
 (`default`, `enhanced` or `premium`), whether it runs locally
 (`localService`) and whether it is the system default (`default`).
 A host without a quality tier reports `default`.

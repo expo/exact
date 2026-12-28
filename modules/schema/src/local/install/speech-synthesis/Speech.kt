@@ -73,20 +73,23 @@ suspend fun speechSynthesisVoices(
     emit(last)
     val changes = VoiceChanges()
     main.post { activity.registerActivityLifecycleCallbacks(changes) }
-    context.onStop {
+    try {
+        context.onStop { main.post { changes.stop() } }
+        while (suspendCoroutine { next -> main.post { changes.waitForResume(next) } }) {
+            val list = suspendCoroutine<List<SpeechSynthesisVoice>?> { reply ->
+                main.post { changes.load(activity, main, reply) }
+            } ?: break
+            if (context.androidContext == null) break
+            if (list != last) emit(list)
+            last = list
+        }
+        return last
+    } finally {
         main.post {
-            activity.unregisterActivityLifecycleCallbacks(changes)
             changes.stop()
+            activity.unregisterActivityLifecycleCallbacks(changes)
         }
     }
-    while (suspendCoroutine { next -> main.post { changes.waitForResume(next) } }) {
-        val list = suspendCoroutine<List<SpeechSynthesisVoice>> { reply ->
-            main.post { changes.load(activity, main, reply) }
-        }
-        if (list != last) emit(list)
-        last = list
-    }
-    return last
 }
 
 // Use a fresh connection on return from Settings. Stopping narration must not cancel this lookup.
@@ -94,7 +97,7 @@ private class VoiceChanges : Application.ActivityLifecycleCallbacks {
     private var stopped = false
     private var dirty = true
     private var waiting: Continuation<Boolean>? = null
-    private var loading: Continuation<List<SpeechSynthesisVoice>>? = null
+    private var loading: Continuation<List<SpeechSynthesisVoice>?>? = null
     private var engine: TextToSpeech? = null
 
     fun waitForResume(next: Continuation<Boolean>) {
@@ -104,11 +107,12 @@ private class VoiceChanges : Application.ActivityLifecycleCallbacks {
         } else waiting = next
     }
 
-    fun load(activity: Activity, main: Handler, reply: Continuation<List<SpeechSynthesisVoice>>) {
-        if (stopped) return reply.resume(emptyList())
+    fun load(activity: Activity, main: Handler, reply: Continuation<List<SpeechSynthesisVoice>?>) {
+        if (stopped) return reply.resume(null)
         loading = reply
         engine = TextToSpeech(activity.applicationContext) { status ->
             main.post {
+                if (loading !== reply) return@post
                 val tts = engine ?: return@post
                 val list = runCatching {
                     check(status == TextToSpeech.SUCCESS) { "Speech engine unavailable" }
@@ -130,11 +134,16 @@ private class VoiceChanges : Application.ActivityLifecycleCallbacks {
         stopped = true
         engine?.shutdown()
         engine = null
-        loading?.resume(emptyList())
-        waiting?.resume(false)
+        val load = loading
+        val next = waiting
+        loading = null
+        waiting = null
+        load?.resume(null)
+        next?.resume(false)
     }
 
     override fun onActivityResumed(activity: Activity) {
+        if (stopped) return
         val next = waiting
         waiting = null
         dirty = next == null
@@ -213,7 +222,7 @@ private class Reader : UtteranceProgressListener(), AutoCloseable {
         val app = checkNotNull(context.androidContext).applicationContext
         require(input.isNotEmpty() && lang.isNotEmpty())
         require((rate ?: 1.0) in 0.1..10.0) { "Choose a rate from 0.1 to 10" }
-        if (!queue) stop()
+        if (!queue && initializing.isNotEmpty()) ready(TextToSpeech.ERROR)
         if (engine == null || initializing.isNotEmpty()) {
             val status = suspendCoroutine<Int> { reply ->
                 if (engine == null) {
@@ -251,6 +260,7 @@ private class Reader : UtteranceProgressListener(), AutoCloseable {
         check(voice.setSpeechRate(pace.toFloat()) == TextToSpeech.SUCCESS)
         val id = UUID.randomUUID().toString()
         checkNotNull(context.androidContext) { "Speech request retired" }
+        if (!queue) stop()
         val mode = if (queue) TextToSpeech.QUEUE_ADD else TextToSpeech.QUEUE_FLUSH
         check(voice.speak(input, mode, null, id) == TextToSpeech.SUCCESS)
         pending[id] = Request(input)

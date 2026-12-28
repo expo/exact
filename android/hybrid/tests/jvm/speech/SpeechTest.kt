@@ -171,12 +171,18 @@ fun main() {
     val spoken = voice.id
     for (rate in listOf(0.0, 0.09, 10.1, Double.NaN)) readTea(rate = rate).also { check(replies.last().isFailure) }
     check(voice.id == spoken) { "spoke at a refused rate" }
-    val selected = suspend { enqueueSpeech(call(), "茶", "ja-JP", "tea") }
+    events.onStart(spoken)
+    expect(spoken)
+    val selected = suspend { speak(call(), "茶", "ja-JP", null, false, "tea") }
     voice.voices = emptySet()
     selected.startCoroutine(Continuation(EmptyCoroutineContext) { replies.add(it) })
     Handler.drain()
     check((replies.last().exceptionOrNull() as exact.android.ExactCallFailure).code == "invalidArgument")
     check(voice.id == spoken)
+    expect(spoken)
+    readTea(lang = "und")
+    check(replies.last().isFailure)
+    expect(spoken)
     voice.voices = setOf(voice.defaultVoice)
     selected.startCoroutine(Continuation(EmptyCoroutineContext) { replies.add(it) })
     Handler.drain()
@@ -206,6 +212,38 @@ fun main() {
     watch.close()
     Handler.drain()
     check(activity.observer == null)
+    fun reload(fail: Boolean, readyBeforeStop: Boolean = false) {
+        val lease = ExactModuleContext(androidContext = activity, session = session)
+        val samples = mutableListOf<List<SpeechSynthesisVoice>>()
+        var result: Result<List<SpeechSynthesisVoice>>? = null
+        suspend { speechSynthesisVoices(lease) { samples.add(it) } }
+            .startCoroutine(Continuation(EmptyCoroutineContext) { result = it })
+        Handler.drain()
+        TextToSpeech.current.ready(0)
+        Handler.drain()
+        val last = samples.last()
+        check(last.single().voiceURI == "tea")
+        val observer = activity.observer!!
+        observer.onActivityResumed(activity)
+        Handler.drain()
+        val loading = TextToSpeech.current
+        if (readyBeforeStop) {
+            loading.voices = emptySet()
+            loading.ready(0)
+        }
+        if (fail) loading.ready(TextToSpeech.ERROR) else lease.close()
+        Handler.drain()
+        check(activity.observer == null && loading.closed)
+        lease.close()
+        observer.onActivityResumed(activity)
+        loading.ready(0)
+        Handler.drain()
+        val expected = if (fail) result!!.isFailure else result!!.getOrThrow() == last
+        check(expected && samples.size == 2)
+    }
+    reload(fail = false)
+    reload(fail = false, readyBeforeStop = true)
+    reload(fail = true)
     val closer = Thread { session.close() }
     closer.start()
     closer.join()
