@@ -136,6 +136,8 @@ internal class ListPlacement {
                 votes[shift] = (votes[shift] ?: 0) + 1
                 count++
             }
+            // Grouped lists add a slot, section and card above each row wrapper. Only visible
+            // wrappers with children vote. Spacers are empty and nested content moves with its row.
             val levels = if (next.kind == 2) 3 else 0
             for (id in list.children) visit(id, 0f, 0f, levels)
             if (count == 0) {

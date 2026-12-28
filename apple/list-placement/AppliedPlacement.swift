@@ -74,7 +74,8 @@ struct ShownRows {
 
   private var depth = 0
 
-  /// A grouped slot holds a section, whose card holds the rows. Skip empty spacers.
+  /// Grouped lists add three levels above the row wrappers (slot, section, card).
+  /// Only visible wrappers with children vote. Spacers are empty and nested content moves with its row.
   mutating func capture(
     _ snapshot: Snapshot, _ list: UInt32, from start: Float, to end: Float, origin: Float = 0,
     inside: Bool = false
