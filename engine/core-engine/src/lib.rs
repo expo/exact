@@ -162,10 +162,7 @@ mod refusal;
 mod reorder;
 #[cfg(any(not(exact_core_product), exact_reveal_results))]
 mod reveal_results;
-#[cfg(all(
-    not(exact_core_no_std),
-    any(not(exact_core_product), exact_shared_settings, exact_watch_state)
-))]
+#[cfg(not(exact_core_no_std))]
 mod root_state;
 #[cfg(all(
     not(exact_core_no_std),

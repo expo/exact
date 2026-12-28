@@ -464,6 +464,7 @@ pub(super) fn select_opt_in_hosts(
         background_layers: own.config.background_layers,
         pane_choice: own.config.pane_choice,
         button,
+        destructive_button: reloadable || link::plan_uses_destructive_button(plan),
         app_accent,
         window_tint: reloadable || app_accent.is_some(),
         native_views: own.packages.views,

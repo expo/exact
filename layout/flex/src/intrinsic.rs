@@ -208,6 +208,8 @@ impl Intrinsic {
                             space.available[0] = Available::Definite(unit(room).max(ZERO));
                         }
                         let kind = if orthogonal && !item.fits_inline_bounds() {
+                            // The automatic minimum refers to the content, not to the item's size.
+                            space.ignore_own_size[1] |= self.c.main == 0 && item.minimum.is_none();
                             QuestionKind::Measure(space)
                         } else {
                             item.use_preferred_height(s, &mut space);

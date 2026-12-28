@@ -182,7 +182,7 @@ class GlyphTextRenderer {
         decoPaint.isAntiAlias = true
     }
 
-    private fun resolveApi31Font(faceKey: String): Font? {
+    internal fun resolveApi31Font(faceKey: String): Font? {
         if (Build.VERSION.SDK_INT < 31) return null
         if (fontCache.containsKey(faceKey)) return fontCache[faceKey]
         val resolved = try {

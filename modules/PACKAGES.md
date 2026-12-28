@@ -58,6 +58,8 @@ a host that cannot link these providers.
   can use [`@exact/passkeys`](#exactpasskeys).
 - Standalone iOS and macOS apps without collections can use
   [`@exact/dictionary`](#exactdictionary).
+- Standalone Android apps without collections can use
+  [`@exact/app-icon`](#exactapp-icon).
 - Standalone macOS and Android apps without collections can call
   `scheduleLocal` and `cancelLocal`. Those Android apps can also call
   `subscribePush` and `unsubscribePush`, and read `pushEvents`.
@@ -95,6 +97,7 @@ Check each package's entry for browser requirements.
 
 | Package | Declared purpose | On the web |
 |---|---|---|
+| [`@exact/app-icon`](#exactapp-icon) | Let a person choose the app's icon on Android | Refused |
 | [`@exact/auth-session`](#exactauth-session) | Sign in through the system browser | `openAuthSession` |
 | [`@exact/background`](#exactbackground) | Recurring and one-shot background sync on iOS | Refused |
 | [`@exact/barcode-scanner`](#exactbarcode-scanner) | Show the camera and report barcodes and QR codes | `barcode-scanner`, `getSupportedFormats` |
@@ -317,6 +320,81 @@ to `none` to cancel it. A later answer is then dropped.
 
 The tables list all declared operations, including those a host refuses.
 Each row includes the grants of the part of the package it belongs to.
+
+### `@exact/app-icon`
+
+Let a person choose the app's icon on Android. Use a standalone app without
+collections. `exact check` refuses the package on every other host. An iOS
+build packages `alternate_icons`, but the app cannot change its icon there.
+
+List the icons in `app.json`. Each needs a PNG:
+
+```json
+{
+  "packages": ["@exact/app-icon"],
+  "icons": [{ "src": "assets/icon.png", "sizes": "1024x1024" }],
+  "alternate_icons": [
+    { "name": "paper", "icons": [{ "src": "assets/icon-paper.png", "sizes": "1024x1024" }] }
+  ]
+}
+```
+
+| Operation | Options | Result | Grants |
+|---|---|---|---|
+| `appIcon` | none | `AppIcon` | none |
+| `setAppIcon` | `icon?: string` | `AppIcon` | none |
+
+```contract
+use appIcon, setAppIcon, AppIcon from "@exact/app-icon"
+
+component Settings:
+  resource current = appIcon() as shape AppIcon
+  mutation changed as shape AppIcon
+  derive now = changed ?? current
+  action paper:
+    send changed = setAppIcon(icon="paper")
+  action original:
+    send changed = setAppIcon()
+  view:
+    column:
+      if now.available:
+        button "Paper" press=paper aria-pressed=(now.icon == some("paper"))
+        button "Original" press=original aria-pressed=(now.icon == none)
+```
+
+`AppIcon` is `{ available: bool, icon: string?, icons: [string] }`. `icon` is
+`none` for the app's own icon, and `icons` has the names from `app.json`.
+`available` is `false` for an app without `alternate_icons`.
+
+Call `setAppIcon` from a press. The app stays open, and the launcher shows the
+new icon after a few seconds. Recents keeps the app's own icon. The compiler
+refuses a literal name that `app.json` does not list. If the app computes the
+name, the call checks it at runtime.
+
+#### Keep the icons of a release
+
+If an update lacks the icon that a person chose, their phone has no icon for
+the app. `exact build android --release` and `--profile app-drop` therefore
+add the names to `android-app-icons.txt` beside `app.json`. A build for Play
+stops after it adds one, so build again. Commit the file.
+
+If you run `android/hybrid/build.sh` directly, it records names even with
+`--profile host-dev`. For local testing, use `exact build android` or pass
+`--all-features` to the script. These development builds leave the file alone.
+
+To drop an icon, remove it from `alternate_icons` and write `retired` after
+its name in the file:
+
+```text
+paper retired
+```
+
+A phone that had it shows the app's own icon after the update. Keep the line in
+every later release. Choose a new name that differs from every current and
+retired name even when you ignore case. `AppIcon` is reserved.
+
+The first update with `alternate_icons` can remove the app from the home screen
+and add it again, because its launcher entry gets another name.
 
 ### `@exact/auth-session`
 
@@ -3022,8 +3100,8 @@ has drawn, and `error` says why it cannot.
 
 ### `@exact/sign-in`
 
-Web only. The sign-in operations return an identity token for the app's
-server.
+Sign in with Apple on iOS, macOS or the web. Sign in with Google on the
+web. Both operations return an identity token for your server.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
@@ -3032,10 +3110,32 @@ server.
 | `signInWithGoogle` | `nonce: string` | `SignInCredential` | `signin.google` |
 
 `SignInCredential` is `{ provider: string, identityToken: string,
-userId: string }`, where `provider` is `"apple"` or `"google"`. Pass a new
+userId: string, authorizationCode?: string, email?: string, fullName?: string }`, where `provider` is `"apple"` or `"google"`. Pass a new
 nonce of 16 to 256 bytes to each sign-in. The Apple operations need
 `apple.clientId` under `config["@exact/sign-in"]`, and the Google operation
 needs `google.serverClientId` in the same object.
+
+For native Apple sign-in, use a standalone app without collections. Set
+`apple.clientId` to the signed app’s bundle identifier.
+The build uses `--bundle-id` when supplied, then `host.ios.bundleId`
+on iOS, then `app.id`. Enable Sign in with Apple for that App ID
+and sign with a profile that allows it. The build adds
+`com.apple.developer.applesignin` with the value `["Default"]`.
+On macOS use a development or Mac App Store profile.
+
+Start sign-in from a press. AuthenticationServices receives the lowercase
+hex SHA-256 digest of the nonce. Send the token and single-use
+`authorizationCode` to your server. Verify the signature, issuer, audience,
+expiry and nonce there before trusting the subject. Clear the mutation
+after the exchange and keep only the verified account ID. For a token
+that must never enter Contract, perform the exchange in an app-owned
+module. Apple can supply `fullName` and `email` only on first consent.
+Save them then if your app needs them. `getAppleCredentialState` asks the system for
+the current state of the returned `userId`.
+
+A dismissed sheet reports `Cancelled`. Check the account on the device for
+`AccountUnavailable` and the signing profile for `MissingEntitlement`.
+When the system gives no specific reason, the call reports `SignInFailed`.
 
 On the web, load Sign in with Apple JS (`AppleID.auth`) or Google Identity
 Services (`google.accounts.id`) before calling the corresponding operation.

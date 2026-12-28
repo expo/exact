@@ -973,6 +973,12 @@ fn a_reset_in_a_second_window_ends_the_kept_answers_of_the_app() {
             main.engine.deliver(&ask.capability, response(FIRST));
         }
         assert_eq!(main.engine.take_kept(), Some(vec![]), "{case}");
+        if !guards {
+            // This window asks again, perhaps before the server knows of the sign-out.
+            main.answer(FIRST);
+            let kept = main.kept(&plan);
+            assert!(kept.is_none_or(|(image, _)| image.is_empty()), "{case}");
+        }
         main.press(ENTER);
         main.answer(r#"{"admin":true,"signedIn":true,"title":"next"}"#);
         let (next, names) = main.kept(&plan).unwrap();
