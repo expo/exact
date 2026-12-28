@@ -190,7 +190,7 @@ Build from source with `exact build ios --sdk simulator` or `exact build ios --s
 
 The same entries give an app widgets on the home screen of Android 12 and later, and `exact build android` adds them. `systemSmall` takes 2 × 2 cells, `systemMedium` 4 × 2, and `systemLarge` and `systemExtraLarge` 4 × 4. An entry with several of these families is one widget, which starts at the smallest and which a person can resize. The component lays out again for each size. Android does not offer an entry with only `accessory` families, and `exact check android` says so.
 
-From Android 15 on, the launcher's list of widgets shows each one as the app draws it, with the values of `preview`. The app draws them when it first comes to the front after an installation, an update or a restart of the device, and until then the list shows the title. Before Android 15 it always shows the title. An app can also [offer a widget](../../modules/PACKAGES.md#offer-a-widget-of-the-app) from one of its buttons.
+From Android 15 on, the launcher's list of widgets shows each one as the app draws it, with the values of `preview`. The app draws them when it first comes to the front after an installation, an update or a restart of the device, and until then the list shows the title. After a change of the text size it draws them again the next time that it comes to the front. Before Android 15 it always shows the title. An app can also [offer a widget](../../modules/PACKAGES.md#offer-a-widget-of-the-app) from one of its buttons.
 
 `refresh` follows the rules above. A placed widget shows the app's name until the app has saved its first values. A widget that is narrower than 200 dp opens its first `link` from anywhere, and in a wider one each `link` opens its own route.
 

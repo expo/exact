@@ -18,9 +18,12 @@ private val CELL_HEIGHTS = listOf(76f, 92f, 108f)
  */
 internal fun previewWidgets(context: Context) {
     if (Build.VERSION.SDK_INT < 35) return
-    Thread({ drawPreviews(context) }, "ExactWidgetPreviews").apply { priority = Thread.MIN_PRIORITY }.start()
+    val app = context.applicationContext
+    Thread({ drawPreviews(app) }, "ExactWidgetPreviews").apply { priority = Thread.MIN_PRIORITY }.start()
 }
 
+/** The app can come to the front again before this is ready, and the second run then finds the first one's drawings. */
+@Synchronized
 internal fun drawPreviews(
     context: Context,
     draw: (String, String, ComponentName, List<SizeF>) -> android.widget.RemoteViews? = { kind, slug, provider, sizes ->
@@ -36,7 +39,7 @@ internal fun drawPreviews(
         val (kind, slug) = listedWidgets.find { info.provider.className == "exact.android.ExactWidget_${it.second}" } ?: continue
         val drawn = widgetFile(context, "$kind.preview")
         // Android can lose a preview when the device starts.
-        if (info.generatedPreviewCategories and home != 0 && drawn.exists() && drawn.readText() == look) continue
+        if (info.generatedPreviewCategories and home != 0 && drawn.textOrNull() == look) continue
         val sizes = CELL_WIDTHS.flatMap { width -> CELL_HEIGHTS.map { SizeF(width * info.targetCellWidth, it * info.targetCellHeight) } }
         val views = draw(kind, slug, info.provider, sizes) ?: continue
         if (manager.setWidgetPreview(info.provider, home, views)) replaceFile(drawn, look)

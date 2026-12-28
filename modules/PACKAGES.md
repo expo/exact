@@ -1220,9 +1220,11 @@ For a widget with a [`configuration`](../contract/reference/APP-JSON.md#choices-
 is the `name` of a parameter. `value` is one of its values, or the `id` of a
 row of the app. The launcher does not open the screen with the choices here. A
 parameter that the call leaves out has its default, or none if it offers rows.
-The person can change every choice later. `exact check` refuses a `kind`, a
-`name` or a menu's `value` that `app.json` does not have. `kind` is always
-written as text.
+The person can change every choice later.
+
+`kind` is always written as text, and `exact check` refuses one that `app.json`
+does not have. It also refuses an unknown `name` or menu `value` that is written
+as text in the call. The widget ignores an unknown one that the app computed.
 
 No other platform lets an app offer its widget. `exact check` refuses the call
 there unless [only Android reaches it](#call-a-package-on-some-platforms-only).

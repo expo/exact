@@ -39,6 +39,7 @@ class Intent(val action: String? = null) {
 
 class Context(val filesDir: File) {
     val packageName = "test.trains"
+    val applicationContext get() = this
     val packageManager = Packages()
     val applicationInfo = Application()
     val assets = Assets()

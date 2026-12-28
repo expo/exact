@@ -257,9 +257,12 @@ private fun previews() {
     launcher.providers = listOf("exact.android.ExactWidget_61", "exact.android.Other").map { name ->
         AppWidgetProviderInfo().also { it.provider = ComponentName(home.context, name) }
     }
-    fun drawn(): Int {
+    fun drawn(meanwhile: () -> Unit = {}): Int {
         val before = launcher.previews.size
-        drawPreviews(home.context) { kind, slug, provider, sizes -> home.views(kind, slug, provider).preview(sizes) }
+        drawPreviews(home.context) { kind, slug, provider, sizes ->
+            meanwhile()
+            home.views(kind, slug, provider).preview(sizes)
+        }
         return launcher.previews.size - before
     }
     // Android refuses an app that asks too often, and the next time is not too late.
@@ -281,6 +284,18 @@ private fun previews() {
     // The device started, and the launcher has the title again.
     launcher.providers.first().generatedPreviewCategories = 0
     check(drawn() == 1)
+    home.context.resources.configuration.fontScale = 1.3f
+    check(drawn() == 1 && drawn() == 0)
+    // The app can come to the front again before the drawing is ready.
+    home.context.packageManager.installed++
+    val again = Thread { drawn() }
+    check(drawn { again.start(); while (again.isAlive && again.state != Thread.State.BLOCKED) Thread.onSpinWait() } == 1)
+    again.join()
+    check(drawn() == 0)
+    // What cannot be read is drawn again, and ends no process.
+    val look = widgetFile(home.context, "a.preview")
+    check(look.delete() && look.mkdir())
+    check(drawn() == 1 && look.delete())
     // A widget that cannot be drawn keeps its title.
     home.items = emptyList()
     home.context.packageManager.installed++

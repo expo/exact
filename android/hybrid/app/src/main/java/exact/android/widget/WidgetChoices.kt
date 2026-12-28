@@ -33,7 +33,7 @@ internal class WidgetSelection(val values: Map<String, String>, val gone: Boolea
 /** The choices of one widget, which has the number `id` on this device. */
 private fun choicesFile(context: Context, kind: String, id: Int) = widgetFile(context, "$kind.choices/$id")
 
-private fun File.textOrNull() = try {
+internal fun File.textOrNull() = try {
     if (exists()) readText() else null
 } catch (_: IOException) {
     null
