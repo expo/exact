@@ -326,19 +326,6 @@ pub(crate) fn has_route_modal(plan: &Plan) -> bool {
     plan.router.is_some() && (0..plan.nodes.len()).any(|site| owns_modal_presentation(plan, site))
 }
 
-/// Whether each presentation that a route pane can ask for is `fullscreen` or none.
-pub(crate) fn presents_only_fullscreen(plan: &Plan) -> bool {
-    let sites = (0..plan.nodes.len()).filter(|&site| owns_modal_presentation(plan, site));
-    let mut asked =
-        sites.filter_map(|site| props::binding(plan, site, PropId::NavigationPresentation));
-    asked.all(|b| {
-        exact_core_plan::result_literals(plan, b.expr).is_some_and(|values| {
-            let plain = |v: &Value| matches!(v.as_str(), Some("" | "push" | "fullscreen"));
-            values.iter().all(plain)
-        })
-    })
-}
-
 /// Whether a page asks for its presentation in an app that repeats a sound. The loop goes on or ends
 /// by it, so the page names its visit (`sounds.js`).
 pub(crate) fn asks_over_loops(plan: &Plan, site: usize) -> bool {

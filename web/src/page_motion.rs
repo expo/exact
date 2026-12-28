@@ -2,24 +2,47 @@
 //! `web_routes.transition` uses, and change at once where the browser cannot capture their page.
 use crate::{
     plan::Plan,
-    routes::{select_template, slide},
+    projection::props,
+    routes::{select_template, slide, split},
 };
+use exact_kernel_style::PropId;
 use exact_motion::Animations;
+use exact_plan::{RoutePresentation, Value};
 
 /// Let page changes move: every one if `web_routes.transition` asks for it (`page_slide`), and
 /// those of routes with blocks (`page_motion`).
 pub(crate) fn admit(plan: &mut Plan, standalone: bool) -> Result<(), Box<exact_diag::Diagnostic>> {
     let blocks = exact_core_plan::page_motion::has_page_motion(plan);
     let slides = plan.facts.route_options.slide;
-    plan.facts.route_options.slide |= blocks;
-    let captured = slide::admit(plan, standalone, !slides);
     let options = &mut plan.facts.route_options;
-    (options.page_slide, options.page_motion) = (slides, blocks && captured.is_ok());
+    (options.slide, options.page_slide) = (slides || blocks, slides);
+    let captured = slide::admit(plan, standalone);
+    let options = &mut plan.facts.route_options;
+    options.page_motion = blocks && captured.is_ok();
     if slides {
         return captured;
     }
     options.slide = options.page_motion;
     Ok(())
+}
+
+/// Whether a page can open as something that the browser cannot capture. A `fullscreen` page is
+/// captured like a pushed one, but `web_routes.transition` does not take it.
+pub(crate) fn presents(plan: &Plan) -> bool {
+    let slides = plan.facts.route_options.page_slide;
+    let declared = |r: &exact_plan::RoutesRow| match r.presentation {
+        RoutePresentation::Push => false,
+        RoutePresentation::FullScreen => slides,
+        _ => true,
+    };
+    let asked = |site| {
+        let asked = props::binding(plan, site, PropId::NavigationPresentation);
+        let values = asked.and_then(|b| exact_core_plan::result_literals(plan, b.expr));
+        let plain = |v: &Value| matches!(v.as_str(), Some("" | "push" | "fullscreen"));
+        slides || !values.is_some_and(|values| values.iter().all(plain))
+    };
+    let presented = |site| split::owns_modal_presentation(plan, site) && asked(site);
+    plan.routes.iter().any(declared) || (0..plan.nodes.len()).any(presented)
 }
 
 /// The script that captures a page change. In `page-motion.js` the page in view is the one that is
