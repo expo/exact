@@ -182,6 +182,7 @@ fn compile_swift(files: &[&Path], out_bin: &Path) {
         "swift/Share.swift",
         "excerpt/Excerpt.swift",
         "excerpt/Sheet.swift",
+        "share-preview/Preview.swift",
     ] {
         args.push(repo_root().join("apple").join(file).display().to_string());
     }
@@ -428,6 +429,7 @@ struct DialogPopoverAnchorMain {
       checkClipboardPicture(in: host, chart: hero, parent: child.view)
       check(child.shares.count == 2, "copy without presenting a share sheet")
       checkExcerpt(in: host)
+      checkPreview(in: host, report: hero)
       host.views[77] = nil
       host.views[78] = nil
       host.session = nil

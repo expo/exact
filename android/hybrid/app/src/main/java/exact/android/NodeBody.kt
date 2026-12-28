@@ -18,6 +18,7 @@ internal fun ExactCanvasView.drawNodeBody(
     hasVideoDescendant: Boolean = videoAncestorCheck?.invoke(node.id) == true,
     suppressVideoPunch: Boolean = false,
 ) {
+    if (CANONICAL && scene.canonical.body(this, canvas, node)) return
     if (canvas.isSharePicture && (node.kind == KIND_FIELD || node.kind == KIND_VIDEO || node.kind == KIND_FRAME ||
             node.kind == KIND_NATIVE_VIEW || NATIVE_CONTROLS && node.nativeControl)) {
         canvas.missingShareContent(wPx, hPx)

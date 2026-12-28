@@ -1118,27 +1118,23 @@ func scrollBundledImage(_ raw: UnsafeRawPointer, _ key: UnsafeRawPointer) {
                 disk_cache.to_str().unwrap(),
                 app_files.to_str().unwrap(),
                 image_pixels.to_str().unwrap(),
-                root.join("apple/clipboard/MountedPicture.swift")
-                    .to_str()
-                    .unwrap(),
-                root.join("apple/swift/Share.swift").to_str().unwrap(),
-                root.join("apple/excerpt/Plain.swift").to_str().unwrap(),
-                root.join("apple/swift/ShareRequest.swift")
-                    .to_str()
-                    .unwrap(),
-                root.join("apple/image-pipeline/EdgeBands.swift")
-                    .to_str()
-                    .unwrap(),
-                root.join("apple/image-pipeline/BoxEdges.swift")
-                    .to_str()
-                    .unwrap(),
-                root.join("apple/image-pipeline/ImageEdges.swift")
-                    .to_str()
-                    .unwrap(),
                 harness_path.to_str().unwrap(),
                 "-o",
                 bin_path.to_str().unwrap(),
             ])
+            .args(
+                [
+                    "clipboard/MountedPicture.swift",
+                    "excerpt/Plain.swift",
+                    "image-pipeline/EdgeBands.swift",
+                    "image-pipeline/BoxEdges.swift",
+                    "image-pipeline/ImageEdges.swift",
+                    "share-preview/None.swift",
+                    "swift/Share.swift",
+                    "swift/ShareRequest.swift",
+                ]
+                .map(|file| root.join("apple").join(file)),
+            )
             .output()
             .expect("compile image load harness");
         assert!(

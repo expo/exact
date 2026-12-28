@@ -248,6 +248,14 @@ class GestureController(
 
     fun transformFor(nodeId: Int): TransformState? = scene.zoomed(nodeId, ownTransform(nodeId))
 
+    /** The boxes that a gesture or an animation has moved, faded or resized. */
+    internal fun forEachMoved(visit: (Int) -> Unit) {
+        for (id in registrations.keys + photos.keys + sheets.keys + reorderSiblingOffsets.keys + styles.keys) {
+            val moved = transformFor(id) ?: continue
+            if (moved.hasNonIdentity() || !moved.heightOverride.isNaN()) visit(id)
+        }
+    }
+
     private fun ownTransform(nodeId: Int): TransformState? {
         if (transforms.isEmpty() && styles.isEmpty() && reorderSiblingOffsets.isEmpty()) {
             return scene.transforms.visual(nodeId, null)

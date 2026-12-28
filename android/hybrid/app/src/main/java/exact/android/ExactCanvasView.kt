@@ -188,7 +188,7 @@ class ExactCanvasView(
         override fun onDraw(canvas: Canvas) { ripple.drawForTarget(canvas, scene, renderRootOverride, primitives) }
     }
     internal val ripple: PressRipple = PressRipple(rippleLayer, density)
-    private val press = if (PRESS_FEEDBACK) {
+    internal val press = if (PRESS_FEEDBACK) {
         pressFeedback(this, scene) {
             if (nativeViewsEnabled) scene.nativeViewLayoutSeq++
             gestures.onTransformUpdated?.invoke()
@@ -644,7 +644,7 @@ class ExactCanvasView(
         ) { id -> gestureTransform(id) }
     }
 
-    private fun drawNode(
+    internal fun drawNode(
         canvas: Canvas,
         node: SceneNode,
         canCache: Boolean,
@@ -713,7 +713,7 @@ class ExactCanvasView(
         }
         if (NATIVE_CONTROLS && buttons?.drawSwitch(canvas, node, xPx, yPx) == true) return
         if (wPx <= 0f && hPx <= 0f && node.children.isEmpty() && !holdsExit) return
-        if (!(NATIVE_CONTROLS && (node.isPressable || node.nativeControl)) && !holdsExit && !(APP_SURFACES && hasSurface(node)) &&
+        if (!CANONICAL && !(NATIVE_CONTROLS && (node.isPressable || node.nativeControl)) && !holdsExit && !(APP_SURFACES && hasSurface(node)) &&
             tryDrawSimpleNode(canvas, scene, node, xPx, yPx, wPx, hPx, colClipWPx, gt, isIncomingPreview, isOutgoingPreview, primitives)) return
         if (nativeViewsEnabled && gt != null && gt.opacity <= 0f && (isOverlayLeaf || hasNativeViewDescendant)) return
 
