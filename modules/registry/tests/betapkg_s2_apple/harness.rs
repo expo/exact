@@ -136,7 +136,7 @@ pub fn runtime_module() -> PathBuf {
                 }
                 swiftc(&args).unwrap_or_else(|e| panic!("building {module} failed:\n{e}"));
             };
-            build("ExactModules", &["ExactModules"]);
+            build("ExactModules", &["ExactModules", "ExactAudioHold"]);
             build(
                 "ExactAppModules",
                 &[

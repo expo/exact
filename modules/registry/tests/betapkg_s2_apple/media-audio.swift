@@ -79,6 +79,51 @@ struct Probe {
     let shared = ExactMediaAudioSessions(activation: activation)
     let a = Holder()
     let b = Holder()
+    let audio = AVAudioSession.sharedInstance()
+    do {
+      try audio.setCategory(.ambient)
+      let recorder = ExactMediaAudioSessions.process
+      try recorder.acquire(holder: ObjectIdentifier(a))
+      do {
+        _ = try ExactAudioHold(.voicePrompt)
+        checks.that(false, "prompt replaced recording")
+      } catch ModuleCallError.busy {
+        checks.that(audio.category == .playAndRecord, "busy prompt changed recording")
+      }
+      recorder.release(holder: ObjectIdentifier(a))
+      checks.that(audio.category == .ambient, "recording left autoplay above ambient")
+
+      let first = try ExactAudioHold(.voicePrompt)
+      let second = try ExactAudioHold(.voicePrompt)
+      first.end()
+      first.end()
+      checks.that(
+        audio.category == .playback && audio.mode == .voicePrompt
+          && audio.categoryOptions.contains([.duckOthers, .interruptSpokenAudioAndMixWithOthers]),
+        "late cancellation silenced the next prompt")
+      do {
+        try recorder.acquire(holder: ObjectIdentifier(b))
+        recorder.release(holder: ObjectIdentifier(b))
+        checks.that(false, "recording replaced a prompt")
+      } catch ModuleCallError.busy {
+        checks.that(recorder.holderCount == 0, "busy recording kept a hold")
+      }
+      second.end()
+      checks.that(audio.category == .ambient, "last prompt left autoplay above ambient")
+
+      try audio.setCategory(.playback, mode: .moviePlayback, options: .mixWithOthers)
+      let autoplay = try ExactAudioHold(.ambient)
+      checks.that(audio.category == .ambient, "autoplay ignored silent mode")
+      autoplay.end()
+      checks.that(
+        audio.category == .playback && audio.mode == .moviePlayback
+          && audio.categoryOptions == .mixWithOthers,
+        "autoplay lost prior settings")
+      try audio.setCategory(.ambient)
+    } catch {
+      checks.that(false, "audio policy failed \(error)")
+    }
+
     try? shared.acquire(holder: ObjectIdentifier(a))
     try? shared.acquire(holder: ObjectIdentifier(b))
     checks.that(activation.counts == (1, 0), "a second holder activated the audio session again")

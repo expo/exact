@@ -227,6 +227,17 @@ fn compile_video_provider() {
             has_exact_modules: false,
         };
         pkg.attach(&ctx, &mut Vec::new()).unwrap();
+        let archive = std::process::Command::new("ar")
+            .arg("-t")
+            .arg(out.path().join("libExactModules.a"))
+            .output()
+            .unwrap();
+        assert!(archive.status.success());
+        let members = String::from_utf8(archive.stdout).unwrap();
+        assert!(
+            members.lines().any(|m| m.starts_with("ExactAudioHold")),
+            "{members}"
+        );
         let nm = std::process::Command::new("nm")
             .arg(out.path().join("libExactMedia.a"))
             .output()

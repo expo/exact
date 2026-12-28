@@ -15,21 +15,34 @@ public protocol ExactMediaAudioSessionActivation: Sendable {
   func deactivate()
 }
 
-/// The platform audio session: `AVAudioSession` on iOS; elsewhere there is none to activate.
+/// Each coordinator keeps one system hold from its first recording to its last.
 public struct ExactMediaSystemAudioSession: ExactMediaAudioSessionActivation {
+  #if os(iOS)
+    private let hold = OSAllocatedUnfairLock<ExactAudioHold?>(initialState: nil)
+  #endif
+
   public init() {}
 
   public func activate() throws {
-    #if os(iOS) && canImport(AVFoundation)
-      let audioSession = AVAudioSession.sharedInstance()
-      try audioSession.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker])
-      try audioSession.setActive(true)
+    #if os(iOS)
+      try activate(.recording)
     #endif
   }
 
+  #if os(iOS)
+    func activate(_ policy: ExactAudioHold.Policy) throws {
+      try hold.withLock { current in
+        if current == nil { current = try ExactAudioHold(policy) }
+      }
+    }
+  #endif
+
   public func deactivate() {
-    #if os(iOS) && canImport(AVFoundation)
-      try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
+    #if os(iOS)
+      hold.withLock { current in
+        current?.end()
+        current = nil
+      }
     #endif
   }
 }

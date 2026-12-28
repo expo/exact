@@ -26,7 +26,7 @@ pub const PROBES: &[Probe] = &[
         swift: "media-audio.swift",
         support: &[],
         rust_core: None,
-        checks: 22,
+        checks: 29,
     },
     Probe {
         name: "media-camera",

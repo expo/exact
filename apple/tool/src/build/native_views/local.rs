@@ -1405,7 +1405,7 @@ impl Packages {
             if !ctx.has_exact_modules {
                 ctx.compile(
                     "ExactModules",
-                    &[sdk.join("ExactModules.swift")],
+                    &swift_link::module_runtime(ctx.triple),
                     &[],
                     sdk_product,
                     &sdk_flags,
