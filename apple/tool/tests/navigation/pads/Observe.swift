@@ -21,8 +21,10 @@ final class Observe: XCTestCase {
     if #available(iOS 27, *) { XCUIDevice.shared.press(.home) }
     app.launch()
     XCTAssertTrue(app.buttons["Connect"].waitForExistence(timeout: 10), app.debugDescription)
+    XCTAssertTrue(app.buttons["Connect"].wait(for: \.isEnabled, toEqual: true, timeout: 5))
     app.buttons["Connect"].tap()
     expect("Connected")
+    expect("A and B")
 
     // A disabled button does nothing.
     press("full.Button A")
@@ -66,5 +68,11 @@ final class Observe: XCTestCase {
     XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
     press("full.Button A")
     XCTAssertFalse(app.staticTexts["Good 2, again 2"].waitForExistence(timeout: 2))
+    app.buttons["Reveal"].tap()
+    press("full.Disconnect")
+    expect("A only")
+    press("small.Disconnect")
+    expect("No A")
+    expect("Good 1, again 2")
   }
 }

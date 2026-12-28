@@ -230,3 +230,21 @@ fn seeded_the_setting_opens_a_collections_archive() {
     assert_eq!(lacks(own), ["dates", "full-dates", "file-sizes"]);
     assert!(lacks(own.with_any_expression()).is_empty());
 }
+
+#[test]
+fn only_a_release_with_a_dial_links_the_dial_reader() {
+    use exact_plan::code_links::{DIALS, THEME_MODES};
+
+    for (path, follows) in [
+        ("apps/hello/app.contract", false),
+        ("engine/core-products/fixtures/dials/app.contract", true),
+    ] {
+        let plan = contract::compile_path(&root().join(path)).unwrap();
+        let links = release(&plan, false).0;
+        let archive = exact_core_link::archive_code(&plan);
+        assert_eq!(links.contains(DIALS), follows);
+        assert_eq!(links.contains(THEME_MODES), follows);
+        assert_eq!(archive.to_string().ends_with("+theme-modes+dials"), follows);
+        assert_eq!(archive.dials, follows);
+    }
+}

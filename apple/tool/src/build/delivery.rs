@@ -682,6 +682,10 @@ pub(super) fn archive_command(
             "-language",
         ),
         (
+            account.is_some_and(|a| a.archive.text_size_limit),
+            "-text-size",
+        ),
+        (
             account.is_some_and(|a| a.archive.bundle_version),
             "-version",
         ),
@@ -704,7 +708,10 @@ pub(super) fn archive_command(
     let catalogue = account.map_or("rust", |a| a.catalogue);
     let streams = account.map_or("", |a| a.origin.account_streams.as_str());
     let streams = super::streams::archive_suffix(streams);
-    let name = format!("{catalogue}-{unit}{suffix}{streams}");
+    let colours = account
+        .map(|a| a.archive.colour_suffix())
+        .unwrap_or_default();
+    let name = format!("{catalogue}-{unit}{suffix}{streams}{colours}");
     let target_dir = std::env::var_os("EXACT_HOURLY_PRIVATE_TARGET")
         .map(|target| PathBuf::from(target).join(&name))
         .or_else(|| {
@@ -739,6 +746,7 @@ pub(super) fn archive_command(
             (app.account_secrets, "exact_app_secrets"),
             (account.archive.localized, "exact_localized"),
             (account.archive.text_language, "exact_text_language"),
+            (account.archive.text_size_limit, "exact_text_size_limit"),
             (
                 account.archive.conditional_pan || development,
                 "exact_layout_pan",

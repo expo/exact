@@ -32,7 +32,8 @@ fn the_canonical_renderer_draws_the_page_beneath_its_views() {
             assert_eq!(shown(), wanted, "{scheme}, {what}");
         };
         // The middle of the card, a corner that its clip cuts, the rows, beside them all, a
-        // gradient, a picture, and two letters of the platform's fonts.
+        // gradient, a picture, two letters of the platform's fonts, and where a box moves to and
+        // from.
         let (red, green, blue) = ([0, 0, 255], [0, 255, 0], [255, 0, 0]);
         let page = |card, row| {
             let points = [
@@ -44,8 +45,21 @@ fn the_canonical_renderer_draws_the_page_beneath_its_views() {
                 (260, 80),
                 (250, 140),
                 (260, 190),
+                (150, 200),
+                (150, 150),
             ];
-            let colours = [card, paper, row, paper, blue, [255, 0, 255], red, green];
+            let colours = [
+                card,
+                paper,
+                row,
+                paper,
+                blue,
+                [255, 0, 255],
+                red,
+                green,
+                blue,
+                paper,
+            ];
             points.into_iter().zip(colours).collect::<Vec<_>>()
         };
         shows("at launch", &page(ink, red));
