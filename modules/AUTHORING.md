@@ -5232,6 +5232,14 @@ Approve the permission by name in `android.permissions`. The limit also
 applies if another module requests the same permission without a limit.
 On newer Android versions, declare and request the media permissions you use.
 
+For a Swift provider that uses Private Cloud Compute on iOS, declare
+`requires device.private-cloud-compute` in the module and add
+`"device.private-cloud-compute"` to the app's grants. When the app links
+the provider, Exact requests the
+[Private Cloud Compute entitlement](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.private-cloud-compute).
+Request access from Apple
+and sign with a provisioning profile that includes the capability.
+
 For Sign in with Apple on iOS and macOS, declare `requires signin.apple`
 in the provider's `module.contract` and add `"signin.apple"` to `grants`
 in `app.json`. When the app links that provider, Exact requests the

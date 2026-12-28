@@ -5,7 +5,6 @@ use exact_apple_tool::selection::appkit::{
     node_has, plan_uses_form_controls, plan_uses_menu_placement, plan_uses_window_links,
     uses_shared_editor, worker_font_weights,
 };
-use exact_apple_tool::selection::sized_control;
 use exact_apple_tool::{
     build::{native_views::local, scene_catalogue, CapturedInputs, CoreArchivePlan},
     selection,
@@ -548,9 +547,6 @@ selection_flags! {
         spring_links: true from selection::native_property(plan, &[PropId::Springload]),
         material: true [hint] => "macosHasMaterial" from exact_core_link::plan_uses_material(plan)
             || exact_core_link::plan_uses_glass_button(plan),
-        sized_button: true from sized_control(plan, exact_schema::text::ControlSample::Button),
-        sized_field: true [hint] from sized_control(plan, exact_schema::text::ControlSample::Field),
-        sized_select: true [hint] from sized_control(plan, exact_schema::text::ControlSample::Select),
         button_face: true [hint] from exact_core_link::plan_uses_button_face(plan),
         shrinking_titles: true from exact_core_plan::shrinking_titles(plan),
         button_shape: true derived(base.button_face && plan.nodes.iter().any(|node|

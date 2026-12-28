@@ -6,6 +6,7 @@ use exact_plan_analysis::device::{
 };
 
 const HEALTH_BACKGROUND: &str = "device.health-background";
+const PRIVATE_CLOUD: &str = "device.private-cloud-compute";
 
 #[derive(Default, serde::Serialize)]
 pub struct AppleAccess {
@@ -161,6 +162,12 @@ pub(super) fn check_provider_requirements(
             target.as_str()
         ));
     }
+    if requires(PRIVATE_CLOUD) && target != Target::Ios {
+        return Err(format!(
+            "{PRIVATE_CLOUD} requires the iOS signing entitlement. On {}, select a module without it.",
+            target.as_str()
+        ));
+    }
     let rows: Vec<_> = capabilities(grants)
         .filter_map(|name| Some((name, row(name)?)))
         .collect();
@@ -204,7 +211,12 @@ fn signed_row(name: &str) -> Option<&'static Device> {
     row(name).filter(|row| {
         matches!(
             row.name,
-            "health-read" | "health-write" | "health-background" | "cloudkit" | "icloud-documents"
+            "health-read"
+                | "health-write"
+                | "health-background"
+                | "private-cloud-compute"
+                | "cloudkit"
+                | "icloud-documents"
         )
     })
 }

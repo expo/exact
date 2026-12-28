@@ -15,6 +15,20 @@ include!("border_tests.rs");
 include!("literal_tests.rs");
 
 #[test]
+fn a_title_has_its_own_family_only_where_no_other_holds() {
+    let title = |inherited| {
+        let mut style = ComputedStyle::default();
+        style.text.face.family = inherited;
+        let family = StyleValue::Keyword(TITLE_FAMILY);
+        style.apply(StylePropId::FONT_FAMILY, family, 16.).unwrap();
+        // It is computed again when the parent's family changes.
+        assert_ne!(style.inherits & 1 << 9, 0);
+        style.text.face.family
+    };
+    assert_eq!([0, 6, 9].map(title), [TITLE_FAMILY, 6, 9]);
+}
+
+#[test]
 fn bitmask_cascade_and_mount_memo_match_fresh_styles_and_invalidate() {
     let card = StyleSite::new(
         StyleIr::compile(&[

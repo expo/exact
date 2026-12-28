@@ -6,11 +6,7 @@ use std::{fs, path::Path, process::Command};
 #[test]
 fn select_uses_the_native_popup_and_resets_on_reuse() {
     probe(
-        &[
-            "swift/Select.swift",
-            "swift/MenuConfiguration.swift",
-            "select-wheel/WheelSelect.swift",
-        ],
+        &["swift/Select.swift", "select-wheel/WheelSelect.swift"],
         "select/Probe.swift",
         &["--fixed", "--live", "--groups"],
     );

@@ -1,4 +1,4 @@
-use crate::{Face, inter};
+use crate::{Face, font};
 use skrifa::{
     GlyphId, MetadataProvider,
     instance::Size,
@@ -114,7 +114,7 @@ impl OutlinePen for Lines {
     }
 
     fn curve_to(&mut self, _: f32, _: f32, _: f32, _: f32, _: f32, _: f32) {
-        unreachable!("the bundled font's outlines are quadratic");
+        unreachable!("the bundled fonts' outlines are quadratic");
     }
 
     fn close(&mut self) {
@@ -142,7 +142,7 @@ pub fn crossing(key: &GlyphKey, [top, bottom]: [f64; 2]) -> Option<[f64; 2]> {
 }
 
 fn lines(key: &GlyphKey) -> Option<Vec<Line>> {
-    let font = inter();
+    let font = font(key.face.file());
     let size = f32::from_bits(key.size);
     let scale = f64::from(size) * f64::from(f32::from_bits(key.scale));
     let location = key.face.location(&font, size);
