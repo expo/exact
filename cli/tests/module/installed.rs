@@ -1158,6 +1158,22 @@ export async function readGoal(): Promise<string> {
             "{why}"
         );
     }
+    #[cfg(target_os = "macos")]
+    let signing_refusal = |args: &[&str], flag: &str| {
+        let out = run(args);
+        let finding = &out.findings[0];
+        assert_eq!(finding.id, "build.signing-unavailable", "{finding:?}");
+        let exact_diag::Action::Command { argv } = &finding.fixes[0].action else {
+            panic!("{finding:?}");
+        };
+        assert!(argv.starts_with(&["exact".into(), "build".into(), "macos".into()]));
+        assert!(argv.iter().any(|arg| arg == flag), "{argv:?}");
+        finding.message.clone()
+    };
+    #[cfg(target_os = "macos")]
+    for args in [["dev", "macos", "--once"], ["build", "macos", "--release"]] {
+        assert!(signing_refusal(&args, "--sign-identity").contains(team));
+    }
     let plan = build(&["--sign-identity", "Example"]);
     assert_eq!(plan["state"], "prepared", "{plan}");
     assert!(
@@ -1168,9 +1184,22 @@ export async function readGoal(): Promise<string> {
         "{plan}"
     );
     mac = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
-    mac["host"]["macos"]["appGroups"] = serde_json::json!([team, "XYZ1234567.other"]);
+    mac["host"]["macos"]["appGroups"] = serde_json::json!([team, group]);
     fs::write(&manifest, mac.to_string()).unwrap();
-    let blocked = build(&["--sign-identity", "Example"]);
+    let blocked = build(&[]);
+    assert!(
+        blocked["blockers"][0].as_str().unwrap().contains(group),
+        "{blocked}"
+    );
+    #[cfg(target_os = "macos")]
+    assert_eq!(
+        blocked["blockers"][0],
+        signing_refusal(&["build", "macos", "--release"], "--unsigned")
+    );
+    mac["host"]["macos"]["appGroups"] = serde_json::json!([team, group, "XYZ1234567.other"]);
+    fs::write(&manifest, mac.to_string()).unwrap();
+    let blocked = build(&["--unsigned"]);
+    assert!(blocked.get("steps").is_none(), "{blocked}");
     assert!(
         blocked["blockers"].to_string().contains("one signing team"),
         "{blocked}"
@@ -1196,6 +1225,16 @@ fn group_files_replace_whole_values_and_refuse_links() {
     let mut code = fs::read_to_string(app.join("modules/group-storage/macos/Files.swift")).unwrap();
     code.push_str(
         r#"
+let teamGroup = "ABC1234567.shared"
+let registered = "group.org.example.shared"
+let groups = [teamGroup, registered]
+precondition(allowsGroup(teamGroup, "ABC1234567", groups, false))
+precondition(!allowsGroup(teamGroup, "XYZ1234567", groups, true))
+precondition(!allowsGroup(teamGroup, nil, groups, true))
+precondition(!allowsGroup(teamGroup, "ABC1234567", [], true))
+precondition(!allowsGroup(registered, "", groups, true))
+precondition(!allowsGroup(registered, "ABC1234567", groups, false))
+precondition(allowsGroup(registered, "ABC1234567", groups, true))
 do {
   _ = try GroupFiles.shared()
   fatalError("An unsigned provider opened an App Group")

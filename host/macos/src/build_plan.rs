@@ -70,15 +70,14 @@ pub fn record_signing_plan(
     if use_pack && config.store {
         crate::calls::store_package(app_dir, &config, use_pack).map_err(BuildError::Admission)?;
     }
-    if account.is_some() && options.signing_identity.is_some() {
-        blockers.push(account_signing());
-    }
     let packages = local::macos(&plan, app_dir).map_err(BuildError::Admission)?;
     let unused = (&mut String::new(), &mut Vec::new());
     admit_updates(app_dir, unused, &packages, origin, use_pack).map_err(BuildError::Admission)?;
     let groups = app_groups(&manifest);
-    if let Err(reason) = check_groups(&groups, options, packages.needs_profile()) {
-        blockers.push(reason);
+    if let Err(error) = check_signing(options, packages.needs_profile(), account.is_some())
+        .and_then(|_| check_groups(&groups, options, packages.needs_profile()))
+    {
+        blockers.push(error.to_string());
     }
     if packages.needs_profile() || !groups.is_empty() {
         result["entitlements"] = crate::plist::module_entitlements(
@@ -89,16 +88,27 @@ pub fn record_signing_plan(
         )
         .into();
     }
-    if packages.needs_profile() || provisioned(&groups) {
-        if options.unsigned {
-            result["steps"] = serde_json::json!([EXTERNAL_PROFILE]);
-            return Ok(Some(EXTERNAL_PROFILE));
-        }
-        if groups.is_empty() {
-            blockers.push(BuildError::ExternalSigning.to_string());
-        }
+    if blockers.is_empty() && options.unsigned && (packages.needs_profile() || provisioned(&groups))
+    {
+        result["steps"] = serde_json::json!([EXTERNAL_PROFILE]);
+        return Ok(Some(EXTERNAL_PROFILE));
     }
     Ok(None)
+}
+
+pub(super) fn check_signing(
+    options: &MacosBuildOptions,
+    profile: bool,
+    account: bool,
+) -> Result<(), BuildError> {
+    let identity = options.signing_identity.is_some();
+    if profile && (!options.unsigned || identity) {
+        return Err(BuildError::ExternalSigning);
+    }
+    if account && identity {
+        return Err(BuildError::Admission(account_signing()));
+    }
+    Ok(())
 }
 
 pub(super) fn app_groups(manifest: &contract::Manifest) -> Vec<&str> {
@@ -118,7 +128,7 @@ pub(super) fn check_groups(
     groups: &[&str],
     options: &MacosBuildOptions,
     needs_profile: bool,
-) -> Result<(), String> {
+) -> Result<(), BuildError> {
     let Some(first) = groups.first() else {
         return Ok(());
     };
@@ -128,16 +138,35 @@ pub(super) fn check_groups(
         .filter_map(|id| id.split_once('.').map(|(team, _)| team));
     if let Some(team) = teams.next() {
         if teams.any(|other| other != team) {
-            return Err("Use one signing team for all entries in host.macos.appGroups.".into());
+            return Err(BuildError::Admission(
+                "Use one signing team for all entries in host.macos.appGroups.".into(),
+            ));
         }
     }
     let identity = package::identity(options.signing_identity.as_deref());
-    if provisioned(groups) || needs_profile {
+    if let Some(group) = groups.iter().find(|id| id.starts_with("group.")) {
         if !options.unsigned || identity.is_some() {
-            return Err(format!("App Group {first} requires external signing for this app. Run exact build macos --release --unsigned, embed a provisioning profile authorizing the app's entitlements and sign with the emitted plist."));
+            return Err(BuildError::GroupProfile(format!("App Group {group} requires external signing. Run exact build macos --release --unsigned, embed a provisioning profile authorizing the app's entitlements and sign with the emitted plist.")));
         }
-    } else if options.unsigned || matches!(identity, None | Some("-")) {
-        return Err(format!("App Group {first} requires its team's signature. Run exact build macos --release --sign-identity <identity> with that team's identity."));
+    } else if !needs_profile && (options.unsigned || matches!(identity, None | Some("-"))) {
+        return Err(identity_required(first));
     }
     Ok(())
+}
+
+fn identity_required(group: &str) -> BuildError {
+    BuildError::GroupIdentity(format!("App Group {group} requires its team's signature. Run exact build macos --release --sign-identity <identity> with that team's identity."))
+}
+
+pub(super) fn verify_team(group: &str, output: &str) -> Result<(), BuildError> {
+    let team = group.split_once('.').unwrap().0;
+    if output
+        .lines()
+        .find_map(|line| line.strip_prefix("TeamIdentifier="))
+        == Some(team)
+    {
+        Ok(())
+    } else {
+        Err(identity_required(group))
+    }
 }

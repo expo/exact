@@ -327,6 +327,8 @@ pub enum BuildError {
     Admission(String),
     Source(Vec<Diagnostic>),
     ExternalSigning,
+    GroupIdentity(String),
+    GroupProfile(String),
     EntitlementsConflict(PathBuf, SigningConflict),
     Presentation(Box<PresentationFailure>),
     Tool(String),
@@ -383,7 +385,7 @@ impl std::fmt::Display for BuildError {
                 publish::digest_path(path).display(),
                 path.display()
             ),
-            Self::Admission(message) | Self::Tool(message) => f.write_str(message),
+            Self::GroupIdentity(message) | Self::GroupProfile(message) | Self::Admission(message) | Self::Tool(message) => f.write_str(message),
             Self::Source(errors) => f.write_str(&errors.iter().map(|e| e.message.as_str()).collect::<Vec<_>>().join("\n")),
             Self::Presentation(failure) => {
                 for (idx, refusal) in failure.refusals.iter().enumerate() {
@@ -631,10 +633,11 @@ pub fn build_artifacts(
     let app_dir = resolve(app_dir)?;
     let config = configured(&app_dir, options)?;
     let compiled = compile_presented_app(&app_dir, None, permits_helper(options))?;
-    let has_identity = options.signing_identity.is_some();
-    reject_if!(compiled.packages.needs_profile() && (!options.unsigned || has_identity) =>
-        BuildError::ExternalSigning);
-    reject_if!(compiled.account.is_some() && has_identity => BuildError::Admission(plan::account_signing()));
+    plan::check_signing(
+        options,
+        compiled.packages.needs_profile(),
+        compiled.account.is_some(),
+    )?;
     build_compiled(&app_dir, config, options, compiled, release, None, None)
 }
 
@@ -677,8 +680,7 @@ fn build_compiled(
         options.release,
     )?;
     let groups = plan::app_groups(&manifest);
-    plan::check_groups(&groups, options, packages.needs_profile())
-        .map_err(BuildError::Admission)?;
+    plan::check_groups(&groups, options, packages.needs_profile())?;
     let crate::calls::Provider { ibc, queries } = crate::calls::compile_mapped(
         plan,
         app_dir,
@@ -1063,10 +1065,7 @@ fn build_compiled(
         )?;
         if let Some(group) = groups.first() {
             let info = run_tool!("codesign", "--display", "--verbose=4", &stage_bundle => "read signing team")?;
-            let team = group.split_once('.').unwrap().0;
-            let expected = format!("TeamIdentifier={team}");
-            reject_if!(!String::from_utf8_lossy(&info.stderr).lines().any(|line| line == expected) =>
-                "App Group {group} requires a signing identity from team {team}. Choose that team's --sign-identity.");
+            plan::verify_team(group, &String::from_utf8_lossy(&info.stderr))?;
         }
     }
     if let Some(profile) = release.notary_profile {
@@ -1221,14 +1220,13 @@ pub fn build_dev_generation_observing(
     let mut config = MacosAppConfig::load(&app_dir)?;
     config.check_containers(&app_dir)?;
     let compiled = compile_presented_app(&app_dir, inputs, false)?;
+    reject_if!(compiled.packages.refuses_dev_host() => BuildError::ExternalSigning);
     let manifest = contract::Manifest::read(&app_dir)?;
     plan::check_groups(
         &plan::app_groups(&manifest),
         &MacosBuildOptions::default(),
         false,
-    )
-    .map_err(BuildError::Admission)?;
-    reject_if!(compiled.packages.refuses_dev_host() => BuildError::ExternalSigning);
+    )?;
     crate::admit::warn_unsaved(&compiled.plan, generation);
     let (compatible, mut report) =
         compatibility::requirements(&compiled, &config, &app_dir, app_has_worlds(&app_dir)?);
