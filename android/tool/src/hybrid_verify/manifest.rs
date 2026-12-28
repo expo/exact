@@ -263,3 +263,46 @@ pub(crate) fn component_tree(tree: &str) -> (Option<[u8; 32]>, String) {
         (None, tree.into())
     }
 }
+
+pub(super) fn check_languages(
+    plan: &exact_plan::Plan,
+    tree: &str,
+    file: bool,
+    tools: &dyn HybridTools,
+) -> Result<()> {
+    let expected = plan.locales.len() > 1;
+    let config = verify::attribute(tree, "      E: application ", "localeConfig(0x0101065b)");
+    let valid = match config.as_deref() {
+        Some([]) => !expected,
+        Some([id]) if expected && id.starts_with("@0x") => {
+            let table = tools.resource_table()?;
+            let mut lines = table.lines().map(str::trim_end);
+            let entry = format!("    resource {} xml/exact_locales", &id[1..]);
+            let path = format!("      () (file) {} type=XML", crate::activity::LOCALES);
+            lines.any(|line| line == entry)
+                && lines.next() == Some(path.as_str())
+                && !lines.next().is_some_and(|line| line.starts_with("      ("))
+        }
+        _ => false,
+    };
+    reject_if!(!valid || file != expected => "Android localeConfig disagrees with the app's languages. Rebuild the APK.");
+    if expected {
+        let tree = tools.compiled_xml(crate::activity::LOCALES)?;
+        let mut rows = tree.lines().filter(|line| !line.starts_with("N: "));
+        let root = rows
+            .next()
+            .is_some_and(|line| line.starts_with("  E: locale-config "));
+        let matches = plan.locales.iter().all(|row| {
+            rows.next()
+                .is_some_and(|line| line.starts_with("      E: locale "))
+                && rows.next().and_then(|line| {
+                    verify::quoted(line.strip_prefix(
+                        "        A: http://schemas.android.com/apk/res/android:name(0x01010003)=",
+                    )?)
+                }) == Some(plan.str(row.name))
+        });
+        reject_if!(!root || !matches || rows.next().is_some() =>
+            "Android localeConfig lists different languages than the app. Rebuild the APK.");
+    }
+    Ok(())
+}

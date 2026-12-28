@@ -382,16 +382,7 @@ done
 
 echo "[2/6] Building libexact_android.so (aarch64-linux-android, profile=$profile)..." >&3
 . "$root/android/hybrid/plan-features.sh"
-rust_queries=0
-if grep -qx 'rust_queries=1' "$stage/providers.meta"; then
-    if [ "$installed" = 1 ] || [ -n "$export_kit" ]; then
-        echo "Live Rust queries need a standalone Android build from a checkout or exports from app.ts." >&2
-        exit 1
-    fi
-    rust_queries=1
-    has_ibc=0
-    all_features=0
-fi
+. "$root/android/hybrid/rust-queries.sh"
 app_ibc=$has_ibc app_vectors=$has_vectors
 dev_host=0
 # An edit of a development build compiles no host for a feature that the last build lacked
@@ -455,11 +446,6 @@ has_scene_admission=0
 if [ "$has_color_scheme" = "1" ] || [ "$has_accent_color" = "1" ] || [ "$has_caret_color" = "1" ] || [ "$has_head" = "1" ]; then
     has_scene_admission=1
 fi
-if [ "$has_fonts" != "1" ] && [ -d "$app_dir/assets/fonts" ] && [ ! -L "$app_dir/assets/fonts" ]; then
-    if find "$app_dir/assets/fonts" -maxdepth 4 -type f \( -iname '*.ttf' -o -iname '*.otf' \) -print -quit 2>/dev/null | grep -q .; then
-        has_fonts="1"
-    fi
-fi
 if [ "$has_fonts" = "1" ]; then
     host_tool exact-core-link \
         --font-stacks "$stage/assets/app.plan" "$stage/assets/font-stacks.json" >/dev/null
@@ -472,15 +458,7 @@ exclude_libs=" -C link-arg=-Wl,--exclude-libs,ALL"
 # That option would hide the sanitizer's entry points, which a dependency defines.
 [ "$has_clipboard_html$has_clipboard_png" = 00 ] || exclude_libs=""
 rustflags="--cfg exact_android_canvas --cfg exact_native"
-if [ "$rust_queries" = 1 ]; then
-    # The outer library exports JNI methods from its host dependency and unwinds a query panic.
-    rustflags="--cfg exact_rust_sources $rustflags"
-    exclude_libs=""
-    frame_flags=""
-else
-    rustflags="$rustflags -C force-unwind-tables=no"
-    frame_flags=" -C link-arg=-Wl,--no-eh-frame-hdr"
-fi
+query_flags
 rustflags="$rustflags -C link-arg=-Wl,--gc-sections -C link-arg=-Wl,--icf=all$frame_flags -C link-arg=-Wl,--pack-dyn-relocs=android+relr -C link-arg=-Wl,--use-android-relr-tags$exclude_libs -C link-arg=-Wl,-z,max-page-size=16384"
 if [ "$material_backdrop" = 1 ]; then
     rustflags="--cfg exact_material_backdrop $rustflags"
@@ -952,24 +930,7 @@ if [ "$installed" = 1 ]; then
         exit 1
     fi
 elif [ "$rust_queries" = 1 ]; then
-    (
-        export EXACT_ROOT="$root" CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$clang" \
-            CC_aarch64_linux_android="$clang" AR_aarch64_linux_android="$ar_bin" RUSTFLAGS="$rustflags"
-        # The query builder runs Cargo in the app's data crate.
-        target_dir=${CARGO_TARGET_DIR:-$root/target}
-        case "$target_dir" in
-            /*) ;;
-            *) target_dir="$PWD/$target_dir" ;;
-        esac
-        if [ -n "${EXACT_ANDROID_TOOLS:-}" ]; then
-            set -- "$EXACT_ANDROID_TOOLS" --android-tool exact-android-tool
-        else
-            set -- "$target_dir/host-dev/exact-android-tool"
-        fi
-        # shellcheck disable=SC2086
-        set -- "$@" build-queries "$app_dir" "$stage" "$target_dir" "$profile" $cargo_feature_flags
-        run_locked_cdylib_build "$android_lock" "$stage/unstripped/libexact_android.so" "$links" "$jni_map_file" "$@"
-    )
+    query_library
 elif [ "$profile" = "web" ] && [ -n "$sysroot" ] && [ -d "$sysroot/lib/rustlib/src/rust/library/std" ]; then
     # Subshell prevents POSIX sh function-prefix assignments from leaking RUSTFLAGS into later cargo steps.
     (
@@ -1311,6 +1272,12 @@ if [ "$has_wall_clock" = "1" ]; then
         1) set -- "$@" "$host_dir/clock/OffsetWake.kt" ;;
         0) set -- "$@" "$host_dir/clock/OffsetWakeStub.kt" ;;
         *) echo "Update exact-android-tool to report the offset wake." >&2; exit 1 ;;
+    esac
+    # An edit of a development build can add the first read of the hours.
+    case $dev_host$(sed -n 's/^chosen_hours=//p' "$stage/providers.meta") in
+        10 | ?1) set -- "$@" "$host_dir/clock/ChosenHours.kt" ;;
+        00) set -- "$@" "$host_dir/clock/ChosenHoursStub.kt" ;;
+        *) echo "Update exact-android-tool to report the chosen hours." >&2; exit 1 ;;
     esac
     set -- "$@" "$host_dir/clock/ExactWallClock.kt" "$host_dir/$version_source" "$host_dir/$languages_source"
 fi

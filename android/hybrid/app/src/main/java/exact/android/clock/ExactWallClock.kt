@@ -26,7 +26,7 @@ internal fun createWithWallClock(
     window: WindowSample, dark: Boolean, measurer: TextMeasurer, waker: AuthFenceWaker, context: Context?,
 ): Long {
     if (ROOT_SETTINGS) check(sharedApp != 0L) { "Persisted state requires a shared Android app session" }
-    val clock = ExactWallClock.sample()
+    val clock = ExactWallClock.sample(context)
     val version = context?.let { installedVersion(it) }
     val created = WallClockNative.create(
         plan, sharedApp, sid, primary, rooted, initialUrl, savedNav, kept, ibc,
@@ -105,7 +105,7 @@ internal class ExactWallClock(
             context.registerReceiver(r, filter)
         }
         receiver = r
-        if (WATCH_OFFSET) watchOffset(owner, handleProvider, elapsedMs, onChanged)
+        if (WATCH_OFFSET) watchOffset(context, owner, handleProvider, elapsedMs, onChanged)
     }
 
     fun onPause() {
@@ -140,7 +140,7 @@ internal class ExactWallClock(
             if (destroyed || owner.isClosed()) return@post
             val h = handleProvider()
             if (h == 0L) return@post
-            val snapshot = sample(timeZone = resolveTimeZone(overrideZoneId))
+            val snapshot = sample(context, timeZone = resolveTimeZone(overrideZoneId))
             if (snapshot.refresh(h, elapsedMs())) onChanged()
         }
     }
@@ -182,6 +182,7 @@ internal class ExactWallClock(
 
         /** Capture the current wall-clock, time zone, and display/format locales. */
         fun sample(
+            context: Context?,
             epochMs: Long = System.currentTimeMillis(),
             timeZone: TimeZone = TimeZone.getDefault(),
             displayLocale: Locale = Locale.getDefault(Locale.Category.DISPLAY),
@@ -191,7 +192,7 @@ internal class ExactWallClock(
             utcOffsetMinutes = offsetMinutes(timeZone, epochMs),
             timeZone = timeZone.id ?: "",
             locale = normalizeLanguageTag(displayLocale),
-            formatLocale = normalizeLanguageTag(formatLocale),
+            formatLocale = formatTag(normalizeLanguageTag(formatLocale), formatLocale, context),
         )
     }
 }

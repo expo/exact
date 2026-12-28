@@ -17,6 +17,7 @@ pub(crate) mod jni;
 mod manifest;
 pub(crate) mod native;
 pub(crate) mod sounds;
+mod symbols;
 mod version;
 pub(crate) mod widgets;
 pub use identity::{check_secret_owner, SECRET_OWNER};
@@ -43,6 +44,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::{Cursor, Read, Seek};
 use std::path::{Path, PathBuf};
+use symbols::{check_dynamic_colour_symbols, exports, parse_nm_symbol_line};
+pub(crate) use symbols::{no_naga_symbols, no_wgsl_payload};
 pub use version::{hybrid_settings, stage_icon};
 
 pub(crate) const HYBRID_LIB: &str = "lib/arm64-v8a/libexact_android.so";
@@ -186,6 +189,7 @@ pub(crate) trait HybridTools {
     fn inspect(&self) -> Result<(String, String)>;
     /// The text of a compiled XML file in the APK.
     fn compiled_xml(&self, file: &str) -> Result<String>;
+    fn resource_table(&self) -> Result<String>;
     fn needed(&self, entry_name: &str, library: &[u8]) -> Result<String>;
     fn exported(&self, entry_name: &str, library: &[u8]) -> Result<String>;
     fn dynamic_symbols(&self, entry_name: &str, library: &[u8]) -> Result<String>;
@@ -366,6 +370,14 @@ impl HybridTools for ApkTools<'_, Option<&Path>> {
         run(&mut dump, &format!("read {file}"))
     }
 
+    fn resource_table(&self) -> Result<String> {
+        let mut dump = self.sdk.command(&self.sdk.aapt2);
+        run(
+            dump.args(["dump", "resources"]).arg(self.apk),
+            "read the resource table",
+        )
+    }
+
     fn needed(&self, entry_name: &str, library: &[u8]) -> Result<String> {
         let path = self.extract_hybrid(entry_name, library)?;
         self.sdk
@@ -532,80 +544,6 @@ pub(crate) fn check_surface_world_isolation(
             }
             bail!(
                 "libexact_surface.so for {package} leaked unrelated world symbol prefix {prefix} (LLP 1225.001 D2)"
-            );
-        }
-    }
-    Ok(())
-}
-
-fn parse_nm_symbol_line(line: &str) -> Option<(char, &str)> {
-    let mut parts = line.split_whitespace();
-    let (addr, ty, name, extra) = (parts.next()?, parts.next()?, parts.next()?, parts.next());
-    if extra.is_some() || !addr.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return None;
-    }
-    let [ch] = ty.as_bytes() else {
-        return None;
-    };
-    (ch.is_ascii_alphabetic() && !matches!(ch, b'U' | b'u')).then_some((*ch as char, name))
-}
-
-fn exports(required: &str) -> impl Fn((char, &str)) -> bool + '_ {
-    move |(ty, name)| name == required && matches!(ty, 'T' | 'W')
-}
-
-fn check_dynamic_colour_symbols(expect_dynamic_colours: bool, symbols: &str) -> Result<()> {
-    let mut parsed = symbols.lines().filter_map(parse_nm_symbol_line).peekable();
-    reject_if!(parsed.peek().is_none() =>
-        "{HYBRID_LIB} dynamic symbol table contains zero parseable symbols; verify packaged JNI exports");
-    if expect_dynamic_colours {
-        reject_if!(!parsed.any(exports(DYNAMIC_PALETTE_SYMBOL)) =>
-            "{HYBRID_LIB} is missing exported {DYNAMIC_PALETTE_SYMBOL}; build with --cfg exact_dynamic_colours and JNI version script");
-    } else {
-        let prefix = "Java_exact_android_DynamicPaletteNative_";
-        reject_if!(parsed.any(|(_, name)| name.starts_with(prefix)) =>
-            "{HYBRID_LIB} leaked {DYNAMIC_PALETTE_SYMBOL} into a non-dynamic-colour build (violates P9)");
-    }
-    Ok(())
-}
-
-/// Refuse any `naga` translator symbol in demangled or mangled `llvm-nm` output (`LLP 1224.000` D3).
-pub(crate) fn no_naga_symbols(symbols: &str) -> Result<()> {
-    reject_if!(symbols.trim().is_empty() =>
-        "surface symbol table is empty; build libexact_surface.so with strip=false before stripping");
-    let markers = ["naga::", "4naga", "libnaga"];
-    for line in symbols.lines() {
-        let lower = line.to_ascii_lowercase();
-        reject_if!(markers.iter().any(|needle| lower.contains(needle)) =>
-            "surface library linked forbidden shader translator symbol {line}; build with --cfg exact_baked_shaders");
-    }
-    Ok(())
-}
-
-/// Refuse raw WGSL shader fragments in the stripped `libexact_surface.so` bytes.
-pub(crate) fn no_wgsl_payload(bytes: &[u8]) -> Result<()> {
-    for needle in [
-        b"@vertex" as &[u8],
-        b"@fragment",
-        b"@compute",
-        b"@workgroup_size",
-        b"fn vs_main",
-        b"fn fs_main",
-        b"@group(",
-        b"@binding(",
-        b"var<uniform>",
-        b"var<storage",
-        b"fn exact_cloud_transmittance",
-        b"fn fx_translucency",
-        b"fn exact_road_elevation",
-        b"fn particle_picture",
-        b"fn sdf_box",
-        b"lit_payloads[",
-    ] {
-        if bytes.windows(needle.len()).any(|w| w == needle) {
-            let text = String::from_utf8_lossy(needle);
-            bail!(
-                "{SURFACE_LIB} contains raw WGSL marker `{text}`; build with --cfg exact_baked_shaders"
             );
         }
     }
@@ -1420,6 +1358,12 @@ pub(crate) fn verify_hybrid_with(
     }
     native_extraction(&tree)?;
     check_cleartext(&tree, expected.allow_cleartext)?;
+    manifest::check_languages(
+        &decoded_plan,
+        &tree,
+        entries.contains_key(crate::activity::LOCALES),
+        tools,
+    )?;
     native_views::network::verify(
         &tree,
         &entries,

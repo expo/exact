@@ -108,6 +108,7 @@ pub(super) fn read<'a>(step: &'a Step, root: &Path) -> Option<Result<Gesture<'a>
         TapForm::Dblclick => ("dblclick", json!({})),
         TapForm::Contextmenu => ("contextmenu", json!({})),
         TapForm::Wheel { dx, dy } => ("wheel", json!({"by":[dx, dy]})),
+        TapForm::Action(name) => ("action", json!({ "name": name })),
         TapForm::Into(key) => ("into", json!({ "key": key })),
         TapForm::History(by) => ("history", json!({ "by": by })),
         TapForm::DragEnter(offer) => match offered(offer, root) {

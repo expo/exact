@@ -882,8 +882,11 @@ impl CoreLayoutDriver {
             let ellipsis = (clamped_truncated || single_line_overflow).then(|| {
                 let lang = self.language(meta.style.typography().language);
                 let style = text_style(meta.kind, &meta.style, lang);
-                let input = exact_text::shaping::block_ellipsis(&style, env_rev);
-                let run = shaper_rc.borrow_mut().shape(&input.request());
+                let mut input = exact_text::shaping::block_ellipsis(&style, env_rev);
+                let mut shaper = shaper_rc.borrow_mut();
+                // The style can name a family and a weight that only the shaper knows the face of.
+                input.font = shaper.primary(&style.font);
+                let run = shaper.shape(&input.request());
                 run.glyphs.first().map(|g| ClampedEllipsis {
                     face: run.font.0,
                     gid: u16::try_from(g.id).unwrap_or(0),
