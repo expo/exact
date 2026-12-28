@@ -639,11 +639,16 @@ fn seeded_collection_range_ends_a_press_that_disables_it() {
                 generation: level.generation + 1,
                 ..level
             };
+            let left = Target {
+                visit: level.visit - 1,
+                ..level
+            };
             // The slider hears one press: it is disabled when the second starts.
             for (t, edge) in [
                 (level, ContactEdge::Down),
                 (level, ContactEdge::Down),
                 (replaced, ContactEdge::Cancel),
+                (left, ContactEdge::Cancel),
                 (level, ContactEdge::Cancel),
             ] {
                 let at = MouseRelease {

@@ -1,4 +1,4 @@
-use super::super::layers::tests::{in_window, Hand};
+use super::super::layers::tests::{in_window, labelled, Hand};
 use super::*;
 
 const PAGE: &str = r#"component App:
@@ -24,6 +24,9 @@ const PAGE: &str = r#"component App:
   action ask(e: PointerEvent):
     log = `${log}ask:down; `
     showModal("card")
+  action further(e: PointerEvent):
+    log = `${log}further:down; `
+    showModal("next")
   action lock(e: PointerEvent):
     log = `${log}lock:down; `
     off = true
@@ -62,6 +65,10 @@ const PAGE: &str = r#"component App:
       text `Way ${way}, presses ${presses}`
       dialog id="card" aria-label="Card":
         button "Close" commandfor="card" command="close"
+        box width=100 height=30 pointerdown=further pointerup=up("further") pointercancel=lost("further"):
+          text "Further"
+      dialog id="next" aria-label="Next":
+        button "Back" commandfor="next" command="close"
 "#;
 
 const GRIP: f32 = 0.;
@@ -121,6 +128,15 @@ async fn use_page() {
     hand.shows("Overs 1").await;
     at(&hand, GRIP, [50., 10.], &[]).await;
     hand.shows("Overs 2").await;
+    // A held pointer keeps its last point while it is outside the element and the window.
+    let beyond = (hand.0.width() + 200) as f32;
+    at(&hand, GRIP, [20., 10.], &["mousedown", "1"]).await;
+    at(&hand, GRIP, [30., 100.], &[]).await;
+    at(&hand, GRIP, [beyond, 100.], &[]).await;
+    at(&hand, GRIP, [45., 10.], &[]).await;
+    hand.shows(&status(25, 0)).await;
+    hand.run(&["mouseup", "1"]).await;
+    cleared(&hand).await;
     // The other buttons send nothing, and neither does a field or an element that hears it inside.
     at(&hand, GRIP, [40., 10.], &["click", "3"]).await;
     cleared(&hand).await;
@@ -180,7 +196,20 @@ async fn use_page() {
     let ends = "lock:down; lock:cancel 0; drop:down; ask:down; ask:cancel 0; ";
     logs(&hand, ends).await;
     hand.run(&["mouseup", "1"]).await;
-    hand.shows("Close").await;
+    hand.shows("Further").await;
+    // So does a dialog that opens from another one.
+    let further = labelled(hand.0.upcast_ref(), "Further").unwrap();
+    let place = further.compute_point(&hand.0, &gtk4::graphene::Point::new(5., 5.));
+    let (place, (dx, dy)) = (place.unwrap(), hand.0.surface_transform());
+    let place = [f64::from(place.x()) + dx, f64::from(place.y()) + dy];
+    let [x, y] = place.map(|v| (v.round() as i32).to_string());
+    hand.run(&["mousemove", "--window", "%1", &x, &y, "mousedown", "1"])
+        .await;
+    let ends = format!("{ends}further:down; further:cancel 0; ");
+    logs(&hand, &ends).await;
+    hand.run(&["mouseup", "1"]).await;
+    hand.shows("Back").await;
+    hand.click("1", "Back").await;
     hand.click("1", "Close").await;
     at(&hand, HOLD, [20., 10.], &["click", "1"]).await;
     logs(
@@ -209,6 +238,72 @@ async fn logs(hand: &Hand, text: &str) {
 }
 
 #[test]
+fn seeded_an_element_gets_only_the_edges_that_it_hears() {
+    use ContactEdge::{Cancel, Down, Move, Over, Up};
+    let target = Target {
+        visit: 1,
+        node: 2,
+        generation: 3,
+    };
+    let moves = PointerHandlers {
+        moves: true,
+        ..Default::default()
+    };
+    let up = PointerHandlers {
+        up: true,
+        ..Default::default()
+    };
+    let told = |hears| {
+        let (trail, (tx, rx)) = (Trail::default(), std::sync::mpsc::channel());
+        for (edge, x) in [
+            (Over, 1.),
+            (Down, 5.),
+            (Move, 7.),
+            (Cancel, 8.),
+            (Down, 10.),
+            (Move, 13.),
+            (Up, 14.),
+            (Over, 20.),
+        ] {
+            let at = exact_engine_api::MouseRelease {
+                client: [x, 0.],
+                border: None,
+                modifiers: 0,
+                detail: 1,
+            };
+            let contact = Contact {
+                edge,
+                at,
+                pointer: PointerType::Mouse,
+                pressure: 0.5,
+                moved: [0.; 2],
+            };
+            // The pointer comes back over the element before each event.
+            if edge != Over {
+                trail.enter();
+            }
+            trail.tell(hears, target, &tx, contact);
+        }
+        drop(tx);
+        let sent = rx.into_iter().map(|action| match action {
+            Action::Contact(_, contact) => (contact.edge, contact.moved[0], contact.pressure),
+            _ => unreachable!(),
+        });
+        sent.collect::<Vec<_>>()
+    };
+    assert_eq!(
+        told(moves),
+        [
+            (Over, 0., 0.),
+            (Move, 2., 0.5),
+            (Move, 3., 0.5),
+            (Over, 6., 0.)
+        ]
+    );
+    assert_eq!(told(up), [(Cancel, 1., 0.), (Up, 1., 0.)]);
+}
+
+#[test]
 #[ignore = "requires an isolated X11 display with xdotool"]
 fn seeded_elements_hear_one_end_of_each_press_in_a_real_window() {
     let name = "contacts::tests::seeded_elements_hear_one_end_of_each_press_in_a_real_window";
@@ -226,8 +321,10 @@ const PANES: &str = r#"component App:
     log = `${log}${id}:up; `
   action lost(id: string):
     log = `${log}${id}:cancel; `
+  action over(id: string):
+    log = `${log}${id}:over; `
   view:
-    column width=400 height=300:
+    column width=400 height=400:
       box width=200 height=60 pointerdown=down("pane") pointermove=move pointerup=up("pane") pointercancel=lost("pane"):
         scroll width=200 height=60:
           column width=200 height=600:
@@ -236,8 +333,16 @@ const PANES: &str = r#"component App:
         column width=200 height=600:
           text "Still"
       input type="range" value=50 pointermove=move pointerup=up("level") aria-label="Level" width=200 height=30
-      box width=200 height=40 pointerdown=down("form"):
+      row width=200 height=40 pointerdown=down("form"):
         input type="checkbox" checked=false aria-label="Check" width=30 height=30
+        input type="date" value="2028-02-01" aria-label="Date" width=150 height=40
+      box width=200 height=60 touch-action="none" pointerdown=down("kept") pointermove=move pointerup=up("kept") pointercancel=lost("kept"):
+        scroll width=200 height=60:
+          column width=200 height=600:
+            text "Kept"
+      box width=200 height=40 pointermove=over("outer"):
+        box width=100 height=40 pointermove=over("inner"):
+          text "Inner"
       text `Log ${log}.`
       text `Way ${way}`
 "#;
@@ -245,6 +350,8 @@ const PANES: &str = r#"component App:
 const STILL: f32 = 60.;
 const RANGE: f32 = 120.;
 const FORM: f32 = 150.;
+const KEPT: f32 = 190.;
+const OVER: f32 = 250.;
 
 /// Drag a finger up from a place in the page. No X11 tool sends a touch, so this fills in the event
 /// of GDK's backends (`_GdkTouchEvent` in GTK's gdkeventsprivate.h) and hands it to the surface.
@@ -309,13 +416,27 @@ fn scrolled(hand: &Hand, [x, y]: [f32; 2]) -> f64 {
 
 async fn use_panes() {
     let hand = Hand::opened("Pane").await;
-    // A checkbox and a scroll bar keep their press.
+    // Only the innermost element tells of a move, and the window hears it too.
+    let window = gtk4::EventControllerMotion::new();
+    let heard = Rc::new(Cell::new(false));
+    let hears = heard.clone();
+    window.connect_motion(move |_, _, _| hears.set(true));
+    hand.0.add_controller(window);
+    at(&hand, OVER, [30., 30.], &[]).await;
+    logs(&hand, "inner:over; ").await;
+    assert!(heard.replace(false), "the move goes on to the window");
+    at(&hand, OVER, [150., 30.], &[]).await;
+    let over = "inner:over; outer:over; ";
+    logs(&hand, over).await;
+    // A checkbox, a date and a scroll bar keep their press. A release beside the date opens nothing.
     at(&hand, FORM, [15., 15.], &["click", "1"]).await;
+    at(&hand, FORM, [100., 20.], &["mousedown", "1"]).await;
+    at(&hand, 0., [300., 20.], &["mouseup", "1"]).await;
     at(&hand, 0., [197., 20.], &["mousedown", "1"]).await;
     at(&hand, 0., [197., 40.], &["mouseup", "1"]).await;
     // A finger scrolls what is under it, unless that has `touch-action="none"`.
     swipes(&hand, [50., STILL + 50.]).await;
-    logs(&hand, "still:down touch; still:up; ").await;
+    logs(&hand, &format!("{over}still:down touch; still:up; ")).await;
     assert_eq!(scrolled(&hand, [50., STILL + 30.]), 0.);
     let before = scrolled(&hand, [50., 30.]);
     assert!(before > 0., "the bar scrolls");
@@ -327,10 +448,19 @@ async fn use_panes() {
         }
         glib::timeout_future(std::time::Duration::from_millis(20)).await;
     }
+    // This move follows the release of the bar, which holds the pointer until then.
+    at(&hand, OVER, [30., 30.], &[]).await;
+    let log = format!("{over}still:down touch; still:up; inner:over; ");
+    logs(&hand, &log).await;
     swipes(&hand, [50., 50.]).await;
-    let log = "still:down touch; still:up; pane:down touch; pane:cancel; ";
-    logs(&hand, log).await;
+    let log = format!("{log}pane:down touch; pane:cancel; ");
+    logs(&hand, &log).await;
     assert!(scrolled(&hand, [50., 30.]) > 0.);
+    // `touch-action` around a scroller does not hold it.
+    swipes(&hand, [50., KEPT + 50.]).await;
+    let log = format!("{log}kept:down touch; kept:cancel; ");
+    logs(&hand, &log).await;
+    assert!(scrolled(&hand, [50., KEPT + 30.]) > 0.);
     // The first move after a press on a slider measures from the release.
     at(&hand, RANGE, [20., 15.], &["mousedown", "1"]).await;
     at(&hand, RANGE, [80., 15.], &["mouseup", "1"]).await;

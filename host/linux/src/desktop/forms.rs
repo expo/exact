@@ -256,6 +256,7 @@ fn sections(choices: &Choices) -> gio::ListModel {
 }
 
 use exact_core_engine::forms::{ControlEdit, FormState};
+use exact_core_engine::PointerHandlers;
 use exact_engine_api::{Contact, ContactEdge, PointerType};
 
 pub(super) fn input(
@@ -308,7 +309,7 @@ impl Kept {
                 target,
                 tx.clone(),
                 Rc::clone(applying),
-                c.meta.pointer.moves,
+                c.meta.pointer,
             ))),
             _ => None,
         }
@@ -357,8 +358,7 @@ pub(super) struct Slide {
     padding: RefCell<native::Background>,
     drag: RefCell<Option<Drag>>,
     pub trail: Rc<contacts::Trail>,
-    /// Whether the app hears each move of a press.
-    moves: bool,
+    hears: PointerHandlers,
     target: Target,
     tx: Sender<Action>,
 }
@@ -379,7 +379,7 @@ impl Slide {
         target: Target,
         tx: Sender<Action>,
         applying: Rc<Cell<bool>>,
-        moves: bool,
+        hears: PointerHandlers,
     ) -> Rc<Self> {
         let widget = scale();
         widget.set_round_digits(-1);
@@ -399,7 +399,7 @@ impl Slide {
             padding: RefCell::default(),
             drag: RefCell::new(None),
             trail: Rc::default(),
-            moves,
+            hears,
             target,
             tx,
         });
@@ -441,7 +441,7 @@ impl Slide {
             };
             match event.event_type() {
                 ButtonPress | TouchBegin => slide.press(event),
-                MotionNotify | TouchUpdate => slide.follow(event, slide.moves),
+                MotionNotify | TouchUpdate => slide.follow(event, true),
                 ButtonRelease | TouchEnd if slide.held_by(event) => {
                     slide.follow(event, false);
                     slide.release();
@@ -503,7 +503,6 @@ impl Slide {
                 offered: from,
                 contact,
             });
-            self.trail.forget();
             self.tell(contact, ContactEdge::Down);
         }
     }
@@ -527,15 +526,8 @@ impl Slide {
 
     fn tell(&self, contact: Option<Contact>, edge: ContactEdge) {
         if let Some(contact) = contact {
-            let held = matches!(edge, ContactEdge::Down | ContactEdge::Move);
-            let pressure = f32::from(held) * contact.pressure;
-            let mut contact = Contact {
-                edge,
-                pressure,
-                ..contact
-            };
-            self.trail.step(&mut contact);
-            let _ = (self.tx).send(Action::Contact(self.target, Box::new(contact)));
+            let contact = Contact { edge, ..contact };
+            (self.trail).tell(self.hears, self.target, &self.tx, contact);
         }
     }
 

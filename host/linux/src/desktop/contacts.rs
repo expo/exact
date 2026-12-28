@@ -9,23 +9,54 @@ use gtk4::{EventSequenceState::Denied, GestureDrag, ScrolledWindow};
 const DRAG: f64 = 4.;
 /// How far a finger moves in a scroller before the scroller takes it.
 const PAN: f64 = 8.;
-/// Names the controllers that make a widget the innermost one.
-const NAME: &str = "exact-contacts";
+/// Names the controllers that make a widget the innermost one for a press.
+const PRESSES: &str = "exact-presses";
+/// Names the controllers that make a widget the innermost one for a move with no button down.
+const MOVES: &str = "exact-moves";
+/// The class of a button that is a field, and keeps its press as other fields do.
+pub(super) const FIELD: &str = "exact-field";
 
-/// The last place that an element heard of.
+/// The last place of the pointer of an element.
 #[derive(Default)]
-pub(super) struct Trail(Cell<Option<[f32; 2]>>);
+pub(super) struct Trail {
+    last: Cell<Option<[f32; 2]>>,
+    held: Cell<bool>,
+}
 
 impl Trail {
-    pub fn forget(&self) {
-        self.0.set(None);
+    /// The pointer came over the element. A held one was followed outside it too.
+    fn enter(&self) {
+        if !self.held.get() {
+            self.last.set(None);
+        }
     }
 
-    /// The way to a point from the last one, and from nowhere no way.
-    pub fn step(&self, contact: &mut Contact) {
+    /// Tell an element of the pointer, if it hears this edge.
+    pub fn tell(
+        &self,
+        hears: PointerHandlers,
+        target: Target,
+        tx: &Sender<Action>,
+        mut contact: Contact,
+    ) {
+        use ContactEdge::{Cancel, Down, Move, Over, Up};
         let to = contact.at.client;
-        let from = self.0.replace(Some(to)).unwrap_or(to);
+        let from = self.last.replace(Some(to));
+        let from = from.filter(|_| contact.edge != Down).unwrap_or(to);
         contact.moved = [to[0] - from[0], to[1] - from[1]];
+        self.held.set(matches!(contact.edge, Down | Move));
+        if !self.held.get() {
+            contact.pressure = 0.;
+        }
+        let heard = match contact.edge {
+            Down => hears.down,
+            Move | Over => hears.moves,
+            Up => hears.up,
+            Cancel => hears.cancel || hears.up,
+        };
+        if heard {
+            let _ = tx.send(Action::Contact(target, Box::new(contact)));
+        }
     }
 }
 
@@ -58,7 +89,7 @@ struct Hold {
     hit: Widget,
     dragged: bool,
     claimed: bool,
-    _still: Option<Still>,
+    still: Option<Still>,
 }
 
 struct Listener {
@@ -72,16 +103,11 @@ struct Listener {
 impl Listener {
     fn tell(&self, edge: ContactEdge, mut contact: Contact) {
         let moves = matches!(edge, ContactEdge::Move | ContactEdge::Over);
-        let still = self.trail.0.get() == Some(contact.at.client);
-        if moves && (still || !self.hears.moves) {
+        if moves && self.trail.last.get() == Some(contact.at.client) {
             return;
         }
-        self.trail.step(&mut contact);
-        if !matches!(edge, ContactEdge::Down | ContactEdge::Move) {
-            contact.pressure = 0.;
-        }
         contact.edge = edge;
-        let _ = (self.tx).send(Action::Contact(self.target, Box::new(contact)));
+        (self.trail).tell(self.hears, self.target, &self.tx, contact);
     }
 
     /// Start the press, if no element or control inside takes it.
@@ -90,21 +116,22 @@ impl Listener {
             .downcast_ref::<gdk::TouchEvent>()
             .is_some_and(|touch| !touch.is_emulating_pointer());
         let hit = gesture::gesture_target(widget, event).filter(|hit| {
-            let inside = std::iter::successors(Some(hit.clone()), WidgetExt::parent);
-            !inside.take_while(|w| w != widget).any(|w| keeps(&w))
+            !inside(widget, hit).any(|w| w.has_css_class(FIELD) || hears(&w, PRESSES))
         });
         let (false, Some(hit), Some(contact)) = (second, hit, forms::contact(widget, event)) else {
             return false;
         };
-        let still = self.hears.keeps_touch && contact.pointer == PointerType::Touch;
+        // As in a browser, `touch-action` counts up to the first scroller around the finger.
+        let still = self.hears.keeps_touch
+            && contact.pointer == PointerType::Touch
+            && !inside(widget, &hit).any(|w| w.is::<ScrolledWindow>());
         *self.held.borrow_mut() = Some(Hold {
             contact,
             hit,
             dragged: false,
             claimed: false,
-            _still: still.then(|| Still::around(widget)),
+            still: still.then(|| Still::around(widget)),
         });
-        self.trail.forget();
         self.tell(ContactEdge::Down, contact);
         true
     }
@@ -122,7 +149,7 @@ impl Listener {
         let Some(hold) = held.as_mut() else { return };
         hold.contact = contact;
         hold.dragged |= dx.hypot(dy) > DRAG;
-        let finger = contact.pointer == PointerType::Touch && !self.hears.keeps_touch;
+        let finger = contact.pointer == PointerType::Touch && hold.still.is_none();
         if finger && scrolls_inside(&hold.hit, &widget, [dx, dy]) {
             drop(held);
             self.end(ContactEdge::Cancel);
@@ -163,12 +190,18 @@ impl Listener {
     }
 }
 
-/// Whether a widget inside an element keeps a press from it.
-fn keeps(widget: &Widget) -> bool {
+/// The widgets from the one under the pointer up to an element, without the element.
+fn inside<'a>(widget: &'a Widget, hit: &Widget) -> impl Iterator<Item = Widget> + 'a {
+    let around = std::iter::successors(Some(hit.clone()), WidgetExt::parent);
+    around.take_while(move |w| w != widget)
+}
+
+/// Whether a widget has the controller of this name, or a page of its own that hears the pointer.
+fn hears(widget: &Widget, name: &str) -> bool {
     let controllers = widget.observe_controllers();
     let named = controllers.iter::<glib::Object>().flatten().any(|c| {
-        let name = c.downcast_ref::<gtk4::EventController>();
-        name.and_then(|c| c.name()).as_deref() == Some(NAME)
+        let controller = c.downcast_ref::<gtk4::EventController>();
+        controller.and_then(|c| c.name()).as_deref() == Some(name)
     });
     named || widget.type_().name().starts_with("WebKit")
 }
@@ -229,7 +262,7 @@ pub(super) fn attach(
         return;
     }
     let gesture = GestureDrag::new();
-    gesture.set_name(Some(NAME));
+    gesture.set_name(Some(PRESSES));
     gesture.set_propagation_phase(gtk4::PropagationPhase::Capture);
     let to = listener.clone();
     gesture.connect_drag_begin(move |gesture, _, _| {
@@ -247,6 +280,9 @@ pub(super) fn attach(
             to.follow(gesture, &event, [dx, dy]);
         }
     });
+    // GTK tells a gesture nothing when its widget goes away during the press.
+    let to = listener.clone();
+    widget.connect_unmap(move |_| to.end(ContactEdge::Cancel));
     let to = listener.clone();
     gesture.connect_cancel(move |_, _| to.end(ContactEdge::Cancel));
     gesture.connect_drag_end(move |gesture, _, _| {
@@ -261,27 +297,29 @@ pub(super) fn attach(
     widget.add_controller(gesture);
 }
 
-/// Follow a pointer with no button down. The innermost element keeps each move.
+/// Follow a pointer with no button down. Only the innermost element tells of a move, which goes on
+/// to the other controllers around it.
 fn hover(widget: &Widget, listener: Rc<Listener>) {
     let enters = gtk4::EventControllerMotion::new();
     let to = listener.clone();
-    enters.connect_enter(move |_, _, _| to.trail.forget());
+    enters.connect_enter(move |_, _, _| to.trail.enter());
     widget.add_controller(enters);
     let events = gtk4::EventControllerLegacy::new();
+    events.set_name(Some(MOVES));
     events.connect_event(move |events, event| {
         use gdk::ModifierType as M;
         let buttons =
             M::BUTTON1_MASK | M::BUTTON2_MASK | M::BUTTON3_MASK | M::BUTTON4_MASK | M::BUTTON5_MASK;
-        if event.event_type() != gdk::EventType::MotionNotify
-            || event.modifier_state().intersects(buttons)
-        {
-            return glib::Propagation::Proceed;
+        let over = event.event_type() == gdk::EventType::MotionNotify
+            && !event.modifier_state().intersects(buttons);
+        if let Some(widget) = events.widget().filter(|_| over) {
+            let innermost = gesture::hit(&widget, event)
+                .is_some_and(|hit| !inside(&widget, &hit).any(|w| hears(&w, MOVES)));
+            if let Some(contact) = forms::contact(&widget, event).filter(|_| innermost) {
+                listener.tell(ContactEdge::Over, contact);
+            }
         }
-        let widget = events.widget();
-        if let Some(contact) = widget.and_then(|w| forms::contact(&w, event)) {
-            listener.tell(ContactEdge::Over, contact);
-        }
-        glib::Propagation::Stop
+        glib::Propagation::Proceed
     });
     widget.add_controller(events);
 }

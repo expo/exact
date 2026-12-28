@@ -1115,7 +1115,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 Action::Contact(t, contact)
                     if surface.view.snapshot.item(t.node).is_some_and(|i| {
                         // A press also ends on an element that is disabled or covered by now.
-                        contact.edge.ends() && i.node.generation == t.generation
+                        // A dialog has a later visit than its page.
+                        contact.edge.ends()
+                            && t.visit >= visits.page
+                            && i.node.generation == t.generation
                             || live(*t) && i.node.flags & flag::DISABLED == 0
                     }) => {}
                 #[cfg(feature = "commands")]
