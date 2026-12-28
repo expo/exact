@@ -74,6 +74,9 @@ impl Build {
             .env_remove("RUSTFLAGS")
             .output()
             .unwrap();
+        // Cargo only warns when two targets share an output file, yet one can replace the other.
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!stderr.contains("output filename collision"), "{stderr}");
         for line in String::from_utf8_lossy(&output.stdout).lines() {
             if !line.contains("compiler-artifact") {
                 continue;
