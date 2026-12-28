@@ -124,9 +124,7 @@ private final class BoxMirror: NativeBackground {
     let face = SceneIdentifiedView(frame: box.bounds)
     let content = box.makeContent()
     content.translatesAutoresizingMaskIntoConstraints = true
-    mirror.setAccessibilityElement(false)
-    face.setAccessibilityElement(false)
-    content.setAccessibilityElement(false)
+    for view in [mirror, face, content] { view.setAccessibilityElement(false) }
     mirror.translated = box.translatesAutoresizingMaskIntoConstraints
     box.translatesAutoresizingMaskIntoConstraints = true
     box.clearSurface()
