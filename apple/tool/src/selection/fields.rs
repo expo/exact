@@ -74,11 +74,12 @@ fn field_property(plan: &Plan, prop: PropId, matches: impl Fn(&BindingsRow) -> b
 
 pub(super) fn textareas(plan: &Plan) -> impl Iterator<Item = NodesRow> + '_ {
     inputs(plan).filter(|node| {
-        node_bindings(plan, node).any(|b| {
-            b.is_prop(PropId::SemanticTag)
-                && literal_string(plan, b.expr)
-                    .is_none_or(|tag| tag.eq_ignore_ascii_case("textarea"))
-        })
+        exact_core_plan::vertical_input(plan, node)
+            || node_bindings(plan, node).any(|b| {
+                b.is_prop(PropId::SemanticTag)
+                    && literal_string(plan, b.expr)
+                        .is_none_or(|tag| tag.eq_ignore_ascii_case("textarea"))
+            })
     })
 }
 
@@ -174,6 +175,9 @@ pub fn field_without_value(plan: &Plan) -> bool {
 /// A field that can refuse an edit: it is read-only, or it shows a value that nothing here changes.
 pub(crate) fn field_refuses(plan: &Plan) -> bool {
     use exact_plan::{Opcode as Op, Value};
+    if exact_core_link::plan_uses_vertical_input(plan) {
+        return true;
+    }
     // Contract lowers readonly to editable = !readonly.
     let editable = [Op::Bool as u8, 0, Op::Not as u8, Op::Return as u8];
     let edits = [

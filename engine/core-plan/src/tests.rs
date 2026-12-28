@@ -789,11 +789,11 @@ component App:
             assert!(expected.remove("style.caret_color"));
         }
         if host == AdmissionHost::AndroidCanvas {
-            assert!(expected.insert("prop.textAxis".into()));
             assert!(expected.insert("prop.screencapture".into()));
             assert!(expected.insert("prop.screenbrightness".into()));
         }
         if apple || host == AdmissionHost::AndroidCanvas {
+            assert!(expected.insert("prop.textAxis".into()));
             assert!(expected.insert("prop.decorations".into()));
             assert!(expected.insert("prop.atomFaces".into()));
             assert!(expected.insert("table.sounds".into()));

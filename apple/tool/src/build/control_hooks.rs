@@ -420,6 +420,11 @@ impl SwiftHooks {
             if self.textarea && self.markdown {
                 let _ = writeln!(out, "typealias MarkdownTextAreaBase = {base}");
             }
+            if self.vertical_input {
+                let _ = writeln!(out, "typealias VerticalInputBase = {base}");
+                out.push_str(include_str!("../../../controls/VerticalInput.swift"));
+                types.push_str("    if node.flags & SceneFlag.fieldMultiline == 0, let hints: ExactSceneFieldHints = view.snapshot?.row(node.node, .fieldhints), hints.content_sizing == 1 { return VerticalInput.self }\n");
+            }
             out.push_str("@MainActor func installEditor(_ view: SessionView, _ child: UIView) {\n  if let field = child as? UITextField { view.installField(field) }\n");
             if self.textarea {
                 let area = swift(self.markdown, "MarkdownTextArea", base);

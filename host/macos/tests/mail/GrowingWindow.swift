@@ -43,6 +43,38 @@ extension ExactMacAppDelegate {
     func press(_ name: String) {
       precondition(host.performAccessiblePress(find(name)!))
     }
+    let address = host.views[find("address")!] as! SceneTextAreaScroll
+    let editor = address.textArea
+    let url = "https://example.org/" + String(repeating: "a", count: 82)
+    precondition(window.makeFirstResponder(editor))
+    let paste = NSPasteboard.withUniqueName()
+    defer { paste.releaseGlobally() }
+    paste.setString(url + "\r\n", forType: .string)
+    precondition(editor.readSelection(from: paste, type: .string))
+    until("wrapped address") { host.snapshot?.text(find("address")!) == url }
+    let wide = address.frame.height
+    press("width")
+    until("capped address") { address.frame.height == 80 && address.frame.height > wide }
+    precondition(editor.string == url)
+    editor.keyDown(
+      with: NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false,
+        keyCode: 36)!)
+    until("submitted address") { host.snapshot?.text(find("receipt")!) == "1 " + url }
+    precondition(editor.string == url)
+    editor.setMarkedText(
+      "に", selectedRange: NSRange(location: 1, length: 0),
+      replacementRange: editor.selectedRange())
+    precondition(editor.hasMarkedText())
+    editor.insertNewline(nil)
+    editor.insertText("日", replacementRange: editor.markedRange())
+    press("width")
+    until("address widened") {
+      address.frame.width == 340 && host.snapshot?.text(find("address")!) == url + "日"
+    }
+    precondition(host.snapshot?.text(find("receipt")!) == "1 " + url)
     var edits = 0
     func check(_ height: CGFloat, width: CGFloat = 240) {
       window.layoutIfNeeded()

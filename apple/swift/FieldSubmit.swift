@@ -123,6 +123,18 @@ extension SessionView {
           ?? FieldCapture().extending(field))
   }
 
+  func submitVerticalInput(_ editor: UITextView) {
+    let id = UInt32(clamping: editor.tag)
+    guard editor.isEditable, editor.markedTextRange == nil, views[id] === editor,
+      let snapshot, let node = snapshot.node(id),
+      node.flags & SceneFlag.fieldSubmit != 0, !snapshot.fieldInert(id),
+      let shown = snapshot.shown(
+        ExactSceneTarget(
+          revision: snapshot.header.revision, node: id, generation: node.generation))
+    else { return }
+    deliverFieldSubmit(shown)
+  }
+
   func deliverFieldSubmit(_ shown: ShownTarget) {
     guard let session else { return }
     var target = shown.target

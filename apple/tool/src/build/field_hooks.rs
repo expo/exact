@@ -56,6 +56,8 @@ impl SwiftHooks {
             config.uikit.keyboard_accessory,
             "keyboard/TextAreaAccessory",
         );
+        config.vertical_input = enabled(exact_core_link::plan_uses_vertical_input);
+        self.vertical_input = self.field && config.vertical_input;
         self.growing_textarea = textarea && enabled(selection::growing_textarea);
         sources.swift(
             textarea && enabled(selection::textarea_dismissal),
@@ -148,6 +150,35 @@ fn caret_colour_links_only_with_a_field_and_a_caret_declaration() {
             sources.iter().any(|p| p.ends_with("CaretColour.swift")),
             expected,
             "{style} on the parent of {child}"
+        );
+    }
+}
+
+#[test]
+fn only_a_wrapping_input_links_the_axis() {
+    for (field, wraps) in [
+        ("input", false),
+        (r#"textarea field-sizing="content""#, false),
+        (
+            r#"input -exact-text-axis="vertical" field-sizing="content""#,
+            true,
+        ),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state address = \"\"\n  view:\n    {field} bind=address aria-label=\"Address\"\n"
+        )).unwrap();
+        let (config, _) = field_sources(&plan, false, false);
+        assert_eq!(
+            selection::textarea(&plan),
+            field.starts_with("textarea") || wraps
+        );
+        assert_eq!(
+            config
+                .product_rustflags()
+                .iter()
+                .any(|flag| flag.contains("exact_vertical_input")),
+            wraps,
+            "{field}"
         );
     }
 }

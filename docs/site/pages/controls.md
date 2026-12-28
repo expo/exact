@@ -307,7 +307,7 @@ Android, Linux and Windows refuse the `resize` style. For an app that also runs 
 
 ### Show a long value on several lines
 
-An `input` shows one line, so a long web address runs out of view. On Android, `-exact-text-axis="vertical"` wraps it. The field grows with its lines up to `max-height` and then scrolls. It is still an `input`: Return and the keyboard's action key run `submit`, and a pasted line break is dropped.
+An `input` shows one line, so a long web address runs out of view. On Android, iOS and macOS, `-exact-text-axis="vertical"` wraps it. The field grows with its lines up to `max-height` and then scrolls. It is still an `input`: Return and the keyboard's action key run `submit`, and a pasted line break is dropped.
 
 ```contract
 component App:
@@ -321,7 +321,7 @@ component App:
       text applied width="100%" overflow-wrap="break-word"
 ```
 
-It needs `field-sizing="content"` and works with `type="text"`, `"url"` and `"email"`. `exact check` refuses it for the web, iOS, macOS, Linux and Windows so far. There, show the whole value below an ordinary field:
+It needs `field-sizing="content"` and works with `type="text"`, `"url"` and `"email"`. `exact check` refuses it for the web, Linux and Windows. There, show the whole value below an ordinary field:
 
 ```contract
 component App:

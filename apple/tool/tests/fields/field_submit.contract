@@ -6,7 +6,15 @@ component App:
   action submit:
     submitted = draft
     draft = ""
+  state address = ""
+  state receipt = ""
+  state returns = 0
+  action apply:
+    returns = returns + 1
+    receipt = address
   view:
     column:
       input value=draft input=edit submit=submit aria-label="Draft"
+      input bind=address -exact-text-axis="vertical" field-sizing="content" width="100%" max-height="5rem" enterkeyhint="done" submit=apply aria-label="Address" testId="address"
+      text `${returns} ${receipt}` testId="receipt" width="100%" overflow-wrap="break-word"
       text `Submitted: ${submitted}`

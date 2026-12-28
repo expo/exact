@@ -336,6 +336,13 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
         } else {
             area
         };
+        let area = if selected.archive_plan.vertical_input {
+            writeln!(swift, "typealias MacVerticalBase = {area}").unwrap();
+            swift.push_str(include_str!("../swift/VerticalInput.swift"));
+            "MacVerticalArea"
+        } else {
+            area
+        };
         let area = if selected.archive_plan.field_length {
             writeln!(swift, "typealias MacLimitedBase = {area}").unwrap();
             swift.push_str(include_str!("../swift/FieldLength.swift"));
@@ -1085,10 +1092,14 @@ fn emit_field_and_tier2_links(selected: &SelectedPlan, swift: &mut String) {
         "deliverAppFieldSubmit(_ host: SessionView, _ id: UInt32) -> Bool" => "host.deliverFieldSubmit(nodeId: id)", "false";
         @MainActor "saveMacFieldEdit(_ view: NSView)" => "(view as? SceneTextField)?.saveInterruptedEdit()";
     }
+    let vertical = optional(
+        selected.archive_plan.vertical_input,
+        " || hints?.contentSizing == 1",
+    );
     let recipient = |source| optional(selected.recipient_fields, source);
     swift_sources!(swift; selected.field => [
         r#"@MainActor func makeMacFieldView(_ id: UInt32, multiline: Bool, hints: MacFieldHints?, host: SessionView) -> (NSView, Bool) {
-  if multiline { return SceneTextAreaScroll.mount(id, in: host) }
+  if multiline"#, vertical, r#" { return SceneTextAreaScroll.mount(id, in: host) }
   if hints?.secure == 1 {
     let field = SceneSecureTextField(nodeId: id, frame: .zero)
     field.host = host
@@ -1101,7 +1112,7 @@ fn emit_field_and_tier2_links(selected: &SelectedPlan, swift: &mut String) {
   return (field, false)
 }
 func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?) -> Bool {
-  if multiline { return view is SceneTextAreaScroll }
+  if multiline"#, vertical, r#" { return view is SceneTextAreaScroll }
 "#,
         recipient("  if hints?.multiple == 1 { return view is SceneRecipientField }\n"),
         r#"  return hints?.secure == 1 ? (view is SceneSecureTextField) : (view is SceneTextField)

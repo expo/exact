@@ -34,8 +34,16 @@ component App:
     narrow = !narrow
   action clear:
     draft = ""
+  state address = ""
+  state receipt = ""
+  state returns = 0
+  action apply:
+    returns = returns + 1
+    receipt = address
   view:
     column width="100%" height="100%" align-items="flex-start":
+      input testId="address" aria-label="Address" bind=address -exact-text-axis="vertical" field-sizing="content" width=(narrow ? 88 : 340) max-height=80 enterkeyhint="done" submit=apply position="absolute" left=0 top=0 font-size=14
+      text `${returns} ${receipt}` testId="receipt" position="absolute" top=90
       textarea id="draft"
         testId="draft"
         aria-label="Draft"

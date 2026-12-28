@@ -431,6 +431,7 @@ pub(super) struct SwiftHooks {
     pub measured_checks: bool,
     /// A label can own the selection of its paragraph.
     pub selected_labels: bool,
+    pub vertical_input: bool,
     pub growing_textarea: bool,
     pub markdown: bool,
     pub native_hints: bool,
