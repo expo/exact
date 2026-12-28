@@ -196,7 +196,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
   func applicationWillFinishLaunching(_ notification: Notification) {
     let info = Bundle.main.infoDictionary ?? [:]
     let waits = ["CFBundleURLTypes", "CFBundleDocumentTypes", "UTExportedTypeDeclarations"]
-    if waits.allSatisfy({ info[$0] == nil }) { startIfNeeded() }
+    if !waitsForSpotlight(self), waits.allSatisfy({ info[$0] == nil }) { startIfNeeded() }
   }
   func applicationDidFinishLaunching(_ notification: Notification) { startIfNeeded() }
 
@@ -381,6 +381,8 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
   window.makeKeyAndOrderFront(nil)
   if #available(macOS 14, *) { NSApp.activate() } else { NSApp.activate(ignoringOtherApps: true) }
 }
+
+@inline(__always) private func waitsForSpotlight(_: some NSObject) -> Bool { false }
 
 @inline(__always) private func macLaunchLocation<T: NSObject>(_ app: T, _ raw: String) -> String {
   raw

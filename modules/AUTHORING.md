@@ -6417,6 +6417,26 @@ Keep authentication callbacks on distinct schemes. A link cannot resume
 an operation from a previous process. The receiving activity, scene or
 window owns the navigation.
 
+For **Spotlight results** in a standalone iOS or macOS app, let one
+Swift provider map the selected item to a route. Add
+`requires app.spotlight` to its `module.contract` and include
+`"app.spotlight"` in the app's `grants`. Use the module in Contract as
+you would for indexing. On the module class, implement the following
+method for an app with routes `/` and `/article/:id`.
+
+```swift
+static func spotlightRoute(for identifier: String) -> String {
+  identifier == "a:7/notes?x=%20#café" ? "/article/7" : "/"
+}
+```
+
+Each selection supplies the original `CSSearchableItem.uniqueIdentifier`,
+even when it launches the app. The method runs on the main actor and can
+run before a module instance exists. Return a local path promptly. Check
+the current account and send a missing or inaccessible item to the
+library. If that needs a database read, return a route that does the
+lookup in a resource. The app maintains its own index.
+
 ## Rebuild after a native edit
 
 Use the same development build command and output directory. The builder

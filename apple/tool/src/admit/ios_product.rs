@@ -115,6 +115,9 @@ pub fn check_ios_product(
         check(classify::tier2_atom_faces(plan));
     }
     if !standalone {
+        if manifest.maps_spotlight() {
+            check(Some(("grants", "app.spotlight needs a standalone iOS app. Remove the provider or build without collections, Canvas or a world.")));
+        }
         check(classify::unlinked_wakelock(plan));
         check(classify::unlinked_sounds(plan));
         check(classify::unlinked_field_decorations(plan));

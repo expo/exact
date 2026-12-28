@@ -848,3 +848,22 @@ fn ios_calls_push_requires_a_selected_transport_and_receiver() {
         "{error}"
     );
 }
+
+#[test]
+fn spotlight_needs_an_apple_host_and_the_apps_approval() {
+    let app = App::new();
+    let doc = |grants: &[&str]| serde_json::json!({"packages":["local/scanner"], "grants":grants});
+    let grant = "app.spotlight";
+    let error = provider_release(&app, grant, &doc(&[])).unwrap_err();
+    assert!(error.contains("Add app.spotlight"), "{error}");
+    provider_release(&app, grant, &doc(&[grant])).unwrap();
+    for target in Target::ALL {
+        if !matches!(target, Target::Ios | Target::Macos) {
+            let error = load(&app.0, "local/scanner", target).unwrap_err();
+            assert!(
+                error.contains("app.spotlight requires iOS or macOS"),
+                "{error}"
+            );
+        }
+    }
+}

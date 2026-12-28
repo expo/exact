@@ -99,6 +99,8 @@ pub(super) const NO_PUSH: &str =
 pub(super) const RECORDING: &str = "geolocation.background-updates";
 /// The provider runs at each start of the process, before a window opens.
 pub const LAUNCH: &str = "app.launch";
+/// A Swift provider maps a selected search result to a local route.
+pub const SPOTLIGHT: &str = "app.spotlight";
 const PURPOSE: &str = "NSLocationWhenInUseUsageDescription";
 
 pub(super) fn check_provider_requirements(
@@ -142,6 +144,12 @@ pub(super) fn check_provider_requirements(
                 "Declare requires {base} alongside requires {capability} in module.contract."
             ));
         }
+    }
+    if requires(SPOTLIGHT) && !matches!(target, Target::Ios | Target::Macos) {
+        return Err(format!(
+            "{SPOTLIGHT} requires iOS or macOS. On {}, select a module without {SPOTLIGHT}.",
+            target.as_str()
+        ));
     }
     for (grant, instead) in [
         (ICLOUD_DOCUMENTS, "read a file that the person picks"),
@@ -491,6 +499,7 @@ pub fn check_ios_background(
     for (name, requested) in [
         (RECORDING, granted(RECORDING)),
         (LAUNCH, granted(LAUNCH)),
+        (SPOTLIGHT, granted(SPOTLIGHT)),
         (CALLS, ios_calls_requested(manifest)?),
         (PUSH, granted(PUSH)),
     ] {
