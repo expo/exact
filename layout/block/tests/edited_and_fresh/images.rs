@@ -3,7 +3,7 @@ use super::wrapping_columns::Uneven;
 use super::*;
 
 /// The source of an image that has not loaded.
-const UNLOADED: i32 = 1000;
+pub const UNLOADED: i32 = 1000;
 
 /// The source of an image of tens of these sizes.
 pub const fn loaded(width: i32, height: i32) -> i32 {
@@ -27,6 +27,11 @@ const fn dense(width: i32, height: i32) -> i32 {
     3 * UNEVEN + loaded(width, height)
 }
 
+/// The source of a drawing that has this ratio and no size.
+pub const fn drawing(width: i32, height: i32) -> i32 {
+    4 * UNEVEN + loaded(width, height)
+}
+
 /// [`Words`], [`Uneven`], [`after_resizes::Offered`] or [`after_resizes::Plain`] ones, or an image from [`UNLOADED`] on.
 pub fn source(n: i32) -> Option<Rc<dyn MeasureLeaf>> {
     if let Some(uneven) = Uneven::of(n) {
@@ -46,13 +51,17 @@ pub fn source(n: i32) -> Option<Rc<dyn MeasureLeaf>> {
     let size = [(n - UNLOADED) / 100, n % 100].map(|v| 10 * v);
     let units = |v| LayoutUnit::from_raw(64 * v / if kind == 3 { 3 } else { 1 });
     let mut image = LeafMetrics::fixed(size.map(units));
-    image.has_natural_size = n != UNLOADED;
+    image.has_natural_size = kind < 4 && n != UNLOADED;
     let ratio = || match (kind, size.map(f64::from)) {
-        (0 | 3, [w, h]) => w / h,
+        (0 | 3 | 4, [w, h]) => w / h,
         (1, [w, h]) => w / h * (1. + 1e-7),
         (_, [w, h]) => w / (h + 0.01),
     };
     image.ratio = (n != UNLOADED).then(ratio);
+    if kind == 4 {
+        image.size = [LayoutUnit::ZERO; 2];
+        image.contributions = image.size.map(MinMaxSizes::fixed);
+    }
     Some(Rc::new(image))
 }
 
