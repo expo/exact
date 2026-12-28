@@ -95,6 +95,15 @@ fn edit(tag: &str, name: &str, value: &Expr) -> Option<&'static str> {
 
 /// Compile the watch entry, and refuse at its place in the source what the watch app does not draw.
 pub fn compile_drawn(app: &Path, entry: &WatchEntry) -> Result<Plan, Vec<CompileError>> {
+    compile_with_queries(app, entry, |_| Err::<(), _>(String::new())).map(|(plan, _)| plan)
+}
+
+/// Select a local provider only for a watch that calls app resources.
+pub fn compile_with_queries<T>(
+    app: &Path,
+    entry: &WatchEntry,
+    select: impl FnOnce(&Plan) -> Result<T, String>,
+) -> Result<(Plan, Option<T>), Vec<CompileError>> {
     let (file, sources) = load(app, entry)?;
     let mut errors = Vec::new();
     let nodes = file.components.iter().flat_map(|c| Node::walk(&c.view));
@@ -159,7 +168,16 @@ pub fn compile_drawn(app: &Path, entry: &WatchEntry) -> Result<Plan, Vec<Compile
         .filter(|e| seen.insert((e.span, e.message.clone())))
         .collect();
     let sources = plan.sources.iter().map(|source| plan.str(source.name));
+    let provider = exact_core_plan::has_app_sources(&plan).then(|| select(&plan));
     for name in sources.filter(|name| !exact_plan::host_owned_source(name)) {
+        let mut reason = String::new();
+        if plan.fetch_named(name).is_none() && plan.module_named(name).is_none() {
+            match &provider {
+                Some(Ok(_)) => continue,
+                Some(Err(why)) if !why.is_empty() => reason = format!(" {why}"),
+                _ => {}
+            }
+        }
         let asks = |row: &exact_plan::ResourcesRow| plan.str(row.source) == name;
         let row = plan.resources.iter().position(asks);
         let place = row.and_then(|row| {
@@ -170,19 +188,19 @@ pub fn compile_drawn(app: &Path, entry: &WatchEntry) -> Result<Plan, Vec<Compile
         let (file, span) = place.unwrap_or((&entry, Span::default()));
         errors.push(CompileError {
             file: Some(file.into()),
-            ..refusal("watch-unanswered", unanswered(name), span)
+            ..refusal("watch-unanswered", unanswered(name, &reason), span)
         });
     }
     if errors.is_empty() {
-        Ok(plan)
+        Ok((plan, provider.and_then(Result::ok)))
     } else {
         Err(errors)
     }
 }
 
 /// Why the watch app cannot ask for `name`.
-fn unanswered(name: &str) -> String {
-    format!("the watch app sends no requests and carries no `app.ts` or Rust crate, so nothing answers `{name}`; keep the value in a `state`, and name that state in `watch.sync` to send it from the iPhone")
+fn unanswered(name: &str, reason: &str) -> String {
+    format!("nothing answers `{name}` on the watch. Keep the value in a `state` and name it in `watch.sync` to send it from the iPhone.{reason}")
 }
 
 /// Why the platform does not draw this button, without lowering's advice to draw a custom one.
@@ -226,6 +244,49 @@ mod tests {
             "button press=go\n  match note\n    case some(set)\n      text set\n    case none\n      text \"Rest\"",
         ] {
             assert_eq!(refusals(view), [], "{view}");
+        }
+    }
+
+    #[test]
+    fn fetches_and_module_calls_do_not_suggest_a_rust_crate() {
+        let entry = WatchEntry {
+            source: "watch.contract".into(),
+            component: "A".into(),
+            sync: Vec::new(),
+            watch_state: Vec::new(),
+        };
+        for (name, declaration) in [
+            (
+                "level",
+                r#"source level() -> number:
+  url "https://example.com/level"
+"#,
+            ),
+            (
+                "audioLevel",
+                r#"use audioLevel from "@exact/media"
+"#,
+            ),
+        ] {
+            let source = format!("{declaration}component A:\n  resource value = {name}() as shape number\n  view:\n    text `Level ${{value}}`\n");
+            let app = App::new(&[
+                ("watch.contract", &source),
+                (
+                    "app.json",
+                    r#"{"app":{"id":"dev.exact.w","name":"W"},"packages":["@exact/media"]}"#,
+                ),
+            ]);
+            let errors = compile_with_queries(&app.0, &entry, |_| {
+                Err::<(), _>("rust.module.package".into())
+            })
+            .err()
+            .unwrap();
+            assert!(
+                errors.iter().any(|e| e.id == "watch-unanswered"
+                    && e.message.contains(name)
+                    && !e.message.contains("rust.module.package")),
+                "{errors:?}"
+            );
         }
     }
 

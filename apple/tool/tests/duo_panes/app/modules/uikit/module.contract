@@ -2,3 +2,4 @@ module:
   view uikit-facts:
     event told(facts: string)
     command ask() once
+    command pad() once

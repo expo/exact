@@ -38,7 +38,6 @@ pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> 
             let Some(id) = node.bindings.iter().find(shared) else {
                 continue;
             };
-            let text = node.node_type == NodeType::Text as u8;
             let message = if target == "ios" {
                 let page = |parent| {
                     exact_core_plan::node_bindings(plan, &plan.node(parent))
@@ -56,11 +55,14 @@ pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> 
                 "macOS shows a `sharedElement` in its new place at once."
             };
             let site = AdmissionSite::NodeBinding(NodesId(index as u32), id);
-            let mut message = message.to_string();
-            if text {
-                message.push_str(" To move a label on one screen, keep it mounted in one row with `-exact-layout-transition`, and put only what appears beside it in an `if`.");
-            }
-            uses.push((site, message));
+            let instead = if node.node_type == NodeType::Text as u8 {
+                " To move a label on one screen, keep it mounted in one row with `-exact-layout-transition`, and put only what appears beside it in an `if`."
+            } else if node.node_type == NodeType::Image as u8 {
+                " To grow a picture on one screen, keep one `image` mounted with `-exact-layout-transition` and change its `width` and `height`."
+            } else {
+                ""
+            };
+            uses.push((site, format!("{message}{instead}")));
         }
     }
     let reader = match target {
@@ -683,6 +685,9 @@ pub(crate) fn check_saved_host_support(
             .into(),
         );
     }
+    if exact_core_plan::page_motion::has_page_motion(plan) {
+        errors.extend(page_motion_error(target, Span::default()));
+    }
     if let Err(other) = target_result {
         errors.extend(other);
     }
@@ -784,6 +789,14 @@ fn scale_pair_error(target: &str, span: Span) -> Option<CompileError> {
     (!matches!(target, "web" | "android" | "ios" | "macos" | "linux")).then(|| contract_lower::LowerError {
         id: "lower-keyframes",
         message: format!("`{target}` cannot play two-factor `scale` keyframes. Use one factor for both axes or target web, iOS, macOS, Android or Linux."),
+        span,
+    }.into())
+}
+
+fn page_motion_error(target: &str, span: Span) -> Option<CompileError> {
+    (!matches!(target, "web" | "android" | "macos" | "linux" | "windows")).then(|| contract_lower::LowerError {
+        id: "lower-attr-tag",
+        message: format!("`{target}` cannot play `::view-transition-new` and `::view-transition-old` yet. Without the blocks, a route moves there as the platform moves it. Leave them out there, as in `class=(page.platform == \"{target}\" ? none : Fades)` with `page` from `exactPage()`. Android and an app of one page on the web (`web_routes.client_shell`) play them, and macOS, Linux and Windows change pages at once."),
         span,
     }.into())
 }
@@ -997,33 +1010,21 @@ impl SourceMap {
         }
         if matches!(target, "ios" | "macos" | "android") {
             let mut found = BTreeSet::new();
-            for (&(id, pc), (list, paths)) in &sites.share_files {
+            for (&(id, pc), paths) in &sites.share_files {
                 let body = full.code_at(full.action(id).body);
                 let ops: Vec<_> = exact_plan::bytecode::instructions_of(body)
                     .flatten()
                     .collect();
                 let at = ops.iter().position(|op| op.pc == pc);
                 if !at.is_some_and(|at| page::skips_command(full, &ops, at, target)) {
-                    let refused = match target {
-                        "android" => std::slice::from_ref(list),
-                        _ => &paths[..],
-                    };
-                    found.extend(refused);
+                    found.extend(paths);
                 }
             }
-            let message = if target == "android" {
-                "`android` cannot share pictures or files yet. \
-                 Share text with `text=` or a link with `url=`, or share pictures only \
-                 where the `canSharePictures` field of `exactPage()` is true and files only \
-                 where `canShareFiles` is."
-                    .to_owned()
-            } else {
-                format!(
-                    "`{target}` cannot share files yet. Share them only where the `canShareFiles` \
-                     field of `exactPage()` is true. It is false here, even with `fs.read`. \
-                     Share text with `text=` or a picture with `files=[\"#id\"]`."
-                )
-            };
+            let message = format!(
+                "`{target}` cannot share files yet. Share them only where the `canShareFiles` \
+                 field of `exactPage()` is true. It is false here, even with `fs.read`. \
+                 Share text with `text=` or a picture with `files=[\"#id\"]`."
+            );
             for &span in found {
                 errors.push(refusal("share-file-target", span, message.clone()));
             }
@@ -1133,6 +1134,11 @@ impl SourceMap {
         if let Some((span, name)) = &sites.transform {
             errors.extend(transform_list_error(target, name.as_deref(), *span));
         }
+        errors.extend(
+            sites
+                .page_motion
+                .and_then(|span| page_motion_error(target, span)),
+        );
         for (span, message) in backdrops::refusals(target, full, &sites.backdrops) {
             errors.push(refusal("lower-attr-tag", span, message));
         }
@@ -1190,17 +1196,12 @@ impl SourceMap {
             ));
         }
         for (at, node) in plan.nodes.iter().enumerate() {
-            let image = node.node_type == NodeType::Image as u8;
-            let sized = image
-                && node.handlers.iter().any(|id| {
-                    let h = plan.handler(id);
-                    h.event == exact_plan::EventKind::Load
-                        && plan.takes_record(core::iter::once(h), 0, |_| true)
-                });
-            if sized {
+            if !matches!(target, "android" | "linux")
+                && exact_core_plan::takes_load_size(plan, &node)
+            {
                 errors.push(refusal(
                     "image-load-target", sites.nodes[at].span,
-                    format!("`{target}` does not report the size of a loaded image. Omit the `ImageLoadEvent` parameter of its `load` action or target web."),
+                    format!("`{target}` does not report the size of a loaded image. Omit the `ImageLoadEvent` parameter of its `load` action, or target web, Android or Linux."),
                 ));
             }
         }

@@ -80,16 +80,19 @@ final class FlippedDocumentView: NSView {
   }
 
   override func accessibilityChildren() -> [Any]? {
+    hearMacReader(scrollOwner?.host)
     finishOrder()
     return super.accessibilityChildren()
   }
 
   override func accessibilityVisibleChildren() -> [Any]? {
+    hearMacReader(scrollOwner?.host)
     finishOrder()
     return super.accessibilityVisibleChildren()
   }
 
   override func accessibilityChildrenInNavigationOrder() -> [NSAccessibilityElementProtocol]? {
+    hearMacReader(scrollOwner?.host)
     finishOrder()
     return super.accessibilityChildrenInNavigationOrder()
   }

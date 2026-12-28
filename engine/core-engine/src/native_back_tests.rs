@@ -513,3 +513,33 @@ fn a_swiped_picker_returns_nothing_and_opens_again_as_a_new_visit() {
     assert_eq!(host.engine.url(), "/");
     assert_eq!(draft(&mut host), "Unsaved / Travel");
 }
+
+#[test]
+fn bar_axis_changes_without_replacing_the_action() {
+    let mut host = presented(
+        r#"routes nav:
+  home "/"
+component App:
+  state reset = false
+  action play:
+    reset = !reset
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          header:
+            h2 "Review"
+            button "12 of 40" testId="count" press=play -exact-bar-axis="horizontal-only"
+          row role="toolbar" toolbarPlacement="bottom":
+            button "Play" testId="play" press=play -exact-bar-axis=(reset ? "automatic" : "vertical-preferred")
+"#,
+    );
+    let count = host.node("count");
+    let play = host.node("play");
+    for expected in [2, 0, 2] {
+        let axis = |id| (host.scene.row::<ChromeItem>(id).unwrap().0.flags >> 18) & 3;
+        assert_eq!((axis(count), axis(play)), (1, expected));
+        assert!(host.apply(&Op::Press("play")).contains("Accepted"));
+        host.apply(&Op::Present);
+    }
+}

@@ -1,13 +1,13 @@
 //! Firebase Cloud Messaging for an app that calls `subscribePush` or `unsubscribePush`, or reads `pushEvents`,
 //! and the alarms of one that sets a time for a reminder.
 
-use super::{libraries::Libraries, library, maps, scanner, webkit, write, Result};
-use exact_module_schema::{local, Target};
+use super::{libraries::Libraries, library, maps, scanner, sharing, webkit, write, Result};
+use exact_module_schema::{local, ModuleKind, ModuleSchema, Target};
 use exact_pkg_clipboard as clipboard;
 use exact_pkg_notifications as notifications;
 use exact_pkg_passkeys as passkeys;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 const SETTINGS: &str = "google-services.json";
@@ -57,11 +57,44 @@ pub(super) fn credential_manager(
     }
 }
 
+/// A first-party host feature with no module calls or views of its own.
+fn host_record<'a>(
+    id: &str,
+    sources: impl IntoIterator<Item = &'a str>,
+) -> (ModuleSchema, BTreeMap<String, String>) {
+    let schema = ModuleSchema {
+        package_id: id.into(),
+        kind: ModuleKind::FirstParty,
+        version: String::new(),
+        doc: String::new(),
+        allowed_profiles: vec![],
+        coordinators: vec![],
+        shapes: vec![],
+        enums: vec![],
+        slices: vec![],
+        providers: vec![],
+        operations: vec![],
+        published_values: vec![],
+        streams: vec![],
+        views: vec![],
+        activation_roots: vec![],
+    };
+    let mut hash = Sha256::new();
+    for text in sources {
+        hash.update(Sha256::digest(text));
+    }
+    (
+        schema,
+        [(id.into(), format!("{:x}", hash.finalize()))].into(),
+    )
+}
+
 /// The packages in the release record: those that link libraries or declare a component.
 pub(crate) fn recorded(plan: &exact_plan::Plan) -> BTreeSet<&str> {
     let mut ids = library::app_modules(plan);
     ids.extend((used(plan) || waits(plan)).then_some(notifications::PACKAGE_ID));
     ids.extend(pictures(plan).map(local::provider_interface));
+    ids.extend(sharing::used(plan).then_some(sharing::ID));
     ids.extend(webkit::used(plan).then_some(webkit::ID));
     ids.extend(scanner::used(plan).then_some(scanner::ID));
     ids.extend(credential_manager(plan).map(|_| passkeys::PACKAGE_ID));
@@ -83,6 +116,9 @@ pub(super) fn release(app: &Path, plan: &exact_plan::Plan) -> Result<Option<loca
         let schema = local::reminder_provider(plan, &id, notifications::schema())?;
         let mut hash = Sha256::new();
         if used(plan) {
+            if crate::hybrid_verify::app_config(app)?["quiet_push_when_shown"] == true {
+                hash.update(b"quiet_push_when_shown");
+            }
             let settings = std::fs::read_to_string(app.join(SETTINGS))
                 .map_err(|e| format!("{SETTINGS}: {e}"))?;
             for text in [
@@ -126,8 +162,14 @@ pub(super) fn release(app: &Path, plan: &exact_plan::Plan) -> Result<Option<loca
         let digest = format!("{:x}", hash.finalize());
         linked.push((schema, [(passkeys::PACKAGE_ID.into(), digest)].into()));
     }
+    if sharing::used(plan) {
+        linked.push(host_record(sharing::ID, [sharing::PROVIDER]));
+    }
     if webkit::used(plan) {
-        linked.push(webkit::record());
+        linked.push(host_record(
+            webkit::ID,
+            webkit::PROJECT.map(|(_, source)| source),
+        ));
     }
     if scanner::used(plan) {
         linked.push(scanner::record(plan)?);
@@ -175,7 +217,13 @@ pub(super) fn settings(root: &Path, package: &str) -> Result<String> {
 
 /// Write the provider, and what the service needs when Android starts it without the app's activity:
 /// the channels, and whether a page reads the messages.
-pub(super) fn sources(dir: &Path, channels: &str, events: bool) -> Result<()> {
+pub(super) fn sources(dir: &Path, channels: &str, events: bool, quiet: bool) -> Result<()> {
+    let shown = if quiet {
+        write(dir, "quiet-push", "")?;
+        "exact.android.QuietPush.shown(path)"
+    } else {
+        "false"
+    };
     let list = Some(channels).filter(|c| !c.is_empty());
     let package = notifications::KOTLIN_PACKAGE;
     write(dir, "PushProvider.kt", notifications::ANDROID_PUSH_SOURCE)?;
@@ -183,7 +231,7 @@ pub(super) fn sources(dir: &Path, channels: &str, events: bool) -> Result<()> {
         dir,
         "PushChannels.kt",
         format!(
-            "package {package}\n\ninternal const val PUSH_EVENTS = {events}\ninternal val pushChannels: List<ReminderChannel> = {}\n",
+            "package {package}\n\ninternal const val PUSH_EVENTS = {events}\ninternal const val QUIET_PUSH = {quiet}\ninternal fun quietPush(path: String) = {shown}\ninternal val pushChannels: List<ReminderChannel> = {}\n",
             list.unwrap_or("emptyList()")
         ),
     )
