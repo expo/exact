@@ -293,6 +293,14 @@ fn native_mount_applies_changed_props_and_restores_masks() -> exact_apple_tool::
 
     let temp = tempfile::tempdir().unwrap();
     let harness = temp.path().join("ContainerMaskHarness.swift");
+    let runtime = temp.path().join("ExactAppModules.swift");
+    fs::write(
+        &runtime,
+        concat!(
+            include_str!("../../../modules/apple-runtime/ExactAppModules.swift"),
+            include_str!("native_views/frames/Clock.swift")
+        ),
+    )?;
     fs::write(
         &harness,
         r#"
@@ -362,7 +370,7 @@ struct ContainerMaskMain {
     }
   }
 
-  static func main() {
+  static func main() async {
     let owner = NSObject()
     let host = AppModuleHost.owned(by: owner)
     let superview = UIView(frame: CGRect(x: 0, y: 0, width: 200, height: 100))
@@ -468,6 +476,8 @@ struct ContainerMaskMain {
     check(mount.instance === instance && instance.titleLengths == [1, 2], "identical props must skip setProps")
     mount.teardown()
 
+    let clock = host.module(MaskModule.self)!.context
+    await clock.checkFrames(owner)
     print("NATIVE_CONTAINER_MASK_PASSED")
     exit(0)
   }
@@ -495,7 +505,7 @@ struct ContainerMaskMain {
                 "-target",
                 target,
             ])
-            .arg(repo_root().join("modules/apple-runtime/ExactAppModules.swift"))
+            .arg(&runtime)
             .arg(repo_root().join("apple/native-views/NativeProviders.swift"))
             .arg(&mount_path)
             .arg(&harness)

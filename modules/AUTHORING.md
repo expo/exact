@@ -4070,9 +4070,8 @@ rotation, a window resize or a sheet, and on macOS an animation group with
 `allowsImplicitAnimation`. To animate then, start the animation in
 `DispatchQueue.main.async`.
 
-On iOS and macOS, a widget that draws on every display frame calls
-`events.frames`. Keep the ticket, because releasing or stopping it ends the
-calls:
+On iOS and macOS, call `events.frames` on the `events` object the host passes
+to your widget. Keep the ticket because releasing or stopping it ends the calls.
 
 ```swift
 private var ticket: ExactTicket?
@@ -4083,15 +4082,16 @@ override init(events: ExactNativeEvents) {
 }
 ```
 
-`tick.now` is the time of the frame and `tick.dt` the time since the last one,
-both in milliseconds. The calls stop while another page, the other pane of a
-split or a list of search results covers the page that holds the widget, and
-while the widget has `display="none"`. The same instance then continues with
-what it has drawn. A Back swipe that reveals the page starts the calls, and
-cancelling the swipe stops them again. A sheet leaves part of the page behind it
-in view, so the calls go on there, as they do when a widget is scrolled out of
-sight or lies under another box. `context.frames` in an `ExactModule` runs for
-the whole session.
+`tick.now` is the frame time and `tick.dt` is the time since the last tick of
+the module clock, both in milliseconds. Calls pause while another page or pane
+covers the widget's page, or while the widget or an ancestor has
+`display="none"`. The same instance resumes with its drawing intact.
+
+On iOS, calls also pause while search results cover the page. A Back swipe
+that reveals the page resumes calls. Cancelling the swipe pauses them again.
+Scrolling the widget out of sight, covering it with another box or showing a
+sheet that leaves the page partly visible keeps the calls going.
+`context.frames` in an `ExactModule` follows the module's lifetime.
 
 On iOS and macOS, if a Swift widget fails its first update, the app shows
 “Native view unavailable” in its place. In a development build, look for

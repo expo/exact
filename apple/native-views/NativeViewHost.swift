@@ -103,8 +103,6 @@ final class SceneNativeViewContainer: ExactNativeView {
     override func layoutSubviews() {
       super.layoutSubviews()
       fitChild()
-      // `display: none` leaves the view attached without a size.
-      updateFrames()
     }
   #else
     var blocked = false
@@ -391,6 +389,28 @@ extension SessionView {
   @MainActor func nativeViewsShown(_ host: SessionView) {
     for view in host.views.values { (view as? SceneNativeViewContainer)?.updateFrames() }
   }
+
+  /// A zero-size widget can gain or lose a box without a UIKit layout pass.
+  /// Compare display before applying the scene, then visit the new descendants.
+  @MainActor func nativeDisplayChanges(_ host: SessionView, _ scene: Snapshot, _ change: Revision)
+    -> (() -> Void)?
+  {
+    if change.header.whole != 0 { return { nativeViewsShown(host) } }
+    var roots = change.roles.compactMap { row -> UInt32? in
+      let hidden = row.state & ExactSceneAuthored.displayNone != 0
+      return hidden != scene.displayNone(row.node) ? row.node : nil
+    }
+    for row in change.removals where row.table == SceneTable.authored.rawValue {
+      if let id = UInt32(exactly: row.key), scene.displayNone(id) { roots.append(id) }
+    }
+    guard !roots.isEmpty else { return nil }
+    return {
+      for id in scene.subtree(roots) {
+        (host.views[id] as? SceneNativeViewContainer)?.updateFrames()
+      }
+    }
+  }
+
   private func searchCovers(_: some UIView, _: UIView) -> Bool { false }
 
   // A text view scrolls its own text. It can sit beside a page list when

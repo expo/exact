@@ -2,6 +2,15 @@ import Foundation
 import UIKit
 
 struct ExactSceneRemoval { let table: UInt32, key: UInt64 }
+struct ExactSceneAuthored {
+  static let displayNone: UInt32 = 1
+  let node, state: UInt32
+}
+struct Revision {
+  let header = (whole: 0, revision: 1)
+  let roles: [ExactSceneAuthored] = []
+  let removals: [ExactSceneRemoval] = []
+}
 enum SceneTable: UInt32 {
   case node = 0
   case chrome = 1
@@ -10,6 +19,7 @@ enum SceneTable: UInt32 {
   case paint = 4
   case nativeviewdata = 5
   case cliprect = 6
+  case authored = 7
 }
 enum SceneKind: UInt32 { case button, field, box, image, text }
 enum SceneRole: UInt32 {
@@ -82,6 +92,7 @@ final class Snapshot {
   var nodes: [UInt32: ExactSceneNode] = [:]
   func node(_ id: UInt32) -> ExactSceneNode? { nodes[id] }
   func children(_ id: UInt32) -> [UInt32] { [] }
+  func subtree(_ roots: [UInt32]) -> [UInt32] { roots }
   func parent(_ id: UInt32) -> Int64 { -1 }
   func displayNone(_ id: UInt32) -> Bool { false }
   func name(_ id: UInt32) -> String { "" }

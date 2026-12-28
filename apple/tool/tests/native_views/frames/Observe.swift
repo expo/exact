@@ -56,7 +56,15 @@ final class Observe: XCTestCase {
     app.buttons["fold"].tap()
     _ = draws([0], "display: none")
     app.buttons["fold"].tap()
-    let end = draws([0, 1], "the folded view returns")
+    _ = draws([0, 1], "the folded view returns")
+    app.buttons["shrink"].tap()
+    var end = draws([0, 1], "the view has zero size")
+    for button in ["hide", "fold"] {
+      app.buttons[button].tap()
+      _ = draws([0], "\(button) a zero-size view")
+      app.buttons[button].tap()
+      end = draws([0, 1], "show a zero-size view after \(button)")
+    }
     XCTAssertEqual(Array(end[3...]), [3, 0], "a view was made again or drew twice in a frame")
   }
   func testSearch() {
