@@ -443,8 +443,13 @@ fn select_reports_formats_on_the_web_and_linux() {
     let found = finding(&out, "handlers.select-target").expect("a plain field reports none");
     let fix = found.expected.as_deref().unwrap();
     assert!(fix.contains(r#"markup="markdown""#), "{found:?}");
-    let out = check("macos", source);
-    let found = finding(&out, "handlers.event.select").expect("macOS reports none");
-    let fix = found.expected.as_deref().unwrap();
-    assert!(fix.contains("The web"), "{found:?}");
+    for host in ["ios", "macos", "android"] {
+        let out = check(host, source);
+        let found = finding(&out, "handlers.event.select").expect(host);
+        let fix = found.expected.as_deref().unwrap();
+        assert!(fix.contains("The web"), "{host} {found:?}");
+    }
+    let refused = check("windows", source).findings;
+    let mut messages = refused.iter().map(|f| &f.message);
+    assert!(messages.any(|m| m.contains("event Select")), "{refused:?}");
 }
