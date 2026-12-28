@@ -290,6 +290,16 @@ class FieldAtomsTest {
         assertEquals("a [<@ada> ]b", shown())
     }
 
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun aFieldRestoresLigaturesWhenSpacingClears() {
+        open("office")
+        for (spacing in listOf(0f, 0.25f, -0.25f, 0f)) {
+            field.letterSpacing = spacing
+            fields.sync(darkMode = false)
+            assertEquals("spacing $spacing", if (spacing == 0f) 4 else 6, edit.paint.officeAdvances())
+        }
+    }
+
     @Test fun aLabelFollowsTheLanguageAndTheSpacingOfItsField() {
         open("a @ada b")
         val style = AtomSpan::class.java.getDeclaredField("style").apply { isAccessible = true }

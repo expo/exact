@@ -287,6 +287,9 @@ pub(super) fn add_sources(
                     if slug == "desktop-window" && places && target == Target::Linux {
                         return "Wayland does not let an app place its window.".into();
                     }
+                    if slug == "window-resize" && schema.streams.iter().any(|s| s.name == "windowResize") {
+                        return "The installed windowResize stream works in standalone apps on macOS and iOS 26 or later. For the size alone, read exactViewport().".into();
+                    }
                     let file = match target {
                         Target::Tvos | Target::Web => String::new(),
                         Target::Linux | Target::Windows => {

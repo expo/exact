@@ -295,6 +295,9 @@ fn gate(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<String> {
 // A document has no native view hierarchy. Preserve absent readings and
 // the declared field order without issuing requests or measuring the DOM.
 fn geometry_platform(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<String> {
+    if exact_core_plan::geometry_size_classes(plan, row) {
+        return Err("Only iOS reports horizontalSizeClass and verticalSizeClass. Omit these fields on the web or use a CSS container query for a size breakpoint.".into());
+    }
     let absent = exact_core_plan::unmounted_geometry(plan, row).ok_or_else(|| {
         format!("`resources.geometry-fields`: use a literal target and only fields that `{}` answers. A reading that can be absent is optional.", plan.str(row.source))
     })?;

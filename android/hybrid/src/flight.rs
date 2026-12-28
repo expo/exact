@@ -4,6 +4,9 @@
 //! per-publication `flight_seq` so consecutive theme-only refreshes and engine revisions can
 //! never alias settlement identity.
 
+#[cfg(feature = "canonical")]
+#[path = "flight/canonical.rs"]
+pub(crate) mod canonical;
 use crate::Session;
 use exact_engine_api::{Acknowledgement, Engine, Verdict};
 
@@ -133,7 +136,7 @@ impl Session {
                 #[cfg(exact_canvas_capture)]
                 CaptureCanvas(..) => self.host_commands.push(command),
                 #[cfg(exact_list_reveals)]
-                Reveal(..) | RevealInsets(..) => self.host_commands.push(command),
+                Reveal(..) | RevealInsets(..) | ScrollBy(..) => self.host_commands.push(command),
                 #[cfg(all(exact_list_reveals, any(not(exact_core_product), exact_reveal_results)))]
                 RevealTicket(..) => self.host_commands.push(command),
                 #[cfg(exact_field_commands)]
@@ -203,7 +206,7 @@ impl Session {
         self.prev_gesture_styles.clear();
         #[cfg(all(feature = "tier2-text", exact_tier2_text))]
         {
-            self.tier2_delta = crate::tier2_text::Tier2DeltaState::default();
+            self.tier2_delta.reset();
         }
         #[cfg(all(exact_native, exact_video))]
         self.live_videos.clear();
@@ -297,6 +300,7 @@ impl Session {
                 exact_native,
                 exact_dialogs,
                 any(
+                    exact_list_reveals,
                     exact_field_commands,
                     exact_android_frames,
                     exact_media_seek,
@@ -342,6 +346,7 @@ impl Session {
             exact_native,
             exact_dialogs,
             any(
+                exact_list_reveals,
                 exact_field_commands,
                 exact_android_frames,
                 exact_media_seek,
@@ -363,11 +368,6 @@ impl Session {
                 .then_some(|node| self.test_ids.get(&node).map(String::as_str));
             match self.engine.take_revision_with_test_ids(previous) {
                 Ok(Some((rev, renamed))) => {
-                    // The rows that show are known once the scene is laid out.
-                    #[cfg(exact_android_diagnostics)]
-                    while let Some(warning) = self.engine.next_limit() {
-                        crate::log_warning(Some(warning));
-                    }
                     let h = rev.header;
                     let ack = Acknowledgement::new(h.session, h.revision, h.generation);
                     #[cfg(not(exact_dynamic_colours))]
@@ -401,6 +401,10 @@ impl Session {
                         self.invalidate_encoder_caches();
                         self.need_whole_delta = true;
                         continue;
+                    }
+                    #[cfg(feature = "canonical")]
+                    if let Some(canonical) = &mut self.tier2_delta.canonical {
+                        canonical.apply(&rev, &self.engine);
                     }
                     #[cfg(all(exact_native, any(exact_exit_motion, not(target_os = "android"))))]
                     {
@@ -457,6 +461,12 @@ impl Session {
                     return None;
                 }
             }
+        }
+        // The rows that show are known once the scene is laid out, and the page that
+        // `scrollBy(x, y)` moves once the commands are drained.
+        #[cfg(exact_android_diagnostics)]
+        while let Some(warning) = self.engine.next_limit() {
+            crate::log_warning(Some(warning));
         }
         #[cfg(any(exact_app_scheme, not(exact_core_product)))]
         self.follow_app_scheme();
@@ -519,6 +529,7 @@ impl Session {
             exact_native,
             exact_dialogs,
             any(
+                exact_list_reveals,
                 exact_field_commands,
                 exact_android_frames,
                 exact_media_seek,
@@ -540,6 +551,7 @@ impl Session {
             exact_native,
             exact_dialogs,
             any(
+                exact_list_reveals,
                 exact_field_commands,
                 exact_android_frames,
                 exact_media_seek,

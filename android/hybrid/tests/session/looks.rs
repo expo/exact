@@ -252,3 +252,30 @@ fn local_scheme_updates_auto_icons_and_shadow_ink() {
         [dark.clone(), paint(false, 0xff123456), dark]
     );
 }
+
+#[test]
+#[cfg(any(exact_text_line_ink, not(exact_native)))]
+fn a_line_colour_follows_the_scheme_and_leaves_the_other_line_to_the_letters() {
+    let around = frames_of(
+        "text",
+        r#"color-scheme=(on ? "dark" : "light")"#,
+        r##"      text testId="around" text-decoration="underline light-dark(#123456,#abcdef)":
+        text "Read" testId="text" text-decoration="line-through"
+"##,
+    );
+    let dark = (Some([0xffabcdef, 0]), 0);
+    assert_eq!(
+        around.map(|n| (n.line_inks, n.text_flags & 4)),
+        [dark, (Some([0xff123456, 0]), 0), dark]
+    );
+    // A transparent line is not one in the colour of the letters.
+    let clear = frames(
+        "",
+        r##"      text "Read" testId="box" text-decoration=(on ? "underline transparent" : "underline")
+"##,
+    );
+    assert_eq!(
+        clear.map(|n| n.line_inks),
+        [Some([1, 0]), None, Some([1, 0])]
+    );
+}

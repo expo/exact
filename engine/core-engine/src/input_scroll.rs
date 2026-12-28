@@ -337,16 +337,52 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         Verdict::Accepted
     }
 
+    fn scroll_listener(
+        session: &Session<DATA, SELECT>,
+        id: SlotId,
+    ) -> Option<exact_plan::ActionsId> {
+        session
+            .handler(id, Scroll)
+            .or_else(|| session.handler(id, Scrollend))
+            .or_else(|| session.handler(id, Scrollsnapchange))
+            .or_else(|| Self::swipe_toggle(session, id))
+    }
+
+    /// Content that overflows on one side only cannot move along the other.
+    #[cfg(any(exact_scroll_metrics, not(all(exact_core_product, exact_core_no_std))))]
+    pub(crate) fn scrolls_across(
+        style: &exact_core::style_ir::ComputedStyle,
+        port: &exact_core::layout_seam::ScrollPort,
+    ) -> bool {
+        match (port.horizontal_maximum > 0., port.maximum > 0.) {
+            (across, down) if across != down => across,
+            _ => style.horizontal_scroll(),
+        }
+    }
+
+    /// Whether a host sends the offset of this scroller along the side that its content
+    /// overflows. Otherwise the style alone chooses the axis.
+    #[cfg(any(exact_scroll_metrics, not(exact_core_product)))]
+    fn follows_content(&self, session: &Session<DATA, SELECT>, id: SlotId) -> bool {
+        // An authored test drags along the axis of the style.
+        if self.authored_test()
+            || SELECT & exact_core_plan::WINDOWS != 0 && session.window_position(id).is_some()
+        {
+            return false;
+        }
+        match Self::scroll_listener(session, id) {
+            // UIKit and AppKit send what a listener hears along `ScrollExtent::report_axis`.
+            Some(_) => !cfg!(any(exact_host_appkit, target_os = "ios")),
+            None => self.reads_scroll_metrics(),
+        }
+    }
+
     /// The axis of a scalar host observation (LLP 1172.002 E7). A measured
     /// vertical list reports its window even when a row overflows sideways.
     pub fn reports_scroll_x(&self, node: u32) -> bool {
         let listener = || {
             let (session, id) = self.mounted_node(node)?;
-            session
-                .handler(id, Scroll)
-                .or_else(|| session.handler(id, Scrollend))
-                .or_else(|| session.handler(id, Scrollsnapchange))
-                .or_else(|| Self::swipe_toggle(session, id))?;
+            Self::scroll_listener(session, id)?;
             if SELECT & exact_core_plan::WINDOWS != 0
                 && session.window_position(id).is_some()
                 && !session.lists_across(id)
@@ -361,6 +397,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let along = !self.holds_window(node) || session.lists_across(id);
             (session.moves_visible_rows(id) && along).then(|| session.core().computed_style(id))?
         };
+        #[cfg(any(exact_scroll_metrics, not(exact_core_product)))]
+        if let Some((session, id)) = self.mounted_node(node) {
+            if self.follows_content(session, id) {
+                let core = session.core();
+                let seen = core.computed_style(id).zip(core.scroll_port(id));
+                return seen.is_some_and(|(style, port)| Self::scrolls_across(&style, &port));
+            }
+        }
         SELECT & exact_core_plan::SCROLL_ACTIONS != 0
             && listener().is_some_and(|s| s.horizontal_scroll())
             || moves().is_some_and(|s| s.horizontal_scroll())
@@ -659,7 +703,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let extended = core.layout_extended(id);
         let port = layout.scroll_port(extended);
         let style = core.computed_style(id).ok_or(Verdict::AppRefused)?;
-        let horizontal = style.horizontal_scroll();
+        #[allow(unused_mut)]
+        let mut horizontal = style.horizontal_scroll();
+        #[cfg(any(exact_scroll_metrics, not(exact_core_product)))]
+        if self.follows_content(session, id) {
+            horizontal = Self::scrolls_across(&style, &port);
+        }
         // A host reports its adjusted range. For a command or an offset alone,
         // use the reachable overflow and end padding in the published document.
         let maximum = if let Some(maximum) = native_maximum {

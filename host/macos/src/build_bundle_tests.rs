@@ -335,10 +335,8 @@ fn compiled_plan_and_app_bindings_decide_reuse() {
     let (compatible, report) = requirements(&app, &config, dir, false);
     assert!(compatible, "{report}");
     assert!(requirements(&app, &config, dir, true).1["missing"] == serde_json::json!(["worlds"]));
-    let actor = r#"{"app":{"id":"org.example.hello","name":"Hello"},"dataActor":{"scope":"session-reset","sources":["notes"]}}"#;
     for (file, text, binding) in [
         ("delivery.json", "", "delivery"),
-        ("app.json", actor, "data_actor"),
         ("app.ts", "import { read } from \"exact:secrets\";\nexport const grants = \"secret.keep totp.entries\";\nexport const probe = () => read(\"totp.entries\");\n", "secrets"),
     ] {
         fs::write(dir.join(file), text).unwrap();
@@ -346,6 +344,18 @@ fn compiled_plan_and_app_bindings_decide_reuse() {
         assert_eq!(report["missing"], serde_json::json!([binding]));
         fs::remove_file(dir.join(file)).unwrap();
     }
+    let actor = tempfile::tempdir().unwrap();
+    for (file, text) in [
+        ("app.json", r#"{"app":{"id":"org.example.hello","name":"Hello"},"dataActor":{"scope":"session-reset","sources":["notes"]}}"#),
+        ("app.ts", "export function notes() { return 1; }\n"),
+        ("app.contract", "component App:\n  resource count = notes() as shape number\n  view:\n    text `${count}`\n"),
+    ] {
+        fs::write(actor.path().join(file), text).unwrap();
+    }
+    let kept = compile_presented_app(actor.path(), None, false).unwrap();
+    let (_, report) = requirements(&kept, &config, actor.path(), false);
+    let missing = report["missing"].as_array().unwrap();
+    assert!(missing.contains(&"data_actor".into()), "{report}");
     config.store = true;
     config.launch.push("Launch.swift".into());
     config.workspace = Some(

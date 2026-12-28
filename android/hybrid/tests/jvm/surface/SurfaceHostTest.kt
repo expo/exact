@@ -54,14 +54,14 @@ class SurfaceHostTest {
         expect(4, page.scene.dirty)
         check(page.hasSurface(SceneNode(4, 1)))
         check(!page.hasSurface(SceneNode(4, 2)))
-        fun draw(width: Float, outside: Boolean = false, corner: Boolean = false): List<Int> {
+        fun draw(width: Float, outside: Boolean = false, corner: Boolean = false, height: Float = 80f): List<Int> {
             val canvas = android.graphics.Canvas()
             canvas.empty = outside
-            page.drawSurface(SceneNode(4, 1), canvas, width, 80f, if (corner) android.graphics.Path() else null)
+            page.drawSurface(SceneNode(4, 1), canvas, width, height, if (corner) android.graphics.Path() else null)
             expect(outside, canvas.empty)
             if (canvas.pixels.isNotEmpty()) {
                 expect(width, canvas.pixels[0] * canvas.scaleX)
-                expect(80f, canvas.pixels[1] * canvas.scaleY)
+                expect(height, canvas.pixels[1] * canvas.scaleY)
             }
             return canvas.pixels
         }
@@ -80,6 +80,11 @@ class SurfaceHostTest {
         expect(emptyList<Int>(), draw(120f, outside = true))
         expect(listOf(1, 80), draw(0.1f))
         expect(listOf(90, 80), draw(90f))
+        page.scene.isMoving = true
+        expect(listOf(90, 80), draw(90f, height = 60f))
+        expect(listOf(90, 80), draw(90f, height = 48f))
+        page.scene.isMoving = false
+        expect(listOf(90, 40), draw(90f, height = 40f))
         expect(1, ExactAppSurface.opened.size)
         expect(emptyList<Int>(), draw(4097f))
         expect(emptyList<Int>(), draw(4097f))
@@ -422,6 +427,239 @@ class SurfaceHostTest {
         expect(emptyList<String>(), events)
     }
 
+    private fun editor(): android.view.inputmethod.InputConnection {
+        shows(row(4, "terminal", ""))
+        page.scene.nodes.getValue(4).flags = 1 shl 8
+        touch(0, 8 to 40f)
+        touch(1, 8 to 40f)
+        return checkNotNull(page.onCreateInputConnection(android.view.inputmethod.EditorInfo()))
+    }
+
+    fun deletionConsumesTheDraftBeforeTheDocument() {
+        val connection = editor()
+        check(connection.commitText("X", 1))
+        check(connection.setComposingText("caf", 1))
+        check(connection.deleteSurroundingText(1, 0))
+        expect("[0,2]ca", mounted().edits.last())
+        check(connection.setComposingText("a🙂bc", 1))
+        check(connection.setSelection(3, 3))
+        check(connection.deleteSurroundingTextInCodePoints(1, 1))
+        expect(listOf(1, 1, 0, 2), page.context.ime.selection)
+        expect("[0,2]ac", mounted().edits.last())
+        check(connection.sendKeyEvent(android.view.KeyEvent(0, 112)))
+        check(connection.sendKeyEvent(android.view.KeyEvent(0, 67)))
+        expect(listOf("[0,1]a", ""), mounted().edits.takeLast(2))
+        check(connection.setComposingText("🙂🙂", 1))
+        check(connection.setSelection(2, 2))
+        check(connection.deleteSurroundingText(1, 1))
+        expect("", mounted().edits.last())
+        check(connection.setComposingText("🙂a", 1))
+        check(connection.deleteSurroundingText(4, 2))
+        expect(listOf("", "delete 1 2 false"), mounted().edits.takeLast(2))
+        check(connection.setComposingText("abcd", 1))
+        check(connection.setComposingRegion(1, 3))
+        check(connection.setSelection(3, 2))
+        check(connection.deleteSurroundingText(1, 1))
+        expect("[1,2]ac", mounted().edits.last())
+        expect(listOf(2, 1, 1, 2), page.context.ime.selection)
+        check(connection.sendKeyEvent(android.view.KeyEvent(0, 67)))
+        expect("[1,1]a", mounted().edits.last())
+    }
+
+    fun replacementUsesTheMarkThenTheSelection() {
+        val connection = editor()
+        check(connection.setComposingText("abcd", 1))
+        check(connection.setComposingRegion(1, 3))
+        check(connection.setSelection(3, 4))
+        check(connection.setComposingText("", 1))
+        expect("[1,1]ad", mounted().edits.last())
+        check(connection.setSelection(1, 0))
+        check(connection.setComposingText("é", 1))
+        expect("[0,1]éd", mounted().edits.last())
+        check(connection.setComposingText("", 1))
+        check(connection.setSelection(0, 1))
+        check(connection.commitText("z", 1))
+        expect("z", mounted().edits.last())
+        check(connection.setComposingText("abc", 1))
+        check(connection.replaceText(1, 2, "Z", 1, null))
+        expect("aZc", mounted().edits.last())
+    }
+
+    fun theKeyboardReadsTheSelectedDraft() {
+        val connection = editor()
+        check(connection.setComposingText("café", 1))
+        check(connection.setSelection(1, 2))
+        expect("a", connection.getSelectedText(0))
+        val around = checkNotNull(connection.getSurroundingText(1, 1, 0))
+        expect("caf", around.text)
+        expect(listOf(1, 2, 0), listOf(around.selectionStart, around.selectionEnd, around.offset))
+        check(connection.setSelection(3, 1))
+        expect("af", connection.getSelectedText(0))
+        check(connection.finishComposingText())
+        expect(null, connection.getSelectedText(0))
+    }
+
+    fun selectionKeepsBothHalvesOfAnEmoji() {
+        val connection = editor()
+        check(connection.setComposingText("🙂a🙂", 1))
+        check(connection.setSelection(4, 1))
+        expect(listOf(3, 0, 0, 5), page.context.ime.selection)
+        expect("🙂a", connection.getSelectedText(0))
+        check(connection.deleteSurroundingText(0, 1))
+        expect("[0,3]🙂a", mounted().edits.last())
+    }
+
+    fun aMarkedRangeKeepsBothHalvesOfAnEmoji() {
+        val connection = editor()
+        check(connection.setComposingText("🙂a🙂", 1))
+        check(connection.setComposingRegion(1, 4))
+        expect("[0,3]🙂a🙂", mounted().edits.last())
+        check(connection.commitText("b", 1))
+        expect("b🙂", mounted().edits.last())
+    }
+
+    fun aReplacementKeepsBothHalvesOfAnEmoji() {
+        val connection = editor()
+        check(connection.setComposingText("🙂a🙂", 1))
+        check(connection.replaceText(4, 1, "b", 1, null))
+        expect("b🙂", mounted().edits.last())
+    }
+
+    fun aBatchedDragIsNotATap() {
+        shows(row(4, "terminal", ""))
+        page.scene.nodes.getValue(4).flags = 1 shl 8
+        touch(0, 8 to 40f)
+        val move = android.view.MotionEvent(2, 8 to 40f)
+        move.history = floatArrayOf(60f)
+        check(page.listener!!.onTouch(page, move))
+        touch(1, 8 to 40f)
+        check(!page.context.ime.open)
+    }
+
+    fun onlyTheTappedEditorHearsTheKeyboard() {
+        shows(row(4, "terminal", ""))
+        val ime = page.context.ime
+        val node = page.scene.nodes.getValue(4)
+        val info = android.view.inputmethod.EditorInfo()
+        fun tap() {
+            touch(0, 8 to 40f)
+            touch(1, 8 to 40f)
+        }
+        tap()
+        check(!ime.open && page.onCreateInputConnection(info) == null)
+        node.flags = 1 shl 8
+        touch(0, 8 to 40f)
+        touch(2, 8 to 90f)
+        touch(1, 8 to 90f)
+        check(!ime.open)
+        tap()
+        check(ime.open && page.onCheckIsTextEditor()) { "a tap on a text surface must open the keyboard" }
+        expect(4, page.revealed)
+        val previous = checkNotNull(page.onCreateInputConnection(info))
+        val restarts = ime.restarts
+        ime.open = false
+        tap()
+        check(ime.open && ime.restarts == restarts + 1) { "a new keyboard must reconnect to the same pane" }
+        check(!previous.commitText("late", 1))
+        val connection = checkNotNull(page.onCreateInputConnection(info))
+        check(info.inputType and 1 == 1 && info.initialSelStart == 0 && info.initialSelEnd == 0)
+        check(connection.commitText("ab", 1))
+        check(connection.setComposingText("e", 1))
+        tap()
+        expect(restarts + 1, ime.restarts)
+        check(connection.setComposingText("é🙂", 1))
+        expect(listOf(4, 4, 0, 4), ime.selection)
+        check(connection.setComposingRegion(2, 4))
+        check(connection.setSelection(2, 2))
+        expect("é", connection.getTextBeforeCursor(10, 0))
+        expect("🙂", connection.getTextAfterCursor(10, 0))
+        check(connection.commitText("é", 1))
+        check(connection.finishComposingText())
+        check(connection.setComposingText("ù", 1))
+        check(connection.finishComposingText())
+        check(connection.deleteSurroundingText(2, 3))
+        check(connection.deleteSurroundingTextInCodePoints(1, 2))
+        check(connection.sendKeyEvent(android.view.KeyEvent(0, 67)))
+        check(connection.sendKeyEvent(android.view.KeyEvent(0, 112)))
+        check(connection.sendKeyEvent(android.view.KeyEvent(0, 66)))
+        check(connection.sendKeyEvent(android.view.KeyEvent(1, 66)))
+        check(connection.performEditorAction(6))
+        expect(listOf("ab", "[0,1]e", "[0,4]é🙂", "[2,4]é🙂", "éé", "[0,1]ù", "ù",
+            "delete 2 3 false", "delete 1 2 true", "delete 1 0 true", "delete 0 1 true", "\n", "\n"), mounted().edits)
+        check(connection.setComposingText("x", 1))
+        page.scene.covered = true
+        page.recheckSurfaces()
+        check(!ime.open && !page.onCheckIsTextEditor())
+        expect("", mounted().edits.last())
+        page.scene.covered = false
+        tap()
+        val next = checkNotNull(page.onCreateInputConnection(info))
+        check(!connection.commitText("stale", 1))
+        check(next.commitText("new", 1))
+        node.flags = 0
+        page.recheckSurfaces()
+        check(!ime.open && !next.performEditorAction(6))
+        node.flags = 1 shl 8
+        page.recheckSurfaces()
+        check(!ime.open && !page.onCheckIsTextEditor())
+        tap()
+        check(ime.open)
+        shows()
+        check(!ime.open)
+    }
+
+    fun theEditorBelongsToOnePaneUntilFocusLeaves() {
+        shows(row(4, "log", ""), row(5, "terminal", ""))
+        val (log, terminal) = ExactAppSurface.opened
+        val info = android.view.inputmethod.EditorInfo()
+        fun tap(id: Int): android.view.inputmethod.InputConnection {
+            page.scene.nodes.getValue(id).flags = 1 shl 8
+            page.topId = id
+            check(touch(0, 8 to 40f) && touch(1, 8 to 40f))
+            return checkNotNull(page.onCreateInputConnection(info))
+        }
+        val first = tap(4)
+        check(first.setComposingText("old", 1))
+        val second = tap(5)
+        check(!first.commitText("late", 1))
+        check(second.commitText("new", 1))
+        expect(listOf("[0,3]old", ""), log.edits)
+        expect(listOf("new"), terminal.edits)
+        second.closeConnection()
+        check(!second.commitText("closed", 1))
+        val replacement = checkNotNull(page.onCreateInputConnection(info))
+        check(replacement.setComposingText("a", 1))
+        page.clearFocus()
+        check(!page.context.ime.open && !replacement.finishComposingText())
+        expect(listOf("new", "[0,1]a", ""), terminal.edits)
+        val again = tap(4)
+        host.onPause()
+        check(!page.context.ime.open && !again.commitText("late", 1))
+    }
+
+    fun aPressOnAnotherPaneKeepsTheKeyboardUntilTheGestureEnds() {
+        shows(row(4, "left", ""), row(5, "right", ""))
+        for (node in page.scene.nodes.values) node.flags = 1 shl 8
+        val ime = page.context.ime
+        fun down(id: Int) {
+            page.topId = id
+            check(touch(0, 8 to 40f))
+        }
+        down(4)
+        check(touch(1, 8 to 40f) && ime.open)
+        val first = checkNotNull(page.onCreateInputConnection(android.view.inputmethod.EditorInfo()))
+        down(5)
+        check(ime.open && !first.commitText("late", 1))
+        check(touch(1, 8 to 40f) && ime.open)
+        down(4)
+        check(ime.open)
+        check(touch(3, 8 to 40f) && !ime.open)
+        down(4)
+        check(touch(1, 8 to 40f) && ime.open)
+        down(5)
+        check(touch(1, 8 to 60f) && !ime.open)
+    }
+
     fun aHeldKeyIsReleasedOnce() {
         shows(row(4, "meter", ""))
         val events = mounted().events
@@ -507,6 +745,18 @@ class SurfaceHostTest {
 }
 
 fun main() {
+    if (SURFACE_KEYBOARD) {
+        SurfaceHostTest().selectionKeepsBothHalvesOfAnEmoji()
+        SurfaceHostTest().aMarkedRangeKeepsBothHalvesOfAnEmoji()
+        SurfaceHostTest().aReplacementKeepsBothHalvesOfAnEmoji()
+        SurfaceHostTest().aPressOnAnotherPaneKeepsTheKeyboardUntilTheGestureEnds()
+        SurfaceHostTest().deletionConsumesTheDraftBeforeTheDocument()
+        SurfaceHostTest().replacementUsesTheMarkThenTheSelection()
+        SurfaceHostTest().theKeyboardReadsTheSelectedDraft()
+        SurfaceHostTest().aBatchedDragIsNotATap()
+        SurfaceHostTest().onlyTheTappedEditorHearsTheKeyboard()
+        SurfaceHostTest().theEditorBelongsToOnePaneUntilFocusLeaves()
+    }
     SurfaceHostTest().theCanvasKeepsContactsUntilThePageTakesThem()
     SurfaceHostTest().whatTakesTheTouchCancelsItOnce()
     SurfaceHostTest().aHeldKeyIsReleasedOnce()

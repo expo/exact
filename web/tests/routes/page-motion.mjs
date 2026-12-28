@@ -102,8 +102,8 @@ export function pageMotion(build, visit) {
     }, path => path.startsWith('/assets/session.') ? new Response(Bun.file(join(out,path))) : undefined);
   }
 
-  for (const slide of [false,true]) test(`route blocks play on the page that moves (slide=${slide})`, async () => {
-    const {out,html} = output('plays-'+slide, source, {client_shell:true,...slide && {transition:'slide'}});
+  for (const transition of [undefined,'slide','fade']) test(`route blocks play on the page that moves (transition=${transition})`, async () => {
+    const {out,html} = output('plays-'+transition, source, {client_shell:true,transition});
     await halves(out, html, async (tab,half) => {
       const open = name => () => tab.getByRole('button',{name}).click();
       const close = () => tab.getByRole('button',{name:'Return'}).click();
@@ -119,8 +119,8 @@ export function pageMotion(build, visit) {
       expect(await half(open('leave'))).toEqual([false,page,page]);
       expect(await half(close)).toEqual([true,home,page]);
       // A route without blocks moves only as `web_routes.transition` says.
-      expect((await half(open('plain')))[0]).toBe(slide);
-      expect((await half(close))[0]).toBe(slide);
+      expect((await half(open('plain')))[0]).toBe(!!transition);
+      expect((await half(close))[0]).toBe(!!transition);
       await tab.emulateMedia({reducedMotion:'reduce'});
       const count = await tab.evaluate(() => trips.length);
       await open('fade')();

@@ -856,8 +856,11 @@ class Products(ActivityRepack, AppleSigning, ArchiveIcons, AndroidDebugMetadata,
         linked = ["host.android.v1", plan, code, "scanner"]
         packaged = own | {"grants": ["a", "b"], "linked_capabilities": linked,
                           "embedded_bundle_id": "0" * 64, "targets_seq_floor": 0}
-        embedded = {n: {"sha256": list(hashlib.sha256(d).digest()), "bytes": 4}
-                    for n, d in (("app.plan", b"plan"), ("app.ibc", b"code"))}
+
+        def blob(data):
+            return {"sha256": list(hashlib.sha256(data).digest()), "bytes": len(data)}
+
+        embedded = {"app.plan": blob(b"plan"), "app.ibc": blob(b"code")}
         (self.app / "delivery.json").write_text(json.dumps(own))
         self.source = release.source_id(self.app)
         root, meta = self.prepared("android")
@@ -911,6 +914,28 @@ class Products(ActivityRepack, AppleSigning, ArchiveIcons, AndroidDebugMetadata,
                 changed = {f"assets/{name}.json": json.dumps(whole | {key: value}).encode()}
                 with self.subTest(changed=key, value=value), self.assertRaisesRegex(ValueError, reason):
                     self.preview_module(root, meta, complete | changed)
+            feature = "host.android.v1.collection"
+            declaration = b"books"
+            binding = "host.android.v1.plan:app.collection#" + release.digest(declaration)
+
+            def delivery(*extra):
+                config = packaged | {"linked_capabilities": [*linked, *extra]}
+                return {"assets/delivery.json": release.encode(config)}
+
+            with self.assertRaisesRegex(ValueError, "collection"):
+                self.preview_module(root, meta, complete | delivery(feature))
+            books = complete | {
+                "assets/app.collection": declaration,
+                "assets/delivery-assets.json": release.encode(embedded | {"app.collection": blob(declaration)}),
+            }
+            bundle = books | delivery(feature, binding)
+            self.assertEqual(self.preview_module(root, meta, bundle)["updates"], "c" * 40)
+            with self.assertRaisesRegex(ValueError, "plan files"):
+                self.preview_module(root, meta, bundle | {"assets/app.collection": b"other"})
+            with self.assertRaisesRegex(ValueError, "collection"):
+                self.preview_module(root, meta, books | delivery(binding))
+            with self.assertRaisesRegex(ValueError, "host features"):
+                self.preview_module(root, meta, books | delivery(feature))
             self.preview_module(root, meta, complete)
             with self.assertRaisesRegex(ValueError, "worker metadata"):
                 self.preview(root, {k: v for k, v in meta.items() if k != "updates"})

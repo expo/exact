@@ -433,7 +433,7 @@ internal class WidgetViews(
         val side = intArrayOf(Gravity.LEFT, Gravity.CENTER_HORIZONTAL, Gravity.RIGHT)[item.align]
         child.setInt(view, "setGravity", side or Gravity.TOP)
         child.setFloat(view, "setLetterSpacing", item.spacing / item.size)
-        if (item.flags and 2 != 0) child.setString(view, "setFontFeatureSettings", "tnum")
+        letterFeatures(item.flags and 2 != 0, item.spacing != 0f)?.let { child.setString(view, "setFontFeatureSettings", it) }
         var y = item.y
         if (item.lineHeight > 0) {
             child.setInt(view, "setLineHeight", Math.round(item.lineHeight * metrics.density))
@@ -445,7 +445,9 @@ internal class WidgetViews(
 
     /** A route arrives in the app as a link does. */
     private fun open(route: String?): PendingIntent {
-        val open = checkNotNull(context.packageManager.getLaunchIntentForPackage(context.packageName))
+        // The launcher entry can be an alias that a later choice of icon disables.
+        val open = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            .setClassName(context, "exact.android.ExactActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (!route.isNullOrEmpty()) open.setAction(Intent.ACTION_VIEW).setData(Uri.parse("https://localhost$route"))
         // Reach the open activity instead of starting a second one above it.
         open.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)

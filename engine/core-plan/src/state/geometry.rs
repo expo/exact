@@ -32,6 +32,7 @@ pub(crate) struct Reading {
     guide: Option<[i32; 4]>,
     bar_guide: Option<[i32; 4]>,
     arrangement: u8,
+    classes: u8,
     vertical_bar_edge: u8,
     sidebar_available: u8,
     bar: Option<[i32; 4]>,
@@ -105,26 +106,35 @@ fn view_region(name: &str) -> Option<usize> {
 }
 
 /// The host reads what the system's arrangement of two panes makes of the pane around the view.
-const VIEW_ARRANGEMENT: u8 = 1 << 6;
+const VIEW_ARRANGEMENT: u16 = 1 << 6;
 /// The host reads the place of a bar at the edge that the system chose.
-const VIEW_BAR: u8 = 1 << 7;
+const VIEW_BAR: u16 = 1 << 7;
+const VIEW_CLASSES: u16 = 1 << 8;
+
+pub fn geometry_size_classes(plan: &Plan, row: &ResourcesRow) -> bool {
+    plan.str(row.source) == "exactGeometry"
+        && ["horizontalSizeClass", "verticalSizeClass"]
+            .iter()
+            .any(|name| plan.field_index(row.ty, name).is_some())
+}
 
 // Only a mounted view knows its own margins and readable layout guide.
 // Keep these observations separate from controller-based layout inputs.
-fn measurement_fields(plan: &Plan, row: &ResourcesRow, family: &str) -> u8 {
+fn measurement_fields(plan: &Plan, row: &ResourcesRow, family: &str) -> u16 {
     if plan.str(row.source) != "exactGeometry" {
         return 0;
     }
     let own = |name| family == "observations" && plan.field_index(row.ty, name).is_some();
-    let arranged = u8::from(own("arrangement")) * VIEW_ARRANGEMENT;
+    let view = u16::from(own("arrangement")) * VIEW_ARRANGEMENT
+        | u16::from(family == "observations" && geometry_size_classes(plan, row)) * VIEW_CLASSES;
     let Some(ty) = named_fields(plan, row.ty)
         .find(|&(name, _)| name == family)
         .and_then(|(_, ty)| plan.type_(ty).elem)
     else {
-        return arranged;
+        return view;
     };
     let origin = |guide| {
-        named_fields(plan, guide).fold(0u8, |axes, (axis, _)| {
+        named_fields(plan, guide).fold(0u16, |axes, (axis, _)| {
             axes | match axis {
                 "x" => 1,
                 "y" => 2,
@@ -132,7 +142,7 @@ fn measurement_fields(plan: &Plan, row: &ResourcesRow, family: &str) -> u8 {
             }
         })
     };
-    named_fields(plan, ty).fold(arranged, |mask, (name, ty)| {
+    named_fields(plan, ty).fold(view, |mask, (name, ty)| {
         mask | match name {
             "adjustedContentInset" => 1,
             "readableContentGuide" => 2,
@@ -356,6 +366,16 @@ pub(crate) fn project(plan: &Plan, row: &ResourcesRow, reading: Option<&Reading>
     let frame = reading.frame.unwrap_or_default();
     project_record::<4>(plan, ty, |name, ty| match name {
         "available" => Some(Value::Bool(available)),
+        "horizontalSizeClass" | "verticalSizeClass" => {
+            let class = if name == "horizontalSizeClass" {
+                reading.classes & 15
+            } else {
+                reading.classes >> 4
+            };
+            fields.optional(ty, class != 0, |_| {
+                Some(Value::str(["", "compact", "regular"].get(class as usize)?))
+            })
+        }
         "generation" => Some(Value::Number(reading.generation as f64)),
         "frame" => fields.optional(ty, available, |ty| numbers(plan, ty, AXES, frame)),
         "size" => fields.optional(ty, available, |ty| {
@@ -482,6 +502,7 @@ struct ViewMeasurement {
     guide: Option<[i32; 4]>,
     bar: Option<[i32; 4]>,
     arrangement: u8,
+    classes: u8,
 }
 
 /// What a host measured on one mounted view.
@@ -491,12 +512,13 @@ pub struct ViewSample {
     pub guide: Option<[i32; 4]>,
     pub bar: Option<[i32; 4]>,
     pub arrangement: u8,
+    pub classes: u8,
 }
 
 // One native measurement per literal id across all readers of a family.
 struct Request<T> {
     first: usize,
-    fields: u8,
+    fields: u16,
     measured: Option<T>,
 }
 
@@ -759,9 +781,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     }
 
     /// Combine readers of the same element before sampling its native view.
-    pub fn next_view_target(&self, cursor: &mut usize) -> Option<(SlotId, u8)> {
+    pub fn next_view_target(&self, cursor: &mut usize) -> Option<(SlotId, u16)> {
         // Add each family read by styles to the explicit observations on this view.
-        fn requested(fields: u8, edges: u16) -> u8 {
+        fn requested(fields: u16, edges: u16) -> u16 {
             if edges == 0 {
                 return fields;
             }
@@ -774,7 +796,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             mask
         }
         let of = |fields, view: &exact_core::layout_seam::driver::ViewRegions| {
-            requested(fields | u8::from(view.reads_guide) << 1, view.edges)
+            requested(fields | u16::from(view.reads_guide) << 1, view.edges)
         };
         let resources = self.geometry_samples();
         let views = self.core.layout_driver().and_then(|d| d.view_regions());
@@ -865,7 +887,16 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             0 => 0,
             _ => sample.arrangement,
         };
-        let measured = regions.is_some() || guide.is_some() || bar.is_some() || arrangement != 0;
+        let classes = if view.fields & VIEW_CLASSES != 0 {
+            sample.classes
+        } else {
+            0
+        };
+        let measured = classes != 0
+            || regions.is_some()
+            || guide.is_some()
+            || bar.is_some()
+            || arrangement != 0;
         let next = measured.then_some(ViewMeasurement {
             slot,
             generation,
@@ -873,6 +904,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             guide,
             bar,
             arrangement,
+            classes,
         });
         (core::mem::replace(&mut view.measured, next) != next) || changed
     }
@@ -889,7 +921,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 let prior = request.measured.and_then(|(target, generation, values)| {
                     (target == slot).then_some((generation, values))
                 });
-                return Some((slot, request.fields, prior));
+                return Some((slot, request.fields as u8, prior));
             }
         }
         None
@@ -901,7 +933,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let request = &samples.scrolls[*samples.scroll_targets.get(&slot)?];
         let measured = request.measured.filter(|(target, ..)| *target == slot);
         Some((
-            request.fields,
+            request.fields as u8,
             measured.map(|(_, generation, values)| (generation, values)),
         ))
     }
@@ -1076,6 +1108,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     reading.guide = v.guide;
                     reading.bar_guide = v.bar;
                     reading.arrangement = v.arrangement;
+                    reading.classes = v.classes;
                     reading.regions = v.regions.or(reading.regions);
                 }
                 reading.scroll = entry

@@ -54,6 +54,13 @@ impl Drawn {
         self.request_if(true);
     }
 
+    #[cfg(feature = "surface-ime")]
+    pub fn edit(&self, edit: exact_gpu_surface::Edit) -> bool {
+        let accepted = self.link.edit(edit);
+        self.request_if(accepted);
+        accepted
+    }
+
     pub fn set_reading(&self, reading: bool) {
         self.request_if(self.link.read(reading));
     }

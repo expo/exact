@@ -688,13 +688,17 @@ export function ask(token: string): string {
     }
 
     #[test]
-    fn seeded_a_runner_without_script_pictures_needs_a_rebuild() {
+    fn seeded_a_runner_missing_pictures_or_dialog_backdrops_needs_a_rebuild() {
         let runner = api::Runner::Script;
         let path = PathBuf::from(runner.program());
-        let old = "exact-windows/0.1.0/script/763870ce53f5b7d4";
-        let error = verify_runner(runner, false, path.clone(), Some(old.into())).unwrap_err();
-        assert!(error.contains("from another version"), "{error}");
-        assert!(error.contains("cargo build --release -p exact-windows-app --bin exact-windows-script --features script"), "{error}");
+        for old in [
+            "exact-windows/0.1.0/script/763870ce53f5b7d4",
+            "exact-windows/0.1.0/script/ae220522f665294a",
+        ] {
+            let error = verify_runner(runner, false, path.clone(), Some(old.into())).unwrap_err();
+            assert!(error.contains("from another version"), "{error}");
+            assert!(error.contains("cargo build --release -p exact-windows-app --bin exact-windows-script --features script"), "{error}");
+        }
         assert_eq!(
             verify_runner(runner, false, path.clone(), Some(api::protocol(runner))),
             Ok(path)

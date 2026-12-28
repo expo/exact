@@ -427,17 +427,13 @@ fn frame_sizing_names_the_targets_that_take_it() {
         };
         assert_eq!(lines, refused, "{host} {:?}", out.findings);
         let backdrop = |e: &exact_diag::Diagnostic| e.message.contains("::backdrop");
-        assert_eq!(
-            out.findings.iter().any(backdrop),
-            host == "windows",
-            "{host}"
-        );
+        assert!(!out.findings.iter().any(backdrop), "{host}");
         assert!(finding(&out, "[mouse-detail-target]").is_none());
     }
 }
 
 #[test]
-fn check_says_what_linux_leaves_out_of_a_backdrop() {
+fn check_says_what_each_host_leaves_out_of_a_backdrop() {
     let source = r#"component App:
   view:
     dialog aria-label="Message":
@@ -455,6 +451,7 @@ fn check_says_what_linux_leaves_out_of_a_backdrop() {
     ];
     for (host, line) in [
         ("linux", Some(6)),
+        ("windows", Some(6)),
         ("ios", Some(5)),
         ("macos", Some(5)),
         ("android", None),

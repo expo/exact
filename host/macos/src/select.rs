@@ -222,6 +222,7 @@ selection_flags! {
         mac_table: false,
         list_selection: false [input] from exact_core_plan::lists::uses_selection(plan),
         mac_type_select: false [hint] from selection::native_property(plan, &[PropId::TypeSelect]),
+        mac_first_click: true [hint] from exact_core_plan::accepts_first_click(plan),
         mac_key_groups: true [hint] from selection::key_groups(plan),
         mac_swipes: false derived(base.swipes),
         font_smoothing: true [shown] from has_style(plan, StyleId::FontSmoothing),
@@ -284,6 +285,7 @@ selection_flags! {
         header_default: true [hint] from selection::header_default(plan),
         bar_axis: false,
         title_segments: true from selection::headers::controls(plan).segments,
+        destructive_button: true from exact_core_link::plan_uses_destructive_button(plan),
         button_hints: true [hint] from selection::native_property(plan, &[PropId::AccessibilityHint, PropId::AccessibilityInputLabels, PropId::AccessibilityValue]),
         access_options: true from exact_core_plan::access_options(plan),
         invokers: true,
@@ -542,6 +544,9 @@ selection_flags! {
             || exact_core_link::plan_uses_glass_button(plan),
         button_face: true [hint] from exact_core_link::plan_uses_button_face(plan),
         shrinking_titles: true from exact_core_plan::shrinking_titles(plan),
+        button_shape: true derived(base.button_face && plan.nodes.iter().any(|node|
+            exact_core_plan::button(plan, &node) && exact_core_plan::node_bindings(plan, &node)
+                .any(|b| b.written && b.is_style(StyleId::ControlCornerStyle)))),
         button_accent: true derived(base.button_face && uses_button(plan, "push-accent")),
         button_tint: true derived(base.button_face
             && (uses_button(plan, "push-accent") || uses_button(plan, "glass-accent"))

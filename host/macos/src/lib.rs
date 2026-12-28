@@ -214,11 +214,18 @@ impl MacosAppConfig {
     /// Load and validate macOS app configuration from `app_dir/app.json`, falling back to
     /// deterministic defaults derived from the directory name when `app.json` is absent.
     pub fn load(app_dir: &Path) -> Result<Self, String> {
+        Self::load_mapped(app_dir, None)
+    }
+
+    fn load_mapped(app_dir: &Path, map: Option<&contract::SourceMap>) -> Result<Self, String> {
         let fallback_slug = app_dir
             .file_name()
             .and_then(|s| s.to_str())
             .filter(|s| !s.is_empty())
             .unwrap_or("exact-app");
+        if let Some((manifest, _)) = map.and_then(|m| m.admitted_manifest()) {
+            return Self::from_value(&manifest.json, fallback_slug);
+        }
         let manifest_path = app_dir.join("app.json");
         if !manifest_path.is_file() {
             return Ok(Self::defaults_for(fallback_slug));
@@ -232,11 +239,15 @@ impl MacosAppConfig {
     pub fn parse_json(text: &str, fallback_slug: &str) -> Result<Self, String> {
         let value: serde_json::Value =
             serde_json::from_str(text).map_err(|e| format!("parse app.json: {e}"))?;
+        Self::from_value(&value, fallback_slug)
+    }
+
+    fn from_value(value: &serde_json::Value, fallback_slug: &str) -> Result<Self, String> {
         let mut config = Self::defaults_for(fallback_slug);
         config.rust_package = value["rust"]["module"]["package"]
             .as_str()
             .map(str::to_owned);
-        let tips = contract::TooltipSettings::from_manifest(&value)
+        let tips = contract::TooltipSettings::from_manifest(value)
             .map_err(|why| format!("Check web_tooltips in app.json. {why}"))?;
         config.tooltip_delays = [tips.hover_delay_ms, tips.focus_delay_ms];
         config.canonical = value["renderer"] == "canonical";
@@ -275,7 +286,7 @@ impl MacosAppConfig {
         let names = |value: &serde_json::Value, key: &str| {
             Vec::<String>::deserialize(value).map_err(|e| format!("invalid {key}: {e}"))
         };
-        for launch in [&value, macos].into_iter().filter_map(|v| v.get("launch")) {
+        for launch in [value, macos].into_iter().filter_map(|v| v.get("launch")) {
             config.launch.extend(names(launch, "launch")?);
         }
         if let Some(policy) = macos.get("activationPolicy") {
@@ -283,7 +294,7 @@ impl MacosAppConfig {
             reject_if!(!matches!(policy, Some("regular" | "accessory")) =>
                 "host.macos.activationPolicy must be regular or accessory");
             config.accessory = policy == Some("accessory");
-            reject_if!(config.accessory && launches_documents(&value) =>
+            reject_if!(config.accessory && launches_documents(value) =>
                 "manifest-accessory-documents: accessory apps cannot use navigate-new");
         }
         for (path, flag) in [
@@ -308,7 +319,7 @@ impl MacosAppConfig {
             config.transport_security = TransportSecurity::deserialize(exceptions)
                 .map_err(|e| format!("invalid host.macos.appTransportSecurity: {e}"))?;
         }
-        config.info_keys = info_keys(&value, Target::Macos)?;
+        config.info_keys = info_keys(value, Target::Macos)?;
         if let Some(store) = macos.get("storeSources") {
             config.store_sources = names(store, "host.macos.storeSources")?;
             reject_if!(config.store_sources.is_empty() =>
