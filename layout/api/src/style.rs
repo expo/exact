@@ -10,6 +10,7 @@ use crate::{
 use exact_layout_unit::*;
 
 mod order;
+mod overflow;
 mod resolve;
 mod slots;
 mod state;
@@ -39,10 +40,10 @@ keywords! {
     Position { Static, Relative, Absolute, Fixed, Sticky };
     FlexDirection { Row, RowReverse, Column, ColumnReverse };
     FlexWrap { Nowrap, Wrap, WrapReverse, Balance, BalanceReverse };
-    JustifyContent { Normal, FlexStart, FlexEnd, Start, End, Center, SpaceBetween, SpaceAround, SpaceEvenly, Stretch };
-    AlignItems { Normal, Stretch, Start, End, FlexStart, FlexEnd, Center, Baseline, LastBaseline };
-    AlignSelf { Auto, Normal, Stretch, Start, End, FlexStart, FlexEnd, Center, Baseline, LastBaseline };
-    AlignContent { Normal, Stretch, Start, End, FlexStart, FlexEnd, Center, SpaceBetween, SpaceAround, SpaceEvenly, Baseline, LastBaseline };
+    JustifyContent { Normal, FlexStart, FlexEnd, Start, End, Center, SpaceBetween, SpaceAround, SpaceEvenly, Stretch, SafeCenter, SafeEnd, SafeFlexStart, SafeFlexEnd };
+    AlignItems { Normal, Stretch, Start, End, FlexStart, FlexEnd, Center, Baseline, LastBaseline, SafeCenter, SafeEnd, SafeFlexStart, SafeFlexEnd };
+    AlignSelf { Auto, Normal, Stretch, Start, End, FlexStart, FlexEnd, Center, Baseline, LastBaseline, SafeCenter, SafeEnd, SafeFlexStart, SafeFlexEnd };
+    AlignContent { Normal, Stretch, Start, End, FlexStart, FlexEnd, Center, SpaceBetween, SpaceAround, SpaceEvenly, Baseline, LastBaseline, SafeCenter, SafeEnd, SafeFlexStart, SafeFlexEnd, UnsafeCenter, UnsafeEnd, UnsafeFlexEnd };
     Overflow { Visible, Hidden, Clip, Scroll, Auto };
     FloatSide { None, Left, Right, InlineStart, InlineEnd };
     ClearSide { None, Left, Right, Both, InlineStart, InlineEnd };
@@ -1288,6 +1289,10 @@ impl BoxStyle {
             AlignSelf::Center => AlignItems::Center,
             AlignSelf::Baseline => AlignItems::Baseline,
             AlignSelf::LastBaseline => AlignItems::LastBaseline,
+            AlignSelf::SafeCenter => AlignItems::SafeCenter,
+            AlignSelf::SafeEnd => AlignItems::SafeEnd,
+            AlignSelf::SafeFlexStart => AlignItems::SafeFlexStart,
+            AlignSelf::SafeFlexEnd => AlignItems::SafeFlexEnd,
         }
     }
 

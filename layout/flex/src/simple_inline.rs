@@ -1003,6 +1003,8 @@ fn solve_simple_flex_items(
                 match it.align {
                     AlignItems::Center => free_cross() / 2,
                     AlignItems::End | AlignItems::FlexEnd => free_cross(),
+                    AlignItems::SafeCenter => free_cross().max(0) / 2,
+                    AlignItems::SafeEnd | AlignItems::SafeFlexEnd => free_cross().max(0),
                     _ => 0,
                 }
             };

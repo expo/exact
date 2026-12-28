@@ -2,7 +2,7 @@ use super::*;
 
 pub(super) const DISPLAYS: [Display; 4] =
     [Display::Block, Display::Flex, Display::None, Display::Grid];
-pub(super) const ALIGNS: [Align; 7] = [
+pub(super) const ALIGNS: [Align; 11] = [
     Align::Start,
     Align::Center,
     Align::End,
@@ -10,6 +10,10 @@ pub(super) const ALIGNS: [Align; 7] = [
     Align::FlexStart,
     Align::FlexEnd,
     Align::Baseline,
+    Align::SafeCenter,
+    Align::SafeEnd,
+    Align::SafeFlexStart,
+    Align::SafeFlexEnd,
 ];
 pub(super) const DIRS: [Direction; 2] = [Direction::Ltr, Direction::Rtl];
 

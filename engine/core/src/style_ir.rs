@@ -455,14 +455,16 @@ impl StylePropId {
             Self::COLOR => matches!(v, Color(_) | ColorPair(_) | ColorRole(1..)),
             Self::DISPLAY => matches!(v, Display(_)),
             Self::FLEX_DIRECTION => matches!(v, FlexDirection(_)),
-            Self::JUSTIFY | Self::ALIGN_CONTENT => matches!(v, Keyword(0..=9)),
+            Self::JUSTIFY | Self::ALIGN_CONTENT => {
+                matches!(v, Keyword(0..=9 | 17..=21 | 33..=37))
+            }
             p if p.border_width_side().is_some() => {
                 matches!(v, Hairline)
                     || matches!(v, Factor(bits) | OverlayWidth(bits) | Rem(bits) if f32::from_bits(bits).is_finite() && f32::from_bits(bits)>=0.)
             }
             p if p.border_style_side().is_some() => matches!(v, Keyword(0..=5)),
-            Self::ALIGN_SELF => matches!(v, Keyword(0..=8)),
-            Self::JUSTIFY_ITEMS => matches!(v, Keyword(1..=8)),
+            Self::ALIGN_SELF => matches!(v, Keyword(0..=8 | 18..=22 | 34..=38)),
+            Self::JUSTIFY_ITEMS => matches!(v, Keyword(1..=8 | 18..=22 | 34..=38)),
             Self::OVERFLOW_X | Self::OVERFLOW_Y => matches!(v, Keyword(0..=4)),
             Self::WRAP => matches!(v, Keyword(0..=2)),
             Self::ALIGN => matches!(v, Align(_)),

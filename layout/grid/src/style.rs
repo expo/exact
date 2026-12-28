@@ -3,21 +3,25 @@
 use crate::no_std_prelude::*;
 use exact_layout::*;
 
-pub(crate) fn as_self(value: AlignItems) -> AlignSelf {
+/// The alignment that `align-items` gives the items of a grid.
+pub(crate) fn as_self(value: AlignItems) -> GridAlignment {
+    use GridAlignment::{Safe, Standard};
     match value {
-        AlignItems::Normal => AlignSelf::Normal,
-        AlignItems::Stretch => AlignSelf::Stretch,
-        AlignItems::Start | AlignItems::FlexStart => AlignSelf::Start,
-        AlignItems::End | AlignItems::FlexEnd => AlignSelf::End,
-        AlignItems::Center => AlignSelf::Center,
-        AlignItems::Baseline => AlignSelf::Baseline,
-        AlignItems::LastBaseline => AlignSelf::LastBaseline,
+        AlignItems::Normal => Standard(AlignSelf::Normal),
+        AlignItems::Stretch => Standard(AlignSelf::Stretch),
+        AlignItems::Start | AlignItems::FlexStart => Standard(AlignSelf::Start),
+        AlignItems::End | AlignItems::FlexEnd => Standard(AlignSelf::End),
+        AlignItems::Center => Standard(AlignSelf::Center),
+        AlignItems::Baseline => Standard(AlignSelf::Baseline),
+        AlignItems::LastBaseline => Standard(AlignSelf::LastBaseline),
+        AlignItems::SafeFlexStart => Safe(AlignSelf::Start),
+        AlignItems::SafeEnd | AlignItems::SafeFlexEnd => Safe(AlignSelf::End),
+        AlignItems::SafeCenter => Safe(AlignSelf::Center),
     }
 }
 
 pub(crate) fn resolve_alignment(
     value: GridAlignment,
-    fallback: AlignSelf,
     axis: usize,
     parent: Writing,
     child: Writing,
@@ -33,7 +37,7 @@ pub(crate) fn resolve_alignment(
         [AlignSelf::Start, AlignSelf::End]
     };
     match value {
-        GridAlignment::Standard(AlignSelf::Auto) => (fallback, false),
+        GridAlignment::Standard(AlignSelf::Auto) => (AlignSelf::Normal, false),
         GridAlignment::Standard(align) | GridAlignment::Unsafe(align) => (align, false),
         GridAlignment::Safe(align) => (align, true),
         GridAlignment::SelfStart { safe } => (edges[0], safe),
@@ -70,6 +74,8 @@ pub(crate) enum ContentAlign {
     Around,
     Evenly,
     Stretch,
+    SafeEnd,
+    SafeCenter,
 }
 
 impl From<JustifyContent> for ContentAlign {
@@ -82,6 +88,9 @@ impl From<JustifyContent> for ContentAlign {
             JustifyContent::SpaceBetween => Self::Between,
             JustifyContent::SpaceAround => Self::Around,
             JustifyContent::SpaceEvenly => Self::Evenly,
+            JustifyContent::SafeFlexStart => Self::Start,
+            JustifyContent::SafeEnd | JustifyContent::SafeFlexEnd => Self::SafeEnd,
+            JustifyContent::SafeCenter => Self::SafeCenter,
         }
     }
 }
@@ -91,11 +100,18 @@ impl From<AlignContent> for ContentAlign {
         match v {
             AlignContent::Normal | AlignContent::Stretch => Self::Stretch,
             AlignContent::Start | AlignContent::FlexStart | AlignContent::Baseline => Self::Start,
-            AlignContent::End | AlignContent::FlexEnd | AlignContent::LastBaseline => Self::End,
-            AlignContent::Center => Self::Center,
+            AlignContent::End
+            | AlignContent::FlexEnd
+            | AlignContent::LastBaseline
+            | AlignContent::UnsafeEnd
+            | AlignContent::UnsafeFlexEnd => Self::End,
+            AlignContent::Center | AlignContent::UnsafeCenter => Self::Center,
             AlignContent::SpaceBetween => Self::Between,
             AlignContent::SpaceAround => Self::Around,
             AlignContent::SpaceEvenly => Self::Evenly,
+            AlignContent::SafeFlexStart => Self::Start,
+            AlignContent::SafeEnd | AlignContent::SafeFlexEnd => Self::SafeEnd,
+            AlignContent::SafeCenter => Self::SafeCenter,
         }
     }
 }

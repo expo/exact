@@ -340,11 +340,25 @@ impl CoreLayoutDriver {
                 Align::FlexStart => AlignItems::FlexStart,
                 Align::FlexEnd => AlignItems::FlexEnd,
                 Align::Baseline => AlignItems::Baseline,
+                Align::SafeCenter => AlignItems::SafeCenter,
+                Align::SafeEnd => AlignItems::SafeEnd,
+                Align::SafeFlexStart => AlignItems::SafeFlexStart,
+                Align::SafeFlexEnd => AlignItems::SafeFlexEnd,
             },
-            align_self: pick(&SELF_ALIGNMENT, style.align_self)?,
+            align_self: self_alignment(style.align_self)?.0,
             order: style.order(),
-            justify_content: pick(&CONTENT, style.justify)?.0,
-            align_content: pick(&CONTENT, style.align_content)?.1,
+            justify_content: match pick(&CONTENT, style.justify & 15)?.0 {
+                position if style.justify >> 4 == SAFE => position.safe(),
+                position => position,
+            },
+            align_content: match (
+                pick(&CONTENT, style.align_content & 15)?.1,
+                style.align_content >> 4,
+            ) {
+                (position, SAFE) => position.safe(),
+                (position, UNSAFE) => position.allow_overflow(),
+                (position, _) => position,
+            },
             writing,
             leaf_sizing,
             aspect_ratio,
@@ -403,8 +417,7 @@ impl CoreLayoutDriver {
         }
         // A declared template with no linked resolver is refused, never laid out as none.
         if let Some(code) = style.justify_items() {
-            out.grid_container.justify_items =
-                GridAlignment::Standard(pick(&SELF_ALIGNMENT, code)?);
+            out.grid_container.justify_items = self_alignment(code)?.1;
         }
         let resolve = |id| {
             let tracks = self.tracks.as_ref().ok_or(CoreFault::MalformedStyle)?;
@@ -417,7 +430,7 @@ impl CoreLayoutDriver {
             (out.grid.rows, out.grid_container.auto_repeat[1]) = resolve(id)?;
         }
         // The block solver reads a positioned box's own alignment from the item's.
-        out.grid_item.align_self = GridAlignment::Standard(out.align_self);
+        out.grid_item.align_self = self_alignment(style.align_self)?.1;
         let decode_grid_line = |code: u32| -> GridLine {
             match code >> 30 {
                 1 => GridLine::Line(i32::from((code & 0xffff) as i16)),
@@ -543,6 +556,20 @@ const INTRINSIC: [(SizeKeyword, IntrinsicSizeKeyword); 3] = [
     (SizeKeyword::MaxContent, IntrinsicSizeKeyword::MaxContent),
     (SizeKeyword::FitContent, IntrinsicSizeKeyword::FitContent),
 ];
+
+/// What `exact_core` adds to an alignment keyword, in sixteens, for its `safe` and `unsafe` form.
+const SAFE: u16 = 1;
+const UNSAFE: u16 = 2;
+
+/// The alignment of a flex item, and that of a grid item or a positioned box.
+fn self_alignment(code: u16) -> Result<(AlignSelf, GridAlignment), CoreFault> {
+    let align = pick(&SELF_ALIGNMENT, code & 15)?;
+    Ok(match code >> 4 {
+        SAFE => (align.safe(), GridAlignment::Safe(align)),
+        UNSAFE => (align, GridAlignment::Unsafe(align)),
+        _ => (align, GridAlignment::Standard(align)),
+    })
+}
 
 const SELF_ALIGNMENT: [AlignSelf; 9] = [
     AlignSelf::Auto,

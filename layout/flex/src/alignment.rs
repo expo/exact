@@ -60,9 +60,21 @@ pub(crate) enum Packing {
     Between(bool),
     Around(bool),
     Evenly(bool),
+    /// `safe` positions. What overflows starts at the start edge, which is the far end of
+    /// a reversed axis.
+    SafeStart(bool),
+    SafeEnd(bool),
+    SafeCenter(bool),
 }
 
 impl Packing {
+    fn safe(self, reverse: bool) -> Self {
+        match self {
+            Self::Start => Self::SafeStart(reverse),
+            Self::End => Self::SafeEnd(reverse),
+            _ => Self::SafeCenter(reverse),
+        }
+    }
     pub fn justify(j: JustifyContent, reverse: bool) -> Self {
         match j {
             JustifyContent::FlexEnd => Self::End,
@@ -72,6 +84,10 @@ impl Packing {
             JustifyContent::SpaceBetween => Self::Between(reverse),
             JustifyContent::SpaceAround => Self::Around(reverse),
             JustifyContent::SpaceEvenly => Self::Evenly(reverse),
+            JustifyContent::SafeCenter
+            | JustifyContent::SafeEnd
+            | JustifyContent::SafeFlexStart
+            | JustifyContent::SafeFlexEnd => Self::justify(j.split_safe().0, reverse).safe(reverse),
             _ => Self::Start,
         }
     }
@@ -85,15 +101,31 @@ impl Packing {
             AlignContent::SpaceAround => Self::Around(reverse),
             AlignContent::SpaceEvenly => Self::Evenly(reverse),
             AlignContent::LastBaseline if !reverse => Self::End,
+            AlignContent::SafeCenter
+            | AlignContent::SafeEnd
+            | AlignContent::SafeFlexStart
+            | AlignContent::SafeFlexEnd => Self::lines(a.split_safe().0, reverse).safe(reverse),
+            AlignContent::UnsafeCenter | AlignContent::UnsafeEnd | AlignContent::UnsafeFlexEnd => {
+                Self::lines(a.split_unsafe().0, reverse)
+            }
             _ => Self::Start,
         }
     }
     pub fn before(self, index: usize, count: usize, free: i64) -> i64 {
         match self {
+            Self::SafeStart(reverse) | Self::SafeEnd(reverse) | Self::SafeCenter(reverse)
+                if free < 0 =>
+            {
+                if reverse {
+                    free
+                } else {
+                    0
+                }
+            }
             Self::Start => 0,
-            Self::End => free,
-            Self::Center(false) => free / 2,
-            Self::Center(true) => free - free / 2,
+            Self::End | Self::SafeEnd(_) => free,
+            Self::Center(false) | Self::SafeCenter(false) => free / 2,
+            Self::Center(true) | Self::SafeCenter(true) => free - free / 2,
             Self::Between(reverse) if free > 0 && count > 1 => {
                 spaced_offset(free, 0, count - 1, index, count, reverse)
             }
@@ -122,9 +154,11 @@ impl Packing {
     /// by the containing block, in the space it leaves around the position.
     pub fn static_alignment(self, flex_reverse: bool, reverse: bool) -> StaticAlignment {
         use StaticAlignment::*;
-        let end = matches!(self, Self::End);
+        let end = matches!(self, Self::End | Self::SafeEnd(_));
         match self {
-            Self::Center(_) | Self::Around(_) | Self::Evenly(_) => SpaceCenter,
+            Self::Center(_) | Self::SafeCenter(_) | Self::Around(_) | Self::Evenly(_) => {
+                SpaceCenter
+            }
             _ if end != flex_reverse => SpaceEnd,
             _ if end != reverse => Far,
             _ => Near,
@@ -170,7 +204,35 @@ pub(crate) fn cross_packing(a: AlignItems, reverse: bool) -> Packing {
         AlignItems::Center => Packing::Center(reverse),
         AlignItems::LastBaseline if !reverse => Packing::End,
         AlignItems::LastBaseline => Packing::Start,
+        AlignItems::SafeCenter
+        | AlignItems::SafeEnd
+        | AlignItems::SafeFlexStart
+        | AlignItems::SafeFlexEnd => cross_packing(a.split_safe().0, reverse).safe(reverse),
         _ => Packing::Start,
+    }
+}
+/// Where a positioned box stands in the cross axis of its flex container `parent` while both its
+/// insets there are automatic. As in Chromium, only its own `align-self` can make that safe.
+pub(crate) fn static_cross(
+    style: &BoxStyle,
+    parent: &BoxStyle,
+    flex_reverse: bool,
+    reverse: bool,
+) -> StaticAlignment {
+    let align = match style.alignment_in(parent) {
+        AlignItems::Baseline => AlignItems::Start,
+        AlignItems::LastBaseline => AlignItems::End,
+        other => other,
+    };
+    let at = cross_packing(align, flex_reverse).static_alignment(flex_reverse, reverse);
+    match at {
+        StaticAlignment::SpaceCenter if style.align_self.split_safe().1 => {
+            StaticAlignment::SafeSpaceCenter
+        }
+        StaticAlignment::SpaceEnd if style.align_self.split_safe().1 => {
+            StaticAlignment::SafeSpaceEnd
+        }
+        at => at,
     }
 }
 pub(crate) fn cross_offset(a: AlignItems, reverse: bool, free: i64) -> i64 {

@@ -114,7 +114,19 @@ fn check(
             site,
             JustifyContent,
             true,
-            &["normal", "start", "flex-start", "center", "end", "flex-end"],
+            &[
+                "normal",
+                "start",
+                "flex-start",
+                "center",
+                "end",
+                "flex-end",
+                "safe start",
+                "safe flex-start",
+                "safe center",
+                "safe end",
+                "safe flex-end",
+            ],
         )
     {
         return refuse("the cards have to be the `scroll`'s own children for a drag between two of them to move it. Write `scroll display=\"flex\" flex-direction=\"row\"` with the `gap` on it and no `row` inside, or remove `-exact-scroll-clip-margin` and leave room for the shadow with `padding-top` and `padding-bottom`");

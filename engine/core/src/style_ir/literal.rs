@@ -170,6 +170,24 @@ fn keyword(s: &str, words: &[&str]) -> Option<V> {
         .map(|i| V::Keyword(i as u16))
 }
 
+/// `words[s]`, or one of its positions, `first` to `last`, after `safe` (16 more) or `unsafe`
+/// (32 more).
+fn aligned(s: &str, [first, last]: [u16; 2], words: &[&str]) -> Option<V> {
+    let (s, overflow) = if let Some(s) = s.strip_prefix("safe ") {
+        (s, 16)
+    } else if let Some(s) = s.strip_prefix("unsafe ") {
+        (s, 32)
+    } else {
+        (s, 0)
+    };
+    match keyword(s, words)? {
+        V::Keyword(i) if overflow == 0 || (first..=last).contains(&i) => {
+            Some(V::Keyword(i + overflow))
+        }
+        _ => None,
+    }
+}
+
 /// A literal's value where every link is held: what reads a plan to generate a
 /// product's links, and no product, asks this.
 pub fn value(property: P, value: Literal<'_>) -> Option<V> {
@@ -329,8 +347,9 @@ pub fn value_in(
             "rtl" => Direction::Rtl,
             _ => return None,
         })),
-        (P::JUSTIFY | P::ALIGN_CONTENT, Literal::Str(s)) => keyword(
+        (P::JUSTIFY | P::ALIGN_CONTENT, Literal::Str(s)) => aligned(
             s,
+            [1, 5],
             &[
                 "normal",
                 "start",
@@ -344,21 +363,22 @@ pub fn value_in(
                 "stretch",
             ],
         ),
-        (P::ALIGN_SELF | P::JUSTIFY_ITEMS, Literal::Str(s)) => [
-            "auto",
-            "normal",
-            "start",
-            "end",
-            "center",
-            "flex-start",
-            "flex-end",
-            "stretch",
-            "baseline",
-        ]
-        .iter()
-        .position(|&v| v == s)
-        .filter(|&i| property == P::ALIGN_SELF || i != 0)
-        .map(|v| V::Keyword(v as u16)),
+        (P::ALIGN_SELF | P::JUSTIFY_ITEMS, Literal::Str(s)) => aligned(
+            s,
+            [2, 6],
+            &[
+                "auto",
+                "normal",
+                "start",
+                "end",
+                "center",
+                "flex-start",
+                "flex-end",
+                "stretch",
+                "baseline",
+            ],
+        )
+        .filter(|&v| property == P::ALIGN_SELF || v != V::Keyword(0)),
         (P::OVERFLOW_X | P::OVERFLOW_Y, Literal::Str(s)) => {
             keyword(s, &["visible", "hidden", "scroll", "auto", "clip"])
         }
@@ -371,6 +391,17 @@ pub fn value_in(
             "center" => Align::Center,
             "normal" | "stretch" => Align::Stretch,
             "baseline" => Align::Baseline,
+            "safe start" => Align::Start,
+            "safe center" => Align::SafeCenter,
+            "safe end" => Align::SafeEnd,
+            "safe flex-start" => Align::SafeFlexStart,
+            "safe flex-end" => Align::SafeFlexEnd,
+            // Items of a flex container or a grid overflow unless they are `safe`.
+            "unsafe start" => Align::Start,
+            "unsafe center" => Align::Center,
+            "unsafe end" => Align::End,
+            "unsafe flex-start" => Align::FlexStart,
+            "unsafe flex-end" => Align::FlexEnd,
             _ => return None,
         })),
         (P::WHITE_SPACE, Literal::Str(s)) => {
