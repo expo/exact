@@ -96,7 +96,7 @@ fn panes_that_the_system_cannot_arrange_are_told() {
         (
             "scroll flex=1:\n  text \"A\"\ntext \"B\"",
             "text",
-            "this one is a `text`",
+            "cannot use `text` directly",
         ),
         (
             "scroll flex=1:\n  text \"A\"",
@@ -166,7 +166,12 @@ fn only_fitted_layouts_need_a_scrolling_second_pane() {
 
 #[test]
 fn fixed_panes_require_a_box() {
-    for child in ["text \"B\"", "image", "button", "textarea"] {
+    for child in [
+        "text \"B\"",
+        "image",
+        "button \"Draw\"",
+        "textarea aria-label=\"Notes\"",
+    ] {
         let found = told(r#""split""#, &format!("Words()\n{child}"), Some("ios"));
         assert!(
             matches!(found.as_slice(), [(_, message)] if message.contains("a box or a `scroll`")),
