@@ -12,6 +12,8 @@ pub(crate) struct WindowFacts {
     pub reduced: bool,
     /// The bits of `exact_plan::pointers`; none when the desktop names no device.
     pub pointers: u32,
+    /// How far the window has scrolled its page to the right and down.
+    pub page: [f32; 2],
 }
 
 #[cfg(any(feature = "desktop", feature = "frames"))]
@@ -30,6 +32,7 @@ impl WindowFacts {
     /// Whether the collection's engine learned something, and must settle.
     #[cfg(feature = "origin")]
     pub fn tell(self, engine: &mut exact_engine_origin::Collecting) -> bool {
+        engine.engine_mut().scroll_page(self.page);
         let now = engine.engine().viewport_sample().preferences;
         // `measured` runs the replies that wait, so only a caller that settles may call it.
         let news = self.news(now);
@@ -79,6 +82,7 @@ impl<
     /// Answer `exactViewport()` and the media queries of the app's styles.
     #[cfg(feature = "desktop")]
     pub(crate) fn follow_window(&mut self, facts: WindowFacts) -> Result<(), String> {
+        self.engine.scroll_page(facts.page);
         let now = self.engine.viewport_sample().preferences;
         let Some(next) = facts.news(now) else {
             return Ok(());

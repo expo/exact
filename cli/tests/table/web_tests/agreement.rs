@@ -242,6 +242,8 @@ fn an_action_finds_the_elements_under_a_point() {
               row id=`row-${name}` height=40:
                 text name
             view position="fixed" z-index=1 right=0 bottom=0 width=20 height=20
+            view id="note" popover="manual" toggle=turned margin=0 width=40 height=20 position="absolute" top=100 left=300:
+              text "Note"
         view position="relative" height=40 id="stack":
           text "Under" id="under" position="absolute" top=0 left=0 width=100 height=40
           view position="absolute" top=0 left=0 width=50 height=40
@@ -277,6 +279,8 @@ fn an_action_finds_the_elements_under_a_point() {
         button "Look" testId="mark" press=look("mark", 5, 5)
         button "Look" testId="tip" press=look("tip", 5, 5)
         button "Turn" testId="turn" popovertarget="tip"
+        button "Look" testId="note" press=look("page", 305, 105)
+        button "Flip" testId="flip" popovertarget="note"
         button "Ask" testId="open" press=ask
 "#;
     let suite = r#"test "one point":
@@ -332,6 +336,12 @@ test "popover":
   expect state one == "open"
   tap "tip"
   expect state one == "tip"
+test "popover of a scrolled box":
+  tap "box" drag 0 -40
+  tap "flip"
+  expect state one == "open"
+  tap "note"
+  expect state one == "note"
 test "dialog":
   tap "open"
   tap "corner"

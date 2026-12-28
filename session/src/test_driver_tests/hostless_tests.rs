@@ -911,6 +911,48 @@ test "popover":
     );
 }
 
+/// The scrollers and the boxes around the declaration do not move what is in the top layer.
+#[test]
+fn an_action_finds_a_popover_and_a_dialog_where_they_stand_in_a_scrolled_box() {
+    let source = r#"component App:
+  state all = ""
+  action look(x: number, y: number):
+    all = elementsFromPoint(x, y).join(" ")
+  action turned(e: ToggleEvent):
+    all = e.newState
+  action ask:
+    showModal("ask")
+  view:
+    column id="page" width="100%" height="100%" padding=20:
+      column id="box" testId="box" overflow="auto" width=100 height=100:
+        column id="long" height=500 flex-shrink=0:
+          view id="tip" popover="manual" toggle=turned width=100 height=30 position="absolute" top=300 left=200:
+            view id="word" width=20 height=20
+          dialog id="ask" aria-label="Ask" width=200 height=100:
+            view id="first" height=20
+            button "Look" testId="inside" press=look(5, 5)
+      button "Look" testId="look" press=look(205, 305)
+      button "Turn" testId="turn" popovertarget="tip"
+      button "Ask" testId="ask" press=ask
+"#;
+    passes(
+        source,
+        r#"test "popover":
+  tap "turn"
+  tap "look"
+  expect state all == "word tip page"
+  tap "box" drag 0 -60
+  tap "look"
+  expect state all == "word tip page"
+test "dialog":
+  tap "box" drag 0 -60
+  tap "ask"
+  tap "inside"
+  expect state all == "first ask"
+"#,
+    );
+}
+
 const TILE: &str = "  column width=200 height=300 flex-shrink=0";
 
 fn dragged(view: &str, by: &str) -> serde_json::Value {

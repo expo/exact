@@ -23,7 +23,7 @@ internal inline fun ExactCanvasView.commandKeys(id: Int, blur: Boolean) {
 internal inline fun ExactCanvasView.keysNode(left: Boolean): Int? = null
 internal fun ExactCanvasView.syncKeys() {}
 internal fun ExactCanvasView.autofocusKeys(dialog: Int) {}
-internal inline fun ExactCanvasView.pairKeys(pair: (id: Int, gen: Int, focused: Boolean, send: (String) -> Unit) -> Unit) {}
+internal inline fun ExactCanvasView.pairKeys(isActive: () -> Boolean, pair: (id: Int, gen: Int, focused: Boolean, send: (String) -> Unit) -> Unit) {}
 internal fun SceneState.noteKeys(node: SceneNode, previous: Int?) {}
 internal val SceneState.newKeys: MutableList<Int> get() = mutableListOf()
 internal fun SceneState.releaseKey(event: KeyEvent) {}

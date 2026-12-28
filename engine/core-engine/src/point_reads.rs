@@ -8,6 +8,15 @@ use std::rc::Rc;
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
+    /// Tell an app that reads points how far the window has scrolled its page.
+    #[cfg(not(exact_core_product))]
+    pub fn scroll_page(&mut self, page: [f32; 2]) {
+        let known = self.view.measured.as_ref().map_or([0.; 2], |m| m.page);
+        if known != page && self.reads_points() {
+            self.view.measured.get_or_insert_default().page = page;
+        }
+    }
+
     /// Which boxes are open can change without a revision, so each action reads them again.
     pub(super) fn sync_points(&mut self) {
         let reads = |session: &Session<DATA, SELECT>| session.layout_reads().points;
@@ -48,7 +57,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let reader = session.reader();
         let open = session.open_modals().unwrap_or_default();
         let shown = crate::screen::Shown::new(open);
-        scene.points(sides, |node| {
+        #[cfg(not(exact_core_product))]
+        let page = self.view.measured.as_ref().map(|m| m.page);
+        #[cfg(exact_core_product)]
+        let page: Option<[f32; 2]> = None;
+        let page = page.unwrap_or_default().map(f64::from);
+        scene.points(sides, page, |node| {
             let slot = self.view.numbers.resolve(&reader, node.node)?;
             let row = reader.get(slot)?;
             let id = row.properties.owned(StringProperty::Id).ok().flatten();

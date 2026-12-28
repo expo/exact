@@ -560,7 +560,7 @@ open class ExactActivity : FileInputActivity() {
         isSurfaceActive: () -> Boolean,
     ): ExactFieldHost {
         val pairs = focusPairs(container, scene, targetCanvas)
-        if (KEY_SURFACES) targetCanvas?.pairKeys { id, gen, focused, send -> pairs.pair(id, gen, focused, send) }
+        if (KEY_SURFACES) targetCanvas?.pairKeys(isSurfaceActive) { id, gen, focused, send -> pairs.pair(id, gen, focused, send) }
         val host = ExactFieldHost(
             context = this,
             packageName = packageName,

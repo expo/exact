@@ -30,6 +30,10 @@ struct Visit {
     /// The box whose clip it is under.
     port: Option<usize>,
     around: Placement,
+    /// `around` before any scroll or transform. The layout places a layer from here.
+    flat: [f64; 2],
+    /// How far the window's own scroll has moved it.
+    page: [f64; 2],
     inert: bool,
 }
 
@@ -54,16 +58,27 @@ fn holds([left, top, right, bottom]: [f64; 4], [x, y]: [f64; 2]) -> bool {
     (left..right).contains(&x) && (top..bottom).contains(&y)
 }
 
+fn moved([x, y]: [f64; 2], node: &Node) -> [f64; 2] {
+    [x + f64::from(node.x), y + f64::from(node.y)]
+}
+
 impl Snapshot {
-    /// `sides` has the rows of the layout, which a portable snapshot leaves out. `read` answers
-    /// for one node, or none for one that shows nothing.
-    pub fn points(&self, sides: &Sides, mut read: impl FnMut(&Node) -> Option<Reading>) -> Points {
+    /// `sides` has the rows of the layout, which a portable snapshot leaves out. `page` is how
+    /// far the window has scrolled the roots. `read` answers for one node, or none for one that
+    /// shows nothing.
+    pub fn points(
+        &self,
+        sides: &Sides,
+        page: [f64; 2],
+        mut read: impl FnMut(&Node) -> Option<Reading>,
+    ) -> Points {
         let mut boxes = Vec::new();
         let mut layers = Vec::new();
         let fixed = self.fixed_in(sides);
         for &node in &self.roots {
-            let around = Placement::at(0., 0.);
-            let root = Visit { node, parent: None, port: None, around, inert: false };
+            let around = Placement::at(-page[0], -page[1]);
+            let flat = [0.; 2];
+            let root = Visit { node, parent: None, port: None, around, flat, page, inert: false };
             self.point_boxes(root, None, (sides, &fixed), &mut read, &mut boxes, &mut layers);
         }
         while !layers.is_empty() {
@@ -110,7 +125,8 @@ impl Snapshot {
             let Some(reading) = read(node) else { continue };
             let layer = layer.take();
             if let Some(found) = reading.layer.filter(|_| layer.is_none()) {
-                layers.push((found, Visit { port: None, ..visit }));
+                let around = Placement::at(visit.flat[0], visit.flat[1]);
+                layers.push((found, Visit { port: None, around, page: [0.; 2], ..visit }));
                 continue;
             }
             let modal = layer.is_some_and(|layer| layer.modal);
@@ -132,7 +148,7 @@ impl Snapshot {
                 [edges[0], edges[1], width - edges[2], height - edges[3]]
             });
             let at = boxes.len();
-            let Visit { parent, port, .. } = visit;
+            let Visit { parent, port, page, .. } = visit;
             let backdrop = modal;
             boxes.push(Area {
                 node: id,
@@ -146,13 +162,16 @@ impl Snapshot {
             });
             let mut inside = placement;
             inside.shift(-reading.travel[0], -reading.travel[1]);
+            let flat = moved(visit.flat, node);
             let mut push = |node| {
                 let (parent, port) = (Some(id), Some(at));
-                let child = Visit { node, parent, port, around: inside, inert };
+                let child = Visit { node, parent, port, around: inside, flat, page, inert };
                 let place = |f: &&Fixed| f.node == node && f.holder() == Some(id);
                 stack.extend(match fixed.iter().find(place) {
                     Some(f) if f.pinned => {
-                        let child = Visit { port: None, around: placement, ..child };
+                        let mut around = placement;
+                        around.shift(page[0], page[1]);
+                        let child = Visit { port: None, around, page: [0.; 2], ..child };
                         self.held(f, child, read)
                     }
                     Some(f) => self.held(f, child, read),
@@ -181,6 +200,7 @@ impl Snapshot {
             let node = &self.item(id).filter(|_| !self.covers_points(id))?.node;
             read(node)?;
             child.around.shift(node.x.into(), node.y.into());
+            child.flat = moved(child.flat, node);
             child.inert |= node.flags & crate::flag::AUTHOREDINERT != 0;
         }
         child.parent = fixed.path.first().copied();

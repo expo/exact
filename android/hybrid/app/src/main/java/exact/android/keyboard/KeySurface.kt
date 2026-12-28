@@ -177,13 +177,20 @@ internal fun ExactCanvasView.autofocusKeys(dialog: Int) {
     first(dialog)?.let { keys.autofocus(it.id) }
 }
 
-/** Learns from [pair] which element of another view has a focus event of this canvas for its other one. */
-internal fun ExactCanvasView.pairKeys(pair: (id: Int, gen: Int, focused: Boolean, send: (String) -> Unit) -> Unit) {
+/**
+ * Learns from [pair] which element of another view has a focus event of this canvas for its other one.
+ * [isActive] is false while a dialog or a popover is in front.
+ */
+internal fun ExactCanvasView.pairKeys(
+    isActive: () -> Boolean,
+    pair: (id: Int, gen: Int, focused: Boolean, send: (String) -> Unit) -> Unit,
+) {
+    keys.isActive = isActive
     keys.pair = pair
 }
 
 /** The element that takes the keys, or that took them until the canvas [left] the focus. */
-internal fun ExactCanvasView.keysNode(left: Boolean): Int? = if (left) keys.left else keys.id
+internal fun ExactCanvasView.keysNode(left: Boolean): Int? = if (left) keys.left else keys.next
 
 internal fun ExactCanvasView.syncKeys() = keys.sync()
 
@@ -218,10 +225,14 @@ internal class KeyFocus(private val view: KeyCanvas) {
     /** The element that had the keys when another view took the focus. */
     var left = 0
         private set
+    /** The element that takes the keys once the canvas has the focus. */
+    val next get() = if (asks != 0) asks else id
+    private var asks = 0
     private var generation = 0
     private var awaitsWindow = false
     /** The element that last heard that it has the focus, and its generation. */
     private var told = 0 to 0
+    var isActive: () -> Boolean = { true }
     var pair: (Int, Int, Boolean, (String) -> Unit) -> Unit = { _, _, _, send -> send("") }
 
     /** Whether the element asks for the software keyboard. */
@@ -240,19 +251,26 @@ internal class KeyFocus(private val view: KeyCanvas) {
     fun focus(id: Int): Boolean {
         val node = target(id) ?: return false
         view.stops.leave()
+        val arrives = !view.isFocused
+        if (arrives && !arrivesFor(id)) {
+            forget()
+            tell(true)
+            return false
+        }
         this.id = id
         generation = node.generation
         scene.accent = 0
         typing = node.flags and OPENS_KEYBOARD != 0
-        val arrives = !view.isFocused
-        if (arrives && !view.requestFocus()) {
-            forget()
-            return false
-        }
         tell(arrives)
         if (SURFACE_KEYBOARD) canvas.blurSurface(0)
         showKeyboard()
         return true
+    }
+
+    /** The view that loses the focus names the element that gets it, so [next] has it during the request. */
+    private fun arrivesFor(id: Int): Boolean {
+        asks = id
+        return view.requestFocus().also { asks = 0 }
     }
 
     fun release() {
@@ -291,10 +309,11 @@ internal class KeyFocus(private val view: KeyCanvas) {
 
     /** Gives a new element the keys, unless the person types or something else took them first. */
     fun autofocus(id: Int) {
+        scene.newKeys.remove(id)
         val gen = scene.nodes[id]?.generation
         view.post {
             val typesElsewhere = !view.isFocused && view.rootView.findFocus()?.onCheckIsTextEditor() == true
-            if (this.id == 0 && !typesElsewhere && scene.nodes[id]?.generation == gen) focus(id)
+            if (this.id == 0 && isActive() && !typesElsewhere && scene.nodes[id]?.generation == gen) focus(id)
         }
     }
 
@@ -307,10 +326,8 @@ internal class KeyFocus(private val view: KeyCanvas) {
     /** The scene changed. */
     fun sync() {
         if (id != 0) follow()
-        scene.newKeys.firstOrNull { target(it) != null }?.let {
-            scene.newKeys.clear()
-            autofocus(it)
-        }
+        if (scene.newKeys.isEmpty() || !isActive()) return
+        scene.newKeys.firstOrNull { target(it) != null }?.let(::autofocus)
     }
 
     private fun follow() {

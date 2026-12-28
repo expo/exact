@@ -20,6 +20,8 @@ pub(super) struct Seen {
     pub system: System,
     /// The window fills its display.
     pub full: bool,
+    /// How far the window has scrolled its page to the right and down.
+    pub page: [f32; 2],
 }
 
 impl Seen {
@@ -27,6 +29,7 @@ impl Seen {
         match *action {
             Action::Appearance(system) => self.system = system,
             Action::Screen(full) => self.full = full,
+            Action::Page(at) => self.page = at,
             _ => {}
         }
     }
@@ -37,6 +40,7 @@ impl Seen {
             dark: self.system.dark,
             reduced: self.system.reduced,
             pointers: self.system.pointers,
+            page: self.page,
         }
     }
 }

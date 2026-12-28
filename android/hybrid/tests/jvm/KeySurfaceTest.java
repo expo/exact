@@ -226,6 +226,39 @@ final class KeySurfaceTest {
         test.expect("4: 3 ");
     }
 
+    /** The view asks for the focus again after it lost it without a callback. */
+    private static void aRefusedFocusEndsTheOldOne() {
+        var test = listening();
+        KeySurfaceKt.commandKeys(test.canvas, 2, false);
+        test.expect("4: 2 ");
+        test.canvas.refusesFocusForTest = true;
+        test.canvas.requestFocus();
+        check(!KeySurfaceKt.focusKeys(test.canvas, 3), "a refused focus");
+        test.expect("5: 2 ");
+        check(!test.press(KEYCODE_A, 0, 0), "a key after a refused focus");
+        test.canvas.refusesFocusForTest = false;
+        KeySurfaceKt.commandKeys(test.canvas, 2, false);
+        test.expect("4: 2 ");
+    }
+
+    private static void autofocusWaitsForNoCoveredSurface() {
+        var test = listening();
+        boolean[] active = {false};
+        KeySurfaceKt.pairKeys(test.canvas, () -> active[0], (id, gen, focused, send) -> send.invoke(""));
+        test.scene.getNewKeys$main().add(2);
+        test.arrives(null);
+        test.expect();
+        check(test.scene.getNewKeys$main().equals(List.of(2, 3)), "a covered page took " + test.scene.getNewKeys$main());
+        // A dialog can open between the update and the focus.
+        active[0] = true;
+        test.canvas.postsForTest = new ArrayList<>();
+        test.canvas.onSceneUpdated();
+        check(test.scene.getNewKeys$main().equals(List.of(3)), "the page took " + test.scene.getNewKeys$main());
+        active[0] = false;
+        test.canvas.postsForTest.forEach(Runnable::run);
+        test.expect();
+    }
+
     private static void aGameKeepsItsTouches() {
         var test = new KeySurfaceTest();
         test.canvas.setPassThroughUnclaimedTouches(true);
@@ -356,6 +389,8 @@ final class KeySurfaceTest {
         focusAndBlur();
         eachMoveIsOneBlurAndOneFocus();
         autofocusGivesANewElementTheKeysOnce();
+        autofocusWaitsForNoCoveredSurface();
+        aRefusedFocusEndsTheOldOne();
         aGameKeepsItsTouches();
         System.out.println("KeySurfaceTest passed");
     }

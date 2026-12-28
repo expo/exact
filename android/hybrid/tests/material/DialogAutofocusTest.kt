@@ -226,6 +226,26 @@ class DialogAutofocusTest {
         }
     }
 
+    /** One update can bring a box with `autofocus` to the page and to the dialog in front of it. */
+    @Test fun aBoxOfThePageLeavesTheKeysToTheDialogInFront() {
+        for (id in listOf(12, 13)) scene.nodes.getValue(id).scrollFlags = 0
+        page.pairKeys({ !dialogs.hasOpenDialog() }) { _, _, _, send -> send("") }
+        show(1, open = 1)
+        val sheet = dialogs.presented.getValue(10).sheetCanvas!!
+        node(20, 0, KIND_BOX, autofocus = true)
+        node(14, 10, KIND_BOX, autofocus = true)
+        scene.nodes.getValue(10).children += 14
+        scene.roots = intArrayOf(10, 20)
+        for (id in listOf(20, 14)) {
+            scene.nodes.getValue(id).flags = FLAG_FOCUSABLE or (1 shl 14)
+            scene.noteKeys(scene.nodes.getValue(id), null)
+        }
+        for (canvas in listOf(page, sheet)) canvas.onSceneUpdated()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("the page", 0, page.keysNode(left = false))
+        assertEquals("the dialog", 14, sheet.keysNode(left = false))
+    }
+
     private fun opens(kind: Int, open: Int = 1) {
         repeat(2) {
             keyboard = false

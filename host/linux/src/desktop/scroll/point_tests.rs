@@ -76,3 +76,62 @@ fn a_point_finds_what_a_scroller_shows_there_and_a_fixed_box() {
         look_under_points(),
     );
 }
+
+const TALL: &str = r#"component App:
+  state seen = "Saw nothing"
+  action look(e: MouseEvent):
+    seen = `Saw ${elementsFromPoint(e.clientX, e.clientY).join(" ")}`
+  action find(id: string):
+    let at = frame(id)
+    seen = `Found ${elementsFromPoint(at.x + 5, at.y + 5).join(" ")}`
+  action ask:
+    showModal("ask")
+  view:
+    column id="page" width="100%":
+      text seen
+      for n in range(30) key=n:
+        button id=`row-${n}` press=look width=200 height=60:
+          text `Row ${n}`
+        if n == 20:
+          button "Ask" press=ask
+      view id="pin" position="fixed" right=0 bottom=0 width=80 height=40:
+        button "Pin" press=look width=60 height=40
+      dialog id="ask" aria-label="Ask" width=300 height=200:
+        button "First" id="first" press=look height=40
+        button "Second" id="second" press=find("second") height=40
+"#;
+
+async fn look_under_a_scrolled_page() {
+    let hand = Hand::opened("Row 0").await;
+    let row = labelled(hand.0.upcast_ref(), "Row 0").unwrap();
+    let page = row.ancestor(ScrolledWindow::static_type()).unwrap();
+    let page = page.downcast::<ScrolledWindow>().unwrap().vadjustment();
+    hand.click("1", "Row 1").await;
+    hand.shows("Saw row-1 page").await;
+    page.set_value(180.);
+    glib::timeout_future(std::time::Duration::from_millis(100)).await;
+    assert_eq!(page.value(), 180.);
+    // Row 4 is now where Row 1 was.
+    hand.click("1", "Row 4").await;
+    hand.shows("Saw row-4 page").await;
+    hand.click("1", "Pin").await;
+    hand.shows("Saw pin page").await;
+    page.set_value(1000.);
+    glib::timeout_future(std::time::Duration::from_millis(100)).await;
+    hand.click("1", "Ask").await;
+    hand.shows("Second").await;
+    glib::timeout_future(std::time::Duration::from_millis(400)).await;
+    hand.click("1", "Second").await;
+    hand.shows("Found second ask").await;
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_point_finds_what_the_pointer_is_over_when_the_page_has_scrolled() {
+    in_window(
+        "scroll::point_tests::a_point_finds_what_the_pointer_is_over_when_the_page_has_scrolled",
+        contract::compile(TALL).unwrap(),
+        look_under_a_scrolled_page(),
+    );
+}

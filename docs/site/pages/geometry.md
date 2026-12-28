@@ -108,7 +108,9 @@ component App:
 - `elementsFromPoint` returns the `id`s of all elements at the point, front to back, with the elements around them. It leaves out elements without an `id`.
 - `x` and `y` are `clientX` and `clientY` of a pointer event: measured from the top left of the window, as `frame` is.
 - Both see what a pointer would hit. They pass over an element with `pointer-events="none"` and the parts that a scroller cuts off. While a modal dialog is open, they see only the dialog.
+- On Android and Linux, the system chooses where an open dialog or popover stands. Both functions look for it where the layout has it, so for a point inside it they can name the wrong element. Put the handler on the elements there.
 - On Linux, both pass over an open menu. They and `frame` use the place that an element has in the layout, before `translate`, `rotate` or `scale` moves it.
+- When a page on Linux is taller than its window, both functions follow its scroll. `frame` does not.
 - In an app that is embedded in another page, `elementFromPoint` returns `none` where an element of that page is in front.
 
 ## Place a panel beside a button

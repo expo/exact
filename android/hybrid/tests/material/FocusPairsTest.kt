@@ -6,6 +6,7 @@ import android.view.View
 import exact.android.images.ImageStore
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -113,12 +114,15 @@ class FocusPairsTest {
         node(8, 340f, flags = FLAG_FOCUSABLE or (1 shl 14) or FLAG_FIELD_FOCUS or FLAG_FIELD_BLUR)
         scene.nodes.getValue(1).children += 8
         scene.nodes.getValue(7).run { flags = flags or FLAG_FIELD_FOCUS or FLAG_FIELD_BLUR }
-        canvas.pairKeys { id, gen, focused, send -> pairs.pair(id, gen, focused, send) }
+        canvas.pairKeys({ true }) { id, gen, focused, send -> pairs.pair(id, gen, focused, send) }
         canvas.requestFocus()
         heard.clear()
         expect("+7.17:") { canvas.focusKeys(7) }
         expect("-7.17:8 18", "+8.18:7 17") { canvas.focusKeys(8) }
         expect("-8.18:3 13", "+3.13:8 18") { field(3).requestFocus() }
+        canvas.isFocusable = false
+        expect { assertFalse(canvas.focusKeys(7)) }
+        canvas.isFocusable = true
         expect("-3.13:7 17", "+7.17:3 13") { canvas.focusKeys(7) }
         // The app has no handler left for a box that is gone.
         scene.nodes.getValue(1).children = intArrayOf(2, 5, 6, 8)
