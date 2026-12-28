@@ -765,12 +765,15 @@ pub(super) fn editor_placement(attr: &Attr) -> Result<bool, LowerError> {
     if let Expr::Str(value, _) = &attr.value {
         return Ok(value == placement);
     }
-    if crate::controls::literals(&attr.value).is_some_and(|values| !values.contains(&placement)) {
+    // Other commands, including dynamic dialog commands, keep their own host checks.
+    let mut choices = Vec::new();
+    crate::values::string_leaves(&attr.value, &mut choices);
+    if !choices.iter().any(|(value, _)| *value == placement) {
         return Ok(false);
     }
     err(
         "lower-menu-placement",
-        r#"Write `toolbarPlacement="keyboard"` and `command="capture-text-from-camera"` as literals so the compiler can pair each button with its editor. For other actions, choose between literal values."#,
+        r#"Write `toolbarPlacement="keyboard"` and `command="capture-text-from-camera"` as literals so the compiler can pair each button with its editor."#,
         attr.span,
     )
 }

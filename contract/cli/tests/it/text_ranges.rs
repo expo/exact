@@ -206,6 +206,7 @@ fn keyboard_buttons_take_the_named_editors_range_on_ios() {
     }
     for broken in [
         keyboard.replace("aria-controls=\"word\"", "aria-controls=\"other\""),
+        keyboard.replace("press=edit", "command=\"close\" press=edit"),
         keyboard.replace("textarea ", "input type=\"password\" "),
         keyboard.replace("press=edit", "-exact-menu=\"selection\" press=edit"),
     ] {
@@ -234,9 +235,11 @@ fn scan_text_names_one_mounted_editor_on_ios() {
         );
     }
     for broken in [
+        source.replace(r#"command="capture-text-from-camera""#, "command=sentence"),
         source.replace("commandfor=\"sentence\"", "commandfor=\"other\""),
         source.replace("textarea", "input type=\"password\""),
         source.replace("textarea", "input type=\"search\""),
+        source.replace("commandfor", "aria-controls=\"x\" commandfor"),
         source.replace("commandfor", "popovertarget=\"menu\" commandfor"),
     ] {
         let (_, line, message) = refused(&broken, "ios");
@@ -280,4 +283,18 @@ fn editor_commands_and_placements_must_be_literals() {
             "{message}"
         );
     }
+}
+
+#[test]
+fn a_dynamic_dialog_command_still_lowers_on_the_web() {
+    let source = r#"component App:
+  state raw = "show-modal"
+  view:
+    main:
+      input aria-label="Cmd" bind=raw
+      button "Open" commandfor="d" command=raw
+      dialog id="d" aria-label="Details":
+        text "Body"
+"#;
+    assert_eq!(refused(source, "web").2, "");
 }

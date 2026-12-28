@@ -1701,7 +1701,7 @@ which can be empty.
 
 On iOS, put `button "Add reading" aria-controls="word" toolbarPlacement="keyboard" press=add`
 directly after the field with `id="word"`. The button stays in the page. On iPad it also appears
-beside the typing suggestions while that field has focus. An `action add(r: TextRange)` receives
+beside the typing suggestions while the field has focus and accepts edits. An `action add(r: TextRange)` receives
 the selection at the press, including an empty selection at the caret.
 
 For Scan Text on iOS, put `button "Scan Text" commandfor="sentence" command="capture-text-from-camera"`

@@ -11,8 +11,9 @@ extension Snapshot {
       guard let row: ExactSceneMenuCommand = row(id, .menucommand),
         let action = editorAction(id)
       else { break }
+      // A hidden Scan Text button still needs its editor’s enabled state when it reappears.
       guard action == place, let button = node(id),
-        button.width > 0 || button.height > 0 || isMenuOnly(id)
+        place == .scan || button.width > 0 || button.height > 0 || isMenuOnly(id)
       else { continue }
       actions.append((button, row.flags))
     }

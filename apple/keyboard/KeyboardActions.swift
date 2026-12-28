@@ -25,7 +25,10 @@ import UIKit
   }
 
   func refresh(_ host: SessionView, _ scene: Snapshot) {
-    guard let input, host.views[id] === input, scene.node(id)?.generation == generation else {
+    guard let input, host.views[id] === input, scene.node(id)?.generation == generation,
+      host.textInputPermitsEdit(input)
+    else {
+      items.removeAll()
       return remove()
     }
     let next = scene.selectionActions(after: id, in: .keyboard).map { button, _ in

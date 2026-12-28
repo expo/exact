@@ -57,7 +57,7 @@ private final class ScanText: UIView, UIKeyInput {
 }
 
 @MainActor func scanDisabled(_ host: SessionView, _ id: UInt32, _ view: UIView) -> Bool {
-  (view as? UIButton)?.isEnabled == false && host.snapshot?.editorAction(id) == .scan
+  (view as? UIControl)?.isEnabled == false && host.snapshot?.editorAction(id) == .scan
 }
 
 extension SessionView {

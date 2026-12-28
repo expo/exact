@@ -506,15 +506,32 @@ final class FieldChecks {
       !scan.isEnabled, !line.isEnabled, scan.allControlEvents.contains(.touchUpInside),
       area.becomeFirstResponder()
     else { return failures.append("expected two disabled camera buttons on the simulator") }
-    if scan.isUserInteractionEnabled { failures.append("styled scan still interactive") }
-    for button in [scan, line] where !button.accessibilityTraits.contains(.notEnabled) {
-      failures.append("missing disabled trait on \(button.accessibilityLabel ?? "scan")")
+    guard
+      let custom = host.views.values.first(where: {
+        $0.accessibilityLabel == "Scan custom" && $0 is UIControl
+      }) as? UIControl,
+      !(custom is UIButton)
+    else { return failures.append("expected a custom Scan Text control") }
+    for button in [custom, scan, line] {
+      if button.isEnabled || button.isUserInteractionEnabled
+        || !button.accessibilityTraits.contains(.notEnabled)
+      {
+        failures.append("unavailable control \(button.accessibilityLabel ?? "scan")")
+      }
     }
+    press("Hide")
+    await expect("hidden scan") { scan.bounds.size == .zero }
     // Model a button previously enabled on a device with a camera.
     scan.isEnabled = true
     press("Lock")
     await expect("readonly") { !area.isEditable }
-    if scan.isEnabled { failures.append("readonly left scan enabled") }
+    press("Hide")
+    await expect("visible scan") { scan.bounds.width > 0 }
+    if scan.isEnabled || scan.isUserInteractionEnabled
+      || !scan.accessibilityTraits.contains(.notEnabled)
+    {
+      failures.append("readonly left scan enabled after showing it")
+    }
     press("Lock")
     await expect("editable") { area.isEditable }
     guard area.becomeFirstResponder() else { return failures.append("focus after unlocking") }
@@ -624,14 +641,16 @@ final class FieldChecks {
           }
         }
       }
-      for toggle in ["Inert", "Disable"] {
+      for toggle in ["Hide", "Read only", "Inert", "Disable"] {
         press(toggle)
-        await expect(toggle) { !editor.isUserInteractionEnabled }
-        if bar.trailingBarButtonGroups != original[index] {
-          failures.append("\(toggle) kept \(action.title), focused \(editor.isFirstResponder)")
+        await expect("\(toggle) removes \(action.title)") {
+          bar.trailingBarButtonGroups == original[index]
+            && (toggle == "Hide" || !host.textInputPermitsEdit(editor))
         }
         press(toggle)
-        await expect("reenable") { editor.isUserInteractionEnabled }
+        await expect("reenable") {
+          host.textInputPermitsEdit(editor) && editor.isUserInteractionEnabled
+        }
         guard editor.becomeFirstResponder(),
           bar.trailingBarButtonGroups.dropLast() == original[index][...],
           let current = bar.trailingBarButtonGroups.last?.barButtonItems.first?.primaryAction,
