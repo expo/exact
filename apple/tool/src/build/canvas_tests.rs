@@ -169,7 +169,7 @@ fn canvas_shim_selects_the_call_provider_for_each_host() {
         ),
         (resident, canvas, remote),
     ] {
-        let shim = Shim::write(&app, out.path(), host, false).unwrap();
+        let shim = Shim::write(&app, out.path(), host, false, None).unwrap();
         let manifest: toml::Value =
             toml::from_str(&fs::read_to_string(shim.manifest).unwrap()).unwrap();
         for (name, expected) in [
@@ -215,7 +215,7 @@ fn the_canvas_takes_the_apps_lock_configuration_and_state() {
     let host = Host::Resident(ResidentKind::Canvas);
     let target = scratch.path().join("target");
     let command = || -> Result<_> {
-        let shim = Shim::write(&app, scratch.path(), host, false)?;
+        let shim = Shim::write(&app, scratch.path(), host, false, None)?;
         let flags = "['--cfg','exact_canvas_draw']";
         let triple = catalogue::target(true);
         let mut args = cargo_args(&["build"], triple, &target, &shim.manifest, flags)?;
@@ -719,4 +719,87 @@ component App:
             declares_activities
         );
     }
+}
+
+/// Refuse an outer library that links the crate twice or leaves out one of its exports.
+fn check_both(manifest: &str, link: &str, flags: &str) -> std::result::Result<(), &'static str> {
+    let manifest: toml::Table = manifest.parse().unwrap();
+    let data = |row: &&toml::Value| {
+        let path = row.get("path").and_then(|path| path.as_str());
+        path.is_some_and(|path| path.ends_with("apps/caltrain/data"))
+    };
+    let dependencies = manifest["dependencies"].as_table().unwrap();
+    if dependencies.values().filter(data).count() != 1 {
+        return Err("one crate");
+    }
+    for (entry, missing) in [
+        ("fn exact_host_canvas_session(", "the drawer"),
+        ("fn exact_open_queries(", "the queries"),
+    ] {
+        if link.matches(entry).count() != 1 {
+            return Err(missing);
+        }
+    }
+    if !flags.contains("'exact_live_queries'") {
+        return Err("the query flag");
+    }
+    Ok(())
+}
+
+#[test]
+fn one_library_links_the_crate_once_for_its_drawer_and_its_queries() {
+    let app = root().join("apps/caltrain");
+    let plan = contract::compile_path_ported_for_target(&app.join("app.contract"), "ios");
+    let contract::PortCompiled::Ordinary(plan, _) = plan.unwrap() else {
+        panic!("expected an ordinary plan");
+    };
+    let queries = queries::select(&app, "caltrain-logic", &plan, false).unwrap();
+    let host = Host::Standalone {
+        declares_activities: false,
+        ibex_carrier: false,
+        app_http: false,
+        app_upload: false,
+        app_download: false,
+        app_secrets: false,
+    };
+    let out = tempfile::tempdir().unwrap();
+    let write = |queries| {
+        let shim = Shim::write(&app, out.path(), host, true, queries).unwrap();
+        let link = shim.manifest.with_file_name("link.rs");
+        (
+            fs::read_to_string(shim.manifest).unwrap(),
+            fs::read_to_string(link).unwrap(),
+        )
+    };
+    let (manifest, drawing) = write(None);
+    let (both, link) = write(Some(&queries));
+    assert_eq!(both, manifest);
+    // An app without queries keeps the library that only draws.
+    assert_eq!(link.strip_prefix(&drawing), Some(&*queries::open(&queries)));
+    let mut config = Configuration::for_host(&plan, host);
+    let plain = config.rust_flags(host, false);
+    assert!(!plain.contains("exact_live_queries"));
+    config.live_queries = true;
+    let flags = config.rust_flags(host, false);
+    check_both(&both, &link, &flags).unwrap();
+    assert_eq!(check_both(&both, &drawing, &flags), Err("the queries"));
+    assert_eq!(
+        check_both(&both, &queries::open(&queries), &flags),
+        Err("the drawer")
+    );
+    assert_eq!(check_both(&both, &link, &plain), Err("the query flag"));
+    let mut twice: toml::Table = both.parse().unwrap();
+    let dependencies = twice["dependencies"].as_table_mut().unwrap();
+    let copy = dependencies["app-data"].clone();
+    dependencies.insert("second".into(), copy);
+    assert_eq!(
+        check_both(&twice.to_string(), &link, &flags),
+        Err("one crate")
+    );
+    // Caltrain reads the date, so its library exports the refresh that the host calls.
+    assert!(flags.contains("'exact_wall_clock'"));
+    config.wall_clock = false;
+    assert!(!config
+        .rust_flags(host, false)
+        .contains("'exact_wall_clock'"));
 }

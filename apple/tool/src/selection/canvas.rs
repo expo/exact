@@ -5,7 +5,7 @@ use exact_schema::{NodeType, PropId};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(crate) struct CanvasSelection {
     pub drawers: Vec<String>,
     pub has_undrawn: bool,
@@ -18,15 +18,15 @@ pub fn app_drawers_requested(plan: &Plan, app: &Path, compile_only: bool) -> boo
     !compile_only && app.join("data/Cargo.toml").is_file() && has_node(plan, NodeType::Canvas)
 }
 
-pub(crate) fn app_canvas(plan: &Plan, app: &Path, compile_only: bool) -> Result<Vec<String>> {
-    return_if!(!app_drawers_requested(plan, app, compile_only) => Ok(Vec::new()));
+pub(crate) fn app_canvas(plan: &Plan, app: &Path, compile_only: bool) -> Result<CanvasSelection> {
+    return_if!(!app_drawers_requested(plan, app, compile_only) => Ok(Default::default()));
     canvas(plan, app)
 }
 
-pub(crate) fn canvas(plan: &Plan, app: &Path) -> Result<Vec<String>> {
+pub(crate) fn canvas(plan: &Plan, app: &Path) -> Result<CanvasSelection> {
     let selected = canvas_selection(plan, app, false, None)?;
     if selected.refusals.is_empty() {
-        Ok(selected.drawers)
+        Ok(selected)
     } else if selected.refusals.len() == 1 && selected.single_refusal.is_some() {
         Err(Failure::check(selected.single_refusal.unwrap()))
     } else {
@@ -138,7 +138,7 @@ fn canvas_selection(
         .find(|row| row["name"] == "Canvas")
         .and_then(|row| row["uikit_gpu_children_only"]["diagnostic"].as_str());
     let mut single_refusal = None;
-    if has_undrawn && (!resident || selected.is_empty() || fallback.is_none()) {
+    if has_undrawn && (selected.is_empty() || fallback.is_none()) {
         single_refusal = Some(format!(
             "UIKit cannot present Canvas surfaces {missing:?}; register each drawer in canvas_surfaces"
         ));
@@ -158,13 +158,13 @@ fn canvas_selection(
                 refusals.push((site, error.to_string()));
             }
         }
-        if let Some(diagnostic) = fallback.filter(|_| !selected.is_empty()) {
-            for (site, _, name, _) in surfaces
-                .into_iter()
-                .filter(|(_, _, name, _)| !drawers.contains_key(*name))
-            {
-                eprintln!("UIKit plan node {site}, GPU surface `{name}`: {diagnostic}");
-            }
+    }
+    if let Some(diagnostic) = fallback.filter(|_| !selected.is_empty()) {
+        for (site, _, name, _) in surfaces
+            .into_iter()
+            .filter(|(_, _, name, _)| !drawers.contains_key(*name))
+        {
+            eprintln!("UIKit plan node {site}, GPU surface `{name}`: {diagnostic}");
         }
     }
     Ok(CanvasSelection {

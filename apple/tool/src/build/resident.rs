@@ -201,7 +201,7 @@ pub(super) fn check_canvas(plan: &exact_plan::Plan) -> Result<()> {
     let build = crate::admit::STANDALONE_BUILD;
     reject_if!(exact_core_plan::has_app_sources(plan) =>
     Failure::environment(format!(
-        "The prebuilt host of `exact dev ios` cannot run `app.ts` {app}. A standalone app runs it. {build}"
+        "The prebuilt host of `exact dev ios` cannot run `app.ts` or a Rust crate {app}. A standalone app runs either. {build}"
     )));
     return_if!(plan.fetches.is_empty() => Ok(()));
     let name = plan.str(plan.source(plan.fetches[0].source).name);

@@ -143,7 +143,7 @@ Commit `rust/answers.json`. Run the tool again after you change the crate, its n
 
 Live queries suit data that depends on what the person does. They run in `exact test`, in a session you open with `exact open`, on Linux and in standalone Android, macOS and iOS apps.
 
-On Linux the app can also have [canvases that its own Rust draws](../../@main/contract/reference/docs/recipes/gpu-module.md#build-for-linux).
+On Linux the app can also have [canvases that its own Rust and shaders draw](../../@main/contract/reference/docs/recipes/gpu-module.md#build-for-linux).
 
 For [context menus](interactions.md#a-menu-on-selectable-text) on Linux, install the two presenters of such an app with the `context-menus` feature, from your Exact checkout:
 
@@ -246,9 +246,20 @@ test "the next page brings new titles":
 
 For Android, run `exact build android` from a checkout on macOS or Linux. Use that same checkout for the two Exact dependencies. Rebuild the APK after editing Rust. You can declare `surfaces` in `app.json` and call a local module from a resource or mutation in the same app.
 
-Use this path for resource queries in an app without a collection, a Canvas drawer in `data/` or signed updates. On iOS and macOS, leave out local module calls. Leave out `app.ts`, `app.ibc` and `host.macos.store`. A prebuilt host cannot link the crate, so `exact dev ios` builds a standalone app from the checkout. You can use HTTP resources and mutations alongside live queries. A mutation cannot call the Rust data source.
+Use this path for resource queries in an app without a collection or signed updates. On iOS and macOS, leave out local module calls. Leave out `app.ts`, `app.ibc` and `host.macos.store`. A prebuilt host cannot link the crate, so `exact dev ios` builds a standalone app from the checkout. You can use HTTP resources and mutations alongside live queries. A mutation cannot call the Rust data source.
 
 To build for Linux, point both crates at the same Linux SDK, as [Caltrain](caltrain.md#build-for-linux) does.
+
+### Draw a canvas with the same crate
+
+`data/` can also draw a `canvas`. Name each surface and its number of arguments in `canvas_surfaces`, draw it in `draw_2d`, and add `exact_logic_abi::export_draw!(reader_data::Reader);` to `logic/src/lib.rs`. [Caltrain](caltrain.md) draws its line map this way.
+
+- **iOS and Linux** show the drawing. On iOS, an app that draws a canvas cannot send HTTP requests yet.
+- **Android and macOS** show only the elements inside the `canvas`. Put there what a person must be able to read.
+
+The crate is linked once, but Exact makes one `DataSource` for the queries and another for the drawing, each on a worker of its own. They share no fields, so pass what the drawing needs as arguments of its surface.
+
+On iOS, a canvas that a shader draws shows only the elements inside it. The app then builds only if `draw_2d` draws another of its canvases.
 
 ### Use other crates
 

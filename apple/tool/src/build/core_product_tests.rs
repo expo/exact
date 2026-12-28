@@ -1198,7 +1198,7 @@ component App:
             (&shared, ordinary, false, "exact_session_"),
         ] {
             let (mut header, mut registry) = (String::new(), String::new());
-            product.emit_wall_clock(archive, worker, &mut header, &mut registry);
+            product.emit_wall_clock(archive, None, worker, &mut header, &mut registry);
             let symbol = format!("{entry}refresh_wall_clock");
             assert_eq!(header.contains(&symbol), selected);
             assert_eq!(registry.contains(&symbol), selected);

@@ -9,6 +9,7 @@ use exact_session_ios::Ios;
 use serde_json::Value;
 
 mod keys;
+mod queries;
 mod wake;
 use std::{
     fs,
@@ -107,20 +108,6 @@ fn resident_gpu_surface_presents_its_children() -> Result<(), String> {
         include_str!("undrawn.contract"),
     )
     .map_err(|error| error.to_string())?;
-    let release = build_app_from(
-        Options {
-            simulator: true,
-            development: false,
-            reference: false,
-        },
-        "gpu-canvas-release",
-        &staged.join("app.contract"),
-    )
-    .expect_err("standalone release still needs a renderer for every surface");
-    assert!(
-        release.to_string().contains("Canvas surfaces [\"shader\"]"),
-        "{release}"
-    );
     let (mut host, witness) = resident(&staged, &out, "gpu-canvas")?;
     let text = host.send(Record::Texts("surface-child".into())).result;
     assert!(matches!(text, Ok(Answered::Texts(texts)) if texts == ["Child inside surface"]));

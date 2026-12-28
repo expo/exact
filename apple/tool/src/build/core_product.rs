@@ -316,7 +316,7 @@ impl Selected {
         reject_if!(hatches && !per_app =>
             "UIKit element hatches require a per-app standalone UIKit archive".into());
         let screen = self.config.wakelock || self.config.uikit.orientationlock;
-        if self.config.queries.is_none()
+        if (!standalone || self.config.queries.is_none())
             && !self.config.uikit.remote_tab_icons
             && !self.config.playback.needs_own_app()
             && self.config.data_actor.is_empty()
@@ -693,16 +693,21 @@ func initialPublication(_: SessionView.Type) -> FixedTextPublication { .init() }
     pub(super) fn emit_wall_clock(
         &self,
         archive: Option<SessionArchive>,
+        canvas: Option<canvas::Configuration>,
         worker: bool,
         header: &mut String,
         registry: &mut String,
     ) {
-        if self.config.wall_clock || self.is_dynamic_core() || archive.is_some_and(|a| a.wall_clock)
+        if self.config.wall_clock
+            || self.is_dynamic_core()
+            || archive.is_some_and(|a| a.wall_clock)
+            || canvas.is_some_and(|c| c.wall_clock)
         {
             link_wall_clock(header, registry, worker, false);
             let localized = self.config.localized
                 || self.is_dynamic_core()
-                || archive.is_some_and(|a| a.localized);
+                || archive.is_some_and(|a| a.localized)
+                || canvas.is_some_and(|c| c.localized);
             *registry += "@MainActor private var wallClockNotifications: [Notification.Name] { [UIApplication.significantTimeChangeNotification, .NSSystemTimeZoneDidChange";
             if localized {
                 *registry += ", NSLocale.currentLocaleDidChangeNotification";

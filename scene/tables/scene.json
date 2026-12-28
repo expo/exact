@@ -1584,7 +1584,7 @@
       },
       "uikit_drawer": true,
       "uikit_gpu_children_only": {
-        "selection": "resident with a registered Canvas 2D drawer",
+        "selection": "app with a registered Canvas 2D drawer",
         "diagnostic": "the GPU surface draws no pixels; presenting its children",
         "awaited": "A UIKit GPU presenter composes the surface with its children (LLP 1172.018 E3)."
       },

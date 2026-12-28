@@ -50,6 +50,19 @@ fn resident_preflight_admits_canvas_with_explicit_no_material_and_refuses_active
         assert!(!dir.join("canvas-workers").exists());
         assert!(!snapshot.join(".exact").exists());
 
+        // A build shows the children of a GPU surface only beside a registered drawer.
+        let source = include_str!("../../tests/canvas/undrawn.contract");
+        let shown = crate::selection::canvas(&contract::compile(source).unwrap(), &dir)?;
+        assert_eq!(shown.drawers, ["rectangle"]);
+        assert!(shown.has_undrawn);
+        let alone = source.replace("rectangle(36, \"#d02020\")", "shader()");
+        let refusal = crate::selection::canvas(&contract::compile(&alone).unwrap(), &dir);
+        let refusal = refusal.unwrap_err().to_string();
+        assert!(
+            refusal.contains("Canvas surfaces [\"shader\"]"),
+            "{refusal}"
+        );
+
         // 2. Explicit `backgroundMaterial="none"` on parent preserves admission.
         fs::write(
             &contract_path,

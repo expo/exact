@@ -33,10 +33,6 @@ pub fn ios(
                 .into(),
         );
     }
-    // An app with its own Canvas drawer opens in development without answers. A release refuses its queries.
-    if selection::app_drawers_requested(plan, app, false) && !manifest.draws_in_rust() {
-        return Ok(None);
-    }
     select(app, name, plan, origin).map(Box::new).map(Some)
 }
 
@@ -53,6 +49,19 @@ pub fn select(
 }
 
 pub(super) const LIBRARY: &str = "exact_query_product";
+
+/// The entry of a generated crate that opens the data source on a session's worker.
+pub(super) fn open(selected: &Selection) -> String {
+    let make = exact_engine_carrier::construct(&selected.constructor);
+    format!(
+        r#"#[no_mangle]
+pub fn exact_open_queries() -> exact_apple_session::mac_calls::Queries {{
+    let mut adapter = exact_engine_carrier::Adapter({make});
+    Box::new(move |name, args| adapter.answer(name, args))
+}}
+"#
+    )
+}
 
 pub(super) fn command(
     out: &Path,
@@ -80,16 +89,7 @@ pub(super) fn command(
     let manifest = dir.join("Cargo.toml");
     fs::write(&manifest, inputs.manifest())?;
     let host = package.replace('-', "_");
-    let make = exact_engine_carrier::construct(&selected.constructor);
-    let source = format!(
-        r#"extern crate {host};
-#[no_mangle]
-pub fn exact_open_queries() -> exact_apple_session::mac_calls::Queries {{
-    let mut adapter = exact_engine_carrier::Adapter({make});
-    Box::new(move |name, args| adapter.answer(name, args))
-}}
-"#
-    );
+    let source = format!("extern crate {host};\n{}", open(selected));
     let link = dir.join("link.rs");
     if fs::read(&link).ok().as_deref() != Some(source.as_bytes()) {
         fs::write(link, source)?;

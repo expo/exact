@@ -30,7 +30,7 @@ pub(super) struct Admitted {
     pub(super) haptics: haptics::Patterns,
     pub(super) app_bytecode: Option<Vec<u8>>,
     pub(super) share_code: Option<share_target::ShareCode>,
-    pub(super) standalone_drawers: Vec<String>,
+    pub(super) app_canvas: selection::CanvasSelection,
 }
 
 pub(super) fn admit(
@@ -56,7 +56,7 @@ pub(super) fn admit(
         reference,
         ..
     } = options;
-    let mut standalone_drawers = Vec::new();
+    let mut app_canvas = selection::CanvasSelection::default();
     let mut origin = None;
     let mut haptics = haptics::Patterns::default();
     let mut app_bytecode = None;
@@ -147,9 +147,9 @@ pub(super) fn admit(
         }
         // Before the kind refusals: this one names each canvas and its surface.
         if selected_canvas.is_none() && !has_world {
-            standalone_drawers = selection::app_canvas(&compiled.0, app_dir, compile_only)?;
+            app_canvas = selection::app_canvas(&compiled.0, app_dir, compile_only)?;
         }
-        let has_canvas = selected_canvas.is_some() || !standalone_drawers.is_empty();
+        let has_canvas = selected_canvas.is_some() || !app_canvas.drawers.is_empty();
         // The archive with an app's drawers has another session (LLP 1126.000 D8).
         own.config.uikit.widget_values &= !has_canvas;
         if let Some((_, message)) = button_metrics::target_error(&compiled.0, manifest) {
@@ -242,6 +242,6 @@ pub(super) fn admit(
         haptics,
         app_bytecode,
         share_code,
-        standalone_drawers,
+        app_canvas,
     })
 }
