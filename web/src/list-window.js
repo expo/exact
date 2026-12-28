@@ -127,11 +127,11 @@ function windowSlotStyle(top,slot){
   const row=rows[i];
   if(!widget||!row)return row;
   // A retained key can move. Keep generated positions out of the cached item.
-  const item=row._w?windowResolve(null,row):row;
+  const item=/*lazy-items{*/row._w?windowResolve(null,row):/*}else{*//*}lazy-items*/row;
   const attrs=widget==='grid'?{'aria-rowindex':i+1,...item.attrs}:
     {'aria-posinset':i+1,'aria-setsize':rows.length,...item.attrs};
   const placed={...item,attrs};
-  return row._w?{...row,_r:placed}:placed;
+  return /*lazy-items{*/row._w?{...row,_r:placed}:/*}else{*//*}lazy-items*/placed;
 }
 /*}else{*//*}widgets*/function windowSlot(state,i){
   const row=/*widgets{*/windowPlaced(state.next,i,state.widget)/*}else{*/state.next[i]/*}widgets*/;

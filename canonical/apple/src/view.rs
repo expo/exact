@@ -1,12 +1,17 @@
 //! One view: the scene it is given, and the parts of the page that are drawn of it.
-use crate::{layers::Host, workers::Workers};
+use crate::{
+    encoded::Encoded,
+    fonts::{Drawn, Fonts, drawn},
+    layers::Host,
+    workers::Workers,
+};
 use exact_canonical::{
-    Page, Picture, Pictures, RasterKey, Renderer, Scheme, Tiles, Vectors, lower,
+    Face, Letter, LetterKey, Page, Pictures, RasterKey, Renderer, Scheme, Tiles, Vectors, lower,
 };
 use exact_gpu_device::{Capabilities, Format, Size};
 use exact_gpu_metal::MetalDevice;
 use exact_painted::{Drawing, Part, Read, SHADOW, VIEWS};
-use exact_scene::{Revision, Snapshot};
+use exact_scene::{Revision, Snapshot, exgl};
 use exact_vector::shapes;
 use objc2::rc::Retained;
 use objc2_quartz_core::CALayer;
@@ -50,6 +55,7 @@ pub struct View {
     scene: Snapshot,
     vectors: Vectors,
     pictures: Pictures,
+    fonts: Option<Fonts>,
     workers: Workers,
     surfaces: HashMap<u32, Surface>,
     scrollers: HashMap<u32, Scroller>,
@@ -94,6 +100,7 @@ impl View {
             scene: Snapshot::default(),
             vectors: Vectors::default(),
             pictures: Pictures::default(),
+            fonts: None,
             workers: Workers::start(),
             surfaces: HashMap::from([(PAGE, Surface::open(root)?)]),
             scrollers: HashMap::new(),
@@ -128,9 +135,66 @@ impl View {
         for surface in self.surfaces.values_mut() {
             surface.changed = true;
         }
-        self.scene.apply(revision).inspect_err(|_| {
+        self.letters(revision);
+        self.scene.apply(revision).inspect_err(|why| {
             self.scene = Snapshot::default();
+            // The host answers any other failure with a whole scene.
+            if revision.header.whole != 0 {
+                eprintln!("The canonical renderer cannot read the scene: {why}");
+            }
         })
+    }
+
+    pub fn fonts(&mut self, fonts: Fonts) {
+        self.fonts = Some(fonts);
+    }
+
+    /// Takes what the revision's new lines have in the platform's fonts.
+    fn letters(&mut self, revision: &Revision) {
+        let Some(fonts) = &self.fonts else { return };
+        for row in &revision.glyph_lines {
+            let start = row.wire_offset as usize;
+            let wire = revision.utf8.get(start..start + row.wire_count as usize);
+            let wire = wire.and_then(|wire| std::str::from_utf8(wire).ok());
+            let Some(wire) = wire.filter(|wire| !wire.is_empty()) else {
+                continue;
+            };
+            let lent = |face| Face::of(face).platform().is_some();
+            let mut any = false;
+            // Applying the scene reports lines that cannot be read.
+            let _ = exgl::visit_run_fonts_base64(wire, |face, _| any |= lent(face));
+            let Some(text) = any.then(|| exgl::decode_base64(wire).ok()).flatten() else {
+                continue;
+            };
+            let runs = text.lines.iter().flat_map(|line| &line.runs);
+            for run in runs.filter(|run| lent(run.face_index)) {
+                let mut font = None;
+                for glyph in &run.glyphs {
+                    let key = LetterKey {
+                        face: run.face_index,
+                        size: run.size_bits,
+                        glyph: glyph.gid,
+                    };
+                    if self.pictures.find_letter(&key).is_some() {
+                        continue;
+                    }
+                    if font.is_none() {
+                        font = fonts.font(key.face, key.size);
+                    }
+                    let Some(font) = &font else { break };
+                    let letter = match drawn(font, key.glyph) {
+                        Drawn::Form(form) => Letter::Form(form.into()),
+                        Drawn::Picture(picture, edges) => {
+                            let source = format!("letter {key:?}");
+                            let number = self.pictures.insert(&source, picture.size());
+                            self.workers.insert(number, picture);
+                            Letter::Picture(number, edges)
+                        }
+                    };
+                    self.pictures.letter(key, letter);
+                }
+            }
+        }
     }
 
     /// Lowers the page again at the next refresh.
@@ -149,8 +213,8 @@ impl View {
         Ok(())
     }
 
-    pub fn picture(&mut self, source: &str, picture: Picture) {
-        let number = self.pictures.insert(source, picture.size);
+    pub fn picture(&mut self, source: &str, picture: Encoded) {
+        let number = self.pictures.insert(source, picture.size());
         self.workers.insert(number, picture);
         self.again();
     }

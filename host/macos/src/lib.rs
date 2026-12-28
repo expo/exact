@@ -275,8 +275,8 @@ impl MacosAppConfig {
         let names = |value: &serde_json::Value, key: &str| {
             Vec::<String>::deserialize(value).map_err(|e| format!("invalid {key}: {e}"))
         };
-        if let Some(launch) = value.get("launch") {
-            config.launch = names(launch, "launch")?;
+        for launch in [&value, macos].into_iter().filter_map(|v| v.get("launch")) {
+            config.launch.extend(names(launch, "launch")?);
         }
         if let Some(policy) = macos.get("activationPolicy") {
             let policy = policy.as_str();

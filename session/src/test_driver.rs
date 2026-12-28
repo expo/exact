@@ -255,7 +255,12 @@ impl<'a> TestApp<'a> {
         if let Some(first) = undeclared.into_iter().next() {
             return Err(first);
         }
-        faults.lock().secrets = secrets::Secrets::new(root.into());
+        {
+            let mut table = faults.lock();
+            table.secrets = secrets::Secrets::new(root.into());
+            table.root = root.into();
+            table.fixtures = self.fixtures.into();
+        }
         run_case(self, test, mode, &faults, read).map_err(|why| (faults.lock().active_step, why))
     }
 
@@ -830,7 +835,11 @@ fn run_lines(
                     return Err("the session did not return the clock reading".into());
                 };
                 *client = restart(progress.now_ms)?;
-                faults.lock().failed_call = None;
+                {
+                    let mut table = faults.lock();
+                    table.failed_call = None;
+                    table.picked.clear();
+                }
                 result.watch.reload(faults.lock().hits.len());
                 held_events.reload();
                 launch(client, viewport, edges, fold, &environment)?;
@@ -1184,13 +1193,19 @@ fn drive(
     client: &Client,
     step: &Step,
     case: Option<(&Path, &mut TestResult)>,
+    faults: Option<&Faults>,
     wait: bool,
 ) -> Result<(), String> {
     let require = |target: &str, kind: &str| {
         find(client, target)?.ok_or_else(|| format!("the Contract test found no {kind} {target:?}"))
     };
     let event = match step {
-        Step::Pick { target, paths, .. } => {
+        Step::Pick {
+            target,
+            paths,
+            failed,
+            ..
+        } => {
             let node = require(target, "file input")?;
             let (root, _) = case.ok_or("pick needs a test file")?;
             let root = root.canonicalize().map_err(|err| err.to_string())?;
@@ -1200,11 +1215,13 @@ fn drive(
                 let (name, mime, size) = photo(&root, path).ok_or_else(|| {
                     format!("invalid fixture {path:?}, choose a nonempty JPEG or PNG under the test directory")
                 })?;
-                rows.push(format!(
-                    "app:/tmp/picked/{batch}/{i}\0{name}\0{mime}\0{size}"
-                ));
+                let handle = format!("app:/tmp/picked/{batch}/{i}");
+                rows.push(format!("{handle}\0{name}\0{mime}\0{size}"));
+                if let (Some(faults), Some(file)) = (faults, fixture(&root, path)) {
+                    faults.lock().picked.insert(handle, file);
+                }
             }
-            let wire = (!rows.is_empty()).then(|| rows.join("\0"));
+            let wire = (*failed || !rows.is_empty()).then(|| rows.join("\0"));
             Event::Pick { node, wire }
         }
         Step::At { location, .. } => return open(client, location, false),

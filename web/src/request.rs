@@ -386,6 +386,9 @@ fn browser_source(plan: &exact_plan::Plan, resource: &exact_plan::ResourcesRow) 
 /// Whether the request of a resource, or whether it asks at all, depends on the window or the
 /// clock of the reader. A guard cannot read such a resource: its resources take no argument.
 fn needs_browser(plan: &Plan, resource: &exact_plan::ResourcesRow) -> bool {
+    if (plan.fetch_named(plan.str(resource.source))).is_some_and(|f| plan.answers_picture(f)) {
+        return true;
+    }
     let codes = resource.args.iter().chain(resource.gate.iter());
     let mut codes: Vec<_> = codes.map(|arg| plan.arg(arg).expr).collect();
     if let Some((list, key)) = plan.resource_each(resource) {
@@ -471,6 +474,11 @@ fn policy(plan: &Plan, routes: &RouteTables, sample: &str, interactive: bool) ->
                 plan.str(resource.source)
             ));
         }
+    }
+    if !interactive && plan.has_pictures() {
+        return Policy::Refuse(
+            "Serve the published shell for a source that answers an `Image`".into(),
+        );
     }
     let script = !plan.timers.is_empty() || crate::web_persist::has_persisted_slots(plan);
     if crate::admission::auth::declared(plan) || script && !interactive {

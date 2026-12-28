@@ -1118,7 +1118,7 @@ component Notes:
             &format!("exact check {host}"),
             &[("app.contract", source), ("app.json", manifest.as_bytes())],
         );
-        if matches!(host, "android" | "ios") {
+        if matches!(host, "android" | "ios" | "macos") {
             assert_eq!(out.exit_code, 0, "{:?}", out.findings);
             continue;
         }
