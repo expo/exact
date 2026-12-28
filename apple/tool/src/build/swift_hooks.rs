@@ -959,6 +959,10 @@ struct HistoryPop {
                 self.pointer_events,
                 "    if hasPointer(view) { return false }\n",
             );
+            out.when(
+                self.selected_labels,
+                "    if showsSelection(view) { return false }\n",
+            );
             out.when(controls, "    if view is InlineLabel { return false }\n");
             let interactive = swift(menu_interactions, "!hasMenuInteraction(view)", "true");
             writeln!(out, "    if view is UILabel {{ return {interactive} }}").unwrap();
