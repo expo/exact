@@ -54,7 +54,7 @@ mod mouse;
 pub mod pages;
 #[cfg(feature = "pointing")]
 pub mod pointing;
-mod scroll;
+pub(crate) mod scroll;
 #[cfg(all(target_os = "linux", feature = "signed-live"))]
 pub(crate) use mount::Request;
 #[cfg(feature = "status-item")]
@@ -945,8 +945,6 @@ impl<
                 .and_then(|node| self.snapshot.item(node))
                 .map(|item| item.node.generation);
             self.snapshot.apply(&revision)?;
-            #[cfg(feature = "follow-end")]
-            self.place_followers();
             if let Some(companion) = companion {
                 // A later turn can replace a route before GTK paints this revision.
                 #[cfg(all(target_os = "linux", feature = "desktop"))]
@@ -984,6 +982,9 @@ impl<
                 }
                 true
             });
+            // A pinned end belongs to this frame. The last report can still describe the old end.
+            #[cfg(feature = "follow-end")]
+            self.place_followers();
             #[cfg(feature = "pointing")]
             self.across
                 .retain(|&node, _| self.snapshot.item(node).is_some());

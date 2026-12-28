@@ -293,10 +293,12 @@ impl Model {
                 .iter()
                 .find(|prev| prev.target == c.target)
                 .and_then(|c| c.port.as_ref());
-            if let (Some(before), Some(after)) =
-                (previous.and_then(|p| p.rows.as_ref()), port.rows.as_ref())
-            {
-                *top += after.shift - before.shift;
+            if let Some(corrected) = crate::host::scroll::corrected_top(
+                previous.and_then(|p| p.rows.as_ref()).map(|r| r.shift),
+                port.rows.as_ref().map(|r| r.shift),
+                *top,
+            ) {
+                *top = corrected;
             }
             *top = top.clamp(0., (port.extent.1 - c.rect.h).max(0) as f64);
             if let Some(previous) = previous.and_then(|p| p.program.as_ref()) {

@@ -403,12 +403,14 @@ impl Scroll {
         self.rows.joins_press.set(port.joins_press);
         let next = port.rows.as_deref().copied();
         let old = self.rows.bounds.replace(next);
-        if let Some((old, next)) = old.zip(next).filter(|(a, b)| a.shift != b.shift) {
-            // The clip can move while a refill is in flight. Keep that movement and
-            // apply the change above the reader once, even across skipped revisions.
+        if let Some(top) = crate::host::scroll::corrected_top(
+            old.map(|rows| rows.shift),
+            next.map(|rows| rows.shift),
+            axis.value(),
+        ) {
             let upper = f64::from(port.extent.1).max(axis.page_size());
             axis.configure(
-                axis.value() + (next.shift - old.shift),
+                top,
                 axis.lower(),
                 upper,
                 axis.step_increment(),
