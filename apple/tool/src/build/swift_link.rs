@@ -891,6 +891,7 @@ pub(super) fn compile_and_link(
         bridge += "#include \"Session.h\"\n#include \"Links.h\"\n";
     }
     if ctx.own.tools.is_some() {
+        reject_if!(hooks.worker_engine || !ctx.own.config.uikit.app_intents => "App Intents require the window session archive");
         bridge += "bool exact_session_tool(void *, uint32_t, uint32_t, const uint8_t *, size_t, double *);\n";
     }
     bridge += "#include \"Clock.h\"\n";

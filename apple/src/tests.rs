@@ -1314,6 +1314,7 @@ fn app_intent_returns_the_count_it_presents_once() {
   action addNote(title: string):
     count = count + 1
     last = title
+    haptic("success")
   view:
     main:
       text `${count} ${last}`
@@ -1325,6 +1326,18 @@ fn app_intent_returns_the_count_it_presents_once() {
     let mut session =
         Session::boot::<true>(&plan.encode(), 5, 390., 700., 17., Box::new(Measured)).unwrap();
     presented(&mut session);
+    let mut ignored = 0.;
+    assert!(!unsafe {
+        core_product::exact_session_tool(
+            &mut session,
+            tool.action.0,
+            u32::MAX,
+            ptr::null(),
+            0,
+            &mut ignored,
+        )
+    });
+    assert!(!session.error.is_empty());
     for (n, title) in [(1, "First"), (2, "Été")] {
         let mut answer = 0.;
         assert!(unsafe {
@@ -1337,6 +1350,12 @@ fn app_intent_returns_the_count_it_presents_once() {
                 &mut answer,
             )
         });
+        assert!(session.error.is_empty());
+        session
+            .engine()
+            .unwrap()
+            .engine
+            .take_haptics(|_| panic!("tool played a haptic"));
         assert_eq!(answer, n as f64);
         assert_eq!(drawn(&presented(&mut session)), format!("{n} {title}"));
     }

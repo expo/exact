@@ -709,13 +709,14 @@ impl CoreArchivePlan {
         } else {
             Reach::Plan
         };
-        let (links, mask) = exact_core_link::emit_apple_with_sites(
+        let (links, mask) = exact_core_link::emit_apple_product(
             plan,
             self.images,
             tier2,
             if self.appkit_host { AppKit } else { UIKit },
             scene_admission,
             reach,
+            self.uikit.app_intents,
             gaps,
         )?;
         self.layout_pan = exact_core_plan::presentation::conditional_pan(plan);

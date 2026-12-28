@@ -530,7 +530,7 @@ fn app_intent_exports_the_contract_tool() -> Result<()> {
         "intents":{"tools":{"addNote":{"title":"Add Note","parameters":{"title":{"title":"Title"}},
         "apple":{"phrases":["Add a note in ${applicationName}"]},"doors":["apple"]}}}
     }).to_string())?;
-    let product = build_path(Options::development(true), "toolface", &source, true)?;
+    let product = build_path(Options::release(true), "toolface", &source, true)?;
     let data = fs::read_to_string(
         product
             .bundle
@@ -549,6 +549,20 @@ fn app_intent_exports_the_contract_tool() -> Result<()> {
         shortcut["phraseTemplates"][0]["key"],
         "Add a note in ${applicationName}"
     );
+    let list = fs::read_to_string(&source)?.replace(
+        "    main:",
+        "    column:
+      list virtualized=true height=144 estimated-item-height=48:
+        for i in range(20) key=i:
+          row height=48:
+            text i.toString()",
+    );
+    fs::write(&source, list)?;
+    let list = build_path(Options::release(true), "toolface", &source, true)?;
+    assert!(list
+        .bundle
+        .join("Metadata.appintents/extract.actionsdata")
+        .is_file());
     Ok(())
 }
 

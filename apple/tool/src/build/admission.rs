@@ -115,10 +115,18 @@ pub(super) fn admit(
             origin.account_streams.clone_from(&own.config.event_streams);
         }
         own.set_tools(
-            widgets::tools::lower(manifest, &mut compiled.0, standalone, app_dir)
-                .map_err(Failure::check)?,
+            widgets::tools::lower(manifest, &compiled.0, standalone, app_dir)
+                .map_err(|(_, why)| Failure::check(why))?,
         );
-        let bytes = compiled.0.encode();
+        // Only the wire plan omits the descriptors consumed by Swift.
+        let bytes = if own.tools.is_some() {
+            let tools = std::mem::take(&mut compiled.0.tools);
+            let bytes = compiled.0.encode();
+            compiled.0.tools = tools;
+            bytes
+        } else {
+            compiled.0.encode()
+        };
         if !shared_host {
             own.config.queries = queries::ios(app_dir, manifest, &compiled.0, origin.is_some())
                 .map_err(|why| Failure::finding(why, &fix))?;
@@ -234,7 +242,7 @@ pub(super) fn admit(
         )
         .map_err(|message| Failure::finding(message.to_string(), &fix))?;
         if resident.is_none() {
-            origin::admit_mapped(&compiled, origin.as_ref(), |reason| {
+            origin::admit_mapped(&compiled, origin.as_ref(), own.tools.is_some(), |reason| {
                 Failure::finding(format!("iOS core engine cannot admit plan: {reason}"), &fix)
             })?;
         }

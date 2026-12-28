@@ -998,13 +998,16 @@ pub fn check_ios_product(
         || exact_apple_stamp::classify::unlinked_geometry(plan).is_some();
 
     let mut paint_gaps = link::ProductGaps::default();
-    if let Err(raw) = link::emit_apple_with_sites(
+    let intents =
+        build::lower_app_intents(&manifest, plan, standalone, app_dir).is_ok_and(|v| v.is_some());
+    if let Err(raw) = link::emit_apple_product(
         plan,
         images,
         tier2,
         exact_core_plan::AdmissionHost::UIKit,
         native_hints.then_some(scene_admission),
         link::Reach::Plan,
+        intents,
         &mut paint_gaps,
     ) {
         reject_if!(collect_product_refusals(plan, &paint_gaps, &mut refusals) => refusals);

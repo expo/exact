@@ -146,9 +146,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if !matches!(session.derive(result), Some(Value::Number(_))) {
             return None;
         }
-        session
-            .action(exact_plan::ActionsId(action), &[Value::str(input)])
-            .ok()?;
+        // A pending press still owns its view commands (LLP 1111 D4a).
+        let prior = session.drain_commands();
+        let called = session.action(exact_plan::ActionsId(action), &[Value::str(input)]);
+        session.drain_matching_commands(|name| exact_plan::TOOL_SKIPS.contains(&name));
+        session.restore_commands(prior);
+        called.ok()?;
         let Some(Value::Number(value)) = session.derive(result).cloned() else {
             return None;
         };
