@@ -1075,12 +1075,11 @@ fn child_is_simple(
                     || !cs.size[0].is_auto()
                     || !cs.flex_basis.is_auto()
                     || (cs.flex_grow >= 1. && cs.flex_shrink >= 1. && known_min)
-                    || (cs.display == Display::Grid
+                    || (cs.display != Display::GridLanes
                         && cs.flex_grow == 0.
-                        && matches!(cs.min_size[0], LengthValue::Px(_)))
+                        && cinfo.deps.calc[0] == 0)
                     || (cs.display == Display::Block
-                        && ((cs.flex_grow == 0. && cinfo.deps.calc[0] == 0)
-                            || block_has_only_abs_children(tree, cinfo.children)))
+                        && block_has_only_abs_children(tree, cinfo.children))
             }
             _ => false,
         }

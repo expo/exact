@@ -1,8 +1,8 @@
 use super::*;
 
 pub(super) struct JniMeasure {
-    vm: JavaVM,
-    measurer: JObject,
+    pub(super) vm: JavaVM,
+    pub(super) measurer: JObject,
     method: JMethodId,
     out_arr: JFloatArray,
 }

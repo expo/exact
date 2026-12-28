@@ -95,6 +95,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_share_preview)");
     println!("cargo:rustc-check-cfg=cfg(exact_show_picker)");
     println!("cargo:rustc-check-cfg=cfg(exact_no_shared_streams)");
+    println!("cargo:rustc-check-cfg=cfg(exact_no_lossless_changes)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_focus)");
     println!("cargo:rustc-check-cfg=cfg(exact_focus_pairs)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_characters)");

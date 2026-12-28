@@ -29,6 +29,7 @@ pub(super) struct Configuration {
     pub(super) app_secrets: bool,
     pub(super) button_hints: bool,
     pub(super) access_options: bool,
+    pub(super) accessibility_actions: bool,
     pub(super) access_focus: bool,
     pub(super) press_detail: bool,
     pub(super) layout_pan: bool,
@@ -153,6 +154,7 @@ impl Configuration {
             live_queries: false,
             button_hints: crate::selection::control_hints(plan),
             access_options: exact_core_plan::access_options(plan),
+            accessibility_actions: exact_core_plan::accessibility_actions(plan),
             access_focus,
         }
     }
@@ -187,6 +189,7 @@ impl Configuration {
             self.markdown = true;
             self.button_hints = true;
             self.access_options = true;
+            self.accessibility_actions = true;
             self.access_focus = true;
             self.system_spacing = true;
         }

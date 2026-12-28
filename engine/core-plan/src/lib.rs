@@ -173,9 +173,9 @@ pub use queries::{
     any_command, app_source_names, app_sources, back_guards_required, binds_dialog,
     closes_bound_dialog, delivery_check_key, dialog_commands_required,
     direct_dialog_commands_required, document_command, document_commands_required, frame_command,
-    haptic_commands_required, has_app_sources, hears_paste, list_seek_required,
-    modal_back_required, needs_dialogs, never_wakes, open_url_required, opens_find,
-    paste_html_required, root_font_command_required, route_sheets, routes_keys,
+    haptic_commands_required, has_app_sources, hears_paste, list_seek_required, lossless_changes,
+    lossless_stream, modal_back_required, needs_dialogs, never_wakes, open_url_required,
+    opens_find, paste_html_required, root_font_command_required, route_sheets, routes_keys,
     secret_header_names, share_html_required, share_preview_required, share_required,
     shares_stream, shares_streams, shows_time, sounds_required, surface_resource_reads,
     uses_activities, uses_canvas_capture, uses_media_seek, uses_motion_transaction,
@@ -581,6 +581,18 @@ pub fn button_spinner(plan: &Plan) -> bool {
 /// Whether an element asks to be a window's first accessibility target.
 pub fn default_focus(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityDefaultFocus)
+}
+
+/// Whether the presentation can answer a screen reader's system action.
+pub fn accessibility_actions(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::AccessibilityAction)
+}
+
+pub fn has_accessibility_action(plan: &Plan, action: exact_schema::AccessibilityAction) -> bool {
+    plan.bindings.iter().any(|b| {
+        b.is_prop(exact_schema::PropId::AccessibilityAction)
+            && native_tables::literal_string(plan, b.expr) == Some(action.name())
+    })
 }
 
 /// Whether an element names keys that press it.

@@ -42,11 +42,12 @@ private class Session(val android: Activity = Activity()) {
         at: Double? = null,
     ): Result<ByteArray> {
         val context = ExactModuleContext(androidContext = android).also(leases::add)
-        context.permission = { name ->
+        context.permissions = { names ->
+            val name = names.single()
             asked.add(name)
             dialog?.let { suspendCoroutine(it) }
             manager.enabled = checkNotNull(answer) { "Cannot present without a foreground activation" }
-            manager.enabled
+            mapOf(name to manager.enabled)
         }
         val arguments = Answer().apply {
             list(listOf(Unit), 1) {

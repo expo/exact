@@ -181,6 +181,10 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
             plan.app_modules && !(plan.shared_streams || plan.development),
             "exact_no_shared_streams",
         ),
+        (
+            plan.app_modules && !(plan.lossless_changes || plan.development),
+            "exact_no_lossless_changes",
+        ),
         (plan.date_picker, "exact_date_input"),
         (plan.uikit.multiple_dates, "exact_multiple_dates"),
         (plan.color_well, "exact_color_input"),
@@ -352,6 +356,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_destructive_button"),
         (true, "exact_advisory"),
         (true, "exact_access_options"),
+        (true, "exact_accessibility_actions"),
         (true, "exact_access_focus"),
         (true, "exact_file_input"),
         (true, "exact_mac_file_drops"),
@@ -563,6 +568,7 @@ pub struct CoreArchivePlan {
     pub app_modules: bool,
     /// Resources that read one live stream share its provider call (LLP 1172.008.003 D4).
     pub shared_streams: bool,
+    pub lossless_changes: bool,
     pub app_module_views: bool,
     /// The windows of a signed-in app share its account origin (LLP 1172.009.001).
     pub account_windows: bool,
@@ -600,6 +606,7 @@ pub struct CoreArchivePlan {
     pub destructive_button: bool,
     pub button_hints: bool,
     pub access_options: bool,
+    pub accessibility_actions: bool,
     pub date_picker: bool,
     pub color_well: bool,
     pub control_label: bool,
@@ -797,6 +804,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.destructive_button, "exact_destructive_button"),
         (plan.button_hints, "exact_advisory"),
         (plan.access_options, "exact_access_options"),
+        (plan.accessibility_actions, "exact_accessibility_actions"),
         (plan.uikit.access_focus, "exact_access_focus"),
         (
             plan.uikit.scroll_drag_end || plan.scroll_drags,
