@@ -40,6 +40,10 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
             ("ios/Provider.swift".into(), include_str!("install/gallery/Provider.swift").into()),
             ("android/Gallery.kt".into(), include_str!("install/gallery/Gallery.kt").into()),
         ],
+        "scenes" => vec![
+            ("module.contract".into(), include_str!("install/scenes/module.contract").into()),
+            ("ios/Provider.swift".into(), include_str!("install/scenes/Provider.swift").into()),
+        ],
         "gamepad" => vec![
             ("module.contract".into(), include_str!("install/gamepad/module.contract").into()),
             ("apple/Provider.swift".into(), concat!(
@@ -192,7 +196,7 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
         ],
         _ => {
             return Err(
-                "Choose audio, camera, contacts, desktop-window, documents, gallery, gamepad, global-shortcuts, group-storage, maps, microphone, midi, process, reading-text, reminders, scanner, screen-capture, speech, speech-synthesis, storage or window-capture."
+                "Choose audio, camera, contacts, desktop-window, documents, gallery, gamepad, global-shortcuts, group-storage, maps, microphone, midi, process, reading-text, reminders, scanner, scenes, screen-capture, speech, speech-synthesis, storage or window-capture."
                     .into(),
             )
         }
@@ -243,7 +247,16 @@ suspend fun read(context: ExactModuleContext): String = "ready"
 
 pub(super) fn group_id(grant: &str) -> Option<&str> {
     let id = grant.strip_prefix("group:")?.strip_suffix('/')?;
-    let mut parts = id.strip_prefix("group.")?.split('.');
+    let (prefix, suffix) = id.split_once('.')?;
+    if prefix != "group"
+        && !(prefix.len() == 10
+            && prefix
+                .bytes()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()))
+    {
+        return None;
+    }
+    let mut parts = suffix.split('.');
     parts
         .all(|part| {
             !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
@@ -261,6 +274,14 @@ pub fn group_files(manifest: &serde_json::Value) -> Result<Vec<(String, String)>
         return Err("Add one App Group root to app.json grants, for example \"group:group.org.example.shared/\".".into());
     };
     Ok([
+        (
+            "macos/Provider.swift",
+            include_str!("install/group-storage/Provider.swift"),
+        ),
+        (
+            "macos/Files.swift",
+            include_str!("install/group-storage/Files.swift"),
+        ),
         (
             "module.contract",
             include_str!("install/group-storage/module.contract"),

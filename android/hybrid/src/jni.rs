@@ -71,6 +71,8 @@ mod clipboard;
 mod dynamic_colours;
 #[cfg(exact_exit_motion)]
 mod exit;
+#[cfg(exact_frame_counts)]
+mod frame_counts;
 #[cfg(not(exact_no_gestures))]
 mod gestures;
 #[cfg(exact_app_secrets)]
@@ -88,6 +90,8 @@ mod placement;
 #[cfg(all(exact_native, exact_audio_reports))]
 mod player;
 mod raw;
+#[cfg(all(exact_android_delivery, exact_update_refusals))]
+mod refusal;
 #[cfg(exact_event_streams)]
 mod streams;
 #[cfg(test)]

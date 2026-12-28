@@ -422,6 +422,8 @@ component App
     }
 }
 
+// AppKit takes no heights for a sheet of a route.
+#[cfg(not(exact_host_appkit))]
 #[test]
 fn fit_sheet_measures_children_while_owner_updates_edges_and_width() {
     let source = r#"
@@ -458,6 +460,7 @@ component App
     }
 }
 
+#[cfg(not(exact_host_appkit))]
 fn check_fitted_owner(plan: &Plan) {
     let mut engine = CoreEngine::new(plan, 1, host(sample_at(402., 874.).viewport())).unwrap();
     engine.open("/").unwrap();

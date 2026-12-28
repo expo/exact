@@ -49,6 +49,7 @@ FieldLengthStubKt.class
 FieldSchemeStubKt.class
 FocusPairsStubKt.class
 FocusStopsStubKt.class
+FrameCountsStubKt.class
 GrowingFieldStubKt.class
 HapticsStubKt.class
 HitSlopStubKt.class
@@ -88,6 +89,7 @@ PressDetailStubKt.class
 PressFeedbackStubKt.class
 ProgressStubKt.class
 PullRefreshStubKt.class
+RefusalsStubKt.class
 RevealResultsStubKt.class
 RoundedClipsStubKt.class
 RouteSheetsStubKt.class

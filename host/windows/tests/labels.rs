@@ -315,6 +315,22 @@ mod native {
     }
 
     #[test]
+    fn seeded_directwrite_evens_out_lines_only_for_balance() {
+        let page = |wrap: &str| {
+            render(&format!(
+                r##"component App:
+  view:
+    column width=372 background-color="#ffffff":
+      text "Balanced headlines avoid an awkward short orphan word" width=240 font-size=16 text-wrap="{wrap}"
+"##
+            ))
+        };
+        let ordinary = page("auto");
+        assert!(page("pretty") == ordinary);
+        assert!(page("balance") != ordinary);
+    }
+
+    #[test]
     fn seeded_directwrite_takes_the_line_height_of_an_empty_first_run() {
         let page = |text: &str| {
             render(&format!(

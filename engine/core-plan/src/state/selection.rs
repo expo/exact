@@ -40,6 +40,8 @@ fn session_tables(p: &Plan) -> bool {
         || !p.actions.is_empty()
         || !p.derives.is_empty()
         || !p.timers.is_empty()
+        // A drawer needs its mounted declaration even when every argument is constant.
+        || !p.surfaces.is_empty()
 }
 
 /// Admission and the link generator use the same proof. The only box
