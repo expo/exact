@@ -1180,3 +1180,35 @@ fn a_renamed_world_keeps_the_mount_in_the_release_export_list() {
         assert_eq!(args, swift_args("-Xlinker", expected).collect::<Vec<_>>());
     }
 }
+
+#[test]
+fn archive_flags_follow_the_selected_manifest() {
+    let app = tempfile::tempdir().unwrap();
+    let shells = app.path().join(".shells");
+    fs::create_dir(&shells).unwrap();
+    fs::write(shells.join("app-source.sha256"), "none").unwrap();
+    let worlds = BTreeMap::from([("arena".into(), "game".into())]);
+    for (key, multi) in [
+        (serde_json::json!({"multiTouchWorlds":["arena"]}), true),
+        (
+            serde_json::json!({"apple":{"twoFingerWorlds":["arena"]}}),
+            false,
+        ),
+    ] {
+        let mut manifest = key;
+        manifest["app"] = serde_json::json!({"id":"org.example.game","name":"Game"});
+        manifest["worlds"] = serde_json::json!(worlds);
+        fs::write(shells.join("app.json"), manifest.to_string()).unwrap();
+        let (flags, header) =
+            archive_flags(app.path(), &worlds, "aarch64-apple-ios", false).unwrap();
+        assert!(header && flags.contains(&"--cfg=exact_game_two_contacts"));
+        assert_eq!(flags.contains(&"--cfg=exact_game_multi_touch"), multi);
+    }
+}
+
+#[test]
+fn desktop_world_rows_ignore_ios_contact_lists() {
+    let manifest = serde_json::json!({"worlds":{"arena":"game"},"apple":{"twoFingerWorlds":["arena"]},"multiTouchWorlds":["arena"]});
+    assert_eq!(worlds(&manifest).unwrap()["arena"], "game");
+    assert!(check_worlds(Path::new("."), &manifest).is_err());
+}

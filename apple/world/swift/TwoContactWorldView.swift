@@ -25,16 +25,22 @@ final class TwoContactWorldView: WorldView {
     }
     for touch in ordered {
       guard !touches.contains(where: { $0 === touch }) else { continue }
-      guard let slot = touches.firstIndex(where: { $0 == nil }),
-        send(touch, to: handle, slot: slot, phase: 0, event: event)
-      else {
-        let reason = "World \(surfaceName) refused a touch down. Lift a finger and try again."
-        NSLog("%@", reason)
-        onRefusal?(reason)
+      guard let slot = touches.firstIndex(where: { $0 == nil }) else {
+        if contactLimit > 2 { refuse("Lift a finger and try again.") }
+        continue
+      }
+      guard send(touch, to: handle, slot: slot, phase: 0, event: event) else {
+        refuse("The input queue is full. Try again in a moment.")
         continue
       }
       touches[slot] = touch
     }
+  }
+
+  private func refuse(_ remedy: String) {
+    let reason = "World \(surfaceName) refused a touch down. \(remedy)"
+    NSLog("%@", reason)
+    onRefusal?(reason)
   }
 
   override func touchesMoved(_ incoming: Set<UITouch>, with event: UIEvent?) {

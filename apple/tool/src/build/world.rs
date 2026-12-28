@@ -859,6 +859,33 @@ pub(super) struct ArchiveOptions {
     pub keep: bool,
 }
 
+fn archive_flags(
+    app_dir: &Path,
+    worlds: &BTreeMap<String, String>,
+    target: &str,
+    snapshot_capture: bool,
+) -> Result<(Vec<&'static str>, bool)> {
+    let contacts = if target.contains("apple-ios") {
+        let manifest = contract::Manifest::read(app_dir).map_err(Failure::check)?;
+        contact_surfaces(app_dir, &manifest.json, worlds)
+            .map_err(|error| Failure::Admission(vec![error]))?
+    } else {
+        BTreeMap::new()
+    };
+    let mut extra_flags = vec!["--cfg=exact_baked_shaders"];
+    if snapshot_capture {
+        extra_flags.push("--cfg=exact_world_snapshot");
+    }
+    let two_contacts = !contacts.is_empty();
+    if two_contacts {
+        extra_flags.push("--cfg=exact_game_two_contacts");
+    }
+    if contacts.values().any(|&limit| limit == 16) {
+        extra_flags.push("--cfg=exact_game_multi_touch");
+    }
+    Ok((extra_flags, two_contacts))
+}
+
 pub(super) fn build_archive_with_options(
     root: &Path,
     app_dir: &Path,
@@ -893,27 +920,7 @@ pub(super) fn build_archive_with_options(
             table_source_with_shaders(worlds, &baked, &baked_assets)?,
         )?;
     }
-    let manifest_path = app_dir.join("app.json");
-    let contacts = if target.contains("apple-ios") && manifest_path.is_file() {
-        let bytes = fs::read(&manifest_path)
-            .map_err(|e| format!("cannot read {}: {e}", manifest_path.display()))?;
-        let json = serde_json::from_slice(&bytes)
-            .map_err(|e| format!("cannot parse {}: {e}", manifest_path.display()))?;
-        contact_surfaces(app_dir, &json, worlds).map_err(|error| Failure::Admission(vec![error]))?
-    } else {
-        BTreeMap::new()
-    };
-    let mut extra_flags = vec!["--cfg=exact_baked_shaders"];
-    if snapshot_capture {
-        extra_flags.push("--cfg=exact_world_snapshot");
-    }
-    let two_contacts = !contacts.is_empty();
-    if two_contacts {
-        extra_flags.push("--cfg=exact_game_two_contacts");
-    }
-    if contacts.values().any(|&limit| limit == 16) {
-        extra_flags.push("--cfg=exact_game_multi_touch");
-    }
+    let (extra_flags, two_contacts) = archive_flags(app_dir, worlds, target, snapshot_capture)?;
     let rustflags = world_audit::merged_encoded_rustflags(
         std::env::var("CARGO_ENCODED_RUSTFLAGS").ok().as_deref(),
         std::env::var("RUSTFLAGS").ok().as_deref(),
