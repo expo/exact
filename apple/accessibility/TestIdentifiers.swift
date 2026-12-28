@@ -30,7 +30,7 @@ struct TestIdentifiers {
 
   // UIKit always reports "BackButton" for its own accessibility element. Give
   // automation the same target under the authored name without changing VoiceOver.
-  private final class IdentifiedNavigationBar: UINavigationBar {
+  class IdentifiedNavigationBar: UINavigationBar {
     private lazy var back = UIAccessibilityElement(accessibilityContainer: self)
 
     private var backIdentifier: String? {
@@ -75,6 +75,8 @@ struct TestIdentifiers {
       set { super.automationElements = newValue }
     }
   }
+#else
+  typealias IdentifiedNavigationBar = UINavigationBar
 #endif
 
 extension SessionView {

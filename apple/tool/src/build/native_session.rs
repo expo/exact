@@ -279,6 +279,7 @@ impl Host {
             || commands.documents
             || commands.share
             || commands.open_url
+            || commands.flash
             || commands.player
             || commands.key_surface
             || owner.element_scroll
@@ -362,10 +363,14 @@ impl Host {
         hooks.middle_ellipsis = selection::middle_ellipsis(plan);
         hooks.line_room = selection::line_room(plan);
         hooks.face_options = selection::face_options(plan);
+        hooks.accessibility_actions = exact_core_plan::accessibility_actions(plan);
         hooks.text_size_limit = exact_core_plan::text_size_limit(plan);
         hooks.symbol_variants = selection::symbol_variants(plan);
         hooks.symbol_value = hooks.images && selection::symbol_value(plan);
         hooks.symbol_replace = hooks.images && selection::symbol_replace(plan);
+        hooks.owner.scroll_geometry = selection::geometry_scroll(plan);
+        hooks.owner.scroll_phase = exact_core_plan::geometry_scroll_phase(plan);
+        hooks.owner.status_bar_ports = swift_hooks::multiple_ports(plan);
         hooks.owner.sibling_scrolls = swift_hooks::sibling_scrolls(plan);
         hooks.scrolls_left = exact_core_plan::lists::scrolls_left(plan);
         hooks.key_releases = hooks.field_keys && selection::listens(plan, Keyup);
@@ -388,6 +393,7 @@ impl Host {
             required_cfgs: [
                 (hooks.destructive_button, "exact_destructive_button"),
                 (hooks.apple_backdrop, "exact_apple_backdrop"),
+                (hooks.accessibility_actions, "exact_accessibility_actions"),
                 (hooks.text_size_limit, "exact_text_size_limit"),
                 (
                     exact_core_plan::presentation::conditional_pan(plan),

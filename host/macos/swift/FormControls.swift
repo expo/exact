@@ -152,6 +152,20 @@ extension NSMenuItem {
   }
 }
 
+let macSelectSamples = MainActor.assumeIsolated {
+  (UInt32(1)...5).map { raw in
+    let popup = NSPopUpButton()
+    popup.addItem(withTitle: "Sample")
+    popup.controlSize = macControlSize(raw)
+    let font = NSFont.systemFont(ofSize: NSFont.systemFontSize(for: popup.controlSize))
+    popup.font = font
+    let label = (popup.title as NSString).size(withAttributes: [.font: font])
+    let fit = popup.fittingSize
+    return MacControlSample(
+      inset: fit.width - ceil(label.width), height: fit.height, font: font.pointSize)
+  }
+}
+
 class SceneSelectView: MacFormView {
   let popup = MacSelectButton(frame: .zero, pullsDown: false)
   private var opening: UInt64 = 0
@@ -304,11 +318,11 @@ class SceneSelectView: MacFormView {
   return host.keyGroups.asked(form.nodeId, scene) == true
 }
 
-private final class MacCheckbox: NSButton {
+final class MacCheckbox: NSButton {
   override var canBecomeKeyView: Bool { isMacTabStop || super.canBecomeKeyView }
 }
 
-private final class MacSwitch: NSSwitch {
+final class MacSwitch: NSSwitch {
   override var canBecomeKeyView: Bool { isMacTabStop || super.canBecomeKeyView }
 }
 
@@ -321,7 +335,7 @@ func exactSwitchMetrics(_ out: UnsafeMutablePointer<ExactSceneMetrics>) {
   out.pointee.height = Float(macSwitchSize.height)
 }
 
-private final class MacSlider: NSSlider {
+final class MacSlider: NSSlider {
   override func mouseDown(with event: NSEvent) {
     guard let range = target as? SceneRangeView else { return super.mouseDown(with: event) }
     range.trackDrag { super.mouseDown(with: event) }

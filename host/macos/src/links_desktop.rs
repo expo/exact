@@ -50,7 +50,7 @@ pub(crate) fn emit_live_regions(selected: &SelectedPlan, swift: &mut String) {
         writeln!(swift, "let macLiveAssertiveMask: UInt32 = {LIVEASSERTIVE}").unwrap();
         writeln!(swift, "let macLiveOffMask: UInt32 = {LIVEOFF}").unwrap();
     }
-    swift_sources!(swift; selected.live_regions || selected.access_actions => [include_str!("../swift/ShownNodes.swift")]);
+    swift_sources!(swift; selected.live_regions || selected.access_actions || selected.archive_plan.accessibility_actions => [include_str!("../swift/ShownNodes.swift")]);
     swift_sources!(swift; selected.live_regions => [include_str!("../swift/LiveRegions.swift")]
         else "struct MacLiveRegions { @inline(__always) func applied(_: SessionView, _: Revision? = nil) {} }\n");
 }
@@ -94,7 +94,112 @@ pub(crate) fn emit_default_focus(selected: &SelectedPlan, swift: &mut String) {
         else "struct MacDefaultFocus { @inline(__always) func offer(_: SessionView) {} }\n");
 }
 
+pub(crate) fn field_cell_accessibility(selected: &SelectedPlan) -> String {
+    let cancel = selected.archive_plan.accessibility_actions;
+    [
+        r#"
+  override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
+    if selector == #selector(setAccessibilityValue(_:)) { return isEnabled && isEditable }
+"#,
+        optional(cancel, "    if selector == #selector(accessibilityPerformCancel) { return controlView?.offersCancel == true }\n"),
+        r#"    return super.isAccessibilitySelectorAllowed(selector)
+  }
+
+  override func setAccessibilityValue(_ value: Any?) {
+    setAccessibleText(value, using: super.setAccessibilityValue)
+  }
+"#,
+        optional(cancel, "  override func accessibilityPerformCancel() -> Bool { controlView?.cancelFromHere() == true }\n"),
+    ].concat()
+}
+
+fn emit_cancel_responders(selected: &SelectedPlan, swift: &mut String) {
+    let mask = exact_scene::state::ESCAPEACTION;
+    writeln!(swift, "let macEscapeAction: UInt32 = {mask}").unwrap();
+    swift.push_str(include_str!("../swift/SystemActions.swift"));
+    let forms = selected.form_controls && selected.native_hints;
+    let search = selected.header_search && selected.nav_chrome && selected.native_hints;
+    let dates = forms && selected.archive_plan.date_picker;
+    let files = forms && selected.archive_plan.file_picker;
+    for (enabled, class) in [
+        (selected.workspace, "MacWorkspaceTable"),
+        (search, "MacHeaderSearch"),
+        (forms && selected.day_picker, "MacDatePicker"),
+        (dates, "MacTimePicker"),
+        (files, "MacFilePicker"),
+        (true, "SessionView"),
+        (true, "SceneIdentifiedView"),
+        (selected.scroll, "SceneScrollView"),
+        (
+            selected.text_selection && selected.native_hints,
+            "MacParagraph",
+        ),
+        (selected.field, "SceneTextField"),
+        (selected.field, "SceneSecureTextField"),
+        (selected.field, "SceneTextAreaView"),
+        (selected.field, "SceneTextAreaScroll"),
+        (forms, "MacFormView"),
+        (forms, "MacSwitch"),
+        (forms && selected.archive_plan.color_well, "MacColorWell"),
+    ] {
+        if enabled {
+            writeln!(
+                swift,
+                r#"extension {class} {{
+  override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {{
+    if selector == #selector(accessibilityPerformCancel) {{ return offersCancel }}
+    return super.isAccessibilitySelectorAllowed(selector)
+  }}
+  override func accessibilityPerformCancel() -> Bool {{ cancelFromHere() }}
+}}"#
+            )
+            .unwrap();
+        }
+    }
+
+    // AppKit exposes the cell itself for these controls.
+    let cancel = r#"  override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
+    if selector == #selector(accessibilityPerformCancel) { return controlView?.offersCancel == true }
+    return super.isAccessibilitySelectorAllowed(selector)
+  }
+  override func accessibilityPerformCancel() -> Bool { controlView?.cancelFromHere() == true }"#;
+    if search {
+        writeln!(swift, "extension MacHeaderSearchCell {{\n{cancel}\n}}").unwrap();
+    }
+    if forms {
+        for (enabled, control, cell) in [
+            (true, "MacCheckbox", "NSButtonCell"),
+            (true, "MacSlider", "NSSliderCell"),
+            (true, "MacSelectButton", "NSPopUpButtonCell"),
+            (selected.stepper, "MacStepper", "NSStepperCell"),
+            (selected.day_picker, "MacDatePicker", "NSDatePickerCell"),
+            (dates, "MacTimePicker", "NSButtonCell"),
+            (files, "MacFilePicker", "NSButtonCell"),
+        ] {
+            if !enabled {
+                continue;
+            }
+            writeln!(
+                swift,
+                r#"private final class {control}Cell: {cell} {{
+{cancel}
+}}
+extension {control} {{
+  override class var cellClass: AnyClass? {{
+    get {{ {control}Cell.self }}
+    set {{ super.cellClass = newValue }}
+  }}
+}}"#
+            )
+            .unwrap();
+        }
+    }
+}
+
 pub(crate) fn emit_access_actions(selected: &SelectedPlan, swift: &mut String) {
+    if selected.archive_plan.accessibility_actions {
+        emit_cancel_responders(selected, swift);
+    }
     swift_sources!(swift; selected.access_actions => [include_str!("../swift/AccessActions.swift")]
         else "struct MacAccessActions { @inline(__always) func applied(_: SessionView, _: Revision? = nil) {} }\n");
     let swipes = selected.swipe_actions && selected.scroll;
@@ -196,6 +301,8 @@ pub(crate) fn emit_workspace_links(selected: &SelectedPlan, swift: &mut String) 
     }
     swift_sources!(swift; !selected.workspace => ["@inline(__always) func trimMacWorkspaceCaches(_ host: SessionView) {}\n"]);
     if selected.workspace {
+        swift_sources!(swift; selected.archive_plan.accessibility_actions => ["final class MacWorkspaceTable: NSTableView {}\n"]
+            else "typealias MacWorkspaceTable = NSTableView\n");
         use exact_scene::state::*;
         let mask = SELECTED | PRESSED;
         if selected.archive_plan.mac_table {
@@ -823,7 +930,7 @@ extension SessionView { @inline(__always) func finishSelectPicks(refused: Bool =
         let select = if selected.archive_plan.live_options {
             "LiveSelectView"
         } else {
-            "SceneSelectView"
+            "MacMenuView"
         };
         let controls = [
             (true, "select", select, node),

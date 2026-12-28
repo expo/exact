@@ -5,6 +5,7 @@ use exact_apple_tool::selection::appkit::{
     node_has, plan_uses_form_controls, plan_uses_menu_placement, plan_uses_window_links,
     uses_shared_editor, worker_font_weights,
 };
+use exact_apple_tool::selection::sized_control;
 use exact_apple_tool::{
     build::{native_views::local, scene_catalogue, CapturedInputs, CoreArchivePlan},
     selection,
@@ -57,6 +58,7 @@ macro_rules! selection_flags {
             pub form_widths: Vec<(u32, f64)>,
             pub reader_loads: Vec<usize>,
             pub reader_navigations: Vec<usize>,
+            pub reader_losses: Vec<usize>,
             pub reader_messages: Vec<usize>,
             pub reader_closes: Vec<usize>,
             pub reader_scrolls: Vec<usize>,
@@ -125,6 +127,7 @@ macro_rules! selection_flags {
                     $($($flag: $predicate,)?)*
                     reader_loads: crate::reader::listeners($plan, Load),
                     reader_navigations: crate::reader::listeners($plan, Navigate),
+                    reader_losses: crate::reader::listeners($plan, Navigateerror),
                     reader_messages: crate::reader::listeners($plan, Message),
                     reader_closes: crate::reader::listeners($plan, Close),
                     reader_scrolls: crate::reader::listeners($plan, Scroll),
@@ -190,7 +193,7 @@ macro_rules! selection_flags {
                 add("route_dividers", !self.route_dividers.is_empty());
                 add("route_heights", !self.route_heights.is_empty() || !self.form_widths.is_empty());
                 add("reader", !self.reader_loads.is_empty() || !self.reader_navigations.is_empty()
-                    || !self.reader_messages.is_empty() || !self.reader_closes.is_empty()
+                    || !self.reader_losses.is_empty() || !self.reader_messages.is_empty() || !self.reader_closes.is_empty()
                     || !self.reader_scrolls.is_empty());
                 flags
             }
@@ -213,6 +216,8 @@ selection_flags! {
         appkit_host: true from true,
         mac_reader: false,
         reader_links: false [shown] derived(!base.reader_navigations.is_empty()),
+        reader_edges: false from exact_core_link::reader::covered(plan),
+        reader_lost: false [shown] derived(!base.reader_losses.is_empty()),
         reader_place: false [shown] derived(!base.reader_scrolls.is_empty()
             || crate::reader::opens_at_a_place(plan)),
         mac_table: false,
@@ -266,6 +271,7 @@ selection_flags! {
         app_download: true,
         app_secrets: false,
         app_modules: false from app_modules,
+        lossless_changes: true from exact_core_plan::lossless_changes(plan),
         shared_streams: true from exact_core_plan::shares_streams(plan),
         app_module_views: false from local_views,
         account_windows: false,
@@ -284,6 +290,7 @@ selection_flags! {
         destructive_button: true from exact_core_link::plan_uses_destructive_button(plan),
         button_hints: true [hint] from selection::native_property(plan, &[PropId::AccessibilityHint, PropId::AccessibilityInputLabels, PropId::AccessibilityValue]),
         access_options: true from exact_core_plan::access_options(plan),
+        accessibility_actions: true from exact_core_plan::accessibility_actions(plan),
         invokers: true,
         layout_pan: true from presentation::conditional_pan(plan),
         interest: true [input] from selection::native_property(plan, &[PropId::Interestfor]),
@@ -510,6 +517,7 @@ selection_flags! {
             || base.archive_plan.mac_text_export || base.archive_plan.document_commands || base.video_seeks || base.video_picture || exact_core_link::plan_closes_window(plan) || exact_core_link::plan_uses_host_commands(plan)),
         share: true from exact_core_plan::any_command(plan, |name, _| name == "share"),
         open_url: true from exact_core_plan::open_url_required(plan),
+        indicator_flash: true from exact_core_plan::any_command(plan, |name, _| name == "flashScrollIndicators"),
         reveal: true from exact_core_link::plan_uses_element_scroll(plan)
             || exact_core_plan::lists::uses_selection(plan),
         window_commands: true from exact_core_link::plan_uses_window_commands(plan),
@@ -540,6 +548,9 @@ selection_flags! {
         spring_links: true from selection::native_property(plan, &[PropId::Springload]),
         material: true [hint] => "macosHasMaterial" from exact_core_link::plan_uses_material(plan)
             || exact_core_link::plan_uses_glass_button(plan),
+        sized_button: true from sized_control(plan, exact_schema::text::ControlSample::Button),
+        sized_field: true [hint] from sized_control(plan, exact_schema::text::ControlSample::Field),
+        sized_select: true [hint] from sized_control(plan, exact_schema::text::ControlSample::Select),
         button_face: true [hint] from exact_core_link::plan_uses_button_face(plan),
         shrinking_titles: true from exact_core_plan::shrinking_titles(plan),
         button_shape: true derived(base.button_face && plan.nodes.iter().any(|node|

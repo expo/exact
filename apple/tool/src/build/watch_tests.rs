@@ -7,7 +7,7 @@ fn the_watch_app_names_its_iphone_app() {
     phone.build_version = "7".into();
     phone.languages = vec!["ja".into(), "en".into()];
     for (simulator, supported) in [(true, "WatchSimulator"), (false, "WatchOS")] {
-        let info = info(&phone, &platform(simulator));
+        let info = info(&phone, &platform(simulator), true);
         for (key, value) in [
             ("CFBundleIdentifier", "dev.exact.workout.watchkitapp"),
             ("WKCompanionAppBundleIdentifier", "dev.exact.workout"),
@@ -78,6 +78,42 @@ fn only_an_app_query_selects_the_data_crate() {
 
     fs::write(source, STATIONS_TITLE).unwrap();
     assert!(plan(dir, &entry).unwrap().queries.is_none());
+}
+
+#[test]
+fn a_companion_can_require_the_iphone_app() {
+    let scratch = tempfile::tempdir().unwrap();
+    let app = scratch.path();
+    let phone = PlistOptions::minimal("org.example.pulse", "Pulse");
+    let mut manifest: Value =
+        serde_json::from_str(include_str!("../../tests/fixtures/watch-pulse/app.json")).unwrap();
+    fs::write(
+        app.join(manifest["watch"]["source"].as_str().unwrap()),
+        "component Workout:\n  view:\n    text \"Connect on iPhone\"\n",
+    )
+    .unwrap();
+    let watch = |manifest: &Value| {
+        fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+        let entry = contract::Manifest::read(app)
+            .unwrap()
+            .watch()
+            .unwrap()
+            .unwrap();
+        let product = plan(app, &entry).unwrap();
+        let simulator = product.simulator_info(&phone);
+        let device = product.properties(&phone, &platform(false));
+        let key = "WKRunsIndependentlyOfCompanionApp";
+        assert_eq!(simulator[key], device[key]);
+        simulator
+    };
+    let key = "WKRunsIndependentlyOfCompanionApp";
+    assert_eq!(watch(&manifest)[key], true);
+    for independent in [false, true] {
+        manifest["watch"]["independent"] = json!(independent);
+        let info = watch(&manifest);
+        assert_eq!(info[key], independent);
+        assert_eq!(info["WKCompanionAppBundleIdentifier"], phone.bundle_id);
+    }
 }
 
 #[test]
