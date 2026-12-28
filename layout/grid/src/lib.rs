@@ -103,8 +103,8 @@ impl RowMeasured {
 enum ContributionProbe {
     Column,
     RatioColumn(AspectRatio, ConstraintSpace),
-    /// The same question in a higher row, and the answer in the row.
-    HigherRow(MinMaxSizes),
+    /// The same question in a row that is higher or lower by the length, and the answer in the row.
+    OtherRow(MinMaxSizes, LayoutUnit),
     Row(Option<RowMeasureSpec>),
 }
 

@@ -18,6 +18,18 @@ use exact_schema::PropId::{
 };
 use exact_schema::{NodeType, PropId, StyleId};
 
+pub(crate) fn mac_access_sets(plan: &Plan) -> bool {
+    selection::has_role(plan, &["tree", "treeitem"])
+        || selection::native_property(
+            plan,
+            &[
+                PropId::AccessibilityRowCount,
+                PropId::AccessibilityColCount,
+                PropId::AccessibilityRowIndex,
+            ],
+        )
+}
+
 #[derive(Default)]
 struct Requirements {
     hint: bool,
@@ -227,6 +239,7 @@ selection_flags! {
             || crate::reader::opens_at_a_place(plan)),
         mac_table: false,
         mac_meter: true from plan.nodes.iter().any(|node| can_have_role(plan, &node, "meter")),
+        mac_access_sets: false [hint] from mac_access_sets(plan),
         list_selection: false [input] from exact_core_plan::lists::uses_selection(plan),
         mac_type_select: false [hint] from selection::native_property(plan, &[PropId::TypeSelect]),
         mac_first_click: true [hint] from exact_core_plan::accepts_first_click(plan),
@@ -771,6 +784,7 @@ pub fn select_for_plan(plan: &Plan, config: &MacosAppConfig, release: bool) -> S
         release,
         local::has_views(plan),
         local::has_calls(plan),
+        false,
     )
 }
 
@@ -785,6 +799,17 @@ pub(crate) fn embeds_routes(plan: &Plan) -> bool {
 
 pub(crate) fn uses_page_zoom(plan: &Plan) -> bool {
     exact_core_plan::any_command(plan, |name, _| name == exact_core_plan::PAGE_ZOOM_COMMAND)
+}
+
+fn only_blank_links(plan: &Plan) -> bool {
+    use exact_apple_stamp::popovers::last_prop;
+    plan.nodes.iter().all(|node| {
+        last_prop(plan, &node, PropId::Href).is_none()
+            || (!exact_core_plan::handles(plan, &node, EventKind::Press)
+                && last_prop(plan, &node, PropId::Target)
+                    .and_then(|b| selection::literal_string(plan, b.expr))
+                    .is_some_and(|target| target.eq_ignore_ascii_case("_blank")))
+    })
 }
 
 fn handles(plan: &Plan, events: &[EventKind]) -> bool {
@@ -943,8 +968,14 @@ pub(crate) fn select_with_modules(
     release: bool,
     local_views: bool,
     app_modules: bool,
+    account: bool,
 ) -> SelectedPlan {
     let mut s = SelectedPlan::from_plan(plan, config, release, local_views, app_modules);
+    // The account view posts a press. Core resolves the window target itself.
+    // AppKit's href handler would send a native event this view cannot take.
+    if account && s.hrefs && s.multi_window && !s.external_links && only_blank_links(plan) {
+        s.hrefs = false;
+    }
     let images = s.archive_plan.images;
     let has_prop = |prop| selection::native_property(plan, &[prop]);
     let context_popover = has_prop(PropId::ContextPopover);
