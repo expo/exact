@@ -2,9 +2,7 @@
 use crate::{convert as cv, *};
 use ash::vk;
 
-/// The interface's comparison limit for buffer-binding offsets, which the reference and the
-/// Metal preflight apply; a device's own alignment can only make it stricter.
-const BINDING_ALIGNMENT: u64 = 256;
+use crate::storage::BINDING_ALIGNMENT;
 
 /// Each format's 2D image limits for every usage the executor asks for, and the features of
 /// every texture and vertex format, read once at device creation. The preflight makes no other

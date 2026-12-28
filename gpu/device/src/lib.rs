@@ -3,6 +3,8 @@
 mod atlas;
 pub use atlas::*;
 mod lifecycle;
+mod offsets;
+pub use offsets::*;
 mod pacing;
 mod placement;
 pub use placement::*;

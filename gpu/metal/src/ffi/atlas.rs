@@ -6,21 +6,26 @@ pub(crate) struct SparseAtlas {
     _heap: Obj<dyn MTLHeap>,
 }
 
-pub(crate) fn sparse_atlas(
+pub(crate) fn atlas_tile_size(
     device: &ProtocolObject<dyn MTLDevice>,
-    desc: &TextureDesc,
-    budget: usize,
+    format: Format,
     clear_bytes: usize,
-) -> Option<(Obj<dyn MTLTexture>, SparseAtlas)> {
-    if !device.supportsFamily(MTLGPUFamily::Apple6) || cfg!(target_env = "sim") {
+) -> Option<Size> {
+    let family = if format == Format::Depth32Float {
+        // Apple7 supports placement-backed depth on some devices. This
+        // allocator uses automatic backing through MTLHeapType::Sparse.
+        MTLGPUFamily::Apple8
+    } else {
+        MTLGPUFamily::Apple6
+    };
+    if !device.supportsFamily(family) || cfg!(target_env = "sim") {
         return None;
     }
-    let spec = encode::describe(desc, 1)?;
-    // SAFETY: atlas_texture selects a single-sample RGBA8 2D image.
+    // SAFETY: Both atlas formats use single-sample 2D images.
     let tile = unsafe {
         device.sparseTileSizeWithTextureType_pixelFormat_sampleCount(
-            spec.textureType(),
-            spec.pixelFormat(),
+            MTLTextureType::Type2D,
+            pixel_format(format),
             1,
         )
     };
@@ -28,13 +33,27 @@ pub(crate) fn sparse_atlas(
         width: tile.width.try_into().ok()?,
         height: tile.height.try_into().ok()?,
     };
-    let state = AtlasResidency::new(desc.size, tile, budget).ok()?;
+    if tile.width == 0 || tile.height == 0 {
+        return None;
+    }
     let pitch = (tile.width as usize)
         .checked_mul(4)?
         .checked_next_multiple_of(256)?;
     if pitch.checked_mul(tile.height as usize)? > clear_bytes {
         return None;
     }
+    Some(tile)
+}
+
+pub(crate) fn sparse_atlas(
+    device: &ProtocolObject<dyn MTLDevice>,
+    desc: &TextureDesc,
+    budget: usize,
+    clear_bytes: usize,
+) -> Option<(Obj<dyn MTLTexture>, SparseAtlas)> {
+    let tile = atlas_tile_size(device, desc.format, clear_bytes)?;
+    let spec = encode::describe(desc, 1)?;
+    let state = AtlasResidency::new(desc.size, tile, budget).ok()?;
     let count = u64::from(desc.size.width.div_ceil(tile.width))
         * u64::from(desc.size.height.div_ceil(tile.height));
     if count <= budget as u64 {
