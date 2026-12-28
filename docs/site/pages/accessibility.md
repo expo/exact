@@ -254,10 +254,11 @@ component App:
         h1 "Join the garden club"
         text "Email"
         input id="email" type="email" value=email input=typeEmail aria-label="Email" aria-invalid=(problem != "") testId="email"
-        text problem role="alert" aria-live="assertive" testId="problem"
+        text problem role="alert" aria-live="assertive" height=(problem == "" ? "0px" : "auto") testId="problem"
         button "Join" press=join testId="join"
 ```
 
+- **Give an empty region no height.** In a native app an empty `text` is still one line high. The `height` above takes that line away, and the region still speaks when its text changes. Padding, a background and the `gap` of the column around the region stay, so leave them out or make them depend on the text too.
 - **Keep the region on the page and change its text.** On Linux and macOS, a region that an `if` adds is silent until its text changes, except that macOS speaks a new alert at once. iOS is the opposite: it also speaks a region that already has text when the screen opens.
 - **Put `role="status"` on the `text` that changes.** On iOS an ordinary status reads only its own text. An alert or a [banner](interactions.md#popovers) can group several texts.
 - **End each message with a full stop,** or your language's own mark. iOS and Android hold back quick changes until a sentence ends or the text rests for about a third of a second.
