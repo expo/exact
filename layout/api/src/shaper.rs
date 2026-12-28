@@ -51,7 +51,8 @@ impl FontInstance {
 
     /// Sentinel face-index base for portable generic CSS font requests resolved
     /// lazily by `Shaper::fallback` (`family`: `0` = sans/system-ui, `1` = serif,
-    /// `2` = monospace, `3` = rounded; bit `0x08` = italic).
+    /// `2` = monospace, `3` = rounded, `4` = Exact's own for headings and buttons, which a
+    /// platform's shaper sets as `0`; bit `0x08` = italic).
     pub const GENERIC_BASE: u32 = 0xFFFF_FF00;
 
     /// Construct a portable generic CSS font request at the initial CSS size.

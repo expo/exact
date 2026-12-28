@@ -918,6 +918,15 @@ fn version(r: &Request) -> &str {
     r.string("version").unwrap_or(env!("CARGO_PKG_VERSION"))
 }
 
+pub(super) fn platform_refusal() -> Option<Diagnostic> {
+    platform().err().map(|why| build_refusal(&why))
+}
+
+pub(super) fn release_manifest(root: &Path) -> Option<Diagnostic> {
+    (!root.join("app.json").is_file())
+        .then(|| build_refusal("set a unique app id in app.json before making a Debian package"))
+}
+
 fn build_inner(r: &Request) -> Result<Outcome, String> {
     let release = r.flag("release");
     let version = version(r);
@@ -936,8 +945,10 @@ fn build_inner(r: &Request) -> Result<Outcome, String> {
     if build_number.is_some() && installed.and_then(|id| id.build_number()).is_none() {
         return Err(BUILD_NUMBER.into());
     }
-    if release && !r.cwd.join("app.json").is_file() {
-        return Err("set a unique app id in app.json before making a Debian package".into());
+    if release {
+        if let Some(error) = release_manifest(&r.cwd) {
+            return Ok(Outcome::refused(vec![error]));
+        }
     }
     let provider = app.provider(&plan);
     let camera = provider == api::Provider::Providers && providers::camera(&r.cwd, &plan, &app)?;

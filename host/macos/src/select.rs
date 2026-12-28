@@ -57,6 +57,7 @@ macro_rules! selection_flags {
             pub form_widths: Vec<(u32, f64)>,
             pub reader_loads: Vec<usize>,
             pub reader_navigations: Vec<usize>,
+            pub reader_losses: Vec<usize>,
             pub reader_messages: Vec<usize>,
             pub reader_closes: Vec<usize>,
             pub reader_scrolls: Vec<usize>,
@@ -125,6 +126,7 @@ macro_rules! selection_flags {
                     $($($flag: $predicate,)?)*
                     reader_loads: crate::reader::listeners($plan, Load),
                     reader_navigations: crate::reader::listeners($plan, Navigate),
+                    reader_losses: crate::reader::listeners($plan, Navigateerror),
                     reader_messages: crate::reader::listeners($plan, Message),
                     reader_closes: crate::reader::listeners($plan, Close),
                     reader_scrolls: crate::reader::listeners($plan, Scroll),
@@ -190,7 +192,7 @@ macro_rules! selection_flags {
                 add("route_dividers", !self.route_dividers.is_empty());
                 add("route_heights", !self.route_heights.is_empty() || !self.form_widths.is_empty());
                 add("reader", !self.reader_loads.is_empty() || !self.reader_navigations.is_empty()
-                    || !self.reader_messages.is_empty() || !self.reader_closes.is_empty()
+                    || !self.reader_losses.is_empty() || !self.reader_messages.is_empty() || !self.reader_closes.is_empty()
                     || !self.reader_scrolls.is_empty());
                 flags
             }
@@ -205,7 +207,7 @@ selection_flags! {
             || exact_core_plan::atom_faces(plan)),
         worlds: false,
         tier2: false derived(base.tier2),
-        canonical: false from config.canonical,
+        uniform: false from config.uniform,
         gestures: false,
         tier2_stress_lab: false,
         literal_colours: true from true,
@@ -213,6 +215,8 @@ selection_flags! {
         appkit_host: true from true,
         mac_reader: false,
         reader_links: false [shown] derived(!base.reader_navigations.is_empty()),
+        reader_edges: false from exact_core_link::reader::covered(plan),
+        reader_lost: false [shown] derived(!base.reader_losses.is_empty()),
         reader_place: false [shown] derived(!base.reader_scrolls.is_empty()
             || crate::reader::opens_at_a_place(plan)),
         mac_table: false,
@@ -266,6 +270,7 @@ selection_flags! {
         app_download: true,
         app_secrets: false,
         app_modules: false from app_modules,
+        lossless_changes: true from exact_core_plan::lossless_changes(plan),
         shared_streams: true from exact_core_plan::shares_streams(plan),
         app_module_views: false from local_views,
         account_windows: false,
@@ -284,6 +289,7 @@ selection_flags! {
         destructive_button: true from exact_core_link::plan_uses_destructive_button(plan),
         button_hints: true [hint] from selection::native_property(plan, &[PropId::AccessibilityHint, PropId::AccessibilityInputLabels, PropId::AccessibilityValue]),
         access_options: true from exact_core_plan::access_options(plan),
+        accessibility_actions: true from exact_core_plan::accessibility_actions(plan),
         invokers: true,
         layout_pan: true from presentation::conditional_pan(plan),
         interest: true [input] from selection::native_property(plan, &[PropId::Interestfor]),
@@ -510,6 +516,7 @@ selection_flags! {
             || base.archive_plan.mac_text_export || base.archive_plan.document_commands || base.video_seeks || base.video_picture || exact_core_link::plan_closes_window(plan) || exact_core_link::plan_uses_host_commands(plan)),
         share: true from exact_core_plan::any_command(plan, |name, _| name == "share"),
         open_url: true from exact_core_plan::open_url_required(plan),
+        indicator_flash: true from exact_core_plan::any_command(plan, |name, _| name == "flashScrollIndicators"),
         reveal: true from exact_core_link::plan_uses_element_scroll(plan)
             || exact_core_plan::lists::uses_selection(plan),
         window_commands: true from exact_core_link::plan_uses_window_commands(plan),
@@ -631,8 +638,8 @@ selection_flags! {
         document: false from config.document.is_some(),
         workspace_activation: false,
         styled_measure: true,
-        tier2: false from config.canonical || selection::needs_tier2_text(plan),
-        canonical: false => "macosIsCanonical" from config.canonical,
+        tier2: false from config.uniform || selection::needs_tier2_text(plan),
+        uniform: false => "macosIsUniform" from config.uniform,
     }
 }
 
@@ -938,11 +945,11 @@ pub(crate) fn select_with_modules(
         None if s.transport => "transport",
         None => "session",
     };
-    // The canonical renderer reads the rows of vectors and of native looks in every app.
+    // The uniform renderer reads the rows of vectors and of native looks in every app.
     let catalogue = scene_catalogue(
-        s.vectors || s.canonical,
+        s.vectors || s.uniform,
         s.scene_admission,
-        s.native_hints || s.canonical,
+        s.native_hints || s.uniform,
         s.typography,
         images,
     );

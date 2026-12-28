@@ -123,7 +123,7 @@ pub(super) fn entry_name(name: &str, arm32: bool) -> Result<Option<&str>> {
             [
                 HYBRID_LIB,
                 SURFACE_LIB,
-                canonical::LIB,
+                uniform::LIB,
                 delivery::LIB,
                 sounds::LIB,
                 widgets::LIB,

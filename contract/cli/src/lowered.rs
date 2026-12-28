@@ -489,20 +489,22 @@ fn compile_loaded_once(
             related: Box::new([]),
         }]);
     }
-    if let Err(error) = manifest.check_sockets(&file, host, sources.allow_web_options) {
+    // The whole program still has a stream target before platform branches are selected.
+    let stream_host = host.or(cx.page_target.as_deref());
+    if let Err(error) = manifest.check_sockets(&file, stream_host, sources.allow_web_options) {
         return Err(vec![sources.resolve(error.into())]);
     }
     let tests = host.is_none() && (cx.authored_test || capture == CaptureSites::Verification);
     let streams = manifest.json.get("event_streams").is_some();
     let native = matches!(
-        host,
+        stream_host,
         Some("ios" | "macos" | "android" | "linux" | "windows")
     );
-    if manifest.json["renderer"] == "canonical"
+    if manifest.json["renderer"] == "uniform"
         && !matches!(host, None | Some("android" | "ios" | "macos"))
     {
         return Err(invalid_manifest(
-            "Only the Mac, iOS and Android hosts draw with the canonical renderer yet. Remove `renderer` from app.json."
+            "Only the Mac, iOS and Android hosts draw with the uniform renderer yet. Remove `renderer` from app.json."
                 .into(),
             &app_root.join("app.json"),
         ));

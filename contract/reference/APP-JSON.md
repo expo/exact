@@ -88,7 +88,7 @@ Use the optional `host.web.head` array for extra tags. Omitting it has the same 
 | `theme_color` | color | The web manifest's theme color, which a browser uses for its toolbar and an installed app's title bar. |
 | `color_scheme_dark` | object | Replacements in a dark scheme: `background_color`, `theme_color` and `icons`. |
 | `userInterfaceStyle` | `automatic`, `light` or `dark` | The appearance from launch. `automatic` (default) follows the device; `light` or `dark` fixes it on iOS, tvOS, macOS and the web. Android, Linux and Windows follow the device. |
-| `renderer` | `platform` or `canonical` | Who draws the app. `platform` (default) is each platform's own drawing. `canonical` draws the app the same on every platform, and gives a button without a look of its own Exact's one look. The Mac and iOS hosts draw with it, iOS for an app without a canvas or a collection, and the others refuse an app that sets it. What it does not draw, such as text in italics or in an app's own font, is missing from the page, and the app's log names it. |
+| `renderer` | `platform` or `uniform` | Who draws the app. `platform` (default) is each platform's own drawing. `uniform` draws the app the same on every platform, gives a button without a look of its own Exact's one look, and sets text without a font of its own in [Exact's fonts](../../fonts/README.md): headings and the labels of buttons in Extra, code in Exchequer Mono, and the rest in Explain Sans. The Mac, iOS and Android hosts draw with it, iOS for an app without a canvas or a collection, and the others refuse an app that sets it. What it does not draw, such as a tinted picture, is missing from the page, and the app's log names it. |
 | `categories` | list of categories, such as `productivity` or `puzzle-games` | What the app is, for a store or catalog. The first one Apple has sets the Apple bundle's category, and a game category turns Game Mode on. |
 | `privacy_policy` | https URL | The URL of the privacy policy for the app's store listings. |
 
@@ -533,6 +533,12 @@ An iOS background handler can await an `async` operation from a `local/*` packag
 In `app.json`, set `"watch": {"source": "watch.contract", "component": "Workout"}`. Put
 `watch.contract` beside `app.contract` and declare `Workout` first. The watch app runs this
 Contract even with the iPhone out of reach. `app.ts` and network requests stay on the phone.
+
+By default, users can install the watch app on its own. If it needs the iPhone app to work,
+add `"independent": false` inside `watch`. This sets
+[`WKRunsIndependentlyOfCompanionApp`](https://developer.apple.com/documentation/bundleresources/information-property-list/wkrunsindependentlyofcompanionapp)
+to false. Your watch app still needs to handle the phone going out of reach.
+
 For an app with a live Rust data source declared in `rust.module.package`, use the same
 `resource` calls on the watch. The first such call in the plan selects the data crate for
 the watch build. The watch opens its own instance, so use `watch.sync` for shared state.
@@ -540,7 +546,8 @@ A watch that uses only built-in sources such as `exactTime()` links no app crate
 
 To answer a call on the watch, put the Swift implementation of `local/pulse` in
 `modules/pulse/watchos/`. The phone uses `modules/pulse/ios/`. Both implementations
-share all operations, streams and grants in `module.contract`. Put native views
+share all operations, streams and grants in `module.contract`. A module that only the watch
+calls needs no implementation for any other platform. Put native views
 and phone-only grants in a separate module. In shared components, test
 `page.platform == "watchos"` on a resource from `exactPage()`.
 
@@ -759,6 +766,8 @@ The table lists declared capabilities, including ones a host refuses.
 | `webview.partition.admin` | `@exact/webview` | `listPartitions` and `deletePartition` (also requires `webview.partition.attach`) |
 | `webview.partition.attach` | `@exact/webview` | A `WebView` in a storage partition, `listPartitions` and `deletePartition` |
 
+For a [Mac process recording](../../modules/AUTHORING.md), grant `device.system-audio-recording` to `local/system-audio` and explain the capture in `apple.permissions.NSAudioCaptureUsageDescription`. The provider needs no microphone grant.
+
 For an [app-owned iOS call transport](../../modules/AUTHORING.md#bring-a-call-transport-to-ios), require `media.microphone` and `device.calls` in the same provider. List both bare names in `grants` and explain microphone use in `apple.permissions.NSMicrophoneUsageDescription`. Rebuild to add `audio` and `voip` for calls while the app is running.
 
 For an [iOS or web provider that reads recordings](../../modules/PACKAGES.md#exactmedia), declare `requires fs.read` in the local module and list `"fs.read app:/tmp"` in `app.json` grants. To delete a clip, declare `requires fs.write` and grant `"fs.write app:/tmp"`.
@@ -867,6 +876,7 @@ export const grants = 'device.geolocation-approximate locationPurpose';
 - `device.bluetooth <key>`: iOS `NSBluetoothAlwaysUsageDescription`; Android `BLUETOOTH_CONNECT`, `BLUETOOTH_SCAN`.
 - `device.bluetooth-background`: needs `device.bluetooth`.
 - `device.microphone <key>`: iOS `NSMicrophoneUsageDescription`; Android `RECORD_AUDIO`.
+- `device.system-audio-recording <key>`: no iOS key or Android permission.
 - `device.microphone-background <key>`: Android `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MICROPHONE`; needs `device.microphone`.
 - `device.calls <key>`: Android `MANAGE_OWN_CALLS`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_PHONE_CALL`, `FOREGROUND_SERVICE_MICROPHONE`, `USE_FULL_SCREEN_INTENT`; needs `device.microphone`.
 - `device.camera <key>`: iOS `NSCameraUsageDescription`.
@@ -896,6 +906,7 @@ export const grants = 'device.geolocation-approximate locationPurpose';
 - `device.attestation`: no iOS key or Android permission.
 - `device.age-range`: no iOS key or Android permission.
 - `device.shareplay`: no iOS key or Android permission.
+- `device.private-cloud-compute`: no iOS key or Android permission.
 - `device.cloudkit`: no iOS key or Android permission.
 - `device.icloud-documents`: no iOS key or Android permission.
 - `device.live-activities`: iOS `NSSupportsLiveActivities`.

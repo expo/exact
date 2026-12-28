@@ -35,6 +35,7 @@ MEMORY = {
                              "Increased Memory Limit"),
 }
 MAIL_CLIENT = "com.apple.developer.mail-client"
+PRIVATE_CLOUD = "com.apple.developer.private-cloud-compute"
 HEALTH = "com.apple.developer.healthkit"
 HEALTH_BACKGROUND = HEALTH + ".background-delivery"
 ICLOUD_CONTAINERS = "com.apple.developer.icloud-container-identifiers"
@@ -710,7 +711,8 @@ def profile_grants(profile, meta):
               "Enable Sign in with Apple for the App ID. Regenerate the distribution "
               f'provisioning profile with {APPLE_SIGN_IN} = ["Default"] and build again.')
         grants[APPLE_SIGN_IN] = ["Default"]
-    for field, key, name in (("healthkit", HEALTH, "HealthKit"),
+    for field, key, name in (("private_cloud_compute", PRIVATE_CLOUD, "Private Cloud Compute"),
+                             ("healthkit", HEALTH, "HealthKit"),
                              ("healthkit_background", HEALTH_BACKGROUND, "HealthKit Background Delivery")):
         if meta.get(field):
             check(permissions.get(key) is True,
@@ -819,7 +821,8 @@ def distribution(app, meta):
         check(ent.get(KEYCHAIN, []) == signed_groups(meta, team),
               f"Rebuild with the approved {KEYCHAIN} entitlement.")
     if allowed is not None:
-        check(ent.get(HEALTH) is allowed.get(HEALTH), f"Rebuild with the approved {HEALTH} entitlement.")
+        for key in (HEALTH, HEALTH_BACKGROUND, PRIVATE_CLOUD):
+            check(ent.get(key) is allowed.get(key), f"Rebuild with the approved {key} entitlement.")
         for key in ("aps-environment", APPLE_SIGN_IN, *ICLOUD):
             check(ent.get(key) == allowed.get(key), f"Rebuild with the approved {key} entitlement.")
         check(all(k in allowed and value == allowed[k] for k, value in ent.items()),
@@ -1131,7 +1134,9 @@ def approve(app, root, approval, platform, version, build):
             grants = config.get("grants", [])
             if "notifications.push" in grants:
                 meta["push"] = True
-            for name, flag in (("signin.apple", "apple_sign_in"), ("device.health-read", "healthkit"),
+            for name, flag in (("signin.apple", "apple_sign_in"),
+                               ("device.private-cloud-compute", "private_cloud_compute"),
+                               ("device.health-read", "healthkit"),
                                ("device.health-write", "healthkit"),
                                ("device.health-background", "healthkit_background")):
                 if name in selected:

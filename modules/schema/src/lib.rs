@@ -520,6 +520,8 @@ pub enum BundleContribution {
     },
     /// Qualifies an approved scan permission without granting it.
     AndroidBluetoothScanNeverForLocation,
+    /// Limits an approved legacy storage read to API 32.
+    AndroidReadExternalStorageThrough32,
     AndroidFeature {
         name: String,
         required: bool,

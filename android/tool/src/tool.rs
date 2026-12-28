@@ -42,6 +42,8 @@ mod verify;
 mod widgets;
 pub use widgets::{leaves_out_widgets, stage_widgets, Staged};
 mod world_table;
+pub use exact_shader_build::FIX as SHADER_FIX;
+pub use world_table::surfaces::shader_refusals;
 
 use exact_toolchain_api::android_sdk::TARGET_SDK;
 const PAGE: u64 = 16384;
@@ -142,7 +144,7 @@ pub use game::{
 };
 pub use hybrid_verify::{
     android_abis, assets::check_videos, check_hybrid_entries, check_play_input, check_secret_owner,
-    draws_canonically, hybrid_settings, minimum_sdk, parse_verify_hybrid_args, record_icons,
+    draws_uniformly, hybrid_settings, minimum_sdk, parse_verify_hybrid_args, record_icons,
     stage_icon, validate_abis, verify_hybrid_apk, HybridSizes, HybridVerifyOptions, SECRET_OWNER,
 };
 #[cfg(windows)]

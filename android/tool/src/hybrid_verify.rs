@@ -11,7 +11,6 @@
 //! `apksigner verify`, and `ExactWorldSurface` DEX P9 zero-world isolation.
 
 pub(crate) mod assets;
-pub(crate) mod canonical;
 mod collection;
 pub(crate) mod delivery;
 mod identity;
@@ -20,6 +19,7 @@ mod manifest;
 pub(crate) mod native;
 pub(crate) mod sounds;
 mod symbols;
+pub(crate) mod uniform;
 mod version;
 pub(crate) mod widgets;
 pub use identity::{check_secret_owner, SECRET_OWNER};
@@ -38,7 +38,7 @@ use exact_module_schema::{local, GrantSpec, Target};
 use exact_toolchain_api::android_sdk;
 use manifest::playback_tree;
 pub(crate) use manifest::{
-    check_cleartext, component_tree, rtl_locale, rtl_tree, television_tree, xml_file,
+    check_cleartext, check_vulkan, component_tree, rtl_locale, rtl_tree, television_tree, xml_file,
     PLAYBACK_PERMISSIONS, TV_BANNER, WINDOW_EXTENSIONS,
 };
 use sha2::{Digest, Sha256};
@@ -49,7 +49,7 @@ use std::path::{Path, PathBuf};
 use symbols::{check_dynamic_colour_symbols, exports, parse_nm_symbol_line};
 pub(crate) use symbols::{no_naga_symbols, no_wgsl_payload};
 pub(crate) use version::adaptive_icon;
-pub use version::{draws_canonically, hybrid_settings, record_icons, stage_icon};
+pub use version::{draws_uniformly, hybrid_settings, record_icons, stage_icon};
 
 pub(crate) const HYBRID_LIB: &str = "lib/arm64-v8a/libexact_android.so";
 const SURFACE_LIB: &str = "lib/arm64-v8a/libexact_surface.so";
@@ -701,6 +701,16 @@ pub use abis::{android_abis, validate_abis};
 const DESCRIPTOR: &str =
     "hybrid APK ZIP data descriptors are unsupported; rebuild with the SDK pipeline";
 
+/// The first shader canvas of the packed plan. The checks of the package refuse a damaged plan.
+fn first_shader(apk: &[u8]) -> Option<String> {
+    let plan = verify::zip_directory(Cursor::new(apk)).and_then(|dir| {
+        let mut entries = dir.entries(apk, None, INVALID_ZIP).flatten();
+        let plan = entries.find(|item| item.name == HYBRID_PLAN && item.method == 0)?;
+        exact_plan::Plan::decode(plan.data).ok()
+    })?;
+    surfaces::first_shader(&plan).map(Into::into)
+}
+
 fn verify_folder(
     bytes: &[u8],
     options: &HybridVerifyOptions,
@@ -717,7 +727,12 @@ fn verify_folder(
         check_dynamic_colour_symbols(options.expect_dynamic_colours, &symbols)?;
         unstripped_has_views = Some(symbols.contains("exact_android::native_views::"));
     }
-    let draws = expected.world.is_some() || expected.surfaces;
+    let shader = first_shader(bytes);
+    if let (Some(_), Some(name)) = (&expected.world, &shader) {
+        return Err(surfaces::world_and_shader(name));
+    }
+    let surfaces = expected.surfaces || shader.is_some();
+    let draws = expected.world.is_some() || surfaces;
     if draws {
         if let Some(unstripped_surface) = &options.unstripped_surface {
             let symbols = tools.unstripped_symbols(SURFACE_LIB, unstripped_surface)?;
@@ -892,7 +907,7 @@ fn verify_folder(
                 sizes.plan += len;
                 continue;
             }
-            name if [canonical::LIB, delivery::LIB, sounds::LIB, widgets::LIB].contains(&name)
+            name if [uniform::LIB, delivery::LIB, sounds::LIB, widgets::LIB].contains(&name)
                 || library::is_library(name) =>
             {
                 item.require_stored("zip -0")?;
@@ -1318,12 +1333,7 @@ fn verify_folder(
         reject_if!(!dex_classes.contains(WORLD_SURFACE_CLASS) =>
             "{}: DEX is missing {WORLD_SURFACE_CLASS}", expected.package);
     }
-    jni::surfaces(
-        expected.surfaces,
-        &decoded_plan,
-        &dex_classes,
-        &android_dynsym,
-    )?;
+    jni::surfaces(surfaces, &decoded_plan, &dex_classes, &android_dynsym)?;
     if let Some(source) = &expected.world {
         let world = &source.spec.stem;
         let package = &source.spec.package;
@@ -1347,7 +1357,7 @@ fn verify_folder(
             .map_err(|e| format!("{package}: {e}"))?;
     } else if let Some(leaked) = [WORLD_SURFACE_CLASS, WORLD_GLYPHS_CLASS]
         .into_iter()
-        .find(|class| !expected.surfaces && defined(class))
+        .find(|class| !surfaces && defined(class))
     {
         bail!("non-world APK DEX leaked {leaked} (violates P9 zero-world isolation)");
     }
@@ -1373,6 +1383,10 @@ fn verify_folder(
     }
     native_extraction(&tree)?;
     check_cleartext(&tree, expected.allow_cleartext)?;
+    if draws {
+        // An app whose library draws only shaders runs without Vulkan too.
+        check_vulkan(&tree, expected.world.is_some() || expected.surfaces)?;
+    }
     manifest::check_languages(
         &decoded_plan,
         &tree,
@@ -1409,7 +1423,7 @@ fn verify_folder(
         tree: &tree,
     };
     delivery::check(&apk, tools)?;
-    canonical::check(expected.manifest.as_ref(), &entries, tools)?;
+    uniform::check(expected.manifest.as_ref(), &entries, tools)?;
     if !options.all_features || exact_core_plan::sounds_required(&decoded_plan) {
         sounds::check(&decoded_plan, &entries, tools)?;
     }

@@ -85,7 +85,7 @@ than the beta still needs that reason answered.
   `layout/`, `ibex3` + `TypedSlab`, Exact's store, and `game/` + `gpu/`). Last commit holding the
   retired copied `data/` (`exact-data`) composer crate and unused `secrets/broker` feature:
   `72d12feec` (live `data/crypto/`, `data/actor-api/`, `data/seam/`, and `data/storage.d.ts` remain).
-  The owner's standing waiver of 2026-12-23 for requested features admits `canonical/`, a renderer
+  The owner's standing waiver of 2026-12-23 for requested features admits `uniform/`, a renderer
   that an app may choose for the same picture on every platform (LLP 1172.023.007). No app links it
   until step 3 of that document, where `apps/shop` does. The platform's drawing stays the default.
 - **SQLite in an app.** `store/sqlite` is the yardstick Exact's store is measured against and an arm
@@ -158,7 +158,9 @@ than the beta still needs that reason answered.
 
 - **`@exact/barcode-scanner`** (LLP 1172.008.000 §3.5, owner waiver of 2026-12-23 for requested improvements). An app can show the back or the front camera in its page, receive the codes in the picture and list the formats that the device reads on iOS, Android and the web, with macOS to follow. Decoding a still image, and the text and face detectors of `@exact/vision`, stay out.
 
-- **`@exact/shader`** (LLP 1181, owner waiver of 2026-12-23 for requested improvements). An app can draw one WGSL fragment shader in a canvas on the web, with iOS, macOS, Android and the desktops to follow. Textures as inputs, several passes and compute stay out.
+- **`@exact/shader`** (LLP 1181, owner waiver of 2026-12-23 for requested improvements). An app can draw one WGSL fragment shader in a canvas on the web and Android, with iOS, macOS and the desktops to follow. Textures as inputs, several passes and compute stay out.
+
+- **`@exact/language-model`** (LLP 1133.016). The owner waiver of 2026-12-23 releases on-device availability and one cancellable foreground prompt on iOS, macOS and Android.
 
 - **`@exact/translation`** (LLP 1172.008.000 §3.7, owner waiver 2026-12-23). Sentence cards can read language availability, request a download on a press and translate with installed languages on iOS and macOS 26 or later.
 
@@ -361,6 +363,10 @@ than the beta still needs that reason answered.
   movement and the lock keys of a `PointerEvent`. The other hosts refuse a
   read at check. The same waiver covers `PointerEvent.samples` on iOS
   and the web, and the movement and the lock keys on Linux.
+
+- **Recording one process on macOS** (LLP 1172.008.003). The owner waiver
+  of 2026-12-23 releases a private process tap and aggregate device for the
+  installed `system-audio` provider. Its recording is independent of the microphone.
 
 - **Beta Notes voice notes on iOS and the web** (LLP 1209.003 D1, LLP 1172.008.000 §3.5).
   Granted on 2026-12-18 under the owner's delegation for the backlog run,

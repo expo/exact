@@ -189,6 +189,9 @@ pub fn driver_all_with_inline(shaper: Rc<RefCell<dyn Shaper>>) -> Box<dyn Layout
 /// custom plan font stacks (`family >= 8`) map onto `FontId::custom_stack(...)`.
 fn face_font_id(face: exact_core::style_ir::TextFace, size: f32) -> FontId {
     let italic = face.slant != 0;
+    if face.family == exact_core::style_ir::TITLE_FAMILY {
+        return FontId::generic(4, italic).at_size(size);
+    }
     if face.family >= 8 {
         return FontId::custom_stack(face.family, italic).at_size(size);
     }

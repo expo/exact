@@ -6,6 +6,8 @@ use std::rc::Rc;
 
 #[path = "edited_and_fresh/after_resizes.rs"]
 mod after_resizes;
+#[path = "edited_and_fresh/another_display.rs"]
+mod another_display;
 #[path = "edited_and_fresh/asked_widths.rs"]
 mod asked_widths;
 #[path = "edited_and_fresh/baseline_rows.rs"]
@@ -24,6 +26,8 @@ mod empty_containers;
 mod fitted_boxes;
 #[path = "edited_and_fresh/grid_tracks.rs"]
 mod grid_tracks;
+#[path = "edited_and_fresh/grids_in_rows.rs"]
+mod grids_in_rows;
 #[path = "edited_and_fresh/growing_columns.rs"]
 mod growing_columns;
 #[path = "edited_and_fresh/heights_in_rows.rs"]

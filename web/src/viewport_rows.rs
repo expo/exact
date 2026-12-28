@@ -295,6 +295,21 @@ fn gate(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<String> {
 // A document has no native view hierarchy. Preserve absent readings and
 // the declared field order without issuing requests or measuring the DOM.
 fn geometry_platform(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<String> {
+    if plan.str(row.source) == "exactGeometry"
+        && plan.type_(row.ty).fields.iter().any(|id| {
+            let field = plan.field(id);
+            plan.str(field.name) == "scroll"
+                && plan
+                    .type_(field.ty)
+                    .elem
+                    .is_some_and(|ty| plan.field_index(ty, "phase").is_some())
+        })
+    {
+        return Err(
+            "Only iOS reports `scroll.phase`. Remove `phase` from this geometry shape on the web."
+                .into(),
+        );
+    }
     if exact_core_plan::geometry_size_classes(plan, row) {
         return Err("Only iOS reports horizontalSizeClass and verticalSizeClass. Omit these fields on the web or use a CSS container query for a size breakpoint.".into());
     }
