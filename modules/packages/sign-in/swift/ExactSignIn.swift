@@ -7,6 +7,7 @@
 import CryptoKit
 import ExactModules
 import Foundation
+import Security
 import os
 
 #if canImport(AuthenticationServices)
@@ -107,6 +108,38 @@ public final class ExactSignInSession: ExactSignInAppleSlice, Sendable {
     return diff == 0
   }
 
+  static func credential(user: String, token: Data?, code: Data?) throws -> SignInCredential {
+    guard !user.isEmpty, let token, let identity = String(data: token, encoding: .utf8),
+      !identity.isEmpty, let code, let authorization = String(data: code, encoding: .utf8),
+      !authorization.isEmpty
+    else {
+      throw ModuleCallError.custom(
+        code: "InvalidCredential", message: "Apple returned an incomplete credential.")
+    }
+    return SignInCredential(
+      provider: .apple, identityToken: identity, userId: user, authorizationCode: authorization)
+  }
+
+  #if canImport(AuthenticationServices)
+    static func failure(_ error: Error, _ requestId: UInt64) -> ModuleCallError {
+      let reason = error as NSError
+      if reason.domain == NSOSStatusErrorDomain && reason.code == Int(errSecMissingEntitlement) {
+        return .custom(
+          code: "MissingEntitlement", message: "Sign the app with Sign in with Apple enabled.")
+      }
+      if let error = error as? ASAuthorizationError {
+        switch error.code {
+        case .canceled: return .cancelled(requestId: requestId)
+        case .notHandled:
+          return .custom(
+            code: "AccountUnavailable", message: "Check the Apple Account on this device.")
+        default: break
+        }
+      }
+      return .custom(code: "SignInFailed", message: "Apple could not complete sign-in.")
+    }
+  #endif
+
   @MainActor
   public func signInWithApple(
     context: CallContext,
@@ -178,7 +211,8 @@ public final class ExactSignInSession: ExactSignInAppleSlice, Sendable {
             initialState: continuation
           )
           let resumeOnce: @Sendable (Result<SignInCredential, Error>) -> Void = { result in
-            let pending = gate.withLock { current -> CheckedContinuation<SignInCredential, Error>? in
+            let pending = gate.withLock {
+              current -> CheckedContinuation<SignInCredential, Error>? in
               let taken = current
               current = nil
               return taken
@@ -197,7 +231,9 @@ public final class ExactSignInSession: ExactSignInAppleSlice, Sendable {
             resumeOnce: resumeOnce,
             onComplete: { [weak self] in
               self?.lock.withLock { st in
-                st.activeCoordinator = nil
+                if st.activeCoordinator?.coordinator.requestId == requestId {
+                  st.activeCoordinator = nil
+                }
               }
             }
           )
@@ -227,6 +263,7 @@ public final class ExactSignInSession: ExactSignInAppleSlice, Sendable {
               )
             },
             cancelForTask: {
+              Task { @MainActor in coordinator.cancel() }
               resumeOnce(.failure(ModuleCallError.cancelled(requestId: requestId)))
             }
           )
@@ -369,6 +406,12 @@ public final class ExactSignInSession: ExactSignInAppleSlice, Sendable {
       self.retainedController = controller
     }
 
+    func cancel() {
+      if #available(iOS 16, macOS 13, tvOS 18, *) {
+        retainedController?.cancel()
+      }
+    }
+
     func releaseController() {
       self.retainedController = nil
     }
@@ -381,29 +424,13 @@ public final class ExactSignInSession: ExactSignInAppleSlice, Sendable {
         retainedController = nil
         onComplete()
       }
-      guard let cred = authorization.credential as? ASAuthorizationAppleIDCredential,
-        let tokenData = cred.identityToken,
-        let token = String(data: tokenData, encoding: .utf8)
-      else {
-        resumeOnce(
-          .failure(
-            ModuleCallError.custom(
-              code: "InvalidCredential",
-              message: "missing Apple identity token"
-            )
-          )
-        )
-        return
-      }
+      let credential = authorization.credential as? ASAuthorizationAppleIDCredential
       resumeOnce(
-        .success(
-          SignInCredential(
-            provider: .apple,
-            identityToken: token,
-            userId: cred.user
-          )
-        )
-      )
+        Result {
+          try ExactSignInSession.credential(
+            user: credential?.user ?? "", token: credential?.identityToken,
+            code: credential?.authorizationCode)
+        })
     }
 
     func authorizationController(
@@ -414,21 +441,7 @@ public final class ExactSignInSession: ExactSignInAppleSlice, Sendable {
         retainedController = nil
         onComplete()
       }
-      let nsErr = error as NSError
-      if nsErr.domain == ASAuthorizationError.errorDomain,
-        nsErr.code == ASAuthorizationError.canceled.rawValue
-      {
-        resumeOnce(.failure(ModuleCallError.cancelled(requestId: requestId)))
-      } else {
-        resumeOnce(
-          .failure(
-            ModuleCallError.custom(
-              code: "SignInFailed",
-              message: error.localizedDescription
-            )
-          )
-        )
-      }
+      resumeOnce(.failure(ExactSignInSession.failure(error, requestId)))
     }
   }
 

@@ -398,6 +398,12 @@ pub(crate) fn classify_and_compile(
             }
         }
     }
+    if local::standalone_apple_calls(&plan)
+        .any(|(_, id)| local::provider_interface(id) == local::SIGN_IN)
+        && local::approves(&manifest.json, APPLE_SIGN_IN)
+    {
+        entitlements.enable_apple_sign_in();
+    }
     if packages
         .values()
         .any(|id| local::provider_interface(id) == local::passkeys::PACKAGE_ID)

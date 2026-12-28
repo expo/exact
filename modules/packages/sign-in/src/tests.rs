@@ -263,6 +263,8 @@ fn native_sign_in_host_matches_l1_parity_fences_revocation_and_isolates_sessions
         .run_canonical_scenario(&mut door_r, &mut coords_r)
         .unwrap();
     assert_eq!(apple["provider"], "apple");
+    assert_eq!(apple["authorizationCode"], "test-apple-code");
+    assert!(google.get("authorizationCode").is_none());
     assert_eq!(state, "authorized");
     assert_eq!(google["provider"], "google");
     assert!(native.is_destroyed());
@@ -443,8 +445,8 @@ fn google_ios_client_id_is_optional_beside_required_server_client_id() {
 #[cfg(target_os = "macos")]
 #[test]
 #[ignore = "hourly: compiles ExactSignIn.swift with swiftc"]
-fn swift_google_bridge_uses_ios_client_and_retains_presentation_context() {
-    use exact_module_schema::codegen::generate_swift6;
+fn swift_sign_in_checks_apple_credentials_and_google_presentation() {
+    use exact_module_schema::codegen::generate_swift6_package;
     use std::path::Path;
     use std::process::Command;
 
@@ -490,6 +492,37 @@ struct GoogleBridgeDriver {
   @MainActor
   static func main() async {
     var failures: [String] = []
+    do {
+      let nonce = try ExactSignInSession.hashNonceSha256Hex("0123456789abcdef")
+      let payload = Data("{\"nonce\":\"\(nonce)\"}".utf8).base64EncodedString()
+      let jwt = "a.\(payload).b"
+      let credential = try ExactSignInSession.credential(
+        user: "user", token: Data(jwt.utf8), code: Data("code".utf8))
+      try ExactSignInSession.verifyJwtNonce(identityToken: credential.identityToken, expectedHashedNonce: nonce)
+      if credential.authorizationCode != "code" || credential.userId != "user" ||
+        credential.identityToken != jwt || credential.provider != .apple {
+        failures.append("Apple credential changed")
+      }
+      if (try? ExactSignInSession.credential(user: "user", token: Data(jwt.utf8), code: nil)) != nil {
+        failures.append("missing Apple authorization code")
+      }
+      if (try? ExactSignInSession.verifyJwtNonce(identityToken: jwt, expectedHashedNonce: "wrong")) != nil {
+        failures.append("wrong Apple nonce")
+      }
+      let failure = ExactSignInSession.failure
+      if failure(ASAuthorizationError(.canceled), 7) != .cancelled(requestId: 7) {
+        failures.append("cancellation lost its request")
+      }
+      for (error, expected) in [
+        (ASAuthorizationError(.notHandled) as Error, "AccountUnavailable"),
+        (NSError(domain: NSOSStatusErrorDomain, code: Int(errSecMissingEntitlement)), "MissingEntitlement")
+      ] {
+        guard case .custom(let code, _) = failure(error, 7), code == expected else {
+          failures.append("expected \(expected)")
+          continue
+        }
+      }
+    } catch { failures.append("Apple credential: \(error)") }
     let window = NSWindow(
       contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: true)
     do {
@@ -576,8 +609,12 @@ struct GoogleBridgeDriver {
         std::env::temp_dir().join(format!("exact-sign-in-google-swift-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).unwrap();
-    let generated = generate_swift6(&schema(), "google", "ExactModules").unwrap();
-    std::fs::write(tmp.join("Generated.swift"), &generated.content).unwrap();
+    let generated = generate_swift6_package(&schema(), &["apple", "google"], "ExactModules")
+        .unwrap()
+        .into_iter()
+        .map(|file| file.content)
+        .collect::<String>();
+    std::fs::write(tmp.join("Generated.swift"), &generated).unwrap();
     std::fs::write(tmp.join("Driver.swift"), DRIVER).unwrap();
 
     let run = |args: &[&std::ffi::OsStr]| {
@@ -620,13 +657,14 @@ struct GoogleBridgeDriver {
         "driver".as_ref(),
         "Generated.swift".as_ref(),
         adapter.as_os_str(),
+        crate_dir.join("swift/ExactSignIn.swift").as_os_str(),
         "Driver.swift".as_ref(),
     ]);
     let out = Command::new(tmp.join("driver")).output().unwrap();
     let _ = std::fs::remove_dir_all(&tmp);
     assert!(
         out.status.success(),
-        "Swift Google bridge checks failed:\n{}{}",
+        "Swift sign-in checks failed:\n{}{}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );

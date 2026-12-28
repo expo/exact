@@ -837,6 +837,7 @@ pub fn subscribes_to_push(plan: &exact_plan::Plan) -> bool {
     })
 }
 
+pub const SIGN_IN: &str = "@exact/sign-in";
 pub const SCHEDULE: &str = "scheduleLocal";
 pub const CANCEL: &str = "cancelLocal";
 pub const SUBSCRIBE: &str = "subscribePush";
@@ -863,6 +864,7 @@ pub fn provider_interface(id: &str) -> &str {
             | local_network::PACKAGE_ID
             | location::PACKAGE_ID
             | dictionary::PACKAGE_ID
+            | SIGN_IN
             | passkeys::PACKAGE_ID
             | pencil::PACKAGE_ID
             | photos::PACKAGE_ID
@@ -895,6 +897,7 @@ pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (
             | passkeys::PACKAGE_ID
             | scanner::PACKAGE_ID
             | translation::PACKAGE_ID => Some((name, id)),
+            SIGN_IN if request_slice(plan.str(m.request)) == Some("apple") => Some((name, id)),
             photos::PACKAGE_ID if name == photos::PICK_MEDIA => Some((name, id)),
             media::PACKAGE_ID
                 if media::VIDEO_CALLS.contains(&name)
@@ -967,6 +970,9 @@ pub fn reads_level(package: &str, declared: &str) -> bool {
 /// Whether the target's host links a provider for this call of a standard package.
 pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> bool {
     match (package, slice, declared) {
+        (SIGN_IN, "apple", "signInWithApple" | "getAppleCredentialState") => {
+            matches!(target, "ios" | "macos")
+        }
         (background::PACKAGE_ID, background::SYNC, _) => target == "ios",
         (media::PACKAGE_ID, media::VIDEO, media::MUTE_VIDEO) => target == "ios",
         (media::PACKAGE_ID, media::CAMERA, media::PHOTO)
