@@ -35,7 +35,8 @@ pub(crate) struct Styled<'a> {
     drawn: BTreeMap<&'a str, Rows>,
 }
 
-fn free_names(value: &Expr) -> BTreeSet<String> {
+/// The names that `value` reads from outside it.
+pub(crate) fn free_names(value: &Expr) -> BTreeSet<String> {
     let mut names = BTreeSet::new();
     contract_syntax::inline::routes::collect_expr_idents(value, &mut BTreeSet::new(), &mut names);
     names

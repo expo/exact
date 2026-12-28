@@ -212,6 +212,18 @@ fn pre_push_bar_items_back_guard_and_fixed_cover_insets_refuse_seeds() -> Result
 
     let seeds = [
         (
+            "no-first-bar",
+            "if starts { prepareFirstBar(self) }",
+            "",
+            "the first placement asked for no bar",
+        ),
+        (
+            "every-first-bar",
+            "let starts = navigation.isEmpty",
+            "let starts = true",
+            "a later placement asked for the first bar again",
+        ),
+        (
             "late-pushed-title",
             "if row?.title_mode == 1, !bar.prefersLargeTitles { bar.prefersLargeTitles = true }",
             "",

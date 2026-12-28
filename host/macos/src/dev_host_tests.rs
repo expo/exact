@@ -102,8 +102,14 @@ fn the_first_compile_of_a_dedicated_host_names_what_the_shared_host_lacks() {
     let report = serde_json::json!({"missing": ["core.tier2", "launch", "tier2"]});
     let why = super::compatibility::first_compile(&report, core.path()).unwrap();
     assert!(why.ends_with(": launch, tier2"), "{why}");
+    // A new shared slot holds these before its first compile, which must wait for the modules.
+    for name in [".used", "imports"] {
+        std::fs::create_dir(core.path().join(name)).unwrap();
+    }
+    assert!(!super::compatibility::compiled(core.path()));
     std::fs::create_dir(core.path().join("rust-core-dynamic")).unwrap();
     assert!(super::compatibility::first_compile(&report, core.path()).is_none());
+    assert!(super::compatibility::compiled(core.path()));
 }
 
 /// What an author is likely to add in an afternoon (LLP 1172.008.002 D1).

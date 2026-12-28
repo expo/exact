@@ -1,4 +1,5 @@
 //! App-owned packages (LLP 1172.008.003 D2–D5).
+use super::calls::{at_class, swift_errors};
 use super::library::Library;
 use super::sdk::captures_source_location;
 use crate::build::swift_link::{self, SimulatorJobs};
@@ -57,7 +58,7 @@ pub struct Packages {
     pub calls: bool,
     pub background_calls: bool,
     /// A notification tap can open a page.
-    pub(in crate::build) reminder_paths: bool,
+    pub reminder_paths: bool,
     /// Swift that runs the providers granted `app.launch`.
     launch: String,
     /// Swift that makes the providers that work from the start of a window.
@@ -66,12 +67,12 @@ pub struct Packages {
 }
 
 #[derive(Debug)]
-struct Provider {
+pub(super) struct Provider {
     package: String,
-    bindings: String,
-    module: String,
+    pub(super) bindings: String,
+    pub(super) module: String,
     directory: PathBuf,
-    sources: Vec<PathBuf>,
+    pub(super) sources: Vec<PathBuf>,
     /// A provider written in Rust has this and no Swift sources.
     library: Option<Library>,
 }
@@ -601,34 +602,6 @@ fn development_flags(sdk: &str, cache: &Path, help: &str) -> Vec<String> {
     flags
 }
 
-/// The compiler's errors with their notes, by path in the app. `text` itself when it has none.
-fn swift_errors(text: String, lock: &Path) -> String {
-    let app = lock.ancestors().nth(2).unwrap_or(lock);
-    // The compiler drops the current directory from a path, and SwiftPM resolves links.
-    let cwd = std::env::current_dir().unwrap_or_default();
-    let real = app.canonicalize().unwrap_or(app.into());
-    let roots = [app, app.strip_prefix(cwd).unwrap_or(app), &real];
-    let mut errors = Vec::new();
-    for line in text.lines() {
-        // An indented or numbered line belongs to the excerpt below an error.
-        let excerpt = line.starts_with(|c: char| c.is_whitespace() || c.is_ascii_digit());
-        // Swift Build writes `error: path:1:8 message`.
-        let bare = line.strip_prefix("error: ").unwrap_or(line);
-        let place = roots
-            .iter()
-            .find_map(|root| bare.strip_prefix(&format!("{}/", root.display())));
-        let found = line.contains(": error: ") || line.contains(": note: ");
-        let shown = place.unwrap_or(line);
-        if (found || (place.is_some() && bare != line)) && !excerpt && !errors.contains(&shown) {
-            errors.push(shown);
-        }
-    }
-    if errors.is_empty() {
-        return text;
-    }
-    errors.join("\n")
-}
-
 fn swift_archive(out: &Path, name: &str) -> PathBuf {
     out.join(format!("lib{name}.a"))
 }
@@ -827,7 +800,8 @@ impl Packages {
             return Ok(Err("the app has no Swift module".into()));
         }
         if !self.can_register() {
-            let uses = "app.launch, background tasks, temporary files or the playback level";
+            let uses =
+                "app.launch, notifications that open a page, background tasks, temporary files or the playback level";
             return Ok(Err(format!("a module uses {uses}")));
         }
         if let Some(shader) = self.graph.shaders.first() {
@@ -1111,6 +1085,8 @@ impl Packages {
     fn can_register(&self) -> bool {
         !self.temporary_files
             && !self.playback_level
+            // The host imports the provider for the path of a tap.
+            && !self.reminder_paths
             // The app links the coordinator that this module reaches.
             && !self.has_module("ExactBackground")
             && self.launch.is_empty()
@@ -1261,7 +1237,7 @@ impl Packages {
             }
             files.push(glue);
             ctx.compile(name, &files, &search, product, flags)
-                .map_err(readable)
+                .map_err(|error| readable(at_class(error, provider)))
         };
         let parallel = matches!(mode, Composition::Development)
             && ctx.sdk_name == "macosx"
@@ -1374,6 +1350,9 @@ impl Packages {
             let path = ctx.out.join("ProtocolRoutes.swift");
             fs::write(&path, swift).map_err(|e| e.to_string())?;
             sources.push(path);
+        }
+        if self.reminder_paths && ctx.sdk_name == "macosx" {
+            sources.push(root().join("modules/packages/notifications/swift/MacReminderTap.swift"));
         }
         return_if!(!self.selected() => self.write_receipt(ctx).map(|()| Vec::new()));
         let sdk = root().join("modules/apple-runtime");

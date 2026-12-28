@@ -208,16 +208,58 @@ component Card:
       text `${good} good, ${again} again`
 ```
 
-A controller button presses the page's button once, when it goes down. It does nothing while the button is disabled, while a dialog without the button is open, or while a person edits a text field.
+By default a controller button presses the page's button once, when it goes down. It does nothing while the button is disabled, while a dialog without the button is open, or while a person edits a text field.
+
+On iOS and macOS, put key handlers on the button itself to hear a hold. The controller sends its name to the handlers and skips `press`. A tap still uses `press`.
+
+```contract
+component App:
+  state hint = false
+  action show(key: string):
+    hint = true
+  action hide(key: string):
+    hint = false
+  action toggle:
+    hint = !hint
+  view:
+    column:
+      button "明日" aria-keyshortcuts="GamepadRightShoulder" keydown=show keyup=hide press=toggle
+      if hint:
+        text "あした"
+```
+
+Opening a sheet keeps the release with the original button. Disconnecting the controller or leaving the app releases the hold once. Removing the button discards its release.
 
 - The face buttons are `GamepadA`, `GamepadB`, `GamepadX` and `GamepadY`, named as on an Xbox controller. The others are `GamepadDPadUp`, `GamepadDPadDown`, `GamepadDPadLeft`, `GamepadDPadRight`, `GamepadLeftShoulder`, `GamepadRightShoulder`, `GamepadLeftTrigger`, `GamepadRightTrigger`, `GamepadLeftThumbstick`, `GamepadRightThumbstick`, `GamepadMenu` and `GamepadView`. The thumbstick names mean a click on the stick.
 - A name takes no modifier. If the value is computed, write each name in full in the source.
 - On iOS and macOS, a small controller without sticks or triggers works with the buttons that it has. A controller in its keyboard mode sends keys, so name those keys.
-- On the web, set `"web_shortcuts": {}` in `app.json`, as for a key. Write a key first, because a [tooltip that shows shortcuts](../../@main/web/INTERACTIONS.md#show-a-tooltip) shows the first one. A browser reports a controller after its first press on the page, and only a controller with the standard layout works.
+- On the web, set `"web_shortcuts": {}` in `app.json`, as for a key. Write a key first, because a [tooltip that shows shortcuts](../../@main/web/INTERACTIONS.md#show-a-tooltip) shows the first one. A browser may hide a controller until someone uses it on the page. Only a controller with the standard layout works. Release a button held when the controller appears before pressing it again.
 - On Linux, no shortcut works while a dialog is open, so a controller cannot press a button in the dialog. The face buttons of Sony and Nintendo controllers go by their place, so `GamepadA` is the lowest one. The app reads the controller from `/dev/input`, which a sandbox can close to it.
 - A world in a `canvas` hears the controller as well.
 - `exact check` refuses these names for Android, Windows and terminal apps when they stand in the attribute itself. A computed value does nothing there. Put the button in a file [for one platform](contract.md#use-another-file-on-one-platform).
-- `formatShortcut` gives `""` for a controller button. An app cannot read the sticks or learn that a controller was connected.
+- `formatShortcut` gives `""` for a controller button. The shortcuts do not read stick movement.
+
+To show hints on standalone iOS, iPadOS, macOS and the web, run `exact module install gamepad` in the app directory. Read `gamepadShortcuts()` in the root component. It lists each available name once, up to 16 names. A hint stays visible until the last controller with that button disconnects. Connecting and disconnecting never press a button.
+
+```contract
+use gamepadShortcuts from "local/gamepad"
+
+component App:
+  resource shortcuts = gamepadShortcuts() as shape string[] else empty()
+  derive pads = shortcuts.slice(0, 16)
+  state grade = ""
+  action good:
+    grade = "Good"
+  action easy:
+    grade = "Easy"
+  view:
+    column:
+      button (pads.includes("GamepadA") ? "A · Good" : "Good") aria-keyshortcuts="3 GamepadA" press=good
+      button (pads.includes("GamepadB") ? "B · Easy" : "Easy") aria-keyshortcuts="4 GamepadB" press=easy
+      text grade
+```
+
+On Apple devices the list includes controllers connected before launch. On the web it includes only the controllers the browser reports. On Linux the shortcuts work without the hints. Leave the module out of that build.
 
 ### Type into a canvas
 
@@ -928,10 +970,14 @@ component Photos:
 - `e.velocityX` and `e.velocityY` are in CSS pixels per millisecond, positive as the offsets grow. `e.targetLeft` and `e.targetTop` give the projected stop. A second drag can interrupt that motion and has its own start and end.
 - A drag that the system cancels has no velocity, and `settling` is `false`.
 - A finger that rests on the list without moving it is not a drag. A finger that stops partway through a drag still holds the list.
-- A mouse wheel, a keyboard and `scrollIntoView` send neither event, and neither does a change of the rows.
+- On Android and iOS a mouse wheel and a keyboard send neither event. On every host, `scrollIntoView`, a write to `scrollTop` and a change of layout send neither event.
 - If the list leaves the page during the drag, no `scrolldragend` runs.
 
-On macOS a trackpad or scrollbar drag sends `scrolldragstart` on the scroller that takes the gesture, before its first `scroll`. A nested text view can scroll without starting a drag on its parent. AppKit can track the gesture and momentum together, so macOS reports `scrollend` at rest and has no separate `scrolldragend`. The web, Linux and Windows send neither drag event.
+On macOS, a trackpad gesture, a mouse wheel or a scroll bar drag sends `scrolldragstart` before the first `scroll` on the view that moves. In a nested list, the outer view starts only when it takes the input and moves. A key counts when AppKit starts a live scroll. In a selectable list, Home, End, Page Up and Page Down also count when they move the list.
+
+On macOS, `scrolldragend` runs once on release or when a wheel without phases comes to rest. Both velocity fields are zero. During momentum, `e.settling` is true and `e.targetLeft` and `e.targetTop` give the position at release because the destination is unknown. For a snap without momentum, the target is the stop. Only a glide there sets `e.settling` to true. A list that jumps straight to the stop is already at rest.
+
+The web, Linux and Windows send neither drag event. On the web a wheel event alone cannot tell whether a view moved or when the reader released the wheel.
 
 ### Follow until a person scrolls
 
@@ -1478,7 +1524,7 @@ component App:
 
 In an app, a screen reader stops once on the row and reads the title and the current value, such as "Language, English". A link reads both as its name, and the chevron is silent. On the web the list keeps its HTML elements. A symbol can stand before the `dl` in a `link` or a `row`. A `dl` with several terms, or with a `display` of its own, keeps your layout.
 
-For a long grouped list, set `virtualized=true` and repeat one `section` per key. Each section loads near the screen with its header, its rows and any footer. In an app for iOS, macOS, Android, Linux or Windows, a section with more than 16 rows in one keyed `for` loads only the rows near the screen. The web loads every row of the section. `scrollIntoView` takes the key of a section and, in an app, also the key of a row inside one. Estimate the height of a whole section, including the space between cards.
+For a long grouped list, set `virtualized=true` and repeat one `section` per key. Each section loads near the screen with its header, its rows and any footer. In an app for iOS, macOS, Android, Linux or Windows, a section with more than 16 rows loads only the rows near the screen. The rows can come from several keyed `for`s, also inside an `if` or a component, with other content between them. The web loads every row of the section. `scrollIntoView` takes the key of a section and, in an app, also the key of a row inside one. Estimate the height of a whole section, including the space between cards.
 
 ```contract
 component App:
@@ -2065,7 +2111,27 @@ On iOS, a button, box or text follows the first contact until it lifts or UIKit 
 For handwriting on the web and iOS, bind the four handlers on the drawing pad.
 
 ```contract
-view width=280 height=240 touch-action="none" pointerdown=start pointermove=move pointerup=finish pointercancel=discard
+component App:
+  state contact = -1
+  state points: PointerSample[512] = []
+  state strokes = 0
+  action start(e: PointerEvent):
+    contact = e.pointerId
+    points = e.samples.slice(0, 512)
+  action move(e: PointerEvent):
+    if contact == e.pointerId:
+      points = points.concat(e.samples.slice(0, 512)).slice(0, 512)
+  action finish(e: PointerEvent):
+    if contact == e.pointerId:
+      strokes = strokes + 1
+      contact = -1
+  action discard:
+    points = []
+    contact = -1
+  view:
+    column gap=12:
+      view aria-label="Pad" width=280 height=240 touch-action="none" pointerdown=start pointermove=move pointerup=finish pointercancel=discard
+      text `${strokes} strokes, ${points.length} points in the last one`
 ```
 
 Read `e.samples` in an action that takes `e: PointerEvent`. Each `PointerSample` gives `offsetX` and `offsetY` from the pad's inner border and `timeStamp` in milliseconds on the host's clock. A move gives all the measured points in order, including the latest one. Append the list once. A browser without coalesced events gives just the current point.

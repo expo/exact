@@ -339,7 +339,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         list_id: &str,
         key: &Value,
         outer: Option<&Value>,
-    ) -> Option<(SlotId, &List, usize, Option<(usize, section::Section)>)> {
+    ) -> Option<(
+        SlotId,
+        &List,
+        usize,
+        Option<(section::Place, section::Section)>,
+    )> {
         use exact_core::scene_delta::StringProperty;
         use exact_core_regions::key_identity;
         let ident = key_identity(key)?;
@@ -379,7 +384,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         list: &List,
         mut sections: Range<usize>,
         ident: &str,
-    ) -> Option<(usize, usize, section::Section)> {
+    ) -> Option<(usize, section::Place, section::Section)> {
         if !list.sections.grouped() {
             return None;
         }
@@ -446,7 +451,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         &mut self,
         slot: SlotId,
         pos: usize,
-        inside: Option<usize>,
+        inside: Option<section::Place>,
         block: &str,
         offset: Option<f64>,
         how: Seek,

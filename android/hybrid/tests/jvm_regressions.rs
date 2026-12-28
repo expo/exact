@@ -207,6 +207,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/tests/jvm/AndroidHybridRegressionTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/SceneDecodingTests.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/SoundSession.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/DeclaredWidgets.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/HttpTransportTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/AppHttpRequestTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/PressAndPriorityTest.kt"));
@@ -283,6 +284,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
         root.join("android/hybrid/tests/jvm/MarkdownLabelsTest.kt"),
     ]);
     surfaces.push(root.join("android/hybrid/tests/jvm/SoundSession.kt"));
+    surfaces.push(root.join("android/hybrid/tests/jvm/DeclaredWidgets.kt"));
     surfaces.push(root.join("modules/packages/clipboard/android/ClipboardText.kt"));
     surfaces.push(root.join("android/hybrid/tests/jvm/url/Grants.kt"));
     surfaces.push(root.join("android/hybrid/tests/jvm/capture/CaptureGrants.kt"));
@@ -405,6 +407,35 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
             .arg(std::env::join_paths(markdown_cp).unwrap())
             .arg("exact.android.MarkdownLabelsTest"),
         "java MarkdownLabelsTest",
+    );
+    // The real canvas with the input of a surface, whose native half records what it hears.
+    let touch_classes = stage.0.join("touch-classes");
+    let touch_cp = [
+        &touch_classes,
+        &gesture_classes,
+        &surface_classes,
+        &android_jar,
+        &shell_classes,
+        &stdlib,
+    ];
+    let tests = root.join("android/hybrid/tests/jvm");
+    run_checked(
+        kotlinc()
+            .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
+            .arg(std::env::join_paths(&touch_cp[1..]).unwrap())
+            .arg(format!("-Xfriend-paths={}", surface_classes.display()))
+            .arg(tests.join("surface/Surface.kt"))
+            .arg(tests.join("SurfaceTouchTest.kt"))
+            .arg("-d")
+            .arg(&touch_classes),
+        "kotlinc SurfaceTouchTest",
+    );
+    run_checked(
+        jdk.command("java")
+            .arg("-cp")
+            .arg(std::env::join_paths(touch_cp).unwrap())
+            .arg("exact.android.SurfaceTouchTest"),
+        "java SurfaceTouchTest",
     );
     run_checked(
         // Compiled code keeps the first `SDK_INT` as a constant, and `SdkLevel` could not change it.
@@ -1434,6 +1465,20 @@ fn sounds_end_together_and_start_only_with_a_new_hit() {
     provider::check("SoundsTest", "exact.android", &sources);
 }
 
+#[test]
+#[ignore = "compiles the widgets of the home screen against a stand-in launcher"]
+fn a_widget_shows_the_last_values_of_the_app_and_opens_its_route() {
+    let hybrid = repo_root().join("android/hybrid");
+    let widget = hybrid.join("app/src/main/java/exact/android/widget");
+    let mut sources = vec![
+        widget.join("WidgetViews.kt"),
+        widget.join("WidgetValues.kt"),
+        hybrid.join("tests/jvm/DeclaredWidgets.kt"),
+    ];
+    collect_files(&hybrid.join("tests/jvm/widgets"), "kt", None, &mut sources);
+    provider::check("WidgetsTest", "exact.android", &sources);
+}
+
 /// The writer's JNI object is in its file. The test has its own, so that no library is needed.
 #[test]
 #[ignore = "compiles the writer of `copyText` against a stand-in activity, clipboard and session"]
@@ -1460,4 +1505,26 @@ fn a_copy_that_is_too_large_is_refused_once_and_keeps_the_clipboard() {
         hybrid.join("tests/jvm/clipboard/ClipboardWriterTest.kt"),
     ];
     provider::check("ClipboardWriterTest", "exact.android", &sources);
+}
+
+#[test]
+#[ignore = "compiles the installed camera with a stand-in lens"]
+fn camera_waits_for_close_and_keeps_review_until_retake() {
+    let root = repo_root();
+    let mut sources =
+        vec![root
+            .join("android/hybrid/app/src/main/java/exact/android/nativeviews/ExactNativeApi.kt")];
+    for path in [
+        "modules/schema/src/local/install/camera",
+        "android/hybrid/tests/jvm/camera",
+    ] {
+        collect_files(&root.join(path), "kt", None, &mut sources);
+    }
+    provider::check("CameraTest", "exact.local.camera", &sources);
+}
+
+#[test]
+#[ignore = "compiles the installed gallery provider against a controllable MediaStore"]
+fn gallery_publishes_only_complete_images() {
+    provider::run("gallery", "Gallery");
 }

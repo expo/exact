@@ -1302,3 +1302,58 @@ fn a_widget_icon_uses_the_admitted_manifest() {
         std::panic::resume_unwind(error);
     }
 }
+
+#[test]
+fn snapshots_refuse_only_a_dial_colour_their_plan_keeps() {
+    let temp = TempDir::new();
+    let dir = &temp.0;
+    std::fs::write(
+        dir.join("app.forma"),
+        "forma sample
+
+dials
+  hue: number = 295  in 0..360  step=1  runtime
+
+theme
+  ink.card = oklch(0.5 0.1 hue)  scheme=fixed
+  ink.brand = color(--brand 0.1 0.2 0.3 0.4)
+",
+    )
+    .unwrap();
+    for activity in [true, false] {
+        let mut manifest = json!({"app":{"id":"test.snapshot","name":"Test"}});
+        if activity {
+            manifest["live_activities"] = json!([{"kind":"train","component":"Activity",
+                "state":"State","preview":{"title":"Next"}}]);
+        } else {
+            manifest["widgets"] = json!([{"kind":"card","families":["systemSmall"],"component":"Card",
+                "props":"Props","refresh":"refreshCard","preview":{"title":"Next"}}]);
+        }
+        std::fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
+        let manifest = Manifest::read(dir).unwrap();
+        let compile = |leaf: &str| {
+            let app = if activity {
+                activity_tests::source(leaf)
+            } else {
+                source(&format!("    {leaf}"), "", "")
+            };
+            let app = format!(
+                r#"color-profile --brand src="assets/brand.icc"
+
+{app}"#
+            );
+            std::fs::write(dir.join("app.contract"), app).unwrap();
+            compile_entries(dir, &manifest)
+        };
+        compile("text title").unwrap();
+        let errors = compile(r#"text title color="ink.card""#)
+            .err()
+            .expect("a snapshot keeps one colour");
+        assert!(
+            errors.iter().any(|e| e.id == "snapshot-color"
+                && e.message.contains("`ink.card`")
+                && e.message.contains("follows a dial")),
+            "{errors:?}"
+        );
+    }
+}

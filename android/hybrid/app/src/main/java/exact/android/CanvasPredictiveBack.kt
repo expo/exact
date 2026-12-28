@@ -115,7 +115,7 @@ internal fun ExactCanvasView.onPredictiveBackStarted(swipeEdge: Int, touchYPx: F
     if (started) {
         if (outgoingHasRenderConflict(pb)) {
             if (LAYOUT_PANS) gestures.cancelLayoutPan(downHit)
-            if (POINTER_EVENTS) pointers.takeAway()
+            takeAwayPointers()
             pb.suppressVisualPreviewKeepSwipe()
         } else {
             ensurePbRender()
@@ -185,7 +185,7 @@ internal fun ExactCanvasView.predictiveBackTakes(event: MotionEvent): Boolean {
 
 internal fun ExactCanvasView.onPredictiveBackInvoked(): Long {
     // A Back button has no swipe, and the page may leave with the element that is held.
-    if (POINTER_EVENTS) pointers.takeAway()
+    takeAwayPointers()
     if (!ExactPredictiveBack.ENABLED) return -1L
     pbRender?.stepRunnable?.let { removeCallbacks(it) }
     val pb = ensurePredictiveBack()
