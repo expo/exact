@@ -364,6 +364,7 @@ r.exactDestroy=()=>{routeEmbedAc.abort();};"
             adapter.push_str(&script.embedded());
         }
     }
+    adapter.extend(crate::press_keys::held(plan, true));
     if page.boot.widget_press {
         adapter.push_str(&crate::press_keys::install("r,routeEmbedAc.signal"));
     }

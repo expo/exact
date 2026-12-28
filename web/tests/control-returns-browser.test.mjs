@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
 import {frozenDocument, webPublisher} from './support/browser.mjs';
+import {registerHeldPress} from './support/held-press.mjs';
 import {registerCompositionEnd} from './support/composition-end.mjs';
 import {registerCompositionStart} from './support/composition-start.mjs';
 import {registerWritingSuggestions} from './support/writing-suggestions.mjs';
@@ -162,8 +163,8 @@ async function holdClock(page) {
   await page.clock.install({time:0});
   await page.clock.pauseAt(1000);
 }
-async function drive(browser, {url}, run, mutate, prepare) {
-  const page = await browser.newPage();
+async function drive(browser, {url}, run, mutate, prepare, options) {
+  const page = await browser.newPage(options);
   const faults = [];
   page.on('pageerror', error => faults.push(error.message));
   try {
@@ -546,6 +547,7 @@ ${rows}`;
     }
   });
   // `facts` is declared below, so the tests read it when they run.
+  registerHeldPress({browserEngines, drive, engineBrowser, expectReject, mode, publish, seed, text});
   registerCompositionEnd({browserEngines, compose, drive, engineBrowser, field, fixture, mode, publications, publish, removable: () => facts.removable.source, text});
   registerCompositionStart({compose, drive, engineBrowser, field, mode, publish, text});
   registerWritingSuggestions({drive, engineBrowser, mode, publish, publishFragment});

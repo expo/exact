@@ -1,5 +1,4 @@
-//! Keyboard activation uses the same click as a pointer, and a drag that selects text is no press
-//! (LLP 1172.011 E6).
+//! Button press ownership and keyboard activation of widgets (LLP 1172.011 E6).
 use crate::{
     control_emission::pick,
     plan::Plan,
@@ -45,6 +44,41 @@ pub(crate) fn install(root: &str) -> String {
     let mut out = crate::events::compact_script(include_str!("press-keys.js"));
     out.push_str(&format!("({root});"));
     out
+}
+
+/// A button in a changing branch or row can replace the one under a held pointer.
+/// Include the callers of a shared component when looking for such a branch.
+pub(crate) fn held(plan: &Plan, embedded: bool) -> Option<String> {
+    let mut buttons = Vec::new();
+    let mut disable = false;
+    for (site, node) in plan.view_nodes() {
+        if plan.events(&node).any(|e| e == EventKind::Press)
+            && crate::regions::included(plan, node.parent, node.arm)
+            && nodes::plan_element(plan, &node).is_ok_and(|(tag, _)| tag == "button")
+        {
+            buttons.push(site);
+            disable |= props::binding(plan, site, PropId::Disabled)
+                .is_some_and(|b| crate::active::inputs_change(plan, vec![b.expr]));
+        }
+    }
+    if buttons.is_empty() || plan.regions.is_empty() {
+        return None;
+    }
+    let changing = crate::leaving::changing_arms(plan);
+    let movable = plan
+        .places_of(&buttons)
+        .0
+        .into_iter()
+        .any(|(_, arm)| plan.arm_path(arm).any(|(id, _)| changing.contains(&id)));
+    movable.then(|| {
+        let js = crate::routes::select_template(include_str!("held-press.js"), "disable", disable);
+        let capture = if embedded {
+            "{capture:true,signal:routeEmbedAc.signal}"
+        } else {
+            "true"
+        };
+        crate::events::compact_script(&js).replace("/*capture*/", capture)
+    })
 }
 
 const STOPS: &[&str] = &["button", "link", "checkbox", "switch"];

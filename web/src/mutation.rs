@@ -182,6 +182,9 @@ pub(crate) fn script(
         js.push_str(ROOT);
         "document.currentScript.remove();"
     };
+    if !data_module && census.embed.is_none() {
+        js.extend(crate::press_keys::held(authored.unwrap_or(cap_plan), false));
+    }
     if let Some(drag) = crate::height_drag::selected(plan) {
         page.drag_style = drag.style()?;
         drag.script(&mut js);
@@ -564,13 +567,7 @@ pub(crate) fn script(
             plan,
             development,
             delivery,
-            [
-                development || routed,
-                bare,
-                draft,
-                preparation_failures,
-                has_kept,
-            ],
+            [bare, draft, preparation_failures, has_kept],
         );
         if paths.as_ref().is_some_and(|paths| paths.cache) {
             // Reentry suspends the outer table until the nested turn accepts or refuses.
