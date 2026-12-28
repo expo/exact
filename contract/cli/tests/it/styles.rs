@@ -97,6 +97,40 @@ fn a_class_chooses_between_two_styles_by_state() {
     assert_eq!(again.opacity, 0.5);
     assert_eq!(again.padding_top, Dimension::Points(0.0));
 }
+
+#[test]
+fn a_shared_style_follows_each_buttons_destructive_flag() {
+    let mut r = boot(
+        r#"style Tool:
+  appearance="none"
+  :disabled:
+    opacity=0.25
+  :destructive:
+    opacity=0.5
+  :checked:
+    opacity=0.75
+
+component App:
+  state remove = false
+  action toggle:
+    remove = !remove
+  view:
+    column:
+      button "Edit" class=Tool press=toggle testId="edit"
+      button "Apply" class=Tool press=toggle destructive=remove aria-pressed=true testId="apply"
+      button "Delete" class=Tool press=toggle destructive=true disabled=true testId="off"
+"#,
+    );
+    let edit = r.kernel().find_by_test_id("edit")[0];
+    for opacity in [0.75, 0.5, 0.75] {
+        assert_eq!(style_of(&r, "edit").opacity, 1.0);
+        assert_eq!(style_of(&r, "apply").opacity, opacity);
+        assert_eq!(style_of(&r, "off").opacity, 0.25);
+        let id = r.kernel().node_by_key(edit).unwrap().id;
+        r.dispatch(id, crate::exact_runner::Event::Press).unwrap();
+    }
+}
+
 #[test]
 fn a_style_is_refused_with_the_css_name_for_an_old_spelling() {
     let src =
