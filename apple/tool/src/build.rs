@@ -443,6 +443,10 @@ fn build_at(
         sources.swift(hooks.snap, "swift/Snap");
         sources.swift(hooks.snap, "swift/SnapRests");
         sources.swift(hooks.appearance_acceptance, "tool/tests/appearance/Checks");
+        sources.swift(
+            hooks.appearance_acceptance,
+            "tool/tests/appearance/WindowPaint",
+        );
         flags.landmarks |= selection::landmarks(&plan);
         let scheme = exact_core_link::plan_uses_set_scheme(&plan);
         flags.scene_admission =
