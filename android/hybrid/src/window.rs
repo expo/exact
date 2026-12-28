@@ -20,7 +20,7 @@ pub struct AndroidApp {
     pub(crate) release_sequence: u64,
     /// Why the device last refused an update, and the refused sequence.
     #[cfg(any(test, all(exact_android_delivery, exact_delivery_refusals)))]
-    pub(crate) refused: std::sync::Mutex<(String, u64)>,
+    pub(crate) refused: Arc<std::sync::Mutex<(String, u64)>>,
     #[cfg(any(test, exact_root_settings))]
     pub(crate) settings: Option<Arc<dyn exact_core_plan::RootSettings>>,
     /// The rows of `event_streams`, which the APK carries.
