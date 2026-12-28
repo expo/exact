@@ -9,6 +9,7 @@ fn main() {
         "revision",
         "observation",
         "inset_clip",
+        "scroll_clip",
         "box_edges",
         "language",
         "sliders",

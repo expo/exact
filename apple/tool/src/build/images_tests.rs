@@ -42,7 +42,8 @@ fn image_snapshot_exports_follow_scene_admission() {
 fn image_snapshot_visitors_are_c_callbacks() {
     let dir = tempfile::tempdir().unwrap();
     let (scene, _) = scene_headers::scene_headers(true, false, true, true, true, false);
-    let (header, swift) = image_api(true, false).unwrap();
+    let (mut header, mut swift) = image_api(true, false).unwrap();
+    scroll_clip::emit(true, &mut header, &mut swift);
     fs::write(dir.path().join("Scene.h"), scene).unwrap();
     fs::write(
         dir.path().join("Bridge.h"),
@@ -50,6 +51,9 @@ fn image_snapshot_visitors_are_c_callbacks() {
     )
     .unwrap();
     let callbacks = "
+import Foundation
+struct Snapshot { let raw: UnsafeRawPointer }
+let readMargin: (UnsafeRawPointer?, UInt32) -> UnsafePointer<ExactScrollClip>? = exact_images_snapshot_scroll_clip
 let reorder: ExactReorderVisit = exact_snapshot_visit_reorders
 let titles: @convention(c) (
   UnsafeRawPointer?, UnsafeMutableRawPointer?, ExactVisitTitleEmit?
