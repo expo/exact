@@ -1002,7 +1002,7 @@ From the loosest binding to the tightest:
 | Level | Operators | Notes |
 | --- | --- | --- |
 | 1 | `cond ? a : b` | Groups from the right. |
-| 2 | `a ?? b` | `b` when the option `a` is `none`. |
+| 2 | `a ?? b` | `b` when the option `a` is `none`. Every value of a chain but the last is an option, as in `nickname ?? name ?? ""`. |
 | 3 | `\|\|` | |
 | 4 | `&&` | |
 | 5 | `==`, `!=`, `x is Ok` | `is` tests a resource or a mutation: `Ok`, `Failed`, `Pending` or `Idle`. |
@@ -1012,7 +1012,7 @@ From the loosest binding to the tightest:
 | 9 | `-x`, `!x` | |
 | 10 | `x.field`, `x?.field`, `x.method(…)`, `x with { … }` | |
 
-Operators on one level group from the left, except the ternary. `??` binds more loosely than `+`, so `count ?? 0 + 1` is `count ?? (0 + 1)`.
+Operators on one level group from the left, except the ternary and `??`. `??` binds more loosely than `+`, so `count ?? 0 + 1` is `count ?? (0 + 1)`.
 
 ```text
 expr       = binary [ "?" expr ":" expr ] ;
@@ -2517,7 +2517,7 @@ and returns immediately.
 | `setScheme(scheme)` | Uses `"light"`, `"dark"` or `"system"` colours. | All five, Windows |
 | `setRootFontSize(size)` | Sets the size that `rem` follows: a number of pixels, a percentage such as `"125%"`, or `"medium"` for the host's own. | All five |
 | `setMode(axis, value)` | Sets a mode that `app.forma` declares. | All five, Windows. A native app changes [colours only](forma.md#app-modes). |
-| `setDial(name, value)` | Sets a [dial that `app.forma` declares with `runtime`](forma.md#let-a-person-change-a-dial). `dial(name)` reads it in any expression. The name is a string literal. | Web, Linux, Android, Windows |
+| `setDial(name, value)` | Sets a [dial that `app.forma` declares with `runtime`](forma.md#let-a-person-change-a-dial). `dial(name)` reads it in any expression. The name is a string literal. | Web, iOS, macOS, Linux, Android, Windows |
 | `setPageZoom(factor)` | Zooms the window's content. | macOS |
 | `setLocale(tag)` | Chooses a language for `t`. A native app that can save [`persist` state](data.md#save-a-small-value) opens in that language from then on, and a web page does when browser storage is available. Browser tabs that are already open keep their own language. Pass `""` to follow the system or browser language again. Requires string tables. | All six. On the web, live standalone pages. |
 

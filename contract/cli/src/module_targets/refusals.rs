@@ -28,6 +28,12 @@ pub(crate) struct AppleOnly {
 pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
     AppleOnly {
         hosts: IOS,
+        used: exact_core_plan::multiple_dates,
+        site: |sites| sites.multiple_dates,
+        message: "cannot select several dates in one calendar. Remove `multiple` and bind each date input to one string",
+    },
+    AppleOnly {
+        hosts: IOS,
         used: exact_core_plan::gesture_edges,
         site: |sites| sites.gesture_edges,
         message: "cannot defer system gestures. Remove `-exact-defer-system-gestures` outside iOS",

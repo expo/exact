@@ -386,6 +386,25 @@ pub fn value_in(
         (P::SYMBOL_VARIANT, Literal::Str(s)) => keyword(s, &["none", "fill"]),
         #[cfg(exact_face_options)]
         (P::ALLOWS_TIGHTENING, Literal::Str(s)) => keyword(s, &["auto", "false", "true"]),
+        #[cfg(exact_text_limit)]
+        (P::MAX_TEXT_SIZE, Literal::Str(s)) => keyword(
+            s,
+            &[
+                "none",
+                "x-small",
+                "small",
+                "medium",
+                "large",
+                "x-large",
+                "xx-large",
+                "xxx-large",
+                "accessibility-1",
+                "accessibility-2",
+                "accessibility-3",
+                "accessibility-4",
+                "accessibility-5",
+            ],
+        ),
         (P::TEXT_OVERFLOW, Literal::Str(s)) => keyword(s, &["clip", "ellipsis", "-exact-middle"]),
         (P::TEXT_DECORATION_LINE, Literal::Str(s)) => match s {
             "none" => Some(V::Keyword(0)),
