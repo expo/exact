@@ -105,6 +105,17 @@ pub(crate) const POPOVER_SIDE: bool = HOST_TOOL || cfg!(exact_popover_side);
 pub(crate) const WAKE_ROWS: bool = HOST_TOOL || cfg!(exact_wakelock);
 pub(crate) const ORIENTATION_ROWS: bool = HOST_TOOL || cfg!(exact_orientationlock);
 pub(crate) const WINDOW_REQUESTS: bool = HOST_TOOL || cfg!(exact_window_requests);
+/// An app that asks nothing of its window carries no name of a request.
+#[cfg(all(exact_core_product, not(exact_window_requests)))]
+const _: () = {
+    use crate::vocab::PropId::{Screenbrightness, Screencapture};
+    let mut at = 0;
+    while at < crate::catalog::PROPS.len() {
+        let id = crate::catalog::PROPS[at].0;
+        assert!(id != Screencapture as u16 && id != Screenbrightness as u16);
+        at += 1;
+    }
+};
 pub(crate) const KEYBOARD_ACCESSORY: bool =
     cfg!(any(not(exact_core_product), exact_keyboard_accessory));
 /// Whether a field can turn off inline predictions and Writing Tools.
@@ -218,9 +229,11 @@ pub(crate) fn lookup_for(
         "prop.atomFaces" if INLINE_ATOMS && apple_canvas => {
             Some(Column(crate::vocab::PropId::AtomFaces as u16, K::Str))
         }
+        #[cfg(any(not(exact_core_product), exact_window_requests))]
         "prop.screencapture" if WINDOW_REQUESTS && canvas => {
             Some(Column(crate::vocab::PropId::Screencapture as u16, K::Str))
         }
+        #[cfg(any(not(exact_core_product), exact_window_requests))]
         "prop.screenbrightness" if WINDOW_REQUESTS && canvas => Some(Column(
             crate::vocab::PropId::Screenbrightness as u16,
             K::Float,

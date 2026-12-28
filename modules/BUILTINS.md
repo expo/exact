@@ -884,7 +884,8 @@ The request ends when the last such element leaves or is hidden, once its
 page has finished moving out. An element that is scrolled out of view, or
 under a sheet, still asks. To ask only in some state, put the element in an
 `if`, as here. An empty `column` is enough. On Android 10 and 11, a recording
-can still show the magnifier that opens while a person selects text.
+can still show the magnifier and the toolbar that open while a person selects
+text. The magnifier shows some of that text.
 
 The web, iOS, macOS, Linux and Windows refuse the attribute, so an app for
 them too keeps it under `if page.platform == "android":`. There, show the
