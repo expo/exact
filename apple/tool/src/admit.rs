@@ -119,10 +119,11 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("handlers.player-target", "Put this handler on a `video` or an `audio`."),
         ("handlers.picture-target", "Put this handler on a `video`."),
         ("handlers.refresh-target", "attach `refresh=` only on `<scroll>` or `<list>` nodes"),
+        ("value.prop.navigationDetent-stops", "in every branch, name one or more stops of the route's `detents` line, spelled as there and each once, such as `medium large` with `detents=\"120 medium large\"`. Add a missing stop to that line, which can hold 32. If the value is computed, choose between literal lists"),
         ("value.prop.navigationDetent", "use ascending space-separated sheet heights such as `medium large`, `45% large`, `300 large` or `fit-content large` in every branch"),
         ("value.prop.navigationGrabber", "choose `visible`, `hidden` or `auto` in every branch"),
         ("navigationDetent.page-height", "A modal page with `navigationDetent=\"fit-content\"` measures its children. Remove the page's `height` or full-height `min-height`, or choose `navigationDetent=\"large\"`. If the route declares `detents`, those apply and the page needs no `navigationDetent`."),
-        ("prop.navigationDetent", "set a literal `navigationDetent` on a keyed iOS page with `navigationPresentation=\"modal\"`, a dialog sheet or named panel, or declare `detents` on a modal route. For an adaptive iOS panel use `auto` or explicit heights without fit-content"),
+        ("prop.navigationDetent", "declare the heights of a sheet route on its line, as in `modal detents=\"120 medium large\"`. On iOS its page can then choose among them with `navigationDetent`. Otherwise set a literal `navigationDetent` on a keyed iOS page with `navigationPresentation=\"modal\"`, a dialog sheet or named panel. For an adaptive iOS panel use `auto` or explicit heights without fit-content"),
         ("prop.navigationGrabber", "set `navigationGrabber` on a dialog sheet, an adaptive panel with explicit heights or a keyed sheet route"),
         ("prop.refreshing-target", "attach `refreshing=` only on `<scroll>` or `<list>` nodes"),
     ] {

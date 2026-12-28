@@ -146,9 +146,17 @@ private final class LoadedRoutes {
   -> UISheetPresentationController.Detent.Identifier?
 {
   guard let row: ExactSceneChrome = view.snapshot?.row(root.node, .chrome),
-    row.selected_detent > 0
+    row.selected_detent > 0,
+    row.sheet_stops == 0 || row.sheet_stops & (1 << (row.selected_detent - 1)) != 0
   else { return nil }
   return loadedRoutes(view)?.stops(view, root.route, root.visit)?.first {
     $0.declared == Int(row.selected_detent) - 1
   }?.id
+}
+
+/// The stops of the route in declaration order.
+@MainActor private func sheetStopIds(_ view: SessionView, _ root: ExactSceneEntry)
+  -> [UISheetPresentationController.Detent.Identifier]?
+{
+  loadedRoutes(view)?.routes[root.route]?.sorted { $0.declared < $1.declared }.map(\.id)
 }

@@ -233,6 +233,11 @@ pub fn slug(id: &str) -> Result<&str, String> {
         .ok_or_else(|| format!("invalid local module {id:?}, expected local/<lowercase-slug>"))
 }
 
+/// Only a Finder viewer can receive a document in its launch window.
+pub fn permits_launch_file(manifest: &Value) -> bool {
+    manifest["file_handlers"].get(0).is_some() && approves(manifest, "fs.read doc:/")
+}
+
 /// Whether an app grants its provider access to the session's temporary files.
 pub fn permits_temporary_files(manifest: &Value, name: &str) -> bool {
     use exact_grants::{GrantSet, Operation};

@@ -1,8 +1,9 @@
 //! Submission-local changes to the image and buffer access records (LLP 1187 D2).
+use crate::ranges::Ranges;
 use crate::{Counters, ffi, resources::Texture};
 use ash::vk;
 use exact_gpu_device::{Stages, TextureUsage};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, ops::Range};
 
 pub(super) type Stage = vk::PipelineStageFlags2;
 pub(super) type Access = vk::AccessFlags2;
@@ -14,7 +15,9 @@ pub(super) struct Scope(pub Stage, pub Access);
 
 /// The stages an access record distinguishes. Visibility is kept per stage, so a barrier that
 /// reached one (stage, access) pair is never taken to cover another.
-const STAGES: [Stage; 11] = [
+const STAGES: [Stage; 13] = [
+    Stage::TASK_SHADER_EXT,
+    Stage::MESH_SHADER_EXT,
     Stage::VERTEX_ATTRIBUTE_INPUT,
     Stage::INDEX_INPUT,
     Stage::DRAW_INDIRECT,
@@ -28,9 +31,9 @@ const STAGES: [Stage; 11] = [
     Stage::HOST,
 ];
 
-/// One subresource or buffer: its layout, its last write, the stages that read it since that
+/// One subresource or buffer interval: its layout, its last write, the stages that read it since that
 /// write, and what has been made visible to each stage since the last write or transition.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct State {
     layout: Layout,
     write: Scope,
@@ -105,7 +108,7 @@ impl State {
 pub(super) struct Hazards {
     images: BTreeMap<Subresource, State>,
     swap_images: BTreeMap<(u32, u32), State>,
-    buffers: BTreeMap<u32, State>,
+    buffers: BTreeMap<u32, Ranges<State>>,
 }
 
 impl Hazards {
@@ -116,7 +119,7 @@ impl Hazards {
     }
 
     pub fn remove_image(&mut self, index: u32, texture: &Texture) {
-        let all = texture.range(0, texture.levels, 0, texture.desc.layers.max(1));
+        let all = texture.range(0, texture.levels, 0, texture.desc.array_layers());
         for (mip, layer) in subresources(all) {
             self.images.remove(&(index, mip, layer));
         }
@@ -159,7 +162,7 @@ impl<'a> Accesses<'a> {
     }
 
     pub fn initialize_transient_image(&mut self, id: u32, texture: &Texture) {
-        let range = texture.range(0, texture.levels, 0, texture.desc.layers.max(1));
+        let range = texture.range(0, texture.levels, 0, texture.desc.array_layers());
         for (mip, layer) in subresources(range) {
             self.changes
                 .images
@@ -168,7 +171,7 @@ impl<'a> Accesses<'a> {
     }
 
     pub fn initialize_image(&mut self, id: u32, texture: &Texture, scope: Scope) {
-        let range = texture.range(0, texture.levels, 0, texture.desc.layers.max(1));
+        let range = texture.range(0, texture.levels, 0, texture.desc.array_layers());
         for (mip, layer) in subresources(range) {
             self.changes
                 .images
@@ -319,18 +322,35 @@ impl<'a> Accesses<'a> {
         }
     }
 
-    pub fn buffer(&mut self, id: u32, buffer: &ffi::Buffer, scope: Scope, write: bool) {
-        let state = entry(&self.old.buffers, &mut self.changes.buffers, id);
-        if let Some((_, source)) = state.enter(Layout::UNDEFINED, scope, write) {
-            self.buffers.push(buffer_barrier(buffer, source, scope));
-        }
+    pub fn buffer(
+        &mut self,
+        id: u32,
+        buffer: &ffi::Buffer,
+        range: Range<u64>,
+        scope: Scope,
+        write: bool,
+    ) {
+        let states = self
+            .changes
+            .buffers
+            .entry(id)
+            .or_insert_with(|| self.old.buffers.get(&id).cloned().unwrap_or_default());
+        states.visit(range, |bytes, state| {
+            if let Some((_, source)) = state.enter(Layout::UNDEFINED, scope, write) {
+                self.buffers
+                    .push(buffer_barrier(buffer, bytes, source, scope));
+            }
+        });
     }
 
     /// Makes transfer writes to the staging chunks visible to host reads before completion.
-    pub fn host_reads<'b>(&mut self, chunks: impl IntoIterator<Item = &'b ffi::Buffer>) {
-        for buffer in chunks {
+    pub fn host_reads<'b>(
+        &mut self,
+        chunks: impl IntoIterator<Item = (&'b ffi::Buffer, Range<u64>)>,
+    ) {
+        for (buffer, range) in chunks {
             self.buffers
-                .push(buffer_barrier(buffer, TRANSFER_WRITE, HOST_READ));
+                .push(buffer_barrier(buffer, range, TRANSFER_WRITE, HOST_READ));
         }
     }
 
@@ -358,13 +378,14 @@ fn entry<'a, K: Ord + Copy>(
 
 pub(super) fn buffer_barrier(
     buffer: &ffi::Buffer,
+    range: Range<u64>,
     source: Scope,
     destination: Scope,
 ) -> vk::BufferMemoryBarrier2<'static> {
     vk::BufferMemoryBarrier2::default()
         .buffer(buffer.raw())
-        .offset(0)
-        .size(vk::WHOLE_SIZE)
+        .offset(range.start)
+        .size(range.end - range.start)
         .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
         .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
         .src_stage_mask(source.0)

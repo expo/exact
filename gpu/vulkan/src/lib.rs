@@ -32,7 +32,9 @@ pub use ffi::layer_memory::LayerMemory;
 pub use ffi::pacing::{AndroidUpdateSource, AndroidWindow};
 #[cfg(feature = "runtime-creation")]
 pub use ffi::provider::VulkanProvider;
+mod mesh;
 pub use ffi::{VulkanAdapter, clock::monotonic_ns};
+pub use mesh::{MeshArray, MeshProgram, MeshStage, MeshStorage, MeshWindow};
 mod generation;
 mod hazards;
 mod host;
@@ -49,6 +51,7 @@ mod presentation_mode;
 pub use present::SurfacePlatform;
 use presentation_mode::Mode;
 mod profile;
+mod ranges;
 mod render;
 mod resources;
 mod slots;
@@ -347,12 +350,21 @@ impl<M: Mode> GraphicsQueue<M> {
     /// corruption, shape and device limits before any driver call, and a key already
     /// registered, or named twice, with another record is refused.
     fn register(&mut self, artifacts: Vec<BakedVulkanShader>) -> Result<(), String> {
+        self.install(artifacts, None)
+    }
+
+    fn install(
+        &mut self,
+        artifacts: Vec<BakedVulkanShader>,
+        constants: Option<std::sync::Arc<resources::Specialization>>,
+    ) -> Result<(), String> {
         self.surface_live()?;
         let limits = self.cx.properties.limits;
         let mut checked: BTreeMap<_, BakedVulkanShader> = BTreeMap::new();
         for artifact in artifacts {
             artifact.verify()?;
             preflight::check_shader_capabilities(&artifact, self.capabilities())?;
+            preflight::check_shader_features(&artifact, &self.cx)?;
             let key = artifact.reflection.key;
             let previous = checked
                 .get(&key)
@@ -415,6 +427,18 @@ impl<M: Mode> GraphicsQueue<M> {
             staged.insert(
                 key,
                 Rc::new(Shader {
+                    constants: constants.clone(),
+                    mesh_modules: if let Some(program) = self.cx.mesh_program()
+                        && artifact
+                            .reflection
+                            .entries
+                            .iter()
+                            .any(|e| e.name == program.vertex)
+                    {
+                        Some((program.vertex, self.cx.mesh_modules()?))
+                    } else {
+                        None
+                    },
                     artifact,
                     modules,
                     local_sizes,
@@ -502,12 +526,14 @@ impl<M: Mode> GraphicsQueue<M> {
             b.next = Some(next.cx.trace.clone());
             next.cx.trace.borrow_mut().boundary = Some(b.successor());
         }
-        next.register(self.shaders.values().map(|s| s.artifact.clone()).collect())
-            .map_err(|e| {
-                format!(
-                    "Vulkan recovery failed to restore shaders ({e}); fix: retry recover_device"
-                )
-            })?;
+        for shader in self.shaders.values() {
+            next.install(vec![shader.artifact.clone()], shader.constants.clone())
+                .map_err(|e| {
+                    format!(
+                        "Vulkan recovery failed to restore shaders ({e}); fix: retry recover_device"
+                    )
+                })?;
+        }
         Ok(next)
     }
 

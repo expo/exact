@@ -815,6 +815,7 @@ fn bar_menu_reader_only_enters_selected_products() {
         own.config.back_display = enabled;
         own.config.uikit.leading_titles = !enabled;
         own.config.title_segments = enabled;
+        own.config.uikit.sheet_stops = enabled;
         own.config.uikit.shared_elements = enabled;
         let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
         let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
@@ -825,6 +826,7 @@ fn bar_menu_reader_only_enters_selected_products() {
         assert_eq!(selected("exact_bar_menus"), enabled);
         assert_eq!(selected("exact_leading_titles"), !enabled);
         assert_eq!(selected("exact_title_segments"), enabled);
+        assert_eq!(selected("exact_sheet_stops"), enabled);
         assert_eq!(selected("exact_shared_elements"), enabled);
     }
 }
