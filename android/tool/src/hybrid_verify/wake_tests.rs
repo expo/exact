@@ -39,7 +39,11 @@ fn an_update_host_has_the_refusal_bridge_only_if_the_plan_reads_it() {
             let symbols = [updates.then_some(release), bridged.then_some(refusal)];
             let symbols: String = symbols.into_iter().flatten().collect();
             let fits = verify(&plan, false, &dex, &symbols).is_ok();
-            assert_eq!(fits, bridged == (updates && read), "{field}, {updates}, {bridged}");
+            assert_eq!(
+                fits,
+                bridged == (updates && read),
+                "{field}, {updates}, {bridged}"
+            );
         }
     }
 }

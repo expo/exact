@@ -148,7 +148,8 @@ fn an_apk_with_signed_updates_needs_every_part_of_them() {
 
 #[test]
 fn an_apk_says_why_it_refused_an_update_only_if_its_plan_reads_it() {
-    let exports = REFUSAL_METHODS.map(|m| format!("Java_exact_android_DeliveryRefusals_{m} T 0 1\n"));
+    let exports =
+        REFUSAL_METHODS.map(|m| format!("Java_exact_android_DeliveryRefusals_{m} T 0 1\n"));
     for (reads, class, exported) in [
         (false, false, false),
         (false, false, true),
@@ -166,7 +167,11 @@ fn an_apk_says_why_it_refused_an_update_only_if_its_plan_reads_it() {
             built.tools.android_exports.push_str(&exports.concat());
         }
         let fits = built.check(true).is_ok();
-        assert_eq!(fits, reads == class && reads == exported, "{reads}, {class}, {exported}");
+        assert_eq!(
+            fits,
+            reads == class && reads == exported,
+            "{reads}, {class}, {exported}"
+        );
     }
 }
 
