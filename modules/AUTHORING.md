@@ -164,6 +164,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | [`midi`](#read-notes-from-a-midi-keyboard) | Standalone iOS, Android, web | `device.midi` | None |
 | [`process`](#run-a-command-line-tool) | Linux | `process.run` and the programs, as in `process.run git node` | None |
 | [`reading-text`](#put-readings-above-a-sentence) | web | None | None |
+| `live-text` | iOS 16+, macOS 13+ | None for app files | None |
 | `reminders` | iOS 17+, macOS 14+ | `reminders.write` | `NSRemindersFullAccessUsageDescription` |
 | `scanner` | iOS, macOS | None for image bytes | None |
 | [`screen-capture`](https://exact.expo.dev/docs/platforms/windows#take-a-picture-of-every-display) | Windows | `device.screen-capture` | None |
@@ -961,6 +962,27 @@ and clears a selection in it.
 The [example](schema/src/local/install/reading-text/sentence.contract)
 also hides the readings again. On the other hosts `exact check` refuses
 the view. Show the sentence in a `text` there.
+
+## Select text in a photo
+
+Run `exact module install live-text` in the app directory. Give the view a
+photo in the app’s data, cache or temporary directory.
+
+```contract
+use live-text from "local/live-text"
+
+component App:
+  view:
+    live-text(src="app:/data/page.jpg", width="100%", height=360)
+```
+
+The view fits the whole photo inside its bounds. Where Live Text is
+available, select a word to use system actions such as Copy or Look Up.
+The selection stays on the device. On unsupported hardware the photo
+still appears. Use a different path for each page. A change of `src`
+clears the selection and cancels pending analysis. An unreadable file or
+one larger than 32 MiB leaves the view empty. The longest decoded edge
+is at most 4096 pixels.
 
 ## Port a label scanner
 

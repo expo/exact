@@ -1255,3 +1255,65 @@ fn window_scene_belongs_to_the_live_page_also_when_a_screen_covers_it() {
         assert_eq!(result.status.success(), passes, "{name}: {result:?}");
     }
 }
+
+#[test]
+fn live_text_tracks_the_displayed_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    for (file, content) in local::install::files("live-text").unwrap() {
+        let path = app.join("modules/live-text").join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    }
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"dev.exact.reader","name":"Reader"},"packages":["local/live-text"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.contract"),
+        r#"use live-text from "local/live-text"
+
+component App:
+  view:
+    live-text(src="app:/data/page.jpg", width="100%", height=360)
+"#,
+    )
+    .unwrap();
+    for target in Target::ALL {
+        let loaded = local::load(app, "local/live-text", target);
+        if matches!(target, Target::Ios | Target::Macos) {
+            loaded.unwrap();
+        } else {
+            let reason = loaded.unwrap_err();
+            assert!(reason.contains("modules/live-text/"), "{reason}");
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        compile_app(app);
+        let apple = app.join("modules/live-text/apple");
+        let swift = fs::read_to_string(apple.join("Provider.swift")).unwrap();
+        // Switch pages between the analyzer returning and the view receiving its result.
+        let source = swift
+            .replace("import ExactAppModules", "")
+            .replace("NSHomeDirectory()", "CommandLine.arguments[1]")
+            .replace(r#"Bundle.main.bundleIdentifier ?? """#, r#""test.reader""#)
+            .replace(
+                "let selection = Selection()",
+                "var beforeDelivery: (() -> Void)?\n  let selection = Selection()",
+            )
+            .replace(
+                "guard let result,",
+                "self?.beforeDelivery?()\n      guard let result,",
+            );
+        let (imports, rest) = source.split_once("final class LiveTextModule").unwrap();
+        let (_, view) = rest.split_once("private func readPage").unwrap();
+        let files = fs::read_to_string(apple.join("ExactAppFiles.swift")).unwrap();
+        let (_dir, mut program) = build_provider(
+            include_str!("../../../tests/LiveText.swift"),
+            &format!("{imports}{files}\nprivate func readPage{view}"),
+        );
+        assert!(program.arg(app).status().unwrap().success());
+    }
+}
