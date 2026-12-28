@@ -54,6 +54,7 @@ private func readPage(_ name: String) async -> CGImage? {
 
 private final class PageView: ExactNativeView, SelectionDelegate {
   let selection = Selection()
+  private lazy var analyzer = ImageAnalyzer()
   private var source = ""
   private var generation = 0
   private(set) var work: Task<Void, Never>?
@@ -90,10 +91,8 @@ private final class PageView: ExactNativeView, SelectionDelegate {
 
   required init?(coder: NSCoder) { nil }
 
-  func contentsRect(for interaction: Selection) -> CGRect { picture.bounds }
-
   private func fit() {
-    guard pixels.width > 0 else { return }
+    guard pixels.width > 0, pixels.height > 0 else { return }
     let scale = min(bounds.width / pixels.width, bounds.height / pixels.height)
     let w = pixels.width * scale
     let h = pixels.height * scale
@@ -122,8 +121,7 @@ private final class PageView: ExactNativeView, SelectionDelegate {
     work = Task { [weak self, generation] in
       guard let image = await readPage(name), self?.generation == generation else { return }
       self?.display(image)
-      guard ImageAnalyzer.isSupported else { return }
-      let analyzer = ImageAnalyzer()
+      guard ImageAnalyzer.isSupported, let analyzer = self?.analyzer else { return }
       let result = try? await analyzer.analyze(
         image, orientation: .up, configuration: .init([.text]))
       guard let result, self?.generation == generation else { return }

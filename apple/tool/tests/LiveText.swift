@@ -1,12 +1,12 @@
 import AppKit
+import CoreImage
 import VisionKit
-
-typealias ExactNativeView = NSView
 
 @main
 struct LiveTextTest {
   @MainActor static func main() async throws {
     _ = NSApplication.shared
+    precondition(LiveTextModule.views.count == 1)
     let window = NSWindow(
       contentRect: CGRect(x: 0, y: 0, width: 400, height: 400),
       styleMask: [.borderless], backing: .buffered, defer: false)
@@ -25,19 +25,32 @@ struct LiveTextTest {
     let root = URL(fileURLWithPath: CommandLine.arguments[1]).appendingPathComponent(
       "Library/Application Support/test.reader/data")
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-    try image.tiffRepresentation!.write(to: root.appendingPathComponent("page.tiff"))
-    page.show("app:/data/page.tiff")
+    // Store the pixels sideways. Only the EXIF orientation makes the page landscape.
+    let sideways = CIImage(data: image.tiffRepresentation!)!.oriented(.left)
+    let photo = CIContext().createCGImage(sideways, from: sideways.extent)!
+    let url = root.appendingPathComponent("page.jpg")
+    let writer = CGImageDestinationCreateWithURL(url as CFURL, "public.jpeg" as CFString, 1, nil)!
+    CGImageDestinationAddImage(
+      writer, photo,
+      [kCGImagePropertyOrientation: CGImagePropertyOrientation.right.rawValue] as CFDictionary)
+    precondition(CGImageDestinationFinalize(writer))
+    page.show("app:/data/page.jpg")
     await page.work!.value
     func check(_ frame: CGRect) {
       page.layoutSubtreeIfNeeded()
       precondition(page.picture.image != nil)
       precondition(page.picture.frame == frame)
       precondition(page.selection.frame == frame)
-      precondition(page.contentsRect(for: page.selection) == page.selection.bounds)
+      if ImageAnalyzer.isSupported {
+        let word = CGPoint(x: frame.minX + frame.width * 0.175, y: frame.midY)
+        let blank = CGPoint(x: frame.minX + frame.width * 0.825, y: frame.midY)
+        precondition(page.selection.hasText(at: page.selection.convert(word, from: page)))
+        precondition(!page.selection.hasText(at: page.selection.convert(blank, from: page)))
+      }
     }
     check(CGRect(x: 0, y: 100, width: 400, height: 200))
-    page.frame.size = CGSize(width: 600, height: 200)
-    check(CGRect(x: 100, y: 0, width: 400, height: 200))
+    page.frame.size = CGSize(width: 600, height: 240)
+    check(CGRect(x: 60, y: 0, width: 480, height: 240))
     if ImageAnalyzer.isSupported {
       precondition(page.selection.analysis?.hasResults(for: .text) == true)
       precondition(page.selection.preferredInteractionTypes == .textSelection)
@@ -45,18 +58,20 @@ struct LiveTextTest {
     page.show("app:/data/missing")
     precondition(page.selection.analysis == nil && page.picture.image == nil)
     if ImageAnalyzer.isSupported {
-      page.show("app:/data/page.tiff")
+      page.show("app:/data/page.jpg")
       page.beforeDelivery = { [weak page] in page?.show("app:/data/missing") }
       let pending = page.work!
       await pending.value
-      precondition(pending.isCancelled && page.selection.analysis == nil)
+      precondition(pending.isCancelled)
+      if page.selection.analysis != nil { exit(42) }
     }
     let missing = page.work!
-    page.show("app:/data/page.tiff")
+    page.show("app:/data/page.jpg")
     precondition(missing.isCancelled)
     let retired = page.work!
     page.show("")
     await retired.value
     precondition(retired.isCancelled && page.selection.analysis == nil && page.picture.image == nil)
+    if !ImageAnalyzer.isSupported { exit(77) }
   }
 }

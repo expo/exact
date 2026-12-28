@@ -1029,7 +1029,6 @@ fn live_video_reads_fragmented_jpegs() {
 #[cfg(target_os = "macos")]
 #[test]
 fn live_video_plays_generated_frames() {
-    use std::process::Command;
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
     let viewer = root().join("apps/live-video");
@@ -1041,6 +1040,13 @@ fn live_video_plays_generated_frames() {
     };
     let selected = macos(&plan, &viewer).unwrap();
     assert!(selected.views && !selected.calls && selected.purposes.is_empty());
+    let mut program = build_view(app, &selected, Some("LiveVideo.swift"));
+    assert!(program.status().unwrap().success());
+}
+
+#[cfg(target_os = "macos")]
+fn build_view(app: &Path, selected: &Packages, fixture: Option<&str>) -> std::process::Command {
+    use std::process::Command;
     let provider = &selected.providers[0];
     fs::write(app.join("Bindings.swift"), &provider.bindings).unwrap();
     let swift = || {
@@ -1075,13 +1081,13 @@ fn live_video_plays_generated_frames() {
     assert!(swift()
         .args(["Bindings.swift", "ExactModules.o", "ExactAppModules.o"])
         .args(&provider.sources)
-        .arg(root().join("apple/tool/tests/LiveVideo.swift"))
+        .args(fixture.map(|file| root().join("apple/tool/tests").join(file)))
         .arg("-o")
         .arg(&program)
         .status()
         .unwrap()
         .success());
-    assert!(Command::new(program).status().unwrap().success());
+    Command::new(program)
 }
 
 #[cfg(target_os = "macos")]
@@ -1333,12 +1339,15 @@ component App:
     }
     #[cfg(target_os = "macos")]
     {
-        compile_app(app);
+        compile("ios", &packages_for(app, "ios"));
         let apple = app.join("modules/live-text/apple");
         let swift = fs::read_to_string(apple.join("Provider.swift")).unwrap();
         // Switch pages between the analyzer returning and the view receiving its result.
         let source = swift
-            .replace("import ExactAppModules", "")
+            .replace(
+                "guard !Task.isCancelled,",
+                "dispatchPrecondition(condition: .notOnQueue(.main))\n  guard !Task.isCancelled,",
+            )
             .replace("NSHomeDirectory()", "CommandLine.arguments[1]")
             .replace(r#"Bundle.main.bundleIdentifier ?? """#, r#""test.reader""#)
             .replace(
@@ -1348,14 +1357,19 @@ component App:
             .replace(
                 "guard let result,",
                 "self?.beforeDelivery?()\n      guard let result,",
+            )
+            .replace(
+                "guard let result, self?.generation == generation",
+                r#"guard let result, CommandLine.arguments.contains("--stale") || self?.generation == generation"#,
             );
-        let (imports, rest) = source.split_once("final class LiveTextModule").unwrap();
-        let (_, view) = rest.split_once("private func readPage").unwrap();
-        let files = fs::read_to_string(apple.join("ExactAppFiles.swift")).unwrap();
-        let (_dir, mut program) = build_provider(
-            include_str!("../../../tests/LiveText.swift"),
-            &format!("{imports}{files}\nprivate func readPage{view}"),
-        );
-        assert!(program.arg(app).status().unwrap().success());
+        let fixture = include_str!("../../../tests/LiveText.swift");
+        fs::write(apple.join("Provider.swift"), format!("{source}\n{fixture}")).unwrap();
+        let mut program = build_view(app, &packages_for(app, "macos"), None);
+        // The same check must catch a delivery with the generation guard disabled.
+        match program.arg(app).status().unwrap().code() {
+            Some(77) => eprintln!("VisionKit analysis unavailable on this Mac"),
+            Some(0) => assert_eq!(program.arg("--stale").status().unwrap().code(), Some(42)),
+            other => panic!("Live Text check failed: {other:?}"),
+        }
     }
 }
