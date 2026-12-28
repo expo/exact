@@ -164,6 +164,12 @@ pub fn schema() -> ModuleSchema {
                     optional: false,
                     doc: "Image or video asset kind.".into(),
                 },
+                FieldDecl {
+                    name: "path".into(),
+                    ty: TypeRef::String { max_bytes: Some(256) },
+                    optional: true,
+                    doc: "Session copy for an Apple provider.".into(),
+                },
             ],
             doc: "Picked or queried media library asset.".into(),
         }],
@@ -179,10 +185,16 @@ pub fn schema() -> ModuleSchema {
                 shared_rust_core: Some("exact-pkg-photos".into()),
                 host_services: vec!["image-handle".into()],
                 grants: vec![],
-                contributions: vec![BundleContribution::AdapterSources {
-                    target: Target::Ios,
-                    paths: vec!["swift/ExactPhotos.swift".into(), "swift/PickerProvider.swift".into()],
-                }],
+                contributions: [Target::Ios, Target::Macos]
+                    .into_iter()
+                    .map(|target| BundleContribution::AdapterSources {
+                        target,
+                        paths: vec![
+                            "swift/ExactPhotos.swift".into(),
+                            "swift/PickerProvider.swift".into(),
+                        ],
+                    })
+                    .collect(),
                 required_config_keys: vec![],
                 doc: "Permissionless system Photo Picker and camera sheet.".into(),
             },

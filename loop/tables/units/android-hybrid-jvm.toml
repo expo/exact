@@ -31,7 +31,7 @@ command -v gradle || { echo "The tests of the Material controls need Gradle." >&
 export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}"
 gradle --no-daemon --console=plain -p android/hybrid/tests/material --project-cache-dir "$PWD/target/android/gradle" testDebugUnitTest
 '''
-hourly_seconds = 244.0
+hourly_seconds = 259.0
 
 builds = "Build the host JNI library with the same URL, share, haptic, collection, orientation, frame count and window request bridges as the test harness."
 exclusive = ["build-directory"]
