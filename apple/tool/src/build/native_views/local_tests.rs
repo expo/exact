@@ -32,6 +32,40 @@ type Report = {
 ";
 
 #[test]
+fn ios_links_only_the_requested_photo_sources_and_purpose() {
+    let purpose = "NSPhotoLibraryUsageDescription";
+    for (example, library) in [("choose", false), ("find", true)] {
+        let dir = root().join("modules/packages/photos/tests").join(example);
+        let built = contract::compile_path_for_build(
+            &dir.join("app.contract"),
+            Default::default(),
+            Some("ios"),
+        )
+        .unwrap();
+        let plan = built.compiled.0.unwrap().0;
+        let packages = ios(&plan, &dir).unwrap();
+        assert!(packages.calls && packages.selected() && !packages.views);
+        let sources = &packages.providers[0].sources;
+        let links = |name| sources.iter().any(|path| path.ends_with(name));
+        assert!(links("Module.swift"));
+        assert_eq!(links("Library.swift"), library, "{example}: {sources:?}");
+        assert_eq!(links("PickerProvider.swift"), !library);
+        assert_eq!(links("ExactPhotos.swift"), !library);
+        if library {
+            assert!(packages.purposes.contains_key(purpose));
+            let missing = tempfile::tempdir().unwrap();
+            let mut manifest: serde_json::Value =
+                serde_json::from_slice(&fs::read(dir.join("app.json")).unwrap()).unwrap();
+            manifest.as_object_mut().unwrap().remove("apple");
+            fs::write(missing.path().join("app.json"), manifest.to_string()).unwrap();
+            assert!(ios(&plan, missing.path()).unwrap_err().contains(purpose));
+        } else {
+            assert!(packages.purposes.is_empty());
+        }
+    }
+}
+
+#[test]
 fn ios_check_and_build_identify_the_missing_photo_purpose() {
     let app = tempfile::tempdir().unwrap();
     let root = app.path();
