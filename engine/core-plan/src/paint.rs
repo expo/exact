@@ -72,6 +72,14 @@ pub fn rotates(b: &BindingsRow) -> bool {
         && (b.id == StyleId::Rotate as u16 || b.id == StyleId::RotateAxis as u16)
 }
 
+pub fn symbol_level(value: f32) -> u32 {
+    if value < 0. {
+        0
+    } else {
+        value.abs().to_bits() + 1
+    }
+}
+
 fn degrees(n: f64) -> Option<f32> {
     let angle = n as f32;
     angle.is_finite().then_some(angle)
@@ -209,6 +217,8 @@ pub struct PaintInputs<'a> {
     pub popover_side: u32,
     pub foreground_blur: Option<f32>,
     pub symbol_rendering: u32,
+    /// One plus the binary32 bits, so an absent declaration differs from zero.
+    pub symbol_value: u32,
     pub symbol_replace: bool,
     pub symbol_palette: Option<Palette>,
     pub tint: Option<Tint>,
@@ -265,9 +275,9 @@ pub struct PaintInputs<'a> {
 }
 
 impl PaintInputs<'_> {
-    pub fn symbol(&self, kind: u32) -> (u32, &[[u32; 3]]) {
+    pub fn symbol(&self, kind: u32) -> (u32, u32, &[[u32; 3]]) {
         if kind != 2 {
-            return (0, &[]);
+            return (0, 0, &[]);
         }
         let palette = (self.symbol_rendering == exact_schema::SymbolRendering::Palette as u32)
             .then(|| self.symbol_palette.as_deref())
@@ -275,7 +285,7 @@ impl PaintInputs<'_> {
             .unwrap_or_default();
         // ImageStyle reserves the low two bits for the kernel rendering mode.
         let flags = self.symbol_rendering | (u32::from(self.symbol_replace) << 2);
-        (flags, palette)
+        (flags, self.symbol_value, palette)
     }
 }
 
@@ -875,6 +885,10 @@ fn read<'a, const BOUND: bool, const DYNAMIC: bool>(
                     continue;
                 };
                 rows.ops.get(index)?
+            }
+            Source::Dynamic(o) if DYNAMIC && o == crate::vocab::StyleId::SymbolValue as u16 => {
+                out.symbol_value = props.style_choice(o).unwrap_or_default();
+                continue;
             }
             Source::Dynamic(o) if DYNAMIC && o == crate::vocab::StyleId::Rotate as u16 => {
                 out.rotation = props

@@ -398,6 +398,7 @@ selection_flags! {
         image_cache_only: true from contract::cache_only_image(plan).is_some(),
         image_edges: true from selection::image_edges(plan),
         symbol_paint: true from has_style(plan, StyleId::SymbolRendering),
+        symbol_value: true from selection::symbol_value(plan),
         symbol_replace: true from selection::symbol_replace(plan),
         face_options: true from selection::face_options(plan),
         symbol_variants: true from selection::symbol_variants(plan),

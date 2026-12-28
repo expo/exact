@@ -336,3 +336,33 @@ component App
     run_window(&home, "Thumbnail", ["--exact-background"]);
     server.join().unwrap();
 }
+
+#[test]
+#[ignore = "compares a mounted symbol with AppKit in a release window"]
+fn variable_symbol_follows_state() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"Signal","id":"org.example.signal"},"host":{"macos":{"workerEngine":false}}}"#,
+    ).unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        r##"component App:
+  state level = 0
+  action toggle:
+    level = 1 - level
+  view:
+    main:
+      image "symbol:sf/wifi" alt="Wi-Fi" testId="wifi" width=48 height=48 font-size=32 color="#ff0000" -exact-symbol-value=level
+      image "symbol:sf/wifi" alt="" testId="replace" width=48 height=48 font-size=32 color="#ff0000" -exact-symbol-value=level -exact-symbol-effect="replace"
+      button "Toggle" testId="toggle" press=toggle
+"##,
+    ).unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-variable-symbol"),
+        "Signal",
+        include_str!("VariableSymbol.swift"),
+        false,
+    );
+}

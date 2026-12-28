@@ -65,11 +65,6 @@ func stringBytes(_ read: (UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?) -
   return String(decoding: UnsafeBufferPointer(start: ptr, count: count), as: UTF8.self)
 }
 
-private final class StubStore {
-  var sources: [UInt32: [UInt8]] = [:]
-  var sizeBatches: [[(UInt32, Float, Float, String)]] = []
-}
-
 func exact_images_snapshot_source(
   _ raw: UnsafeRawPointer?, _ id: UInt32, _ count: UnsafeMutablePointer<Int>?
 ) -> UnsafePointer<UInt8>? {

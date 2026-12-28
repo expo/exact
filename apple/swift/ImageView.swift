@@ -1,5 +1,7 @@
 import UIKit
 
+private func variableSymbol<T>(_: String, _: T, _: UIImage.SymbolConfiguration?) -> UIImage? { nil }
+
 final class SceneImageView: UIImageView {
   #if IMAGE_CONTROL_HIT
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
@@ -14,6 +16,7 @@ final class SceneImageView: UIImageView {
   #endif
   var edgeBindings: [NSLayoutConstraint] = []
   private var backdrop: (UIView, UIImageView)?
+  private var symbolValue: UInt32 = 0
   var imageEdges: UInt32 = 0 {
     didSet { if imageEdges != oldValue { remountEdges() } }
   }
@@ -236,7 +239,7 @@ final class SceneImageView: UIImageView {
   func configure(
     source: String, kind: UInt32, fit: UInt32, tint: UIColor?, label: String,
     loader: ImageLoader, initialSize: CGSize? = nil, lazy: Bool = false,
-    symbolFont: UIFont? = nil, onNatural: ((CGSize?) -> Void)? = nil
+    symbolFont: UIFont? = nil, symbolValue: UInt32 = 0, onNatural: ((CGSize?) -> Void)? = nil
   ) {
     self.lazyLoading = lazy
     let refit = self.fit != fit
@@ -272,11 +275,16 @@ final class SceneImageView: UIImageView {
       }
       if source.isEmpty { onNatural?(nil) }
     }
-    if kind == 2, !source.isEmpty, changed || self.symbolFont != symbolFont {
+    let fontChanged = kind == 2 && self.symbolFont != symbolFont
+    if kind == 2, !source.isEmpty, changed || fontChanged || self.symbolValue != symbolValue {
       self.symbolFont = symbolFont
+      self.symbolValue = symbolValue
       let configuration = symbolFont.map { UIImage.SymbolConfiguration(font: $0) }
       func symbol() -> UIImage? {
-        symbolNamed(source) { UIImage(systemName: $0, withConfiguration: configuration) }
+        symbolNamed(source) {
+          variableSymbol($0, symbolValue, configuration)
+            ?? UIImage(systemName: $0, withConfiguration: configuration)
+        }
       }
       #if VECTORS
         displayedImage = template(initialSize ?? bounds.size) ?? symbol()
@@ -294,7 +302,7 @@ final class SceneImageView: UIImageView {
         let line = (symbolFont ?? .systemFont(ofSize: UIFont.labelFontSize)).lineHeight
         size.height = max(size.height, ceil(line * image.scale) / image.scale)
       }
-      if changed || size != natural {
+      if changed || wasRenewed || (fontChanged && size != natural) {
         natural = size
         onNatural?(displayedImage == nil ? nil : natural)
       }

@@ -916,12 +916,12 @@ impl<const SELECT: u32> Sites<SELECT> {
                     None => (0, None),
                 };
                 let extend = crate::carried::image_edges(row).map_err(fault)?;
-                let (mode, colors) = paint
+                let symbol = paint
                     .as_ref()
                     .map(|p| p.symbol(image.kind))
                     .unwrap_or_default();
                 if let Some(s) =
-                    exact_scene::ImageStyle::for_image(node, fit, extend, tint, ink, mode, colors)
+                    exact_scene::ImageStyle::for_image(node, fit, extend, tint, ink, symbol)
                 {
                     side(sides, s);
                 }

@@ -1225,7 +1225,12 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             if name != Some("Image")
                 && matches!(
                     b.style_id(),
-                    Some(StyleId::SymbolRendering | StyleId::SymbolPalette | StyleId::SymbolEffect)
+                    Some(
+                        StyleId::SymbolRendering
+                            | StyleId::SymbolPalette
+                            | StyleId::SymbolEffect
+                            | StyleId::SymbolValue
+                    )
                 )
             {
                 mark(location, &format!("value.{bname}"), true);
