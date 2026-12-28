@@ -1013,3 +1013,15 @@ fn llp1259_dialog_bind_needs_one_stable_owner() {
         assert!(errors.contains("bind"), "{bad}\n{errors}");
     }
 }
+
+#[test]
+fn a_bound_dialog_lasts_for_one_opening() {
+    for marker in ["restore", "persist"] {
+        let source = BOUND_DIALOG.replace("= none", &format!("= none {marker}"));
+        let error = contract::compile(&source).err().unwrap();
+        assert!(
+            error.message.contains(&format!("Remove `{marker}`")),
+            "{error}"
+        );
+    }
+}

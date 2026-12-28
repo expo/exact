@@ -36,8 +36,9 @@ pub mod test_permission;
 mod apple;
 pub use apple::{
     apple_access, apple_provider, check_ios_background, icloud_container, ios_background_audio,
-    ios_calls_requested, ios_entitlements, refused_background_modes, requests_background_audio,
-    signs_entitlements, AppleAccess, AppleAccessError, AppleProvider, LAUNCH,
+    ios_calls_requested, ios_entitlements, mounts_routes, refused_background_modes,
+    requests_background_audio, signs_entitlements, AppleAccess, AppleAccessError, AppleProvider,
+    LAUNCH,
 };
 mod info_keys;
 pub use info_keys::{check_mac_containers, info_keys, LOCALIZATIONS};
@@ -82,6 +83,8 @@ struct Interface {
 
 #[path = "../../packages/app-icon/src/schema.rs"]
 pub mod app_icon;
+#[path = "../../packages/calls/schema.rs"]
+pub mod calls;
 #[path = "../../packages/dictionary/src/schema.rs"]
 pub mod dictionary;
 #[path = "../../packages/maps/src/schema.rs"]
@@ -874,6 +877,7 @@ pub fn provider_interface(id: &str) -> &str {
             | local_network::PACKAGE_ID
             | location::PACKAGE_ID
             | language_model::PACKAGE_ID
+            | calls::PACKAGE_ID
             | dictionary::PACKAGE_ID
             | SIGN_IN
             | passkeys::PACKAGE_ID
@@ -924,6 +928,7 @@ pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (
             | local_network::PACKAGE_ID
             | location::PACKAGE_ID
             | language_model::PACKAGE_ID
+            | calls::PACKAGE_ID
             | dictionary::PACKAGE_ID
             | passkeys::PACKAGE_ID
             | scanner::PACKAGE_ID
@@ -1049,6 +1054,7 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         (webview::PACKAGE_ID, webview::BROWSER, _) => target == "macos",
         (app_icon::PACKAGE_ID, _, _) => target == "android",
         (scanner::PACKAGE_ID, _, _) => matches!(target, "ios" | "android" | "web"),
+        (calls::PACKAGE_ID, _, _) => target == "ios",
         (dictionary::PACKAGE_ID | translation::PACKAGE_ID, _, _) => {
             matches!(target, "ios" | "macos")
         }
