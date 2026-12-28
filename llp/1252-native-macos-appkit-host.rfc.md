@@ -2690,7 +2690,15 @@ Standalone AppKit apps link AVKit's inline player only when a video
 requests `controls=true` or binds `controls` to an expression that can
 enable them. A change to the controls or loop setting keeps the player
 and playhead. An Origin app reports each request at its binding.
-Both products refuse audio elements, which share the video node type.
+
+An `AudioPlayback` row distinguishes a sound from a film on the same
+scene node kind. A standalone Mac app links the shared audio player
+only for a sound. Its view has no controls or drawing. A covered,
+minimized or hidden window keeps playing. Removing the view or closing
+its window releases the item. A pause by the system holds until Play
+(LLP 1172.023.000). The AppKit test
+`mail::video::audio_follows_its_controls_and_outlives_focus` checks a
+bundled and a saved chapter. Origin and account collections refuse audio.
 
 A video in a virtualized list uses the same engine owner as the list.
 AppKit reads the source, fit and playback flags from the displayed

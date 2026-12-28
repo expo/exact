@@ -120,7 +120,7 @@ export const sections: NavSection[] = [
           'give-a-module-a-server-address': 'Set the address in .env, read it in app.ts and hand it to the module, on the web, iOS, Android and macOS.',
           'reuse-a-swift-package-result': "Convert a Swift package's own type to the type Exact generates, and keep SQLiteData inside a static framework.",
           'build-for-a-phone': 'Build an unsigned IPA or a test-signed APK for a preview, and sign a development build for your own iPhone.',
-          'build-a-widget': 'Give each host a native view with the same props and events, open a SwiftUI Settings scene on a Mac, show a camera prompt on iPhone Duo and fit an HTML note.',
+          'build-a-widget': 'Build a native view, put an AirPlay button beside a player on iPhone, open SwiftUI Settings on Mac, show a camera prompt on iPhone Duo and fit an HTML note.',
           'ask-for-access': 'Declare a capability, approve its grant, request permission from a foreground action and record a route on iOS.',
           'open-a-link-in-the-app': 'Give a custom URL scheme a route in app.json, and read the original link when that route opens.',
           'rebuild-after-a-native-edit': 'See which Swift, Kotlin and provider edits can reuse the built host, and which changes need a fresh build.',
@@ -489,7 +489,7 @@ export const sections: NavSection[] = [
         route: 'twoFinger',
         path: '/docs/learn/two-finger-input',
         source: '@main/game/guide/TWO-FINGER.md',
-        description: 'Let a game read every finger on Android and the web, or two on iOS, so one thumb steers while the other jumps.',
+        description: 'Track independent taps and drags on iOS, Android and the web with one slot per finger.',
       },
       {
         route: 'gamesWeb',

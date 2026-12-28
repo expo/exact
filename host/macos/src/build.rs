@@ -24,11 +24,11 @@ use exact_apple_tool::{
     build::{
         account_origin::{Account, ACCOUNT_SIGNING_REMEDY},
         build_target_core_archive, build_target_origin_archive_with_options as build_origin,
-        build_target_world_archive_with_options as build_world, canonical_archive, clipboard,
-        compile_macos_release, core_archive_recipe, delivery, link_swift_product,
+        build_target_world_archive_with_options as build_world, clipboard, compile_macos_release,
+        core_archive_recipe, delivery, link_swift_product,
         native_views::{local, reuse},
         prebuilt::compile_clock_object,
-        scene_headers,
+        scene_headers, uniform_archive,
     },
     reject_if, root, run_swift, sdk_tool, strings,
 };
@@ -215,11 +215,11 @@ fn write_host_headers(
     template: bool,
 ) -> Result<(), String> {
     let plan = &selected.archive_plan;
-    let (c, swift_scene) = if plan.field_decorations {
+    let (c, swift_scene) = if plan.playback.audio || plan.field_decorations {
         exact_scene::OptionalHeaders::Native(
+            plan.playback.audio,
             false,
-            false,
-            true,
+            plan.field_decorations,
             selected.scene_admission,
             plan.catalogue.starts_with("rust-vectors"),
             plan.images,
@@ -796,8 +796,8 @@ fn build_compiled(
         let swift = attach()?;
         (build()?, swift)
     };
-    let canonical_archive = apple_tool!("build the canonical renderer" => selected.canonical
-        .then(|| canonical_archive(&selected.archive_plan, &config.minimum_os, options.release, &local_work))
+    let uniform_archive = apple_tool!("build the uniform renderer" => selected.uniform
+        .then(|| uniform_archive(&selected.archive_plan, &config.minimum_os, options.release, &local_work))
         .transpose());
     let mut swift_args = driver.clone();
     swift_args.extend_from_slice(&clipboard_args);
@@ -844,7 +844,7 @@ fn build_compiled(
     swift_args.extend(package_links);
     swift_args.extend(path_args([clock_o, archive]));
     let archives = update_archive.into_iter().chain(world_archive);
-    swift_args.extend(path_args(archives.chain(canonical_archive)));
+    swift_args.extend(path_args(archives.chain(uniform_archive)));
     swift_args.extend(strings(&["-o", stage_exec.to_str().unwrap()]));
     apple_tool!("compile/link macOS Swift host" =>
         link_swift_product(&mut swift_args, work_dir, &stage_exec, selected.worlds));
@@ -1002,6 +1002,7 @@ pub fn dev_host_cache_key(minimum_os: &str, swift_dir: &Path) -> Result<String, 
         "native-views/HttpSender.swift",
         "native-views/HttpUpload.swift",
         "native-views/HttpDownload.swift",
+        "video/AudioPlayer.swift",
         "sound/SoundPlayer.swift",
         "sound/SoundCommands.swift",
         "clipboard/ClipboardCommands.swift",

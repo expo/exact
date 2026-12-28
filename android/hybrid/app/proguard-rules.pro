@@ -85,10 +85,10 @@
 -keep class exact.android.LiveUpdateNative {
     public static native <methods>;
 }
--keep class exact.android.CanonicalNative {
+-keep class exact.android.UniformNative {
     public static native <methods>;
 }
--keep class exact.android.CanonicalScenes {
+-keep class exact.android.UniformScenes {
     public static native <methods>;
 }
 -keep class exact.android.PageNative {

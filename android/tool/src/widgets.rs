@@ -256,11 +256,12 @@ fn choices(kind: &str, configuration: &Configuration, kinds: &[EntityKind]) -> S
 }
 
 /// Whether an APK that has no widgets for the given `reason` lacks one of app.json for a home screen.
-/// Refuses an app that reads its placed widgets.
+/// Refuses an app that reads its placed widgets or offers one.
 pub fn leaves_out_widgets(app_dir: &Path, app: &Plan, reason: &str) -> Result<bool> {
     let manifest = contract::Manifest::read(app_dir)?;
     let needs = format!("the widgets of the app, which this APK leaves out: {reason}");
     contract::placed_widgets(&manifest, app, Some(&needs))
+        .and_then(|_| contract::offers_widgets(app, Some(&needs)))
         .map_err(|errors| contract::format_compile_errors(&errors))?;
     let widgets = manifest.widgets()?;
     Ok(widgets.iter().any(Widget::on_home_screen))
@@ -285,6 +286,7 @@ pub fn stage_widgets(app_dir: &Path, app: &Plan, out: &Path) -> Result<Staged> {
     let mut components = String::new();
     let mut configurations = String::new();
     let mut classes = String::new();
+    let mut listed = Vec::new();
     let mut pictures = false;
     for (kind, entry) in &entries {
         let Declaration::Widget(widget) = &entry.declaration else {
@@ -317,6 +319,7 @@ pub fn stage_widgets(app_dir: &Path, app: &Plan, out: &Path) -> Result<Staged> {
             configurations += &choices(kind, configuration, &kinds);
         }
         let kind = literal(kind);
+        listed.push(format!("{kind} to \"{slug}\""));
         let _ = writeln!(
             classes,
             "class ExactWidget_{slug} : ExactWidget({kind}, \"{slug}\")"
@@ -353,6 +356,8 @@ pub fn stage_widgets(app_dir: &Path, app: &Plan, out: &Path) -> Result<Staged> {
             files.push((name, theme(colours, night).into()));
         }
     }
+    let pins = choices && contract::offers_widgets(app, None).map_err(refused)?;
+    let listed = listed.join(", ");
     let kotlin = format!("package exact.android
 
 /** The files that the app saves: the name, the value with the resources that it reads, and the classes of the widgets that show it. */
@@ -360,6 +365,12 @@ internal val widgetFiles = listOf<Triple<String, String, List<String>>>(
 {saves})
 
 internal const val WIDGET_CHOICES = {choices}
+
+/** Whether the app offers a widget with its choices. */
+internal const val WIDGET_PINS = {pins}
+
+/** The kind of each widget, and the part of it in the names of its class and its plan. */
+internal val listedWidgets = listOf({listed})
 
 /** The choices of each widget that has some, by its class. */
 internal val widgetConfigurations = mapOf<String, WidgetConfiguration>(

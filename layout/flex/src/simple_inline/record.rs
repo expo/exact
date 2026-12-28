@@ -176,19 +176,9 @@ pub(super) fn record_flex_child_obs(
             && !it.size[0].is_some()
             && !widest
     };
-    // Laid out at both sizes, an image does not show that its height gave its width.
-    let width_from_height = || {
-        a == 1
-            && it.is_leaf()
-            && it.basis_definite()
-            && !it.stretch()
-            && !it.size[0].is_some()
-            && is_image()
-    };
     let mut cross_ok = !given[b]
         || (!fitted_container()
-            && (it.cross_known.is_some() || fitted_cross || (single_line && c_inner[b].is_some()))
-            && !width_from_height());
+            && (it.cross_known.is_some() || fitted_cross || (single_line && c_inner[b].is_some())));
     // A stretched container of a row takes the height of the line, which weighed its own.
     if !cross_ok && a == 0 && it.is_container() && !c_inner[1].is_some() && !it.size[1].is_some() {
         (content_height, cross_ok) = (true, true);

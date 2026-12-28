@@ -169,6 +169,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | `reminders` | iOS 17+, macOS 14+ | `reminders.write` | `NSRemindersFullAccessUsageDescription` |
 | `scanner` | iOS, macOS | None for image bytes | None |
 | [`screen-capture`](https://exact.expo.dev/docs/platforms/windows#take-a-picture-of-every-display) | Windows | `device.screen-capture` | None |
+| `shortcut-holds` | macOS | `device.global-shortcuts` | None |
 | `speech` | iOS, macOS | `speech.recognize`, `media.microphone` | `NSSpeechRecognitionUsageDescription`, `NSMicrophoneUsageDescription` |
 | [`speech-synthesis`](#highlight-the-spoken-text) | iOS, macOS, Android, web | None | None |
 | [`group-storage`](#share-files-between-ios-apps) | iOS, macOS | `group:<id>/` | App Group |
@@ -234,6 +235,53 @@ call fails or the user declines.
 Run `exact check ios` or the corresponding host check, then rebuild the
 app. Exercise the prompt and denial paths on a device with the hardware
 you plan to use.
+
+For push-to-talk on a Mac, run `exact module install shortcut-holds` and
+add `device.global-shortcuts` to `grants` in `app.json`. Put the bindings in
+one resource so the app receives the edges in order, even when another
+app has focus.
+
+```contract
+use ShortcutHold, shortcutHolds from "local/shortcut-holds"
+
+component App:
+  state listening = false
+  resource hold = shortcutHolds(keys=["Fn", "Control+Fn"], cancelOnEscape=true) when listening as shape ShortcutHold else empty()
+  action toggle:
+    listening = !listening
+  view:
+    column:
+      button (listening ? "Stop" : "Enable shortcut") press=toggle
+      if listening:
+        text hold.reason
+        text hold.keys
+        text hold.phase
+```
+
+Use either binding or both. The stream accepts `Globe` and `Fn+Control`
+as aliases. After `ready`, each `pressed`, `released` or `cancelled`
+reports `Fn` or `Control+Fn` in `keys`, even when you use an alias.
+Adding Control releases Fn before pressing Control+Fn. With Control
+already down, Fn starts Control+Fn directly. Lifting either key sends
+one `released`. Shift, Option or Command ends an active hold and
+prevents either binding from starting. Press Fn again without those
+modifiers to start another hold, even if you listen only for Control+Fn.
+
+Omit `cancelOnEscape` to listen only for modifier changes. With it set
+to true, the first Escape with just the held keys cancels the take.
+Even if the stream is full, the front app does not receive that Escape.
+Discard the take on `cancelled` or stream failure. Releasing the keys
+after cancellation sends no further event. Escape works normally outside
+the hold.
+
+An `unavailable` event or a cancellation with a `reason` ends the stream.
+You can retry as soon as you correct the problem.
+For `input-monitoring` or `accessibility`, allow the app under
+System Settings → Privacy & Security → Input Monitoring or Accessibility,
+respectively. Exclusive cancellation needs Accessibility. For `secure-input`,
+leave the secure field or unlock the Mac. For `busy`, close the other
+subscription in this session. `unsupported` means the binding is unknown
+or macOS could not install or keep the required event tap.
 
 For dictation on a Mac, run `exact module install desktop-accessibility` and
 add `device.global-shortcuts` and `device.desktop-accessibility` to
@@ -1124,6 +1172,214 @@ before saving it. To customize recognition, edit
 `modules/scanner/apple/Provider.swift` and rebuild the app. For example,
 turn on `usesLanguageCorrection` for prose. Keep it off for serial numbers.
 
+**Choose a line in a photo.** On iOS and macOS, import `recognizeLines`
+from `"local/scanner"` in `app.ts` and call
+`await recognizeLines({ image, languages: ["ja-JP", "en-US"] })`.
+Pass BCP 47 tags in priority order. The provider matches Vision’s tags
+without regard to case. If there’s no exact match for a short tag like
+`ja`, it uses the first supported tag starting with `ja-`, such as `ja-JP`.
+Tags that match the same language count once, in the first one's place.
+It skips unsupported tags. If none remain, the call fails with
+`invalidArgument` before decoding the image. Pass `[]` for automatic
+language detection.
+
+The result is a `RecognizedPage`. Its `width` and `height` are the pixel
+dimensions of the upright image Vision read, after the size limit.
+Each line has `text` and a `boundingBox` in those pixels. Its `x` and
+`y` start at the top left and increase rightward and downward. Divide
+horizontal values by the page width and vertical values by its height
+to normalize them. An empty page has `lines=[]`.
+
+Here two lines stand in for the page returned by the call. Show the
+same upright photo at its own aspect ratio. The transparent buttons
+name each line for a screen reader. Use `p.lines[i].text` for translation.
+The checker warns about using the position as a key. That is intentional
+because the lines of one page stay in Vision's reading order, even when
+two have the same text. Clear the selection when you change pages.
+
+```contract
+use TextBox, RecognizedLine, RecognizedPage from "local/scanner"
+
+component App:
+  derive first = RecognizedLine(text="Page", boundingBox=TextBox(x=100, y=50, width=300, height=50))
+  derive last = RecognizedLine(text="Page", boundingBox=TextBox(x=100, y=350, width=300, height=50))
+  derive p = RecognizedPage(width=800, height=500, lines=[first, last])
+  state photo = "app:/data/page.jpg"
+  state chosen = -1
+  action choose(i: number):
+    chosen = i
+  view:
+    box position="relative" width="100%" aspect-ratio=(p.width / p.height):
+      image photo alt="" width="100%" height="100%"
+      for line, i in p.lines.slice(0, 500) key=i:
+        button aria-label=line.text press=choose(i) background-color="transparent" position="absolute" left=`${line.boundingBox.x / p.width * 100}%` top=`${line.boundingBox.y / p.height * 100}%` width=`${line.boundingBox.width / p.width * 100}%` height=`${line.boundingBox.height / p.height * 100}%`:
+          text (chosen == i ? "•" : "")
+```
+
+**Pick a line from the live camera on iOS.** For a reader that needs
+only the tapped text, use this app-owned module instead of installing
+the photo scanner. VisionKit keeps the frames, recognition and highlights
+on the device. In `app.json`, give the camera grant a purpose.
+
+```json
+{
+  "app": {"name": "Reader", "id": "dev.exact.reader"},
+  "packages": ["local/scanner"],
+  "grants": ["media.camera"],
+  "apple": {"permissions": {"NSCameraUsageDescription": "Pick a sentence to translate."}}
+}
+```
+
+Declare the presentation in `modules/scanner/module.contract`.
+
+```text
+type ScannedLine = { outcome: string, text: string }
+
+module:
+  requires media.camera
+  present scanLine(languages: string[]) -> ScannedLine
+```
+
+In `app.contract`, keep the last sentence if the reader swipes the
+scanner away (`cancelled`). Only `picked` carries text. If the host refuses
+the presentation, `failed(picked)` lets the reader know to try again.
+
+```contract
+use scanLine, ScannedLine from "local/scanner"
+
+component App:
+  state sentence = ""
+  state notice = ""
+  mutation picked as shape ScannedLine then landed
+  action scan:
+    notice = ""
+    send picked = scanLine(languages=["ja-JP"])
+  action landed:
+    match picked:
+      some(line):
+        if line.outcome == "picked":
+          sentence = line.text
+        elif line.outcome == "denied":
+          notice = "Allow camera access in Settings."
+        elif line.outcome == "unavailable":
+          notice = "This device cannot scan text."
+      none:
+        notice = ""
+  view:
+    column:
+      button "Scan a sentence" press=scan disabled=pending(picked)
+      text (failed(picked) ? "Could not open the scanner. Try again." : notice)
+      text sentence
+```
+
+Put this provider in `modules/scanner/ios/Provider.swift`. Check
+[device support](https://developer.apple.com/documentation/visionkit/datascannerviewcontroller)
+before asking for camera access. The closure returned to `context.present`
+keeps the delegate alive for one scan and dismisses it if the call ends
+early. The first tap clears the delegate’s scanner before stopping
+recognition, so a second tap cannot change the result. Send the text
+when dismissal finishes. `waitForDismissal` holds a cancelled call until
+the scanner has left the screen, so the reader can scan again at once.
+
+```swift
+import AVFoundation
+import ExactAppModules
+import ExactModules
+import UIKit
+import VisionKit
+
+final class ScannerModule: ExactModule {
+  func scanLine(context call: CallContext, args: LocalScanner_ScanLineArgs) async throws
+    -> ScannedLine
+  {
+    let unavailable = ScannedLine(outcome: "unavailable", text: "")
+    guard DataScannerViewController.isSupported else { return unavailable }
+    let allowed: Bool
+    switch AVCaptureDevice.authorizationStatus(for: .video) {
+    case .authorized: allowed = true
+    case .notDetermined: allowed = try await context.request(.camera, for: call)
+    default: allowed = false
+    }
+    guard allowed else { return ScannedLine(outcome: "denied", text: "") }
+    guard DataScannerViewController.isAvailable else { return unavailable }
+
+    var scan: LineScan?
+    return try await context.present(call, waitForDismissal: { await scan?.dismissed() }) {
+      presenter, reply in
+      let scanner = DataScannerViewController(
+        recognizedDataTypes: [.text(languages: args.languages)],
+        recognizesMultipleItems: true, isHighlightingEnabled: true)
+      let owner = LineScan(scanner, reply)
+      scanner.modalPresentationStyle = .pageSheet
+      scanner.delegate = owner
+      presenter.present(scanner, animated: true) {
+        guard owner.scanner === scanner else { return }
+        do { try scanner.startScanning() } catch { owner.finish(scanner, unavailable) }
+      }
+      guard scanner.presentingViewController != nil else {
+        throw ModuleCallError.busy(resource: "presentation")
+      }
+      scanner.presentationController?.delegate = owner
+      scan = owner
+      return { owner.finish(scanner, nil) }
+    }
+  }
+}
+
+@MainActor
+final class LineScan: NSObject, DataScannerViewControllerDelegate,
+  UIAdaptivePresentationControllerDelegate
+{
+  private(set) var scanner: DataScannerViewController?
+  private let reply: ExactSDKReply<ScannedLine>
+  private var ended = false
+  private var waiter: CheckedContinuation<Void, Never>?
+
+  init(_ scanner: DataScannerViewController, _ reply: ExactSDKReply<ScannedLine>) {
+    self.scanner = scanner
+    self.reply = reply
+  }
+
+  func dataScanner(_ sender: DataScannerViewController, didTapOn item: RecognizedItem) {
+    guard case .text(let line) = item else { return }
+    finish(sender, ScannedLine(outcome: "picked", text: line.transcript))
+  }
+
+  func dataScanner(
+    _ sender: DataScannerViewController,
+    becameUnavailableWithError error: DataScannerViewController.ScanningUnavailable
+  ) {
+    finish(sender, ScannedLine(outcome: "unavailable", text: ""))
+  }
+
+  func presentationControllerDidDismiss(_ sheet: UIPresentationController) {
+    guard let scanner, sheet.presentedViewController === scanner else { return }
+    self.scanner = nil
+    scanner.stopScanning()
+    end(ScannedLine(outcome: "cancelled", text: ""))
+  }
+
+  func finish(_ sender: DataScannerViewController, _ result: ScannedLine?) {
+    guard scanner === sender else { return }
+    scanner = nil
+    sender.stopScanning()
+    guard sender.presentingViewController != nil else { return end(result) }
+    sender.dismiss(animated: result != nil) { self.end(result) }
+  }
+
+  func dismissed() async {
+    if !ended { await withCheckedContinuation { waiter = $0 } }
+  }
+
+  private func end(_ result: ScannedLine?) {
+    ended = true
+    if let result { reply.send(result) }
+    waiter?.resume()
+    waiter = nil
+  }
+}
+```
+
 ## Keep files between launches
 
 For named TypeScript sources on iOS, macOS and Android, run
@@ -1806,6 +2062,37 @@ Finder on macOS. Pass the `path` of a file in the drop action’s `e.files`.
 `releasePickedFile` with `requires fs.read` instead. On iOS, `removeFile`
 requires both `requires fs.write` in the module and `"fs.write app:/tmp"` in
 `app.json`.
+
+#### Hash a picked file
+
+A server that stores uploads can ask for the SHA-256 of a file before it takes
+the file. On iOS and macOS, neither Contract nor `app.ts` can read the bytes of a
+picked file, so the hash needs a module. Declare an operation such as
+`async fileHash(path: string) -> string` beside `importDictionary`, and add it
+to the provider. It reads the file in parts, so a video of several gigabytes
+needs no more memory than a small one.
+
+```swift
+import CryptoKit
+
+extension DictionaryModule {
+  func fileHash(context: CallContext, args: LocalDictionary_FileHashArgs) async throws -> String {
+    try await self.context.withFile(args.path, for: context) { url in
+      let file = try FileHandle(forReadingFrom: url)
+      defer { try? file.close() }
+      var hash = SHA256()
+      while let part = try file.read(upToCount: 1 << 20), !part.isEmpty {
+        try Task.checkCancellation()
+        hash.update(data: part)
+      }
+      return hash.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+  }
+}
+```
+
+Then [send the file](https://exact.expo.dev/docs/learn/typescript#send-an-app-file) from
+`app.ts` with the same `path` and the hash.
 
 ### Keep 64-bit IDs and revisions exact
 
@@ -3879,6 +4166,90 @@ final class Card: ExactModule, ExactHatchProvider {
 }
 ```
 
+### Put the AirPlay button beside a player
+
+On iPhone, put an [AVRoutePickerView](https://developer.apple.com/documentation/avkit/avroutepickerview)
+beside the chapter controls. The system lists the outputs. Choosing one
+changes the route for every player using the app’s audio session. The
+picker needs no reference to the private player inside `audio`.
+
+In `app.json`, register the local module and set `audio_session` to
+`playback`. On the first audible play, the standalone iOS app selects
+[long-form audio for AirPlay](https://developer.apple.com/documentation/avfoundation/supporting-airplay-in-your-app).
+The [playback category](https://developer.apple.com/documentation/avfaudio/avaudiosession/category-swift.struct/playback)
+also lets the chapter play with the silent switch on. If a recording is
+under way, the chapter uses the recorder’s session settings. In an app
+with a `device.calls` provider, omit `audio_session` so the provider
+controls the session.
+
+```json
+{
+  "app": { "id": "org.example.reader", "name": "Reader" },
+  "packages": ["local/route-picker"],
+  "audio_session": "playback"
+}
+```
+
+Declare the view in `modules/route-picker/module.contract`.
+
+```text
+module:
+  view route-picker:
+```
+
+In `modules/route-picker/ios/RoutePicker.swift`, return the system button.
+Leave video devices at their normal priority.
+
+```swift
+import AVKit
+import ExactAppModules
+import UIKit
+
+final class RoutePickerModule: ExactModule {
+  override class var views: [String: ExactNativeFactory] {
+    [Picker.tag: Picker.factory { _, events in Picker(events: events) }]
+  }
+}
+
+private final class Picker: LocalRoutePicker_RoutePicker {
+  private let picker = AVRoutePickerView()
+  override var view: UIView { picker }
+
+  override init(events: ExactNativeEvents) {
+    super.init(events: events)
+    picker.prioritizesVideoDevices = false
+  }
+}
+```
+
+In `app.contract`, replace the example URL with your chapter. The menu
+sets the speed on the same player whichever output you choose.
+
+```contract
+use route-picker from "local/route-picker"
+
+component App:
+  state paused = true
+  state speed = "1.25"
+  action toggle:
+    paused = !paused
+  action stopped:
+    paused = true
+  view:
+    row:
+      audio src="https://example.org/chapter.mp3" paused=paused playbackRate=(speed == "1.25" ? 1.25 : 1) pause=stopped ended=stopped
+      button (paused ? "Play" : "Pause") press=toggle
+      select bind=speed aria-label="Speed":
+        option "1×" value="1"
+        option "1.25×" value="1.25"
+      route-picker width=44 height=44
+```
+
+Run `exact check ios`. On an iPhone, start at 1.25×, choose a speaker
+and switch back to the phone. Dismissing the picker without a selection
+leaves the route and speed alone. If iOS pauses playback when an output
+disconnects, press Play to resume.
+
 ### Get the answer of a view command
 
 A command answers when its declaration names a type:
@@ -4721,7 +5092,7 @@ WebKit lays out the first page. No navigation observer is needed.
 
 If two views compete, use `navigationScroll` to name a Contract scroller.
 That choice takes precedence. See
-[Duo Lab’s hosted page](../apps/duo-lab/modules/guide-list/ios/GuideList.swift).
+[Duo Lab’s hosted page](https://github.com/expo/exact/blob/main/apps/duo-lab/modules/guide-list/ios/GuideList.swift).
 
 Choose which HTTPS origins to allow. Check the initial URL, links and
 redirects against that list. Use the
@@ -5531,7 +5902,9 @@ Leave both out of `host.ios.backgroundModes`. The transport already supplies
 both modes. Microphone access alone adds neither.
 
 Keep call handling in one provider. It owns microphone authorization, audio
-and call teardown. UIKit video, the `@exact/media` recorder and a separate
+and call teardown. If you use an `audio` element, omit `audio_session` from
+`app.json` so the call transport controls the session.
+UIKit video, the `@exact/media` recorder and a separate
 provider that requires both `speech.recognize` and `media.microphone` can
 replace the call's audio session. Exact refuses to link them alongside the
 transport. This includes the installed `local/speech` provider.
