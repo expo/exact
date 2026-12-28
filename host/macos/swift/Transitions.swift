@@ -304,14 +304,18 @@
           // Layout is the box before the authored transform. Moving an
           // ancestor changes neither these local coordinates nor their clock.
           let before = old.row.offset(old.size)
-          // A pose holds the centre of the box at its size in each frame. Without one, a pivot
-          // that moves with the size takes the clock of the size.
-          let pivots = row.transitions & 32 != 0 && old.row.factors == row.factors
-          let after = poses ? row.offset(size) : pivots ? before : row.offset(old.size)
+          // Apply the new scale at the old size. A combined pose already follows the size.
+          let after = row.offset(poses ? size : old.size)
           let x = old.position.x - layer.position.x - before.x + after.x
           let y = old.position.y - layer.position.y - before.y + after.y
-          update(
-            "position.y", y, 0, timing, relativeTo: old.position.y + old.correction.y, layout: true)
+          var base = old.position.y + old.correction.y
+          let jumps = !whole && !poses && old.row.factors != row.factors
+          if jumps, let shown = layer.presentation()?.bounds.size {
+            // An interrupted position includes the old scale at the displayed height.
+            // Replace only its share of the unfinished resize.
+            base += old.row.offset(shown).y - before.y - (row.offset(shown).y - after.y)
+          }
+          update("position.y", y, 0, timing, relativeTo: base, layout: true, restart: jumps)
           update("bounds.size.height", old.size.height, size.height, timing, layout: true)
           if whole {
             update(

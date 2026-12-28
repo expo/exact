@@ -77,6 +77,8 @@ extension ExactMacAppDelegate {
         scale: hypot(matrix.a, matrix.b),
         centre: CGPoint(x: live.position.x + middle.x, y: live.position.y + middle.y))
     }
+    let restInstant = shown("instant")
+    let restBottom = shown("bottom")
     let names = [
       "card", "panel", "drawer", "after", "mix", "below", "corner", "pinned", "hung", "held",
       "middle",
@@ -100,6 +102,19 @@ extension ExactMacAppDelegate {
         "held": (40 * e, 0, 1.5, 0, 30 * e),
         "middle": (40 * e, 0, 1.5, 0, 20 * e),
       ]
+      let instant = shown("instant")
+      let top = instant.centre.y - instant.height * instant.scale / 2
+      if abs(top - restInstant.centre.y + 10) > 0.6
+        || abs(instant.height - 20 - 40 * e) > 0.6
+        || instant.scale != (view("instant").bounds.height == 60 ? 1.5 : 1)
+      {
+        wrong.append("\(when) instant scale moved the corner to \(top) at \(instant)")
+      }
+      let bottom = shown("bottom")
+      let edge = bottom.centre.y + bottom.height * bottom.scale / 2
+      if abs(edge - restBottom.centre.y - 10 - 40 * e) > 0.6 || bottom.scale != instant.scale {
+        wrong.append("\(when) bottom origin at \(edge) for \(bottom)")
+      }
       for name in names {
         let (first, live, (height, angle, scale, x, y)) = (
           rest[name]!, shown(name), expected[name]!
