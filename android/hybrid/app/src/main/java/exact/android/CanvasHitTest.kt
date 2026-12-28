@@ -355,7 +355,7 @@ private fun hitTestNode(
     if (node.inert || !inside || node.isPointerNone) return false
     if (APP_SURFACES && scene.isSurface(node)) {
         if (clipped || node.isDisabled || !pointInsideRoundedNativeNode(node, nx, ny, effH)) return false
-        out.include(node)
+        out.include(node, nx, ny, effH)
         return true
     }
     // An editor owns its content box even when its background is transparent.
