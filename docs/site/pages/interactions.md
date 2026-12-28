@@ -2089,7 +2089,27 @@ On iOS, a button, box or text follows the first contact until it lifts or UIKit 
 For handwriting on the web and iOS, bind the four handlers on the drawing pad.
 
 ```contract
-view width=280 height=240 touch-action="none" pointerdown=start pointermove=move pointerup=finish pointercancel=discard
+component App:
+  state contact = -1
+  state points: PointerSample[512] = []
+  state strokes = 0
+  action start(e: PointerEvent):
+    contact = e.pointerId
+    points = e.samples.slice(0, 512)
+  action move(e: PointerEvent):
+    if contact == e.pointerId:
+      points = points.concat(e.samples.slice(0, 512)).slice(0, 512)
+  action finish(e: PointerEvent):
+    if contact == e.pointerId:
+      strokes = strokes + 1
+      contact = -1
+  action discard:
+    points = []
+    contact = -1
+  view:
+    column gap=12:
+      view aria-label="Pad" width=280 height=240 touch-action="none" pointerdown=start pointermove=move pointerup=finish pointercancel=discard
+      text `${strokes} strokes, ${points.length} points in the last one`
 ```
 
 Read `e.samples` in an action that takes `e: PointerEvent`. Each `PointerSample` gives `offsetX` and `offsetY` from the pad's inner border and `timeStamp` in milliseconds on the host's clock. A move gives all the measured points in order, including the latest one. Append the list once. A browser without coalesced events gives just the current point.
