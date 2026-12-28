@@ -607,6 +607,7 @@ class ExactCanvasView(
     private fun drawPage(canvas: Canvas) {
         // A blur's recording starts from the ground.
         val ground = if (isGround && !scene.backdrops.recording) themeState.surfaceArgb(isDarkMode) else 0
+        if (CANONICAL && scene.canonical.draw(this, canvas, ground)) return
         if (drawPbFrame != null) {
             primitives.drawGround(canvas, 0, width, height, ground)
         } else {
@@ -621,6 +622,7 @@ class ExactCanvasView(
     }
 
     private fun drawDialog(canvas: Canvas, root: SceneNode) {
+        if (CANONICAL && scene.canonical.draw(this, canvas, 0)) return
         val save = canvas.save()
         val colX = scene.columnOf(root.id)?.colX ?: 0f
         val x = -((root.shownX + scene.transforms.dx(root)) * density + colX * density)
@@ -660,7 +662,7 @@ class ExactCanvasView(
         val isIncomingPreview = ExactPredictiveBack.ENABLED && pb != null && pb.isIncomingNode(node.id)
         val allowCovered = ExactPredictiveBack.ENABLED && isIncomingPreview && pb.phase != ExactPredictiveBack.Phase.SETTLING_COMMIT
         val isOutgoingPreview = ExactPredictiveBack.ENABLED && pb != null && node.id == pb.outgoingNodeId
-        val gt = gestureTransform(node.id)
+        val gt = gestureTransform(node.id).let { if (SHARED_ELEMENTS) scene.shared.faded(node.id, it) else it }
         val opacity = gt.opacityOr(node.opacity)
         val holdsExit = EXIT_MOTION && scene.exits.holds(node.id)
         if (canvas.isSharePicture && gt.drawnOpacity(node.opacity) <= 0f) return
@@ -906,7 +908,7 @@ class ExactCanvasView(
                 primitives.drawSymbol(canvas, node, wPx, hPx, symbols, ink())
             } else {
                 val bmp = imageBitmap(node)
-                if (bmp != null) {
+                if (bmp != null && !(SHARED_ELEMENTS && scene.shared.drawPicture(canvas, node, bmp, wPx, hPx, density))) {
                     primitives.drawFittedBitmap(canvas, bmp, node, wPx, hPx, hasRadius)
                 } else canvas.missingShareContent(wPx, hPx)
             }
@@ -1225,7 +1227,7 @@ class ExactCanvasView(
                 val totalDx = abs(x - downX)
                 val totalDy = abs(y - downY)
                 if (starting && exceededTouchSlop(totalDx, totalDy, touchSlop.toFloat())) {
-                    var lock = downHit?.choose(scene, totalDx, totalDy) ?: ScrollAxisLock(0, SCROLL_AXIS_NONE)
+                    var lock = downHit?.choose(scene, x - downX, y - downY) ?: ScrollAxisLock(0, SCROLL_AXIS_NONE)
                     if (gestures.claimDrag(downHit, event, downX, downY, lock.nodeId != 0)) {
                         if (LAYOUT_PANS && gestures.hasActivePan) {
                             gestures.startPanVelocity(tracker, event, downHit)

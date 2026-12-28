@@ -4,6 +4,7 @@ import AppKit
 /// disabled button, where the cell draws it with the ink of that state.
 private final class ReplacingSymbol: NSImageView {
   private var name = ""
+  private var value: UInt32 = 0
   private var owner: (UInt32, UInt32)?
   weak var cellOwner: NSButtonCell?
 
@@ -25,7 +26,7 @@ private final class ReplacingSymbol: NSImageView {
 
   override func resize(withOldSuperviewSize oldSize: NSSize) { place() }
 
-  func show(_ glyph: NSImage, _ next: String, _ identity: (UInt32, UInt32)) {
+  func show(_ glyph: NSImage, _ next: String, _ identity: (UInt32, UInt32), _ level: UInt32) {
     let same = owner.map { $0 == identity } ?? false
     if #available(macOS 14, *), same, name != next, window != nil, cellOwner?.isEnabled != false,
       !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -33,16 +34,18 @@ private final class ReplacingSymbol: NSImageView {
       // The press that changes the glyph has hidden this view.
       isHidden = false
       setSymbolImage(glyph, contentTransition: .replace)
-    } else if !same || name != next || image?.symbolConfiguration != glyph.symbolConfiguration {
+    } else if !same || name != next || value != level
+      || image?.symbolConfiguration != glyph.symbolConfiguration
+    {
       image = glyph
     }
-    (name, owner) = (next, identity)
+    (name, owner, value) = (next, identity, level)
   }
 }
 
 @MainActor func macReplacingSymbol(
   _ parent: NSView, _ cell: NSButtonCell?, _ image: NSImage?, _ name: String?,
-  _ id: UInt32, _ generation: UInt32, _ tint: NSColor?
+  _ id: UInt32, _ generation: UInt32, _ tint: NSColor?, value: UInt32 = 0
 ) -> Bool {
   let current = parent.subviews.first { $0 is ReplacingSymbol } as? ReplacingSymbol
   guard let image, let name else {
@@ -59,7 +62,7 @@ private final class ReplacingSymbol: NSImageView {
     view.userInterfaceLayoutDirection = parent.userInterfaceLayoutDirection
   }
   if cell == nil, view.contentTintColor != tint { view.contentTintColor = tint }
-  view.show(image, name, (id, generation))
+  view.show(image, name, (id, generation), value)
   view.place()
   return true
 }

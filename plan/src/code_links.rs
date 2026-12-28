@@ -112,6 +112,8 @@ pub struct Archive {
     pub text_language: bool,
     /// Hold the text of a subtree below a text size category.
     pub text_size_limit: bool,
+    /// Draw the lines of a text in a colour of their own.
+    pub decoration_ink: bool,
     /// Resolve the colour roles that follow `accent-color`.
     pub accent_roles: bool,
     /// Show the design in the modes of its axes.
@@ -121,7 +123,7 @@ pub struct Archive {
 }
 
 impl Archive {
-    fn markers(&mut self) -> [(&mut bool, &'static str); 21] {
+    fn markers(&mut self) -> [(&mut bool, &'static str); 22] {
         [
             (&mut self.defaults, "+defaults"),
             (&mut self.functions, FUNCTION_SUFFIX),
@@ -141,6 +143,7 @@ impl Archive {
             (&mut self.run_room, "+run-room"),
             (&mut self.text_language, "+text-language"),
             (&mut self.text_size_limit, "+text-size-limit"),
+            (&mut self.decoration_ink, "+decoration-ink"),
             (&mut self.accent_roles, "+accent-roles"),
             (&mut self.theme_modes, "+theme-modes"),
             (&mut self.dials, "+dials"),
@@ -175,6 +178,7 @@ impl Archive {
             RUN_ROOM => self.run_room,
             TEXT_LANGUAGE => self.text_language,
             TEXT_SIZE_LIMIT => self.text_size_limit,
+            DECORATION_INK => self.decoration_ink,
             ACCENT_ROLES => self.accent_roles,
             THEME_MODES => self.theme_modes || self.dials,
             DIALS => self.dials,
@@ -272,6 +276,9 @@ pub const TEXT_LANGUAGE: &str = "// text language\n";
 /// Fixed products only limit text sizes when a style sets `-exact-max-text-size`.
 pub const TEXT_SIZE_LIMIT: &str = "// text size limits\n";
 
+/// Fixed products only colour the lines of a text when a style sets `text-decoration-color`.
+pub const DECORATION_INK: &str = "// decoration inks\n";
+
 /// Fixed products only keep room beside a run when an element inside a paragraph has padding.
 pub const RUN_ROOM: &str = "// room beside runs\n";
 
@@ -281,6 +288,9 @@ pub const THEME_MODES: &str = "// theme modes\n";
 /// Fixed products only compute colours when the design has a dial that changes while the app
 /// runs. Its links have [`THEME_MODES`] too, whose code holds and applies those colours.
 pub const DIALS: &str = "// dials\n";
+
+/// Fixed products only read the colours of surface arguments when a canvas passes one.
+pub const SURFACE_COLORS: &str = "// surface colours\n";
 
 /// A plan with `setLocale` changes its language and keeps the choice.
 pub const LOCALE_CHOICE: &str = "// language choice\n";

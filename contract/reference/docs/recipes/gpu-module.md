@@ -336,7 +336,7 @@ in its colours.
 
 | Direction | With | What it is for |
 |---|---|---|
-| In | `surface=meter(level=level)` | A setting. `ARGS` declares each argument as `Arg::number`, `Arg::string` or `Arg::boolean`, and the `canvas` passes all of them by name. |
+| In | `surface=meter(level=level)` | A setting. `ARGS` declares each argument as `Arg::number`, `Arg::string`, `Arg::boolean` or `Arg::color`, and the `canvas` passes all of them by name. |
 | In | `postMessage(text, "meter")` | An event, which arrives as `Input::Message`. Send it once the canvas is on the screen; a message sent earlier is dropped. |
 | Out | `cx.send(text)`, or `waker.send(text)` from another thread | An event. Each text runs the action that `message=` names, in the order sent. |
 | Out | `cx.publish(json)` | The current state: one JSON object of up to 64 KiB, which `exactSurface("meter")` reads. The app sees the newest object. |
@@ -345,9 +345,45 @@ For `canvas surface=term(focused=true)`, declare `Arg::boolean("focused")` in `A
 `args.boolean("focused")?` in `Surface::args`. In a stage test, pass
 `Args::default().with_boolean("focused", true)`.
 
+The `canvas` of a game under `worlds` takes no arguments. Write `surface=garden()` and send each value
+with `postMessage(text, "garden")`, which the game reads as a command. On the web, a game that
+[`web_worlds` mounts](../../../../web/AUTHORING.md#mount-a-built-game) takes literal arguments as its start
+options. If the app also runs on iOS, macOS or Android, put that `canvas` under
+`if page.platform == "web":` and one without arguments in the `else:`.
+
 `cx.send` never waits for the app. Up to 64 messages and 64 KiB can wait together; `send` answers
 `Err(Full)` for one more. Keep large data, such as a terminal's output, in your crate, and send
 small events such as a new title or an ended session.
+
+### Pass a colour of the design
+
+On the web and Android a canvas can pass a colour with `color("…")`, which takes a token of
+`app.forma`, a colour role such as `-exact-label`, or a CSS colour:
+
+```text
+canvas surface=board(background=color("surface.board"), dot=color("board.dot"))
+```
+
+Declare `Arg::color("background")` in `ARGS`. `args.color("background")?` answers red, green, blue
+and alpha as four `u8` in sRGB, not multiplied by alpha:
+
+```rust
+self.background = args.color("background")?.map(|channel| f32::from(channel) / 255.0);
+// In draw:
+gpu.pass(self.background, |pass| { /* … */ })?;
+```
+
+The colour is the one that a box in the canvas's place shows. `light-dark()`, the nearest
+`color-scheme` and `setScheme` all count. When one of them changes the colour, `args` runs once
+with the new values and the surface draws once. A colour outside sRGB is clipped to it. `AccentColor`
+is the nearest `accent-color`, else the design's colour for it, else the system's.
+
+`color(…)` takes one literal, and belongs only in the arguments of a surface. To choose while the app
+runs, pass each colour and a boolean that says which one to draw. An app's own `fn color` keeps its
+meaning. A token that follows a mode or a run-time dial is refused.
+
+`exact check` refuses `color(…)` for iOS, macOS, Linux and Windows. Keep the colours in the crate
+there, and pass a boolean that picks one.
 
 ## Hear fingers, the mouse and keys
 
@@ -357,6 +393,7 @@ small events such as a new title or an ended session.
 | `Wheel(w)` | Points to scroll by in `w.delta`. `w.precise` tells a trackpad from a wheel with steps, and `w.momentum` marks a scroll that runs out by itself on a Mac. |
 | `Pinch(p)` | Two fingers: multiply your zoom by `p.scale`, around `p.at`. The fingers' own contacts end with `Cancel`. |
 | `Key(k)` | A physical key. |
+| `Edit(edit)` | On Android, a draft, committed text or a deletion from the software keyboard. |
 | `Focus(on)` | Whether the window takes input. |
 | `Visibility(shown)` | Whether the host shows the surface. |
 
@@ -545,8 +582,20 @@ that `device` makes everything again.
   canvas ends the surface and raises `error=` once. To start again after an error, remove
   the canvas and mount it again. Resizing it alone leaves it stopped.
 - The surface gets its arguments and `postMessage`, and sends messages, errors and `exactSurface`
-  values. A press gives it physical keys while the page has focus. The soft keyboard and
-  text composition are unavailable. Use `Pointer`, `Pinch` and `Wheel` for gestures.
+  values. A press gives it physical keys while the page has focus. Use `Pointer`, `Pinch` and
+  `Wheel` for gestures.
+- To type into a drawer, add `inputmode="text"` to its `canvas`, as in
+  [the terminal](../../../../apps/surface-terminal). Tap the canvas to open the software keyboard.
+  The page makes room as it does for a field. A drag or pinch leaves the keyboard closed.
+  The drawer owns its document and cursor. Handle `Input::Edit(edit)` in `Surface::input`.
+  - `Edit::Compose { text, marked: [start, end] }` replaces the previous draft. Underline
+    the marked part of `text`. The offsets count UTF-16 units and exclude the end.
+  - `Edit::Commit(text)` clears the draft and inserts the string once. An empty string
+    cancels the draft. Enter and the editor action send `"\n"`.
+  - `Edit::Delete { before, after, code_points }` removes text on either side of the cursor
+    or draft. Count Unicode scalar values when `code_points` is true and UTF-16 units otherwise.
+  Losing focus, leaving the page or setting `inputmode="none"` ends the editor and cancels
+  any unfinished draft.
 - Back, a hidden window, and a page, dialog or sheet over the canvas end each contact with
   `Cancel`. A key that is down when the focus leaves the surface ends then too.
 - Give the canvas an `aria-label`. TalkBack reads that name and the latest `cx.describe`
@@ -568,8 +617,12 @@ that `device` makes everything again.
 | `surface "terminal" has no drawer. …` | Add the canvas's name to `surfaces`. |
 | `"terminal" is in "surfaces" and in "worlds". Keep one.` | Remove one of the two keys. |
 | `surface "garden" raises no error. …` | Remove `error=`. Only a canvas under `surfaces` raises it. |
+| `surface "garden" is a game, which takes no arguments. …` | Remove the arguments and send the values with `postMessage`. |
 | `surface terminal takes frame and font, not fnt.` | Correct the name, or declare it in `ARGS`. |
 | `surface terminal takes font as a number, not a string.` | Pass a number, or declare `Arg::string`. |
+| ``color("board.dt")`: `board.dt` is no colour token …` | Correct the name. The message ends with the nearest one. |
+| ``dot=color(…)` passes a colour to a surface, which macos does not do yet. …` | Pass a boolean or a number for that host. |
+| `surface "garden" takes no color(…). …` | Only a type under `surfaces` gets a colour, not a game, a shader or a 2D drawer. |
 | `terminal_view must also build on this machine, which bakes its shaders. …` | Move device-only dependencies under `[target.…dependencies]`. |
 | `terminal_view PIPELINES[0], cells.wgsl:14: …` | Fix the shader at that line. |
 | `The app's surfaces use wasm-bindgen, whose tool did not run. …` | Run the `cargo install` command that the message ends with. |

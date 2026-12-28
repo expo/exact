@@ -119,7 +119,19 @@ pub fn linked_bodies(
     plan: &exact_plan::Plan,
     images: bool,
 ) -> std::result::Result<Vec<Vec<u8>>, String> {
-    let usage = exact_core_link::admit_ios(plan, images)?.used;
+    let usage = if plan.tools.is_empty() {
+        exact_core_link::admit_ios(plan, images)?
+    } else {
+        // UIKit has already linked these actions as App Intent entry points.
+        exact_core_link::admit_ios_product(
+            plan,
+            images,
+            exact_core_link::IosArchive::Standalone,
+            true,
+            &mut Default::default(),
+        )?
+    }
+    .used;
     let mut bodies = std::collections::BTreeSet::new();
     each_expression(plan, &usage, exact_core_link::DYNAMIC.opcodes, |_, key| {
         bodies.insert(key);
@@ -270,9 +282,9 @@ fn read(app_dir: &Path) -> Result<Option<exact_delivery::DeliveryBootstrap>> {
     Ok(Some(cfg))
 }
 
-/// An iOS update needs each widget intent it reads, the drawing code for its vectors and
-/// the installed font table. A plan names drawings and font stacks by number, so another
-/// file can show the wrong shape or font (LLP 1172.014 E2).
+/// An iOS update needs each widget intent it reads, the drawing code for its vectors, and the
+/// installed font table and route settings. A plan names drawings, font stacks and routes by
+/// number, so another table can show the wrong shape, font or sheet (LLP 1172.014 E7).
 pub fn ios_needs(plan: &exact_plan::Plan) -> std::collections::BTreeSet<String> {
     let vectors = exact_apple_stamp::vectors::needed(plan);
     let vectors = vectors.then(|| exact_delivery::IOS_VECTORS.to_owned());
@@ -285,7 +297,22 @@ pub fn ios_needs(plan: &exact_plan::Plan) -> std::collections::BTreeSet<String> 
         .filter(|row| plan.str(row.source) == exact_plan::PLACED_WIDGETS)
         .filter_map(|row| exact_core_plan::host_facts::literal_target(plan, row))
         .map(|kind| format!("{PLACED_KIND}{kind}"));
-    vectors.chain(fonts).chain(placed).collect()
+    let routes = route_settings(plan);
+    vectors.chain(fonts).chain(placed).chain(routes).collect()
+}
+
+fn route_settings(plan: &exact_plan::Plan) -> Option<String> {
+    let settings = swift_hooks::window_hooks::numbered_settings(plan);
+    table_name(exact_delivery::IOS_ROUTES, &settings)
+}
+
+/// The name of a table that a build compiles into the app, or nothing for an empty one.
+pub fn table_name(prefix: &str, table: &str) -> Option<String> {
+    (!table.is_empty()).then(|| format!("{prefix}{}", digest(table)))
+}
+
+pub(super) fn digest(bytes: impl AsRef<[u8]>) -> String {
+    format!("{:x}", Sha256::digest(bytes))
 }
 
 /// The parts of the drawing code that an app links only for its own drawings. Without one of them
@@ -341,6 +368,10 @@ pub(super) fn record_ios_needs(
         cfg.linked_capabilities
             .insert(format!("host.ios.v1.{}", drag_table(bundle)?));
     }
+    let worlds = publication::worlds(&manifest.json)?;
+    let shown = worlds.keys().next();
+    let shown = shown.and_then(|first| world_table_name(exact_delivery::IOS_WORLDS, plan, first));
+    cfg.linked_capabilities.extend(shown);
     let widgets = super::widgets::declared::digests(app_dir, manifest, plan)?;
     cfg.linked_capabilities.extend(widgets);
     let bytes = serde_json::to_vec(&cfg)?;
@@ -350,15 +381,15 @@ pub(super) fn record_ios_needs(
 }
 
 /// Refuses an iOS update that brings another plan's drawings, or that leaves out what its plan
-/// needs. It may leave a name out, for an app from before these names, if its drawings and fonts
-/// have the numbers of `prior`, the release inside that app.
+/// needs. It may leave a name out, for an app from before these names, if its drawings, fonts and
+/// route settings have the numbers of `prior`, the release inside that app.
 pub fn check_ios_update(
     prior: Option<&exact_plan::Plan>,
     plan: &exact_plan::Plan,
     manifest: &exact_delivery::BundleManifest,
 ) -> std::result::Result<(), String> {
     use exact_apple_stamp::vectors::bake;
-    use exact_delivery::{IOS_VECTORS, VECTORS};
+    use exact_delivery::{IOS_ROUTES, IOS_VECTORS, IOS_WORLDS, VECTORS};
     const COPY: &str = "Copy linked_capabilities from delivery.json and the assets from delivery-assets.json, both in the app that the candidate was built as.";
     let needs = ios_needs(plan);
     let listed = &manifest.linked_capabilities;
@@ -384,6 +415,26 @@ pub fn check_ios_update(
                 "The update brings no {VECTORS} of its own plan. {COPY}"
             ));
         }
+    }
+    // An installed app with settings keeps them also for a plan without any.
+    let settings = route_settings(plan);
+    let mut names = listed.iter().filter(|name| name.starts_with(IOS_ROUTES));
+    if let Some(name) = names.clone().find(|name| Some(*name) != settings.as_ref()) {
+        return Err(format!(
+            "The update lists {name}, the route settings of another plan. {COPY}"
+        ));
+    }
+    if names.next().is_none() && prior.and_then(route_settings) != settings {
+        return Err(format!("The update has other route settings than the recovery release and does not list them. An installed app would give a route the split widths or sheet of another one. Ship a new binary. {COPY}"));
+    }
+    // Only the app.json tells a world from a canvas that the app draws, so a missing name passes.
+    let canvases = super::world::canvas_digest(plan);
+    let own = |name: &str| name.rsplit('#').next() == canvases.as_deref();
+    let mut worlds = listed.iter().filter(|name| name.starts_with(IOS_WORLDS));
+    if let Some(name) = worlds.find(|name| !own(name)) {
+        return Err(format!(
+            "The update lists {name}, the canvas worlds of another plan. {COPY}"
+        ));
     }
     let kept = |name: &str| {
         prior.is_some_and(|prior| match name == IOS_VECTORS {

@@ -194,6 +194,9 @@ pub(crate) fn sheets(
             root_css.extend(include_str!("route-shared.css").lines());
         }
     }
+    if options.page_fade {
+        root_css.extend(include_str!("route-fade.css").lines());
+    }
     if options.page_motion {
         root_css.extend(include_str!("page-motion.css").lines());
     }

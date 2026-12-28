@@ -335,20 +335,24 @@ fn sharing_requires_an_appkit_picker_only_when_used() {
         "component App:\n  action send:\n    share(text=\"Hi\", html=\"<b>Hi</b>\")\n  view:\n    button \"Send\" press=send\n",
     )
     .unwrap();
+    let chosen = contract::compile(include_str!("mail/share.contract")).unwrap();
     let toolbar = contract::compile(include_str!("mail/share-toolbar.contract")).unwrap();
     let config = MacosAppConfig::defaults_for("Share");
     for release in [false, true] {
-        for (plan, expected, html, anchor) in [
-            (&plan, true, false, false),
-            (&plain, false, false, false),
-            (&rich, true, true, false),
-            (&toolbar, true, false, true),
+        for (plan, expected, html, anchor, preview) in [
+            (&plan, true, false, false, false),
+            (&plain, false, false, false, false),
+            (&rich, true, true, false, false),
+            (&chosen, true, true, false, true),
+            (&toolbar, true, false, true, false),
         ] {
             let selected = select_for_plan(plan, &config, release);
             assert_eq!(selected.archive_plan.share_html, html);
+            assert_eq!(selected.archive_plan.share_preview, preview);
             let (_, swift) = emit_links(&selected);
             assert_eq!(swift.contains("NSSharingServicePicker"), expected);
             assert_eq!(swift.contains("registerDataRepresentation"), html);
+            assert_eq!(swift.contains("if kind == 105"), preview);
             assert_eq!(swift.contains("toolbar.delegate is MacToolbarHost"), anchor);
         }
     }
@@ -790,6 +794,8 @@ fn only_an_app_with_controls_links_the_first_click() {
         ("text \"Hello\"", false),
         ("column cursor=\"pointer\" width=10 height=10", false),
         ("button \"Go\"", true),
+        (r#"button "Good" -exact-accepts-first-click=false"#, true),
+        (r#"button "Good" -exact-accepts-first-click=true"#, true),
         ("text \"Go\" href=\"\"", false),
         ("text \"Go\" href=\"https://example.test/\"", true),
         ("text \"Go\" role=\"button\" press=go", true),
@@ -799,8 +805,12 @@ fn only_an_app_with_controls_links_the_first_click() {
             "component App:\n  state n = 0\n  action go:\n    n = 1\n  view:\n    {view}\n"
         );
         let plan = contract::compile(&source).unwrap();
-        let (_, links) = emit_links(&select_for_plan(&plan, &config, true));
+        let selected = select_for_plan(&plan, &config, true);
+        let (_, links) = emit_links(&selected);
         assert_eq!(links.contains("acceptsFirstMouse"), linked, "{view}");
+        let policy = view.contains("-exact-accepts-first-click");
+        assert_eq!(selected.archive_plan.mac_first_click, policy, "{view}");
+        assert_eq!(links.contains("hints.flags & 16"), policy, "{view}");
     }
 }
 

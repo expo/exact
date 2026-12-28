@@ -262,6 +262,7 @@ fn reader_run(p: &Plan, n: &NodesRow) -> bool {
                 | LetterSpacing
                 | TextColor
                 | TextDecorationLine
+                | TextDecorationColor
                 | TextTransform
                 | WhiteSpace
                 | PaddingTop

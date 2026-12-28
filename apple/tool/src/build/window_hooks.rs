@@ -28,6 +28,33 @@ pub(super) fn route_detent_specs(plan: &exact_plan::Plan) -> Vec<(u32, Vec<Strin
         .collect()
 }
 
+/// The settings that `Links.swift` holds by route or page number, one a line. An update cannot
+/// change them, so `delivery.json` names their digest.
+pub(crate) fn numbered_settings(plan: &exact_plan::Plan) -> String {
+    let mut out = String::new();
+    for split in route_split_specs(plan) {
+        let _ = writeln!(out, "split {split:?}");
+    }
+    for stops in route_detent_specs(plan) {
+        let _ = writeln!(out, "stops {stops:?}");
+    }
+    for stops in exact_core_plan::native_tables::page_stops(plan) {
+        let _ = writeln!(out, "page {stops:?}");
+    }
+    for (route, form, width) in plan.sheet_sizes() {
+        let _ = writeln!(out, "size {:?}", (route.0 + 1, form, width));
+    }
+    for (row, undimmed) in sheet_options(plan) {
+        let preferences = (row.edge_attached, row.scroll_expands(), row.width_follows());
+        let _ = writeln!(
+            out,
+            "options {:?}",
+            (row.route.0 + 1, preferences, undimmed)
+        );
+    }
+    out
+}
+
 use exact_schema::detents::{route_order, Detent};
 
 fn identifier(stop: Detent, scope: &str, key: u32, declared: usize) -> String {
@@ -486,6 +513,7 @@ pub(crate) struct OwnerPolicy {
     pub bar_width: bool,
     pub bar_guide: bool,
     pub view_geometry: bool,
+    pub size_classes: bool,
     pub document_regions: bool,
     pub inspector: bool,
     pub search_detail: bool,
@@ -584,6 +612,7 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
         bar_guide: exact_core_plan::geometry_bar_guide(plan),
         vertical_bar,
         sidebar,
+        size_classes: selection::size_classes(plan),
         view_geometry: exact_core_plan::geometry_view(plan)
             || selection::view_region_styles(plan)
             || selection::readable_rows(plan),
@@ -690,6 +719,7 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
     swift_sources! { out;
         hooks.window_host && (policy.controller_margins || reloaded_margins) => [include_str!("../../../swift/ControllerMargins.swift")];
         policy.view_margins || reloaded_margins => [include_str!("../../../swift/ViewMargins.swift")];
+        (policy.size_classes || policy.reloadable) && !hooks.canvas => [include_str!("../../../swift/SizeClasses.swift")];
         policy.view_geometry && !hooks.canvas => [include_str!("../../../swift/ViewGeometry.swift")];
         policy.keyboard_tracking => [include_str!("../../../keyboard/KeyboardEdges.swift")];
         policy.keyboard_guide => [

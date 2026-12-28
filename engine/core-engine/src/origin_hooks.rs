@@ -122,15 +122,28 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     /// Only actions that read geometry need the current root-relative frames.
     pub(super) fn sync_geometry_frames(&mut self) {
+        self.sync_input_frames(None);
+    }
+
+    pub(super) fn sync_input_frames(&mut self, origin: Option<SlotId>) {
+        let Some(session) = &self.session else { return };
+        if !session.layout_reads().any {
+            return;
+        }
+        let scope = origin
+            .map(|slot| host_commands::row_scope(session.core(), slot))
+            .unwrap_or_default();
+        let targets = (!scope.is_empty()).then(|| self.targets_in_scope(&scope));
         if let Some(session) = &mut self.session {
-            Self::refresh_frames(session, &mut self.view, &self.inspect);
+            Self::refresh_frames(session, &mut self.view, &self.inspect, targets.as_ref());
         }
     }
 
-    pub(super) fn refresh_frames(
+    fn refresh_frames(
         session: &mut Session<DATA, SELECT>,
         view: &mut PublicationState<SELECT>,
         _inspect: &InspectionState,
+        targets: Option<&BTreeMap<String, host_commands::CommandTarget>>,
     ) {
         use exact_core::scene_delta::StringProperty;
         let epoch = session.core().scene_base().head;
@@ -142,7 +155,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         #[cfg(exact_engine_development)]
         let walked;
         let tables = match &view.last {
-            Some(_) if view.frame_epoch == Some(epoch) => return,
+            Some(_) if targets.is_none() && view.frame_epoch == Some(epoch) => return,
             Some(last) => &last.tables,
             #[cfg(exact_engine_development)]
             None if _inspect.dev.is_some() => {
@@ -158,7 +171,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let mut geometry = exact_core_plan::Geometry::default();
         (geometry.frames, geometry.transformed) = tables.action_frames(|node| {
             let row = reader.get(reader.resolve(node.node)?)?;
-            let name = row.properties.owned(StringProperty::Id).ok().flatten();
+            let name = row
+                .properties
+                .owned(StringProperty::Id)
+                .ok()
+                .flatten()
+                .filter(|id| {
+                    targets.is_none_or(|map| map.get(id).is_some_and(|t| t.slot == row.id))
+                });
             if let Some(name) = name.as_ref().filter(|_| reads.langs) {
                 geometry.langs.push((name.clone(), lang(&reader, row.id)));
             }
@@ -199,7 +219,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             geometry.ranges = view.measured.as_ref().and_then(|m| m.ranges.clone());
         }
         session.set_action_geometry(geometry);
-        view.frame_epoch = view.last.as_ref().map(|_| epoch);
+        // A later action in the same revision can run in a different row.
+        view.frame_epoch = view
+            .last
+            .as_ref()
+            .filter(|_| targets.is_none())
+            .map(|_| epoch);
     }
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -341,17 +366,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         Some([x, y, w, h, cw, ch])
     }
 
-    /// Content that overflows on one side only cannot move along the other.
-    fn scrolls_across(
-        style: &exact_core::style_ir::ComputedStyle,
-        port: &exact_core::layout_seam::ScrollPort,
-    ) -> bool {
-        match (port.horizontal_maximum > 0., port.maximum > 0.) {
-            (across, down) if across != down => across,
-            _ => style.horizontal_scroll(),
-        }
-    }
-
     /// How far a scroller's content has travelled across and down.
     pub(crate) fn travel(
         session: &Session<DATA, SELECT>,
@@ -386,7 +400,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         if !Self::scrolls_across(&style, &port) {
             [0., offset]
-        } else if style.horizontal_scroll() && style.scrolls_left() {
+        } else if style.scrolls_left() {
             // The children lie to the right of the left edge that a host scrolls from.
             [port.horizontal_maximum - offset, 0.]
         } else {

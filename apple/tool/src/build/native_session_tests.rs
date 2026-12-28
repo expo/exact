@@ -407,6 +407,22 @@ fn seeded_a_field_without_submit_keeps_the_delivery_stubs() {
 
 #[test]
 fn seeded_button_hosts_link_the_configuration_and_read_overrides_with_native_hints() {
+    for (attrs, enabled) in [("", false), (" destructive=true", true)] {
+        let app = plan(&format!("button \"Save\"{attrs}"));
+        let b = Host::default()
+            .button()
+            .heading()
+            .native_hints()
+            .emit(&app)
+            .unwrap();
+        assert_eq!(b.swift.contains("button.role ="), enabled);
+        assert_eq!(
+            b.required_cfgs
+                .iter()
+                .any(|v| *v == "exact_destructive_button"),
+            enabled
+        );
+    }
     let plan = plan("button \"Save\"");
     let config = crate::root().join("apple/glass/ButtonConfiguration.swift");
     let button = || Host::default().button().heading();
@@ -1020,5 +1036,25 @@ fn only_a_plan_with_a_text_size_limit_links_it_and_captures_its_categories() {
             .into_iter()
             .collect();
         assert_eq!(found, sizes, "{limit}");
+    }
+}
+
+#[test]
+fn title_sizing_is_opt_in() {
+    let plan = plan(r#"text "The next train to the city leaves in ten minutes""#);
+
+    for (host, expected) in [
+        (Host::default(), false),
+        (Host::default().title_sizing(), true),
+    ] {
+        let bindings = host.emit(&plan).unwrap();
+        for source in [
+            "embedding/TitleSurface",
+            "embedding/TitleFit",
+            "swift/FittingWidth",
+        ] {
+            let file = crate::root().join(format!("apple/{source}.swift"));
+            assert_eq!(bindings.required_sources.contains(&file), expected);
+        }
     }
 }

@@ -135,6 +135,7 @@ pub fn fixed_answers(app: &Path, plan: Plan) -> std::result::Result<Plan, String
 pub(super) fn admit_mapped(
     (plan, map): &(Plan, SourceMap),
     origin: Option<&Origin>,
+    intents: bool,
     fallback: impl FnOnce(String) -> Failure,
 ) -> Result<()> {
     use exact_core_link::IosArchive::*;
@@ -146,7 +147,7 @@ pub(super) fn admit_mapped(
     };
     let images = exact_core_link::plan_uses_images(plan)
         || archive != Account && crate::selection::native(plan, "Image");
-    exact_core_link::admit_ios_with_sites(plan, images, archive, &mut gaps)
+    exact_core_link::admit_ios_product(plan, images, archive, intents, &mut gaps)
         .map(drop)
         .map_err(|reason| {
             crate::admit::paint_failure(plan, map, &gaps).unwrap_or_else(|| fallback(reason))
@@ -161,7 +162,7 @@ pub fn admit_ios_collection(
     let app = compiled.directory.clone();
     let (mapped, origin) =
         select_collection(source, Target::Standalone(&app, false), compiled, false)?;
-    admit_mapped(&mapped, Some(&origin), |why| {
+    admit_mapped(&mapped, Some(&origin), false, |why| {
         refusal(source, origin.range.clone(), why)
     })?;
     Ok(mapped)

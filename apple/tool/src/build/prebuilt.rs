@@ -164,8 +164,10 @@ impl Recipe {
             ResidentKind::Core if self.live => {
                 Some("exact-apple-session/gestures,exact-apple-session/ibex-carrier,exact-apple-images/clipboard-writer")
             }
-            ResidentKind::Calls | ResidentKind::CanvasCalls => Some("app-calls"),
-            _ => None,
+            ResidentKind::Core => Some("exact-apple-session/gestures"),
+            ResidentKind::Calls => Some("app-calls,exact-apple-session/gestures"),
+            ResidentKind::CanvasCalls => Some("app-calls"),
+            ResidentKind::Canvas => None,
         }
     }
 
@@ -184,8 +186,9 @@ impl Recipe {
     fn key(&self, read: impl Fn(&Path) -> std::io::Result<Vec<u8>>) -> Result<Identity> {
         let mut recipe = self.cache_recipe();
         if self.live {
-            let runtime = root().join("modules/apple-runtime/ExactModules.swift");
-            recipe.push_str(&digest(&read(&runtime)?));
+            for runtime in super::swift_link::module_runtime(TRIPLE) {
+                recipe.push_str(&digest(&read(&runtime)?));
+            }
         }
         input_key(&root(), self.packages(), SDK, &recipe, read)
     }
@@ -228,7 +231,10 @@ impl Recipe {
             (!canvas, "exact_pointer_events"),
             (!canvas, "exact_pointer_samples"),
             (!canvas, "exact_context_events"),
-            (!canvas || app.localized, "exact_wall_clock"),
+            (
+                !canvas || app.localized || app.wall_clock,
+                "exact_wall_clock",
+            ),
             (shared || app.page, "exact_page"),
             (app.activities, "exact_activities"),
             (!canvas || app.localized, "exact_localized"),
@@ -240,6 +246,7 @@ impl Recipe {
             (app.app_upload || self.live, "exact_app_upload"),
             (app.app_download || self.live, "exact_app_download"),
             (app.app_secrets, "exact_app_secrets"),
+            (app.live_queries, "exact_live_queries"),
             (self.live, "exact_root_settings"),
             (self.live, "exact_sounds"),
             (app.images, "exact_canvas_images"),
@@ -641,7 +648,7 @@ pub(super) fn stamp_with<'a>(
     let haptics = haptics::Patterns::for_plan(app, &manifest.json, &plan)?;
     let (surfaces, vector_data) = resident::admit(&plan, &map, app, data_app, None, interactive)?;
     let output = output()?;
-    let drawers = surfaces.drawers;
+    let drawers = surfaces.drawers.clone();
     let bytes = plan.encode();
     let kind = ResidentKind::for_plan(&bytes, !drawers.is_empty())?;
     let mut plan_step = step(
@@ -672,10 +679,10 @@ pub(super) fn stamp_with<'a>(
             data_app,
             &host,
             options,
-            drawers.clone(),
+            surfaces,
             super::canvas::Host::Resident(kind),
-            surfaces.has_undrawn,
             &plan,
+            None,
         )?;
         let archive_step = step(
             ARCHIVE,

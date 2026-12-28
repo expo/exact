@@ -335,6 +335,7 @@ fn seeded_map_registration_requires_a_placed_view_and_its_schema() {
             exact_pkg_local_auth::schema,
             exact_pkg_local_network::schema,
             exact_pkg_location::schema,
+            exact_pkg_sign_in::schema,
             exact_pkg_passkeys::schema,
             exact_pkg_photos::schema,
             exact_pkg_background::schema,

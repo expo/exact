@@ -34,6 +34,7 @@
 }
 -keep class exact.android.PlaybackService { public <init>(); }
 -keep class exact.android.ExactDocumentActivity { public <init>(); }
+-keep class exact.modules.exact_app_icon.LauncherActivity { public <init>(); }
 -keep class exact.android.QuietPush {
     private static native <methods>;
 }
@@ -78,6 +79,15 @@
     public static native <methods>;
 }
 -keep class exact.android.SocketStream
+-keep class exact.android.LiveUpdateNative {
+    public static native <methods>;
+}
+-keep class exact.android.CanonicalNative {
+    public static native <methods>;
+}
+-keep class exact.android.CanonicalScenes {
+    public static native <methods>;
+}
 -keep class exact.android.PageNative {
     public static native <methods>;
 }
@@ -163,6 +173,10 @@
 -keep class dev.exact.shell.ExactWorldGlyphs {
     *;
 }
+-keep class dev.exact.shell.ExactSurfaceText {
+    private static native <methods>;
+}
+-keep class exact.android.SurfaceKeyboard
 -keep class dev.exact.shell.ExactAppSurface {
     private static native <methods>;
     private void onNativeMessage();

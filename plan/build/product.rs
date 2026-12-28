@@ -23,6 +23,8 @@ pub struct Selection {
     pub route_results: bool,
     pub send_keys: bool,
     pub dials: bool,
+    /// No archive has it: a prebuilt session serves Apple, which refuses these colours.
+    pub surface_colors: bool,
 }
 
 impl Selection {
@@ -50,6 +52,7 @@ impl Selection {
             route_results: links.contains(code_links::ROUTE_RESULTS),
             send_keys: links.contains(code_links::SEND_KEYS),
             dials: links.contains(code_links::DIALS),
+            surface_colors: links.contains(code_links::SURFACE_COLORS),
         }
     }
 }
@@ -105,6 +108,10 @@ pub fn selected(plan: &str) -> Selection {
     if selection.dials {
         println!("cargo:rustc-cfg=exact_dials");
     }
+    println!("cargo:rustc-check-cfg=cfg(exact_surface_colors)");
+    if selection.surface_colors {
+        println!("cargo:rustc-cfg=exact_surface_colors");
+    }
     selection
 }
 
@@ -129,6 +136,7 @@ fn readers(plan: &str) -> Selection {
         route_results: code.route_results,
         send_keys: code.send_keys,
         dials: code.dials,
+        surface_colors: false,
     };
     println!("cargo:rerun-if-env-changed=EXACT_ORIGIN_CODE");
     println!("cargo:rerun-if-env-changed=EXACT_CORE_LINKS");
@@ -172,11 +180,15 @@ fn readers(plan: &str) -> Selection {
             run_room: true,
             text_language: true,
             text_size_limit: true,
+            decoration_ink: true,
             accent_roles: true,
             theme_modes: true,
             dials: general,
         };
-        return whole(code, general);
+        return Selection {
+            surface_colors: general,
+            ..whole(code, general)
+        };
     };
     let path = std::path::Path::new(&path);
     println!("cargo:rerun-if-changed={}", path.display());
@@ -224,7 +236,7 @@ pub fn fixed_boxes() {
 
 /// The cascade and the admission table must select the same properties.
 #[allow(dead_code)]
-pub fn style_readers() -> [bool; 6] {
+pub fn style_readers() -> [bool; 7] {
     [
         marked("exact_inline_sides", code_links::INLINE_SIDES),
         marked("exact_grid_rows", code_links::GRID_ROWS),
@@ -232,5 +244,6 @@ pub fn style_readers() -> [bool; 6] {
         marked("exact_text_fit", code_links::TEXT_FIT),
         marked("exact_face_options", code_links::FACE_OPTIONS),
         marked("exact_text_limit", code_links::TEXT_SIZE_LIMIT),
+        marked("exact_decoration_ink", code_links::DECORATION_INK),
     ]
 }

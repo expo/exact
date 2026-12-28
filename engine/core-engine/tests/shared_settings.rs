@@ -4,7 +4,7 @@
 use exact_core_engine::{CoreEngine, ExactApp, HostInputs};
 use exact_core_plan::{RootSettings, StyleColumn as Column};
 use exact_engine_api::{
-    Answered, Cause, Engine, Event, Metrics, Question, StyledPlatform, Verdict, Viewport,
+    Answered, Cause, Engine, Event, Metrics, Question, Reply, StyledPlatform, Verdict, Viewport,
 };
 use exact_plan::{Plan, SlotsId, Value};
 use std::collections::BTreeMap;
@@ -533,4 +533,112 @@ fn a_kept_language_applies_once_a_release_brings_its_table() {
         store.put("#locale", kept);
         assert_eq!(Window::open(&app, &store, 1).saved(), "Hello / Hello");
     }
+}
+
+/// A signed-in app. The screen of `home` is for signed-in people if it has a `guard`, and with
+/// `enters` a sign-in calls `reset` too.
+fn signed_in(guard: &str, enters: &str) -> Arc<ExactApp> {
+    let source = r#"routes nav:
+  tab home "/"GUARD
+  tab login "/login"
+source list(token: string) -> string:
+  url "https://rows.example/list"
+  header "Authorization" "Bearer {token}"
+component App:
+  state token = "" persist
+  resource rows = list(token) when token != ""
+  action enter(who: string):
+    token = who
+    nav = ENTERS(nav, "/")
+  action leave:
+    token = ""
+    nav = reset(nav, "/login")
+  view:
+    column:
+      button "Ann" press=enter("ann") testId="ann"
+      button "Bo" press=enter("bo") testId="bo"
+      button "Leave" press=leave testId="leave"
+      text `${top(nav).name} ${token}: ${rows}` testId="saved"
+"#;
+    let source = source.replace("GUARD", guard).replace("ENTERS", enters);
+    ExactApp::new(contract::compile(&source).unwrap())
+}
+
+fn answer(window: &mut Window, body: &str) {
+    for ask in window.engine.take_work() {
+        let reply = Reply::Response {
+            status: 200,
+            headers: vec![],
+            body: body.into(),
+        };
+        window.engine.deliver(&ask.capability, reply);
+    }
+}
+
+/// The second window is asleep while the first one signs a person out and the next one in, so it
+/// finds only the second token in the store.
+#[test]
+fn a_window_that_slept_through_a_sign_out_drops_the_first_persons_rows() {
+    let guard = "\n    when token != \"\" else redirect login";
+    for (guard, enters) in [("", "go"), ("", "reset"), (guard, "go"), (guard, "reset")] {
+        let (app, store) = (signed_in(guard, enters), Arc::new(Store::default()));
+        let mut first = Window::open(&app, &store, 1);
+        first.press("ann");
+        let mut second = Window::open(&app, &store, 2);
+        answer(&mut second, r#""Oak""#);
+        assert_eq!(second.saved(), "home ann: Oak");
+
+        first.press("leave");
+        first.press("bo");
+        answer(&mut first, r#""Fir""#);
+        second.wake();
+        let shown = second.saved();
+        assert!(shown.ends_with(" bo: "), "{guard} {enters}: {shown}");
+        let asked = second.engine.take_work();
+        assert_eq!(asked[0].headers[0].1, "Bearer bo");
+        assert_eq!(store.text("token"), "bo");
+        // Nothing that the second window does on the way moves the next person.
+        first.wake();
+        assert_eq!(first.saved(), "home bo: Fir", "{guard} {enters}");
+    }
+}
+
+/// The server knows the person by a cookie, so no saved state changes with the person.
+#[test]
+fn a_reset_in_one_window_drops_the_rows_of_every_kind_of_resource_in_the_other() {
+    let source = r#"routes nav:
+  tab home "/"
+  tab login "/login"
+source list(part: string) -> string:
+  url "https://rows.example/{part}"
+component App:
+  state seen = "" persist
+  resource plain = list("plain")
+  resource each = list(part) for part in ["a", "b"] key=part
+  resource paged = list(cursor ?? "paged")
+    pages cursor: string
+    next p => none
+    limit 2
+  action leave:
+    nav = reset(nav, "/")
+  view:
+    column:
+      button "Leave" press=leave testId="leave"
+      text `${plain}|${each.join(",")}|${paged.join(",")} ${current(plain)}` testId="saved"
+"#;
+    let app = ExactApp::new(contract::compile(source).unwrap());
+    let store = Arc::new(Store::default());
+    let mut first = Window::open(&app, &store, 1);
+    let mut second = Window::open(&app, &store, 2);
+    answer(&mut second, r#""Oak""#);
+    assert_eq!(second.saved(), "Oak|Oak,Oak|Oak true");
+
+    first.press("leave");
+    assert!(second.draws());
+    assert_eq!(second.saved(), "|,| false");
+    answer(&mut second, r#""Fir""#);
+    assert_eq!(second.saved(), "Fir|Fir,Fir|Fir true");
+    // It hears of each `reset` once.
+    assert!(!second.draws());
+    assert!(second.engine.take_work().is_empty());
 }

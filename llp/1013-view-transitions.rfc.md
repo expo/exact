@@ -34,13 +34,13 @@ A route with one block changes at once in the other direction, as with `none`, b
 
 **Android.** The mover of pages samples the keyframes by its clock and draws the upper page as a picture. A Back gesture holds the page at the part of `::view-transition-old` that the finger has reached. A cancelled gesture returns from there, and an accepted one goes on from there for the rest of the length. A view of the platform, such as a field or a video, is drawn above the pictures and cannot follow them. A page with one is in its place at once and the old page fades out over it by the same opacity, or evenly over the same length if the keyframes do not fade the page in. Its Back gesture has the platform's preview. So has the gesture on a page that shows the control that `navigationBack` names, because that control can refuse to leave.
 
-**Web.** The page change runs in [`document.startViewTransition`](https://drafts.csswg.org/css-view-transitions-1/#dom-document-startviewtransition), and the block's `animation` goes to the root's `::view-transition-new` or `::view-transition-old`. This needs one document that serves every route as one stack without sheets, and a press or a browser traversal that only moves the router (LLP 1172.007.000). A `fullscreen` route is a page of that stack. `web_routes.transition` does not admit one, so an app that sets both is refused. A block wins over `web_routes.transition`. Elsewhere the browser loads a document or the page has several stacks, and the page changes at once.
+**Web.** The page change runs in [`document.startViewTransition`](https://drafts.csswg.org/css-view-transitions-1/#dom-document-startviewtransition), and the block's `animation` goes to the root's `::view-transition-new` or `::view-transition-old`. This needs one document that serves every route as one stack without sheets, and a press or a browser traversal that only moves the router (LLP 1172.007.000). A `fullscreen` route is a page of that stack. The slide of `web_routes.transition` does not admit one, so an app that has both is refused. A block wins over `web_routes.transition`. Elsewhere the browser loads a document or the page has several stacks, and the page changes at once.
 
 **macOS, Linux and Windows** change pages at once and accept the blocks, so one source serves every host.
 
 ## D4. What wins
 
-Reduced motion changes the page at once on every host. A replaced route, another tab and a change of more than one page do too, as they do without blocks. An element that both pages share (LLP 1013.000) flies by itself, and neither page shows it meanwhile, so the blocks never move the same picture.
+Reduced motion changes the page at once on every host. A replaced route, another tab and a change of more than one page do too, as they do without blocks, unless the web app fades every visit (LLP 1172.007.000). An element that both pages share (LLP 1013.000) flies by itself, and neither page shows it meanwhile, so the blocks never move the same picture.
 
 ## D5. An app without blocks
 

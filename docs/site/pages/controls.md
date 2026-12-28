@@ -77,7 +77,7 @@ component App:
 
 This app passes `exact check` on the web, iOS, Android, macOS and Linux. "Add one" and "Reset" use the host's buttons, and "Add five" is a plain box.
 
-`destructive=true` marks a button that deletes or discards. The web draws its text in the system red, and Linux gives the button GTK's `destructive-action` style. An alert's action on iOS, macOS and Android, and a menu item on iOS, take the platform's destructive style. In a grouped list, the title of a `button` row is red. The value can change while the app runs: with `destructive=archived`, an enabled row turns red when `archived` becomes true.
+`destructive=true` marks a button that deletes or discards. On iOS and macOS the native button takes the platform’s destructive role. The platform chooses how to show it. An authored color or tint keeps the role. The web draws its text in the system red, and Linux gives the button GTK's `destructive-action` style. An alert's action on iOS, macOS and Android, and a menu item on iOS, take the platform's destructive style. In a grouped list, the title of a `button` row is red. The value can change while the app runs: with `destructive=archived`, an enabled row turns red when `archived` becomes true.
 
 Set `buttonStyle` to `plain`, `gray`, `tinted`, `filled`, `borderless`, `bordered`, `bordered-tinted`, `bordered-prominent`, `glass`, `prominent-glass`, `clear-glass` or `prominent-clear-glass`. iOS draws all twelve. Before iOS 26, the four glass styles draw as `bordered` or `bordered-prominent`.
 
@@ -92,6 +92,15 @@ On iOS, `button "Known" buttonStyle="bordered" -exact-corner-style="capsule" pre
 | `glass`, `prominent-glass`, `clear-glass`, `prominent-clear-glass` | The glass background rounds both ends as the button resizes. |
 | `bordered`, `bordered-tinted`, `bordered-prominent`, `filled`, `gray`, `tinted` | AppKit chooses the corners of the push bezel. |
 | `plain`, `borderless` | The button has no bezel. |
+
+Use `button "Known" buttonStyle="bordered" -exact-corner-style="capsule" press=mark` for a capsule with native press and focus feedback. A plain or borderless button has no bezel to reshape.
+
+| `-exact-corner-style` on a bordered or prominent button | iOS | macOS 26 or later | Earlier macOS |
+| --- | --- | --- | --- |
+| Omitted or `dynamic` | System corners | Automatic | System push bezel |
+| `small`, `medium`, `large` | Named size | Rounded rectangle | System push bezel |
+| `capsule` | Capsule | Capsule | System push bezel |
+| `circle` with one symbol | Circle | Circle | Circle |
 
 On iOS and macOS, `-exact-corner-style="circle"` gives a native button with a single symbol a natural size that is as wide as it is high:
 
@@ -443,7 +452,7 @@ component App:
 
 This app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows. A `select` holds only `option` and `optgroup` elements, and each `option` belongs in one of them or in a `datalist` (`lower-option-parent`).
 
-On the web, iOS, macOS and Android, use `for`, `if` or `match` to change the list of options. Give each option a stable value so a choice survives a change in order. On these four hosts, the picker stays blank until an option matches the bound value.
+Use `for`, `if` or `match` to change the list of options. Give each option a stable value so a choice survives a change in order. The picker stays blank until an option matches the bound value.
 
 ```contract
 component App:
@@ -460,8 +469,6 @@ component App:
 ```
 
 On iOS, write `select bind=plan appearance="-exact-wheel" aria-label="Plan":` in the example above to keep the choices visible on a wheel. The wheel centers the option whose value matches `plan`, even when you insert an option above it. Turning the wheel or adjusting it with VoiceOver updates the same binding. Use one line per option and leave out group headings. Omit `appearance` for the menu or when targeting other platforms.
-
-On Linux and Windows, use fixed options and bind a value that matches one of them. For a changing list on these two hosts, put a button for each choice in a column (`select.options`).
 
 ### Group options under headings
 
@@ -487,7 +494,7 @@ component App:
 
 `label` is required, and it can change while the app runs. `disabled` disables every option in the group. A group holds options, directly or through `for`, `if` and `match`, and no other group. Options can also stand before, between and after the groups. The bound value finds its option in any group, so the choice stays when an option moves to another one. The platform draws the heading, which nobody can choose. A native menu leaves out the heading of a group without options.
 
-This app passes `exact check` on the web, iOS, macOS and Android. Linux and Windows show the same headings and take no `for`, `if` or `match` among the options (`select.options`), so write each option out there.
+The same headings and changing options work on the web, iOS, macOS, Android, Linux and Windows.
 
 ### Explain an option under its title
 
@@ -564,7 +571,7 @@ component App:
 
 Choosing a voice delivers `change` once and returns to the form. The headings of `optgroup`s and the second lines of options show on the page as they do in the menu. Back returns without a `change`. The page also closes when its `select` leaves the page, turns `disabled` or `inert`, or the app itself goes to another page. In a system tab bar it stays open while the person looks at another tab. The page is no route, so it has no URL and the router's stack does not include it.
 
-The attribute takes only the literal `"push"` (`lower-attr-value`). The `select` keeps its menu where it is outside a navigation stack, such as in a dialog, and on the web, macOS, Linux and Windows. Android refuses a labelled `select`, with or without the attribute. Linux and Windows take fixed options only, so write out each `option` there.
+The attribute takes only the literal `"push"` (`lower-attr-value`). The `select` keeps its menu where it is outside a navigation stack, such as in a dialog, and on the web, macOS, Linux and Windows. Android refuses a labelled `select`, with or without the attribute.
 
 ### Choose one entity by its ID
 
@@ -669,6 +676,8 @@ component App:
       text "Highlighted text" background-color=tint
       button "Reset" press=reset
 ```
+
+On iOS and macOS, add `alpha=true` to edit opacity. For example, start the highlight above at `"#ffff004d"` (yellow at about 30% opacity). The picker accepts six digits for an opaque colour and returns eight digits, `#rrggbbaa`. Changing only the opacity to 60% gives `"#ffff0099"`. Fully transparent yellow is `"#ffff0000"`.
 
 On iOS and macOS, `input` runs for each colour you try. `change` runs once when the picker closes on a different colour. If the app writes a colour while the picker is open, both the control and the picker show it. A missing or malformed value shows black.
 

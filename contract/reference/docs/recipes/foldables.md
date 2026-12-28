@@ -52,6 +52,14 @@ In a split showing both panes, `axis` is `"horizontal"` or `"vertical"`.
 An overlay has no split axis. Without a mounted arrangement the reading
 is absent.
 
+For a UIKit entry without Canvas, add `horizontalSizeClass: string?` and
+`verticalSizeClass: string?` to the shape returned by `exactGeometry(id)`.
+Each reads `"compact"` or `"regular"` from the view that hosts the target.
+An axis is absent before mount or when UIKit leaves it unspecified.
+For example, show action labels when
+`(pane.horizontalSizeClass ?? "compact") == "regular"`. The labels follow
+the pane’s traits even if the split stays open and the window keeps its size.
+
 Here the transcript shows one line over the player on a flat display.
 When the phone folds it expands in the same scroll view. `pointer-events`
 lets touches outside the strip reach the player. Other hosts use the

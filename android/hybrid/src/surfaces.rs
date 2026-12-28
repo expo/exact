@@ -1,7 +1,17 @@
 //! The canvases that an app's own `Surface` draws (LLP 1009): what the host mounts and passes on,
 //! and what a surface sends back.
 use crate::Session;
+use exact_core_plan::{scheme_colour, surface_colour_value, SurfaceColour};
 use exact_scene::NativeEvent;
+
+/// The role that a design or a canvas names.
+#[cfg(exact_dynamic_colours)]
+fn role(name: &str) -> Option<exact_scene::ColourRole> {
+    let name = name.strip_prefix("-exact-").unwrap_or(name);
+    let mut roles = (0..=u8::MAX).map_while(exact_schema::metrics::role_of);
+    let index = roles.position(|role| role.name.eq_ignore_ascii_case(name))?;
+    exact_scene::ColourRole::of(index as u32 + 1)
+}
 
 impl Session {
     /// The mounted canvases that name a surface, when they or an argument changed since the last
@@ -9,7 +19,8 @@ impl Session {
     /// and of its arguments, then the axes the page can scroll. Every number is a little-endian `u32`.
     pub fn take_shown_surfaces(&mut self) -> Option<Vec<u8>> {
         let mut rows = Vec::new();
-        for (node, generation, name, args) in self.engine.shown_surfaces() {
+        let colour = |node, text: &str| self.surface_colour(node, text);
+        for (node, generation, name, args) in self.engine.shown_surfaces_with(colour) {
             rows.extend(node.to_le_bytes());
             rows.extend(generation.to_le_bytes());
             for field in [name.as_bytes(), &args] {
@@ -28,6 +39,41 @@ impl Session {
         }
         self.shown_surfaces.clone_from(&rows);
         Some(rows)
+    }
+
+    /// A colour that a canvas passes. A canvas that the host's scene does not have yet has no place.
+    fn surface_colour(&self, node: u32, text: &str) -> Option<[u8; 4]> {
+        self.snapshot.item(node)?;
+        let rgba = self.colour_at(self.engine.plan(), node, text);
+        Some(rgba.unwrap_or_default())
+    }
+
+    /// `AccentColor` is the nearest `accent-color`. That and every other role is else the design's
+    /// colour for it, and else the system's.
+    pub(crate) fn colour_at(
+        &self,
+        plan: &exact_plan::Plan,
+        node: u32,
+        text: &str,
+    ) -> Option<[u8; 4]> {
+        let dark = crate::material::effective_dark(&self.snapshot, node, self.dark, false);
+        let SurfaceColour { value, own } = surface_colour_value(plan, text)?;
+        #[cfg(exact_dynamic_colours)]
+        use crate::dynamic_colours::{argb_to_rgba, effective_accent_argb, resolve_ink};
+        #[cfg(exact_dynamic_colours)]
+        if value.eq_ignore_ascii_case("AccentColor") {
+            if let Some(accent) = effective_accent_argb(&self.snapshot, node, dark) {
+                return Some(argb_to_rgba(accent).to_be_bytes());
+            }
+        }
+        let fixed = scheme_colour(own.unwrap_or(value), dark);
+        #[cfg(exact_dynamic_colours)]
+        let fixed = fixed.or_else(|| {
+            let palette = self.dynamic_colours.palette.as_ref();
+            let role = own.and_then(role).or_else(|| role(value))?;
+            resolve_ink(&self.snapshot, node, role, dark, self.dark, palette).map(argb_to_rgba)
+        });
+        fixed.map(u32::to_be_bytes)
     }
 
     /// Gives the page a surface's message, or the reason that it failed. It answers false, and
@@ -80,7 +126,7 @@ mod tests {
   view:
     column:
       if shown:
-        canvas surface=meter(level=level) touch-action="pan-y" message=hear error=fail width=20 height=20
+        canvas surface=meter(level=level) touch-action="pan-down" message=hear error=fail width=20 height=20
       text "Meter"
 "#;
         let plan = contract::compile(source).unwrap().encode();

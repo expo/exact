@@ -753,12 +753,16 @@ fn photo_provider() {
                     src = src
                         .replace("context.present(call)", "probe.present(call)")
                         .replace(
+                            "try context.registerPickedFiles",
+                            "probe.registerPickedFiles",
+                        )
+                        .replace(
                             "picker?.dismiss(animated: false)",
                             "self.probe.dismissed = picker != nil",
                         )
                         .replace(
-                            "private let directory",
-                            "let probe = Presentation()\n  private let directory",
+                            "let directory",
+                            "let probe = Presentation()\n  let directory",
                         );
                 }
                 if let Some((from, to)) = edits {

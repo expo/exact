@@ -206,6 +206,48 @@ fn video_provider_selection() {
     recording_providers(|_| {});
 }
 
+fn check_silent_provider(ctx: &Build<'_>) {
+    let path = |name: &str| ctx.out.join(name).display().to_string();
+    let source = path("Provider.swift");
+    let object = path("Provider.o");
+    let client = path("Client");
+    fs::write(
+        &source,
+        "import ExactModules\nprint(CallOrigin(rawValue: CommandLine.arguments[0]) as Any)\n",
+    )
+    .unwrap();
+    let swift = |args: &[&str]| {
+        let mut command = strings(&["--sdk", ctx.sdk_name, "swiftc", "-target", ctx.triple]);
+        command.extend(strings(args));
+        crate::run("xcrun", &command).unwrap();
+    };
+    swift(&[
+        "-swift-version",
+        "6",
+        "-Osize",
+        "-whole-module-optimization",
+        "-I",
+        ctx.out.to_str().unwrap(),
+        "-emit-object",
+        &source,
+        "-o",
+        &object,
+    ]);
+    swift(&[
+        "-Xlinker",
+        "-dead_strip",
+        &object,
+        &path("libExactModules.a"),
+        "-o",
+        &client,
+    ]);
+    // Some linkers discard unused auto-linked frameworks even without -dead_strip_dylibs.
+    let loads = crate::run("otool", &strings(&["-L", &client])).unwrap();
+    let options = crate::run("otool", &strings(&["-l", &object])).unwrap();
+    assert!(!loads.contains("AVFAudio"), "{loads}");
+    assert!(!options.contains("AVFAudio"), "provider requested AVFAudio");
+}
+
 #[test]
 #[ignore = "requires the iOS Simulator SDK"]
 fn compile_video_provider() {
@@ -215,6 +257,7 @@ fn compile_video_provider() {
         .unwrap();
     let sdk = String::from_utf8(sdk.stdout).unwrap();
     let cache = tempfile::tempdir().unwrap();
+    let linked = std::sync::Once::new();
     let compile = |pkg: &Packages| {
         let out = tempfile::tempdir().unwrap();
         let ctx = Build {
@@ -227,6 +270,18 @@ fn compile_video_provider() {
             has_exact_modules: false,
         };
         pkg.attach(&ctx, &mut Vec::new()).unwrap();
+        linked.call_once(|| check_silent_provider(&ctx));
+        let archive = std::process::Command::new("ar")
+            .arg("-t")
+            .arg(out.path().join("libExactModules.a"))
+            .output()
+            .unwrap();
+        assert!(archive.status.success());
+        let members = String::from_utf8(archive.stdout).unwrap();
+        assert!(
+            members.lines().any(|m| m.starts_with("ExactAudioHold")),
+            "{members}"
+        );
         let nm = std::process::Command::new("nm")
             .arg(out.path().join("libExactMedia.a"))
             .output()
@@ -240,6 +295,10 @@ fn compile_video_provider() {
             camera && pkg.temporary_files
         );
         assert_eq!(symbols.contains("PhotoProvider"), pkg.views);
+        let shares_preview = symbols
+            .lines()
+            .any(|s| s.contains("PhotoProvider") && s.contains("MoviePreview"));
+        assert_eq!(shares_preview, pkg.views && symbols.contains("MovieWriter"));
         let records = pkg.temporary_files;
         assert_eq!(symbols.contains("AVAudioRecorder"), records);
         assert_eq!(symbols.contains("playbackLevel"), pkg.playback_level);

@@ -609,6 +609,9 @@ fn parse_row(
         }
         (F::ZIndex, _) => Some(PaintOp::z_index(patch.z_index)),
         (F::Opacity, _) => Some(PaintOp::opacity(patch.opacity.clamp(0., 1.).to_bits())),
+        (F::SymbolValue, RowValue::Number(n)) => Some(PaintOp::symbol_value(
+            exact_core_plan::paint::symbol_level(n as f32),
+        )),
         (F::SymbolEffect, RowValue::Enum("replace")) => Some(PaintOp::symbol_replace(1)),
         (F::SymbolEffect, RowValue::Enum("none")) => Some(PaintOp::symbol_replace(0)),
         (F::SymbolRendering, RowValue::Enum(_)) => {

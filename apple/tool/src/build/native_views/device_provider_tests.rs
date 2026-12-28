@@ -410,6 +410,39 @@ fn an_app_with_background_calls_is_linked_whole() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn apple_sign_in_links_only_apple_when_called() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let entry = app.join("app.contract");
+    let example = root().join("modules/packages/sign-in/tests/apple");
+    fs::copy(example.join("app.contract"), &entry).unwrap();
+    let unused = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
+    for host in ["ios", "macos"] {
+        fs::copy(example.join("app.json"), app.join("app.json")).unwrap();
+        let select = if host == "ios" { ios } else { macos };
+        let plain = select(&unused, app).unwrap();
+        assert!(!plain.apple_sign_in && !plain.has_module("ExactSignIn"));
+        let pkg = packages_for(app, host);
+        assert!(pkg.apple_sign_in);
+        let provider = &pkg.providers[0];
+        assert_eq!(provider.module, "ExactSignIn");
+        assert!(provider
+            .sources
+            .iter()
+            .any(|s| s.ends_with("ExactSignIn.swift")));
+        assert!(!provider.bindings.contains("signInWithGoogle"));
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "compiles the Swift sign-in provider"]
+fn builds_the_apple_sign_in_provider_for_both_apple_hosts() {
+    compile_example("sign-in/tests/apple");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 #[ignore = "hourly: compiles the Swift passkey provider"]
 fn builds_the_passkey_provider_for_both_apple_hosts() {
     compile_example("passkeys/tests/account");
@@ -721,6 +754,15 @@ fn midi_notes_keep_the_time_of_their_virtual_source() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn seeded_focused_text_checks_the_caret_before_and_after_the_read() {
+    run_installed(
+        "desktop-accessibility",
+        include_str!("../../../tests/FocusedTextTest.swift"),
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn seeded_window_capture_keeps_only_the_newest_waiting_frame() {
     let (_, frame) = local::install::files("window-capture")
         .unwrap()
@@ -987,7 +1029,6 @@ fn live_video_reads_fragmented_jpegs() {
 #[cfg(target_os = "macos")]
 #[test]
 fn live_video_plays_generated_frames() {
-    use std::process::Command;
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
     let viewer = root().join("apps/live-video");
@@ -999,6 +1040,13 @@ fn live_video_plays_generated_frames() {
     };
     let selected = macos(&plan, &viewer).unwrap();
     assert!(selected.views && !selected.calls && selected.purposes.is_empty());
+    let mut program = build_view(app, &selected, Some("LiveVideo.swift"));
+    assert!(program.status().unwrap().success());
+}
+
+#[cfg(target_os = "macos")]
+fn build_view(app: &Path, selected: &Packages, fixture: Option<&str>) -> std::process::Command {
+    use std::process::Command;
     let provider = &selected.providers[0];
     fs::write(app.join("Bindings.swift"), &provider.bindings).unwrap();
     let swift = || {
@@ -1026,6 +1074,7 @@ fn live_video_plays_generated_frames() {
             .arg(root().join(format!("modules/apple-runtime/{name}.swift")));
         if name == "ExactAppModules" {
             build.arg(root().join("modules/apple-runtime/ExactSDK.swift"));
+            build.arg(root().join("modules/apple-runtime/UnsafeInteger.swift"));
         }
         assert!(build.status().unwrap().success());
     }
@@ -1033,13 +1082,13 @@ fn live_video_plays_generated_frames() {
     assert!(swift()
         .args(["Bindings.swift", "ExactModules.o", "ExactAppModules.o"])
         .args(&provider.sources)
-        .arg(root().join("apple/tool/tests/LiveVideo.swift"))
+        .args(fixture.map(|file| root().join("apple/tool/tests").join(file)))
         .arg("-o")
         .arg(&program)
         .status()
         .unwrap()
         .success());
-    assert!(Command::new(program).status().unwrap().success());
+    Command::new(program)
 }
 
 #[cfg(target_os = "macos")]
@@ -1156,4 +1205,172 @@ component App:
 fn scene_refusal_belongs_to_the_latest_request() {
     let provider = provider_source("scenes").replace("import UIKit", "");
     run_provider(include_str!("../../../tests/ScenesTest.swift"), &provider);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn window_resize_reports_only_the_calling_windows_drag_edges() {
+    let fixture = include_str!("../../../tests/WindowResizeTest.swift");
+    let provider = provider_source("window-resize");
+    // A KVO scene double sends geometry changes between and outside the two edges.
+    let ios = provider
+        .replace("#if os(macOS)", "#if false")
+        .replace("import UIKit", "");
+    for source in [&provider, &ios] {
+        run_provider(fixture, source);
+    }
+    let seeds = [
+        (&provider, "object: window", "object: nil"),
+        (&provider, "NSWindow.didEndLiveResizeNotification,", ""),
+        (&provider, "update(window.inLiveResize)", ""),
+        (&ios, "[.initial, .new]", "[.new]"),
+        (
+            &ios,
+            "scene.effectiveGeometry.isInteractivelyResizing",
+            "false",
+        ),
+        (&ios, "guard now != active else { return }", ""),
+        (&ios, "if self.readers.isEmpty { self.disconnect() }", ""),
+    ];
+    std::thread::scope(|scope| {
+        for (source, from, to) in seeds {
+            assert_eq!(source.matches(from).count(), 1, "{from}");
+            let source = source.replace(from, to);
+            scope.spawn(move || {
+                let (_dir, mut program) = build_provider(fixture, &source);
+                let result = program.output().unwrap();
+                assert!(!result.status.success(), "{from} went unnoticed");
+            });
+        }
+    });
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn window_scene_belongs_to_the_live_page_also_when_a_screen_covers_it() {
+    let root = root();
+    let dir = tempfile::tempdir().unwrap();
+    let output = |command: &mut std::process::Command| {
+        let result = command.output().unwrap();
+        assert!(result.status.success(), "{result:?}");
+        String::from_utf8(result.stdout).unwrap()
+    };
+    let sdk =
+        output(std::process::Command::new("xcrun").args(["--sdk", "macosx", "--show-sdk-path"]));
+    let support = format!("{}/System/iOSSupport", sdk.trim());
+    let arch = if cfg!(target_arch = "aarch64") {
+        "arm64"
+    } else {
+        "x86_64"
+    };
+    let swift = || {
+        let mut command = std::process::Command::new("xcrun");
+        command
+            .current_dir(dir.path())
+            .args(["--sdk", "macosx", "swiftc", "-target"])
+            .arg(format!("{arch}-apple-ios17.0-macabi"))
+            .args(["-Fsystem", &format!("{support}/System/Library/Frameworks")])
+            .args(["-L", &format!("{support}/usr/lib")])
+            .args(["-swift-version", "6", "-parse-as-library", "-I", "."]);
+        command
+    };
+    let runtime = root.join("modules/apple-runtime");
+    output(
+        swift()
+            .args(["-emit-module", "-emit-object", "-module-name"])
+            .args(["ExactModules", "-o", "ExactModules.o"])
+            .arg(runtime.join("ExactModules.swift")),
+    );
+    let source = fs::read_to_string(runtime.join("ExactSDK.swift")).unwrap();
+    let covered = r"next: \.presentedViewController";
+    assert_eq!(source.matches(covered).count(), 1);
+    let own_only = source.replace(covered, "next: { _ in nil }");
+    for (name, source, passes) in [("sdk", &source, true), ("own", &own_only, false)] {
+        fs::write(dir.path().join("ExactSDK.swift"), source).unwrap();
+        output(
+            swift()
+                .args(["ExactModules.o", "ExactSDK.swift", "-o", name])
+                .args(
+                    ["ExactAppModules", "ExactTemporaryFiles", "ExactPickedFiles"]
+                        .map(|file| runtime.join(format!("{file}.swift"))),
+                )
+                .arg(root.join("apple/image-pipeline/ExactAppFiles.swift"))
+                .arg(root.join("apple/scene/PickedFiles.swift"))
+                .arg(root.join("apple/tool/tests/WindowSceneTest.swift")),
+        );
+        let result = std::process::Command::new(dir.path().join(name))
+            .output()
+            .unwrap();
+        assert_eq!(result.status.success(), passes, "{name}: {result:?}");
+    }
+}
+
+#[test]
+fn live_text_tracks_the_displayed_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    for (file, content) in local::install::files("live-text").unwrap() {
+        let path = app.join("modules/live-text").join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    }
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"dev.exact.reader","name":"Reader"},"packages":["local/live-text"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.contract"),
+        r#"use live-text from "local/live-text"
+
+component App:
+  view:
+    live-text(src="app:/data/page.jpg", width="100%", height=360)
+"#,
+    )
+    .unwrap();
+    for target in Target::ALL {
+        let loaded = local::load(app, "local/live-text", target);
+        if matches!(target, Target::Ios | Target::Macos) {
+            loaded.unwrap();
+        } else {
+            let reason = loaded.unwrap_err();
+            assert!(reason.contains("modules/live-text/"), "{reason}");
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        compile("ios", &packages_for(app, "ios"));
+        let apple = app.join("modules/live-text/apple");
+        let swift = fs::read_to_string(apple.join("Provider.swift")).unwrap();
+        // Switch pages between the analyzer returning and the view receiving its result.
+        let source = swift
+            .replace(
+                "guard !Task.isCancelled,",
+                "dispatchPrecondition(condition: .notOnQueue(.main))\n  guard !Task.isCancelled,",
+            )
+            .replace("NSHomeDirectory()", "CommandLine.arguments[1]")
+            .replace(r#"Bundle.main.bundleIdentifier ?? """#, r#""test.reader""#)
+            .replace(
+                "let selection = Selection()",
+                "var beforeDelivery: (() -> Void)?\n  let selection = Selection()",
+            )
+            .replace(
+                "guard let result,",
+                "self?.beforeDelivery?()\n      guard let result,",
+            )
+            .replace(
+                "guard let result, self?.generation == generation",
+                r#"guard let result, CommandLine.arguments.contains("--stale") || self?.generation == generation"#,
+            );
+        let fixture = include_str!("../../../tests/LiveText.swift");
+        fs::write(apple.join("Provider.swift"), format!("{source}\n{fixture}")).unwrap();
+        let mut program = build_view(app, &packages_for(app, "macos"), None);
+        // The same check must catch a delivery with the generation guard disabled.
+        match program.arg(app).status().unwrap().code() {
+            Some(77) => eprintln!("VisionKit analysis unavailable on this Mac"),
+            Some(0) => assert_eq!(program.arg("--stale").status().unwrap().code(), Some(42)),
+            other => panic!("Live Text check failed: {other:?}"),
+        }
+    }
 }
