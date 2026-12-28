@@ -10,7 +10,8 @@ import XCTest
     let goal = goals.firstMatch
     XCTAssertTrue(goal.waitForExistence(timeout: 10), app.debugDescription)
     func read(_ number: Int) -> Data {
-      let value = goals.matching(NSPredicate(format: "value == %@", "\(number) of 10"))
+      let spoken = "\(number.formatted()) of \(10.formatted())"
+      let value = goals.matching(NSPredicate(format: "value == %@", spoken))
       XCTAssertTrue(value.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
       XCTAssertEqual(goals.count, 1)
       XCTAssertEqual(goal.frame.size, CGSize(width: 64, height: 64))

@@ -618,6 +618,7 @@ fn main() {
         "sdui",
         "text_language",
         "inset_clip",
+        "mac_meter",
         "box_edges",
         "scroll_clip",
         "hover_look",
@@ -702,7 +703,10 @@ fn main() {
         omit(&mut table, &["tables"], "inset_clip");
     }
     if !optional::named("mac_meter") {
+        // The Swift headers are built without the meter. Keep the sparse arenas at the
+        // same offsets as in an app that selects it.
         omit(&mut table, &["tables"], "mac_meter");
+        table["reserved_arrays"] = 1.into();
     }
     if !optional::named("box_edges") {
         omit(&mut table, &["tables"], "box_edges");
@@ -1045,7 +1049,8 @@ fn generate(table: &Value, suffix: &str) {
     let tables = literal["tables"].as_array_mut().unwrap();
     let all = tables.len();
     tables.retain(|r| r["sparse_extension"] != true || optional::keeps(r));
-    literal["reserved_arrays"] = (all - tables.len()).into();
+    let reserved = table["reserved_arrays"].as_u64().unwrap_or(0);
+    literal["reserved_arrays"] = (reserved + (all - tables.len()) as u64).into();
     generate_catalogue(&literal, suffix, false);
     if scene_colours() {
         generate_catalogue(table, suffix, true);

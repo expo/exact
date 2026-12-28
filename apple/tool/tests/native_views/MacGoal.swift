@@ -50,9 +50,28 @@ struct Check {
       precondition(face.accessibilityMinValue() as? Double == 0)
       precondition(face.accessibilityMaxValue() as? Double == 10)
       precondition(face.accessibilityValue() as? Double == Double(count))
-      precondition(face.accessibilityValueDescription() == "\(count) of 10")
+      precondition(
+        face.accessibilityValueDescription() == "\(count.formatted()) of \(10.formatted())")
       precondition(face.accessibilityChildren()?.isEmpty != false)
       precondition(!face.accessibilityPerformIncrement() && !face.accessibilityPerformDecrement())
+    }
+
+    func set(_ low: Int, _ value: Int) throws {
+      try gauge.setProps([
+        "label": "Daily goal", "lower": String(low), "upper": "10", "value": String(value),
+        "center": "", "symbol": "",
+      ])
+    }
+    try set(10, 6)
+    precondition(face.isHidden)
+    try set(12, 6)
+    precondition(face.isHidden)
+    for (input, expected) in [(1, 2), (6, 6), (11, 10)] {
+      try set(2, input)
+      precondition(!face.isHidden && face.accessibilityMinValue() as? Double == 2)
+      precondition(face.accessibilityValue() as? Double == Double(expected))
+      let spoken = "\(expected.formatted()), \(2.formatted()) to \(10.formatted())"
+      precondition(face.accessibilityValueDescription() == spoken)
     }
   }
 }

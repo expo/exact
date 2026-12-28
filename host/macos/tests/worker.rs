@@ -1444,18 +1444,19 @@ mod viewport;
 #[test]
 fn only_a_possible_meter_links_the_numeric_range_reader() {
     let config = MacosAppConfig::defaults_for("Goal");
-    for (role, meter) in [
-        (r#""group""#, false),
-        (r#""meter""#, true),
-        (r#"(show ? "meter" : "group")"#, true),
-        (r#"(show ? "group" : "note")"#, false),
+    for (element, meter) in [
+        (r#"box role="group""#, false),
+        (r#"box role="meter""#, true),
+        (r#"box role=(show ? "meter" : "group")"#, true),
+        (r#"box role=(show ? "group" : "note")"#, false),
+        (r#"progress role="meter" value="0.4""#, false),
     ] {
         let plan = contract::compile(&format!(
-            "component App:\n  state show = true\n  view:\n    box role={role} aria-label=\"Goal\" aria-valuenow=6\n"
+            "component App:\n  state show = true\n  view:\n    {element} aria-label=\"Goal\"\n"
         ))
         .unwrap();
         let selected = select_for_plan(&plan, &config, true);
         let (header, _) = emit_links(&selected);
-        assert_eq!(header.contains("exact_snapshot_meter("), meter, "{role}");
+        assert_eq!(header.contains("exact_snapshot_meter("), meter, "{element}");
     }
 }
