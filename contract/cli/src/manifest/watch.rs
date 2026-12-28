@@ -15,6 +15,8 @@ pub struct WatchEntry {
     pub source: String,
     /// Root component of the watch plan: the first component of `source`.
     pub component: String,
+    /// Whether a user can install the watch app without its iPhone app.
+    pub independent: bool,
     /// The root `persist` states that the phone sends to the watch.
     pub sync: Vec<String>,
     /// Root persisted states owned by the watch.
@@ -37,10 +39,15 @@ impl Manifest {
         let object = value.as_object().ok_or("watch must be an object")?;
         if let Some(key) = object
             .keys()
-            .find(|k| !["source", "component", "sync"].contains(&k.as_str()))
+            .find(|k| !["source", "component", "independent", "sync"].contains(&k.as_str()))
         {
             return Err(format!("watch.{key} is unknown; remove it"));
         }
+        let independent = match object.get("independent") {
+            Some(Value::Bool(value)) => *value,
+            Some(_) => return Err("watch.independent must be true or false".into()),
+            None => true,
+        };
         let component = object
             .get("component")
             .and_then(Value::as_str)
@@ -94,6 +101,7 @@ impl Manifest {
         Ok(Some(WatchEntry {
             source,
             component,
+            independent,
             sync,
             watch_state,
         }))
@@ -141,6 +149,7 @@ mod tests {
             Ok(Some(WatchEntry {
                 source: "watch.contract".into(),
                 component: "AppWatch".into(),
+                independent: true,
                 sync: Vec::new(),
                 watch_state: Vec::new(),
             }))
@@ -184,6 +193,10 @@ mod tests {
                 "watch.source must name",
             ),
             (json!(["watch.contract"]), "watch must be an object"),
+            (
+                json!({"source": "watch.contract", "component": "AppWatch", "independent": "false"}),
+                "watch.independent must be true or false",
+            ),
             (
                 synced(json!({"state":["a"],"watchState":["a"]})),
                 "watch.sync must list",

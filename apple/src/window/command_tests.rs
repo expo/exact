@@ -21,6 +21,7 @@ fn fixed_width_commands_keep_each_argument_with_its_command() {
             preview: Some(6),
         }))),
         HostCommand::RevealInsets(7, [1, 2, 3, 4]),
+        HostCommand::FlashScrollIndicators(17),
         HostCommand::ScrollBy(u32::MAX, [x, y]),
         HostCommand::SetPageZoom(1.1_f64.to_bits()),
         HostCommand::SeekMedia(8, 1.1_f64.to_bits()),
@@ -36,9 +37,9 @@ fn fixed_width_commands_keep_each_argument_with_its_command() {
     let wire: Vec<_> = commands.into_iter().flat_map(host_command_wire).collect();
     let expected = [
         (2, 9),
-        (106, 23),
-        (107, 12),
-        (108, 4),
+        (107, 23),
+        (108, 12),
+        (109, 4),
         (53, 0),
         (12, b'X' as u32),
         (83, 0xe9),
@@ -49,6 +50,7 @@ fn fixed_width_commands_keep_each_argument_with_its_command() {
         (50, 2),
         (51, 3),
         (52, 4),
+        (106, 17),
         (54, u32::MAX),
         (55, x),
         (56, y),

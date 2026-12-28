@@ -809,6 +809,46 @@ grow = [
   [7, "Keep coalesced pointer samples on iOS and the web."],
   [128, "Simplify published web scripts using values known at build time."],
   [73, "Load web images that require a request header."],
+  [124, "Initialize request-rendered pages with live answers."],
+  [10, "Show shortcut hints for the buttons on connected controllers."],
+  [4, "Limit Dynamic Type in a group with -exact-max-text-size."],
+  [17, "Keep split columns in place under declared presentations."],
+  [18, "Let a guarded page ask again when its own state changes."],
+  [29, "Allow Copy buttons on web pages with account sign-in."],
+  [18, "Show a live camera and review the photo in a web app."],
+  [29, "Share the bodies of cards in dialogs, lists and forwarded actions."],
+  [54, "Clear saved settings on the web and Linux."],
+  [1, "Reserve the route base marker."],
+  [8, "Keep a measured row reveal on target when smooth scrolling stalls."],
+  [160, "Build only the items near the screen of a horizontal list on the web."],
+  [32, "Retain signed-in lists for offline launches."],
+  [32, "Report the screen's orientation on the web and Android."],
+  [129, "Keep early presses through moves, slides and short stalled pages."],
+  [86, "Let a route say how it enters and leaves."],
+  [1, "Let an iOS bar button choose its axis."],
+  [140, "Move a shared element between sliding pages on the web."],
+  [15, "Refuse arguments on the canvas of a game."],
+  [147, "Draw italic and bold ranges in a web textarea."],
+  [3, "Expose local UIKit size classes through exactGeometry."],
+  [1, "Let a macOS content button decline the click that activates its window."],
+  [22, "Let a grouped section show a header without replacing its field."],
+  [61, "Fade between pages in a web client shell."],
+  [56, "Accept computed file filters and folder selections on the web and Linux."],
+  [1, "Share a row’s pressed background across its buttons."],
+  [96, "Open web pages in the tab that their address or history names."],
+  [84, "Bound the text of a chain of derives in a web build."],
+  [54, "Clear the previous account’s rows in other tabs and windows on reset."],
+  [32, "Keep focus, measurements and selections with their controls."],
+  [40, "Tell the app when a web popover opens before its script loads."],
+  [1, "Let a modal route's sheet on Android reach the top edge of the screen."],
+  [63, "Pass a colour of the design to a canvas surface on the web and Android."],
+  [5, "Show a separate preview in the share sheet."],
+  [87, "Let a pushed field edit the presenting visit’s draft."],
+  [10, "Keep text selected when a click focuses a web field."],
+  [4, "Let an alert’s Cancel button run an action."],
+  [4, "Keep an Android screen private or bright while an element is displayed."],
+  [105, "Keep grouped list spacing and reading positions stable as rows change."],
+  [13, "Split long files into smaller source files."],
 ]
 
 [[piece]]
@@ -1132,6 +1172,31 @@ grow = [
   [9, "Move standard input handling for exact check to its own file."],
   [22, "Run live Rust resource queries on the Android session worker."],
   [1, "Report the Swift compiler directory in macOS build results."],
+  [43, "Show an app's widgets on the Android home screen."],
+  [10, "Limit Dynamic Type in a group with -exact-max-text-size."],
+  [104, "Support rich text copying and file drags in more Linux windows."],
+  [5, "Repair Android canvas builds and split long files."],
+  [24, "Warn when Android or macOS would use the default app icon."],
+  [1, "Keep an Android app's records on the device."],
+  [75, "Show pictures downloaded by TypeScript on Windows."],
+  [5, "Draw text shadows on Android labels."],
+  [6, "Animate text color, collection rows and drags on Linux."],
+  [3, "Clear saved settings on the web and Linux."],
+  [24, "Share files through App Groups in signed Mac apps."],
+  [6, "Tell an app on Android and Linux why an update was refused."],
+  [5, "Let a person choose what an Android widget shows."],
+  [4, "Draw a dialog’s backdrop colour on Windows."],
+  [12, "Give SourceKit-LSP the selected Swift providers and bindings."],
+  [9, "Show a live activity on Android as a Live Update."],
+  [12, "Open a named Contract preview in the Mac development window."],
+  [1, "Color underlines and strikethroughs on the web, Android and Linux."],
+  [9, "Run app-owned Swift providers in a watch companion."],
+  [22, "Build iOS App Intents for local Contract tools."],
+  [15, "Link Sign in with Apple for standalone iOS and macOS apps."],
+  [2, "Redraw variable SF Symbols when their level changes."],
+  [30, "Follow path dependencies when checking the design record."],
+  [36, "Build direct Android APKs for the Arm ABIs an app selects."],
+  [3, "Split long files into smaller source files."],
 ]
 
 [[piece]]
@@ -1224,6 +1289,12 @@ grow = [
   [13, "Let an iOS animation follow its row through a scroller."],
   [152, "Keep fixed headers and buttons in place in Linux windows."],
   [24, "Carry stepped easing through keyframe animations."],
+  [5, "Limit Dynamic Type in a group with -exact-max-text-size."],
+  [7, "Extend a live chart behind a bar or sidebar on iOS and Mac."],
+  [4, "Let iOS and macOS color inputs edit opacity."],
+  [18, "Color underlines and strikethroughs on the web, Android and Linux."],
+  [6, "Share a row’s pressed background across its buttons."],
+  [5, "Redraw variable SF Symbols when their level changes."],
 ]
 
 [[piece]]
@@ -1353,6 +1424,10 @@ grow = [
   [4, "Report when a line limit or an ellipsis truncates a label."],
   [133, "Drag saved files from links on macOS and iOS."],
   [7, "Defer iOS system gestures on selected screen edges."],
+  [1, "Pass pretty paragraph wrapping to the browser."],
+  [3, "Bundle the Swift compatibility libraries an Apple app imports."],
+  [2, "Run a named UIKit accessibility action in an iOS session."],
+  [6, "Link Sign in with Apple for standalone iOS and macOS apps."],
 ]
 
 [[piece]]
@@ -2659,6 +2734,63 @@ grow = [
   [349, "Toggle Markdown tasks with a press on macOS and iOS."],
   [4, "Report user scrolling through release on macOS."],
   [36, "Check Swift provider methods before compiling the host."],
+  [24, "Draw transforms and animations in the canonical renderer."],
+  [10, "Show shortcut hints for the buttons on connected controllers."],
+  [13, "Let iOS, macOS and the preview show a run-time hue."],
+  [33, "Follow the app language in phone settings, layout and pickers."],
+  [166, "Limit Dynamic Type in a group with -exact-max-text-size."],
+  [167, "Select multiple local days in an inline iOS calendar."],
+  [125, "Snap a virtual list beyond its mounted rows."],
+  [3, "Allow chained nullish coalescing and explain syntax errors."],
+  [1, "Link the system photo picker on iOS and Android."],
+  [31, "Share the iPhone plan validator with launch requests."],
+  [20, "Capture a still from the live camera on iOS and Android."],
+  [6, "Run a control's accessibility action by its name in tests."],
+  [63, "Replace SF Symbols in place on iOS and macOS."],
+  [320, "Extend a live chart behind a bar or sidebar on iOS and Mac."],
+  [10, "Keep the iOS date calendar open across October 1582."],
+  [2, "Follow the system's date format in pickers and split four files."],
+  [20, "Let UIKit arrange fixed boxes beside scrolling panes."],
+  [55, "Keep UIKit Back when a route adds a test identifier."],
+  [9, "Keep a rounded iOS bar badge visible before its image arrives."],
+  [120, "Paint named ranges in iOS inputs and macOS text fields."],
+  [7, "Retain the rendered page and run the engine off the main thread."],
+  [47, "Continue iOS tests after typing and target the intended tab."],
+  [272, "Show pictures from declared sources on iOS and macOS."],
+  [33, "Preserve page colors, focus and back navigation around native bars and dialogs."],
+  [450, "Link Swift package frameworks for the selected Apple destination."],
+  [20, "Let an iOS bar button choose its axis."],
+  [268, "Answer watch resources with the app’s Rust data crate."],
+  [92, "Bundle the Swift compatibility libraries an Apple app imports."],
+  [6, "Ignore shortcuts in hidden UIKit panes."],
+  [130, "Run a named UIKit accessibility action in an iOS session."],
+  [246, "Package App Shortcuts from a linked iOS provider."],
+  [1, "Create Mac text views on demand in the canonical renderer."],
+  [196, "Lift the whole list row for a UIKit link menu."],
+  [69, "Expose local UIKit size classes through exactGeometry."],
+  [2, "Let a macOS content button decline the click that activates its window."],
+  [3, "Record video from the live camera on Android and iOS."],
+  [18, "Report live window resizing on iPad and Mac."],
+  [202, "Give SourceKit-LSP the selected Swift providers and bindings."],
+  [49, "Run an app's Rust queries when the same crate draws a canvas."],
+  [13, "Let iOS and macOS color inputs edit opacity."],
+  [15, "Let a visible page follow the hinge on iOS and Android."],
+  [419, "Run app-owned Swift providers in a watch companion."],
+  [459, "Build iOS App Intents for local Contract tools."],
+  [64, "Share a row’s pressed background across its buttons."],
+  [16, "Carry destructive roles and native corner shapes to Apple buttons."],
+  [12, "Link Sign in with Apple for standalone iOS and macOS apps."],
+  [3, "Keep focus, measurements and selections with their controls."],
+  [57, "Redraw variable SF Symbols when their level changes."],
+  [10, "Share temporary iOS audio policies across prompts and recordings."],
+  [65, "Refuse an Apple update that renumbers route settings or canvas worlds."],
+  [148, "Measure a published UIKit title before SwiftUI places the session."],
+  [56, "Show a separate preview in the share sheet."],
+  [79, "Let an iOS widget supply the navigation bar’s scroll view."],
+  [45, "Build a macOS helper from the app’s Cargo package."],
+  [18, "Keep grouped list spacing and reading positions stable as rows change."],
+  [23, "Split long files into smaller source files."],
+  [77, "Ask for missing Siri inputs and offer to open on a failed tool call."],
 ]
 
 [[piece]]
@@ -2829,6 +2961,12 @@ grow = [
   [61, "Explain missing or competing targets and recognize visible failure handlers."],
   [108, "Record edits as controls report them and test uploads and failed imports."],
   [61, "Load web images that require a request header."],
+  [36, "Supply reserved page regions in headless Contract tests."],
+  [121, "Run a control's accessibility action by its name in tests."],
+  [4, "Clear saved settings on the web and Linux."],
+  [10, "Report the screen's orientation on the web and Android."],
+  [37, "Let a visible page follow the hinge on iOS and Android."],
+  [104, "Refuse verification in a session of another Exact build."],
 ]
 
 [[piece]]
@@ -4184,6 +4322,78 @@ grow = [
   [47, "Run live Rust resource queries on the Android session worker."],
   [15, "Return completed sets from Apple Watch to iPhone."],
   [31, "Toggle Markdown tasks with a press on macOS and iOS."],
+  [11, "Require descriptions for images and dialogs."],
+  [17, "Show an app's widgets on the Android home screen."],
+  [32, "Split long source files."],
+  [107, "Follow the app language in phone settings, layout and pickers."],
+  [2, "Draw the ellipsis in the font of the shortened text."],
+  [50, "Limit Dynamic Type in a group with -exact-max-text-size."],
+  [57, "Select multiple local days in an inline iOS calendar."],
+  [196, "Mount only nearby rows across loops with a stable starting point."],
+  [100, "Snap a virtual list beyond its mounted rows."],
+  [19, "Support rich text copying and file drags in more Linux windows."],
+  [146, "Supply reserved page regions in headless Contract tests."],
+  [86, "Run a control's accessibility action by its name in tests."],
+  [12, "Replace SF Symbols in place on iOS and macOS."],
+  [59, "Send pointer events from any element in Linux windows."],
+  [9, "Extend a live chart behind a bar or sidebar on iOS and Mac."],
+  [6, "Keep an Android app's records on the device."],
+  [24, "Let a guarded page ask again when its own state changes."],
+  [4, "Draw text shadows on Android labels."],
+  [173, "Deliver pending input only to its original live control."],
+  [2, "Follow the system's date format in pickers and split four files."],
+  [17, "Let UIKit arrange fixed boxes beside scrolling panes."],
+  [61, "Animate text color, collection rows and drags on Linux."],
+  [50, "Clear saved settings on the web and Linux."],
+  [19, "Paint named ranges in iOS inputs and macOS text fields."],
+  [107, "Show pictures from declared sources on iOS and macOS."],
+  [6, "Format Markdown fields from a toolbar on Linux."],
+  [5, "Pass pretty paragraph wrapping to the browser."],
+  [100, "Count late screen updates in an Android app."],
+  [188, "Build only the items near the screen of a horizontal list on the web."],
+  [1, "Keep static canvases mounted and draw colour emoji on Windows."],
+  [39, "Tell an app on Android and Linux why an update was refused."],
+  [55, "Preserve range selections and edits that fit in Windows fields."],
+  [4, "Separate dropped rows from list feedback."],
+  [55, "Retain signed-in lists for offline launches."],
+  [29, "Report the screen's orientation on the web and Android."],
+  [110, "Let a route say how it enters and leaves."],
+  [24, "Let an iOS bar button choose its axis."],
+  [7, "Answer watch resources with the app’s Rust data crate."],
+  [20, "Skip general scene checks and style resolution for fixed labels."],
+  [4, "Share visible Contract elements as PNGs on Android."],
+  [36, "Report image dimensions on load on Android and Linux."],
+  [61, "Obey each direction of touch-action on Android."],
+  [4, "Send Android keyboard edits to the focused GPU canvas."],
+  [29, "Draw italic and bold ranges in a web textarea."],
+  [46, "Expose local UIKit size classes through exactGeometry."],
+  [2, "Test worker wakeups under load."],
+  [10, "Let a macOS content button decline the click that activates its window."],
+  [3, "Run Android collections alongside app logic and signed updates."],
+  [112, "Read and move scrollers from actions on Android and Linux."],
+  [9, "Keep spaced letters separate on Android and Windows."],
+  [7, "Draw a dialog’s backdrop colour on Windows."],
+  [38, "Let iOS and macOS color inputs edit opacity."],
+  [50, "Color underlines and strikethroughs on the web, Android and Linux."],
+  [5, "Let a grouped section show a header without replacing its field."],
+  [98, "Accept computed file filters and folder selections on the web and Linux."],
+  [54, "Build iOS App Intents for local Contract tools."],
+  [5, "Share a row’s pressed background across its buttons."],
+  [1, "Restore engine builds without the standard library."],
+  [15, "Carry destructive roles and native corner shapes to Apple buttons."],
+  [30, "Clear the previous account’s rows in other tabs and windows on reset."],
+  [41, "Keep focus, measurements and selections with their controls."],
+  [37, "Redraw variable SF Symbols when their level changes."],
+  [15, "Let a modal route's sheet on Android reach the top edge of the screen."],
+  [89, "Pass a colour of the design to a canvas surface on the web and Android."],
+  [11, "Show a separate preview in the share sheet."],
+  [3, "Let an alert’s Cancel button run an action."],
+  [2, "Draw digits of equal width in the canonical renderer."],
+  [30, "Let Windows apps draw and operate radio buttons."],
+  [189, "Keep an Android screen private or bright while an element is displayed."],
+  [74, "Keep grouped list spacing and reading positions stable as rows change."],
+  [64, "Split long files into smaller source files."],
+  [13, "Ask for missing Siri inputs and offer to open on a failed tool call."],
 ]
 
 [[piece]]
@@ -4350,6 +4560,7 @@ grow = [
   [214, "Read a response as it arrives in a data actor, carry large byte arrays, and keep secrets on Android."],
   [125, "Explain refused calls in app.ts and its packages."],
   [39, "Allow shared app.ts files to export handlers used only on the web."],
+  [1, "Let a person choose the app's icon on Android."],
 ]
 
 [[piece]]
@@ -4410,6 +4621,8 @@ interface = "plan/observe/src/lib.rs"
 ceiling = 400
 grow = [
   [8, "Name the persisted state whose saved value was not read, and why, in the page's console or the device's log (LLP 1172.009 E9)."],
+  [34, "Show an app's widgets on the Android home screen."],
+  [109, "Let a person choose what an Android widget shows."],
 ]
 
 [[piece]]
@@ -4493,6 +4706,8 @@ grow = [
   [10, "Follow declared event streams on iOS and macOS."],
   [31, "Read declared event streams on Android."],
   [3, "Sort through one shared body."],
+  [14, "Share the iPhone plan validator with launch requests."],
+  [1, "Show pictures from declared sources on iOS and macOS."],
 ]
 
 [[piece]]
@@ -4509,6 +4724,9 @@ grow = [
   [37, "Draw outer box shadows in the canonical renderer."],
   [2, "Draw inset box shadows in the canonical renderer."],
   [70, "Let iOS apps select the canonical renderer."],
+  [7, "Draw transforms and animations in the canonical renderer."],
+  [3, "Draw Markdown in the canonical renderer."],
+  [2, "Draw Android animations in the canonical renderer."],
 ]
 
 [[piece]]
@@ -4531,6 +4749,11 @@ grow = [
   [286, "Let iOS apps select the canonical renderer."],
   [49, "Show Mac sheets and release decoded pictures in the canonical renderer."],
   [270, "Draw platform fonts and scrollable iOS pages with the canonical renderer."],
+  [40, "Draw transforms and animations in the canonical renderer."],
+  [90, "Retain the rendered page and run the engine off the main thread."],
+  [5, "Create Mac text views on demand in the canonical renderer."],
+  [902, "Allow Android apps to select the canonical renderer."],
+  [336, "Draw Android animations in the canonical renderer."],
 ]
 
 [[piece]]
@@ -4598,6 +4821,8 @@ grow = [
   [3, "Repair daily checks that fail on a sound tree. Five daily rows failed for reasons of their own:"],
   [48, "Leave the panic symbolizer out of shipping iOS and Mac apps. The prebuilt standard library links code that names stack frames after a panic."],
   [245, "Build an app's own surfaces for Android."],
+  [5, "Refuse arguments on the canvas of a game."],
+  [2, "Pass a colour of the design to a canvas surface on the web and Android."],
 ]
 
 [[piece]]
@@ -4710,6 +4935,11 @@ grow = [
   [20, "Restore web drawing previews after edits and share their GPU device."],
   [1, "Let iOS apps select the canonical renderer."],
   [124, "Draw Android surface glyphs with app and system fonts."],
+  [22, "Route Android canvas gestures, keys and descriptions to GPU surfaces."],
+  [268, "Present Vulkan game frames directly to an owned Win32 window."],
+  [39, "Send Android keyboard edits to the focused GPU canvas."],
+  [1021, "Bake game shaders for OpenGL ES 3.1."],
+  [50, "Pass a colour of the design to a canvas surface on the web and Android."],
 ]
 
 [[piece]]
@@ -4898,6 +5128,11 @@ grow = [
   [1, "Run four Linux surfaces alongside Rust queries and modules."],
   [168, "Drive the Grey Box example from a platform loop."],
   [196, "Draw an app's GPU canvases on Windows."],
+  [3, "Route Android canvas gestures, keys and descriptions to GPU surfaces."],
+  [85, "Prepare web game presentation data before registering the producer."],
+  [22, "Keep static canvases mounted and draw colour emoji on Windows."],
+  [4, "Send Android keyboard edits to the focused GPU canvas."],
+  [1, "Bake game shaders for OpenGL ES 3.1."],
 ]
 
 [[piece]]
@@ -5390,6 +5625,32 @@ grow = [
   [4, "Report when a line limit or an ellipsis truncates a label."],
   [50, "Apply size limits after evaluating calculations and normalize CSS case and columns."],
   [1, "Keep zero flex bases definite for content that depends on item height."],
+  [2, "Use the fast layout path for images with uneven dimensions."],
+  [15, "Recompute widths beyond a box that widened after an edit."],
+  [22, "Check edited text at its current width."],
+  [6, "Apply grid height limits to items with an aspect ratio."],
+  [28, "Skip redundant writes between layout runs that share records."],
+  [13, "Distinguish newly measured heights from cached heights."],
+  [18, "Derive item widths from aspect ratios once grid row heights are known."],
+  [90, "Search free grid cells while filling the minimum height."],
+  [14, "Keep percentages inside a row from affecting surrounding column sizes."],
+  [108, "Use the grid fast path for square tiles."],
+  [13, "Recompute grid height after sizing columns."],
+  [1, "Prevent rows that fit a percentage from stretching."],
+  [6, "Associate repeated layout of a box with its original run."],
+  [58, "Keep rows of keys with aspect ratios on the flex fast path."],
+  [3, "Keep spaced letters separate on Android and Windows."],
+  [7, "Preserve surrounding column layouts for aspect ratios in wrapping rows."],
+  [4, "Lay out empty flex and grid containers in the enclosing block."],
+  [7, "Respect flex height and basis for vertical text."],
+  [5, "Size empty flex child grids to their assigned columns."],
+  [4, "Divide intrinsic grid height like an explicit height."],
+  [7, "Draw digits of equal width in the canonical renderer."],
+  [175, "Keep keyword width limits on the fast search path."],
+  [231, "Avoid extra layout work when resizing after an edit."],
+  [152, "Distribute fixed grid height across spanning items in one pass."],
+  [8, "Split long files into smaller source files."],
+  [7, "Apply a wrapping column’s maximum height when breaking lines."],
 ]
 
 [[piece]]
@@ -5430,6 +5691,7 @@ grow = [
   [7, "Typeset and speak a text in the language of its nearest lang on iOS and macOS."],
   [27, "Keep lines above a float in place when laying out a paragraph."],
   [11, "Start right-to-left text at the right."],
+  [6, "Keep spaced letters separate on Android and Windows."],
 ]
 
 [[piece]]
@@ -5569,6 +5831,12 @@ grow = [
   [4, "Report when a line limit or an ellipsis truncates a label."],
   [30, "Keep animation replies, snap spacing and pressed state current."],
   [5, "Keep fixed headers and buttons in place in Linux windows."],
+  [1, "Follow the app language in phone settings, layout and pickers."],
+  [171, "Limit Dynamic Type in a group with -exact-max-text-size."],
+  [1, "Build only the items near the screen of a horizontal list on the web."],
+  [16, "Skip general scene checks and style resolution for fixed labels."],
+  [56, "Color underlines and strikethroughs on the web, Android and Linux."],
+  [2, "Split long files into smaller source files."],
 ]
 
 [[piece]]
@@ -5786,6 +6054,30 @@ grow = [
   [170, "Report double taps and squeezes from Apple Pencil on iPad."],
   [38, "Open a reminder's page on iPhone and Mac."],
   [321, "Install an Android camera preview and keep stills visible for review."],
+  [172, "Show shortcut hints for the buttons on connected controllers."],
+  [64, "Save an edited image to Photos or the Android gallery from a press."],
+  [100, "Link the system photo picker on iOS and Android."],
+  [325, "Capture a still from the live camera on iOS and Android."],
+  [300, "Show a live camera and review the photo in a web app."],
+  [11, "Let an Android app declare its Car App Library service."],
+  [89, "Share files through App Groups in signed Mac apps."],
+  [116, "Read how an Android app's earlier processes ended."],
+  [80, "Convert full-size Mac capture frames to NV12 in one Metal pass."],
+  [123, "Offer a new iOS scene without replacing the current route."],
+  [10, "Link Swift package frameworks for the selected Apple destination."],
+  [9, "Preserve the app’s neverForLocation assertion for Android Bluetooth scans."],
+  [186, "Record video from the live camera on Android and iOS."],
+  [111, "Report live window resizing on iPad and Mac."],
+  [55, "Pick photos in the requesting Mac window and pass the selection to Swift."],
+  [160, "Let a visible page follow the hinge on iOS and Android."],
+  [1, "Run app-owned Swift providers in a watch companion."],
+  [67, "Let a person choose the app's icon on Android."],
+  [87, "Link Sign in with Apple for standalone iOS and macOS apps."],
+  [241, "Read text at the caret on a Mac dictation shortcut."],
+  [126, "Share temporary iOS audio policies across prompts and recordings."],
+  [150, "Select text in photos on iOS and macOS."],
+  [4, "Let an iOS widget supply the navigation bar’s scroll view."],
+  [35, "Capture an Android still from the camera’s JPEG output."],
 ]
 
 [[piece]]
@@ -5846,6 +6138,10 @@ grow = [
   [4, "A swipe can take its knee from the width of its element, which each host has to measure before a contact begins"],
   [12, "A declared sound repeats without a gap until it is stopped or its page is left, on the web, iOS, macOS and Android."],
   [21, "Return a released pan to the place its style gives it."],
+  [298, "Show an app's widgets on the Android home screen."],
+  [132, "Draw gradients, borders, pictures and progress in Android widgets."],
+  [75, "Tell an app on Android and Linux why an update was refused."],
+  [18, "Let a person choose what an Android widget shows."],
 ]
 
 [[piece]]
@@ -6050,6 +6346,31 @@ grow = [
   [2, "Keep Android placeholder lookup with the field code."],
   [5, "Carry stepped easing through keyframe animations."],
   [69, "Run live Rust resource queries on the Android session worker."],
+  [8, "Route Android canvas gestures, keys and descriptions to GPU surfaces."],
+  [20, "Show an app's widgets on the Android home screen."],
+  [6, "Snap a virtual list beyond its mounted rows."],
+  [1, "Report the selected clock format in formatLocale."],
+  [394, "Keep an Android app's records on the device."],
+  [5, "Draw text shadows on Android labels."],
+  [3, "Separate box paint records from the Android encoder."],
+  [7, "Draw gradients, borders, pictures and progress in Android widgets."],
+  [63, "Count late screen updates in an Android app."],
+  [60, "Tell an app on Android and Linux why an update was refused."],
+  [37, "Report the screen's orientation on the web and Android."],
+  [155, "Let a route say how it enters and leaves."],
+  [99, "Let a person choose what an Android widget shows."],
+  [13, "Share visible Contract elements as PNGs on Android."],
+  [103, "Keep an Android foreground push quiet on its open route."],
+  [27, "Send Android keyboard edits to the focused GPU canvas."],
+  [5, "Run Android collections alongside app logic and signed updates."],
+  [5, "Read and move scrollers from actions on Android and Linux."],
+  [111, "Show a live activity on Android as a Live Update."],
+  [59, "Color underlines and strikethroughs on the web, Android and Linux."],
+  [73, "Allow Android apps to select the canonical renderer."],
+  [16, "Let a modal route's sheet on Android reach the top edge of the screen."],
+  [39, "Pass a colour of the design to a canvas surface on the web and Android."],
+  [30, "Keep an Android screen private or bright while an element is displayed."],
+  [19, "Split long files into smaller source files."],
 ]
 
 [[piece]]
@@ -6179,6 +6500,38 @@ grow = [
   [71, "Report passkey name changes and distinguish sign-in failures."],
   [153, "Run live Rust resource queries on the Android session worker."],
   [6, "Include declared exact alarm permissions and route Android reminder calls."],
+  [312, "Show an app's widgets on the Android home screen."],
+  [6, "Allow URI grants from approved private Android providers."],
+  [7, "Split long source files."],
+  [97, "Follow the app language in phone settings, layout and pickers."],
+  [17, "Link the system photo picker on iOS and Android."],
+  [4, "Report the selected clock format in formatLocale."],
+  [19, "Capture a still from the live camera on iOS and Android."],
+  [87, "Keep an Android app's records on the device."],
+  [80, "Let Android hybrid apps omit both network permissions."],
+  [41, "Draw gradients, borders, pictures and progress in Android widgets."],
+  [361, "Let an Android app declare its Car App Library service."],
+  [27, "Read how an Android app's earlier processes ended."],
+  [6, "Count late screen updates in an Android app."],
+  [16, "Tell an app on Android and Linux why an update was refused."],
+  [3, "Report the screen's orientation on the web and Android."],
+  [143, "Let a person choose what an Android widget shows."],
+  [3, "Skip general scene checks and style resolution for fixed labels."],
+  [83, "Share visible Contract elements as PNGs on Android."],
+  [14, "Keep an Android foreground push quiet on its open route."],
+  [17, "Preserve the app’s neverForLocation assertion for Android Bluetooth scans."],
+  [16, "Send Android keyboard edits to the focused GPU canvas."],
+  [3, "Refuse arguments on the canvas of a game."],
+  [2, "Run Android collections alongside app logic and signed updates."],
+  [11, "Record video from the live camera on Android and iOS."],
+  [99, "Show a live activity on Android as a Live Update."],
+  [13, "Let a visible page follow the hinge on iOS and Android."],
+  [282, "Let a person choose the app's icon on Android."],
+  [35, "Allow Android apps to select the canonical renderer."],
+  [5, "Keep an Android screen private or bright while an element is displayed."],
+  [196, "Build direct Android APKs for the Arm ABIs an app selects."],
+  [11, "Capture an Android still from the camera’s JPEG output."],
+  [3, "Split long files into smaller source files."],
 ]
 
 [[piece]]
@@ -6218,6 +6571,10 @@ grow = [
   [46, "An iOS or macOS app with signed updates draws each svg in the shape of the plan that runs, and it refuses an update whose drawings or font table it cannot take, by name."],
   [9, "Reject an update that changes an iPhone widget."],
   [7, "Reject updates that change an installed Live Activity."],
+  [183, "Tell an app on Android and Linux why an update was refused."],
+  [17, "Report the verified update sequence when the trust record cannot be saved."],
+  [10, "Run Android collections alongside app logic and signed updates."],
+  [15, "Refuse an Apple update that renumbers route settings or canvas worlds."],
 ]
 
 [[piece]]
@@ -6280,6 +6637,7 @@ grow = [
   [73, "Share persisted settings between the windows of an account app."],
   [99, "Keep preferences per account, and pass translations and streams to Linux windows."],
   [29, "Keep Apple streams with the login that opened them."],
+  [6, "Show pictures from declared sources on iOS and macOS."],
 ]
 
 [[piece]]
@@ -6317,6 +6675,9 @@ grow = [
   [113, "Show the board and text when Android games start and offer games on TV."],
   [51, "Draw Android GPU surfaces in canvas paint order."],
   [157, "Draw Android surface glyphs with app and system fonts."],
+  [118, "Route Android canvas gestures, keys and descriptions to GPU surfaces."],
+  [24, "Send mouse hover and leave to Android GPU canvases."],
+  [83, "Send Android keyboard edits to the focused GPU canvas."],
 ]
 
 [[piece]]
@@ -6409,6 +6770,7 @@ interface = "host/windows/password/src/lib.rs"
 ceiling = 360
 grow = [
   [3, "Report password field visibility without accessing the value (LLP 1197 D2)."],
+  [1, "Preserve range selections and edits that fit in Windows fields."],
 ]
 
 [[piece]]
@@ -6497,6 +6859,8 @@ grow = [
   [20, "Return in the Windows editor reads the paragraph around the line, so a number within a sentence starts no list."],
   [3, "A draft says whether the app has yet to take an edit, so that the window can tell an answer from a write of the app's own."],
   [142, "Measure and draw bundled fonts."],
+  [160, "Preserve range selections and edits that fit in Windows fields."],
+  [9, "Keep spaced letters separate on Android and Windows."],
 ]
 
 [[piece]]
@@ -6533,6 +6897,16 @@ grow = [
   [45, "Draw an app's GPU canvases on Windows."],
   [7, "Name module choices and explain unsupported calls."],
   [5, "Explain how Windows apps can parse decimal input without blur events."],
+  [6, "Limit Dynamic Type in a group with -exact-max-text-size."],
+  [2, "Replace SF Symbols in place on iOS and macOS."],
+  [20, "Show pictures downloaded by TypeScript on Windows."],
+  [11, "Preserve range selections and edits that fit in Windows fields."],
+  [5, "Report the screen's orientation on the web and Android."],
+  [2, "Let a route say how it enters and leaves."],
+  [3, "Expose local UIKit size classes through exactGeometry."],
+  [2, "Draw a dialog’s backdrop colour on Windows."],
+  [2, "Color underlines and strikethroughs on the web, Android and Linux."],
+  [6, "Let Windows apps draw and operate radio buttons."],
 ]
 
 [[piece]]
@@ -6555,6 +6929,7 @@ grow = [
   [8, "Read declared event streams on Linux and Windows."],
   [15, "Load bundled fonts and open declared WebSocket streams."],
   [56, "Draw an app's GPU canvases on Windows."],
+  [9, "Show pictures downloaded by TypeScript on Windows."],
 ]
 
 [[piece]]
@@ -6773,6 +7148,9 @@ grow = [
   [759, "Measure and draw bundled fonts, and scroll and redraw only the changed parts of a frame."],
   [24, "Draw keyed loops inside an SVG on Linux, Windows and Android."],
   [812, "Draw an app's GPU canvases on Windows."],
+  [40, "Keep static canvases mounted and draw colour emoji on Windows."],
+  [118, "Preserve range selections and edits that fit in Windows fields."],
+  [12, "Keep spaced letters separate on Android and Windows."],
 ]
 
 [[piece]]
@@ -7193,6 +7571,24 @@ grow = [
   [3, "Move Linux screen reader announcements to their own file."],
   [10, "Separate solid box painting and system keyboard requests on Linux."],
   [274, "Keep fixed headers and buttons in place in Linux windows."],
+  [61, "Finish Linux exit animations inside plain boxes."],
+  [390, "Support rich text copying and file drags in more Linux windows."],
+  [330, "Send pointer events from any element in Linux windows."],
+  [173, "Follow the system's date format in pickers and split four files."],
+  [195, "Animate text color, collection rows and drags on Linux."],
+  [16, "Clear saved settings on the web and Linux."],
+  [256, "Format Markdown fields from a toolbar on Linux."],
+  [163, "Tell an app on Android and Linux why an update was refused."],
+  [71, "Preserve range selections and edits that fit in Windows fields."],
+  [21, "Split long Android and Linux source files."],
+  [6, "Report image dimensions on load on Android and Linux."],
+  [128, "Read and move scrollers from actions on Android and Linux."],
+  [111, "Color underlines and strikethroughs on the web, Android and Linux."],
+  [127, "Accept computed file filters and folder selections on the web and Linux."],
+  [1, "Keep focus, measurements and selections with their controls."],
+  [97, "Let Windows apps draw and operate radio buttons."],
+  [96, "Keep grouped list spacing and reading positions stable as rows change."],
+  [4, "Split long files into smaller source files."],
 ]
 
 [[piece]]
@@ -7343,6 +7739,14 @@ grow = [
   [45, "Apply a box's transform list in Linux windows."],
   [16, "Preserve Linux text selections and report their positions."],
   [6, "Show grouped row separators and report small scrolls on Linux."],
+  [80, "Support rich text copying and file drags in more Linux windows."],
+  [31, "Send pointer events from any element in Linux windows."],
+  [79, "Animate text color, collection rows and drags on Linux."],
+  [5, "Let a route say how it enters and leaves."],
+  [3, "Refuse arguments on the canvas of a game."],
+  [4, "Read and move scrollers from actions on Android and Linux."],
+  [1, "Color underlines and strikethroughs on the web, Android and Linux."],
+  [6, "Split long files into smaller source files."],
 ]
 
 [[piece]]
@@ -8045,6 +8449,36 @@ grow = [
   [154, "Report user scrolling through release on macOS."],
   [1, "Open a reminder's page on iPhone and Mac."],
   [5, "Report the Swift compiler directory in macOS build results."],
+  [1, "Show shortcut hints for the buttons on connected controllers."],
+  [1, "Limit Dynamic Type in a group with -exact-max-text-size."],
+  [8, "Allow chained nullish coalescing and explain syntax errors."],
+  [1, "Report the selected clock format in formatLocale."],
+  [151, "Replace SF Symbols in place on iOS and macOS."],
+  [38, "Extend a live chart behind a bar or sidebar on iOS and Mac."],
+  [1, "Let a guarded page ask again when its own state changes."],
+  [157, "Paint named ranges in iOS inputs and macOS text fields."],
+  [1, "Retain the rendered page and run the engine off the main thread."],
+  [108, "Share files through App Groups in signed Mac apps."],
+  [26, "Show pictures from declared sources on iOS and macOS."],
+  [9, "Preserve page colors, focus and back navigation around native bars and dialogs."],
+  [1, "Let an iOS bar button choose its axis."],
+  [5, "Bundle the Swift compatibility libraries an Apple app imports."],
+  [174, "Create Mac text views on demand in the canonical renderer."],
+  [22, "Let a macOS content button decline the click that activates its window."],
+  [6, "Give SourceKit-LSP the selected Swift providers and bindings."],
+  [2, "Run an app's Rust queries when the same crate draws a canvas."],
+  [6, "Let iOS and macOS color inputs edit opacity."],
+  [65, "Open a named Contract preview in the Mac development window."],
+  [103, "Carry destructive roles and native corner shapes to Apple buttons."],
+  [4, "Link Sign in with Apple for standalone iOS and macOS apps."],
+  [28, "Redraw variable SF Symbols when their level changes."],
+  [117, "Refuse an Apple update that renumbers route settings or canvas worlds."],
+  [10, "Commit the focused Mac draft before copying a note."],
+  [17, "Show a separate preview in the share sheet."],
+  [135, "Build a macOS helper from the app’s Cargo package."],
+  [12, "Let an alert’s Cancel button run an action."],
+  [1, "Keep grouped list spacing and reading positions stable as rows change."],
+  [8, "Split long files into smaller source files."],
 ]
 
 [[piece]]
@@ -8128,6 +8562,7 @@ grow = [
   [12, "Every native host draws a seed for `exactTime()` at launch, as the web does."],
   [1, "Report every pointer, hover, the direction and the visual viewport."],
   [6, "Let several windows share one saved or account collection."],
+  [22, "Report the selected clock format in formatLocale."],
 ]
 
 [[piece]]
@@ -8161,6 +8596,9 @@ check = "cargo test -p exact-list-index"
 seeded = "cargo test -p exact-list-index seeded_measurement_for_a_replaced_row_is_refused"
 interface = "engine/list-index/src/lib.rs"
 ceiling = 927
+grow = [
+  [76, "Build only the items near the screen of a horizontal list on the web."],
+]
 
 [[piece]]
 path = "engine/scroll-placement"

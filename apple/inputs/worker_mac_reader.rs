@@ -92,7 +92,7 @@ pub(crate) fn reader_target(input: &Event) -> Option<Target> {
     };
     match kind {
         NativeEvent::Message | NativeEvent::Load | NativeEvent::Close => Some(*target),
-        #[cfg(exact_reader_links)]
+        #[cfg(any(exact_reader_links, exact_reader_lost))]
         NativeEvent::Navigate => Some(*target),
         #[cfg(exact_reader_place)]
         NativeEvent::DocumentScroll => Some(*target),

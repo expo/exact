@@ -446,7 +446,7 @@ final class RecordingSelection: UICalendarSelectionSingleDate {
       file.apply(host, 8)
       host.focus = nil
       if custom {
-        host.showPicker([(106, 8), (107, origin), (108, scene.generation)])
+        host.showPicker([(107, 8), (108, origin), (109, scene.generation)])
       } else if #available(iOS 17.4, *) {
         file.performPrimaryAction()
       } else {

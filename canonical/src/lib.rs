@@ -29,7 +29,7 @@ pub use picture::{Picture, Pictures, RasterKey};
 pub use render::{CANONICAL_WGSL, Renderer, vertex_layout};
 pub use rest::lower_rest;
 pub use shadow::{Blurred, Shadow};
-pub use tiles::{Layer, LayerKey, Place, Plan, Shows, Tile, Tiles};
+pub use tiles::{Layer, LayerKey, Memory, Place, Plan, Shows, Tile, Tiles};
 pub use vector::Vectors;
 pub use workers::{Encoded, Workers};
 

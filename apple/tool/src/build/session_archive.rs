@@ -40,6 +40,7 @@ pub(super) struct SessionArchive {
     pub shortcuts: bool,
     pub button_hints: bool,
     pub access_options: bool,
+    pub accessibility_actions: bool,
     pub access_focus: bool,
     pub press_detail: bool,
     pub apple_backdrop: bool,
@@ -118,6 +119,7 @@ impl SessionArchive {
             shortcuts: crate::selection::shortcuts(plan),
             button_hints: crate::selection::control_hints(plan),
             access_options: exact_core_plan::access_options(plan),
+            accessibility_actions: exact_core_plan::accessibility_actions(plan),
             access_focus: crate::selection::accessibility_focus(plan),
             press_detail: plan.reads_mouse_record(),
             apple_backdrop: super::scene_headers::holds_backdrops(plan, false),
@@ -224,6 +226,11 @@ impl SessionArchive {
             (shortcuts, "-shortcuts", "exact_shortcuts"),
             (self.button_hints, "-advisory", "exact_advisory"),
             (self.access_options, "-access", "exact_access_options"),
+            (
+                self.accessibility_actions,
+                "-access-actions",
+                "exact_accessibility_actions",
+            ),
             (self.access_focus, "-access-focus", "exact_access_focus"),
             (self.press_detail, "-press-detail", "exact_press_detail"),
             (

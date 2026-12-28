@@ -209,6 +209,28 @@ fn refused_commands_end_the_surface_at_recovery() {
 }
 
 #[test]
+fn commands_refused_by_a_lost_device_are_drawn_again() {
+    let refused = || {
+        ReplyBody::Refused(Refused {
+            command_index: 6,
+            reason: "device lost".into(),
+        })
+    };
+    let lost = || ReplyBody::DeviceLost { generation: 1 };
+    for replies in [[refused(), lost()], [lost(), refused()]] {
+        let mut host = Host::new();
+        for body in replies {
+            host.reply(body);
+        }
+        host.world.state(Event::Lose, WallTime(0)).unwrap();
+        host.world.state(Event::Recover, WallTime(0)).unwrap();
+        // The next refusal is the new device's own.
+        host.reply(refused());
+        host.world.state(Event::Recover, WallTime(0)).unwrap_err();
+    }
+}
+
+#[test]
 fn a_record_carries_the_least_privileged_post() {
     let mut host = Host::new();
     host.post("");

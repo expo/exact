@@ -1028,6 +1028,37 @@ impl Lowerer<'_> {
                         sites.activation_point.get_or_insert(a.span);
                     }
                 }
+                if prop == PropId::AccessibilityAction {
+                    use exact_kernel_style::AccessibilityAction;
+                    if tag != "button" || !siblings.iter().any(|a| a.name == "press") {
+                        return err(
+                            "lower-attr-tag",
+                            "Put `-exact-accessibility-action` on a `button` with a `press` action.",
+                            a.span,
+                        );
+                    }
+                    let action = match &a.value {
+                        Expr::Str(word, _) => AccessibilityAction::from_name(word),
+                        _ => None,
+                    };
+                    let Some(action) = action else {
+                        let words = AccessibilityAction::ALL.map(|v| v.name()).join(" or ");
+                        return err(
+                            "lower-attr-value",
+                            format!(
+                                "`-exact-accessibility-action` takes a literal string, {words}."
+                            ),
+                            a.span,
+                        );
+                    };
+                    if let Some(sites) = &mut self.sites {
+                        match action {
+                            AccessibilityAction::MagicTap => &mut sites.magic_tap,
+                            AccessibilityAction::Escape => &mut sites.escape_action,
+                        }
+                        .get_or_insert(a.span);
+                    }
+                }
                 if prop == PropId::AccessibilityInputLabels {
                     if let Some(sites) = &mut self.sites {
                         sites.input_labels.get_or_insert(a.span);

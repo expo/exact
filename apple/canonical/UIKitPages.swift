@@ -106,10 +106,18 @@ let canonicalFont: CanonicalFont = { exact_session_font_ref($0, $1, $2) }
   (view as? UIScrollView).map { ($0.layer, $0.contentOffset) }
 }
 
+/// The host's own scroll view says itself when it has moved. An observer of its offset costs a
+/// frame 0.08 ms on an iPad with an M1.
+@MainActor func canonicalScrollHook(_ scroll: SceneScroll) {
+  guard let host = scroll.host else { return }
+  CanonicalPages.of(host)?.scrolled(UInt32(clamping: scroll.tag), view: scroll)
+}
+
 @MainActor func canonicalFollow(_ view: UIView, _ moved: @escaping @MainActor (UIView) -> Void)
   -> NSObjectProtocol?
 {
-  (view as? UIScrollView)?.observe(\.contentOffset) { scroll, _ in
+  if view is SceneScroll { return nil }
+  return (view as? UIScrollView)?.observe(\.contentOffset) { scroll, _ in
     MainActor.assumeIsolated { moved(scroll) }
   }
 }
