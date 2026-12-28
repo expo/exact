@@ -1,7 +1,5 @@
 //! A page that chooses among the stops of its open sheet, in a fixed build.
-use super::super::{
-    build, fixture, json, prepare_native, walk_with_capture, Options, Result, Simulator, Value,
-};
+use super::super::{build, fixture, json, walk_with_capture, Options, Result, Simulator, Value};
 
 const SOURCE: &str = r#"routes nav:
   reader "/":
@@ -44,8 +42,7 @@ component App:
 #[test]
 #[ignore = "drives a UIKit sheet whose page takes one of its stops away and gives it back"]
 fn a_page_limits_the_stops_of_its_open_sheet() -> Result<()> {
-    prepare_native()?;
-    let product = build::build_app_from(
+    let product = build::build_app_core_from(
         Options {
             simulator: true,
             development: false,

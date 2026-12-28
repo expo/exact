@@ -661,6 +661,14 @@ component App:
         .replace(r#" undimmed="120""#, "");
     let (_, swift) = render(&bare);
     assert!(swift.contains("func routeSheetOptions(") && swift.contains("if change.offered {"));
+    assert!(!swift.contains("requestedSheetStop("));
+    let other = bare.replace(
+        "component App:",
+        "    notes \"/notes\" modal detents=\"medium large\" undimmed=\"medium\"\ncomponent App:",
+    );
+    let (_, swift) = render(&other);
+    assert!(swift.contains("func reportSheetInteraction("));
+    assert!(!swift.contains("requestedSheetStop("));
 }
 
 #[test]

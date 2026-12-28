@@ -218,11 +218,17 @@ pub(super) fn emit_sheet_options(out: &mut String, hooks: &super::SwiftHooks) {
         );
         swift_sources! { out;
             hooks.route_grabber => ["      if change.grabber { applyRouteGrabber(view, root, sheet, initial: false) }\n"];
-            hooks.sheet_stops => [r#"      if change.offered {
+            hooks.sheet_stops => [
+                r#"      if change.offered {
         sheet.animateChanges {
           routeSheetOptions(view, root, sheet)
-          if change.stop, let id = requestedSheetStop(view, root) { sheet.selectedDetentIdentifier = id }
-        }
+"#,
+                swift(
+                    hooks.selected_stop,
+                    "          if change.stop, let id = requestedSheetStop(view, root) { sheet.selectedDetentIdentifier = id }\n",
+                    "",
+                ),
+                r#"        }
         view.scheduleModalBoundsSync()
         continue
       }
