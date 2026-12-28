@@ -154,11 +154,13 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | [`audio`](#schedule-short-sounds) | Standalone iOS, Android, web | None | None |
 | `camera` | iOS, macOS, Android, web | `media.camera` | `NSCameraUsageDescription` |
 | `contacts` | iOS, macOS | `contacts.read` | `NSContactsUsageDescription` |
+| `desktop-accessibility` | macOS | `device.desktop-accessibility`, `device.global-shortcuts` | None |
 | [`desktop-window`](#move-the-window-and-hold-its-shape) | macOS, Windows | None | None |
 | [`documents`](#edit-documents-in-place-on-android) | Android | `storage.documents` | None |
 | `gallery` | iOS, Android | `device.photos-add` | `NSPhotoLibraryAddUsageDescription` |
 | [`gamepad`](https://exact.expo.dev/docs/learn/interactions#press-a-button-with-a-game-controller) | Standalone iOS, macOS, web | None | None |
 | [`global-shortcuts`](https://exact.expo.dev/docs/platforms/windows#hear-a-shortcut-in-any-program) | Windows | `device.global-shortcuts` | None |
+| [`live-text`](#select-text-in-a-photo) | iOS 16+, macOS 13+ | None for app files | None |
 | [`maps`](#draw-routes-and-areas-on-the-web) | web | None | None |
 | [`microphone`](#hear-the-microphone) | Android, web | `media.microphone` | None |
 | [`midi`](#read-notes-from-a-midi-keyboard) | Standalone iOS, Android, web | `device.midi` | None |
@@ -171,6 +173,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | [`speech-synthesis`](#highlight-the-spoken-text) | iOS, macOS, Android, web | None | None |
 | [`group-storage`](#share-files-between-ios-apps) | iOS, macOS | `group:<id>/` | App Group |
 | [`storage`](#keep-files-between-launches) | iOS, macOS, Android | `storage.files` | None |
+| `system-audio` | macOS 14.2+ | `device.system-audio-recording` | `NSAudioCaptureUsageDescription` |
 | [`window-capture`](#capture-one-window) | macOS 15.2+, Windows | `device.window-capture` | None |
 | [`window-resize`](https://exact.expo.dev/docs/learn/windows#window-size-and-relaunch) | Standalone iOS 26+, macOS | None | None |
 
@@ -210,6 +213,19 @@ call fails or the user declines.
 - `addReminder(title="Read", timeZone="America/Los_Angeles", year=2028, month=2, day=29, hour=16, minute=30)`
   saves an alarm on the default list and returns its identifier. Use a
   named time zone. A local time skipped by a clock change fails.
+- Run `exact module install system-audio` and add `local/system-audio` to
+  `packages`. Grant `device.system-audio-recording` and explain the
+  recording in `apple.permissions.NSAudioCaptureUsageDescription`.
+  From a button, call `startProcessRecording(pid=meetingPID)` with the
+  process ID that plays the meeting audio. The recorder refuses its own
+  PID. It records only that process, including all its windows. If the
+  process exits, stop and choose a new PID. From another button call
+  `stopProcessRecording()` to release the tap and save a stereo CAF file.
+  Canceling the sheet returns false. After cancellation or a failed write,
+  call Stop again to retry or `discardProcessRecording()` to delete the take.
+  A cleanup error after a successful save says the file was saved and gives
+  the Core Audio error code. Closing the session discards any unsaved take.
+  For a separate microphone recording, use `@exact/media` with its own grant.
 - `startListening(locale="en-US")` needs on-device recognition for that
   locale. If it returns true, `stopListening()` releases the microphone and
   returns the words spoken until then. It waits up to five seconds for the
@@ -218,6 +234,47 @@ call fails or the user declines.
 Run `exact check ios` or the corresponding host check, then rebuild the
 app. Exercise the prompt and denial paths on a device with the hardware
 you plan to use.
+
+For dictation on a Mac, run `exact module install desktop-accessibility` and
+add `device.global-shortcuts` and `device.desktop-accessibility` to
+`grants` in `app.json`. The built-in device grant table omits
+`device.desktop-accessibility` because this grant belongs to the
+installed module. Allow the built app in System Settings under
+Privacy & Security → Accessibility. Enable the shortcut, focus a text field
+in another app and press Control-Shift-F8. Choose a different function key
+from 1 through 12 if another app uses that shortcut.
+
+```contract
+use FocusedTextContext, focusedTextContext from "local/desktop-accessibility"
+
+component App:
+  state listening = false
+  resource caret = focusedTextContext(functionKey=8) when listening as shape FocusedTextContext else empty()
+  action toggle:
+    listening = !listening
+  view:
+    column:
+      button (listening ? "Stop" : "Enable Control-Shift-F8") press=toggle
+      if listening:
+        text caret.reason
+        if caret.editable:
+          text caret.app
+          text (caret.selectionLength > 0 ? "Replace selection" : "Insert at caret")
+          text (caret.prefix.endsWith(" ") ? "Space already present" : "Check spacing")
+```
+
+Opening the stream registers the shortcut. Each press reads the focused
+field once, wherever the pointer is. Stopping the stream releases the key.
+The latest result counts `presses`. A nonempty `reason` tells the user
+what to do next and carries no text from the field.
+
+On success, `app` is the bundle ID and `role` is the accessibility role.
+Compare `control` only across consecutive reads in this subscription.
+It grants no access. `editable` reports whether the field allows replacing
+the selection. Both `selectionLength` and the limit of 32 on `prefix` count
+UTF-16 code units. The prefix ends where the selection starts and drops
+a split surrogate at either edge. Secure or unverifiable fields give no
+context. Avoid logging or saving the prefix.
 
 ### Schedule short sounds
 
@@ -819,12 +876,21 @@ component Reader:
 ```
 
 To prepare the next sentence while the first plays, call
-`speak(text="本を読む", lang="ja-JP", queue=true)`. Each call returns a
+`enqueueSpeech(text="本を読む", lang="ja-JP")` or pass `queue=true` to `speak`. Each call returns a
 fresh `id`. Match `word.utterance` to that ID to highlight the sentence
 when the voice starts it, even if the voice gives no word ranges. The
 previous mark stays until the next sentence starts or the queue empties.
 `cancelSpeech()` stops the whole queue. A dictionary pronunciation can
 replace it by omitting `queue`.
+
+On iOS, macOS and the web, call `pauseSpeech(id=word.utterance)` and
+`resumeSpeech(id=word.utterance)`. On Apple, true means the host accepted
+the request. On the web, true means the browser reported an immediate
+change in pause state. A browser may report the change later.
+Switch the button when `word.paused` changes. The highlight
+stays in place and queued sentences wait. Use `speak` to skip ahead.
+Both calls return false for an old ID and on Android, where the engine
+cannot resume at the playback position.
 
 Use `word.charIndex` and `word.charLength` to paint a
 highlight over the original string without moving the selection. Both
@@ -836,6 +902,56 @@ Android engines speak without reporting a usable range. On the web,
 canceling this module’s pending speech clears the window’s speech
 queue. Calling `cancelSpeech()` while the module is idle leaves the
 queue alone.
+
+Save the `voiceURI` and check it against `speechSynthesisVoices()` before
+each sentence. The list may be empty while voices load. On iOS 17 and
+macOS 14 or later and on the web, it refreshes when voices change. On
+Android, iOS 16 and macOS 13 it refreshes on return to the app.
+Each entry includes the voice name, language, quality
+(`default`, `enhanced` or `premium`), whether it runs locally
+(`localService`) and whether it is the system default (`default`).
+A host without a quality tier reports `default`.
+
+Pass `voice=""` or omit it to use the language default. If a selected
+voice disappears before the call, check `Failure.code` for `invalidArgument`.
+The reader below explicitly chooses the Japanese default while the saved
+voice is missing. It keeps the saved ID for the next time the voice is
+available.
+
+```contract
+use speak, enqueueSpeech, pauseSpeech, resumeSpeech, speechSynthesisState, speechSynthesisVoices, SpeechUtteranceInfo, SpeechSynthesisState, SpeechSynthesisVoice from "local/speech-synthesis"
+
+component Reader:
+  state saved = "" persist
+  resource word = speechSynthesisState() as shape SpeechSynthesisState
+  resource installed = speechSynthesisVoices() as shape SpeechSynthesisVoice[]
+  derive japanese = installed.slice(0, 500).filter(v => v.lang == "ja-JP")
+  derive missing = saved != "" && japanese.filter(v => v.voiceURI == saved).length == 0
+  mutation first as shape SpeechUtteranceInfo
+  mutation second as shape SpeechUtteranceInfo
+  mutation held as shape bool
+  mutation going as shape bool
+  action read:
+    send first = speak(text="お茶を飲む。", lang="ja-JP", voice=(missing ? "" : saved))
+    send second = enqueueSpeech(text="本を読む。", lang="ja-JP", voice=(missing ? "" : saved))
+  action hold:
+    send held = pauseSpeech(id=word.utterance)
+  action go:
+    send going = resumeSpeech(id=word.utterance)
+  action choose(id: string):
+    saved = id
+  view:
+    column:
+      button "Read" press=read
+      if word.paused:
+        button "Play" press=go
+      else:
+        button "Pause" press=hold
+      if missing:
+        text "Your saved voice is not installed. Reading with the default Japanese voice."
+      for v in japanese key=v.voiceURI:
+        button v.name press=choose(v.voiceURI)
+```
 
 ### Read an article sentence by sentence
 
@@ -961,6 +1077,27 @@ and clears a selection in it.
 The [example](schema/src/local/install/reading-text/sentence.contract)
 also hides the readings again. On the other hosts `exact check` refuses
 the view. Show the sentence in a `text` there.
+
+## Select text in a photo
+
+Run `exact module install live-text` in the app directory. Give the view a
+photo in the app’s data, cache or temporary directory.
+
+```contract
+use live-text from "local/live-text"
+
+component App:
+  view:
+    live-text(src="app:/data/page.jpg", width="100%", height=360)
+```
+
+The view fits the whole photo inside its bounds. Where Live Text is
+available, select a word to use system actions such as Copy or Look Up.
+The selection stays on the device. On unsupported hardware the photo
+still appears. Use a different path for each page. A change of `src`
+clears the selection and cancels pending analysis. An unreadable file or
+one larger than 32 MiB leaves the view empty. The longest decoded edge
+is at most 4096 pixels.
 
 ## Port a label scanner
 
@@ -3167,6 +3304,44 @@ component App:
 - In a test, one [`answer events`](https://github.com/expo/exact/blob/main/docs/site/pages/testing.md#answer-a-stream)
   for either resource answers both.
 
+Give each lossless sample a sequence number. Two packets can carry the
+same bytes. A task keyed by the bytes would see only one change. For
+example, declare this stream in `modules/meter/module.contract`.
+
+```contract
+type Packet = { seq: int, hex: string }
+module:
+  stream samples: Packet lossless(32)
+```
+
+Key the task by sequence and gate it on `current(packet)` so that it runs
+only on a live reading. Each value gets its own turn. Its immediate
+`change` actions run before the next value or error, even at the same
+millisecond. The page can draw the result once for the burst. A delayed
+task still restarts when its key changes.
+
+```contract
+use samples, Packet from "local/meter"
+component App:
+  resource packet = samples() as shape Packet
+  state log = ""
+  task collect when current(packet) key=packet.seq:
+    change(record)
+  action record:
+    log = log + packet.hex
+  action reconnect:
+    refresh packet
+  view:
+    column:
+      text log testId="log"
+      text (failed(packet) ? "Disconnected" : "Receiving") testId="status"
+      button "Reconnect" testId="again" press=reconnect
+```
+
+Packets numbered 1, 2 and 3 with values `0048`, `0048` and `0049` leave
+`004800480049` in the log. A disconnect or overflow follows the values
+already accepted. A refresh retires the old call and its pending replies.
+
 ### Rebuild the Swift adapter with the app
 
 On iOS and macOS, a precompiled library can own the query and return
@@ -3675,6 +3850,34 @@ the widget out of the Tab order.
 
 Test navigation away and back, two widgets
 at once, focus, button overlays and denied permission on every target.
+
+**Let a short card bounce after reveal**
+
+In a standalone iOS app, a hatch can change the mounted scroll view inside a horizontal pager. Add `"hatches":{"card":["ios"]}` and `"data":["phase"]` to `app.json`. Keep the hatch on the inner view as the answer changes.
+
+```contract
+scroll hatch="card" data-phase=(revealed ? "always" : "fit"):
+  text question
+  if revealed:
+    text answer
+```
+
+In `modules/apple/Card.swift`, leave keyboard dismissal and pull to refresh in charge of bounce on views that use them. UIKit still scrolls long content in either state and the pager handles horizontal swipes.
+
+```swift
+import UIKit
+
+@MainActor let exactModule: ExactModule.Type = Card.self
+
+final class Card: ExactModule, ExactHatchProvider {
+  func updateHatch(_ name: String, view: UIView, data: [String: String]) {
+    guard name == "card", let scroll = view as? UIScrollView,
+      scroll.keyboardDismissMode == .none, scroll.refreshControl == nil
+    else { return }
+    scroll.alwaysBounceVertical = data["phase"] == "always"
+  }
+}
+```
 
 ### Get the answer of a view command
 
@@ -4501,6 +4704,25 @@ as in [Shop’s UIKit provider](../apps/shop/modules/item-entry/ios/ItemEntry.sw
 Return a `WKWebView` from `view`. Load `props.url` on the first update and
 when it changes.
 
+When the page fills a route, let the navigation bar follow the page as
+it scrolls. In your widget instance, return the web view’s scroll view
+even while the document is loading.
+
+```swift
+override var view: UIView { webView }
+override var contentScrollView: UIScrollView? { webView.scrollView }
+```
+
+Put the widget directly under the route. A widget whose root is a
+`UIScrollView` already supplies that view. An override can return a scroll
+view inside the widget. Exact waits for that view to scroll vertically
+before attaching it to the bar. This keeps the large title expanded while
+WebKit lays out the first page. No navigation observer is needed.
+
+If two views compete, use `navigationScroll` to name a Contract scroller.
+That choice takes precedence. See
+[Duo Lab’s hosted page](../apps/duo-lab/modules/guide-list/ios/GuideList.swift).
+
 Choose which HTTPS origins to allow. Check the initial URL, links and
 redirects against that list. Use the
 [navigation delegate](https://developer.apple.com/documentation/webkit/wknavigationdelegate)
@@ -4875,9 +5097,48 @@ answer, and the call fails unless you catch it. To report that case, catch
 the exception and return your own result, such as `"unanswered"` from an
 operation declared `-> string`.
 
+When Android needs related permissions together, make one request. For
+example, on Android 14 or later a photo browser can ask for image access
+and access to selected photos in the same dialog. Declare both permissions
+in the module and approve both in `app.json`.
+
+```kotlin
+val images = "android.permission.READ_MEDIA_IMAGES"
+val selected = "android.permission.READ_MEDIA_VISUAL_USER_SELECTED"
+val grants = context.requestPermissions(listOf(images, selected))
+val access = when {
+    grants.getValue(images) -> "all"
+    grants.getValue(selected) -> "selected"
+    else -> "denied"
+}
+```
+
+Pass a nonempty list of distinct names. The same foreground and
+interruption rules apply as for `requestPermission`.
+
 On Apple, `media.microphone` needs a nonblank purpose in
 `apple.permissions.NSMicrophoneUsageDescription`, and `photos.library`
 needs one in `apple.permissions.NSPhotoLibraryUsageDescription`.
+
+For [photo access on Android through API 32](https://developer.android.com/about/versions/14/changes/partial-photo-video-access),
+limit the legacy permission in the module's `android/AndroidManifest.xml`.
+
+```xml
+<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
+                 android:maxSdkVersion="32"/>
+```
+
+Approve the permission by name in `android.permissions`. The limit also
+applies if another module requests the same permission without a limit.
+On newer Android versions, declare and request the media permissions you use.
+
+For a Swift provider that uses Private Cloud Compute on iOS, declare
+`requires device.private-cloud-compute` in the module and add
+`"device.private-cloud-compute"` to the app's grants. When the app links
+the provider, Exact requests the
+[Private Cloud Compute entitlement](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.private-cloud-compute).
+Request access from Apple
+and sign with a provisioning profile that includes the capability.
 
 For Sign in with Apple on iOS and macOS, declare `requires signin.apple`
 in the provider's `module.contract` and add `"signin.apple"` to `grants`
@@ -5095,6 +5356,27 @@ warning.
 On Apple, use `self.context.present(call)` to receive the presenter and
 a single-use reply. Use `withSDKResult` for a dedicated callback channel.
 Return cleanup code that unregisters the callback or dismisses the view.
+
+`ExactAudioHold` is available only on iOS. In a Swift provider that imports
+`ExactModules`, guard its use when sharing code with other Apple platforms.
+
+```swift
+#if os(iOS)
+let hold = try ExactAudioHold(.voicePrompt)
+#endif
+```
+
+Keep one hold per player or utterance. Use `.voicePrompt` for a spoken
+prompt and `.ambient` for autoplay that follows the silent switch. Stop the player
+before calling `hold.end()` in cancellation and completion callbacks. Capture
+that player's hold in each callback so a late reply cannot end the next one.
+Dropping the last reference also ends the hold.
+
+Equal policies share the session. A conflicting policy, including an active
+media recording, throws `ModuleCallError.busy`. Skip autoplay in that case.
+The last release notifies other apps and restores the previous category,
+mode and options. If another player has changed these settings directly,
+the release leaves them alone.
 
 On iOS, an Attach button inside a Contract sheet can use the same
 `try await self.context.present(context) { presenter, reply in … }` as a

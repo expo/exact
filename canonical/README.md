@@ -12,7 +12,7 @@ The host says in `Pictures` which pictures it has and how large they are, and ke
 itself. `Renderer::wanted` names those near the screen, and the host gives the pixels of each, made
 by `RasterKey::resample` on any thread. It says in `Vectors` what the build drew of each `svg`
 element (`exact_vector::lower::lower_catalogue` for `Catalogue::Desktop`). A host whose platform has a
-shaper gives it to layout with `InterShaper::with_platform`, for what the bundled font does not have,
+shaper gives it to layout with `BundledShaper::with_platform`, for what the bundled fonts do not have,
 and says with `Pictures::letter` what each glyph in the platform's fonts draws.
 
 `Tiles` keeps a page as textures that the window system moves, and plans for each refresh which to
@@ -30,11 +30,12 @@ what it asks of UIKit beside it and what it asks of AppKit in `host/macos/swift/
 `android/hybrid/canonical.sh` builds it. The engine's side is `android/hybrid/src/flight/canonical.rs`,
 and the host's is `canonical/Canonical.kt`, which gives it pictures and draws its tiles on the page's canvas.
 
-`text/` holds the font (Inter 4.1 with its `ss01` and `ss03` letters, SIL Open Font License), the
-shaper that layout measures with and the rasterizer. The engine publishes glyph lines only when it
-is built with `--cfg exact_tier2_text`, and pictures with `--cfg exact_typography --cfg
-exact_canvas_images`, vectors with `--cfg exact_vectors`, and opacities and gradients with `--cfg
-exact_native`, so every build that uses this renderer sets all five.
+`text/` holds the shaper that layout measures with, the rasterizer, and Inter 4.1 (SIL Open Font
+License), which stands behind Explain Sans and Extra. Those two and Exchequer Mono are in the
+repository's `fonts/`. The engine publishes glyph lines only when it is built with `--cfg
+exact_tier2_text`, and pictures with `--cfg exact_typography --cfg exact_canvas_images`, vectors with
+`--cfg exact_vectors`, and opacities and gradients with `--cfg exact_native`, so every build that uses
+this renderer sets all five.
 
 ## Checks
 
@@ -79,6 +80,6 @@ builds a small app that chooses this renderer, and looks at the pixels of its wi
 `checks/scroll/` holds two programs that scroll one list in a Mac window, drawn by this renderer and
 by AppKit, to compare what each costs.
 
-`text/tests/widths.tsv` holds a browser's widths. To measure them again, open `text/tests/widths.html`
-in Chrome with `--allow-file-access-from-files --font-render-hinting=none
---force-device-scale-factor=4`, and copy the rows it writes.
+`text/tests/widths.tsv` holds a browser's widths and line heights. To measure them again, serve the
+repository's root on this machine, open `canonical/text/tests/widths.html` in Chrome with one device
+pixel to a CSS pixel, and copy the rows it writes.

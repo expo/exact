@@ -174,6 +174,7 @@ impl CoreLayoutDriver {
 
     fn padding_lengths(
         &mut self,
+        kind: LayoutKind,
         values: [StyleValue; 4],
         limits: &mut [Option<i32>; 4],
     ) -> Result<[LengthValue; 4], CoreFault> {
@@ -186,6 +187,16 @@ impl CoreLayoutDriver {
             if let Some(input) = value.math_input() {
                 (padding[edge], limits[edge]) =
                     self.resolve_before_extension(input, false, initial, Some(edge), [0; 4])?;
+            } else if let StyleValue::ControllerMargin(part) = value {
+                // A compact section takes its share of the opening gap first.
+                // The list supplies the rest, even when the controller clears both.
+                padding[edge] = self.grouped_length(value, |[_, _, top]| {
+                    if kind == LayoutKind::Scroll {
+                        (top - (exact_core::layout_seam::OwnerBlock::GROUPED_GAP - part)).max(0)
+                    } else {
+                        top.min(part)
+                    }
+                })?;
             } else if matches!(
                 value,
                 StyleValue::ControllerPadding(..) | StyleValue::ReadableInset(_)
@@ -300,7 +311,7 @@ impl CoreLayoutDriver {
             } else {
                 BoxSizing::ContentBox
             },
-            padding: self.padding_lengths(style.padding, &mut limits)?,
+            padding: self.padding_lengths(kind, style.padding, &mut limits)?,
             border,
             overflow: [pick(&OVERFLOW, ov[0])?, pick(&OVERFLOW, ov[1])?],
             flex_direction: match style.flex_direction {

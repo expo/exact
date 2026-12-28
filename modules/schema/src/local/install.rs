@@ -55,6 +55,14 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
                 include_str!("install/gamepad/index.mjs")
             ).into()),
         ],
+        "live-text" => {
+            let mut files = apple!("live-text");
+            files.push((
+                "apple/ExactAppFiles.swift".into(),
+                include_str!("../../../../apple/image-pipeline/ExactAppFiles.swift").into(),
+            ));
+            files
+        }
         "midi" => vec![
             ("module.contract".into(), include_str!("install/midi/module.contract").into()),
             ("ios/Provider.swift".into(), include_str!("install/midi/Provider.swift").into()),
@@ -84,6 +92,16 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
         }
         "window-resize" => apple!("window-resize"),
         "contacts" => apple!("contacts"),
+        "desktop-accessibility" => vec![
+            (
+                "module.contract".into(),
+                include_str!("install/desktop-accessibility/module.contract").into(),
+            ),
+            (
+                "macos/Provider.swift".into(),
+                include_str!("install/desktop-accessibility/Provider.swift").into(),
+            ),
+        ],
         "desktop-window" => vec![
             (
                 "module.contract".into(),
@@ -146,6 +164,10 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
         "reminders" => apple!("reminders"),
         "scanner" => apple!("scanner"),
         "screen-capture" => windows!("screen-capture"),
+        "system-audio" => vec![
+            ("module.contract".into(), include_str!("install/system-audio/module.contract").into()),
+            ("macos/Provider.swift".into(), include_str!("install/system-audio/Provider.swift").into()),
+        ],
         "speech" => apple!("speech"),
         "speech-synthesis" => {
             let mut files = apple!("speech-synthesis");
@@ -197,7 +219,7 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
         ],
         _ => {
             return Err(
-                "Choose audio, camera, contacts, desktop-window, documents, gallery, gamepad, global-shortcuts, group-storage, maps, microphone, midi, process, reading-text, reminders, scanner, scenes, screen-capture, speech, speech-synthesis, storage, window-capture or window-resize."
+                "Choose audio, camera, contacts, desktop-accessibility, desktop-window, documents, gallery, gamepad, global-shortcuts, group-storage, live-text, maps, microphone, midi, process, reading-text, reminders, scanner, scenes, screen-capture, speech, speech-synthesis, storage, system-audio, window-capture or window-resize."
                     .into(),
             )
         }

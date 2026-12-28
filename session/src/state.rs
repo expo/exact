@@ -44,6 +44,7 @@ enum Entry {
     /// `None`: the turn was a delivery the session did not make, so it cannot replay it.
     Deliver(Ticket, Option<Reply>),
     Stream(Ticket, exact_core_engine::StreamTurn),
+    StreamChange,
     /// An edit the engine recorded as a turn; the session replays its own between turns.
     Edit,
 }
@@ -672,6 +673,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             | Op::StartLiveOpen { .. }
             | Op::WaitHandle { .. }
             | Op::Handles
+            | Op::VerifierExecutable { .. }
             | Op::StartVerify(_)
             | Op::Close
             | Op::Host { .. }
@@ -868,6 +870,11 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                         .is_some_and(|d| d.secure_input) =>
                 {
                     Entry::SecureInput
+                }
+                Cause::Event(Event::Clock { .. })
+                    if matches!(admitted, Some((_, Entry::StreamChange))) =>
+                {
+                    Entry::StreamChange
                 }
                 Cause::Event(event) => Entry::Event(event, turn.arrival),
                 Cause::ClockFired(firing) => Entry::Clock(firing),

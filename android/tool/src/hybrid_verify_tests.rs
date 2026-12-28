@@ -3,8 +3,8 @@
 use crate::game::check_platform_needed;
 pub(crate) use crate::hybrid_fixture::{build_zip, compile_android_plan_bytes, minimal_plan_bytes};
 use crate::hybrid_verify::{
-    check_cleartext, no_naga_symbols, no_wgsl_payload, resolve_expectations, verify_hybrid_with,
-    HybridExpectation, HybridTools, HybridVerifyOptions,
+    check_cleartext, check_vulkan, no_naga_symbols, no_wgsl_payload, resolve_expectations,
+    verify_hybrid_with, HybridExpectation, HybridTools, HybridVerifyOptions,
 };
 use crate::native_views::library::is_library;
 use crate::tests::elf;
@@ -24,9 +24,17 @@ pub(crate) struct MockTools {
     pub(crate) android_dynamic_symbols: Option<String>,
     pub(crate) android_symbols: String,
     pub(crate) surface_symbols: String,
+    inspections: std::cell::Cell<usize>,
     pub(crate) inspect_err: Option<String>,
     pub(crate) shader_err: Option<String>,
 }
+
+/// The row by which a store offers an app only to devices with Vulkan 1.1.
+pub(crate) const VULKAN: &str = "      E: uses-feature (line=2)
+        A: http://schemas.android.com/apk/res/android:name(0x01010003)=\"android.hardware.vulkan.version\" (Raw: \"android.hardware.vulkan.version\")
+        A: http://schemas.android.com/apk/res/android:required(0x0101028e)=true
+        A: http://schemas.android.com/apk/res/android:version(0x01010519)=0x00401000
+";
 
 impl MockTools {
     pub(crate) fn plain(package: &str, cleartext: bool) -> Self {
@@ -39,7 +47,11 @@ impl MockTools {
     }
 
     pub(crate) fn world(package: &str, cleartext: bool) -> Self {
-        Self::new(package, 33, cleartext, false)
+        let mut tools = Self::new(package, 33, cleartext, false);
+        let application = "      E: application ";
+        let vulkan = format!("{VULKAN}{application}");
+        tools.tree = tools.tree.replacen(application, &vulkan, 1);
+        tools
     }
 
     fn new(package: &str, min_sdk: u32, cleartext: bool, debuggable: bool) -> Self {
@@ -68,6 +80,7 @@ impl MockTools {
             android_dynamic_symbols: None,
             android_symbols: "0000000000001000 T Java_exact_android_Native_sessionCreate\n".into(),
             surface_symbols: "0000000000001000 T JNI_OnLoad\n0000000000002000 t exact_game_core::development::delivery\n0000000000002100 t exact_game_core::development::reserved\n".into(),
+            inspections: Default::default(),
             inspect_err: None,
             shader_err: None,
         }
@@ -76,6 +89,7 @@ impl MockTools {
 
 impl HybridTools for MockTools {
     fn inspect(&self) -> Result<(String, String)> {
+        self.inspections.set(self.inspections.get() + 1);
         if let Some(err) = &self.inspect_err {
             return Err(err.clone());
         }
@@ -301,6 +315,37 @@ fn hybrid_verify_accepts_plain_and_asset_backed_world_apks() {
     .expect("valid 9-entry plant-life APK must pass");
     assert_eq!(sizes_w.surface_library, so.len() as u64);
     assert_eq!(sizes_w.shaders, (bundle.len() + PLANT_ASSETS.len()) as u64);
+
+    let mut silent = MockTools::world("org.exact3.plant_life", false);
+    silent.tree = silent.tree.replace(VULKAN, "");
+    let why = verify_hybrid_with(&world_apk, &opts_world, &exp_world, &silent).unwrap_err();
+    assert!(
+        why.contains("one uses-feature row for android.hardware.vulkan.version"),
+        "{why}"
+    );
+}
+
+#[test]
+fn an_app_that_draws_with_vulkan_says_whether_it_needs_it() {
+    let tree = MockTools::world("org.example.fog", false).tree;
+    let optional = tree.replace("required(0x0101028e)=true", "required(0x0101028e)=false");
+    check_vulkan(&tree, true).unwrap();
+    check_vulkan(&optional, false).unwrap();
+    let camera = VULKAN.replace("vulkan.version", "camera");
+    check_vulkan(&tree.replace(VULKAN, &format!("{camera}{VULKAN}")), true).unwrap();
+    for (tree, required) in [
+        (tree.clone(), false),
+        (optional, true),
+        (tree.replace("0x00401000", "0x00400003"), true),
+        (tree.replace(VULKAN, ""), true),
+        (tree.replace(VULKAN, &VULKAN.repeat(2)), true),
+    ] {
+        let why = check_vulkan(&tree, required).unwrap_err();
+        assert!(
+            why.contains(&format!("android:required=\"{required}\"")),
+            "{why}"
+        );
+    }
 }
 
 #[test]
@@ -854,3 +899,116 @@ mod playback_tests;
 mod television_tests;
 #[path = "hybrid_verify/widgets_tests.rs"]
 mod widgets_tests;
+
+#[test]
+fn hybrid_verify_arm_folders() {
+    let mut arm = vec![0; 84];
+    arm[..7].copy_from_slice(b"\x7fELF\x01\x01\x01");
+    for (at, value) in [
+        (16, 3),
+        (18, 40),
+        (28, 52),
+        (42, 32),
+        (44, 1),
+        (52, 1),
+        (80, 4096u16),
+    ] {
+        arm[at..at + 2].copy_from_slice(&value.to_le_bytes());
+    }
+    let so = elf(PAGE);
+    let exp = HybridExpectation {
+        manifest: None,
+        package: "com.exact.hello".into(),
+        world: None,
+        surfaces: false,
+        min_sdk: 29,
+        allow_cleartext: false,
+    };
+    let tools = MockTools::plain(&exp.package, false);
+    let apk = |name: &str, data: &[u8]| {
+        build_zip(
+            &[
+                ("AndroidManifest.xml", b"manifest", 0),
+                ("resources.arsc", b"res", 0),
+                (
+                    "classes.dex",
+                    &minimal_dex("Lexact/android/ExactActivity;"),
+                    0,
+                ),
+                ("assets/app.plan", minimal_plan_bytes(), 0),
+                ("lib/arm64-v8a/libexact_android.so", &so, 0),
+                (name, data, 0),
+            ],
+            true,
+        )
+    };
+    let verify = |name: &str, data: &[u8]| {
+        verify_hybrid_with(&apk(name, data), &Default::default(), &exp, &tools)
+    };
+    let path = "lib/armeabi-v7a/libexact_android.so";
+    let parsed = |list: &str| {
+        crate::parse_verify_hybrid_args(&["test.apk", "--abis", list].map(Into::into), "").unwrap()
+    };
+    let both = apk(path, &arm);
+    let one = apk("assets/other", &arm);
+    let check = |bytes: &[u8], opts: &HybridVerifyOptions, expected: &HybridExpectation| {
+        let error = verify_hybrid_with(bytes, opts, expected, &tools).unwrap_err();
+        assert!(error.contains("expected Android ABIs"), "{error}");
+    };
+    check(&both, &parsed("arm64-v8a"), &exp);
+    check(&one, &parsed("armeabi-v7a,arm64-v8a"), &exp);
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::write(tmp.path().join("app.json"),r#"{"app":{"name":"Test","id":"com.exact.hello"},"host":{"android":{"abis":["arm64-v8a","armeabi-v7a"]}}}"#).unwrap();
+    let mut configured = exp.clone();
+    configured.manifest = Some(contract::Manifest::read(tmp.path()).unwrap());
+    check(&one, &Default::default(), &configured);
+    assert!(crate::hybrid_settings(tmp.path(), false)
+        .unwrap()
+        .starts_with("arm64-v8a,armeabi-v7a:"));
+    let paths = HybridVerifyOptions {
+        unstripped_android: Some("bare/android.so".into()),
+        unstripped_surface: Some("bare/surface.so".into()),
+        ..Default::default()
+    };
+    for abi in ["armeabi-v7a", "arm64-v8a"] {
+        let selected = crate::hybrid_verify::abis::for_folder(&paths, abi).unwrap();
+        let dir = Path::new("bare").join(abi);
+        assert_eq!(selected.unstripped_android, Some(dir.join("android.so")));
+        assert_eq!(selected.unstripped_surface, Some(dir.join("surface.so")));
+    }
+    assert_eq!(
+        verify(path, &arm).unwrap().android_library,
+        (arm.len() + so.len()) as u64
+    );
+    assert_eq!(tools.inspections.get(), 1);
+    for (name, bytes, reason) in [
+        (path, &so, "ELF32"),
+        ("lib/armeabi-v7a/libother.so", &arm, "same libraries"),
+        ("lib/unknown/libexact_android.so", &arm, "unknown"),
+    ] {
+        let error = verify(name, bytes).unwrap_err();
+        assert!(error.contains(reason), "{error}");
+    }
+}
+
+#[test]
+fn android_abis_validate_options_and_manifest() {
+    let tmp = tempfile::tempdir().unwrap();
+    for names in ["x86", "armeabi-v7a,armeabi-v7a"] {
+        let args = ["test.apk", "--abis", names].map(Into::into);
+        assert!(crate::parse_verify_hybrid_args(&args, "").is_err());
+    }
+    for host in [
+        r#"null"#,
+        r#"{"android":null}"#,
+        r#"{"android":{"abis":["x86"]}}"#,
+        r#"{"android":{"abis":["armeabi-v7a","armeabi-v7a"]}}"#,
+    ] {
+        std::fs::write(
+            tmp.path().join("app.json"),
+            format!(r#"{{"app":{{"name":"Test","id":"com.exact.test"}},"host":{host}}}"#),
+        )
+        .unwrap();
+        assert!(crate::hybrid_settings(tmp.path(), false).is_err(), "{host}");
+    }
+}

@@ -6,7 +6,11 @@ fn fixed_width_commands_keep_each_argument_with_its_command() {
     let [x, y] = [23.5, -0.25].map(f32::to_bits);
     let commands = [
         HostCommand::Focus(9),
-        HostCommand::ShowPicker(23),
+        HostCommand::ShowPicker {
+            id: 23,
+            opener: [12, 4],
+            file_only: false,
+        },
         HostCommand::Share(Some(Box::new(exact_core_engine::ShareRequest {
             origin: None,
             title: String::new(),
@@ -14,8 +18,10 @@ fn fixed_width_commands_keep_each_argument_with_its_command() {
             url: None,
             pictures: Vec::new(),
             html: "é".into(),
+            preview: Some(6),
         }))),
         HostCommand::RevealInsets(7, [1, 2, 3, 4]),
+        HostCommand::FlashScrollIndicators(17),
         HostCommand::ScrollBy(u32::MAX, [x, y]),
         HostCommand::SetPageZoom(1.1_f64.to_bits()),
         HostCommand::SeekMedia(8, 1.1_f64.to_bits()),
@@ -31,16 +37,20 @@ fn fixed_width_commands_keep_each_argument_with_its_command() {
     let wire: Vec<_> = commands.into_iter().flat_map(host_command_wire).collect();
     let expected = [
         (2, 9),
-        (104, 23),
+        (107, 23),
+        (108, 12),
+        (109, 4),
         (53, 0),
         (12, b'X' as u32),
         (83, 0xe9),
+        (105, 6),
         (15, 1),
         (48, 7),
         (49, 1),
         (50, 2),
         (51, 3),
         (52, 4),
+        (106, 17),
         (54, u32::MAX),
         (55, x),
         (56, y),

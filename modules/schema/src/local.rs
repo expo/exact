@@ -16,6 +16,8 @@ pub mod clipboard;
 pub mod contacts;
 #[path = "../../packages/device/src/identity.rs"]
 pub mod device;
+#[path = "../../packages/language-model/src/schema.rs"]
+pub mod language_model;
 #[path = "../../packages/local-auth/src/identity.rs"]
 pub mod local_auth;
 #[path = "../../packages/local-network/src/identity.rs"]
@@ -840,6 +842,7 @@ pub fn subscribes_to_push(plan: &exact_plan::Plan) -> bool {
     })
 }
 
+pub const SIGN_IN: &str = "@exact/sign-in";
 pub const SCHEDULE: &str = "scheduleLocal";
 pub const CANCEL: &str = "cancelLocal";
 pub const SUBSCRIBE: &str = "subscribePush";
@@ -867,7 +870,9 @@ pub fn provider_interface(id: &str) -> &str {
             | local_auth::PACKAGE_ID
             | local_network::PACKAGE_ID
             | location::PACKAGE_ID
+            | language_model::PACKAGE_ID
             | dictionary::PACKAGE_ID
+            | SIGN_IN
             | passkeys::PACKAGE_ID
             | pencil::PACKAGE_ID
             | photos::PACKAGE_ID
@@ -880,6 +885,24 @@ pub fn provider_interface(id: &str) -> &str {
 
 pub fn app_owned(id: &str) -> bool {
     provider_interface(id).starts_with("local/")
+}
+
+/// Compare the token audience with the identifier selected for signing.
+pub fn check_apple_client(
+    plan: &exact_plan::Plan,
+    manifest: &serde_json::Value,
+    bundle_id: &str,
+) -> Result<bool, String> {
+    if !standalone_apple_calls(plan).any(|(_, id)| provider_interface(id) == SIGN_IN) {
+        return Ok(false);
+    }
+    let client = manifest["config"][SIGN_IN]["apple.clientId"]
+        .as_str()
+        .unwrap_or_default();
+    if client.is_empty() || client != bundle_id {
+        return Err(format!("{SIGN_IN} apple.clientId is `{client}`, but this build uses bundle identifier `{bundle_id}`. Set apple.clientId to `{bundle_id}` or change the build identifier."));
+    }
+    Ok(true)
 }
 
 /// Declared operation and package ID for calls that require a standalone Apple provider.
@@ -897,10 +920,12 @@ pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (
             | local_auth::PACKAGE_ID
             | local_network::PACKAGE_ID
             | location::PACKAGE_ID
+            | language_model::PACKAGE_ID
             | dictionary::PACKAGE_ID
             | passkeys::PACKAGE_ID
             | scanner::PACKAGE_ID
             | translation::PACKAGE_ID => Some((name, id)),
+            SIGN_IN if request_slice(plan.str(m.request)) == Some("apple") => Some((name, id)),
             photos::PACKAGE_ID if name == photos::PICK_MEDIA => Some((name, id)),
             media::PACKAGE_ID
                 if media::VIDEO_CALLS.contains(&name)
@@ -973,9 +998,13 @@ pub fn reads_level(package: &str, declared: &str) -> bool {
 /// Whether the target's host links a provider for this call of a standard package.
 pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> bool {
     match (package, slice, declared) {
+        (SIGN_IN, "apple", "signInWithApple" | "getAppleCredentialState") => {
+            matches!(target, "ios" | "macos")
+        }
         (background::PACKAGE_ID, background::SYNC, _) => target == "ios",
         (sensors::PACKAGE_ID, "core", sensors::HINGE) => matches!(target, "ios" | "android"),
         (media::PACKAGE_ID, media::VIDEO, media::MUTE_VIDEO) => target == "ios",
+        (media::PACKAGE_ID, media::STILL, media::STILL_PHOTO) => target == "android",
         (media::PACKAGE_ID, media::CAMERA, media::PHOTO)
         | (media::PACKAGE_ID, media::VIDEO, media::START_VIDEO | media::STOP_VIDEO)
         | (media::PACKAGE_ID, media::PLAYBACK, media::PLAYBACK_LEVEL) => {
@@ -986,6 +1015,7 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         | (device::PACKAGE_ID, device::CORE, _)
         | (local_auth::PACKAGE_ID, local_auth::CORE, _)
         | (photos::PACKAGE_ID, photos::PICKER, photos::PICK_MEDIA)
+        | (language_model::PACKAGE_ID, _, _)
         | (passkeys::PACKAGE_ID, _, _) => {
             matches!(target, "ios" | "macos" | "android")
         }
@@ -1038,19 +1068,35 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
 
 /// Completes the interface of a toolchain package that only the Apple hosts provide.
 fn apple_only(schema: &mut ModuleSchema, (binding, min_os): (&str, Option<&str>), elsewhere: &str) {
+    native_targets(
+        schema,
+        |target| matches!(target, Target::Ios | Target::Macos).then_some((binding, min_os)),
+        elsewhere,
+    );
+}
+
+fn native_targets<'a>(
+    schema: &mut ModuleSchema,
+    binding: impl Fn(Target) -> Option<(&'a str, Option<&'a str>)>,
+    elsewhere: &str,
+) {
     schema.kind = ModuleKind::FirstParty;
     schema.version = env!("CARGO_PKG_VERSION").into();
     let provider = &mut schema.providers[0];
-    provider.default_for_targets = vec![Target::Ios, Target::Macos];
+    provider.default_for_targets = Target::ALL
+        .into_iter()
+        .filter(|&t| binding(t).is_some())
+        .collect();
     provider.targets = Target::ALL
         .into_iter()
         .map(|target| {
-            let supported = provider.default_for_targets.contains(&target);
+            let sdk = binding(target);
+            let supported = sdk.is_some();
             TargetSupport {
                 target,
                 supported,
-                min_os: min_os.filter(|_| supported).map(str::to_owned),
-                binding: supported.then(|| binding.into()),
+                min_os: sdk.and_then(|(_, min)| min.map(str::to_owned)),
+                binding: sdk.map(|(name, _)| name.into()),
                 refusal_reason: (!supported).then(|| elsewhere.into()),
                 predicates: vec![],
                 receipt_class: ReceiptClass::Unattended,
@@ -1357,7 +1403,10 @@ pub fn recording_schema(
         vec![(media::AUDIO, &[media::START, media::STOP, media::LEVEL])];
     match target {
         Target::Ios => allowed.push((media::VIDEO, media::VIDEO_CALLS)),
-        Target::Android => allowed.push((media::VIDEO, &[media::START_VIDEO, media::STOP_VIDEO])),
+        Target::Android => {
+            allowed.push((media::VIDEO, &[media::START_VIDEO, media::STOP_VIDEO]));
+            allowed.push((media::STILL, &[media::STILL_PHOTO]));
+        }
         _ => {}
     }
     if matches!(target, Target::Ios | Target::Android) {
@@ -1435,6 +1484,9 @@ fn linked_slice(
         selected.insert(view.slice);
         schema.views.retain(|v| v.name == view.name);
     } else {
+        if id == MEDIA_PROVIDER && selected.contains(media::STILL) {
+            return Err("Place a Viewfinder from @exact/media to call takeStillPhoto.".into());
+        }
         if id == MEDIA_PROVIDER && selected.contains(media::CAMERA) {
             return Err("Place a Viewfinder from @exact/media to call takePhoto.".into());
         }

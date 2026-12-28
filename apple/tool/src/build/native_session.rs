@@ -45,6 +45,7 @@ pub struct Host {
     hooks: SwiftHooks,
     links: LinkSelection,
     command_drain: bool,
+    title_sizing: bool,
 }
 
 /// Generated source for the host's build.
@@ -101,6 +102,13 @@ macro_rules! capabilities {
 }
 
 impl Host {
+    /// Link ExactTitleSurface and its SwiftUI view for a single wrapping title.
+    /// Publish the resolved UILabel after each applied scene, including Dynamic Type changes.
+    pub fn title_sizing(mut self) -> Self {
+        self.title_sizing = true;
+        self
+    }
+
     /// Acknowledge host commands even when the initial plan has none.
     pub fn command_drain(mut self) -> Self {
         self.command_drain = true;
@@ -271,6 +279,7 @@ impl Host {
             || commands.documents
             || commands.share
             || commands.open_url
+            || commands.flash
             || commands.player
             || commands.key_surface
             || owner.element_scroll
@@ -354,9 +363,14 @@ impl Host {
         hooks.middle_ellipsis = selection::middle_ellipsis(plan);
         hooks.line_room = selection::line_room(plan);
         hooks.face_options = selection::face_options(plan);
+        hooks.accessibility_actions = exact_core_plan::accessibility_actions(plan);
         hooks.text_size_limit = exact_core_plan::text_size_limit(plan);
         hooks.symbol_variants = selection::symbol_variants(plan);
+        hooks.symbol_value = hooks.images && selection::symbol_value(plan);
         hooks.symbol_replace = hooks.images && selection::symbol_replace(plan);
+        hooks.owner.scroll_geometry = selection::geometry_scroll(plan);
+        hooks.owner.scroll_phase = exact_core_plan::geometry_scroll_phase(plan);
+        hooks.owner.status_bar_ports = swift_hooks::multiple_ports(plan);
         hooks.owner.sibling_scrolls = swift_hooks::sibling_scrolls(plan);
         hooks.scrolls_left = exact_core_plan::lists::scrolls_left(plan);
         hooks.key_releases = hooks.field_keys && selection::listens(plan, Keyup);
@@ -379,6 +393,7 @@ impl Host {
             required_cfgs: [
                 (hooks.destructive_button, "exact_destructive_button"),
                 (hooks.apple_backdrop, "exact_apple_backdrop"),
+                (hooks.accessibility_actions, "exact_accessibility_actions"),
                 (hooks.text_size_limit, "exact_text_size_limit"),
                 (
                     exact_core_plan::presentation::conditional_pan(plan),
@@ -403,6 +418,9 @@ impl Host {
         let header = &mut bindings.header;
         let swift = &mut bindings.swift;
         let files = &mut bindings.required_sources;
+        files.swift(self.title_sizing, "embedding/TitleSurface");
+        files.swift(self.title_sizing, "embedding/TitleFit");
+        files.swift(self.title_sizing, "swift/FittingWidth");
         hooks.layout_sources(hooks.field, files);
         files.swift(hooks.button, "glass/ButtonConfiguration");
         files.swift(

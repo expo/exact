@@ -398,6 +398,12 @@ pub(crate) fn classify_and_compile(
             }
         }
     }
+    if local::check_apple_client(&plan, &manifest.json, &plist.bundle_id)
+        .map_err(|e| StampError::new("stamp.manifest-invalid", e))?
+        && local::approves(&manifest.json, APPLE_SIGN_IN)
+    {
+        entitlements.enable_apple_sign_in();
+    }
     if packages
         .values()
         .any(|id| local::provider_interface(id) == local::passkeys::PACKAGE_ID)
@@ -942,6 +948,16 @@ fn classify_plan(
     template: &HostTemplate,
     reasons: &mut Vec<NativeReason>,
 ) -> Result<(), StampError> {
+    if !template.scroll_phase_and_flash
+        && (exact_core_plan::geometry_scroll_phase(plan)
+            || exact_core_plan::any_command(plan, |name, _| name == "flashScrollIndicators"))
+    {
+        contract_reason(
+            reasons,
+            "scroll_features_unlinked",
+            "For scroll.phase or flashScrollIndicators, update the iOS host pack or build the app from source.",
+        );
+    }
     if !template.show_picker && exact_core_plan::any_command(plan, |name, _| name == "showPicker") {
         contract_reason(
             reasons,

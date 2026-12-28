@@ -125,7 +125,7 @@ fn a_mask_holds_what_is_within_its_edges_as_it_would_whole() {
 }
 
 fn key(ch: char, size: f32, weight: u16) -> GlyphKey {
-    let glyph = inter().charmap().map(ch).unwrap();
+    let glyph = font(0).charmap().map(ch).unwrap();
     GlyphKey {
         face: Face(u32::from(weight)),
         glyph: glyph.to_u32() as u16,

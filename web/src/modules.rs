@@ -955,7 +955,20 @@ pub(crate) fn runtime(plan: &Plan, census: &crate::census::Census) -> String {
         format!("const $browser=({adapter})({{root:r}});")
     });
     let host = !m.loaders.is_empty();
-    let mounted = "$modReady.then(h=>h.call(ext,op,args,signal,command,v=>moduleSample(entry,v)))";
+    let mut sample = String::from("v=>moduleSample(entry,v)");
+    if plan.timers.iter().any(|t| t.change && t.interval_ms == 0) {
+        let ordered = stream_tests(plan, |row| exact_core_plan::lossless_stream(plan, row));
+        if !ordered.is_empty() {
+            let limit = exact_plan_analysis::TIMER_FIRE_LIMIT;
+            let ordered = ordered.join("||");
+            // A provider can yield its whole burst before the browser runs a zero-delay timeout.
+            let drain = include_str!("lossless-changes.js");
+            sample = format!(
+                "v=>{{moduleSample(entry,v);if({ordered}){{const limit={limit};{drain}}}}}"
+            );
+        }
+    }
+    let mounted = format!("$modReady.then(h=>h.call(ext,op,args,signal,command,{sample}))");
     let direct = "$browser[op](args[0],signal)";
     let (call, stop) = match (m.browser, host) {
         (true, true) => (
@@ -963,7 +976,7 @@ pub(crate) fn runtime(plan: &Plan, census: &crate::census::Census) -> String {
             "{$browser.destroy();$modHost?.destroy();}",
         ),
         (true, false) => (direct.into(), "$browser.destroy();"),
-        _ => (mounted.into(), "$modHost?.destroy();"),
+        _ => (mounted, "$modHost?.destroy();"),
     };
     let call = crate::test_hooks::operation_call(plan, "ext", "args", call, "entry");
     let gone = pick(command_answers(plan), "e?.cause==='targetGone'?e.cause:");
@@ -1002,16 +1015,23 @@ pub(crate) fn runtime(plan: &Plan, census: &crate::census::Census) -> String {
 /// A test for each stream that several resources read, so that they share the calls they have in
 /// common.
 fn shared_streams(plan: &Plan) -> Vec<String> {
-    let read = |row: &&exact_plan::ModulesRow| {
+    stream_tests(plan, |row| {
         let source = plan.sources[row.source.0 as usize].name;
         let readers = plan.resources.iter().filter(|r| r.source == source);
         exact_core_plan::shares_stream(plan, row) && readers.count() > 1
-    };
+    })
+}
+
+fn stream_tests(plan: &Plan, read: impl Fn(&exact_plan::ModulesRow) -> bool) -> Vec<String> {
     let test = |row: &exact_plan::ModulesRow| {
         let (ext, op) = (plan.str(row.extension), plan.str(row.declared));
         format!("ext==={}&&op==={}", quote(ext), quote(op))
     };
-    plan.modules.iter().filter(read).map(test).collect()
+    plan.modules
+        .iter()
+        .filter(|row| read(row))
+        .map(test)
+        .collect()
 }
 
 /// Keep the resources that a turn refreshes until it sends their requests. The gates empty

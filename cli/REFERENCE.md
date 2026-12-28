@@ -1304,12 +1304,13 @@ Usage: exact module <action> <name> [--receipt <string>] [--app <string>]
 
 `new NAME` adds modules/NAME and updates app.json.
 `install NAME` providers
-Apple camera, contacts, reminders, scanner, speech, window-resize
+Apple camera, contacts, live-text, reminders, scanner, speech, window-resize
 iOS scenes
 Android documents
 Web camera, maps, reading-text
 Windows global-shortcuts, screen-capture
 Linux process
+Mac desktop-accessibility, system-audio
 Mac/Windows desktop-window, window-capture
 Apple/Android storage
 Android/web microphone
@@ -1442,7 +1443,7 @@ Arguments:
   --host-pack <string>  optional. Host pack that has to hold the app.
   --stdin-as <string>  optional. Virtual path for relative imports.
 Flags:
-  --release             Check dataActor release eligibility.
+  --release             Check release requirements for data providers, streams and packaging. Compile app.ts in release mode.
   --unsigned            Check an unsigned device build.
   --stdin               Read Contract from stdin.
   --overlays-stdin      Read web editor buffers as JSON from stdin.
@@ -5286,7 +5287,7 @@ Its result, when it passes:
 ```text
 exact build: Build Web, Mac, Linux or Windows, stamp iOS, or export mobile packages.
 
-Usage: exact build [host] [--store-input <string>] [--expect <string>] [--profile <string>] [--sdk <string>] [--out <string>] [--host-pack <string>] [--bundle-id <string>] [--version <string>] [--build-number <string>] [--notary-profile <string>] [--sign-identity <string>] [--provisioning-profile <string>] [--device <string>] [--release] [--plan] [--unsigned] [--link-resources] [--allow-unpinned-host-pack] [--export-host-pack] [--dmg]
+Usage: exact build [host] [--abis <string>] [--store-input <string>] [--expect <string>] [--profile <string>] [--sdk <string>] [--out <string>] [--host-pack <string>] [--bundle-id <string>] [--version <string>] [--build-number <string>] [--notary-profile <string>] [--sign-identity <string>] [--provisioning-profile <string>] [--device <string>] [--release] [--plan] [--unsigned] [--link-resources] [--allow-unpinned-host-pack] [--export-host-pack] [--dmg]
 
 For play or app-store use --release, --store-input, --expect and a fresh --out.
 --plan checks offline without signing and exits zero even if blocked.
@@ -5297,6 +5298,7 @@ Xcode links Swift modules. Share IPA or APK: --profile app-drop.
 Hosts: web, ios, android, macos, windows, linux; optional (with none, builds for the web).
 Target: none.
 Arguments:
+  --abis <string>  optional. Android APK ABIs, comma-separated.
   --store-input <string>  optional. Play module or App Store archive directory.
   --expect <string>  optional. Independently approved input.json SHA-256.
   --profile <string>  optional. app-store, play, enterprise, app-drop or direct.

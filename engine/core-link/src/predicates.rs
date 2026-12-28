@@ -223,9 +223,24 @@ pub fn plan_uses_android_progress(p: &Plan) -> bool {
     })
 }
 
+/// Whether a canvas passes its surface a colour that is a role, not a fixed one.
+fn passes_colour_role(p: &Plan) -> bool {
+    let mut args = p.surfaces.iter().flat_map(|surface| surface.args.iter());
+    p.has_surface_colors()
+        && args.any(|arg| {
+            exact_core_plan::surface_colour(p, arg)
+                .and_then(|text| exact_core_plan::surface_colour_value(p, text))
+                .is_some_and(|colour| {
+                    let text = colour.own.unwrap_or(colour.value);
+                    exact_core_plan::scheme_colour(text, false).is_none()
+                })
+        })
+}
+
 /// Native control defaults read the same palette as authored colour roles.
 pub fn plan_uses_android_palette(p: &Plan) -> bool {
     plan_uses_colour_roles(p)
+        || passes_colour_role(p)
         || plan_uses_android_progress(p)
         || exact_core_plan::needs_toggle(p)
         || exact_core_plan::needs_slider(p)
@@ -324,8 +339,10 @@ pub fn plan_closes_window(p: &Plan) -> bool {
 /// Host commands share one ordered drain (LLP 1258.001 D3).
 pub fn plan_uses_host_commands(p: &Plan) -> bool {
     let drained = exact_core_plan::any_command(p, |name, argc| {
-        matches!(name, "setScheme" | "setSelectionRange" | "removeAllRanges")
-            || field_command(name, argc)
+        matches!(
+            name,
+            "setScheme" | "setSelectionRange" | "removeAllRanges" | "flashScrollIndicators"
+        ) || field_command(name, argc)
             || window_command(name, argc)
     });
     drained || p.uses_text_ranges()

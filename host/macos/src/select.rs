@@ -57,6 +57,7 @@ macro_rules! selection_flags {
             pub form_widths: Vec<(u32, f64)>,
             pub reader_loads: Vec<usize>,
             pub reader_navigations: Vec<usize>,
+            pub reader_losses: Vec<usize>,
             pub reader_messages: Vec<usize>,
             pub reader_closes: Vec<usize>,
             pub reader_scrolls: Vec<usize>,
@@ -125,6 +126,7 @@ macro_rules! selection_flags {
                     $($($flag: $predicate,)?)*
                     reader_loads: crate::reader::listeners($plan, Load),
                     reader_navigations: crate::reader::listeners($plan, Navigate),
+                    reader_losses: crate::reader::listeners($plan, Navigateerror),
                     reader_messages: crate::reader::listeners($plan, Message),
                     reader_closes: crate::reader::listeners($plan, Close),
                     reader_scrolls: crate::reader::listeners($plan, Scroll),
@@ -132,7 +134,7 @@ macro_rules! selection_flags {
                     worker_font_weights: worker_font_weights($plan),
                     launch: $config.launch.clone(),
                     tooltip_delays: $config.tooltip_delays,
-                    world_selector: exact_apple_tool::build::world_surface_selector($plan, "world"),
+                    world_selector: exact_apple_tool::build::world_surface_selector($plan, crate::links::updates::DEFAULT_WORLD),
                     ..Self::default()
                 };
                 Self {
@@ -190,7 +192,7 @@ macro_rules! selection_flags {
                 add("route_dividers", !self.route_dividers.is_empty());
                 add("route_heights", !self.route_heights.is_empty() || !self.form_widths.is_empty());
                 add("reader", !self.reader_loads.is_empty() || !self.reader_navigations.is_empty()
-                    || !self.reader_messages.is_empty() || !self.reader_closes.is_empty()
+                    || !self.reader_losses.is_empty() || !self.reader_messages.is_empty() || !self.reader_closes.is_empty()
                     || !self.reader_scrolls.is_empty());
                 flags
             }
@@ -213,6 +215,8 @@ selection_flags! {
         appkit_host: true from true,
         mac_reader: false,
         reader_links: false [shown] derived(!base.reader_navigations.is_empty()),
+        reader_edges: false from exact_core_link::reader::covered(plan),
+        reader_lost: false [shown] derived(!base.reader_losses.is_empty()),
         reader_place: false [shown] derived(!base.reader_scrolls.is_empty()
             || crate::reader::opens_at_a_place(plan)),
         mac_table: false,
@@ -266,6 +270,7 @@ selection_flags! {
         app_download: true,
         app_secrets: false,
         app_modules: false from app_modules,
+        lossless_changes: true from exact_core_plan::lossless_changes(plan),
         shared_streams: true from exact_core_plan::shares_streams(plan),
         app_module_views: false from local_views,
         account_windows: false,
@@ -284,6 +289,7 @@ selection_flags! {
         destructive_button: true from exact_core_link::plan_uses_destructive_button(plan),
         button_hints: true [hint] from selection::native_property(plan, &[PropId::AccessibilityHint, PropId::AccessibilityInputLabels, PropId::AccessibilityValue]),
         access_options: true from exact_core_plan::access_options(plan),
+        accessibility_actions: true from exact_core_plan::accessibility_actions(plan),
         invokers: true,
         layout_pan: true from presentation::conditional_pan(plan),
         interest: true [input] from selection::native_property(plan, &[PropId::Interestfor]),
@@ -315,6 +321,7 @@ selection_flags! {
         reveal_results: true [input] from !plan.result_actions().is_empty(),
         text_ranges: true [input] from plan.uses_text_ranges(),
         share_html: true from exact_core_plan::share_html_required(plan),
+        share_preview: true from exact_core_plan::share_preview_required(plan),
         root_settings: true from plan.root_settings_required(),
         // The scene's entry is for iOS; this host publishes its window itself.
         shared_settings: true derived(base.multi_window && base.archive_plan.root_settings),
@@ -398,6 +405,7 @@ selection_flags! {
         image_cache_only: true from contract::cache_only_image(plan).is_some(),
         image_edges: true from selection::image_edges(plan),
         symbol_paint: true from has_style(plan, StyleId::SymbolRendering),
+        symbol_value: true from selection::symbol_value(plan),
         symbol_replace: true from selection::symbol_replace(plan),
         face_options: true from selection::face_options(plan),
         symbol_variants: true from selection::symbol_variants(plan),
@@ -508,6 +516,7 @@ selection_flags! {
             || base.archive_plan.mac_text_export || base.archive_plan.document_commands || base.video_seeks || base.video_picture || exact_core_link::plan_closes_window(plan) || exact_core_link::plan_uses_host_commands(plan)),
         share: true from exact_core_plan::any_command(plan, |name, _| name == "share"),
         open_url: true from exact_core_plan::open_url_required(plan),
+        indicator_flash: true from exact_core_plan::any_command(plan, |name, _| name == "flashScrollIndicators"),
         reveal: true from exact_core_link::plan_uses_element_scroll(plan)
             || exact_core_plan::lists::uses_selection(plan),
         window_commands: true from exact_core_link::plan_uses_window_commands(plan),

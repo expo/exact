@@ -2,7 +2,9 @@
 //! its own (LLP 1172.023.007 D7).
 
 use crate::exact_runner::{DataError, DataSource, Kernel, Runner, Value};
-use exact_kernel_style::{Dimension, NodeType, StyleProps};
+use exact_core_plan::BindingKey;
+use exact_kernel_style::{generated::PropId, Dimension, NodeType, StyleId, StyleProps};
+use exact_plan::BindingsRow;
 use std::path::PathBuf;
 
 struct NoData;
@@ -78,6 +80,52 @@ fn what_the_author_says_wins() {
     assert_eq!(style.padding_right, Dimension::Points(14.));
     let app = App::new("bare", "canonical", &button("appearance=\"none\""));
     assert_eq!(app.at().1.padding_left, Dimension::Points(0.));
+}
+
+#[test]
+fn a_heading_and_a_buttons_label_are_titles() {
+    let page = r#"
+      header:
+        text "Bar" role="heading"
+      text "Heading" role="heading"
+      text "Other font" role="heading" font-family="serif"
+      text "Text"
+      button appearance="none":
+        text "Label"
+        view:
+          text "3"
+      button appearance="none":
+        if 1 < 2:
+          text "Add"
+        else:
+          text "Added"
+      button appearance="none":
+        text "Card"
+        text "Price"
+      button appearance="none":
+        column:
+          text "Row"
+"#;
+    let titles = |renderer| {
+        let app = App::new(&format!("titles-{renderer}"), renderer, page);
+        let plan = contract::compile_path(&app.page()).unwrap();
+        let bindings = |node: &exact_plan::NodesRow| {
+            let ids = node.bindings.iter();
+            ids.map(|id| plan.binding(id)).collect::<Vec<_>>()
+        };
+        let title = |b: &BindingsRow| {
+            b.is_style(StyleId::FontFamily) && b.direct_text(&plan) == Some("-exact-title")
+        };
+        let nodes = plan.nodes.iter().map(|node| bindings(&node));
+        let titles = nodes.filter(|rows| rows.iter().any(title));
+        let content = |rows: Vec<BindingsRow>| {
+            let mut rows = rows.iter().filter(|b| b.is_prop(PropId::Text));
+            rows.find_map(|b| b.direct_text(&plan)).unwrap().to_owned()
+        };
+        titles.map(content).collect::<Vec<_>>()
+    };
+    assert_eq!(titles("canonical"), ["Heading", "Label", "Add", "Added"]);
+    assert_eq!(titles("platform"), [""; 0]);
 }
 
 #[test]

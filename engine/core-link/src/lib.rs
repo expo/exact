@@ -370,6 +370,9 @@ fn link_product<const EMIT: bool>(
     if p.has_dials() {
         out.push_str(exact_plan::code_links::DIALS);
     }
+    if any || p.has_surface_colors() {
+        out.push_str(exact_plan::code_links::SURFACE_COLORS);
+    }
     let labels = matches!(
         host,
         AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::Gtk

@@ -131,6 +131,9 @@ typealias ListPlacementRow = (sequence: UInt32, input_epoch: UInt32, kind: UInt3
             "@inline(__always) func enableAppListPlacement(_ host: SessionView, _ session: UnsafeMutableRawPointer) {}\n@inline(__always) func captureAppListRows(_ host: SessionView, _ revision: Revision) {}\n@inline(__always) func reportAppLists(_ host: SessionView, above pictures: some Sequence<UInt32>) -> Bool { true }\n",
         );
     }
+    swift_sources!(swift; selected.archive_plan.images && selected.symbol_value => [
+        include_str!("../../../apple/image-pipeline/SymbolValue.swift")
+    ]);
     swift_sources!(swift; selected.archive_plan.images && selected.symbol_replace => [
         include_str!("../swift/SymbolReplace.swift")
     ]);
@@ -638,6 +641,9 @@ struct MacSectionHeaders {
         &reading_order(selected, "ExactWindow", "sessionView")
     ]
         else "@inline(__always) func macReadingOrder(_: SessionView?, _ sorted: [NSAccessibilityElementProtocol]?) -> [NSAccessibilityElementProtocol]? { sorted }\n");
+    swift_sources!(swift; selected.scroll && selected.indicator_flash => [
+        include_str!("../swift/IndicatorFlash.swift")
+    ] else "@inline(__always) func flashIndicators(_: SessionView, _: UInt32) {}\n");
     swift_sources!(swift; selected.scroll && selected.reveal => [
         include_str!("../../../apple/reveal/RevealOffset.swift"),
         include_str!("../swift/Reveal.swift")
@@ -958,7 +964,7 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
     let item = MacToolbarHost.ItemSpec(identifier: "exact.chrome.\(id)", title: display,
       toolTip: macAdvisoryTitle(snapshot, id), symbolName: symbol.isEmpty || row.flags & macSegmentFlag != 0 && !title.isEmpty ? nil : symbol,
       nodeId: id, enabled: enabled, leading: (row.flags & 1) == 0,
-      flags: row.flags & (2048 | 512 | 1024 | macHeaderDefaultFlag | macSegmentFlag), scopeContents: scopes ? "\(title) \(states)" : nil,
+      flags: row.flags & (2048 | 512 | 1024 | macHeaderDefaultFlag | macSegmentFlag), scopeContents: scopes ? "\(node.generation) \(title) \(states) \(Array(snapshot.text(id).utf8))" : nil,
       hasMenu: snapshotContextMenuTarget(snapshot, id) != nil)
     return MacToolbarHost.Action(route: row.route, ordinal: row.ordinal, item: item)
   }

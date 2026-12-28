@@ -31,6 +31,12 @@ fn hello() -> (exact_windows_api::App, Plan) {
 }
 
 #[test]
+fn seeded_a_named_radio_needs_the_standard_program() {
+    let radio = view(r#"input type="radio" name="size" aria-label="Small""#);
+    assert_eq!(admit(&radio, &App::default()).unwrap(), Runner::Standard);
+}
+
+#[test]
 fn seeded_a_textarea_accepts_rows() {
     let plan = view(r#"textarea rows=4 aria-label="Note""#);
     assert_eq!(admit(&plan, &App::default()).unwrap(), Runner::Standard);
@@ -283,7 +289,6 @@ fn seeded_what_the_window_does_not_perform_is_refused() {
             "Omit `-exact-smart-insert-delete`",
         ),
         ("input type=\"date\" aria-label=\"Day\"", "`date`"),
-        ("input type=\"radio\" aria-label=\"Yes\"", "`radio`"),
         ("column transition=\"opacity 1s\"", "`transition"),
     ] {
         let found = refused(&view(body));
@@ -796,6 +801,17 @@ fn seeded_a_command_is_accepted_only_in_the_forms_that_run() {
         app,
         "Windows does not run `reload` with these arguments yet."
     );
+    let picker = refused(&plan(
+        r#"component App:
+  action choose:
+    showPicker("docs")
+  view:
+    column:
+      button "Import" press=choose
+      input id="docs" type="file" aria-label="Documents"
+"#,
+    ));
+    assert!(picker.contains("command.showPicker"), "{picker}");
     let zoom = using("setPageZoom(1.5)");
     assert_eq!(zoom, "Windows does not run the command `setPageZoom` yet.");
 }
@@ -920,21 +936,13 @@ fn seeded_only_json_writes_to_a_safe_address_are_accepted() {
 }
 
 #[test]
-fn changing_options_name_the_select_once_and_offer_fixed_options() {
+fn a_select_accepts_conditional_and_repeated_options() {
     let menu = |options| view(&format!("select aria-label=\"Plan\":\n        {options}"));
     assert_eq!(refused(&menu("option \"Team\"")), "");
     let changing = menu(
         "if true:\n          option \"Team\"\n        for id in [\"pro\"] key=id:\n          option id",
     );
-    let refusals = admit(&changing, &App::default()).unwrap_err();
-    assert_eq!(refusals.len(), 1, "{refusals:?}");
-    assert!(refusals[0].message.contains("select.options"));
-    assert!(refusals[0].message.contains("Use fixed options"));
-    let parent = changing.regions[0].parent.unwrap();
-    assert_eq!(
-        refusals[0].sites,
-        [exact_core_plan::AdmissionSite::Node(parent)]
-    );
+    assert_eq!(refused(&changing), "");
 }
 
 #[test]

@@ -22,14 +22,14 @@ pub use exact_canonical_text::{Face, GlyphKey};
 pub use gradient::{Gradient, Ramp};
 pub use letter::{Letter, LetterKey};
 pub use lower::{
-    Corners, Fade, Glyph, Group, Image, Item, Outlined, Page, Quad, Scheme, Shape, lower,
+    Apart, Corners, Fade, Glyph, Group, Image, Item, Outlined, Page, Quad, Scheme, Shape, lower,
 };
 pub use outline::Outline;
 pub use picture::{Picture, Pictures, RasterKey};
 pub use render::{CANONICAL_WGSL, Renderer, vertex_layout};
 pub use rest::lower_rest;
 pub use shadow::{Blurred, Shadow};
-pub use tiles::{Layer, LayerKey, Plan, Shows, Tile, Tiles};
+pub use tiles::{Layer, LayerKey, Memory, Place, Plan, Shows, Tile, Tiles};
 pub use vector::Vectors;
 pub use workers::{Encoded, Workers};
 

@@ -344,7 +344,16 @@ final class NavigationChecks {
         "heading": heading.convert(heading.bounds, to: window).minY,
         "bar": bar.convert(bar.bounds, to: window).maxY,
       ])
-      guard argument("--pushed-list") != nil else { return finish() }
+      if argument("--pushed-scroll") != nil {
+        guard list.contentSize.height > window.bounds.height else { return finish() }
+        guard let (preview, _) = h.listAndHeading("Preview", in: page) else {
+          check(false, "missing preview")
+          return finish()
+        }
+        check(preview.contentSize.height > preview.bounds.height, "preview must scroll")
+        check(list.scrollsToTop && !preview.scrollsToTop, "only Peaks accepts a status bar tap")
+        return finish()
+      }
       checkCard(h, list, heading, page) { PanelPush(self).start() }
       return
     }

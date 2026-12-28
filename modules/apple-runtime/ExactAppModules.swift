@@ -313,6 +313,10 @@ open class ExactNativeInstance {
     /// The host reads this again on traversal, so a module can replace its document in place.
     open var keyView: NSView? { nil }
   #else
+    /// The scroll view that drives the navigation bar when this widget fills a page.
+    /// Return the root or a descendant, such as a web view’s scroll view.
+    open var contentScrollView: UIScrollView? { view as? UIScrollView }
+
     /// UIKit can resize the container with its parent between scene layouts.
     /// The native view itself always fills the container.
     open var containerAutoresizingMask: UIView.AutoresizingMask { [] }

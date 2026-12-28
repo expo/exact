@@ -4577,6 +4577,7 @@ strings/….json has no key "…"…
 ### `type-surface-argument`
 
 ```text
+`color(…)` takes one literal, as in `color("board.dot")`. To choose while the app runs, pass each colour and a value that says which one to draw
 duplicate surface argument `…`
 use either named or positional surface arguments (`…` is named)
 ```
@@ -4719,7 +4720,7 @@ component A:
 ```
 
 ```text
-3:5 [type-unknown-command] `beep` is not a host command; the hosts answer blur, copyImage, copyText, deliveryActivate, deliveryCheck, fastSeek, focus, format, haptic, motion, openURL, openWindow, showPane, hidePane, load, requestFullscreen, exitFullscreen, requestPictureInPicture, exitPictureInPicture, reload, navigate, traverseHistory, stopLoading, clearStorageData, replyMessage, captureScreenshot, openDevTools, openFind, relaunch, removeAllRanges, selectText, setSelectionRange, setRangeText, setScheme, setLocale, setRootFontSize, setPageZoom, setMode, showPicker, startTrace_EXPERIMENTAL, stopTrace_EXPERIMENTAL, showModal, showPopover, hidePopover, togglePopover, share, saveFile, showOpenFilePicker, showDirectoryPicker, showSaveFilePicker, requestPermission, scrollIntoView, scrollBy, postMessage, sendGameMessage, preventDefault, stopPropagation, observe, observeAttributes, observeError, close, setWindowOpacity, hideWindow, playSound, playSounds, stopSounds, setSounds, requestMIDIAccess, sendMIDI; add a module's operation to its `use` line
+3:5 [type-unknown-command] `beep` is not a host command; the hosts answer blur, copyImage, copyText, deliveryActivate, deliveryCheck, fastSeek, focus, format, haptic, motion, openURL, openWindow, showPane, hidePane, load, requestFullscreen, exitFullscreen, requestPictureInPicture, exitPictureInPicture, reload, navigate, traverseHistory, stopLoading, clearStorageData, replyMessage, captureScreenshot, openDevTools, openFind, relaunch, removeAllRanges, selectText, setSelectionRange, setRangeText, setScheme, setLocale, setRootFontSize, setPageZoom, setMode, showPicker, startTrace_EXPERIMENTAL, stopTrace_EXPERIMENTAL, showModal, showPopover, hidePopover, togglePopover, share, saveFile, showOpenFilePicker, showDirectoryPicker, showSaveFilePicker, requestPermission, scrollIntoView, flashScrollIndicators, scrollBy, postMessage, sendGameMessage, preventDefault, stopPropagation, observe, observeAttributes, observeError, close, setWindowOpacity, hideWindow, playSound, playSounds, stopSounds, setSounds, requestMIDIAccess, sendMIDI; add a module's operation to its `use` line
 ```
 
 ### `type-unknown-component`
@@ -5299,6 +5300,7 @@ expected surface names mapped to argument declarations with a `name` string
 ```text
 `exactSurface("…")` could read more than one shader canvas: give each canvas an `id` of its own
 `shader` needs `src`, a WGSL file under assets/: `shader(src="assets/fog.wgsl")`
+surface … takes no color(…). Only a Rust type under "surfaces" in app.json gets a colour.
 ```
 
 ### `analyze-task-delay-clock`
@@ -6036,20 +6038,26 @@ component App:
 ### `lower-alertdialog`
 
 ```text
+A closing button without `press` is already Cancel. Leave off `-exact-button-role` or add a `press` action.
 An action sheet cannot take `-exact-return-presses="default"`. Remove it or use an alert with text, one cancel and at most three buttons
+An alert has only one Cancel button. Remove the second cancel role.
 An alert has room for one `image`, outside `for`. Remove this one, or use a plain `dialog`.
 An alert takes one direct checkbox before its buttons, outside `if`, `match` and `for`. Include a Cancel button and at most two actions. For other layouts use a plain `dialog`.
+An alert's Cancel must always be available. Remove `disabled`, `inert` and `destructive` from this button.
+Give the alert a literal `id` and its Cancel button the same `commandfor` and `command="close"`.
 Only one visible alert button can take `-exact-return-presses="default"`. Remove it from the other button
+The Cancel button also runs `…` on Escape or Back, which supply no press event. Give the button an action that takes no parameter.
+The Cancel button supplies the alert's `cancel=` action. Remove `cancel=` from the dialog or leave the button without a role and `press`.
 Use a labelled, bound checkbox without `switch`, as in `input type="checkbox" bind=suppress aria-label="Do not ask again"`.
 `…` cannot show a checkbox in a native alert. …
 alertdialog `dialog` `…` cannot take `closedby="…"`: …
-alertdialog `…` cannot be presented as a native confirmation: a `…` row is not text, an action or the cancel; a modal you lay out yourself is a sheet, a route with `navigationPresentation="modal"` (docs/recipes/navigation-stack.md). Its rows are text, one `image` (in a `dialog`), text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` without `press`, with …)
-alertdialog `…` cannot be presented as a native confirmation: a cancel inside `for` can repeat, and there is at most one. Its rows are text, one `image` (in a `dialog`), text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` without `press`, with …)
-alertdialog `…` cannot be presented as a native confirmation: a second cancel; there is at most one. Its rows are text, one `image` (in a `dialog`), text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` without `press`, with …)
-alertdialog `…` cannot be presented as a native confirmation: a text field belongs to the alert's shape, a prompt: with it one cancel and at most three buttons in all, none under `for`. Its rows are text, one `image` (in a `dialog`), text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` without `press`, with …)
-alertdialog `…` cannot be presented as a native confirmation: this `button` has no `press` and does not hide it, so it is neither an action nor the cancel. Its rows are text, one `image` (in a `dialog`), text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` without `press`, with …)
-alertdialog `…` cannot be presented as a native confirmation: this action's `press` does not also hide it (…). Its rows are text, one `image` (in a `dialog`), text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` without `press`, with …)
-alertdialog `…` cannot be presented as a native confirmation: …. Its rows are text, one `image` (in a `dialog`), text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` without `press`, with …)
+alertdialog `…` cannot be presented as a native confirmation: a `…` row is not text, an action or the cancel; a modal you lay out yourself is a sheet, a route with `navigationPresentation="modal"` (`contract vocab navigation-stack`). Its rows are text, one `image` (in a `dialog`), text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` with … and no `press`, or a dialog button with `press` and `-exact-button-role="cancel"`)
+alertdialog `…` cannot be presented as a native confirmation: a cancel inside `for` can repeat, and there is at most one. Its rows are text, one `image` (in a `dialog`), text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` with … and no `press`, or a dialog button with `press` and `-exact-button-role="cancel"`)
+alertdialog `…` cannot be presented as a native confirmation: a second cancel; there is at most one. Its rows are text, one `image` (in a `dialog`), text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` with … and no `press`, or a dialog button with `press` and `-exact-button-role="cancel"`)
+alertdialog `…` cannot be presented as a native confirmation: a text field belongs to the alert's shape, a prompt: with it one cancel and at most three buttons in all, none under `for`. Its rows are text, one `image` (in a `dialog`), text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` with … and no `press`, or a dialog button with `press` and `-exact-button-role="cancel"`)
+alertdialog `…` cannot be presented as a native confirmation: this `button` has no `press` and does not hide it, so it is neither an action nor the cancel. Its rows are text, one `image` (in a `dialog`), text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` with … and no `press`, or a dialog button with `press` and `-exact-button-role="cancel"`)
+alertdialog `…` cannot be presented as a native confirmation: this action's `press` does not also hide it (…). Its rows are text, one `image` (in a `dialog`), text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` with … and no `press`, or a dialog button with `press` and `-exact-button-role="cancel"`)
+alertdialog `…` cannot be presented as a native confirmation: …. Its rows are text, one `image` (in a `dialog`), text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` with … and no `press`, or a dialog button with `press` and `-exact-button-role="cancel"`)
 alertdialog `…` has no action: give it a `button` with `press` and …, or make it an alert that tells, with explanatory `text` and its one closing `button`
 alertdialog has a second text field; a prompt asks one thing (one `input`, or one on each arm of an `if` or `match`)
 alertdialog has a text field inside `for`, which can repeat, and a prompt has one
@@ -6318,7 +6326,7 @@ component App:
 ```
 
 ```text
-10:9 warning [lower-back-twice] this is the route's Back control (`id="close"`, which the root's `navigationBack` names), drawn in the page: on iOS a pushed route's navigation bar has the system Back button, which presses this one, so the screen shows two. Delete it, and the platform's Back still goes back (the bar's button, the edge swipe, the browser's Back), through the root's `navigate` or the router's own back; or move it into the route's `header` beside one `text role="heading"`, where it is the bar's Back button; or, for a full-bleed screen that draws its own chrome, say `navigationBar="none"` on the route (docs/recipes/navigation-stack.md)
+10:9 warning [lower-back-twice] this is the route's Back control (`id="close"`, which the root's `navigationBack` names), drawn in the page: on iOS a pushed route's navigation bar has the system Back button, which presses this one, so the screen shows two. Delete it, and the platform's Back still goes back (the bar's button, the edge swipe, the browser's Back), through the root's `navigate` or the router's own back; or move it into the route's `header` beside one `text role="heading"`, where it is the bar's Back button; or, for a full-bleed screen that draws its own chrome, say `navigationBar="none"` on the route (`contract vocab navigation-stack`)
 ```
 
 ### `lower-border-no-style`
@@ -6743,7 +6751,7 @@ the first collection is `…` at …; keep it and remove `…`
 
 ```text
 a `for` in a virtualized list needs exactly one element flow root (wrap conditional or multiple roots in column)
-a virtualized list holds exactly one direct `for` and nothing beside it; a header, footer, loading or streaming row is a row of that `for`'s collection, appended by a derive (docs/recipes/long-lists.md)
+a virtualized list holds exactly one direct `for` and nothing beside it; a header, footer, loading or streaming row is a row of that `for`'s collection, appended by a derive (`contract vocab long-lists`)
 ```
 
 ### `lower-collection-unbounded`
@@ -7032,7 +7040,7 @@ component App:
 ```
 
 ```text
-12:16 warning [lower-delete-row] `delete=` is swipe to delete, for a row of a `list` or a card in a box whose children go down the page, and this element is neither, so it does nothing here: put it on a row of a grouped list's `section` or of a `list`, or on a child of a `column` or `scroll`. The web, Linux and Windows refuse it there (docs/recipes/list-rows.md)
+12:16 warning [lower-delete-row] `delete=` is swipe to delete, for a row of a `list` or a card in a box whose children go down the page, and this element is neither, so it does nothing here: put it on a row of a grouped list's `section` or of a `list`, or on a child of a `column` or `scroll`. The web, Linux and Windows refuse it there (`contract vocab list-rows`)
 ```
 
 ### `lower-details`
@@ -7059,7 +7067,7 @@ component App:
 ```
 
 ```text
-3:5 warning [lower-dialog-role] `role="dialog"` on a `box` names a dialog without making one: the box is drawn as written, with no Escape, no focus kept inside it (Tab reaches the page behind) and no iOS sheet. A modal you lay out (a form, an editor) is a sheet, a route with `navigationPresentation="modal"`: UIKit's sheet on iOS, closed by Escape on the web, the page under it inert. A confirmation of text and buttons is `dialog role="alertdialog"`, opened with `showModal(id)` (docs/recipes/navigation-stack.md)
+3:5 warning [lower-dialog-role] `role="dialog"` on a `box` names a dialog without making one: the box is drawn as written, with no Escape, no focus kept inside it (Tab reaches the page behind) and no iOS sheet. A modal you lay out (a form, an editor) is a sheet, a route with `navigationPresentation="modal"`: UIKit's sheet on iOS, closed by Escape on the web, the page under it inert. A confirmation of text and buttons is `dialog role="alertdialog"`, opened with `showModal(id)` (`contract vocab navigation-stack`)
 ```
 
 ### `lower-dialog-unnamed`
@@ -7529,7 +7537,7 @@ component A:
 ### `lower-header-nested`
 
 ```text
-this `header` is not its route's first child (it is inside the `…` that is), so on iOS it is not the navigation bar: … Make it the route's first child: move the route's `navigationKey`, with its `navigationPresentation`, `navigationScroll` and the rest, onto the box that holds the header (a screen component's root), or move the header up… (docs/recipes/navigation-stack.md)
+this `header` is not its route's first child (it is inside the `…` that is), so on iOS it is not the navigation bar: … Make it the route's first child: move the route's `navigationKey`, with its `navigationPresentation`, `navigationScroll` and the rest, onto the box that holds the header (a screen component's root), or move the header up… (`contract vocab navigation-stack`)
 ```
 
 ### `lower-header-no-bar`
@@ -7551,7 +7559,7 @@ component App:
 ```
 
 ```text
-9:11 warning [lower-header-no-bar] this route's `header` holds 2 headings, so on iOS it is not the navigation bar: the header is drawn in the page as written, and the bar has no title: a pushed route's holds the system Back button alone, above the header, and a stack's first route has no bar. Keep one `text role="heading"` and make the others plain `text` (the first plain text after the heading is the bar's subtitle), or move them below the `header`; or, for a site's header, say `appearance="none"` on it; or, if this screen draws its own chrome, say `navigationBar="none"` on the route's element (the one with `navigationKey`, not its line under `routes`) (docs/recipes/navigation-stack.md)
+9:11 warning [lower-header-no-bar] this route's `header` holds 2 headings, so on iOS it is not the navigation bar: the header is drawn in the page as written, and the bar has no title: a pushed route's holds the system Back button alone, above the header, and a stack's first route has no bar. Keep one `text role="heading"` and make the others plain `text` (the first plain text after the heading is the bar's subtitle), or move them below the `header`; or, for a site's header, say `appearance="none"` on it; or, if this screen draws its own chrome, say `navigationBar="none"` on the route's element (the one with `navigationKey`, not its line under `routes`) (`contract vocab navigation-stack`)
 ```
 
 ### `lower-header-routeless`
@@ -7568,7 +7576,7 @@ component App:
 ```
 
 ```text
-4:5 warning [lower-header-routeless] this app has no navigation route (a keyed screen directly inside the app's first, keyed element or one of its linked tabpanels), so on iOS this `header` is drawn in the page, not as the navigation bar. Make the app's first element a navigation root holding a separately keyed screen (both have `navigationKey`), with this header as the screen's first child, or set `appearance="none"` on the header to keep it drawn as written (docs/recipes/navigation-stack.md)
+4:5 warning [lower-header-routeless] this app has no navigation route (a keyed screen directly inside the app's first, keyed element or one of its linked tabpanels), so on iOS this `header` is drawn in the page, not as the navigation bar. Make the app's first element a navigation root holding a separately keyed screen (both have `navigationKey`), with this header as the screen's first child, or set `appearance="none"` on the header to keep it drawn as written (`contract vocab navigation-stack`)
 ```
 
 ### `lower-header-unplaced`
@@ -7591,7 +7599,7 @@ component App:
 ```
 
 ```text
-11:13 warning [lower-header-unplaced] a `button` that presses nothing in this route's `header` is not shown on iOS: the navigation bar there takes one heading as its title (with the symbol images beside it in its own row), the first plain text after it as the subtitle, one `input type="search"`, one `role="tablist"`, the buttons that press or are disabled and the readouts (`role="status"`), and hides the rest of the header. Move it below the `header`, into the route's content (the scroller's first row), make it a button that presses, or, if it is a status that nothing presses (a "● Live" beside the title), give it `role="status"`; or, for a header the bar cannot hold (a chat's avatar beside the name), say `navigationBar="none"` on the route's element and draw the row yourself (docs/recipes/chat-header.md; docs/site/pages/navigation.md)
+11:13 warning [lower-header-unplaced] a `button` that presses nothing in this route's `header` is not shown on iOS: the navigation bar there takes one heading as its title (with the symbol images beside it in its own row), the first plain text after it as the subtitle, one `input type="search"`, one `role="tablist"`, the buttons that press or are disabled and the readouts (`role="status"`), and hides the rest of the header. Move it below the `header`, into the route's content (the scroller's first row), make it a button that presses, or, if it is a status that nothing presses (a "● Live" beside the title), give it `role="status"`; or, for a header the bar cannot hold (a chat's avatar beside the name), say `navigationBar="none"` on the route's element and draw the row yourself (`contract vocab chat-header`; docs/site/pages/navigation.md)
 ```
 
 ### `lower-hit-slop`
@@ -7661,7 +7669,7 @@ component A:
 ### `lower-image-source`
 
 ```text
-the image source "…" is neither a symbol nor a file, so nothing is drawn where it goes; … (docs/recipes/symbols.md)
+the image source "…" is neither a symbol nor a file, so nothing is drawn where it goes; … (`contract vocab symbols`)
 ```
 
 ### `lower-image-svg`
@@ -7917,7 +7925,7 @@ component App:
 ```
 
 ```text
-13:11 warning [lower-list-beside-fixed] this box stays put below the list that scrolls this route, and holds more than controls (a text, an image or a fill), so on iOS the rows stop at it in a hard line where a hand-built screen's list scrolls under what is pinned over it, blurred by the scroll edge effect. Put what it says in the list (a section's `header` or `footer`, or the first row), or keep only buttons, fields and a tablist in it, unfilled: those the list runs under, faded and blurred where it passes as iOS does under a hand-built composer, so a field's text over it stays legible (docs/recipes/list-rows.md)
+13:11 warning [lower-list-beside-fixed] this box stays put below the list that scrolls this route, and holds more than controls (a text, an image or a fill), so on iOS the rows stop at it in a hard line where a hand-built screen's list scrolls under what is pinned over it, blurred by the scroll edge effect. Put what it says in the list (a section's `header` or `footer`, or the first row), or keep only buttons, fields and a tablist in it, unfilled: those the list runs under, faded and blurred where it passes as iOS does under a hand-built composer, so a field's text over it stays legible (`contract vocab list-rows`)
 ```
 
 ### `lower-list-height`
@@ -7947,7 +7955,7 @@ component App:
 ```
 
 ```text
-8:5 warning [lower-list-section] this `list` holds a `section` but has no `listStyle`, so it is neither a grouped list nor a list of cells: its rows are drawn as written, with none of the platform's separators or pressed-row highlight. Sections are a grouped list's: write `listStyle="inset-grouped"` (`"grouped"`, or `"plain"` for a plain list's look) on the list and put each of its children in a `section`, or drop the `section` so each child of the list is a cell; rows of your own drawing say `listStyle="none"` (docs/recipes/list-rows.md)
+8:5 warning [lower-list-section] this `list` holds a `section` but has no `listStyle`, so it is neither a grouped list nor a list of cells: its rows are drawn as written, with none of the platform's separators or pressed-row highlight. Sections are a grouped list's: write `listStyle="inset-grouped"` (`"grouped"`, or `"plain"` for a plain list's look) on the list and put each of its children in a `section`, or drop the `section` so each child of the list is a cell; rows of your own drawing say `listStyle="none"` (`contract vocab list-rows`)
 ```
 
 ### `lower-list-virtualized`
@@ -8191,7 +8199,7 @@ component App:
 ```
 
 ```text
-8:31 warning [lower-navigation-back-id] `navigationBack="close"` names a control's `id`, not an action, but no element in the view has that id. Back falls back to the root's `navigate` handler, or to the router's Back when there is no handler; give the intended control `id="close"` and a `press` handler, or omit `navigationBack` to use the fallback. The control must be in the active route or outside every route, and enabled, for Back to press it (docs/recipes/navigation-stack.md)
+8:31 warning [lower-navigation-back-id] `navigationBack="close"` names a control's `id`, not an action, but no element in the view has that id. Back falls back to the root's `navigate` handler, or to the router's Back when there is no handler; give the intended control `id="close"` and a `press` handler, or omit `navigationBack` to use the fallback. The control must be in the active route or outside every route, and enabled, for Back to press it (`contract vocab navigation-stack`)
 ```
 
 ### `lower-navigation-key`
@@ -8235,7 +8243,7 @@ component App:
 ```
 
 ```text
-6:59 warning [lower-navigation-split] `navigationSplit` is on the navigation root (this `main`), where no host reads it, so the split keeps its default list width: it belongs to the stack's root route, the first element with a `navigationKey` under the navigation root, which says how wide a wide window's list column is, or "none" (docs/recipes/navigation-stack.md)
+6:59 warning [lower-navigation-split] `navigationSplit` is on the navigation root (this `main`), where no host reads it, so the split keeps its default list width: it belongs to the stack's root route, the first element with a `navigationKey` under the navigation root, which says how wide a wide window's list column is, or "none" (`contract vocab navigation-stack`)
 ```
 
 ### `lower-nested-button`
@@ -8562,7 +8570,7 @@ component App:
 ```
 
 ```text
-6:11 warning [lower-replace-root] if the app boots and draws its launch screen, this `replace`, pressed there before anything else changes the router, is refused and `habits` does not open: a launch at `/` opens `welcome` as the only screen of its stack, where the router keeps the stack's root route and returns `nav` unchanged (the log says "replace cannot change the tab's root route"). A screen the person leaves for good, such as a welcome, is not a route of its own: make the main screen the root route and, while a `persist` flag is unset, show what `welcome` shows inside it (docs/recipes/first-launch.md). To open `habits` over `welcome`, with a Back to it, write `push`
+6:11 warning [lower-replace-root] if the app boots and draws its launch screen, this `replace`, pressed there before anything else changes the router, is refused and `habits` does not open: a launch at `/` opens `welcome` as the only screen of its stack, where the router keeps the stack's root route and returns `nav` unchanged (the log says "replace cannot change the tab's root route"). A screen the person leaves for good, such as a welcome, is not a route of its own: make the main screen the root route and, while a `persist` flag is unset, show what `welcome` shows inside it (`contract vocab first-launch`). To open `habits` over `welcome`, with a Back to it, write `push`
 ```
 
 ### `lower-resource-context`
@@ -8707,7 +8715,7 @@ component A:
 ### `lower-round-button-label`
 
 ```text
-`RoundButton` is the Clock's circle for a word (Start, Stop, Lap): "…" is … characters and the 80-point circle holds about …, so it is cut short. A screen's main action of more words is a `button` with `buttonStyle="filled"` (docs/recipes/content-design.md)
+`RoundButton` is the Clock's circle for a word (Start, Stop, Lap): "…" is … characters and the 80-point circle holds about …, so it is cut short. A screen's main action of more words is a `button` with `buttonStyle="filled"` (`contract vocab content-design`)
 ```
 
 ### `lower-route-bar`
@@ -8719,7 +8727,7 @@ component App:
 ```
 
 ```text
-3:12 [lower-route-bar] `navigationBar` is on an element with no `navigationKey`, where no host reads it: it belongs to a route (an element with a `navigationKey`, a child of the navigation root or of a linked `role="tabpanel"` in it) and says whether that one screen shows the platform's navigation bar. Move it onto each route that draws its own chrome (docs/recipes/navigation-stack.md)
+3:12 [lower-route-bar] `navigationBar` is on an element with no `navigationKey`, where no host reads it: it belongs to a route (an element with a `navigationKey`, a child of the navigation root or of a linked `role="tabpanel"` in it) and says whether that one screen shows the platform's navigation bar. Move it onto each route that draws its own chrome (`contract vocab navigation-stack`)
 ```
 
 ### `lower-route-field`
@@ -8827,7 +8835,7 @@ component App:
 ```
 
 ```text
-14:11 warning [lower-row-delete-button] if this button deletes the row, write `delete=<its press>` on the row and iOS, macOS and Android offer it as a swipe; the web, Linux and Windows refuse `delete` (docs/recipes/list-rows.md)
+14:11 warning [lower-row-delete-button] if this button deletes the row, write `delete=<its press>` on the row and iOS, macOS and Android offer it as a swipe; the web, Linux and Windows refuse `delete` (`contract vocab list-rows`)
 ```
 
 ### `lower-row-lookup`
@@ -8934,7 +8942,7 @@ component A:
 ### `lower-screen-by-state`
 
 ```text
-this `…` swaps the page between screens by state: on the web the browser's Back leaves the app, a reload loses the place and no screen can be linked, and on iOS no screen gets a Back button or the edge swipe. Make each screen a route: `routes` with a path for each, `push` to open one (a list's row pushes its detail) and `back` to return; a wide window then shows the list beside its detail (`contract vocab screen`, docs/recipes/navigation-stack.md). Top-level sections are tabs, each a route (docs/recipes/tabs.md)
+this `…` swaps the page between screens by state: on the web the browser's Back leaves the app, a reload loses the place and no screen can be linked, and on iOS no screen gets a Back button or the edge swipe. Make each screen a route: `routes` with a path for each, `push` to open one (a list's row pushes its detail) and `back` to return; a wide window then shows the list beside its detail (`contract vocab screen`, `contract vocab navigation-stack`). Top-level sections are tabs, each a route (`contract vocab tabs`)
 ```
 
 ### `lower-scroll-grows`
@@ -9043,7 +9051,7 @@ component App:
 ```
 
 ```text
-7:11 warning [lower-select-after-push] this `select` does not land the visit on "patterns": `push` adds its visit to the selected tab's stack, whatever tab declares the route, so the visit stays on the tab being left. To open a location on its route's declared tab, write `open(nav, url)`, which puts the route's declared chain in place of that tab's stack (docs/recipes/tabs.md)
+7:11 warning [lower-select-after-push] this `select` does not land the visit on "patterns": `push` adds its visit to the selected tab's stack, whatever tab declares the route, so the visit stays on the tab being left. To open a location on its route's declared tab, write `open(nav, url)`, which puts the route's declared chain in place of that tab's stack (`contract vocab tabs`)
 ```
 
 ### `lower-selection`
@@ -9443,7 +9451,7 @@ component App:
 ```
 
 ```text
-8:16 warning [lower-swipe-wiring] `swipeContent` is written without `swipeLeading` or `swipeTrailing`, so the row has no action to reveal and iOS refuses it (`it names no swipeLeading or swipeTrailing control`): name the action button's `id` in `swipeTrailing`, a button inside this `scroll` after the content (docs/recipes/list-rows.md)
+8:16 warning [lower-swipe-wiring] `swipeContent` is written without `swipeLeading` or `swipeTrailing`, so the row has no action to reveal and iOS refuses it (`it names no swipeLeading or swipeTrailing control`): name the action button's `id` in `swipeTrailing`, a button inside this `scroll` after the content (`contract vocab list-rows`)
 ```
 
 ### `lower-symbol-alias`
@@ -9668,7 +9676,7 @@ a tip needs its element's `id`: the platform remembers by it whether the person 
 ### `lower-title-twice`
 
 ```text
-this heading says …, as the route's `header` heading does, so the title shows twice: on iOS … and once in the page, and on the web just under the header that says it. Drop this heading, or make it say something else (a section's own name, "Results") — the bar's title already names the screen (docs/recipes/navigation-stack.md)
+this heading says …, as the route's `header` heading does, so the title shows twice: on iOS … and once in the page, and on the web just under the header that says it. Drop this heading, or make it say something else (a section's own name, "Results") — the bar's title already names the screen (`contract vocab navigation-stack`)
 ```
 
 ### `lower-toolbar-order`
@@ -10166,7 +10174,7 @@ Read the full message for this ID in the compiler output for your program.
 Cannot collect frame_health on … with this manifest. Set frame_health.mode to "off" or build for iOS with host.ios.minimumOS of 18.0 or later.
 On …, `writeText` from `@exact/clipboard` runs only as a Contract statement. Remove it from the TypeScript import and call it in an action.
 On …, `…` from `@exact/notifications` runs only from Contract. Remove it from the TypeScript import and call it in an action.
-Place a Viewfinder from @exact/media to call takePhoto on the active camera.
+Place a Viewfinder from @exact/media to call … on the active camera.
 Remove `…` from `…` on `…`. …
 Remove `…` from `…` on `…`. ……
 Remove `…` from scheduleLocal on …, or make the call under `if page.platform == "ios":`, where `page` is the resource `exactPage()`. On … a reminder shows when the call runs.
@@ -10178,7 +10186,7 @@ Remove … from … for `…` or choose a supported target. Contract cannot call
 Use … from … on … in a standalone app without ….
 `Browser` from `@exact/webview` is unavailable on `…`. Remove the view and its commands or build a standalone macOS app.
 `audioLevel` is unavailable on `…`. Remove `…` and its imports for this target or use iOS, macOS, Android or the web.
-`shader` of `@exact/shader` is not supported on `…`: a shader canvas draws on the web only
+`shader` of `@exact/shader` is not supported on `…`: a shader canvas draws on the web and Android only
 `…` does not support the `…` slice on `…`. ……
 `…` slice `…` is not supported on `…`: …
 iOS cannot run the `…` launch module or read `moduleConfig.…`. Move `…` from `launch` to `host.macos.launch` in app.json, which iOS does not read.
@@ -10833,7 +10841,7 @@ Read the full message for this ID in the compiler output for your program.
 /dataActor: Remove dataActor or use runtime rendering. A session actor cannot run during render=build.
 /dataActor: `…` needs a foreground session. Use a separate background handler.
 Call subscribePush() from @exact/notifications or remove quiet_push_when_shown from app.json.
-Only the Mac and iOS hosts draw with the canonical renderer yet. Remove `renderer` from app.json.
+Only the Mac, iOS and Android hosts draw with the canonical renderer yet. Remove `renderer` from app.json.
 ```
 
 ### `grant-missing`
@@ -11040,13 +11048,13 @@ nothing in scope declares `…`, and a browser has no global `…`, so this thro
 ### `quick-actions-root`
 
 ```text
-a quick action opens its url at the navigation root, and the root component's outermost node has no `navigate=` (docs/recipes/navigation-stack.md)
+a quick action opens its url at the navigation root, and the root component's outermost node has no `navigate=` (`contract vocab navigation-stack`)
 ```
 
 ### `search-index-root`
 
 ```text
-a search result opens its entry's url at the navigation root, and the root component's outermost node has no `navigate=` (docs/recipes/navigation-stack.md)
+a search result opens its entry's url at the navigation root, and the root component's outermost node has no `navigate=` (`contract vocab navigation-stack`)
 ```
 
 ### `strings-base`
@@ -11214,10 +11222,23 @@ This plan is for another platform. Rebuild it for ….
 `…` cannot answer `send … = share(…)` yet. Only the web says how a share ended. ….
 ```
 
+### `share-preview-target`
+
+```text
+`…` cannot show another picture in the share sheet. Remove `preview=`, or call this `share` only where the `platform` field of `exactPage()` is `"ios"` or `"macos"`.
+```
+
 ### `style-undrawn`
 
 ```text
 `…` is not drawn on …: …. The node draws there as if it were unset (…). `contract vocab …` says what each host does
+```
+
+### `surface-color-target`
+
+```text
+`…=color("…")` names a token that follows a mode or a dial, which a surface does not get yet. Name a token with one value, or with one for each scheme
+`…=color(…)` passes a colour to a surface, which … does not do yet. The web and Android do. For …, keep the colours in the surface and pass a number or a boolean that says which to draw
 ```
 
 ### `surface-declaration-stale`

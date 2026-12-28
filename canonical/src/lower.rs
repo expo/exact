@@ -122,9 +122,18 @@ pub struct Page {
     pub groups: Vec<Group>,
     /// Each after the one it is in, and otherwise in paint order.
     pub fades: Vec<Fade>,
-    /// How many items are before each part of the page that a view of its own shows, and the node
-    /// of that part. The items after it are over that view.
-    pub apart: Vec<(usize, u32)>,
+    /// The parts of the page that views of their own show, in paint order.
+    pub apart: Vec<Apart>,
+}
+
+/// A part of the page that a view of its own shows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Apart {
+    pub node: u32,
+    /// How many items are under that view. The others are over it.
+    pub over: usize,
+    /// The index of the group that it is in.
+    pub group: usize,
 }
 
 /// Items that are put together before an opacity applies to them.
@@ -493,7 +502,11 @@ pub fn lower(
         if *unread == Some(APART) {
             // What fades together is put together in one place.
             if open.is_empty() {
-                apart.push((out.len(), *node));
+                apart.push(Apart {
+                    node: *node,
+                    over: out.len(),
+                    group: within.map_or(0, |node| indices[&node]),
+                });
             }
             continue;
         }

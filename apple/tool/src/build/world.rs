@@ -155,18 +155,33 @@ pub(super) fn link(archive: &Path, args: &mut Vec<String>) {
     ));
 }
 
+/// Each canvas declaration's site, and the surface it names.
+fn canvases(plan: &exact_plan::Plan) -> impl Iterator<Item = (usize, Option<&str>)> {
+    let canvas = exact_schema::NodeType::Canvas as u8;
+    let nodes = plan.nodes.iter().enumerate();
+    let nodes = nodes.filter(move |(_, node)| node.node_type == canvas);
+    nodes.map(|(site, node)| (site, node.surface.map(|id| plan.str(plan.surface(id).name))))
+}
+
+/// The digest of what [`world_surface_selector`] holds by number, or nothing without a canvas.
+pub(super) fn canvas_digest(plan: &exact_plan::Plan) -> Option<String> {
+    let rows: Vec<_> = canvases(plan).collect();
+    (!rows.is_empty()).then(|| delivery::digest(format!("{rows:?}")))
+}
+
+/// An app with worlds lists this name, which begins with `prefix`. An update cannot change which
+/// world a canvas shows.
+pub fn world_table_name(prefix: &str, plan: &exact_plan::Plan, default: &str) -> Option<String> {
+    canvas_digest(plan).map(|digest| format!("{prefix}{default}#{digest}"))
+}
+
 /// Scene nodes can be repeated or renumbered. Each keeps its canvas declaration's site.
 pub fn world_surface_selector(plan: &exact_plan::Plan, default: &str) -> String {
     let mut out = String::from(
         "func worldSurface(_ row: ExactSceneSite?) -> String? {\n  switch row?.site {\n",
     );
-    for (site, node) in plan.nodes.iter().enumerate() {
-        if node.node_type != exact_schema::NodeType::Canvas as u8 {
-            continue;
-        }
-        let name = node
-            .surface
-            .map_or(default, |id| plan.str(plan.surface(id).name));
+    for (site, name) in canvases(plan) {
+        let name = name.unwrap_or(default);
         let _ = writeln!(out, "  case {site}: return {name:?}");
     }
     out.push_str("  default: return nil\n  }\n}\n");

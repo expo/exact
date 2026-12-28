@@ -1048,6 +1048,20 @@
       "word": "no-drag",
       "uikit": "",
       "source": "app-region=\"no-drag\": a box inside such a region that leaves the window still (LLP 1252)."
+    },
+    {
+      "name": "magicTap",
+      "prop": "accessibilityAction",
+      "word": "magic-tap",
+      "uikit": "",
+      "source": "The button that handles accessibilityPerformMagicTap in this presentation."
+    },
+    {
+      "name": "escapeAction",
+      "prop": "accessibilityAction",
+      "word": "escape",
+      "uikit": "",
+      "source": "The button that handles accessibilityPerformEscape or AppKit accessibilityPerformCancel."
     }
   ],
   "relations": [
@@ -2421,9 +2435,9 @@
           "u32",
           [
             0,
-            3
+            4261412871
           ],
-          "Number of ordered palette colors. Transparent is a color."
+          "Bits 0 and 1 count ordered palette colors. Bits 2 through 31 hold one plus the binary32 bits of the symbol value from 0 to 1, or zero for none."
         ],
         [
           "palette_1_light",
@@ -3168,8 +3182,8 @@
         [
           "sheet_grabber",
           "u32",
-          [0, 2],
-          "LLP 1212 D3. Sheet grabber visibility, 0 automatic, 1 visible, 2 hidden."
+          [0, 6],
+          "LLP 1212 D3. Sheet grabber visibility, 0 automatic, 1 visible, 2 hidden. Bit 2, on Android alone, lets the sheet reach the top of the screen."
         ],
         [
           "title",
@@ -5655,6 +5669,7 @@
       "symbol_effect",
       "symbol_palette",
       "symbol_rendering",
+      "symbol_value",
       "symbol_variant",
       "tint_color"
     ],

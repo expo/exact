@@ -32,26 +32,81 @@ pub(super) fn android_queries(
     request: &exact_op::Request,
     pack: bool,
     origin: bool,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     if let Some((manifest, _)) = ctx.map.admitted_manifest() {
         let standalone = !pack
             && request.flags.get("export-host-pack") != Some(&true)
             && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_none()
             && !(cfg!(windows) && request.verb == "build");
-        exact_android_tool::queries::select(
+        return exact_android_tool::queries::select(
             ctx.map.compiled_app_root(),
             manifest,
             ctx.plan,
             standalone,
             origin,
-        )?;
+        )
+        .map(|queries| queries.is_some());
     }
-    Ok(())
+    Ok(false)
+}
+
+pub(super) fn release_inputs(
+    ctx: &AdmissionContext<'_>,
+    origin: bool,
+    android_queries: bool,
+) -> Option<Diagnostic> {
+    let root = ctx.map.compiled_app_root();
+    let manifest = ctx.map.admitted_manifest().map(|(m, _)| m);
+    if ctx.host == "linux" {
+        return super::linux::release_manifest(root);
+    }
+    // admit_ios_collection already checks providers. Android checks a collection as an ordinary plan.
+    if origin || root.join("app.ts").is_file() || !exact_core_plan::has_app_sources(ctx.plan) {
+        return None;
+    }
+    let message = match ctx.host {
+        "ios" => {
+            if manifest
+                .is_some_and(|m| exact_apple_tool::build::queries::package(root, m).is_some())
+            {
+                return None;
+            }
+            let message =
+                exact_apple_tool::build::actor::check_module(ctx.plan, ctx.map, true).err()?;
+            if root.join("app.ibc").is_file() {
+                return Some(Diagnostic::new(ids::CHECK_FINDING, message));
+            }
+            message
+        }
+        "android" if !android_queries => {
+            // The APK stage gets app.ibc only from compiling app.ts.
+            let sources = exact_core_plan::app_sources(ctx.plan).join(", ");
+            format!("Android app sources require nonempty assets/app.ibc. Export {sources} from app.ts beside app.contract.")
+        }
+        _ => return None,
+    };
+    let names = exact_core_plan::app_source_names(ctx.plan).collect::<BTreeSet<_>>();
+    let sites = ctx
+        .plan
+        .sources
+        .iter()
+        .filter(|s| names.contains(ctx.plan.str(s.name)))
+        .map(|s| AdmissionSite::ModuleSource(s.name))
+        .collect();
+    Some(host_finding(
+        message,
+        None,
+        None,
+        mapped_ranges(ctx, &sites),
+    ))
 }
 
 /// Check grants before invoking the compiler so a refusal keeps its source
 /// range even on a machine without the TypeScript tools.
-pub(super) fn app_module(ctx: &AdmissionContext<'_>, verb: &str) -> Option<Diagnostic> {
+pub(super) fn app_module(
+    ctx: &AdmissionContext<'_>,
+    request: &exact_op::Request,
+) -> Option<Diagnostic> {
     if !matches!(ctx.host, "ios" | "android" | "preview")
         || !exact_core_plan::has_app_sources(ctx.plan)
     {
@@ -77,7 +132,7 @@ pub(super) fn app_module(ctx: &AdmissionContext<'_>, verb: &str) -> Option<Diagn
     }
     // `check_standalone` already requires the compiler for a data actor.
     if !matches!(ctx.host, "ios" | "android")
-        || verb != "check"
+        || request.verb != "check"
         || ctx
             .map
             .admitted_manifest()
@@ -92,7 +147,8 @@ pub(super) fn app_module(ctx: &AdmissionContext<'_>, verb: &str) -> Option<Diagn
         );
         return Some(Diagnostic::new(ids::CHECK_WARNING, message).actual(e.code()));
     }
-    let message = exact_apple_tool::build::actor::check(ctx.plan, ctx.map).err()?;
+    let release = request.flags.get("release") == Some(&true);
+    let message = exact_apple_tool::build::actor::check_module(ctx.plan, ctx.map, release).err()?;
     Some(Diagnostic::new(ids::CHECK_FINDING, message))
 }
 
@@ -331,6 +387,8 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "command.showModal.target" => "Give this id to a `dialog` for `showModal`. To open this popover, use a button with `popovertarget`.",
         "style.fit" => "Omit `text-fit`. `white-space=\"nowrap\" overflow=\"hidden\" text-overflow=\"ellipsis\"` cuts off a long line at its font size.",
         "value.style.fit" => TEXT_FIT_REPAIR,
+        "style.symbol_value" => "Omit `-exact-symbol-value` here. Only iOS and macOS draw variable system symbols.",
+        "value.style.symbol_value" => "Set `-exact-symbol-value` on an image to a number from 0 to 1 or `none`.",
         "style.max_text_size" => "Omit `-exact-max-text-size` in this entry. Only iOS stops text from growing in part of a page. Here all text follows the reader's setting, so let the row wrap.",
         "style.text_decoration_color" => "Omit `text-decoration-color`, or the colour in `text-decoration`, in this entry. The web, Android and Linux draw it. Here `text-decoration` draws the line in the text's own colour.",
         "style.writing_mode" => "Remove `writing-mode` for horizontal text or target web.",

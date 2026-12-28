@@ -44,7 +44,7 @@ fn only_sharing_requires_a_unique_command_target() {
     };
     let first = host.node("first");
     let anchor = host.node("anchor");
-    let share = |id: &str| {
+    let share = |id: &str, preview: Option<&str>| {
         HostCommand::Share(Some(Box::new(ShareRequest {
             origin: None,
             title: String::new(),
@@ -52,22 +52,51 @@ fn only_sharing_requires_a_unique_command_target() {
             url: None,
             pictures: vec![id.into()],
             html: "<b>item</b>".into(),
+            preview: preview.map(str::to_owned),
         })))
     };
     host.engine.window.pending_host_commands.extend([
-        HostCommand::Focus("shared".into()),
+        HostCommand::Focus(FocusName {
+            id: "shared".into(),
+            scope: Vec::new(),
+        }),
         Reveal(RevealTarget::Element("shared".into()), position),
-        share("shared"),
-        share("anchor"),
+        share("shared", None),
+        share("anchor", Some("shared")),
+        share("anchor", Some("absent")),
+        share("anchor", None),
+        share("anchor", Some("anchor")),
     ]);
     let commands = host.engine.take_host_commands();
-    assert_eq!(commands.len(), 4);
+    assert_eq!(commands.len(), 7);
     assert_eq!(commands[0], HostCommand::Focus(first));
     assert_eq!(commands[1], Reveal(first, position));
-    assert_eq!(commands[2], HostCommand::Share(None));
-    assert!(
-        matches!(&commands[3], HostCommand::Share(Some(item)) if item.pictures == [anchor] && item.html == "<b>item</b>")
-    );
+    // A picture or a preview without one element of its own refuses the whole request.
+    assert!(commands[2..5]
+        .iter()
+        .all(|c| *c == HostCommand::Share(None)));
+    for (command, preview) in [(&commands[5], None), (&commands[6], Some(anchor))] {
+        assert!(
+            matches!(command, HostCommand::Share(Some(item)) if item.pictures == [anchor] && item.html == "<b>item</b>" && item.preview == preview)
+        );
+    }
+}
+
+#[test]
+fn a_share_reads_its_preview_from_one_element_reference() {
+    let request = |preview: Option<Value>| {
+        let none = || Value::Option(None);
+        let mut args = vec![none(), Value::str("item"), none(), none(), none()];
+        args.extend(preview);
+        super::share(&args, None)
+    };
+    assert_eq!(request(None).unwrap().preview, None);
+    let named = request(Some(Value::str("#chart"))).unwrap();
+    assert_eq!(named.preview.as_deref(), Some("chart"));
+    assert!(named.pictures.is_empty() && named.html.is_empty());
+    for refused in ["", "#", "chart", "app:/chart.png"] {
+        assert!(request(Some(Value::str(refused))).is_none(), "{refused:?}");
+    }
 }
 
 #[test]
@@ -121,13 +150,104 @@ mod modal_blur {
     fn a_timer_cannot_use_a_press_to_open_another_picker() {
         let mut host = open("showPicker(\"clock\")\n    showPicker(\"clock\")\n    blur()");
         let target = host.node("clock");
+        let opener = host.node("open");
+        let generation = host.scene.item(opener).unwrap().node.generation;
         host.apply(&Op::Press("open"));
-        assert_eq!(host.engine.take_host_commands(), [ShowPicker(target), Blur]);
+        assert_eq!(
+            host.engine.take_host_commands(),
+            [
+                ShowPicker {
+                    id: target,
+                    opener: [opener, generation],
+                    file_only: false
+                },
+                Blur
+            ]
+        );
         assert_eq!(host.engine.clock_due(Some(16.)), Some(Verdict::Accepted));
         assert_eq!(host.engine.take_host_commands(), [Blur]);
     }
 
+    #[test]
+    fn a_file_picker_needs_an_unspent_activation_within_five_seconds() {
+        for delay in [4999, 5000, 10000] {
+            let mut host = open_after(r#"showPicker("files")"#, delay);
+            let target = host.node("files");
+            let opener = host.node("prime");
+            let generation = host.scene.item(opener).unwrap().node.generation;
+            host.apply(&Op::Press("prime"));
+            assert_eq!(host.engine.take_host_commands(), [Blur]);
+            assert_eq!(
+                host.engine.clock_due(Some(delay as f64)),
+                Some(Verdict::Accepted)
+            );
+            let commands = host.engine.take_host_commands();
+            if delay < 5000 {
+                assert_eq!(
+                    commands,
+                    [ShowPicker {
+                        id: target,
+                        opener: [opener, generation],
+                        file_only: true
+                    }]
+                );
+            } else {
+                assert!(commands.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn a_captured_key_expires_even_when_the_session_clock_stops() {
+        for idle in [false, true] {
+            let mut host = open(r#"showPicker("files")"#);
+            let query = host.engine.command_targets()["query"].slot;
+            host.engine
+                .collect_host_commands(Some((query, exact_plan::EventKind::Keycapture)));
+            if idle {
+                host.engine.window.picker.as_mut().unwrap().received -=
+                    std::time::Duration::from_secs(5);
+            }
+            assert_eq!(host.engine.clock_due(Some(16.)), Some(Verdict::Accepted));
+            let commands = host.engine.take_host_commands();
+            assert_eq!(
+                matches!(
+                    &commands[..],
+                    [ShowPicker {
+                        file_only: true,
+                        ..
+                    }]
+                ),
+                !idle
+            );
+        }
+    }
+
+    #[test]
+    fn only_an_eligible_picker_spends_the_activation() {
+        for (button, first) in [("open", "missing"), ("open", "locked"), ("prime", "clock")] {
+            let mut host = open(&format!(
+                "showPicker(requested ? \"files\" : \"{first}\")\n    showPicker(\"files\")"
+            ));
+            let file = host.node("files");
+            host.apply(&Op::Press(button));
+            if button == "prime" {
+                assert_eq!(host.engine.take_host_commands(), [Blur]);
+                assert_eq!(host.engine.clock_due(Some(16.)), Some(Verdict::Accepted));
+            }
+            let commands = host.engine.take_host_commands();
+            assert!(
+                matches!(&commands[..], [ShowPicker { id, .. }] if *id == file),
+                "{first}: {commands:?}"
+            );
+        }
+    }
+
     fn open(action: &str) -> Host {
+        open_after(action, 16)
+    }
+
+    fn open_after(action: &str, delay: u32) -> Host {
         let plan = contract::compile(&format!(
             r#"source fetch() -> number:
   url "https://data.example/value"
@@ -144,10 +264,15 @@ component App:
     send result = fetch()
   action pick:
     {action}
+  action prime:
+    blur()
   task later mount:
-    after(16, pick)
+    after({delay}, pick)
   view:
     column:
+      button "Prime" testId="prime" press=prime
+      input id="locked" type="file" disabled=true aria-label="Locked"
+      input id="files" type="file" display="none" aria-label="Documents" testId="files"
       input id="query" aria-label="Query" testId="query"
       input type="time" id="clock" testId="clock" aria-label="Time"
       button "Open" testId="open" press=pick

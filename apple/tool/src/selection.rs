@@ -947,7 +947,8 @@ pub(crate) fn scroll_drag_end(plan: &Plan) -> bool {
 /// Lists read offsets for windowing and edges. Plain scrollers need reports
 /// only for authored callbacks (LLP 1172.005 E2), such as the `toggle` of a row's swipe.
 pub fn reports(plan: &Plan) -> bool {
-    has_node(plan, NodeType::List)
+    exact_core_plan::geometry_scroll_phase(plan)
+        || has_node(plan, NodeType::List)
         || exact_core_plan::uses_scroll_metrics(plan)
         || exact_core_plan::presentation::has_swipe_toggles(plan)
         || plan.handlers.iter().any(|handler| {
@@ -1233,6 +1234,12 @@ pub fn face_options(plan: &Plan) -> bool {
     plan.bindings
         .iter()
         .any(|b| b.is_style(StyleId::FontVariantCaps) || b.is_style(StyleId::AllowsTightening))
+}
+
+pub fn symbol_value(plan: &Plan) -> bool {
+    plan.bindings
+        .iter()
+        .any(|b| b.is_style(StyleId::SymbolValue))
 }
 
 pub fn symbol_replace(plan: &Plan) -> bool {

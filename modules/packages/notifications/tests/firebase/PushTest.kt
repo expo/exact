@@ -1,9 +1,7 @@
 package exact.android
 
 import android.app.Activity
-import android.app.Notification
 import android.content.Context
-import android.content.Intent
 import android.os.Build
 import android.util.Log
 import com.google.firebase.FirebaseApp
@@ -31,9 +29,12 @@ private class Watch(private val answer: Boolean? = null) {
 
     fun call(name: String, arguments: ByteArray = Answer().apply { list(emptyList<Unit>(), 1) {} }.finish()): Result<ByteArray> {
         val context = ExactModuleContext(androidContext = android)
-        context.permission = {
-            asked.add(it)
-            checkNotNull(answer).also { allowed -> android.notifications.enabled = allowed }
+        context.permissions = { names ->
+            val name = names.single()
+            asked.add(name)
+            val allowed = checkNotNull(answer)
+            android.notifications.enabled = allowed
+            mapOf(name to allowed)
         }
         var result: Result<ByteArray>? = null
         val invoke = suspend { calls.invoke(context, "local/@exact/notifications", name, arguments) { _, _, _, _ -> error("view") } }
@@ -52,10 +53,6 @@ private fun Result<*>.denied() = exceptionOrNull() is ExactPermissionDenied
 /** Android makes the service for each message, also in a process that never had an activity. */
 private fun deliver(message: RemoteMessage, service: PushService = PushService().also { it.onCreate() }) =
     service.apply { onMessageReceived(message) }.notifications
-
-private fun Notification.opens(path: String?) = tap.intent.run {
-    check(data?.text == path?.let { "https://localhost$it" } && action == if (path == null) "main:dev.exact.ring" else Intent.ACTION_VIEW)
-}
 
 /** A page that reads the messages. [reads] is what it does with each one before it takes the next. */
 private class Page(android: Activity, reads: suspend (List<String>) -> Unit = {}) {

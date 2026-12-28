@@ -50,8 +50,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             // A turn can change the wake result and nothing the scene shows.
             #[cfg(any(exact_wakelock, feature = "development"))]
             {
-                let wake = self.wake_change();
+                let wake = self.request_change(&self.wake);
                 self.refresh_wake(wake);
+            }
+            #[cfg(any(exact_window_requests, feature = "development"))]
+            {
+                let window = self.window_change();
+                self.refresh_window(window);
             }
             #[cfg(exact_later_rows)]
             return self.later_rows();
@@ -68,7 +73,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         // Include rows prepared by list placement before the walk consumes them.
         observe(self);
         #[cfg(any(exact_wakelock, feature = "development"))]
-        let wake = self.wake_change();
+        let wake = self.request_change(&self.wake);
+        #[cfg(any(exact_window_requests, feature = "development"))]
+        let window = self.window_change();
         #[cfg(exact_native)]
         let next = self.walk_native(!moved)?;
         #[cfg(exact_later_rows)]
@@ -81,6 +88,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         #[cfg(any(exact_wakelock, feature = "development"))]
         self.refresh_wake(wake);
+        #[cfg(any(exact_window_requests, feature = "development"))]
+        self.refresh_window(window);
         #[cfg(any(exact_orientationlock, feature = "development"))]
         if next.is_some() {
             self.orientation.seen.clear();

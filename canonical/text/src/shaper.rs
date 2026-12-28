@@ -1,18 +1,30 @@
-use crate::{Face, inter};
+use crate::{BACKUP, BESIDE_TITLE, FILES, Face, SANS, font as bundled};
 use exact_layout::{
-    FontId, FontMetrics, FontStyle, Glyph, Lang, Segmentation, ShapeRequest, ShapedRun, Shaper,
-    ShaperCapabilities,
+    FeatureSetId, FontId, FontMetrics, FontStyle, Glyph, Lang, Segmentation, ShapeRequest,
+    ShapedRun, Shaper, ShaperCapabilities,
 };
 use harfrust::{
     BufferFlags, Direction, Feature, Language, ShapeOptions, ShapePlan, ShaperData, ShaperInstance,
     Tag, UnicodeBuffer, script,
 };
-use skrifa::{FontRef, MetadataProvider, instance::Size};
-use std::{cell::RefCell, collections::HashMap, ops::Range, rc::Rc};
+use skrifa::{
+    FontRef, MetadataProvider,
+    instance::{Location, LocationRef, Size},
+};
+use std::{
+    cell::{OnceCell, RefCell},
+    collections::HashMap,
+    ops::Range,
+    rc::Rc,
+};
 
-/// The letters of the default font (LLP 1172.023.007 D4): Inter's open digits, and its round
-/// quotes and commas.
-const LETTERS: [Feature; 2] = [everywhere(b"ss01"), everywhere(b"ss03")];
+/// Inter's own letters (LLP 1172.023.007 D4), its open digits and its round quotes and commas, and
+/// then, in every font, digits of one width for text that asks for them.
+const LETTERS: [Feature; 3] = [
+    everywhere(b"ss01"),
+    everywhere(b"ss03"),
+    everywhere(b"tnum"),
+];
 
 const fn everywhere(tag: &[u8; 4]) -> Feature {
     Feature {
@@ -23,8 +35,9 @@ const fn everywhere(tag: &[u8; 4]) -> Feature {
     }
 }
 
-/// What a shaping plan depends on besides the face: right-to-left, Latin, and the language.
-type PlanKey = (bool, bool, Lang);
+/// What a shaping plan depends on besides the face: right-to-left, Latin, digits of one width, and
+/// the language.
+type PlanKey = (bool, bool, bool, Lang);
 
 /// One face at one size.
 struct Instance {
@@ -36,7 +49,13 @@ struct Instance {
 impl Instance {
     fn new(font: &FontRef, face: Face, size: f32) -> Self {
         let location = face.location(font, size);
-        let metrics = font.metrics(Size::new(size), &location);
+        // A word in the backup does not change the height of its line.
+        let metrics = match face.0 >> 16 {
+            BACKUP => {
+                bundled(face.of_kind(SANS).file()).metrics(Size::new(size), &Location::default())
+            }
+            _ => font.metrics(Size::new(size), &location),
+        };
         // Browsers round a line's extents to whole pixels, and they are layout's oracle.
         let whole = |extent: f32| (extent + 0.5).floor();
         let (ascent, descent) = (whole(metrics.ascent), whole(-metrics.descent));
@@ -56,40 +75,65 @@ impl Instance {
     }
 }
 
-/// Shapes text in the bundled font. A platform's shaper, if there is one, shapes what that font does
-/// not have, in fonts that [`Face::platform`] tells apart. Without one, a character that the font does
-/// not hold keeps its place as glyph 0, which the renderer refuses by name.
-pub struct InterShaper {
+/// A bundled file, read for shaping.
+struct File {
     font: FontRef<'static>,
     data: ShaperData,
     units_per_em: f32,
+}
+
+impl File {
+    fn new(file: usize) -> Self {
+        let font = bundled(file);
+        let metrics = font.metrics(Size::unscaled(), LocationRef::default());
+        Self {
+            data: ShaperData::new(&font),
+            units_per_em: metrics.units_per_em.into(),
+            font,
+        }
+    }
+
+    fn has(&self, ch: char) -> bool {
+        self.font.charmap().map(ch).is_some()
+    }
+}
+
+/// Who draws a character.
+#[derive(Clone, Copy, PartialEq)]
+enum Source {
+    Face(Face),
+    Platform,
+}
+
+/// Shapes text in the bundled fonts. A platform's shaper, if there is one, shapes what they do not
+/// have, in fonts that [`Face::platform`] tells apart. Without one, a character that they do not hold
+/// keeps its place as glyph 0, which the renderer refuses by name.
+#[derive(Default)]
+pub struct BundledShaper {
+    /// By their places in [`FILES`], each read when a text first needs it.
+    files: [OnceCell<File>; FILES.len()],
     instances: HashMap<FontId, Instance>,
-    /// Each language by its tag, for this font and for the platform's.
+    /// Each language by its tag, for these fonts and for the platform's.
     languages: Vec<(String, Language, Lang)>,
     platform: Option<Rc<RefCell<dyn Shaper>>>,
     buffer: UnicodeBuffer,
 }
 
-impl Default for InterShaper {
-    fn default() -> Self {
-        let font = inter();
-        Self {
-            data: ShaperData::new(&font),
-            units_per_em: font
-                .metrics(Size::unscaled(), skrifa::instance::LocationRef::default())
-                .units_per_em
-                .into(),
-            font,
-            instances: HashMap::new(),
-            languages: vec![],
-            platform: None,
-            buffer: UnicodeBuffer::new(),
-        }
-    }
+/// Whether a character has no font of its own: it has no ink, or it joins others.
+fn is_shared(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{200b}'..='\u{200f}'
+            | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}'
+            | '\u{fe00}'..='\u{fe0f}'
+            | '\u{e0000}'..='\u{e01ef}'
+    ) || ch.is_whitespace()
+        || ch.is_control()
 }
 
-impl InterShaper {
-    /// Shapes in the platform's fonts what the bundled one does not have.
+impl BundledShaper {
+    /// Shapes in the platform's fonts what the bundled ones do not have.
     pub fn with_platform(platform: Rc<RefCell<dyn Shaper>>) -> Self {
         Self {
             platform: Some(platform),
@@ -105,27 +149,56 @@ impl InterShaper {
         known.map_or(Lang(0), |(.., theirs)| *theirs)
     }
 
-    /// Whether the bundled font draws `ch` before `next`. A character without ink, or one that
-    /// joins others, has no font of its own.
-    fn holds(&self, ch: char, next: Option<char>) -> Option<bool> {
-        match (ch, next) {
-            // The next character asks for an emoji (UTS #51 §1.4.3) or makes a keycap.
-            (_, Some('\u{fe0f}' | '\u{20e3}')) => Some(false),
-            ('\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}', _)
-            | ('\u{fe00}'..='\u{fe0f}' | '\u{e0000}'..='\u{e01ef}', _) => None,
-            _ if ch.is_whitespace() || ch.is_control() => None,
-            _ => Some(self.font.charmap().map(ch).is_some()),
+    fn file(&self, face: Face) -> &File {
+        let file = face.file();
+        self.files[file].get_or_init(|| File::new(file))
+    }
+
+    /// The parts of a text by who draws them. A word with a character that only the backup has is in
+    /// the backup as a whole, so that it is not in two fonts. The italic has the platform's for one.
+    fn parts(&self, text: &str, face: Face) -> Vec<(Range<usize>, Source)> {
+        let backup = face.backup();
+        let has = |face: Face, ch| self.file(face).has(ch);
+        let mut parts: Vec<(Range<usize>, Source)> = vec![];
+        let mut start = 0;
+        for word in text.split_inclusive(char::is_whitespace) {
+            let lacks = |ch: char| !ch.is_ascii() && !is_shared(ch) && !has(face, ch);
+            let first = match backup.filter(|it| word.chars().any(|ch| lacks(ch) && has(*it, ch))) {
+                Some(backup) => backup,
+                None => face,
+            };
+            let theirs = face.is_italic() && word.chars().any(lacks);
+            let mut chars = word.char_indices().peekable();
+            while let Some((at, ch)) = chars.next() {
+                let end = start + at + ch.len_utf8();
+                let source = match chars.peek() {
+                    // The next character asks for an emoji (UTS #51 §1.4.3) or makes a keycap.
+                    Some((_, '\u{fe0f}' | '\u{20e3}')) => Some(Source::Platform),
+                    _ if is_shared(ch) => None,
+                    _ if has(first, ch) && !theirs => Some(Source::Face(first)),
+                    _ => Some(Source::Platform),
+                };
+                match parts.last_mut() {
+                    Some((part, last)) if source.is_none_or(|it| it == *last) => part.end = end,
+                    _ => parts.push((start + at..end, source.unwrap_or(Source::Face(first)))),
+                }
+            }
+            start += word.len();
         }
+        parts
     }
 
     fn instance(&mut self, font: FontId) -> &mut Instance {
+        let face = Face::of(font.0);
+        let file = face.file();
+        let file = self.files[file].get_or_init(|| File::new(file));
         self.instances
             .entry(font)
-            .or_insert_with(|| Instance::new(&self.font, Face::of(font.0), font.size()))
+            .or_insert_with(|| Instance::new(&file.font, face, font.size()))
     }
 }
 
-impl Shaper for InterShaper {
+impl Shaper for BundledShaper {
     fn shape(&mut self, req: &ShapeRequest<'_>) -> ShapedRun {
         if let (Some(platform), Some(index)) = (&self.platform, Face::of(req.font.0).platform()) {
             let mut run = platform.borrow_mut().shape(&ShapeRequest {
@@ -152,7 +225,7 @@ impl Shaper for InterShaper {
         } else {
             Direction::LeftToRight
         };
-        // The font's tables have the Latin script and a default for every other.
+        // The fonts' tables have the Latin script and a default for every other.
         let script = if latin {
             script::LATIN
         } else {
@@ -174,31 +247,30 @@ impl Shaper for InterShaper {
         }
         buffer.set_flags(BufferFlags::PRODUCE_UNSAFE_TO_CONCAT);
 
+        let tabular = req.features.has(FeatureSetId::TABULAR);
         self.instance(font);
         let instance = self.instances.get_mut(&font).unwrap();
-        let shaper = self
+        let at = Face::of(font.0).file();
+        let file = self.files[at].get().unwrap();
+        let from = if FILES[at].0 == BACKUP { 0 } else { 2 };
+        let letters = &LETTERS[from..2 + usize::from(tabular)];
+        let shaper = file
             .data
-            .shaper(&self.font)
+            .shaper(&file.font)
             .instance(Some(&instance.variation))
             .build();
         let plan = instance
             .plans
-            .entry((rtl, latin, req.lang))
+            .entry((rtl, latin, tabular, req.lang))
             .or_insert_with(|| {
-                ShapePlan::new(
-                    &shaper,
-                    direction,
-                    Some(script),
-                    language.as_ref(),
-                    &LETTERS,
-                )
+                ShapePlan::new(&shaper, direction, Some(script), language.as_ref(), letters)
             });
         let shaped = shaper.shape(
             buffer,
-            ShapeOptions::new().features(&LETTERS).plan(Some(plan)),
+            ShapeOptions::new().features(letters).plan(Some(plan)),
         );
 
-        let px = |units: i32| units as f32 * font.size() / self.units_per_em;
+        let px = |units: i32| units as f32 * font.size() / file.units_per_em;
         let infos = shaped.glyph_infos();
         let glyphs = infos
             .iter()
@@ -232,7 +304,9 @@ impl Shaper for InterShaper {
     fn primary(&mut self, style: &FontStyle) -> FontId {
         let face = Face::requested(style.font, style.weight);
         match &self.platform {
-            Some(platform) if face.absent().is_some() => lent(platform.borrow_mut().primary(style)),
+            Some(platform) if face.absent().is_some() => {
+                lent(platform.borrow_mut().primary(&asked(style)))
+            }
             _ => face.at(style.size),
         }
     }
@@ -249,43 +323,31 @@ impl Shaper for InterShaper {
         let face = Face::requested(style.font, style.weight);
         let font = face.at(style.size);
         let absent = face.absent().is_some();
-        // The font holds all of ASCII.
-        let asks = absent || !text.is_ascii();
-        let Some(platform) = self.platform.as_ref().filter(|_| asks) else {
+        // Each bundled font holds all of ASCII.
+        if !absent && text.is_ascii() {
             return vec![(0..text.len(), font)];
-        };
-        // The parts of the text that are, by turns, in this font and in the platform's.
-        let mut parts: Vec<(Range<usize>, bool)> = vec![];
-        let mut chars = text.char_indices().peekable();
-        while let Some((at, ch)) = chars.next() {
-            let end = at + ch.len_utf8();
-            let ours = match absent {
-                true => Some(false),
-                false => self.holds(ch, chars.peek().map(|(_, next)| *next)),
-            };
-            match parts.last_mut() {
-                Some((part, last)) if ours.is_none_or(|ours| ours == *last) => part.end = end,
-                _ => parts.push((at..end, ours.unwrap_or(true))),
-            }
         }
-        let (theirs, mut platform) = (self.theirs(lang), platform.borrow_mut());
-        let mut out = vec![];
-        for (part, ours) in parts {
-            if ours {
-                out.push((part, font));
-                continue;
+        let parts = match absent {
+            true => vec![(0..text.len(), Source::Platform)],
+            false => self.parts(text, face),
+        };
+        let theirs = self.theirs(lang);
+        let mut out: Vec<(Range<usize>, FontId)> = vec![];
+        for (part, source) in parts {
+            match (source, &self.platform) {
+                (Source::Face(face), _) => out.push((part, face.at(style.size))),
+                (Source::Platform, None) => out.push((part, font)),
+                (Source::Platform, Some(platform)) => {
+                    let mut platform = platform.borrow_mut();
+                    let found = platform.fallback(&text[part.clone()], &asked(style), theirs);
+                    out.extend(found.into_iter().map(|(range, font)| {
+                        let range = range.start + part.start..range.end + part.start;
+                        (range, lent(font))
+                    }));
+                }
             }
-            let found = platform.fallback(&text[part.clone()], style, theirs);
-            out.extend(found.into_iter().map(|(range, font)| {
-                let range = range.start + part.start..range.end + part.start;
-                (range, lent(font))
-            }));
         }
         out
-    }
-
-    fn fallback_is_edit_local(&self) -> bool {
-        self.platform.is_none()
     }
 
     fn word_boundaries(&mut self, text: &str, lang: Lang) -> Option<Segmentation> {
@@ -315,6 +377,18 @@ impl Shaper for InterShaper {
             unsafe_to_break: true,
             unsafe_to_concat: true,
         }
+    }
+}
+
+/// What a platform's shaper is asked for. It has no font for titles.
+fn asked(style: &FontStyle) -> FontStyle {
+    match style.font.generic_spec() {
+        Some((4, italic)) => FontStyle {
+            font: FontId::generic(0, italic).at_size(style.font.size()),
+            weight: style.weight.max(BESIDE_TITLE as u16),
+            ..style.clone()
+        },
+        _ => style.clone(),
     }
 }
 

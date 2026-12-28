@@ -123,9 +123,15 @@ pub fn paste_html_required(plan: &Plan) -> bool {
     })
 }
 
-/// Whether an action writes `html=` for `share`, the only call with a fifth argument.
+/// Whether an action can write `html=` for `share`, the fifth argument. A call with a `preview=`
+/// after it counts too, because it always has the place of `html`.
 pub fn share_html_required(plan: &Plan) -> bool {
-    any_command(plan, |name, n| name == "share" && n == 5)
+    any_command(plan, |name, n| name == "share" && n >= 5)
+}
+
+/// Whether an action writes `preview=` for `share`, the only call with a sixth argument.
+pub fn share_preview_required(plan: &Plan) -> bool {
+    any_command(plan, |name, n| name == "share" && n == 6)
 }
 
 pub fn open_url_required(plan: &Plan) -> bool {
@@ -282,6 +288,22 @@ pub fn shares_stream(plan: &Plan, module: &exact_plan::ModulesRow) -> bool {
     module.live
         && plan.str(module.package).starts_with("local/")
         && (plan.str(module.substitute)).contains(r#""stream":{"kind":"latest-value""#)
+}
+
+/// A lossless reader must finish immediate changes before the next delivery.
+pub fn lossless_stream(plan: &Plan, module: &exact_plan::ModulesRow) -> bool {
+    // The compiler may put capacity before kind in the stream descriptor.
+    module.live
+        && plan
+            .str(module.substitute)
+            .rsplit_once(r#""stream":{"#)
+            .and_then(|(_, tail)| tail.split_once('}'))
+            .is_some_and(|(stream, _)| stream.contains(r#""kind":"lossless""#))
+}
+
+pub fn lossless_changes(plan: &Plan) -> bool {
+    plan.timers.iter().any(|t| t.change && t.interval_ms == 0)
+        && plan.modules.iter().any(|m| lossless_stream(plan, m))
 }
 
 pub fn shares_streams(plan: &Plan) -> bool {

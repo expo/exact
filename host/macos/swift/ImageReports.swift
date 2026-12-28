@@ -56,7 +56,7 @@ private func macRightToLeft(_ symbol: NSImage) -> NSImage {
     : spinner ?? macTemplateIcon(source, points, tint: tint)
       ?? symbolNamed(source) { candidate in
         resolved = candidate
-        return NSImage(systemSymbolName: candidate, accessibilityDescription: nil)?
+        return macSymbol(candidate, symbolValue(style), nil)?
           .withSymbolConfiguration(config)
       }
   cell.image = image.map { view.isRtl && resolved != nil ? macRightToLeft($0) : $0 }
@@ -64,7 +64,7 @@ private func macRightToLeft(_ symbol: NSImage) -> NSImage {
   defer {
     _ = macReplacingSymbol(
       view, cell, image, (style?.symbol_rendering ?? 0) & 4 != 0 ? resolved : nil, id,
-      node.generation, nil)
+      node.generation, nil, value: symbolValue(style))
   }
   if cell.image == nil {
     cell.imagePosition = .noImage
@@ -224,6 +224,7 @@ final class MacWindowImages {
   }
 }
 
+@inline(__always) private func symbolValue<T>(_ style: T?) -> UInt32 { 0 }
 @inline(__always) private func symbolPaint<T>(_ style: T?, _ tint: NSColor?) -> NSImage
   .SymbolConfiguration?
 { nil }

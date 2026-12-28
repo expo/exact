@@ -2,6 +2,7 @@
 //! `tests/theme_alloc.rs` stays its own binary: it installs a counting global
 //! allocator.
 
+mod accessibility_actions;
 mod account_cli;
 mod action_related;
 mod activation_point;
@@ -221,6 +222,7 @@ mod style_snapshot;
 mod styles;
 mod styles_rows;
 mod suggestions;
+mod surface_colors;
 mod svg;
 mod svg_use_foreign_object;
 mod symbol_data;

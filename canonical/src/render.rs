@@ -637,7 +637,7 @@ impl Renderer {
         let mut fades = page.fades.iter().enumerate().peekable();
         let mut apart = page.apart.iter().peekable();
         for (nth, item) in page.items.iter().enumerate() {
-            while apart.next_if(|(before, _)| *before <= nth).is_some() {
+            while apart.next_if(|part| part.over <= nth).is_some() {
                 made.over += 1;
             }
             while let Some((fade, _)) = fades.next_if(|(_, fade)| fade.items.start <= nth) {
