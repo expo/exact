@@ -530,6 +530,16 @@ pub(crate) fn image_fade_refusal(target: &str, span: Span) -> Option<CompileErro
     }.into())
 }
 
+pub(crate) fn placement_refusal(target: &str, span: Span) -> Option<CompileError> {
+    (!matches!(target, "ios" | "web")).then(|| {
+        name_error(
+            "route-sheet-target",
+            format!("Omit `-exact-sheet-placement` on {target} to use the platform placement."),
+            span,
+        )
+    })
+}
+
 pub(crate) fn form_width_refusal(target: &str, span: Span) -> Option<CompileError> {
     (!matches!(target, "ios" | "macos" | "web")).then(|| name_error(
         "route-sizing",
