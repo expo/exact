@@ -155,6 +155,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
             NotYet("only Android sets the brightness of its window with `screenbrightness`; put the element under `if page.platform == \"android\":`, and here show the code large, dark on white"),
         P::SmartQuotes | P::SmartDashes | P::SmartInsertDelete | P::TextReplacement =>
             Inert("the browser controls text substitutions in its editor"),
+        P::Webkitdirectory => Attribute("webkitdirectory", Printer::Presence, Target::Input),
         P::Accept => Attribute("accept", Printer::String, Target::Input),
         P::Min => Attribute("min", Printer::String, Target::Input),
         P::Max => Attribute("max", Printer::String, Target::Value),

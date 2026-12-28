@@ -331,6 +331,8 @@ pub(crate) fn compile_loaded(
     warned: Option<&mut Vec<CompileError>>,
 ) -> Result<(Plan, Option<SourceMap>), Vec<CompileError>> {
     let mut cx = CompileCx::empty();
+    let host = sources.watch_entry.then_some("watchos");
+    cx.page_target = host.map(str::to_owned);
     let mut refused = sources::Refused::default();
     let target = (
         capture,
@@ -338,7 +340,7 @@ pub(crate) fn compile_loaded(
         profile,
         false,
         ComponentTier::Frames,
-        None,
+        host,
     );
     let compiled = compile_loaded_lowered(
         &mut cx,
@@ -634,6 +636,7 @@ fn compile_loaded_once(
     picker::check_manifest(&file, manifest)
         .and(orientationlock::check_manifest(&file, manifest))
         .and(reminders::check_manifest(&file, manifest))
+        .and(app_icons::check_manifest(&file, manifest))
         .map_err(|all| {
             all.into_iter()
                 .map(|e| sources.resolve(e))

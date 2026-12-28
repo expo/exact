@@ -16,6 +16,7 @@ macro_rules! declarations {
 
 /// Every declaration with operations. A view has no call to bind.
 pub(super) const DECLARATIONS: &[(&str, &str)] = declarations![
+    "app-icon",
     "auth-session",
     "background",
     "barcode-scanner",

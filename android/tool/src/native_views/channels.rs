@@ -95,7 +95,7 @@ pub(super) fn stage(root: &Path, dir: &Path, strings: Option<String>) -> Result<
 }
 
 /// Give Firebase the icon for the messages that it shows itself.
-pub(super) fn name_icon(root: &Path, manifest: &str) -> Result<String> {
+pub(crate) fn name_icon(root: &Path, manifest: &str) -> Result<String> {
     let app = crate::hybrid_verify::app_manifest(root)?;
     if app.notification_icon(root)?.is_none() {
         return Ok(manifest.into());

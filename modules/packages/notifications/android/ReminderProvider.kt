@@ -53,7 +53,9 @@ internal fun note(context: Context, channel: String, tag: String, title: CharSeq
 
 /** A tap opens the running app or starts it. A path arrives as a link does. */
 private fun tap(context: Context, tag: String, path: String?): PendingIntent {
-    val open = checkNotNull(context.packageManager.getLaunchIntentForPackage(context.packageName))
+    // The launcher entry can be an alias that a later choice of icon disables.
+    val open = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        .setClassName(context, "exact.android.ExactActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     if (path != null) open.setAction(Intent.ACTION_VIEW).setData(Uri.parse("https://localhost$path"))
     // Reach the open activity instead of starting a second one above it.
     open.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
