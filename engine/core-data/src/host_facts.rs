@@ -1,5 +1,5 @@
 //! Synchronous host-owned fact resources (`exactTime`, `exactDelivery`, `exactActivities`,
-//! and `exactSurface(name)`). Linked via `SourceLinks::with_host_facts()` so products that
+//! `exactFrames` and `exactSurface(name)`). Linked via `SourceLinks::with_host_facts()` so products that
 //! declare none pay zero bytes.
 use super::{viewport::project_record, *};
 use alloc::borrow::Cow;
@@ -90,6 +90,57 @@ impl Default for DeliveryFacts {
     }
 }
 
+/// Whether this build can answer `exactFrames()`.
+pub(crate) const LINKS_FRAMES: bool = cfg!(any(not(exact_core_product), exact_frame_counts));
+
+/// Whether the app reads `exactFrames()`.
+pub fn reads_frames(plan: &Plan) -> bool {
+    let mut sources = plan.resources.iter().map(|row| plan.str(row.source));
+    sources.any(|source| source == exact_plan::FRAMES)
+}
+
+/// The updates of one window, and how many of them were late. Both are 0 until a host opens the
+/// counter. The host counts on a thread of its own, so one word holds both numbers and a read finds
+/// a matching pair.
+#[cfg(any(not(exact_core_product), exact_frame_counts))]
+#[derive(Clone, Debug, Default)]
+pub struct FrameCounts(Option<alloc::sync::Arc<core::sync::atomic::AtomicU64>>);
+
+#[cfg(any(not(exact_core_product), exact_frame_counts))]
+impl FrameCounts {
+    pub fn open(&mut self) {
+        self.0.get_or_insert_default();
+    }
+
+    pub fn add(&self, updates: u32, late: u32) {
+        let both = u64::from(updates) << 32 | u64::from(late);
+        if let Some(counts) = &self.0 {
+            counts.fetch_add(both, core::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    fn project(&self, plan: &Plan, ty: TypesId) -> Option<Value> {
+        let counts = self.0.as_ref();
+        let both = counts.map_or(0, |c| c.load(core::sync::atomic::Ordering::Relaxed));
+        project_record::<16>(plan, ty, |name, _| {
+            Some(Value::Number(f64::from(match name {
+                "updates" => (both >> 32) as u32,
+                "late" => both as u32,
+                _ => return None,
+            })))
+        })
+    }
+}
+
+/// Facts are equal while they share a counter. New counts alone do not update the app.
+#[cfg(any(not(exact_core_product), exact_frame_counts))]
+impl PartialEq for FrameCounts {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.as_ref().map(alloc::sync::Arc::as_ptr)
+            == other.0.as_ref().map(alloc::sync::Arc::as_ptr)
+    }
+}
+
 /// Host-supplied wall time, locale/place, delivery, activities, and surface records.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HostFacts {
@@ -114,6 +165,8 @@ pub struct HostFacts {
     /// Whether this device can show a video above other apps.
     #[cfg(exact_video_picture)]
     pub floats_video: bool,
+    #[cfg(any(not(exact_core_product), exact_frame_counts))]
+    pub frames: FrameCounts,
     pub surfaces: BTreeMap<String, String>,
 }
 
@@ -137,6 +190,8 @@ impl Default for HostFacts {
             activities_json: None,
             #[cfg(exact_video_picture)]
             floats_video: true,
+            #[cfg(any(not(exact_core_product), exact_frame_counts))]
+            frames: FrameCounts::default(),
             surfaces: BTreeMap::new(),
         }
     }
@@ -154,7 +209,7 @@ pub fn is_host_resource(source: &str) -> bool {
             | "exactSurface"
             | "exactPage"
             | exact_plan::PLACED_WIDGETS
-    )
+    ) || LINKS_FRAMES && source == exact_plan::FRAMES
 }
 
 /// The sole string-literal argument of `exactSurface("name")`.
@@ -191,6 +246,8 @@ pub fn project(plan: &Plan, row: &ResourcesRow, facts: &HostFacts) -> Option<Val
         "exactTime" if row.args.len == 0 => project_time(plan, row.ty, facts),
         "exactDelivery" if row.args.len == 0 => project_delivery(plan, row.ty, &facts.delivery),
         "exactActivities" if row.args.len == 0 => project_activities(plan, row.ty, facts),
+        #[cfg(any(not(exact_core_product), exact_frame_counts))]
+        exact_plan::FRAMES if row.args.len == 0 => facts.frames.project(plan, row.ty),
         "exactSurface" => {
             let name = surface_name(plan, row)?;
             project_surface(plan, row.ty, facts.surfaces.get(name).map(String::as_str))

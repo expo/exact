@@ -593,6 +593,7 @@ fn link_product<const EMIT: bool>(
             || has("resource.exactDelivery")
             || has("resource.exactActivities")
             || has("resource.placedWidgets")
+            || has("resource.exactFrames")
             || (!terminal_surface && has("resource.exactSurface"))
             || activity
         {
