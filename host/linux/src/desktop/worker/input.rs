@@ -325,6 +325,7 @@ impl Pickers {
         }
         self.unshown.retain(|(target, field)| {
             target.visit == active
+                && !shows(target.node)
                 && takes_files(surface, *target)
                 && !field.read_only
                 && surface.engine.picker(target.node).as_ref() == Some(field)
@@ -379,6 +380,7 @@ fn takes_files(surface: &Surface<'_>, target: Target) -> bool {
             && Kind::of(item.node.kind) == Some(Kind::File)
             && item.node.flags & exact_scene::flag::DISABLED == 0
             && !surface.inert(target.node)
+            && !(surface.view.companion).behind_dialog(surface.view.snapshot, target.node)
     })
 }
 

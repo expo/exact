@@ -793,6 +793,7 @@ const IMPORT: &str = r#"component App:
   state tag = ""
   state late = false
   state asked = 0
+  state reveals = false
   task later when waits:
     after(20, choose)
   action choose:
@@ -822,8 +823,11 @@ const IMPORT: &str = r#"component App:
     showPicker("docs")
   action cover:
     showModal("card")
-  action uncover:
+  action leave:
     close("card")
+    showPicker("docs")
+  action reveal:
+    reveals = !reveals
   action wait:
     waits = true
   action mark:
@@ -831,6 +835,10 @@ const IMPORT: &str = r#"component App:
   view:
     column width=400 height=600 align-items="flex-start":
       button "Import" press=choose
+      button "More" popovertarget="tools"
+      column id="tools" popover="auto" role="menu" position="absolute":
+        button "From menu" role="menuitem" press=choose popovertarget="tools" popovertargetaction="hide"
+      button "Reveal" press=reveal
       button "Remove" press=remove
       button "Restore" press=restore
       button "Attach" press=open("shown")
@@ -845,7 +853,7 @@ const IMPORT: &str = r#"component App:
       button "Mark" press=mark
       button "Later" press=wait
       if there:
-        input id="docs" type="file" value=tag accept=".txt" multiple change=receive cancel=stopped display="none" aria-label="Import document"
+        input id="docs" type="file" value=tag accept=".txt" multiple change=receive cancel=stopped display=(reveals ? "flex" : "none") aria-label="Import document"
       if late:
         input id="late" type="file" display="none" aria-label="Late document"
       input id="other" type="file" disabled=!late display="none" aria-label="Other document"
@@ -864,7 +872,10 @@ const IMPORT: &str = r#"component App:
         select id="size" value="s" aria-label="Size":
           option "Small" value="s"
           option "Large" value="l"
-        button "Uncover" press=uncover
+        button "Docs behind" press=choose
+        button "Within" press=open("within")
+        input id="within" type="file" display="none" aria-label="Document within"
+        button "Leave" press=leave
 "#;
 
 #[allow(deprecated)]
@@ -936,6 +947,18 @@ async fn use_hidden_file_input() {
     closed().await;
     hand.focused("Import").await;
 
+    // The focus returns to the button that presented a menu.
+    hand.run(&["windowfocus", "--sync", "%1"]).await;
+    hand.click("1", "More").await;
+    hand.focused("From menu").await;
+    hand.key("Return").await;
+    opened("Import document")
+        .await
+        .response(ResponseType::Cancel);
+    hand.shows("Heard one.txt cancel cancel").await;
+    closed().await;
+    hand.focused("More").await;
+
     // The input leaves while its dialog is open, and comes back with the command.
     press("Import");
     opened("Import document").await;
@@ -946,9 +969,9 @@ async fn use_hidden_file_input() {
     assert!(dialogs().is_empty());
     press("Restore");
     let again = opened("Import document").await;
-    hand.shows("Heard one.txt cancel").await;
-    again.response(ResponseType::Cancel);
     hand.shows("Heard one.txt cancel cancel").await;
+    again.response(ResponseType::Cancel);
+    hand.shows("Heard one.txt cancel cancel cancel").await;
     closed().await;
 
     // A shown input opens its own dialog, and a second command does not cancel it.
@@ -959,7 +982,8 @@ async fn use_hidden_file_input() {
     done().await;
     assert_eq!(dialogs(), [own.clone()]);
     own.response(ResponseType::Cancel);
-    hand.shows("Heard one.txt cancel cancel cancel").await;
+    hand.shows("Heard one.txt cancel cancel cancel cancel")
+        .await;
     closed().await;
 
     press("Kinds");
@@ -971,7 +995,7 @@ async fn use_hidden_file_input() {
     opened("Import document")
         .await
         .response(ResponseType::Cancel);
-    hand.shows("Heard one.txt cancel cancel cancel cancel")
+    hand.shows("Heard one.txt cancel cancel cancel cancel cancel")
         .await;
     closed().await;
 
@@ -1003,7 +1027,7 @@ async fn use_hidden_file_input() {
     opened("Import document")
         .await
         .response(ResponseType::Cancel);
-    hand.shows("Heard one.txt cancel cancel cancel cancel cancel")
+    hand.shows("Heard one.txt cancel cancel cancel cancel cancel cancel")
         .await;
     closed().await;
 
@@ -1017,6 +1041,22 @@ async fn use_hidden_file_input() {
         .await
         .response(ResponseType::Cancel);
     closed().await;
+
+    // An input that comes into view has a dialog of its own, so the one without a button closes.
+    press("Import");
+    let old = opened("Import document").await;
+    press("Reveal");
+    press("Import");
+    until("the old dialog closes", || !old.is_visible()).await;
+    let own = opened("Import document").await;
+    hand.shows("Cancel selection").await;
+    own.set_file(&gio::File::for_path(&file)).unwrap();
+    until("the dialog selects the file", || own.files().n_items() == 1).await;
+    own.response(ResponseType::Accept);
+    let cancels = " cancel".repeat(7);
+    hand.shows(&format!("Heard one.txt{cancels} one.txt")).await;
+    closed().await;
+    press("Reveal");
 
     // A command cannot open the list of a select behind a dialog.
     let select = first::<gtk4::DropDown>(hand.0.upcast_ref()).unwrap();
@@ -1036,9 +1076,20 @@ async fn use_hidden_file_input() {
     let sizes = part(&size, "popover").unwrap();
     until("the list in the dialog opens", || sizes.is_mapped()).await;
     assert!(!opens.get());
-    press("Uncover");
+    // Nor the dialog of a hidden input there. One in the dialog opens.
+    press("Docs behind");
+    press("Within");
+    opened("Document within")
+        .await
+        .response(ResponseType::Cancel);
+    closed().await;
+    press("Leave");
+    opened("Import document")
+        .await
+        .response(ResponseType::Cancel);
+    closed().await;
     until("the card closes", || {
-        labelled(hand.0.upcast_ref(), "Uncover").is_none()
+        labelled(hand.0.upcast_ref(), "Leave").is_none()
     })
     .await;
 

@@ -640,8 +640,11 @@ impl Display {
             };
             engine.acknowledge(shown);
             // A command on something that this scene was the first to show.
-            let commands = engine.take_host_commands(Some(shown));
-            self.obey(commands);
+            #[cfg(feature = "commands")]
+            {
+                let commands = engine.take_host_commands(Some(shown));
+                self.obey(commands);
+            }
         }
     }
     /// Read the status items of the applied revision.
@@ -777,8 +780,11 @@ impl Display {
                 }
                 self.dirty |= crate::host::Media::follow(&mut self.media, engine.engine())?;
                 // A `showPicker` waited for this look at the scene.
-                let commands = engine.take_host_commands(None);
-                self.obey(commands);
+                #[cfg(feature = "commands")]
+                {
+                    let commands = engine.take_host_commands(None);
+                    self.obey(commands);
+                }
             }
             // A frame in flight can hold back the revision that shows a new canvas. Its messages
             // stay in the engine until then.
