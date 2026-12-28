@@ -469,7 +469,7 @@ variants!(
     #[native_only = "wasm32"]
     CopyBlockRegion {source:Handle<Buffer>, offset:u64, bytes_per_row:u32, target:Handle<Texture>, region:Rect, layer:u32, mip:u32}=44
 });
-record!(Frame { commands:Vec<Command>, bytes:Vec<u8> });
+record!(#[derive(Default)] Frame { commands:Vec<Command>, bytes:Vec<u8> });
 macro_rules! copies { ($($t:ty),*) => { $(impl Copy for $t {})* }; }
 copies!(
     Kind,

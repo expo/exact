@@ -99,6 +99,8 @@ pub(crate) struct Modules {
     pub(crate) file_input: bool,
     /// An action can share files, and the app has a module to supply them.
     pub(crate) shares_files: bool,
+    /// Whether `showFile` runs.
+    pub(crate) shows_file: bool,
     pub(crate) account_sources: bool,
     file_drop: bool,
     file_paste: bool,
@@ -419,12 +421,14 @@ impl Modules {
             });
 
         let shares_files = trusted && crate::outbound::shares_files(plan);
+        let shows_file = trusted && crate::outbound::shows_file(plan);
         let saves_file = trusted && crate::commands::saves_file(plan);
 
         let account = crate::admission::auth::declared(plan);
         let mut account_named = false;
         let needs_app = if account {
             shares_files
+                || shows_file
                 || saves_file
                 || trusted && (file_picker || !crate::app_data::source_names(plan).is_empty())
         } else {
@@ -454,12 +458,12 @@ impl Modules {
             }
         } else if trusted && app.join("app.ts").is_file() {
             let (text, names) = crate::app_data::types::signatures(plan, map)?;
-            if file_picker || shares_files || saves_file || !names.is_empty() {
+            if file_picker || shares_files || shows_file || saves_file || !names.is_empty() {
                 account_named = account;
                 let handlers: Vec<_> = [
                     (file_picker, "pickFiles"),
                     (saves_file, "saveFile"),
-                    (shares_files, "shareFiles"),
+                    (shares_files || shows_file, "shareFiles"),
                 ]
                 .into_iter()
                 .filter_map(|(used, name)| used.then_some(name))
@@ -603,6 +607,7 @@ impl Modules {
             file_picker: file_picker && app_sources,
             file_input,
             shares_files: shares_files && app_sources,
+            shows_file: shows_file && app_sources,
             file_drop,
             file_paste,
             loaders,

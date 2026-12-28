@@ -854,11 +854,11 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         (language_model::PACKAGE_ID, language_model::DOWNLOAD, _)
         | (media::PACKAGE_ID, media::STILL, media::STILL_PHOTO) => target == "android",
         (media::PACKAGE_ID, media::CAMERA, media::PHOTO)
-        | (media::PACKAGE_ID, media::VIDEO, media::START_VIDEO | media::STOP_VIDEO)
-        | (media::PACKAGE_ID, media::PLAYBACK, media::PLAYBACK_LEVEL) => {
+        | (media::PACKAGE_ID, media::VIDEO, media::START_VIDEO | media::STOP_VIDEO) => {
             matches!(target, "ios" | "android")
         }
         (media::PACKAGE_ID, media::AUDIO, media::START | media::STOP | media::LEVEL)
+        | (media::PACKAGE_ID, media::PLAYBACK, media::PLAYBACK_LEVEL)
         | (browser::PACKAGE_ID, browser::CORE, browser::OPEN)
         | (device::PACKAGE_ID, device::CORE, _)
         | (local_auth::PACKAGE_ID, local_auth::CORE, _)
@@ -1273,8 +1273,10 @@ pub fn recording_schema(
         }
         _ => {}
     }
-    if matches!(target, Target::Ios | Target::Android) {
+    if matches!(target, Target::Ios | Target::Macos | Target::Android) {
         allowed.push((media::PLAYBACK, &[media::PLAYBACK_LEVEL]));
+    }
+    if matches!(target, Target::Ios | Target::Android) {
         allowed.push((media::CAMERA, &[media::PHOTO]));
     }
     let mut schema = linked_slice(

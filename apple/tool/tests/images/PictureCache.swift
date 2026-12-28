@@ -20,6 +20,8 @@ let pictures = loader.pictures
 let png = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).pngData {
   $0.fill(CGRect(x: 0, y: 0, width: 24, height: 24))
 }
+let inline = "data:image/png;base64," + png.base64EncodedString()
+precondition(PictureSource(name: inline).name.isEmpty, "kept an inline image for release")
 let receive = pictures.receive(Unmanaged.passUnretained(loader).toOpaque())!
 let record = try JSONSerialization.jsonObject(with: receive(png)!) as! [String: Any]
 let name = record["src"] as! String
