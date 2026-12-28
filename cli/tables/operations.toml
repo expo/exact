@@ -2870,11 +2870,12 @@ output = '''
 
 [[operation]]
 verb = "module"
-summary = "Manage app-owned modules."
+summary = "Manage modules."
 description = """
-`new NAME` creates modules/NAME and updates app.json.
+`new NAME` adds modules/NAME and updates app.json.
 `install NAME` adds a provider.
 Apple camera, contacts, reminders, scanner, speech
+iOS scenes
 Android documents
 Web camera, maps, reading-text
 Windows global-shortcuts, screen-capture

@@ -118,6 +118,7 @@ pub(crate) fn bridges(
     let placement = lists::places(plan);
     let settings = plan.root_settings_required();
     let delivery = dex.contains(super::delivery::APPLICATION);
+    let refusals = delivery && exact_core_plan::host_facts::reads_delivery_refusal(plan);
     let wall_clock = exact_core_link::plan_uses_android_wall_clock(plan)
         || exact_core_plan::host_facts::reads_bundle_version(plan);
     let sounds = exact_core_plan::sounds_required(plan);
@@ -129,6 +130,7 @@ pub(crate) fn bridges(
     let players = exact_core_plan::native_tables::uses_player_events(plan);
     let scheme = exact_core_link::plan_uses_set_scheme(plan);
     let motion = exact_core_link::plan_uses_reduced_motion(plan);
+    let screen_turn = (plan.resources.iter()).any(|r| exact_core_plan::reads_orientation(plan, &r));
     // These bridges use the JNI short name. No identifier needs escaping.
     let classes: &[(&str, bool, &[&str])] = &[
         ("ProgressKt", progress, &[]),
@@ -168,6 +170,7 @@ pub(crate) fn bridges(
         ("PlacementNative", placement, &["scale", "answer", "scroll"]),
         ("SettingsNative", settings, &["createApp"]),
         ("ExactDelivery", delivery, &["bindRelease"]),
+        ("RefusalNative", refusals, &["set", "show"]),
         ("LocalCalls", calls, &["take", "complete", "sample"]),
         ("app.GeneratedLocalCalls", calls, &[]),
         (
@@ -211,6 +214,8 @@ pub(crate) fn bridges(
             &["set"],
         ),
         ("DisplayCornerStubKt", false, &[]),
+        ("ScreenTurnNative", screen_turn, &["set"]),
+        ("ScreenTurnStubKt", false, &[]),
         ("WallClockNative", wall_clock, &["create", "refresh"]),
         (
             "HapticNative",
@@ -221,7 +226,7 @@ pub(crate) fn bridges(
         ("SoundNative", sounds, &["take", "files"]),
         ("SoundOutput", sounds, &[]),
         ("SoundsStubKt", false, &[]),
-        ("WidgetValuesNative", widgets, &["read"]),
+        ("WidgetValuesNative", widgets, &["read", "placed"]),
         ("WidgetValuesStubKt", false, &[]),
         (
             "OpenUrlNative",
@@ -231,6 +236,7 @@ pub(crate) fn bridges(
         // The sheet reads from OpenUrlNative too, so its own class tells the two readers apart.
         ("ShareKt", share_required(plan), &[]),
         ("ShareStubKt", false, &[]),
+        ("SharePicturesStubKt", false, &[]),
     ];
     let exports: HashSet<_> = symbols
         .lines()
@@ -250,14 +256,16 @@ pub(crate) fn bridges(
             }
         }
     }
+    use crate::native_views::sharing;
     let sanitizes = |call| exact_module_schema::local::sanitizes_clipboard(plan, call);
     let html = sanitizes(exact_pkg_clipboard::WRITE_HTML);
     let png = sanitizes(exact_pkg_clipboard::WRITE_PNG);
     let class = "exact.modules.exact_clipboard.ExactClipboardSanitizer";
     let fix = |needed| if needed { "add" } else { "remove" };
-    if dex.contains(class) != (html || png) {
-        let fix = fix(html || png);
-        return Err(format!("{fix} DEX class {class}"));
+    for (class, needed) in [(class, html || png), (sharing::CLASS, sharing::used(plan))] {
+        if dex.contains(class) != needed {
+            return Err(format!("{} DEX class {class}", fix(needed)));
+        }
     }
     if let Some(symbol) = exports.iter().find(|s| s.starts_with("exact_clipboard_")) {
         return Err(format!("remove unused clipboard export {symbol}"));

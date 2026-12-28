@@ -73,6 +73,12 @@ pub struct Configuration {
 }
 
 impl Configuration {
+    /// Whether a widget shows something chosen before the person chooses. A row of the app has no
+    /// default.
+    pub fn has_defaults(&self) -> bool {
+        self.parameters.iter().all(|row| row.entity.is_none())
+    }
+
     /// The declaration as `app.json` writes it, every default filled in: what
     /// the gallery's registry carries and what the binary's cohort hashes, the
     /// intent being generated Swift.
