@@ -213,6 +213,8 @@ component Books:
     assert!(window.shows("Loading"));
     let requests = window.session.take_http_requests();
     assert_eq!(requests.len(), 1);
+    // Without a device wall clock, both sessions count from zero. Order the writes across the restart.
+    window.session.set_test_clock_ms(60_000.0);
     window.add("Emma");
     assert!(window.session.complete_http(
         requests[0].id,
@@ -230,6 +232,7 @@ component Books:
     assert_eq!(next.titles(), ["Emma"]);
     assert!(next.shows("Catalogue"));
     assert_eq!(next.session.take_http_requests().len(), 1);
+    next.session.set_test_clock_ms(120_000.0);
     next.add("Persuasion");
     assert_eq!(next.titles(), ["Persuasion", "Emma"]);
 }
