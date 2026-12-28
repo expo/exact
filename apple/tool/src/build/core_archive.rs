@@ -397,6 +397,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_grouped_rows"),
         (true, "exact_control_label"),
         (true, "exact_section_reorder"),
+        (true, "exact_tile_reorder"),
         (true, "exact_select_control"),
         (true, "exact_search_tokens"),
         (true, "exact_live_options"),
@@ -485,6 +486,7 @@ pub struct UIKitFeatures {
     pub(super) vector_gradients: bool,
     pub(super) grouped_rows: bool,
     pub(super) section_reorder: bool,
+    pub(super) tile_reorder: bool,
     /// Whether a list windows the rows inside its sections.
     pub(super) section_rows: bool,
     /// The plan reads the scene's visibility or focus, or polls while it is visible.
@@ -851,6 +853,7 @@ pub fn core_archive_recipe(
 pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static str> {
     let mac = plan.appkit_host;
     cfgs([
+        (plan.uikit.tile_reorder, "exact_tile_reorder"),
         (plan.vertical_input, "exact_vertical_input"),
         (plan.select_control, "exact_select_control"),
         (plan.search_tokens, "exact_search_tokens"),

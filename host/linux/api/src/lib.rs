@@ -264,9 +264,9 @@ fn interactions(plan: &Plan, drawing: bool) -> Interactions {
 }
 
 pub use presenter::{
-    clock, context_menus, context_part, field_groups, menus, unsupported, DataWindow, MotionWindow,
-    CLOCK, CLOCK_REPAIR, CONTEXT, CONTEXT_REPAIR, DROP_REPAIR, HIDE_REPAIR, READER, READER_REPAIR,
-    TRAY, TRAY_REPAIR, VIDEO_REFUSAL,
+    clock, context_menus, context_part, field_groups, menus, module_commands, unsupported,
+    DataWindow, MotionWindow, CLOCK, CLOCK_REPAIR, CONTEXT, CONTEXT_REPAIR, DROP_REPAIR,
+    HIDE_REPAIR, READER, READER_REPAIR, TRAY, TRAY_REPAIR, VIDEO_REFUSAL,
 };
 use presenter::{package_protocol, viewport_only, COLLECTION_MENUS};
 mod presenter;
@@ -536,13 +536,16 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             return Err(presenter::STATUS_REFUSAL.into());
         }
     }
-    let sends = presenter.sends_pointers() || collection && cfg!(feature = "commands");
+    let module_commands = module_commands(app, p);
+    let sends =
+        presenter.sends_pointers() || module_commands || collection && cfg!(feature = "commands");
     if exact_core_plan::pointer_events(p) && !sends {
         return Err(presenter::POINTER_REFUSAL.into());
     }
     if collection_commands || other_commands || app.workspace.is_some() {
         match presenter.base() {
             Provider::Commands => {}
+            _ if module_commands && app.workspace.is_none() => {}
             _ if collection && !other_commands && app.workspace.is_none() => {}
             provider if DATA && provider.data_commands() => {}
             #[cfg(feature = "wall-clock")]
