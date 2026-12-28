@@ -194,7 +194,7 @@ pub(super) fn sidebar_tabs(
     Ok(())
 }
 
-/// Only the web has a control for a `select` of several values.
+/// A list of choices on the web, or a native search field's tokens.
 pub(super) fn multiple_selects(
     file: &File,
     host: Option<&str>,
@@ -206,6 +206,9 @@ pub(super) fn multiple_selects(
     let mut nodes = (file.components.iter()).flat_map(|c| Node::walk(&c.view));
     let word = nodes.find_map(|node| match node {
         Node::Element { tag, attrs, .. } if tag == "select" => {
+            if host == Some("ios") && word(attrs, "toolbarPlacement") == Some("search") {
+                return None;
+            }
             attrs.iter().find(|a| a.name == "multiple")
         }
         _ => None,
@@ -213,7 +216,11 @@ pub(super) fn multiple_selects(
     word.map_or(Ok(()), |a| {
         Err(contract_lower::LowerError {
             id: "lower-attr-tag",
-            message: "`select multiple` works only on the web. On this host, write an `input type=\"checkbox\" switch` for each choice, with `checked=` and `change=`, or a `select` of one value".into(),
+            message: if host == Some("ios") {
+                r#"`select multiple` on iOS needs `toolbarPlacement="search"` and `aria-controls` naming the search field beside it. For a list, write an `input type="checkbox" switch` for each choice"#
+            } else {
+                r#"`select multiple` as a list works only on the web. On this host, write an `input type="checkbox" switch` for each choice, with `checked=` and `change=`, or a `select` of one value"#
+            }.into(),
             span: a.span,
         })
     })

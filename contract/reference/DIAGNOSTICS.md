@@ -1683,8 +1683,15 @@ component App:
 
 ### `syntax-state-storage`
 
+```contract
+component App:
+  state selection = "" persist window
+  view:
+    text selection
+```
+
 ```text
-Choose one modifier. Use `persist` for shared state or `restore` for this window.
+2:32 [syntax-state-storage] Write `restore`. It keeps the value with its window.
 ```
 
 ### `syntax-statement-depth`
@@ -7978,6 +7985,12 @@ List `bind` requires `virtualized=true` and one keyed loop.
 `…` is a virtualized list's; it goes on `list virtualized=true` (a chat's transcript: `contract vocab chat-thread`)
 ```
 
+### `lower-live-held`
+
+```text
+`…` and `…` are `live` at the same time. If their server holds live requests, an iOS, Android or macOS app has it hold only two of them. It asks for the others about once a second, so their changes show later. Keep `live` on the two that must be quick, or read them all from one source (docs/site/pages/contract.md, "Hold a live request")
+```
+
 ### `lower-live-page`
 
 ```text
@@ -9969,7 +9982,7 @@ component App:
 ### `lower-window-restore`
 
 ```text
-`restore` requires macOS, iOS or iPadOS. Use ordinary `state` for local values on this host.
+`restore` requires the web, macOS, iOS, iPadOS, Android or Linux. Use ordinary `state` for local values on this host.
 ```
 
 ### `lower-zero-size`

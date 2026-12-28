@@ -21,7 +21,7 @@ fn only_a_persisted_state_selects_the_preference_store() {
 
 #[test]
 fn a_mac_app_with_a_collection_gets_the_parts_its_plan_selects() {
-    let parts: [(fn(&mut CoreArchivePlan), &str); 14] = [
+    let parts: [(fn(&mut CoreArchivePlan), &str); 15] = [
         (|p| p.mac_access_sets = true, "exact_access_sets"),
         (|p| p.mac_table = true, "exact_mac_table"),
         (|p| p.mac_type_select = true, "exact_mac_type_select"),
@@ -34,6 +34,7 @@ fn a_mac_app_with_a_collection_gets_the_parts_its_plan_selects() {
         (|p| p.slider_limits = true, "exact_slider_limits"),
         (|p| p.suggestions = true, "exact_suggestions"),
         (|p| p.box_edges = true, "exact_box_edges"),
+        (|p| p.scroll_clip = true, "exact_scroll_clip"),
         (|p| p.list_selection = true, "exact_list_selection"),
         (|p| p.bundle_version = true, "exact_bundle_version"),
     ];
@@ -183,6 +184,7 @@ fn origin_archive_matches_the_swift_readers() {
         let mut selected = crate::selection::OriginArchive {
             collection: OriginCollection::Flat,
             markdown_runs: false,
+            list_pins: false,
             list_selection: false,
             geometry: false,
             code: Default::default(),
@@ -194,6 +196,7 @@ fn origin_archive_matches_the_swift_readers() {
             system_spacing: false,
             text_language: false,
             box_edges: false,
+            scroll_clip: false,
             inset_clip: false,
             text_size_limit: false,
             conditional_pan: false,

@@ -509,7 +509,8 @@ pub(super) fn box_shape<const COMPONENTS: bool>(
             }
             AlignContent
                 if !every_value(p, &b, |v| {
-                    !matches!(v.as_str(), Some("center" | "end" | "flex-end"))
+                    let position = v.as_str().and_then(|v| v.rsplit(' ').next());
+                    !matches!(position, Some("center" | "end" | "flex-end"))
                 }) =>
             {
                 "list.content-alignment"

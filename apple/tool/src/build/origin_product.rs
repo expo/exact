@@ -237,6 +237,7 @@ pub(super) fn account_archive<'a>(
         popover_anchor: hooks.popover_anchor,
         background_layers: hooks.background_layers,
         live_options: hooks.live_options,
+        search_tokens: hooks.owner.search_tokens,
     }
 }
 
@@ -299,6 +300,7 @@ pub(super) fn command(
         (development, "-development", IOS_DEVELOPMENT),
         (selected.markdown_runs, "-markdown", "exact_apple_markdown"),
         (hooks.select_control, "-select", "exact_select_control"),
+        (hooks.owner.search_tokens, "-tokens", "exact_search_tokens"),
         (hooks.live_options, "-live-options", "exact_live_options"),
         (hooks.press_detail, "-press-detail", "exact_press_detail"),
         (
@@ -337,6 +339,7 @@ pub(super) fn command(
         (selected.localized, "-localized", "exact_localized"),
         (selected.text_language, "-language", "exact_text_language"),
         (selected.box_edges, "-box-edges", "exact_box_edges"),
+        (selected.scroll_clip, "-scroll-clip", "exact_scroll_clip"),
         (selected.inset_clip, "-inset-clip", "exact_inset_clip"),
         (
             selected.text_size_limit,
@@ -359,6 +362,7 @@ pub(super) fn command(
             "exact_keyboard_context",
         ),
         (selected.suggestions, "-suggestions", "exact_suggestions"),
+        (selected.list_pins, "-list-pins", "exact_list_pins"),
         (selected.bundle_version, "-version", "exact_bundle_version"),
         (
             selected.list_selection,

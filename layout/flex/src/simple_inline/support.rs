@@ -411,7 +411,7 @@ pub(super) fn reveal_held_bases(
             percent_basis: m.item_basis,
             ignore_inline_bounds: true,
             max_content_only: true,
-            ..Default::default()
+            ..IntrinsicInput::new(HeightKnown::First)
         };
         let child = ctx.cold_child(it.node);
         let sizes = cold.try_widths(info.style.display, input, U::MAX, &child, 0, budget)?;

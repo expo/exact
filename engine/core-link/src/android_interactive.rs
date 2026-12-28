@@ -62,6 +62,9 @@ pub(super) fn stream(plan: &Plan, resource: &ResourcesRow, rows: &str) -> bool {
 }
 
 pub(super) fn supported(plan: &Plan) -> bool {
+    if plan.has_restoration_state() {
+        return false;
+    }
     plan.slots.iter().all(|s| {
         !s.persist && !s.late && s.owner.is_none() && supports(plan, s.init, Body::Initializer)
     }) && plan.actions.iter().all(|a| {
