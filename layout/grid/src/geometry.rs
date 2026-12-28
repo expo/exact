@@ -213,7 +213,11 @@ impl BoxGeometry {
             // repeats against definite limits (CSS Grid 2 §7.2.3.2), also
             // those of the other axis through a ratio. A percentage of a
             // height is none.
-            let constrain = !space.ignore_own_size[axis] && !space.ignore_own_bounds[axis];
+            // The width that a grid takes from its content follows its height limits, also where
+            // the question leaves out its preferred height.
+            let measures_width = axis == 1 && matches!(kind, QuestionKind::Intrinsic(_));
+            let constrain =
+                (measures_width || !space.ignore_own_size[axis]) && !space.ignore_own_bounds[axis];
             if constrain || style.grid_container.auto_repeat != [None, None] {
                 let counts =
                     |limit: &LengthValue| constrain || axis == 0 || !limit.reads_basis(calc);
@@ -1372,7 +1376,11 @@ pub(super) fn holds_row_dependent(ctx: &StepContext<'_>, item: Item, known_row: 
 pub(super) fn block_reads_row(grid: &BoxStyle, style: &BoxStyle, calc: &CalcTable) -> bool {
     block_reads_percentage(style, calc)
         || style.size[1].is_auto()
-            && item_alignment(grid, style, 1).0 == AlignSelf::Stretch
+            && match item_alignment(grid, style, 1).0 {
+                AlignSelf::Stretch => true,
+                AlignSelf::Normal => !style.leaf_sizing.is_replaced(),
+                _ => false,
+            }
             && !logical_edges(grid.writing, style.margin)[1].contains(&LengthValue::Auto)
 }
 

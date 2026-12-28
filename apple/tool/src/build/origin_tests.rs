@@ -1231,7 +1231,8 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
             App::new("edge-cards", &extend(&cards)),
             &["-box-edges", "-list-selection"],
         ),
-        (app, &["-localized", "-clock"]),
+        // The table in use also gives the texts their language.
+        (app, &["-localized", "-clock", "-language"]),
         (App::new("page-origin", &page), &["-page"]),
         (App::new("secret-account", ORIGIN), &["-secrets"]),
         (App::new("kept-origin", &kept), &["-settings"]),
