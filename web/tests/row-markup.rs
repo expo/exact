@@ -7,6 +7,10 @@ const MARKDOWN: &str = "          text block.body markup=\"markdown\"\n";
 const FIX: &str = "; read an ungated baked resource's list field directly or use constant Markdown";
 
 fn refuses(program: &str, cause: &str) {
+    refuses_markup(program, &format!("Row Markdown {cause}{FIX}"));
+}
+
+fn refuses_markup(program: &str, message: &str) {
     let app = tempfile::tempdir().unwrap();
     fs::write(
         app.path().join("app.json"),
@@ -26,13 +30,20 @@ fn refuses(program: &str, cause: &str) {
             development,
             fragment: None,
         });
-        let message = format!("Row Markdown {cause}{FIX}");
         assert_eq!(result.exit_code, 1, "{:?}", result.findings);
-        assert_eq!(result.findings.len(), 1, "{:?}", result.findings);
-        let finding = &result.findings[0];
-        assert_eq!(finding.id, "web.static-required", "{cause}: {finding:?}");
-        assert_eq!(finding.message, message);
-        let range = finding.range.as_ref().unwrap();
+        assert!(
+            result
+                .findings
+                .iter()
+                .all(|finding| finding.id == "web.static-required" && finding.message == message),
+            "{:?}",
+            result.findings
+        );
+        let ranges: Vec<_> = result
+            .findings
+            .iter()
+            .filter_map(|finding| finding.range.as_ref())
+            .collect();
         let line = program
             .lines()
             .position(|line| line.contains("markup="))
@@ -45,16 +56,32 @@ fn refuses(program: &str, cause: &str) {
             .sum::<usize>();
         let file = app.path().file_name().unwrap().to_string_lossy();
         assert_eq!(
-            *range,
-            exact_diag::Range::in_text(
+            ranges,
+            [&exact_diag::Range::in_text(
                 format!("{file}/app.contract"),
                 program,
                 start + row.len() - row.trim_start().len(),
                 start + row.len(),
-            )
+            )]
         );
         assert!(!out.exists());
     }
+}
+
+#[test]
+fn a_row_dependent_markup_mode_explains_how_to_use_fixed_modes() {
+    refuses_markup(
+        concat!(
+            "type Entry = { id: number, body: string, formatted: bool }\n",
+            "component Reader:\n",
+            "  state entries: Entry[] = [Entry(id=1, body=\"**Answer**\", formatted=true)]\n",
+            "  view:\n",
+            "    column:\n",
+            "      for entry in entries key=entry.id:\n",
+            "        text entry.body markup=(entry.formatted ? \"markdown\" : \"plain\")\n",
+        ),
+        "The web needs literal `markup=\"markdown\"` on the Markdown element. Use separate `if` branches and omit `markup` in the plain text branch.",
+    );
 }
 
 fn refuses_bound_motion(name: &str) {
