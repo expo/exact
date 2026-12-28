@@ -17,7 +17,9 @@ fn features(view: &str) -> Vec<String> {
 
 fn features_of(source: &str) -> Vec<String> {
     let plan = contract::compile(source).unwrap_or_else(|e| panic!("{source}: {e}"));
-    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("android-update.plan");
+    // Tests of one process run at the same time.
+    let file = format!("android-update-{:?}.plan", std::thread::current().id());
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(file);
     std::fs::write(&path, plan.encode()).unwrap();
     // Only plan predicates, without app metadata or text shaping diagnostics.
     let queries: Vec<_> = queries()
@@ -75,6 +77,30 @@ fn an_update_lists_each_feature_that_its_apk_would_leave_undrawn() {
         let features = features_of(&app(class));
         let found = features.iter().any(|name| name == "--has-page-keyframes");
         assert_eq!(found, listed, "{features:?}");
+    }
+}
+
+/// The keyboard's focus is linked for what Tab reaches. A page of text stays without it.
+#[test]
+fn an_app_links_the_focus_of_the_elements_that_tab_reaches() {
+    for (view, links) in [
+        ("text \"Home\"", false),
+        ("input type=\"text\" value=name input=type aria-label=\"b\"", false),
+        ("progress value=1 max=2 aria-label=\"b\"", false),
+        ("link \"b\" href=\"/b\"", true),
+        ("button \"b\" press=go", true),
+        ("box width=9 height=9 role=\"button\" press=go aria-label=\"b\"", true),
+        ("button \"b\" popovertarget=\"c\"\n      column id=\"c\" popover=\"auto\":\n        text \"c\"", true),
+        ("details:\n        summary \"b\"\n        text \"c\"", true),
+        ("input type=\"checkbox\" checked=true aria-label=\"b\"", true),
+        ("select aria-label=\"b\":\n        option \"c\" value=\"c\"", true),
+        ("input type=\"range\" min=0 max=9 value=1 aria-label=\"b\"", true),
+        ("canvas width=9 height=9 tabindex=0 keydown=hear aria-label=\"b\"", true),
+        ("input type=\"text\" value=name input=type keydown=hear aria-label=\"b\"", true),
+    ] {
+        let source = format!("component App:\n  state name = \"\"\n  action go:\n    name = \"b\"\n  action type(value: string):\n    name = value\n  action hear(k: string):\n    name = k\n  view:\n    column:\n      {view}\n");
+        let linked = features_of(&source).iter().any(|name| name == "--has-focus-stops");
+        assert_eq!(linked, links, "{view}");
     }
 }
 
