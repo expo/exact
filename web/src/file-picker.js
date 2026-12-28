@@ -1,10 +1,8 @@
 /*login{*//*}else{*/let pickerHost;
-/*}login*//*kinds{*/// The entries of a computed list that a browser reads. It ignores the others.
-function fileKinds({accept}) {
-  const all = accept.toLowerCase().split(',').map(kind => kind.trim()).filter(Boolean);
-  const read = all.filter(kind => /^(\.[^\s/\\*]+|(\*|image|audio|video)\/\*|[^\s/*;]+\/[^\s/*;]+)$/.test(kind));
-  /*dev{*/if (read.length < all.length) console.warn('exact: a file input ignores this in `accept`:', all.filter(kind => !read.includes(kind)).join(', '));/*}else{*//*}dev*/
-  return read;
+/*}login*//*kinds{*/// The entries of `accept` that `file_filter` in kernel/schema/src/control.rs reads, or the others.
+function fileKinds({accept}, read = true) {
+  return accept.toLowerCase().split(',').map(kind => kind.trim()).filter(kind => kind &&
+    /^(\.[^\s/\\*]+|(\*|image|audio|video)\/\*|(?!\.)[\w!#$%&'+.^`|~-]+\/[\w!#$%&'+.^`|~-]+)$/.test(kind) === read);
 }
 /*}else{*//*}kinds*//*folder{*/// For a folder the browser leaves `accept` to the page and keeps an order of its own.
 function folderFiles(input) {
@@ -14,11 +12,15 @@ function folderFiles(input) {
       kind.endsWith('/*') ? type.startsWith(kind.slice(0, -1)) : type === kind)
   )).sort((a, b) => path(a) < path(b) ? -1 : +(path(a) > path(b)));
 }
-/*}else{*//*}folder*/function fileChange(handler, read/*input{*/ = ({target, type}) => {
+/*}else{*//*}folder*//*warn{*/// A picker that `showPicker` opens sends no click, so this reads the list as the picker closes.
+for (const type of ['change', 'cancel']) r.addEventListener(type, ({target}) => {
+  const ignored = target.type === 'file' ? fileKinds(target, false) : [];
+  if (ignored.length) console.warn('exact: a file input ignores this in `accept`:', ignored.join(', '));
+}, true);
+/*}else{*//*}warn*/function fileChange(handler, read/*input{*/ = ({target, type}) => {
   // Clearing the picker empties its FileList.
   const files = /*folder{*/target.webkitdirectory ? folderFiles(target) : /*}else{*//*}folder*/Array.from(target.files);
-  /*warn{*/if (!target.webkitdirectory) fileKinds(target);
-  /*}else{*//*}warn*/// The browser fires input then change. A listener added during input runs
+  // The browser fires input then change. A listener added during input runs
   // after any bound change action has read the files and cleared the picker.
   const clear = () => target.value &&= '';
   if (type === 'input') target.addEventListener('change', clear, {once: true});
@@ -28,7 +30,11 @@ function folderFiles(input) {
   return async function (event) {
     event.stopPropagation();
     const data = read(event), node = data.target, key = node._k ?? node.dataset.k;
-    /*folder{*/if (data.files.length > 10000) {
+    /*folder{*/if (node.webkitdirectory && data.files.length > 10000) {
+      // The browser sends `input` and then `change` for one choice, and only the first reports it.
+      const told = event.type === 'change' && node._tooMany;
+      node._tooMany = event.type === 'input';
+      if (told) return;
       console.error('exact: the folder holds more than 10,000 files');
       node.dispatchEvent(Object.assign(new Event('error'), {message: 'too-many-files'}));
       return;

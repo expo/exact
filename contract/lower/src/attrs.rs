@@ -1209,7 +1209,7 @@ impl Lowerer<'_> {
                         sites.multiple_dates.get_or_insert(a.span);
                     }
                 }
-                if prop == PropId::Webkitdirectory {
+                if prop == PropId::Webkitdirectory && !matches!(a.value, Expr::Bool(false, _)) {
                     if let Some(sites) = &mut self.sites {
                         sites.folder_input.get_or_insert(a.span);
                     }

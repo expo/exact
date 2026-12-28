@@ -636,15 +636,18 @@ pub fn multiple_dates(plan: &Plan) -> bool {
     })
 }
 
-/// Whether a file input takes a whole folder.
+/// Whether a file input can take a whole folder.
 pub fn folder_input(plan: &Plan) -> bool {
-    binds_property(plan, crate::vocab::PropId::Webkitdirectory)
+    plan.nodes.iter().any(|node| takes_folder(plan, &node))
 }
 
-/// Whether `node` is a file input that takes a whole folder.
+/// Whether `node` is a file input that can take a whole folder.
 pub fn takes_folder(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
     file_input(plan, node)
-        && node_bindings(plan, node).any(|b| b.is_prop(crate::vocab::PropId::Webkitdirectory))
+        && node_bindings(plan, node).any(|b| {
+            b.is_prop(crate::vocab::PropId::Webkitdirectory)
+                && literal_value(plan, &b) != Some(exact_plan::Value::Bool(false))
+        })
 }
 
 /// Whether a file input has an `accept` that the app computes.

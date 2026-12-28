@@ -87,10 +87,11 @@ fn a_picked_file_has_a_folder_path_only_in_an_app_that_uses_one() {
 "#;
     let plain = contract::compile(source).unwrap();
     assert!(!exact_core_plan::relative_paths(&plain));
-    let folder =
-        format!("{source}      input type=\"file\" webkitdirectory=true aria-label=\"Folder\"\n");
-    let folder = contract::compile(&folder).unwrap();
-    assert!(exact_core_plan::relative_paths(&folder));
+    for folder in [true, false] {
+        let input = format!("input type=\"file\" webkitdirectory={folder} aria-label=\"Folder\"");
+        let plan = contract::compile(&format!("{source}      {input}\n")).unwrap();
+        assert_eq!(exact_core_plan::relative_paths(&plan), folder);
+    }
 
     let read = source.replace("    taken = [", "    let one = ").replace(
         "duration=none)]",

@@ -1082,9 +1082,7 @@ fn module_host(plan: &Plan, census: &crate::census::Census) -> String {
         let folder = m.file_input && exact_core_plan::folder_input(plan);
         let warn = m.file_input && plan.facts.development && exact_core_plan::computed_accept(plan);
         let mut picker = include_str!("file-picker.js").to_owned();
-        // An inner choice comes before the one around it.
         for (name, on) in [
-            ("dev", warn),
             ("warn", warn),
             ("folder", folder),
             ("kinds", folder || warn),

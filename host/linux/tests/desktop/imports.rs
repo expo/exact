@@ -362,6 +362,17 @@ fn seeded_a_folder_hands_every_file_that_the_input_takes_with_its_path() {
         "z.JPG=photos/z.JPG",
     ];
     assert_eq!(choose(&mut host, &root).2, pictures);
+    // Neither a name that is not text nor a folder that nobody may read stops the import.
+    use std::os::unix::{ffi::OsStrExt as _, fs::PermissionsExt as _};
+    std::fs::write(root.join(std::ffi::OsStr::from_bytes(b"\xff.txt")), "").unwrap();
+    let locked = root.join("lost+found");
+    std::fs::create_dir(&locked).unwrap();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0)).unwrap();
+    let (heard, _, files, _) = choose(&mut host, &root);
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(heard);
+    assert_eq!(files, pictures);
+
     // A folder without a picture is a choice too.
     assert_eq!(choose(&mut host, &root.join("2026/empty")).2, [""]);
 

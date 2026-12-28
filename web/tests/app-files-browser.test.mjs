@@ -319,23 +319,56 @@ test('a file input offers the kinds that its state names when it opens', async (
   });
 }, 30000);
 
+test('a development build names the entries of a computed list that nothing can read', async () => {
+  // `kernel/schema/src/control.rs` refuses the same entries.
+  const refused = ['nonsense', 'image/png?x', 'a=b/c', 'text/*', '.a/b'];
+  await withWebModule('Unread', folderModule, `component App:
+  state kinds = "${refused.join(', ')}, .EPUB, image/*, application/epub+zip"
+  state log = ""
+  action picked(files: Picked[]):
+    log = files.map(f => f.name).join(",")
+  view:
+    column:
+      text log testId="log"
+      input type="file" accept=kinds change=picked aria-label="Files"
+`, async page => {
+    const warnings = [];
+    page.on('console', message => message.type() === 'warning' && warnings.push(message.text()));
+    const input = page.getByLabel('Files');
+    await input.setInputFiles([{ name: 'a.epub', mimeType: 'application/epub+zip', buffer: Buffer.from('x') }]);
+    await page.waitForFunction(() => document.querySelector('[data-testid=log]')?.textContent === 'a.epub');
+    const warning = `exact: a file input ignores this in \`accept\`: ${refused.join(', ')}`;
+    expect(warnings).toEqual([warning]);
+    // The browser sends this when a person closes the picker without a choice.
+    await input.evaluate(input => input.dispatchEvent(new Event('cancel', { bubbles: true })));
+    expect(warnings).toEqual([warning, warning]);
+  }, { flags: ['--dev'] });
+}, 30000);
+
 test('a folder hands over every file that the input takes, with its path', async () => {
   await withWebModule('Folder', folderModule, `component App:
   state kinds = ""
   state log = ""
   state problem = ""
+  state failures = 0
   action pictures:
-    kinds = "image/*"
+    kinds = "image/*, image/png?x"
   action picked(files: Picked[]):
     log = files.length.toString() + " " + files.map(f => f.relativePath + "=" + f.name).join(",")
+  action count(files: Picked[]):
+    log = files.length.toString()
   action failed(message: string):
-    problem = message
+    let next = failures + 1
+    failures = next
+    problem = message + " " + next.toString()
   view:
     column:
       button "Pictures" press=pictures
       text log testId="log"
       text problem testId="problem"
       input type="file" webkitdirectory=true accept=kinds change=picked error=failed aria-label="Folder"
+      input type="file" webkitdirectory=true input=count change=count error=failed aria-label="Both"
+      input type="file" multiple change=count aria-label="Several"
 `, async (page, app) => {
     expect(readsFolders(app)).toBe(true);
     const album = join(app, 'photos');
@@ -357,14 +390,24 @@ test('a folder hands over every file that the input takes, with its path', async
     await page.getByRole('button', { name: 'Pictures' }).click();
     const pictures = files.filter(file => file.endsWith('.png'));
     await choose(album, 'log', `10 ${pictures.join(',')}`);
-    await page.evaluate(() => {
+    const chooseMany = (label, kinds) => page.getByLabel(label).evaluate((input, kinds) => {
       const files = Array.from({ length: 10001 }, (_, i) => new File([], `${i}.png`, { type: 'image/png' }));
-      const input = document.querySelector('input[type=file]');
       Object.defineProperty(input, 'files', { configurable: true, value: files });
-      input.dispatchEvent(new Event('change', { bubbles: true }));
-    });
-    await page.waitForFunction(() =>
-      document.querySelector('[data-testid=problem]')?.textContent === 'too-many-files');
+      for (const kind of kinds) input.dispatchEvent(new Event(kind, { bubbles: true }));
+    }, kinds);
+    const shows = (id, expected) => page.waitForFunction(([id, expected]) =>
+      document.querySelector(`[data-testid=${id}]`)?.textContent === expected, [id, expected]);
+    await chooseMany('Folder', ['change']);
+    await shows('problem', 'too-many-files 1');
     expect(await page.getByTestId('log').textContent()).toStartWith('10 ');
+    // One choice reports once, however many of its events have an action.
+    for (const failures of [2, 3]) {
+      await chooseMany('Both', ['input', 'change']);
+      await shows('problem', `too-many-files ${failures}`);
+    }
+    // The limit is the folder's.
+    await chooseMany('Several', ['change']);
+    await shows('log', '10001');
+    expect(await page.getByTestId('problem').textContent()).toBe('too-many-files 3');
   });
 }, 30000);

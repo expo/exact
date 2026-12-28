@@ -685,7 +685,14 @@ fn a_file_input_takes_a_computed_accept_and_a_folder() {
     let plan = contract::compile(&app("type=\"file\" accept=\".zip\"")).unwrap();
     assert!(!exact_core_plan::computed_accept(&plan));
     assert!(!exact_core_plan::folder_input(&plan));
+    // web/tests/app-files-browser.test.mjs checks that a browser ignores the same entries.
+    for accept in ["nonsense", "image/png?x", "a=b/c", "text/*", ".a/b"] {
+        let literal = contract::compile(&app(&format!("type=\"file\" accept=\"{accept}\"")));
+        assert!(literal.is_err(), "{accept}");
+    }
     let plan = contract::compile(&app("type=\"file\" webkitdirectory=true")).unwrap();
     assert!(exact_core_plan::folder_input(&plan));
     assert!(contract::compile(&app("type=\"text\" webkitdirectory=true")).is_err());
+    let plan = contract::compile(&app("type=\"file\" webkitdirectory=false")).unwrap();
+    assert!(!exact_core_plan::folder_input(&plan));
 }

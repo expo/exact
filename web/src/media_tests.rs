@@ -188,7 +188,8 @@ fn file_inputs_and_drops_report_no_failed_import() {
             "view dropAccept=\".csv\" drop=received",
         )
         .replace("  view:", "  action received:\n    problem = \"\"\n  view:");
-    for app in [source, &drop] {
+    let files = source.replace("error=", "webkitdirectory=false error=");
+    for app in [source, &drop, &files] {
         let (_dir, result) = crate::tests::build_app(manifest, app, false);
         let findings = format!("{:?}", result.findings);
         assert!(findings.contains("it reports no `error`"), "{findings}");

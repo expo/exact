@@ -919,7 +919,10 @@ fn refine_element_handlers(
     let payload_control = contract_syntax::payload_control(tag, attrs);
     let field = payload_control == Some("field");
     let file = control == Some("file");
-    if file && attrs.iter().any(|a| a.name == "webkitdirectory") {
+    if file
+        && (attrs.iter())
+            .any(|a| a.name == "webkitdirectory" && !matches!(a.value, Expr::Bool(false, _)))
+    {
         shapes
             .keeps_paths
             .store(true, std::sync::atomic::Ordering::Relaxed);

@@ -184,26 +184,37 @@ fn accepts(kinds: &[&str], name: &str) -> bool {
 }
 
 /// The files that `accept` takes at any depth, each with its path from the folder that the person
-/// chose, in the order of the paths. A link is no part of the folder.
+/// chose, in the order of the paths. A link is no part of the folder. As in a browser, neither is a
+/// folder inside it that nobody may read, nor a name that is not text.
 fn folder(root: &Path, accept: &str, cancel: &gio::Cancellable) -> Result<Vec<(PathBuf, String)>> {
-    let text = |name: Option<&std::ffi::OsStr>| -> Result<String> {
-        Ok(name.and_then(|n| n.to_str()).ok_or(UNREADABLE)?.to_owned())
-    };
+    let name = root.file_name().and_then(|n| n.to_str());
     let kinds = kinds(accept);
     let mut files = Vec::new();
-    let mut open = vec![(root.to_owned(), text(root.file_name())?)];
+    let mut open = vec![(root.to_owned(), name.ok_or(UNREADABLE)?.to_owned())];
     while let Some((folder, parent)) = open.pop() {
-        for entry in std::fs::read_dir(folder).map_err(|_| UNREADABLE)? {
+        let entries = match std::fs::read_dir(&folder) {
+            Ok(entries) => entries,
+            Err(_) if folder == root => return Err(UNREADABLE),
+            Err(why) => {
+                eprintln!("A file input leaves out the folder `{parent}`: {why}");
+                continue;
+            }
+        };
+        for entry in entries {
             if cancel.is_cancelled() {
                 return Err(UNREADABLE);
             }
             let entry = entry.map_err(|_| UNREADABLE)?;
-            let name = text(Some(&entry.file_name()))?;
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else {
+                eprintln!("A file input leaves out {name:?} in `{parent}`: its name is not UTF-8.");
+                continue;
+            };
             let kind = entry.file_type().map_err(|_| UNREADABLE)?;
             let place = (entry.path(), format!("{parent}/{name}"));
             if kind.is_dir() {
                 open.push(place);
-            } else if kind.is_file() && accepts(&kinds, &name) {
+            } else if kind.is_file() && accepts(&kinds, name) {
                 files.push(place);
                 if files.len() > MAX_FILES {
                     return Err(TOO_MANY);
