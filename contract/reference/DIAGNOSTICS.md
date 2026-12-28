@@ -10096,6 +10096,7 @@ Declare the channel `…` in `host.android.notificationChannels` of app.json, or
 List the icon `…` in `alternate_icons` of app.json, or pass the name of a listed icon.
 The `configuration` of the widget `…` in app.json has no parameter `…`. Add it there, or pass the `name` of one that it has.
 The parameter `…` of the widget `…` in app.json has no value `…`. Add it there, or pass one that it has.
+The widget `…` has no choices. Remove `configuration` from the call, or add a `configuration` to the widget in app.json.
 `…`'s `…` declares `…` twice, differently: an … means one thing in the app, so write it the same way each time: first …, here …
 a notification declares at most four actions
 notification action names must be nonempty, contain neither `,` nor `=`, and be unique within their list

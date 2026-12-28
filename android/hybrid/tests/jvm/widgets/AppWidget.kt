@@ -30,9 +30,11 @@ class AppWidgetManager(private val options: Bundle, private val ids: IntArray = 
     /** The launcher's list of widgets. */
     var providers = emptyList<AppWidgetProviderInfo>()
     var takes = true
+    var refuses = 0
     val previews = ArrayList<Pair<ComponentName, RemoteViews>>()
     fun getInstalledProvidersForPackage(name: String, user: Any?) = providers
     fun setWidgetPreview(provider: ComponentName, categories: Int, views: RemoteViews): Boolean {
+        if (refuses-- > 0) throw RuntimeException("The transaction is too large")
         if (!takes) return false
         previews.add(provider to views)
         providers.first { it.provider === provider }.generatedPreviewCategories = categories

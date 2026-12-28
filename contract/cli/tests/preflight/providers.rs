@@ -1003,6 +1003,8 @@ component App:
                     {"name": "unit", "type": "enum", "title": "Unit", "values": [
                         {"value": "c", "title": "C"}, {"value": "f", "title": "F"}]}]}},
             {"kind": "lock", "families": ["accessoryCircular"], "component": "Card", "props": "Props",
+                "refresh": "cards", "preview": {}},
+            {"kind": "plain", "families": ["systemSmall"], "component": "Card", "props": "Props",
                 "refresh": "cards", "preview": {}}]
     }));
     let choose = |name: &str, value: &str| {
@@ -1010,6 +1012,7 @@ component App:
     };
     for call in [
         r#"kind="forecast""#.into(),
+        r#"kind="plain""#.into(),
         choose(r#""city""#, "id"),
         // The app's rows are known only when it runs.
         choose(r#""city""#, r#""rome""#),
@@ -1039,6 +1042,18 @@ component App:
             choose(r#""town""#, "id"),
             "contract-module-declared",
             "has no parameter `town`",
+        ),
+        // Computed choices are refused too, because this widget has none.
+        (
+            r#"kind="plain", configuration=[WidgetChoice(name=id, value=id)]"#.into(),
+            "contract-module-declared",
+            "The widget `plain` has no choices",
+        ),
+        (
+            r#"kind="plain", configuration=[id].map(c => WidgetChoice(name="city", value=c))"#
+                .into(),
+            "contract-module-declared",
+            "The widget `plain` has no choices",
         ),
         (
             choose(r#""unit""#, r#""k""#),

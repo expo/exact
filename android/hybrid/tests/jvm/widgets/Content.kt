@@ -59,6 +59,7 @@ class Context(val filesDir: File) {
     private val receivers = ArrayList<Pair<String, BroadcastReceiver>>()
     fun registerReceiver(receiver: BroadcastReceiver, filter: IntentFilter) { receivers.add(filter.action to receiver) }
     fun registerReceiver(receiver: BroadcastReceiver, filter: IntentFilter, flags: Int) = registerReceiver(receiver, filter)
+    fun unregisterReceiver(receiver: BroadcastReceiver) = check(receivers.removeAll { it.second === receiver })
     fun sendBroadcast(intent: Intent) {
         intent.target?.let { sent.add(it.name) }
             ?: receivers.filter { it.first == intent.action }.forEach { it.second.onReceive(this, intent) }

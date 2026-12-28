@@ -1213,7 +1213,8 @@ component Forecast:
 |---|---|
 | `true` | The person added the widget |
 | `false` | This launcher cannot add one, or the device has Android 11 or older |
-| The call fails with `Cancelled` | The person closed the offer |
+| The call fails with `Cancelled` | The person closed the offer. The answer comes up to a second after the app is back |
+| The call fails with `InvalidArgument` | The `name` or `value` of a choice contains a NUL character |
 
 For a widget with a [`configuration`](../contract/reference/APP-JSON.md#choices-in-edit-widget),
 `configuration` takes one `WidgetChoice(name=…, value=…)` for each choice. `name`
@@ -1224,7 +1225,8 @@ The person can change every choice later.
 
 `kind` is always written as text, and `exact check` refuses one that `app.json`
 does not have. It also refuses an unknown `name` or menu `value` that is written
-as text in the call. The widget ignores an unknown one that the app computed.
+as text in the call, and any `configuration` for a widget that has none in
+`app.json`. The widget ignores an unknown choice that the app computed.
 
 No other platform lets an app offer its widget. `exact check` refuses the call
 there unless [only Android reaches it](#call-a-package-on-some-platforms-only).

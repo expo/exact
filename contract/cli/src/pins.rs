@@ -46,7 +46,13 @@ fn check(options: &[Expr], manifest: &Manifest, call: Span) -> Result<(), Compil
     let Some(widget) = widget.filter(|widget| widget.on_home_screen()) else {
         return Err(undeclared(span, format!("Add an entry with the kind `{kind}` and the family `systemSmall`, `systemMedium` or `systemLarge` to `widgets` in app.json, or pass the `kind` of one that is there.")));
     };
-    let Some(Expr::List(choices, _)) = written(options, "configuration") else {
+    let Some(choices) = written(options, "configuration") else {
+        return Ok(());
+    };
+    if widget.configuration.is_none() {
+        return Err(undeclared(choices.span(), format!("The widget `{kind}` has no choices. Remove `configuration` from the call, or add a `configuration` to the widget in app.json.")));
+    }
+    let Expr::List(choices, _) = choices else {
         return Ok(());
     };
     for choice in choices {

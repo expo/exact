@@ -251,10 +251,14 @@ private fun offered() {
     fun read() {
         readPlacedWidgets(home.context, 1, 7) { _, _, _, _, _, values -> cities.add(values.split('\u0000')[2]) }
     }
-    followOffers(home.context, ::read)
+    val front = WidgetFront(home.context, ::read)
+    front.listen()
     read()
     Provider().onReceive(home.context, added.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, 6))
     check(cities == listOf("", "oslo"))
+    front.retire()
+    Provider().onReceive(home.context, added)
+    check(cities.size == 2)
 }
 
 /** The launcher's list shows the widget with the values of `preview`, drawn again only when they can look different. */
@@ -310,6 +314,51 @@ private fun previews() {
     home.items = emptyList()
     home.context.packageManager.installed++
     check(drawn() == 0)
+}
+
+/** Android refuses a widget with an exception. The others get their preview, and the app goes on. */
+private fun refusedPreviews() {
+    val home = Home(SMALL)
+    home.items = listOf(box(), text("Oslo"))
+    val launcher = AppWidgetManager(Bundle(null))
+    home.context.home = launcher
+    launcher.providers = List(2) { AppWidgetProviderInfo().also { it.provider = ComponentName(home.context, "exact.android.ExactWidget_61") } }
+    launcher.refuses = 1
+    check(drawPreviews(home.context) { kind, slug, provider, sizes -> home.views(kind, slug, provider).preview(sizes) })
+    check(launcher.previews.single().first === launcher.providers[1].provider)
+    check(launcher.providers[0].generatedPreviewCategories == 0)
+}
+
+/** One activity asks for a look once, and again only for another look or after the limit of Android. */
+private fun returns() {
+    val home = Home(SMALL)
+    val launcher = AppWidgetManager(Bundle(null))
+    home.context.home = launcher
+    launcher.providers = listOf(AppWidgetProviderInfo().also { it.provider = ComponentName(home.context, "exact.android.ExactWidget_61") })
+    home.items = listOf(box(), text("Oslo"))
+    var reads = 0
+    var threads = 0
+    val front = WidgetFront(home.context, { reads++ }) { app, again ->
+        threads++
+        if (!drawPreviews(app) { kind, slug, provider, sizes -> home.views(kind, slug, provider).preview(sizes) }) again()
+    }
+    /** How often one return to the app starts to draw. */
+    fun back(): Int {
+        val before = threads
+        front.refresh()
+        return threads - before
+    }
+    check(back() == 0)
+    android.os.Build.VERSION.SDK_INT = 35
+    launcher.takes = false
+    check(back() == 1 && back() == 1)
+    launcher.takes = true
+    check(back() == 1 && launcher.previews.size == 1)
+    check(back() == 0 && back() == 0)
+    home.context.resources.configuration.fontScale = 1.3f
+    check(back() == 1 && back() == 0 && launcher.previews.size == 2)
+    check(reads == 8)
+    android.os.Build.VERSION.SDK_INT = 31
 }
 
 private fun placed() {
@@ -419,6 +468,8 @@ fun main() {
     follows()
     offered()
     previews()
+    refusedPreviews()
+    returns()
     placed()
     corners()
     fades()
