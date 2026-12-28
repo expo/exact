@@ -19,7 +19,7 @@ use serde_json::{json, Value as Json};
 
 pub use exact_module_schema::local::media::{
     AUDIO, CAMERA, LEVEL, MUTE_VIDEO, PACKAGE_ID, PHOTO, PLAYBACK, PLAYBACK_LEVEL, START,
-    START_VIDEO, STOP, STOP_VIDEO, VIDEO, VIEW,
+    START_VIDEO, STILL, STILL_PHOTO, STOP, STOP_VIDEO, VIDEO, VIEW,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -168,8 +168,10 @@ pub fn schema() -> ModuleSchema {
         "Use {START_VIDEO} and {STOP_VIDEO} only in an iOS or Android app, and {MUTE_VIDEO} only in an iOS app."
     );
     let playback_hint = format!("Use {PLAYBACK_LEVEL} only in a web, iOS or Android app.");
+    let still_hint =
+        format!("Use {STILL_PHOTO} on Android or {PHOTO} for a preview frame on iOS or the web.");
     let no_capture = format!(
-        "No camera or microphone capture on this host. Take photos on iOS, Android or the web. {playback_hint}"
+        "No camera or microphone capture on this host. Take photos on iOS, Android or the web. {playback_hint} {still_hint}"
     );
     let mut schema = ModuleSchema {
         package_id: PACKAGE_ID.into(),
@@ -502,7 +504,7 @@ pub fn schema() -> ModuleSchema {
             props: vec![
                 option("active", TypeRef::Bool, "Run the camera while visible."),
                 option("facingMode", TypeRef::Named { name: "VideoFacingMode".into() }, "Use the back camera by default."),
-                option("src", TypeRef::String { max_bytes: Some(1024) }, "Show the last takePhoto result. Clear it to discard the still."),
+                option("src", TypeRef::String { max_bytes: Some(1024) }, "Show the last photo. Clear it to discard the still."),
                 option("object-fit", TypeRef::Named { name: "ViewfinderFit".into() }, "On the web, fill the view (cover) or show the whole picture (contain)."),
                 option("zoom", TypeRef::Float { min: Some(1.0), max: Some(20.0) }, "On the web, magnify the preview and the photo. The default is 1."),
             ],
@@ -567,21 +569,40 @@ pub fn schema() -> ModuleSchema {
         }
         schema.operations.push(op);
     }
+    let mut still = schema.slice(CAMERA).unwrap().clone();
+    still.name = STILL.into();
+    still.link_unit = "exact_pkg_media_still".into();
+    still.doc = "Android camera JPEG output.".into();
+    still
+        .contributions
+        .retain(|c| matches!(c, BundleContribution::AndroidPermission { .. }));
+    let mut capture = schema
+        .operations
+        .iter()
+        .find(|op| op.name == PHOTO)
+        .unwrap()
+        .clone();
+    capture.name = STILL_PHOTO.into();
+    capture.slice = STILL.into();
+    capture.doc = "Capture an oriented JPEG from the active Viewfinder. The app:/tmp path lasts until retake or dismissal.".into();
+    schema.operations.push(capture);
+    schema.slices.push(still);
     for target in &mut schema.providers[0].targets {
-        if !target.supported {
-            continue;
-        }
-        // iOS and Android serve every slice.
-        if matches!(target.target, Target::Ios | Target::Android) {
+        if !target.supported || target.target == Target::Android {
             continue;
         }
         let mut served = vec![AUDIO.into()];
-        let mut hint = video_hint.clone();
-        if target.target == Target::Web {
+        let mut hint = still_hint.clone();
+        if matches!(target.target, Target::Web | Target::Ios) {
             served.extend([CAMERA.into(), PLAYBACK.into()]);
+            if target.target == Target::Ios {
+                served.push(VIDEO.into());
+            } else {
+                hint = format!("{video_hint} {hint}");
+            }
         } else {
             hint = format!(
-                "{hint} {playback_hint} Use Viewfinder with takePhoto on iOS, Android or the web."
+                "{video_hint} {hint} {playback_hint} Use Viewfinder with takePhoto on iOS, Android or the web."
             );
         }
         target.predicates.push(SupportPredicate {
@@ -709,11 +730,15 @@ impl L1Reducer for MediaReducer {
                 request_id,
                 operation,
                 ..
-            } if operation == "takePhoto" => (
+            } if matches!(operation.as_str(), PHOTO | STILL_PHOTO) => (
                 next,
                 vec![ReducerEffect::Reply {
                     request_id: *request_id,
-                    result: Ok(json!("doc:/1/photo.jpg")),
+                    result: Ok(json!(if operation == STILL_PHOTO {
+                        "app:/tmp/photo.jpg"
+                    } else {
+                        "doc:/1/photo.jpg"
+                    })),
                 }],
             ),
             // The top-level box types of the file the platform recorder wrote, observed as the

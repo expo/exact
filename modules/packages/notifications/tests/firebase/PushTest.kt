@@ -54,7 +54,8 @@ private fun deliver(message: RemoteMessage, service: PushService = PushService()
     service.apply { onMessageReceived(message) }.notifications
 
 private fun Notification.opens(path: String?) = tap.intent.run {
-    check(data?.text == path?.let { "https://localhost$it" } && action == if (path == null) "main:dev.exact.ring" else Intent.ACTION_VIEW)
+    check(data?.text == path?.let { "https://localhost$it" } && action == if (path == null) Intent.ACTION_MAIN else Intent.ACTION_VIEW)
+    check(activity == "exact.android.ExactActivity") { "a tap needs a launcher entry" }
 }
 
 /** A page that reads the messages. [reads] is what it does with each one before it takes the next. */
