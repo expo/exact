@@ -861,10 +861,21 @@ pub fn max_zoom(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::MaxZoom)
 }
 
+/// Whether an element asks something of the window itself (LLP 1172.008.001 D4, D5).
+pub fn window_requests_required(plan: &Plan) -> bool {
+    use crate::vocab::PropId::{Screenbrightness, Screencapture};
+    binds_property(plan, Screencapture) || binds_property(plan, Screenbrightness)
+}
+
 fn binds_property(plan: &Plan, prop: crate::vocab::PropId) -> bool {
+    binds_column(plan, prop as u16)
+}
+
+/// Whether a node binds the property with this number.
+pub fn binds_column(plan: &Plan, column: u16) -> bool {
     plan.bindings
         .iter()
-        .any(|b| b.kind == BindingKind::Prop && b.id == prop as u16)
+        .any(|b| b.kind == BindingKind::Prop && b.id == column)
 }
 
 /// Screen requests select independent reducers and host readers (LLP 1172.008.001).

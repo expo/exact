@@ -1277,8 +1277,9 @@ fn pan_reports_incremental_window_points_and_one_release() {
         .replace("final class LayoutPan:", "class LayoutPan:");
     let axis = include_str!("../../transform/AxisLayoutPan.swift");
     let selection = include_str!("../../transform/PanSelection.swift");
+    let ink = include_str!("../../../apps/apple-gestures/ink/modules/ink/ios/InkSurface.swift");
     check_gesture_probe(
-        &format!("@MainActor {gate}\n{layout}\n{axis}\n{selection}"),
+        &format!("{ink}\n@MainActor {gate}\n{layout}\n{axis}\n{selection}"),
         include_str!("gestures/Pan.swift"),
         "incremental pan passed",
     );

@@ -534,12 +534,14 @@ impl AxisSizing {
     }
 
     /// Whether the tracks change once the container's size is known. A flex factor below
-    /// one takes only its share of that size (CSS Grid 2 §12.7.1).
+    /// one takes only its share of that size (CSS Grid 2 §12.7.1). Shares that lost a part of a
+    /// layout unit leave less to divide.
     pub fn needs_definite_pass(&self) -> bool {
         let shrinks = |track: &Track| (1..ONE_FR).contains(&track.weight());
         self.reviewed_basis().is_some()
             && (self.cyclic_percentages
                 || unit(self.fit.total()) != self.fit.inner
+                || !self.fit.fr_remainder.is_spent()
                 || self.tracks.iter().any(shrinks))
     }
 

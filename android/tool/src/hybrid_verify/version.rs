@@ -30,7 +30,9 @@ pub fn hybrid_settings(app: &std::path::Path, play: bool) -> Result<String> {
             version.name.unwrap_or_default()
         )
     };
-    Ok(format!("{package}:{fields}:{label}"))
+    let abis = super::android_abis(&manifest.json)?;
+    let abis = abis.as_deref().unwrap_or("arm64-v8a");
+    Ok(format!("{abis}:{package}:{fields}:{label}"))
 }
 
 /// Write the app's TV banner and icon resources under `res`. Return whether `app.json` lists a
