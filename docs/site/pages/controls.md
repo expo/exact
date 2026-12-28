@@ -85,7 +85,13 @@ The web accepts `buttonStyle` and ignores it: every style is the browser's plain
 
 On macOS, `button "Review now" buttonStyle="bordered-prominent" press=review` is filled with the nearest `accent-color`, or else with the `AccentColor` of the app's Forma design, or else with the system's accent. So are `filled`, `prominent-glass` and `prominent-clear-glass`. AppKit draws a dark label on a light accent and a white one on the others, and leaves the accent out in a window that is not the key window. A disabled `filled` or `bordered-prominent` button is the system's grey. AppKit keeps the button’s natural size and draws its pressed and disabled states. If you lower `opacity` on a disabled prominent button, that value controls the dimming. The style leaves the window’s default action and Return key behavior unchanged.
 
-On macOS, `plain` and `borderless` hide the bezel. AppKit also draws the four glass styles.
+On iOS, `button "Known" buttonStyle="bordered" -exact-corner-style="capsule" press=mark` asks UIKit for a capsule. On macOS, `bordered` keeps AppKit’s push bezel. The shape depends on `buttonStyle`:
+
+| macOS button styles | `-exact-corner-style="capsule"` |
+| --- | --- |
+| `glass`, `prominent-glass`, `clear-glass`, `prominent-clear-glass` | The glass background rounds both ends as the button resizes. |
+| `bordered`, `bordered-tinted`, `bordered-prominent`, `filled`, `gray`, `tinted` | AppKit chooses the corners of the push bezel. |
+| `plain`, `borderless` | The button has no bezel. |
 
 On iOS and macOS, `-exact-corner-style="circle"` gives a native button with a single symbol a natural size that is as wide as it is high:
 
