@@ -535,8 +535,11 @@ fn with_image_rows(
             } else {
                 0
             },
-            row.symbol_rendering,
-            row.palette.as_deref().unwrap_or_default(),
+            (
+                row.symbol_rendering,
+                row.symbol_value,
+                row.palette.as_deref().unwrap_or_default(),
+            ),
         ) {
             sides
                 .imagery
