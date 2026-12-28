@@ -246,3 +246,36 @@ checkRecipients("d@x.f")
 tokens.undoManager!.undo()
 precondition(recipients.commitDraft(to: host, id: 8))
 checkRecipients("d@e.f")
+
+// A delimiter finishes the second token. Only separators between addresses are published.
+tokens.setSelectedRange(NSRange(6..<6))
+tokens.insertText(",", replacementRange: none)
+tokens.insertText("g", replacementRange: none)
+let token = "\u{fffc}"
+precondition(tokens.string == token + token && host.changes.last == "a@b.c, d@e.f")
+
+// AppKit omits a whitespace-only draft from objectValue. Its neighbours still count.
+host.snapshot!.limit = 18
+tokens.setSelectedRange(NSRange(1..<1))
+tokens.insertText(" ", replacementRange: none)
+tokens.insertText("ab", replacementRange: none)
+tokens.insertText("cdef", replacementRange: none)
+precondition(tokens.string == token + " abc" + token, tokens.string)
+precondition(host.changes.last == "a@b.c, abc, d@e.f")
+
+// A smaller limit can leave even the unselected part too long.
+host.snapshot!.limit = 5
+tokens.setSelectedRange(NSRange(2..<3))
+tokens.insertText("x", replacementRange: none)
+precondition(tokens.string == token + " bc" + token, tokens.string)
+precondition(host.changes.last == "a@b.c, bc, d@e.f")
+tokens.setSelectedRange(NSRange(0..<4))
+tokens.insertText("x", replacementRange: none)
+precondition(tokens.string == token && host.changes.last == "d@e.f")
+
+host.snapshot!.limit = 13
+tokens.setSelectedRange(NSRange(0..<0))
+tokens.insertText(" ", replacementRange: none)
+tokens.insertText("abcdefg", replacementRange: none)
+precondition(tokens.string == " abcde" + token, tokens.string)
+precondition(host.changes.last == "abcde, d@e.f")

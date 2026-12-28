@@ -15,12 +15,13 @@ extension SceneRecipientField {
     // that commitDraft sends, including a new separator when typing next to a token.
     let source = view.attributedString()
     let proposed = source.string
-    let entries = objectValue as? [String] ?? []
-    var index = 0
     var tokens: [(NSRange, String)] = []
     source.enumerateAttribute(.attachment, in: NSRange(0..<source.length)) { token, span, _ in
-      if token != nil && index < entries.count { tokens.append((span, entries[index])) }
-      index += 1
+      // objectValue includes unfinished text but omits whitespace-only runs.
+      guard let cell = (token as? NSTextAttachment)?.attachmentCell as? NSCell,
+        let address = cell.objectValue as? String
+      else { return }
+      tokens.append((span, address))
     }
     let limit = FieldLimit(units: Int(row.max_length_plus_one) - 1, events: row.editor_events)
     func fits(_ insertion: String) -> Bool {
