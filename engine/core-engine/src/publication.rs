@@ -777,7 +777,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             Default::default()
         };
         // Carried columns put focus and disabled flags on the node and accessibility state on its row.
-        let (flags, mut state) = match (carried_ref.is_some(), self.columns) {
+        let (flags, columns) = match (carried_ref.is_some(), self.columns) {
             (true, Some(columns)) => {
                 use exact_scene::flag as f;
                 let mut flags =
@@ -794,8 +794,9 @@ impl<const SELECT: u32> Sites<SELECT> {
                 }
                 (flags, (columns.state)(&row.properties))
             }
-            _ => (flags, (0, 0)),
+            _ => (flags, Default::default()),
         };
+        let mut state = columns.authored;
         #[cfg(all(exact_native, exact_android_canvas, exact_key_routes))]
         let flags = {
             let own = carried_ref.and(self.columns).map_or(0, |columns| {
@@ -940,6 +941,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 sides,
                 &host,
                 clips,
+                !self.plan.keyframes.is_empty(),
                 scroll_events,
                 extended,
                 &item,
@@ -1152,6 +1154,15 @@ impl<const SELECT: u32> Sites<SELECT> {
             exact_scene::Role::None as u32,
         );
         let role = authored.unwrap_or(default_role as u32);
+        #[cfg(exact_mac_meter)]
+        let mut fields = fields;
+        #[cfg(exact_mac_meter)]
+        if kind == Kind::Box && role == exact_scene::Role::Meter as u32 {
+            if let Some([min, max, value]) = columns.range {
+                side(sides, exact_scene::MeterRange::new(node, min, max, value));
+            }
+            fields.text = carried::meter_text(fields.text, carried_ref).map_err(fault)?;
+        }
         // UIKit gives a plain text its access itself, unless the text has this row.
         #[cfg(all(exact_access_options, not(exact_host_appkit)))]
         let placed = carried_ref.is_some_and(carried::places_touch);
