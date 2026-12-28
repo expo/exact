@@ -76,6 +76,7 @@ pub(super) fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<Pa
         (s.field && s.recipient_fields, "Recipients"),
         (s.tier2, "GlyphText"),
         (s.canonical, "Canonical"),
+        (s.canonical, "DrawnTexts"),
         (s.character_ranges, "CharacterRange"),
         (s.definitions, "Definitions"),
         (s.definitions && s.tier2, "GlyphDefinitions"),
