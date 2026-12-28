@@ -58,6 +58,8 @@ pub(super) fn field_kind(action: &FieldAction) -> EventKind {
             exact_engine_api::ContactEdge::Up => EventKind::Pointerup,
             exact_engine_api::ContactEdge::Cancel => EventKind::Pointercancel,
         },
+        #[cfg(feature = "contact-input")]
+        Select(_) => EventKind::Selectionchange,
         #[cfg(feature = "context-input")]
         ContextMenu => EventKind::Contextmenu,
         #[cfg(feature = "intersections")]
@@ -416,7 +418,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     Some(Kind::Range)
                 }
                 #[cfg(feature = "contact-input")]
-                FieldAction::Contact(_) => None,
+                FieldAction::Contact(_) | FieldAction::Select(_) => None,
                 FieldAction::Dialog(d) if d.command.is_none() => Some(Kind::Box),
                 _ => return self.displayed(target, accepts).is_some(),
             };

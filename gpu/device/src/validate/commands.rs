@@ -83,14 +83,17 @@ impl<'a> Validator<'a> {
         layout: &Handle<BindGroupLayout>,
         entries: &[Binding],
     ) -> Result<(), String> {
-        let expected = &self.table.binding_layout(layout)?.kinds;
+        let indexed = self.table.binding_layout(layout)?;
+        let expected = &indexed.kinds;
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut slots = vec![0; indexed.dynamic.len()];
         require(
             expected.len() == entries.len(),
             "binding count; fix: supply each declared binding",
         )?;
         let mut seen_mask = 0u64;
         let mut seen_extra = BTreeSet::new();
-        for e in entries {
+        for (index, e) in entries.iter().enumerate() {
             let fresh = if e.binding < 64 {
                 let bit = 1u64 << e.binding;
                 let was = seen_mask & bit != 0;
@@ -103,8 +106,25 @@ impl<'a> Validator<'a> {
             let kind = expected
                 .get(&e.binding)
                 .ok_or("unknown binding; fix: match the layout")?;
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Ok(i) = indexed.dynamic.binary_search(&e.binding) {
+                slots[i] = index;
+                if let BindingResource::Buffer(_, base, _) = e.resource {
+                    require(
+                        base.is_multiple_of(256),
+                        "dynamic binding alignment; fix: align the base offset to 256 bytes",
+                    )?;
+                }
+            }
+            #[cfg(target_arch = "wasm32")]
+            let _ = index;
             match (&e.resource, kind) {
-                (BindingResource::TextureHeap(views), BindingKind::TextureHeap) => {
+                (resource, kind) if let Some(width) = kind.texture_heap_width() => {
+                    let views = resource.sampled_views();
+                    require(
+                        views.len() == width as usize,
+                        "texture heap width; fix: match the layout's view count",
+                    )?;
                     for v in views {
                         let (.., d) = self.table.view_info(v)?;
                         require(
@@ -146,7 +166,7 @@ impl<'a> Validator<'a> {
                     if matches!(kind, BindingKind::TextureArray | BindingKind::Texture3d) {
                         require(
                             !matches!(d.format, Format::R32Uint | Format::R32Float),
-                            "filtered array or volume binding; fix: use a filterable float format",
+                            "filtered array or volume binding; fix: use a filterable float format or bind R32Float with TextureArrayUnfilterable or Texture3dUnfilterable",
                         )?;
                     }
                     self.table.layer(
@@ -167,8 +187,16 @@ impl<'a> Validator<'a> {
                 )?,
             }
         }
-        self.table
-            .add(Kind::BindGroup, h, Live::Group(*layout, Box::from(entries)))
+        self.table.add(
+            Kind::BindGroup,
+            h,
+            Live::Group(
+                *layout,
+                Box::from(entries),
+                #[cfg(not(target_arch = "wasm32"))]
+                slots.into_boxed_slice(),
+            ),
+        )
     }
 
     pub(super) fn create_render_pipeline<V: Validation>(

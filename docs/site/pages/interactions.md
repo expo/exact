@@ -74,11 +74,11 @@ component Search:
 - The web, iOS, Android, macOS and Linux send `focus` and `blur`, while Windows refuses both events. On iOS only a text field sends them and starts with `autofocus`. On Android a [canvas or box that takes keys](#type-into-a-canvas) does too. Every host carries out `focus("id")` and `blur()`. On iOS and Android, `focus("id")` reaches a text field and the [canvases and boxes that take keys](#type-into-a-canvas). There the caret goes after the text of the field. A read-only field takes the focus too, except a `textarea` on iOS.
 - On the web, iOS, macOS and Android, a field with `opacity=0` still takes focus and typing, so it can receive the keyboard for something you draw yourself. On iOS and Android a tap passes through it, so call `focus("id")` from the element behind it.
 - `maxlength` limits what a person can type or paste into an `input` or `textarea`, in UTF-16 code units. If a server counts bytes, [set a third of its limit or count the bytes](contract.md#send-a-mutation). Set a smaller share if the app sends the text in upper case, normalized or through `foldAccents`.
-- At the `maxlength` limit, the web, iOS, Android, macOS, Linux, Windows and [terminal apps](platforms/terminal.md) cut a paste to fit. They keep both halves of a UTF-16 surrogate pair together, so a single scalar such as `😀` stays whole. A cut can still separate a letter from its accent, an emoji from its skin tone or the two parts of a flag. An input method can compose a longer reading. The limit applies when it commits the text. An action can still assign a longer value. Windows caps the limit at 1,048,576. If the app lowers the limit during composition on Windows and the result is too long, the field restores the original text and selection. A field with `type="email" multiple=true` has no limit on macOS.
+- At the `maxlength` limit, the web, iOS, Android, macOS, Linux, Windows and [terminal apps](platforms/terminal.md) cut a paste to fit. They keep both halves of a UTF-16 surrogate pair together, so a single scalar such as `😀` stays whole. A cut can still separate a letter from its accent, an emoji from its skin tone or the two parts of a flag. An input method can compose a longer reading. The limit applies when it commits the text. An action can still assign a longer value. Windows caps the limit at 1,048,576. If the app lowers the limit during composition on Windows and the result is too long, the field restores the original text and selection. On iOS, Android and macOS, `input type="email" multiple=true` counts the whole address list, including separators. On macOS a comma and a space separate the addresses, so each separator takes two units.
 - On iOS and macOS, write `textarea maxlength=2 -exact-maxlength-boundary="grapheme"` to keep only whole graphemes from each insertion. The budget stays at two UTF-16 units. Pasting `A` followed by `か` and its combining mark (U+3099) into an empty field inserts just `A`. Pasting `👍🏽` or `🇯🇵` inserts nothing. This also works on a text `input` with a fixed type and a single value.
 - The web, iOS, macOS, Android, Linux and Windows accept [commands to select text](contract-grammar.md#focus-and-selection). On all but Windows, use `selectText("draft")` to focus a field and select all its text. To select a range on iOS, Android or Windows, call `focus("draft")` before `setSelectionRange("draft", 0, 4)`. Android and Windows accept this command only without `then=`.
 - To replace a range, use `setRangeText` on the web, iOS, macOS and Linux. On Android and Windows, assign the new value to the field’s state. `exact check windows` refuses `selectText` and `setRangeText`. On the web, iOS and macOS, you can [save a range to replace later](contract-grammar.md#replace-a-range-later), for example when a transcript arrives.
-- A field can report `selectionchange` on the web, iOS and macOS. A `text` with `user-select="text"` can report it on the web, macOS and Android, for the part of the selection that is inside it. The `select` event is web only.
+- A field can report `selectionchange` on the web, iOS and macOS. A `text` with `user-select="text"` can report it on the web, macOS, Android and Linux, for the part of the selection that is inside it. On Linux, that `text` has no other handler and is outside any button or other `text`. `exact check linux` refuses `selectionchange` and `removeAllRanges()` in an app with Rust modules or queries, live activities, signed updates, server regions or a game. The clipboard package counts as a Rust module, except in an app with a collection. The `select` event is web only.
 - Set `user-select="text"` on a `text` to let readers select and copy words on iOS, macOS, Android, Linux and the web. The `text` can hold elements with a background, and on hosts other than Linux elements with a press or a link. On Linux, put it on a single paragraph. On Android, put it on a `column` to let readers drag between paragraphs. **Select all** takes the group and **Copy** puts a line break between paragraphs. Set `user-select="none"` on a text or box to skip it. A tap still opens a link. On Android, macOS and the web you can also [open a menu on that paragraph](#a-menu-on-selectable-text). iOS and macOS accept `user-select="none"` on a separate text, box or button. On iOS you cannot exclude a run inside a selectable paragraph.
 - Put separate `text` paragraphs in an `article user-select="text"` to keep their selections independent. On iOS 18 and later, VoiceOver can move to the previous or next paragraph. On macOS, the article groups the native text readers in document order. It skips paragraphs drawn as separate pieces, paragraphs with an inline `time` and paragraphs drawn as glyphs. A nested `scroll` keeps its place in the order on both hosts.
 
@@ -715,6 +715,36 @@ component App:
 
 This works in the menus of the web, iOS, macOS, Android and Linux. If the app decides whether to ask, call `showModal("confirm-delete")` in the item's `press` action instead, and close the menu with `popovertarget` and `popovertargetaction="hide"`.
 
+### Keep an iOS menu open for several choices
+
+On iOS, a menu of filters can stay open while a person turns several on or off. Give the item `role="menuitemcheckbox"` or `role="menuitemradio"`, `aria-checked` and `press`, and leave out both `popovertarget` and `popovertargetaction`:
+
+```contract
+component App:
+  state unseen = false
+  state learning = false
+  action toggleUnseen:
+    unseen = !unseen
+  action toggleLearning:
+    learning = !learning
+  action clear:
+    unseen = false
+    learning = false
+  view:
+    column:
+      button "Filters" popovertarget="filters"
+      column id="filters" popover="auto" role="menu":
+        button "Unseen" role="menuitemcheckbox" aria-checked=unseen press=toggleUnseen
+        button "Learning" role="menuitemcheckbox" aria-checked=learning press=toggleLearning
+        button "Reset" press=clear popovertarget="filters" popovertargetaction="hide"
+```
+
+On iOS, the checkmark follows the state after each tap. Reset closes the menu, and so does a tap outside it.
+
+- On iOS this works at the top level of a menu, including its sections, when a page button opens the menu with `popovertarget`. In a submenu, a navigation bar's menu, a tab's menu or a menu named by `contextPopover`, give each item `popovertargetaction="hide"` with the menu's ID in `popovertarget`.
+- On macOS this example passes `exact check macos`, but its menu closes after each choice. A context menu, the menu of a status item and their submenus close too, and there `exact check macos` refuses a checkable item without `popovertarget`. Give it the same two attributes.
+- To keep the choices open on macOS, use an ordinary `popover="auto"` without `role="menu"`, opened by a page button. Fill it with checkbox buttons, such as `button "Unseen" role="checkbox" aria-checked=unseen press=toggleUnseen`.
+
 ### Title and group an iOS menu
 
 On iOS, the `aria-label` of a menu is the title above its rows. A `column role="group"` inside the menu is a section with its own title:
@@ -740,6 +770,34 @@ component Library:
 - Set `menuOrder` on the button or link that opens the menu. `"fixed"` keeps the rows as written and `"priority"` puts the first row nearest the finger. `"automatic"`, the default, lets iOS choose.
 
 The web, macOS and Android ignore `menuOrder` and keep the written order. Linux refuses `menuOrder` and `aria-labelledby`. For that host, leave out `menuOrder` and name the group with `aria-label` instead of `aria-labelledby` and the `text`, which shows no title there. Windows refuses this menu because it opens only status menus.
+
+### Show menu choices as a row of symbols
+
+On iOS 17 and later, a `row role="group"` of two or more `menuitemradio` buttons becomes a row of symbols in a native menu. Give each button a `symbol:` image and a text:
+
+```contract
+component App:
+  state align = "left"
+  action pick(value: string):
+    align = value
+  view:
+    column:
+      button "Format" popovertarget="format"
+      column id="format" popover="auto" role="menu":
+        row role="group" aria-label="Alignment":
+          button role="menuitemradio" aria-checked=(align == "left") press=pick("left") popovertarget="format" popovertargetaction="hide":
+            image "symbol:sf/text.alignleft" alt=""
+            text "Left"
+          button role="menuitemradio" aria-checked=(align == "center") press=pick("center") popovertarget="format" popovertargetaction="hide":
+            image "symbol:sf/text.aligncenter" alt=""
+            text "Center"
+        button "Reset" press=pick("left") popovertarget="format" popovertargetaction="hide"
+```
+
+- Keep other actions, such as Reset, outside the group. With another kind of item in the group, its choices are ordinary rows.
+- The choices are also ordinary rows with their texts if a symbol is missing, on an earlier iOS version, or in a `column role="group"`.
+- On macOS 14 and later, the same group is a row of symbols in a context menu, named by `contextPopover`, and in the menu of a status item, a button with `-exact-menu="status"`. The menu that a page button opens on macOS, as in this example, is a popover with the page's own content, not a native menu.
+- `exact check` refuses these two `symbol:sf/` names on the web and Linux, and Android leaves them blank. For an app that also ships on those hosts, use a [role or an icon of your own](styles.md#icons-and-symbols). Windows refuses this menu because it opens only status menus.
 
 ### A menu on selectable text
 
@@ -1446,6 +1504,29 @@ component Notes:
 
 The list keeps the focus, so a second Delete works when the action selects another row. Without a selection the menu item is disabled. Edit > Delete is in the menu only if a list of the app has `delete`. iOS accepts `delete` on a list and has no command that runs it. A `delete` on a row stays the swipe of that one row.
 
+On macOS, a context menu can act on the selected rows too. Name the menu in `contextPopover` on the list, and let the button call an action that takes a `ListActionEvent`:
+
+```contract
+component App:
+  state selected: string[] = []
+  state saved = ""
+  action archive(e: ListActionEvent):
+    saved = e.keys.slice(0, 100).join(",")
+  view:
+    column:
+      list id="words" virtualized=true bind=selected contextPopover="actions" height=120:
+        for key in ["A", "B"] key=key:
+          row height=40:
+            text key
+      column role="menu" id="actions" popover="auto":
+        button "Archive" press=archive -exact-menu="edit"
+```
+
+- After a context click on a selected row, `e.keys` has all the selected keys in list order. After a click on another row, it has only that key, and the selection stays as it is.
+- With `-exact-menu="edit"`, Archive is also in the Edit menu, where it acts on the selection of the focused list. It is disabled there while this list has no focus or no selected row.
+- Use string keys and give each list its own menu. Leave out `contextmenu` on the list and its rows, and write `contextPopover` on the list alone.
+- `exact check ios` refuses this menu. To act on one row there, put the button in the keyed row, or pass the row's key to an action that takes a string.
+
 To select one row at a time, such as the destination of a move, bind an optional key instead of a list. A click, a tap or an arrow key replaces the key, and `none` clears it. A key that names no row selects nothing. A removed row clears the state. The rows have no circles on iOS, and a tap on the selected row keeps it. Show the selection in the row's own style:
 
 ```contract
@@ -1597,7 +1678,7 @@ component App:
 - A row that leaves while it is open says that it closed, so `open` does not keep the name of a row that is gone.
 - On iOS and macOS the same `toggle` works on a `scroll` with `swipeLeading` or `swipeTrailing` actions of your own. It does not say which side opened.
 - On the web it works on a `scroll` with `swipeTrailing=SwipeActions(ids=[…])`. The web has no `swipeLeading`, `allowsFullSwipe=true` or `delete=`, and `exact check web` refuses them. A tap anywhere, a choice, another row that opens and keyboard focus that leaves the row all close it. Scrolling the page leaves it open.
-- On iOS and macOS a tap elsewhere, a choice and another row that opens all close a card or a row with actions of your own. Delete in a list stays open until the person drags the row back, the app closes it or the row leaves. In a grouped list on iOS the next sideways drag closes it too.
+- On iOS and macOS, scrolling the enclosing page, tapping elsewhere, choosing an action or opening another row closes a card or a row with actions of your own. A layout change that closes the actions sends `toggle` alone. Delete in a list stays open until the person drags the row back, the app closes it or the row leaves. In a grouped list on iOS the next sideways drag closes it too.
 - On Android a row closes when the person drags it back, drags another row or taps elsewhere, when the app closes it or when it leaves. A tap on its Delete leaves it open until the row leaves or the app closes it.
 - Linux and Windows have no swipe actions and refuse this `toggle` in `exact check`.
 
@@ -2029,7 +2110,7 @@ In an app with a target for files, a file that is dropped anywhere else does not
 
 To reorder rows in a vertical virtualized list, use a stable string key for each row. Give each row a grip with `reorderFor` naming the list, `touch-action="none"` and an accessible name. In the list’s `reorderdrop` action, move the first key before the second key, or to the end if the second key is `none`.
 
-The web, iOS, Android, Linux and macOS support reordering within a vertical list. A virtualized flex row still refuses `reorderdrop`. On the web and Android, a small collection can use a fully mounted wrapping grid instead. On macOS, leave `reorderGroup` unset. Drag a grip toward either edge to scroll. Escape cancels the drag. With the grip focused, press Command+Option+Up or Command+Option+Down to move one row. VoiceOver offers Move up and Move down where those moves are available.
+The web, iOS, Android, Linux and macOS support reordering within a vertical list. A virtualized flex row still refuses `reorderdrop`. On iOS, Android and the web, a small collection can use a fully mounted wrapping grid instead. On macOS, leave `reorderGroup` unset. Drag a grip toward either edge to scroll. Escape cancels the drag. With the grip focused, press Command+Option+Up or Command+Option+Down to move one row. VoiceOver offers Move up and Move down where those moves are available.
 
 On macOS, use a virtualized list without a reorder group. Add `dataTransfer=DataTransfer(effectAllowed="copyMove")` to the grip to let Option-drag copy a row. Take a third parameter in the action, as in `action drop(key: string, before: string?, e: ReorderEvent)`. When `e.dropEffect == "copy"`, keep the original and insert a copy with a fresh key at the indicated position. Otherwise `e.dropEffect` is `"move"`. You can press or release Option while the pointer rests. The cursor shows which operation will run when you release the mouse button.
 
@@ -2095,7 +2176,7 @@ The action gets the same `DragEvent` as from any other target, and runs once. A 
 
 ### Reorder a grid of tiles
 
-On Android and the web, people can drag a tile to another place in a grid. The other hosts refuse the grid when you check the app.
+On iOS, Android and the web, people can drag a tile to another place in a grid. The other hosts refuse the grid when you check the app.
 
 For a small grid, leave all the tiles mounted. Give the `list` one direct `for` with a unique string key per tile. Each iteration draws one element in normal flow. Give the tiles the same numeric width and height, inline or in a shared style. Put any padding or borders that vary by tile on a child. Leave `virtualized` and `reorderGroup` unset.
 
@@ -2117,7 +2198,7 @@ component App:
 
 For three fixed columns, replace `display="flex" flex-wrap="wrap"` with `display="grid" grid-template-columns="100px 100px 100px"`. Drag **b** to the first position in the second row. **c** moves left and **d** moves up to the end of the first row. Releasing calls `move("b", some("e"))` once.
 
-On the web, focus a handle and press Space to lift, use the arrows to move, then press Enter to drop or Escape to cancel. On Android, TalkBack offers “Move earlier” and “Move later” on each handle.
+On the web, focus a handle and press Space to lift, use the arrows to move, then press Enter to drop or Escape to cancel. VoiceOver on iOS and TalkBack on Android offer “Move earlier” and “Move later” in list order.
 
 ## Gestures and pointer events
 
@@ -2320,7 +2401,7 @@ An element that an `if` removes during a hold hears nothing more, so end the hol
 
 On Linux, an element with one of the four events hears the main button of a mouse, the first finger or a pen, and keeps it until the end, also outside its bounds. `e.pointerId` is always 1. With `pointermove`, it also hears a mouse that moves over it with no button down, and a drag of more than four CSS pixels ends without a `press`. When a page or a list scrolls with the finger, or a `gesture` takes the drag, the hold ends with `pointercancel`. To keep the finger from a scroller, set `touch-action="none"` on the element. Linux refuses other values there. A dialog that opens also ends the hold with `pointercancel`, and so does the app when it disables the element. A text field, a `select`, a checkbox, a switch, a slider, a scroll bar or a date, time, color or file input inside the element keeps its own press. As in a browser, a finger on a `scroll` or a list inside the element scrolls it, whatever the `touch-action` of the element, and ends the hold with `pointercancel`. To hold a `scroll` still, set `touch-action="none"` and a pointer handler on the `scroll` itself.
 
-On Linux, `exact check` refuses the four events on a text field, an `iframe`, a native view, a `text` inside another `text`, and an element inside a button or a link. An app with Rust modules or queries, live activities, signed updates, server regions or a game can't use them on Linux yet.
+On Linux, `exact check` refuses the four events on a text field, an `iframe`, a native view, a `text` inside another `text`, and an element inside a button or a link. An app with Rust queries, local reminders, live activities, signed updates, server regions or a game can't use them on Linux yet. An app with native modules or [`copyText()`](../../@main/modules/BUILTINS.md#copy-text) and no collection can use them if it has no `app.ts` and does not call `openWindow()`.
 
 This button records while it is held. A finger that scrolls away discards the recording, and a tap opens the chat. It works on every host:
 

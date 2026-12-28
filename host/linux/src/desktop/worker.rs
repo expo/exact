@@ -164,6 +164,9 @@ pub(super) struct Frame {
     pub asked: Option<tray::Ask>,
     /// An action called `close()`. Such a frame carries nothing else.
     pub closes: bool,
+    /// Whether the window drops the selection of its paragraphs.
+    #[cfg(feature = "commands")]
+    pub unselect: bool,
     /// The app asked for the full screen, or for its window back. Such a frame carries
     /// nothing else.
     pub fill: Option<bool>,
@@ -768,6 +771,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     receipt,
                     blur: host.blur(),
                     aim: host.aim(),
+                    #[cfg(feature = "commands")]
+                    unselect: host.take_unselect(),
                     #[cfg(feature = "providers")]
                     view_commands: host.view_commands(),
                 };
@@ -969,6 +974,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                             prev.moved[0] += x;
                             prev.moved[1] += y;
                         }
+                        #[cfg(feature = "commands")]
+                        (Some(Action::Select(a, _)), Action::Select(b, _)) if a == b => {
+                            *queued.back_mut().unwrap() = action;
+                        }
                         (Some(Action::Size(w, h)), Action::Size(x, y)) => {
                             (*w, *h) = (*x, *y);
                         }
@@ -1127,6 +1136,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                             && i.node.generation == t.generation
                             || live(*t) && i.node.flags & flag::DISABLED == 0
                     }) => {}
+                #[cfg(feature = "commands")]
+                Action::Select(t, _) if live(*t) => {}
                 #[cfg(feature = "commands")]
                 Action::Pick(t, picker, text) => {
                     changed = true;

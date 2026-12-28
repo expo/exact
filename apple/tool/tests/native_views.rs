@@ -153,7 +153,7 @@ extension SessionView {
     _ = frameNewNativeView(self, view, .zero)
     clipNativeViewCornersHook(self, id, layer)
     let isNative = isNativeViewHook(self, view)
-    retireNativeView(self, view)
+    retireNativeView(self, view, keepingDisplay: false)
     resetRecycledNativeView(self, view)
     disposeNativeViews(self)
     return isNative
@@ -167,7 +167,7 @@ extension SessionView {
 @inline(__always) private func frameNewNativeView<T: UIView>(_: T, _: UIView, _: CGRect) -> Bool { false }
 @inline(__always) private func clipNativeViewCornersHook<T: UIView>(_: T, _: UInt32, _: CALayer?) {}
 @inline(__always) private func isNativeViewHook<T: UIView>(_: T, _: UIView) -> Bool { false }
-@inline(__always) private func retireNativeView<T: UIView>(_: T, _: UIView) {}
+@inline(__always) private func retireNativeView<T: UIView>(_: T, _: UIView, keepingDisplay: Bool) {}
 @inline(__always) private func resetRecycledNativeView<T: UIView>(_: T, _: UIView) {}
 @inline(__always) private func disposeNativeViews<T: UIView>(_: T) {}
 "#,
@@ -329,7 +329,14 @@ final class MaskModule: ExactModule {
 
 final class MaskedInstance: ExactNativeInstance, ExactTouchOwner {
   func claims(_ touch: UITouch) -> Bool { touch.type == .pencil }
-  private let surface = UIView()
+  // This probe runs without a window, so UIKit has no presented frame to snapshot.
+  private final class Surface: UIView {
+    override func snapshotView(afterScreenUpdates update: Bool) -> UIView? {
+      precondition(!update && superview != nil)
+      return UIView(frame: bounds)
+    }
+  }
+  private let surface = Surface()
   private var mask: UIView.AutoresizingMask = .flexibleHeight
   private(set) var titleLengths: [Int] = []
   init(_ props: [String: String], _ events: ExactNativeEvents) {
@@ -474,7 +481,10 @@ struct ContainerMaskMain {
     check(instance.titleLengths == [1, 2], "expected UTF-16 lengths [1, 2], got \(instance.titleLengths)")
     setTitle(decomposed)
     check(mount.instance === instance && instance.titleLengths == [1, 2], "identical props must skip setProps")
-    mount.teardown()
+    mount.teardown(keepingDisplay: true)
+    check(mount.instance == nil && instance.view.superview == nil, "departure kept the native instance")
+    check(container.subviews.count == 1 && !container.subviews[0].isUserInteractionEnabled,
+          "departure lost the native picture or left it interactive")
 
     let clock = host.module(MaskModule.self)!.context
     await clock.checkFrames(owner)
@@ -1145,4 +1155,45 @@ fn inline_tip() -> exact_apple_tool::Result<()> {
         )?;
     }
     Ok(())
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "registers scene accessories on an iPadOS 27 simulator"]
+fn projector() -> exact_apple_tool::Result<()> {
+    use exact_apple_tool::simulator::{simctl, Simulator};
+    use std::time::{Duration, Instant};
+
+    let app = tempfile::tempdir()?;
+    local_fixture::projector(app.path());
+    let name = format!("projector-{}", std::process::id());
+    let product =
+        exact_apple_tool::build::build_simulator_app(&name, &app.path().join("app.contract"))?;
+    let mut device = Simulator::accessory_pad(&name)?;
+    device.install(&product)?;
+    let documents = device.documents(&product)?;
+    device.start(&product, &[])?;
+    for (signal, power) in [
+        ("connect", "on"),
+        ("disconnect", "off"),
+        ("reconnect", "on"),
+        ("result", ""),
+    ] {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while !documents.join(signal).exists() {
+            assert!(Instant::now() < deadline, "waiting for {signal}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        if !power.is_empty() {
+            simctl(&[
+                "io",
+                &device.id,
+                "screenConfig",
+                "--display=external",
+                "power",
+                power,
+            ])?;
+        }
+    }
+    device.delete()
 }

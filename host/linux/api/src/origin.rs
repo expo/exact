@@ -115,7 +115,7 @@ pub(super) fn presentation(envelope: &CollectionPlan, part: &str) -> Result<(), 
                 Contextmenu if presenter::COLLECTION_MENUS => {}
                 #[cfg(feature = "providers")]
                 Navigate if exact_module_schema::local::routed_reminders(p) => {}
-                Hover | Pointerdown | Pointermove | Pointerup | Pointercancel
+                Hover | Pointerdown | Pointermove | Pointerup | Pointercancel | Selectionchange
                     if cfg!(feature = "commands") => {}
                 Cancel | Close if cfg!(feature = "commands") && tag("dialog") => {}
                 // `surfaces::admit` checks the canvas.
