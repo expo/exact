@@ -154,7 +154,8 @@ pub(super) fn emit_sheet_ground(out: &mut String, hooks: &super::SwiftHooks) {
     );
     if sheets {
         // The first page of a group says how UIKit presents it. The others are pushed in it.
-        let fitted = fits_route(hooks, "host").map_or(String::new(), |fits| format!(" || {fits}"));
+        let fitted = super::window_hooks::fits_route(hooks, "host")
+            .map_or(String::new(), |fits| format!(" || {fits}"));
         let _ = writeln!(
             out,
             r#"  guard entry.modal_group != 0,

@@ -643,7 +643,7 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
 }
 
 /// The Swift test that the route of `entry` fits its sheet to its content.
-fn fits_route(hooks: &super::SwiftHooks, host: &str) -> Option<String> {
+pub(super) fn fits_route(hooks: &super::SwiftHooks, host: &str) -> Option<String> {
     if hooks.live_routes() {
         return Some(format!("loadedRoutes({host})?.fits({host}, entry) == true"));
     }
