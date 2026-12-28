@@ -1221,11 +1221,14 @@ impl ModuleSchema {
                     fix: "reference a declared slice".into(),
                 });
             }
-            // A package's view can take a CSS property by its name, such as `object-fit`.
-            let mut props = v.props.clone();
-            if self.kind == ModuleKind::FirstParty {
-                for prop in props.iter_mut().filter(|p| is_slug(&p.name)) {
-                    prop.name = names::swift_case(&prop.name);
+            // Web-only CSS names never reach the native bindings. Check for
+            // collisions with the equivalent field name all the same.
+            let mut props = std::borrow::Cow::Borrowed(&v.props);
+            if self.package_id == local::media::PACKAGE_ID && v.name == local::media::VIEW {
+                for prop in props.to_mut() {
+                    if local::media::WEB_VIEW_PROPS.contains(&prop.name.as_str()) {
+                        prop.name = names::swift_case(&prop.name);
+                    }
                 }
             }
             names::fields(

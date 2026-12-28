@@ -93,7 +93,7 @@ export function createCameraMediaSession(context = {}) {
   // The capture in flight, with its stream once the camera is open.
   let active = null;
   const createdObjectUrls = new Set();/*finder{*/
-  // The mounted views. The newest that a person can see takes the photo.
+  // Mounted views share one camera in this session.
   const finders = new Set();/*}else{*//*}finder*/
 
   function ensureAlive() {
@@ -115,7 +115,8 @@ export function createCameraMediaSession(context = {}) {
       if (active !== null) {
         throw makeError("Busy", "camera capture already in progress");
       }
-      /*finder{*/const finder = [...finders].filter((f) => f.visible()).pop();
+      /*finder{*/const finder = [...finders].find(f => f.running) ?? [...finders].find(f => f.visible());
+      if (!finder && finders.size) throw makeError("CameraUnavailable", "The camera is off.");
       // The view says for itself why the camera is missing.
       if (!finder) /*}else{*//*}finder*/if (!mediaDevices || typeof mediaDevices.getUserMedia !== "function") {
         throw makeError("CameraUnavailable", "navigator.mediaDevices.getUserMedia is unavailable");
@@ -147,7 +148,13 @@ export function createCameraMediaSession(context = {}) {
         ]) : /*}else{*//*}finder*/await captureFrameBlob(mine.stream, { ImageCaptureCtor, doc });
         ensureCurrent();
         const objectUrl = URLObj.createObjectURL(blob);
-        createdObjectUrls.add(objectUrl);
+        createdObjectUrls.add(objectUrl);/*finder{*/
+        if (finder) {
+          finder.discard();
+          finder.still = {url: objectUrl, release() {
+            if (createdObjectUrls.delete(objectUrl)) URLObj.revokeObjectURL(objectUrl);
+          }};
+        }/*}else{*//*}finder*/
         return objectUrl;
       } catch (err) {
         if (typeof err?.code === "string") throw err;

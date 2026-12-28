@@ -165,11 +165,6 @@ const SLICES: &[(&str, &str, Android)] = &[
     ),
     (
         "@exact/media",
-        "viewfinder",
-        Refused("Use Viewfinder only in a web app"),
-    ),
-    (
-        "@exact/media",
         "video",
         Called(
             "VideoProvider.kt",

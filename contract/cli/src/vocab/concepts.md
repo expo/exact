@@ -2184,8 +2184,9 @@ Contract has no camera tag. A camera is a view of a package.
   Its `shutter` command holds a picture in the view for review. `retake` discards it
   and resumes the preview. On Android, approve `android.permission.CAMERA` in
   `android.permissions`.
-- To show the camera and take a photo of what it shows on the web, list `@exact/media` in
+- To show the camera and take a photo on iOS, Android or the web, list `@exact/media` in
   `packages` and write `use Viewfinder as camera-view, takePhoto from "@exact/media"`.
+  Set `facingMode="user"` for the front camera.
 - To read a QR code or barcode from the live picture on iOS, Android and the web, list
   `@exact/barcode-scanner` in `packages` and import its view `barcode-scanner`. `facing="user"`
   scans with the front camera.

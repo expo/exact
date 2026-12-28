@@ -122,18 +122,17 @@ Check each package's entry for browser requirements.
 | [`@exact/webview`](#exactwebview) | Private browser tabs and web view storage partitions | Refused |
 
 Contract imports operations, result shapes, sets of names such as
-`BarcodeFormat`, the `Map` view from `@exact/maps`, the iOS,
-Android and web `barcode-scanner` view from `@exact/barcode-scanner`, the iOS
-`pencil-interaction` view from `@exact/pencil`, the web
-`shader` surface from `@exact/shader`, the web `Viewfinder` view from
-`@exact/media`, the macOS `Browser` view from `@exact/webview`, the
+`BarcodeFormat`, the `Map` view from `@exact/maps`, the iOS, Android and web
+`Viewfinder` from `@exact/media`, the iOS, Android and web `barcode-scanner`
+view from `@exact/barcode-scanner`, the iOS `pencil-interaction` view from
+`@exact/pencil`, the web
+`shader` surface from `@exact/shader`, the macOS `Browser` view from `@exact/webview`, the
 `audioLevel` and `playbackLevel` streams from `@exact/media`, the `networkChanges`
 stream from `@exact/device`, the `clipboardKinds` stream from
 `@exact/clipboard`, the `nearbyServices` stream from
 `@exact/local-network` and, on Android and the web, the `pushEvents`
 stream from `@exact/notifications`.
-For other standard streams and views, such as `transferProgress` or
-`WebView`, `exact check` reports
+For other standard streams and views, such as `transferProgress`, `exact check` reports
 `contract-module-stream-unsupported` or
 `contract-module-view-unsupported`.
 
@@ -1558,7 +1557,7 @@ Records audio from the microphone, takes photos with the camera and
 records video with sound. The web records audio and takes photos.
 Standalone iOS, Android and macOS apps can use the two audio operations
 [where packages run](#where-packages-run). The same iOS and Android apps
-can record video. All four hosts support the
+can record video and take photos. All four hosts support the
 [`audioLevel` stream](#show-a-live-recording-level). On the web, iOS and
 Android, [`playbackLevel`](#show-the-level-of-a-playing-sound) follows a
 playing `audio`.
@@ -1631,81 +1630,92 @@ deletes any remaining clips when it ends.
   `await storage.fs.readFile(path)` and discard it with
   `await storage.fs.rm(path)` in `implementation({storage})`.
 
-`takePhoto` returns a `blob:` URL for the photo. It fails with
-`PermissionDenied` when the person or the browser refuses the camera, and with
-`CameraUnavailable` when there is none or it gives no picture.
-To show the picture first, add a [viewfinder](#show-the-camera-on-the-web).
+#### Take a photo on iOS, Android and the web
 
-#### Show the camera on the web
-
-On the web, `Viewfinder` shows the picture of the camera inside the app, and
-`takePhoto` stores what it shows. Other targets refuse the import by name.
-Add `@exact/media` to `packages` and `media.camera` to `grants`.
+Use `Viewfinder` to put a frame or a countdown over the live picture.
+Give the view a tag with `as`. The [camera example](packages/media/tests/still/app.contract)
+shows the photo in the same view until the person takes another or discards it.
 
 ```contract
 use Viewfinder as camera-view, takePhoto from "@exact/media"
 
-component App:
-  state front = false
-  state close = false
-  state refused = ""
-  mutation shot as shape string
+component Scan:
+  state running = false
+  state photo = ""
+  state reason = ""
+  mutation shot as shape string then review
+  action start:
+    reason = ""
+    running = true
   action snap:
     send shot = takePhoto()
-  action turn:
-    front = !front
-  action magnify:
-    close = !close
-  action failed(reason: string):
-    refused = reason
-  action again:
-    refused = ""
+  action review:
+    photo = shot ?? ""
+  action retake:
+    photo = ""
+  action refused(code: string):
+    running = false
+    reason = code
   view:
     column gap=12:
-      if refused == "":
-        box position="relative" width="100%" height=480:
-          camera-view facingMode=(front ? "user" : "environment") zoom=(close ? 2 : 1) error=failed width="100%" height="100%" aria-label="Camera"
-          box position="absolute" inset="20% 10%" border="2px solid AccentColor" border-radius=16
-        button "Take photo" press=snap
-        button "Turn the camera" press=turn
-        button "Zoom" press=magnify
+      box position="relative" width="100%" height=320:
+        camera-view active=running src=photo facingMode="environment" unavailable=refused width="100%" height="100%" aria-label="Camera"
+        if running:
+          box position="absolute" inset="20% 10%" border="2px solid white" border-radius=16
+      if !running:
+        if reason == "denied":
+          text "Allow camera access in settings, then try again." role="alert"
+        elif reason != "":
+          text "No picture available. Try again." role="alert"
+        button "Start camera" press=start
+      elif photo == "":
+        button "Take photo" disabled=pending(shot) press=snap
       else:
-        text "The camera photographs your card, so you need not type it" role="heading"
-        text refused role="alert"
-        button "Try again" press=again
-      match shot:
-        case some(url):
-          image url alt="Your photo" width=120 height=160 object-fit="contain"
-        case none:
-          text "Hold the card inside the frame"
+        button "Retake" press=retake
 ```
 
-Give the view a width and height, and a tag of your own after `as`. What you
-write after it lies above the picture and takes presses. A screen reader
-announces the view as an image when it has an `aria-label`.
+List `@exact/media` in `packages` and grant `media.camera` in `app.json`.
+Explain `NSCameraUsageDescription` under `apple.permissions` on iOS and
+`android.permission.CAMERA` under `permissions` on Android. On the web,
+serve the page over HTTPS or on localhost. A page that opens with the view
+waits for a press or a photo before it asks for permission.
 
-| Property | Value |
+The view runs while visible and active. Both `active` and the back camera
+are on by default. Set `facingMode="user"` for the front camera or
+`facingMode="environment"` for the back. The front camera appears as a
+mirror. The photo keeps the original direction. Content after the view
+can take presses above the picture and stays out of the photo.
+
+Wait for a live picture, then call `takePhoto()`. Pass the returned string
+to the same view's `src` to review the picture. The camera stops during
+review and in the background. Setting `active=false` and `src` together
+also works. Stopping the preview without selecting the picture, clearing
+`src` after review or removing the view discards the picture. Clear `src`
+while active to resume the preview. No file goes to the photo library and
+the app needs no microphone access.
+
+The `unavailable` event reports `"denied"` for a refused permission,
+`"missing"` for a missing camera, `"busy"` for a camera in use,
+`"failed"` if capture fails, or `"expired"` for an invalid picture.
+A second preview waits for the first to stop or fail. Turn `active` off and
+back on to retry. A refused permission gives the mutation `PermissionDenied`.
+For other failures, read the view's event. Android and the web report
+`CameraUnavailable` on the mutation. iOS keeps the provider’s custom code private.
+
+On the web, the result is a `blob:` URL. With no view mounted, `takePhoto()`
+opens a camera for one photo and releases it. A page that only does this
+loads no preview code. On iOS and Android the call needs a `Viewfinder`.
+
+Two framing properties work on the web only.
+
+| Property | What it does |
 |---|---|
-| `facingMode` | `"user"` for the front camera, which is the default, or `"environment"` for the back camera. A device without that camera uses another one. |
-| `object-fit` | `"cover"` fills the view and crops the picture, and is the default. `"contain"` shows all of it. |
-| `zoom` | A number from 1 to 20. It enlarges the middle of the picture on screen and in the photo. |
+| `object-fit` | `"cover"` fills the view and crops the picture to fit. This is the default. `"contain"` shows the whole picture. |
+| `zoom` | Magnify the preview and the photo around the center, from 1 (the default) to 20. |
 
-The photo has the framing of the view, without what lies above it. The front
-camera is shown as a mirror, but its photo is not mirrored.
-
-The camera runs while the view is on screen. It stops when another route
-covers the view, when the view scrolls away, when `visibility: hidden` hides
-the view and when the page is hidden.
-If no `Viewfinder` is on screen, `takePhoto` opens the camera for one photo
-and stores the whole picture.
-
-The browser asks for the camera when the view appears after a press. If the
-page opens with the view, it asks at the first press or the first `takePhoto`.
-The page must use HTTPS or run on `localhost`. When the camera does not run,
-`error` passes the reason as a sentence to show. The next `takePhoto`, or a
-view that is mounted again, asks for the camera again. After a person blocks
-the camera, most browsers refuse without asking until the person allows it in
-the settings for the page.
+The web camera stops when another route covers the view, it scrolls off
+screen, has no area, inherits `visibility: hidden`, or the page is hidden.
+A shutter press after a refusal retries the camera.
 
 #### Record video on Android
 

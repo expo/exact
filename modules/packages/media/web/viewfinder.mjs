@@ -4,17 +4,19 @@
 // Each is a wish: a device without that camera uses another one.
 const picture = (facingMode) => ({ facingMode, width: { ideal: 1920 }, height: { ideal: 1080 } });
 
-const refuse = (code, message) => Object.assign(new Error(message), { code });
+const refuse = (code, message, reason = 'failed') => Object.assign(new Error(message), { code, reason });
 
 function refusal(error) {
   // A `DOMException` has a number as its `code`.
   if (typeof error.code === 'string') return error;
   switch (error.name) {
     case 'NotAllowedError':
-      return refuse('PermissionDenied', 'Allow the camera for this page in the browser.');
+      return refuse('PermissionDenied', 'Allow the camera for this page in the browser.', 'denied');
+    case 'NotReadableError':
+      return refuse('CameraUnavailable', 'Another app may be using the camera.', 'busy');
     case 'NotFoundError':
     case 'OverconstrainedError':
-      return refuse('CameraUnavailable', 'This device has no camera.');
+      return refuse('CameraUnavailable', 'This device has no camera.', 'missing');
   }
   console.error(error);
   return refuse('CameraUnavailable', 'The camera did not start. Another app may be using it.');
@@ -87,12 +89,36 @@ class Viewfinder {
     this.setProps(props);
   }
 
-  setProps({ facingMode, 'object-fit': fit, zoom }) {
-    this.facing = facingMode ?? 'user';
+  setProps({ active, src, facingMode, 'object-fit': fit, zoom }) {
+    this.active = active !== 'false' && active !== false;
+    this.facing = facingMode ?? 'environment';
     this.video.style.objectFit = this.fit = fit ?? 'cover';
     this.zoom = Math.min(20, Math.max(1, Number(zoom) || 1));
+    if (src !== this.src) {
+      if (this.src) this.discard();
+      this.src = src;
+      if (src && src === this.still?.url) {
+        const image = this.document.createElement('img');
+        image.alt = '';
+        image.style.cssText = 'display:block;width:100%;height:100%';
+        image.style.objectFit = this.fit;
+        image.src = src;
+        this.frame.replaceChildren(image);
+      } else {
+        this.frame.replaceChildren(this.video);
+        if (src) {
+          this.discard();
+          this.events.emit('unavailable', 'expired');
+        }
+      }
+    }
     this.draw();
     this.sync();
+  }
+
+  discard() {
+    this.still?.release();
+    this.still = null;
   }
 
   destroy() {
@@ -105,6 +131,7 @@ class Viewfinder {
     this.press.abort();
     this.shown = false;
     this.sync();
+    this.discard();
     this.frame.remove();
   }
 
@@ -115,13 +142,13 @@ class Viewfinder {
       element.setAttribute('role', 'img');
       this.named = true;
     } else if (!label && this.named) {
-      element.removeAttribute('role');
+      if (element.getAttribute('role') === 'img') element.removeAttribute('role');
       this.named = false;
     }
   }
 
   visible() {
-    return this.shown && this.sized && !this.document.hidden && !this.element.closest('[inert],[hidden]')
+    return this.active && !this.src && this.shown && this.sized && !this.document.hidden && !this.element.closest('[inert],[hidden]')
       && getComputedStyle(this.frame).visibility === 'visible';
   }
 
@@ -132,8 +159,15 @@ class Viewfinder {
   }
 
   sync() {
-    if (this.facing !== this.refused) this.refused = null;
-    const wanted = this.visible() && !this.refused && this.facing;
+    const visible = this.visible();
+    if (!visible || this.facing !== this.refused) this.refused = null;
+    const wanted = visible && !this.refused && this.facing;
+    if (wanted && !this.running && [...this.finders].some(f => f.running)) {
+      if (!this.waiting) this.events.emit('unavailable', 'busy');
+      this.waiting = true;
+      return;
+    }
+    this.waiting = false;
     if (wanted === this.running) return;
     this.running = wanted;
     // Many phones open one camera at a time.
@@ -141,10 +175,22 @@ class Viewfinder {
     this.video.srcObject = null;
     this.mirrored = false;
     this.draw();
-    if (!wanted) return;
+    if (!wanted) {
+      // The same update can stop capture before it selects the picture for review.
+      const still = this.still;
+      if (still) queueMicrotask(() => {
+        if (!this.src && !this.running && this.still === still) this.discard();
+      });
+      for (const next of this.finders) if (next.waiting) next.sync();
+      return;
+    }
     this.error = null;
     this.run = new AbortController();
-    this.ready = this.start(this.run.signal);
+    const { signal } = this.run;
+    this.ready = Promise.race([
+      this.start(signal),
+      new Promise(done => signal.addEventListener('abort', done, { once: true })),
+    ]);
   }
 
   async start(signal) {
@@ -163,7 +209,7 @@ class Viewfinder {
       const [track] = stream.getVideoTracks();
       track.onended = () => this.fail(signal, refuse('CameraUnavailable', 'The camera stopped.'));
       // People expect a mirror. A webcam does not say which way it faces.
-      this.mirrored = this.facing === 'user' && track.getSettings?.().facingMode !== 'environment';
+      this.mirrored = (track.getSettings?.().facingMode ?? this.facing) === 'user';
       this.draw();
       await this.video.play();
       // A browser can play before it knows the size of the picture.
@@ -181,7 +227,7 @@ class Viewfinder {
     this.refused = this.running;
     this.error = error;
     this.sync();
-    this.events.emit('error', error.message);
+    this.events.emit('unavailable', error.reason ?? 'failed');
   }
 
   /** The visible part of the picture as a JPEG, upright and without the mirror. */
@@ -194,7 +240,7 @@ class Viewfinder {
     for (let ready; ready !== this.ready; ) await (ready = this.ready);
     if (this.error) throw this.error;
     const { videoWidth, videoHeight, clientWidth, clientHeight, srcObject } = this.video;
-    if (!srcObject || !clientWidth || !clientHeight) throw refuse('CameraUnavailable', 'The camera is off.');
+    if (!srcObject || !videoWidth || !videoHeight || !clientWidth || !clientHeight) throw refuse('CameraUnavailable', 'The camera is off.');
     const fill = this.fit === 'cover' ? Math.max : Math.min;
     const scale = this.zoom * fill(clientWidth / videoWidth, clientHeight / videoHeight);
     const width = Math.min(videoWidth, clientWidth / scale), height = Math.min(videoHeight, clientHeight / scale);
@@ -204,6 +250,7 @@ class Viewfinder {
     const left = (videoWidth - width) / 2, top = (videoHeight - height) / 2;
     canvas.getContext('2d').drawImage(this.video, left, top, width, height, 0, 0, canvas.width, canvas.height);
     const blob = await new Promise((done) => canvas.toBlob(done, 'image/jpeg', 0.92));
+    if (this.video.srcObject !== srcObject) throw refuse('CameraUnavailable', 'The camera is off.');
     if (!blob) throw refuse('CameraUnavailable', 'The camera gave no picture.');
     return blob;
   }

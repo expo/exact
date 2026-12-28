@@ -22,6 +22,9 @@ component App:
   state why = ""
   state hits = 0
   state flat = false
+  state running = true
+  state src = ""
+  state second = false
   mutation shot as shape string
   action show:
     open = !open
@@ -29,6 +32,18 @@ component App:
     front = !front
   action fit:
     whole = !whole
+  action review:
+    running = false
+    src = shot ?? ""
+  action retake:
+    src = ""
+    running = true
+  action reuse:
+    src = shot ?? ""
+  action toggle:
+    running = !running
+  action another:
+    second = true
   action flatten:
     flat = !flat
   action closer:
@@ -43,13 +58,20 @@ component App:
     column:
       if open:
         box position="relative" width=320 height=(flat ? 0 : 320):
-          camera-view facingMode=(front ? "user" : "environment") object-fit=(whole ? "contain" : "cover") zoom=near error=failed width="100%" height="100%" aria-label="Camera" testId="finder"
+          camera-view active=running src=src facingMode=(front ? "user" : "environment") object-fit=(whole ? "contain" : "cover") zoom=near unavailable=failed width="100%" height="100%" aria-label="Camera" testId="finder"
           button \`Over \${hits}\` press=hit position="absolute" top=100 left=100 width=100 height=100
       button "Show" press=show
       button "Turn" press=turn
       button "Fit" press=fit
       button "Closer" press=closer
       button "Flatten" press=flatten
+      button "Review" press=review
+      button "Retake" press=retake
+      button "Reuse" press=reuse
+      button "Toggle" press=toggle
+      button "Another" press=another
+      if second:
+        camera-view facingMode="user" unavailable=failed width=80 height=80
       button "Take photo" press=snap
       text why testId="why"
       text (shot ?? "") testId="shot"
@@ -282,6 +304,48 @@ test.each(engines)('%s: the photo is what the view shows, from the one open came
   } finally { await close(); }
 }, 60000);
 
+test.each(engines)('%s: review stops the camera, retake discards the photo and an inactive view stays off', async engine => {
+  const {page, press, live, asks, photo, playing, close} = await open(engine);
+  try {
+    await press('Show');
+    await playing();
+    await photo();
+    await press('Review');
+    await live(0);
+    const still = page.locator('[data-testid=finder] img');
+    await still.waitFor();
+    expect(await still.evaluate(async img => { await img.decode(); return img.naturalWidth; })).toBe(720);
+    await press('Retake');
+    await live(1);
+    await still.waitFor({state: 'detached'});
+    await press('Reuse');
+    await page.waitForFunction(() => document.querySelector('[data-testid=why]').textContent === 'expired');
+    await live(0);
+    await press('Retake');
+    await live(1);
+    await press('Toggle');
+    await live(0);
+    await press('Take photo');
+    await page.waitForFunction(() => document.querySelector('[data-testid=code]').textContent === 'CameraUnavailable');
+    expect(await asks()).toEqual(['environment', 'environment', 'environment']);
+  } finally { await close(); }
+}, 60000);
+
+test.each(engines)('%s: a second preview waits for the camera and takes over when the first stops', async engine => {
+  const {page, press, live, asks, playing, close} = await open(engine);
+  try {
+    await press('Show');
+    await playing();
+    await press('Another');
+    await page.waitForFunction(() => document.querySelector('[data-testid=why]').textContent === 'busy');
+    expect(await asks()).toEqual(['environment']);
+    await press('Toggle');
+    await page.waitForFunction(() => camera.asks.length === 2);
+    await live(1);
+    expect(await asks()).toEqual(['environment', 'user']);
+  } finally { await close(); }
+}, 60000);
+
 test.each(engines)('%s: a photo right after opening or turning the camera waits for the size of the picture', async engine => {
   const {press, photo, asks, close} = await open(engine, 'app', {late: true});
   try {
@@ -385,7 +449,7 @@ test.each(engines)('%s: a refusal says why, and the next photo asks again', asyn
     const why = text => page.waitForFunction(
       text => document.querySelector('[data-testid=why]').textContent === text, text);
     await press('Show');
-    await why('Allow the camera for this page in the browser.');
+    await why('denied');
     await press('Take photo');
     await page.waitForFunction(() => document.querySelector('[data-testid=code]').textContent === 'PermissionDenied');
     expect(await asks()).toHaveLength(2);
@@ -397,10 +461,10 @@ test.each(engines)('%s: a refusal says why, and the next photo asks again', asyn
       track.stop();
       track.onended();
     });
-    await why('The camera stopped.');
+    await why('failed');
     await page.evaluate(() => { camera.refuse = 'NotFoundError'; });
     await press('Turn');
-    await why('This device has no camera.');
+    await why('missing');
   } finally { await close(); }
 }, 60000);
 
@@ -411,7 +475,7 @@ test.each(engines)('%s: a page that opens with the view asks at the first press,
     await page.waitForFunction(() => camera.queried);
     expect(await asks()).toEqual([]);
     expect(await photo()).toEqual([720, 720, RED, GREEN, WHITE]);
-    expect(await asks()).toEqual(['user']);
+    expect(await asks()).toEqual(['environment']);
     await press('Help');
     await page.getByText('Hold the card still').waitFor();
     await live(0);
@@ -441,7 +505,7 @@ test.each(engines)('%s: a photo that a timer takes does not wait for a press', a
   const {page, asks, close} = await open(engine, 'timed', {state: 'prompt'});
   try {
     await page.waitForFunction(() => document.querySelector('[data-testid=shot]').textContent);
-    expect(await asks()).toEqual(['user']);
+    expect(await asks()).toEqual(['environment']);
   } finally { await close(); }
 }, 60000);
 
@@ -451,7 +515,7 @@ test.each(engines)('%s: a page without HTTPS says so in the view and in the phot
     const says = id => page.waitForFunction(
       id => document.querySelector(`[data-testid=${id}]`).textContent.includes('Open this page over HTTPS'), id);
     await press('Show');
-    await says('why');
+    await page.waitForFunction(() => document.querySelector('[data-testid=why]').textContent === 'failed');
     await press('Take photo');
     await says('message');
   } finally { await close(); }

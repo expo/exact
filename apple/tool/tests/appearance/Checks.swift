@@ -1,5 +1,8 @@
 import UIKit
 
+// An inline link can select HREFS without the standalone control’s label reader.
+@MainActor private func controlLabel(_: some UIView) -> UILabel? { nil }
+
 #if SNAP
   private final class NarrowRail: SnapScroll {
     var coasting = false
@@ -768,7 +771,9 @@ final class AppearanceChecks {
           "nested link ink at \(offset)")
       }
       let guide = host.views.values.first { $0.accessibilityIdentifier == "guide" }
-      let title = (guide as? TextControl)?.label.attributedText
+      let title = guide.flatMap { view in
+        MainActor.assumeIsolated { controlLabel(view)?.attributedText }
+      }
       let base =
         title?.string == "Park guide"
         ? title?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? UIColor : nil

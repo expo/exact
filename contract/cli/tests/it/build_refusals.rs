@@ -1281,7 +1281,7 @@ component App:
 }
 
 #[test]
-fn a_viewfinder_is_for_the_web_and_leaves_take_photo_alone() {
+fn a_viewfinder_shares_the_camera_slice_and_framing_is_web_only() {
     let app = App::new("viewfinder");
     app.write(
         "app.json",
@@ -1298,7 +1298,7 @@ component Scan:
     why = reason
   view:
     column:
-      camera-view facingMode="environment" object-fit="cover" zoom=near error=failed width="100%" height=300 aria-label="Camera"
+      camera-view facingMode="environment" src=(why == "zoom" ? "" : "object-fit") object-fit="cover" zoom=near unavailable=failed width="100%" height=300 aria-label="Camera"
       button "Take photo" press=snap
       text why
 "#;
@@ -1318,32 +1318,62 @@ component Scan:
     let plan = exact_plan::Plan::decode(&fs::read(&file).unwrap()).unwrap();
     assert_eq!(
         contract::reached_module_slices(&plan),
-        ["camera", "viewfinder"].map(|slice| ("@exact/media".into(), slice.into()))
+        [("@exact/media".into(), "camera".into())]
     );
     contract::preflight(&app.0, Some("web")).unwrap();
     contract::check_plan_target(&plan, "web", None, &file).unwrap();
-    for (target, instead) in [
-        ("ios", "module install camera"),
-        ("macos", "module install camera"),
-        ("android", "module install camera"),
-        ("linux", "web app"),
-        ("windows", "web app"),
-        ("tvos", "web app"),
-    ] {
+    let shared = source.replace(r#" object-fit="cover" zoom=near"#, "");
+    diagnostics(&build(&shared), 0);
+    let plain = exact_plan::Plan::decode(&fs::read(&file).unwrap()).unwrap();
+    for target in ["macos", "linux", "windows", "tvos"] {
         let errors = contract::preflight(&app.0, Some(target)).unwrap_err();
         assert_eq!(errors.len(), 1, "{target}: {errors:?}");
         assert_eq!(errors[0].code, "contract-module-target-unsupported");
         assert!(
-            errors[0].remedy.contains("Viewfinder") && errors[0].remedy.contains(instead),
+            errors[0].remedy.contains("Viewfinder") && errors[0].remedy.contains("web"),
             "{target}: {errors:?}"
         );
-        assert!(contract::check_plan_target(&plan, target, None, &file).is_err());
+        assert!(contract::check_plan_target(&plain, target, None, &file).is_err());
+    }
+    for target in ["ios", "android"] {
+        contract::preflight(&app.0, Some(target)).unwrap();
+        contract::check_plan_target(&plain, target, None, &file).unwrap();
+        let errors = contract::check_plan_target(&plan, target, None, &file).unwrap_err();
+        for prop in ["zoom", "object-fit"] {
+            assert!(
+                errors.iter().any(|e| e.message.contains(prop)),
+                "{errors:?}"
+            );
+        }
+    }
+    for (remove, named) in [
+        (r#" object-fit="cover""#, "zoom"),
+        (" zoom=near", "object-fit"),
+    ] {
+        for target in ["ios", "android"] {
+            app.write("app.contract", &source.replace(remove, ""));
+            let errors = contract::CompileSession::new()
+                .check_target(
+                    &app.0.join("app.contract"),
+                    Some(target),
+                    &mut Default::default(),
+                )
+                .err()
+                .unwrap();
+            assert!(
+                errors
+                    .iter()
+                    .any(|e| e.message.contains(named) && e.message.contains("web")),
+                "{errors:?}"
+            );
+        }
     }
 
     for (from, to, named) in [
         (r#""environment""#, r#""back""#, "user"),
         (r#""cover""#, r#""fill""#, "contain"),
-        ("error=failed", "failed=failed", "failed"),
+        ("unavailable=failed", "error=failed", "error"),
+        ("facingMode=", "facing=", "facingMode"),
     ] {
         let refused = build(&source.replace(from, to));
         assert!(
@@ -1365,7 +1395,10 @@ component Scan:
         contract::reached_module_slices(&plan),
         [("@exact/media".into(), "camera".into())]
     );
-    contract::check_plan_target(&plan, "macos", None, &file).unwrap();
+    for target in ["ios", "android"] {
+        let errors = contract::check_plan_target(&plan, target, None, &file).unwrap_err();
+        assert!(errors.iter().any(|e| e.message.contains("Viewfinder")));
+    }
 }
 
 #[test]

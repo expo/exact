@@ -10,7 +10,7 @@ use contract_syntax::Span;
 use exact_core_plan::clipboard_identity::{PACKAGE_ID as CLIPBOARD, WRITE_TEXT};
 use exact_kernel_style::PropId;
 use exact_module_schema::local;
-use exact_plan::{BindingKind, Opcode, Plan, StrId};
+use exact_plan::{Opcode, Plan, StrId};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -48,18 +48,15 @@ fn reached(plan: &Plan) -> impl Iterator<Item = (&str, &str, &str, &str)> {
         };
         Some((
             local::provider_interface(provider),
-            plan.str(view.tag),
+            if provider == local::MEDIA_PROVIDER {
+                local::media::VIEW
+            } else {
+                plan.str(view.tag)
+            },
             slice,
             digest.unwrap_or_default(),
         ))
     }))
-}
-
-/// The name that the app imports for the tag of a standard view.
-fn written_name<'a>(package: &str, name: &'a str) -> &'a str {
-    local::standard_view(package)
-        .filter(|view| local::view_tag(view.provider, view.name) == name)
-        .map_or(name, |view| view.name)
 }
 
 /// Sorted, deduplicated package and slice identities used by a plan.
@@ -261,18 +258,45 @@ pub(crate) fn check_target(
     })
 }
 
-fn picks_map_type(plan: &Plan) -> bool {
-    let reads = |code, word: &str| {
-        exact_plan::bytecode::instructions(plan.code(code))
-            .flatten()
-            .any(|i| i.op == Opcode::Str && plan.str(StrId(i.args[0] as u32)) == word)
-    };
+fn uses_view_prop(plan: &Plan, tag: &str, prop: &str) -> bool {
+    use exact_core_plan::BindingKey;
+    use exact_plan::bytecode::stack::{Detail, StackTypes};
     plan.nodes.iter().any(|node| {
-        let has = |prop: PropId, word| {
-            let mut props = node.bindings.iter().map(|id| plan.binding(id));
-            props.any(|b| b.kind == BindingKind::Prop && b.id == prop as u16 && reads(b.expr, word))
+        let binding = |id| {
+            node.bindings
+                .iter()
+                .map(|id| plan.binding(id))
+                .find(|b| b.is_prop(id))
+                .map(|b| b.expr)
         };
-        has(PropId::NativeViewModuleName, "exact-map") && has(PropId::NativeViewProps, "mapType")
+        let name = binding(PropId::NativeViewModuleName)
+            .and_then(|code| exact_core_plan::native_tables::literal_string(plan, code));
+        if name != Some(tag) {
+            return false;
+        }
+        let Some(code) = binding(PropId::NativeViewProps) else {
+            return false;
+        };
+        // A value expression can mention a property by name. Check the keys
+        // passed to NativeProps, falling back to literals for opaque code.
+        let mut found = None;
+        StackTypes::<0>::default().trace(
+            plan,
+            &plan.code_at(code),
+            |step| exact_core_link::loaded_input(plan, node.arm, step),
+            |step, stack| {
+                if step.op == Opcode::NativeProps {
+                    found = Some(stack.iter().step_by(2).any(
+                        |(_, key)| matches!(key, Detail::Literal(id) if plan.str(*id) == prop),
+                    ));
+                }
+            },
+        );
+        found.unwrap_or_else(|| {
+            exact_plan::bytecode::instructions(plan.code(code))
+                .flatten()
+                .any(|i| i.op == Opcode::Str && plan.str(StrId(i.args[0] as u32)) == prop)
+        })
     })
 }
 
@@ -297,7 +321,7 @@ fn check_target_with(
             return Err(vec![error]);
         }
     }
-    if matches!(target, "android" | "web") && picks_map_type(plan) {
+    if matches!(target, "android" | "web") && uses_view_prop(plan, "exact-map", "mapType") {
         let message = "`mapType` picks a MapKit look and needs iOS or macOS. On Android and the web, the style file of `styleUrl` sets the look.";
         return Err(vec![name_error(
             "contract-view-prop",
@@ -325,6 +349,23 @@ fn check_target_with(
         error.file = Some(file.into());
         error
     };
+    let preview = plan
+        .views
+        .iter()
+        .any(|v| plan.str(v.package) == local::MEDIA_PROVIDER);
+    if !preview
+        && matches!(target, "ios" | "android")
+        && plan.modules.iter().any(|m| {
+            local::provider_interface(plan.str(m.package)) == local::media::PACKAGE_ID
+                && plan.str(m.declared) == local::media::PHOTO
+        })
+    {
+        errors.push(at_use(
+            local::media::PHOTO,
+            "contract-module-target-unsupported",
+            "Place a Viewfinder from @exact/media to call takePhoto on the active camera.".into(),
+        ));
+    }
     // Each reached slice is checked: a package can be admitted on a target while one of
     // its slices is refused there. A package-wide finding is reported once.
     for (pkg, name, slice, digest) in
@@ -353,7 +394,7 @@ fn check_target_with(
                 } else if package_reason.is_some() {
                     let names = reached(plan)
                         .filter(|(p, _, _, d)| (*p, *d) == (pkg, digest))
-                        .map(|(_, name, _, _)| written_name(pkg, name));
+                        .map(|(_, name, _, _)| name);
                     let usage = package_usage(pkg, names);
                     format!("{usage} is not supported on `{target}`: {why}")
                 } else {

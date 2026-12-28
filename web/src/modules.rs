@@ -225,9 +225,10 @@ impl Modules {
                 _ => (page_name(ext, pkg), pkg),
             })
             .collect();
-        let finder = reached
+        let finder = plan
+            .views
             .iter()
-            .any(|(pkg, slice)| pkg == media::PACKAGE_ID && slice == media::VIEWFINDER);
+            .any(|v| plan.str(v.package) == MEDIA_PROVIDER);
         let local = packages.keys().any(|id| id.starts_with("local/"));
 
         // Standard streams share the typed resource path. Keeping them off the
@@ -316,18 +317,9 @@ impl Modules {
                 }
                 loaders.insert(ext.to_owned(), entry.into());
             } else if let Some(&(_, files)) = BETA.iter().find(|(name, _)| *name == slug) {
-                let slices = reached.iter().filter(|(name, _)| name == pkg);
-                // The camera's file serves its view too.
-                let slices: BTreeSet<_> = slices
-                    .map(|(_, slice)| match slice.as_str() {
-                        media::VIEWFINDER => "camera",
-                        slice => slice,
-                    })
-                    .collect();
-                let single = match slices.first() {
-                    Some(slice) if slices.len() == 1 => {
-                        files[1..].iter().find(|(name, _)| name == slice)
-                    }
+                let mut slices = reached.iter().filter(|(name, _)| name == pkg);
+                let single = match (slices.next(), slices.next()) {
+                    (Some((_, slice)), None) => files[1..].iter().find(|(name, _)| name == slice),
                     _ => None,
                 };
                 let files = single.map_or(files, std::slice::from_ref);
@@ -380,7 +372,7 @@ impl Modules {
                 }
                 if finder && pkg == media::PACKAGE_ID {
                     let view = include_bytes!("../../modules/packages/media/web/viewfinder.mjs");
-                    assets.insert(path(media::VIEWFINDER), view.to_vec());
+                    assets.insert(path("viewfinder"), view.to_vec());
                 }
                 loaders.insert(ext.to_owned(), path(files[0].0));
                 if matches!(slug, "auth-session" | "oauth") {
