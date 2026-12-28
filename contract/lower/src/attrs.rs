@@ -1136,6 +1136,18 @@ impl Lowerer<'_> {
                         sites.speak_as.get_or_insert(a.span);
                     }
                 }
+                if prop == PropId::AcceptsFirstClick {
+                    if tag != "button" {
+                        return err(
+                            "lower-attr-tag",
+                            "Write `-exact-accepts-first-click` on a `button` to choose whether the click that activates the window presses it.",
+                            a.span,
+                        );
+                    }
+                    if let Some(sites) = &mut self.sites {
+                        sites.accepts_first_click.get_or_insert(a.span);
+                    }
+                }
                 if prop == PropId::AppRegion {
                     let boxed = tags::tag(tag)
                         .is_some_and(|t| t.node_type == exact_kernel_style::NodeType::View);

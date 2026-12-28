@@ -737,6 +737,11 @@ pub fn speak_as(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilitySpeakAs)
 }
 
+/// Whether a button chooses how to handle the click that activates its window.
+pub fn accepts_first_click(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::AcceptsFirstClick)
+}
+
 /// Whether a box moves the window by its empty space.
 pub fn app_region(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AppRegion)

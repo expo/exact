@@ -724,6 +724,9 @@ fn painted_controls_in_the_title_bar_receive_clicks() {
   home "/"
 component App:
   state log = "-"
+  state count = 0
+  action grade:
+    count = count + 1
   action record(key: string):
     log = log + key
   view:
@@ -743,6 +746,9 @@ component App:
             box display="flex" role="button" press=record("V") aria-label="Preview" width=60 height=24:
               scroll testId="preview" width=60 height=24:
                 text "Words"
+          text `Grades: ${count}` testId="grades"
+          button "Good" press=grade testId="good" -exact-accepts-first-click=false
+          button "Play" press=record("A") testId="play"
           button "Below" press=record("L") testId="below" margin-top=50
           text(log, testId="log")
 "#,

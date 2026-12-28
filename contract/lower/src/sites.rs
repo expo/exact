@@ -289,6 +289,8 @@ pub struct Sites {
     pub severity: Option<Span>,
     /// First picture in an alert.
     pub alert_icon: Option<Span>,
+    /// First button with a window activation policy.
+    pub accepts_first_click: Option<Span>,
     /// First box that moves the window.
     pub app_region: Option<Span>,
     /// Native buttons outside a menu that can stack two texts, for host admission.

@@ -57,3 +57,23 @@ fn app_region_takes_the_words_of_css_on_a_box() {
         assert!(error.contains(says), "{to}: {error}");
     }
 }
+
+#[test]
+fn only_macos_buttons_can_decline_the_activation_click() {
+    let source = r#"component App:
+  state count = 0
+  action grade:
+    count = count + 1
+  view:
+    button "Good" press=grade -exact-accepts-first-click=false
+"#;
+    super::speak_as::check_hosts_of(
+        (&["macos"], "macOS entry"),
+        source,
+        6,
+        "Remove `-exact-accepts-first-click`",
+    );
+    let text = source.replace("button \"Good\" press=grade", "text \"Good\"");
+    let error = contract::compile(&text).unwrap_err().to_string();
+    assert!(error.contains("on a `button`"), "{error}");
+}

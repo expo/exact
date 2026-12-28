@@ -147,7 +147,11 @@ extension SessionView {
   if macMovesWindow(hit) == true { return true }
   for view in sequence(first: hit, next: \.superview) {
     guard let box = view as? SceneBoxView, box.isPressable else { continue }
-    return !box.isDisabled && !box.pointerEventsNone
+"#,
+        optional(selected.archive_plan.mac_first_click, r#"    if let hints: ExactSceneKeyboardHints = box.enclosingSessionView()?.snapshot?.row(box.nodeId, .keyboardhints),
+      hints.flags & 16 != 0 { return false }
+"#),
+        r#"    return !box.isDisabled && !box.pointerEventsNone
   }
   return false
 }

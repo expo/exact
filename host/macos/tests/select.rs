@@ -790,6 +790,7 @@ fn only_an_app_with_controls_links_the_first_click() {
         ("text \"Hello\"", false),
         ("column cursor=\"pointer\" width=10 height=10", false),
         ("button \"Go\"", true),
+        (r#"button "Good" -exact-accepts-first-click=false"#, true),
         ("text \"Go\" href=\"\"", false),
         ("text \"Go\" href=\"https://example.test/\"", true),
         ("text \"Go\" role=\"button\" press=go", true),
@@ -799,8 +800,12 @@ fn only_an_app_with_controls_links_the_first_click() {
             "component App:\n  state n = 0\n  action go:\n    n = 1\n  view:\n    {view}\n"
         );
         let plan = contract::compile(&source).unwrap();
-        let (_, links) = emit_links(&select_for_plan(&plan, &config, true));
+        let selected = select_for_plan(&plan, &config, true);
+        let (_, links) = emit_links(&selected);
         assert_eq!(links.contains("acceptsFirstMouse"), linked, "{view}");
+        let policy = view.contains("-exact-accepts-first-click");
+        assert_eq!(selected.archive_plan.mac_first_click, policy, "{view}");
+        assert_eq!(links.contains("hints.flags & 16"), policy, "{view}");
     }
 }
 
