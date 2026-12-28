@@ -1267,7 +1267,7 @@ fn reveal_seeks_only_the_addressed_outer_row_and_preserves_loaded_neighbors() {
     assert!(s.window_row("feed", &Value::Number(100.), None).is_none());
     let reveal = |s: &mut Session, key, block, outer| {
         let key = Value::Number(key);
-        let row = s.reveal_row("feed", &key, block, Some(outer), None, false);
+        let row = s.reveal_row("feed", &key, [block; 2], Some(outer), None, false);
         row.unwrap()
     };
     let (row, _) = reveal(&mut s, 77., "end", &folder).unwrap();
@@ -1437,7 +1437,7 @@ fn mac_nearest_reveals_reuse_the_opening_rows_in_both_directions() {
     for row in (1..=160).chain((0..160).rev()) {
         let key = Value::Number(f64::from(row));
         assert!(s
-            .reveal_row("threads", &key, "nearest", None, None, false)
+            .reveal_row("threads", &key, ["nearest"; 2], None, None, false)
             .unwrap()
             .is_some());
         let next = offset.clamp(
@@ -1467,9 +1467,16 @@ fn mac_nearest_reveals_reuse_the_opening_rows_in_both_directions() {
     // A nearest reveal of an already visible row sends no report. A gesture
     // that follows it still gets the ordinary acceleration buffer.
     settle(&mut s, id, 0.);
-    s.reveal_row("threads", &Value::Number(0.), "nearest", None, None, false)
-        .unwrap()
-        .unwrap();
+    s.reveal_row(
+        "threads",
+        &Value::Number(0.),
+        ["nearest"; 2],
+        None,
+        None,
+        false,
+    )
+    .unwrap()
+    .unwrap();
     let observed = s.report_list(id, 600., end, true, 0.5);
     settle(&mut s, id, observed);
     assert!(mounted_rows(&s, id).len() > slots);

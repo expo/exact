@@ -79,6 +79,7 @@ pub use preflight::{module_findings, preflight, undeclared_host, PreflightDiagno
 pub mod previews;
 pub use previews::{previews_path_json, verify_previews_path_json};
 mod fact_enums;
+mod frames;
 mod image_sources;
 mod map;
 mod scrolling;

@@ -9,6 +9,8 @@ typealias PlatformView = NSView
 let canonicalDepth = -CGFloat(1 << 34)
 /// Whether a link that is not paused always fires. That of a covered window does not.
 let canonicalLinkIsSteady = false
+/// For how many refreshes after a change AppKit still moves what is in a window.
+let canonicalSettling = 2
 
 @MainActor func canonicalIsOpen(_ host: SessionView) -> Bool { !host.retired && host.layer != nil }
 

@@ -135,7 +135,7 @@ fn writingsuggestions_needs_the_web_or_an_apple_host() {
 }
 
 #[test]
-fn markdown_block_moves_need_a_web_or_apple_entry() {
+fn markdown_commands_need_a_host_with_an_editor() {
     let source = br#"component App:
   state body = "top\n\nbottom"
   action up:
@@ -149,16 +149,20 @@ fn markdown_block_moves_need_a_web_or_apple_entry() {
       button "Down" press=down
 "#;
     let files = [("app.contract", &source[..])];
-    for host in ["ios", "macos", "android", "linux"] {
+    for host in ["ios", "macos", "linux", "android", "windows"] {
         let (out, _) = run(&format!("exact check {host}"), &files);
         let key = "command.format";
-        if matches!(host, "ios" | "macos") {
+        if matches!(host, "ios" | "macos" | "linux") {
             assert!(out.findings.is_empty(), "{host} {:?}", out.findings);
             continue;
         }
+        if host == "windows" {
+            let named = |f: &exact_diag::Diagnostic| f.message.contains("command `format`");
+            assert!(out.findings.iter().any(named), "{:?}", out.findings);
+            continue;
+        }
         // Android has no Markdown field at all, so it names the attribute too.
-        let named = if host == "android" { 2 } else { 1 };
-        assert_eq!(out.findings.len(), named, "{host} {:?}", out.findings);
+        assert_eq!(out.findings.len(), 2, "{host} {:?}", out.findings);
         assert_eq!(
             finding_sites(&out, key),
             [("app.contract", 4), ("app.contract", 6)],
@@ -166,7 +170,7 @@ fn markdown_block_moves_need_a_web_or_apple_entry() {
             out.findings
         );
         let hint = finding(&out, key).unwrap().expected.as_deref().unwrap();
-        assert!(hint.contains("web, iOS or macOS") && hint.contains("Remove"));
+        assert!(hint.contains("web, iOS, macOS or Linux") && hint.contains("Remove"));
     }
 }
 

@@ -995,7 +995,8 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::READ_TEXT) => {
             matches!(target, "ios" | "macos" | "android" | "linux")
         }
-        (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_PNG) => target == "android",
+        (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_PNG)
+        | (device::PACKAGE_ID, device::EXITS, device::EXIT_REASONS) => target == "android",
         (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_TEXT) => {
             matches!(target, "ios" | "macos" | "android")
         }
@@ -1210,7 +1211,10 @@ pub fn device_provider(
         plan,
         id,
         schema,
-        &[(device::CORE, device::CALLS)],
+        &[
+            (device::CORE, device::CALLS),
+            (device::EXITS, &[device::EXIT_REASONS]),
+        ],
         include_bytes!("../../registry/declarations/device.json"),
     )
 }
@@ -1401,12 +1405,13 @@ fn linked_slice(
         if live {
             streams.insert(name);
         }
-        let read = schema
+        // A resource reads an operation without sending it.
+        let reads = schema
             .operations
             .iter()
-            .any(|op| op.name == name && op.read_only);
-        if row.send == (live || read)
-            || row.live != live
+            .any(|op| op.slice == slice && op.name == name && op.read_only);
+        if row.live != live
+            || row.send == (live || reads)
             || plan.str(row.request) != format!("schema:{slice}:{digest:x}")
         {
             return Err(format!("Recompile {id} with the installed {slice} schema"));

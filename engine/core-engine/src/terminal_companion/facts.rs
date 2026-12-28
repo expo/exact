@@ -208,7 +208,7 @@ pub(super) fn presentation<const SPARSE: bool>(
             line_height: text.start.line_height(size),
             spacing: f32::from_bits(typo.spacing),
             clamp: typo.clamp,
-            balance: typo.text_wrap_style != 0,
+            balance: typo.text_wrap_style == 1,
             break_words: typo.overflow_wrap != 0,
             rtl: text.directed().then_some(layout.direction() as u32 != 0),
         });

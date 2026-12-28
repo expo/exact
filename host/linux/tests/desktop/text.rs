@@ -45,6 +45,41 @@ fn seeded_letter_spacing_fits_at_the_reported_width() {
 }
 
 #[test]
+fn only_balance_narrows_a_wrapped_paragraph() {
+    use exact_schema::TextWrapStyle::{Auto, Balance, Pretty};
+    let font = Font {
+        row: 36.,
+        edges: 0.,
+        slider: 0.,
+        round: true,
+        theme: Some(pango::FontDescription::from_string("Sans 10")),
+    }
+    .measurer();
+    let style = ResolvedStyle::initial();
+    let measure = |text, text_wrap_style, width| {
+        font.measure(&Measurement {
+            runs: &[TextRun::new(text, style)],
+            paragraph: Paragraph {
+                text_wrap_style,
+                ..Paragraph::initial(style)
+            },
+            width,
+            height: AxisOffer::MaxContent,
+            exclusions: &[],
+            atoms: Default::default(),
+        })
+    };
+    // Five words in the room of four break after the fourth, or after the third when balanced.
+    let room = measure("word word word word", Auto, AxisOffer::MaxContent).width;
+    let measure = |wrap| measure("word word word word word", wrap, AxisOffer::Definite(room));
+    let ordinary = measure(Auto);
+    assert_eq!(measure(Pretty), ordinary);
+    let balanced = measure(Balance);
+    assert_eq!(balanced.height, ordinary.height);
+    assert!(balanced.width < ordinary.width);
+}
+
+#[test]
 fn seeded_label_measurements_follow_the_run_and_font_context() {
     let font = Font {
         row: 36.,

@@ -1308,6 +1308,14 @@ impl BoxStyle {
         // Explicit stretch fills the flex line regardless of self-alignment.
         (alignment, stretches || self.size[cross].is_stretch())
     }
+
+    /// Whether the column `parent` lays the box out at one width, whatever height it gives it.
+    pub fn keeps_width_in_column(&self, parent: &BoxStyle) -> bool {
+        !self.uses_intrinsic_keyword(0)
+            && !self.has_intrinsic_bounds(0)
+            && (!self.size[0].is_auto()
+                || parent.flex_wrap == FlexWrap::Nowrap && self.cross_alignment(parent, 0).1)
+    }
 }
 
 #[cfg(test)]
