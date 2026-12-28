@@ -533,6 +533,8 @@ fn app_intent_exports_the_contract_tool() -> Result<()> {
     }).to_string())?;
     let product = build_path(Options::release(true), "toolface", &source, true)?;
     let out = product.bundle.parent().unwrap();
+    let binary = fs::read(&product.executable)?;
+    assert!(binary.windows(16).any(|s| s == b"__swift5_fieldmd"));
     let swift = fs::read_to_string(out.join("AppTools.swift"))?;
     let request = swift
         .find(r#"$input.requestValue("What did you eat?")"#)

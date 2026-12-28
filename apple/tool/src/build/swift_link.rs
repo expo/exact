@@ -1113,7 +1113,8 @@ pub(super) fn compile_and_link(
     if ctx.flags.field_change && per_app {
         args.extend(strings(&["-D", "FIELD_CHANGE"]));
     }
-    let app_swift = has_app_swift(packages, false);
+    // App Intents uses reflection to match a parameter to its stored field.
+    let app_swift = has_app_swift(packages, false) || ctx.own.tools.is_some();
     let mut exported_hooks = Vec::new();
     if !development {
         args.extend(macos_release_swift_flags(app_swift));
