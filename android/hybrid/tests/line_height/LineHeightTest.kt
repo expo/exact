@@ -295,8 +295,9 @@ internal fun checkTallGlyphs(
             measurer.measure(text, size, 400, family, false, line, 0f, false, 300f, 0, it)
         }[1]
         val tall = "\u5c71\u1019\u103C\u102D"
+        val wrapped = "H$tall" + " One two three".repeat(8)
         // The glyph comes and goes in one editor, and an authored height keeps every line as it is.
-        for ((text, line) in listOf("H\nH\nH" to 0f, "H\nH$tall\nH" to 0f, "H\nH$tall\nH" to 60f, "${tall}\nH\n$tall" to 0f, "H\nH\nH" to 0f)) {
+        for ((text, line) in listOf("H\nH\nH" to 0f, "H\nH$tall\nH" to 0f, "H\nH$tall\nH" to 60f, "${tall}\nH\n$tall" to 0f, wrapped to 0f, "H\nH\nH" to 0f)) {
             node.text = text
             node.lineHeight = line
             node.height = height(text, line)
@@ -313,14 +314,14 @@ internal fun checkTallGlyphs(
             var shift = 0f
             val lines = draw.linesOf(label.apply { width = 300f }, Color.BLACK) { _, y -> shift = y }
             val name = "density=$density content-sized editor of $size in $family, line $line, ${text.length}"
-            val plain = height("H\nH\nH", line)
+            val plain = height(text.replace(tall, ""), line)
             // At 16 dp the taller glyph can round to the font's own line.
             val grows = tall in text && line == 0f
             if (if (grows) node.height < plain || size == 32f && node.height == plain else node.height != plain) {
                 failures.add("$name is ${node.height} high, plain $plain")
             }
             if (edit.canScrollVertically(1)) failures.add("$name scrolls ${edit.layout.height} px in ${edit.height}")
-            for (i in 1 until 3) {
+            for (i in 1 until lines.lineCount) {
                 fun step(layout: Layout) = layout.getLineBaseline(i) - layout.getLineBaseline(i - 1)
                 if (kotlin.math.abs(step(edit.layout) - step(lines)) > 1) {
                     failures.add("$name has line $i ${step(edit.layout)} px below the last, a label ${step(lines)}")

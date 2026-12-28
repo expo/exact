@@ -106,15 +106,29 @@ internal val TextView.linePitchPx: Int get() = lineHeight - paint.fontMetricsInt
 internal class TallLines(
     val paint: TextPaint, val box: LineBox, val density: Float, val above: Int, val room: Int,
 ) : LineHeightSpan, UpdateLayout {
+    private var raisedEnd = -1
+    private var ascent = 0
+    private var descent = 0
+
     override fun chooseHeight(
         text: CharSequence, start: Int, end: Int, spanstartv: Int, lineHeight: Int, fm: Paint.FontMetricsInt,
     ) {
+        // Android hands the metrics of a line on to the next one in the paragraph.
+        if (start == raisedEnd && text[start - 1] != '\n') set(fm, ascent, descent)
+        raisedEnd = -1
         val glyphs = paint.tallGlyphs(text, start, end) ?: return
         fun px(own: Int, glyph: Int) = (maxOf(own, (glyph / density).roundToInt()) * density).roundToInt()
-        fm.ascent = above - px(box.above, -glyphs.ascent)
-        fm.descent = px(box.below, glyphs.descent) - (room - above)
-        fm.top = fm.ascent
-        fm.bottom = fm.descent
+        raisedEnd = end
+        ascent = fm.ascent
+        descent = fm.descent
+        set(fm, minOf(ascent, above - px(box.above, -glyphs.ascent)), maxOf(descent, px(box.below, glyphs.descent) - (room - above)))
+    }
+
+    private fun set(fm: Paint.FontMetricsInt, ascent: Int, descent: Int) {
+        fm.ascent = ascent
+        fm.descent = descent
+        fm.top = ascent
+        fm.bottom = descent
     }
 }
 
