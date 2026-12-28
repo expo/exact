@@ -762,9 +762,9 @@ pub(crate) fn project(
             }
         }
         let release = !options.development && options.fragment.is_none() && census.embed.is_none();
-        // A route's slide can hold back the change that an earlier press made. A page that
-        // captures keys cannot move its script to a file (`tx_lazy`), whatever its size.
-        let keeps = !plan.facts.route_options.slide && !crate::events::root_capture(plan);
+        // A page that captures keys cannot move its script to a file (`tx_lazy`), whatever its
+        // size.
+        let keeps = !crate::events::root_capture(plan);
         let early = page.cold.pressed || page.cold.picked.is_some();
         if early && whole_script && keeps && release {
             out.early.insert(file.clone());

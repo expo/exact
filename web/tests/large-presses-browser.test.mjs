@@ -391,6 +391,38 @@ component App:
       input aria-label="Free" testId="free"
       text \`\${top(nav).name}\${from} \${n}\` testId="at"
 `;
+// Each move of these pages slides. The first page draws every visit, and the second only the top one.
+const moves = `routes nav:
+  home "/":
+    detail "/detail"
+
+component App:
+  state n = 0
+  action add:
+    n = n + 1
+  action open(url: string):
+    nav = push(nav, url)
+  action back:
+    nav = back(nav)
+  view:
+`;
+const slides = moves + `    main:
+      for entry in stack(nav) key=entry.id:
+        if entry.name == "home":
+          column navigationKey=entry.id.toString():
+            button "Open" press=open("/detail") testId="open"
+        if entry.name == "detail":
+          column navigationKey=entry.id.toString():
+            button "Return" press=back testId="back"
+      text top(nav).name testId="at"
+`;
+const slide = moves + `    column:
+      button "Add" press=add testId="add"
+      button "Open" press=open("/detail") testId="open"
+      button "Another" press=open("/") testId="another"
+      button "Return" press=back testId="back"
+      text \`\${top(nav).name} \${n}\` testId="at"
+`;
 // Four pages share this script, which stands in one file.
 const shared = `routes nav:
   tab home "/" render=build
@@ -435,6 +467,8 @@ const pages = {}, browsers = {}, scripts = {
   'large shell': [shell + filler, {web_routes: {client_shell: true}}],
   'live shell': [live(shell) + filler, {web_live_markdown: true, web_routes: {client_shell: true}}],
   'asking shell': [asking(shell), {web_routes: {client_shell: true}}],
+  slide: [slide, {web_routes: {client_shell: true, transition: 'slide'}}],
+  slides: [slides, {web_routes: {client_shell: true, transition: 'slide'}}],
   'asking live shell': [asking(live(shell)), {web_live_markdown: true, web_routes: {client_shell: true}}],
 };
 beforeAll(async () => {
@@ -450,7 +484,7 @@ beforeAll(async () => {
     deferred, escaped, choices: choices + filler, chosen: choices + rows, moved: moved + filler,
     range: rangeOnly + filler, kinds: kinds + filler, asleep: kinds + rows, styled: styled + filler,
     form: form + filler, 'routed form': shell.replaceAll(tabs, ' render=build') + filler, shared,
-    trips: trips + filler, commits: commits + filler, both: commits.replace('change=commit', 'input=edit change=commit') + filler,
+    asking: asking(form) + filler, trips: trips + filler, commits: commits + filler, both: commits.replace('change=commit', 'input=edit change=commit') + filler,
   })]) {
     const app = join(work, 'app-' + name);
     mkdirSync(app);
@@ -470,7 +504,7 @@ afterAll(async () => {
 // time. Then the rest arrives and `late` is pressed. With `before`, an earlier visit presses
 // those, and this one is its reload, or with `back` the return to it. With `site`, the script files
 // of that page wait too, and with `whole` only they do.
-async function visit(engine, html, early, late, read, {refused = [], before, chosen, back, stops, query = '', site, whole} = {}) {
+async function visit(engine, html, early, late, read, {refused = [], before, chosen, back, stops, query = '', site, whole, reply} = {}) {
   const rest = Promise.withResolvers(), bytes = gzipSync(html);
   let stalls = !before;
   const server = Bun.serve({hostname: '127.0.0.1', port: 0, idleTimeout: 60, async fetch(request) {
@@ -492,8 +526,7 @@ async function visit(engine, html, early, late, read, {refused = [], before, cho
   const page = await browsers[engine].newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  if (site) await page.route('https://feed.example/**', route =>
-    route.fulfill({json: 'note', headers: {'access-control-allow-origin': '*'}}));
+  await page.route('https://feed.example/**', async route => await reply?.promise !== 'closed' && route.fulfill({json: 'note', headers: {'access-control-allow-origin': '*'}}));
   try {
     if (before) {
       await page.goto(server.url.href);
@@ -534,6 +567,7 @@ async function visit(engine, html, early, late, read, {refused = [], before, cho
     return states;
   } finally {
     rest.resolve();
+    reply?.resolve('closed');
     await page.close();
     server.stop(true);
   }
@@ -687,6 +721,51 @@ for (const engine of engines) test(`${engine}: an early press moves to another p
   const taken = once(trips, 'own===document.body||n.contains(own)?aim:()=>{}', 'aim');
   expect(await run(taken, on), 'a focus that is taken').toEqual(['home 10', 1, 'draft', 1]);
 }, 120000);
+
+for (const engine of engines) test(`${engine}: a slide ends before the next early action`, async () => {
+  const run = async (name, early, options, change = html => html) => {
+    // The script of this page stands in a file.
+    const [path] = /assets\/session\.[\w-]+\.js/.exec(pages[name]), file = join(work, name, path);
+    const script = readFileSync(file, 'utf8');
+    writeFileSync(file, change(script));
+    try {
+      const arrived = () => !document.activeViewTransition && document.querySelector('button').onclick && [
+        document.querySelector('[data-testid=at]').textContent, navigation.currentEntry.getState().router.stack.length];
+      // The file differs from its hash when a seed changes it.
+      const html = pages[name].replace(/ integrity="[^"]*"/g, '');
+      return (await visit(engine, html, early, [], arrived, {site: name, whole: true, ...options}))[0];
+    } finally { writeFileSync(file, script); }
+  };
+  expect(await run('slide', ['add', 'open'])).toEqual(['detail 1', 2]);
+  expect(await run('slide', ['open', 'add'])).toEqual(['detail 1', 2]);
+  expect(await run('slide', ['open', 'another'])).toEqual(['home 0', 3]);
+  expect(await run('slide', ['open', 'back'])).toEqual(['home 0', 1]);
+  const pending = script => once(script, 'of log){slideFlush();', 'of log){');
+  expect(await run('slide', ['open', 'another'], {}, pending), 'a slide that is dropped').toEqual(['home 0', 1]);
+  // The loop draws the first visit until the slide begins, so its button counts once.
+  expect(await run('slides', ['open'])).toEqual(['detail', 2]);
+  expect(await run('slides', ['open', 'open'])).toEqual(['detail', 2]);
+  // The history restores more visits than the document shows.
+  const ended = count => page => page.waitForFunction(count => !document.activeViewTransition &&
+    navigation.currentEntry.getState()?.router?.stack.length === count, count);
+  const before = ['open', ended(2), 'another', ended(3)];
+  expect(await run('slide', ['open'], {before})).toEqual(['home 0', 3]);
+}, 60000);
+
+for (const engine of engines) test(`${engine}: early presses run while the opening request waits`, async () => {
+  const html = pages.asking, reply = Promise.withResolvers();
+  // The script starts before the reply, and the presses do not wait for it.
+  const answer = async page => {
+    const received = page.waitForResponse('https://feed.example/note');
+    reply.resolve();
+    await received;
+  };
+  expect(await visit(engine, html, [type('one'), 'save', 'add'], [answer, 'add'], written, {reply}))
+    .toEqual([['draft one,save one,add,', ''], ['draft one,save one,add,add,', '']]);
+  const stopped = once(html, 'function drain(refused){', 'throw Error("no start");$&');
+  const [log] = (await visit(engine, stopped, ['add', 'add'], [], written, {refused: ['no start']}))[0];
+  expect(log).toBe('');
+}, 60000);
 
 // What a person does with the keyboard, and what the page shows of it.
 const keys = (on, ...keys) => ({on, keys});
@@ -903,7 +982,7 @@ for (const engine of engines) test(`${engine}: a press on a label runs its actio
 }, 60000);
 
 for (const engine of engines) test(`${engine}: a page whose script is in a file keeps early presses`, async () => {
-  for (const name of Object.keys(scripts)) {
+  for (const name of Object.keys(scripts).filter(name => name.includes('shell'))) {
     expect(pages[name]).toContain('<script src="/assets/session.');
     const run = async (html, early, options) => (await visit(engine, html, early, ['add'], written, {site: name, whole: true, ...options}));
     expect(await run(pages[name], ['add', 'add']), name).toEqual([['add,add,', ''], ['add,add,add,', '']]);

@@ -447,6 +447,10 @@ pub(super) fn drain(plan: &Plan, cold: ColdControls) -> String {
         ),
     );
     let run = if run.is_empty() { "n.onclick(e);" } else { run };
+    // The change of an earlier press waits for the slide's capture. A live press ends that too.
+    let slide = plan.facts.route_options.slide;
+    let settle = pick(slide, "slideFlush();");
+    let done = pick(slide && cold.picks.is_some(), "if(rest.size)slideFlush();");
     let same = pick(!presses.still || cold.routed, "&&at===site(k)");
     let button = choose(cold.labelled, ":is(button:enabled,label)", "button:enabled");
     let open = match cold.inert {
@@ -470,7 +474,7 @@ pub(super) fn drain(plan: &Plan, cold: ColdControls) -> String {
         "if(rest.sent){controlRelease(rest.sent);rest.sent=null;}",
     );
     format!(
-        "function drain(refused){{const log=r._log||[]{rest},site=k=>/^n?({kept})(?!\\d)/.exec(k)?.[1]{here}{aim};{declared}r._log=r.onclick=null;for(const [n,e,k{batch}] of log){{{media}{deliver}if(refused)continue;const at=site(n._k??n.dataset.k??n.dataset.x);if(at{same}&&{open}&&n.onclick{first}{visit}){{{ran}{release}{run}}}}}{last}}}"
+        "function drain(refused){{const log=r._log||[]{rest},site=k=>/^n?({kept})(?!\\d)/.exec(k)?.[1]{here}{aim};{declared}r._log=r.onclick=null;for(const [n,e,k{batch}] of log){{{settle}{media}{deliver}if(refused)continue;const at=site(n._k??n.dataset.k??n.dataset.x);if(at{same}&&{open}&&n.onclick{first}{visit}){{{ran}{release}{run}}}}}{done}{last}}}"
     )
 }
 
