@@ -644,7 +644,7 @@ fn distinguishes_computed_touch_action_from_other_computed_styles() {
 }
 
 #[test]
-fn native_checks_warn_about_settings_that_only_the_web_uses() {
+fn shortcut_warnings_follow_host_support() {
     let source = br#"routes nav:
   home "/"
 component App:
@@ -660,7 +660,8 @@ component App:
       "file_handlers": []
     }"#;
     let files: super::Files = &[("app.contract", source), ("app.json", manifest)];
-    for host in ["ios", "android", "macos"] {
+    assert!(run("exact check ios", files).0.findings.is_empty());
+    for host in ["android", "macos"] {
         let (out, _) = run(&format!("exact check {host}"), files);
         assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
         let [warning] = out.findings.as_slice() else {
@@ -670,6 +671,51 @@ component App:
         assert_eq!(warning.actual.as_deref(), Some("shortcuts"));
     }
     assert!(run("exact check web", files).0.findings.is_empty());
+
+    let manifest = br#"{
+      "app": {"id":"org.example.reader","name":"Reader"},
+      "file_handlers":[{"action":"/","accept":{"application/epub+zip":[".epub"]}}],
+      "launch_handler":{"client_mode":"navigate-new"},
+      "grants":["fs.read doc:/"]
+    }"#;
+    let files: Files = &[("app.contract", source), ("app.json", manifest)];
+    assert!(run("exact check macos", files).0.findings.is_empty());
+    for cmd in [
+        "exact build macos --plan --host-pack pack",
+        "exact build macos --plan --export-host-pack",
+        "exact check macos --host-pack pack",
+    ] {
+        let (pack, _) = run(cmd, files);
+        assert_ne!(pack.exit_code, 0, "{cmd}");
+        assert!(
+            pack.findings
+                .iter()
+                .any(|f| f.actual.as_deref() == Some("file_handlers")
+                    && f.message.contains("standalone")),
+            "{cmd}: {:?}",
+            pack.findings
+        );
+    }
+    let web = br#"{
+      "app": {"id":"org.example.reader","name":"Reader"},
+      "file_handlers":[{"action":"/","accept":{"image/png":[".png"]}}],
+      "launch_handler":{"client_mode":"navigate-existing"}
+    }"#;
+    let shared: Files = &[("app.contract", source), ("app.json", web)];
+    assert_eq!(run("exact check web", shared).0.exit_code, 0);
+    for cmd in ["exact check macos", "exact build macos --plan"] {
+        let (out, _) = run(cmd, shared);
+        let finding = &out.findings[0];
+        assert_eq!(finding.actual.as_deref(), Some("file_handlers"));
+        assert!(finding.message.contains("navigate-new"));
+        assert_eq!(finding.range.as_ref().unwrap().file, "app.json");
+    }
+    assert_eq!(
+        run("exact check ios", files).0.findings[0]
+            .actual
+            .as_deref(),
+        Some("file_handlers")
+    );
 }
 
 #[test]

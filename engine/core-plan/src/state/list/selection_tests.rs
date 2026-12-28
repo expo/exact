@@ -1057,8 +1057,14 @@ fn drop_of(s: &Session, lists: [SlotId; 2], item: &str, before: Option<&str>) ->
     let several = s.drops_several(lists[1]);
     let ident = |key: &str| format!("s:{key}");
     let before = before.map(ident);
-    let (rows, before) =
-        s.reorder_drop(lists[0], lists[1], &ident(item), before.as_deref(), several)?;
+    let (rows, before) = s.reorder_drop(
+        lists[0],
+        lists[1],
+        &ident(item),
+        before.as_deref(),
+        several,
+        false,
+    )?;
     let rows: Vec<_> = rows.iter().map(|key| &key[2..]).collect();
     let before = before.as_deref().map_or("end", |key| &key[2..]);
     Some(format!("{} | {before}", rows.join(" ")))
@@ -1093,7 +1099,7 @@ fn a_drop_moves_the_selected_rows_in_the_order_of_the_list() {
         let drop = drop_of(&s, [shelf; 2], item, before);
         assert_eq!(drop.as_deref(), moved, "{selected:?}: {item} to {before:?}");
         // An action that takes the key of one row gets one row.
-        let one = s.reorder_drop(shelf, shelf, &format!("s:{item}"), None, false);
+        let one = s.reorder_drop(shelf, shelf, &format!("s:{item}"), None, false, false);
         assert!(one.is_none_or(|(rows, _)| rows == [format!("s:{item}")]));
     }
     let s = selection_session(SHELF);
@@ -1135,7 +1141,7 @@ fn a_dropped_selection_leaves_the_held_row_where_it_was_dropped() {
     assert_eq!(place(&s), (52, 80.));
     // Two rows above the window join the held one in front of the row that follows it.
     let (rows, before) = s
-        .reorder_drop(shelf, shelf, "s:52", Some("s:53"), true)
+        .reorder_drop(shelf, shelf, "s:52", Some("s:53"), true, false)
         .unwrap();
     assert_eq!((rows.len(), before.as_deref()), (3, Some("s:53")));
     s.list_remember_reorder_drop(shelf, rows.into_iter().collect());

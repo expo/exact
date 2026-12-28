@@ -650,3 +650,73 @@ fn a_column_as_wide_as_its_content_breaks_and_joins_its_line() {
     ];
     assert_fresh(page, &edits);
 }
+
+/// An item with a percentage padding is as wide as its content in a wrapping column of 70 px, also
+/// under a maximum height. The general solver lays out the lanes and the column around both, and
+/// asks for the wrapping one again at its content's height. The width is Chromium's and Firefox's.
+#[test]
+fn an_item_wider_than_its_wrapping_column_keeps_its_width_under_a_maximum_height() {
+    let wraps = BoxStyle {
+        size: [px(70.), LengthValue::Auto],
+        ..limited(wrapping(vec![]).0)
+    };
+    let mut padded = style(Display::Block);
+    padded.padding[1] = LengthValue::Percent(0.1);
+    let item = node(padded, vec![rigid(75., 20.)]);
+    let lanes = |height| BoxStyle {
+        size: [LengthValue::Auto, height],
+        ..style(Display::GridLanes)
+    };
+    let beside = node(lanes(LengthValue::Auto), vec![]);
+    let page = node(column(), vec![beside, node(wraps, vec![item])]);
+    let edits = [
+        Edit::Style(1, lanes(px(5.))),
+        Edit::Style(4, rigid(75., 22.).0),
+    ];
+    assert_widths(&page, &edits, 3, &[82.; 3]);
+}
+
+/// A percentage height is nothing until the wrapping column has its content height, 30 px or 50 px,
+/// and then breaks its line: the column around it is 78 px high and as wide as its content. The
+/// widths are Chromium's. Firefox gives the column of two lines the 50 px of its second one.
+#[test]
+fn a_percentage_height_breaks_a_column_at_its_content_height() {
+    let start = BoxStyle {
+        align_items: AlignItems::FlexStart,
+        ..column()
+    };
+    let high = |s: BoxStyle| BoxStyle {
+        size: [LengthValue::Auto, px(78.)],
+        ..s
+    };
+    let wraps = as_wide_as_its_content(FlexWrap::Wrap);
+    let at_start = BoxStyle {
+        align_self: AlignSelf::FlexStart,
+        ..wraps.clone()
+    };
+    let flex = style(Display::Flex);
+    for (row, around, wraps, inside) in [
+        (high(flex.clone()), start.clone(), wraps.clone(), vec![]),
+        (
+            high(flex.clone()),
+            start.clone(),
+            wraps.clone(),
+            vec![rigid(20., 20.)],
+        ),
+        (high(flex.clone()), column(), at_start, vec![]),
+        (flex, high(start), wraps, vec![]),
+    ] {
+        let second = |height| BoxStyle {
+            size: [px(50.), height],
+            ..style(Display::Block)
+        };
+        let items = vec![
+            rigid(10., 30.),
+            node(second(LengthValue::Percent(0.5)), inside),
+        ];
+        let around = node(around, vec![rigid(120., 16.), node(wraps, items)]);
+        let page = node(row, vec![around]);
+        let edits = [px(30.), LengthValue::Percent(0.5)].map(|h| Edit::Style(5, second(h)));
+        assert_widths(&page, &edits, 3, &[60., 50., 60.]);
+    }
+}

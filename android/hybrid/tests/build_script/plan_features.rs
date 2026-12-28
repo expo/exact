@@ -19,7 +19,7 @@ plan_answers() {{
     done
     echo
 }}
-rustflags= app_dir=app has_collection=0 has_audio_level=0 has_event_streams=0 has_socket_streams=0 has_canvas_capture=0 has_live_updates=0
+rustflags= app_dir=app has_collection=0 has_audio_level=0 has_event_streams=0 has_socket_streams=0 has_canvas_capture=0 has_show_file=0 has_live_updates=0
 {questions}
 {flags}
 done
@@ -46,6 +46,8 @@ printf '%s' "$rustflags""#
         "--has-image-fade",
         "--has-reveal-results",
         "--has-scroll-metrics",
+        "--has-point-reads",
+        "--has-pointers",
         "--has-page-scroll",
         "--has-own-spinbutton",
         "--has-text-selection",
@@ -72,6 +74,8 @@ printf '%s' "$rustflags""#
             "--cfg exact_image_fade ",
             "--cfg exact_reveal_results ",
             "--cfg exact_scroll_metrics ",
+            "--cfg exact_point_reads ",
+            "--cfg exact_pointers ",
             "--cfg exact_page_scroll ",
             "--cfg exact_own_spinbutton --cfg exact_slider_text ",
             "--cfg exact_android_selection ",

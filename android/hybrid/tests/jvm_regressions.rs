@@ -178,6 +178,9 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/tests/jvm/SplashExitTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/NativePressTest.kt"));
     full_kt.push(root.join("android/tool/src/native_views/SharedPngs.kt"));
+    full_kt.push(root.join("android/tool/src/native_views/LentFiles.kt"));
+    full_kt.push(root.join("android/tool/src/native_views/ShownFiles.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/share/ShowFileGrants.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/url/Grants.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/capture/CaptureGrants.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/GeometryProjectionTest.kt"));
@@ -203,6 +206,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/tests/jvm/TouchActionTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/GlyphBackgroundTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/BackdropBlurTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/ImageDiskCacheTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ImageEventsTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ImageLoadTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/FontWeightAxisTest.kt"));
@@ -256,6 +260,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     surfaces.push(root.join("android/hybrid/tests/jvm/DeclaredWidgets.kt"));
     surfaces.push(root.join("android/hybrid/tests/jvm/live_updates/Declared.kt"));
     surfaces.push(root.join("modules/packages/clipboard/android/ClipboardText.kt"));
+    surfaces.push(root.join("android/hybrid/tests/jvm/share/ShowFileGrants.kt"));
     surfaces.push(root.join("android/hybrid/tests/jvm/url/Grants.kt"));
     surfaces.push(root.join("android/hybrid/tests/jvm/capture/CaptureGrants.kt"));
     run_checked(
@@ -351,6 +356,10 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     gestures.push(
         root.join("android/hybrid/tests/jvm/gesture_stubs/exact/android/ScreenTurnNative.java"),
     );
+    gestures.push(root.join("android/hybrid/tests/jvm/PointersTest.java"));
+    gestures.push(
+        root.join("android/hybrid/tests/jvm/gesture_stubs/exact/android/PointersNative.java"),
+    );
     gestures.push(root.join("android/hybrid/tests/jvm/DialogBackdropTest.java"));
     let gesture_cp =
         std::env::join_paths([&full_classes, &android_jar, &shell_classes, &stdlib]).unwrap();
@@ -389,14 +398,17 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
         "javac ShareTest",
     );
     let paths = std::iter::once(shares).chain(std::env::split_paths(&gesture_run_cp));
-    run_checked(
-        jdk.command("java")
-            .args(["-ea", "-cp"])
-            .arg(std::env::join_paths(paths).unwrap())
-            .arg("exact.android.ShareTest")
-            .arg(&stage.0),
-        "java ShareTest",
-    );
+    let paths = std::env::join_paths(paths).unwrap();
+    for test in ["ShareTest", "ShowFileTest"] {
+        run_checked(
+            jdk.command("java")
+                .args(["-ea", "-cp"])
+                .arg(&paths)
+                .arg(format!("exact.android.{test}"))
+                .arg(stage.0.join(test)),
+            test,
+        );
+    }
     let markdown_cp = [
         &gesture_classes,
         &stub_android_classes,
@@ -840,6 +852,7 @@ object PlainStubParityTest {
         "DisclosureStubKt.class",
         "DisplayCornerStubKt.class",
         "ScreenTurnStubKt.class",
+        "PointersStubKt.class",
         "ElementActionsStubKt.class",
         "EventFactsStubKt.class",
         "EventStreamsStubKt.class",
@@ -866,6 +879,7 @@ object PlainStubParityTest {
         "ImageFadeStubKt.class",
         "KeySurfaceStubKt.class",
         "KeyframesStubKt.class",
+        "LaunchQueueStubKt.class",
         "LaunchingApplicationStubKt.class",
         "LineRoomStubKt.class",
         "ListRevealsStubKt.class",
@@ -897,6 +911,7 @@ object PlainStubParityTest {
         "SharedElementsStub.class",
         "SharedElementsStubKt.class",
         "ShortcutsStubKt.class",
+        "ShowFileStubKt.class",
         "ShowPickerStubKt.class",
         "SliderStubKt.class",
         "SnapChangesStubKt.class",
@@ -983,6 +998,7 @@ object PlainStubParityTest {
                 "StatusBarStubKt",
                 "CornerNative",
                 "ScreenTurnNative",
+                "PointersNative",
                 "getRoundedCorner",
                 "BorderPatternStubKt",
                 "ImageBlurStubKt",
@@ -1033,6 +1049,7 @@ object PlainStubParityTest {
                 "\0\u{1e}exact/android/ScrollClipStubKt",
                 "\0\u{21}exact/android/DisplayCornerStubKt",
                 "\0\u{1e}exact/android/ScreenTurnStubKt",
+                "\0\u{1c}exact/android/PointersStubKt",
                 "\0\u{1e}exact/android/FocusPairsStubKt",
                 "\0\u{1e}exact/android/EventFactsStubKt",
                 // An inlined call leaves its name inside a longer one.

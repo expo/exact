@@ -404,6 +404,7 @@ pub(super) struct SwiftHooks {
     pub icon_rows: bool,
     /// `host.ios.infoPlist` gives that menu items of its own.
     pub icon_items: bool,
+    pub local_collection: bool,
     pub button_hints: bool,
     pub access_options: bool,
     pub accessibility_actions: bool,
@@ -517,6 +518,7 @@ pub(super) struct SwiftHooks {
     pub remote_tab_icons: bool,
     pub custom_fonts: bool,
     pub font_lines: bool,
+    pub numerals: bool,
     pub face_options: bool,
     pub inset_clip: bool,
     /// A subtree stops the reader's text size from growing.
@@ -634,6 +636,8 @@ pub(super) struct SwiftHooks {
     pub page_detents: Vec<(u32, Vec<String>)>,
     pub selected_stop: bool,
     pub route_grabber: bool,
+    /// A page chooses among the stops of its sheet route.
+    pub sheet_stops: bool,
     pub sheet_options: Vec<(exact_plan::RouteSheetOptionsRow, Option<String>)>,
     pub window_split_acceptance: bool,
     pub tier2_text: bool,

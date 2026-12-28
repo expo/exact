@@ -167,7 +167,7 @@ pub fn schema() -> ModuleSchema {
     let video_hint = format!(
         "Use {START_VIDEO} and {STOP_VIDEO} only in an iOS or Android app, and {MUTE_VIDEO} only in an iOS app."
     );
-    let playback_hint = format!("Use {PLAYBACK_LEVEL} only in a web, iOS or Android app.");
+    let playback_hint = format!("Use {PLAYBACK_LEVEL} only in a web, iOS, macOS or Android app.");
     let still_hint =
         format!("Use {STILL_PHOTO} on Android or {PHOTO} for a preview frame on iOS or the web.");
     let no_capture = format!(
@@ -591,10 +591,10 @@ pub fn schema() -> ModuleSchema {
         if !target.supported || target.target == Target::Android {
             continue;
         }
-        let mut served = vec![AUDIO.into()];
+        let mut served = vec![AUDIO.into(), PLAYBACK.into()];
         let mut hint = still_hint.clone();
         if matches!(target.target, Target::Web | Target::Ios) {
-            served.extend([CAMERA.into(), PLAYBACK.into()]);
+            served.push(CAMERA.into());
             if target.target == Target::Ios {
                 served.push(VIDEO.into());
             } else {
@@ -602,7 +602,7 @@ pub fn schema() -> ModuleSchema {
             }
         } else {
             hint = format!(
-                "{video_hint} {hint} {playback_hint} Use Viewfinder with takePhoto on iOS, Android or the web."
+                "{video_hint} {hint} Use Viewfinder with takePhoto on iOS, Android or the web."
             );
         }
         target.predicates.push(SupportPredicate {

@@ -15,6 +15,7 @@
 }
 -keep class exact.android.ChildOrder
 -keep class exact.android.ShareKt
+-keep class exact.android.ShowFileKt
 -keep class exact.android.MaterialBackdrop
 -keep class exact.android.BoundShapes
 -keep class exact.android.BoundDashes
@@ -72,6 +73,9 @@
     public static native <methods>;
 }
 -keep class exact.android.ScreenTurnNative {
+    public static native <methods>;
+}
+-keep class exact.android.PointersNative {
     public static native <methods>;
 }
 -keep class exact.android.MotionNative {

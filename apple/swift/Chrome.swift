@@ -270,8 +270,14 @@ private final class ChromeTitle {
       }
       #if TEXT_STYLES
         if weight != 0 {
+          // UIKit stops its own inline title at this size, so that more of a long one fits.
+          let largest = UITraitCollection(preferredContentSizeCategory: .extraExtraLarge)
           func font(_ style: UIFont.TextStyle) -> UIFont {
-            let size = UIFont.preferredFont(forTextStyle: style, compatibleWith: traits).pointSize
+            var size = UIFont.preferredFont(forTextStyle: style, compatibleWith: traits).pointSize
+            if style == .headline {
+              size = min(
+                size, UIFont.preferredFont(forTextStyle: style, compatibleWith: largest).pointSize)
+            }
             return .systemFont(ofSize: size, weight: textWeight(weight))
           }
           appearance.titleTextAttributes[.font] = font(.headline)
@@ -573,9 +579,12 @@ extension SessionView {
   func sharingBarItem(_ id: UInt32, in window: UIWindow) -> (UIViewController, UIBarButtonItem)? {
     guard let item = projectedBarItems[id] as? ProjectedBarButton, let controller = item.owner,
       controller.viewIfLoaded?.window === window,
-      let nav = controller.navigationController, nav.topViewController === controller,
-      !nav.isNavigationBarHidden
+      let nav = controller.navigationController, nav.topViewController === controller
     else { return nil }
+    if !nav.isToolbarHidden, controller.toolbarItems?.contains(item) == true {
+      return (controller, item)
+    }
+    guard !nav.isNavigationBarHidden else { return nil }
     let bar = controller.navigationItem
     return bar.leftBarButtonItems?.contains(item) == true
       || bar.rightBarButtonItems?.contains(item) == true ? (controller, item) : nil

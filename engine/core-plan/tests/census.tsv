@@ -5,7 +5,7 @@ plan	apple-alerts	app	0	0
 plan	apple-alerts/inline-tip	app	0	0
 default	plan	apple-appearance	app	3	3	style.scroll_margin_left=1 style.scroll_padding_left=1 style.scroll_padding_right=1
 appkit	plan	apple-appearance	app	0	0
-plan	apple-fields	app	1	4	prop.keyboardContext=4
+plan	apple-fields	app	0	0
 plan	apple-gestures	app	0	0
 default	plan	apple-gestures/ink	app	1	1	handlers.event.pan=1
 appkit	plan	apple-gestures/ink	app	0	0
@@ -280,7 +280,7 @@ used	node.SvgRect	2
 used	node.Text	2997
 used	node.TextInput	108
 used	node.Video	2
-used	node.View	1711
+used	node.View	1713
 used	node.WebView	2
 used	nodes.arm	4864
 used	nodes.surface	12
@@ -343,9 +343,9 @@ used	opcode.Str	28106
 used	opcode.Sub	433
 used	opcode.Unit	924
 used	opcode.Unwrap	937
-used	pool.code	281921
+used	pool.code	281909
 used	pool.data	834
-used	pool.strings	14484
+used	pool.strings	14486
 used	prop.accessibilityBusy	3
 used	prop.accessibilityChecked	25
 used	prop.accessibilityControls	25
@@ -400,7 +400,6 @@ used	prop.id	309
 used	prop.imageSource	65
 used	prop.inputMode	6
 used	prop.interactiveWidget	1
-used	prop.keyboardContext	4
 used	prop.keyboardDismissMode	1
 used	prop.listRows	14
 used	prop.listStyle	4
@@ -556,7 +555,7 @@ used	stdlib.toString	1531
 used	stdlib.toUpperCase	2
 used	stdlib.top	79
 used	stdlib.trim	49
-used	style-binding.implied	7209
+used	style-binding.implied	7213
 used	style.accent_color	1
 used	style.align_items	505
 used	style.align_self	44
@@ -591,10 +590,10 @@ used	style.corner_shape	12
 used	style.cx	7
 used	style.cy	7
 used	style.direction	2
-used	style.display	2418
+used	style.display	2420
 used	style.fill	36
 used	style.flex_basis	366
-used	style.flex_direction	1449
+used	style.flex_direction	1451
 used	style.flex_grow	398
 used	style.flex_shrink	492
 used	style.flex_wrap	36
@@ -686,7 +685,7 @@ used	table.derives	845
 used	table.fetch_parts	89
 used	table.fetches	84
 used	table.field_defaults	2
-used	table.fields	1718
+used	table.fields	1722
 used	table.handlers	1246
 used	table.hatches	6
 used	table.icons	8
@@ -696,7 +695,7 @@ used	table.modules	31
 used	table.mutation_failures	3
 used	table.mutation_refreshes	16
 used	table.mutations	48
-used	table.nodes	6299
+used	table.nodes	6301
 used	table.params	319
 used	table.query_params	5
 used	table.redirects	2
@@ -718,7 +717,7 @@ used	table.surfaces	12
 used	table.texts	5
 used	table.theme	8
 used	table.timers	20
-used	table.types	1206
+used	table.types	1207
 used	table.views	20
 used	table.writes	1893
 used	timers.change	7
@@ -733,7 +732,7 @@ used	types.kind.bool	63
 used	types.kind.list	254
 used	types.kind.number	96
 used	types.kind.option	111
-used	types.kind.record	555
+used	types.kind.record	556
 used	types.kind.string	122
 used	types.kind.unit	5
 native	used	value.prop.href	2
@@ -749,7 +748,6 @@ default	missing	handlers.event.pointerdown	2	2
 default	missing	handlers.event.pointerup	2	2
 native	missing	value.prop.href	2	2
 default	missing	command.fastSeek	1	6
-missing	prop.keyboardContext	1	4
 default	missing	handlers.event.durationchange	1	2
 default	missing	handlers.event.ended	1	2
 default	missing	handlers.event.ratechange	1	2
