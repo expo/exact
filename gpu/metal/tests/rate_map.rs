@@ -19,6 +19,42 @@ fn rasterization_rate_map_pass() {
     }
     let physical = map.unwrap();
     assert!(physical.width > 0 && physical.width < size.width);
+    assert_eq!(device.share_rasterization_rate_map(7, 8).unwrap(), physical);
+    let screen = [64.5, 256.25];
+    let mapped = device.rasterization_screen_to_physical(7, screen).unwrap();
+    let uniform_x = screen[0] * physical.width as f32 / size.width as f32;
+    assert!(mapped[0] < uniform_x - 1.0, "{mapped:?} vs {uniform_x}");
+    assert_eq!(
+        device.rasterization_screen_to_physical(8, screen).unwrap(),
+        mapped
+    );
+    for point in [[f32::NAN, 0.], [0., f32::INFINITY], [-1., 0.], [513., 0.]] {
+        assert!(device.rasterization_screen_to_physical(7, point).is_err());
+    }
+    assert!(
+        device
+            .rasterization_physical_to_screen(7, [512., 0.])
+            .is_err()
+    );
+    assert_eq!(
+        device
+            .rasterization_screen_to_physical(7, [0., 0.])
+            .unwrap(),
+        [0., 0.]
+    );
+    device.lose_device();
+    assert!(device.rasterization_physical_to_screen(8, mapped).is_err());
+    device.recover_device().unwrap();
+    device.poll();
+    device.clear_rasterization_rate_map(7);
+    assert!(device.share_rasterization_rate_map(7, 8).is_err());
+    assert!(device.rasterization_screen_to_physical(7, screen).is_err());
+    let restored = device.rasterization_physical_to_screen(8, mapped).unwrap();
+    for (actual, expected) in restored.into_iter().zip(screen) {
+        assert!((actual - expected).abs() < 0.01, "{restored:?}");
+    }
+    assert_eq!(device.share_rasterization_rate_map(8, 7).unwrap(), physical);
+    device.clear_rasterization_rate_map(8);
     let texture = Handle::new(0, device.generation());
     let view = Handle::new(0, device.generation());
     let frame = Frame {

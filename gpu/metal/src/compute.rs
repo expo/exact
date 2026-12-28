@@ -8,11 +8,33 @@ pub(super) enum Pipeline {
     Ready(Obj<dyn MTLComputePipelineState>),
 }
 
+/// Preflight, precompilation and staging must agree on the effective kernel.
+pub(super) fn stage<'a>(
+    variant: &'a BakedMetalVariant,
+    name: &[u8],
+    programs: Option<&mesh::Programs>,
+) -> Result<MetalStage<'a>, String> {
+    let portable = variant
+        .stage(name, Stages::Compute)
+        .ok_or("baked shader compute entry; fix: choose a reflected compute entry")?;
+    let selected = programs.map_or(name, |p| p.compute(variant.key, name));
+    if selected == name {
+        return Ok(portable);
+    }
+    let native = variant
+        .stage(selected, Stages::Compute)
+        .ok_or("missing Metal mesh producer; fix: register a reflected compute entry")?;
+    if native.slots.workgroup_size != portable.slots.workgroup_size {
+        return Err("Metal mesh producer workgroup size differs from the portable entry".into());
+    }
+    Ok(native)
+}
+
 fn lookup<'a>(
     shaders: &'a mut Libraries,
     key: ShaderKey,
     name: &[u8],
-    programs: &[MeshProgram],
+    programs: &mesh::Programs,
 ) -> Result<(MetalStage<'a>, &'a mut StageLibraries), String> {
     let empty = (key, vertex_layouts_digest(&[]));
     let (variant, libraries) = if shaders.contains_key(&empty) {
@@ -26,14 +48,7 @@ fn lookup<'a>(
     .ok_or_else(|| {
         format!("missing Metal compute variant {key:?}; fix: bake this compute shader")
     })?;
-    let selected = programs
-        .iter()
-        .filter_map(|p| p.compute)
-        .find(|(entry, _)| entry.as_bytes() == name)
-        .map_or(name, |(_, native)| native.as_bytes());
-    let stage = variant
-        .stage(selected, Stages::Compute)
-        .ok_or("missing Metal compute stage map")?;
+    let stage = stage(variant, name, Some(programs))?;
     Ok((stage, libraries))
 }
 
@@ -43,8 +58,12 @@ impl MetalDevice {
     /// CreateComputePipeline joins the request and reports any driver error.
     pub fn precompile_compute(&mut self, key: ShaderKey, entry: &str) -> Result<bool, String> {
         ffi::native("precompile compute pipeline", || {
-            let (held, libraries) =
-                lookup(&mut self.shaders, key, entry.as_bytes(), self.mesh_programs)?;
+            let (held, libraries) = lookup(
+                &mut self.shaders,
+                key,
+                entry.as_bytes(),
+                &self.mesh_programs,
+            )?;
             if libraries.compute.contains_key(&held.library) {
                 return Ok(false);
             }
@@ -68,7 +87,7 @@ impl MetalDevice {
         name: &[u8],
         minimums: validate::BindingSizes,
     ) -> Result<ComputeState, String> {
-        let (held, libraries) = lookup(&mut self.shaders, key, name, self.mesh_programs)?;
+        let (held, libraries) = lookup(&mut self.shaders, key, name, &self.mesh_programs)?;
         let slots = held.slots;
         let state = match libraries.compute.get(&held.library) {
             Some(Pipeline::Ready(state)) => state.clone(),

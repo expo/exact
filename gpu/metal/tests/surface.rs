@@ -487,6 +487,21 @@ fn a_texture_draws_into_the_memory_that_a_layer_shows() {
     };
     // Another size is refused by name, and the memory waits for a texture that fits.
     d.draw_into(Handle::new(0, 1), &memory);
+    // Neither atlas constructor may consume or silently bypass the registration.
+    let size = Size {
+        width: 20,
+        height: 6,
+    };
+    assert!(
+        d.create_atlas(TEX, size, 0)
+            .unwrap_err()
+            .contains("layer memory")
+    );
+    assert!(
+        d.create_depth_atlas(TEX, size, 1)
+            .unwrap_err()
+            .contains("layer memory")
+    );
     d.submit(SubmissionId(1), &make(0, 21));
     let refused = d.poll().into_iter().any(|reply| {
         matches!(reply.body, ReplyBody::Refused(refusal) if refusal.reason.contains("layer memory"))

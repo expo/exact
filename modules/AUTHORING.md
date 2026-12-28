@@ -6302,10 +6302,10 @@ the grant and has no `launch()` does not compile. Adding the grant requires a
 new binary. Android has the same hook, [described below](#run-a-module-at-launch-on-android).
 `exact check` refuses a module that requires the grant on other hosts.
 
-The prebuilt iOS hosts have no launch hook. From an Exact checkout, run
-`exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned`
-without a host pack, which links a standalone app. [Sign a device
-build](#sign-externally) separately.
+Run `exact build ios --sdk simulator --plan --json` to check the module SDK.
+A pack with `module_launch` can link the callback. If the pack lacks the hook
+or the app also declares background tasks, build from an Exact checkout
+without a host pack. [Sign a device build](#sign-externally) separately.
 
 ### Run a module at launch on Android
 

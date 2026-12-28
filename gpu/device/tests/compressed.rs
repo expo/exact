@@ -508,3 +508,30 @@ fn gpu_block_region_checks_final_row_and_mip_edges() {
         assert_eq!(run(bad, 1024).unwrap_err().command_index, 2);
     }
 }
+
+#[test]
+fn whole_block_copy_accepts_2d_and_single_layer_arrays_only() {
+    for layers in [0, 1, 2] {
+        let mut d = compressed_desc(Format::Bc4RUnorm, 128, 4);
+        d.layers = layers;
+        let result = check(
+            Capabilities::TEXTURE_COMPRESSION_BC,
+            vec![
+                Command::CreateBuffer(
+                    handle(0),
+                    BufferDesc {
+                        size: 256,
+                        usage: BufferUsage::COPY_SRC,
+                    },
+                ),
+                Command::CreateTexture(handle(0), d),
+                Command::CopyBlocks {
+                    source: handle(0),
+                    target: handle(0),
+                },
+            ],
+            vec![],
+        );
+        assert_eq!(result.is_ok(), layers < 2, "{result:?}");
+    }
+}

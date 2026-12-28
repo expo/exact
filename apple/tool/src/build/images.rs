@@ -84,7 +84,9 @@ pub fn link_source_pictures(
 
 fn image_data_swift(enabled: bool) -> String {
     if !enabled {
-        return "import Foundation\nimport ImageIO\n@inline(__always) func imageDataURL(_: String, limit: Int, capture: (Data) -> Void = { _ in }) throws -> CGImageSource? { nil }\n".into();
+        return "import Foundation\nimport ImageIO\n\
+                @inline(__always) func imageDataHeader(_: String) -> (String, Substring.UTF8View)? { nil }\n\
+                @inline(__always) func imageDataURL(_: String, limit: Int, capture: (Data) -> Void = { _ in }) throws -> CGImageSource? { nil }\n".into();
     }
     format!(
         "extension ImagePixels {{\n  static let dataHeaders = {RASTER_DATA_IMAGE_PREFIXES:?}\n  static let headerLimit = {}\n}}\n{}",

@@ -287,6 +287,7 @@ private func sameMenuItems(_ a: [UIMenuElement], _ b: [UIMenuElement]) -> Bool {
     && zip(a, b).allSatisfy { a, b in
       if let a = a as? UIMenu, let b = b as? UIMenu {
         return a.identifier == b.identifier && a.title == b.title && a.options == b.options
+          && a.accessibilityLabel == b.accessibilityLabel
           && sameMenuItems(a.children, b.children)
       }
       guard let a = a as? UIAction, let b = b as? UIAction else { return false }
@@ -315,17 +316,8 @@ func buttonMenuElements(_ host: SessionView?, _ button: UIControl?) -> [UIMenuEl
 @MainActor
 private func menuItemLabels(_ snapshot: Snapshot, _ child: UInt32) -> (String, String?, String) {
   let name = menuTitle(snapshot, child)
-  var first: String?
-  for id in snapshot.children(child) {
-    guard let node = snapshot.node(id), node.kind == SceneKind.text.rawValue,
-      !menuHidden(snapshot, id)
-    else { continue }
-    let value = snapshot.text(id).trimmingCharacters(in: .whitespacesAndNewlines)
-    if value.isEmpty { continue }
-    if let first { return (first, value, name) }
-    first = value
-  }
-  return (first ?? name, nil, name)
+  let labels = menuLabels(snapshot, child, fallback: name) { menuHidden(snapshot, $0) }
+  return (labels.title, labels.subtitle, name)
 }
 
 /// A section's only text is the one its `aria-labelledby` names, which wins over `aria-label` and
@@ -400,7 +392,7 @@ func menuElements(
       && (pop != nil
         || valid(snapshot) && snapshot.acceptsTarget(child, generation: row.generation))
     let (title, subtitle, name) = menuItemLabels(snapshot, child)
-    let (symbol, image) = menuSymbol(host, snapshot, child, render: true)
+    let (symbol, image, alt) = menuSymbol(host, snapshot, child, render: true)
     let key = "\(child).\(row.generation).\(symbol ?? "")"
     let current: @MainActor (Snapshot) -> Bool = { [weak host] live in
       guard let host, let owner: ExactSceneDialogPart = live.row(child, .dialogpart),
@@ -435,10 +427,14 @@ func menuElements(
       }
     }
     if !submenu.isEmpty {
-      sections[sections.count - 1].items.append(
-        UIMenu(
-          title: name.isEmpty ? title : name, image: image,
-          identifier: UIMenu.Identifier(OpenMenu.submenu + key), children: submenu))
+      let group = UIMenu(
+        title: name.isEmpty ? title : name, image: image,
+        identifier: UIMenu.Identifier(OpenMenu.submenu + key), children: submenu)
+      if !alt.isEmpty {
+        preferMenuImage(group)
+        if name.isEmpty { group.accessibilityLabel = menuName(alt, title) }
+      }
+      sections[sections.count - 1].items.append(group)
       continue
     }
     // UIKit shows no row for a submenu without choices, so a disabled one stands for it.
@@ -471,7 +467,12 @@ func menuElements(
       if let pop { return pop(host, deliver) }
       deliver(host)
     }
-    if !name.isEmpty { action.accessibilityLabel = name }
+    if !alt.isEmpty { preferMenuImage(action) }
+    if !name.isEmpty {
+      action.accessibilityLabel = name
+    } else if !alt.isEmpty {
+      action.accessibilityLabel = menuName(alt, title, action.subtitle)
+    }
     sections[sections.count - 1].items.append(action)
   }
   let nonEmpty = sections.filter { !$0.items.isEmpty }.map { section in

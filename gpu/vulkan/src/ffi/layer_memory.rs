@@ -157,6 +157,7 @@ impl Context {
                 backing: Backing::Layer(memory),
                 shareable: None,
                 reused: false,
+                pages: None,
             })
         }
     }
