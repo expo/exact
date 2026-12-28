@@ -159,3 +159,51 @@ impl<const SELECT: u32> Sites<SELECT> {
         Ok(projection)
     }
 }
+
+impl<const SELECT: u32> Sites<SELECT> {
+    pub(crate) fn stacking_inputs(
+        &self,
+        core: &exact_core_plan::paint::Reader<'_>,
+        row: &TextNode,
+        kind: Kind,
+        site: Site,
+    ) -> crate::stacking::Inputs {
+        let button = SELECT & exact_core_plan::CARRIED != 0
+            && kind == Kind::Button
+            && site.node_type == NodeType::Control as u8
+            && crate::carried::button_policy(&row.properties);
+        #[cfg(not(exact_fixed_boxes))]
+        let fixed = Default::default();
+        #[cfg(exact_fixed_boxes)]
+        let fixed = match self.fixed {
+            true => crate::stacking::fixed(&self.plan, row, site),
+            false => Default::default(),
+        };
+        crate::stacking::read(core, row, site, button, fixed)
+    }
+
+    pub(super) fn keep_paint_order(
+        &self,
+        node: u32,
+        held: &exact_scene::Sides,
+        new: &mut exact_scene::Sides,
+    ) {
+        if const { SELECT & exact_core_plan::PAINT_ORDER != 0 } && self.stacking {
+            let key = u64::from(node);
+            if let Some(row) = held.stacking.get(&key) {
+                new.stacking.insert(key, row.clone());
+            }
+        }
+    }
+
+    /// One node's item and side rows.
+    pub(super) fn row(
+        &self,
+        core: &exact_core_plan::paint::Reader<'_>,
+        host: HostRow,
+        sides: &mut exact_scene::Sides,
+    ) -> Result<Item, String> {
+        let site_pair = self.site(core, host.row.id).ok_or("missing mounted site")?;
+        self.row_with_site(core, host, site_pair, sides)
+    }
+}

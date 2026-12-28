@@ -123,6 +123,7 @@ pub(super) fn presentation(envelope: &CollectionPlan, part: &str) -> Result<(), 
                 Cancel | Error
                     if cfg!(feature = "commands") && exact_core_plan::file_input(p, &node) => {}
                 Focus | Blur if field => {}
+                Select if cfg!(feature = "commands") && field => {}
                 Submit if field && !tag("textarea") => {}
                 _ => return Err(format!("unsupported Linux collection event {event:?}")),
             }

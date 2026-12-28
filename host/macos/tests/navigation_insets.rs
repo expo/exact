@@ -166,7 +166,39 @@ fn appkit_reuses_unchanged_row_drawing_at_both_scales() {
 #[cfg(target_os = "macos")]
 #[test]
 fn macos_appkit_idle_layer_memory_and_pixel_parity() {
-    run_appkit(&[
+    layer_parity("checkIdleLayerParity()");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn appkit_refreshes_a_named_surface_on_contrast_change() {
+    layer_parity("checkContrastChange()");
+}
+
+#[cfg(target_os = "macos")]
+fn layer_parity(check: &str) {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    column background-color="-exact-secondary-grouped-background":
+      svg width=80 height=80:
+        rect width=80 height=80 fill="-exact-secondary-label"
+"#,
+    )
+    .unwrap();
+    let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("Colours"), true);
+    assert!(selected.system_backgrounds && selected.vector_colours);
+    let (_, links) = emit_links(&selected);
+    let colours = links
+        .split_once("func systemColour(")
+        .unwrap()
+        .1
+        .split_once("\n}")
+        .unwrap()
+        .0;
+    let bytes = exact_vector::bake_appkit(&plan).unwrap();
+    let source = [
+        &format!("func systemColour({colours}\n}}\nlet systemDrawing = Data({bytes:?})"),
         include_str!("../swift/TextBox.swift"),
         include_str!("../swift/ActualSize.swift"),
         include_str!("../swift/NoAccessSets.swift"),
@@ -194,7 +226,10 @@ fn macos_appkit_idle_layer_memory_and_pixel_parity() {
         include_str!("../swift/GrowingEditor.swift"),
         include_str!("MixedLines.swift"),
         include_str!("IdleLayerParity.swift"),
-    ]);
+        &format!("MainActor.assumeIsolated {{ {check} }}"),
+    ]
+    .join("\n");
+    run_swift_flags(&source, None, &exact_macos::build::swift_defines(&selected));
 }
 
 #[cfg(target_os = "macos")]
@@ -286,6 +321,7 @@ fn appkit_navigation_scroll_keeps_native_range_and_indicator_clearance() {
 fn spring_link_rechecks_the_window_hit_and_presented_destination() {
     run_appkit(&[
         include_str!("../swift/WindowHit.swift"),
+        include_str!("../swift/PrivateDrag.swift"),
         include_str!("../../../apple/motion/LocalTransfer.swift"),
         include_str!("../../../apple/swift/LinkOffer.swift"),
         include_str!("../swift/DragLinks.swift"),
@@ -355,12 +391,20 @@ fn run_appkit(parts: &[&str]) {
 
 #[cfg(target_os = "macos")]
 fn run_swift(source: &str, header: Option<&str>) {
+    run_swift_flags(source, header, &[]);
+}
+
+#[cfg(target_os = "macos")]
+fn run_swift_flags(source: &str, header: Option<&str>, flags: &[String]) {
     use std::{fs, process::Command};
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     fs::write(dir.join("main.swift"), source).unwrap();
     let mut compile = Command::new("xcrun");
-    compile.current_dir(dir).args(["swiftc", "main.swift"]);
+    compile
+        .current_dir(dir)
+        .args(["swiftc", "main.swift"])
+        .args(flags);
     if let Some(text) = header {
         fs::write(dir.join("Scene.h"), text).unwrap();
         compile.args(["-import-objc-header", "Scene.h"]);
@@ -1120,4 +1164,89 @@ fn the_scroll_paint_mask_links_only_for_a_margin() {
             selected
         );
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn appkit_draws_a_ring_in_the_system_tint() {
+    let plan = contract::compile_path_source(
+        Path::new("app.contract"),
+        r#"use RingProgress from "exact:content"
+
+component App:
+  state progress = 0.3
+  action advance:
+    progress = 0.7
+  view:
+    column:
+      RingProgress(label="Focus", value="17:30", fraction=progress, tint=none)
+      button "Advance" press=advance
+"#,
+    )
+    .unwrap();
+    let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("Ring"), true);
+    assert!(selected.vector_colours && selected.vector_dashes);
+    let (_, links) = emit_links(&selected);
+    let colours = links
+        .split_once("func systemColour(")
+        .unwrap()
+        .1
+        .split_once("\n}")
+        .unwrap()
+        .0;
+    let bytes = exact_vector::bake_appkit(&plan).unwrap();
+    let source = [
+        &vector_sources(false),
+        include_str!("../../../apple/vectors/swift/VectorDashes.swift"),
+        "protocol MacAccessibilityLeaf: AnyObject { var axHidden: Bool { get set } }",
+        &format!("func systemColour({colours}\n}}\nlet ring = Data({bytes:?})"),
+        include_str!("Ring.swift"),
+    ]
+    .join("\n");
+    run_swift_flags(&source, None, &exact_macos::build::swift_defines(&selected));
+}
+
+#[test]
+fn only_a_scroll_that_zooms_links_magnification() {
+    for value in [
+        "",
+        " -exact-max-zoom=4",
+        r#" -exact-max-zoom=4 touch-action="manipulation""#,
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    scroll height=200{value}:\n      column height=100"
+        ))
+        .unwrap();
+        let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("photo"), true);
+        let (header, swift) = emit_links(&selected);
+        let zoom = !value.is_empty();
+        assert_eq!(header.contains("exact_snapshot_scroll_zoom"), zoom);
+        assert_eq!(swift.contains("class PhotoClick"), zoom);
+        if value.contains("manipulation") {
+            assert!(selected.native_hints && swift.contains("func zoomDoubleTap(_ scene:"));
+            assert!(exact_apple_tool::selection::native_hints(&plan));
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn magnification_keeps_the_clicked_point_and_resets_for_a_new_photo() {
+    let mut readers = String::new();
+    exact_apple_tool::build::scroll_zoom::emit(false, &mut String::new(), &mut readers);
+    let apply = include_str!("../swift/ScrollZoomApply.swift").replace(
+        "!NSWorkspace.shared.accessibilityDisplayShouldReduceMotion",
+        "false",
+    );
+    let mut sources = scroll_sources::sources();
+    sources.extend([
+        "let macosIsUniform = false",
+        "@MainActor func scrollMacUniform(_: SessionView, _: UInt32, _: NSView) {}",
+        include_str!("../swift/Scroll.swift"),
+        &readers,
+        include_str!("../swift/ScrollZoom.swift"),
+        &apply,
+        include_str!("ScrollZoom.swift"),
+    ]);
+    run_appkit(&sources);
 }

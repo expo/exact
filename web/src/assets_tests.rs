@@ -44,7 +44,12 @@ fn walk_images(source: &str) -> (Vec<String>, Visits) {
         .map(|b| (b.expr, None))
         .collect();
     let mut walker = AssetWalker::new(&plan, &seeds);
-    (walker.run(), walker.visits)
+    let images = walker.run();
+    let single = |(code, arm)| literals(&plan, code, arm);
+    let mut paths = seeds.into_iter().flat_map(single);
+    assert!(paths.all(|path| images.contains(&path)));
+    assert_eq!(plan.facts.publication_work.asset_indexes.get(), 1);
+    (images, walker.visits)
 }
 
 #[test]

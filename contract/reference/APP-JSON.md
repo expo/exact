@@ -1149,7 +1149,7 @@ The result is `Data?`. A window without a launch file gets `nil`. Each read retu
 1 MiB, with empty data at the end of the snapshot. The document grant gives no access
 to picked files under `app:/tmp`.
 
-`host.macos.document` declares the package that the app's Swift module saves. All three keys are required.
+`host.macos.document` declares a package type or an array of package types that the app's Swift modules save. Each type needs all three keys. No two entries can share a type identifier or extension, even with different capitalization.
 
 - `name` is the kind that Finder shows, such as `"Lesson"`.
 - `type` is a reverse-DNS name that your app owns, such as `"org.example.lesson.document"`.

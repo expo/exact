@@ -52,6 +52,9 @@ struct Options {
     gesture: Option<gesture::Attach>,
     motion: Option<fn(&Window) -> Box<dyn motion::Play>>,
     reorder: bool,
+    /// Whether a close request asks the app first. A close that the app or the host decided
+    /// clears it.
+    before_unload: Rc<Cell<bool>>,
     drain_on_close: bool,
     #[cfg(feature = "event-streams")]
     streams: String,
@@ -128,6 +131,7 @@ impl Options {
             #[cfg(feature = "commands")]
             slider: exact_core_plan::needs_slider(plan),
             drain_on_close: cfg!(feature = "local") && app.binding.is_some(),
+            before_unload: Rc::new(Cell::new(api::before_unload(plan))),
             #[cfg(feature = "commands")]
             commands: (provider.base() == api::Provider::Commands || provider.data_commands())
                 .then(|| commands::Policy::read(plan)),

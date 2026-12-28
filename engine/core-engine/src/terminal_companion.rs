@@ -625,6 +625,20 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         session.reader().ancestor(id, listens).is_some()
     }
 
+    /// Report the formats at the selection of a Markdown field.
+    #[cfg(feature = "contact-input")]
+    pub fn terminal_select(
+        &mut self,
+        node: u32,
+        selection: &exact_engine_api::MarkdownSelection,
+    ) -> Result<(), String> {
+        if (self.mounted_node(node)).is_some_and(|(_, id)| self.locked_field(id)) {
+            return Ok(());
+        }
+        let record = crate::input::markdown_selection(selection);
+        self.companion_dispatch(node, EventKind::Select, None, &[record])
+    }
+
     pub fn terminal_submit(&mut self, node: u32) -> Result<(), String> {
         self.companion_event(node, EventKind::Submit, None)
     }
@@ -1278,6 +1292,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                             EventKind::Contextmenu => meta.has_context = true,
                             EventKind::Key => meta.has_key = true,
                             EventKind::Submit => meta.has_submit = true,
+                            #[cfg(feature = "contact-input")]
+                            EventKind::Select => meta.has_select = true,
                             _ => {}
                         }
                     }

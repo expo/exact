@@ -237,3 +237,19 @@ fn visibility_atomic64_is_compute_buffer_only() {
     assert!(sealed(a).unwrap_err().contains("workgroup"));
     assert!(!spirv_uses_int64(&base().modules[0]));
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn image_atomic_bindings_require_compute_even_with_a_matching_digest() {
+    let mut a = base();
+    a.reflection.entries[0]
+        .bindings
+        .push(exact_gpu_device::ShaderBindingReflection {
+            group: 0,
+            binding: 0,
+            visibility: Stages::Vertex,
+            kind: exact_gpu_device::BindingKind::StorageTextureAtomicR32Uint,
+            min_binding_size: 0,
+        });
+    assert!(sealed(a).unwrap_err().contains("stage map"));
+}
