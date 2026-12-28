@@ -498,6 +498,11 @@ fn page_button_opens_the_menu_beside_it_and_routes_the_choice() {
               text a
       text picked testId="picked"
 "#;
+    page_menu_routes_the_choice(
+        &source
+            .replace(r#"popovertarget="picker" popovertargetaction="hide" "#, "")
+            .replace("menuitemradio", "menuitemcheckbox"),
+    );
     for shared in [
         source.replace(
             "        button popovertarget=",
@@ -559,6 +564,14 @@ fn page_menu_routes_the_choice(source: &str) {
     };
     assert!(h.scene.accepts_target(&target(open)));
     assert_eq!(h.scene.row::<DialogPart>(second).unwrap().0.owner, menu);
+    assert_eq!(
+        h.scene.row::<DialogPart>(second).unwrap().0.part,
+        if source.contains("menuitemcheckbox") {
+            6
+        } else {
+            4
+        }
+    );
     let checked = |h: &Host| {
         h.scene.row::<Authored>(second).unwrap().0.state & exact_scene::state::CHECKED != 0
     };
@@ -968,7 +981,7 @@ fn a_page_menu_publishes_its_title_sections_and_order() {
     column:
       button "Sort" popovertarget="m" menuOrder=(picked == "title" ? "fixed" : picked == "date" ? "priority" : "automatic") testId="open"
       column id="m" role="menu" popover="auto" aria-label=`Sorting by ${picked}` testId="menu":
-        column role="group" aria-label="Library" testId="library":
+        row role="group" aria-label="Library" testId="library":
           button "Title" press=pick("title") popovertarget="m" popovertargetaction="hide" testId="title"
           hr testId="rule"
           button "Date" press=pick("date") popovertarget="m" popovertargetaction="hide" testId="date"
@@ -997,6 +1010,11 @@ fn a_page_menu_publishes_its_title_sections_and_order() {
         let group = h.node(group);
         assert_eq!(h.scene.role(group), Some(Role::Group));
         assert_eq!(h.scene.parent(group), Some(menu));
+        let state = h.scene.row::<exact_scene::Authored>(group).unwrap().0.state;
+        assert_eq!(
+            state & exact_scene::state::HORIZONTALGROUP != 0,
+            group == h.node("library")
+        );
         assert_eq!(
             h.scene
                 .row::<exact_scene::Label>(group)

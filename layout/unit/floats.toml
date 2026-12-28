@@ -366,8 +366,8 @@ reason = "The inline flex fast path reads flex factors from computed style, wide
 
 ["layout/flex/src/simple_inline/line.rs"]
 class = "distribution"
-reason = "The lines of the inline flex fast path test grow and shrink factors against zero and one, and pass each item's factor and running sum to PhaseShares. Whether the share of an item measured up to its maximum is under a unit decides the path, never a size."
-"flex_line" = "comparison 3, call 1, constant 3, field 3"
+reason = "The lines of the inline flex fast path test grow and shrink factors against zero and one, set the factor of an item that is over its basis of zero to zero, and pass each item's factor and running sum to PhaseShares. Whether the share of an item measured up to its maximum is under a unit decides the path, never a size."
+"flex_line" = "comparison 3, call 1, constant 4, field 4"
 "grow_line" = "named 1, local 1, arithmetic 1, comparison 5, cast 1, call 5, constant 4, field 7"
 
 ["layout/flex/src/simple_inline/images.rs"]

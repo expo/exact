@@ -105,6 +105,7 @@ pub struct Session {
         exact_android_frames,
         exact_media_seek,
         exact_canvas_capture,
+        exact_show_picker,
         exact_motion_transaction,
         exact_video_picture
     ))]

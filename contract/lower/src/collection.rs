@@ -777,8 +777,32 @@ impl Lowerer<'_> {
         ))
     }
 
+    /// The state of a list that its `delete` or its menu reads: whether a row is selected.
+    pub(super) fn selection_binding(
+        &mut self,
+        reader: &Attr,
+        attrs: &[Attr],
+        scope: &Scope,
+        locals: u16,
+    ) -> Result<exact_plan::BindingsRow, LowerError> {
+        if let Some(own) = attrs.iter().find(|a| a.name == "aria-selected") {
+            return err(
+                "lower-attr-tag",
+                "The `bind` of this list says which rows are selected. Remove `aria-selected`.",
+                own.span,
+            );
+        }
+        let held = self.holds_selection(reader, attrs, scope)?;
+        let (held, _) = self.typed_code(&held, scope, locals)?;
+        Ok(super::prop_row(
+            exact_kernel_style::PropId::AccessibilitySelected,
+            held,
+            crate::IMPLIED,
+        ))
+    }
+
     /// Whether the list's `bind` names a row, which its `delete` needs.
-    pub(super) fn holds_selection(
+    fn holds_selection(
         &self,
         delete: &Attr,
         attrs: &[Attr],

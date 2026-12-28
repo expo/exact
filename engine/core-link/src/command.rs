@@ -57,6 +57,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-field-commands", link::plan_uses_field_commands),
     ("--has-field-decorations", features::field_decorations),
     ("--has-field-sizing", link::plan_uses_growing_textarea),
+    ("--has-file-input", features::needs_file_picker),
     ("--has-focus-pairs", link::plan_uses_focus_pairs),
     ("--has-font-typography", link::plan_uses_android_typography),
     ("--has-fonts", link::plan_uses_custom_fonts),
@@ -177,6 +178,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-shared-settings", |plan| {
         plan.root_settings_required() && link::plan_opens_android_windows(plan)
     }),
+    ("--has-show-picker", features::uses_show_picker),
     ("--has-sizing-titles", features::sizing_titles),
     ("--has-slider", features::needs_slider),
     ("--has-snap-changes", features::snap_changes),
