@@ -115,8 +115,10 @@ impl Field {
                 format!("{watcher}.filter(([,q])=>q.matches).map(([kind])=>kind)")
             }
             Self::Segments => format!("{watcher}()"),
-            Self::OrientationType => format!("{watcher}.type"),
-            Self::OrientationAngle => format!("{watcher}.angle"),
+            Self::OrientationType => format!(
+                "({watcher}?.type??(screen.width>screen.height?'landscape-primary':'portrait-primary'))"
+            ),
+            Self::OrientationAngle => format!("({watcher}?.angle??0)"),
             Self::SafeArea(_, edge) => format!("{watcher}.{edge}()"),
             _ => format!("{watcher}.read()"),
         }
@@ -142,6 +144,18 @@ impl Field {
         match self {
             Self::OrientationType | Self::OrientationAngle => Some("screen.orientation".into()),
             _ => Some(format!("matchMedia('{}')", self.media_query()?)),
+        }
+    }
+
+    fn listener(self, action: &str, changed: &str) -> String {
+        let watcher = self.names().1;
+        if matches!(self, Self::OrientationType | Self::OrientationAngle) {
+            // Without ScreenOrientation, a resize can still change the display's shape.
+            format!(
+                "({watcher}??window).{action}EventListener({watcher}?'change':'resize',{changed});"
+            )
+        } else {
+            format!("{watcher}.{action}EventListener('change',{changed});")
         }
     }
 
@@ -285,11 +299,8 @@ impl<'a> Watches<'a> {
                 )
                 .unwrap();
             } else if let Some(target) = field.target() {
-                write!(
-                    script,
-                    "const {watcher}={target};{watcher}.addEventListener('change',{changed});"
-                )
-                .unwrap();
+                write!(script, "const {watcher}={target};").unwrap();
+                script.push_str(&field.listener("add", changed));
             } else if matches!(field, Field::Contrast) {
                 let baked = Viewport::default();
                 let differs = changes_answer(self.reads, field.names().0, baked);
@@ -346,7 +357,7 @@ impl<'a> Watches<'a> {
         for field in self.subscriptions() {
             let watcher = field.names().1;
             if field.target().is_some() {
-                write!(script, "{watcher}.removeEventListener('change',{changed});").unwrap();
+                script.push_str(&field.listener("remove", changed));
             } else if field.keywords() {
                 write!(
                     script,

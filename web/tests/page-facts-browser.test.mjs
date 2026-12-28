@@ -159,6 +159,15 @@ component App:
       }
       expect(await frames()).toEqual(turns.map(turn => turn[4]));
 
+      // A restored page can miss a half turn while it was frozen.
+      await page.evaluate(() => {
+        Object.defineProperties(screen.orientation, {
+          type: { value: 'portrait-secondary' }, angle: { value: 180 },
+        });
+        dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+      });
+      expect((await frames()).at(-1)).toBe('portrait-secondary 180 390 844');
+
       // The page that reads only its width listens to the size alone.
       await page.addInitScript(() => {
         const listen = ScreenOrientation.prototype.addEventListener;
@@ -177,6 +186,14 @@ component App:
       await shows('390');
       expect(await page.evaluate(() => globalThis.listened)).toBe(undefined);
       expect(size.html).not.toContain('orientation');
+
+      await page.addInitScript(() => Object.defineProperty(screen, 'orientation', { value: undefined }));
+      await turn('landscapePrimary', 90, 844, 390);
+      await page.goto(server.url.href);
+      expect(errors).toEqual([]);
+      await shows('landscape-primary 0 844 390');
+      await turn('portraitPrimary', 0, 390, 844);
+      await shows('portrait-primary 0 390 844');
       expect(errors).toEqual([]);
     } finally {
       await context.close();

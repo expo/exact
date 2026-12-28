@@ -187,8 +187,10 @@ component App:
 `orientationType` and `orientationAngle` say how the screen is turned, as the web's
 [`ScreenOrientation`](https://developer.mozilla.org/en-US/docs/Web/API/ScreenOrientation)
 does. They tell the two landscapes apart, which `width` and `height` cannot.
-Android answers as Chrome does on the same device. These are the four
-positions of a phone:
+In browsers without `screen.orientation`, the display's dimensions give
+`"landscape-primary"` or `"portrait-primary"` and the angle is 0.
+Android uses the rotation and natural shape of the display. On a phone
+whose natural position is portrait, the four positions are
 
 | Position | `orientationType` | `orientationAngle` |
 |---|---|---|
