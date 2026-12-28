@@ -10,7 +10,38 @@ impl MetalDevice {
         size: Size,
         budget: usize,
     ) -> Result<Option<Size>, String> {
-        let desc = atlas_texture(size);
+        self.create_atlas_texture(handle, atlas_texture(size), budget)
+    }
+
+    /// Sparse Depth32Float tile dimensions in texels, without allocating an atlas.
+    /// Allocation can still fall back to dense storage for a particular size or budget.
+    pub fn depth_atlas_tile_size(&self) -> Option<Size> {
+        if self.lost {
+            return None;
+        }
+        ffi::native("query depth atlas tile size", || {
+            ffi::atlas_tile_size(&self.raw, Format::Depth32Float, self.zeros.length())
+        })
+        .ok()
+        .flatten()
+    }
+
+    /// Like create_atlas, for a sampled Depth32Float render attachment.
+    pub fn create_depth_atlas(
+        &mut self,
+        handle: Handle<Texture>,
+        size: Size,
+        budget: usize,
+    ) -> Result<Option<Size>, String> {
+        self.create_atlas_texture(handle, depth_atlas_texture(size), budget)
+    }
+
+    fn create_atlas_texture(
+        &mut self,
+        handle: Handle<Texture>,
+        desc: TextureDesc,
+        budget: usize,
+    ) -> Result<Option<Size>, String> {
         let frame = Frame {
             commands: vec![Command::CreateTexture(handle, desc.clone())],
             bytes: vec![],
@@ -70,6 +101,15 @@ impl MetalDevice {
         handle: Handle<Texture>,
         tiles: &[AtlasTile],
     ) -> Result<(), String> {
+        self.update_atlas_tiles(handle, AtlasUpdate::Replace(tiles))
+    }
+
+    /// Update residency synchronously. New tiles start at zero.
+    pub fn update_atlas_tiles(
+        &mut self,
+        handle: Handle<Texture>,
+        update: AtlasUpdate<'_>,
+    ) -> Result<(), String> {
         if self.lost || handle.generation != self.generation() {
             return Err("atlas generation is no longer live".into());
         }
@@ -81,10 +121,9 @@ impl MetalDevice {
         };
         let atlas = t.sparse.as_mut().ok_or("texture is not a sparse atlas")?;
         let current = &mut atlas.residency;
-        let next = current.with_tiles(tiles)?;
-        if *current == next {
+        let Some(next) = current.plan(update)? else {
             return Ok(());
-        }
+        };
         let mut submitted = false;
         let result = ffi::native("update atlas", || -> Result<(), String> {
             let cmd = self

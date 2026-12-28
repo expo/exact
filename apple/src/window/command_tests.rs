@@ -130,7 +130,9 @@ fn kinds_in_source() -> Vec<u32> {
             let kinds = kinds(arm);
             // Delegated commands and unreachable arms define no words here.
             let passes = arm.contains("share::encode") || arm.starts_with("Host(");
-            let passes = passes || arm.contains("encode_url(") || arm.contains("=> unreachable!(");
+            let passes = passes || arm.contains("encode_url(");
+            let passes = passes || arm.starts_with("AwaitMotion(");
+            let passes = passes || arm.starts_with("StillTransitions");
             assert_ne!(passes, !kinds.is_empty(), "no kind was read in {arm}");
             found.extend(kinds);
         }

@@ -1114,14 +1114,10 @@ fn build_at(
             auth: auth.as_deref().map(auth::hooks),
             ..hooks
         };
-        let target = exact_module_schema::Target::Ios;
-        hooks.icon_items = exact_module_schema::local::info_keys(&manifest.json, target)?
+        hooks.icon_items = exact_apple_stamp::plist::ios_info_keys(&manifest.json)?
             .keys()
             .any(|key| key.starts_with("UIApplicationShortcutItems"));
-        if origin.is_some() {
-            // An app with collections opens at its first page and takes no address.
-            (hooks.icon_rows, hooks.icon_items) = (false, false);
-        }
+        hooks.local_collection = origin.is_some() && !account;
         hooks.prepare_background(
             &identifier,
             &manifest,

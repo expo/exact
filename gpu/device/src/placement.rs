@@ -1,5 +1,5 @@
 use crate::*;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Maps texture indices to the first texture occupying the same storage.
 /// Only a validated destroy releases storage. A view or group cannot access a
@@ -21,16 +21,27 @@ impl TexturePlacements {
             .commands
             .iter()
             .any(|c| matches!(c, Destroy(Kind::Texture, _)))
-            || frame.commands.iter().any(|c| matches!(c, Present { .. }))
         {
             return slots;
         }
+        // Exclude every picture before assigning slots. A presented texture
+        // must neither inherit a previous slot nor lend it after destruction.
+        let presented: BTreeSet<_> = frame
+            .commands
+            .iter()
+            .filter_map(|c| match c {
+                Present { target } => Some(target.texture().index),
+                _ => None,
+            })
+            .collect();
         let mut live = BTreeMap::new();
         let mut free: Vec<(&TextureDesc, u32, u32)> = Vec::new();
         for c in &frame.commands {
             match c {
                 CreateTexture(h, d) | CreateMipTexture(h, d, _)
-                    if !d.usage.contains(TextureUsage::TRANSIENT) && !external(h.index) =>
+                    if !d.usage.contains(TextureUsage::TRANSIENT)
+                        && !external(h.index)
+                        && !presented.contains(&h.index) =>
                 {
                     let levels = if let CreateMipTexture(_, _, n) = c {
                         *n
@@ -90,7 +101,7 @@ mod tests {
         };
         let release = |i| Command::Destroy(Kind::Texture, Handle::new(i, 1));
         let usage = TextureUsage::TEXTURE_BINDING;
-        let frame = Frame {
+        let mut frame = Frame {
             bytes: vec![],
             commands: vec![
                 create(0, 2, usage),
@@ -111,5 +122,24 @@ mod tests {
         assert_eq!(slots.0, BTreeMap::from([(4, 4), (6, 4)]));
         let slots = TexturePlacements::plan_excluding(&frame, |id| id == 4);
         assert_eq!(slots.0, BTreeMap::from([(0, 0), (5, 0)]));
+
+        frame.commands.insert(
+            6,
+            Command::Present {
+                target: PresentTarget::SharedTexture(Handle::new(4, 1)),
+            },
+        );
+        validate(&frame, &ResourceTable::new(1, Capabilities::default())).unwrap();
+        assert_eq!(
+            TexturePlacements::plan(&frame).0,
+            BTreeMap::from([(0, 0), (5, 0)])
+        );
+        frame.commands.push(Command::Present {
+            target: PresentTarget::SharedTexture(Handle::new(5, 1)),
+        });
+        assert_eq!(
+            TexturePlacements::plan(&frame).0,
+            BTreeMap::from([(0, 0), (6, 0)])
+        );
     }
 }

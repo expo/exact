@@ -89,3 +89,16 @@ fn three_workers_record_at_once_and_mixed_passes_keep_the_input_order() {
         ]
     );
 }
+
+#[test]
+fn one_batch_records_on_the_caller() {
+    let caller = std::thread::current().id();
+    for (passes, workers) in [(&[1, 2][..], 1), (&[1][..], 4), (&[][..], 4)] {
+        let frame = record_passes(passes, workers.try_into().unwrap(), |pass, commands| {
+            assert_eq!(std::thread::current().id(), caller);
+            compute(pass, commands);
+        })
+        .unwrap();
+        assert_eq!(frame.commands.len(), 2 * passes.len());
+    }
+}
