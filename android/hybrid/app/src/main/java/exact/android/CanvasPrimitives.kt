@@ -735,7 +735,7 @@ internal class CanvasPrimitives(
             val text = node.text
             node.singleLineState = 2
             val grows = lineOf(node.lineHeight) == 0f && paint.growsFor(text, node.fontFamily)
-            val oneLine = node.maxLines == 1
+            val oneLine = node.singleLine || node.maxLines == 1
             if (text.indexOf('\n') < 0 && (!oneLine || text.indexOf('\r') < 0)) {
                 val tw = paint.measureText(text)
                 if (tw <= wPx || (!oneLine && tw <= wPx + 1.5f)) {
