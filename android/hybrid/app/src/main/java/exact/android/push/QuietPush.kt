@@ -7,39 +7,56 @@ import android.view.ViewGroup
 import android.view.inspector.WindowInspector
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Only the Firebase service thread waits. A busy or closing window keeps the alert. */
 object QuietPush {
-    @JvmStatic private external fun matches(handle: Long, revision: Long, path: String): Boolean
+    @JvmStatic private external fun matches(handle: Long, revision: Long, root: Int, path: String): Boolean
 
     fun shown(path: String): Boolean {
         val main = Looper.getMainLooper()
         if (Looper.myLooper() == main || path.length > 2048) return false
         val ui = Handler(main)
         val done = CountDownLatch(1)
-        var quiet = false
-        ui.post {
-            val canvas = focusedCanvas()
-            val activity = canvas?.context as? ExactActivity
-            if (activity == null || !activity.activityResumed || canvas.isDirty) {
-                done.countDown()
-                return@post
+        val quiet = AtomicBoolean()
+
+        // Each step either hands completion to the next queue or releases the service.
+        fun step(block: () -> Boolean) {
+            var posted = false
+            try {
+                posted = block()
+            } catch (_: LinkageError) {
+                // The native host could not load.
+            } finally {
+                if (!posted) done.countDown()
             }
-            val revision = activity.scene.revision
-            val accepted = activity.owner.post {
-                val handle = activity.sessionHandle
-                if (matches(handle, revision, path)) {
-                    ui.post {
-                        quiet = activity.sessionHandle == handle && activity.activityResumed &&
-                            activity.scene.revision == revision && !canvas.isDirty && focusedCanvas() === canvas
-                        done.countDown()
-                    }
-                } else done.countDown()
-            }
-            if (!accepted) done.countDown()
         }
+
+        if (!ui.post {
+            step {
+                val canvas = focusedCanvas() ?: return@step false
+                val activity = canvas.context as ExactActivity
+                if (!activity.activityResumed || canvas.isDirty) return@step false
+                val revision = activity.scene.revision
+                val root = canvas.renderRootOverride
+                val handle = activity.sessionHandle
+                activity.owner.post {
+                    step {
+                        activity.sessionHandle == handle && matches(handle, revision, root, path) && ui.post {
+                            try {
+                                quiet.set(activity.sessionHandle == handle && activity.activityResumed &&
+                                    activity.scene.revision == revision && canvas.renderRootOverride == root &&
+                                    !canvas.isDirty && focusedCanvas() === canvas)
+                            } finally {
+                                done.countDown()
+                            }
+                        }
+                    }
+                }
+            }
+        }) return false
         return try {
-            done.await(1, TimeUnit.SECONDS) && quiet
+            done.await(1, TimeUnit.SECONDS) && quiet.get()
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             false

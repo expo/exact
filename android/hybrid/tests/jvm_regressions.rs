@@ -46,6 +46,8 @@ mod kept_secrets;
 mod orientation;
 #[path = "jvm/pan.rs"]
 mod pan;
+#[path = "jvm/quiet.rs"]
+mod quiet;
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
