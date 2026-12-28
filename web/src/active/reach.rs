@@ -91,6 +91,16 @@ impl Reached {
             };
             self.visit_tab |= is_visit
                 && ops.get(at + 1).is_some_and(|next| match next.op {
+                    // A function that takes the visit is inlined, and reads it from a local.
+                    O::BindLocal => {
+                        let count = |op| ops[..at].iter().filter(|i| i.op == op).count() as u64;
+                        let (bound, dropped) = (count(O::BindLocal), count(O::DropLocal));
+                        ops[at + 2..].windows(2).any(|read| {
+                            read[0].op == O::LoadLocal
+                                && read[0].args[0] + dropped == bound
+                                && (read[1].op != O::Field || read[1].args[0] == 3)
+                        })
+                    }
                     O::Field => next.args[0] == 3,
                     // A derive that answers the visit is followed where it is read.
                     op => op != O::Return,

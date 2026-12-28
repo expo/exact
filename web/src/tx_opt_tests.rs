@@ -523,12 +523,22 @@ fn a_split_page_compares_its_stack_only_if_it_shows_it() {
         ("depth(nav)", true),
         ("top(nav).tab", true),
         ("page.tab", true),
+        ("title(top(nav))", false),
+        ("title(top(nav))}${owner(top(nav))", true),
+        (
+            "unread(top(nav))}${unread(top(nav))}${title(top(nav))",
+            false,
+        ),
+        ("either(top(nav), page.name == \"home\")", true),
         ("owner(top(nav))", true),
         ("latest(nav).tab", true),
     ] {
         let source = [
             "routes nav:\n  tab home \"/\"\n  tab away \"/away\"\n  about \"/about\"\n",
             "fn owner(visit: Entry) -> string = visit.tab\n",
+            "fn title(visit: Entry) -> string = visit.name == \"home\" ? \"Start\" : visit.name\n",
+            "fn either(visit: Entry, own: bool) -> string = own ? visit.name : visit.tab\n",
+            "fn unread(visit: Entry) -> string = \"\"\n",
             "fn latest(router: Router) -> Entry = top(router)\n",
             "component App:\n",
             "  derive page = top(nav)\n",
