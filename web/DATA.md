@@ -68,7 +68,7 @@ Move each authenticated write from the old `answer` dispatcher to a declared HTT
 
 A keyed read can use a declared HTTP source or a pure TypeScript export. Members retain their identity across reordering. Removing a key releases that member, and a late answer cannot replace a value after the key returns. File access and native operations need their own host capabilities.
 
-To copy plain text from a button press, call `copyText(value)` and declare the `clipboard.write` grant in `app.json`. On account pages the same grant also allows `writeText` and `writeHtml` from `@exact/clipboard`. In Contract, `writeText` has no reply. Send `writeHtml` to a string mutation to check whether the browser allowed the copy. When the login changes, Exact drops queued writes and ignores late answers. It cannot undo a write already handed to the browser.
+To copy plain text from a button press, call `copyText(value)` and declare the `clipboard.write` grant in `app.json`. On account pages the same grant also allows `writeText` and `writeHtml` from the [clipboard package](../modules/PACKAGES.md#exactclipboard). In Contract, `writeText` has no reply. Send `writeHtml` to a string mutation to check whether the browser allowed the copy. When the login changes, Exact drops queued writes and ignores late answers. It cannot undo a write already handed to the browser.
 
 Use `openURL(url)` to open a new tab or `share(title=, text=, url=)` to ask the browser to share a link. Both need an active user gesture. URLs must use HTTP or HTTPS, or start with a single `/`. The web host rejects credentials in URLs and completion handlers for `openURL`.
 
