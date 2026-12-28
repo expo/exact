@@ -392,7 +392,12 @@ impl Motion {
         !self.exits.is_empty()
     }
 
-    pub(crate) fn wire_exits(&self, plan: &Plan, dom: &mut String) -> Result<(), String> {
+    pub(crate) fn wire_exits(
+        &self,
+        plan: &Plan,
+        lazy_lists: bool,
+        dom: &mut String,
+    ) -> Result<(), String> {
         use crate::events::Template;
         // A transactional session can load a sibling's template after opening.
         let sibling = plan.facts.tx_split && self.leaves_copies();
@@ -403,6 +408,7 @@ impl Motion {
             || matches!(plan.facts.ink_boundaries.get(), Some(Ok(ink)) if ink.iter().any(|i| i.reads));
         let mut script = include_str!("exit.js").to_owned();
         for (key, selected) in [
+            ("lazy", lazy_lists),
             ("ends", crate::commands::selected(plan).motion_end),
             ("fields", self.exit_fields),
             ("windows", crate::list_window::enabled(plan)),

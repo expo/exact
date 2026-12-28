@@ -55,8 +55,8 @@ component App
   `"unchanged"`, `"interrupted"`, `"superseded"` or `"removed"`.
 - `scrollTop=y` on a scroller moves it only when `y` changes, so a second "top" does
   nothing; `scroll=moved` reports the offset (`action moved(x: number, y: number)`),
-  also when `scrollIntoView` or a new layout moved it. Only a finger sends
-  `scrolldragstart` (iOS, Android).
+  also when `scrollIntoView` or a new layout moved it. A person scrolling sends
+  `scrolldragstart` (iOS, Android, macOS).
 - To rest on a card or a page, use `scroll-snap-type` and `scroll-snap-align`
   (`contract vocab snap`).
 

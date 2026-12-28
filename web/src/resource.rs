@@ -141,6 +141,7 @@ fn transactional_fact(plan: &Plan) -> bool {
         || sources::platforms(plan)
         || crate::admission::auth::declared(plan)
         || sources::keyed(plan)
+        || plan.has_pictures()
         || sources::tracks_inputs(plan)
         // Two reads with fixed arguments trade an answer when a gate opens.
         || sources::shares_answers(plan) && plan.resources.iter().any(|r| !r.gate.is_empty())
@@ -1387,7 +1388,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
         !plan.disabled_fieldsets().is_empty(),
         page.cold.inert,
     )?;
-    crate::projection::nodes::specialize(plan, page, &mut runtime)?;
+    crate::projection::nodes::specialize(plan, page, census.list_windows.lazy, &mut runtime)?;
     if plan
         .nodes
         .iter()
