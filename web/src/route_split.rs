@@ -420,6 +420,8 @@ fn sheet_template(plan: &Plan, source: &str) -> String {
     // `showModal()` moves the focus to the first control. A command can have focused another one.
     let claims = crate::commands::selected(plan).claims_focus;
     let source = super::select_template(source, "focus-claim", claims);
+    let fades = plan.facts.route_options.page_fade;
+    let source = super::select_template(&source, "page-fade", fades);
     super::select_template(&source, "resize", resize)
 }
 
@@ -1200,10 +1202,7 @@ pub(crate) fn runtime_for(
         ("split-inert", crate::output::covered_inert(plan)),
         ("split-embed", embed),
         ("split-control", controls),
-        (
-            "split-position",
-            !crate::route_scroll::scroll_kinds(plan).is_empty(),
-        ),
+        ("split-position", crate::route_scroll::places(plan)),
         ("split-reading", development),
     ] {
         source = super::select_template(&source, choice, selected);

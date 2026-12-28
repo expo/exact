@@ -840,6 +840,8 @@ impl Report<'_> {
                 let mut message = format!("Windows does not draw the style `{name}` yet.");
                 if matches!(style, StyleId::Rotate | StyleId::RotateAxis) {
                     message.push_str(" Remove `rotate` from the Windows entry.");
+                } else if style == StyleId::TextDecorationColor {
+                    message.push_str(" Remove it from the Windows entry. `text-decoration` draws the line in the text's own colour.");
                 } else if style == StyleId::SymbolEffect {
                     message.push_str(" Remove `-exact-symbol-effect` from the Windows entry.");
                 }

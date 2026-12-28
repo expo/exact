@@ -326,6 +326,7 @@ pub(crate) fn admits_source(package: &str, group: &str, name: &str) -> bool {
                 (package, name),
                 (local::clipboard::PACKAGE_ID, local::clipboard::CHANGES)
                     | (local::device::PACKAGE_ID, local::device::CHANGES)
+                    | (local::sensors::PACKAGE_ID, local::sensors::HINGE)
                     | (
                         local::local_network::PACKAGE_ID,
                         local::local_network::NEARBY

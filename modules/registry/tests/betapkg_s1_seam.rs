@@ -485,6 +485,33 @@ fn a_search_follows_the_services_and_leaves_nothing_behind() {
 
 #[test]
 #[ignore = "needs the macOS SDK"]
+fn a_hinge_reader_rests_in_the_background_and_ends_with_its_page() {
+    let package = modules_root().join("packages/sensors");
+    let out = scratch().join("sensors");
+    std::fs::create_dir_all(&out).unwrap();
+    let kit = out.join("libUIKit.a");
+    run(Command::new("xcrun")
+        .args(["--sdk", "macosx", "swiftc", "-swift-version", "6"])
+        .args(["-parse-as-library", "-target", MAC_TARGET])
+        .args(["-emit-library", "-static", "-emit-module"])
+        .args(["-module-name", "UIKit", "-emit-module-path"])
+        .arg(out.join("UIKit.swiftmodule"))
+        .arg(package.join("tests/UIKit.swift"))
+        .arg("-o")
+        .arg(&kit));
+    mac_probe(
+        "sensors",
+        &exact_module_schema::local::sensors::schema(),
+        &[
+            package.join("swift/Hinge.swift"),
+            package.join("tests/Readings.swift"),
+            kit,
+        ],
+    );
+}
+
+#[test]
+#[ignore = "needs the macOS SDK"]
 fn a_passkey_ceremony_answers_in_webauthn_json() {
     let package = modules_root().join("packages/passkeys");
     mac_probe(

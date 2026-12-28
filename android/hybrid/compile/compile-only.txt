@@ -128,6 +128,7 @@ TextDecorationKt.class
 TextDecorationStubKt.class
 TextGroupsStubKt.class
 TextLanguageStubKt.class
+TextLineInkStubKt.class
 TextSelectionStubKt.class
 TextureHolderKt.class
 TileReorderStubKt.class

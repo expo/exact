@@ -188,6 +188,7 @@ const FLAGS: &[(&str, Predicate)] = &[
         features::uses_selection_group(p, false)
     }),
     ("--has-text-language", features::text_language),
+    ("--has-text-line-ink", features::decoration_ink),
     ("--has-text-selection", features::uses_text_selection),
     ("--has-tier2", link::plan_needs_tier2_text),
     ("--has-tile-reorder", features::lists::uses_tile_reorder),
