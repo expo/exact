@@ -36,7 +36,7 @@ Until the session check commits, Exact holds declared HTTP and app source reads 
 
 An account page with app sources needs the TypeScript tools, even for a default-mode `app.ts`. Exact fetches them if the installed toolchain pins them. Otherwise, [install the tools locally](../docs/site/pages/start.md#typescript-tools). Use literal import paths. Exact bundles the source entry and its helpers, including lazy imports, into one factory. Calls share an instance until the login ends. The first call after the next confirmation creates a fresh instance, even if the same person signs in again.
 
-An account page can use `writeText` and `writeHtml` from `@exact/clipboard`. The web publisher refuses other package operations, local package imports in `app.ts`, app-owned views and game surfaces because their state and callbacks can outlive a login. Use built-in elements and declared HTTP or app sources on these pages.
+An account page can use `writeText` and `writeHtml` from the [clipboard package](../modules/PACKAGES.md#exactclipboard). The web publisher refuses other package operations, local package imports in `app.ts`, app-owned views and game surfaces because their state and callbacks can outlive a login. Use built-in elements and declared HTTP or app sources on these pages.
 
 On every standalone account page, persisted root state belongs to the signed-in subject for the app and issuer. This applies with or without TypeScript, including window settings. While signed out, changes stay in memory.
 
