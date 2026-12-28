@@ -5635,6 +5635,7 @@
       "text_decoration_line",
       "text_transform",
       "box_shadow",
+      "clip_path",
       "cursor",
       "content_visibility",
       "contain_intrinsic_height",
