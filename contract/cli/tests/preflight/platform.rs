@@ -503,9 +503,8 @@ component Show:
     assert_eq!(refusals(&app, Some("web")), []);
 }
 
-/// The build of a watch app keeps both arms, and so does its members file.
 #[test]
-fn a_watch_apps_members_file_keeps_both_arms() {
+fn a_watch_apps_members_file_selects_the_watch_arm() {
     let app = App::new();
     app.write(
         "app.contract",
@@ -521,20 +520,29 @@ component Wrist:
     button "Go" press=go
 "#,
     );
-    app.write(
-        "more.contract",
-        r#"use setAppBadge from "@exact/notifications"
-members Wrist
-  action go:
-    if page.platform == "web":
-      setAppBadge(count=1)
-"#,
-    );
     let mut manifest = listed(&["@exact/notifications"]);
     manifest["watch"] = json!({"source": "watch.contract", "component": "Wrist"});
     app.manifest(&manifest);
     let missing = (NO_GRANT.to_owned(), "notifications.deliver".to_owned());
-    assert!(refusals(&app, Some("ios")).contains(&missing));
+    for host in ["web", "ios", "watchos"] {
+        app.write(
+            "more.contract",
+            &format!(
+                r#"use setAppBadge from "@exact/notifications"
+members Wrist
+  action go:
+    if page.platform == "{host}":
+      setAppBadge(count=1)
+"#
+            ),
+        );
+        let errors = refusals(&app, Some("ios"));
+        if host == "watchos" {
+            assert!(errors.contains(&missing), "{errors:?}");
+        } else {
+            assert_eq!(errors, [], "{host}");
+        }
+    }
 }
 
 /// app.json starts the action too, on every host.

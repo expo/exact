@@ -51,9 +51,20 @@ impl Lowerer<'_> {
                     Some(tags::AttrTarget::Styles(ids)) => {
                         ids.iter().map(|&id| (id, attr.value.clone())).collect()
                     }
+                    Some(tags::AttrTarget::Shorthand) if shorthands::decoration_inks(&attr.value) => {
+                        return err(
+                            "lower-decoration-style",
+                            format!(
+                                "`decoration {}`'s line takes no colour of its own. Write `{}` without the colour, and the line is drawn in the decoration's `color`",
+                                declaration.name, attr.name
+                            ),
+                            attr.span,
+                        )
+                    }
                     Some(tags::AttrTarget::Shorthand) => shorthands::rows(&attr.name)
                         .iter()
                         .enumerate()
+                        .filter(|(_, &id)| id != StyleId::TextDecorationColor)
                         .map(|(index, &id)| {
                             shorthands::component(&attr.value, &attr.name, index)
                                 .map(|value| (id, value))

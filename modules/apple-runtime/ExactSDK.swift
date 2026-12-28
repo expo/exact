@@ -10,36 +10,6 @@ import ObjectiveC
   public typealias ExactPresenter = UIViewController
 #endif
 
-// Record types and fields start with a letter, so none can shadow this type
-// in a generated binding.
-public struct _ExactUnsafeInteger: LocalizedError {
-  public let message: String
-  public var errorDescription: String? { message }
-
-  @usableFromInline
-  init(_ path: [any CodingKey]) {
-    var field = ""
-    for key in path {
-      if key.intValue == nil {
-        field += (field.isEmpty ? "" : ".") + key.stringValue
-      } else {
-        field += "[]"
-      }
-    }
-    let subject = field.isEmpty ? "The module result" : "Field \(field)"
-    message =
-      "\(subject) contains an integer outside the JavaScript safe integer range. Return a decimal string instead."
-  }
-
-  @inlinable
-  public static func checked<T>(
-    _ value: T, at path: @autoclosure () -> [any CodingKey] = [], _ valid: (T) -> Bool
-  ) throws -> T {
-    guard valid(value) else { throw Self(path()) }
-    return value
-  }
-}
-
 /// A dedicated result channel. The first valid result wins. The SDK never has
 /// to infer a destination from whichever screen is currently visible.
 @MainActor
@@ -312,6 +282,19 @@ extension ExactModuleContext {
   }
 #else
   extension ExactModuleContext {
+    /// The window scene showing the calling page, while its request is live.
+    public func windowScene(_ call: CallContext) throws -> UIWindowScene {
+      let page = try sdk(call).anchor.map { sequence(first: $0 as UIResponder, next: \.next) }
+      let owner = page?.lazy.compactMap { $0 as? UIViewController }.first
+      // UIKit detaches the page under an opaque full-screen route. A presented screen has the window.
+      let shown = owner.map { sequence(first: $0, next: \.presentedViewController) }
+      guard let scene = shown?.lazy.compactMap({ $0.viewIfLoaded?.window?.windowScene }).first
+      else {
+        throw ModuleCallError.declaredRefusal(reason: "The page has no window scene.")
+      }
+      return scene
+    }
+
     /// Attach an interaction to the session that owns the call. Remove it when the stream ends.
     public func attach(_ interaction: UIInteraction, for call: CallContext) throws {
       guard let view = try sdk(call).anchor else {

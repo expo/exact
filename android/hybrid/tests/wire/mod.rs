@@ -98,6 +98,8 @@ pub struct Node {
     pub font_size: f32,
     pub letter_spacing: f32,
     pub language: String,
+    /// The colours of the underline and of the line through a text.
+    pub line_inks: Option<[u32; 2]>,
     /// How far a scroller draws past its edges, sideways and up and down.
     pub clip_past: Option<[f32; 2]>,
     /// Whether a line that is too long keeps both of its ends.
@@ -431,7 +433,7 @@ impl Mirror {
                 node.font_size = r.f32();
                 r.take(2 + 4);
                 let alignment = r.u8();
-                node.text_align = alignment & 0x1f;
+                node.text_align = alignment & 0xf;
                 node.cuts_middle = alignment & 0x40 != 0;
                 node.text_flags = r.u8();
                 node.has_text_color = (node.text_flags & 16) != 0;
@@ -450,6 +452,7 @@ impl Mirror {
                 } else {
                     String::new()
                 };
+                node.line_inks = (alignment & 0x10 != 0).then(|| [r.u32(), r.u32()]);
             }
             if mask & MASK_CLIP != 0 {
                 let bits = r.u8();

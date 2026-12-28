@@ -664,6 +664,8 @@ component App:
       button "Reset" press=reset
 ```
 
+On iOS and macOS, add `alpha=true` to edit opacity. For example, start the highlight above at `"#ffff004d"` (yellow at about 30% opacity). The picker accepts six digits for an opaque colour and returns eight digits, `#rrggbbaa`. Changing only the opacity to 60% gives `"#ffff0099"`. Fully transparent yellow is `"#ffff0000"`.
+
 On iOS and macOS, `input` runs for each colour you try. `change` runs once when the picker closes on a different colour. If the app writes a colour while the picker is open, both the control and the picker show it. A missing or malformed value shows black.
 
 On iOS the picker is a sheet on an iPhone and a popover on an iPad. On macOS it is the system's colour panel, which closes the choice when you close the panel or open it for another control. VoiceOver reads the `aria-label` and the colour.

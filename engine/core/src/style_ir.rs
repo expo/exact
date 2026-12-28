@@ -140,6 +140,7 @@ impl StylePropId {
     pub const ALLOWS_TIGHTENING: Self = Self(108);
     /// The largest text size category of a subtree, an index in the schema's body sizes.
     pub const MAX_TEXT_SIZE: Self = Self(109);
+    pub const TEXT_DECORATION_COLOR: Self = Self(110);
     const INLINE_MASK: u128 =
         (1u128 << Self::INSET_INLINE_END.0) - (1u128 << (Self::PAD_INLINE_START.0 - 1));
     const LAST_SHARED: Self = if cfg!(exact_item_order) {
@@ -153,7 +154,9 @@ impl StylePropId {
     };
 
     const OVERSCROLLS: bool = cfg!(any(not(exact_core_product), exact_host_appkit));
-    const LAST: Self = if cfg!(exact_text_limit) {
+    const LAST: Self = if cfg!(exact_decoration_ink) {
+        Self::TEXT_DECORATION_COLOR
+    } else if cfg!(exact_text_limit) {
         Self::MAX_TEXT_SIZE
     } else if cfg!(exact_face_options) {
         Self::ALLOWS_TIGHTENING
@@ -181,6 +184,7 @@ impl StylePropId {
                 cfg!(exact_face_options)
             }
             Self::MAX_TEXT_SIZE => cfg!(exact_text_limit),
+            Self::TEXT_DECORATION_COLOR => cfg!(exact_decoration_ink),
             _ => self.0 >= 0x8000 || (Self::WIDTH.0..=Self::LAST_SHARED.0).contains(&self.0),
         }
     }
@@ -396,6 +400,8 @@ impl StylePropId {
             Self::ALLOWS_TIGHTENING => matches!(v, Keyword(0..=2)),
             #[cfg(exact_text_limit)]
             Self::MAX_TEXT_SIZE => matches!(v, Keyword(n) if named::body_at(n).is_some()),
+            #[cfg(exact_decoration_ink)]
+            Self::TEXT_DECORATION_COLOR => matches!(v, ColorPair(_)),
             #[cfg(exact_text_fit)]
             Self::TEXT_FIT => {
                 matches!(v, Factor(n) if f32::from_bits(n) > 0. && f32::from_bits(n) <= 100.)
@@ -1341,6 +1347,8 @@ impl ComputedStyle {
             }
             #[cfg(exact_text_limit)]
             (P::MAX_TEXT_SIZE, v) => self.set_extension(p, v)?,
+            #[cfg(exact_decoration_ink)]
+            (P::TEXT_DECORATION_COLOR, v) => self.set_extension(p, v)?,
             #[cfg(exact_grid_rows)]
             (P::GRID_ROWS, v) => self.set_extension(p, v)?,
             #[cfg(exact_item_order)]

@@ -233,6 +233,21 @@ def observe_sync(watch, phone):
     watch.expect(SENT_LATER)
 
 
+def pulse(udid):
+    """Run after watch_swift_product on a booted paired simulator."""
+    app = "org.example.pulse.watchkitapp"
+    watch = Watch(udid)
+    simctl("install", udid, "target/watch-pulse/Watch.app")
+    simctl("launch", "--terminate-running-process", udid, app)
+    watch.expect({"watchos 93": True, "Live 99": True, "Start": True})
+    watch.press("Start")
+    started = {"watchos 93": True, "Live 107": True, "Started watchos": True}
+    watch.expect(started)
+    axe(udid, "button", "home")
+    simctl("launch", udid, app)
+    watch.expect(started)
+
+
 def caltrain(udid):
     """Run after the caltrain_watch_product test on a booted paired simulator."""
     bundle = "target/caltrain-query-watch/Watch.app"
@@ -292,5 +307,7 @@ def main():
 if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "--caltrain":
         caltrain(sys.argv[2])
+    elif len(sys.argv) == 3 and sys.argv[1] == "--pulse":
+        pulse(sys.argv[2])
     else:
         main()

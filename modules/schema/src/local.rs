@@ -86,6 +86,8 @@ pub mod maps;
 pub mod pencil;
 #[path = "../../packages/barcode-scanner/src/schema.rs"]
 pub mod scanner;
+#[path = "../../packages/sensors/src/schema.rs"]
+pub mod sensors;
 #[path = "../../packages/shader/src/schema.rs"]
 pub mod shader;
 #[path = "../../packages/translation/src/schema.rs"]
@@ -858,6 +860,7 @@ pub fn provider_interface(id: &str) -> &str {
             | clipboard::PACKAGE_ID
             | contacts::PACKAGE_ID
             | device::PACKAGE_ID
+            | sensors::PACKAGE_ID
             | local_auth::PACKAGE_ID
             | local_network::PACKAGE_ID
             | location::PACKAGE_ID
@@ -887,6 +890,7 @@ pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (
             | browser::PACKAGE_ID
             | contacts::PACKAGE_ID
             | device::PACKAGE_ID
+            | sensors::PACKAGE_ID
             | local_auth::PACKAGE_ID
             | local_network::PACKAGE_ID
             | location::PACKAGE_ID
@@ -967,6 +971,7 @@ pub fn reads_level(package: &str, declared: &str) -> bool {
 pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> bool {
     match (package, slice, declared) {
         (background::PACKAGE_ID, background::SYNC, _) => target == "ios",
+        (sensors::PACKAGE_ID, "core", sensors::HINGE) => matches!(target, "ios" | "android"),
         (media::PACKAGE_ID, media::VIDEO, media::MUTE_VIDEO) => target == "ios",
         (media::PACKAGE_ID, media::CAMERA, media::PHOTO)
         | (media::PACKAGE_ID, media::VIDEO, media::START_VIDEO | media::STOP_VIDEO)
@@ -977,6 +982,7 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         | (browser::PACKAGE_ID, browser::CORE, browser::OPEN)
         | (device::PACKAGE_ID, device::CORE, _)
         | (local_auth::PACKAGE_ID, local_auth::CORE, _)
+        | (photos::PACKAGE_ID, photos::PICKER, photos::PICK_MEDIA)
         | (passkeys::PACKAGE_ID, _, _) => {
             matches!(target, "ios" | "macos" | "android")
         }
@@ -984,7 +990,6 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
             matches!(target, "ios" | "macos" | "android" | "linux")
         }
         (contacts::PACKAGE_ID, contacts::CORE, contacts::SELECT)
-        | (photos::PACKAGE_ID, photos::PICKER, photos::PICK_MEDIA)
         | (location::PACKAGE_ID, location::CORE, location::POSITION | location::PERMISSION) => {
             matches!(target, "ios" | "android")
         }

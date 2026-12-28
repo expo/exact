@@ -144,10 +144,11 @@ internal class PickerRequest(val value: Picker, val live: () -> Boolean) {
 internal fun SceneState.beginPicker(id: Int, gen: Int): PickerRequest? {
     val value = pickers[id] ?: return null
     val sceneGeneration = generation
-    val language = nodes[id]?.language
+    val language = if (TEXT_LANGUAGE) nodes[id]?.language else null
     val request = PickerRequest(value) {
         val node = nodes[id]
-        generation == sceneGeneration && node != null && node.generation == gen && node.language == language &&
+        generation == sceneGeneration && node != null && node.generation == gen &&
+            (!TEXT_LANGUAGE || node.language == language) &&
             !node.isDisabled && !node.isFieldReadonly && node.isPressable && !node.isPointerNone &&
             !isHiddenByCoverOrInert(id) && pickers[id] == value
     }
