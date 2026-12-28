@@ -453,7 +453,10 @@ final class MotionHost: NSObject {
     self.session = session
     timelines.remove(id)
     retirePress(id, departing: false, on: session)
-    (view as? UIControl)?.removeTarget(self, action: nil, for: .allEvents)
+    if let control = view as? UIControl {
+      trackLinkPress(control, false)
+      control.removeTarget(self, action: nil, for: .allEvents)
+    }
     let paintLayer = paintLayerFor(id, on: session)
     let siblings = keyframePaint(paintLayer, session, id)
     clearPress(id, view.layer, paintLayer, on: session)
@@ -529,7 +532,7 @@ final class MotionHost: NSObject {
     }
     let control = shared ? nil : session.views[owner] as? UIControl
     let previous = pressStates[id]
-    let same = previous?.control === control
+    let same = previous?.control === control && previous?.owner == owner
     if !same {
       if owner != id, let control { trackLinkPress(control, true) }
       control?.addTarget(

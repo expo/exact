@@ -92,6 +92,27 @@ func checkNamedChild(_ session: SessionView, _ snap: Snapshot) {
   second.isHighlighted = true
   check(second.layer.animation(forKey: "exact.link") != nil, "an unstyled link did not dim")
   second.isHighlighted = false
+  // The same view moves from styling itself to styling the card.
+  session.views[control] = nil
+  session.views[card] = second
+  press(card, scale: 0.9, up: 0)
+  session.syncMotionApply([card])
+  session.views[card] = box
+  session.views[control] = second
+  press(card, scale: 0.9, up: 1)
+  session.syncMotionApply([card])
+  second.isHighlighted = true
+  check(second.layer.animation(forKey: "exact.link") == nil, "the link missed its new child")
+  second.isHighlighted = false
+
+  MotionHost.attached(to: session)?.resetRecycled(control, second, on: session)
+  second.dimsLink = true
+  second.isHighlighted = true
+  check(
+    second.layer.animation(forKey: "exact.link") != nil,
+    "a plain link recycled before its child did not dim")
+  second.isHighlighted = false
+  snap.pressFeedback[card] = nil
   for id in [dot, card, control] {
     session.retireMotion(id)
     session.views.removeValue(forKey: id)?.removeFromSuperview()
