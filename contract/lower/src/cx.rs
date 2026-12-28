@@ -190,10 +190,10 @@ pub(crate) struct LowerCx {
     pub scale_declared: Vec<String>,
     /// Source ids of merged package designs, indexed by band.
     pub package_sources: Vec<u32>,
-    /// White's lowest contrast over `AccentColor`, and whether it falls in dark mode.
-    pub accent_ink: Option<(f64, bool)>,
-    /// `AccentColor`'s lowest contrast as a link's text, and whether it falls in dark mode.
-    pub accent_text: Option<(f64, bool)>,
+    /// White's lowest contrast over `AccentColor`.
+    pub accent_ink: Option<forma::AccentContrast>,
+    /// `AccentColor`'s lowest contrast as a link's text.
+    pub accent_text: Option<forma::AccentContrast>,
     /// The first link whose text takes the link role's colour.
     pub accent_link: Option<Span>,
     /// Design snapshot for lazy `var()` token checking on carried props.
