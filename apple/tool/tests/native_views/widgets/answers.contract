@@ -1,0 +1,22 @@
+use answer-field, AnswerShape from "local/answer-field"
+
+component Answers:
+  state answer = ""
+  state rounded = false
+  action edit(value: string):
+    answer = value
+    rounded = value != ""
+  action switchShape:
+    rounded = !rounded
+  view:
+    column gap=12:
+      Form(value=answer, shape=(rounded ? "rounded-rectangle" : "capsule"), edit=edit)
+      button "Check" press=switchShape
+      text `Answer [${answer}]`
+
+component Form(value: string, shape: AnswerShape, edit: action(string)):
+  view:
+    column gap=12:
+      answer-field(value=value, shape=shape, changed=edit, width="100%")
+      answer-field(value=value, shape="rounded-rectangle", placeholder="Editor", changed=edit, width="100%")
+      answer-field(value=value, placeholder="Default", changed=edit, width="100%")

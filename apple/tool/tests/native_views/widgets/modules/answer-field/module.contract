@@ -1,0 +1,8 @@
+enum AnswerShape = "automatic" | "capsule" | "rounded-rectangle"
+
+module:
+  view answer-field:
+    prop value: string
+    prop shape: AnswerShape = "automatic"
+    prop placeholder: string = "Answer"
+    event changed(value: string)

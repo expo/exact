@@ -215,6 +215,34 @@ component Feed:
       text-paste(pasted=acceptURL, width=100, height=44)
 ```
 
+For a bordered field on iOS and macOS, copy [the answer-field module](../../@main/apple/tool/tests/native_views/widgets/modules/answer-field) into `modules/answer-field/` and add `"local/answer-field"` to `packages`. Omit `shape` or set it to `"automatic"` for the system default. The widget reports its height at the width you give it. The shape choice takes effect on iOS 27 and macOS 26.1 or later. Earlier systems keep their standard bordered field.
+
+```contract modules/answer-field/module.contract
+enum AnswerShape = "automatic" | "capsule" | "rounded-rectangle"
+
+module:
+  view answer-field:
+    prop value: string
+    prop shape: AnswerShape = "automatic"
+    prop placeholder: string = "Answer"
+    event changed(value: string)
+```
+
+Use `shape="capsule"` for a short answer or `shape="rounded-rectangle"` for the editor.
+
+```contract
+use answer-field from "local/answer-field"
+
+component Quiz:
+  state answer = ""
+  action edit(value: string):
+    answer = value
+  view:
+    answer-field(value=answer, shape="capsule", changed=edit, width="100%")
+```
+
+To choose a shape for several fields, pass it through a [form component](../../@main/apple/tool/tests/native_views/widgets/answers.contract) and set `shape` directly on any field that needs an override.
+
 An `input` or `textarea` uses the host's default appearance until you give it a background, a border or a corner radius. The web, macOS, Android, Linux and Windows draw a box or a fill. iOS draws nothing around the text, like a new [`UITextField`](https://developer.apple.com/documentation/uikit/uitextfield/borderstyle-swift.property), so an empty field needs a `placeholder` or something that shows where it is.
 
 ```contract

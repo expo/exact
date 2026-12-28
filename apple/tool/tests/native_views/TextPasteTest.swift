@@ -52,6 +52,29 @@ import XCTest
     if paste.isEnabled { paste.tap() }
     XCTAssertTrue(app.staticTexts["1 \(url)"].exists)
     XCTAssertEqual(app.textFields["Feed URL"].value as? String, url)
+    checkAnswers(app)
+  }
+
+  private func checkAnswers(_ app: XCUIApplication) {
+    let answer = app.textFields["Answer"]
+    XCTAssertTrue(answer.waitForExistence(timeout: 5), app.debugDescription)
+    let original = answer.frame
+    XCTAssertGreaterThan(original.height, 0)
+    XCTAssertLessThanOrEqual(original.maxY, app.textFields["Editor"].frame.minY)
+    app.terminate()
+    app.launchArguments = [
+      "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL",
+    ]
+    app.launch()
+    XCTAssertTrue(answer.waitForExistence(timeout: 5))
+    XCTAssertGreaterThan(answer.frame.height, original.height)
+    XCTAssertEqual(answer.frame.width, original.width, accuracy: 1)
+    answer.tap()
+    answer.typeText("7")
+    XCTAssertTrue(app.staticTexts["Answer [7]"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.keyboards.firstMatch.exists)
+    answer.typeText("8")
+    XCTAssertTrue(app.staticTexts["Answer [78]"].waitForExistence(timeout: 5))
   }
 }
 
