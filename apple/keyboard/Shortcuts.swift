@@ -147,17 +147,16 @@ extension ScreenController {
 
   fileprivate func inShortcutPresentation(_ scene: Snapshot, _ id: UInt32) -> Bool {
     let path = sequence(first: id) { UInt32(exactly: scene.parent($0)) }
-    if let host = soleSession, let covered = coveredArrangementRoots(host), !covered.isEmpty,
-      path.contains(where: covered.contains)
-    {
-      return false
-    }
     #if ALERTS
-      if let dialogs = soleSession?.dialogues {
-        return dialogs.hearsShortcuts(path.first { dialogs.row($0) != nil })
-      }
+      let dialogs = soleSession?.dialogues
+      let dialog = path.first { dialogs?.row($0) != nil }
+      if dialogs?.hearsShortcuts(dialog) == false { return false }
+    #else
+      let dialog: UInt32? = nil
     #endif
-    return true
+    // UIKit shows a dialog or banner outside the pane that declares it.
+    guard let host = soleSession, let covered = coveredArrangementRoots(host) else { return true }
+    return !path.prefix { $0 != dialog }.contains(where: covered.contains)
   }
 
   fileprivate func takesShortcut(_ scene: Snapshot, _ id: UInt32, generation: UInt32) -> Bool {

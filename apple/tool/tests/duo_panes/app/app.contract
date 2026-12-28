@@ -125,17 +125,25 @@ component App:
 component Grades:
   state grades = 0
   state checks = 0
+  state kept = 0
   action grade:
     grades = grades + 1
   action confirm:
     checks = checks + 1
+  action keep:
+    kept = kept + 1
   view:
     column hatch="arranged-panes" flex=1 min-height=0:
       scroll flex=1 min-height=0 min-width=0:
         text `Grades ${grades}`
+        text `Kept ${kept}`
         button `Checks ${checks}` aria-keyshortcuts="Mod+J GamepadB" press=confirm
       scroll flex=1 min-height=0 min-width=0:
         button "Grade" aria-keyshortcuts="Mod+G GamepadA" press=grade
+        button "Help" command="show-modal" commandfor="help"
+        dialog id="help" aria-label="Help" height=200:
+          button "Keep" aria-keyshortcuts="Mod+K" press=keep
+          button "Done" aria-keyshortcuts="Mod+D" command="close" commandfor="help"
 
 component Player:
   state plays = 0

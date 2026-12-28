@@ -4,14 +4,18 @@ final class Fold: XCTestCase {
   @MainActor private let app = XCUIApplication(bundleIdentifier: "BUNDLE_ID")
 
   @MainActor private func pose(_ name: String, angle: Double, _ side: UIDeviceOrientation) {
-    XCUIDevice.shared.orientation = side
-    guard let hinge = XCUIDevice.shared.hinge else { return XCTFail("Requires an iPhone Duo") }
-    hinge.angle = angle * .pi / 180
+    fold(angle, side)
     // The hinge setter can return while the button is still moving to the other display.
     let ask = app.buttons["Ask"]
     rest(ask)
     ask.tap()
     print("DUO \(name) \(app.frame) \(texts())")
+  }
+
+  @MainActor private func fold(_ angle: Double, _ side: UIDeviceOrientation) {
+    XCUIDevice.shared.orientation = side
+    guard let hinge = XCUIDevice.shared.hinge else { return XCTFail("Requires an iPhone Duo") }
+    hinge.angle = angle * .pi / 180
   }
 
   @MainActor private func texts() -> String {
@@ -162,6 +166,13 @@ final class Fold: XCTestCase {
     XCTAssertGreaterThan(stacked, 1)
   }
 
+  /// The simulator can drop the first hardware key after a launch or a fold, so send one that
+  /// nothing hears first.
+  @MainActor private func chord(_ key: String) {
+    app.typeKey("y", modifierFlags: .command)
+    app.typeKey(key, modifierFlags: .command)
+  }
+
   @MainActor func testShortcuts() {
     app.launch()
     app.buttons["Keys"].tap()
@@ -180,12 +191,28 @@ final class Fold: XCTestCase {
         let count = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Grades '"))
         XCTAssertEqual(count.firstMatch.label, "Grades \(grades)", "\(name) \(input)")
       }
-      app.typeKey("g", modifierFlags: .command)
-      app.typeKey("j", modifierFlags: .command)
+      chord("g")
+      chord("j")
       check("Mod+G")
       app.buttons["Pad"].tap()
       check("GamepadA")
     }
+  }
+
+  /// UIKit shows a dialog outside the pane that declares it.
+  @MainActor func testDialogShortcut() {
+    app.launch()
+    app.buttons["Keys"].tap()
+    pose("Help open", angle: 180, .landscapeLeft)
+    app.buttons["Help"].tap()
+    XCTAssertTrue(app.buttons["Keep"].waitForExistence(timeout: 5))
+    fold(0, .landscapeLeft)
+    rest(app.windows.firstMatch)
+    chord("k")
+    chord("d")
+    pose("Help closed", angle: 0, .landscapeLeft)
+    XCTAssertEqual(panes().map { $0.frame != nil }, [true, false])
+    XCTAssertTrue(app.staticTexts["Kept 1"].exists)
   }
 
   @MainActor func testStrip() {

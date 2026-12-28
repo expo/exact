@@ -23,6 +23,7 @@ fn panes_bar_and_margins_follow_the_fold() -> Result<()> {
     let log = observer::observe(&phone.udid, &out, &source, "DUO")?;
     for name in [
         "testShortcuts",
+        "testDialogShortcut",
         "testPanes",
         "testLooks",
         "testStripOverPlayer",
