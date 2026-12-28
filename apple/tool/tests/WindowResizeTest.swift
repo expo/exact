@@ -19,8 +19,13 @@ final class Geometry: NSObject {
   init(_ active: Bool) { isInteractivelyResizing = active }
 }
 
+final class Window: NSWindow {
+  var dragging = false
+  override var inLiveResize: Bool { dragging }
+}
+
 @MainActor final class Context: NSObject {
-  private let own = NSWindow(
+  private let own = Window(
     contentRect: NSRect(x: 0, y: 0, width: 480, height: 320), styleMask: [.resizable, .titled],
     backing: .buffered, defer: true)
   @objc dynamic var effectiveGeometry = Geometry(false)
@@ -29,6 +34,7 @@ final class Geometry: NSObject {
   func windowScene(_: CallContext) throws -> Context { self }
 
   func drag(_ active: Bool) {
+    own.dragging = active
     let name =
       active ? NSWindow.willStartLiveResizeNotification : NSWindow.didEndLiveResizeNotification
     NotificationCenter.default.post(name: name, object: own)
@@ -57,14 +63,36 @@ final class Geometry: NSObject {
     first.context.drag(false)
     first.context.drag(true)
     first.context.drag(false)
-    first.destroy()
-    other.destroy()
+    let late = first.windowResize(context: CallContext())
+
+    // One reader replaces another in the same turn.
+    var old: WindowResizeModule.Stream? = first.windowResize(context: CallContext())
+    old = nil
+    let replaced = first.windowResize(context: CallContext())
+    await Task { @MainActor in }.value
+    first.context.drag(true)
+    first.context.drag(false)
+
+    // The last reader leaves, and the next one opens during a drag.
+    let alone = WindowResizeModule()
+    old = alone.windowResize(context: CallContext())
+    old = nil
+    await Task { @MainActor in }.value
+    precondition(alone.context.observationInfo == nil, "Observes without a reader")
+    alone.context.drag(true)
+    let during = alone.windowResize(context: CallContext())
+    alone.context.drag(false)
+
+    for module in [first, other, alone] { module.destroy() }
     let idle = WindowResize(active: false, completed: 0)
-    let edges = [
-      WindowResize(active: true, completed: 0), WindowResize(active: false, completed: 1),
-      WindowResize(active: true, completed: 1), WindowResize(active: false, completed: 2),
-    ]
-    for (stream, expected) in [(a, [idle] + edges), (b, [idle]), (joined, edges)] {
+    let edges = (0..<3).flatMap {
+      [WindowResize(active: true, completed: $0), WindowResize(active: false, completed: $0 + 1)]
+    }
+    let one = Array(edges.prefix(2))
+    for (stream, expected) in [
+      (a, [idle] + edges), (b, [idle]), (joined, edges), (late, [idle] + one),
+      (replaced, [idle] + one), (during, one),
+    ] {
       var actual = [WindowResize]()
       for try await value in stream { actual.append(value) }
       precondition(actual == expected, "Expected \(expected), got \(actual)")

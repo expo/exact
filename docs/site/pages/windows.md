@@ -229,7 +229,7 @@ component Player:
 
 Use `resize` to reflow a page as its size changes. To wait until the reader lets go of the window edge before regenerating thumbnails, run `exact module install window-resize` in the app directory. It works in standalone macOS and iPadOS apps. Set `host.ios.minimumOS` to `"26.0"` or later in `app.json`.
 
-Read `windowResize()` in the root component. The stream starts with the state of this window. `active` stays true through a pause. Each release adds one to `completed`, even if the last size arrived earlier. A keyboard, a rotation or a switch between displays alone leaves both fields unchanged.
+Read `windowResize()` in the root component. The stream starts with the state of this window. `active` stays true through a pause. `completed` counts the releases since this read began, even if the last size arrived earlier. A keyboard, a rotation or a switch between displays alone leaves both fields unchanged.
 
 ```contract
 use WindowResize, windowResize from "local/window-resize"

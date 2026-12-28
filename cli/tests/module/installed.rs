@@ -1381,12 +1381,22 @@ fn window_resize_finishes_without_another_size() {
         );
     }
     let mut doc: serde_json::Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
-    doc["host"] = serde_json::json!({"ios":{"minimumOS":"26.0"},"macos":{}});
-    fs::write(&manifest, doc.to_string()).unwrap();
-    for host in ["ios", "macos"] {
-        let out = run(&["check", host]);
-        assert_eq!(out.verdict, Verdict::Pass, "{host}: {:?}", out.findings);
+    for (minimum, verdict) in [("25.9", Verdict::Findings), ("26.0", Verdict::Pass)] {
+        doc["host"] = serde_json::json!({"ios":{"minimumOS":minimum},"macos":{}});
+        fs::write(&manifest, doc.to_string()).unwrap();
+        let out = run(&["check", "ios"]);
+        assert_eq!(out.verdict, verdict, "{minimum}: {:?}", out.findings);
+        assert_eq!(
+            verdict == Verdict::Pass,
+            !out.findings
+                .iter()
+                .any(|d| d.message.contains("windowResize needs iOS 26 or later")),
+            "{minimum}: {:?}",
+            out.findings
+        );
     }
+    let out = run(&["check", "macos"]);
+    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
     fs::write(app.join("app.test.contract"), r#"test "release after a pause":
   answer events "drag" with [at 0 {"active":false,"completed":0}, at 1 {"active":true,"completed":0}, at 3002 {"active":false,"completed":1}]
   size 800x600

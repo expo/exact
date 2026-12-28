@@ -9,8 +9,9 @@ import ExactModules
 
 final class WindowResizeModule: ExactModule {
   typealias Stream = AsyncThrowingStream<WindowResize, Error>
-  private var readers = [UUID: Stream.Continuation]()
-  private var state = WindowResize(active: false, completed: 0)
+  // Each reader counts the drags that end while it reads.
+  private var readers = [UUID: (stream: Stream.Continuation, last: WindowResize)]()
+  private var active = false
   private var stop: (() -> Void)?
 
   func windowResize(context call: CallContext) -> Stream {
@@ -24,7 +25,8 @@ final class WindowResizeModule: ExactModule {
       }
     }
     let id = UUID()
-    readers[id] = reader
+    let state = WindowResize(active: active, completed: 0)
+    readers[id] = (reader, state)
     reader.onTermination = { [weak self] _ in
       Task { @MainActor in
         guard let self else { return }
@@ -65,12 +67,14 @@ final class WindowResizeModule: ExactModule {
     #endif
   }
 
-  private func update(_ active: Bool) {
-    guard active != state.active else { return }
-    state = WindowResize(active: active, completed: state.completed + (active ? 0 : 1))
-    for reader in readers.values {
-      if case .dropped = reader.yield(state) {
-        reader.finish(
+  private func update(_ now: Bool) {
+    guard now != active else { return }
+    active = now
+    for (id, reader) in readers {
+      let state = WindowResize(active: now, completed: reader.last.completed + (now ? 0 : 1))
+      readers[id]?.last = state
+      if case .dropped = reader.stream.yield(state) {
+        reader.stream.finish(
           throwing: ModuleCallError.declaredRefusal(reason: "Window resize stream overflow."))
       }
     }
@@ -79,12 +83,12 @@ final class WindowResizeModule: ExactModule {
   private func disconnect() {
     stop?()
     stop = nil
-    state = WindowResize(active: false, completed: 0)
+    active = false
   }
 
   override func destroy() {
     disconnect()
-    for reader in readers.values { reader.finish() }
+    for reader in readers.values { reader.stream.finish() }
     readers.removeAll()
   }
 }
