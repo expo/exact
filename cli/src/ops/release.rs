@@ -587,20 +587,8 @@ fn build_admitted(request: &Request) -> Outcome {
     if let Some(dir) = out.strip_suffix(".apk").or(out.strip_suffix(".ipa")) {
         return usage(format!("--out names a folder. Write `--out {dir}`."));
     }
-    if let Some(abis) = request.string("abis") {
-        if host_str != "android"
-            || cfg!(windows)
-            || request.string("host-pack").is_some()
-            || request.string("profile") == Some("play")
-        {
-            return usage("--abis requires a direct Android APK build from source.");
-        }
-        if !matches!(
-            abis,
-            "arm64-v8a" | "armeabi-v7a" | "arm64-v8a,armeabi-v7a" | "armeabi-v7a,arm64-v8a"
-        ) {
-            return usage(format!("Invalid Android ABIs '{abis}'. List arm64-v8a or armeabi-v7a once each, separated by commas."));
-        }
+    if host_str != "android" && request.string("abis").is_some() {
+        return usage("--abis requires a direct Android APK build from source.");
     }
     if request.flag("link-resources")
         && (host_str != "android" || request.string("host-pack").is_none())
@@ -609,6 +597,33 @@ fn build_admitted(request: &Request) -> Outcome {
     }
     let release = request.flag("release");
     let manifest = contract::Manifest::read_diagnostics(&request.cwd);
+    if host_str == "android" {
+        let configured = match manifest
+            .as_ref()
+            .ok()
+            .map(|m| exact_android_tool::android_abis(&m.json))
+            .transpose()
+        {
+            Ok(names) => names.flatten(),
+            Err(reason) => return usage(reason),
+        };
+        let override_list = request.string("abis");
+        if let Some(names) = override_list.or(configured.as_deref()) {
+            if let Err(reason) = exact_android_tool::validate_abis(names) {
+                return usage(reason);
+            }
+            let export = request.string("store-input").is_some()
+                || request.string("expect").is_some()
+                || request.string("profile") == Some("play")
+                || request.string("host-pack").is_some();
+            let installed = std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some();
+            if (export || cfg!(windows)) && (override_list.is_some() || names != "arm64-v8a")
+                || installed && names != "arm64-v8a"
+            {
+                return usage("Use a direct Android APK build from source on macOS or Linux for --abis or host.android.abis with armeabi-v7a. Otherwise omit --abis and select arm64-v8a.");
+            }
+        }
+    }
     // A store export takes its icon from `--icon`.
     let packages = manifest
         .as_ref()

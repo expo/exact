@@ -81,38 +81,6 @@ if [ -d "$root/android/hosts" ]; then
         exit 2
     fi
 fi
-if [ -z "${abis+x}" ]; then
-    abis=$(python3 -I - "$app_dir/app.json" <<'PYEOF'
-import json, os, sys
-path = sys.argv[1]
-app = json.load(open(path)) if os.path.isfile(path) else {}
-names = app.get("host", {}).get("android", {}).get("abis", ["arm64-v8a"])
-if not isinstance(names, list) or not all(isinstance(n, str) and "," not in n for n in names):
-    sys.exit("Set host.android.abis to a list of arm64-v8a or armeabi-v7a.")
-print(",".join(names))
-PYEOF
-    )
-    if [ "$all_features" = 1 ] && { [ "$abis" = arm64-v8a,armeabi-v7a ] || [ "$abis" = armeabi-v7a,arm64-v8a ]; }; then
-        adb="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}/platform-tools/adb"
-        [ -x "$adb" ] || adb=adb
-        device=$("$adb" shell getprop ro.product.cpu.abilist 2>/dev/null | tr -d '\r' || true)
-        for name in $(printf '%s' "$device" | tr ',' ' '); do
-            case "$name" in
-                arm64-v8a|armeabi-v7a) abis=$name; break ;;
-            esac
-        done
-    fi
-fi
-case "$abis" in
-    arm64-v8a) ;;
-    armeabi-v7a|armeabi-v7a,arm64-v8a|arm64-v8a,armeabi-v7a)
-        if [ "$installed" = 1 ] || [ -n "$play_input$export_kit" ]; then
-            echo "armeabi-v7a needs a direct APK build from source." >&2
-            exit 2
-        fi
-        all_features=0 ;;
-    *) echo "Invalid Android ABIs '$abis'. List arm64-v8a or armeabi-v7a once each, separated by commas." >&2; exit 2 ;;
-esac
 . "$root/android/hybrid/delivery.sh"
 . "$root/android/hybrid/offline.sh"
 # The steps have a descriptor of their own. R8 and other tools print notes to standard output.
@@ -151,12 +119,13 @@ mkdir -p "$out_dir" "$storage"
 format=apk
 if [ -n "$play_input" ]; then format=play; fi
 settings=$(host_tool exact-android-tool hybrid-manifest "$app_dir" "$format")
-IFS=: read -r app_id version_code version_name rest <<EOF
+IFS=: read -r app_abis app_id version_code version_name rest <<EOF
 $settings
 EOF
+. "$root/android/hybrid/abis.sh"
 pkg_override=$pkg
 pkg=$(printf '%s' "${pkg:-$app_id}" | tr '-' '_')
-app_name="${app_name:-${settings#*:*:*:}}"
+app_name="${app_name:-${settings#*:*:*:*:}}"
 
 android_recipe() {
     # An app with sounds has a second library beside the first.
@@ -356,6 +325,7 @@ EXACT_AAPT2="$build_tools/aapt2" EXACT_ANDROID_JAR="$android_jar" EXACT_ANDROID_
     R8_JAR="$r8_jar" KOTLIN_STDLIB="$kotlin_stdlib" host_tool exact-android-tool \
     stage-native-views "$@" > "$stage/providers.meta"
 . "$root/android/hybrid/provider-flags.sh"
+check_compilers
 
 for name in ExactModules.json ExactResources.json ExactNotices.txt ExactKeep.json; do
     if [ -f "$nv_stage/src/$name" ]; then
@@ -948,7 +918,7 @@ elif [ "$installed" = 0 ] && [ -n "$links" ] && ! cmp -s "$links" "$storage/core
     echo "Compiling part of the Android host again, because the edit changed the code that this app links." >&3
 fi
 if [ "$abis" != arm64-v8a ] && { [ -f "$nv_stage/src/RustModule.kt" ] || [ -d "$nv_stage/src/jni" ]; }; then
-    echo "Native modules with arm64-v8a libraries require --abis arm64-v8a." >&2
+    echo "Native modules with arm64-v8a libraries require host.android.abis set to [\"arm64-v8a\"] or --abis arm64-v8a." >&2
     exit 2
 fi
 if [ -n "$drawn" ]; then
@@ -966,23 +936,7 @@ fi
 common_flags=$rustflags
 for abi in $(printf '%s' "$abis" | tr ',' ' '); do
     mkdir -p "$stage/lib/$abi"
-    rustflags=$common_flags
-    page_size=16384
-    case "$abi" in
-        arm64-v8a)
-            rust_target=aarch64-linux-android
-            clang_target=$rust_target ;;
-        armeabi-v7a)
-            rust_target=armv7-linux-androideabi
-            clang_target=armv7a-linux-androideabi
-            page_size=4096
-            rustflags=$(printf '%s' "$common_flags" | sed 's/max-page-size=16384/max-page-size=4096/') ;;
-    esac
-    clang="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin/$clang_target${api_level}-clang"
-    [ "$installed" = 1 ] || require_ndk
-    suffix=$(printf '%s' "$rust_target" | tr '-' '_')
-    upper=$(printf '%s' "$suffix" | tr '[:lower:]' '[:upper:]')
-    export "CARGO_TARGET_${upper}_LINKER=$clang" "CC_$suffix=$clang" "AR_$suffix=$ar_bin"
+    select_target
     echo "[2/6] Building libexact_android.so ($rust_target, profile=$profile)..." >&3
     if [ "$installed" = 1 ]; then
         if ! select_android_library "$root/android/hosts/$key" "$stage/unstripped/libexact_android.so"; then

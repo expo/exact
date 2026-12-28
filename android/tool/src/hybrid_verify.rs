@@ -592,7 +592,11 @@ pub fn parse_verify_hybrid_args(
                 .ok_or_else(|| format!("missing {kind} after {flag}"))
         };
         match flag {
-            "--abis" => opts.abis = Some(text("ABI list")?),
+            "--abis" => {
+                let value = text("ABI list")?;
+                validate_abis(&value)?;
+                opts.abis = Some(value);
+            }
             "--app-dir" => opts.app_dir = Some(path(args.next())?),
             "--unstripped-android" => opts.unstripped_android = Some(path(args.next())?),
             "--unstripped-surface" => opts.unstripped_surface = Some(path(args.next())?),
@@ -689,80 +693,10 @@ pub fn verify_hybrid_apk(options: &HybridVerifyOptions) -> Result<HybridSizes> {
     verify_hybrid_with(&bytes, options, &expected, &tools)
 }
 
-/// Core Stage 1 + Stage 2 verifier decoupled from filesystem/SDK for hostless W1 tests.
-pub(crate) fn verify_hybrid_with(
-    bytes: &[u8],
-    options: &HybridVerifyOptions,
-    expected: &HybridExpectation,
-    tools: &dyn HybridTools,
-) -> Result<HybridSizes> {
-    let dir = hybrid_directory(Cursor::new(bytes), 4)?;
-    let block = dir
-        .signature(bytes)
-        .ok_or("hybrid APK signature block is missing or malformed; sign with apksigner")?;
-    let mut folders = BTreeMap::<_, HashSet<_>>::new();
-    for entry in dir.entries(bytes, Some((block, DESCRIPTOR)), INVALID_ZIP) {
-        let entry = entry?;
-        if let Some(path) = entry.name.strip_prefix("lib/") {
-            let (abi, file) = path.split_once('/').ok_or(INVALID_ZIP)?;
-            reject_if!(!matches!(abi,"arm64-v8a"|"armeabi-v7a") => "unknown Android ABI {abi}. Use arm64-v8a or armeabi-v7a.");
-            folders.entry(abi).or_default().insert(file);
-        }
-    }
-    let declared = expected
-        .manifest
-        .as_ref()
-        .and_then(|m| m.json.pointer("/host/android/abis"))
-        .and_then(|v| v.as_array());
-    let names = options
-        .abis
-        .as_deref()
-        .map(|s| s.split(',').collect::<Vec<_>>())
-        .or_else(|| declared.map(|list| list.iter().map(|v| v.as_str().unwrap_or("")).collect()));
-    if let Some(names) = names {
-        reject_if!(names.len()!=folders.len() || folders.keys().any(|abi| !names.contains(abi)) => "expected Android ABIs {names:?}, found {:?}",folders.keys());
-    }
-    if folders.len() == 2 {
-        reject_if!(folders["arm64-v8a"]!=folders["armeabi-v7a"] => "arm64-v8a and armeabi-v7a must contain the same libraries");
-    }
-    if folders.len() < 2 {
-        return verify_folder(
-            bytes,
-            options,
-            expected,
-            tools,
-            folders.contains_key("armeabi-v7a"),
-        );
-    }
-    // A multi-ABI build keeps each pre-strip copy beside its ABI peers.
-    let verify = |abi: &str| {
-        let mut selected = options.clone();
-        for path in [
-            &mut selected.unstripped_android,
-            &mut selected.unstripped_surface,
-        ]
-        .into_iter()
-        .flatten()
-        {
-            let name = path
-                .file_name()
-                .ok_or("expected an unstripped library path")?;
-            *path = path.with_file_name(abi).join(name);
-        }
-        verify_folder(bytes, &selected, expected, tools, abi == "armeabi-v7a")
-            .map_err(|e| format!("{abi}: {e}"))
-    };
-    let mut sizes = verify("arm64-v8a")?;
-    let second = verify("armeabi-v7a")?;
-    sizes.android_library += second.android_library;
-    sizes.surface_library += second.surface_library;
-    sizes.archive_libraries += second.archive_libraries;
-    sizes.zip_overhead = sizes
-        .zip_overhead
-        .checked_sub(second.android_library + second.surface_library + second.archive_libraries)
-        .ok_or(INVALID_ZIP)?;
-    Ok(sizes)
-}
+#[path = "abis.rs"]
+pub(crate) mod abis;
+pub(crate) use abis::verify_hybrid_with;
+pub use abis::{android_abis, validate_abis};
 
 const DESCRIPTOR: &str =
     "hybrid APK ZIP data descriptors are unsupported; rebuild with the SDK pipeline";
@@ -773,6 +707,7 @@ fn verify_folder(
     expected: &HybridExpectation,
     tools: &dyn HybridTools,
     arm32: bool,
+    inspection: &std::cell::OnceCell<Result<(String, String)>>,
 ) -> Result<HybridSizes> {
     // Stage 1: pre-strip symbol audit on private unstripped .so copies.
     let mut unstripped_has_views = None;
@@ -840,24 +775,10 @@ fn verify_folder(
         if options.expect_delivery {
             contents.insert(item.name, delivery::content(&item)?);
         }
-        if let Some(file) = item.name.strip_prefix("lib/armeabi-v7a/") {
-            if !arm32 {
-                continue;
-            }
-            item.name = [
-                HYBRID_LIB,
-                SURFACE_LIB,
-                canonical::LIB,
-                delivery::LIB,
-                sounds::LIB,
-                widgets::LIB,
-            ]
-            .into_iter()
-            .find(|path| path.strip_prefix(native::DIR) == Some(file))
-            .ok_or_else(|| format!("unsupported armeabi-v7a library {file}"))?;
-        } else if arm32 && item.name.starts_with(native::DIR) {
+        let Some(name) = abis::entry_name(item.name, arm32)? else {
             continue;
-        }
+        };
+        item.name = name;
         reject_if!(entries.insert(item.name, item.data).is_some() =>
             "duplicate hybrid APK entry {}", item.name);
         let len = item.data.len() as u64;
@@ -1432,7 +1353,7 @@ fn verify_folder(
     }
 
     // Cryptographic signature, alignment, badging, extractNativeLibs, and cleartext policy.
-    let (badge, tree) = tools.inspect()?;
+    let (badge, tree) = inspection.get_or_init(|| tools.inspect()).clone()?;
     let icons = match (&expected.manifest, &options.app_dir) {
         (Some(manifest), Some(app)) => Some(manifest.launcher_icons(app)?),
         _ => None,

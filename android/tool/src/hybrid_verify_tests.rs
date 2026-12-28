@@ -24,6 +24,7 @@ pub(crate) struct MockTools {
     pub(crate) android_dynamic_symbols: Option<String>,
     pub(crate) android_symbols: String,
     pub(crate) surface_symbols: String,
+    inspections: std::cell::Cell<usize>,
     pub(crate) inspect_err: Option<String>,
     pub(crate) shader_err: Option<String>,
 }
@@ -68,6 +69,7 @@ impl MockTools {
             android_dynamic_symbols: None,
             android_symbols: "0000000000001000 T Java_exact_android_Native_sessionCreate\n".into(),
             surface_symbols: "0000000000001000 T JNI_OnLoad\n0000000000002000 t exact_game_core::development::delivery\n0000000000002100 t exact_game_core::development::reserved\n".into(),
+            inspections: Default::default(),
             inspect_err: None,
             shader_err: None,
         }
@@ -76,6 +78,7 @@ impl MockTools {
 
 impl HybridTools for MockTools {
     fn inspect(&self) -> Result<(String, String)> {
+        self.inspections.set(self.inspections.get() + 1);
         if let Some(err) = &self.inspect_err {
             return Err(err.clone());
         }
@@ -880,8 +883,8 @@ fn hybrid_verify_arm_folders() {
         allow_cleartext: false,
     };
     let tools = MockTools::plain(&exp.package, false);
-    let verify = |name: &str, data: &[u8]| {
-        let apk = build_zip(
+    let apk = |name: &str, data: &[u8]| {
+        build_zip(
             &[
                 ("AndroidManifest.xml", b"manifest", 0),
                 ("resources.arsc", b"res", 0),
@@ -895,14 +898,47 @@ fn hybrid_verify_arm_folders() {
                 (name, data, 0),
             ],
             true,
-        );
-        verify_hybrid_with(&apk, &Default::default(), &exp, &tools)
+        )
+    };
+    let verify = |name: &str, data: &[u8]| {
+        verify_hybrid_with(&apk(name, data), &Default::default(), &exp, &tools)
     };
     let path = "lib/armeabi-v7a/libexact_android.so";
+    let parsed = |list: &str| {
+        crate::parse_verify_hybrid_args(&["test.apk", "--abis", list].map(Into::into), "").unwrap()
+    };
+    let both = apk(path, &arm);
+    let one = apk("assets/other", &arm);
+    let check = |bytes: &[u8], opts: &HybridVerifyOptions, expected: &HybridExpectation| {
+        let error = verify_hybrid_with(bytes, opts, expected, &tools).unwrap_err();
+        assert!(error.contains("expected Android ABIs"), "{error}");
+    };
+    check(&both, &parsed("arm64-v8a"), &exp);
+    check(&one, &parsed("armeabi-v7a,arm64-v8a"), &exp);
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::write(tmp.path().join("app.json"),r#"{"app":{"name":"Test","id":"com.exact.hello"},"host":{"android":{"abis":["arm64-v8a","armeabi-v7a"]}}}"#).unwrap();
+    let mut configured = exp.clone();
+    configured.manifest = Some(contract::Manifest::read(tmp.path()).unwrap());
+    check(&one, &Default::default(), &configured);
+    assert!(crate::hybrid_settings(tmp.path(), false)
+        .unwrap()
+        .starts_with("arm64-v8a,armeabi-v7a:"));
+    let paths = HybridVerifyOptions {
+        unstripped_android: Some("bare/android.so".into()),
+        unstripped_surface: Some("bare/surface.so".into()),
+        ..Default::default()
+    };
+    for abi in ["armeabi-v7a", "arm64-v8a"] {
+        let selected = crate::hybrid_verify::abis::for_folder(&paths, abi).unwrap();
+        let dir = Path::new("bare").join(abi);
+        assert_eq!(selected.unstripped_android, Some(dir.join("android.so")));
+        assert_eq!(selected.unstripped_surface, Some(dir.join("surface.so")));
+    }
     assert_eq!(
         verify(path, &arm).unwrap().android_library,
         (arm.len() + so.len()) as u64
     );
+    assert_eq!(tools.inspections.get(), 1);
     for (name, bytes, reason) in [
         (path, &so, "ELF32"),
         ("lib/armeabi-v7a/libother.so", &arm, "same libraries"),
@@ -910,5 +946,27 @@ fn hybrid_verify_arm_folders() {
     ] {
         let error = verify(name, bytes).unwrap_err();
         assert!(error.contains(reason), "{error}");
+    }
+}
+
+#[test]
+fn android_abis_validate_options_and_manifest() {
+    let tmp = tempfile::tempdir().unwrap();
+    for names in ["x86", "armeabi-v7a,armeabi-v7a"] {
+        let args = ["test.apk", "--abis", names].map(Into::into);
+        assert!(crate::parse_verify_hybrid_args(&args, "").is_err());
+    }
+    for host in [
+        r#"null"#,
+        r#"{"android":null}"#,
+        r#"{"android":{"abis":["x86"]}}"#,
+        r#"{"android":{"abis":["armeabi-v7a","armeabi-v7a"]}}"#,
+    ] {
+        std::fs::write(
+            tmp.path().join("app.json"),
+            format!(r#"{{"app":{{"name":"Test","id":"com.exact.test"}},"host":{host}}}"#),
+        )
+        .unwrap();
+        assert!(crate::hybrid_settings(tmp.path(), false).is_err(), "{host}");
     }
 }
