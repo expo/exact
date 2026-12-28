@@ -268,6 +268,7 @@ selection_flags! {
         text_language: true from exact_core_plan::text_language(plan),
         shared_labels: true from selection::shared_labels(plan),
         scroll_clip: true from exact_core_plan::scroll_clip_margin(plan),
+        scroll_zoom: true from exact_core_plan::max_zoom(plan),
         box_edges: true from selection::box_edges(plan),
         apple_backdrop: true from exact_core_plan::backdrops::has_backdrops(plan),
         popover_side: true from selection::mac_popover_side(plan),
@@ -558,6 +559,7 @@ selection_flags! {
         multi_window: true [standard_library] => "macosHasMultiWindow" from exact_core_link::plan_uses_open_window(plan)
             || !plan.route_windows.is_empty()
             || plan_uses_window_links(plan)
+            || !config.documents.is_empty()
             || !config.viewers.is_empty()
             || embeds_routes(plan),
         named_windows: true => "macosHasNamedWindows" from exact_core_plan::native_tables::plan_uses_named_windows(plan),
@@ -695,7 +697,7 @@ selection_flags! {
         surface_events: false [shown] from exact_apple_tool::build::hears_surfaces(plan),
         origin: false => "macosUsesOrigin",
         workspace: true from config.workspace.is_some(),
-        document: false from config.document.is_some(),
+        document: false from !config.documents.is_empty(),
         workspace_activation: false,
         styled_measure: true,
         tier2: false from config.uniform || selection::needs_tier2_text(plan),

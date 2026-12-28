@@ -169,7 +169,7 @@ impl Texture {
         layers: u32,
     ) -> vk::ImageSubresourceRange {
         vk::ImageSubresourceRange::default()
-            .aspect_mask(if self.desc.format == Format::Depth32Float {
+            .aspect_mask(if self.desc.format.is_depth() {
                 vk::ImageAspectFlags::DEPTH
             } else {
                 vk::ImageAspectFlags::COLOR

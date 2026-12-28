@@ -161,6 +161,17 @@ impl<'a> Preflight<'a> {
         }
     }
 
+    fn atlas_write(&self, handle: &Handle<Texture>, region: &Rect) -> Result<(), String> {
+        if let Some(Object::Texture(t)) = self.live.get(&(Kind::Texture as u32, handle.index))
+            && let resources::TextureImage::Allocated(image) = &t.raw
+            && let Some(pages) = &image.pages
+            && !pages.pages.borrow().state.covers(region)
+        {
+            return Err("map all atlas tiles before writing".into());
+        }
+        Ok(())
+    }
+
     /// The native check of one command. A bind group and a draw, which a run of draws
     /// repeats, are answered here, where the caller's loop takes them in; `other` answers
     /// the rest.
@@ -357,9 +368,18 @@ impl<'a> Preflight<'a> {
                         }
                         BindingResource::Texture(v) => {
                             let desc = view.attachment(&v)?;
+                            if kind == BindingKind::StorageTextureAtomicR32Uint
+                                && !self
+                                    .formats
+                                    .optimal(vk::Format::R32_UINT)
+                                    .contains(vk::FormatFeatureFlags::STORAGE_IMAGE_ATOMIC)
+                            {
+                                return Err(
+                                    "Vulkan R32Uint storage image atomics unavailable".into()
+                                );
+                            }
                             if desc.samples != SampleCount::One
-                                || (desc.format == Format::Depth32Float)
-                                    != (kind == BindingKind::DepthTexture)
+                                || desc.format.is_depth() != (kind == BindingKind::DepthTexture)
                             {
                                 return Err("Vulkan sampled image kind mismatch; fix: use a single-sample view of the declared kind".into());
                             }
@@ -523,17 +543,24 @@ impl<'a> Preflight<'a> {
                     return Err("Vulkan viewport limit; fix: reduce viewport bounds".into());
                 }
             }
-            CopyTexture { target, .. } => {
-                if let Some(Object::Texture(t)) =
-                    self.live.get(&(Kind::Texture as u32, target.index))
-                    && let resources::TextureImage::Allocated(image) = &t.raw
-                    && image.pages.is_some()
-                {
-                    // Depth copies cover the whole image, which exceeds the sparse budget.
-                    return Err("map all atlas tiles before writing".into());
-                }
+            CopyTexture {
+                target,
+                x,
+                y,
+                region,
+                ..
+            } => {
+                self.atlas_write(
+                    target,
+                    &Rect {
+                        x: *x,
+                        y: *y,
+                        ..*region
+                    },
+                )?;
             }
             WriteTexture(h, area, ..) | WriteTextureMip(h, area, ..) => {
+                self.atlas_write(h, area)?;
                 let format = view.texture(h)?.format;
                 let size = Size {
                     width: area.width,

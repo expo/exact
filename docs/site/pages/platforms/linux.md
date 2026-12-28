@@ -225,6 +225,11 @@ A service on the same computer can require a header, so that an ordinary web pag
 source inbox() -> string:
   url "http://127.0.0.1:4100/inbox"
   header "X-Exact-Loopback-Client" "mail-reader"
+
+component App:
+  resource letters = inbox() as shape string
+  view:
+    text letters
 ```
 
 Linux and Windows send it with `GET`, `POST` and `PATCH`, only to `http://127.0.0.1` or `http://[::1]`. The value is fixed text of up to 64 letters, digits, dots, hyphens and underscores. `exact check` refuses it at any other address, and refuses other headers except on an event stream.

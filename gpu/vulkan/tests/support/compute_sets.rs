@@ -192,3 +192,128 @@ fn compute_storage_aliases_share_one_transition_per_dispatch() {
     );
     assert_clean(d, "simultaneous compute storage aliases");
 }
+
+#[test]
+#[ignore = "requires a Vulkan driver"]
+fn image_atomics_reduce_across_workgroups_and_dispatches() {
+    let mut d = native(Capabilities::default());
+    if !d.supports_image_atomic32() {
+        eprintln!("R32Uint image atomics unavailable");
+        return;
+    }
+    let (wgsl, shader) = baked_atomic();
+    d.register(vec![shader.clone()]).unwrap();
+    let mut bytes = wgsl.as_bytes().to_vec();
+    let source = ByteRange {
+        offset: 0,
+        length: bytes.len() as u32,
+    };
+    let kinds = [
+        BindingKind::StorageTextureAtomicR32Uint,
+        BindingKind::StorageReadWrite,
+    ];
+    let mut commands = vec![
+        Command::CreateTexture(
+            h(0),
+            TextureDesc {
+                size: Size {
+                    width: 1,
+                    height: 1,
+                },
+                format: Format::R32Uint,
+                usage: TextureUsage::STORAGE_BINDING,
+                samples: SampleCount::One,
+                layers: 0,
+            },
+        ),
+        Command::CreateTextureView(h(0), h(0)),
+        Command::CreateBuffer(
+            h(0),
+            BufferDesc {
+                size: 4,
+                usage: BufferUsage::STORAGE | BufferUsage::COPY_SRC,
+            },
+        ),
+        Command::CreateShaderModule(h(0), source, Capabilities::default()),
+        Command::CreateBindGroupLayout(
+            h(0),
+            (0..)
+                .zip(kinds)
+                .map(|(binding, kind)| BindingLayout {
+                    binding,
+                    visibility: Stages::Compute,
+                    kind,
+                })
+                .collect(),
+        ),
+        Command::CreateBindGroup(
+            h(0),
+            h(0),
+            (0..)
+                .zip([
+                    BindingResource::Texture(h(0)),
+                    BindingResource::Buffer(h(0), 0, 4),
+                ])
+                .map(|(binding, resource)| Binding { binding, resource })
+                .collect(),
+        ),
+        Command::CreatePipelineLayout(h(0), vec![h(0)]),
+    ];
+    let entries = ["clear", "reduce", "resolve"];
+    for (i, name) in (0..).zip(entries) {
+        let entry = ByteRange {
+            offset: bytes.len() as u32,
+            length: name.len() as u32,
+        };
+        bytes.extend_from_slice(name.as_bytes());
+        commands.push(Command::CreateComputePipeline(
+            h(i),
+            ComputePipelineDesc {
+                layout: h(0),
+                shader: h(0),
+                entry,
+            },
+        ));
+    }
+    commands.extend([
+        Command::BeginComputePass(ComputePassDesc {
+            reads: vec![],
+            writes: vec![h(0)],
+            pass: 1,
+        }),
+        Command::SetComputeBindGroup(0, h(0)),
+    ]);
+    for (i, workgroups) in [(0, 1), (1, 4), (2, 1)] {
+        commands.extend([
+            Command::SetComputePipeline(h(i)),
+            Command::DispatchWorkgroups(workgroups, 1, 1),
+        ]);
+    }
+    commands.extend([
+        Command::EndComputePass,
+        Command::ReadBuffer {
+            buffer: h(0),
+            offset: 0,
+            size: 4,
+            into: 1,
+        },
+    ]);
+    let frame = rewrite(&Frame { commands, bytes }, &[(wgsl, shader)]);
+    d.submit(SubmissionId(1), &frame);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let reduced = loop {
+        let found = d.poll().into_iter().find_map(|reply| match reply.body {
+            ReplyBody::BufferReadback { bytes, .. } => Some(bytes),
+            ReplyBody::Committed | ReplyBody::PipelineReady(_) => None,
+            other => panic!("unexpected reply: {other:?}"),
+        });
+        if let Some(bytes) = found {
+            break bytes;
+        }
+        assert!(Instant::now() < deadline, "readback timed out");
+        std::thread::yield_now();
+    };
+    // The 256 invocations offer every value from 45 to 300.
+    assert_eq!(reduced, 45u32.to_le_bytes());
+    assert_clean(d, "image atomics");
+}
