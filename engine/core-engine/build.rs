@@ -91,6 +91,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_search_tokens)");
     println!("cargo:rustc-check-cfg=cfg(exact_slider_limits)");
     println!("cargo:rustc-check-cfg=cfg(exact_keyboard_context)");
+    println!("cargo:rustc-check-cfg=cfg(exact_list_rotors)");
     println!("cargo:rustc-check-cfg=cfg(exact_suggestions)");
     println!("cargo:rustc-check-cfg=cfg(exact_geometry_observers)");
     println!("cargo:rustc-check-cfg=cfg(exact_list_selection)");
@@ -209,6 +210,7 @@ fn main() {
         if enabled("NATIVE") && !uikit && !enabled("NO_SCENE_COLOURS") {
             println!("cargo:rustc-cfg=exact_slider_limits");
             println!("cargo:rustc-cfg=exact_keyboard_context");
+            println!("cargo:rustc-cfg=exact_list_rotors");
             println!("cargo:rustc-cfg=exact_suggestions");
         }
         println!("cargo:rustc-cfg=exact_dynamic_host");
@@ -271,6 +273,7 @@ fn sides_visit() -> String {
                 None => "#[cfg(not(any(target_os = \"ios\", exact_no_scene_colours)))] ".into(),
                 Some("native") if name == "SliderLimits" => "#[cfg(all(exact_native, any(exact_slider_limits, not(any(target_os = \"ios\", exact_no_scene_colours)))))] ".into(),
                 Some("native") if name == "KeyboardContext" => "#[cfg(all(exact_native, any(exact_keyboard_context, not(any(target_os = \"ios\", exact_no_scene_colours)))))] ".into(),
+                Some("native") if name == "ListRotor" => "#[cfg(all(exact_native, any(exact_list_rotors, not(any(target_os = \"ios\", exact_no_scene_colours)))))] ".into(),
                 Some("native") if name == "Suggestion" => "#[cfg(all(exact_native, any(exact_suggestions, not(any(target_os = \"ios\", exact_no_scene_colours)))))] ".into(),
                 Some("inset_clip") => "#[cfg(exact_inset_clip)] ".into(),
                 Some("shared_labels") => "#[cfg(exact_shared_labels)] ".into(),
@@ -308,7 +311,7 @@ fn sides_visit() -> String {
         visits += &format!("{cfg}add::<exact_scene::{name}>(scene, identities, {rows});\n");
     }
     let any =
-        "#[cfg(any(all(exact_native, any(exact_slider_limits, exact_suggestions, exact_keyboard_context)), exact_text_language, exact_scroll_clip, exact_hover_look, exact_scroll_zoom, exact_text_size_limit, exact_text_line_ink, exact_image_fade, exact_shared_labels, exact_box_edges, exact_inset_clip, not(any(target_os = \"ios\", exact_no_scene_colours))))] ";
+        "#[cfg(any(all(exact_native, any(exact_slider_limits, exact_suggestions, exact_keyboard_context, exact_list_rotors)), exact_text_language, exact_scroll_clip, exact_hover_look, exact_scroll_zoom, exact_text_size_limit, exact_text_line_ink, exact_image_fade, exact_shared_labels, exact_box_edges, exact_inset_clip, not(any(target_os = \"ios\", exact_no_scene_colours))))] ";
     let destructure = format!(
         "let exact_scene::Sides {{\n{fields}{any}sparse,\n}} = sides;\n\
          {any}let exact_scene::SparseSides {{\n{sparse}}} = sparse.take();\n"

@@ -533,9 +533,16 @@ pub(super) fn transform_row(
         }
     }
     #[cfg(not(exact_android_canvas))]
-    if let Some([x, y]) = pivot.map(|pivot| pivot.at) {
-        tx += x * (1. - scale);
-        ty += y * (1. - scale_y);
+    if let Some(pivot) = pivot {
+        tx += pivot.at[0] * (1. - scale);
+        if policy.transitions & 9 == 8 {
+            // The new scale applies immediately, even to the first frame of a height transition.
+            // Keep the part that depends on the displayed height separate from the fixed offset.
+            ty += pivot.length[1] * (1. - scale_y);
+            ty_pct += pivot.percent[1] * (1. - scale_y);
+        } else {
+            ty += pivot.at[1] * (1. - scale_y);
+        }
         // Recomputing the pivot on resize is not a translate transition. The pivot follows the
         // clock of the scale or of the height.
         policy.transitions &= !4;

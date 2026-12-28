@@ -211,6 +211,10 @@ impl Build {
             BindingKind::TextureHeap => BindingResource::TextureHeap(std::array::from_fn(|_| {
                 self.sampled(TextureShape::Array)
             })),
+            #[cfg(not(target_arch = "wasm32"))]
+            BindingKind::TextureHeap8 => BindingResource::TextureHeap8(std::array::from_fn(|_| {
+                self.sampled(TextureShape::Array)
+            })),
             BindingKind::DepthTexture => {
                 let (t, v) = self.texture(
                     Format::Depth32Float,
@@ -228,7 +232,9 @@ impl Build {
                 self.reads.push(t);
                 BindingResource::Texture(v)
             }
-            BindingKind::TextureUnfilterable | BindingKind::Texture3dUnfilterable => {
+            BindingKind::TextureUnfilterable
+            | BindingKind::TextureArrayUnfilterable
+            | BindingKind::Texture3dUnfilterable => {
                 let (usage, layers) = texture_shape(
                     entry.kind.texture_shape(),
                     TextureUsage::TEXTURE_BINDING | TextureUsage::COPY_DST,

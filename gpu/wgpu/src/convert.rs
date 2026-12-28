@@ -131,6 +131,10 @@ pub(crate) fn binding(b: &d::BindingLayout) -> wgpu::BindGroupLayoutEntry {
             d::Stages::Compute => wgpu::ShaderStages::COMPUTE,
         },
         ty: match b.kind {
+            #[cfg(not(target_arch = "wasm32"))]
+            d::BindingKind::TextureHeap8 => {
+                unreachable!("native texture heap refused by check_limits")
+            }
             d::BindingKind::TextureHeap => {
                 unreachable!("native texture heap refused by check_limits")
             }
@@ -150,13 +154,16 @@ pub(crate) fn binding(b: &d::BindingLayout) -> wgpu::BindGroupLayoutEntry {
             d::BindingKind::Texture
             | d::BindingKind::DepthTexture
             | d::BindingKind::TextureArray
+            | d::BindingKind::TextureArrayUnfilterable
             | d::BindingKind::Texture3d
             | d::BindingKind::Texture3dUnfilterable
             | d::BindingKind::TextureUnfilterable
             | d::BindingKind::TextureUint => wgpu::BindingType::Texture {
                 sample_type: match b.kind {
                     d::BindingKind::DepthTexture => wgpu::TextureSampleType::Depth,
-                    d::BindingKind::TextureUnfilterable | d::BindingKind::Texture3dUnfilterable => {
+                    d::BindingKind::TextureUnfilterable
+                    | d::BindingKind::TextureArrayUnfilterable
+                    | d::BindingKind::Texture3dUnfilterable => {
                         wgpu::TextureSampleType::Float { filterable: false }
                     }
                     d::BindingKind::TextureUint => wgpu::TextureSampleType::Uint,

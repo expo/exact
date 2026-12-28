@@ -20,7 +20,7 @@ pub(super) fn refuse_close(plan: &Plan) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) const POINTER_REFUSAL: &str = "This Linux window sends no pointer events. An app has none with Rust modules or queries, live activities, signed updates, server regions or a game. Remove `pointerdown`, `pointermove`, `pointerup` and `pointercancel` from its Linux entry. Use `press` for a tap.";
+pub(super) const POINTER_REFUSAL: &str = "This Linux window sends no pointer events. An app has none with Rust queries, live activities, signed updates, server regions or a game, or with `app.ts` or `openWindow` beside native modules or the clipboard. Remove `pointerdown`, `pointermove`, `pointerup` and `pointercancel` from its Linux entry. Use `press` for a tap.";
 
 /// Whether an element handles a pointer event.
 pub(super) fn hears_pointer(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
@@ -171,6 +171,23 @@ pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
 pub fn reads_formats(plan: &Plan) -> bool {
     let mut handlers = plan.handlers.iter();
     handlers.any(|h| h.event == exact_plan::EventKind::Select)
+}
+
+/// Whether the presenter that an app builds for its modules or the clipboard links the window's
+/// commands and facts. One with app.ts, a collection or reminders has rules of its own.
+pub fn module_commands(app: &App, plan: &Plan) -> bool {
+    #[cfg(feature = "providers")]
+    if let Some(Payload::Providers(data)) = &app.payload {
+        let mut sources = plan.sources.iter().map(|s| plan.str(s.name));
+        return data.collection.is_none()
+            && data.module.is_none()
+            && !super::providers::reminders(plan)
+            && !commands(plan).open_window
+            && (interactions(plan, false).collection_commands
+                || sources.any(|name| matches!(name, "exactPage" | "exactViewport")));
+    }
+    let _ = (app, plan);
+    false
 }
 
 /// Whether an element answers a secondary click. Only some presenters link the code for it.
