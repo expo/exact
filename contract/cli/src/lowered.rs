@@ -776,18 +776,19 @@ fn compile_loaded_once(
                 return Err(vec![sources.resolve(err.into())]);
             }
         }
-        if let Some(target) = host.filter(|target| *target != "ios") {
+        if let Some(target) = host.filter(|target| !matches!(*target, "ios" | "android")) {
             if plan
                 .resources
                 .iter()
                 .any(|row| plan.str(row.source) == exact_plan::PLACED_WIDGETS)
             {
                 return Err(vec![crate::placed::refusal(
-                    format!("`placedWidgets` is unavailable on {target}. Remove the resource or build for iOS."),
+                    format!("`placedWidgets` is unavailable on {target}. Remove the resource or build for iOS or Android."),
                     Default::default(),
                 )]);
             }
         }
+        crate::frames::check(&file, plan).map_err(|e| vec![sources.resolve(e)])?;
         if let Some(target) = answers {
             plan.bind_page_target(target)
                 .map_err(|why| invalid_manifest(why.to_owned(), path))?;

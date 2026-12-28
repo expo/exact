@@ -3,7 +3,7 @@
 //! screen it is on.
 //! @ref LLP 1039 D1–D4; LLP 1061 D4; LLP 1069.000 D1; LLP 1078 D2
 
-use exact_plan::{FieldsRow, Plan, TypeKind, Value};
+use exact_plan::{orientation, FieldsRow, Plan, TypeKind, Value};
 
 /// Refusal returned when a viewport or fold fact is non-finite or out of range.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,6 +43,8 @@ pub const FIELDS: &[&str] = &[
     "anyPointer",
     "anyHover",
     "visualViewport",
+    "orientationType",
+    "orientationAngle",
     "gpuTier",
     "accessibilityTextSize",
     "update",
@@ -238,6 +240,8 @@ pub struct Preferences {
     pub bold_text: bool,
     /// `update`: how often the output can change once shown.
     pub update: Update,
+    /// How the screen is turned, as the [`orientation::SCREEN`] bits.
+    pub screen: u32,
 }
 
 /// Media Queries 4's `update` values (§6.4): how often the output device
@@ -425,6 +429,7 @@ impl Preferences {
         display_mode: DisplayMode::Standalone,
         bold_text: false,
         update: Update::Fast,
+        screen: 0,
     };
 
     /// The hosts' wire form: bit 0 reduced motion, bit 1 reduced
@@ -435,8 +440,9 @@ impl Preferences {
     /// the [`DisplayMode`] discriminant, bit 14 Bold Text, bits 15–16
     /// `update` (0 `fast`, 1 `slow`, 2 `none`). Bit 17 marks a screen
     /// reader report and bit 18 indicates that the reader is running. Bit 19
-    /// is Differentiate Without Color and bit 20 Show Borders.
-    /// Zero is a mouse's `fine` and `hover` on a screen.
+    /// is Differentiate Without Color and bit 20 Show Borders. Bits 21–24 are
+    /// [`orientation::SCREEN`].
+    /// Zero is a mouse's `fine` and `hover` on an upright portrait screen.
     pub fn from_bits(bits: u32) -> Self {
         Self {
             screen_reader: (bits & (1 << 17) != 0).then_some(bits & (1 << 18) != 0),
@@ -474,6 +480,7 @@ impl Preferences {
                 2 | 3 => Update::None,
                 _ => Update::Fast,
             },
+            screen: bits & orientation::SCREEN,
         }
     }
 
@@ -513,6 +520,7 @@ impl Preferences {
                 .map_or(0, |on| (1 << 17) | (u32::from(on) << 18))
             | (u32::from(self.differentiate_without_color) << 19)
             | (u32::from(self.show_borders) << 20)
+            | self.screen
     }
 
     /// `"light"` or `"dark"`, CSS's words for the system's scheme.
@@ -629,6 +637,12 @@ impl Viewport {
             "pointer" => Some(Value::str(self.preferences.pointer.keyword())),
             "hover" | "anyHover" => Some(Value::str(self.preferences.hover.keyword())),
             "update" => Some(Value::str(self.preferences.update.keyword())),
+            "orientationType" => Some(Value::str(orientation::screen_type(
+                self.preferences.screen,
+            ))),
+            "orientationAngle" => Some(Value::Number(
+                orientation::screen_angle(self.preferences.screen).into(),
+            )),
             _ => None,
         }
     }
@@ -825,6 +839,32 @@ mod tests {
             v(1024).field("dynamicRange"),
             Some(exact_plan::Value::str("high"))
         );
+    }
+
+    /// The four positions of a phone, then of a tablet that is naturally landscape.
+    #[test]
+    fn screen_bits_fill_the_orientation_fields() {
+        use exact_plan::orientation::screen;
+        let words = [
+            "portrait-primary",
+            "landscape-primary",
+            "portrait-secondary",
+            "landscape-secondary",
+        ];
+        for wide in [false, true] {
+            for quarters in 0..4 {
+                let bits = screen(quarters, wide) | 16;
+                let viewport = Viewport {
+                    preferences: Preferences::from_bits(bits),
+                    ..Viewport::default()
+                };
+                assert_eq!(viewport.preferences.bits(), bits);
+                let word = words[(quarters as usize + usize::from(wide)) % 4];
+                assert_eq!(viewport.field("orientationType"), Some(Value::str(word)));
+                let angle = Value::Number(f64::from(quarters * 90));
+                assert_eq!(viewport.field("orientationAngle"), Some(angle));
+            }
+        }
     }
 
     #[test]

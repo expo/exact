@@ -373,6 +373,8 @@ A screen that opens or closes on Android slides a short way in the reading direc
 - The screen that closes has a `translate`, a `rotate` or a `scale` of its own, or another place than the screen under it.
 - Animations are off in the settings of the device, or the person explores the screen by touch, as with TalkBack.
 
+To give a screen a movement of its own, such as a fade, [choose how it opens and closes](motion.md#choose-how-a-screen-opens-and-closes).
+
 On the web, Back and Forward put the page and each `scroll`, `list` or `overflow="auto"` box where the reader left it. Write `scroll-restoration="manual"` on a box that your app places itself, such as a carousel with a bound `scrollLeft`.
 
 Within the same web document, Back and Forward also return focus to the control that had it, such as the link that opened the next page. If that control is gone, hidden or disabled, focus moves to the page's first heading. An action that goes back can focus another control instead with `focus` or `selectText`, as [Sheets](#sheets) shows.

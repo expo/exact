@@ -1,6 +1,6 @@
 use crate::{diagnostic::unsupported, plan::Plan};
 use exact_kernel_style::PropId;
-use exact_plan::{EventKind, HandlersRow, Opcode, RoutePresentation, Stdlib};
+use exact_plan::{EventKind, HandlersRow, Opcode, Stdlib};
 
 pub(crate) fn admit(plan: &Plan, standalone: bool) -> Result<(), Box<exact_diag::Diagnostic>> {
     if !plan.facts.route_options.slide {
@@ -10,11 +10,8 @@ pub(crate) fn admit(plan: &Plan, standalone: bool) -> Result<(), Box<exact_diag:
         || !plan.facts.route_options.client_shell
         || super::multiple_roots(plan)
         || super::split::selected(plan)
-        || super::split::has_route_modal(plan)
-        || plan
-            .routes
-            .iter()
-            .any(|r| r.tab || r.presentation != RoutePresentation::Push)
+        || crate::page_motion::presents(plan)
+        || plan.routes.iter().any(|r| r.tab)
     {
         return Err(unsupported(
             "web_routes.transition needs one web client stack",

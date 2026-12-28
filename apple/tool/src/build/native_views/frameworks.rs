@@ -26,7 +26,7 @@ struct Framework<'a> {
     version: Option<String>,
     arch: &'a str,
     fat: bool,
-    id: String,
+    install_names: Vec<String>,
     dependencies: Vec<String>,
 }
 
@@ -112,13 +112,15 @@ impl<'a> Framework<'a> {
         {
             return Ok(None);
         }
-        let id = match &current {
-            Some(v) => format!("@rpath/{name}.framework/Versions/{v}/{name}"),
-            None => format!("@rpath/{name}.framework/{name}"),
-        };
+        // The checked aliases above and stage() supply both paths to the same image.
+        let mut install_names = vec![format!("@rpath/{name}.framework/{name}")];
+        if let Some(v) = &current {
+            install_names.push(format!("@rpath/{name}.framework/Versions/{v}/{name}"));
+        }
         let install_name = tool(&["otool", "-arch", arch, "-D", input])?;
-        reject_if!(install_name.lines().nth(1) != Some(id.as_str()) =>
-            "expected a dynamic library with install name {id}");
+        let id = install_name.lines().nth(1).unwrap_or_default();
+        reject_if!(!install_names.iter().any(|name| name == id) =>
+            "expected a dynamic library with install name {}", install_names.join(" or "));
         let commands = tool(&["vtool", "-arch", arch, "-show-build", input])?;
         let field = |key| {
             commands.lines().find_map(|row| {
@@ -174,7 +176,7 @@ impl<'a> Framework<'a> {
             version: current,
             arch,
             fat,
-            id,
+            install_names,
             dependencies,
         }))
     }
@@ -251,7 +253,7 @@ pub(super) fn embed(
         reject_if!(root.is_symlink() => "framework destination may not be a symlink");
         for framework in &dynamic {
             for required in &framework.dependencies {
-                reject_if!(!dynamic.iter().any(|dep| dep.id == *required) =>
+                reject_if!(!dynamic.iter().any(|dep| dep.install_names.contains(required)) =>
                     "{} requires {required}. Supply the selected platform framework next to it.",
                     framework.path.display());
             }

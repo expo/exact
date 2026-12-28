@@ -1308,3 +1308,37 @@ fn fit_caption_checks_the_dashboard_providers() {
         }
     }
 }
+
+#[test]
+fn installed_scenes_require_ios() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"example.cards","name":"Cards"}}"#,
+    )
+    .unwrap();
+    let out = exact_cli::run(&["module", "install", "scenes"].map(String::from), app);
+    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+    fs::write(
+        app.join("app.contract"),
+        include_str!("../../../modules/schema/src/local/install/scenes/cards.contract"),
+    )
+    .unwrap();
+    for host in ["ios", "macos", "web", "android", "linux", "windows"] {
+        let out = exact_cli::run(&["check".into(), host.into()], app);
+        if host == "ios" {
+            assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+        } else {
+            assert!(
+                out.findings
+                    .iter()
+                    .any(|d| d.message.contains("local/scenes")
+                        && d.message.contains("requestScene")
+                        && d.message.contains("openWindow")),
+                "{host}: {:?}",
+                out.findings
+            );
+        }
+    }
+}

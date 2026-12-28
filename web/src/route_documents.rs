@@ -60,7 +60,7 @@ pub(crate) struct Out {
     pub(crate) colds: BTreeMap<String, control::ColdControls>,
     /// Nodes selected by at least one independently scripted document.
     pub(crate) local_sites: Vec<bool>,
-    /// The documents that keep early presses or choices if they turn out large.
+    /// The documents that can keep early presses or choices (`project_early`).
     pub(crate) early: BTreeSet<String>,
 }
 
@@ -187,8 +187,12 @@ pub(crate) fn sheets(
         "{root_css}{page_css}{ground}{layout_css}{route_css}{}",
         fonts
     );
-    if plan.facts.route_options.slide {
+    let options = &plan.facts.route_options;
+    if options.page_slide {
         root_css.extend(include_str!("route-slide.css").lines());
+    }
+    if options.page_motion {
+        root_css.extend(include_str!("page-motion.css").lines());
     }
     if let Some(scheme) = scheme {
         output::append_scheme(&mut root_css, scheme);
@@ -766,9 +770,9 @@ pub(crate) fn project(
             }
         }
         let release = !options.development && options.fragment.is_none() && census.embed.is_none();
-        // A route's slide can hold back the change that an earlier press made. A page that
-        // captures keys cannot move its script to a file (`tx_lazy`), whatever its size.
-        let keeps = !plan.facts.route_options.slide && !crate::events::root_capture(plan);
+        // A page that captures keys cannot move its script to a file (`tx_lazy`), whatever its
+        // size.
+        let keeps = !crate::events::root_capture(plan);
         let early = page.cold.pressed || page.cold.picked.is_some();
         if early && whole_script && keeps && release {
             out.early.insert(file.clone());
@@ -791,11 +795,9 @@ pub(crate) fn project(
     Ok(())
 }
 
-/// Projects the large documents outside admission again, so that they keep early presses and
-/// choices. The size that decides is the finished document's with its script and without what
-/// keeps them. A shell asks for its script only once the page has arrived (`cache_session`), so
-/// it keeps them at any size.
-pub(crate) fn project_large(
+/// Projects the documents outside admission again, so that they keep early presses and choices.
+/// Only the finished documents show whose script moves to a file.
+pub(crate) fn project_early(
     shared: &Shared<'_>,
     plan: &plan::Plan<'_>,
     census: &mut census::Census,
@@ -819,28 +821,15 @@ pub(crate) fn project_large(
             needs.early_presses = None;
         }
     }
-    let large = if shared.cache_session {
-        early
-    } else {
-        let documents = early.into_iter().map(|file| {
-            let mut html = out.files[&file].clone();
-            if let Some(script) = out.tabs_by_document.get(&file) {
-                tab_keys::emit(&mut html, None, *script, None);
-            }
-            html.extend_from_slice(output::DOCUMENT_END.as_bytes());
-            (file, html)
-        });
-        control::large_presses::exceed_first_flight(documents.collect())?
-    };
     let routes = shared
         .routes
         .iter()
-        .filter(|(_, file)| large.contains(file));
+        .filter(|(_, file)| early.contains(file));
     let routes: Vec<_> = routes.cloned().collect();
     if routes.is_empty() {
         return Ok(());
     }
-    census.large = true;
+    census.keeps_early = true;
     census.css_sheet.resume();
     let mut again = Out::default();
     if threads > 1 {
@@ -853,7 +842,7 @@ pub(crate) fn project_large(
         };
         project(shared, plan, census, &routes, alone, &mut again)?;
     }
-    census.large = false;
+    census.keeps_early = false;
     again.finish_styles(census);
     // The first projection's records of a route hold for this one.
     again.route_records.clear();

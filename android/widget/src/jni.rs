@@ -56,6 +56,7 @@ pub extern "system" fn Java_exact_android_WidgetNative_frame<'frame>(
     _class: JClass<'frame>,
     plan: JByteArray<'frame>,
     props: JString<'frame>,
+    choices: JString<'frame>,
     width: jfloat,
     height: jfloat,
     font: jfloat,
@@ -65,11 +66,11 @@ pub extern "system" fn Java_exact_android_WidgetNative_frame<'frame>(
 ) -> JObjectArray<'frame, JString<'frame>> {
     env.with_env(|env: &mut Env| -> Result<_> {
         let plan = env.convert_byte_array(&plan)?;
-        let props = if props.is_null() {
-            None
-        } else {
-            Some(props.try_to_string(env)?)
+        let mut read = |text: JString| match text.is_null() {
+            true => Ok(None),
+            false => text.try_to_string(env).map(Some),
         };
+        let (props, choices) = (read(props)?, read(choices)?);
         let size = Viewport {
             width,
             height,
@@ -77,7 +78,14 @@ pub extern "system" fn Java_exact_android_WidgetNative_frame<'frame>(
         };
         let paper = Paper(env.new_global_ref(&paper)?);
         let moment = Moment { unix_ms, offset };
-        let items = frame(&plan, props.as_deref(), size, moment, paper);
+        let items = frame(
+            &plan,
+            props.as_deref(),
+            choices.as_deref(),
+            size,
+            moment,
+            paper,
+        );
         let items = items.map_err(Error::ParseFailed)?;
         let out = JObjectArray::<JString>::new(env, items.len(), JString::null())?;
         for (index, item) in items.iter().enumerate() {

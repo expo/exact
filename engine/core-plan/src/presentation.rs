@@ -1105,10 +1105,12 @@ pub fn uses_paragraph_links(plan: &Plan, host: AdmissionHost) -> bool {
 /// Whether the dataset of `node` can hold `key`. Code that cannot be read may hold any key of
 /// the string pool.
 pub(crate) fn may_have_dataset_key(plan: &Plan, node: &NodesRow, key: &str) -> bool {
-    match dataset_key::<true>(plan, node, key, None) {
-        Some(found) => found != DatasetKey::Absent,
-        None => plan.strings.iter().any(|s| s == key),
-    }
+    holds_dataset_key(plan, node, key).unwrap_or_else(|| plan.strings.iter().any(|s| s == key))
+}
+
+/// Whether the dataset of `node` can hold `key`, `None` for code that cannot be read.
+pub(crate) fn holds_dataset_key(plan: &Plan, node: &NodesRow, key: &str) -> Option<bool> {
+    dataset_key::<true>(plan, node, key, None).map(|found| found != DatasetKey::Absent)
 }
 
 /// Whether `key` always holds the literal `value` in the dataset of `node`.

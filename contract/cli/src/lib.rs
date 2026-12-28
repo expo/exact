@@ -79,6 +79,7 @@ pub use preflight::{module_findings, preflight, undeclared_host, PreflightDiagno
 pub mod previews;
 pub use previews::{previews_path_json, verify_previews_path_json};
 mod fact_enums;
+mod frames;
 mod image_sources;
 mod map;
 mod scrolling;
@@ -122,7 +123,7 @@ mod strings;
 mod surface;
 pub use surface::SURFACE_ARGUMENTS_FILE;
 mod placed;
-pub use placed::placed_widgets;
+pub use placed::{placed_widgets, PLACED_ON_IOS};
 mod pictures;
 mod share;
 mod symbols;

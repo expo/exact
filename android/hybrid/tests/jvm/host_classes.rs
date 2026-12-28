@@ -84,11 +84,17 @@ pub(super) fn check(jdk: &tools::Jdk, full_classes: &Path, stub_classes: &Path) 
             "WheelStep.class",
             "OpenUrlNative.class",
             "PageNative.class",
+            "FrameCountNative.class",
+            "FrameCountActivity.class",
+            "FrameCounter.class",
             "PlayerNative.class",
             "SchemeNative.class",
             "MotionNative.class",
             "CornerNative.class",
             "CornerInsets.class",
+            "ScreenTurnNative.class",
+            "TurnWatch.class",
+            "TurnInsets.class",
             "MotionActivity.class",
             "WindowScheme.class",
             "ExactDocumentActivity.class",
@@ -154,6 +160,11 @@ pub(super) fn check(jdk: &tools::Jdk, full_classes: &Path, stub_classes: &Path) 
             .find(|s| s.contains("long createWithKept"))
             .unwrap();
         assert!(standalone.ends_with("TextMeasurer);"), "{standalone}");
+        let preferences = if selected { "int" } else { "boolean" };
+        assert!(
+            standalone.contains(&format!("{preferences}, exact.android.TextMeasurer")),
+            "{standalone}"
+        );
         assert!(!activity.contains("HapticsStubKt."));
         assert_eq!(activity.contains("OpenUrlKt.drainActions:"), selected);
         assert!(!activity.contains("OpenUrlStubKt."));
@@ -196,7 +207,7 @@ pub(super) fn check(jdk: &tools::Jdk, full_classes: &Path, stub_classes: &Path) 
                 assert!(body.contains(on_screen), "{callback}");
             }
             assert!(bases.contains("HapticActivity extends exact.android.SoundActivity"));
-            assert!(bases.contains("MotionActivity extends exact.android.PageActivity"));
+            assert!(bases.contains("MotionActivity extends exact.android.FrameCountActivity"));
             assert!(bases.contains("HapticNative.take:"));
             assert!(bases.contains("OpenUrlNative.take:"));
         }
@@ -217,6 +228,8 @@ pub(super) fn check(jdk: &tools::Jdk, full_classes: &Path, stub_classes: &Path) 
         assert!(!activity.contains("OrientationActivityStubKt."));
         assert_eq!(activity.contains("Method bindPage"), selected);
         assert!(!activity.contains("ExactPageStubKt."));
+        assert_eq!(activity.contains("Method countFrames"), selected);
+        assert!(!activity.contains("FrameCountsStubKt."));
         assert!(!activity.contains("MotionPreferenceStubKt."));
         assert!(!activity.contains("WindowSchemeStubKt."));
         assert_eq!(activity.contains(".setDark:(JZJ)Z"), selected);
