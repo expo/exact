@@ -335,20 +335,24 @@ fn sharing_requires_an_appkit_picker_only_when_used() {
         "component App:\n  action send:\n    share(text=\"Hi\", html=\"<b>Hi</b>\")\n  view:\n    button \"Send\" press=send\n",
     )
     .unwrap();
+    let chosen = contract::compile(include_str!("mail/share.contract")).unwrap();
     let toolbar = contract::compile(include_str!("mail/share-toolbar.contract")).unwrap();
     let config = MacosAppConfig::defaults_for("Share");
     for release in [false, true] {
-        for (plan, expected, html, anchor) in [
-            (&plan, true, false, false),
-            (&plain, false, false, false),
-            (&rich, true, true, false),
-            (&toolbar, true, false, true),
+        for (plan, expected, html, anchor, preview) in [
+            (&plan, true, false, false, false),
+            (&plain, false, false, false, false),
+            (&rich, true, true, false, false),
+            (&chosen, true, true, false, true),
+            (&toolbar, true, false, true, false),
         ] {
             let selected = select_for_plan(plan, &config, release);
             assert_eq!(selected.archive_plan.share_html, html);
+            assert_eq!(selected.archive_plan.share_preview, preview);
             let (_, swift) = emit_links(&selected);
             assert_eq!(swift.contains("NSSharingServicePicker"), expected);
             assert_eq!(swift.contains("registerDataRepresentation"), html);
+            assert_eq!(swift.contains("if kind == 105"), preview);
             assert_eq!(swift.contains("toolbar.delegate is MacToolbarHost"), anchor);
         }
     }

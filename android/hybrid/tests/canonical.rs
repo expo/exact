@@ -11,6 +11,8 @@ const DUMP: &str = "/sdcard/exact-canonical-probe.xml";
 /// A button that its author did not style, on white.
 const FACE: [u8; 3] = [239; 3];
 const PURPLE: [u8; 3] = [128, 0, 128];
+const WEB: &str = "      iframe src=\"data:text/html,<body bgcolor=orange><span>Orange</span>\" \
+    title=\"Web\" sandbox=\"\" width=\"100%\" height=100\n";
 
 /// The left, top, right and bottom of the first element with each of these attributes, once Android's
 /// accessibility describes one for all of them.
@@ -102,11 +104,10 @@ fn the_drawing_is_where_the_host_says() {
     let stage = TempStage::new("exact-canonical");
     let app = stage.path().join("app");
     fs::create_dir(&app).unwrap();
-    fs::copy(
-        root.join("apple/tool/tests/canonical/app.contract"),
-        app.join("app.contract"),
-    )
-    .unwrap();
+    let shared = root.join("apple/tool/tests/canonical/app.contract");
+    // The page that opens is the last of the file. It has a web page too, beneath the canvas.
+    let page = fs::read_to_string(shared).unwrap() + WEB;
+    fs::write(app.join("app.contract"), page).unwrap();
     let manifest = format!(
         r#"{{"name":"Canonical","app":{{"name":"Canonical","id":"{PKG}"}},"renderer":"canonical"}}"#
     );
@@ -157,7 +158,10 @@ fn the_drawing_is_where_the_host_says() {
     // What both pages show was drawn once, and is shown each time.
     for _ in 0..2 {
         tap(serial, "open");
-        check(serial, [("Back", FACE), ("Purple", PURPLE)]);
+        // The grey box has a transform.
+        let grey = ("Grey", [128, 128, 128]);
+        let web = ("Orange", [255, 165, 0]);
+        check(serial, [grey, ("Back", FACE), web, ("Purple", PURPLE)]);
         tap(serial, "back");
         check(serial, [yellow, ("Purple", PURPLE)]);
     }
