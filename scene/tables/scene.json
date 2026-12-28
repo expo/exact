@@ -2421,9 +2421,9 @@
           "u32",
           [
             0,
-            3
+            4261412871
           ],
-          "Number of ordered palette colors. Transparent is a color."
+          "Bits 0 and 1 count ordered palette colors. Bits 2 through 31 hold one plus the binary32 bits of the symbol value from 0 to 1, or zero for none."
         ],
         [
           "palette_1_light",
@@ -4458,7 +4458,7 @@
         "android": "Nothing"
       },
       "rules": {
-        "flags": "bit 0 has_opacity (multiply), bit 1 opacity_absolute (press_opacity_to), bit 2 has_scale, bit 3 has_bg, from bit 4 the number of nodes above this one up to the control whose press this is (0 is the node itself). For such a control the scale replaces the node's own"
+        "flags": "bit 0 has_opacity (multiply), bit 1 opacity_absolute (press_opacity_to), bit 2 has_scale, bit 3 has_bg, bit 15 follows descendant controls, bits 4 to 14 the number of nodes above this one up to the control whose press this is (0 is the node itself). For such a control the scale replaces the node's own"
       }
     },
     {
@@ -5105,9 +5105,9 @@
           "u32",
           [
             0,
-            127
+            255
           ],
-          "authored presence bits: 0..3 top/right/bottom/left inset, 4 image_padding, 5 corner_radius, 6 tinted"
+          "authored presence bits: 0..3 top/right/bottom/left inset, 4 image_padding, 5 corner_radius, 6 tinted, 7 destructive"
         ],
         [
           "image_padding",
@@ -5655,6 +5655,7 @@
       "symbol_effect",
       "symbol_palette",
       "symbol_rendering",
+      "symbol_value",
       "symbol_variant",
       "tint_color"
     ],

@@ -94,7 +94,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             .is_some_and(|declaration| self.list_selection(declaration).is_some())
     }
 
-    /// Say how far above the box `id` the control is whose press its row shows.
+    /// A pressed look owned by its own box follows the controls inside it.
+    /// A named child's look gives the distance up to its control.
     #[cfg(exact_native)]
     pub(super) fn place_press(
         &self,
@@ -112,7 +113,12 @@ impl<const SELECT: u32> Sites<SELECT> {
         };
         let row = sides.press_feedback.get_mut(&node.into());
         if let Some(((press, _), up)) = row.zip(boxes.position(owns)) {
-            press.flags |= (up as u32) << exact_scene::motion::press_flag::UP_SHIFT;
+            use exact_scene::motion::press_flag;
+            press.flags |= if up == 0 {
+                press_flag::FOLLOWS_CONTROLS
+            } else {
+                (up as u32) << press_flag::UP_SHIFT
+            };
         }
     }
 

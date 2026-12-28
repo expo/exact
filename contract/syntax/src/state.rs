@@ -1,12 +1,13 @@
 //! A state part's row as Contract carries it (LLP 1121 D8).
 
 /// The states a part may name.
-pub const STATES: [&str; 6] = [
+pub const STATES: [&str; 7] = [
     "active",
     "hover",
     "focus-visible",
     "disabled",
     "checked",
+    "has(:active)",
     "destructive",
 ];
 

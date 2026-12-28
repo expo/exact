@@ -281,6 +281,7 @@ selection_flags! {
         header_default: true [hint] from selection::header_default(plan),
         bar_axis: false,
         title_segments: true from selection::headers::controls(plan).segments,
+        destructive_button: true from exact_core_link::plan_uses_destructive_button(plan),
         button_hints: true [hint] from selection::native_property(plan, &[PropId::AccessibilityHint, PropId::AccessibilityInputLabels, PropId::AccessibilityValue]),
         access_options: true from exact_core_plan::access_options(plan),
         invokers: true,
@@ -397,6 +398,7 @@ selection_flags! {
         image_cache_only: true from contract::cache_only_image(plan).is_some(),
         image_edges: true from selection::image_edges(plan),
         symbol_paint: true from has_style(plan, StyleId::SymbolRendering),
+        symbol_value: true from selection::symbol_value(plan),
         symbol_replace: true from selection::symbol_replace(plan),
         face_options: true from selection::face_options(plan),
         symbol_variants: true from selection::symbol_variants(plan),
@@ -539,6 +541,9 @@ selection_flags! {
             || exact_core_link::plan_uses_glass_button(plan),
         button_face: true [hint] from exact_core_link::plan_uses_button_face(plan),
         shrinking_titles: true from exact_core_plan::shrinking_titles(plan),
+        button_shape: true derived(base.button_face && plan.nodes.iter().any(|node|
+            exact_core_plan::button(plan, &node) && exact_core_plan::node_bindings(plan, &node)
+                .any(|b| b.written && b.is_style(StyleId::ControlCornerStyle)))),
         button_accent: true derived(base.button_face && uses_button(plan, "push-accent")),
         button_tint: true derived(base.button_face
             && (uses_button(plan, "push-accent") || uses_button(plan, "glass-accent"))

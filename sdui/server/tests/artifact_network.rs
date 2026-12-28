@@ -5,6 +5,7 @@
 use std::fs;
 use std::path::Path;
 use std::process::Command;
+use std::sync::Mutex;
 
 /// Builds and runs the app in an empty folder with the bridge in it. The host library is a stub that
 /// counts its calls, because the sheet uses none of its answers.
@@ -40,23 +41,28 @@ xcrun simctl install "$device" Sheet.app
 xcrun simctl launch --console "$device" com.exact.artifactsheet || true
 "#;
 
-const ANDROID: &str = r#"
+/// `KOTLIN` or `JAVA` makes `classes.dex`, `stubs.c` and `$activity` between these two parts.
+const ANDROID_TOOLS: &str = r#"
 newest() { printf '%s\n' "$@" | sort -V | tail -1; }
 unavailable() { echo "The Android sheet cannot run here (exit 77): $1" >&2; exit 77; }
 : "${ANDROID_HOME:=$HOME/Library/Android/sdk}"
 : "${JAVA_HOME:=/Applications/Android Studio.app/Contents/jbr/Contents/Home}"
 export PATH="$JAVA_HOME/bin:$(newest "$ANDROID_HOME"/build-tools/*):$ANDROID_HOME/platform-tools:$PATH"
 platform=$(newest "$ANDROID_HOME"/platforms/*)/android.jar
-cache=$HOME/.gradle/caches/modules-2/files-2.1
 [ -z "$device" ] || export ANDROID_SERIAL="$device"
 adb get-state > /dev/null || unavailable "name one online device in EXACT_ANDROID_SERIAL"
+clang=$(newest "$ANDROID_HOME"/ndk/*/toolchains/llvm/prebuilt/*/bin/aarch64-linux-android26-clang)
+[ -f "$clang" ] || unavailable "it needs the Android NDK"
+"#;
+
+/// The bridge in the package that an app uses.
+const KOTLIN: &str = r#"
+cache=$HOME/.gradle/caches/modules-2/files-2.1
 webkit=$(newest "$cache"/androidx.webkit/webkit/*/*/*.aar)
 [ -f "$webkit" ] || unavailable "androidx.webkit is not in the Gradle cache"
 # Its nullness annotations are in a library of their own.
 nullness=$(newest "$cache"/org.jspecify/jspecify/*/*/jspecify-?.?.?.jar)
 [ -f "$nullness" ] || unavailable "org.jspecify is not in the Gradle cache"
-clang=$(newest "$ANDROID_HOME"/ndk/*/toolchains/llvm/prebuilt/*/bin/aarch64-linux-android26-clang)
-[ -f "$clang" ] || unavailable "it needs the Android NDK"
 unzip -o -q "$webkit" classes.jar
 . "$root/android/hybrid/kotlin.sh"
 (require_kotlin) || unavailable "it needs a Kotlin compiler"
@@ -75,16 +81,34 @@ kotlin -no-stdlib -no-reflect -jvm-target 11 -d sheet.jar \
   -cp "$platform:classes.jar:$kotlin_stdlib:$nullness" \
   bridge.kt dialog.kt "$root/sdui/android/ArtifactSheetTests.kt"
 d8 --min-api 26 --lib "$platform" --output . sheet.jar classes.jar "$kotlin_stdlib"
+activity=dev.exact.sdui.ArtifactSheetTests
 sed -n 's/.*external fun \(native[A-Za-z0-9]*\)(.*/long Java_dev_exact_sdui_ExactSduiBridge_\1(void) { return 1; }/p' \
   bridge.kt > stubs.c
+"#;
+
+/// The bridge of the demo app, which that app compiles with `javac` alone.
+const JAVA: &str = r#"
+mkdir -p java
+cp bridge.java java/ExactSduiBridge.java
+javac --release 11 -cp "$platform" -d classes \
+  java/ExactSduiBridge.java "$root/apps/sdui-demo/android/SheetTests.java"
+jar cf sheet.jar -C classes .
+d8 --min-api 26 --lib "$platform" --output . sheet.jar
+activity=dev.exact.sdui.SheetTests
+sed -n 's/.* static native .* \(native[A-Za-z0-9]*\)(.*/static long \1_calls; long Java_dev_exact_sdui_ExactSduiBridge_\1(void) { return ++\1_calls; }/p' \
+  bridge.java > stubs.c
+echo 'long Java_dev_exact_sdui_SheetTests_dismissals(void) { return nativeDismissArtifactSheet_calls; }' >> stubs.c
+"#;
+
+const ANDROID_RUN: &str = r#"
 mkdir -p lib/arm64-v8a
 "$clang" -shared -o lib/arm64-v8a/libsdui_android.so stubs.c
-cat > AndroidManifest.xml <<'XML'
+cat > AndroidManifest.xml <<XML
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.exact.artifactsheet">
   <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
   <uses-permission android:name="android.permission.INTERNET"/>
   <application android:usesCleartextTraffic="true" android:extractNativeLibs="true">
-    <activity android:name="dev.exact.sdui.ArtifactSheetTests" android:exported="true"/>
+    <activity android:name="$activity" android:exported="true"/>
   </application>
 </manifest>
 XML
@@ -98,7 +122,7 @@ apksigner sign --ks key --ks-pass pass:android sheet.apk
 adb uninstall dev.exact.artifactsheet || true
 adb install sheet.apk
 adb logcat -c
-adb shell am start -W -n dev.exact.artifactsheet/dev.exact.sdui.ArtifactSheetTests
+adb shell am start -W -n "dev.exact.artifactsheet/$activity"
 for _ in $(seq 90); do
   log=$(adb logcat -d -s ExactArtifactSheet AndroidRuntime:E)
   case $log in *ARTIFACT_SHEET_*|*FATAL*) break ;; esac
@@ -107,6 +131,9 @@ done
 echo "$log"
 adb uninstall dev.exact.artifactsheet
 "#;
+
+/// The two Android tests share a device, an app name and its log.
+static ANDROID_DEVICE: Mutex<()> = Mutex::new(());
 
 /// The sheet passes as it is. Without each part of the jail, the document gets what the row names.
 fn check(script: &str, device: &str, bridge: &str, name: &str, faults: &[(&str, &str, &str)]) {
@@ -240,8 +267,11 @@ fn seeded_a_document_in_the_android_sheet_reaches_no_network() {
     let older = "delete window.webkitRTCPeerConnection;";
     let sandbox = "; sandbox allow-scripts allow-forms";
     let trusted = "require-trusted-types-for 'script'";
+    let _alone = ANDROID_DEVICE
+        .lock()
+        .unwrap_or_else(|failed| failed.into_inner());
     check(
-        ANDROID,
+        &[ANDROID_TOOLS, KOTLIN, ANDROID_RUN].concat(),
         &std::env::var("EXACT_ANDROID_SERIAL").unwrap_or_default(),
         "sdui/android/ExactSduiBridge.kt",
         "bridge.kt",
@@ -264,6 +294,33 @@ fn seeded_a_document_in_the_android_sheet_reaches_no_network() {
                 "createPolicy(\"default\"",
                 "createPolicy(\"other\"",
                 "did not run",
+            ),
+        ],
+    );
+}
+
+#[test]
+#[ignore = "builds an app and runs it on the device in EXACT_ANDROID_SERIAL"]
+fn seeded_the_android_java_bridge_closes_only_the_sheet_on_top() {
+    let _alone = ANDROID_DEVICE
+        .lock()
+        .unwrap_or_else(|failed| failed.into_inner());
+    check(
+        &[ANDROID_TOOLS, JAVA, ANDROID_RUN].concat(),
+        &std::env::var("EXACT_ANDROID_SERIAL").unwrap_or_default(),
+        "apps/sdui-demo/android/ExactSduiBridge.java",
+        "bridge.java",
+        &[
+            ("sheet.dismiss();", "", "opened: [lower, replaced, top]"),
+            (
+                "nativeDismissArtifactSheet(handle);",
+                "",
+                "opened: [lower, top], dismissals: 0",
+            ),
+            (
+                "if (activeSheet == sheet)",
+                "",
+                "opened: [lower, top], dismissals: 2",
             ),
         ],
     );

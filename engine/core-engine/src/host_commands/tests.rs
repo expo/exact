@@ -55,7 +55,10 @@ fn only_sharing_requires_a_unique_command_target() {
         })))
     };
     host.engine.window.pending_host_commands.extend([
-        HostCommand::Focus("shared".into()),
+        HostCommand::Focus(FocusName {
+            id: "shared".into(),
+            scope: Vec::new(),
+        }),
         Reveal(RevealTarget::Element("shared".into()), position),
         share("shared"),
         share("anchor"),

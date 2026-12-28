@@ -317,7 +317,10 @@ impl Resource {
                 Some(Question::Family(update)) => update.get::<members::Land>(),
                 _ => None,
             };
-            return family.ask(self, plan, run, scope, force, reply, seal);
+            return family.ask(self, plan, run, scope, demand, reply, seal);
+        }
+        if demand == Demand::Close {
+            return Ok(Some(Question::Unmount(self.placeholder.clone())));
         }
         self.ask_one(&self.held, plan, run, scope, force, sample, seal)
     }

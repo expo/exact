@@ -865,7 +865,8 @@ fn solve_childless(
         };
         child.proof = proof;
     } else {
-        if childless_needs_tracks(cs) {
+        // Given tracks are content, also where they set only the least width that a ratio gives.
+        if has_tracks(cs).contains(&true) {
             return None;
         }
         let metrics = Metrics::new(cs, space, calc).ok()?;

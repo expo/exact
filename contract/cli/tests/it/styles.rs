@@ -134,6 +134,37 @@ component App:
 }
 
 #[test]
+fn destructive_style_color_yields_to_checked_then_disabled() {
+    let source = r##"style Tool:
+  appearance="none" padding=8
+  :disabled:
+    color="#0000ff"
+  :checked:
+    color="#00ff00"
+  :destructive:
+    color="#ff0000"
+
+component App:
+  state step = 0
+  action advance:
+    step = step + 1
+  view:
+    button "Tool" testId="tool" class=Tool press=advance destructive=(step > 0)
+      aria-pressed=(step >= 2) disabled=(step == 3)
+"##;
+    let mut r = boot(source);
+    let key = r.kernel().find_by_test_id("tool")[0];
+    for color in ["#ff0000", "#00ff00", "#0000ff"] {
+        let id = r.kernel().node_by_key(key).unwrap().id;
+        r.dispatch(id, crate::exact_runner::Event::Press).unwrap();
+        assert_eq!(
+            style_of(&r, "tool").text_color,
+            Color::parse_hex(color).unwrap().into()
+        );
+    }
+}
+
+#[test]
 fn destructive_style_costs_no_choice_for_a_literal() {
     let style = "style Tool:\n  appearance=\"none\" padding=8\n";
     let state = "  :destructive:\n    color=\"-exact-system-red\"\n";
