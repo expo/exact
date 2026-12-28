@@ -163,6 +163,10 @@ extension ExactMacAppDelegate {
     let exposed = frame.intersection(window.contentLayoutRect)
     precondition(!exposed.isEmpty && exposed.height < frame.height)
     _ = press("send", rect: send.convert(exposed, from: nil))
+    _ = choose(3)
+    precondition(host.sharing.results.pending.count == 1)
+    host.retireWindow()
+    precondition(host.sharing.results.pending.isEmpty, "retired window kept the share delegate")
   }
 }
 

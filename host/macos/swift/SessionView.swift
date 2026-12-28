@@ -162,6 +162,7 @@ final class SessionView: SessionViewBase {
     windowPage.stop()
     viewport.stop()
     retireAppPresentations(self)
+    retireMacShares(self)
     interest.dismiss(self)
     if let area = rootTrackingArea {
       pointerRoot.removeTrackingArea(area)

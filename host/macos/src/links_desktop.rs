@@ -555,6 +555,9 @@ struct NativeGradient {
     swift_sources!(swift; selected.share || selected.archive_plan.copy_image => [
         include_str!("../swift/MountedPicture.swift")
     ]);
+    hooks! { swift, selected.archive_plan.share_results;
+        @MainActor "retireMacShares(_ host: SessionView)" => "host.sharing.results.pending.removeAll()";
+    }
     swift_sources!(swift; selected.share => [
         include_str!("../../../apple/swift/ShareRequest.swift"),
         include_str!("../swift/Share.swift"),

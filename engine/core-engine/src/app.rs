@@ -740,11 +740,26 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if const { SELECT & HOST_COMMANDS == 0 || !(ANDROID_URL_BRIDGE || NATIVE_SHARE) } {
             return;
         }
-        let window = &mut self.window;
         #[cfg(any(not(exact_core_product), exact_share_results))]
-        window
-            .command_calls
-            .retain(|(source, _)| *source != exact_plan::SHARE_SEND);
+        if DATA && NATIVE_SHARE {
+            // A reset can precede the command drain. Retiring the head of a queue
+            // can release another share from the same login.
+            loop {
+                self.collect_share_sends(None);
+                let shares: Vec<_> = self
+                    .window
+                    .command_calls
+                    .extract_if(.., |(source, _)| *source == exact_plan::SHARE_SEND)
+                    .collect();
+                if shares.is_empty() {
+                    break;
+                }
+                for (_, capability) in shares {
+                    self.land_reply(&capability, None, None, true);
+                }
+            }
+        }
+        let window = &mut self.window;
         window.pending_host_commands.retain(keep);
         window.resolved_host_commands.retain(keep);
         if let Some((_, commands)) = &mut window.in_flight_host_commands {
