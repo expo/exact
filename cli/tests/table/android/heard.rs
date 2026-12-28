@@ -57,7 +57,7 @@ fn the_web_and_android_hear_a_pinch_and_the_other_hosts_name_it() {
 }
 
 #[test]
-fn the_web_and_android_hear_a_snap_change_and_the_other_hosts_name_it() {
+fn a_snap_change_names_the_settled_element_on_supported_hosts() {
     let check = |host: &str, container: &str| {
         let source = format!(
             r#"component App:
@@ -86,11 +86,12 @@ fn the_web_and_android_hear_a_snap_change_and_the_other_hosts_name_it() {
         )
         .0
     };
-    for host in ["web", "android"] {
+    for host in ["web", "android", "ios", "macos"] {
         let out = check(host, "scroll");
         assert!(out.findings.is_empty(), "{host}: {:?}", out.findings);
     }
-    for host in ["ios", "macos", "linux"] {
+    {
+        let host = "linux";
         let out = check(host, "scroll");
         let hint = finding(&out, "handlers.event.scrollsnapchange")
             .unwrap_or_else(|| panic!("{host}: {:?}", out.findings))
@@ -98,7 +99,7 @@ fn the_web_and_android_hear_a_snap_change_and_the_other_hosts_name_it() {
             .as_deref()
             .unwrap();
         assert!(
-            hint.contains("`scrollend`") && hint.contains("web and Android"),
+            hint.contains("`scrollend`") && hint.contains("iOS") && hint.contains("macOS"),
             "{hint}"
         );
     }

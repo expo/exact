@@ -314,7 +314,7 @@ fn try_answer_cold_grid_intrinsic(
                 max_content_only: input.max_content_only,
                 ignore_preferred_inline_size: input.ignore_preferred_inline_size
                     && s.size[0].is_auto(),
-                ..Default::default()
+                ..IntrinsicInput::new(HeightKnown::First)
             };
     if keeps {
         let kept = cold.intrinsic_memos.get(&ctx.node);

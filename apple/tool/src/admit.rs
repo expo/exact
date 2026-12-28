@@ -648,7 +648,7 @@ pub fn development_styles(plan: &Plan, canvas: bool) -> Vec<(AdmissionSite, Stri
         let value = value.map_or(String::new(), |v| format!("=\"{v}\""));
         let wrap = (name == "overflow_wrap").then_some(WRAP_HINT);
         let fix = wrap.unwrap_or("Remove the style.");
-        let mut text = format!("The iOS development app cannot present `{style}{value}`. {fix}");
+        let mut text = format!("The iOS development app and a build with `--host-pack` cannot present `{style}{value}`. {fix}");
         if !standalone.contains(&(site, name)) {
             text += &format!(" A standalone app presents it. {STANDALONE_BUILD}");
         }

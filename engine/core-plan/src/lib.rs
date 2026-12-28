@@ -659,16 +659,22 @@ pub fn slider_neutral(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::NeutralValue)
 }
 
-/// Whether an inline calendar selects several days.
+/// Whether the app presents several days in an inline calendar.
 pub fn multiple_dates(plan: &Plan) -> bool {
+    multiple_control(plan, exact_core::layout_seam::LayoutKind::Date)
+}
+
+/// Whether a search field has removable options.
+pub fn search_tokens(plan: &Plan) -> bool {
+    multiple_control(plan, exact_core::layout_seam::LayoutKind::Select)
+}
+
+fn multiple_control(plan: &Plan, kind: exact_core::layout_seam::LayoutKind) -> bool {
     plan.nodes.iter().any(|n| {
         n.bindings
             .iter()
             .any(|id| plan.binding(id).is_prop(crate::vocab::PropId::Multiple))
-            && matches!(
-                sites::form_control(plan, &n),
-                Some(exact_core::layout_seam::LayoutKind::Date)
-            )
+            && sites::form_control(plan, &n) == Some(kind)
     })
 }
 
@@ -1154,8 +1160,8 @@ impl Links {
                     && key == "command.forget"))
                 .or_else(|| metadata(uikit && key == "handlers.event.accessibilityfocuschange"))
                 .or_else(|| metadata((uikit || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.selectionchange"))
-                .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.scrolldragstart" | "handlers.event.scrolldragend")))
-                .or_else(|| metadata(host == AdmissionHost::AndroidCanvas && matches!(key, "handlers.event.scrollsnapchange" | "handlers.event.pinch" | "handlers.event.pinchrelease")))
+                .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.scrolldragstart" | "handlers.event.scrolldragend" | "handlers.event.scrollsnapchange")))
+                .or_else(|| metadata(host == AdmissionHost::AndroidCanvas && matches!(key, "handlers.event.pinch" | "handlers.event.pinchrelease")))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.compositionstart" | "handlers.event.compositionend")))
                 .or_else(|| metadata(uikit && matches!(key, support::SIZE_CLASSES | support::SCROLL_PHASE)))
                 // A test has no layout and reads `none`.
@@ -1352,7 +1358,9 @@ use rows::Sources;
 #[cfg(not(exact_core_no_std))]
 pub use tags::{fixed_boundary, fixed_transition};
 pub use tags::{needs_conditional_descriptions, FIXED_EFFECTS};
-pub use translate::{fixed_position, href, mount_order, uses_fixed, valid_href_scheme};
+pub use translate::{
+    fixed_position, href, mount_order, uses_fixed, uses_safe_alignment, valid_href_scheme,
+};
 
 use exact_plan::{BindingKind, Opcode, Plan, SlotsId, Stdlib, Value};
 use support::Lower;

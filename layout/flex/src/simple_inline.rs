@@ -374,7 +374,7 @@ fn solve_simple_flex_items(
                         ignore_inline_bounds: !cs.min_size[0].is_auto()
                             || !cs.max_size[0].is_auto(),
                         max_content_only: true,
-                        ..Default::default()
+                        ..IntrinsicInput::new(HeightKnown::First)
                     };
                     let child = ctx.cold_child(ch);
                     let sizes = cold.try_widths(Display::Grid, input, U::MAX, &child, 0, budget)?;
@@ -1017,6 +1017,10 @@ fn solve_simple_flex_items(
                 match it.align {
                     AlignItems::Center => free_cross() / 2,
                     AlignItems::End | AlignItems::FlexEnd => free_cross(),
+                    AlignItems::SafeCenter if SAFE_ALIGNMENT => free_cross().max(0) / 2,
+                    AlignItems::SafeEnd | AlignItems::SafeFlexEnd if SAFE_ALIGNMENT => {
+                        free_cross().max(0)
+                    }
                     _ => 0,
                 }
             };

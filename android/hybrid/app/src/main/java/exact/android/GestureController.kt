@@ -250,7 +250,15 @@ class GestureController(
 
     /** The boxes that a gesture or an animation has moved, faded or resized. */
     internal fun forEachMoved(visit: (Int) -> Unit) {
-        for (id in registrations.keys + photos.keys + sheets.keys + reorderSiblingOffsets.keys + styles.keys) {
+        visitMoved(registrations.keys, visit)
+        visitMoved(photos.keys, visit)
+        visitMoved(sheets.keys, visit)
+        visitMoved(reorderSiblingOffsets.keys, visit)
+        visitMoved(styles.keys, visit)
+    }
+
+    private fun visitMoved(ids: Set<Int>, visit: (Int) -> Unit) {
+        for (id in ids) {
             val moved = transformFor(id) ?: continue
             if (moved.hasNonIdentity() || !moved.heightOverride.isNaN()) visit(id)
         }
