@@ -173,6 +173,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | [`speech-synthesis`](#highlight-the-spoken-text) | iOS, macOS, Android, web | None | None |
 | [`group-storage`](#share-files-between-ios-apps) | iOS, macOS | `group:<id>/` | App Group |
 | [`storage`](#keep-files-between-launches) | iOS, macOS, Android | `storage.files` | None |
+| `system-audio` | macOS 14.2+ | `device.system-audio-recording` | `NSAudioCaptureUsageDescription` |
 | [`window-capture`](#capture-one-window) | macOS 15.2+, Windows | `device.window-capture` | None |
 | [`window-resize`](https://exact.expo.dev/docs/learn/windows#window-size-and-relaunch) | Standalone iOS 26+, macOS | None | None |
 
@@ -212,6 +213,19 @@ call fails or the user declines.
 - `addReminder(title="Read", timeZone="America/Los_Angeles", year=2028, month=2, day=29, hour=16, minute=30)`
   saves an alarm on the default list and returns its identifier. Use a
   named time zone. A local time skipped by a clock change fails.
+- Run `exact module install system-audio` and add `local/system-audio` to
+  `packages`. Grant `device.system-audio-recording` and explain the
+  recording in `apple.permissions.NSAudioCaptureUsageDescription`.
+  From a button, call `startProcessRecording(pid=meetingPID)` with the
+  process ID that plays the meeting audio. The recorder refuses its own
+  PID. It records only that process, including all its windows. If the
+  process exits, stop and choose a new PID. From another button call
+  `stopProcessRecording()` to release the tap and save a stereo CAF file.
+  Canceling the sheet returns false. After cancellation or a failed write,
+  call Stop again to retry or `discardProcessRecording()` to delete the take.
+  A cleanup error after a successful save says the file was saved and gives
+  the Core Audio error code. Closing the session discards any unsaved take.
+  For a separate microphone recording, use `@exact/media` with its own grant.
 - `startListening(locale="en-US")` needs on-device recognition for that
   locale. If it returns true, `stopListening()` releases the microphone and
   returns the words spoken until then. It waits up to five seconds for the
@@ -3289,6 +3303,44 @@ component App:
 - A `lossless(n)` or `loss-tolerant(n)` stream is never shared.
 - In a test, one [`answer events`](https://github.com/expo/exact/blob/main/docs/site/pages/testing.md#answer-a-stream)
   for either resource answers both.
+
+Give each lossless sample a sequence number. Two packets can carry the
+same bytes. A task keyed by the bytes would see only one change. For
+example, declare this stream in `modules/meter/module.contract`.
+
+```contract
+type Packet = { seq: int, hex: string }
+module:
+  stream samples: Packet lossless(32)
+```
+
+Key the task by sequence and gate it on `current(packet)` so that it runs
+only on a live reading. Each value gets its own turn. Its immediate
+`change` actions run before the next value or error, even at the same
+millisecond. The page can draw the result once for the burst. A delayed
+task still restarts when its key changes.
+
+```contract
+use samples, Packet from "local/meter"
+component App:
+  resource packet = samples() as shape Packet
+  state log = ""
+  task collect when current(packet) key=packet.seq:
+    change(record)
+  action record:
+    log = log + packet.hex
+  action reconnect:
+    refresh packet
+  view:
+    column:
+      text log testId="log"
+      text (failed(packet) ? "Disconnected" : "Receiving") testId="status"
+      button "Reconnect" testId="again" press=reconnect
+```
+
+Packets numbered 1, 2 and 3 with values `0048`, `0048` and `0049` leave
+`004800480049` in the log. A disconnect or overflow follows the values
+already accepted. A refresh retires the old call and its pending replies.
 
 ### Rebuild the Swift adapter with the app
 

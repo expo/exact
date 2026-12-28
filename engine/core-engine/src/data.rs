@@ -654,12 +654,21 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if let Due::Timeout(ticket) = due {
             return self.time_out(ticket, live);
         }
+        self.fire_action(due, windows, |session| session.run_due_at(live, cutoff))
+    }
+
+    fn fire_action(
+        &mut self,
+        due: Due,
+        windows: &mut WindowCommit,
+        run: impl FnOnce(&mut Session<DATA, SELECT>) -> Result<Vec<exact_plan::SlotsId>, ActionError>,
+    ) -> (Verdict, Vec<Write>) {
         #[cfg(any(exact_native, exact_engine_development))]
         self.start_password_turn();
         let session = self.session.as_mut().expect("open session");
         #[cfg(not(exact_core_no_std))]
         session.clear_last_write_pcs();
-        match session.run_due_at(live, cutoff) {
+        match run(session) {
             Ok(slots) => {
                 windows.append(self.project_changes(&slots, false));
                 let mut writes = Vec::new();

@@ -1131,6 +1131,11 @@
           "pattern": "^[A-Za-z][A-Za-z0-9_-]*$",
           "description": "The root of the watch entry (LLP 1126.002 D4): the first component of `source`, compiled to its own live plan, which the watch app boots."
         },
+        "independent": {
+          "type": "boolean",
+          "default": true,
+          "description": "Whether users can install and run the watch app without the iPhone app."
+        },
         "sync": {
           "type": "object",
           "additionalProperties": false,

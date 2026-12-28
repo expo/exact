@@ -87,6 +87,34 @@ fn a_surface_draws_when_it_has_the_arguments_that_it_declares() {
 }
 
 #[test]
+fn a_list_is_the_numbers_that_the_canvas_passes() {
+    let bytes = [0.5f64, -2.0].map(f64::to_le_bytes).concat();
+    let read = Args::read(
+        "fog",
+        &[Arg::list("tint")],
+        &wire(&[("tint", "list", &bytes)]),
+    );
+    let read = read.unwrap();
+    assert_eq!(read, Args::default().with_list("tint", vec![0.5, -2.0]));
+    assert_eq!(read.list("tint").unwrap(), [0.5, -2.0]);
+    assert!(read.number("tint").is_err() && read.list("haze").is_err());
+}
+
+#[test]
+fn a_loose_argument_of_another_type_is_left_out_and_a_build_refuses_it() {
+    const LOOSE: &[Arg] = &[Arg::number("level").loose(), Arg::list("tint").loose()];
+    let half = 0.5f64.to_le_bytes();
+    let passed = wire(&[("level", "string", b"8 bytes."), ("tint", "list", &half)]);
+    let read = Args::read("fog", LOOSE, &passed).unwrap();
+    assert_eq!(read, Args::default().with_list("tint", vec![0.5]));
+    let known = [("level", "string"), ("tint", "list")];
+    let why = check("fog", LOOSE, known.into_iter()).unwrap_err();
+    assert_eq!(why.0, "surface fog takes level as a number, not a string.");
+    let unknown = wire(&[("level", "number", &half), ("fnt", "list", &half)]);
+    assert!(Args::read("fog", LOOSE, &unknown).is_err());
+}
+
+#[test]
 fn messages_arrive_in_the_order_sent() {
     let mut stage = mounted();
     stage.input(Input::Message("one,two"));

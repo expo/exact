@@ -13,6 +13,18 @@ fn follows(reported: Size, wanted: Size, previous: Option<Size>) -> bool {
     reported.width == u32::MAX || reported == wanted || previous == Some(reported)
 }
 
+/// The alpha mode of a chain. On Android the view that holds the window says whether its pixels
+/// are opaque, so `INHERIT` goes before `OPAQUE` there.
+fn composite_alpha(
+    supported: vk::CompositeAlphaFlagsKHR,
+    android: bool,
+) -> Option<vk::CompositeAlphaFlagsKHR> {
+    use vk::CompositeAlphaFlagsKHR as A;
+    let own = android.then_some(A::INHERIT);
+    let common = [A::OPAQUE, A::INHERIT, A::PRE_MULTIPLIED, A::POST_MULTIPLIED];
+    (own.into_iter().chain(common)).find(|mode| supported.contains(*mode))
+}
+
 impl NativeSurface {
     #[cfg(any(target_os = "android", all(test, feature = "surface-tests")))]
     pub fn set_android_frame_rate(
@@ -223,15 +235,10 @@ impl NativeSurface {
         let usage = usage
             | (caps.supported_usage_flags
                 & (vk::ImageUsageFlags::TRANSFER_SRC | vk::ImageUsageFlags::COLOR_ATTACHMENT));
-        let alpha = [
-            vk::CompositeAlphaFlagsKHR::OPAQUE,
-            vk::CompositeAlphaFlagsKHR::INHERIT,
-            vk::CompositeAlphaFlagsKHR::PRE_MULTIPLIED,
-            vk::CompositeAlphaFlagsKHR::POST_MULTIPLIED,
-        ]
-        .into_iter()
-        .find(|a| caps.supported_composite_alpha.contains(*a))
-        .ok_or_else(|| "no supported surface alpha mode; fix: use another surface".to_string())?;
+        let alpha = composite_alpha(caps.supported_composite_alpha, cfg!(target_os = "android"))
+            .ok_or_else(|| {
+                "no supported surface alpha mode; fix: use another surface".to_string()
+            })?;
         let count = caps.min_image_count.max(3);
         let info = vk::SwapchainCreateInfoKHR::default()
             .surface(self.raw)
@@ -494,7 +501,7 @@ impl<M: crate::Mode> crate::GraphicsQueue<M> {
 }
 
 #[cfg(test)]
-mod size_tests {
+mod tests {
     use super::*;
 
     fn check(rule: impl Fn(Size, Size, Option<Size>) -> bool) {
@@ -530,5 +537,15 @@ mod size_tests {
     #[should_panic(expected = "the previous size after a turn")]
     fn seeded_a_turned_window_waits_for_its_own_chain() {
         check(|reported, wanted, _| follows(reported, wanted, None));
+    }
+
+    #[test]
+    fn an_android_view_decides_whether_its_window_is_opaque() {
+        use vk::CompositeAlphaFlagsKHR as A;
+        let both = A::OPAQUE | A::INHERIT;
+        assert_eq!(composite_alpha(both, true), Some(A::INHERIT));
+        assert_eq!(composite_alpha(both, false), Some(A::OPAQUE));
+        assert_eq!(composite_alpha(A::OPAQUE, true), Some(A::OPAQUE));
+        assert_eq!(composite_alpha(A::empty(), true), None);
     }
 }

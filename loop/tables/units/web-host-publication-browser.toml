@@ -23,6 +23,7 @@ paths = [
     "contract/tests/fixtures/tap-positions.contract",
     "engine/core-engine/tests/fixtures/sounds.json",
     "gpu/bake",
+    "toolchain/shader",
     "gpu/ring",
     "gpu/web/shared/replies.mjs",
     "modules/packages/barcode-scanner/module.contract",

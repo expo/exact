@@ -504,6 +504,11 @@ fn a_texture_draws_into_the_memory_that_a_layer_shows() {
     // The third has memory of its own.
     assert_ne!(pixels(&mut d, 2), pixels(&mut d, 1));
 
+    // What the system may take is still there while it has enough.
+    assert!(memory.let_go());
+    assert!(memory.hold());
+    assert_eq!(pixels(&mut d, 1), [255, 0, 0, 255].repeat(20 * 6));
+
     // A layer in no window holds the memory without reading it.
     let layer = objc2_quartz_core::CALayer::new();
     memory.show_in(&layer);

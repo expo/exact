@@ -1,5 +1,5 @@
 //! Shows tiles in Core Animation's layers.
-use exact_canonical::{Layer, LayerKey, Plan, Shape, Shows, Tile, Tiles};
+use exact_canonical::{Layer, LayerKey, Memory, Plan, Shape, Shows, Tile, Tiles};
 use exact_gpu_device::*;
 use exact_gpu_metal::{LayerMemory, MetalDevice};
 use objc2::rc::Retained;
@@ -14,6 +14,110 @@ use std::collections::{HashMap, VecDeque};
 const FIRST: u32 = 1 << 20;
 /// How many textures wait to be drawn into again.
 const IDLE: usize = 3;
+/// How many refreshes are asked for until the window system no longer reads a texture.
+const READS: u8 = 30;
+
+/// The memory that tiles are drawn into, by the number of the texture.
+struct Textures {
+    held: HashMap<u32, Held>,
+    idle: Vec<u32>,
+    next: u32,
+    /// Those whose memory the system may take once the window system no longer reads them, and how
+    /// many refreshes each may still ask for.
+    leaving: Vec<(u32, u8)>,
+}
+
+struct Held {
+    memory: LayerMemory,
+    size: [u32; 2],
+    /// Whether the system may take it now.
+    lent: bool,
+}
+
+impl Held {
+    /// Whether it has the pixels that were drawn into it.
+    fn hold(&mut self) -> bool {
+        !std::mem::take(&mut self.lent) || self.memory.hold()
+    }
+}
+
+impl Textures {
+    /// Lets the system take what nothing reads any longer. Whether to look again at the next
+    /// refresh.
+    fn let_go(&mut self) -> bool {
+        let mut again = false;
+        self.leaving.retain_mut(|(at, asks)| {
+            let Some(held) = self.held.get_mut(at) else {
+                return false;
+            };
+            if held.memory.is_in_use() {
+                *asks = asks.saturating_sub(1);
+                again |= *asks > 0;
+                return true;
+            }
+            held.lent = held.memory.let_go();
+            false
+        });
+        again
+    }
+}
+
+/// The textures during a plan, and what makes the new ones.
+struct Planning<'a> {
+    textures: &'a mut Textures,
+    device: &'a mut MetalDevice,
+    made: Vec<Command>,
+}
+
+impl Memory for Planning<'_> {
+    fn target(&mut self, size: [u32; 2]) -> Handle<TextureView> {
+        let textures = &mut *self.textures;
+        let ready = |at: &u32| {
+            let held = &textures.held[at];
+            held.size == size && !held.memory.is_in_use()
+        };
+        if let Some(at) = textures.idle.iter().position(ready) {
+            let view = Handle::new(textures.idle.remove(at), 1);
+            self.back(view);
+            return view;
+        }
+        let at = textures.next;
+        textures.next += 1;
+        let memory = LayerMemory::new(size).unwrap();
+        self.device.draw_into(Handle::new(at, 1), &memory);
+        let held = Held {
+            memory,
+            size,
+            lent: false,
+        };
+        textures.held.insert(at, held);
+        let desc = TextureDesc {
+            size: Size {
+                width: size[0],
+                height: size[1],
+            },
+            format: Format::Bgra8Unorm,
+            usage: TextureUsage::RENDER_ATTACHMENT,
+            samples: SampleCount::One,
+            layers: 0,
+        };
+        self.made.extend([
+            Command::CreateTexture(Handle::new(at, 1), desc),
+            Command::CreateTextureView(Handle::new(at, 1), Handle::new(at, 1)),
+        ]);
+        Handle::new(at, 1)
+    }
+
+    fn aside(&mut self, view: Handle<TextureView>) {
+        self.textures.leaving.push((view.index, READS));
+    }
+
+    fn back(&mut self, view: Handle<TextureView>) -> bool {
+        self.textures.leaving.retain(|(at, _)| *at != view.index);
+        let held = self.textures.held.get_mut(&view.index);
+        held.expect("a texture of a tile").hold()
+    }
+}
 
 /// The layers that show one layer of the page: `body` in `round` in `clip`, which is `beside` one
 /// of the host's or in the root.
@@ -53,7 +157,7 @@ fn is_over(layer: &CALayer, under: &CALayer) -> bool {
 /// Below every layer of the host's.
 const BELOW: f64 = -((1 << 20) as f64);
 
-/// Shows a page's tiles in layers, and keeps the memory that they are drawn into.
+/// Shows a page's tiles in layers.
 pub struct Host {
     pub device: MetalDevice,
     /// Whether the platform turns or scales the root, so that its pixels are not the screen's.
@@ -63,9 +167,7 @@ pub struct Host {
     size: Size,
     scale: f64,
     panels: HashMap<LayerKey, Panel>,
-    memory: HashMap<u32, (LayerMemory, [u32; 2])>,
-    idle: Vec<u32>,
-    next: u32,
+    textures: Textures,
     /// The plans whose frames the GPU has not done, the oldest first.
     flying: VecDeque<u64>,
 }
@@ -106,9 +208,12 @@ impl Host {
             },
             scale: 1.,
             panels: HashMap::new(),
-            memory: HashMap::new(),
-            idle: vec![],
-            next: FIRST,
+            textures: Textures {
+                held: HashMap::new(),
+                idle: vec![],
+                next: FIRST,
+                leaving: vec![],
+            },
             flying: VecDeque::new(),
         }
     }
@@ -164,36 +269,13 @@ impl Host {
         while self.flying.len() > self.device.commands_in_flight() {
             tiles.done(self.flying.pop_front().unwrap());
         }
-        let mut made = vec![];
-        let mut plan = tiles.plan(self.size, ground, scrolled, |size| {
-            let ready = |at: &u32| {
-                let (memory, of) = &self.memory[at];
-                *of == size && !memory.is_in_use()
-            };
-            if let Some(at) = self.idle.iter().position(ready) {
-                return Handle::new(self.idle.remove(at), 1);
-            }
-            let at = self.next;
-            self.next += 1;
-            let memory = LayerMemory::new(size).unwrap();
-            self.device.draw_into(Handle::new(at, 1), &memory);
-            self.memory.insert(at, (memory, size));
-            let desc = TextureDesc {
-                size: Size {
-                    width: size[0],
-                    height: size[1],
-                },
-                format: Format::Bgra8Unorm,
-                usage: TextureUsage::RENDER_ATTACHMENT,
-                samples: SampleCount::One,
-                layers: 0,
-            };
-            made.extend([
-                Command::CreateTexture(Handle::new(at, 1), desc),
-                Command::CreateTextureView(Handle::new(at, 1), Handle::new(at, 1)),
-            ]);
-            Handle::new(at, 1)
-        });
+        let mut memory = Planning {
+            textures: &mut self.textures,
+            device: &mut self.device,
+            made: vec![],
+        };
+        let mut plan = tiles.plan(self.size, ground, scrolled, &mut memory);
+        let made = memory.made;
         if let Some((number, mut frame)) = plan.frame.take() {
             let draws = frame.commands.contains(&Command::EndRenderPass);
             frame.commands.splice(0..0, made);
@@ -204,9 +286,18 @@ impl Host {
             tiles.reuse(frame);
         }
         self.show(&plan.layers, carrier, parts);
-        self.idle.extend(plan.free.iter().map(|view| view.index));
+        for view in &plan.free {
+            self.textures.idle.push(view.index);
+            self.textures.leaving.push((view.index, READS));
+        }
         self.trim();
+        plan.busy |= self.textures.let_go();
         plan
+    }
+
+    /// Whether the GPU draws nothing for it and no memory waits to be let go.
+    pub fn rests(&self) -> bool {
+        self.flying.is_empty() && self.textures.leaving.is_empty()
     }
 
     /// The view beside the root that a layer of the host's is in.
@@ -357,7 +448,9 @@ impl Host {
                 self.place(&layer, tile.edges);
                 layer.setOpaque(tile.opaque);
                 match tile.shows {
-                    Shows::Drawn(view) => self.memory[&view.index].0.show_in(&layer),
+                    Shows::Drawn(view) => {
+                        self.textures.held[&view.index].memory.show_in(&layer);
+                    }
                     Shows::Colour(colour) => {
                         let [red, green, blue] = colour.map(|part| f64::from(part) / 255.);
                         layer.setBackgroundColor(Some(&CGColor::new_srgb(red, green, blue, 1.)));
@@ -374,9 +467,9 @@ impl Host {
 
     /// Ends the textures that have waited longest, past the few that a scroll takes up again.
     fn trim(&mut self) {
-        let over = self.idle.len().saturating_sub(IDLE);
-        let commands = self.idle.drain(..over).flat_map(|at| {
-            self.memory.remove(&at);
+        let over = self.textures.idle.len().saturating_sub(IDLE);
+        let commands = self.textures.idle.drain(..over).flat_map(|at| {
+            self.textures.held.remove(&at);
             [
                 Command::Destroy(Kind::TextureView, Handle::new(at, 1)),
                 Command::Destroy(Kind::Texture, Handle::new(at, 1)),

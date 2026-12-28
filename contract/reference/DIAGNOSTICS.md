@@ -10186,7 +10186,7 @@ Remove … from … for `…` or choose a supported target. Contract cannot call
 Use … from … on … in a standalone app without ….
 `Browser` from `@exact/webview` is unavailable on `…`. Remove the view and its commands or build a standalone macOS app.
 `audioLevel` is unavailable on `…`. Remove `…` and its imports for this target or use iOS, macOS, Android or the web.
-`shader` of `@exact/shader` is not supported on `…`: a shader canvas draws on the web only
+`shader` of `@exact/shader` is not supported on `…`: a shader canvas draws on the web and Android only
 `…` does not support the `…` slice on `…`. ……
 `…` slice `…` is not supported on `…`: …
 iOS cannot run the `…` launch module or read `moduleConfig.…`. Move `…` from `launch` to `host.macos.launch` in app.json, which iOS does not read.

@@ -336,6 +336,10 @@ pub(crate) fn admits_source(package: &str, group: &str, name: &str) -> bool {
                     | (local::device::PACKAGE_ID, local::device::CHANGES)
                     | (local::sensors::PACKAGE_ID, local::sensors::HINGE)
                     | (
+                        local::language_model::PACKAGE_ID,
+                        local::language_model::STREAM
+                    )
+                    | (
                         local::local_network::PACKAGE_ID,
                         local::local_network::NEARBY
                     )

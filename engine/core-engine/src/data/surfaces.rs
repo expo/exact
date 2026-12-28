@@ -70,6 +70,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let mut out = Vec::new();
         for ((arg, name), value) in args.iter().zip(names).zip(values) {
             let (number, rgba);
+            let list: Vec<u8>;
             let (kind, value): (&str, &[u8]) = match value {
                 value if self.plan.is_surface_color(arg) => {
                     rgba = colour(value.as_str()?)?;
@@ -81,7 +82,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 }
                 Value::Bool(value) => ("boolean", if *value { &[1] } else { &[0] }),
                 Value::Option(_) => ("value that may be absent", &[]),
-                Value::List(_) => ("list", &[]),
+                // A shader's vector. The items of a list have one type, so another list is empty here.
+                Value::List(items) => {
+                    let numbers = items.iter().filter_map(|item| match item {
+                        Value::Number(n) => Some(n.to_le_bytes()),
+                        _ => None,
+                    });
+                    list = numbers.flatten().collect();
+                    ("list", &list)
+                }
                 Value::Record(_) => ("record", &[]),
                 value => match value.as_str() {
                     Some(text) => ("string", text.as_bytes()),

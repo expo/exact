@@ -171,11 +171,13 @@ impl Surface {
     ) -> (Plan, bool) {
         let mut new = vec![];
         let next = &mut gpu.next;
-        let mut plan = self.tiles.plan(size, ground, scrolled, |sides| {
-            new.push((*next, sides));
-            *next += 1;
-            Handle::new(*next - 1, 1)
-        });
+        let mut plan = self
+            .tiles
+            .plan(size, ground, scrolled, &mut |sides: [u32; 2]| {
+                new.push((*next, sides));
+                *next += 1;
+                Handle::new(*next - 1, 1)
+            });
         let drew = plan.frame.is_some();
         if let Some((number, mut frame)) = plan.frame.take() {
             let made = new.iter().flat_map(|&(at, [width, height])| {
