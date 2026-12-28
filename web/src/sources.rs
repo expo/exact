@@ -793,6 +793,7 @@ pub(crate) fn wire(
         runtime = share_answers(plan, runtime, !asked.is_empty())?;
     }
     runtime = before_scenes(plan, runtime, !asked.is_empty())?;
+    runtime += &hear_resets(plan)?;
     if !extended {
         if !has_record(plan) {
             replace_section(&mut runtime, "function field(", "function snapshot(", "")?;
@@ -828,6 +829,26 @@ pub(crate) fn drops_answers(plan: &Plan) -> bool {
         && (crate::admission::auth::declared(plan)
             || !plan.route_guards.is_empty()
             || plan.router.is_some() && crate::routes::operations(plan).reset)
+}
+
+/// Let a page drop its answers when another tab calls `reset`, since they can be the last person's.
+/// The other tab may still tell its server of the sign-out. An answer that is asked for now is
+/// therefore not stored, and the fence asks for the sources of the guards (`note_answers`).
+fn hear_resets(plan: &Plan) -> Checked<String> {
+    let (mut first, guards) = (String::new(), guard_sources(plan));
+    for (index, row) in plan.resources.iter().enumerate() {
+        let other =
+            exact_plan::host_owned_source(plan.str(row.source)) || guards.contains(&(index as u32));
+        if !other && !platform(plan, row) && !crate::world::resource(plan, row) {
+            first += &format!("{index}:{},", resource(plan, &family_member(plan, row)?)?);
+        }
+    }
+    if first.is_empty() || plan.facts.route_options.fresh.is_none() {
+        return Ok(String::new());
+    }
+    let source = include_str!("reset-answers.js").replace("/*first*/", &first);
+    let source = select_template(&source, "drops", drops_answers(plan));
+    Ok(crate::events::compact_script(&source))
 }
 
 /// The call that asks what the turn needs.

@@ -839,7 +839,11 @@ Use `reset` when a person signs in or out. In an app without `partition account`
 
 `reset` also ends every visit. On the web, an older page that loads again after it opens as a new visit with empty fields. That includes a draft that the same person has in another tab.
 
-A tab or window that is open during the `reset` keeps its screen and takes the new values of the `persist` states. Once it reads the empty `token`, a resource with `when token != ""` drops the last person's rows there too. If the next person signs in before that, those rows can stay until the new answers arrive. A session in a cookie changes no `persist` state, so there the rows stay.
+A tab or window that is open during the `reset` keeps its screen and takes the new values of the `persist` states. On the web, an open tab also sets every resource back to its `else` value when it hears of the `reset`, and asks again. The last person's rows then go, also when a cookie holds the session. A tab in the background does this when the browser runs it again.
+
+If a cookie holds the session, call `reset` in the `then` of the mutation that ends it. Before that, the server can still answer another tab with the last person's rows.
+
+In a native window, a resource with `when token != ""` drops the last person's rows once the window reads the empty `token`. If the next person signs in before that, those rows can stay until the new answers arrive. A session in a cookie changes no `persist` state, so there the rows stay.
 
 To take the screen away as well, put a [guard](sign-in.md#show-screens-only-to-signed-in-people) on its route. An open tab then goes to the sign-in route and stays there when somebody signs in again in another tab. On native hosts the other windows close, except the first one, which opens the location of the `reset`.
 
