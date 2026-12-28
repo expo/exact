@@ -334,6 +334,7 @@ fn finder_read_access_does_not_grant_temporary_files() {
     let plan = exact_macos::build::compile_app_plan(&app).unwrap().0;
     let reader = exact_apple_tool::build::native_views::local::macos(&plan, &app).unwrap();
     assert!(reader.calls && !reader.picked_files);
+    assert!(!reader.can_reuse_host());
 }
 
 #[cfg(target_os = "macos")]

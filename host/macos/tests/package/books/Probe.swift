@@ -2,13 +2,62 @@ import AppKit
 @_spi(LaunchFile) import ExactAppModules
 import ExactModules
 
+private final class Presenter: NSObject, NSFilePresenter {
+  let presentedItemURL: URL?
+  let presentedItemOperationQueue = OperationQueue()
+  let beforeRead: @Sendable () -> Void
+
+  init(_ url: URL, beforeRead: @escaping @Sendable () -> Void) {
+    presentedItemURL = url
+    self.beforeRead = beforeRead
+  }
+
+  func relinquishPresentedItem(
+    toReader reader: @escaping @Sendable ((@Sendable () -> Void)?) -> Void
+  ) {
+    beforeRead()
+    reader(nil)
+  }
+}
+
 @main struct Probe {
+  @MainActor static func checkCoordination(_ root: URL) async throws {
+    let url = root.appendingPathComponent("pending.epub")
+    try Data([1]).write(to: url)
+    let pending = Task { try await ExactSDKHost.openLaunchFile(url) }
+    let release = DispatchSemaphore(value: 0)
+    let blocker = Presenter(url) {
+      pending.cancel()
+      precondition(
+        release.wait(timeout: .now() + 15) == .success, "Cancellation waited for the presenter")
+    }
+    NSFileCoordinator.addFilePresenter(blocker)
+    do {
+      _ = try await pending.value
+      preconditionFailure("Delivered a cancelled open")
+    } catch is CancellationError {}
+    release.signal()
+    NSFileCoordinator.removeFilePresenter(blocker)
+
+    let writer = Presenter(url) {
+      try! FileManager.default.removeItem(at: url)
+      try! FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+    }
+    NSFileCoordinator.addFilePresenter(writer)
+    defer { NSFileCoordinator.removeFilePresenter(writer) }
+    do {
+      _ = try await ExactSDKHost.openLaunchFile(url)
+      preconditionFailure("Opened a replacement directory as a book")
+    } catch CocoaError.fileReadUnknown {}
+  }
+
   @MainActor static func main() async throws {
     _ = NSApplication.shared
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: root) }
 
+    try await checkCoordination(root)
     let windows = (1...2).map { _ in
       NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: true)
     }
@@ -29,7 +78,9 @@ import ExactModules
       let url = root.appendingPathComponent("\(i).epub")
       let original = Data("Book \(i)".utf8)
       try original.write(to: url)
-      let file = try await ExactSDKHost.openLaunchFile(url)
+      let link = root.appendingPathComponent("alias-\(i).epub")
+      try FileManager.default.createSymbolicLink(at: link, withDestinationURL: url)
+      let file = try await ExactSDKHost.openLaunchFile(i == 0 ? link : url)
       do {
         try file.write(contentsOf: Data([1]))
         preconditionFailure("Writable lease")

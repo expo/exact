@@ -1,28 +1,55 @@
 import ExactModules
 import Foundation
 import ObjectiveC
+import os
 
 extension ExactSDKHost {
-  // The coordinator unlinks its snapshot as soon as the accessor returns.
-  // Retain only the open descriptor. No later read needs access to the original.
   @_spi(LaunchFile) public nonisolated static func openLaunchFile(_ url: URL) async throws
     -> FileHandle
   {
     guard url.isFileURL else { throw CocoaError(.fileReadUnsupportedScheme) }
     let scoped = url.startAccessingSecurityScopedResource()
     defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-    // A directory would become a zip archive under .forUploading.
-    var info = stat()
-    guard url.withUnsafeFileSystemRepresentation({ lstat($0, &info) }) == 0,
-      info.st_mode & S_IFMT == S_IFREG
-    else { throw CocoaError(.fileReadUnknown) }
-    var file: FileHandle?
-    var error: NSError?
-    NSFileCoordinator().coordinate(readingItemAt: url, options: .forUploading, error: &error) {
-      file = try? FileHandle(forReadingFrom: $0)
+    // Serialize submission with cancellation so neither can miss the other.
+    let request = OSAllocatedUnfairLock(uncheckedState: NSFileCoordinator())
+    let result: Result<FileHandle, Error> = await withTaskCancellationHandler {
+      await withCheckedContinuation { reply in
+        request.withLock { coordinator in
+          guard !Task.isCancelled else {
+            reply.resume(returning: .failure(CancellationError()))
+            return
+          }
+          let intent = NSFileAccessIntent.readingIntent(
+            with: url, options: [.withoutChanges, .resolvesSymbolicLink])
+          coordinator.coordinate(with: [intent], queue: OperationQueue()) { error in
+            reply.resume(
+              returning: Result {
+                guard error == nil else { throw CocoaError(.fileReadUnknown) }
+                return try snapshot(intent.url)
+              })
+          }
+        }
+      }
+    } onCancel: {
+      request.withLock { $0.cancel() }
     }
     try Task.checkCancellation()
-    guard error == nil, let file else { throw CocoaError(.fileReadUnknown) }
+    return try result.get()
+  }
+
+  private nonisolated static func snapshot(_ url: URL) throws -> FileHandle {
+    let fd = Darwin.open(url.path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)
+    guard fd >= 0 else { throw CocoaError(.fileReadUnknown) }
+    defer { Darwin.close(fd) }
+    var info = stat()
+    guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG else {
+      throw CocoaError(.fileReadUnknown)
+    }
+    let copy = try ExactFileSnapshot(fd, name: "document")
+    defer { copy.remove() }
+    guard let file = try? FileHandle(forReadingFrom: copy.url), unlink(copy.url.path) == 0 else {
+      throw CocoaError(.fileReadUnknown)
+    }
     return file
   }
 
@@ -70,11 +97,18 @@ extension ExactModuleContext {
     -> Data
   {
     var data = Data(count: count)
-    let n = data.withUnsafeMutableBytes { bytes in
-      pread(file.fileDescriptor, bytes.baseAddress, count, off_t(offset))
+    var total = 0
+    try data.withUnsafeMutableBytes { bytes in
+      guard let start = bytes.baseAddress else { return }
+      while total < count {
+        let n = pread(file.fileDescriptor, start + total, count - total, off_t(offset + total))
+        if n < 0 && errno == EINTR { continue }
+        guard n >= 0 else { throw CocoaError(.fileReadUnknown) }
+        if n == 0 { break }
+        total += n
+      }
     }
-    guard n >= 0 else { throw CocoaError(.fileReadUnknown) }
-    data.count = n
+    data.count = total
     return data
   }
 }

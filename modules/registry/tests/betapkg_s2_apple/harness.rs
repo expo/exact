@@ -143,6 +143,7 @@ pub fn runtime_module() -> PathBuf {
                     "ExactAppModules",
                     "ExactSDK",
                     "ExactTemporaryFiles",
+                    "ExactFileSnapshot",
                     "ExactPickedFiles",
                     "../../apple/image-pipeline/ExactAppFiles",
                     "ExactCapturePermission",
