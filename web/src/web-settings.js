@@ -103,6 +103,20 @@ function persistOpen(name) {
 }
 addEventListener('storage', persistChange);
 /*}else{*//*}origin*/
+/*hears{*/// The restored states belong to the person before the `reset` of another tab. The history entry
+// takes the number of that reset, so that `past-page.js` keeps what is chosen from here on.
+let persistHears = false;
+function persistHearReset() {
+  const gen = routeAfRead()?.g;
+  if (!published || !gen || routeAfNum(gen) <= routeAfNum(routeAuthGen)) return;
+  routeAuthGen = gen;
+  routeAfTab();
+  persistHears = true;
+  try { turn(() => {}); writeRecord({}); } finally { persistHears = false; }
+}
+addEventListener('storage', ({key}) => { if (key === routeAfKey) persistHearReset(); });
+addEventListener('pageshow', ({persisted}) => { if (persisted) persistHearReset(); });
+/*}else{*//*}hears*/
 /*forgets{*/// The initial value that the turn stores. Its key goes once the turn stands.
 function persistForget(index, value) {
   browserCommands.push([persistRemove, index, persistSnapshot(value)]);

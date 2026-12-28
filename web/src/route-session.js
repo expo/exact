@@ -111,7 +111,7 @@ function readRecord(){
 /*auth-fence{*/const routeAfKey='exact:af:/*app.key*/'/*guards{*/,routeTabNonce=Math.random().toString(36).slice(2)/*}else{*//*}guards*/;
 const routeAfNum=s=>{const n=Number(s);return Number.isSafeInteger(n)&&n>=0?n:-1;};
 function routeAfRead(){let raw=null;try{raw=localStorage.getItem(routeAfKey);}catch{}if(!raw)try{raw=sessionStorage.getItem(routeAfKey);}catch{}if(!raw)return null;try{const p=JSON.parse(raw);if(p&&routeAfNum(p.g)>=0)return p;}catch{}const n=routeAfNum(raw);return n>=0?{g:String(n),n:'',u:'/'}:null;}
-let routeAuthGen=routeAfRead()?.g||'0'/*hears{*/,routeFenceBusy=false/*}else{*//*}hears*//*local-fence{*/,routeFenceNext/*}else{*//*}local-fence*/;/*fresh{*/const routeAfTab=()=>{try{sessionStorage.setItem('exact:tab:/*app.key*/',routeAuthGen);}catch{}};routeAfTab();/*}else{*//*}fresh*/
+let routeAuthGen=routeAfRead()?.g||'0'/*guards{*/,routeFenceBusy=false/*}else{*//*}guards*//*local-fence{*/,routeFenceNext/*}else{*//*}local-fence*/;/*fresh{*/const routeAfTab=()=>{try{sessionStorage.setItem('exact:tab:/*app.key*/',routeAuthGen);}catch{}};routeAfTab();/*}else{*//*}fresh*/
 /*guards{*/function routeAfOpenBc(){try{const c=new BroadcastChannel(routeAfKey);c.unref?.();c.onmessage=e=>{const d=e.data;if(d&&d.n!==routeTabNonce)/*asks{*/if(d.done)routeFenceDone(d.w||d.done!==routeAuthGen);else/*}else{*//*}asks*/ routeFenceSync(d.g,d.u,false/*asks{*/,d.w/*}else{*//*}asks*/);};return c;}catch{return null;}}
 let routeAfBc/*asked{*//*}else{*/=routeAfOpenBc()/*}asked*/,routeCleared;/*}else{*//*}guards*/
 /*asks{*/let routeWaiting=0;
@@ -172,15 +172,7 @@ function routeFencePoll(){
   else if(rec.n!==routeTabNonce&&routeAfNum(rec.g)>routeAfNum(routeAuthGen))routeFenceSync(rec.g,rec.u,false/*asks{*/,rec.w/*}else{*//*}asks*/);
   /*asks{*/if(routeWaiting)routeFenceAsk();/*}else{*//*}asks*/
 }
-if(typeof addEventListener==='function'){addEventListener('pagehide',()=>{/*fence-calls{*/if(routeCalls.length)routeFenceTell(true);/*}else{*//*}fence-calls*/try{routeAfBc?.close();}catch{}routeAfBc=null;});addEventListener('pageshow',e=>{if(e.persisted){if(!routeAfBc)routeAfBc=routeAfOpenBc();routeFencePoll();}});addEventListener('storage',e=>{if(e.key===null){routeFenceSync(null,'/',true);return;}if(e.key===routeAfKey){if(e.newValue===null)routeFenceSync(null,'/',true);else try{const d=JSON.parse(e.newValue);if(d&&d.n!==routeTabNonce)routeFenceSync(d.g,d.u,false/*asks{*/,d.w/*}else{*//*}asks*/);}catch{routeFenceSync(null,'/',true);}}});if(typeof document!=='undefined')document.addEventListener?.('visibilitychange',()=>{if(!document.hidden)routeFencePoll();});}/*}else{*//*restored{*/function routeHearReset(){
-  const gen=routeAfRead()?.g;
-  if(!published||!gen||routeAfNum(gen)<=routeAfNum(routeAuthGen))return;
-  routeAuthGen=gen;routeAfTab();
-  routeFenceBusy=true;try{turn(()=>{});writeRecord({});}finally{routeFenceBusy=false;}
-}
-addEventListener('storage',e=>{if(e.key===routeAfKey)routeHearReset();});
-addEventListener('pageshow',e=>{if(e.persisted)routeHearReset();});
-/*}else{*//*}restored*//*}guards*//*}else{*//*}auth-fence*/
+if(typeof addEventListener==='function'){addEventListener('pagehide',()=>{/*fence-calls{*/if(routeCalls.length)routeFenceTell(true);/*}else{*//*}fence-calls*/try{routeAfBc?.close();}catch{}routeAfBc=null;});addEventListener('pageshow',e=>{if(e.persisted){if(!routeAfBc)routeAfBc=routeAfOpenBc();routeFencePoll();}});addEventListener('storage',e=>{if(e.key===null){routeFenceSync(null,'/',true);return;}if(e.key===routeAfKey){if(e.newValue===null)routeFenceSync(null,'/',true);else try{const d=JSON.parse(e.newValue);if(d&&d.n!==routeTabNonce)routeFenceSync(d.g,d.u,false/*asks{*/,d.w/*}else{*//*}asks*/);}catch{routeFenceSync(null,'/',true);}}});if(typeof document!=='undefined')document.addEventListener?.('visibilitychange',()=>{if(!document.hidden)routeFencePoll();});}/*}else{*//*}guards*//*}else{*//*}auth-fence*/
 function writeRecord(fields/*retry-stamp{*/,arrived/*}else{*//*}retry-stamp*//*commit-blur{*/,arrival/*}else{*//*}commit-blur*/){
   const old=published?record=readRecord():current(),state={/*startup{*/scope:routeScope,router:published,/*}else{*//*cold-continuation{*/scope:routeScope,/*}else{*//*}cold-continuation*//*}startup*//*commit-blur{*/...arrival,/*}else{*//*}commit-blur*/...old,...fields/*auth-fence{*/,authGen:/*local-fence{*/fields.router&&routeFenceNext||/*}else{*//*}local-fence*/routeAuthGen/*}else{*//*}auth-fence*/};
   /*owner-kept{*//*startup{*/state.kept??=keptCopy();/*}else{*//*}startup*//*}else{*//*}owner-kept*/

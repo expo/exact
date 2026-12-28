@@ -879,7 +879,8 @@ pub(super) fn guarded_turn(
     // A guard can refuse a tab and start a reset itself.
     enforce.push_if(forgets && fence, "saved.forget||=routeFenceNext;");
     if fence && !restart.is_empty() {
-        enforce.push_str(&format!("if(routeFenceNext||routeFenceBusy){{{restart}}}"));
+        let heard = choose(guards, "routeFenceBusy", "persistHears");
+        enforce.push_str(&format!("if(routeFenceNext||{heard}){{{restart}}}"));
     }
     // In a full storage the number of the reset found no room, and the other tabs need it.
     let forget =

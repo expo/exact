@@ -1156,11 +1156,8 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "asked", asked);
     let fresh = plan.facts.route_options.fresh.is_some();
     let source = select_template(&source, "fresh", fresh);
-    // A tab that hears of a `reset` ends its restored states. Its history entry then takes the new
-    // number, so that `past-page.js` keeps what is chosen from there on.
     let source = select_template(&source, "restored", restored);
     let source = select_template(&source, "guards", guarded);
-    let source = select_template(&source, "hears", guarded || restored);
     let source = select_template(&source, "local-fence", (guarded || fresh) && ops.reset);
     let source = select_template(&source, "auth-fence", guarded || fresh);
     let source = select_template(&source, "modal", split::has_presentation(plan));
