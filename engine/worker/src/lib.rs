@@ -1139,6 +1139,8 @@ fn publish<'a, E: Engine>(
     s.active = None;
     s.activity = Activity::Idle;
     let retry = !s.full(true) && mem::take(&mut s.waiting_to_deliver);
+    #[cfg(test)]
+    let retry = retry && s.seed != tests::Seed::LostRetry;
     let available = retry
         || !matches!(revision, Ok(None))
         || !work.is_empty()

@@ -34,6 +34,10 @@ The first run can take a few minutes to compile a development host. Exact reuses
 
 The app opens in its own window and relaunches after each saved change to the app. Saving a file that the app is not built from, such as a script in its folder, leaves it running. The keys from [Run the app](../start.md#run-the-app) work here too. Press `w` to serve the web build or `i` to add the iOS Simulator.
 
+To open one component with sample data, pass the exact name of a Contract `preview` from the app or one of its imports. From `apps/shop`, run `exact dev macos --preview "ProductCard · Regular"`. The window shows the sample card. Omitted action props do nothing. If an edit breaks the sample or changes its name, the last working window stays open until the selected name builds again.
+
+The Mac window uses its own size and system settings. To check the example at its declared size, appearance and text scale, run `contract previews app.contract --verify --json`. The `w` and `i` shortcuts still open the full app.
+
 The development copy keeps its data where the built app does, in `$HOME/Library/Application Support/<app.id>`.
 
 ## Window and system version

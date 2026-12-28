@@ -64,6 +64,14 @@
           "kind": "named",
           "name": "MediaKind"
         }
+      },
+      "path": {
+        "optional": true,
+        "type": "option<string>",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 256
+        }
       }
     }
   },
@@ -91,6 +99,10 @@
     "picker": {
       "adapterSources": {
         "ios": [
+          "swift/ExactPhotos.swift",
+          "swift/PickerProvider.swift"
+        ],
+        "macos": [
           "swift/ExactPhotos.swift",
           "swift/PickerProvider.swift"
         ]

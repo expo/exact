@@ -6987,6 +6987,7 @@ component A:
 
 ```text
 A field draws either `atoms` or `decorations`. Remove one
+An `input` has one font, so it cannot draw the `…` of `decoration …`. Use a `textarea`, or remove `…`
 `decorations` paints a plain `textarea` or an `input` whose `type` is `text`, `search`, `email`, `url` or `tel`. A `markup="markdown"` field's paint is its Markdown editor's
 ```
 
@@ -6994,7 +6995,8 @@ A field draws either `atoms` or `decorations`. Remove one
 
 ```text
 `decoration …`'s `…` takes a literal value
-`…` cannot style a decoration: a decoration paints and never moves text, so it takes what CSS's `::highlight()` admits: `color`, `background-color`, `text-decoration`, `text-decoration-line` or `text-shadow`
+`…` cannot draw the `…` of `decoration …` in a field. Remove …, or target web.
+`…` cannot style a decoration. Use `color`, `background-color`, `text-decoration`, `text-decoration-line`, `font-style` or `font-weight`
 ```
 
 ### `lower-default-surface`
@@ -12327,6 +12329,7 @@ keep at most one link when declaring a small or accessory family, or declare onl
 ### `snapshot-manifest`
 
 ```text
+live activity …: …
 widget …: on Android a `kind` has at most 100 letters
 ```
 
@@ -12450,6 +12453,8 @@ the iPhone widget draws a `text` in one style; put the pieces beside each other 
 ```text
 `…`: a snapshot cannot scroll or stick; write static, relative or absolute as literal choices
 `…`: a snapshot cannot scroll; write visible, hidden or clip on both axes
+a tap on the Android notification opens one `link` of `lockScreen`, and this one is inside an `if`, a `match` or a `for`: choose the address in one `link` outside of it, such as `path("order", id)` with string fields of the state
+a tap on the Android notification opens the first `link` of `lockScreen`: write its `href` there as a path such as `/orders`, or as `path("order", id)` with string fields of the state
 ```
 
 ### `snapshot-viewport`
@@ -12737,6 +12742,13 @@ preview option `width` must be a finite positive number
 ### `preview-lint`
 
 Read the full message for this ID in the compiler output for your program.
+
+### `preview-name`
+
+```text
+More than one preview is named …. Give each a unique name.
+No preview named …. …
+```
 
 ### `preview-text-scale`
 

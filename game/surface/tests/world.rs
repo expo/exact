@@ -49,6 +49,7 @@ impl<const ARGUED: bool> Surface for Counter<ARGUED> {
     }
     fn input(&mut self, input: surface::Input<'_>, cx: &mut Cx) {
         match input {
+            surface::Input::Edit(edit) => cx.send(format!("{edit:?}")).unwrap(),
             surface::Input::Visibility(visible) => cx.send(visible.to_string()).unwrap(),
             surface::Input::Message("sizes") => cx
                 .publish(format!("{{\"sizes\":{:?}}}", self.sizes))
@@ -316,4 +317,45 @@ fn physical_keys_keep_their_code_and_direction() {
             }))
         );
     }
+}
+
+#[cfg(feature = "edits")]
+#[test]
+fn a_busy_frame_keeps_edits_in_order_and_room_to_cancel() {
+    use surface::{Edit, MAX_MESSAGES, MAX_MESSAGE_BYTES};
+    let mut host = Host::new();
+    let link = host.link.clone();
+    let edits = [
+        Edit::Compose {
+            text: "e".into(),
+            marked: [0, 1],
+        },
+        Edit::Commit("é".into()),
+        Edit::Delete {
+            before: 1,
+            after: 0,
+            code_points: true,
+        },
+    ];
+    for edit in &edits {
+        assert!(link.edit(edit.clone()));
+    }
+    host.frame();
+    for edit in edits {
+        assert_eq!(link.take_message().unwrap(), format!("{edit:?}"));
+    }
+    host.frame();
+    assert_eq!(link.take_message(), None);
+    assert!(link.edit(Edit::Commit("x".repeat(MAX_MESSAGE_BYTES))));
+    assert!(!link.edit(Edit::Commit("y".into())));
+    link.take_edits();
+    for _ in 1..MAX_MESSAGES {
+        assert!(link.edit(Edit::Compose {
+            text: "a".into(),
+            marked: [0, 1]
+        }));
+    }
+    assert!(!link.edit(Edit::Commit("z".into())));
+    assert!(link.edit(Edit::Commit(String::new())));
+    assert_eq!(link.take_edits().len(), MAX_MESSAGES);
 }

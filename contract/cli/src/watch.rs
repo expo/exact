@@ -98,7 +98,7 @@ fn attrs<'a>(tag: &str, attrs: impl IntoIterator<Item = &'a Attr>, errors: &mut 
         // fold into ordinary rows, checked as they are; a host state (`:active`,
         // `:hover`, `:focus-visible`) is paint the driver does not draw.
         if let Some((state, row)) = contract_syntax::state::state_of(&a.name) {
-            if matches!(state, "disabled" | "checked") {
+            if contract_syntax::state::folded(state) {
                 let plain = Attr {
                     name: row.to_owned(),
                     ..a.clone()

@@ -42,19 +42,24 @@ fn app(source: &str, files: &Path) -> AndroidApp {
 }
 
 fn open(app: &AndroidApp, id: u64) -> Result<Window, String> {
+    open_kept(app, id, None)
+}
+
+fn open_kept(app: &AndroidApp, id: u64, kept: Option<&[u8]>) -> Result<Window, String> {
     let (wake, wakes) = channel();
     let viewport = Viewport {
         width: 390.0,
         height: 844.0,
         font: 16.0,
     };
-    let session = Session::new_in_app(
+    let session = Session::new_in_app_with_kept(
         app,
         id,
         true,
         false,
         "/",
         None,
+        kept,
         viewport,
         Default::default(),
         FixedMeasure,
@@ -188,6 +193,51 @@ fn the_reading_list_reads_the_same_after_a_restart() {
 }
 
 #[test]
+fn the_first_frame_has_both_local_rows_and_the_last_http_answer() {
+    let files = tempfile::tempdir().unwrap();
+    let source = reading_list()
+        .replace(
+            "component Books:",
+            r#"type Page = { title: string }
+source page() -> Page:
+  url "https://example.com/book"
+component Books:
+  resource remote = page() as shape Page else empty(title="Loading") keep"#,
+        )
+        .replace(
+            "      if failed(books):",
+            "      text remote.title\n      if failed(books):",
+        );
+    let books = app(&source, files.path());
+    let mut window = open(&books, 1).unwrap();
+    assert!(window.shows("Loading"));
+    let requests = window.session.take_http_requests();
+    assert_eq!(requests.len(), 1);
+    // Without a device wall clock, both sessions count from zero. Order the writes across the restart.
+    window.session.set_test_clock_ms(60_000.0);
+    window.add("Emma");
+    assert!(window.session.complete_http(
+        requests[0].id,
+        200,
+        vec![],
+        br#"{"title":"Catalogue"}"#.to_vec(),
+        1,
+    ));
+    window.draw();
+    assert!(window.shows("Catalogue"));
+    let kept = window.session.take_kept().unwrap();
+    drop(window);
+
+    let mut next = open_kept(&books, 2, Some(&kept)).unwrap();
+    assert_eq!(next.titles(), ["Emma"]);
+    assert!(next.shows("Catalogue"));
+    assert_eq!(next.session.take_http_requests().len(), 1);
+    next.session.set_test_clock_ms(120_000.0);
+    next.add("Persuasion");
+    assert_eq!(next.titles(), ["Persuasion", "Emma"]);
+}
+
+#[test]
 fn another_window_is_refused_until_the_first_one_closes() {
     let files = tempfile::tempdir().unwrap();
     let app = app(&reading_list(), files.path());
@@ -277,9 +327,10 @@ fn the_first_frame_reads_one_window_of_a_thousand_records() {
 
 /// The process that the next test ends in the middle of a write.
 #[test]
-#[ignore = "a_change_is_there_whole_or_not_at_all_after_a_kill runs it"]
 fn writer() {
-    let files = std::env::var_os("EXACT_KILLED_FILES").expect("the folder of the caller");
+    let Some(files) = std::env::var_os("EXACT_KILLED_FILES") else {
+        return;
+    };
     let mut window = open(&app(SHELVES, files.as_ref()), 1).unwrap();
     println!("writing");
     window.press("Fill");
@@ -298,7 +349,7 @@ fn a_change_is_there_whole_or_not_at_all_after_a_kill() {
     let killed = |after: &str, delay: u64| {
         let files = tempfile::tempdir().unwrap();
         let mut writer = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--ignored", "--exact", "writer", "--nocapture"])
+            .args(["--exact", "writer", "--nocapture"])
             .env("EXACT_KILLED_FILES", files.path())
             .stdout(std::process::Stdio::piped())
             .spawn()

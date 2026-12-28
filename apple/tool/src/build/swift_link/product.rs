@@ -303,6 +303,12 @@ pub(super) fn link_and_finalize(
     opts.minimum_os = ctx.minimum_os.to_owned();
     ctx.own.apply_plist(&mut opts);
     widgets::package(ctx, &mut opts, &entitlements)?;
+    widgets::shortcuts(
+        &ctx.own.packages,
+        package_build,
+        ctx.minimum_os,
+        ctx.executable,
+    )?;
     // The store archive compiles its own --icon before copying the linked files.
     let archive_icon =
         !simulator && std::env::var("EXACT_DEVICE_ICON_OWNER").as_deref() == Ok("xcode");

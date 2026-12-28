@@ -907,10 +907,9 @@ fn recycled_and_transitioned_labels_clear_stale_attributed_text_with_w1_seeds() 
     );
 
     // W1 seed 7: removing the RowRecycle.swift bar-owned readout guard MUST fail readout_recycle.
-    let readout_guard_old =
-        "!(views[old].map { chromeOwnsReadoutView(self, old, $0) || hasActiveHatch(self, $0) }\n          ?? false),";
+    let readout_guard_old = "!chromeOwnsReadoutView(self, id, view)";
     assert_eq!(recycle_src.matches(readout_guard_old).count(), 1);
-    let readout_seed_src = recycle_src.replacen(readout_guard_old, "true,", 1);
+    let readout_seed_src = recycle_src.replacen(readout_guard_old, "true", 1);
     let readout_seed_path = tmp.path().join("RowRecycleReadoutSeed.swift");
     let readout_seed_bin = tmp.path().join("recycled_label_readout_seed");
     fs::write(&readout_seed_path, &readout_seed_src).unwrap();
