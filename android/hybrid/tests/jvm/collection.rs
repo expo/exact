@@ -12,6 +12,7 @@ fn opening_records_wakes_the_owner_and_refuses_a_second_window() {
     let dir = stage.path();
     let mut sources = vec![
         root.join("app/src/main/java/exact/android/collection/Collection.kt"),
+        root.join("app/src/main/java/exact/android/DeliveryStub.kt"),
         root.join("tests/jvm/url/Native.kt"),
     ];
     collect_files(&root.join("tests/jvm/collection"), "kt", None, &mut sources);

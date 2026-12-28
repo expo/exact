@@ -4,8 +4,7 @@ import java.io.File
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 
-class ExactActivity(val assets: File) {
-    val filesDir = File(assets, "files")
+class ExactActivity(folder: File) : android.content.Context(folder) {
     val isDestroyed = false
     var isFinishing = false
     var message = ""
@@ -14,8 +13,6 @@ class ExactActivity(val assets: File) {
     fun runOnUiThread(action: () -> Unit) = action()
     fun finish() { isFinishing = true }
 }
-
-fun File.open(name: String) = resolve(name).inputStream()
 
 fun main(args: Array<String>) {
     System.load(args[0])
@@ -27,7 +24,7 @@ fun main(args: Array<String>) {
     val waker = object : AuthFenceWaker {
         override fun onAuthFenceWake() = wake.release()
     }
-    fun open(id: Long) = activity.openRecords {
+    fun open(id: Long) = activity.openRelease { _, _ ->
         activity.bindCollection(app)
         Native.createInApp(app, id, true, false, "/", null, null, 390f, 844f, 16f,
             0f, 0f, 0f, 0f, false, Measurer, waker)

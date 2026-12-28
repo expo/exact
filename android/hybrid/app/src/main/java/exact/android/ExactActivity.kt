@@ -231,8 +231,12 @@ open class ExactActivity : CaptureActivity() {
         postBoot {
             val h = openRelease { plan, start ->
                 if (owner.isClosed()) return@postBoot false
-                val ownApp = if ((EVENT_STREAMS || COLLECTION) && appHost == null) Native.appCreate(plan) else null
-                val sharedApp = urlApp(plan, appHost?.sharedAppHandle(plan) ?: ownApp)
+                val sharedApp = when {
+                    EXACT_OPEN_URL -> urlApp(plan, appHost?.sharedAppHandle(plan))
+                    appHost != null -> appHost.sharedAppHandle(plan)
+                    OWNS_APP -> Native.appCreate(plan)
+                    else -> 0L
+                }
                 appHandle = sharedApp
                 if (EVENT_STREAMS) declareStreams(sharedApp, assets)
                 if (COLLECTION) bindCollection(sharedApp)
