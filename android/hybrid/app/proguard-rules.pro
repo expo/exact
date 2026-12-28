@@ -65,6 +65,9 @@
 -keep class exact.android.CornerNative {
     public static native <methods>;
 }
+-keep class exact.android.ScreenTurnNative {
+    public static native <methods>;
+}
 -keep class exact.android.MotionNative {
     public static native <methods>;
 }
@@ -76,6 +79,9 @@
 }
 -keep class exact.android.SocketStream
 -keep class exact.android.PageNative {
+    public static native <methods>;
+}
+-keep class exact.android.FrameCountNative {
     public static native <methods>;
 }
 -keep class exact.android.PlayerNative {

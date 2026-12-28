@@ -241,7 +241,7 @@ use exact_plan::{
     ArmsId, BindingKind, BindingsRow, Code, EventKind, NodesId, Plan, StacksId, TypeKind, TypesId,
     Value,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// A row the compiler implies, which no author wrote (LLP 1115.000 D2): a
@@ -312,6 +312,8 @@ pub(crate) struct Lowerer<'a> {
     /// Each declared source whose request names a kept secret, with the first it names: a
     /// resource of one cannot say `keep` (LLP 1162.000 D2).
     pub(crate) source_secrets: BTreeMap<String, String>,
+    /// Each declared `POST` that says `readonly`, so a resource of it can say `keep`.
+    pub(crate) readonly_sources: BTreeSet<String>,
     pub actions: Vec<exact_plan::ActionsId>,
     /// The file's `style` declarations, by name (LLP 1017 P6).
     pub styles: BTreeMap<String, Vec<Attr>>,
@@ -552,6 +554,7 @@ fn lower_with_sites(
         mutation_names: root_names::first(root.mutations.iter().map(|m| m.name.as_str())),
         source_params: BTreeMap::new(),
         source_secrets: BTreeMap::new(),
+        readonly_sources: Default::default(),
         actions: Vec::new(),
         styles: BTreeMap::new(),
         omitted_styles: BTreeMap::new(),

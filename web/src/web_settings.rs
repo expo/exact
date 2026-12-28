@@ -160,6 +160,16 @@ pub(crate) fn runtime(
 }
 
 impl Settings {
+    /// The slots that only one tab knows.
+    pub(crate) fn window_slots(&self, plan: &Plan) -> std::collections::BTreeSet<u32> {
+        let slots = plan.slots.iter().enumerate();
+        let window = slots.filter(|(_, slot)| {
+            let choice = self.slots.get(plan.str(slot.name));
+            slot.owner.is_none() && choice.is_some_and(|c| matches!(c.scope, Scope::Window))
+        });
+        window.map(|(id, _)| id as u32).collect()
+    }
+
     fn named(&self, name: &str) -> Option<(String, &Slot)> {
         let slot = self.slots.get(name)?;
         let key = format!("exact:settings:{}:{}:{name}", self.namespace, self.version);

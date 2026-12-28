@@ -441,6 +441,10 @@ fn attach(
     if app.release_sequence != 0 {
         engine.update_host_facts(|facts| facts.delivery.seq = app.release_sequence);
     }
+    #[cfg(any(test, all(exact_android_delivery, exact_update_refusals)))]
+    if !app.refused().0.is_empty() {
+        engine.update_host_facts(|facts| facts.delivery.refused = app.refused().clone());
+    }
     // Attaching shares the installed store with the app's other windows (LLP 1172.009 E7).
     #[cfg(any(test, exact_root_settings))]
     if let Some(settings) = &app.settings {

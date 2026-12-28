@@ -71,6 +71,8 @@ mod clipboard;
 mod dynamic_colours;
 #[cfg(exact_exit_motion)]
 mod exit;
+#[cfg(exact_frame_counts)]
+mod frame_counts;
 #[cfg(not(exact_no_gestures))]
 mod gestures;
 #[cfg(exact_app_secrets)]
@@ -88,6 +90,8 @@ mod placement;
 #[cfg(all(exact_native, exact_audio_reports))]
 mod player;
 mod raw;
+#[cfg(all(exact_android_delivery, exact_update_refusals))]
+mod refusal;
 #[cfg(exact_event_streams)]
 mod streams;
 #[cfg(test)]
@@ -113,11 +117,15 @@ pub mod source_jni {
     pub use super::window::Java_exact_android_Native_createInApp;
     pub use super::{
         JBoolean, JByteArray, JClass, JDouble, JFloat, JLong, JNIEnv, JObject, JString,
-        JWindowFont, Java_exact_android_RustSources_createStandalone,
+        JWindowFont, JWindowPreferences, Java_exact_android_RustSources_createStandalone,
     };
 }
 
 pub type JBoolean = u8;
+#[cfg(exact_screen_turn)]
+pub type JWindowPreferences = JInt;
+#[cfg(not(exact_screen_turn))]
+pub type JWindowPreferences = JBoolean;
 type JByte = i8;
 type JInt = i32;
 pub type JLong = i64;
@@ -658,7 +666,7 @@ macro_rules! create_jni {
             inset_right: JFloat,
             inset_bottom: JFloat,
             inset_left: JFloat,
-            dark: JBoolean,
+            preferences: JWindowPreferences,
             measurer: JObject,
             $($wake: JObject,)?
         ) with sources {
@@ -674,7 +682,7 @@ macro_rules! create_jni {
                     height,
                     font,
                     insets: safe_area(inset_top, inset_right, inset_bottom, inset_left),
-                    dark,
+                    preferences,
                     measurer,
                     #[cfg(exact_rust_sources)]
                     sources,
@@ -718,7 +726,7 @@ struct WindowArgs {
     height: JFloat,
     font: JWindowFont,
     insets: SafeAreaInsets,
-    dark: JBoolean,
+    preferences: JWindowPreferences,
     measurer: JObject,
     #[cfg(exact_rust_sources)]
     sources: crate::SourceRegistration,
@@ -743,7 +751,12 @@ impl WindowArgs {
         #[cfg(not(exact_material_type))]
         let font = self.font;
         let inputs = crate::BootInputs {
-            dark: self.dark != 0,
+            #[cfg(not(exact_screen_turn))]
+            dark: self.preferences != 0,
+            #[cfg(exact_screen_turn)]
+            dark: self.preferences & 1 != 0,
+            #[cfg(exact_screen_turn)]
+            screen_turn: self.preferences as u32 >> 1,
             #[cfg(exact_wall_clock)]
             wall_clock: self.wall_clock,
             kept: (!kept.is_empty()).then_some(kept),
@@ -1222,6 +1235,14 @@ session_jni!(Java_exact_android_CornerNative_set(
 ) -> (), fallback(()) {
     let radius = Some(radius).filter(|radius| !radius.is_nan());
     session.set_display_corner(radius, now_ms.max(0) as u64);
+});
+
+#[cfg(exact_screen_turn)]
+session_jni!(Java_exact_android_ScreenTurnNative_set(
+    _env, session: &mut Session,
+    turn: JInt,
+) -> (), fallback(()) {
+    session.set_screen_turn(turn as u32);
 });
 
 #[cfg(exact_reduced_motion)]
