@@ -94,8 +94,10 @@ fn breadth(
             };
             Flex((f64::from(factor) * ONE_FR as f64) as u64)
         }
+        // A percentage of no height is no limit. The track still does not stretch, as `auto` would.
         G::FitContent(v) => {
-            resolve_length(*v, basis, calc)?.map_or(Auto, |v| Fit(v.max(LayoutUnit::ZERO)))
+            Fit(resolve_length(*v, basis, calc)?
+                .map_or(LayoutUnit::MAX, |v| v.max(LayoutUnit::ZERO)))
         }
         G::Length(v) => {
             resolve_length(*v, basis, calc)?.map_or(Auto, |v| Fixed(v.max(LayoutUnit::ZERO)))

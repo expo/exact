@@ -102,14 +102,14 @@ component App:
 #[test]
 fn window_preferences_are_known_when_the_first_state_is_initialized() {
     let plan = contract::compile(
-        r#"type Media = { prefersReducedMotion: bool, prefersColorScheme: string }
+        r#"type Media = { prefersReducedMotion: bool, prefersColorScheme: string, orientationType: string, orientationAngle: number }
 component App:
   resource media = exactViewport() as shape Media
   view:
-    Intro(still=media.prefersReducedMotion, scheme=media.prefersColorScheme)
-component Intro(still: bool, scheme: string):
+    Intro(still=media.prefersReducedMotion, scheme=media.prefersColorScheme, position=`${media.orientationType} ${media.orientationAngle}`)
+component Intro(still: bool, scheme: string, position: string):
   state launch = still
-  state initial = scheme
+  state initial = `${position} ${scheme}`
   view:
     text `${initial}:${launch ? "still" : "animate"}`
 "#,
@@ -117,19 +117,20 @@ component Intro(still: bool, scheme: string):
     .unwrap()
     .encode();
     let viewport = Viewport {
-        width: 390.,
-        height: 844.,
+        width: 844.,
+        height: 390.,
         font: 16.,
     };
     let app = super::AndroidApp::from_bytes(&plan).unwrap();
-    for (dark, reduced_motion, expected) in [
-        (true, true, "dark:still"),
-        (false, false, "light:animate"),
-        (true, false, "dark:animate"),
+    for (dark, reduced_motion, turn, expected) in [
+        (true, true, 3, "landscape-secondary 270 dark:still"),
+        (false, false, 4, "landscape-primary 0 light:animate"),
+        (true, false, 1, "landscape-primary 90 dark:animate"),
     ] {
         let inputs = || crate::BootInputs {
             dark,
             reduced_motion,
+            screen_turn: turn,
             ..Default::default()
         };
         let insets = Default::default;
@@ -297,6 +298,58 @@ component App:
         assert!(!session.set_reduced_motion(reduced, 0));
         assert!(session.take_delta().is_none());
     }
+}
+
+/// Chrome on Android gives the same pairs for these rotations.
+#[test]
+fn a_resize_carries_the_position_of_the_screen() {
+    let plan = contract::compile(
+        r#"type Screen = { orientationType: string, orientationAngle: number, width: number, prefersReducedMotion: bool }
+component App:
+  resource v = exactViewport() as shape Screen
+  view:
+    text `${v.orientationType} ${v.orientationAngle} ${v.width} ${v.prefersReducedMotion}`
+"#,
+    )
+    .unwrap();
+    let mut session = open_with_kept(&Store::default(), &plan, None);
+    session.take_and_acknowledge_delta().unwrap();
+    // A phone, then a tablet that is naturally landscape. 90 to 270 is half a turn at one size.
+    for (turn, width, expected) in [
+        (1, 844., "landscape-primary 90 844"),
+        (3, 844., "landscape-secondary 270 844"),
+        (2, 390., "portrait-secondary 180 390"),
+        (0, 390., "portrait-primary 0 390"),
+        (4, 844., "landscape-primary 0 844"),
+        (4 + 1, 390., "portrait-secondary 90 390"),
+        (4 + 2, 844., "landscape-secondary 180 844"),
+        (4 + 3, 390., "portrait-primary 270 390"),
+    ] {
+        let window = Viewport {
+            width,
+            height: 1234. - width,
+            font: 16.,
+        };
+        // The position waits for the size of its window.
+        session.set_screen_turn(turn);
+        assert!(session.take_delta().is_none(), "{expected}");
+        session.resize_window(window, Default::default(), 0., false, 0);
+        let mut shows = |still: bool| {
+            session.take_and_acknowledge_delta().unwrap();
+            let texts = session.snapshot().tables().sides.texts;
+            let expected = format!("{expected} {still}");
+            assert!(texts.values().any(|(_, t)| *t == expected), "{texts:?}");
+            assert!(session.take_delta().is_none(), "one commit for {expected}");
+        };
+        shows(false);
+        assert!(session.set_reduced_motion(true, 0));
+        session.take_and_acknowledge_delta().unwrap();
+        assert!(session.set_reduced_motion(false, 0));
+        session.take_and_acknowledge_delta().unwrap();
+        session.resize_window(window, Default::default(), 0., false, 0);
+        assert!(session.take_delta().is_none(), "the same window");
+    }
+    assert_eq!(session.last_error(), "");
 }
 
 /// The page ends at the keyboard, or its bottom safe area does, and the app still learns its height.
@@ -732,7 +785,7 @@ fn launch_window(plan: &exact_plan::Plan, attached: bool) -> Session {
 const LAUNCH: &str = r#"openURL("https://example.com")
     share(text="Hi")"#;
 #[cfg(exact_android_share)]
-const LAUNCHED: [&str; 2] = ["https://example.com", "\0\0Hi"];
+const LAUNCHED: [&str; 2] = ["https://example.com", "\0\0\0Hi"];
 
 #[test]
 fn root_settings_survive_a_cold_start_before_dependent_initializers() {

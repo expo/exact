@@ -49,8 +49,13 @@ object SurfaceTouchTest {
             scene.shownSurfaces = listOf(row)
         }
 
-        fun touch(action: Int, y: Int) {
-            val event = MotionEvent.obtain(1L, 1L, action, 40f, y.toFloat(), 0)
+        /** Around the page and the surface. */
+        fun surround(policy: Int) {
+            scene.nodes.getValue(1).motion = CanvasMotion(0, 0, policy, 0f, 0f, 1f, null)
+        }
+
+        fun touch(action: Int, y: Int, x: Int = 40) {
+            val event = MotionEvent.obtain(1L, 1L, action, x.toFloat(), y.toFloat(), 0)
             if (!canvas.surfaces.single().input.touch(event)) canvas.onTouchEvent(event)
             event.recycle()
         }
@@ -107,6 +112,15 @@ object SurfaceTouchTest {
             check(canvas.draggingScroll) { "the scroller lost the finger" }
             touch(MotionEvent.ACTION_UP, 0)
             expect("a scroll", true, DOWN, CANCEL)
+        }
+        // `touch-action="pan-left pan-y"` closes the way to the left also for the page inside it.
+        Trial(pans = 3).run {
+            surround(259)
+            touch(MotionEvent.ACTION_DOWN, 100, x = 200)
+            touch(MotionEvent.ACTION_MOVE, 98, x = 150)
+            touch(MotionEvent.ACTION_MOVE, 10, x = 150)
+            touch(MotionEvent.ACTION_UP, 10, x = 150)
+            expect("a closed way", false, "0/0 200.0,100.0", "2/0 150.0,98.0", "2/0 150.0,10.0", "1/0 150.0,10.0")
         }
         interrupted("a back gesture") { onPredictiveBackStarted(0, 0f, false) }
         interrupted("the Back button") { onPredictiveBackInvoked() }

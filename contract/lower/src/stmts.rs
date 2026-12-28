@@ -735,8 +735,10 @@ impl Lowerer<'_> {
                 }
                 if let (Some(files), Some(sites)) = (files, &mut self.sites) {
                     let call = (action, asm.position() as usize);
-                    let found = (files.span(), share_paths(files));
-                    sites.share_files.insert(call, found);
+                    let paths = share_paths(files);
+                    if !paths.is_empty() {
+                        sites.share_files.insert(call, paths);
+                    }
                 }
                 // A motion and its action are one command, with the element's `id` first.
                 if name != "motion" || then.is_none() {

@@ -147,6 +147,11 @@ macro_rules! window_constructor {
     (@hook $app:ident, $bridge:ident) => { tier2_hook($app, $bridge) };
 }
 
+#[cfg(any(test, exact_screen_turn))]
+pub(super) fn screen_bits(turn: u32) -> u32 {
+    exact_plan::orientation::screen(turn, turn & 4 != 0)
+}
+
 impl Session {
     /// Report a changed motion preference. The engine keeps the old one when it refuses the turn,
     /// so the next report tries again. Returns whether the owner must drain.
@@ -168,6 +173,13 @@ impl Session {
             exact_engine_api::Verdict::Accepted => self.pump_loader(now_ms),
             verdict => self.error = format!("display corner refused: {verdict:?} {radius:?}"),
         }
+    }
+
+    /// Take the position of the screen for the next resize, so that one commit carries both.
+    /// `turn` is `Display.getRotation`, plus 4 for a display that is naturally landscape.
+    #[cfg(any(test, exact_screen_turn))]
+    pub(crate) fn set_screen_turn(&mut self, turn: u32) {
+        self.screen_turn = screen_bits(turn);
     }
 
     // A reused task can receive its URL while the activity is still stopped.
@@ -224,6 +236,11 @@ impl Session {
         sample.font = viewport.font;
         sample.safe_area = edges;
         sample.keyboard_height = keyboard;
+        #[cfg(any(test, exact_screen_turn))]
+        {
+            sample.preferences &= !exact_plan::orientation::SCREEN;
+            sample.preferences |= self.screen_turn;
+        }
         // Without a policy, the page or its bottom safe area already ends at the keyboard.
         let gap = if safe || policy.is_none() {
             bottom
@@ -521,6 +538,48 @@ impl Session {
     }
 }
 
+#[cfg(any(test, exact_quiet_push))]
+fn same_push_location(path: &str, shown: &str) -> bool {
+    use exact_route::loc::url::{unique_search_params, web_path_key};
+    let location = |url: &str| {
+        let path = url.split(['?', '#']).next()?;
+        Some((
+            web_path_key(path, false)?.into_owned(),
+            unique_search_params(url)?,
+        ))
+    };
+    path.len() <= 2048 && location(path).is_some_and(|target| Some(target) == location(shown))
+}
+
+#[cfg(any(test, exact_quiet_push))]
+pub(crate) fn push_page(
+    snapshot: &exact_scene::Snapshot,
+    plan: &exact_plan::Plan,
+    path: &str,
+) -> Option<u32> {
+    let entries = snapshot.entries();
+    let top = entries
+        .into_iter()
+        .filter(|(row, _)| row.visit & exact_route::PLACEHOLDER_VISIT_BIT == 0)
+        .max_by_key(|(row, _)| {
+            (
+                row.presented_stack != 0,
+                row.modal_group,
+                row.stack_order(),
+                row.visit,
+            )
+        });
+    let (row, url) = top?;
+    (row.node != 0
+        && row
+            .route
+            .checked_sub(1)
+            .and_then(|i| plan.routes.get(i as usize))
+            .is_some_and(|route| !route.notfound)
+        && same_push_location(path, url))
+    .then_some(row.node)
+}
+
 #[cfg(test)]
 mod boot_tests;
 
@@ -687,6 +746,46 @@ component App
     }
 
     #[test]
+    fn quiet_push_query_matches_route_parameters() {
+        for url in ["/?q=a+b&flag", "/?flag=&q=a%20b&", "/?&flag&&q=a+b"] {
+            assert!(super::same_push_location(url, "/?flag=&q=a%20b"), "{url}");
+        }
+        assert!(!super::same_push_location("/?q=a%2Bb", "/?q=a+b"));
+        for url in ["/?a=%ff", "/?a=%", "/?a=1&%61=1", "/%2e/", "/../"] {
+            assert!(!super::same_push_location(url, url), "{url}");
+        }
+    }
+
+    #[test]
+    fn quiet_push_matches_only_the_presented_conversation() {
+        let plan = contract::compile(ANDROID_SPLIT_APP).unwrap();
+        let app = ExactApp::new(Plan::decode(&plan.encode()).unwrap());
+        let mut engine = CoreEngine::new(app.plan(), 10, host(412.0)).unwrap();
+        engine.attach_app(app.clone(), true, || {});
+        let mut snap = exact_scene::Snapshot::default();
+        engine.open("/inbox/12").unwrap();
+        take_and_apply(&mut engine, &mut snap);
+        let matches = |url| super::push_page(&snap, engine.plan(), url).is_some();
+        assert!(matches("/inbox/%31%32#latest"), "{:?}", snap.entries());
+        for other in ["/", "/inbox/13", "/inbox/12?x=1", "/inbox/12/"] {
+            assert!(!matches(other), "{other}");
+        }
+        let shown = "/inbox/12?q=a%20b&x=1";
+        assert!(super::same_push_location(
+            "/inbox/12?x=1&q=a%20b#top",
+            shown
+        ));
+        assert!(!super::same_push_location("/inbox/12?q=a%20b&x=2", shown));
+        assert!(!super::same_push_location(
+            "/inbox/12?q=a%20b&x=2&x=1",
+            shown
+        ));
+        engine.open("/missing").unwrap();
+        take_and_apply(&mut engine, &mut snap);
+        assert!(super::push_page(&snap, engine.plan(), "/missing").is_none());
+    }
+
+    #[test]
     fn android_entries_delta_foldable_occlusion_and_selected_tab_predictive_back_1212_003() {
         fn open_entries(
             engine: &mut CoreEngine,
@@ -717,6 +816,11 @@ component App
         engine.set_fold_geometry(true, 400, 32);
         let mut snap = exact_scene::Snapshot::default();
         let entries = open_entries(&mut engine, &mut snap, "/");
+        assert!(
+            super::push_page(&snap, engine.plan(), "/").is_some(),
+            "{:?}",
+            snap.entries()
+        );
         let rects = engine.column_rects();
         assert_eq!(rects.len(), 2);
         assert_eq!((rects[0].x_px, rects[0].width_px), (0, 400));

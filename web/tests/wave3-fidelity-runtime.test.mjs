@@ -76,7 +76,7 @@ function instantiateReveal(scrollBehavior = 'auto') {
   }));
   const source = ['list-window-item.js', 'reveal-row.js'].map(f => readFileSync(resolve(root, 'web/src', f), 'utf8')).join('\n')
     // The page windows no list.
-    .replace(/\/\*windows\{\*\/.*?\/\*\}else\{\*\/(.*?)\/\*\}windows\*\//, '$1');
+    .replace(/\/\*(windows|across)\{\*\/.*?\/\*\}else\{\*\/(.*?)\/\*\}\1\*\//gs, '$2');
   const seek = new Function('focusById', 'beginReveal', `${source}\nreturn seek;`)((id, key, run) => run(node), () => {});
   return (behavior, offset) => {
     node.scrollTop = 0;

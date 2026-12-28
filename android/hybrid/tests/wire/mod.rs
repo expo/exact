@@ -715,6 +715,20 @@ impl Mirror {
                 assert!(page || !self.nodes[&node].shared_element.is_empty());
             }
         }
+        #[cfg(exact_native)]
+        if bytes[r.at..]
+            .starts_with(&exact_android::page_motion::PAGE_MOTION_TAIL_MAGIC.to_le_bytes())
+        {
+            r.u32();
+            for _ in 0..r.u32() {
+                let node = r.u32();
+                assert!(self.entries.iter().any(|entry| entry.node == node));
+                for _ in 0..2 {
+                    let (_length, size) = (r.f32(), r.u32() as usize);
+                    r.at += size;
+                }
+            }
+        }
         let mut seen_valued: HashSet<u32> = HashSet::new();
         if r.at + 4 <= bytes.len()
             && u32::from_le_bytes(bytes[r.at..r.at + 4].try_into().unwrap()) == AX_VALUE_TAIL_MAGIC
