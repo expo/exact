@@ -227,6 +227,7 @@ pub(super) fn account_archive<'a>(
         access_options: hooks.access_options,
         accessibility_actions: hooks.accessibility_actions,
         access_focus: hooks.access_focus,
+        access_disabled: hooks.access_disabled,
         press_detail: hooks.press_detail,
         pointer_events: hooks.pointer_events,
         pointer_samples: hooks.pointer_samples,
@@ -262,6 +263,7 @@ pub(super) fn command(
     let needs_native = selected.list_selection
         || selected.markdown_runs
         || selected.slider_limits
+        || selected.keyboard_context
         || selected.suggestions
         || hooks.gestures
         || hooks.select_control
@@ -326,6 +328,11 @@ pub(super) fn command(
             "exact_accessibility_actions",
         ),
         (hooks.access_focus, "-access-focus", "exact_access_focus"),
+        (
+            hooks.access_disabled,
+            "-access-disabled",
+            "exact_access_disabled",
+        ),
         (selected.root_settings, "-settings", "exact_root_settings"),
         (selected.localized, "-localized", "exact_localized"),
         (selected.text_language, "-language", "exact_text_language"),
@@ -345,6 +352,11 @@ pub(super) fn command(
             selected.slider_limits,
             "-slider-limits",
             "exact_slider_limits",
+        ),
+        (
+            selected.keyboard_context,
+            "-keyboard-context",
+            "exact_keyboard_context",
         ),
         (selected.suggestions, "-suggestions", "exact_suggestions"),
         (selected.bundle_version, "-version", "exact_bundle_version"),

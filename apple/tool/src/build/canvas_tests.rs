@@ -803,3 +803,22 @@ fn one_library_links_the_crate_once_for_its_drawer_and_its_queries() {
         .rust_flags(host, false)
         .contains("'exact_wall_clock'"));
 }
+
+#[test]
+fn canvas_keyboard_context_follows_the_plan_or_reload_capability() {
+    for (attrs, selected) in [("", false), (r#"-exact-keyboard-context="word""#, true)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    input aria-label=\"Word\" {attrs}\n"
+        ))
+        .unwrap();
+        for resident in [false, true] {
+            let recipe = prebuilt::Recipe::new(ResidentKind::Canvas);
+            let config = Configuration::for_plan(&plan, resident);
+            let flags = recipe.rust_flags(resident, Some(config));
+            assert_eq!(
+                flags.contains("exact_keyboard_context"),
+                resident || selected
+            );
+        }
+    }
+}

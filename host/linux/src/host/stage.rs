@@ -547,6 +547,22 @@ impl<
                 }
                 #[cfg(feature = "commands")]
                 Aimed::Edit(edit) => self.decline(&edit),
+                // `open_pickers` hands it to GTK.
+                #[cfg(feature = "commands")]
+                Aimed::Picker => {}
+            }
+        }
+    }
+
+    /// `command` hears the other commands by name.
+    #[cfg(feature = "commands")]
+    pub(super) fn open_pickers(&mut self, commands: Vec<exact_core_engine::HostCommand>) {
+        for command in commands {
+            if let exact_core_engine::HostCommand::ShowPicker { id, .. } = command {
+                if let Some(requests) = &mut self.native_aim {
+                    requests.push((id, Aimed::Picker));
+                    self.stale = true;
+                }
             }
         }
     }
@@ -996,7 +1012,13 @@ impl<
         self.stale &= held;
         let revision = self.unshown.take();
         if let Some(revision) = revision {
-            self.engine.acknowledge(self.acknowledgement(revision));
+            let shown = self.acknowledgement(revision);
+            self.engine.acknowledge(shown);
+            #[cfg(feature = "commands")]
+            {
+                let commands = self.engine.take_acknowledged_host_commands(shown);
+                self.open_pickers(commands);
+            }
         }
         if held || revision.is_some() {
             self.settle_shown()?;

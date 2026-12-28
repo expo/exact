@@ -628,7 +628,7 @@ pub const SEEDS: &[Seed] = &[
         tag: "background-unchecked",
         probe: "background",
         dir: "background",
-        file: "ExactBackground.swift",
+        file: "ExactBackgroundStore.swift",
         edits: &[(
             "      guard live(),\n        (try? store.loadAccountEpoch(accountId: accountId)) == accountPartitionEpoch,\n        let persisted = try? store.load(taskId: taskId),\n        persisted.token == registrationToken,\n        persisted.request.accountId == accountId,\n        persisted.accountPartitionEpoch == accountPartitionEpoch",
             "      guard true",

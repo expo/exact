@@ -557,6 +557,7 @@ pub(crate) fn project_plan<'p>(
     crate::page_scroll::publish(plan, &mut page);
     crate::scroll_start::SCRIPT.publish(plan, &mut page, context.census);
     crate::scroll_zoom::SCRIPT.publish(plan, &mut page, context.census);
+    crate::image_fade::SCRIPT.publish(plan, &mut page, context.census);
     crate::orientation_lock::SCRIPT.publish(plan, &mut page, context.census);
     crate::text_fit::SCRIPT.publish(plan, &mut page, context.census);
     let swipes = crate::swipes::SCRIPT.publish(plan, &mut page, context.census);

@@ -223,11 +223,14 @@ pub(crate) fn access_actions_refusal(target: &str, span: Span) -> Option<Compile
 }
 
 pub(crate) fn text_language_refusal(target: &str, span: Span) -> Option<CompileError> {
-    let follows = matches!(target, "web" | "ios" | "macos" | "linux" | "android");
+    let follows = matches!(
+        target,
+        "web" | "ios" | "macos" | "linux" | "android" | "windows"
+    );
     (!follows).then(|| contract_lower::LowerError {
         id: "lower-attr-tag",
         span,
-        message: format!("`{target}` cannot choose glyphs and line breaks by `lang`. Remove `lang` to use the system's language. The web, iOS, macOS, Linux and Android typeset a text in the language of the nearest `lang`."),
+        message: format!("`{target}` cannot choose glyphs and line breaks by `lang`. Remove `lang` to use the system's language. The web, iOS, macOS, Linux, Android and Windows typeset a text in the language of the nearest `lang`."),
     }.into())
 }
 
@@ -238,7 +241,7 @@ pub(crate) fn suggestions_refusal(
     span: Span,
 ) -> Option<CompileError> {
     let (hosts, remedy) = if kind == SuggestionKind::Range {
-        ("The web, Linux and Windows mark", "`{target}` draws a slider without marks. Remove `list`: the slider moves by `step` without it")
+        ("The web, iOS 26 and later, macOS, Linux and Windows mark", "`{target}` draws a slider without marks. Remove `list`: the slider moves by `step` without it")
     } else if kind == SuggestionKind::Text {
         ("The web, iOS and macOS offer", "`{target}` offers no suggestions for a text field. Remove `list` and show a `button` for each suggestion below the field")
     } else {
@@ -252,7 +255,7 @@ pub(crate) fn suggestions_refusal(
     let shown = target == "web"
         || matches!(
             (target, kind),
-            ("linux" | "windows", SuggestionKind::Range)
+            ("linux" | "windows" | "ios" | "macos", SuggestionKind::Range)
                 | ("ios" | "macos", SuggestionKind::Text)
                 | ("ios", SuggestionKind::Date)
         );
@@ -476,6 +479,23 @@ pub(crate) fn max_zoom_refusal(target: &str, span: Span) -> Option<CompileError>
         id: "lower-attr-tag",
         span,
         message: format!("`{target}` does not zoom a `scroll` yet. Remove `-exact-max-zoom` from this entry. {instead}. The web and Android zoom it."),
+    }.into())
+}
+
+pub(crate) fn image_fade_refusal(target: &str, span: Span) -> Option<CompileError> {
+    if matches!(target, "web" | "android" | "linux") {
+        return None;
+    }
+    let fade = match target {
+        "ios" | "macos" => {
+            " To fade the picture in, give it a `transition` and set its `opacity` from its `load`."
+        }
+        _ => "",
+    };
+    Some(contract_lower::LowerError {
+        id: "lower-attr-tag",
+        span,
+        message: format!("`{target}` does not show a stand-in for an `image` or fade its picture in yet. Remove `placeholder` and `fadeDuration` from this entry, and put a smaller `image` under this one.{fade} The web and Android do both, and Linux shows the stand-in."),
     }.into())
 }
 

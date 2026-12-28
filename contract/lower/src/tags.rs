@@ -741,6 +741,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // HTML's attribute is `inputmode`; the kernel's prop keeps the DOM
         // property's spelling, as the schema does for every prop.
         "inputmode" => Prop(InputMode),
+        "-exact-keyboard-context" => Prop(KeyboardContext),
         "-exact-keyboard-accessory" => Prop(KeyboardAccessory),
         "enterkeyhint" => Prop(EnterKeyHint),
         "autocomplete" => Prop(Autocomplete),
@@ -785,6 +786,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // transcript), CSS Scroll Snap 2's container-level `scroll-start`.
         "scroll-start" => Prop(ScrollStart),
         "-exact-max-zoom" => Prop(MaxZoom),
+        "fadeDuration" => Prop(FadeDuration),
         // @ref LLP 1145 D4 — how far ahead a virtualized list's edges fire.
         "reach-margin" => Prop(ReachMargin),
         // @ref LLP 1010 §6.11 — the rows a virtualized list keeps mounted.

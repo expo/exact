@@ -11260,7 +11260,7 @@ This plan is for another platform. Rebuild it for ….
 ### `share-outcome-target`
 
 ```text
-`…` cannot answer `send … = share(…)` yet. Only the web says how a share ended. ….
+`…` cannot answer `send … = share(…)` yet. iOS, macOS and the web report the outcome. ….
 ```
 
 ### `share-preview-target`

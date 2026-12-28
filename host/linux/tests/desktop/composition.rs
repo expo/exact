@@ -1121,7 +1121,10 @@ fn seeded_held_row_keeps_wheel_travel_when_focus_leaves() {
         across: false,
         quiet: None,
         program: None,
-        rows: Some((0, 1200)),
+        rows: Some(Box::new(scroll::MountedRows {
+            bounds: (0, 1200),
+            shift: 0.,
+        })),
         snap: Default::default(),
     });
     let axis = list.window.vadjustment();

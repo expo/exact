@@ -265,8 +265,7 @@ fn minute_picker_supported(plan: &Plan, node: &NodesRow) -> bool {
 }
 
 pub const SPINBUTTON_REPAIR: &str = "Write the role on a `column`, `row` or `view` with `tabindex=0` and a `keydown` handler for `ArrowUp` and `ArrowDown`, and without `press`.";
-/// iOS presents a list and its items, and says which button is selected (LLP 1172.015 E2).
-pub const OWN_SET_REPAIR: &str = "On iOS, write `role=\"list\"` on the outer element and `role=\"listitem\"` on each item, with a `button` in it that has `aria-selected`.";
+pub const OWN_SET_REPAIR: &str = "On iOS, use a plain `row` inside `role=\"grid\"` or `role=\"treegrid\"` and put `role=\"gridcell\"` on each cell.";
 pub const DATE_TIME_REPAIR: &str =
     "Write literal values as YYYY-MM-DDTHH:mm and put min before max.";
 
@@ -754,10 +753,23 @@ fn paste_refusals(
     })
 }
 
+pub(crate) fn keyboard_context_refusal(plan: &Plan) -> Option<IosAdmissionRefusal> {
+    let mut nodes = selection::unsupported_keyboard_contexts(plan);
+    nodes.retain(|&id| !inactive_site(plan, id));
+    (!nodes.is_empty()).then(|| IosAdmissionRefusal {
+        key: Some("host.ios.keyboard-context".into()),
+        message: "Use `-exact-keyboard-context` on a text input or textarea outside alert prompts and system search bars.".into(),
+        guidance: Some("Remove `-exact-keyboard-context` here or move the editor into the page.".into()),
+        nodes,
+        ..Default::default()
+    })
+}
+
 const CONTROL_REPAIR: &str = "use a styled pressable toggle/control or target `macos` / `web`";
 
 fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
     let mut refusals = Vec::new();
+    refusals.extend(keyboard_context_refusal(plan));
     // Keep the more specific guidance for controls refused by the scene catalogue.
     let mut catalogued = BTreeSet::new();
     for r in selection::kind_refusals(plan, canvas || has_world) {
@@ -778,6 +790,15 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
     let date_picker = selection::date_picker(plan, canvas, false);
     let bridge = exact_apple_stamp::gesture::needs_gesture_bridge(plan);
     let popovers = popovers::inspect(plan, inactive_site);
+    if !popovers.invalid_previews.is_empty() {
+        refusals.push(IosAdmissionRefusal {
+            key: Some("host.ios.context-preview".into()),
+            message: popovers::PREVIEW_MESSAGE.into(),
+            guidance: Some(popovers::PREVIEW_GUIDANCE.into()),
+            nodes: popovers.invalid_previews,
+            ..Default::default()
+        });
+    }
     if popovers.invalid_command || !popovers.refused.is_empty() {
         refusals.push(IosAdmissionRefusal {
             key: Some("host.ios.unpresented-popover".into()),
@@ -966,12 +987,7 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
                                 "UIKit cannot present the `paragraph` role implied by `p`.".into(),
                                 "Replace `p` with `text` and keep its contents.",
                             );
-                        } else if let Role::Tree
-                        | Role::Treeitem
-                        | Role::Treegrid
-                        | Role::Row
-                        | Role::Gridcell = role
-                        {
+                        } else if role == Role::Row {
                             refuse(
                                 key,
                                 format!("UIKit cannot present `role=\"{name}\"`."),

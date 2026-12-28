@@ -14,4 +14,4 @@ paths = ["android/hybrid", "android/tool", "apple/tool/tests/uniform", "uniform"
 
 requires = ["command -v adb"]
 
-reason = "On an Android emulator, what the uniform renderer draws is where the host says it is: in a list that scrolls and over it, in a dialog, and on a page that is left and opened again. One text is in a font of the app (LLP 1172.023.007 D16)."
+reason = "On an Android emulator, what the uniform renderer draws is where the host says it is: in a list that scrolls and over it, in a dialog, and on a page that is left and opened again. One text is in a font of the app, and the list has a text field and stretches when it is pulled past its start (LLP 1172.023.007 D16)."

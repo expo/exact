@@ -483,6 +483,10 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
     };
     let mut parts = Vec::new();
     let first = match command {
+        #[cfg(any(not(exact_core_product), exact_share_results))]
+        HostCommand::ShareTicket(ticket) => {
+            fixed(110..=111, ticket as u32, &[(ticket >> 32) as u32])
+        }
         HostCommand::Share(None) => (15, 0),
         HostCommand::Share(Some(request)) => share::encode(*request, &mut parts),
         HostCommand::RevealInsets(node, values) => fixed(48..=52, node, &values.map(|v| v as u32)),
@@ -491,6 +495,8 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
         HostCommand::SetPageZoom(bits) => fixed(74..=75, bits as u32, &[(bits >> 32) as u32]),
         #[cfg(any(not(exact_core_product), exact_reveal_results))]
         HostCommand::RevealTicket(ticket, target) => (kind_at(100..=101, target as u32), ticket),
+        #[cfg(exact_motion_transaction)]
+        HostCommand::StillTransitions => unreachable!("the revision owns its transition policy"),
         #[cfg(exact_motion_results)]
         HostCommand::AwaitMotion(..) => unreachable!("no Apple host admits `then=` of `motion`"),
         #[cfg(any(not(exact_core_product), exact_audio_reports))]

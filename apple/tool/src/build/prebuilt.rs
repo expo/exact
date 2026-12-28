@@ -207,6 +207,7 @@ impl Recipe {
                 "exact_accessibility_actions",
             ),
             (shared || app.access_focus, "exact_access_focus"),
+            (shared || app.access_disabled, "exact_access_disabled"),
             (shared || development || app.layout_pan, "exact_layout_pan"),
             (shared || app.press_detail, "exact_press_detail"),
             (shared || app.apple_backdrop, "exact_apple_backdrop"),
@@ -228,6 +229,7 @@ impl Recipe {
             (!canvas, "exact_select_control"),
             (!canvas, "exact_show_picker"),
             (!canvas, "exact_live_options"),
+            (!canvas || app.keyboard_context, "exact_keyboard_context"),
             (!canvas, "exact_suggestions"),
             (!canvas, "exact_slider_limits"),
             (!canvas, "exact_switch_control"),
@@ -761,6 +763,7 @@ pub(super) fn stamp_with<'a>(
     .map_err(|error| Failure::check(error.message))?
     .with_protocol_routes(exact_module_schema::local::protocol_routes(app)?);
     opts.app_accent = exact_core_link::app_accent(&plan);
+    opts.accent_follows_dial = exact_core_link::accent_follows_dial(&plan);
     opts.start_location = opts.start_location.filter(|_| plan.router.is_some());
     module_pack::compile_host_icons(&manifest, app, "iphonesimulator", &bundle, &mut opts)?;
     let plist = exact_apple_stamp::plist::render_info_plist(&opts);

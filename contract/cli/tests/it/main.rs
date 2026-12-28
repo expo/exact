@@ -123,6 +123,7 @@ mod icon_menu;
 mod icon_path_readers;
 mod idle_button;
 mod image_data;
+mod image_fade;
 mod inference_order;
 mod input_labels;
 mod insets;
