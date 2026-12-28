@@ -532,6 +532,7 @@ fn viewport_shape(
             | "safeAreaLeft"
             | "horizontalViewportSegments"
             | "verticalViewportSegments"
+            | "orientationAngle"
             | "keyboardHeight" => "number",
             "fullscreen"
             | "prefersReducedMotion"

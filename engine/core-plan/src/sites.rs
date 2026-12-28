@@ -690,6 +690,14 @@ pub fn uses_display_corner(p: &Plan) -> bool {
     nodes.any(|node| node_bindings(p, &node).any(|b| reads_display_corner(p, &b)))
 }
 
+/// Whether a resource reads how the screen is turned.
+pub fn reads_orientation(p: &Plan, r: &exact_plan::ResourcesRow) -> bool {
+    p.str(r.source) == "exactViewport"
+        && ["orientationType", "orientationAngle"]
+            .iter()
+            .any(|field| p.field_index(r.ty, field).is_some())
+}
+
 /// Whether this binding can put room between lines that keep their height.
 pub fn gaps_lines(p: &Plan, b: &BindingsRow) -> bool {
     let gap = |word: &str| {
@@ -1101,6 +1109,20 @@ pub fn pointer_events(p: &Plan) -> bool {
 pub fn snap_changes(p: &Plan) -> bool {
     let event = exact_plan::EventKind::Scrollsnapchange;
     p.handlers.iter().any(|h| h.event == event) && crate::native_tables::uses_scroll_snap(p)
+}
+
+/// Whether the `load` action of an image takes the size of its source.
+pub fn takes_load_size(p: &Plan, node: &NodesRow) -> bool {
+    use exact_plan::EventKind::Load;
+    let loads = (node.handlers.iter())
+        .map(|id| p.handler(id))
+        .filter(|h| h.event == Load);
+    node.node_type == NodeType::Image as u8 && p.takes_record(loads, 0, |_| true)
+}
+
+/// Whether [`takes_load_size`] holds for any image.
+pub fn load_sizes(p: &Plan) -> bool {
+    p.nodes.iter().any(|n| takes_load_size(p, &n))
 }
 
 /// Whether an action hears a pinch.

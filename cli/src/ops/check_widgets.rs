@@ -28,7 +28,7 @@ pub(super) fn widgets(
         exact_apple_tool::selection::app_drawers_requested(plan, app_dir, false)
             .then_some("canvas drawers")
     };
-    contract::placed_widgets(manifest, plan, product.is_none())?;
+    contract::placed_widgets(manifest, plan, product.map(|_| contract::PLACED_ON_IOS))?;
     let valued = |kind: &str| product.is_none() && timelines.iter().any(|t| t.kind == kind);
     let missing = entries.iter().filter(|(kind, _)| !valued(kind));
     Ok(missing
@@ -77,6 +77,10 @@ pub(super) fn android_widgets(
     let installed = std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some();
     let left_out = no_android_widgets(app_dir, installed);
     let offered = |widget: &contract::Widget| widget.on_home_screen();
+    let needs = left_out.map(|reason| {
+        format!("the widgets of the app, which `exact build android` leaves out: {reason}")
+    });
+    contract::placed_widgets(manifest, plan, needs.as_deref())?;
     if let Some(reason) = left_out.filter(|_| declared.iter().any(offered)) {
         return Ok(vec![warning(format!(
             "`exact build android` leaves out the `widgets` of app.json: {reason}."
@@ -84,6 +88,7 @@ pub(super) fn android_widgets(
     }
     let entries = contract::snapshot::compile_android(app_dir, manifest)?;
     let timelines = contract::snapshot::timelines(&entries, plan)?;
+    contract::snapshot::row_lists(manifest, plan)?;
     Ok(declared
         .iter()
         .filter_map(|widget| {

@@ -161,6 +161,8 @@ On macOS, a button in the `header` shows only in that menu, and a button in the 
 
 ### Put actions and search at the bottom
 
+On iOS 27.1 or later, give a header or bottom toolbar button `-exact-bar-axis="horizontal-only"` to hide it when no horizontal bar is available, or `"vertical-preferred"` to favor the side bar. `"automatic"` restores the default.
+
 On iOS, the buttons of a toolbar row at the end of the route become the platform's bottom toolbar. Put an `input type="search"` between them to choose where search goes:
 
 ```contract
@@ -372,6 +374,8 @@ A screen that opens or closes on Android slides a short way in the reading direc
 - The screen under the one that closes gets its first text field, video, frame or other native view in the same change.
 - The screen that closes has a `translate`, a `rotate` or a `scale` of its own, or another place than the screen under it.
 - Animations are off in the settings of the device, or the person explores the screen by touch, as with TalkBack.
+
+To give a screen a movement of its own, such as a fade, [choose how it opens and closes](motion.md#choose-how-a-screen-opens-and-closes).
 
 On the web, Back and Forward put the page and each `scroll`, `list` or `overflow="auto"` box where the reader left it. Write `scroll-restoration="manual"` on a box that your app places itself, such as a carousel with a bound `scrollLeft`.
 

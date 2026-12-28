@@ -418,7 +418,7 @@ fn app_modules_compile_each_route_once_and_name_only_jars_that_exist() {
         "\nfi\n",
     );
     let modules = part(
-        "    if [ \"$has_native_views$has_local_calls$has_frame_tabs\" != \"000\" ]; then",
+        "    if [ \"$has_native_views$has_local_calls$has_frame_tabs$has_share_pictures\" != \"0000\" ]; then",
         "\n    fi\n",
     );
     let probe = format!(
@@ -432,7 +432,11 @@ nv_stage="$stage/nv"
 mkdir -p "$nv_stage/src"
 touch "$nv_stage/src/ExactProtocol.kt" "$nv_stage/src/release.kt"
 compile_kotlin() {{ printf '%s\n' "$@" >> "$stage/compiled"; }}
-for used in 000 001 010 011 100 101 110 111; do
+for choices in 0000 0001 0010 0011 0100 0101 0110 0111 1000 1001 1010 1011 1100 1101 1110 1111; do
+    used=${{choices%?}}
+    has_share_pictures=${{choices#???}}
+    rm -f "$nv_stage/src/SharedPngs.kt"
+    [ "$has_share_pictures" = 0 ] || touch "$nv_stage/src/SharedPngs.kt"
     has_native_views=${{used%??}}
     has_local_calls=${{used#?}}
     has_local_calls=${{has_local_calls%?}}
@@ -442,9 +446,10 @@ for used in 000 001 010 011 100 101 110 111; do
 {host}
     printf '%s\n' "$@" >> "$stage/compiled"
 {modules}
-    if [ "$(grep -cxF "$nv_stage/src/ExactProtocol.kt" "$stage/compiled")" != 1 ] ||
+    if [ "$(grep -cxF "$nv_stage/src/SharedPngs.kt" "$stage/compiled")" != "$has_share_pictures" ] ||
+        [ "$(grep -cxF "$nv_stage/src/ExactProtocol.kt" "$stage/compiled")" != 1 ] ||
         grep -q exact-native-api.jar "$stage/compiled"; then
-        echo "views, calls, tabs $used:" >&2
+        echo "views, calls, tabs, pictures $choices:" >&2
         cat "$stage/compiled" >&2
         exit 1
     fi
@@ -1154,6 +1159,11 @@ echo "$f"
         ),
         ("PinchesStub.kt", "has_pinch", "gestures/Pinches.kt"),
         (
+            "LoadSizesStub.kt",
+            "has_load_sizes",
+            "geometry/LoadSizes.kt",
+        ),
+        (
             "PullRefreshStub.kt",
             "has_pull_refresh",
             "scroll/PullRefresh.kt",
@@ -1208,6 +1218,11 @@ echo "$f"
             "FullSizeSheetsStub.kt",
             "has_full_size_sheets",
             "dialogs/FullSizeSheets.kt",
+        ),
+        (
+            "PageKeyframesStub.kt",
+            "has_page_keyframes",
+            "motion/PageKeyframes.kt",
         ),
         (
             "RouteSheetsStub.kt",
@@ -1287,6 +1302,7 @@ printf '%s' "$rustflags""#
         "--has-selection-events",
         "--has-text-groups",
         "--has-resize",
+        "--has-load-sizes",
         "",
     ]
     .map(build);
@@ -1309,6 +1325,7 @@ printf '%s' "$rustflags""#
             "--cfg exact_selection_events ",
             "--cfg exact_android_groups ",
             "--cfg exact_geometry_observers ",
+            "--cfg exact_load_sizes ",
             ""
         ]
     );

@@ -39,6 +39,10 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-composition", link::plan_uses_composition),
     ("--has-context-menus", link::plan_uses_context_menus),
     ("--has-date-picker", features::needs_date_picker),
+    (
+        "--has-delivery-refusals",
+        features::host_facts::reads_delivery_refusal,
+    ),
     ("--has-descriptions", features::descriptions),
     ("--has-dialog-backdrop", features::backdrops::has_backdrops),
     ("--has-dialogs", |plan| {
@@ -89,6 +93,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-live-options", |plan| {
         features::select_mounts(plan).next().is_some()
     }),
+    ("--has-load-sizes", features::load_sizes),
     ("--has-markdown", features::shows_markdown),
     ("--has-media-artwork", link::plan_uses_media_artwork),
     ("--has-media-seek", features::uses_media_seek),
@@ -105,6 +110,10 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-orientationlock", features::orientationlock_required),
     ("--has-own-spinbutton", features::own_spinbutton),
     ("--has-page", features::host_facts::reads_window_visibility),
+    (
+        "--has-page-keyframes",
+        features::page_motion::has_page_motion,
+    ),
     ("--has-pan", features::presentation::hears_pan),
     ("--has-paragraphs", link::plan_uses_paragraphs),
     ("--has-pinch", features::pinches),
@@ -143,6 +152,10 @@ const FLAGS: &[(&str, Predicate)] = &[
     }),
     ("--has-routes", |plan| plan.router.is_some()),
     ("--has-scene-overflow", link::plan_uses_android_overflow),
+    ("--has-screen-turn", |plan| {
+        let mut resources = plan.resources.iter();
+        resources.any(|row| features::reads_orientation(plan, &row))
+    }),
     ("--has-scroll-clip", features::scroll_clip_margin),
     ("--has-scroll-drags", features::scroll_drags),
     ("--has-scroll-snap", native_tables::uses_scroll_snap),

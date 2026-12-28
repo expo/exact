@@ -223,8 +223,9 @@ precondition(session.configuration.delegateClass == nil)
 
 #[cfg(target_os = "macos")]
 #[test]
-#[ignore = "requires Xcode 27.1 or later and both Apple SDKs"]
-fn camera_prompt_guide() {
+#[ignore = "requires Xcode 27.1 or later and runs the camera view on an owned simulator"]
+fn camera_prompt_guide() -> crate::Result<()> {
+    use crate::simulator::Simulator;
     let guide = fs::read_to_string(root().join("modules/AUTHORING.md")).unwrap();
     let section = guide
         .split_once("### Show a sentence on the outer display of iPhone Duo")
@@ -269,19 +270,64 @@ fn camera_prompt_guide() {
     contract.push_str(&format!("\n    {}\n", literal("prop sentence")));
     fs::write(schema, contract).unwrap();
     let provider = camera.join("apple/Provider.swift");
-    let mut source = fs::read_to_string(&provider).unwrap().replace(
-        "AVCaptureDevice.default(for: .video)",
-        literal("previewCamera()"),
-    );
-    source.insert_str(
-        source.find("private final class Surface").unwrap(),
-        swift.next().unwrap(),
-    );
-    for marker in ["  let image =", "  override func destroy()"] {
-        source.insert_str(source.find(marker).unwrap(), swift.next().unwrap());
+    let mut source = fs::read_to_string(&provider).unwrap();
+    source.push_str(swift.next().unwrap());
+    for marker in [
+        "private final class Surface: ExactNativeView {\n",
+        "override func update(_ props: Props) {\n",
+    ] {
+        let at = source
+            .find(marker)
+            .unwrap_or_else(|| panic!("missing camera prompt insertion point: {marker}"));
+        source.insert_str(at + marker.len(), swift.next().unwrap());
     }
-    fs::write(provider, source).unwrap();
-    compile_app(app);
+    assert!(swift.next().is_none());
+    source.push_str(
+        r#"
+#if os(iOS)
+@_cdecl("pressNext") @MainActor public func pressNext() {
+  let feed = Feed(events: ExactNativeEvents(emit: { _, _ in }, onIntrinsicSize: { _ in }))
+  for sentence in ["Read this aloud.", "Try the next sentence."] {
+    try! feed.setProps(["front": "false", "sentence": sentence])
+  }
+  print((feed.view as! Surface).model.sentence)
+}
+#endif
+"#,
+    );
+    fs::write(&provider, &source).unwrap();
+    compile("macos", &packages_for(app, "macos"));
+
+    // The lens stays the same, so an assignment after its guard misses the second sentence.
+    let guard = "    guard preview.select(props.front) else { return }\n";
+    let (before, after) = source.split_once(guard).unwrap();
+    let (start, assignment) = before.split_at(before.rfind("    #if os(iOS)\n").unwrap());
+    let late = format!("{start}{guard}{assignment}{after}");
+    let mut device = Simulator::named("camera-prompt")?;
+    for (source, sentence) in [
+        (source.as_str(), "Try the next sentence.\n"),
+        (&late, "Read this aloud.\n"),
+    ] {
+        fs::write(&provider, source).unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let mut args = build("ios", &packages_for(app, "ios"), out.path());
+        let main = out.path().join("main.swift");
+        fs::write(
+            &main,
+            "@_silgen_name(\"pressNext\") func pressNext()\npressNext()\n",
+        )
+        .unwrap();
+        let program = out.path().join("prompt");
+        args.extend([&main, Path::new("-o"), &program].map(|arg| arg.display().to_string()));
+        crate::run_swift(&args, out.path())?;
+        let result = device.run_probe(&program)?;
+        assert_eq!(
+            String::from_utf8_lossy(&result.stdout),
+            sentence,
+            "{result:?}"
+        );
+    }
+    device.delete()
 }
 
 fn dictionary_app() -> (tempfile::TempDir, Packages) {
@@ -383,37 +429,51 @@ fn compile_example(app: &str) {
 }
 
 #[cfg(target_os = "macos")]
-fn compile_app(app: &std::path::Path) {
-    for (host, resolve) in [("ios", ios as fn(&_, &_) -> _), ("macos", macos)] {
-        let entry = app.join("app.contract");
-        let contract::PortCompiled::Ordinary(plan, _) =
-            contract::compile_path_ported_for_target(&entry, host).unwrap()
-        else {
-            panic!()
-        };
-        compile(host, &resolve(&plan, app).unwrap());
+fn compile_app(app: &Path) {
+    for host in ["ios", "macos"] {
+        compile(host, &packages_for(app, host));
     }
 }
 
 #[cfg(target_os = "macos")]
+fn packages_for(app: &Path, host: &str) -> Packages {
+    let entry = app.join("app.contract");
+    let contract::PortCompiled::Ordinary(plan, _) =
+        contract::compile_path_ported_for_target(&entry, host).unwrap()
+    else {
+        panic!()
+    };
+    let resolve = if host == "ios" { ios } else { macos };
+    resolve(&plan, app).unwrap()
+}
+
+#[cfg(target_os = "macos")]
 fn compile(host: &str, pkg: &Packages) {
+    build(host, pkg, tempfile::tempdir().unwrap().path());
+}
+
+/// Compiles the providers into `out` and returns the `swiftc` arguments that link them.
+#[cfg(target_os = "macos")]
+fn build(host: &str, pkg: &Packages, out: &Path) -> Vec<String> {
     let (sdk_name, triple) = if host == "ios" {
         ("iphonesimulator", "arm64-apple-ios16.0-simulator")
     } else {
         ("macosx", "arm64-apple-macos14.0")
     };
     let sdk = crate::run("xcrun", &strings(&["--sdk", sdk_name, "--show-sdk-path"])).unwrap();
-    let out = tempfile::tempdir().unwrap();
+    let sdk = sdk.trim();
     let ctx = Build {
-        out: out.path(),
-        cache: out.path(),
-        resources: out.path(),
-        sdk: sdk.trim(),
+        out,
+        cache: out,
+        resources: out,
+        sdk,
         sdk_name,
         triple,
         has_exact_modules: false,
     };
-    pkg.attach(&ctx, &mut Vec::new()).unwrap();
+    let mut args = strings(&["swiftc", "-sdk", sdk, "-target", triple]);
+    args.extend(pkg.attach(&ctx, &mut Vec::new()).unwrap());
+    args
 }
 
 #[cfg(target_os = "macos")]
@@ -1089,4 +1149,11 @@ component App:
             }
         }
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn scene_refusal_belongs_to_the_latest_request() {
+    let provider = provider_source("scenes").replace("import UIKit", "");
+    run_provider(include_str!("../../../tests/ScenesTest.swift"), &provider);
 }

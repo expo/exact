@@ -143,6 +143,8 @@ account. Changes to those settings take effect on the next mount.
 | `anyPointer` | `string[]` | Web | `["coarse"]` on iOS and Android, `["fine"]` elsewhere |
 | `anyHover` | `string` | Web | `"none"` on iOS and Android, `"hover"` elsewhere |
 | `visualViewport` | `width`, `height`, `offsetLeft`, `offsetTop` and `scale`, each a `number` | Web | The size of the window, offsets of 0 and a scale of 1 |
+| `orientationType` | `string` | Web, Android | None. `exact check` refuses it |
+| `orientationAngle` | `number` | Web, Android | None. `exact check` refuses it |
 | `update` | `string` | None | `"fast"`. The web refuses it |
 | `colorGamut` | `string` | None | `"srgb"`. The web refuses it |
 | `dynamicRange` | `string` | None | `"standard"`. The web refuses it |
@@ -183,6 +185,36 @@ component App:
       text `${view.visualViewport.width} at ${view.visualViewport.scale}`
 ```
 
+`orientationType` and `orientationAngle` say how the screen is turned, as the web's
+[`ScreenOrientation`](https://developer.mozilla.org/en-US/docs/Web/API/ScreenOrientation)
+does. They tell the two landscapes apart, which `width` and `height` cannot.
+In browsers without `screen.orientation`, the display's dimensions give
+`"landscape-primary"` or `"portrait-primary"` and the angle is 0.
+Android uses the rotation and natural shape of the display. On a phone
+whose natural position is portrait, the four positions are
+
+| Position | `orientationType` | `orientationAngle` |
+|---|---|---|
+| Upright | `"portrait-primary"` | 0 |
+| Its top to the left | `"landscape-primary"` | 90 |
+| Upside down | `"portrait-secondary"` | 180 |
+| Its top to the right | `"landscape-secondary"` | 270 |
+
+The angle counts from the natural position of the display. A tablet that is
+naturally landscape gives `"landscape-primary"` and 0 there. When a turn
+changes the size of the window, both fields change together with `width` and
+`height`. They follow the screen and not the device, so they stay the same
+while the person has locked the rotation.
+
+```contract
+type Screen = { orientationType: string, orientationAngle: number }
+
+component App:
+  resource screen = exactViewport() as shape Screen
+  view:
+    text screen.orientationType
+```
+
 ### Page fields
 
 | Field | Type | Measured on | Value elsewhere |
@@ -192,7 +224,7 @@ component App:
 | `hasFocus` | `bool` | Web, iOS, Android, macOS, Linux, Windows | `true` |
 | `canShare` | `bool` | Web | `true` on iOS, on macOS and in an Android app that calls `share`. `false` elsewhere |
 | `canShareFiles` | `bool` | Web | `false` |
-| `canSharePictures` | `bool` | None | `true` on iOS and macOS, `false` elsewhere |
+| `canSharePictures` | `bool` | None | `true` on iOS, on macOS and in an Android app that links picture sharing. `false` elsewhere |
 | [`pictureInPictureEnabled`](../web/INTERACTIONS.md#float-a-video) | `bool` | Web | `true` in an iOS, macOS or Android app that can float a video, `false` elsewhere |
 | `onLine` | `bool` | Web | `true` |
 | `navigationType` | `string` | Web | `""` |
@@ -436,6 +468,49 @@ component App:
         button "Update" press=update
 ```
 
+On Android and Linux, read `refusedReason` and `refusedSeq` to say why
+the device did not take an update.
+
+```contract
+type Release = { seq: number, refusedReason: string, refusedSeq: number }
+component UpdateStatus:
+  resource release = exactDelivery() as shape Release
+  view:
+    column:
+      text `Update ${release.seq}`
+      if release.refusedReason == "network":
+        text "Connect to the internet to update."
+      if release.refusedReason == "storage":
+        text "Free some space to update."
+      if release.refusedReason == "incompatible":
+        text "Install the latest version of the app."
+```
+
+`refusedReason` is one of these values:
+
+| Value | Meaning |
+|---|---|
+| `""` | No update was refused since one was last selected |
+| `"network"` | The update service did not answer, or a file was missing there |
+| `"signature"` | The app cannot trust the metadata: it is damaged, expired or signed with another key |
+| `"sequence"` | The update is not newer than what the device already has |
+| `"incompatible"` | The update needs a part that the installed app lacks |
+| `"content"` | A file does not match its signed digest |
+| `"storage"` | The device could not keep a file |
+| `"boot"` | The update started, failed and was rolled back |
+
+`refusedSeq` is the refused update's sequence, or 0 if the app had not
+yet verified one. Both fields survive a restart. They clear when a later
+update is selected. A check that finds nothing new, or no metadata file
+(HTTP 404), leaves them unchanged. The path or address of a failure is
+only in the development log.
+
+On Android, an open window shows a refusal as soon as the check ends. On
+Linux, it does so with live updates. With `"nextLaunch"`, the app reads
+the refusal the next time it starts. An app without installed updates
+reads `""` and 0. An installed Android app that does not read these
+fields refuses an update that does, because it does not contain them.
+
 See [stage a signed mobile update](../toolchain/guides/app.md) for how a
 release reaches the app.
 
@@ -450,6 +525,8 @@ release reaches the app.
 | `checkStatus` | `string` | Progress of `deliveryCheck()` on iOS, `"idle"` on Linux. Built Android and macOS apps refuse it at launch even though `exact check` accepts it | Web, and iOS without `delivery.json` |
 | `staged` | `bool` | Whether another release is ready, on iOS and Linux. `false` on Android and macOS | Web |
 | `seq` | `number` | Sequence of the running update on iOS, Android and Linux. 0 for the embedded app and on macOS | Web |
+| `refusedReason` | `string` | Why the device last refused an update, on Android and Linux | Web, iOS, macOS |
+| `refusedSeq` | `number` | Sequence of the refused update, on Android and Linux. 0 if unknown | Web, iOS, macOS |
 | `stream` | `string` | `"<channel>/<target>"` with Linux live updates. `"embedded"` otherwise | Web |
 | `embeddedSeq` | `number` | Always 0 | Web |
 | `sunset` | `string` | Always `""` | Web |
@@ -475,10 +552,10 @@ collection, uses a `canvas` element or has a nonempty `worlds` object in
 opens the app's settings.
 
 `share(title=, text=, html=, url=, files=)` opens the system share sheet. Use
-`text=` for a message or `url=` for a link. On iOS and macOS, you can
-also share a picture of a visible element. Give it `id="card"` and pass
-`files=["#card"]`. The web and Android cannot share a picture. To share a
-text there from the same action, test the page's `canSharePictures` field:
+`text=` for a message or `url=` for a link. On iOS, macOS and Android,
+you can also share a picture of a visible element. Give it `id="card"` and
+pass `files=["#card"]`. To share text on the web from the same action,
+test the page's `canSharePictures` field.
 
 ```contract
 type Page = { canSharePictures: bool }
@@ -495,7 +572,12 @@ component App:
       button "Share" press=send
 ```
 
-The web and Android accept a picture only in a branch that cannot run there:
+Android links picture sharing when a `share` call with `files=` can run
+on Android, including inside `if page.canSharePictures`. An app that shares
+only text or links has `canShare` set to true and `canSharePictures` set
+to false.
+
+The web accepts a picture only in a branch that cannot run there, such as
 `if page.canSharePictures`, or a comparison of `page.platform` with a literal
 name.
 
@@ -513,10 +595,20 @@ On Android, the message and the link go to the other app as one text,
 with a space between them. Write a whole URL, such as
 `https://example.com`. Android refuses a `file` URL.
 
+Android draws each element and its children as one PNG. The receiving app
+has read access to those pictures for up to an hour. The PNG uses
+software drawing, so it omits hardware backdrop blur. An image still
+loading in the drawn area cancels the share, even if another child later
+paints over it. A share can hold up to 16 pictures and
+8,388,608 pixels in all. The sheet stays closed if an element is missing or
+out of view, or if a text field, video, frame or native view that the canvas
+cannot draw is visible in the picture. The app sends none of the
+accompanying text either.
+
 On iOS, macOS and Android, `exactPage().canShareFiles` is false even with an
 `fs.read` grant. The host check rejects a literal `app:/` path in `files=`
 outside `if page.canShareFiles`. If a computed value produces a path at run
-time, iOS and macOS refuse the whole request, including any text or pictures.
+time, all three refuse the whole request, including any text or pictures.
 
 A browser can lack a share sheet. Show the button where the `canShare` field
 of `exactPage()` is true, and a `copyText` button elsewhere. When a host

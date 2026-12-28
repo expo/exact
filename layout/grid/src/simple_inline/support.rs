@@ -29,6 +29,8 @@ pub(super) enum ItemNat {
 pub(super) struct PlacedGridItem {
     pub(super) node: NodeKey,
     pub(super) row: u16,
+    /// The rows that it is over after its first.
+    pub(super) more_rows: u16,
     pub(super) col_start: u8,
     pub(super) col_end: u8,
     /// Per axis, with whether it is `safe`.
@@ -42,6 +44,12 @@ pub(super) struct PlacedGridItem {
     pub(super) obs_serial: u64,
     /// What an automatic column read of the item, and the `enough` it asked with.
     pub(super) widths: Option<(MinMaxSizes, LayoutUnit)>,
+}
+
+impl PlacedGridItem {
+    pub(super) fn last_row(&self) -> usize {
+        usize::from(self.row) + usize::from(self.more_rows)
+    }
 }
 
 /// Releases any speculatively built child container fragments if the fast path bails out.
@@ -132,7 +140,7 @@ pub(crate) fn prepare_grid_frame_for_pool(f: &mut GridFrame) -> bool {
 }
 
 /// Gives the items of a grid in row flow their cells, while that takes no search for free ones
-/// (CSS Grid 2 §8.5): either no item names its row, or each names its row and its columns.
+/// (CSS Grid 2 §8.5): either no item names its row, or each names its rows and its columns.
 pub(super) struct Placer {
     explicit: [i64; 2],
     columns: i64,
@@ -141,13 +149,17 @@ pub(super) struct Placer {
     names_rows: Option<bool>,
     /// An item takes a cell that only a search finds, and so may those after it.
     searches: bool,
+    /// An item is over several rows.
+    pub spans_rows: bool,
+    /// The rows that the last item is over after its first.
+    pub more_rows: u16,
     row: i64,
     column: i64,
 }
 
 /// Where an item of a grid goes.
 pub(super) enum Cell {
-    /// Its row, its first column and the one after its last.
+    /// Its first row, its first column and the one after its last.
     At(usize, usize, usize),
     /// `search_cells` finds it.
     Searched,
@@ -162,6 +174,8 @@ impl Placer {
             dense: grid.grid_container.auto_flow.packing == GridPacking::Dense,
             names_rows: None,
             searches: false,
+            spans_rows: false,
+            more_rows: 0,
             row: 0,
             column: 0,
         }
@@ -171,16 +185,20 @@ impl Placer {
         self.names_rows == Some(true)
     }
 
-    /// `None` if the item is over several rows, or outside the columns of the template, or in a
-    /// row far past the others, which would take a track for each one between.
+    /// `None` if the item is outside the columns of the template, or in a row far past the
+    /// others, which would take a track for each one between, or if one item is over several rows
+    /// and one needs a search.
     #[inline]
     pub fn next(&mut self, item: &GridItemStyle) -> Option<Cell> {
         let [(column, span), (row, rows)] =
             [0, 1].map(|axis| placement(item.placement[axis], self.explicit[axis]));
         let first = column.unwrap_or(0);
         let far = |row: i64| row < 0 || row > self.explicit[1] + self.items as i64;
-        if rows != 1 || first < 0 || first + span > self.columns || row.is_some_and(far) {
+        if first < 0 || first + span > self.columns || row.is_some_and(far) {
             return None;
+        }
+        if rows != 1 || self.spans_rows {
+            return self.next_over_rows((row?, rows), column, span);
         }
         let named = row.is_some();
         self.searches |= *self.names_rows.get_or_insert(named) != named;
@@ -201,6 +219,28 @@ impl Placer {
         self.row = row + i64::from(full);
         self.column = if full { 0 } else { end };
         Some(Cell::At(row as usize, start as usize, end as usize))
+    }
+
+    /// `next` for an item over several rows and those after it. `None` if one needs a search.
+    #[cold]
+    #[inline(never)]
+    fn next_over_rows(
+        &mut self,
+        (row, rows): (i64, i64),
+        column: Option<i64>,
+        span: i64,
+    ) -> Option<Cell> {
+        if self.searches
+            || self.names_rows == Some(false)
+            || column.is_none() && self.items != 1
+            || row + rows - 1 > self.explicit[1] + self.items as i64
+        {
+            return None;
+        }
+        (self.names_rows, self.spans_rows) = (Some(true), true);
+        self.more_rows = (rows - 1) as u16;
+        let start = column.unwrap_or(0) as usize;
+        Some(Cell::At(row as usize, start, start + span as usize))
     }
 }
 
@@ -357,7 +397,10 @@ pub(super) fn accumulate_simple_col(
         .iter()
         .any(|col| col.max == Breadth::Auto || asked && follows_content(col));
     let [col] = cols else {
-        return (!touches_auto).then_some(None);
+        // Over a flexible column, an item adds its own minimum to that alone, which
+        // `check_auto_min_col` looks at (CSS Grid 2 §6.6, §12.5).
+        let flexible = |col: &crate::tracks::Track| matches!(col.max, Breadth::Flex(_));
+        return (!touches_auto || !asked && cols.iter().any(flexible)).then_some(None);
     };
     if !touches_auto && !matches!((col.min, col.max), (Breadth::Auto, Breadth::Flex(_))) {
         return Some(None);
@@ -549,41 +592,109 @@ pub(crate) fn check_auto_min_col(
     budget: &mut Budget,
     slack: i64,
 ) -> Option<()> {
+    let (cols, spanned) = (cols, &cols[c0..c1]);
+    let Some(room) = room_for_minimum(spanned, col_gap) else {
+        return Some(());
+    };
+    let [mut allowed, narrower] = room.map(|room| room - slack);
+    let mut ask = |allowed| match spanned {
+        [_] => minimum_contribution(ctx, ch, env, allowed, cold, budget),
+        _ => {
+            let least = least_width(ctx.tree.style(ch), ctx.tree.calc_table());
+            Some(i64::from(least?.raw()))
+        }
+    };
+    let mut minimum = ask(allowed)?;
+    if minimum > narrower && exceeds_share(cols, spanned) {
+        allowed = narrower;
+        minimum = ask(allowed)?;
+    }
+    (minimum <= allowed).then_some(())
+}
+
+/// The greatest minimum of an item over `spanned` that leaves flexible tracks as wide as they
+/// are, and the greatest that leaves them so if each is a unit narrower. `None` if no item can
+/// widen them. Over several tracks, the flexible ones take all that the others lack, and the
+/// automatic minimum is 0 (CSS Grid 2 §6.6, §12.5).
+fn room_for_minimum(spanned: &[crate::tracks::Track], gap: LayoutUnit) -> Option<[i64; 2]> {
     use crate::tracks::Breadth;
-    let (mut k_auto, mut min_auto_w, mut non_auto_sum) = (0i64, i64::MAX, 0i64);
+    let (mut flexible, mut least, mut room) = (0, i64::MAX, 0);
     let (mut weight, mut alike) = (0, true);
-    for col in &cols[c0..c1] {
-        let w = i64::from(col.base.raw());
-        if col.min == Breadth::Auto && matches!(col.max, Breadth::Flex(_)) {
-            alike &= k_auto == 0 || col.weight() == weight;
-            weight = col.weight();
-            k_auto += 1;
-            min_auto_w = min_auto_w.min(w);
-        } else if let Breadth::Fixed(minimum) = col.min {
+    for track in spanned {
+        if track.min == Breadth::Auto && matches!(track.max, Breadth::Flex(_)) {
+            alike &= flexible == 0 || track.weight() == weight;
+            weight = track.weight();
+            flexible += 1;
+            least = least.min(i64::from(track.base.raw()));
+        } else if let Breadth::Fixed(minimum) = track.min {
             // Items size the automatic tracks before the free space grows this one.
-            non_auto_sum += i64::from(minimum.raw());
+            room += i64::from(minimum.raw());
+        }
+        // An automatic one may have grown since. Its width is left out.
+    }
+    let gaps = i64::from(gap.raw()) * (spanned.len() as i64 - 1);
+    let held = || match alike {
+        true => [least * flexible, (least - 1) * flexible],
+        false => held_by_factors(spanned),
+    };
+    (flexible > 0).then(|| held().map(|held| held + room + gaps))
+}
+
+/// Adds the least size of an item over several tracks, with its margins, to the flexible one
+/// among them, which takes all that the others lack (CSS Grid 2 §6.6, §12.5). `false` if
+/// several would share it.
+pub(super) fn grow_flexible_track(
+    spanned: &mut [crate::tracks::Track],
+    gap: LayoutUnit,
+    least: LayoutUnit,
+) -> bool {
+    use crate::tracks::Breadth;
+    let gaps = i64::from(gap.raw()) * (spanned.len() as i64 - 1);
+    let mut lack = i64::from(least.raw()) - gaps;
+    let (mut flexible, mut several) = (None, false);
+    for track in spanned {
+        if track.min == Breadth::Auto && matches!(track.max, Breadth::Flex(_)) {
+            several |= flexible.is_some();
+            flexible = Some(track);
         } else {
-            non_auto_sum += w;
+            lack -= i64::from(track.base.raw());
         }
     }
-    if k_auto > 0 {
-        let span_gaps = i64::from(col_gap.raw()) * (c1 - c0 - 1) as i64;
-        // The columns hold their shares of this, each also if it were a unit narrower.
-        let held = match alike {
-            true => [min_auto_w * k_auto, (min_auto_w - 1) * k_auto],
-            false => held_by_factors(&cols[c0..c1]),
-        };
-        let [mut allowed, narrower] = held.map(|held| held + non_auto_sum + span_gaps - slack);
-        let mut minimum = minimum_contribution(ctx, ch, env, allowed, cold, budget)?;
-        if minimum > narrower && exceeds_share(cols, &cols[c0..c1]) {
-            allowed = narrower;
-            minimum = minimum_contribution(ctx, ch, env, allowed, cold, budget)?;
-        }
-        if minimum > allowed {
-            return None;
-        }
+    let Some(track) = flexible.filter(|_| lack > 0) else {
+        return true;
+    };
+    if !several {
+        track.base = track.base.max(crate::unit(lack));
     }
-    Some(())
+    !several
+}
+
+/// The width with margins that an item's own sizes give it, without its content.
+pub(super) fn least_width(style: &BoxStyle, calc: &CalcTable) -> Option<LayoutUnit> {
+    let least = intrinsic_inline_bounds(style, calc)?.1;
+    Some(own_minimum(style, calc)?.unwrap_or(least) + signed_h_margin(style, calc)?)
+}
+
+/// The height with margins that an item's own sizes give it, without its content.
+pub(super) fn least_height(
+    style: &BoxStyle,
+    width: LayoutUnit,
+    calc: &CalcTable,
+) -> Option<LayoutUnit> {
+    if style.uses_ratio() || style.uses_intrinsic_keyword(1) {
+        return None;
+    }
+    let edges = box_edges(style, Some(width), calc).ok()?[1];
+    let border = |v| style.specified_border_size(v, 1, edges);
+    let least = resolve_minimum(style.min_size[1], None, calc).ok()?;
+    let most = resolve_length(style.max_size[1], None, calc).ok()?;
+    let height = resolve_length(style.size[1], None, calc).ok()?;
+    let least = least.map_or(edges, border);
+    let height = height.map_or(least, |v| {
+        border(v).min(most.map_or(LayoutUnit::MAX, border))
+    });
+    let margins = resolve_signed_edges(&style.margin, Some(width), calc).ok()?;
+    Some(height.max(least) + margins[0] + margins[2])
 }
 
 #[inline]
@@ -645,7 +756,7 @@ pub(super) fn record_grid_child_obs(
     (parent, parent_run): (NodeKey, u64),
     ch: NodeKey,
     cols: &[crate::tracks::Track],
-    (c0, c1, row_auto): (usize, usize, bool),
+    (c0, c1, reads_content): (usize, usize, bool),
     (cid, child_run): (FragmentId, u64),
     (fitted, kept): (bool, bool),
     widths: WidthsRead,
@@ -655,9 +766,10 @@ pub(super) fn record_grid_child_obs(
     let style = info.style;
     let child = (ch, style.display.child_solver(), child_run);
     let obs = ColdObs::layout((parent, Solver::Grid, parent_run), child, cid);
-    let col_auto = cols[c0..c1]
-        .iter()
-        .any(|c| c.min == Breadth::Auto || c.max == Breadth::Auto);
+    let spanned = &cols[c0..c1];
+    let flexible = |c: &crate::tracks::Track| matches!(c.max, Breadth::Flex(_));
+    let col_auto = (spanned.iter()).any(|c| c.min == Breadth::Auto || c.max == Breadth::Auto)
+        && !(spanned.len() > 1 && spanned.iter().any(flexible));
     // An automatic track took its size from the item's content, which a layout that reads
     // the track's size does not show. The height is recorded beside it.
     let [reads_width, reads_height] = ctx.arena.with_space(cid, |_, space| {
@@ -667,7 +779,7 @@ pub(super) fn record_grid_child_obs(
             space.fixed[1].is_some() || by_row,
         ]
     });
-    let hides_height = row_auto && reads_height;
+    let hides_height = reads_content && reads_height;
     let measured = hides_height
         && style.size[1].is_auto()
         && !style.uses_ratio()

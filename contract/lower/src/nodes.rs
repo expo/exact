@@ -562,6 +562,18 @@ impl Lowerer<'_> {
         };
         search::check_results(tag, parent_tag, expanded)?;
         search::check_placement(tag, self.in_header, expanded)?;
+        if let Some(axis) = expanded.iter().find(|a| a.name == "-exact-bar-axis") {
+            if let Some(sites) = &mut self.sites {
+                sites.bar_axis.get_or_insert(axis.span);
+            }
+            if !(self.in_header || self.in_bottom_toolbar) || tag != "button" {
+                return Err(LowerError {
+                    id: "lower-attr-tag",
+                    message: "Use `-exact-bar-axis` on a button in an iOS header or bottom toolbar. Remove it elsewhere.".into(),
+                    span: axis.span,
+                });
+            }
+        }
         search::check_scopes(tag, self.in_header, expanded)?;
         controls::check_slider_values(kind, expanded)?;
         controls::check_suggestions(tag, kind, expanded)?;
@@ -722,6 +734,8 @@ impl Lowerer<'_> {
         let nav_place = self
             .nav_place
             .enter(first, tag, expanded, children, *span)?;
+        let is_route = self.nav_place.is_route(expanded);
+        self.check_route_parts(is_route, tag, expanded)?;
         // @ref LLP 1038 D8 — only the first root selects navigation; an
         // iframe's `navigate` is its guest's (LLP 1020.002 D2). The history
         // swipe and the ways through history offered are the root's too

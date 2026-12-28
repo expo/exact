@@ -30,8 +30,9 @@ impl Lowerer<'_> {
             }
             for a in &s.attrs {
                 // The expanded element supplies the owner for part validation.
-                if a.name.starts_with("::backdrop ") && crate::dataset::part_key(&a.name).is_some()
-                {
+                let owned =
+                    a.name.starts_with("::backdrop ") || crate::route_parts::declares(&a.name);
+                if owned && crate::dataset::part_key(&a.name).is_some() {
                     continue;
                 }
                 // A state part's row is checked as the row it is; `:active`
@@ -74,6 +75,7 @@ impl Lowerer<'_> {
                                     .to_string()
                             })
                             .or_else(|| crate::fields::placeholder_hint(&a.name))
+                            .or_else(|| crate::route_parts::hint(&a.name))
                             .or_else(|| crate::lint::css_hint(&a.name))
                             .or_else(|| {
                                 tags::renamed(&a.name).map(|n| {
