@@ -1280,6 +1280,10 @@ fn seeded_bare_caption_shares_only_matching_runs_in_one_window() {
         text("Café", color="#006400", font-size=16)
       button(appearance="none", display="flex", press=pick, width=240, height=40):
         text("Cafés", color="#006400", font-size=16)
+      button(appearance="none", display="flex", press=pick, width=240, height=40):
+        text("Sale", text-decoration="underline #00ff00")
+      button(appearance="none", display="flex", press=pick, width=240, height=40):
+        text("Sale", text-decoration="underline #ff0000")
 "##,
     )
     .unwrap();
@@ -1300,20 +1304,28 @@ fn seeded_bare_caption_shares_only_matching_runs_in_one_window() {
         button.apply(c, 0, sources);
         let attrs = button.caption_attributes();
         assert_eq!(attrs, text::attrs(c));
-        attrs
+        (attrs, button)
     };
     let rows: Vec<_> = controls
         .iter()
         .filter(|c| c.kind == Kind::Pressable)
         .collect();
-    let attrs: Vec<_> = rows.iter().map(|c| bind(c, &mut sources)).collect();
-    assert_eq!(attrs.len(), 4);
+    let mut attrs: Vec<_> = rows.iter().map(|c| bind(c, &mut sources).0).collect();
+    assert_eq!(attrs.len(), 6);
+    // Only the colour of its line changes.
+    let [green, red] = [rows[4], rows[5]];
+    assert!(green.title == red.title && green.runs == red.runs);
+    let (_, mut button) = bind(green, &mut sources);
+    button.apply(red, 0, &mut sources);
+    assert_eq!(button.caption_attributes(), attrs[5]);
+    assert_ne!(attrs[4], attrs[5]);
+    attrs.truncate(4);
     assert_eq!(attrs[0].as_ptr(), attrs[1].as_ptr(), "rebuilt the same run");
     assert_ne!(attrs[1], attrs[2]);
     assert_ne!(attrs[2], attrs[3]);
     assert_ne!(
         attrs[3].as_ptr(),
-        bind(rows[3], &mut Default::default()).as_ptr()
+        bind(rows[3], &mut Default::default()).0.as_ptr()
     );
     for (attrs, row) in attrs.iter().zip(rows) {
         assert_eq!(*attrs, text::attrs(row));

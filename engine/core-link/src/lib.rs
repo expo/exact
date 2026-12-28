@@ -143,6 +143,7 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
         run_room: exact_core_plan::pads_runs(plan),
         text_language: exact_core_plan::text_language(plan),
         text_size_limit: exact_core_plan::text_size_limit(plan),
+        decoration_ink: exact_core_plan::decoration_ink(plan),
         accent_roles: predicates::follows_accent(plan),
         theme_modes: changes_colours(plan),
         dials: plan.has_dials(),
@@ -351,6 +352,9 @@ fn link_product<const EMIT: bool>(
     }
     if any || host == AdmissionHost::UIKit && has("style.max_text_size") {
         out.push_str(exact_plan::code_links::TEXT_SIZE_LIMIT);
+    }
+    if any || has("style.text_decoration_color") {
+        out.push_str(exact_plan::code_links::DECORATION_INK);
     }
     if reach == Reach::Development || exact_core_plan::text_language(p) {
         out.push_str(exact_plan::code_links::TEXT_LANGUAGE);

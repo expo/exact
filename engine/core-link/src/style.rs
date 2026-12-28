@@ -676,6 +676,7 @@ fn set(
         K::MaxTextSize => Some(|p| p.max_text_size as u16),
         K::TextAlign => Some(|p| p.text_align as u16 + 1),
         K::TextColor
+        | K::TextDecorationColor
         | K::FontSize
         | K::LineHeight
         | K::FontWeight
@@ -789,6 +790,11 @@ fn set(
             .map(Declaration::Set);
     }
     let typed = match id {
+        K::TextDecorationColor => match patch.text_decoration_color {
+            None => return Some(Declaration::Clear),
+            Some(ColorValue::Role(role)) => StyleValue::ColorPair(resolve_role_pair(plan, role)?),
+            Some(c) => StyleValue::ColorPair(literal_pair(platform_fallback(c)?)?),
+        },
         K::TextColor => match patch.text_color {
             ColorValue::Role(id) if allow_roles.keeps(plan, id) => StyleValue::ColorRole(id + 1),
             ColorValue::Role(id) => StyleValue::ColorPair(resolve_role_pair(plan, id)?),

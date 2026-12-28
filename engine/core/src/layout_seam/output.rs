@@ -396,7 +396,11 @@ impl LayoutRow {
                     bounds
                 }
             },
-            typography: style.typography(),
+            typography: crate::style_ir::TypographyRows {
+                #[cfg(exact_decoration_ink)]
+                line_inks: self.line_inks,
+                ..style.typography()
+            },
             interactive: style.interactive(),
             #[cfg(exact_typography)]
             decoration: style.effective_decoration(),

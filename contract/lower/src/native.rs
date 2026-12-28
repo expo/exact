@@ -148,7 +148,13 @@ pub(crate) fn refused(cx: &crate::cx::LowerCx, tag: &str, a: &Attr) -> Option<Lo
     let what = match tags::attr(&a.name)? {
         tags::AttrTarget::Styles(rows) => {
             let text = |r: &StyleId| {
-                r.affects_text() || matches!(r, StyleId::TextColor | StyleId::TextDecorationLine)
+                r.affects_text()
+                    || matches!(
+                        r,
+                        StyleId::TextColor
+                            | StyleId::TextDecorationLine
+                            | StyleId::TextDecorationColor
+                    )
             };
             let control = |r: &StyleId| {
                 matches!(
