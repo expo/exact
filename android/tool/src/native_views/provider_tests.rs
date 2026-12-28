@@ -37,6 +37,7 @@ component App:
     assert!(manifest.contains("android.permission.POST_NOTIFICATIONS"));
     // The provider posts at once and needs no alarm.
     assert!(!manifest.contains("<receiver"), "{manifest}");
+    assert!(!manifest.contains("EXACT_ALARM"), "{manifest}");
     let calls = read("calls.kt");
     assert!(calls.contains("reminders.close()"));
     for channel in [

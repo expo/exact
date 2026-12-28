@@ -1158,7 +1158,12 @@ pub(crate) fn verify_hybrid_with(
         } else if vectors_bytes.is_some() {
             bail!("{HYBRID_VECTORS} present on non-vector plan (violates P9)");
         }
-        let needs_ibc = exact_core_plan::has_app_sources(plan);
+        let needs_ibc = crate::queries::needs_bytecode(
+            plan,
+            &dex_classes,
+            &android_exports,
+            ibc_bytes.is_some(),
+        )?;
         let has_ibex_native_class = dex_classes.contains(IBEX_NATIVE_CLASS);
         if needs_ibc {
             let Some(ibc) = ibc_bytes else {

@@ -1127,6 +1127,22 @@ fn timed_reminders_through_generated_calls() {
         let row = format!("\"android.intent.action.{action}\"");
         assert!(receiver.contains(&row), "{row} is not in {receiver}");
     }
+
+    // Only an app that asks for exact alarms gets the permission.
+    let exact = "android.permission.USE_EXACT_ALARM";
+    assert!(!manifest.contains(exact), "{manifest}");
+    let asks = dir.path().join("asks");
+    std::fs::create_dir(&asks).unwrap();
+    std::fs::copy(app.join("app.contract"), asks.join("app.contract")).unwrap();
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(app.join("app.json")).unwrap()).unwrap();
+    json["permissions"][exact] = "Rings when your timer ends.".into();
+    json.as_object_mut().unwrap().remove("host");
+    std::fs::write(asks.join("app.json"), json.to_string()).unwrap();
+    let out = dir.path().join("asks-staged");
+    stage_package(&asks, &out);
+    let manifest = std::fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
+    assert!(manifest.contains(exact), "{manifest}");
 }
 
 #[test]
@@ -1420,4 +1436,36 @@ fn passkeys_and_push_link_together() {
         std::fs::write(app.path().join("app.contract"), source).unwrap();
         stage_package(app.path(), &out.path().join(name));
     }
+}
+
+#[test]
+#[ignore = "requires Android SDK and Kotlin"]
+fn fit_caption_keeps_whole_lines() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../contract/reference/docs/patterns/dashboard/chart");
+    let staged = dir.path().join("chart");
+    stage_package(&app, &staged);
+    std::fs::write(
+        staged.join("Choices.kt"),
+        r#"
+package exact.local.fit_caption
+
+fun main() {
+    val choices = listOf(listOf("24", "Week"), listOf("24"))
+    fun choose(width: Int) = caption(choices, width) { it.length * 10f }
+    check(choose(40) == "24\nWeek")
+    check(choose(39) == "24")
+    check(choose(8) == "24")
+    check(ink(true) == android.graphics.Color.WHITE)
+    check(ink(false) == android.graphics.Color.BLACK)
+}
+"#,
+    )
+    .unwrap();
+    run_staged(
+        &staged,
+        "exact.local.fit_caption.ChoicesKt",
+        &[activity_types(dir.path())],
+    );
 }

@@ -468,11 +468,12 @@ impl SwiftHooks {
 }
 
 pub(crate) fn markdown_source(plan: &exact_plan::Plan, textarea: bool, reloadable: bool) -> bool {
-    textarea && (reloadable || crate::selection::markdown_menu(plan))
+    textarea && (reloadable || crate::selection::markdown_editor(plan))
 }
 
 pub(crate) fn link_markdown(
     markdown: bool,
+    atoms: bool,
     moves: bool,
     sources: &mut Vec<std::path::PathBuf>,
     header: &mut String,
@@ -484,6 +485,8 @@ pub(crate) fn link_markdown(
             sources.push(crate::root().join("apple/selection/BlockMove.swift"));
             sources.push(crate::root().join("apple/swift/BlockMoves.swift"));
         }
+    }
+    if markdown || atoms {
         header.push_str(include_str!("../../../include/Markdown.h"));
     }
 }

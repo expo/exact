@@ -13,7 +13,9 @@ extension ExactMacAppDelegate {
     let small = GCController.withMicroGamepad()
     // A game reads the small controller on a queue of its own.
     let game = GameButtons()
-    small.handlerQueue = DispatchQueue(label: "game")
+    let delivery = DispatchQueue(label: "game")
+    small.handlerQueue = delivery
+    full.handlerQueue = delivery
     small.physicalInputProfile.buttons[GCInputButtonX]!.pressedChangedHandler = { _, _, _ in
       game.changes += 1
     }
@@ -28,7 +30,13 @@ extension ExactMacAppDelegate {
     }
     func expect(_ log: String, _ press: () -> Void) {
       press()
-      RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+      // The controller calls its handler on delivery, which forwards the event to main.
+      delivery.sync {}
+      var drained = false
+      DispatchQueue.main.async { drained = true }
+      let deadline = Date().addingTimeInterval(5)
+      while !drained && Date() < deadline { _ = RunLoop.main.run(mode: .default, before: deadline) }
+      precondition(drained)
       let heard = host.snapshot?.text(node("log")) ?? "nothing"
       if heard != log { fatalError("\(heard) instead of \(log)") }
     }
@@ -63,9 +71,34 @@ extension ExactMacAppDelegate {
     window.makeFirstResponder(host)
     expect("-GAAUG") { press(full, GCInputButtonA) }
 
+    let shoulder = full.physicalInputProfile.buttons[GCInputRightShoulder]!
+    let center = NotificationCenter.default
+    let next = full.physicalInputProfile.buttons[GCInputButtonY]!
+    expect("-GAAUGR") { next.setValue(1) }
+    expect("-GAAUGR") { next.setValue(0) }
+    expect("-GAAUGR+") { shoulder.setValue(1) }
+    expect("-GAAUGR+-") {
+      center.post(name: NSApplication.didResignActiveNotification, object: NSApp)
+    }
+    expect("-GAAUGR+-") { shoulder.setValue(0) }
+    expect("-GAAUGR+-+") { shoulder.setValue(1) }
+    expect("-GAAUGR+-+") { center.post(name: .GCControllerDidDisconnect, object: small) }
+    expect("-GAAUGR+-+-") { center.post(name: .GCControllerDidDisconnect, object: full) }
+    center.post(name: .GCControllerDidConnect, object: full)
+    expect("-GAAUGR+-+-") { shoulder.setValue(0) }
+    let trigger = full.physicalInputProfile.buttons[GCInputLeftTrigger]!
+    expect("-GAAUGR+-+-") { trigger.setValue(1) }
+    window.resignKey()
+    let log = "-GAAUGR+-+-GamepadLeftTrigger"
+    expect(log) { trigger.setValue(0) }
+    window.becomeKey()
+    let captured = log + "GamepadMenu"
+    expect(captured) { press(full, GCInputButtonMenu) }
+    expect(captured + "+") { shoulder.setValue(1) }
     precondition(host.performAccessiblePress(node("options")))
     RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
-    expect("-GAAUGD") { press(full, GCInputButtonB) }
-    expect("-GAAUGD") { press(full, GCInputButtonA) }
+    expect(captured + "+-") { shoulder.setValue(0) }
+    expect(captured + "+-D") { press(full, GCInputButtonB) }
+    expect(captured + "+-D") { press(full, GCInputButtonA) }
   }
 }

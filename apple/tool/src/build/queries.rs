@@ -15,10 +15,7 @@ pub fn package<'a>(app: &Path, manifest: &'a contract::Manifest) -> Option<&'a s
     unanswered(app).then_some(package)
 }
 
-/// Whether no other provider answers the app's sources.
-pub fn unanswered(app: &Path) -> bool {
-    !app.join("rust").is_dir() && !app.join("app.ts").is_file() && !app.join("app.ibc").is_file()
-}
+pub use live::unanswered;
 
 pub fn ios(
     app: &Path,
@@ -36,8 +33,9 @@ pub fn ios(
                 .into(),
         );
     }
+    // An app with its own Canvas drawer opens in development without answers. A release refuses its queries.
     if selection::app_drawers_requested(plan, app, false) && !manifest.draws_in_rust() {
-        return Err(format!("rust.module.package `{name}` cannot run live queries beside a Canvas drawer. Export the queries from app.ts."));
+        return Ok(None);
     }
     select(app, name, plan, origin).map(Box::new).map(Some)
 }
@@ -48,46 +46,10 @@ pub fn select(
     plan: &exact_plan::Plan,
     origin: bool,
 ) -> std::result::Result<Selection, String> {
-    let refusal = |why: &str| {
-        format!("rust.module.package `{package}` {why}. Use resource queries in a standalone app or export the sources from app.ts instead.")
-    };
-    let sends_to_app = || {
-        plan.actions.iter().any(|action| {
-            exact_plan::bytecode::instructions_of(plan.code_at(action.body))
-                .flatten()
-                .any(|step| {
-                    step.op == exact_plan::Opcode::Send
-                        && exact_core_plan::app_source_names(plan)
-                            .any(|name| name == plan.str(exact_plan::StrId(step.args[1] as u32)))
-                })
-        })
-    };
-    if origin
-        || sends_to_app()
-        || exact_core_plan::app_source_names(plan).any(|name| {
-            !plan
-                .resources
-                .iter()
-                .any(|row| plan.str(row.source) == name)
-        })
-    {
-        return Err(refusal("can only answer resource queries"));
-    }
     if native_views::local::has_calls(plan) {
-        return Err(refusal("cannot also dispatch local module calls"));
+        return Err(format!("rust.module.package `{package}` cannot also dispatch local module calls. Export the sources from app.ts instead."));
     }
-    if app.join("app.ibc").is_dir() {
-        return Err(refusal("needs the app.ibc directory removed"));
-    }
-    if app.join("delivery.json").exists() {
-        return Err(refusal("needs a build without delivery.json"));
-    }
-    let selected = live::selection(app, package)
-        .map_err(|why| refusal(&format!("needs a live data crate. {why}")))?;
-    if selected.drawing {
-        return Err(refusal("cannot also export a Canvas drawer"));
-    }
-    Ok(selected)
+    live::standalone(app, package, plan, origin)
 }
 
 pub(super) const LIBRARY: &str = "exact_query_product";

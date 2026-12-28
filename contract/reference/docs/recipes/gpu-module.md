@@ -409,7 +409,7 @@ On Linux, the screen reader reads both when the canvas has no elements inside it
 
 ## Show several at once
 
-On iOS, macOS, Linux and Windows, up to four of these canvases can run at a time, as the panes of a terminal.
+On Android, iOS, macOS, Linux and Windows, up to four of these canvases can run at a time, as the panes of a terminal.
 Each has its own thread and GPU device, and removing one leaves the others as they are. One more shows
 nothing, and its `error=` hears why:
 
@@ -417,7 +417,8 @@ nothing, and its `error=` hears why:
 At most 4 app surfaces can be mounted at a time. Remove one before showing "terminal".
 ```
 
-A canvas on a page behind the one in front still counts. On the web each canvas has a worker of its
+A canvas on a page behind the one in front still counts, also while a new page moves in. One more is
+refused at once and stays stopped when the other page leaves. On the web each canvas has a worker of its
 own, and several at once have not been tried.
 
 Canvases can share a name. Some things then belong to each canvas, and some to the name:
@@ -545,8 +546,10 @@ that `device` makes everything again.
   the canvas and mount it again. Resizing it alone leaves it stopped.
 - The surface gets its arguments and `postMessage`, and sends messages, errors and `exactSurface`
   values. It gets no fingers and no keys, and no description reaches TalkBack.
-- `cx.glyphs()` draws each character as a box. Bring your own rasterizer for text.
-- The app can mount one surface at a time. A second one raises `error`.
+- `cx.glyphs()` uses Android’s fonts and your Contract’s `font` declarations. The grid measures
+  `0` at the display density. Each `grid.upload` draws up to 64 new clusters. Return its
+  `Next` from `draw` so the grid can finish filling the atlas on later frames.
+- Up to four surfaces can run at once. A fifth raises `error=` and stays stopped until remounted.
 - Choose either `surfaces` or `worlds`. An app with surfaces cannot use Android signed updates.
 - `exact check android` checks the manifest and canvas names. The build links the surface crate
   and checks the names and types of the arguments against `ARGS`.
