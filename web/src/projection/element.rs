@@ -259,6 +259,7 @@ pub(super) fn open(
             .contains(&(site.0 as usize));
     page.cold.pressed |= queued;
     page.cold.labelled |= queued && labelled;
+    page.cold.focuses |= queued && crate::control::large_presses::presses(plan).focuses;
     if enabled && kind == 1 && reader {
         let own_script = !census.split_regions && census.literal_window.is_none();
         if own_script && crate::control::admission::outside(plan) {

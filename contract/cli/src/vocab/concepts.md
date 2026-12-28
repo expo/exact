@@ -1910,6 +1910,8 @@ next group. Leave their size, colour and padding unsaid. A button whose face is 
 written (a status dot beside its label, or a label in a `font-family` of yours) keeps its
 left and right padding as room inside its capsule.
 
+On iOS 27.1 or later, give a header or bottom toolbar button `-exact-bar-axis="horizontal-only"` to hide it when no horizontal bar is available, or `"vertical-preferred"` to favor the side bar. `"automatic"` restores the default.
+
 ```contract
 routes nav
   home "/"
@@ -2060,9 +2062,9 @@ component App
 names: share-sheet, sharesheet, UIActivityViewController, NSSharingServicePicker, navigator.share, Share.share, Sharing.shareAsync, shareAsync, share-card, share-image, share-png
 
 `share(title=, text=, html=, url=, files=)` opens the system share sheet. Pass
-`text=` for a message or `url=` for a link. On iOS and macOS, each
+`text=` for a message or `url=` for a link. On iOS, macOS and Android, each
 `"#id"` in `files=` shares a picture of that element as it appears on
-screen. The web and Android reject a picture outside
+screen. The web rejects a picture outside
 `if page.canSharePictures`, where `page` is an `exactPage()` resource.
 On the web, `files=` takes the `app:/` paths of files that the app holds:
 enable `app-sources` in `app.json` and export `shareFiles(paths)` from
@@ -2097,7 +2099,7 @@ not an error.
 On iOS, macOS and Android, `exactPage().canShareFiles` is false even with
 an `fs.read` grant. The host check rejects a literal `app:/` path in
 `files=` outside `if page.canShareFiles`. If a computed entry is a path,
-iOS and macOS refuse the whole request at run time.
+all three refuse the whole request at run time.
 
 ## use: an app in several `.contract` files
 names: import, imports, export, exports, require, include, multiple files, several files, split, by platform, platform-specific file

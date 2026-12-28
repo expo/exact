@@ -260,7 +260,7 @@ component App:
 }
 
 #[test]
-fn quiet_push_requires_routes_and_an_ios_target() {
+fn quiet_push_requires_routes_and_push_registration() {
     let app = tempfile::tempdir().unwrap();
     let entry = app.path().join("app.contract");
     let manifest = app.path().join("app.json");
@@ -274,7 +274,7 @@ fn quiet_push_requires_routes_and_an_ios_target() {
     for (prefix, host, fix) in [
         ("", "ios", "Declare routes"),
         (routes, "ios", "subscribePush"),
-        (routes, "android", "Only iOS"),
+        (routes, "android", "subscribePush"),
         (routes, "macos", "Only iOS"),
         (routes, "web", "Only iOS"),
     ] {

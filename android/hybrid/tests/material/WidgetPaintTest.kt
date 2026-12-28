@@ -55,14 +55,14 @@ class WidgetPaintTest {
             addActivityIfNotPresent(name)
             addIntentFilterForActivity(name, IntentFilter(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) })
         }
-        widgetFile(activity, "a").run { parentFile!!.mkdirs(); writeText("0 []\n") }
+        widgetFile(activity, "a.values").run { parentFile!!.mkdirs(); writeText("0 []\n") }
         val manager = AppWidgetManager.getInstance(activity)
         val id = shadowOf(manager).createWidget(TestWidget::class.java, activity.resources.getIdentifier("exact_widget_name", "layout", activity.packageName))
         val size = SizeF((width + 2 * INSET).toFloat(), (height + 2 * INSET).toFloat())
         manager.updateAppWidgetOptions(id, Bundle().apply {
             putParcelableArrayList(AppWidgetManager.OPTION_APPWIDGET_SIZES, arrayListOf(size))
         })
-        WidgetViews(activity, "a", "61", name) { _, _, _, _, _ -> fields.toTypedArray() }.show(manager, intArrayOf(id))
+        WidgetViews(activity, "a", "61", name) { _, _, _, _, _, _ -> fields.toTypedArray() }.show(manager, intArrayOf(id))
         val view = shadowOf(manager).getViewFor(id)
         return place(view, size.width.toInt(), size.height.toInt())
     }
