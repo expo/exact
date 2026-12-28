@@ -70,8 +70,9 @@ final class SessionView: NSView {
   func contentHit(at point: NSPoint) -> NSView? { hitTest(point) }
   func take() {}
 }
-@MainActor func postAppNativeEvent(
-  _ host: SessionView, _ target: ExactSceneTarget, _ kind: UInt32, _ wire: String, _ scene: Snapshot
+@MainActor func postAppNativeEventWithRequest(
+  _ host: SessionView, _ target: ExactSceneTarget, _ kind: UInt32, _ request: UInt64,
+  _ wire: String, _ scene: Snapshot
 ) -> Bool {
   precondition(target.node == 7)
   let event = SceneNativeEvent(rawValue: kind)!
@@ -138,7 +139,7 @@ try MainActor.assumeIsolated {
   let denied = folder.appendingPathComponent("denied")
   for url in [a, b, denied] { try Data(url.lastPathComponent.utf8).write(to: url) }
   @MainActor func accepts(_ commit: Bool = false) -> Bool {
-    host.localLinkDrop(drag, commit: commit) == true
+    host.localLinkDrop(drag, commit: commit) == .copy
   }
   drag.offer([a])
   precondition(accepts())
@@ -158,12 +159,12 @@ try MainActor.assumeIsolated {
   other.addSubview(sibling)
   other.views[7] = sibling
   drag.draggingDestinationWindow = second
-  precondition(other.localLinkDrop(drag, commit: false) == true)
+  precondition(other.localLinkDrop(drag, commit: false) == .copy)
   pane.draggingEnded(drag)
   precondition(other.events.last == .localleave && host.events.last == .localover)
   // Reuse the sequence number to detect a retained pasteboard offer.
   let afterEnd = drag.reads
-  precondition(other.localLinkDrop(drag, commit: false) == true)
+  precondition(other.localLinkDrop(drag, commit: false) == .copy)
   precondition(drag.reads > afterEnd, "The sheet kept the previous drag's files")
   pane.draggingEnded(drag)
   drag.draggingDestinationWindow = window
@@ -386,8 +387,8 @@ try MainActor.assumeIsolated {
   other.importedFiles = MacImportedFiles(root: closing)
   drag.draggingDestinationWindow = second
   drag.offer([held])
-  precondition(other.localLinkDrop(drag, commit: false) == true)
-  precondition(other.localLinkDrop(drag, commit: true) == true)
+  precondition(other.localLinkDrop(drag, commit: false) == .copy)
+  precondition(other.localLinkDrop(drag, commit: true) == .copy)
   waitFor { copyStarted.wait(timeout: .now()) == .success }
   other.retired = true
   other.importedFiles.close()

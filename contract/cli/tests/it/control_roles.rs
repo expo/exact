@@ -167,7 +167,7 @@ fn an_accent_role_says_what_to_use_instead() {
     let instead = "name the token otherwise, as in `brand.accent`";
     let view = SWITCHES.replace(" accent-color=\"accent.brand\"", "");
     let design = "  AccentColor = #0b66d6\n";
-    let said = unreachable(&app("role", "\"macos\": {}", design, &view));
+    let said = unreachable(&app("accent-role", "\"macos\": {}", design, &view));
     assert_eq!(said.len(), 1, "{said:?}");
     assert!(said[0].contains(instead), "{said:?}");
     let design = "  accent.brand = #0b66d6\n";
