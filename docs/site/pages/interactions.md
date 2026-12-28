@@ -1961,9 +1961,9 @@ On the web, focus a handle and press Space to lift, use the arrows to move, then
 | `swipeleft`, `swiperight` | On release after a sideways drag of at least 64 points by default | Yes | Yes | Yes | Yes | Yes |
 | `hover` | With `true` and `false` as the pointer enters and leaves | Yes | Yes | Yes | Not yet | Yes |
 | `pan` | With the distance moved | Yes | Yes | Yes | Yes | Refused |
-| `pointerdown`, `pointerup` | With a `PointerEvent` | Yes | [Yes](#track-one-hold) | Yes | [Yes](#track-one-hold) | On a range |
-| `pointermove` | With a `PointerEvent` | Yes | [Yes](#track-one-hold) | Yes | [While held](#track-one-hold) | Refused |
-| `pointercancel` | With a `PointerEvent`, when the system takes the pointer | Yes | Yes | Yes | [Yes](#track-one-hold) | On a range |
+| `pointerdown`, `pointerup` | With a `PointerEvent` | Yes | [Yes](#track-one-hold) | Yes | [Yes](#track-one-hold) | [Yes](#track-one-hold) |
+| `pointermove` | With a `PointerEvent` | Yes | [Yes](#track-one-hold) | Yes | [While held](#track-one-hold) | [Yes](#track-one-hold) |
+| `pointercancel` | With a `PointerEvent`, when the system takes the pointer | Yes | Yes | Yes | [Yes](#track-one-hold) | [Yes](#track-one-hold) |
 | `wheel` | With a `WheelEvent` | Yes | Refused | Yes | Refused | Refused |
 
 "Not yet" means that `exact check` accepts the event, but the host does not send it yet.
@@ -2096,13 +2096,13 @@ The second button does the opposite. It fills its row, so the empty space betwee
 
 On the web, iOS and Android, Exact sends `pointerdown`, `pointermove` and `pointerup` only for the primary pointer. With two fingers down, lifting the first ends the hold. The second finger doesn't take over. On iOS and Android, `e.isPrimary` is therefore true in these three handlers. On the web, an action that reads `e.isPrimary` hears every finger instead, and the field is true only for the first one. Use `e.pointerId` to tell the others apart.
 
-An element with `pointerdown` and `pointerup` hears a press of the primary button and, once, the end of that press. On the web it hears the end wherever the pointer is by then, also when the browser cancels the press. These two handlers don't take the pointer: text inside can be selected, the controls inside keep their `press`, and the elements inside and around it hear the pointer too. To keep a press from the elements around this one, call `stopPropagation()` in the `pointerdown` action. On macOS, a button and the boxes around it can all hear the press. Unless a drag takes the pointer, an element under the release also hears `pointerup`. A listener on both paths hears it once. On iOS, Windows and Android, only the innermost element with a pointer handler hears a press.
+An element with `pointerdown` and `pointerup` hears a press of the primary button and, once, the end of that press. On the web it hears the end wherever the pointer is by then, also when the browser cancels the press. These two handlers don't take the pointer: text inside can be selected, the controls inside keep their `press`, and the elements inside and around it hear the pointer too. To keep a press from the elements around this one, call `stopPropagation()` in the `pointerdown` action. On macOS, a button and the boxes around it can all hear the press. Unless a drag takes the pointer, an element under the release also hears `pointerup`. A listener on both paths hears it once. On iOS, Windows, Android and Linux, only the innermost element with a pointer handler hears a press.
 
 To make an element that can be dragged, bind `pointermove` on it as well. On the web, a drag begins when the pointer has moved more than four CSS pixels. From then on the element captures the pointer: it keeps receiving moves and the release outside its bounds, the other elements hear no moves, and the drag ends without a `press`. An element around it that heard the press still hears its end. Save `e.pointerId` on `pointerdown` and handle only the moves and release that match it.
 
 Use `pointerup` to clear the hold and `press` to activate the button. A tap sends `pointerup` followed by `press`. If the browser interrupts a captured touch, the button gets `pointerup` without `press`. In both cases, `e.buttons` is zero on `pointerup`.
 
-To tell an interruption from a release, add `pointercancel` on the web, iOS, macOS, Android and Windows, or on [a range on Linux](controls.md#sliders-and-progress). The element then hears one of the two at the end of each press: `pointerup` for a release and `pointercancel` for an interruption. Without a `pointercancel` handler it hears `pointerup` for both.
+To tell an interruption from a release, add `pointercancel`. The element then hears one of the two at the end of each press: `pointerup` for a release and `pointercancel` for an interruption. Without a `pointercancel` handler it hears `pointerup` for both.
 
 On macOS and Windows, the same pattern works with the mouse. If the window loses focus during a hold, the button gets the end of the press once and no `press`. On Windows, the element that hears the press also hears the release, wherever it happens. If it has `pointermove`, it receives every move until then, also outside its bounds, and moving more than four layout pixels ends the hold without a `press`. A press on a slider, a scroll bar or a text field stays with that control, so the elements around it do not hear it. A slider sends the events of its own press.
 
@@ -2151,7 +2151,11 @@ As on the web, a `pan` or a `gesture` shares the finger with the elements in it:
 
 An element that an `if` removes during a hold hears nothing more, so end the hold in the action that removes it. A text field, an `iframe`, a native view and a `text` inside another `text` send no pointer events on iOS or Android, and `exact check` refuses the handlers on them. TalkBack and a keyboard send only `press`.
 
-This button records while it is held. A finger that scrolls away discards the recording, and a tap opens the chat. It works on the web, iOS, macOS, Android and Windows:
+On Linux, an element with one of the four events hears the main button of a mouse, the first finger or a pen, and keeps it until the end, also outside its bounds. `e.pointerId` is always 1. With `pointermove`, it also hears a mouse that moves over it with no button down, and a drag of more than four CSS pixels ends without a `press`. When a page or a list scrolls with the finger, or a `gesture` takes the drag, the hold ends with `pointercancel`. To keep the finger from a scroller, set `touch-action="none"` on the element. Linux refuses other values there. A dialog that opens also ends the hold with `pointercancel`, and so does the app when it disables the element. A text field, a `select`, a checkbox, a switch, a slider, a scroll bar or a date, time, color or file input inside the element keeps its own press. As in a browser, a finger on a `scroll` or a list inside the element scrolls it, whatever the `touch-action` of the element, and ends the hold with `pointercancel`. To hold a `scroll` still, set `touch-action="none"` and a pointer handler on the `scroll` itself.
+
+On Linux, `exact check` refuses the four events on a text field, an `iframe`, a native view, a `text` inside another `text`, and an element inside a button or a link. An app with Rust modules or queries, live activities, signed updates, server regions or a game can't use them on Linux yet.
+
+This button records while it is held. A finger that scrolls away discards the recording, and a tap opens the chat. It works on every host:
 
 ```contract
 component Record:

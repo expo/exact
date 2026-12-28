@@ -1155,6 +1155,13 @@ pub fn uses_native_panes(dataset: &str) -> bool {
     layout.is_none_or(|word| PANE_LAYOUTS.contains(&word.as_str()))
 }
 
+pub fn fits_secondary_pane(dataset: &str) -> bool {
+    matches!(
+        exact_core_eval::native_props::string_property(dataset, "pane-layout").as_deref(),
+        Some("split fit" | "vertical-fit")
+    )
+}
+
 pub fn gesture_spec(dataset: &str) -> Option<String> {
     exact_core_eval::native_props::string_property(dataset, GESTURE)
 }
