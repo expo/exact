@@ -68,6 +68,7 @@ struct ProbeSheets {
 }
 
 extension SessionView {
+  func placement(_ id: UInt32) -> (UIView, CGRect)? { (self, bounds) }
   func resize(_ frame: CGRect) -> Bool {
     guard self.frame != frame else { return false }
     self.frame = frame
@@ -736,6 +737,39 @@ extension FoldHostProbeMain {
         combined.0 == zero && combined.1 == all.1 && combined.2 == zero
           && combined.3 == all.3 && combined.4 == zero && probe_guide().left == 30,
         "ordinary regions and guide changed when sampled together")
+      probe_view_fields(3)
+    }
+    if #available(iOS 17, *) {
+      probe_view_fields(256)
+      let initial = card.traitCollection
+      let bounds = host.window?.bounds
+      func verifyClasses() {
+        let traits = card.traitCollection
+        check(
+          probe_placement() >> 8 & 15 == traits.horizontalSizeClass.rawValue
+            && probe_placement() >> 12 == traits.verticalSizeClass.rawValue
+            && host.window?.bounds == bounds, "stale local size classes")
+      }
+      _ = sampleViewGeometry(host)
+      verifyClasses()
+      card.traitOverrides.horizontalSizeClass =
+        initial.horizontalSizeClass == .regular ? .compact : .regular
+      card.updateTraitsIfNeeded()
+      verifyClasses()
+      card.traitOverrides.verticalSizeClass =
+        initial.verticalSizeClass == .regular ? .compact : .regular
+      card.updateTraitsIfNeeded()
+      verifyClasses()
+      card.traitOverrides.remove(UITraitHorizontalSizeClass.self)
+      card.traitOverrides.remove(UITraitVerticalSizeClass.self)
+      card.updateTraitsIfNeeded()
+      verifyClasses()
+      host.views.removeValue(forKey: 93)
+      _ = sampleViewGeometry(host)
+      check(
+        probe_placement() >> 8 & 15 == host.traitCollection.horizontalSizeClass.rawValue,
+        "flattened box missed its hosting view")
+      host.views[93] = card
       probe_view_fields(3)
     }
     card.frame.size.height = 6

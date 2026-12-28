@@ -191,6 +191,7 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
                 &root.join("apple/swift/NativeChain.swift"),
                 &root.join("apple/panes/AdjacentBar.swift"),
                 &root.join("apple/swift/ViewGeometry.swift"),
+                &root.join("apple/swift/SizeClasses.swift"),
                 &root.join("apple/swift/ViewMargins.swift"),
                 &root.join("apple/swift/ControllerMargins.swift"),
                 &harness_path,
