@@ -330,6 +330,9 @@ pub(super) fn command(
     if selected.suggestions {
         directory.as_mut_os_string().push("-suggestions");
     }
+    if selected.inset_clip {
+        directory.as_mut_os_string().push("-inset-clip");
+    }
     if selected.box_edges {
         directory.as_mut_os_string().push("-box-edges");
     }
@@ -371,6 +374,7 @@ pub(super) fn command(
         (selected.localized, "exact_localized"),
         (selected.text_language, "exact_text_language"),
         (selected.box_edges, "exact_box_edges"),
+        (selected.inset_clip, "exact_inset_clip"),
         (selected.text_size_limit, "exact_text_size_limit"),
         (selected.conditional_pan || development, "exact_layout_pan"),
         (selected.slider_limits, "exact_slider_limits"),

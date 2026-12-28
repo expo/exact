@@ -6,6 +6,7 @@ fn main() {
         "snapshot",
         "revision",
         "observation",
+        "inset_clip",
         "box_edges",
         "language",
         "sliders",

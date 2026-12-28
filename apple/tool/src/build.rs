@@ -524,6 +524,7 @@ fn build_at(
         own.config.range_frames = enabled(exact_core_plan::uses_range_frame);
         own.config.scroll_metrics = enabled(exact_core_plan::uses_scroll_metrics);
         own.config.text_language = enabled(exact_core_plan::text_language);
+        own.config.inset_clip = enabled(exact_core_plan::inset::inset_clip);
         own.config.text_size_limit = enabled(exact_core_plan::text_size_limit);
         hooks.canvas_keyboard = canvas_config.is_some_and(|config| config.canvas_keyboard);
         let textarea = hooks.select_fields(
@@ -929,6 +930,9 @@ fn build_at(
         }
         if own.config.text_language {
             text_language::emit(companion, &mut header, &mut registry);
+        }
+        if hooks.inset_clip {
+            text_size_limit::emit_inset_clip(companion, &mut header, &mut registry);
         }
         if hooks.text_size_limit {
             text_size_limit::emit(companion, &mut header, &mut registry);

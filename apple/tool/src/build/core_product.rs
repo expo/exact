@@ -337,6 +337,7 @@ impl Selected {
             && !(per_app && self.config.timer_delays)
             && !self.config.uikit.button_metrics
             && !(per_app && exact_core_plan::text_language(plan))
+            && !(per_app && exact_core_plan::inset::inset_clip(plan))
             && !(per_app && exact_core_plan::text_size_limit(plan))
         {
             return Ok(());

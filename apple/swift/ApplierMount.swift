@@ -461,6 +461,7 @@ extension SessionView {
       // are known, including a wrapper that just changed tier or rank.
       if ordering || tail || moved, let snapshot { applyPaintOrder(id, snapshot) }
       mountBoxShadowHook(self, id)
+      if framing { mountLeafClip(self, id) }
       if framing { syncTransformHook(self, id) }
     #endif
     return target
@@ -555,3 +556,5 @@ private func chromeReadoutRoute<T>(_: T, _: UInt32, _: Snapshot) -> UInt32? {
 }
 private func paragraphOwner(_: some UIView, _: UInt32) -> Bool { false }
 private func scrollBorder<T>(_: T?) -> CGFloat { 0 }
+
+@inline(__always) private func mountLeafClip(_: some UIView, _: UInt32) {}

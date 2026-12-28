@@ -4,7 +4,7 @@ use super::*;
 
 /// The switches that the scene's generator reads. The renderer reads the rows of the app's engine,
 /// so both are built with the same ones.
-const SCENE: [&str; 34] = [
+const SCENE: [&str; 35] = [
     "access_sets",
     "advisory",
     "apple_backdrop",
@@ -18,6 +18,7 @@ const SCENE: [&str; 34] = [
     "hatches",
     "host_appkit",
     "hover_look",
+    "inset_clip",
     "interest",
     "mac_table",
     "mac_type_select",

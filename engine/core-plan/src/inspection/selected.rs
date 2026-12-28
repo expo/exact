@@ -125,7 +125,7 @@ pub(super) fn needs_node_check<const SELECT: u32>(
     match vocab::StyleId::from_bit(u32::from(b.id)) {
         #[cfg(any(not(exact_core_product), exact_vectors))]
         Some(Transform) => rule.is_some(),
-        #[cfg(any(not(exact_core_product), exact_vector_clips))]
+        #[cfg(any(not(exact_core_product), exact_vector_clips, exact_inset_clip))]
         Some(ClipPath | SvgMask) => rule.is_some(),
         #[cfg(any(not(exact_core_product), exact_vector_gradients))]
         Some(Fill | Stroke | Cx | Cy | R | StopColor | StopOpacity) => rule.is_some() && !computed,
@@ -184,9 +184,14 @@ pub(super) fn style_refusal<const SELECT: u32>(
             return Some("value.style.transform");
         }
     }
-    #[cfg(any(not(exact_core_product), exact_vector_clips))]
+    #[cfg(any(not(exact_core_product), exact_vector_clips, exact_inset_clip))]
     if (b.is_style(StyleId::ClipPath) || b.is_style(StyleId::SvgMask))
-        && (!sites::svg_part(n) || b.direct_text(p).is_none())
+        && !(sites::svg_part(n) && b.direct_text(p).is_some())
+        && !(cfg!(any(not(exact_core_product), exact_inset_clip))
+            && host == crate::AdmissionHost::UIKit
+            && b.is_style(StyleId::ClipPath)
+            && (n.node_type == NodeType::Text as u8 || sites::button(p, n))
+            && b.direct_text(p).is_some_and(crate::inset::supported))
     {
         return Some(if b.is_style(StyleId::ClipPath) {
             "value.style.clip_path"

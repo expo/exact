@@ -728,6 +728,7 @@ pub(super) fn archive_command(
             "-suggestions",
         ),
         (account.is_some_and(|a| a.archive.localized), "-localized"),
+        (account.is_some_and(|a| a.archive.inset_clip), "-inset-clip"),
         (account.is_some_and(|a| a.archive.box_edges), "-box-edges"),
         (
             account.is_some_and(|a| a.archive.text_language),
@@ -799,6 +800,7 @@ pub(super) fn archive_command(
             (account.archive.localized, "exact_localized"),
             (account.archive.text_language, "exact_text_language"),
             (account.archive.box_edges, "exact_box_edges"),
+            (account.archive.inset_clip, "exact_inset_clip"),
             (account.archive.text_size_limit, "exact_text_size_limit"),
             (
                 account.archive.conditional_pan || development,
