@@ -606,7 +606,7 @@ fn a_host_that_cannot_forget_a_kept_value_says_what_works_there() {
         let findings = (op.handler)(&request).findings;
         findings
             .iter()
-            .any(|d| format!("{d:?}").contains("Assign the state its initial value here"))
+            .any(|d| format!("{d:?}").contains("can remove a kept value."))
     };
     for host in ["ios", "macos", "android", "windows"] {
         assert!(refused(host), "{host}");
