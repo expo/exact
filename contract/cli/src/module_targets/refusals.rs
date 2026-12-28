@@ -238,7 +238,7 @@ pub(crate) fn suggestions_refusal(
     span: Span,
 ) -> Option<CompileError> {
     let (hosts, remedy) = if kind == SuggestionKind::Range {
-        ("The web, Linux and Windows mark", "`{target}` draws a slider without marks. Remove `list`: the slider moves by `step` without it")
+        ("The web, iOS 26 and later, macOS, Linux and Windows mark", "`{target}` draws a slider without marks. Remove `list`: the slider moves by `step` without it")
     } else if kind == SuggestionKind::Text {
         ("The web, iOS and macOS offer", "`{target}` offers no suggestions for a text field. Remove `list` and show a `button` for each suggestion below the field")
     } else {
@@ -252,7 +252,7 @@ pub(crate) fn suggestions_refusal(
     let shown = target == "web"
         || matches!(
             (target, kind),
-            ("linux" | "windows", SuggestionKind::Range)
+            ("linux" | "windows" | "ios" | "macos", SuggestionKind::Range)
                 | ("ios" | "macos", SuggestionKind::Text)
                 | ("ios", SuggestionKind::Date)
         );

@@ -644,6 +644,7 @@ extension SessionView {
     // Install the incoming keyframe before adding the transition to its scale.
     fades.apply(self, snapshot, updates)
     transitions.apply(self, snapshot)
+    refreshSliderLists(self, snapshot, touched, !removed.isEmpty || !inertRoots.isEmpty)
     press.refresh(self)
     let reordered = !reorderedParents.isEmpty
     syncAppMenuCommands(
@@ -1348,6 +1349,7 @@ struct MacUpdateFonts {
 // An app with a heading links the concrete overload.
 @inline(__always) private func headMacText<T>(_: T, _: Snapshot, _: UInt32) {}
 
+@inline(__always) private func refreshSliderLists<T>(_: T, _: Snapshot, _: Set<UInt32>, _: Bool) {}
 private func boxEdges<T>(_: T, _: UInt32) -> UInt32 { 0 }
 private func applyBoxEdges(_: some NSView, _: UInt32) {}
 

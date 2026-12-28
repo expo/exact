@@ -905,7 +905,14 @@ struct MacSelectPicks {
 }
 extension SessionView { @inline(__always) func finishSelectPicks(refused: Bool = false) {} }
 "#);
+    swift_sources!(swift; selected.slider_marks => [
+        include_str!("../../../apple/scene/SliderMarks.swift"),
+        include_str!("../swift/SliderMarks.swift")
+    ]);
     if selected.form_controls && selected.native_hints {
+        swift_sources!(swift; !selected.slider_marks => [
+            "@inline(__always) func markMacSlider(_: SceneRangeView, _: ExactSceneFormControl?) {}\n"
+        ]);
         swift_sources! { swift;
             selected.archive_plan.control_label => [include_str!("../swift/ControlLabel.swift")];
             selected.archive_plan.date_picker => [PICKER_VALUE];
