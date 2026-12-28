@@ -375,7 +375,8 @@ gpu.pass(self.background, |pass| { /* … */ })?;
 
 The colour is the one that a box in the canvas's place shows. `light-dark()`, the nearest
 `color-scheme` and `setScheme` all count. When one of them changes the colour, `args` runs once
-with the new values and the surface draws once. A colour outside sRGB is clipped to it.
+with the new values and the surface draws once. A colour outside sRGB is clipped to it. `AccentColor`
+is the nearest `accent-color`, else the design's colour for it, else the system's.
 
 `color(…)` takes one literal, and belongs only in the arguments of a surface. To choose while the app
 runs, pass each colour and a boolean that says which one to draw. An app's own `fn color` keeps its
