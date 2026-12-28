@@ -20,6 +20,12 @@ fn realized_tab_stacks_stay_attached_and_lazy_tabs_defer_selection() {
     let bin = compile(&tab_src, "tab_stack");
     let seeds = [
         (
+            "drops-reselection",
+            "if index == selectedTabIndex, dragRests(self)",
+            "if index == selectedTabIndex",
+            "reselecting Search must send one press to the router",
+        ),
+        (
             "uses-inert",
             "snapshot.acceptsTarget(node.node, generation: node.generation),",
             "!snapshot.inert(node.node),",

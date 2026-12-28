@@ -1,8 +1,8 @@
 use super::{parse_nm_symbol_line, HashSet, Result};
 use exact_core_plan::{
     lists, needs_date_picker, needs_file_picker, needs_time_picker, open_url_required,
-    orientationlock_required, share_required, uses_show_picker, wakelock_required,
-    window_requests_required,
+    orientationlock_required, share_required, show_file_required, uses_show_picker,
+    wakelock_required, window_requests_required,
 };
 use exact_plan::Plan;
 
@@ -267,13 +267,16 @@ pub(crate) fn bridges(
         ("WidgetValuesStubKt", false, &[]),
         (
             "OpenUrlNative",
-            open_url_required(plan) || share_required(plan),
+            open_url_required(plan) || share_required(plan) || show_file_required(plan),
             &["take"],
         ),
         // The sheet reads from OpenUrlNative too, so its own class tells the two readers apart.
         ("ShareKt", share_required(plan), &[]),
         ("ShareStubKt", false, &[]),
         ("SharePicturesStubKt", false, &[]),
+        ("ShowFileKt", show_file_required(plan), &[]),
+        ("ShowFileStubKt", false, &[]),
+        ("LaunchQueueStubKt", false, &[]),
     ];
     let exports: HashSet<_> = symbols
         .lines()
@@ -299,7 +302,11 @@ pub(crate) fn bridges(
     let png = sanitizes(exact_pkg_clipboard::WRITE_PNG);
     let class = "exact.modules.exact_clipboard.ExactClipboardSanitizer";
     let fix = |needed| if needed { "add" } else { "remove" };
-    for (class, needed) in [(class, html || png), (sharing::CLASS, sharing::used(plan))] {
+    for (class, needed) in [
+        (class, html || png),
+        (sharing::CLASS, sharing::used(plan)),
+        (sharing::SHOWN_CLASS, show_file_required(plan)),
+    ] {
         if dex.contains(class) != needed {
             return Err(format!("{} DEX class {class}", fix(needed)));
         }

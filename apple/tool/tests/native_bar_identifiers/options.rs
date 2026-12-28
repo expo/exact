@@ -118,3 +118,35 @@ fn a_separate_search_tab_stands_apart_from_the_others() -> exact_apple_tool::Res
     }"#,
     )
 }
+
+#[test]
+#[ignore = "drives the tabs recipe through UIKit's Clear and Cancel buttons"]
+fn cancel_in_the_search_tab_returns_to_the_previous_stack() -> exact_apple_tool::Result<()> {
+    let recipe = include_str!("../../../../contract/reference/docs/recipes/tabs.md");
+    let (_, section) = recipe
+        .split_once("\n## Return from a search tab\n")
+        .unwrap();
+    let (_, block) = section.split_once("```contract\n").unwrap();
+    let source = block.split_once("```").unwrap().0;
+    let landing = source
+        .replace("autofocus=true", "")
+        .replace("cancel=leave", "");
+    let device = Simulator::named_for_automation(&format!("search-tab-{}", std::process::id()))?;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("search-tab.contract");
+    for (returns, contract) in [(true, source), (false, landing.as_str())] {
+        fs::write(&path, contract)?;
+        let options = Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        };
+        let app = build::build_app_core_from(options, "search-tab", &path)?;
+        device.install(&app)?;
+        let test = include_str!("../navigation/SearchTab.swift")
+            .replace("PRODUCT_IDENTIFIER", &app.identifier)
+            .replace("RETURNS", &returns.to_string());
+        ui::run_xctest(&device, "testSearchTab", &test)?;
+    }
+    Ok(())
+}

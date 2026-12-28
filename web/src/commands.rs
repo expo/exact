@@ -75,6 +75,7 @@ pub(crate) struct Selection {
     pub(crate) field_command: Cell<bool>,
     pub(crate) block_moves: Cell<bool>,
     pub(crate) outbound: bool,
+    pub(crate) show_file: bool,
     /// A mutation takes the outcome of a `share`.
     share_send: bool,
     copy_text: bool,
@@ -470,6 +471,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                     seen.media_seek |= name == "fastSeek";
                     seen.focus |= matches!(name, "requestPictureInPicture" | "fastSeek");
                     seen.outbound |= matches!(name, "openURL" | "share");
+                    seen.show_file |= name == "showFile";
                     seen.copy_text |= name == "copyText" && plan.facts.modules.copies;
                     seen.fields |= matches!(name, "format" | "setRangeText");
                     seen.dialog |=
@@ -793,6 +795,7 @@ impl Selection {
             || self.page_fullscreen
             || self.exit_fullscreen
             || self.outbound
+            || self.show_file
             || self.copy_text
             || self.event_commands
             || self.post_message
@@ -1090,7 +1093,7 @@ pub(crate) fn wire(
         let inert = crate::control::Inert::for_plan(plan);
         script.push_str(&inert.guard(include_str!("popover-tab.js")));
     }
-    if selection.outbound && !selection.share_send {
+    if !selection.share_send {
         script.push_str(&crate::outbound::script(plan));
     }
     if selection.copy_text {
