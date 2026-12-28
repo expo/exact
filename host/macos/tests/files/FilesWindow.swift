@@ -189,12 +189,33 @@ extension ExactMacAppDelegate {
     settle("kept the copy of an input that left") { copies() == 3 }
     check(text("log") == log)
 
+    let hidden = input("docs")
+    check(hidden.isHiddenOrHasHiddenAncestor && !hidden.canBecomeKeyView)
+    let opener = find("import")!
+    func fromButton() -> NSOpenPanel {
+      _ = window.makeFirstResponder(host)
+      press("import")
+      settle("no sheet for the hidden input") { hidden.panel?.sheetParent === window }
+      return hidden.panel!
+    }
+    let sheet = fromButton()
+    check(sheet.allowedContentTypes == [.plainText] && sheet.allowsMultipleSelection)
+    press("import")
+    settle("second press") { text("requests") == "2" }
+    check(window.sheets == [sheet] && hidden.panel === sheet)
+    answer(sheet, [])
+    logs("[cancel]")
+    settle("focus after cancel") { host.activeFocusedMacNodeId() == opener }
+    answer(fromButton(), [sources[0]])
+    logs("[été 50%.txt text/plain 3]")
+    settle("focus after import") { host.activeFocusedMacNodeId() == opener }
+
     // The copies last as long as the window, and an unfinished one goes with it.
     press("toggle")
     settle("the input stayed away") { find("attach") != nil }
     answer(open("attach"), [sources[2]])
     settle("no copy") { FileManager.copyStarted.wait(timeout: .now()) == .success }
-    check(copies() == 4)
+    check(copies() == 5)
     host.teardownForTermination()
     settle("kept copies after the window") { copies() == 0 }
     FileManager.copyMayEnd.signal()

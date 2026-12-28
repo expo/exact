@@ -364,9 +364,7 @@ fn hosts_that_scroll_a_box_and_read_scrollers_and_ranges() {
             let reads = match key {
                 "stdlib.rangeFrame" => apple || host == AdmissionHost::Gtk,
                 "command.scrollBy.page" => page,
-                "command.showPicker" => {
-                    matches!(host, AdmissionHost::UIKit | AdmissionHost::Gtk)
-                }
+                "command.showPicker" => apple || host == AdmissionHost::Gtk,
                 _ => apple || page,
             };
             assert_eq!(missing.contains_key(key), !reads, "{missing:?}");

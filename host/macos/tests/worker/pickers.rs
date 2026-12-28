@@ -95,6 +95,7 @@ fn only_an_app_with_a_file_input_links_the_mac_file_picker() {
         for release in [false, true] {
             let selected = select_for_plan(&plan, &config, release);
             let (_, swift) = emit_links(&selected);
+            assert!(!swift.contains("class PickerMenu"));
             for part in [
                 mac,
                 copies,
@@ -110,9 +111,34 @@ fn only_an_app_with_a_file_input_links_the_mac_file_picker() {
         }
         let (_, args) = preview_recipe_args(&plan, &config, true).unwrap();
         let args = args.join(" ");
+        assert!(!args.contains("exact_show_picker"));
         assert_eq!(args.contains("exact_file_input"), picks, "{view}");
         assert_eq!(args.contains("exact_file_cancel"), cancels, "{view}");
         assert_eq!(args.contains("exact_file_error"), view == failure, "{view}");
+    }
+
+    let command = r#"component App:
+  action choose:
+    showPicker("docs")
+  view:
+    column:
+      button "Import" press=choose
+      input id="docs" type="file" display="none" aria-label="Documents"
+"#;
+    let plan = contract::compile(command).unwrap();
+    admit_plan(&plan, dir.path(), false).unwrap();
+    let (_, args) = preview_recipe_args(&plan, &config, true).unwrap();
+    assert!(args.join(" ").contains("exact_show_picker"));
+    let (_, swift) = emit_links(&select_for_plan(&plan, &config, true));
+    assert!(swift.contains("class PickerMenu"));
+    let wrong = command.replace(r#"type="file""#, r#"type="date""#);
+    let extra = r#"input id="other" type="file" aria-label="Other""#;
+    for source in [wrong.clone(), format!("{wrong}      {extra}\n")] {
+        let plan = contract::compile(&source).unwrap();
+        let errors = admit_plan(&plan, dir.path(), false).unwrap_err();
+        assert!(errors
+            .iter()
+            .any(|r| r.key.as_deref() == Some("command.showPicker")));
     }
 
     let dropped = app(&format!(

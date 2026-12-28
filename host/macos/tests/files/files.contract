@@ -22,6 +22,10 @@ component App:
     many = true
   action toggle:
     shown = !shown
+  state requests = 0
+  action choose:
+    requests = requests + 1
+    showPicker("docs")
   action second:
     openWindow(path("beside"))
   view:
@@ -29,10 +33,13 @@ component App:
       if shown:
         input type="file" accept=".txt,image/png" id="attachments" multiple=many input=preview change=picked cancel=cancelled error=failed aria-label="Attach" testId="attach"
       input type="file" aria-label="Unheard" testId="unheard"
+      input type="file" id="docs" display="none" accept=".txt" multiple input=preview change=picked cancel=cancelled aria-label="Documents" testId="docs"
+      button "Import" press=choose testId="import"
       button "Single" press=single testId="single"
       button "Several" press=several testId="several"
       button "Toggle" press=toggle testId="toggle"
       button "Second" press=second testId="second"
+      text requests.toString() testId="requests"
       text log testId="log"
       for path in paths key=path:
         text path testId=`file ${path}`

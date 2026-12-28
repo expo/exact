@@ -150,6 +150,50 @@ pub(crate) fn check_list_placement(plan: &Plan, linked: bool) -> Result<(), Maco
     ))
 }
 
+// A computed id can resolve only at presentation. Reject a literal when no file
+// input can have that id, even if another picker in the app is a file input.
+fn file_picker_targets(plan: &Plan) -> bool {
+    use exact_core_plan::BindingKey;
+    use exact_plan::{Opcode, StrId};
+    let mut ids = BTreeSet::new();
+    for id in exact_core_plan::file_inputs(plan) {
+        if let Some(binding) =
+            exact_apple_tool::admit::last_prop(plan, &plan.node(id), exact_schema::PropId::Id)
+        {
+            let Some(value) = binding.direct_text(plan) else {
+                return true;
+            };
+            ids.insert(value);
+        }
+    }
+    if ids.is_empty() {
+        return false;
+    }
+    let mut supported = true;
+    plan.each_code(&mut |code| {
+        let mut joins = BTreeSet::new();
+        let mut literal = None;
+        for ins in exact_plan::bytecode::instructions(&plan.code_at(code)) {
+            let ins = ins.expect("validated instruction");
+            if matches!(
+                ins.op,
+                Opcode::Jump | Opcode::JumpIfFalse | Opcode::JumpIfNone
+            ) {
+                joins.insert(ins.args[0] as usize);
+            }
+            if ins.op == Opcode::Command
+                && !joins.contains(&ins.pc)
+                && plan.str(StrId(ins.args[0] as u32)) == "showPicker"
+                && literal.is_some_and(|name: &str| !ids.contains(name))
+            {
+                supported = false;
+            }
+            literal = (ins.op == Opcode::Str).then(|| plan.str(StrId(ins.args[0] as u32)));
+        }
+    });
+    supported
+}
+
 pub(super) fn plan_refusals(
     plan: &Plan,
     app_dir: &Path,
@@ -333,6 +377,14 @@ pub(super) fn plan_refusals(
                 ..Default::default()
             });
         }
+    }
+    if exact_core_plan::any_command(plan, |name, _| name == "showPicker")
+        && (is_origin || !file_picker_targets(plan))
+    {
+        out.push(keyed(
+            "command.showPicker",
+            "On macOS, use showPicker with the id of a file input in a standalone app. For other controls, show the control itself.",
+        ));
     }
     if is_origin && crate::select::uses_page_zoom(plan) {
         out.push(keyed(

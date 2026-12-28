@@ -51,6 +51,16 @@ struct MacWindowPage {
 }
 
 pub(crate) fn emit_window_links(selected: &SelectedPlan, header: &mut String, swift: &mut String) {
+    swift_sources!(swift; selected.archive_plan.show_picker && selected.archive_plan.file_picker => [
+        include_str!("../swift/PickerCommand.swift")
+    ] else r#"struct MacPickerCommand {
+  @inline(__always) mutating func consume(_ host: SessionView, _ kind: UInt32, _ arg: UInt32) -> Bool { false }
+}
+struct MacPickerFocus {
+  @inline(__always) func restore(_ host: SessionView?) {}
+}
+@inline(__always) func rememberPickerMenu(_ host: SessionView?, _ item: UInt32, _ owner: UInt32, _ generation: UInt32) {}
+"#);
     swift_sources!(swift; selected.window_commands => [include_str!("../swift/WindowCommands.swift")]
         else "@inline(__always) func applyMacWindowCommand(_ host: SessionView, _ kind: UInt32, _ arg: UInt32) {}\n");
     let retains_window = selected.account.is_some()

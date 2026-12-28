@@ -658,7 +658,7 @@ fn only_a_callable_image_copy_needs_the_grant_and_capture() {
 }
 
 #[test]
-fn only_uikit_links_the_picker_command_and_only_on_demand() {
+fn uikit_links_the_picker_command_only_on_demand() {
     use crate::build::{
         core_product::{Own, Selected},
         BuildAction,
@@ -689,11 +689,7 @@ fn only_uikit_links_the_picker_command_and_only_on_demand() {
         };
         let plan = contract::compile(&source).unwrap();
         exact_core_link::admit_ios(&plan, false).unwrap();
-        for host in [
-            AdmissionHost::AppKit,
-            AdmissionHost::AndroidCanvas,
-            AdmissionHost::Portable,
-        ] {
+        for host in [AdmissionHost::AndroidCanvas, AdmissionHost::Portable] {
             let gaps = exact_core_link::DYNAMIC
                 .admit_on(host, &plan, |_, _| {})
                 .unwrap()
