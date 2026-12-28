@@ -160,6 +160,21 @@ fn a_disabled_prominent_button_on_ios_says_the_platform_draws_it() {
     assert!(said[0].starts_with("accent-color on iOS disabled prominent buttons: iOS draws a disabled prominent glass button grey"), "{said:?}");
 }
 
+/// The design's `AccentColor` reaches every control, so the line says when to leave it and how to
+/// colour only what names a token. A token on a control has no such choice.
+#[test]
+fn an_accent_role_says_what_to_use_instead() {
+    let instead = "name the token otherwise, as in `brand.accent`";
+    let view = SWITCHES.replace(" accent-color=\"accent.brand\"", "");
+    let design = "  AccentColor = #0b66d6\n";
+    let said = unreachable(&app("role", "\"macos\": {}", design, &view));
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains(instead), "{said:?}");
+    let design = "  accent.brand = #0b66d6\n";
+    let said = unreachable(&app("row", "\"macos\": {}", design, SWITCHES));
+    assert!(!said[0].contains(instead), "{said:?}");
+}
+
 /// a class may set the button's style; a conditional class's accent counts; a type in
 /// capitals is the same control; a control of the author's own (`appearance="none"`) is not
 /// judged.
