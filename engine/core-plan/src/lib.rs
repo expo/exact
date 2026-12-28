@@ -1228,6 +1228,7 @@ impl Links {
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && support::sound(key)))
                 .or_else(|| metadata(support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas && matches!(key,
                     "handlers.event.currententrychange" | "handlers.event.navigatesuccess" | "handlers.event.navigateerror" | "handlers.event.newwindow")))
+                .or_else(|| metadata(support::LOST_ROWS && appkit && key == "handlers.event.navigateerror"))
                 .or_else(|| metadata(support::CAPTURE_ROWS && host == AdmissionHost::AndroidCanvas && key == "handlers.event.capture"))
                 .or_else(|| metadata(image_errors && key == "handlers.event.error"))
                 .or_else(|| metadata(players

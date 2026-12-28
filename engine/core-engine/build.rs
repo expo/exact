@@ -94,6 +94,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_focus_pairs)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_characters)");
     println!("cargo:rustc-check-cfg=cfg(exact_reader_links)");
+    println!("cargo:rustc-check-cfg=cfg(exact_reader_lost)");
     println!("cargo:rustc-check-cfg=cfg(exact_reader_place)");
     println!("cargo:rustc-check-cfg=cfg(exact_literal_timers)");
     println!("cargo:rustc-check-cfg=cfg(exact_markdown_labels)");
@@ -186,6 +187,7 @@ fn main() {
         println!("cargo:rustc-cfg=exact_dynamic_host");
         if enabled("HOST_APPKIT") && enabled("NATIVE") {
             println!("cargo:rustc-cfg=exact_reader_links");
+            println!("cargo:rustc-cfg=exact_reader_lost");
             println!("cargo:rustc-cfg=exact_reader_place");
         }
         if development {

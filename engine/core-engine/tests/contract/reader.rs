@@ -378,3 +378,58 @@ fn reader_link_reports_the_destination_without_navigating_the_app() {
     assert_eq!(engine.run(), Verdict::Dropped);
     assert!(engine.take_host_commands().is_empty());
 }
+
+#[cfg(all(exact_native, exact_host_appkit))]
+#[test]
+fn a_document_reports_its_lost_process_while_the_app_shows_it() {
+    use exact_engine_api::ShownInputs;
+    let plan = contract::compile(
+        r#"component App
+  state last = ""
+  state chapter = "data:text/html,One"
+  action next
+    chapter = "data:text/html,Two"
+  action lost(e: FrameNavigation)
+    last = `${last}${e.url}|${e.destination}|${e.error}|${e.message}|${e.recovering}`
+  view
+    column
+      iframe src=chapter sandbox="" navigateerror=lost height=300
+      iframe "data:text/html,Other" sandbox="" height=300
+      text last
+      button "Next" press=next
+"#,
+    )
+    .unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 12, host(VIEWPORT)).unwrap();
+    let mut scene = Snapshot::default();
+    engine.open("/").unwrap();
+    let shown = received(&mut engine, &mut scene);
+    assert_eq!(engine.acknowledge(shown), Verdict::Accepted);
+    let row = scene.item(scene.tables().roots[0]).unwrap();
+    let [page, other, label, button] = row.children[..] else {
+        panic!("{:?}", row.children)
+    };
+    let mut ends = |engine: &mut exact_core_engine::CoreEngine, node| {
+        let (target, _, _) = engine.webview_grant(node).unwrap();
+        let event = Event::Native {
+            target,
+            kind: exact_scene::NativeEvent::Navigate,
+            request: 0,
+            value: "crashed".into(),
+        };
+        let identity = engine.shown_identity();
+        let queued = engine.post_shown(identity, target.revision, target.generation, event);
+        assert_eq!(queued, Verdict::Queued);
+        engine.run()
+    };
+    assert_eq!(ends(&mut engine, other), Verdict::Dropped);
+    assert_eq!(ends(&mut engine, page), Verdict::Accepted);
+    let shown = received(&mut engine, &mut scene);
+    assert_eq!(engine.acknowledge(shown), Verdict::Accepted);
+    let last = "about:blank||crashed|the document's process ended|false";
+    assert_eq!(scene.row::<Text>(label).unwrap().1, last);
+    // The app has the next chapter before the frame shows it.
+    assert_eq!(engine.post(Event::Press { node: button }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    assert_eq!(ends(&mut engine, page), Verdict::Dropped);
+}

@@ -311,6 +311,37 @@ fn apple_readers_size_local_documents_with_scripts_off() {
 }
 
 #[test]
+fn only_macos_says_that_a_document_lost_its_process() {
+    let source = br#"component App:
+  state broken = false
+  action lost(e: FrameNavigation):
+    broken = true
+  action retry:
+    reload("chapter")
+  view:
+    column:
+      iframe "data:text/html,Hello" id="chapter" sandbox="" height=300 navigateerror=lost
+      if broken:
+        button "Retry" press=retry
+"#;
+    let files: Files = &[
+        ("app.contract", source),
+        (
+            "app.json",
+            br#"{"app":{"id":"org.example.reader","name":"Reader"}}"#,
+        ),
+    ];
+    let (out, _) = run("exact check macos --strict", files);
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    for host in ["ios", "linux", "windows"] {
+        let (out, _) = run(&format!("exact check {host}"), files);
+        assert_eq!(out.exit_code, 1, "{host}");
+        let named = |f: &exact_diag::Diagnostic| f.message.contains("navigateerror");
+        assert!(out.findings.iter().any(named), "{host}: {:?}", out.findings);
+    }
+}
+
+#[test]
 fn frame_sizing_names_the_targets_that_take_it() {
     let source = r#"component App:
   state count = 0

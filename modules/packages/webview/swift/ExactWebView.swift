@@ -721,22 +721,39 @@ extension WKWebView {
     private var retry: Task<Void, Never>?
 
     private func report(_ next: Float, _ send: @escaping @MainActor (Float, Float) -> Bool) {
-      retry?.cancel()
-      retry = nil
       height = next
       let measuredWidth = width
-      guard !send(measuredWidth, next) else { return }
+      deliver { send(measuredWidth, next) }
+    }
+
+    private func deliver(_ send: @escaping @MainActor () -> Bool) {
+      retry?.cancel()
+      retry = nil
+      guard !send() else { return }
       retry = Task { @MainActor [weak self] in
         while !Task.isCancelled {
           do { try await Task.sleep(nanoseconds: 1_000_000) } catch { return }
           if Task.isCancelled { return }
-          if send(measuredWidth, next) {
+          if send() {
             if !Task.isCancelled { self?.retry = nil }
             return
           }
         }
       }
     }
+
+    #if os(macOS)
+      /// The process of the document ended. The app hears it once, or the frame says it. The app
+      /// can still `reload` the document.
+      private func lose(
+        _ resized: @escaping @MainActor (Float, Float) -> Bool, _ lost: (@MainActor () -> Bool)?
+      ) {
+        let (key, again) = (current, again)
+        detach()
+        (current, self.again) = (key, again)
+        if let lost { deliver(lost) } else { refuse(resized) }
+      }
+    #endif
 
     private func measureRefusal(
       _ label: ExactReaderBase, _ resized: @escaping @MainActor (Float, Float) -> Bool
@@ -896,7 +913,8 @@ extension WKWebView {
       width: Float,
       policy: @escaping @MainActor () -> Bool,
       resized: @escaping @MainActor (Float, Float) -> Bool,
-      loaded: (@MainActor () -> Bool)? = nil, receive: (@MainActor (String?) -> Bool)? = nil,
+      loaded: (@MainActor () -> Bool)? = nil, lost: (@MainActor () -> Bool)? = nil,
+      receive: (@MainActor (String?) -> Bool)? = nil,
       makeGate:
         @escaping @MainActor (@escaping @MainActor () -> Bool, @escaping (Double) -> Void) ->
         ExactWebViewNavigationGate = ExactWebViewNavigationGate.init(localPolicy:height:),
@@ -907,8 +925,10 @@ extension WKWebView {
         session: session, node: node, generation: generation, resource: document, source: source)
       guard current != key else {
         if self.width != width {
-          retry?.cancel()
           self.width = width
+          // A document that lost its process has no height, and its report may still wait.
+          guard gate != nil || refusal != nil else { return }
+          retry?.cancel()
           height = nil
           if let refusal {
             measureRefusal(refusal, resized)
@@ -934,7 +954,7 @@ extension WKWebView {
         self.present(
           session: session, node: node, generation: generation, document: document,
           source: source, width: width, policy: policy, resized: resized, loaded: loaded,
-          receive: receive, makeGate: makeGate, prepared: prepared, csp: csp, rules: rules)
+          lost: lost, receive: receive, makeGate: makeGate, prepared: prepared, csp: csp, rules: rules)
       }
       var firstLoad = loaded
       let gate = makeGate(policy) { [weak self] measured in
@@ -1011,6 +1031,12 @@ extension WKWebView {
             view.scrollView.delegate = gate
             if receive == nil { gate.terminated = { [weak self] in self?.restart(resized) } }
           #else
+            if receive == nil {
+              gate.terminated = { [weak self, weak view] in
+                guard let self, let view, self.content === view else { return }
+                self.lose(resized, lost)
+              }
+            }
             self.safeAreaObservation = self.observe(\.safeAreaInsets) { [weak view] reader, _ in
               guard let view, reader.window != nil else { return }
               // A surrounding clip can scroll past unchanged edges.

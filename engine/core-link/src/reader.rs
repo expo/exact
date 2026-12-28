@@ -1,7 +1,7 @@
 //! Local documents (LLP 1253.002 D1 and D4 and LLP 1231.000 D20).
 use exact_core_plan::vocab::{NodeType, PropId};
 use exact_core_plan::FRAME_EVENTS;
-use exact_plan::EventKind::{Close, Load, Message, Navigate, Newwindow};
+use exact_plan::EventKind::{Close, Load, Message, Navigate, Navigateerror, Newwindow};
 use exact_plan::{BindingKind, EventKind, Opcode, Plan, StrId};
 use std::{fs, path::Path};
 
@@ -125,6 +125,7 @@ pub fn documents(
             messages,
             closes,
             navigates,
+            loses,
             sandbox,
             src,
         } = frame(
@@ -148,10 +149,16 @@ pub fn documents(
             }
             continue;
         }
-        if navigates && events.contains(&Message) && (sandbox != Some("") || messages || closes) {
-            return Err(refuse(
-                r#"supports `navigate=` only on passive documents. Use sandbox="" without `message=` or `close=`. For scripts, remove `navigate=` and use sandbox="allow-scripts" with `message=`"#,
-            ));
+        let passive = navigates
+            .then_some(Navigate)
+            .or(loses.then_some(Navigateerror));
+        if let Some(event) = passive.filter(|_| events.contains(&Message)) {
+            if sandbox != Some("") || messages || closes {
+                let name = event.name();
+                return Err(refuse(&format!(
+                    r#"supports `{name}=` only on passive documents. Use sandbox="" without `message=` or `close=`. For scripts, remove `{name}=` and use sandbox="allow-scripts" with `message=`"#
+                )));
+            }
         }
         match sandbox {
             Some("") if !messages && !closes => {}
@@ -215,6 +222,7 @@ struct Frame<'a> {
     messages: bool,
     closes: bool,
     navigates: bool,
+    loses: bool,
     sandbox: Option<&'a str>,
     src: Option<&'a str>,
 }
@@ -233,6 +241,7 @@ fn frame<'a>(
     let mut messages = false;
     let mut closes = false;
     let mut navigates = false;
+    let mut loses = false;
     for id in node.handlers.iter() {
         let event = plan.handler(id).event;
         if !handlers.contains(&event) {
@@ -250,6 +259,7 @@ fn frame<'a>(
             }
         }
         navigates |= event == Navigate;
+        loses |= event == Navigateerror;
         messages |= event == Message;
         closes |= event == Close;
     }
@@ -296,6 +306,7 @@ fn frame<'a>(
         messages,
         closes,
         navigates,
+        loses,
         sandbox,
         src: src.ok_or_else(|| refuse("requires a source"))?,
     })

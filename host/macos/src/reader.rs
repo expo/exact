@@ -24,6 +24,7 @@ pub(crate) fn documents(
             EventKind::Message,
             EventKind::Close,
             EventKind::Navigate,
+            EventKind::Navigateerror,
             EventKind::Scroll,
         ],
         None,
@@ -113,6 +114,7 @@ struct MacFrameCommands {
     Reader {
         loads: selected.reader_loads.clone(),
         navigations: selected.reader_navigations.clone(),
+        losses: selected.reader_losses.clone(),
         messages: messages.clone(),
         closes: selected.reader_closes.clone(),
         scrolls: selected.reader_scrolls.clone(),
