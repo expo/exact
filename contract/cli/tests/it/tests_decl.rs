@@ -363,6 +363,32 @@ fn a_test_wheels_back_toward_the_start() {
 }
 
 #[test]
+fn a_test_runs_an_accessibility_action_by_its_name() {
+    let src = "test \"t\"\n  tap \"qty\" action \"Reset quantity\"\n  tap \"qty\" action \"Add\" expect refusal\n";
+    let json = contract::tests_json(&contract::tests(src).unwrap());
+    let action = |name: &str| {
+        format!("{{\"op\":\"tap\",\"target\":\"qty\",\"form\":\"action\",\"name\":\"{name}\",")
+    };
+    for step in [
+        action("Reset quantity") + "\"line\":2}",
+        action("Add").trim_end_matches(',').to_owned() + ",\"expectRefusal\":true,\"line\":3}",
+    ] {
+        assert!(json.contains(&step), "{step} in {json}");
+    }
+    for (step, id) in [
+        ("action", "syntax-expected-string"),
+        ("action \" \"", "syntax-expected-step"),
+        (
+            "action \"Add\" modifiers \"Shift\"",
+            "syntax-expected-newline",
+        ),
+    ] {
+        let e = contract::tests(&format!("test \"t\"\n  tap \"a\" {step}\n")).unwrap_err();
+        assert_eq!(e.id, id, "{step}: {e}");
+    }
+}
+
+#[test]
 fn a_file_and_a_test_carry_their_launch_facts() {
     // the date, zone, locale, seed and viewport a
     // test needs are written in the file, not remembered as driver flags.

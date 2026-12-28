@@ -1866,13 +1866,17 @@ Its result, when it passes:
 ```text
 exact press: Press the node with a test id, as one turn.
 
-Usage: exact press [host] <test-id>
+Usage: exact press [host] <test-id> [--action <string>]
 
 Presses the first node carrying the test id, and reports what its turn
-released and cancelled.
+released and cancelled. With --action, runs the action that the node offers to
+a screen reader under that name, and leaves the focus where it was. `ios`
+refuses --action.
 
 Hosts: web, ios; or none, for the session's engine.
 Target: <test-id>, required. The node's test id.
+Arguments:
+  --action <string>  optional. The action's name, as a screen reader speaks it.
 Global flags: --json, --strict, --help.
 Side effects: none.
 Progress: none. Cancellation: instant.

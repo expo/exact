@@ -39,6 +39,49 @@ pub(super) fn named(client: &Client, target: &str) -> Result<u32, String> {
     }
 }
 
+/// The button of the action that `node` offers under this name, and whether it is disabled.
+pub(super) fn action(
+    client: &Client,
+    node: u32,
+    target: &str,
+    name: &str,
+) -> Result<(u32, bool), String> {
+    let Answer::ElementActions(offered) = call(client, Op::ElementActions(node))? else {
+        return Err(format!("could not read the actions of {target:?}"));
+    };
+    let offered = offered.map_err(|why| format!("{target:?} offers no action {name:?}: {why}"))?;
+    let mut named = offered.iter().filter(|(offer, ..)| offer == name);
+    match (named.next(), named.next()) {
+        (Some(&(_, button, disabled)), None) => Ok((button, disabled)),
+        (Some(_), Some(_)) => Err(format!(
+            "{target:?} offers several actions named {name:?}. Give their buttons different names"
+        )),
+        (None, _) => {
+            let enabled = offered.iter().filter(|(_, _, disabled)| !disabled);
+            let names: Vec<_> = enabled.map(|(offer, ..)| format!("{offer:?}")).collect();
+            Err(match names.is_empty() {
+                true => format!("{target:?} offers no action {name:?}. It offers none now"),
+                false => format!(
+                    "{target:?} offers no action {name:?}. It offers {}",
+                    names.join(", ")
+                ),
+            })
+        }
+    }
+}
+
+/// The button of an action that a screen reader can run on `node` now.
+pub fn action_button(client: &Client, node: u32, target: &str, name: &str) -> Result<u32, String> {
+    match action(client, node, target, name)? {
+        (button, false) => Ok(button),
+        _ => Err(disabled_action(target, name)),
+    }
+}
+
+pub(super) fn disabled_action(target: &str, name: &str) -> String {
+    format!("{target:?} does not offer {name:?} now, because the button of that action is disabled")
+}
+
 pub(super) fn open(client: &Client, location: &str, before_data: bool) -> Result<(), String> {
     match call(client, Op::Open(location.into()))? {
         Answer::Opened(Ok(_)) if before_data => Ok(()),
