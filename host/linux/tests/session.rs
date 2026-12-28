@@ -544,6 +544,51 @@ fn a_show_modal_button_reads_its_own_dialog() {
 }
 
 #[test]
+fn a_dialog_hears_its_own_cancel_and_close() {
+    let source = r#"component App:
+  state log = ""
+  state held = true
+  action asked:
+    log = `${log}cancel;`
+    if held:
+      preventDefault()
+      held = false
+  action shut:
+    log = `${log}close;`
+  view:
+    column:
+      button "Label" testId="draft"
+      button "Open" command="show-modal" commandfor="draft" testId="open"
+      dialog id="draft" cancel=asked close=shut width=160:
+        text log testId="log"
+        button "Ask" command="request-close" commandfor="draft" testId="ask"
+        button "Shut" command="close" commandfor="draft" testId="shut"
+"#;
+    let mut host = boot(source);
+    let press = |host: &mut Host, name: &str| {
+        host.press(host.find(name).unwrap()).unwrap();
+        host.frame().unwrap();
+    };
+    for (way, open, log) in [
+        ("ask", true, "cancel;"),
+        ("ask", false, "cancel;cancel;close;"),
+        ("shut", false, "cancel;cancel;close;close;"),
+        ("back", false, "cancel;cancel;close;close;cancel;close;"),
+    ] {
+        if host.companion().open_modals.is_empty() {
+            press(&mut host, "open");
+        }
+        if way == "back" {
+            key(&mut host, Key::Back);
+        } else {
+            press(&mut host, way);
+        }
+        assert_eq!(text(&host, "log"), log, "{way}");
+        assert_eq!(!host.companion().open_modals.is_empty(), open, "{way}");
+    }
+}
+
+#[test]
 fn a_scroll_box_in_a_dialog_reports_while_its_page_is_inert() {
     let source = r#"component App:
   state offset = 0
