@@ -367,6 +367,9 @@ fn check_target_with(
         .any(|v| plan.str(v.package) == local::MEDIA_PROVIDER);
     if !preview && matches!(target, "ios" | "android") {
         for name in [local::media::PHOTO, local::media::STILL_PHOTO] {
+            if name == local::media::STILL_PHOTO && target != "android" {
+                continue;
+            }
             if plan.modules.iter().any(|m| {
                 local::provider_interface(plan.str(m.package)) == local::media::PACKAGE_ID
                     && plan.str(m.declared) == name

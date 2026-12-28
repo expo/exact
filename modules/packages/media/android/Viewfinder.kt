@@ -53,7 +53,7 @@ internal fun unavailable(): Nothing =
     throw ExactCallFailure("CameraUnavailable", "Wait for a live picture in one Viewfinder.")
 
 suspend fun takePhoto(context: ExactModuleContext): String {
-    val activity = context.androidContext as Activity
+    val activity = context.androidContext as? Activity ?: unavailable()
     val shutter = context.shutter()
     return suspendCoroutine { reply ->
         activity.mainExecutor.execute {
@@ -237,6 +237,7 @@ internal open class Preview(
     private var size: Size? = null
     private var rotation = 0
     protected var ready = false
+    open val available get() = ready
     protected var streaming = false
 
     init {

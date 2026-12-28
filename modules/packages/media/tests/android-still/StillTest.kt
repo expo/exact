@@ -195,6 +195,13 @@ fun main() {
     check((retry.view as FrameLayout).children.single() is TextureView)
     other.destroy()
     retry.destroy()
+    context.retire()
+    val failures = listOf<suspend () -> String>({ takePhoto(context) }, { takeStillPhoto(context) }).map { call ->
+        var failure: Throwable? = null
+        call.startCoroutine(Continuation(EmptyCoroutineContext) { failure = it.exceptionOrNull() })
+        failure
+    }
+    check(failures.all { (it as? ExactCallFailure)?.code == "CameraUnavailable" }) { failures }
     context.close()
     check(view.children.isEmpty() && activity.watchers.isEmpty())
 }

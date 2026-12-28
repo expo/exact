@@ -105,7 +105,9 @@ fn a_movie_through_generated_calls() {
     let source = app.join("app.contract");
     let preview = std::fs::read_to_string(&source)
         .unwrap()
-        .replace("use start", "use Viewfinder as camera-view, start")
+        .replace("use start", "use Viewfinder as camera-view, takeStillPhoto, start")
+        .replace("  action begin:", "  mutation shot as shape string\n  action capture:\n    send shot = takeStillPhoto()\n  action begin:")
+        .replace("press=begin", "press=begin\n      button \"Photo\" press=capture")
         .replace("column:", "column:\n      camera-view width=320 height=240");
     std::fs::write(source, preview).unwrap();
     stage_package(&app, &staged);
@@ -125,6 +127,8 @@ fn a_movie_through_generated_calls() {
         tests().join("android-still/Views.kt"),
         tests().join("android-still/Graphics.kt"),
         tests().join("android-still/Widgets.kt"),
+        tests().join("android-still/Factory.kt"),
+        tests().join("android-still/Reader.kt"),
         tests().join("../../barcode-scanner/tests/android/Json.kt"),
         dir.path().join("Host.kt"),
     ];

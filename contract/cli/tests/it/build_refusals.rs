@@ -1415,6 +1415,22 @@ component Scan:
         let errors = contract::check_plan_target(&plan, target, None, &file).unwrap_err();
         assert!(errors.iter().any(|e| e.message.contains("Viewfinder")));
     }
+    app.write(
+        "app.contract",
+        &still.replace("takePhoto", "takeStillPhoto"),
+    );
+    diagnostics(&app.run(PLAIN), 0);
+    let plan = exact_plan::Plan::decode(&fs::read(&file).unwrap()).unwrap();
+    let errors = contract::check_plan_target(&plan, "ios", None, &file).unwrap_err();
+    let standalone = exact_module_schema::local::standalone_ios_refusals(&plan).collect::<Vec<_>>();
+    assert!(
+        standalone.is_empty()
+            && errors.iter().all(|e| !e.message.contains("Viewfinder"))
+            && errors
+                .iter()
+                .any(|e| e.message.contains("Android") && e.message.contains("takePhoto")),
+        "{standalone:?} {errors:?}"
+    );
 }
 
 #[test]

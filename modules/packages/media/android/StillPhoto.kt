@@ -21,7 +21,7 @@ import kotlin.coroutines.suspendCoroutine
 import kotlin.concurrent.thread
 
 suspend fun takeStillPhoto(context: ExactModuleContext): String = suspendCoroutine { reply ->
-    val activity = context.androidContext as Activity
+    val activity = context.androidContext as? Activity ?: unavailable()
     activity.mainExecutor.execute {
         runCatching {
             if (context.stopped) unavailable()
@@ -53,7 +53,7 @@ internal open class StillPreview(activity: Activity, facing: String, refuse: (Pr
     fun capture(reply: (Result<Picture>) -> Unit) {
         val camera = device ?: unavailable()
         val surface = target ?: unavailable()
-        if (!ready || cancel != null) unavailable()
+        if (!available || cancel != null) unavailable()
         val info = activity.getSystemService(CameraManager::class.java).getCameraCharacteristics(camera.id)
         val size = info[CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP]
             ?.getOutputSizes(ImageFormat.JPEG)

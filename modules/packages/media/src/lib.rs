@@ -734,7 +734,11 @@ impl L1Reducer for MediaReducer {
                 next,
                 vec![ReducerEffect::Reply {
                     request_id: *request_id,
-                    result: Ok(json!("doc:/1/photo.jpg")),
+                    result: Ok(json!(if operation == STILL_PHOTO {
+                        "app:/tmp/photo.jpg"
+                    } else {
+                        "doc:/1/photo.jpg"
+                    })),
                 }],
             ),
             // The top-level box types of the file the platform recorder wrote, observed as the

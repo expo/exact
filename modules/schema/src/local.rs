@@ -925,10 +925,7 @@ pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (
             photos::PACKAGE_ID if name == photos::PICK_MEDIA => Some((name, id)),
             media::PACKAGE_ID
                 if media::VIDEO_CALLS.contains(&name)
-                    || matches!(
-                        name,
-                        media::PLAYBACK_LEVEL | media::PHOTO | media::STILL_PHOTO
-                    ) =>
+                    || matches!(name, media::PLAYBACK_LEVEL | media::PHOTO) =>
             {
                 Some((name, id))
             }
