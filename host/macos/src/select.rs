@@ -239,6 +239,8 @@ selection_flags! {
         reader_place: false [shown] derived(!base.reader_scrolls.is_empty()
             || crate::reader::opens_at_a_place(plan)),
         mac_table: false,
+        mac_meter: true from plan.nodes.iter().any(|node|
+            node.node_type == NodeType::View as u8 && can_have_role(plan, &node, "meter")),
         mac_access_sets: false [hint] from mac_access_sets(plan),
         list_selection: false [input] from exact_core_plan::lists::uses_selection(plan),
         list_pins: false [input] from exact_core_plan::lists::uses_pins(plan),
@@ -262,10 +264,11 @@ selection_flags! {
         field_graphemes: true from selection::field_graphemes(plan),
         range_frames: true from exact_core_plan::uses_range_frame(plan),
         scroll_metrics: true from exact_core_plan::uses_scroll_metrics(plan),
-        swipe_toggles: true from presentation::has_swipe_toggles(plan),
+        swipe_toggles: true [input] from presentation::has_swipe_toggles(plan),
         text_language: true from exact_core_plan::text_language(plan),
         shared_labels: true from selection::shared_labels(plan),
         scroll_clip: true from exact_core_plan::scroll_clip_margin(plan),
+        scroll_zoom: true from exact_core_plan::max_zoom(plan),
         box_edges: true from selection::box_edges(plan),
         apple_backdrop: true from exact_core_plan::backdrops::has_backdrops(plan),
         popover_side: true from selection::mac_popover_side(plan),
@@ -555,6 +558,7 @@ selection_flags! {
         multi_window: true [standard_library] => "macosHasMultiWindow" from exact_core_link::plan_uses_open_window(plan)
             || !plan.route_windows.is_empty()
             || plan_uses_window_links(plan)
+            || !config.documents.is_empty()
             || !config.viewers.is_empty()
             || embeds_routes(plan),
         named_windows: true => "macosHasNamedWindows" from exact_core_plan::native_tables::plan_uses_named_windows(plan),
@@ -692,7 +696,7 @@ selection_flags! {
         surface_events: false [shown] from exact_apple_tool::build::hears_surfaces(plan),
         origin: false => "macosUsesOrigin",
         workspace: true from config.workspace.is_some(),
-        document: false from config.document.is_some(),
+        document: false from !config.documents.is_empty(),
         workspace_activation: false,
         styled_measure: true,
         tier2: false from config.uniform || selection::needs_tier2_text(plan),

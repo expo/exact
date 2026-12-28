@@ -143,6 +143,8 @@ pub(super) fn exercise_mail(ibex: bool) {
         concat!(
             include_str!("MailMaterials.swift"),
             "\n",
+            include_str!("MailRowImages.swift"),
+            "\n",
             include_str!("MailWindow.swift")
         ),
         visible,

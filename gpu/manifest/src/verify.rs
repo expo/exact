@@ -174,8 +174,8 @@ impl BakedMetalVariant {
                 use exact_gpu_device::BindingKind::*;
                 let namespaces = match binding.kind {
                     #[cfg(not(target_arch = "wasm32"))]
-                    StorageTextureAtomicR64Uint => {
-                        return Err("64-bit image atomics require Vulkan".into());
+                    StorageTextureAtomicR64Uint | StorageTextureAtomicR32Uint => {
+                        return Err("image atomics require Vulkan".into());
                     }
                     #[cfg(not(target_arch = "wasm32"))]
                     TextureHeap8 => [true, false, false],

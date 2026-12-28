@@ -931,7 +931,7 @@ impl WgpuDevice {
                 texture,
                 mip_level: 0,
                 origin: wgpu::Origin3d::ZERO,
-                aspect: if d.format == Format::Depth32Float {
+                aspect: if d.format.is_depth() {
                     wgpu::TextureAspect::DepthOnly
                 } else {
                     wgpu::TextureAspect::All

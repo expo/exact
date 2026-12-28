@@ -156,7 +156,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | `contacts` | iOS, macOS | `contacts.read` | `NSContactsUsageDescription` |
 | `desktop-accessibility` | macOS | `device.desktop-accessibility`, `device.global-shortcuts` | None |
 | [`desktop-window`](#move-the-window-and-hold-its-shape) | macOS, Windows | None | None |
-| [`documents`](#edit-documents-in-place-on-android) | Android | `storage.documents` | None |
+| [`documents`](#edit-documents-in-place-on-android) | Android, iOS, macOS | `storage.documents` | None |
 | `gallery` | iOS, Android | `device.photos-add` | `NSPhotoLibraryAddUsageDescription` |
 | [`gamepad`](https://exact.expo.dev/docs/learn/interactions#press-a-button-with-a-game-controller) | Standalone iOS, macOS, web | None | None |
 | [`global-shortcuts`](https://exact.expo.dev/docs/platforms/windows#hear-a-shortcut-in-any-program) | Windows | `device.global-shortcuts` | None |
@@ -1660,7 +1660,20 @@ Run `exact module install documents` and add `"storage.documents"` to
 `grants` in `app.json`. The person picks files or a folder in Android's
 own picker, in local storage or in the app of a cloud service, and your
 app reads and writes them where they are. The app needs no storage
-permission. `exact check` refuses the module on other hosts.
+permission.
+
+The [text editor](schema/src/local/install/documents/text.contract) also runs
+on iOS and macOS. Use `openDocuments` to pick existing files. Cancellation
+returns an empty list. Pass a chosen file’s `id` to `readText` or
+`writeText(id=, text=)`. The ID belongs to this session. If access ends,
+keep the edit and ask the person to choose the file again. Reads require
+UTF-8 and accept up to 16 MiB. A save writes through the original file
+and can leave a partial write if interrupted. The other calls below,
+including folder operations and keeping access across launches, require Android.
+
+While `modules/documents/apple/TextDocuments.swift` is present, the Apple
+adapter exposes only those three calls. To supply the whole interface,
+replace that file with your own implementation under a different name.
 
 The [editor example](schema/src/local/install/documents/editor.contract)
 opens a text file, saves it in place, works in a folder and shows the kept
@@ -4138,9 +4151,9 @@ and exported view `item-entry`.
   return it from `widget`, update it in `update(&mut self, props: Props)` and
   call `events.emit_entered(value)` from its signal handler.
 
-For a folder hierarchy on iOS or macOS, copy [the outline module](../apps/apple-list/outline/modules/outline/)
+For a folder hierarchy on iOS or macOS, copy [the outline module](https://github.com/expo/exact/tree/main/apps/apple-list/outline/modules/outline)
 into your app’s `modules/` directory. Add `"local/outline"` to `packages` in
-`app.json`. The [example](../apps/apple-list/outline/app.contract) imports
+`app.json`. The [example](https://github.com/expo/exact/blob/main/apps/apple-list/outline/app.contract) imports
 `Folder` and `folder-outline`. Give each folder a unique, nonempty ID. Use
 `parent=""` for roots and a parent ID for each child. Keep up to 32 folders
 and 32 expanded IDs. Toggle only the ID the view sends so reopening a folder
