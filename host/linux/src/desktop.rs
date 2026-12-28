@@ -278,6 +278,7 @@ impl WindowState {
     }
 
     fn present(&mut self, frame: Frame) -> Result<(), String> {
+        self.mounts.finish_edit();
         #[cfg(feature = "origin")]
         if !self.mount_collection(&frame) {
             return Ok(());
@@ -1293,6 +1294,7 @@ async fn session(
     state.receipt.set(Receipt::default());
     #[cfg(feature = "origin")]
     state.ground.imp().stop_opening();
+    state.mounts.finish_edit();
     let _ = state.input.send(Action::End);
     state.ground.imp().pending.take();
     gtk4::prelude::GtkWindowExt::set_focus(&window, None::<&Widget>);

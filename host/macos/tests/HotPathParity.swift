@@ -560,6 +560,25 @@ private let uniformRounded = ExactScenePaint(
 
 @MainActor
 private func checkBoxLayerPixelParity() {
+  let smallCorners = MacBoxBorder(p: uniformRounded, dark: false).path(
+    in: CGRect(x: 1, y: 1, width: 98, height: 98), inner: true)
+  precondition(
+    !smallCorners.contains(CGPoint(x: 2, y: 2)) && smallCorners.contains(CGPoint(x: 4, y: 4)))
+  // Chromium, 100 point square with a 10 point border. The inner arc at x=40
+  // reaches y=20, and the straight side at x=90 ends the fill.
+  for vertical in [false, true] {
+    var paint = ExactScenePaint(top: 10, right: 10, bottom: 10, left: 10)
+    paint.top_left_x = vertical ? 50 : 100
+    paint.top_left_y = vertical ? 100 : 50
+    let inner = CGRect(x: 10, y: 10, width: 80, height: 80)
+    let path = MacBoxBorder(p: paint, dark: false).path(in: inner, inner: true)
+    func filled(_ x: CGFloat, _ y: CGFloat) -> Bool {
+      path.contains(vertical ? CGPoint(x: y, y: x) : CGPoint(x: x, y: y))
+    }
+    precondition(!filled(40, 18) && filled(40, 21), "inset corner changed centre")
+    precondition(filled(89, 50) && !filled(91, 50))
+  }
+
   let win = NSWindow(
     contentRect: NSRect(x: 0, y: 0, width: 400, height: 200),
     styleMask: [.titled], backing: .buffered, defer: false)
@@ -765,6 +784,38 @@ private func checkKeyListenersFocusPlacementAndScrollExtent() {
   var revNum: UInt64 = 0
   let cardPaint = ExactScenePaint(background_light: 0xF1F5_F9FF, background_dark: 0x1E29_3BFF)
   let hoverPaint = ExactScenePaint(background_light: 0xE2E8_F0FF, background_dark: 0x3341_55FF)
+
+  for mounted in [false, true] {
+    try! host.apply(
+      makeRevision(&revNum, whole: true, roots: [1]) { rev, add in
+        add(1, .box, 0, 0, 0, 100, 100, [2, 4])
+        rev.paints[1] = cardPaint
+        add(2, .box, 0, 0, 0, 100, 100, [3])
+        rev.paintorders[2] = ExactScenePaintOrder(node: 2, rank: 1)
+        if mounted { rev.paints[2] = cardPaint }
+        add(3, .pressable, SceneFlag.pressable, 0, 0, 100, 100, [])
+        add(4, .pressable, SceneFlag.pressable, 0, 0, 100, 100, [])
+      })
+    let parent = host.views[1]!
+    let front = host.views[3]!
+    let face = host.views[2] ?? front
+    precondition((host.views[2] != nil) == mounted)
+    precondition(face.layer?.zPosition == 1 && parent.subviews.last === face, "wrapper rank")
+    precondition(front.layer?.zPosition == (mounted ? 0 : 1))
+    let point = CGPoint(x: parent.frame.midX, y: parent.frame.midY)
+    precondition(parent.hitTest(point) === front, "hit behind positioned wrapper")
+    try! host.apply(
+      makeRevision(&revNum, whole: false, roots: [1]) { rev, _ in
+        rev.removals.append(ExactSceneRemoval(table: SceneTable.paintorder.rawValue, key: 2))
+      })
+    precondition(face.layer?.zPosition == 0 && parent.hitTest(point) === host.views[4])
+    try! host.apply(
+      makeRevision(&revNum, whole: false, roots: [1]) { rev, _ in
+        rev.paintorders[2] = ExactScenePaintOrder(node: 2, rank: 1)
+        rev.presented = [2]
+      })
+    precondition(face.layer?.zPosition == 1 && parent.hitTest(point) === front)
+  }
 
   // Build initial tree:
   // 1 (root, fieldKey) -> [10 (left pane), 20 (right pane)]

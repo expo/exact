@@ -661,10 +661,10 @@ pub(crate) fn parent_summary_eq(style: &BoxStyle, a: &Fragment, b: &Fragment) ->
             && style.overflow[1] == Overflow::Visible)
         || a.break_token.is_some()
         || b.break_token.is_some();
-    // A flex column adds the captions of a table to its flex basis or height. One that changes
-    // in content of the same height moves the rows, or itself.
-    let captions_observable =
-        style.display == Display::Table && !(style.flex_basis.is_auto() && style.size[1].is_auto());
+    // A flex column adds the captions of a table to its flex basis, its height or the height by
+    // its ratio. One that changes in content of the same height moves the rows, or itself.
+    let captions_observable = style.display == Display::Table
+        && !(style.flex_basis.is_auto() && style.size[1].is_auto() && style.aspect_ratio.is_none());
     fn offsets(f: &Fragment) -> impl Iterator<Item = LayoutPoint> + '_ {
         f.children.iter().map(|child| child.offset)
     }

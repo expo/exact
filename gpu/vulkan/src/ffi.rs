@@ -447,6 +447,13 @@ impl VulkanAdapter {
         })
     }
 
+    /// Lets the GPU do the work of other devices before that of the one that this opens, such as the
+    /// window system's. Changes nothing where the driver has no such order.
+    pub fn yielding(mut self) -> Self {
+        self.adapter.yields = self.adapter.priorities;
+        self
+    }
+
     pub fn properties(&self) -> &vk::PhysicalDeviceProperties {
         &self.adapter.properties
     }
@@ -590,8 +597,7 @@ impl Context {
                 physical_device: a.physical,
                 debug_settings: Default::default(),
                 buffer_device_address: false,
-                allocation_sizes: AllocationSizes::new(4 << 20, 4 << 20)
-                    .with_max_device_memblock_size(16 << 20),
+                allocation_sizes: AllocationSizes::new(4 << 20, 4 << 20),
             })
             .map_err(|e| format!("initialize Vulkan memory: {e}"))
         };

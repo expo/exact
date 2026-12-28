@@ -474,7 +474,7 @@
     },
     "web_shortcuts": {
       "type": "object",
-      "description": "Dispatch visible buttons' aria-keyshortcuts in the current document or modal. Chords listed in in_editors also act in editable fields. Chords listed in repeat may act on repeated keydown.",
+      "description": "Dispatch visible buttons' aria-keyshortcuts in the current document or modal. Editable fields keep the keys that type or edit, except the chords listed in in_editors. Chords listed in repeat may act on repeated keydown.",
       "additionalProperties": false,
       "properties": {
         "in_editors": {"type":"array","items":{"type":"string","minLength":1},"uniqueItems":true},

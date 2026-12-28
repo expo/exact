@@ -287,7 +287,15 @@ pub(super) fn emit_swift_hooks(
         out.push_str("][surface] ?? 0\n");
     }
     if surfaces {
-        out.push_str("      (world as? SurfaceView)?.attach(to: self, id)\n");
+        // WorldView starts opaque. A surface can clear to transparent even in
+        // a build that omits the appearance code.
+        out.push_str(
+            r#"      if let view = world as? SurfaceView {
+        view.isOpaque = false
+        view.attach(to: self, id)
+      }
+"#,
+        );
     }
     out.push_str(
         r#"

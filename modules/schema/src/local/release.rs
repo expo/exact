@@ -490,8 +490,8 @@ fn selected_release(
     };
     let mut result =
         solve_closure(&schemas.iter().collect::<Vec<_>>(), &plan).map_err(|e| e[0].to_string())?;
-    if target == Target::Ios {
-        check_ios_background(&manifest, &result.grants)?;
+    if target.is_apple() {
+        apple::check_apple_grants(&manifest, &result.grants, target)?;
     }
     let surface = result
         .artifact_surfaces
@@ -554,8 +554,8 @@ pub fn release_record(
         }
         let manifest = read_manifest(app)?;
         let mut fixed = !info_keys(&manifest, target)?.is_empty() || !routes(&manifest)?.is_empty();
+        apple::check_apple_grants(&manifest, &BTreeSet::new(), target)?;
         if target == Target::Ios {
-            check_ios_background(&manifest, &BTreeSet::new())?;
             fixed |= ios_background_audio(&manifest, [], plays_media(plan))?;
         }
         // An update cannot change what the build fixed, so that needs a record too.

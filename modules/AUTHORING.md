@@ -4239,6 +4239,31 @@ rotation, a window resize or a sheet, and on macOS an animation group with
 `allowsImplicitAnimation`. To animate then, start the animation in
 `DispatchQueue.main.async`.
 
+On iOS and macOS, call `events.frames` on the `events` object the host passes
+to your widget. Keep the ticket because releasing or stopping it ends the calls.
+
+```swift
+private var ticket: ExactTicket?
+
+override init(events: ExactNativeEvents) {
+  super.init(events: events)
+  ticket = events.frames { [weak self] tick in self?.draw(tick) }
+}
+```
+
+`tick.now` is the frame time and `tick.dt` is the time since the last tick of
+the module clock, both in milliseconds. Calls pause while another page or pane
+covers the widget's page, or while the widget or an ancestor has
+`display="none"`. The same instance resumes with its drawing intact.
+
+On iOS, calls also pause while search results cover the page. A Back swipe
+that reveals the page resumes calls. Cancelling the swipe pauses them again.
+The host tracks which pages participate in the presentation. Scrolling out of sight or
+drawing another box on top keeps the calls going. So do sheets and iOS
+overlays that keep the page behind a backdrop, even if the overlay paints
+over every pixel.
+`context.frames` in an `ExactModule` follows the module's lifetime.
+
 On iOS and macOS, if a Swift widget fails its first update, the app shows
 “Native view unavailable” in its place. In a development build, look for
 `initial update failed` in the log. The message includes the widget tag and
@@ -6416,6 +6441,26 @@ the link. Handlers for `http` and `https`, and those with
 Keep authentication callbacks on distinct schemes. A link cannot resume
 an operation from a previous process. The receiving activity, scene or
 window owns the navigation.
+
+For **Spotlight results** in a standalone iOS or macOS app, let one
+Swift provider map the selected item to a route. Add
+`requires app.spotlight` to its `module.contract` and include
+`"app.spotlight"` in the app's `grants`. Use the module in Contract as
+you would for indexing. On the module class, implement the following
+method for an app with routes `/` and `/article/:id`.
+
+```swift
+static func spotlightRoute(for identifier: String) -> String {
+  identifier == "a:7/notes?x=%20#café" ? "/article/7" : "/"
+}
+```
+
+Each selection supplies the original `CSSearchableItem.uniqueIdentifier`,
+even when it launches the app. The method runs on the main actor and can
+run before a module instance exists. Return a local path promptly. Check
+the current account and send a missing or inaccessible item to the
+library. If that needs a database read, return a route that does the
+lookup in a resource. The app maintains its own index.
 
 ## Rebuild after a native edit
 

@@ -33,11 +33,12 @@ pub(crate) fn intrinsic_input(
     tree: &dyn LayoutTree,
     node: NodeKey,
     space: &ConstraintSpace,
+    height_known: HeightKnown,
 ) -> IntrinsicInput {
     IntrinsicInput {
         writing: tree.style(node).writing,
         ignore_inline_bounds: space.ignore_own_bounds[0] || space.orthogonal_flow,
-        ..space.intrinsic_input(tree.epoch(node))
+        ..space.intrinsic_input(tree.epoch(node), height_known)
     }
 }
 
@@ -542,7 +543,7 @@ impl Item {
         }
         let mut space = self.base_space(s, c, env);
         space.ignore_own_size = [true; 2];
-        let input = intrinsic_input(ctx.tree, self.node, &space);
+        let input = intrinsic_input(ctx.tree, self.node, &space, HeightKnown::First);
         let question = self.question(s, QuestionKind::Intrinsic(input));
         Some((self.cross_offer(c).unwrap_or(U::MAX), question, false))
     }
@@ -581,7 +582,7 @@ impl Item {
                 _ => return None,
             }
         };
-        let mut input = intrinsic_input(ctx.tree, self.node, &space);
+        let mut input = intrinsic_input(ctx.tree, self.node, &space, HeightKnown::First);
         input.fits_nested_table =
             !intrinsic_main && c.main == 1 && s.part == Some(BoxPart::NestedTable);
         Some((
@@ -891,7 +892,12 @@ impl Item {
                 space.available[0] = Available::Definite(offer.max(ZERO));
                 QuestionKind::Measure(space)
             } else {
-                QuestionKind::Intrinsic(intrinsic_input(ctx.tree, self.node, &space))
+                QuestionKind::Intrinsic(intrinsic_input(
+                    ctx.tree,
+                    self.node,
+                    &space,
+                    HeightKnown::First,
+                ))
             }
         } else {
             // A smaller maximum must not cap the width that supplies
@@ -1021,8 +1027,11 @@ impl Item {
     }
     fn definite_main(&self, c: &Container) -> bool {
         // Even a shrink-to-fit row has assigned its inline size by now.
-        // An orthogonal item uses its share as a block percentage basis.
-        c.definite[c.main] || self.basis_definite || c.main == 0 && self.axis == 1
+        // An orthogonal item uses its share as a block percentage basis. An
+        // item with a ratio takes a definite height from it.
+        c.definite[c.main]
+            || self.basis_definite
+            || c.main == 0 && (self.axis == 1 || self.metrics.has_ratio())
     }
 
     /// The distributed height can supply a column item's automatic or

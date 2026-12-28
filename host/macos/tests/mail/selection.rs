@@ -390,3 +390,18 @@ fn field_decorations_on_appkit() {
         include_str!("DecorationsWindow.swift"),
     );
 }
+
+#[test]
+#[ignore = "wraps and submits a single value in an AppKit window"]
+fn vertical_input() {
+    let app = include_str!("../../../../apple/tool/tests/fields/vertical_input.contract");
+    let mixed = format!("{app}      textarea bind=locked selectionchange=keep height=40 aria-label=\"Notes\" testId=\"notes\"\n");
+    for worker in [false, true] {
+        super::exercise_list_fixture(
+            worker,
+            "Vertical",
+            &with_list(if worker { app } else { &mixed }),
+            include_str!("VerticalWindow.swift"),
+        );
+    }
+}

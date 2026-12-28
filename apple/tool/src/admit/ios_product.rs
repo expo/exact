@@ -108,6 +108,7 @@ pub fn check_ios_product(
     }
     if canvas || has_world {
         check(selection::canvas_size_classes(plan).filter(|_| canvas));
+        check(classify::unlinked_list_pins(plan));
         check(classify::unlinked_list_selection(plan));
         check(classify::unlinked_geometry(plan));
     }
@@ -115,6 +116,9 @@ pub fn check_ios_product(
         check(classify::tier2_atom_faces(plan));
     }
     if !standalone {
+        if manifest.maps_spotlight() {
+            check(Some(("grants", "app.spotlight needs a standalone iOS app. Remove the provider or build without collections, Canvas or a world.")));
+        }
         check(classify::unlinked_wakelock(plan));
         check(classify::unlinked_sounds(plan));
         check(classify::unlinked_field_decorations(plan));

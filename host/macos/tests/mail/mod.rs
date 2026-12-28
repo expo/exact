@@ -865,6 +865,19 @@ fn a_focused_list_answers_the_delete_command() {
 }
 
 #[test]
+#[ignore = "presses the menu commands of three lists in an offscreen AppKit window"]
+fn list_menus_take_the_keys_of_their_moment() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "Menus",
+            include_str!("list-menus.contract"),
+            include_str!("ListMenusWindow.swift"),
+        );
+    }
+}
+
+#[test]
 #[ignore = "swipes cards in a scrolling page to their Delete in an offscreen AppKit window"]
 fn cards_swipe_to_delete_on_appkit() {
     exercise_list_fixture(
@@ -1036,8 +1049,43 @@ fn list_selection_on_appkit() {
     for path in ["app.json", "store.rs", "assets/sender.png"] {
         fs::copy(ws.join("host/macos/tests/mail").join(path), app.join(path)).unwrap();
     }
-    let source =
-        include_str!("app.contract").replace("virtualized=true", "virtualized=true, bind=checked");
+    let source = include_str!("app.contract")
+        .replace(
+            "state checked:",
+            "state selected: string[200] = []\n  state checked:",
+        )
+        .replace(
+            "virtualized=true",
+            r#"virtualized=true, bind=selected, contextPopover="actions""#,
+        )
+        .replace(
+            "for t in visible key=t.id",
+            "for t in visible key=`${t.id}`",
+        )
+        .replace(
+            "contextmenu=aimThread(t.id), contextPopover=\"thread-menu\",",
+            "",
+        )
+        .replace("${checked.length} selected", "${selected.length} selected")
+        .replace(
+            "if checked.length == 0:",
+            r#"if selected.length > 0:
+          done = done.concat(inbox.filter(t => selected.includes(`${t.id}`)).map(t => t.id))
+        elif checked.length == 0:"#,
+        )
+        .replace(
+            "  action openHelp:",
+            r#"  action archive(e: ListActionEvent):
+    done = done.concat(inbox.filter(t => e.keys.includes(`${t.id}`)).map(t => t.id))
+
+  action openHelp:"#,
+        )
+        .replace(
+            "      column id=\"thread-menu\"",
+            r#"      column id="actions" popover="auto" role="menu":
+        button "Archive" id="archive" press=archive -exact-menu="edit"
+      column id="thread-menu""#,
+        );
     fs::write(app.join("app.contract"), source).unwrap();
     exercise_window(
         &app,
@@ -1431,4 +1479,20 @@ fn kana_move() {
         include_str!("../../../../apple/tool/tests/list/row_recycle/kana.contract"),
         include_str!("KanaWindow.swift"),
     );
+}
+
+#[test]
+#[ignore = "settles a shelf in an AppKit window with each engine owner"]
+fn snap_changes_on_appkit() {
+    let shelf = include_str!("../../../../apple/tool/tests/list/shelf.contract");
+    // The worker owns the engine only in a workspace or an app with a virtual list.
+    let with_list = format!(
+        r#"{shelf}      list height=80 estimated-item-height=80 virtualized=true listStyle="none":
+        for chapter in [1, 2, 3, 4] key=chapter:
+          text chapter height=80
+"#
+    );
+    for (worker, source) in [(false, shelf), (true, with_list.as_str())] {
+        exercise_list_fixture(worker, "Shelf", source, include_str!("Shelf.swift"));
+    }
 }

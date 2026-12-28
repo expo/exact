@@ -213,13 +213,22 @@ impl Intrinsic {
                             QuestionKind::Measure(space)
                         } else {
                             item.use_preferred_height(s, &mut space);
-                            QuestionKind::Intrinsic(intrinsic_input(ctx.tree, node, &space))
+                            QuestionKind::Intrinsic(intrinsic_input(
+                                ctx.tree,
+                                node,
+                                &space,
+                                HeightKnown::First,
+                            ))
                         };
                         item.question(s, kind)
                     };
                     // A lower bound for each minimum keeps the minimum sums lower bounds
                     // and leaves the maximum sums exact. Only keywords read the minimum.
                     if let QuestionKind::Intrinsic(input) = &mut question.kind {
+                        input.height_known = self
+                            .input
+                            .height_known
+                            .inside(parent, ctx.tree.calc_table());
                         input.max_content_only = self.input.max_content_only
                             && !parent.uses_intrinsic_keyword(0)
                             && item.max_content_suffices(s, &self.c);
@@ -512,7 +521,7 @@ pub(crate) fn content_width_over(
                 percent_basis: [basis, None],
                 ignore_preferred_inline_size: !widest || bounded,
                 max_content_only: widest,
-                ..Default::default()
+                ..IntrinsicInput::new(HeightKnown::First)
             };
             let child = ctx.cold_child(node);
             let sizes = cold.try_widths(s.display, input, enough, &child, 0, budget)?;
@@ -769,7 +778,7 @@ fn simple_flex_intrinsic(
     if s.display != Display::Flex
         || s.writing != Writing::default()
         || (s.flex_wrap != FlexWrap::Nowrap && !is_row && !wraps_to_one_column(s))
-        || s.uses_ratio()
+        || s.aspect_ratio.is_some()
         || s.block.is_some()
         || s.size[0].is_intrinsic_keyword() && !s.fits_content()
         || s.flex_item_keywords != FlexItemKeywords::default()
@@ -995,7 +1004,7 @@ fn simple_flex_intrinsic(
                     && cbasis.is_none()
                     && (!cs.min_size[0].is_auto() || !cs.max_size[0].is_auto()),
                 max_content_only: enough == U::MAX,
-                ..Default::default()
+                ..IntrinsicInput::new(HeightKnown::First)
             };
             let mut find = |cold: &mut ColdContext<'_>| {
                 let child = ctx.cold_child(ch);
