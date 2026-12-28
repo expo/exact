@@ -1007,3 +1007,22 @@ fn recycled_and_transitioned_labels_clear_stale_attributed_text_with_w1_seeds() 
         "unexpected readout recycle seed error: {readout_err}"
     );
 }
+
+#[test]
+#[ignore = "runs SwiftUI sizing proposals on an iOS simulator"]
+fn title_surface_measures_before_placement() {
+    let tmp = tempfile::tempdir().unwrap();
+    let bin = tmp.path().join("TitleSurface");
+    let root = repo_root();
+    compile_swift(
+        &[
+            &root.join("apple/embedding/TitleSurface.swift"),
+            &root.join("apple/tool/tests/typography/TitleSurfaceProbe.swift"),
+        ],
+        &[],
+        &bin,
+    );
+    let sim = Simulator::named("g-embedding").unwrap();
+    let output = sim.run_probe(&bin).unwrap();
+    assert!(output.status.success(), "{output:?}");
+}
