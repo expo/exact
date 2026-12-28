@@ -123,6 +123,7 @@ mod surface;
 pub use surface::SURFACE_ARGUMENTS_FILE;
 mod placed;
 pub use placed::placed_widgets;
+mod pictures;
 mod share;
 mod symbols;
 mod termination;

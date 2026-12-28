@@ -385,7 +385,7 @@ enum CatalogLaunch: ExactLaunchPart {
 
 Launch parts run in list order on the main actor before any session opens. Start
 expensive work asynchronously. Return a closure to release resources at termination
-or if a later part fails. Module names must be distinct and match `[a-z][a-z0-9]*`.
+or if a later part fails. Module names must be distinct and match `[a-z][a-z0-9-]*`.
 
 To provide fallback preferences before AppKit starts, conform to
 `ExactLaunchDefaults` and return them from `static func registrationDefaults() -> [String: Any]`.

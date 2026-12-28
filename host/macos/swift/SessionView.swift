@@ -241,6 +241,7 @@ final class SessionView: SessionViewBase {
 
   /// Returns the event for AppKit to dispatch, or nil if the page has taken it.
   func monitorInput(_ event: NSEvent) -> NSEvent? {
+    if monitorMacScrollDrag(self, event) { return event }
     if event.type == .keyUp {
       heldKeys.release(event, self)
       return event

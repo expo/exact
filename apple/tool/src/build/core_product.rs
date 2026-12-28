@@ -357,6 +357,8 @@ impl Selected {
         manifest: &serde_json::Value,
         (has_canvas, resident, origin): (bool, bool, bool),
     ) -> Result<()> {
+        reject_if!(has_canvas && self.watch_state.is_some() =>
+            "An iOS app with its own Canvas drawer cannot sync watch state. Remove watch.sync from app.json or remove the drawer.".into());
         super::native_views::configure(&mut self.packages, has_canvas, resident)?;
         if self.module_host {
             self.packages.enable_installed_abi();

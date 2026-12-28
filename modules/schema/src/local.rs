@@ -80,6 +80,8 @@ struct Interface {
 pub mod dictionary;
 #[path = "../../packages/maps/src/schema.rs"]
 pub mod maps;
+#[path = "../../packages/pencil/src/schema.rs"]
+pub mod pencil;
 #[path = "../../packages/barcode-scanner/src/schema.rs"]
 pub mod scanner;
 #[path = "../../packages/shader/src/schema.rs"]
@@ -91,6 +93,7 @@ pub use maps::PACKAGE_ID as MAPS;
 pub mod webview;
 pub const BROWSER_PROVIDER: &str = "local/@exact/webview";
 pub const MAPS_PROVIDER: &str = "local/@exact/maps";
+const PENCIL_PROVIDER: &str = "local/@exact/pencil";
 pub const SCANNER_PROVIDER: &str = "local/@exact/barcode-scanner";
 
 /// A standard view whose plan row pins the package's declaration as `schema:<slice>:<digest>`.
@@ -102,7 +105,13 @@ pub struct StandardView {
     pub name: &'static str,
 }
 
-const STANDARD_VIEWS: [StandardView; 2] = [
+const STANDARD_VIEWS: [StandardView; 3] = [
+    StandardView {
+        package: pencil::PACKAGE_ID,
+        provider: PENCIL_PROVIDER,
+        slice: "core",
+        name: "pencil-interaction",
+    },
     StandardView {
         package: webview::PACKAGE_ID,
         provider: BROWSER_PROVIDER,
@@ -184,7 +193,10 @@ pub fn refuses_local_push(target: &str) -> bool {
 
 /// Map a local export to a host tag without collisions between hyphenated slugs.
 pub fn view_tag(id: &str, declared: &str) -> String {
-    if matches!(id, MAPS_PROVIDER | BROWSER_PROVIDER | SCANNER_PROVIDER) {
+    if matches!(
+        id,
+        MAPS_PROVIDER | BROWSER_PROVIDER | SCANNER_PROVIDER | PENCIL_PROVIDER
+    ) {
         return format!("exact-{}", declared.to_ascii_lowercase());
     }
     let slug = id.strip_prefix("local/").unwrap_or(id);
@@ -738,7 +750,7 @@ impl ModuleSchema {
             return Some(reason);
         }
         Some(match slice {
-            "settings" => "Remove notificationSettings() or use iOS or macOS.",
+            "settings" => "Remove notificationSettings() or use iOS, macOS or Android.",
             "dismiss" => "Remove cancelLocal() on the web. iOS, macOS, Android and Linux support it.",
             "badge" if row.target == Target::Android => "Android has no call that sets the number on an icon. A launcher counts the notifications.",
             "badge" => "Use iOS, macOS, Linux or the web to set the number on an icon.",
@@ -839,6 +851,7 @@ pub fn provider_interface(id: &str) -> &str {
             | location::PACKAGE_ID
             | dictionary::PACKAGE_ID
             | passkeys::PACKAGE_ID
+            | pencil::PACKAGE_ID
             | scanner::PACKAGE_ID
             | translation::PACKAGE_ID),
         ) => name,
@@ -986,7 +999,9 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         }
         (NOTIFICATIONS, "push", SUBSCRIBE | UNSUBSCRIBE) => matches!(target, "ios" | "android"),
         (NOTIFICATIONS, "events", PUSH_EVENTS) => target == "android",
-        (NOTIFICATIONS, "settings", NOTIFICATION_SETTINGS) => matches!(target, "ios" | "macos"),
+        (NOTIFICATIONS, "settings", NOTIFICATION_SETTINGS) => {
+            matches!(target, "ios" | "macos" | "android")
+        }
         (NOTIFICATIONS, slice, name) if slice == BADGE.0 && BADGE.1.contains(&name) => {
             matches!(target, "ios" | "macos" | "linux")
         }
@@ -1270,6 +1285,7 @@ pub fn reminder_provider(
             ("local", &[SCHEDULE]),
             ("dismiss", &[CANCEL]),
             BADGE,
+            ("settings", &[NOTIFICATION_SETTINGS]),
             ("push", &[SUBSCRIBE, UNSUBSCRIBE]),
             ("events", &[PUSH_EVENTS]),
         ],

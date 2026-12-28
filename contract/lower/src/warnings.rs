@@ -206,6 +206,7 @@ pub(crate) fn with_text_styles(
     }
     crate::symbols::in_data(cx, checked.file, &mut platform, &mut symbols, &mut out);
     (checked.file.styles.iter()).for_each(|s| line_height::multiplier(&s.attrs, &mut out));
+    crate::labelled_by::repeated(&checked.expanded, &mut out);
     idle_button::check(&root.view, &mut BTreeSet::new(), &mut out);
     out.extend(screens::screen_by_state(checked));
     // A `replace` the router refuses on a root route's screen, a `select` after a push.

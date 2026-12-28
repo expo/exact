@@ -91,8 +91,8 @@ pub struct LowerCapture {
     pub reads: Option<LowerReads>,
     /// The task of each `timer_delays` row of the plan, in order.
     pub delays: Vec<contract_syntax::Task>,
-    /// The calls that include each image and dialog that has no name.
-    pub unnamed_calls: BTreeMap<Span, Vec<Span>>,
+    /// The calls that include each image and dialog that has no name, by its span and message.
+    pub unnamed_calls: BTreeMap<(Span, String), Vec<Span>>,
 }
 
 /// Inputs read during lowering, after source and manifest loading.
@@ -163,7 +163,7 @@ pub(crate) struct LowerCx {
     pub reserved_routes: Option<exact_route::Table>,
     /// The alerts whose first text is their name on this target.
     pub titled_alerts: std::collections::BTreeSet<Span>,
-    pub unnamed_calls: BTreeMap<Span, Vec<Span>>,
+    pub unnamed_calls: BTreeMap<(Span, String), Vec<Span>>,
     pub style_cache: std::cell::RefCell<StyleValidationCache>,
     /// Resolved icons for this design, and the targets the app ships.
     pub icons: Vec<ResolvedIcon>,
