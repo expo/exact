@@ -239,6 +239,7 @@ class SceneState : CanvasOwner() {
     var trackNativeViews: Boolean = false
     var nativeViewIds: HashSet<Int>? = null
     val scrollableIds = HashSet<Int>(8)
+    internal val canonical = canonicalPage()
     internal var scrollRequests: HashMap<Int, ScrollRequest>? = null
     val scrollAncestors = HashSet<Int>(32)
     internal val motionIds = HashSet<Int>()

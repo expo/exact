@@ -3,6 +3,11 @@ use crate::{verify, Result};
 use contract::Manifest;
 use std::env;
 
+/// Whether the canonical renderer draws the app (LLP 1172.023.007 D16).
+pub fn draws_canonically(app: &std::path::Path) -> Result<bool> {
+    Ok(super::canonical::draws(&super::app_manifest(app)?))
+}
+
 /// Only the final field, the label, may contain colons or line breaks.
 pub fn hybrid_settings(app: &std::path::Path, play: bool) -> Result<String> {
     let manifest = super::app_manifest(app)?;
