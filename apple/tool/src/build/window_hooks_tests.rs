@@ -1121,19 +1121,44 @@ fn an_instant_element_reveal_links_resize_with_or_without_viewport_features() {
             let class = if follows { "ResizeScroll" } else { base };
             assert!(links.contains(&format!("typealias PlatformScroll = {class}")));
             if follows {
-                assert_eq!(links.matches("func endRevealActive(").count(), 1);
-                let mut hooks = SwiftHooks {
-                    owner: owner_policy(&plan),
-                    scroll: true,
-                    viewport,
-                    ..Default::default()
-                };
-                hooks.owner.scroll_geometry = true;
-                hooks.owner.scroll_phase = true;
-                links.clear();
-                hooks.emit(&mut links);
-                assert_eq!(links.matches("func endRevealActive(").count(), 1);
+                for phase in [false, true] {
+                    for reveal in [false, true] {
+                        let mut hooks = SwiftHooks {
+                            owner: owner_policy(&plan),
+                            scroll: true,
+                            viewport,
+                            ..Default::default()
+                        };
+                        hooks.owner.scroll_geometry = true;
+                        hooks.owner.scroll_phase = phase;
+                        hooks.owner.smooth_end = reveal;
+                        links.clear();
+                        hooks.emit(&mut links);
+                        assert_eq!(
+                            links.matches("func endRevealActive(").count(),
+                            1,
+                            "phase={phase} reveal={reveal}"
+                        );
+                    }
+                }
             }
         }
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn edit_reply_waits_for_its_frame_and_belongs_to_its_client() {
+    let source = include_str!("../../../development/Listener.swift");
+    let method = &source
+        [source.find("  func receive()").unwrap()..source.find("  func disconnect()").unwrap()];
+    let probe = include_str!("edit_reply.swift").replace("// receiveEdit", method);
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("main.swift");
+    std::fs::write(&file, probe).unwrap();
+    assert!(std::process::Command::new("swift")
+        .arg(file)
+        .status()
+        .unwrap()
+        .success());
 }

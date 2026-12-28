@@ -1196,12 +1196,22 @@ component App:
 
 #[test]
 fn interactive_save_replaces_only_presentation_on_the_open_session() {
-    let mut session = boot();
-    show(&mut session);
-    shown(&mut session, "Waiting");
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("replies.contract");
     let compiled = Compiled::new(&path).unwrap();
     let mut plan = compiled.plan().clone();
+    let raw = exact_apple_images::resident_image_session(SESSION, || {
+        exact_apple_session::core_engine(
+            &plan.encode(),
+            SESSION,
+            Box::new(Measure),
+            DEFAULT_VIEWPORT,
+        )
+    })
+    .unwrap();
+    let _owner = ImageOwner(raw);
+    let session = unsafe { &mut *raw.cast::<Session>() };
+    show(session);
+    shown(session, "Waiting");
     let mut edit = |from: &str, to: &str| {
         let index = (0..plan.strings.len())
             .find(|i| &plan.strings[*i] == from)
@@ -1210,19 +1220,9 @@ fn interactive_save_replaces_only_presentation_on_the_open_session() {
         plan.encode()
     };
     let saved = edit("Waiting", "Loading");
-    session
-        .engine()
-        .unwrap()
-        .engine
-        .replace_presentation(&saved)
-        .unwrap();
-    shown(&mut session, "Loading");
-    let incompatible = edit("advance", "renamed");
-    assert!(session
-        .engine()
-        .unwrap()
-        .engine
-        .replace_presentation(&incompatible)
-        .is_err());
-    shown(&mut session, "Loading");
+    let apply = |bytes: &[u8]| unsafe { exact_host_edit(raw, bytes.as_ptr(), bytes.len()) };
+    assert!(apply(&saved));
+    shown(unsafe { &mut *raw.cast::<Session>() }, "Loading");
+    assert!(!apply(&edit("advance", "renamed")));
+    shown(unsafe { &mut *raw.cast::<Session>() }, "Loading");
 }

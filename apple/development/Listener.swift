@@ -168,7 +168,7 @@ final class HostListener {
       return
     }
     buffer.append(contentsOf: bytes.prefix(count))
-    if argument("--edit-socket") != nil {
+    if argument("--host-socket") == nil, argument("--edit-socket") != nil {
       receiveEdit()
       return
     }
@@ -195,15 +195,28 @@ final class HostListener {
       return
     }
     guard buffer.count == length + 4 else { return }
-    reading?.cancel()
-    reading = nil
+    let receivedOn = connection
+    // Keep reading so EOF invalidates the request during either wait.
     settled { [self] in
-      let applied = buffer.dropFirst(4).withUnsafeBytes { bytes in
+      guard connection == receivedOn else { return }
+      let accepted = buffer.dropFirst(4).withUnsafeBytes { bytes in
         exact_host_edit(host.session, bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
       }
-      if applied { host.take() }
-      send(["applied": applied])
-      disconnect()
+      guard accepted else {
+        send(["applied": false])
+        return disconnect()
+      }
+      let frame = OpenPresentation()
+      host.takeOpening(frame)
+      settled { [self] in
+        guard connection == receivedOn else { return }
+        if case .presented? = frame.end {
+          send(["applied": true])
+        } else {
+          send(["applied": false])
+        }
+        disconnect()
+      }
     }
   }
   func disconnect() {

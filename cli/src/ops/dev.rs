@@ -585,17 +585,23 @@ impl IosRunner {
             }
         };
         let built = bundle_digest(&bundle);
-        let open = self.launched_pid.is_some_and(pid_alive);
-        if open && built.is_some() && built == self.running {
+        let open = self.launched_pid.filter(|pid| pid_alive(*pid));
+        if open.is_some() && built.is_some() && built == self.running {
             eprintln!("exact dev (iOS): nothing in the app changed, so it keeps running");
             self.follow_watch(&sim, &bundle);
             drop(publication);
             let _ = fs::remove_dir_all(gen_dir);
             return Ok(());
         }
-        if saving && open {
+        if let Some(pid) = open.filter(|_| saving) {
             if let (Some(edits), Some(current)) = (&self.edits, &self.current) {
-                let result = ios::publish(edits.path(), current, publication.as_ref());
+                let result = ios::publish(
+                    edits.path(),
+                    ios::bundle(current),
+                    publication.as_ref().and_then(ios::bundle),
+                    &mut self.running,
+                    built,
+                );
                 if let Err(why) = result {
                     drop(publication);
                     let _ = fs::remove_dir_all(gen_dir);
@@ -606,31 +612,24 @@ impl IosRunner {
                 self.follow_watch(&sim, &bundle);
                 drop(publication);
                 let _ = fs::remove_dir_all(gen_dir);
-                self.running = built;
-                eprintln!(
-                    "exact dev (iOS): applied the save in place [pid {}]",
-                    self.launched_pid.unwrap()
-                );
+                eprintln!("exact dev (iOS): applied the save in place [pid {pid}]");
                 return Ok(());
             }
         }
-        let edits = (cfg!(unix)
-            && publication.is_some()
-            && !bundle.join("canvas-drawers.json").exists()
-            && !bundle.join("app.ibc").exists())
-        .then(|| {
-            let mut builder = tempfile::Builder::new();
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                builder.permissions(fs::Permissions::from_mode(0o700));
-            }
-            builder.prefix("exact-edit-").tempdir_in("/tmp")
-        })
-        .transpose()?;
+        let (url, accepts_edits) = interactive::launch_details(&self.app, &bundle)?;
+        let edits = (cfg!(unix) && publication.is_some() && accepts_edits)
+            .then(|| {
+                let mut builder = tempfile::Builder::new();
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    builder.permissions(fs::Permissions::from_mode(0o700));
+                }
+                builder.prefix("exact-edit-").tempdir_in("/tmp")
+            })
+            .transpose()?;
         let socket = edits.as_ref().map(|dir| dir.path().join("edit"));
         interactive::boot_and_raise(&sim)?;
-        let url = interactive::first_url(&self.app, &bundle)?;
         let pid =
             interactive::launch_with_edits(&sim, &bundle, &identifier, &url, socket.as_deref())?;
         self.edits = edits;
