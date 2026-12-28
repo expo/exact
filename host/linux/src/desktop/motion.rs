@@ -25,6 +25,9 @@ pub(super) struct Motion {
     animations: Animations,
     exit: Animations,
     follows: Option<Follow>,
+    /// The element around one with an exit, also one without a widget. The exit does not
+    /// outlive it.
+    around: Option<Element>,
 }
 
 /// The drag that an animation follows instead of the clock.
@@ -69,9 +72,49 @@ impl Follow {
     }
 }
 
+/// A node of the scene and its generation.
+pub(super) type Element = (u32, u32);
+
+/// The element around `node` that its exit needs. A list has an item of its own around each
+/// row, and it goes with the row.
+fn around(
+    scene: &exact_scene::Snapshot,
+    companion: &exact_core_engine::TerminalCompanion,
+    node: u32,
+) -> Option<Element> {
+    let id = scene.parent(node)?;
+    let mut around = scene.item(id)?;
+    let style = companion.nodes.get(&id).and_then(|m| m.motion.as_ref());
+    let exit = style.and_then(|m| m.exit.as_deref());
+    if scene.role(id) == Some(exact_scene::Role::Listitem)
+        && around.children == [node]
+        && exit.is_none_or(|list| list == "none")
+    {
+        around = scene.item(scene.parent(id)?)?;
+    }
+    Some((around.node.node, around.node.generation))
+}
+
 impl Motion {
     pub fn scale(&self) -> [f64; 2] {
         [self.scale.x, self.scale.y]
+    }
+
+    /// Note what is around the element, if it has an exit.
+    pub fn place(
+        mut self: Box<Self>,
+        scene: &exact_scene::Snapshot,
+        companion: &exact_core_engine::TerminalCompanion,
+        node: u32,
+    ) -> Box<Self> {
+        if !self.exit.0.is_empty() {
+            self.around = around(scene, companion, node);
+        }
+        self
+    }
+
+    pub fn around(&self) -> Option<Element> {
+        self.around
     }
 
     pub fn transitions(&self) -> &Transitions {
@@ -120,6 +163,7 @@ impl Motion {
                 .map_err(|e| e.to_string())?
                 .unwrap_or(Transitions::NONE),
             animations,
+            around: None,
             exit,
             follows,
         }))
@@ -132,6 +176,8 @@ pub(super) trait Play {
     fn place(&self, c: &Control, widget: &Widget);
     /// Take the dialog's new opacity, and draw its card on the way there.
     fn fade(&self, dialog: &worker::Modal, card: &Widget);
+    /// These elements are gone, and every exit inside them with them.
+    fn lose(&self, gone: &[Element]);
     /// Whether the box plays an exit now that its element is gone.
     fn exits(&self, target: Target) -> bool;
     /// Play it. `root` is the box, or what a list has around it. It takes no input and stays over
@@ -166,6 +212,7 @@ struct Moved {
     posed: Cell<bool>,
     kept: bool,
     exit: Animations,
+    around: Option<Element>,
     leaving: Option<Leaving>,
 }
 
@@ -737,6 +784,7 @@ impl Player {
                 animations: motion.animations.clone(),
                 exit: motion.exit.clone(),
                 follows: motion.follows,
+                around: motion.around,
                 leaving: None,
                 paint,
                 styled,
@@ -823,6 +871,17 @@ impl Play for Rc<Player> {
             dark: dialog.dark,
         };
         self.take(dialog.target, motion, card, look);
+    }
+
+    fn lose(&self, gone: &[Element]) {
+        let mut state = self.state.borrow_mut();
+        let inside = |m: &Moved| m.around.is_some_and(|around| gone.contains(&around));
+        for moved in state.boxes.values_mut().filter(|m| inside(m)) {
+            moved.exit = Animations::NONE;
+        }
+        let over = state.release(|_, _, m| inside(m));
+        drop(state);
+        discard(over);
     }
 
     fn exits(&self, target: Target) -> bool {

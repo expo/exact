@@ -34,9 +34,6 @@ than the beta still needs that reason answered.
 
 ## Platforms
 
-- **Refusing an undescribed image or dialog on every host** (LLP 1172.024 V11).
-  Every target checks both. The web refuses the app, and the other hosts warn
-  so that existing apps keep building.
 - **tvOS app host.** It follows the beta. Keep shared code compiling
   where it compiles today. The owner waiver of 2026-12-13 permits only the
   tvOS scorekeeper to use the shared runtime without a shipping app,
@@ -357,7 +354,8 @@ than the beta still needs that reason answered.
   `MouseEvent`, and `MouseEvent.pointerType`, on the web, macOS, iOS, Android and Linux.
   On the web and macOS it also covers `target`, `isPrimary`, the contact size, the
   movement and the lock keys of a `PointerEvent`. The other hosts refuse a
-  read at check.
+  read at check. The same waiver covers `PointerEvent.samples` on iOS
+  and the web.
 
 - **Beta Notes voice notes on iOS and the web** (LLP 1209.003 D1, LLP 1172.008.000 §3.5).
   Granted on 2026-12-18 under the owner's delegation for the backlog run,

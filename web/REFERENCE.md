@@ -454,7 +454,9 @@ Keep the default route documents when each link should show its own markup
 before JavaScript arrives. With `"web_routes": {"client_shell": true}` in
 `app.json`, client routes share the root page's initial markup. A URL with
 its own document for a page head or a `web_entries` entry keeps that document
-and shares the scripts.
+and shares the scripts. A `render=request` route opens in the client from the
+published files, and a server can [render it](#request-rendering) into the same document.
+The shell refuses `render=build` routes.
 
 On eligible release builds, the shell requests the linked view and the
 shared runtime together. A stack can also load views for earlier visits.
@@ -603,7 +605,9 @@ fetches none of those answers again until a `refresh`.
 - An interactive document holds each whole reply, with the fields that the page does not show. Call only sources whose reply any visitor may read. A successful answer over 512 KiB stays out: the browser fetches it, and `answer.left_out` names the resource for your development log. An answer that a guard waits for is always in the document. The browser stores the answer of a `keep` resource as if it had fetched it, unless your `Upstream` headers say `Cache-Control: no-store` or `Vary: *`.
 - If a reply fails, does not decode or has another shape, the interactive document holds only its status or the kind of failure. It adds `code` and `reason` when the app reads `failure(resource)`. The browser has a `message` only for an HTTP status.
 - Send each interactive document only for the address it was rendered for. At another address the browser starts a client page, and a guarded page stays out of sight until its guard is asked there.
-- Serve the published files of the same build beside interactive documents. Preparation also refuses paginated resources, live replies and a client shell for them. `None` also means that the app has no HTTP data, so the published page is complete.
+- An interactive page with a paginated resource holds its first page, and the browser asks for the next one when the list needs it. A `live` resource shows its answer, and the browser asks again a second later. If the reply had an `ETag`, that request sends it. In an app with `web_routes.client_shell`, a route with `render=request` starts from the shell's document, with its own markup.
+- The browser preloads up to two images that the rendered page shows with `fetchpriority="high"`. Their sources can come from the answers.
+- Serve the published files of the same build beside interactive documents. `None` also means that the app has no HTTP data, so the published page is complete.
 - Documents from `render_compiled` contain no activation script. If a page with a script can open the route without loading a document, they carry about 100 bytes for Back after a reload. Use ordinary links. A view with button handlers needs `render_interactive`. A guard that reads persisted state or an account runs in the browser. The renderer refuses an app with app calls or account data even when the page does not display them, and `render_compiled` also one with persisted state, timers, viewport or clock reads.
 - `render_interactive` cannot know the reader's window, time zone or stored state. The document shows their first values, as a `render=build` page does, and the browser settles them. It also fetches a resource whose arguments, `for` list or `when` read `exactViewport()`, `exactTime()` or `exactPage()`. `answer.left_out` names it if the first view asks for it.
 - Handle an unavailable answer on the page you send with `failed(first) ? "Unavailable" : first.value` to keep the page status. For details, match `failure(first)` and read its `code` and `reason` fields. If only a covered page or an unselected tab handles the failure, the server returns 502.

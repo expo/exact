@@ -205,7 +205,8 @@ pub enum Event {
     KeyboardHeight {
         points: Option<f32>,
     },
-    /// An authored file selection in the native metadata format. None cancels the picker.
+    /// An authored file selection in the native metadata format. None cancels the picker, and an
+    /// empty `wire` reports that the files could not be copied.
     #[cfg(not(exact_core_no_std))]
     Pick {
         node: Node,

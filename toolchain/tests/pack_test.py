@@ -211,6 +211,7 @@ class PackHost(unittest.TestCase):
                          "android/hybrid/play-input.sh", "android/hybrid/package-apk.sh",
                          "android/hybrid/consumer_rules.py",
                          "android/hybrid/rust-modules.sh", "android/hybrid/sounds.sh",
+                         "android/hybrid/widgets.sh",
                          "android/hybrid/compile/compile-only.txt",
                          "android/hybrid/compile/ExactProtocol.kt",
                          "android/hybrid/compile/ImageResultsStub.kt"):

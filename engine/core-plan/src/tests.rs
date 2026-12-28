@@ -854,9 +854,7 @@ component App:
             }
             assert!(matches!(lookup("style.resize"), Some(Lower::Metadata)));
         }
-        if !matches!(host, AdmissionHost::AppKit | AdmissionHost::UIKit) {
-            assert!(expected.insert("table.dials".into()));
-        }
+        assert!(expected.insert("table.dials".into()));
         if host == AdmissionHost::Portable {
             for edge in ["top", "right", "bottom", "left"] {
                 assert!(expected.remove(&format!("style.scroll_margin_{edge}")));

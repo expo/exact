@@ -109,6 +109,7 @@ use gtk4::{
     Button, DrawingArea, Entry, Fixed, Label, Widget, Window,
 };
 use native::Native;
+use scroll::place;
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -174,6 +175,7 @@ struct WindowState {
     #[cfg(feature = "world-trial")]
     game_output: Option<world::Output>,
     fixed: Fixed,
+    pins: Rc<scroll::Pins>,
     layers: layers::Display,
     editors: Rc<native::Editors>,
     body: gtk4::ScrolledWindow,
@@ -194,19 +196,6 @@ struct WindowState {
     #[cfg(feature = "providers")]
     views: views::Registry,
     input: Sender<Action>,
-}
-
-fn place(container: &Fixed, widget: &Widget, rect: crate::Rect) {
-    // A gesture or sticky header can have moved the child since its last layout.
-    let at = (rect.x as f32, rect.y as f32);
-    use gsk::TransformCategory::{_2dTranslate, Identity};
-    let transform = container.child_transform(widget);
-    let placed = transform.map_or(at == (0., 0.), |t| {
-        matches!(t.category(), _2dTranslate | Identity) && t.to_translate() == at
-    });
-    if !placed {
-        container.move_(widget, f64::from(rect.x), f64::from(rect.y));
-    }
 }
 
 impl WindowState {
@@ -409,7 +398,11 @@ impl WindowState {
         let aim = native::aim::bind(frame.aim, &controls, frame.dialog.is_some(), &self.input);
         let mut pending: Option<scroll::NewRow> = None;
         let mut controls = controls.into_iter();
+        self.pins.clear();
         while let Some(mut c) = controls.next() {
+            if c.pinned {
+                self.pins.shift(&mut c.rect);
+            }
             if let Some(handle) = &mut c.handle {
                 handle.deliveries = frame.receipt.deliveries;
             }
@@ -587,7 +580,9 @@ impl WindowState {
                     headers.push(native.widget.clone());
                 }
             }
-            if !c.modal && c.parent.is_none() {
+            if c.pinned {
+                self.pins.add(&native.widget);
+            } else if !c.modal && c.parent.is_none() {
                 extent.0 = extent.0.max(c.rect.x.saturating_add(c.rect.w));
                 extent.1 = extent.1.max(c.rect.y.saturating_add(c.rect.h));
             }
@@ -660,6 +655,9 @@ impl WindowState {
         self.parked = old
             .extract_if(|t, n| n.holds_text() && folded.contains_key(&t.node))
             .collect();
+        if let Some(motion) = self.motion.as_ref().filter(|_| !frame.lost.is_empty()) {
+            motion.lose(&frame.lost);
+        }
         self.leave(&mut old, frame.visits, &folded);
         let selected = (!self.parked.is_empty())
             .then(|| disclosure::selections(self.parked.values().chain(self.widgets.values())));
@@ -1186,6 +1184,7 @@ async fn session(
         #[cfg(feature = "world-trial")]
         game_output,
         fixed,
+        pins: scroll::Pins::watch(&scroll),
         layers: layers::Display::new(&root, &window, input.clone(), options.hint_delays),
         editors,
         body: scroll,

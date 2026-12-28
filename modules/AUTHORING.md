@@ -152,10 +152,11 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | Name | Hosts | Grants | Apple purpose keys |
 | --- | --- | --- | --- |
 | [`audio`](#schedule-short-sounds) | Standalone iOS, Android, web | None | None |
-| `camera` | iOS, macOS, web | `media.camera` | `NSCameraUsageDescription` |
+| `camera` | iOS, macOS, Android, web | `media.camera` | `NSCameraUsageDescription` |
 | `contacts` | iOS, macOS | `contacts.read` | `NSContactsUsageDescription` |
 | [`desktop-window`](#move-the-window-and-hold-its-shape) | macOS, Windows | None | None |
 | [`documents`](#edit-documents-in-place-on-android) | Android | `storage.documents` | None |
+| [`gamepad`](https://exact.expo.dev/docs/learn/interactions#press-a-button-with-a-game-controller) | Standalone iOS, macOS, web | None | None |
 | [`global-shortcuts`](https://exact.expo.dev/docs/platforms/windows#hear-a-shortcut-in-any-program) | Windows | `device.global-shortcuts` | None |
 | [`maps`](#draw-routes-and-areas-on-the-web) | web | None | None |
 | [`microphone`](#hear-the-microphone) | Android, web | `media.microphone` | None |
@@ -177,7 +178,18 @@ call fails or the user declines.
 
 - Mount `camera-preview(width="100%", height=160, unavailable=onError)`
   after `requestCamera()` returns true. The error action takes a string.
-  Removing the view stops the live feed. On the web use HTTPS or localhost.
+  On Android, approve `android.permission.CAMERA` in `android.permissions`.
+  On the web use HTTPS or localhost. Removing the view stops the live feed.
+- To review a still in the view, give it an `id` and listen for `phase`.
+  With `id="finder"`, call `camera-preview.shutter(target="finder")` from a
+  button when the phase is `"live"`. The view releases the camera and reports
+  `"review"`. Keep overlays in Contract so the user can still move them.
+  Call `camera-preview.retake(target="finder")` to discard the picture and
+  reopen the lens. Use `front=true` to request the front camera. While
+  reviewing, a change of lens takes effect on retake.
+- The still stays in the view until retake or removal. Apple devices use
+  photo capture. Android and the web hold a frame of the preview. No path
+  or bytes leave the view, and there is no microphone or photo library request.
 - `findContacts(query="Lin")` returns up to 50 matching `AddressEntry`
   values with an identifier, name, first phone number and first email.
   An absent phone number or address is an empty string.
@@ -2342,8 +2354,8 @@ private `<activity>` with a fully qualified class name, explicit
 and an activity’s `android:fitsSystemWindows`, which change nothing.
 Only requested declarations enter the app. A module’s own manifest
 cannot approve a library. Besides permissions it can declare
-[services of its own](#run-an-android-service-from-a-module) and the query
-for the `android.intent.action.TTS_SERVICE` intent.
+[services of its own](#run-an-android-service-from-a-module), private
+content providers and the query for the `android.intent.action.TTS_SERVICE` intent.
 
 For a provider, copy its authority, export and enablement settings,
 permissions, metadata and intent filters. Keep `${applicationId}` in
@@ -2363,6 +2375,24 @@ with `androidx.core.app.CoreComponentFactory`.
   </provider>
 </application>
 ```
+
+To share a file from private storage, a module can declare a
+[content provider](https://developer.android.com/guide/topics/providers/content-provider-creating)
+in its own Kotlin package. Give the class a public constructor with no
+arguments. For a module named `photos`, put the following element inside
+`<application>` in both `modules/photos/android/AndroidManifest.xml` and
+the app’s `android/AndroidManifest.xml`.
+
+```xml
+<provider android:name="exact.local.photos.PhotoProvider"
+          android:authorities="${applicationId}.photos"
+          android:exported="false"
+          android:grantUriPermissions="true"/>
+```
+
+Only a private provider can set `android:grantUriPermissions="true"`.
+To let the recipient read one file, attach its content URI to the intent
+and set [`FLAG_GRANT_READ_URI_PERMISSION`](https://developer.android.com/training/secure-file-sharing/share-file).
 
 A `<uses-library>` names a library that some devices have, such as
 `androidx.window.extensions` on foldables. Copy it with its `android:required`.
@@ -4520,6 +4550,152 @@ late measurements even if the pane returns to the same width. Clearing
 Press **Change width** twice. The lower button should move down and
 then back up. Press **Shorten note** at the original width. The button
 should move up again as the new document fits on one line.
+
+### Show a sentence on the outer display of iPhone Duo
+
+Keep the camera controls and notes on the inner display. Pass only the
+current sentence to a [camera capture accessory](https://developer.apple.com/documentation/swiftui/cameracaptureaccessory).
+Build with Xcode 27.1 or later. On iOS 27.1 or later, the system decides
+when to show the accessory. SwiftUI supplies the scene role. Leave the
+scene manifest and entitlements unchanged.
+
+Start with an iOS app and run `exact module install camera`. In
+`app.json`, add `"media.camera"` to `grants` and set
+`apple.permissions.NSCameraUsageDescription` to a reason such as
+“Show the rear camera during practice.” Add `prop sentence: string`
+under `view camera-preview:` in `modules/camera/module.contract`.
+
+Use this camera screen in `app.contract`. It starts a live preview after
+permission and stops it by removing the widget. It saves no recording.
+
+```contract
+use requestCamera, camera-preview from "local/camera"
+
+component App:
+  state active = false
+  state sentence = "Read this aloud."
+  mutation permission as shape bool then authorized
+  action authorized:
+    active = permission ?? false
+  action start:
+    send permission = requestCamera()
+  action advance:
+    sentence = "Try the next sentence."
+  action stop:
+    active = false
+  view:
+    column:
+      if active:
+        camera-preview sentence=sentence width="100%" height=320
+        text "Private notes"
+        button "Next" press=advance
+        button "Stop" press=stop
+      else:
+        button "Start" press=start
+```
+
+Edit the installed `modules/camera/apple/Provider.swift`. In
+`Capture.start`, replace `AVCaptureDevice.default(for: .video)` with
+`previewCamera()`. This selects the rear camera on iPhone and keeps
+the default camera on Mac.
+
+Add these definitions at file scope. The label reports availability to the
+operator. Only the content inside `CameraCaptureAccessory` goes outside.
+Keep the registration in place while unavailable so iOS can report when
+it becomes available again.
+
+```swift
+private func previewCamera() -> AVCaptureDevice? {
+  #if os(iOS)
+    return AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
+  #else
+    return AVCaptureDevice.default(for: .video)
+  #endif
+}
+
+#if os(iOS)
+import SwiftUI
+
+@MainActor
+private final class PromptModel: ObservableObject {
+  @Published var sentence = ""
+}
+
+private struct Prompt: View {
+  @ObservedObject var model: PromptModel
+  @State private var available = false
+
+  var body: some View {
+    let sentence = model.sentence
+    if #available(iOS 27.1, *) {
+      Text(available ? "Outer display available" : "Outer display unavailable")
+        .padding(6)
+        .background(.regularMaterial)
+        .sceneAccessory {
+          CameraCaptureAccessory {
+            Text(sentence).font(.largeTitle).padding()
+          }
+          .onAvailabilityChange { available = $0 }
+        }
+    }
+  }
+}
+#endif
+```
+
+Add these members inside `Surface`. Attach the hosting controller to the
+camera view's nearest controller while the preview is in a window.
+
+```swift
+  #if os(iOS)
+  let model = PromptModel()
+  lazy var prompt = UIHostingController(rootView: Prompt(model: model))
+
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    var node: UIResponder? = window == nil ? nil : next
+    while let current = node, !(current is UIViewController) { node = current.next }
+    let parent = node as? UIViewController
+    guard parent !== prompt.parent else { return }
+    if prompt.parent != nil {
+      prompt.willMove(toParent: nil)
+      prompt.view.removeFromSuperview()
+      prompt.removeFromParent()
+    }
+    if let parent {
+      parent.addChild(prompt)
+      prompt.view.backgroundColor = .clear
+      prompt.view.frame = bounds
+      prompt.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+      addSubview(prompt.view)
+      prompt.didMove(toParent: parent)
+    }
+  }
+  #endif
+```
+
+In `Feed`, add this method. Each mount keeps one model and hosting
+controller. Changing the sentence leaves the availability observer in
+place. The installed `destroy()` requests that capture stop on its queue.
+
+```swift
+  #if os(iOS)
+  override func update(_ props: Props) {
+    surface.model.sentence = props.sentence
+  }
+  #endif
+```
+
+If a router keeps the camera screen mounted, set `active` to false
+when leaving it. In a recorder, mount the accessory on the existing
+camera view so both use one session.
+
+The simulator can check the inner screen and the unavailable state.
+Verify presentation on a fully open iPhone Duo with
+the app full screen on the inner display. Start the rear camera, press
+**Next** and check that only the sentence changes outside. Check that
+the prompt disappears when availability ends, on **Stop** and on leaving
+the screen.
 
 ## Ask for access
 

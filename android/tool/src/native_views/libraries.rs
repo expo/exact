@@ -853,7 +853,9 @@ fn manifest(
                 return Ok(());
             }
             let name = node.attribute((ANDROID, "name")).unwrap_or("");
-            if parent != "application/" || !node.has_tag_name("service") {
+            let private_provider = node.has_tag_name("provider")
+                && node.attribute((ANDROID, "exported")) == Some("false");
+            if parent != "application/" || !(node.has_tag_name("service") || private_provider) {
                 return Err(format!("unsupported Android contribution {parent}{:?} {name}. Remove this element from the module manifest (LLP 1172.008.003 D2–D3).", node.tag_name()));
             }
             origin = format!("modules/{}/android/{source}", approvals.module);
@@ -863,7 +865,7 @@ fn manifest(
                 .is_some_and(|class| class.starts_with('.'))
             {
                 return Err(format!(
-                    "Declare the service {name} in the module's package, as {package}.<Class> (LLP 1172.008.003 D2–D3)."
+                    "Declare the {} {name} in the module's package, as {package}.<Class> (LLP 1172.008.003 D2–D3).", node.tag_name().name()
                 ));
             }
         }

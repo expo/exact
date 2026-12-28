@@ -420,6 +420,11 @@ impl Stage {
 
     /// Whether the page shows the awning's red at each place.
     fn red<const N: usize>(&self, places: [(usize, usize); N]) -> [bool; N] {
+        self.pixels(places).map(|pixel| pixel == [0, 0, 255, 255])
+    }
+
+    /// The blue, green, red and alpha that the page shows at each place.
+    fn pixels<const N: usize>(&self, places: [(usize, usize); N]) -> [[u8; 4]; N] {
         let page = self.state.fixed.upcast_ref::<Widget>();
         let (wide, high) = (page.width(), page.height());
         let snapshot = gtk4::Snapshot::new();
@@ -432,8 +437,7 @@ impl Stage {
         let row = wide as usize * 4;
         let mut pixels = vec![0; row * high as usize];
         picture.download(&mut pixels, row);
-        // Blue, green, red and alpha.
-        places.map(|(x, y)| pixels[y * row + x * 4..][..4] == [0, 0, 255, 255])
+        places.map(|(x, y)| pixels[y * row + x * 4..][..4].try_into().unwrap())
     }
 }
 
@@ -669,6 +673,19 @@ component App:
       text "After" testId="after"
 "##;
 
+fn hidden_from_assistive_technology(widget: &Widget) -> bool {
+    use gtk4::ffi;
+    // GTK's variadic check takes a `gboolean` and returns an owned mismatch.
+    let mismatch: Option<glib::GString> = unsafe {
+        glib::translate::from_glib_full(ffi::gtk_test_accessible_check_state(
+            widget.upcast_ref::<gtk4::Accessible>().as_ptr(),
+            ffi::GTK_ACCESSIBLE_STATE_HIDDEN,
+            glib::ffi::GTRUE,
+        ))
+    };
+    mismatch.is_none()
+}
+
 #[gtk4::test]
 #[ignore = "requires a GTK display"]
 fn seeded_gone_box_plays_its_exit_out_of_the_layout() {
@@ -679,6 +696,7 @@ fn seeded_gone_box_plays_its_exit_out_of_the_layout() {
     stage.at(5.);
     stage.expect(start);
     assert!(stage.hits(50., 60.) && card.grab_focus());
+    assert!(!hidden_from_assistive_technology(&card));
     stage.next();
     stage.wait();
     // The rest of the page has moved, and nothing reaches the box.
@@ -691,6 +709,7 @@ fn seeded_gone_box_plays_its_exit_out_of_the_layout() {
     assert_eq!(bounds.unwrap().y(), 40.);
     assert!(!stage.hits(50., 60.) && !card.grab_focus());
     assert!(gtk4::prelude::GtkWindowExt::focus(&stage.state.window).is_none());
+    assert!(hidden_from_assistive_technology(&card));
     // Its container has shrunk and does not cut it off.
     assert_eq!((parent.width(), parent.height()), (200, 0));
     assert_eq!(parent.overflow(), gtk4::Overflow::Visible);
@@ -968,6 +987,100 @@ fn seeded_arrow_keys_pass_over_a_tab_on_its_way_out() {
         }
     }
     assert!(first.is_focus());
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn an_exit_is_cut_off_by_its_scroller_while_the_next_row_moves_up() {
+    let source = r##"keyframes leave:
+  from opacity=1 translate="0 0"
+  to opacity=0 translate="-200px 0"
+
+component App:
+  state shown = true
+  action toggle:
+    shown = !shown
+  view:
+    column width=400 height=300:
+      button "Toggle" testId="go" press=toggle height=40
+      scroll width=200 height=150 margin-left=100:
+        if shown:
+          view testId="card" width=200 height=100 background-color="#ff0000" -exact-exit-animation="leave 1000ms linear both"
+        button "Row" press=toggle width=200 height=40 appearance="none"
+"##;
+    let mut stage = Stage::open(source, "card", 1, true);
+    // Left of the scroller, its left half, and its right half.
+    let places = [(50, 110), (150, 110), (250, 110)];
+    let (none, red) = ([0; 4], [0, 0, 255, 255]);
+    assert_eq!(stage.pixels(places), [none, red, red]);
+    stage.next();
+    stage.at(10.);
+    assert_eq!(stage.pixels(places), [none, red, red]);
+    // The row has the box's place at once, and takes the press through the box.
+    let row = stage.state.fixed.pick(250., 50., PickFlags::DEFAULT);
+    let row = row.and_then(|w| w.ancestor(Button::static_type()));
+    let bounds = row.unwrap().compute_bounds(&stage.state.fixed).unwrap();
+    assert_eq!((bounds.x(), bounds.y()), (100., 40.));
+    stage.at(10.5);
+    let [outside, half, right] = stage.pixels(places);
+    assert_eq!((outside, right), (none, none));
+    assert!(
+        (126..=129).contains(&half[2]) && half[2] == half[3],
+        "{half:?}"
+    );
+    assert_eq!(stage.player.step(11.), None);
+    stage.wait();
+    assert_eq!(stage.pixels(places), [none; 3]);
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn an_element_removed_ten_times_leaves_no_widget_behind() {
+    fn count(w: &Widget) -> usize {
+        let children = std::iter::successors(w.first_child(), Widget::next_sibling);
+        1 + children.map(|w| count(&w)).sum::<usize>()
+    }
+    let source = EXIT.replace("step == 0", "step % 2 == 0");
+    let source = source.replace("step < 2", "step < 99");
+    // Each exit is over before the element returns, or ten play at once.
+    for pause in [2., 0.01] {
+        let mut stage = Stage::open(&source, "card", 20, true);
+        let page = stage.state.fixed.clone().upcast::<Widget>();
+        let before = count(&page);
+        let mut now = 10.;
+        for _ in 0..10 {
+            for _ in 0..2 {
+                stage.next();
+                stage.player.step(now);
+                now += pause;
+            }
+        }
+        assert_eq!(count(&page) > before, pause < 1.);
+        assert_eq!(stage.player.step(now + 1.), None);
+        assert_eq!(count(&page), before);
+    }
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn an_exit_does_not_outlive_a_plain_box_around_it() {
+    // A plain box has no widget of its own. Both leave together.
+    let row = "          if step == 0:\n";
+    for around in ["column", "column role=\"listitem\""] {
+        let inside = format!("{row}           {around}:\n            text \"Beside\"\n");
+        let mut stage = Stage::open(&EXIT.replace(row, &inside), "card", 1, true);
+        stage.next();
+        assert!(stage.widget().root().is_none(), "{around}");
+    }
+    // The plain box leaves while the exit in it plays.
+    let source = EXIT.replace(" transition=\"opacity 1s\"", "");
+    let mut stage = Stage::open(&source, "card", 2, true);
+    stage.next();
+    stage.at(10.);
+    assert!(stage.widget().root().is_some());
+    stage.next();
+    assert!(stage.widget().root().is_none());
+    assert_eq!(stage.player.step(10.1), None);
 }
 
 fn until(stage: &Stage, done: impl Fn() -> bool) {

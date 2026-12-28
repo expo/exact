@@ -254,3 +254,21 @@ fn seeded_installed_plain_hosts_require_matching_recipes() {
     fs::remove_file(image).unwrap();
     assert!(check().unwrap_err().contains("sample.png"));
 }
+
+#[test]
+fn an_image_description_can_read_local_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let check = |alt: &str| {
+        write_contract(
+            dir.path(),
+            &format!("component App:\n  state count = 1\n  state on = true\n  action more:\n    count = count + 1\n  view:\n    column:\n      button \"More\" press=more\n      image \"assets/sample.png\" width=96 height=48 alt={alt}\n"),
+        );
+        check_resource_plan(
+            None,
+            &android::compile(dir.path(), Some(dir.path()), false).unwrap(),
+        )
+    };
+    check("`Photo ${count}`").unwrap();
+    let error = check(r#"(on ? "Day" : "Night")"#).unwrap_err();
+    assert!(error.contains("alt=`Photo ${count}`"), "{error}");
+}
