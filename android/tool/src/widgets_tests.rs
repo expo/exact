@@ -158,8 +158,8 @@ fn a_kotlin_literal_keeps_its_dollar_and_its_nul() {
 /// `WidgetPaintTest.kt` draws with these layouts. `EXACT_UPDATE=1` writes them again.
 #[test]
 fn the_pixel_comparison_has_the_layouts_of_the_build() {
-    let folder = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../hybrid/tests/material/widget/res/layout");
+    let folder =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../hybrid/tests/material/widget/res/layout");
     for (name, xml) in layouts() {
         let file = folder.join(format!("exact_widget{name}.xml"));
         // The clocks differ in their faces alone.
