@@ -24,7 +24,7 @@ import org.robolectric.annotation.Config
 private const val WIDGET = 7
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [31, 36], manifest = Config.NONE, qualifiers = "w400dp-h800dp-port-mdpi")
+@Config(sdk = [31, 35], manifest = Config.NONE, qualifiers = "w400dp-h800dp-port-mdpi")
 class WidgetConfigureTest {
     private val app = RuntimeEnvironment.getApplication()
     private val provider = ComponentName(app, "exact.android.ExactWidget_61")
