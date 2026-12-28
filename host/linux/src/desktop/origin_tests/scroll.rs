@@ -44,22 +44,24 @@ fn seeded_collection_reads_where_a_scroller_is() {
 
 #[test]
 fn a_collection_refuses_scroll_by_with_what_works_there() {
-    let root = tempfile::tempdir().unwrap();
-    let source = with_controls(
-        "  action down\n    scrollBy(\"feed\", 0, 40)",
-        r#"button "Down" press=down
-        scroll id="feed" height=60 flex-shrink=0
+    for call in ["scrollBy(\"feed\", 0, 40)", "scrollBy(0, 40)"] {
+        let root = tempfile::tempdir().unwrap();
+        let source = with_controls(
+            &format!("  action down\n    {call}"),
+            r#"button "Down" press=down
+        scroll document id="feed" height=60 flex-shrink=0
           column height=500 flex-shrink=0"#,
-    );
-    let fixture = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../apps/notes/fixtures/local/app.json"
-    );
-    std::fs::copy(fixture, root.path().join("app.json")).unwrap();
-    let path = root.path().join("app.contract");
-    std::fs::write(&path, source).unwrap();
-    let plan = contract::compile_path_collection_mapped(&path).unwrap();
-    let refused = api::origin::describe(root.path(), plan.envelope, false);
-    let message = refused.err().unwrap().to_string();
-    assert!(message.contains("cannot run `scrollBy` yet"), "{message}");
+        );
+        let fixture = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../apps/notes/fixtures/local/app.json"
+        );
+        std::fs::copy(fixture, root.path().join("app.json")).unwrap();
+        let path = root.path().join("app.contract");
+        std::fs::write(&path, source).unwrap();
+        let plan = contract::compile_path_collection_mapped(&path).unwrap();
+        let refused = api::origin::describe(root.path(), plan.envelope, false);
+        let message = refused.err().unwrap().to_string();
+        assert!(message.contains("cannot run `scrollBy` yet"), "{message}");
+    }
 }

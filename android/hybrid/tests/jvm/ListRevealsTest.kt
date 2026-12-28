@@ -34,6 +34,12 @@ internal fun testListReveals(emptyScene: () -> ByteBuffer) {
     requireHybridEquals(listOf("blur 0", "reveal 2", "reveal 9", "reveal 2", "focus 7", "select 7 6 2", "focus 8", "select 8 0 ${Int.MAX_VALUE}", "reveal 2", "blur 7"), order, "command order")
     requireHybridEquals(listOf(false, true), finalBatches, "only the last reveal can glide")
     check(!mixed.hasRemaining())
+    finalBatches.clear()
+    commands(reveal, focus, intArrayOf(2, 17, 0, 0, 0, 0)).applyFieldCommands({ batch, finalBatch ->
+        finalBatches.add(finalBatch)
+        batch.position(batch.limit())
+    }, { _, _, _ -> }, { _, _ -> })
+    requireHybridEquals(listOf(false, true), finalBatches, "a reveal before scrollBy cannot glide")
     requireThrows("missing editor") { commands(focus, intArrayOf(0, 3, 0, 0, 0, 0)) }
     requireThrows("missing editor") { commands(intArrayOf(0, 5, 0, 1, 0, 0)) }
     requireThrows("invalid range") { commands(intArrayOf(7, 5, 0, -1, 0, 0)) }
@@ -88,6 +94,10 @@ private fun testScrollBy(commands: (Array<out IntArray>) -> ByteBuffer) {
     by(outer, 0f, 40f, glide = 1)
     requireHybridEquals(1, stopped, "a fling gives way")
     requireHybridEquals(emptyList<Int>(), by(outer, 0f, 40f, drag = 1), "a finger keeps its scroller")
+    inner.height = 0f
+    requireHybridEquals(listOf(2), by(inner, 0f, 40f), "a collapsed scroller moves, as in a browser")
+    inner.height = 100f
+    inner.scrollY = 0f
     // A glide would end where the reveal lands and lose the distance.
     val row = SceneNode(3).apply { parentId = 2; y = 300f; width = 200f; height = 50f }
     scene.nodes[3] = row

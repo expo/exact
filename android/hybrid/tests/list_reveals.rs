@@ -808,3 +808,39 @@ fn the_canvas_answers_each_ticket_once() {
     assert_eq!(log, "absent removed, five arrived, ");
     assert_eq!(answer(&mut session, &mut scene, &arrived), (false, log));
 }
+
+#[cfg(all(exact_android_canvas, exact_list_reveals, exact_dialogs))]
+#[test]
+fn scroll_by_after_show_modal_waits_for_the_dialog_and_never_runs_twice() {
+    let source = r#"component App:
+  action open:
+    showModal("sheet")
+    scrollBy("rows", 0, 40)
+  view:
+    column:
+      button "Open" press=open testId="open"
+      dialog id="sheet" testId="sheet":
+        scroll id="rows" testId="rows" height=100:
+          column height=500
+"#;
+    for refused in [false, true] {
+        let (mut session, mut scene) = mount(source);
+        press(&mut session, &scene, "open");
+        scene.apply(session.take_delta().unwrap());
+        assert!(scene.reveals.is_empty(), "the dialog has no window yet");
+        if refused {
+            refuse_delivery(&mut session);
+        } else {
+            assert!(session.acknowledge_in_flight());
+        }
+        let mut moved = Vec::new();
+        while let Some(delta) = session.take_and_acknowledge_delta() {
+            scene.apply(&delta);
+            let open = scene.dialogs.as_ref().unwrap().open_stack.len();
+            moved.extend(scene.reveals.iter().map(|r| (r[0], r[1], open)));
+        }
+        let rows = scene.any_by_test_id("rows")[0];
+        let once = [(rows, 17, 1)];
+        assert_eq!(moved, if refused { &[][..] } else { &once[..] });
+    }
+}

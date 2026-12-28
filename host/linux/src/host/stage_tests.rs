@@ -440,3 +440,53 @@ component App
     assert_eq!(act("bare"), [40., 45., 0.]);
     assert_eq!(act("down"), [40., 45., 0.]);
 }
+
+/// A page behind a dialog still moves, as in a browser.
+#[test]
+fn scroll_by_leaves_an_inert_or_covered_scroller() {
+    let source = r#"
+routes nav
+  home "/"
+    item "/item"
+    edit "/edit" modal
+component App
+  state locked = false
+  action lock
+    locked = true
+  action dialog
+    showModal("card")
+  action deeper
+    nav = push(nav, "/item")
+  action sheet
+    nav = push(nav, "/edit")
+  action page
+    scrollBy(0, 40)
+  action named
+    scrollBy("feed", 0, 5)
+  view
+    column width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        column navigationKey=`${e.id}` position="absolute" inset=0
+          if e.name == "home"
+            column inert=locked
+              scroll document id="feed" height=100
+                column height=500
+      dialog id="card" width=200
+        text "Card"
+"#;
+    let moves = |before: &str| {
+        let mut host = actions_host(contract::compile(source).unwrap());
+        ["page", "named"].map(|name| {
+            for action in [before, name] {
+                host.engine.act_by_name(action, &[]).unwrap();
+                host.settle().unwrap();
+                host.frame().unwrap();
+            }
+            host.offset(host.find("feed").unwrap())
+        })
+    };
+    assert_eq!(moves("dialog"), [40., 45.]);
+    for behind in ["lock", "deeper", "sheet"] {
+        assert_eq!(moves(behind), [0., 0.], "{behind}");
+    }
+}

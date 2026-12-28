@@ -9,6 +9,9 @@ internal const val REVEAL_TICKET = 16
 /** Moves the scroller by signed x and y distances. */
 internal const val SCROLL_BY = 17
 
+/** Whether this command moves a scroller, so that a reveal before it must land at once. */
+internal fun ByteBuffer.movesScroller(row: Int) = getInt(row + 4).let { it in 1..2 || it == SCROLL_BY }
+
 // Validate the entire batch before changing focus or moving a viewport.
 internal fun readSceneCommands(buf: ByteBuffer): ByteBuffer? {
     if (buf.remaining() < 4 || buf.getInt(buf.position()) != 0x45585256) return null

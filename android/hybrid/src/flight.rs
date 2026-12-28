@@ -285,6 +285,7 @@ impl Session {
                 exact_native,
                 exact_dialogs,
                 any(
+                    exact_list_reveals,
                     exact_field_commands,
                     exact_android_frames,
                     exact_media_seek,
@@ -330,6 +331,7 @@ impl Session {
             exact_native,
             exact_dialogs,
             any(
+                exact_list_reveals,
                 exact_field_commands,
                 exact_android_frames,
                 exact_media_seek,
@@ -500,6 +502,7 @@ impl Session {
             exact_native,
             exact_dialogs,
             any(
+                exact_list_reveals,
                 exact_field_commands,
                 exact_android_frames,
                 exact_media_seek,
@@ -521,6 +524,7 @@ impl Session {
             exact_native,
             exact_dialogs,
             any(
+                exact_list_reveals,
                 exact_field_commands,
                 exact_android_frames,
                 exact_media_seek,

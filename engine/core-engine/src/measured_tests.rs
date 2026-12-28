@@ -132,6 +132,19 @@ fn scroll_metrics_count_like_a_browser() {
     let mut host = metrics("s", &row("scroll", "overflow=\"auto\""));
     scroll_within(&mut host, 20., 120.);
     assert_eq!(read(&mut host), "20,0 320x50 200x50");
+    // Android sends the offset alone.
+    scroll(&mut host, 50.);
+    assert_eq!(read(&mut host), "50,0 320x50 200x50");
+    let mut host = metrics("s", &row("scroll", "overflow=\"auto\" direction=\"rtl\""));
+    scroll(&mut host, 100.);
+    assert_eq!(read(&mut host), "-20,0 320x50 200x50");
+    let mut host = metrics(
+        "s",
+        &row("scroll", "overflow=\"auto\" flex-direction=\"row\"")
+            .replace("width=320 height=50", "width=100 height=320"),
+    );
+    scroll(&mut host, 30.);
+    assert_eq!(read(&mut host), "0,30 200x320 200x50");
     let rtl = "overflow-x=\"auto\" overflow-y=\"hidden\" direction=\"rtl\"";
     let mut host = metrics("s", &row("scroll", rtl));
     assert_eq!(read(&mut host), "0,0 320x50 200x50");

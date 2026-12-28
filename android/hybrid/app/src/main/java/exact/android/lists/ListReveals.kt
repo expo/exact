@@ -131,7 +131,7 @@ internal fun SceneState.revealRows(
         val inline = buf.int
         val smooth = buf.int == 1
         buf.int
-        val last = (buf.position() until buf.limit() step 24).none { buf.getInt(it + 4).let { it in 1..2 || it == SCROLL_BY } }
+        val last = (buf.position() until buf.limit() step 24).none { buf.movesScroller(it) }
         val row = nodes[id]
         val reveal = RowReveal(id, row?.generation ?: 0, block, inline, if (kind == 2) Float.fromBits(block) else null, edges)
         val look = { settled: Boolean ->

@@ -498,23 +498,20 @@ impl<
     }
 
     /// What a `scrollBy` moves. A screen under the open one stays mounted, and its elements can
-    /// have the same ids.
+    /// have the same ids. An inert scroller stays, but a dialog does not make the page inert.
     fn scroller_in_front(&self, id: &str) -> Option<u32> {
-        let covered = |node: u32| self.navigation.covered(&self.snapshot, node);
         if id.is_empty() {
             let pages = self.engine.document_scrollers();
-            let page = pages.into_iter().rfind(|&node| !covered(node));
+            let page = pages.into_iter().rfind(|&node| !self.inert(node));
             if page.is_none() {
                 eprintln!("{}", exact_core_engine::NO_DOCUMENT_SCROLLER);
             }
             return page;
         }
-        let named = self.companion.nodes.iter();
-        let named =
-            named.filter(|(_, m)| m.id.as_deref() == Some(id) || m.test_id.as_deref() == Some(id));
-        named
-            .map(|(&node, _)| node)
-            .min_by_key(|&node| covered(node))
+        self.companion.nodes.iter().find_map(|(&node, m)| {
+            let named = m.id.as_deref() == Some(id) || m.test_id.as_deref() == Some(id);
+            (named && self.port(node).is_some() && !self.inert(node)).then_some(node)
+        })
     }
 
     /// Tell the action of a `setSelectionRange` that no field took it.

@@ -385,7 +385,7 @@ impl Model {
             let (target, takes_focus) = (c.target, c.enabled && c.interactive());
             // Pages scroll down only.
             if let Aimed::ScrollBy([_, y]) = aim {
-                self.fling = None;
+                self.stop_fling(target);
                 let to = self.offsets.get(&target).copied().unwrap_or(0.);
                 self.scroll_to(target, to + f64::from(f32::from_bits(y)));
                 continue;
