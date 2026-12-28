@@ -23,6 +23,8 @@ import android.window.OnBackAnimationCallback
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import exact.android.images.ImageStore
+import exact.android.power.WINDOW_REQUESTS
+import exact.android.power.secureNewWindow
 import java.nio.ByteBuffer
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -1122,6 +1124,7 @@ internal class ExactDialogHost(
             sheetCanvas.applyAuthoredScroll()
             updateSheet(record, spec, darkMode, density)
             dialog.show()
+            if (WINDOW_REQUESTS) dialog.context.secureNewWindow()
             if (recreatedSameSheet) {
                 preserved!!.ownFieldFocus?.let { sheetFields.restoreFocusIfLive(it) }
                 if (preserved.ownAxFocus != 0L) {

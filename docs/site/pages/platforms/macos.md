@@ -195,7 +195,7 @@ component App:
 
 - **View → Table View** (⌘2) shows the list as a native table. When `rows` names a `scroll`, each control in it that takes a press becomes a row, with its accessible name under Title and its other text under Details. To choose the columns, name a `table` with one `thead` row and give each `th` its own `id`. To hide a column for a while, set the same `display=(oneLevel ? "none" : "flex")` on its `th` and `td`. The order, the sort arrow and the widths that a person chose stay as they were, also after the app starts again.
 - **View → Focus Editor** (⌘3) moves the focus to `documentField`. **View → Reset Pane Widths** restores the widths that the app starts with.
-- **File → New Document from Selection** copies the title and the body into a new text document.
+- **File → New Document from Selection** copies the title and body into a new text document. Finish composing text first. If the focused field uses `change`, the command sends its edit to the app. If the app is still processing the edit, choose the command again when it becomes available.
 
 Write each `testId` as a literal, and use it once. `exact check macos` names a `testId` that is missing, repeated or on the wrong kind of element.
 
@@ -237,7 +237,23 @@ macOS lets an app use that Keychain only when its signature names an identifier 
 
 ### Include a signed helper
 
-A direct release can carry one command-line tool that your Swift module runs. Put the executable in the app directory. In `app.json`, map it to a file directly under `Helpers/`. Keep ordinary files and directories under `Resources/`.
+To build a command-line tool from your data crate, put its source in `src/bin/companion.rs` beside the crate’s `src/lib.rs`. Declare the target name and the path clients should use in `app.json`.
+
+```json
+{
+  "rust": { "module": { "package": "example-data" } },
+  "host": {
+    "macos": {
+      "store": true,
+      "resources": [{ "bin": "companion", "to": "Helpers/mcp" }]
+    }
+  }
+}
+```
+
+Keep `Cargo.lock` beside the workspace manifest and fetch dependencies before building. `exact check macos` checks the target name without compiling it. Development builds and signed direct releases build the tool offline with the library’s Cargo settings. Both install it at `Contents/Helpers/mcp`. You can rename the Cargo target and update `bin` without changing that path. If a client still points into `Contents/MacOS`, update its registration in your app.
+
+For a tool you already built, use `from` in place of `bin`. Put the executable in the app directory. In `app.json`, map it to a file directly under `Helpers/`. Keep ordinary files and directories under `Resources/`.
 
 ```json
 {
@@ -255,7 +271,7 @@ Supply a single arm64 macOS executable with execute permission and a deployment 
 
 Run `exact check macos` with the file in place. This checks the helper for a signed direct release. If you specify `--unsigned` or a different `--profile`, the check refuses the mapping. A build plan checks the selected build mode without opening the file.
 
-Use `exact build macos --release --profile direct` to test locally. For distribution, add the signing and notarization flags above. Exact signs the helper before the app with the same identity and keeps the app’s entitlements on the app. Development builds, other distribution profiles and `--unsigned` require removing the helper mapping.
+Use `exact build macos --release --profile direct` to test locally. For distribution, add the signing and notarization flags above. Exact signs the helper before the app with the same identity and keeps the app’s entitlements on the app. Development builds accept only the Cargo form. Other distribution profiles and `--unsigned` refuse both forms.
 
 In Swift, use `Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/speech")` as the executable URL. Your module owns the process, its pipes and shutdown. Ship a new app build to change the helper.
 

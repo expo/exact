@@ -2,7 +2,7 @@
 
 # Standard packages
 
-Exact includes 25 standard packages, named `@exact/<name>`. Their
+Exact includes 26 standard packages, named `@exact/<name>`. Their
 declarations ship with the toolchain. Check which operations your hosts can run
 before adding a package to
 [`packages` in `app.json`](../contract/reference/APP-JSON.md#packages-and-modules).
@@ -112,7 +112,7 @@ Check each package's entry for browser requirements.
 | [`@exact/local-server`](#exactlocal-server) | Listen on a local port | Refused |
 | [`@exact/location`](#exactlocation) | Find where the device is | `getCurrentPosition`, `geolocationPermission` |
 | [`@exact/maps`](#exactmaps) | Draw routes, areas, markers and thousands of places and read the visible bounds | `Map` with MapLibre GL JS |
-| [`@exact/media`](#exactmedia) | Record audio or video, take photos and read the level of a playing sound | `startAudioRecording`, `stopAudioRecording`, `audioLevel`, `takePhoto`, `playbackLevel`, the `Viewfinder` view |
+| [`@exact/media`](#exactmedia) | Record audio or video, take photos and read the level of a playing sound | `startAudioRecording`, `stopAudioRecording`, `audioLevel`, `takePhoto`, `takeStillPhoto`, `playbackLevel`, the `Viewfinder` view |
 | [`@exact/notifications`](#exactnotifications) | Local reminders, push notifications and the number on the app's icon | `scheduleLocal`, `subscribePush`, `unsubscribePush`, `pushEvents`, `setAppBadge`, `clearAppBadge` |
 | [`@exact/oauth`](#exactoauth) | OAuth 2.0 and OpenID Connect | Refused |
 | [`@exact/passkeys`](#exactpasskeys) | Create a passkey and sign in with it | `create`, `get`, `isSupported`, `getClientCapabilities`, `signalCurrentUserDetails` |
@@ -1735,6 +1735,7 @@ playing `audio`.
 | `setVideoRecordingMuted` | on iOS: `muted: bool` | none | `media.camera`, `media.microphone` |
 | `stopVideoRecording` | none | `RecordingOutput` | `media.camera`, `media.microphone` |
 | `takePhoto` | none | `string` | `media.camera` |
+| `takeStillPhoto` | on Android: none | `string` | `media.camera` |
 
 On iOS, add both `NSCameraUsageDescription` and `NSMicrophoneUsageDescription`
 under `apple.permissions` for video. Call `startVideoRecording()` from a button
@@ -1859,6 +1860,15 @@ also works. Stopping the preview without selecting the picture, clearing
 `src` after review or removing the view discards the picture. Clear `src`
 while active to resume the preview. No file goes to the photo library and
 the app needs no microphone access.
+
+`takePhoto()` copies the preview, so the picture has the preview's size. For
+a photo to edit or keep on Android, call `takeStillPhoto()` instead. It asks
+the camera for the largest JPEG of at most 12,582,912 pixels with neither
+side over 4096, turns it upright and returns its path under `app:/tmp/`.
+Review it with `src` as above, and save an edited copy before you clear
+`src`, because that deletes the file. While a video recording uses the
+camera, the call fails with `CameraUnavailable` and the recording goes on.
+Other hosts refuse the call.
 
 The `unavailable` event reports `"denied"` for a refused permission,
 `"missing"` for a missing camera, `"busy"` for a camera in use,
@@ -3100,8 +3110,8 @@ has drawn, and `error` says why it cannot.
 
 ### `@exact/sign-in`
 
-Web only. The sign-in operations return an identity token for the app's
-server.
+Sign in with Apple on iOS, macOS or the web. Sign in with Google on the
+web. Both operations return an identity token for your server.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
@@ -3110,10 +3120,32 @@ server.
 | `signInWithGoogle` | `nonce: string` | `SignInCredential` | `signin.google` |
 
 `SignInCredential` is `{ provider: string, identityToken: string,
-userId: string }`, where `provider` is `"apple"` or `"google"`. Pass a new
+userId: string, authorizationCode?: string, email?: string, fullName?: string }`, where `provider` is `"apple"` or `"google"`. Pass a new
 nonce of 16 to 256 bytes to each sign-in. The Apple operations need
 `apple.clientId` under `config["@exact/sign-in"]`, and the Google operation
 needs `google.serverClientId` in the same object.
+
+For native Apple sign-in, use a standalone app without collections. Set
+`apple.clientId` to the signed app’s bundle identifier.
+The build uses `--bundle-id` when supplied, then `host.ios.bundleId`
+on iOS, then `app.id`. Enable Sign in with Apple for that App ID
+and sign with a profile that allows it. The build adds
+`com.apple.developer.applesignin` with the value `["Default"]`.
+On macOS use a development or Mac App Store profile.
+
+Start sign-in from a press. AuthenticationServices receives the lowercase
+hex SHA-256 digest of the nonce. Send the token and single-use
+`authorizationCode` to your server. Verify the signature, issuer, audience,
+expiry and nonce there before trusting the subject. Clear the mutation
+after the exchange and keep only the verified account ID. For a token
+that must never enter Contract, perform the exchange in an app-owned
+module. Apple can supply `fullName` and `email` only on first consent.
+Save them then if your app needs them. `getAppleCredentialState` asks the system for
+the current state of the returned `userId`.
+
+A dismissed sheet reports `Cancelled`. Check the account on the device for
+`AccountUnavailable` and the signing profile for `MissingEntitlement`.
+When the system gives no specific reason, the call reports `SignInFailed`.
 
 On the web, load Sign in with Apple JS (`AppleID.auth`) or Google Identity
 Services (`google.accounts.id`) before calling the corresponding operation.

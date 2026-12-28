@@ -603,6 +603,7 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.text_size_limit, "text-size/TextSizeLimit");
     sources.swift(hooks.native_tab_bar, "tabs/TabBarHost");
     sources.swift(hooks.native_tab_bar, "tabs/TabBarLayout");
+    sources.swift(hooks.native_tab_bar, "tabs/TabAccessory");
     sources.swift(hooks.remote_tab_icons, "tabs/TabPhotos");
     let sidebar = hooks.native_tab_bar && (reloadable || link::plan_uses_sidebar_tabs(plan));
     sources.swift(sidebar, "tabs/SidebarTabs");
@@ -820,6 +821,15 @@ pub(super) fn save_dsym(executable: &Path, destination: &Path) -> Result<()> {
     }
 }
 
+pub(super) fn module_runtime(triple: &str) -> Vec<PathBuf> {
+    let runtime = root().join("modules/apple-runtime");
+    let mut files = vec![runtime.join("ExactModules.swift")];
+    if triple.contains("-apple-ios") {
+        files.push(runtime.join("ExactAudioHold.swift"));
+    }
+    files
+}
+
 pub(super) fn module_command(
     name: &str,
     version: &str,
@@ -829,8 +839,12 @@ pub(super) fn module_command(
 ) -> Vec<String> {
     let mut args = strings(&["swiftc", "-parse-as-library"]);
     args.extend(flags);
+    // Give the audio owner its own archive member. A provider that uses only
+    // CallContext must not pull AVFAudio into the executable.
+    if name != "ExactModules" || !triple.contains("-apple-ios") {
+        args.push("-whole-module-optimization".into());
+    }
     args.extend(strings(&[
-        "-whole-module-optimization",
         "-swift-version",
         version,
         "-module-name",

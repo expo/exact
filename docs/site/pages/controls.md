@@ -11,7 +11,7 @@ Write a control in Contract with its HTML name, such as `button`, `select` or `i
 | Text area (`textarea`) | Yes | Yes | Yes | Yes | Yes | Yes |
 | Switch (`input type="checkbox" switch`) | Yes | Yes | Yes | Yes | Yes | Yes |
 | Checkbox (`input type="checkbox"`) | Yes | Refused | Yes | Yes | Yes | Yes |
-| Radio button (`input type="radio"`) | Refused | Refused | Refused | Refused | Refused | Refused |
+| Radio button (`input type="radio"`) | Refused | Refused | Refused | Refused | Refused | Yes |
 | Picker (`select`) | Yes | Yes | Yes | Yes | Yes | Yes |
 | Wheel (`select appearance="-exact-wheel"`) | Refused | Yes | Refused | Refused | Refused | Refused |
 | Slider (`input type="range"`) | Yes | Yes | Yes | Yes | Yes | Yes |
@@ -85,16 +85,17 @@ The web accepts `buttonStyle` and ignores it: every style is the browser's plain
 
 On macOS, `button "Review now" buttonStyle="bordered-prominent" press=review` is filled with the nearest `accent-color`, or else with the `AccentColor` of the app's Forma design, or else with the system's accent. So are `filled`, `prominent-glass` and `prominent-clear-glass`. AppKit draws a dark label on a light accent and a white one on the others, and leaves the accent out in a window that is not the key window. A disabled `filled` or `bordered-prominent` button is the system's grey. AppKit keeps the button’s natural size and draws its pressed and disabled states. If you lower `opacity` on a disabled prominent button, that value controls the dimming. The style leaves the window’s default action and Return key behavior unchanged.
 
-On macOS, `plain` and `borderless` hide the bezel. AppKit also draws the four glass styles.
+Use `button "Known" buttonStyle="bordered" -exact-corner-style="capsule" press=mark` for a capsule with native press and focus feedback. On iOS, a bordered or prominent button takes the system's corners when the attribute is omitted or `dynamic`, and otherwise the named size or capsule. On macOS, the shape depends on `buttonStyle`:
 
-Use `button "Known" buttonStyle="bordered" -exact-corner-style="capsule" press=mark` for a capsule with native press and focus feedback. A plain or borderless button has no bezel to reshape.
+| macOS button styles | Omitted or `dynamic` | `small`, `medium`, `large` | `capsule` | `border-radius` |
+| --- | --- | --- | --- | --- |
+| `glass`, `prominent-glass`, `clear-glass`, `prominent-clear-glass` | 8-point corners | 4, 8 and 12-point corners | Capsule | Corners of that radius |
+| `bordered`, `bordered-tinted`, `bordered-prominent`, `filled`, `gray`, `tinted`, or no `buttonStyle`, on macOS 26 or later | System bezel | The same rounded rectangle for all three | Capsule | No effect |
+| The same styles on earlier macOS | System bezel | System bezel | System bezel | No effect |
+| `plain`, `borderless` | No bezel | No bezel | No bezel | No effect |
 
-| `-exact-corner-style` on a bordered or prominent button | iOS | macOS 26 or later | Earlier macOS |
-| --- | --- | --- | --- |
-| Omitted or `dynamic` | System corners | Automatic | System push bezel |
-| `small`, `medium`, `large` | Named size | Rounded rectangle | System push bezel |
-| `capsule` | Capsule | Capsule | System push bezel |
-| `circle` with one symbol | Circle | Circle | Circle |
+- On macOS 26 or later, the rounded rectangle and the capsule fill the button's height. The system bezel keeps AppKit's own height, centered in the button, so naming a corner can make the bezel taller.
+- `border-radius` on a native button needs `appearance="auto"`, and it takes precedence over `-exact-corner-style`.
 
 On iOS and macOS, `-exact-corner-style="circle"` gives a native button with a single symbol a natural size that is as wide as it is high:
 
@@ -423,7 +424,9 @@ A component can declare one pair. To validate an edit or handle an optional reco
 
 ## Switches, pickers and radio buttons
 
-Use a switch for a setting that is on or off. iOS refuses a plain checkbox. For one choice among several, use a `select`. Every host refuses `input type="radio"`.
+Use a switch for a setting that is on or off. iOS refuses a plain checkbox. For one choice among several, use a `select` on any host.
+
+On Windows, you can also use `input type="radio"`. Give all choices in a group the same nonempty `name`. Give each choice a distinct `value` and set `checked` by comparing that value with the current choice. Tab visits the group once. The arrow keys select the next or previous enabled choice unless a `keydown` handler calls `preventDefault()`.
 
 On iOS and macOS a switch takes the size that the system draws, which is wider than on the web: 63 by 28 on iOS 27 and 54 by 24 on macOS 27. Leave its `width` out, so the text beside it starts after it. On Android a switch is 52 by 32 and a checkbox 18 by 18, the sizes of Material 3, unless you give it a size of its own. When it is on, it is drawn in the nearest `accent-color`. A tap on the `label` around it, or in the 48 by 48 area around its middle, changes it as well. On Android 11 and later, TalkBack says its state in the same words as for a system control.
 
@@ -446,7 +449,7 @@ component App:
 
 This app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows. A `select` holds only `option` and `optgroup` elements, and each `option` belongs in one of them or in a `datalist` (`lower-option-parent`).
 
-On the web, iOS, macOS and Android, use `for`, `if` or `match` to change the list of options. Give each option a stable value so a choice survives a change in order. On these four hosts, the picker stays blank until an option matches the bound value.
+Use `for`, `if` or `match` to change the list of options. Give each option a stable value so a choice survives a change in order. The picker stays blank until an option matches the bound value.
 
 ```contract
 component App:
@@ -463,8 +466,6 @@ component App:
 ```
 
 On iOS, write `select bind=plan appearance="-exact-wheel" aria-label="Plan":` in the example above to keep the choices visible on a wheel. The wheel centers the option whose value matches `plan`, even when you insert an option above it. Turning the wheel or adjusting it with VoiceOver updates the same binding. Use one line per option and leave out group headings. Omit `appearance` for the menu or when targeting other platforms.
-
-On Linux and Windows, use fixed options and bind a value that matches one of them. For a changing list on these two hosts, put a button for each choice in a column (`select.options`).
 
 ### Group options under headings
 
@@ -490,7 +491,7 @@ component App:
 
 `label` is required, and it can change while the app runs. `disabled` disables every option in the group. A group holds options, directly or through `for`, `if` and `match`, and no other group. Options can also stand before, between and after the groups. The bound value finds its option in any group, so the choice stays when an option moves to another one. The platform draws the heading, which nobody can choose. A native menu leaves out the heading of a group without options.
 
-This app passes `exact check` on the web, iOS, macOS and Android. Linux and Windows show the same headings and take no `for`, `if` or `match` among the options (`select.options`), so write each option out there.
+The same headings and changing options work on the web, iOS, macOS, Android, Linux and Windows.
 
 ### Explain an option under its title
 
@@ -567,7 +568,7 @@ component App:
 
 Choosing a voice delivers `change` once and returns to the form. The headings of `optgroup`s and the second lines of options show on the page as they do in the menu. Back returns without a `change`. The page also closes when its `select` leaves the page, turns `disabled` or `inert`, or the app itself goes to another page. In a system tab bar it stays open while the person looks at another tab. The page is no route, so it has no URL and the router's stack does not include it.
 
-The attribute takes only the literal `"push"` (`lower-attr-value`). The `select` keeps its menu where it is outside a navigation stack, such as in a dialog, and on the web, macOS, Linux and Windows. Android refuses a labelled `select`, with or without the attribute. Linux and Windows take fixed options only, so write out each `option` there.
+The attribute takes only the literal `"push"` (`lower-attr-value`). The `select` keeps its menu where it is outside a navigation stack, such as in a dialog, and on the web, macOS, Linux and Windows. Android refuses a labelled `select`, with or without the attribute.
 
 ### Choose one entity by its ID
 

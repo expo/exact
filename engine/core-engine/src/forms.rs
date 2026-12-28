@@ -235,12 +235,10 @@ mod desktop {
                 }
                 options.push(option(scene, child, 0)?);
             }
-            let value = text(scene, node);
-            let selected = options
-                .iter()
-                .position(|c| c.value == value)
-                .or_else(|| options.iter().position(|c| c.enabled))
-                .or_else(|| (!options.is_empty()).then_some(0));
+            let selected = match scene.row::<exact_scene::Text>(node) {
+                Some((_, value)) => options.iter().position(|c| c.value == *value),
+                None => options.iter().position(|c| c.enabled),
+            };
             Some(Self {
                 options,
                 selected,
@@ -500,17 +498,31 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         edit: ControlEdit,
     ) -> Option<(String, &'static [exact_plan::EventKind])> {
         use exact_plan::EventKind::Change;
-        let (value, events): (f64, &[_]) = match (self.form_state(node)?, edit) {
-            (FormState::Toggle { checked, .. }, ControlEdit::Toggle) => {
-                return Some(((!checked).to_string(), &COMMITTED));
-            }
-            (FormState::Range { .. }, ControlEdit::Adjust { value, commit }) => {
-                (value, &COMMITTED[..1 + usize::from(commit)])
-            }
-            (FormState::Range { .. }, ControlEdit::Commit(value)) => (value, &[Change]),
-            _ => return None,
-        };
-        value.is_finite().then(|| (value.to_string(), events))
+        self.form_row(node, |kind, properties| {
+            let state = FormState::read(kind, properties)?;
+            let (value, events): (f64, &[_]) = match (state, edit) {
+                (FormState::Toggle { checked, .. }, ControlEdit::Toggle) => {
+                    let value = if kind == Kind::Radio {
+                        if checked {
+                            return None;
+                        }
+                        properties
+                            .owned(StringProperty::Value)
+                            .ok()?
+                            .unwrap_or_else(|| "on".into())
+                    } else {
+                        (!checked).to_string()
+                    };
+                    return Some((value, &COMMITTED[..]));
+                }
+                (FormState::Range { .. }, ControlEdit::Adjust { value, commit }) => {
+                    (value, &COMMITTED[..1 + usize::from(commit)])
+                }
+                (FormState::Range { .. }, ControlEdit::Commit(value)) => (value, &[Change]),
+                _ => return None,
+            };
+            value.is_finite().then(|| (value.to_string(), events))
+        })
     }
 
     pub fn edit_control(&mut self, node: u32, edit: ControlEdit) -> Result<bool, String> {
@@ -576,7 +588,7 @@ impl FormState {
     ) -> Option<Self> {
         use exact_core::scene_delta::columns::Value;
         match kind {
-            exact_scene::Kind::Checkbox | exact_scene::Kind::Switch => {
+            exact_scene::Kind::Checkbox | exact_scene::Kind::Switch | exact_scene::Kind::Radio => {
                 let set = properties.carried();
                 let checked = set.as_ref().is_some_and(|c| {
                     matches!(c.get(PropId::Checked as u16), Some(Value::Bool(true)))

@@ -737,7 +737,9 @@ impl Dialogs {
                             .and_then(|(props, _)| close_id(props))
                             .is_some_and(|id| root.id.as_ref() == Some(&id))
                     };
-                    let style = if destructive {
+                    let style = if part == Some(4) {
+                        1
+                    } else if destructive {
                         2
                     } else {
                         u32::from(closes && !authored.is_some_and(|(_, pressed)| *pressed))

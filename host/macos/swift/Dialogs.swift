@@ -536,6 +536,9 @@ final class MacDialogHost {
           done()
         }
         presentation.installKeys(on: alert)
+        if let cancel = presentation.actions.firstIndex(where: { $0.style == 1 }) {
+          installAlertEscape(alert, cancel)
+        }
       }
       return
     }
@@ -874,4 +877,36 @@ private func refreshSheetSubtreeDisplay(_ view: NSView) {
   (view.needsLayout, view.needsDisplay) = (true, true)
   if view is SceneBoxView || view is SceneTextView { view.updateLayer() }
   view.subviews.forEach(refreshSheetSubtreeDisplay)
+}
+
+func installAlertEscape(_ alert: NSAlert, _ cancel: Int) {
+  // NSAlert assigns Escape by localized title when the sheet opens.
+  for button in alert.buttons where button.keyEquivalent == "\u{1b}" {
+    button.keyEquivalent = ""
+  }
+  let button = alert.buttons[cancel]
+  if alert.buttons.count == 1 { button.keyEquivalent = "\r" }
+  if button.keyEquivalent == "\r" {
+    let escape = AlertEscape()
+    escape.button = button
+    alert.window.contentView?.addSubview(escape)
+  } else {
+    button.keyEquivalent = "\u{1b}"
+  }
+}
+
+// A button has one key equivalent. Keep Escape local to the sheet when Return
+// already belongs to its cancel button.
+private final class AlertEscape: NSView {
+  weak var button: NSButton?
+
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    guard event.keyCode == 53,
+      event.modifierFlags.intersection([.command, .shift, .option, .control]).isEmpty,
+      (window?.firstResponder as? NSTextView)?.hasMarkedText() != true,
+      let button, button.isEnabled
+    else { return false }
+    button.performClick(nil)
+    return true
+  }
 }

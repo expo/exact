@@ -8,6 +8,8 @@ import android.content.res.Configuration
 import android.os.Bundle
 import android.text.format.DateFormat
 import android.view.ContextThemeWrapper
+import exact.android.power.WINDOW_REQUESTS
+import exact.android.power.secureNewWindow
 import java.nio.ByteBuffer
 import java.time.DateTimeException
 import java.time.LocalDate
@@ -173,6 +175,7 @@ internal fun SceneState.present(request: PickerRequest, make: () -> Dialog, stat
     }
     // Restoring the state of an open dialog shows it.
     if (state == null) dialog.show() else dialog.onRestoreInstanceState(state)
+    if (WINDOW_REQUESTS) dialog.context.secureNewWindow()
     // The calendar header starts in the process locale. Its view joins the dialog on show.
     if (TEXT_LANGUAGE) {
         val configuration = dialog.context.resources.configuration

@@ -5,6 +5,7 @@ use crate::sites::{node_bindings, BindingKey};
 mod census;
 mod events;
 mod literals;
+mod plan_checks;
 mod resources;
 mod selected;
 mod unlinked;
@@ -48,29 +49,14 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     #[cfg(not(exact_core_no_std))]
     let native = !links.native.is_some_and(|t| t.style_snapshot);
     let support = |a: &mut Admission, duplicate_layout: bool| {
-        let control_host = controls().then_some(host);
-        for (key, &n) in &a.used {
-            // The page draws a dial's colours. Its value is a slot and a derive here.
-            if DOCUMENT && key == "table.dials" {
-                continue;
-            }
-            if (duplicate_layout && key == "style-binding.duplicate-computed")
-                || (host != AndroidCanvas
-                    && key == "command.stopPropagation"
-                    && code::non_key_stop(p))
-                || code::conditional_wheel_veto(p, host, key)
-                || !links.supports::<DATA, SELECT>(key, &lookup, p.router.is_some(), control_host)
-            {
-                Admission::set_count(&mut a.missing, key, n);
-            }
-        }
-        if DATA
-            && !p.fetches.is_empty()
-            && needs_failure_records::<SELECT>(p, &a.used)
-            && links.fetches.is_some_and(|fetch| fetch.failure.is_none())
-        {
-            a.count_str("fetches.failure-unlinked", 1, false);
-        }
+        plan_checks::support::<DATA, SELECT, DOCUMENT>(
+            p,
+            links,
+            host,
+            &lookup,
+            a,
+            duplicate_layout,
+        );
     };
     let mut a = Admission::default();
     let text_only = cfg!(any(exact_text_root, exact_text_root_admission));
@@ -96,7 +82,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     };
     // Support depends on the key and links, so check it once after the census.
     let mut record = |key: &str, n| a.count_str(key, n, true);
-    let code_counts = census::count::<DATA, SELECT>(
+    let (code_counts, order) = plan_checks::code_counts::<DATA, SELECT>(
         p,
         links,
         host,
@@ -105,24 +91,10 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         &mut site,
         &mut record,
     );
-    events::inspect::<SELECT>(p, links, &mut record);
-    crate::admission_support::check_derives(p, scan, &code_at, &mut record);
-    let (order, _) = code::derive_order::<DATA, SELECT>(p, false).unwrap_or_else(|reason| {
-        record(reason, 1);
-        Default::default()
-    });
     // The decoder and census above still check the plan and its opcodes.
     // One literal binding accounts for the entire scene in a text product.
     if text_only {
-        let root = p.node(NodesId(0));
-        record("node.Text", 1);
-        record("prop.text", 1);
-        record("nodes.arm", usize::from(root.arm.is_some()));
-        record("nodes.surface", usize::from(root.surface.is_some()));
-        record(
-            "layout.container-unlinked",
-            usize::from(links.layout.is_none() && needs_layout(p)),
-        );
+        plan_checks::text_root(p, links, &mut record);
         support(&mut a, false);
         if needs_session(p, &a.used, links.opcodes) {
             a.count_str("evaluator.unlinked", 1, false);
@@ -133,39 +105,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         support(&mut a, false);
         return Ok(a);
     }
-    let nodes = p.nodes.len();
-    record("nodes.empty-revision", usize::from(nodes == 0));
-    record(
-        "nodes.boot-budget",
-        nodes.saturating_sub(exact_core::launch::MOUNT_LIMIT),
-    );
-    if SELECT & COMPONENTS == 0 || links.property_mask & COMPONENTS == 0 {
-        record("components.unlinked", p.component_defs.len());
-    }
-    let parent = p.layout_parents();
-    if !p.regions.is_empty() || !p.component_uses.is_empty() {
-        if links.regions.is_some_and(|r| r.kept.is_none())
-            && p.regions
-                .iter()
-                .zip(p.component_regions())
-                .any(|(r, skip)| !skip && r.kind == exact_plan::RegionKind::Each)
-        {
-            record("regions.kept-unlinked", 1);
-        }
-        let columns = links.selected_columns::<SELECT>();
-        let region_styles = links.region_styles::<SELECT>().map(|(unit, read, column)| {
-            let mut s = *unit;
-            s.baked = s.baked.filter(|_| SELECT & MOUNTED_STYLE != 0);
-            (host, s, read, column)
-        });
-        if let Err(r) = links
-            .region_shape::<SELECT>(p)
-            .ok_or("regions.unlinked")
-            .and_then(|f| f(p, region_styles.as_ref(), columns))
-        {
-            record(r, 1);
-        }
-    }
+    let parent = plan_checks::nodes_and_regions::<SELECT>(p, links, host, record);
     let rule_key = |kind: BindingKind, id: u16| (u128::from(kind as u8) << 16) | u128::from(id);
     let mut rules = KeyTable::<(String, Option<Lower>, usize, [u16; 4])>::new();
     use selected::{BindingPage, CheckedBinding};
@@ -1285,7 +1225,12 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             if name != Some("Image")
                 && matches!(
                     b.style_id(),
-                    Some(StyleId::SymbolRendering | StyleId::SymbolPalette | StyleId::SymbolEffect)
+                    Some(
+                        StyleId::SymbolRendering
+                            | StyleId::SymbolPalette
+                            | StyleId::SymbolEffect
+                            | StyleId::SymbolValue
+                    )
                 )
             {
                 mark(location, &format!("value.{bname}"), true);
@@ -1504,7 +1449,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     unlinked::evaluator::<SELECT>(p, links, &code_counts, code_at, &mut a);
     let mut admission = state::delivered::admitted::<SELECT>(p, &links, a);
     if regions::LIVE_OPTIONS {
-        regions::check_options(&opt_outs.mounts, target, &mut admission, &mut site);
+        regions::check_options(&opt_outs.mounts, &mut admission, &mut site);
     }
     Ok(admission)
 }

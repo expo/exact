@@ -15,7 +15,7 @@ mkdir -p target/android android/hybrid/compile "$stage" "$nv_stage" jdk/bin jdk/
 export JAVA_HOME="$root/jdk" PATH="$root/jdk/bin:$PATH"
 touch jdk/bin/java jdk/bin/javac jdk/lib/modules
 set -- android/hybrid/build.sh android/hybrid/host-products.sh android/hybrid/plan-features.sh \
-    android/hybrid/provider-flags.sh android/hybrid/rust-queries.sh android/hybrid/sounds.sh \
+    android/hybrid/provider-flags.sh android/hybrid/abis.sh android/hybrid/rust-queries.sh android/hybrid/sounds.sh \
     android/hybrid/widgets.sh android/hybrid/icons.sh android/hybrid/offline.sh
 omissions=android/hybrid/compile/compile-only.txt
 touch "$@" "$omissions"
@@ -204,4 +204,13 @@ cat "$stage/java-sources.list"
             assert_eq!(files.contains(&file), expected, "{file} in {files:?}");
         }
     }
+}
+
+/// Every scene asks for its canonical page, and an app without that renderer has no such class.
+#[test]
+fn the_scene_calls_no_class_that_a_plain_app_leaves_out() {
+    let omissions = include_str!("../../compile/compile-only.txt");
+    let stub = include_str!("../../app/src/main/java/exact/android/CanonicalStub.kt");
+    assert!(omissions.contains("CanonicalStubKt.class"));
+    assert!(stub.contains("inline fun canonicalPage()"));
 }

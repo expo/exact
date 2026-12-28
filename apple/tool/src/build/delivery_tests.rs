@@ -948,6 +948,181 @@ fn an_ios_update_keeps_the_font_table_of_the_installed_app() {
     check_ios_update(Some(&before), &before, &update).unwrap();
 }
 
+/// Routes with settings of each kind that `Links.swift` holds by number.
+const ROUTES: &str = r#"routes nav:
+  home "/" split Home width=240 minWidth=600:
+    item "/item"
+    draft "/draft" modal detents="medium,large" sizing="form" width=420 undimmed="medium"
+component App:
+  view:
+    main:
+      outlet
+component Home:
+  view:
+    text "Home"
+component Item:
+  view:
+    text "Item"
+component Draft:
+  view:
+    text "Draft"
+"#;
+
+type Names = std::collections::BTreeSet<String>;
+
+/// What an app with the list `installed` says to an update with the plan `after`.
+fn stage(installed: &Names, after: &exact_plan::Plan, listed: Names) -> String {
+    let mut fixture = signed::Fixture::new();
+    fixture.envelope.linked_capabilities = installed.clone();
+    let mut update = fixture.manifest(&[("hello.plan", &after.encode())]);
+    update.linked_capabilities = listed;
+    let signed = fixture.signed(1, &update);
+    let staged = fixture.open().stage_update(signed.input(), signed::SCHEMA);
+    staged.map_or_else(|error| error.to_string(), |_| "staged".into())
+}
+
+#[test]
+fn an_ios_update_keeps_the_route_settings_of_the_installed_app() {
+    let before = contract::compile(ROUTES).unwrap();
+    let installed = ios_needs(&before);
+    let mut update = signed::Fixture::new().manifest(&[]);
+    let new_page = "component Info:\n  view:\n    text \"Info\"\n";
+    let text = ROUTES.replace("text \"Home\"", "text \"New\"\n    text \"Home\"");
+    let below = ROUTES.replace("component App:", "  info \"/info\"\ncomponent App:") + new_page;
+    for source in [text, below] {
+        let after = contract::compile(&source).unwrap();
+        assert_eq!(
+            stage(&installed, &after, ios_needs(&after)),
+            "staged",
+            "{source}"
+        );
+        update.linked_capabilities = installed.clone();
+        check_ios_update(Some(&before), &after, &update).unwrap();
+        // An app from before the name keeps settings that fit the plan.
+        update.linked_capabilities.clear();
+        check_ios_update(Some(&before), &after, &update).unwrap();
+    }
+    let above = ROUTES.replace("  home", "  info \"/info\"\n  home") + new_page;
+    let plain = ROUTES
+        .replace(" split Home width=240 minWidth=600", "")
+        .replace(
+            " detents=\"medium,large\" sizing=\"form\" width=420 undimmed=\"medium\"",
+            "",
+        );
+    for source in [
+        above,
+        plain,
+        ROUTES.replace("width=240", "width=250"),
+        ROUTES.replace("\"medium,large\"", "\"medium,50%\""),
+        ROUTES.replace("width=420", "width=430"),
+        ROUTES.replace("sizing=\"form\" width=420", "sizing=\"page\""),
+        ROUTES.replace("undimmed=\"medium\"", "undimmed=\"large\""),
+    ] {
+        assert_ne!(source, ROUTES);
+        let after = contract::compile(&source).unwrap();
+        let refused = stage(&installed, &after, ios_needs(&after));
+        let reason = "route settings, which only a new binary can change";
+        assert!(refused.contains(reason), "{refused}: {source}");
+        // A copied list would pass on the device.
+        update.linked_capabilities = installed.clone();
+        let error = check_ios_update(Some(&before), &after, &update).unwrap_err();
+        assert!(error.contains("settings of another plan"), "{error}");
+        update.linked_capabilities.clear();
+        let error = check_ios_update(Some(&before), &after, &update).unwrap_err();
+        assert!(error.contains("Ship a new binary"), "{error}");
+    }
+}
+
+/// `Links.swift` holds the stops of a page by the place of its element in the plan.
+#[test]
+fn an_ios_update_keeps_the_page_detents_of_the_installed_app() {
+    let source = r#"component App:
+  view:
+    column:
+      column navigationKey="details" navigationPresentation="modal" navigationDetent="medium large":
+        text "Details"
+      text "Below"
+"#;
+    let needs = |source: &str| {
+        let plan = contract::compile(source).unwrap();
+        let names = ios_needs(&plan);
+        (plan, names)
+    };
+    let (_, installed) = needs(source);
+    let above = source.replacen("column:\n", "column:\n      row\n", 1);
+    let stops = source.replace("medium large", "large");
+    let plain = source.replace(" navigationDetent=\"medium large\"", "");
+    for changed in [above, stops, plain] {
+        assert_ne!(changed, source);
+        let (after, listed) = needs(&changed);
+        let refused = stage(&installed, &after, listed);
+        let reason = "route settings, which only a new binary can change";
+        assert!(refused.contains(reason), "{refused}: {changed}");
+    }
+    let (after, listed) = needs(&source.replace("\"Below\"", "\"Under\"\n      row"));
+    assert_eq!(stage(&installed, &after, listed), "staged");
+}
+
+#[test]
+fn an_ios_update_keeps_the_canvas_worlds_of_the_installed_app() {
+    let source = r#"component App:
+  view:
+    column:
+      canvas surface=garden()
+      canvas surface=arena()
+      text "Below"
+"#;
+    let bundle = tempfile::tempdir().unwrap();
+    let names = |plan: &exact_plan::Plan, worlds: &str| {
+        let mut manifest = contract::Manifest::default();
+        manifest.json = serde_json::json!({});
+        for name in worlds.split_whitespace() {
+            manifest.json["worlds"][name] = name.into();
+        }
+        let data = bootstrap(&signed_root()).to_string().into_bytes();
+        let path = bundle.path();
+        let bytes = record_ios_needs(path, Some(data), plan, path, &manifest);
+        let recorded: exact_delivery::DeliveryBootstrap =
+            serde_json::from_slice(&bytes.unwrap().unwrap()).unwrap();
+        let mut names = recorded.linked_capabilities;
+        names.retain(|name| name.starts_with("host.ios."));
+        names
+    };
+    let compile = |source: &str| contract::compile(source).unwrap();
+    let before = compile(source);
+    let installed = names(&before, "arena garden");
+    assert_eq!(installed.len(), 1);
+    assert!(names(&before, "").is_empty());
+
+    let mut update = signed::Fixture::new().manifest(&[]);
+    update.linked_capabilities = installed.clone();
+    let text = compile(&source.replace("Below", "Under"));
+    let listed = names(&text, "arena garden");
+    assert_eq!(stage(&installed, &text, listed), "staged");
+    check_ios_update(Some(&before), &text, &update).unwrap();
+
+    let reason = "canvas worlds, which only a new binary can change";
+    // One row gives the first canvas the number that the second had.
+    let above = source.replace("column:\n", "column:\n      row\n");
+    let swapped = source.replace("garden()", "arena()");
+    let plain = "component App:\n  view:\n    text \"Hello\"\n";
+    for source in [&above, &swapped, plain] {
+        let after = compile(source);
+        let refused = stage(&installed, &after, names(&after, "arena garden"));
+        assert!(refused.contains(reason), "{refused}: {source}");
+        let error = check_ios_update(Some(&before), &after, &update).unwrap_err();
+        assert!(error.contains("canvas worlds of another plan"), "{error}");
+    }
+    // A canvas that names no world shows the first one.
+    let unnamed = compile(&source.replace(" surface=garden()", ""));
+    let refused = stage(
+        &names(&unnamed, "arena"),
+        &unnamed,
+        names(&unnamed, "alps arena"),
+    );
+    assert!(refused.contains(reason), "{refused}");
+}
+
 /// Names that a host reads from the app's bundle, and why an update cannot make one wrong. Add
 /// a file here only if no number of a plan picks a row in it. Otherwise a release has to bring
 /// it (`record`) or the list has to name its digest (`record_ios_needs`).

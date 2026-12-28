@@ -331,7 +331,7 @@ pub(super) fn timer_hint(word: &str, line: &[Token]) -> String {
     let gate = gate.map_or(String::new(), |g| format!(" when {g}"));
     let action = action.unwrap_or_else(|| "tick".into());
     format!(
-        "a timer is a `task`: write `task {action}Timer{gate}` with `every({ms}, {action})` indented under it, and `{action}` an action; the task runs while its `when` holds, so start and stop are a state (docs/recipes/timers.md). There is no `{word}` section"
+        "a timer is a `task`: write `task {action}Timer{gate}` with `every({ms}, {action})` indented under it, and `{action}` an action; the task runs while its `when` holds, so start and stop are a state (`contract vocab timers`). There is no `{word}` section"
     )
 }
 

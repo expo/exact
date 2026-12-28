@@ -325,6 +325,10 @@ private fun behindPreview() {
         same(camera.targets.toSet(), setOf(screen, app.recorder.surface), "the shared request")
     }
     record()
+    preview.picture()
+    val failure = app.call("takeStillPhoto")()?.exceptionOrNull()
+    check((failure as? ExactCallFailure)?.code == "CameraUnavailable") { "Still during recording: $failure" }
+    same(camera.targets.toSet(), setOf(screen, app.recorder.surface), "recording after refused still")
     var restored = ""
     camera.onConfigure = { restored = app.recorder.state }
     app.recorder.inform(MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED)

@@ -334,6 +334,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_modal_blur"),
         (true, "exact_copy_image"),
         (true, "exact_share_html"),
+        (true, "exact_share_preview"),
         (true, "exact_show_picker"),
         (true, "exact_reveal_results"),
         (true, "exact_text_ranges"),
@@ -616,6 +617,8 @@ pub struct CoreArchivePlan {
     pub bundle_version: bool,
     /// A `share` with an HTML version of its text.
     pub share_html: bool,
+    /// A `share` that names the picture for the sheet.
+    pub share_preview: bool,
     /// A reveal with `then=`.
     pub reveal_results: bool,
     pub text_ranges: bool,
@@ -856,6 +859,7 @@ fn host_cfgs(plan: &CoreArchivePlan, linked: bool) -> impl Iterator<Item = &'sta
         (plan.markdown_runs, "exact_apple_markdown"),
         (plan.copy_image, "exact_copy_image"),
         (plan.share_html, "exact_share_html"),
+        (plan.share_preview, "exact_share_preview"),
         (plan.uikit.show_picker, "exact_show_picker"),
         (plan.reveal_results, "exact_reveal_results"),
         (plan.text_ranges, "exact_text_ranges"),

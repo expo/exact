@@ -183,6 +183,7 @@ pub(super) struct Call<'a> {
     fill: Option<Unnamed>,
     /// Whether the call stands in a `label`.
     labelled: bool,
+    in_header: bool,
     /// Whether the call stands in a hidden element.
     pub(super) hidden: bool,
     /// Whether the call stands in a control.
@@ -198,6 +199,7 @@ impl<'a> Call<'a> {
             call.blank
                 .extend(self.blank(value).map(|blank| (name.as_str(), blank)));
         }
+        call.in_header |= matches!(node, Node::Element { tag, .. } if tag == "header");
         call.labelled |= matches!(node, Node::Element { tag, .. } if tag == "label");
         call
     }
@@ -420,6 +422,7 @@ impl<'a> Names<'a> {
             blank: blank.collect(),
             fill: self.fill(fill, at),
             labelled: at.labelled,
+            in_header: at.in_header,
             hidden: at.hidden,
             control: at.control,
         };
@@ -513,7 +516,7 @@ impl<'a> Names<'a> {
         // The host names a button that has a system role.
         if hidden(attrs)
             || (at.own(attrs) && !shown)
-            || super::has(attrs, crate::menus::BUTTON_ROLE)
+            || (at.in_header && super::has(attrs, crate::menus::BUTTON_ROLE))
         {
             return None;
         }
