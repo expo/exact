@@ -316,6 +316,7 @@ test('italic ranges edit as the plain field does',()=>open(code(SOURCE,{field:'f
   const undo='ControlOrMeta+z',redo='ControlOrMeta+Shift+z',slash=SOURCE.indexOf('//'),end=slash+7;
   // Inside the comment, before it and after it.
   await both(slash+4,['+ab',undo]);
+  await both(slash+3,['+a ','Shift+ArrowRight','+qu',undo,redo,undo,undo]);
   await both(slash,['+ab',undo]);
   await both(end,['+ab']);
   expect(await slanted(field)).toEqual(['// noteab']);

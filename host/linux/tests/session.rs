@@ -687,3 +687,47 @@ fn seeded_an_item_opens_its_dialog_and_the_next_one_stays_open() {
     press(&mut host, "leave");
     told(&host, false, "", "B34;A12;B34;A12;", "0");
 }
+
+#[test]
+fn reversing_into_an_uneven_section_keeps_the_first_surviving_row() {
+    for estimate in [2400, 3600] {
+        let source = format!(
+            r#"component App
+  view
+    list listStyle="inset-grouped" virtualized=true estimated-item-height={estimate} width="100%" height="100%"
+      for s in range(5) key=s
+        section
+          for i in range(40) key=i
+            row height=(i % 3 == 0 ? 96 : 48) testId=`r-${{s}}-${{i}}`
+              text `Row ${{i}}`
+"#
+        );
+        let mut host = support::boot(&source, (320, 300));
+        host.scroll_root(estimate * 2 + 600).unwrap();
+        host.frame().unwrap();
+        let offset = |h: &Host| h.presented().unwrap().scrollers[0].offset;
+        let top = |h: &Host, key: &str| {
+            h.snapshot()
+                .window_frame(h.find(key)?)
+                .map(|r| (r.1 - offset(h), r.3))
+        };
+        let mut sections = std::collections::BTreeSet::new();
+        for _ in 0..46 {
+            let (section, key, y) = (0..5)
+                .flat_map(|s| (0..40).map(move |i| (s, format!("r-{s}-{i}"))))
+                .find_map(|(s, key)| {
+                    let (y, height) = top(&host, &key)?;
+                    (y + height > 0. && y < 300.).then_some((s, key, y))
+                })
+                .unwrap();
+            sections.insert(section);
+            let from = offset(&host);
+            let wanted = from as u32 - 50;
+            host.scroll_root(wanted).unwrap();
+            host.frame().unwrap();
+            let actual = top(&host, &key).unwrap().0;
+            assert_eq!(actual, y + (from - wanted as f32), "{key} from {from}");
+        }
+        assert!(sections.len() >= 2);
+    }
+}

@@ -734,6 +734,12 @@ impl List {
     pub(super) fn place_section(&mut self, row: usize, section: Option<Section>, scene: &Self) {
         let section = section.map(|mut section| {
             let known = scene.sections.get(&self.row(row).identity);
+            // A quiet drag can reach the edited rows before we see its offset.
+            if self.placement.planner.gesture_epoch().is_some()
+                && known.is_some_and(|old| !old.same_rows(&section))
+            {
+                self.placement.ask_section();
+            }
             section.enter(known.map(Rc::as_ref));
             section
         });

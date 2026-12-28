@@ -50,6 +50,7 @@ mod condition;
 mod connection;
 mod directories;
 pub mod edit;
+mod executable;
 mod handles;
 mod hosts;
 mod observed;

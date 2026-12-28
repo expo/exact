@@ -582,26 +582,34 @@ fn breaks_at_own_height(tree: &dyn LayoutTree, info: &NodeInfo<'_>) -> bool {
 }
 
 /// Whether [`breaks_at_own_height`] holds for a wrapping column in the flow of `node`, itself
-/// included, or one has a box around it that is `capped` at a maximum height. A box with more
-/// than 64 candidates counts as one that holds it.
+/// included, or one has a box around it that is `capped` at a maximum height, or a maximum of its
+/// own and is `in_row`: the row can shrink it, so that its line breaks under that maximum. A box
+/// with more than 64 candidates counts as one that holds it.
 fn finds_breaking_column(
     tree: &dyn LayoutTree,
     node: NodeKey,
     left: &mut u8,
     mut capped: bool,
+    mut in_row: bool,
 ) -> bool {
     let info = tree.node_info(node);
+    let s = info.style;
     // The hint includes every wrapping column.
-    if info.hints.intrinsic_depends_on_block == 0 || info.style.display == Display::None {
+    if info.hints.intrinsic_depends_on_block == 0 || s.display == Display::None {
         return false;
     }
-    if *left == 0 || wraps_as_column(info.style) && (capped || breaks_at_own_height(tree, &info)) {
+    let own = !s.max_size[1].is_auto();
+    if *left == 0
+        || wraps_as_column(s) && (capped || in_row && own || breaks_at_own_height(tree, &info))
+    {
         return true;
     }
     *left -= 1;
-    capped |= !info.style.max_size[1].is_auto();
+    capped |= own;
+    in_row |=
+        matches!(s.display, Display::Flex | Display::InlineFlex) && !s.flex_direction.is_column();
     let mut kids = info.children.iter();
-    kids.any(|&ch| in_flow(tree.style(ch)) && finds_breaking_column(tree, ch, left, capped))
+    kids.any(|&ch| in_flow(tree.style(ch)) && finds_breaking_column(tree, ch, left, capped, in_row))
 }
 
 /// Whether a wrapping column is in the flow of `node`, itself included. A search that finds none
@@ -649,7 +657,7 @@ pub fn breaks_at_content_height(
     let find = || {
         let mut left = 64;
         // One that gave up has found none if the box holds no wrapping column at all.
-        finds_breaking_column(tree, node, &mut left, false)
+        finds_breaking_column(tree, node, &mut left, false, false)
             && (left != 0 || holds_wrapping_column(tree, arena, node))
     };
     tree.hints(node).intrinsic_depends_on_block != 0 && arena.known(tree, node, 7, find)

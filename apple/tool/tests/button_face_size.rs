@@ -257,6 +257,7 @@ final class SessionView: UIView {
   var flushingButtonFaceSizes = false
   var reportedBatches: [[(UInt32, UInt32, Float, Float, String)]] = []
   var takeCount = 0
+  var sampled = Set<UInt32>()
 
   func platformFont(_ id: UInt32) -> UIFont {
     snapshot?.fonts[id] ?? .systemFont(ofSize: 17)
@@ -271,6 +272,9 @@ final class SessionView: UIView {
   func take() { takeCount += 1 }
 }
 
+@MainActor func reportListsHook(_ host: SessionView, above pictures: some Sequence<UInt32>) {
+  host.sampled = Set(pictures)
+}
 @MainActor func sceneButtonFace(_ s: Snapshot, _ id: UInt32) -> ButtonFaceOverride? { s.faces[id] }
 // PRODUCTION_HOOKS_PLACEHOLDER
 
@@ -487,6 +491,14 @@ struct ButtonFaceSizeMain {
     check(btn2.reportedFace == nil, "resetRecycledButton must clear reportedFace")
     host.controlFace(20)
     check(host.flushButtonFaceSizes(), "reused recycled button must report its face again")
+
+    // A decoded picture and the caption can share the synchronous flush.
+    host.sampled = []
+    host.queueImageSize(7, 1, 42, 1, "photo", CGSize(width: 60, height: 100))
+    host.reportButtonFaceSize(21, 1, "ellipsis", CGSize(width: 32, height: 32))
+    check(host.flushButtonFaceSizes(), "the mixed batch stayed pending")
+    check(host.sampled == [21, 42], "the mixed batch missed the scroll position")
+    check(Set(host.reportedBatches.last!.map { $0.0 }) == host.sampled, "the mixed batch split")
 
     snap.childrenMap[20] = [21]
     for symbol in ["chevron.forward", "ellipsis"] {

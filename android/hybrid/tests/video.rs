@@ -772,9 +772,9 @@ fn non_video_plan_has_plan_uses_video_false_and_source_contracts_hold() {
     let build_sh = ["build.sh", "plan-features.sh", "package-apk.sh"]
         .map(|file| std::fs::read_to_string(root.join(file)).unwrap())
         .concat();
-    let canvas_kt =
-        std::fs::read_to_string(root.join("app/src/main/java/exact/android/ExactCanvasView.kt"))
-            .unwrap();
+    let [canvas_kt, node_body_kt] = ["ExactCanvasView.kt", "NodeBody.kt"].map(|file| {
+        std::fs::read_to_string(root.join("app/src/main/java/exact/android").join(file)).unwrap()
+    });
     let primitives_kt =
         std::fs::read_to_string(root.join("app/src/main/java/exact/android/CanvasPrimitives.kt"))
             .unwrap();
@@ -813,7 +813,7 @@ fn non_video_plan_has_plan_uses_video_false_and_source_contracts_hold() {
         );
     }
     assert!(canvas_kt.contains("KIND_VIDEO"));
-    assert!(canvas_kt.contains("punchVideoShape(canvas, node, wPx, hPx)"));
+    assert!(node_body_kt.contains("punchVideoShape(canvas, node, wPx, hPx)"));
     assert!(primitives_kt.contains("primitives.punchClearShape("));
     assert!(primitives_kt.contains("PorterDuff.Mode.CLEAR"));
     assert!(canvas_kt.contains("videoAncestorCheck"));
@@ -884,6 +884,7 @@ fn non_video_plan_has_plan_uses_video_false_and_source_contracts_hold() {
     assert!(traversal.contains("MAX_SCENE_DEPTH"));
     for (name, text) in [
         ("ExactCanvasView.kt", &canvas_kt),
+        ("NodeBody.kt", &node_body_kt),
         ("CanvasPrimitives.kt", &primitives_kt),
         ("VideoGeometry.kt", &video_geom),
         ("ExactVideoHost.kt", &real),

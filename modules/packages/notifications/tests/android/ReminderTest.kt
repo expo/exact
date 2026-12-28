@@ -86,7 +86,7 @@ private class Session(val android: Activity = Activity()) {
 
 private fun Result<*>.denied() = exceptionOrNull() is ExactPermissionDenied
 
-private fun Notification.opens(path: String?) {
+internal fun Notification.opens(path: String?) {
     val open = tap.intent
     check(open.data?.text == path?.let { "https://localhost$it" }) { "opens ${open.data}" }
     check(open.action == if (path == null) Intent.ACTION_MAIN else Intent.ACTION_VIEW)

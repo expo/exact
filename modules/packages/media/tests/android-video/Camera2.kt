@@ -78,6 +78,7 @@ class CameraDevice(val id: String, val callback: StateCallback) {
 
     companion object {
         const val TEMPLATE_RECORD = 3
+        const val TEMPLATE_STILL_CAPTURE = 2
         const val TEMPLATE_PREVIEW = 1
     }
 
@@ -109,6 +110,10 @@ class CameraCaptureSession(private val device: CameraDevice, private val outputs
     fun close() {
         if (outputs == device.targets) device.targets = emptyList()
     }
+    fun capture(request: CaptureRequest, callback: Any?, handler: Handler) {
+        check(request.targets == outputs)
+        outputs.single().capture()
+    }
     fun setRepeatingRequest(request: CaptureRequest, callback: Any?, handler: Handler?) {
         check(request.rate == device.rate)
         check(request.targets.toSet() == outputs.toSet())
@@ -119,12 +124,18 @@ class CameraCaptureSession(private val device: CameraDevice, private val outputs
 
 class CaptureRequest(val rate: Range<Int>?, val targets: List<Surface>) {
     class Key<T>
-    companion object { val CONTROL_AE_TARGET_FPS_RANGE = Key<Range<Int>>() }
+    companion object {
+        val CONTROL_AE_TARGET_FPS_RANGE = Key<Range<Int>>()
+        val JPEG_QUALITY = Key<Byte>()
+        val JPEG_ORIENTATION = Key<Int>()
+    }
 
     class Builder {
         private var rate: Range<Int>? = null
         private val targets = mutableListOf<Surface>()
         fun addTarget(surface: Surface) { targets.add(surface) }
+        fun set(key: Key<Int>, value: Int) { check(value == 0) }
+        fun set(key: Key<Byte>, value: Byte) { check(value.toInt() == 100) }
         fun set(key: Key<Range<Int>>, value: Range<Int>) { rate = value }
         fun build() = CaptureRequest(rate, targets)
     }

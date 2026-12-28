@@ -19,7 +19,7 @@ internal class Shutter : CameraShutter() {
     private var deferred: Pair<Lens, () -> Unit>? = null
     private var waitingForPicture: ((Boolean) -> Unit)? = null
 
-    override fun preview(activity: Activity, facing: String, refuse: (Preview, String) -> Unit): Preview =
+    override fun preview(activity: Activity, facing: String, refuse: (Preview, String) -> Unit): LivePreview =
         Lens(activity, facing, refuse)
 
     suspend fun borrow(context: ExactModuleContext, lost: () -> Unit): PreviewLease? {
@@ -43,10 +43,10 @@ internal class Shutter : CameraShutter() {
     }
 
     private inner class Lens(activity: Activity, facing: String, refuse: (Preview, String) -> Unit) :
-        Preview(activity, facing, refuse) {
+        LivePreview(activity, facing, refuse) {
         private var end: (() -> Unit)? = null
         private var retired: SurfaceTexture? = null
-        val available get() = ready && end == null
+        override val available get() = super.available && end == null
 
         override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
             if (retiring) {

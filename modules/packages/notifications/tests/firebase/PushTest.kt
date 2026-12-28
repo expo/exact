@@ -1,9 +1,7 @@
 package exact.android
 
 import android.app.Activity
-import android.app.Notification
 import android.content.Context
-import android.content.Intent
 import android.os.Build
 import android.util.Log
 import com.google.firebase.FirebaseApp
@@ -52,11 +50,6 @@ private fun Result<*>.denied() = exceptionOrNull() is ExactPermissionDenied
 /** Android makes the service for each message, also in a process that never had an activity. */
 private fun deliver(message: RemoteMessage, service: PushService = PushService().also { it.onCreate() }) =
     service.apply { onMessageReceived(message) }.notifications
-
-private fun Notification.opens(path: String?) = tap.intent.run {
-    check(data?.text == path?.let { "https://localhost$it" } && action == if (path == null) Intent.ACTION_MAIN else Intent.ACTION_VIEW)
-    check(activity == "exact.android.ExactActivity") { "a tap needs a launcher entry" }
-}
 
 /** A page that reads the messages. [reads] is what it does with each one before it takes the next. */
 private class Page(android: Activity, reads: suspend (List<String>) -> Unit = {}) {
