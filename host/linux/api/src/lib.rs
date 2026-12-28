@@ -815,7 +815,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                 (b.kind == BindingKind::Prop
                     && matches!(
                         PropId::from_wire(b.id),
-                        Some(PropId::Accept | PropId::Multiple)
+                        Some(PropId::Accept | PropId::Multiple | PropId::Webkitdirectory)
                     ))
                 .then_some(id.0)
             }));
@@ -1015,6 +1015,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | Fit
                         | TextOverflow
                         | TextDecorationLine
+                        | TextDecorationColor
                         | Direction
                         | TextWrapStyle
                         | PointerEvents

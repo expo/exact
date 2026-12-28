@@ -800,7 +800,13 @@ fn check_report(
             .filter(|_| request.flags.get("release") != Some(&true))
             .and_then(|(manifest, _)| manifest.watch().ok().flatten());
         let watch = watch.map(|entry| exact_apple_tool::build::compile_watch(app_dir, &entry));
-        refused.extend(watch.and_then(Result::err).unwrap_or_default());
+        let watch = watch.and_then(|result| match result {
+            Ok(product) => Some(product),
+            Err(errors) => {
+                refused.extend(errors);
+                None
+            }
+        });
         for err in refused {
             let mut finding = compiler_diagnostic(ids::CHECK_FINDING, &err);
             let source = err.file.as_deref();
@@ -847,9 +853,31 @@ fn check_report(
             } else {
                 contract::target_links(host, &plan)
             };
-            let admission = links.admit_on(admission_host, &plan, |id, key| {
+            let mut admission = links.admit_on(admission_host, &plan, |id, key| {
                 sites.entry(key.to_owned()).or_default().insert(id);
             });
+            if host == "ios" {
+                if let (Ok(adm), Some((manifest, _))) = (&mut admission, map.admitted_manifest()) {
+                    match exact_apple_tool::build::lower_app_intents(manifest, &plan, true, app_dir)
+                    {
+                        Ok(None) => {}
+                        result => {
+                            adm.missing.remove("table.tools");
+                            if let Err((index, why)) = result {
+                                let mut finding = Diagnostic::new(ids::CHECK_FINDING, why);
+                                finding.range = admit::refusal_ranges(
+                                    &ctx,
+                                    Some("table.tools"),
+                                    &Default::default(),
+                                )
+                                .into_iter()
+                                .nth(index);
+                                findings.push(finding);
+                            }
+                        }
+                    }
+                }
+            }
             match admission {
                 Ok(adm) if !adm.missing.is_empty() => gaps = Some((adm.missing, sites)),
                 Err(err) => findings.push(Diagnostic::new(ids::CHECK_FINDING, err.to_string())),
@@ -909,9 +937,12 @@ fn check_report(
                 }
                 Ok(omitted) if from_source => {
                     for key in omitted {
+                        if watch.as_ref().is_some_and(|w| w.uses_purpose(&key)) {
+                            continue;
+                        }
                         let field = format!("apple.permissions.{key}");
                         let message = format!(
-                            "No selected iOS provider copies {field:?} from app.json to Info.plist. Check the supported grants in modules/AUTHORING.md or remove the unused entry."
+                            "No selected iOS or watchOS provider copies {field:?} from app.json to Info.plist. Check the supported grants in modules/AUTHORING.md or remove the unused entry."
                         );
                         findings.push(Diagnostic::new(ids::CHECK_WARNING, message).actual(field));
                     }

@@ -319,6 +319,11 @@ impl Session {
             ))]
             mark_rows!(text_languages, MASK_TEXT_STYLE);
             #[cfg(any(
+                exact_text_line_ink,
+                not(any(target_os = "android", exact_no_scene_colours))
+            ))]
+            mark_rows!(text_line_inks, MASK_TEXT_STYLE);
+            #[cfg(any(
                 exact_scroll_zoom,
                 not(any(target_os = "android", exact_no_scene_colours))
             ))]
@@ -569,6 +574,11 @@ impl Session {
                         not(any(target_os = "android", exact_no_scene_colours))
                     ))]
                     Some(Table::TextLanguage) => MASK_TEXT_STYLE,
+                    #[cfg(any(
+                        exact_text_line_ink,
+                        not(any(target_os = "android", exact_no_scene_colours))
+                    ))]
+                    Some(Table::TextLineInk) => MASK_TEXT_STYLE,
                     #[cfg(any(
                         exact_scroll_zoom,
                         not(any(target_os = "android", exact_no_scene_colours))

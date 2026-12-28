@@ -1337,6 +1337,8 @@ fn prepare_inner(
 #[cfg(test)]
 pub(crate) mod census_tests;
 #[cfg(test)]
+mod derive_chain_tests;
+#[cfg(test)]
 pub(crate) mod expr_tests;
 #[cfg(test)]
 pub(crate) mod external_paths_tests;

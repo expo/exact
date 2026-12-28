@@ -172,7 +172,6 @@ impl Loader<'_, '_> {
         capture_watch: bool,
         check_watch: bool,
     ) -> Vec<PreflightDiagnostic> {
-        self.cx.page_target = target.map(str::to_owned);
         let (manifest, path, mut diagnostics, bytes) = document;
         let inspected = diagnostics.len();
         let mut issues = Issues::new(&path, &mut diagnostics);
@@ -275,14 +274,29 @@ impl Loader<'_, '_> {
             names.extend(wrist.map(|watch| watch.component.clone()));
             (primary || wrist.is_none(), names)
         };
+        let entry_target = |path: &Path| {
+            if watch_key.as_deref() == Some(path) {
+                Some("watchos")
+            } else {
+                target
+            }
+        };
+        self.cx.page_target = entry_target(key).map(str::to_owned);
         let calls = src.map_or_else(EntryCalls::default, |src| {
-            self.load_for_admission(key, src, roots(key), data_module, &manifest, target)
+            self.load_for_admission(
+                key,
+                src,
+                roots(key),
+                data_module,
+                &manifest,
+                entry_target(key),
+            )
         });
         let mut other_results = Vec::new();
         let mut provider_lookups = self.cx.observed_paths.as_ref().map(|_| Vec::new());
         let mut roster_complete = self.complete();
         let mut by_platform = self.chooses_by_platform();
-        self.sources.platform = target.filter(|_| by_platform).map(str::to_owned);
+        self.sources.platform = entry_target(key).filter(|_| by_platform).map(str::to_owned);
         let mut used_elsewhere = self.packages_elsewhere(&calls);
         let mut leaves_out_calls = calls.leaves_out();
         let mut other_entries = Vec::new();
@@ -302,6 +316,10 @@ impl Loader<'_, '_> {
                     key: other_key,
                     text: src,
                 }) => {
+                    let previous = std::mem::replace(
+                        &mut self.cx.page_target,
+                        entry_target(&other_key).map(str::to_owned),
+                    );
                     let mut decl_files = std::mem::take(&mut self.declaration_files);
                     let (
                         pkgs,
@@ -328,7 +346,7 @@ impl Loader<'_, '_> {
                             roots(&other_key),
                             Some(&app_root.join("app.ts")),
                             &manifest,
-                            target,
+                            entry_target(&other_key),
                         );
                         let complete = loader.complete();
                         let platform_files = loader.chooses_by_platform();
@@ -407,6 +425,7 @@ impl Loader<'_, '_> {
                             elsewhere,
                         )
                     };
+                    self.cx.page_target = previous;
                     self.declaration_files = decl_files;
                     roster_complete &= complete;
                     by_platform |= platform_files;
@@ -656,8 +675,12 @@ impl Loader<'_, '_> {
         }
         let mut imports = self.admission_scopes();
         let selected = target.and_then(|target| {
-            // The builds of a widget, a live activity and a watch app keep both arms.
-            let whole = self.reached(imports.as_ref(), false, &names).1;
+            // Widgets and live activities keep both arms. The watch has its own target.
+            let whole = if target == "watchos" {
+                BTreeSet::new()
+            } else {
+                self.reached(imports.as_ref(), false, &names).1
+            };
             self.selected_components(target, &whole, &manifest.started_actions())
         });
         // The whole program needs the declarations of every arm.

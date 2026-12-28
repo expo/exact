@@ -1279,6 +1279,30 @@ impl<const SELECT: u32> Sites<SELECT> {
             if let Some([l, d]) = text.color {
                 side(sides, TextColour::new(node, l, d));
             }
+            #[cfg(any(
+                exact_text_line_ink,
+                not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
+            ))]
+            if kind == Kind::Text {
+                let [underline, through] =
+                    (computed_style.as_deref()).map_or([None; 2], |s| s.line_inks());
+                let lines = u32::from(underline.is_some()) | u32::from(through.is_some()) << 1;
+                if lines != 0 {
+                    let [underline_light, underline_dark] = underline.unwrap_or_default();
+                    let [through_light, through_dark] = through.unwrap_or_default();
+                    side(
+                        sides,
+                        exact_scene::TextLineInk {
+                            node,
+                            lines,
+                            underline_light,
+                            underline_dark,
+                            through_light,
+                            through_dark,
+                        },
+                    );
+                }
+            }
             if text.weight != 0 || text.alignment != 0 || is_markdown || cfg!(exact_typography) {
                 let style = TextStyle {
                     node,

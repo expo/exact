@@ -141,13 +141,19 @@ impl WatchApp {
         let binary = carried
             .as_ref()
             .map(|bundle| bundle.join(&given.executable_name));
-        let digest = if let Some(file) = binary.as_ref().or(archive.as_ref()) {
-            let mut hash = Sha256::new();
-            std::io::copy(&mut std::fs::File::open(file)?, &mut hash)?;
-            Some(hash.finalize().into())
-        } else {
-            None
-        };
+        let mut digest = None;
+        for file in binary
+            .iter()
+            .chain(archive.iter())
+            .chain(plan.provider_inputs())
+        {
+            let hash = digest.get_or_insert_with(Sha256::new);
+            hash.update(file.as_os_str().as_encoded_bytes());
+            let mut source = std::fs::File::open(file)?;
+            hash.update(source.metadata()?.len().to_le_bytes());
+            std::io::copy(&mut source, hash)?;
+        }
+        let digest = digest.map(|hash| hash.finalize().into());
         let wanted = Installed {
             digest,
             provider: plan.queries.as_ref().map(|q| {
@@ -160,7 +166,7 @@ impl WatchApp {
             }),
             watch: watch.udid.clone(),
             plan: plan.plan.encode(),
-            info: watch::simulator_info(&given),
+            info: plan.simulator_info(&given),
             sync: entry.sync.clone(),
             watch_state: entry.watch_state.clone(),
             carried: carried.is_some(),

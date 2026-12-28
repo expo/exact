@@ -61,7 +61,8 @@ pub use test_secrets::{check_test_secrets, SecretNames};
 /// `semantics/README.md`).
 pub mod lean;
 pub use exact_module_schema::local::{
-    app_owned as app_owned_module, linked::module as module_folder, test_permission,
+    app_owned as app_owned_module, linked::module as module_folder, sensors::is_hinge,
+    test_permission,
 };
 pub use lowered::{answers_in_tests, compile_native};
 mod lowered;

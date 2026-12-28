@@ -202,8 +202,8 @@ pub use sites::{
     needs_date_picker, needs_slider_text, needs_switch, needs_time_picker, needs_toggle,
     node_bindings, own_spinbutton, permanent_title, pinches, plain_line, pointer_events,
     pressed_look, pressed_row, pressed_rows, range_input, range_inputs, reads_display_corner,
-    reads_orientation, scroll_drags, selection_events, shrinking_titles, shrinks_one_line,
-    sizing_titles, snap_changes, takes_load_size, text_fields, unkept_date_step,
+    reads_orientation, relative_paths, scroll_drags, selection_events, shrinking_titles,
+    shrinks_one_line, sizing_titles, snap_changes, takes_load_size, text_fields, unkept_date_step,
     uses_display_corner, vertical_input, BindingKey, Site, DATE_STEP_REASON, DATE_STEP_REPAIR,
 };
 pub use sites::{
@@ -613,6 +613,13 @@ pub fn text_size_limit(plan: &Plan) -> bool {
         .any(|b| b.is_style(vocab::StyleId::MaxTextSize))
 }
 
+/// Whether a text draws its lines in a colour of their own.
+pub fn decoration_ink(plan: &Plan) -> bool {
+    plan.bindings
+        .iter()
+        .any(|b| b.is_style(vocab::StyleId::TextDecorationColor))
+}
+
 /// Whether a slider limits selection independently of its track.
 pub fn slider_limits(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::EnabledMin)
@@ -634,6 +641,28 @@ pub fn multiple_dates(plan: &Plan) -> bool {
                 sites::form_control(plan, &n),
                 Some(exact_core::layout_seam::LayoutKind::Date)
             )
+    })
+}
+
+/// Whether a file input can take a whole folder.
+pub fn folder_input(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| takes_folder(plan, &node))
+}
+
+/// Whether `node` is a file input that can take a whole folder.
+pub fn takes_folder(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+    file_input(plan, node)
+        && node_bindings(plan, node).any(|b| {
+            b.is_prop(crate::vocab::PropId::Webkitdirectory)
+                && exact_plan::bytecode::can_be_true(&plan.code_at(b.expr))
+        })
+}
+
+/// Whether a file input has an `accept` that the app computes.
+pub fn computed_accept(plan: &Plan) -> bool {
+    plan.bindings.iter().any(|b| {
+        b.is_prop(crate::vocab::PropId::Accept)
+            && exact_plan::bytecode::computes_string(&plan.code_at(b.expr))
     })
 }
 

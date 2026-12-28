@@ -904,7 +904,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     let id = listener(event)?;
                     let reader = session.reader();
                     let row = reader.get(id)?;
-                    let payload = crate::native::local_drop(&row.properties, value, event)?;
+                    let payload =
+                        crate::native::local_drop(&row.properties, value, event, &self.plan)?;
                     Some((id, event, payload))
                 };
                 // A queued edit can disable the target or add the same member.
@@ -1172,12 +1173,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             #[cfg(exact_paste)]
             NativeEvent::Paste => {
                 #[cfg(not(exact_paste_html))]
-                let record = controls::clipboard_event(value).filter(|_| request == 0);
+                let record =
+                    controls::clipboard_event(value, exact_core_plan::relative_paths(&self.plan))
+                        .filter(|_| request == 0);
                 #[cfg(exact_paste_html)]
                 let record = controls::clipboard_html_event(
                     value,
                     request,
                     exact_core_plan::paste_html_required(&self.plan),
+                    exact_core_plan::relative_paths(&self.plan),
                 );
                 let Some(record) = record else {
                     return Verdict::AppRefused;
