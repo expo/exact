@@ -434,8 +434,15 @@ impl<M: Mode> GraphicsQueue<M> {
         Ok(())
     }
 
+    /// Memory for a picture of this size that the window system shows.
+    #[cfg(target_os = "android")]
+    pub fn layer_memory(&self, pixels: [u32; 2]) -> std::result::Result<LayerMemory, String> {
+        self.cx.layer_memory(pixels)
+    }
+
     /// Gives `memory` to the texture that a later frame creates as `texture`, which has its size,
-    /// one level and one sample, the format `Rgba8Unorm`, and no use but as an attachment.
+    /// one level and one sample, the format `Rgba8Unorm`, and no use but as an attachment. Each frame
+    /// that draws into it clears it first, once nothing of the window system reads it.
     #[cfg(target_os = "android")]
     pub fn draw_into(&mut self, texture: Handle<Texture>, memory: &LayerMemory) {
         self.layer_memory.insert(texture.index, memory.clone());

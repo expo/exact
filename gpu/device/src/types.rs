@@ -376,7 +376,7 @@ variants!(
     CreateTextureViewMip {handle:Handle<TextureView>, texture:Handle<Texture>, base_mip:u32, mip_count:u32}=39,
     CreateAnisotropicSampler(handle:Handle<Sampler>, desc:SamplerDesc, anisotropy:u8)=40
 });
-record!(Frame { commands:Vec<Command>, bytes:Vec<u8> });
+record!(#[derive(Default)] Frame { commands:Vec<Command>, bytes:Vec<u8> });
 macro_rules! copies { ($($t:ty),*) => { $(impl Copy for $t {})* }; }
 copies!(
     Kind,

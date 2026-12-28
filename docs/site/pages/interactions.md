@@ -158,7 +158,7 @@ On Android, the `column` in this example hears no key. With `tabindex=0` it hear
 
 Write `aria-keyshortcuts="Mod+K"` for Command+K on macOS, iOS and iPadOS and Control+K elsewhere. Use spaces to offer alternatives, as in `"Mod+K /"`. The other modifiers are `Control`, `Alt`, `Shift` and `Meta`. Keep `Control` and `Meta` out of a chord that uses `Mod`.
 
-On macOS, Linux, Windows and Android, a chord that types a character without Command or Control, such as `D` or `/`, does not press its button while a text field has the focus.
+On the web, macOS, Linux, Windows and Android, a chord that types a character without Command or Control, such as `D` or `/`, does not press its button while a text field has the focus. A chord with Command or Control, such as `Mod+Enter` or `Mod+K`, does. On the web, a field keeps the chords that edit it: Command or Control with A, C, V, X, Y or Z, an arrow, Home, End, Page Up, Page Down, Backspace, Delete or Insert.
 
 On iPhone and iPad, an arrow, Space or Return presses its button before the page scrolls. While a person edits a text field, these keys go to the field.
 
@@ -190,7 +190,7 @@ button "Open" aria-keyshortcuts="Mod+Shift+O" title=formatShortcut("Mod+Shift+O"
 
 The label reads `⇧⌘O` on macOS, iOS and iPadOS and `Ctrl+Shift+O` on Windows, Linux and Android. Pass one chord at a time. An invalid chord or a list gives `""`. On the web the published HTML leaves the label empty until the page starts and reads the reader’s platform. Set a `min-width` on a visible label to reserve its space.
 
-[Declare editor shortcuts](../../@main/web/INTERACTIONS.md#declare-editor-shortcuts) lists the options of `web_shortcuts`, such as a chord that works while a person types. Apple hosts, Android, Linux, Windows and [terminal apps](platforms/terminal.md#add-keyboard-shortcuts) support button shortcuts. The Windows check refuses a shortcut if every chord in it uses `Meta`, `F10`, or `Alt` without an arrow key. Include a chord that Windows sends to the app, as in `aria-keyshortcuts="Mod+S"`.
+[Declare editor shortcuts](../../@main/web/INTERACTIONS.md#declare-editor-shortcuts) lists the options of `web_shortcuts`, such as a chord without Command or Control that works while a person types. Apple hosts, Android, Linux, Windows and [terminal apps](platforms/terminal.md#add-keyboard-shortcuts) support button shortcuts. The Windows check refuses a shortcut if every chord in it uses `Meta`, `F10`, or `Alt` without an arrow key. Include a chord that Windows sends to the app, as in `aria-keyshortcuts="Mod+S"`.
 
 ### Press a button with a game controller
 
@@ -911,17 +911,19 @@ With `screen` from [`exactViewport()`](styles.md), set `-exact-scroll-indicator-
 
 ### Center a short answer and keep the first line in reach
 
-Put the answer and its explanation in a single `column`. With just one child, `justify-content="space-around"` splits any spare height equally above and below it.
+Write `justify-content="safe center"` on the `scroll`. It centers the content while it fits, and starts it at the top once it is taller than the card.
 
 ```contract
 component App:
   view:
-    scroll display="flex" flex-direction="column" height=300 justify-content="space-around":
+    scroll display="flex" flex-direction="column" height=300 justify-content="safe center":
       column flex-shrink=0:
         text "A short answer" font="-exact-body"
 ```
 
-`flex-shrink=0` keeps the column at its full height. If the explanation or a [larger font](styles.md#font-sizes) makes the column taller than the card, it starts at the top and you can scroll to the last line. The answer centers again as soon as it fits. Plain `center` can put the first line above the scrollable area.
+`flex-shrink=0` keeps the column at its full height. If an explanation or a [larger font](styles.md#font-sizes) makes the column taller than the card, you can scroll from its first line to its last. The answer centers again as soon as it fits. Plain `center` can put the first line above the scrollable area.
+
+`justify-content`, `align-items`, `align-self`, `align-content` and `justify-items` take `safe` before `center`, `end`, `flex-end`, `start` and `flex-start`. They take `unsafe` too, which lets the content pass the start edge.
 
 ### Keep the last row and scroll indicator above a bottom bar on iOS
 
@@ -1147,7 +1149,7 @@ On the web, iOS, macOS and Android, set `scroll-snap-stop="always"` on each card
 
 ### Know which card a scroll rests on
 
-On the web and Android, `scrollsnapchange` runs once when a scroll with `scroll-snap-type` comes to rest on another element. Its action can take a `SnapEvent`, which names that element by its own `id` and by the key of the innermost `for` around it:
+On the web, in standalone iOS apps, on macOS and on Android, `scrollsnapchange` runs once when a scroll with `scroll-snap-type` comes to rest on another element. Its action can take a `SnapEvent`, which names that element by its own `id` and by the key of the innermost `for` around it:
 
 ```contract
 component Shelf:
@@ -1169,10 +1171,10 @@ component Shelf:
 - `id` is empty when the element has none. Put `id=` on the element that has `scroll-snap-align`. `key` is `none` outside a `for`, and text for a number: `"7"`.
 - The event runs before `scrollend`. The element at the start is not reported, so give the state its first value yourself.
 - A scroll that ends on the same element sends no event. Neither does a book that arrives before the one shown.
-- When the element at rest is removed, a browser can report the next one at once. Android reports it when the next scroll ends.
+- When the element at rest is removed, a browser can report the next one at once. iOS, macOS and Android report it when the next scroll ends.
 - In a browser without the event, Exact finds the element from the layout at `scrollend`.
 
-iOS, macOS, Linux and Windows do not send it yet, and `exact check` refuses it there by name.
+Linux and Windows do not send it yet, and `exact check` refuses it there by name.
 
 ### Show the shadows of a row of cards
 
@@ -1294,6 +1296,8 @@ component Feed:
         row height=48:
           text i.title
 ```
+
+On iOS and macOS, add `keep-mounted=[editing]` to a virtualized list to keep a row mounted outside the visible area. Set `editing` to the row key on focus and clear it on blur. You can request up to 64 distinct keys. Repeated keys, missing rows and `none` add no rows. On iOS, scrolling away, inserting a row above the field and returning preserves the field, its selection and marked text. On macOS, row retention uses the same list policy. Marked text and selection still need verification in an active window.
 
 In a native app, a row of a virtualized list whose outermost element has no horizontal padding gets the inset of a system list row, 16 points on each side. The web adds none. To get the same rows everywhere, write the padding on the row's outermost element, where `padding=0` makes a row as wide as the list, or write `listStyle="none"` on the list.
 
@@ -1958,6 +1962,10 @@ In an app with a target for files, a file that is dropped anywhere else does not
 To reorder rows in a vertical virtualized list, use a stable string key for each row. Give each row a grip with `reorderFor` naming the list, `touch-action="none"` and an accessible name. In the list’s `reorderdrop` action, move the first key before the second key, or to the end if the second key is `none`.
 
 The web, iOS, Android, Linux and macOS support reordering within a vertical list. A virtualized flex row still refuses `reorderdrop`. On the web and Android, a small collection can use a fully mounted wrapping grid instead. On macOS, leave `reorderGroup` unset. Drag a grip toward either edge to scroll. Escape cancels the drag. With the grip focused, press Command+Option+Up or Command+Option+Down to move one row. VoiceOver offers Move up and Move down where those moves are available.
+
+On macOS, use a virtualized list without a reorder group. Add `dataTransfer=DataTransfer(effectAllowed="copyMove")` to the grip to let Option-drag copy a row. Take a third parameter in the action, as in `action drop(key: string, before: string?, e: ReorderEvent)`. When `e.dropEffect == "copy"`, keep the original and insert a copy with a fresh key at the indicated position. Otherwise `e.dropEffect` is `"move"`. You can press or release Option while the pointer rests. The cursor shows which operation will run when you release the mouse button.
+
+If you mix move-only and copy-enabled grips, check the source key in your action. Once the source row is recycled, the list accepts a copy if any mounted grip allows it.
 
 On iOS and macOS, a grip can move all the selected rows of a virtualized list. Bind the selection with `bind`, and take the keys as `string[]` in the action:
 

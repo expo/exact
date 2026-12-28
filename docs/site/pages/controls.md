@@ -533,6 +533,8 @@ This app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows
 
 Use `for`, `if` or `match` to change the list of options. Give each option a stable value so a choice survives a change in order. The picker stays blank until an option matches the bound value.
 
+The closed `select` shows its choice on one line. If the choice is too wide, iOS makes it smaller at the accessibility text sizes, down to half, and then ends it with “…”. At the other sizes it ends with “…” at once. Keep the choices short, or put a longer explanation in a text below.
+
 ```contract
 component App:
   state plan = "team"

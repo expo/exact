@@ -626,6 +626,10 @@ fn check_report(
         Some((host, plan, map, is_origin, account))
     });
     session.add_target_warnings(&path, report);
+    // An app can choose that a live read is slower than two others.
+    if request.flag("strict") {
+        (report.diagnostics).retain(|d| d.error.id != "lower-live-held");
+    }
     let mut holes = Vec::new();
     let mut unmapped = Vec::new();
     let mut activities = None;
@@ -1232,6 +1236,10 @@ fn check_report(
             if !is_origin {
                 if let Err(refusal) = exact_android_tool::canvas_capture(&plan, app_dir) {
                     refuse(refusal.message, Some(refusal.key.into()), None, [].into());
+                }
+                if let Err(message) = exact_android_tool::show_file(&plan, app_dir) {
+                    let key = exact_android_tool::SHOW_FILE.into();
+                    refuse(message, Some(key), None, [].into());
                 }
             }
             if let Some((key, message)) = android_url {

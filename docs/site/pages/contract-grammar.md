@@ -1800,6 +1800,8 @@ On the web, iOS, macOS, Android and Windows, `input` also runs for each change d
 
 If your action gives the field another `value` in between, such as the text in capitals, the field on the web, macOS and Android keeps the marked text and takes the new value when the composition ends. A press on a button ends it first, so a Send button finds the whole text and a Clear button empties the field. Leaving the field or the app ends it too.
 
+`selectionStart` and `selectionEnd` of `input` are the selection after the edit on the web. They are too in a field on iOS and in a `textarea` on macOS that also has `selectionchange`. Everywhere else both are 0.
+
 There is no `compositionupdate`. `compositionstart` carries only the old text, so on its own it leaves an `input` or `textarea` with `value` read-only. Add `input`, `change` or `compositionend`. To leave Enter or Escape to the input method, read `isComposing` of the `KeyboardEvent`.
 
 `beforeinput` runs before the field changes. The record holds the value and the selection as they are, and `inputType` and `data` name the [edit that the browser proposes](https://www.w3.org/TR/input-events-2/#interface-InputEvent-Attributes). `preventDefault()` stops the edit where `cancelable` is true, which it is not while an input method composes. An app with an undo history of its own can answer the browser’s Undo this way:
@@ -1930,7 +1932,7 @@ These events end a drag that resizes or moves an element:
 | `scrollend` | `scroll`, `list` | | | All five |
 | `scrolldragstart` | `scroll`, `list` | | | Standalone iOS, Android, macOS |
 | `scrolldragend` | `scroll`, `list` | | `ScrollDragEvent` | Standalone iOS, Android, macOS. See [when it runs](interactions.md#hold-new-rows-while-a-finger-drags-a-list). |
-| `scrollsnapchange` | `scroll`, `list` | | `SnapEvent` | Web, Android. See [when it runs](interactions.md#know-which-card-a-scroll-rests-on). |
+| `scrollsnapchange` | `scroll`, `list` | | `SnapEvent` | Web, standalone iOS, macOS, Android. See [when it runs](interactions.md#know-which-card-a-scroll-rests-on). |
 | `reachstart`, `reachend` | A virtualized `list` with one `for` | | | All five |
 | `refresh` | `scroll`, `list` | | | Web, iOS, macOS, Android. Linux accepts it without effect, so [use a button](interactions.md#pull-to-refresh) there. |
 | `resize` | Any element | `width: number`, `height: number` | `DOMRectReadOnly` | Web, macOS, Android, and iOS without a `canvas` drawer, `surfaces` or `worlds`. The web reports the border box and refuses the record. The other hosts report the content box, without padding and border. For the start and end of a window drag on iPad and Mac, read [`windowResize()`](windows.md#window-size-and-relaunch). |
@@ -2464,7 +2466,32 @@ A host can accept a command and do nothing. For example, [`haptic`](interactions
 | `setRangeText(id, text[, start, end[, mode]])` | Replaces a range of a field. The mode is `"select"`, `"start"`, `"end"` or `"preserve"`. | Web, iOS, macOS, Linux |
 | `removeAllRanges()` | Clears the selection. | macOS |
 
-When the app changes the value of a focused field, for example to merge another person's edit, the caret stays beside the text it was next to on the web, iOS and macOS. Such a merge needs no `setSelectionRange`. On iOS and macOS, the call does nothing while the field holds typing that the app has not received yet, because its offsets are for an older text.
+When the app changes the value of a focused field, the caret stays beside the text it was next to on the web, iOS and macOS, without `setSelectionRange`. On iOS and macOS, the call does nothing while the field holds typing that the app has not received yet, because its offsets are for an older text.
+
+#### Merge another person's edit
+
+Do not assign the merged text to a field while a person types in it. `input` brings the whole text of the field. On iOS and macOS, a letter typed before the merged text reaches the field brings the text without the other person's edit, and saving it removes that edit. A `setSelectionRange` after the merge can move the caret back by a letter that was typed in between, and the next letters land in the wrong place. Replace only the characters that changed, with the mode `"preserve"`:
+
+```contract
+component App:
+  state note = "Milk\nBread"
+  state typing = false
+  action edit(value: string):
+    note = value
+  action focused(on: bool):
+    typing = on
+  action merge(start: number, end: number, replacement: string):
+    if typing:
+      setRangeText("note", replacement, start, end, "preserve")
+    else:
+      note = note.slice(0, start) + replacement + note.slice(end)
+  view:
+    column:
+      textarea id="note" value=note input=edit focus=focused(true) blur=focused(false) aria-label="Note"
+      button "Add eggs" press=merge(0, 0, "Eggs\n")
+```
+
+The field keeps the caret and what the person typed, and `input` then brings the new text, so do not assign it as well. `setRangeText` gives the field the focus, so assign the value while the field does not have it. Android and Windows refuse `setRangeText`, so assign the merged text there. `start` and `end` count UTF-16 units in the text that the field holds when the command runs. If another edit is still on its way to the app, compare the next `input` with the text you expected before you send it on.
 
 #### Learn what a field selected
 
@@ -2615,6 +2642,7 @@ and returns immediately.
 | `openURL(url)` | Opens an address in the browser or another app. | Web, iOS, macOS, Android, Windows |
 | `openURL(url, id)` | The same, with an ID for the reply. | None yet |
 | `share(title=, text=, html=, url=, files=, preview=)` | Opens the share sheet. It needs `text`, `url` or `files`. `html` is a formatted version of `text` and needs it. `preview="#id"` shows that element in the sheet and does not send it, on iOS and macOS only. | Web, iOS, macOS, Android. The web and Android share `text` without `html`. In `files`, iOS, macOS and Android accept only `"#id"` pictures of visible elements. The web accepts [files that the app holds](../../@main/web/DATA.md#share-a-file). |
+| `showFile(path, title=)` | Shows a file of the app in another app, a new tab or a download. The path starts with `app:/`. [Show a file](../../@main/modules/BUILTINS.md#show-a-file) explains the grant and the types. | Android, in a standalone app. Web, in an app whose `app.ts` exports `shareFiles` |
 | `saveFile(id, text=, suggestedName=)` | Saves text to a file that the person picks. It needs the `fs.write doc:/` grant. | macOS, Windows |
 | `saveFile(id, path, name)` | Saves a copy of a file that the app holds. | Web, in an app whose `app.ts` or [web module](../../@main/web/DATA.md) exports `saveFile` |
 | `showPicker(id)` | Opens the named picker. A file input can have `display="none"`. | iOS, Android and Linux for file, date, time and select. iOS and Android for datetime-local. iOS and Linux for color. macOS for files. Web for files with a module that picks them. |

@@ -281,7 +281,9 @@ fn nonfinite_rect_json_guard_and_live_region_debounce_pass_with_w1_seeds() {
 
 const STYLE_CORNER_CLIP_HARNESS: &str = concat!(
     include_str!("navigation/StyleCornerClip.swift"),
+    include_str!("../../clip/InsetClip.swift"),
     include_str!("../../swift/SnapAreas.swift"),
+    include_str!("../../scroll/SnapChanges.swift"),
     include_str!("../../swift/SnapRests.swift"),
     include_str!("../../list-placement/AppliedPlacement.swift"),
     include_str!("../../list-placement/ListPlacement.swift"),

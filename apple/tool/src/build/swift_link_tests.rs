@@ -234,6 +234,25 @@ fn status_bar_declarations_select_only_the_optional_controller_source() {
 }
 
 #[test]
+fn position_alone_links_paint_order() {
+    for (position, linked) in [
+        (r#""static""#, false),
+        (r#""relative""#, true),
+        (r#""absolute""#, true),
+        (r#"(raised ? "relative" : "static")"#, true),
+    ] {
+        let source = format!(
+            "component App:\n  state raised = true\n  view:\n    column:\n      box position={position}:\n        text \"Front\"\n      text \"Back\"\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let mut sources = Vec::new();
+        let enabled = SwiftHooks::default().select_appearance(&plan, false, &mut sources);
+        assert_eq!(enabled, linked, "{position}");
+        assert_eq!(sources.iter().any(|p| p.ends_with("Style.swift")), linked);
+    }
+}
+
+#[test]
 fn blur_links_only_the_renderers_the_product_can_use() {
     let active = r#"(q.trim().isEmpty() ? "none" : "blur(2px)")"#;
     let quiet = r#"(q.trim().isEmpty() ? "none" : "blur(0px)")"#;

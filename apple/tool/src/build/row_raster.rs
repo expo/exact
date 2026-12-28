@@ -297,6 +297,7 @@ impl SwiftHooks {
             && !self.press_detail
             && !exact_core_plan::shared_elements(plan)
             && !exact_core_plan::lists::uses_selection(plan)
+            && !exact_core_plan::lists::uses_pins(plan)
             && enabled(
                 app_dir,
                 "EXACT_APPLE_ROW_RASTER",

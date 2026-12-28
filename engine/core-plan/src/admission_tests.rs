@@ -299,7 +299,7 @@ fn a_swipes_toggle_is_named_on_each_host_that_does_not_report_it() {
 }
 
 #[test]
-fn android_open_url_and_share_need_the_command_drain() {
+fn android_open_url_share_and_show_file_need_the_command_drain() {
     let compile = |command: &str| {
         contract::compile(&format!(
             "component App:\n  action go:\n    {command}\n  view:\n    button id=\"status\" press=go:\n      text \"Open\"\n"
@@ -307,6 +307,7 @@ fn android_open_url_and_share_need_the_command_drain() {
     };
     let open = compile("openURL(\"app-settings:\")");
     let share = compile("share(text=\"Hi\")");
+    let show = compile("showFile(\"app:/data/plan.pdf\")");
     let reply = compile("openURL(\"https://example.com\", \"status\")");
     assert!(open_url_required(&open) && !open_url_required(&reply));
     for host in [AdmissionHost::AndroidCanvas, AdmissionHost::Portable] {
@@ -323,6 +324,7 @@ fn android_open_url_and_share_need_the_command_drain() {
             for (plan, key, linked) in [
                 (&open, "command.openURL", bridge),
                 (&share, "command.share", canvas && support::SHARE_ROWS),
+                (&show, "command.showFile", canvas && support::SHOW_ROWS),
             ] {
                 assert_eq!(missing(plan).contains_key(key), !(linked && drain), "{key}");
             }

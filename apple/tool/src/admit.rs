@@ -515,6 +515,10 @@ pub fn picture_refusal(plan: &Plan) -> Option<(&'static str, &'static str)> {
     Some(("command.requestPictureInPicture", repair))
 }
 
+pub fn reads_audio_level(plan: &Plan) -> Result<bool, &'static str> {
+    exact_core_plan::native_tables::reads_audio_level(plan, modules::reads_level)
+}
+
 pub(crate) fn playback(
     plan: &Plan,
     manifest: &serde_json::Value,
@@ -545,8 +549,7 @@ pub(crate) fn playback(
         "command.fastSeek",
         "Give fastSeek the id of a video or an audio.",
     ));
-    let audio_level = exact_core_plan::native_tables::reads_audio_level(plan, modules::reads_level)
-        .map_err(|repair| ("module.playbackLevel", repair))?;
+    let audio_level = reads_audio_level(plan).map_err(|repair| ("module.playbackLevel", repair))?;
     let policy = unlinked_video_policy(plan);
     let events = unlinked_video_events(plan);
     let part = unlinked_video_part(plan);
@@ -647,7 +650,7 @@ pub fn development_styles(plan: &Plan, canvas: bool) -> Vec<(AdmissionSite, Stri
         let value = value.map_or(String::new(), |v| format!("=\"{v}\""));
         let wrap = (name == "overflow_wrap").then_some(WRAP_HINT);
         let fix = wrap.unwrap_or("Remove the style.");
-        let mut text = format!("The iOS development app cannot present `{style}{value}`. {fix}");
+        let mut text = format!("The iOS development app and a build with `--host-pack` cannot present `{style}{value}`. {fix}");
         if !standalone.contains(&(site, name)) {
             text += &format!(" A standalone app presents it. {STANDALONE_BUILD}");
         }

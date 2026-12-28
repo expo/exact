@@ -165,6 +165,17 @@ pub(crate) fn check_list_placement(plan: &Plan, linked: bool) -> Result<(), Maco
     ))
 }
 
+fn audio_level_refusal(plan: &Plan, is_origin: bool) -> Option<MacosAdmissionRefusal> {
+    match exact_apple_tool::admit::reads_audio_level(plan) {
+        Err(message) => Some(keyed("module.playbackLevel", message)),
+        Ok(true) if is_origin => Some(keyed(
+            "module.playbackLevel",
+            "Build a standalone Mac app to read playbackLevel.",
+        )),
+        _ => None,
+    }
+}
+
 // A computed id can resolve only at presentation. It admits a literal that names no other
 // element, because the file input could have that id.
 fn file_picker_targets(plan: &Plan) -> bool {
@@ -495,6 +506,7 @@ pub(super) fn plan_refusals(
         ));
     }
     out.extend(refusals.into_values());
+    out.extend(audio_level_refusal(plan, is_origin));
     if exact_core_plan::any_command(plan, |name, _| name == "fastSeek") {
         let refusal = if !exact_core_link::plan_uses_video(plan)
             && !exact_core_plan::native_tables::uses_audio(plan)
@@ -711,12 +723,21 @@ fn macos_checker<'a>(
                 }
                 crate::launch::sources(app_dir, &config.launch).map_err(general)?;
                 crate::reader::documents(plan, app_dir, is_origin).map_err(general)?;
+                if is_origin && contract::Manifest::read(app_dir).map_err(general)?.maps_spotlight() {
+                    return Err(general("app.spotlight needs a standalone Mac app. Remove the provider or build without collections.".into()));
+                }
                 local::check_macos(plan, app_dir).map_err(|errors| {
                     errors
                         .into_iter()
                         .map(|e| refusal(e.message, e.node))
                         .collect::<Vec<_>>()
                 })?;
+                // Give the playback remedy before the general refusal for calls in a collection.
+                if is_origin {
+                    if let Some(refusal) = audio_level_refusal(plan, true) {
+                        return Err(vec![refusal]);
+                    }
+                }
                 crate::calls::compile_mapped(plan, app_dir, map, config, is_origin, release)
                     .map_err(|refusal| vec![refusal])?;
                 if config.store {

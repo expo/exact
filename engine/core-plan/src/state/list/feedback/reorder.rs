@@ -17,7 +17,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// The identities (`"s:card-1"`) of the rows that a drop of `item` moves, in the order of
     /// the source, and the row in front of which they land, or `None` for the end. The full
     /// index holds them also when they are out of the window. There is no answer for a row that
-    /// a list does not have, or when every row would stay where it is.
+    /// a list does not have, or when a move would leave every row where it is.
     pub fn reorder_drop(
         &self,
         source: SlotId,
@@ -25,6 +25,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         item: &str,
         before: Option<&str>,
         several: bool,
+        copy: bool,
     ) -> Option<(Vec<String>, Option<String>)> {
         let list = self.list(source)?;
         let index = list.index.borrow();
@@ -46,7 +47,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             to += 1;
         }
         let (first, end) = (rows[0], rows[rows.len() - 1] + 1);
-        (end - first != rows.len() || to != end)
+        (copy || end - first != rows.len() || to != end)
             .then(|| (moved().collect(), index.key(to).map(str::to_owned)))
     }
 

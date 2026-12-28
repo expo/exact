@@ -1391,3 +1391,23 @@ fn only_a_button_that_stacks_two_texts_selects_the_layout_of_a_subtitle() {
         );
     }
 }
+
+#[test]
+fn resource_usage_links_for_its_field_or_reload() {
+    for field in ["prefersReducedResourceUsage", "prefersReducedMotion"] {
+        let plan = contract::compile(&format!(
+            "type Media = {{ {field}: bool }}\ncomponent App:\n  resource m = exactViewport() as shape Media\n  view:\n    text `${{m.{field}}}`\n"
+        )).unwrap();
+        for resident in [false, true] {
+            let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+            own.configure_plan_providers(&plan, &serde_json::Value::Null, (false, resident, false))
+                .unwrap();
+            let archive = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "shown"), false);
+            let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
+            assert_eq!(
+                args.iter().any(|arg| arg.contains("exact_resource_usage")),
+                resident || field == "prefersReducedResourceUsage"
+            );
+        }
+    }
+}

@@ -33,11 +33,12 @@ pub(crate) fn intrinsic_input(
     tree: &dyn LayoutTree,
     node: NodeKey,
     space: &ConstraintSpace,
+    height_known: HeightKnown,
 ) -> IntrinsicInput {
     IntrinsicInput {
         writing: tree.style(node).writing,
         ignore_inline_bounds: space.ignore_own_bounds[0] || space.orthogonal_flow,
-        ..space.intrinsic_input(tree.epoch(node))
+        ..space.intrinsic_input(tree.epoch(node), height_known)
     }
 }
 
@@ -288,10 +289,14 @@ impl Item {
     /// The height and ratio of a row's item give it one width, which its content can raise to
     /// its narrowest (CSS Sizing 4 §5.1).
     pub fn ratio_sizes(&self, s: &BoxStyle, sizes: MinMaxSizes) -> MinMaxSizes {
-        self.cross_size_suggestion
+        self.transferred_width(s)
             .filter(|_| !s.leaf_sizing.is_replaced())
-            .and_then(|height| self.metrics.ratio(s, 0, height))
             .map_or(sizes, |w| MinMaxSizes::fixed(w.max(sizes.min_content)))
+    }
+    /// The width that the ratio of a row's item gives its height.
+    fn transferred_width(&self, s: &BoxStyle) -> Option<U> {
+        let height = self.cross_size_suggestion.or_else(|| self.table_height(s));
+        self.metrics.ratio(s, 0, height?)
     }
 
     // Fit the cross size to the bounds supplied by the orthogonal item's
@@ -314,9 +319,11 @@ impl Item {
     fn fit_block_limits(&mut self, s: &BoxStyle, inline: U) -> Option<U> {
         let block = self.metrics.ratio(s, 1, inline)?.max(self.metrics.edges[1]);
         let content = block - self.metrics.edges[1];
-        if s.min_size[1].is_intrinsic_keyword() {
+        // The cells of a table can need more, so it is measured for its minimum.
+        let table = s.display == Display::Table;
+        if s.min_size[1].is_intrinsic_keyword() && !table {
             self.minimum = Some(content);
-        } else if self.minimum.is_none() && self.unresolved_height {
+        } else if self.minimum.is_none() && self.unresolved_height && !table {
             self.minimum = Some(self.metrics.clamp(1, block) - self.metrics.edges[1]);
         }
         if s.max_size[1].is_intrinsic_keyword() {
@@ -341,8 +348,16 @@ impl Item {
         let edges = self.metrics.edges[a];
         self.base.get_or_insert((max - edges).max(ZERO));
         if s.display == Display::Table {
-            // A specified size or maximum cannot shrink the table below its cells.
-            self.minimum = Some((min.max(self.metrics.min[a]) - edges).max(ZERO));
+            // As for other items, the automatic minimum keeps the width by the ratio, within the
+            // specified size and maximum. These cannot shrink the table below its cells.
+            let m = &self.metrics;
+            let floor = self
+                .transferred_width(s)
+                .filter(|_| a == 0 && s.automatic_content_minimum(0))
+                .map_or(ZERO, |w| {
+                    [m.size[0], m.max[0]].into_iter().flatten().fold(w, U::min)
+                });
+            self.minimum = Some((min.max(m.min[a]).max(floor) - edges).max(ZERO));
         } else if self.minimum.is_none() {
             let replaced = s.leaf_sizing.is_replaced();
             let cross = 1 - a;
@@ -542,7 +557,7 @@ impl Item {
         }
         let mut space = self.base_space(s, c, env);
         space.ignore_own_size = [true; 2];
-        let input = intrinsic_input(ctx.tree, self.node, &space);
+        let input = intrinsic_input(ctx.tree, self.node, &space, HeightKnown::First);
         let question = self.question(s, QuestionKind::Intrinsic(input));
         Some((self.cross_offer(c).unwrap_or(U::MAX), question, false))
     }
@@ -581,7 +596,7 @@ impl Item {
                 _ => return None,
             }
         };
-        let mut input = intrinsic_input(ctx.tree, self.node, &space);
+        let mut input = intrinsic_input(ctx.tree, self.node, &space, HeightKnown::First);
         input.fits_nested_table =
             !intrinsic_main && c.main == 1 && s.part == Some(BoxPart::NestedTable);
         Some((
@@ -805,11 +820,7 @@ impl Item {
         }
         let intrinsic = self.keywords.preferred(0).is_some() && m.size[1].is_none();
         if self.axis == 0 || intrinsic && !column {
-            let transferred = self
-                .cross_size_suggestion
-                .or_else(|| self.table_height(s))
-                .filter(|_| self.axis == 0)
-                .and_then(|cross| m.ratio(s, 0, cross));
+            let transferred = self.transferred_width(s).filter(|_| self.axis == 0);
             sizes = match transferred {
                 Some(size) => MinMaxSizes::fixed(size.max(m.edges[0])),
                 None => self.fit_to_ratio_limits(s, sizes, m),
@@ -891,7 +902,12 @@ impl Item {
                 space.available[0] = Available::Definite(offer.max(ZERO));
                 QuestionKind::Measure(space)
             } else {
-                QuestionKind::Intrinsic(intrinsic_input(ctx.tree, self.node, &space))
+                QuestionKind::Intrinsic(intrinsic_input(
+                    ctx.tree,
+                    self.node,
+                    &space,
+                    HeightKnown::First,
+                ))
             }
         } else {
             // A smaller maximum must not cap the width that supplies
@@ -987,6 +1003,9 @@ impl Item {
                     // In browsers it does not raise a table's own height at the width asked for.
                     let asked = self.metrics.size[0].filter(|_| !s.size[0].is_intrinsic_keyword());
                     let own = self.table_height(s).filter(|_| asked == Some(border[0]));
+                    // A table's minimum is not held to its maximum later.
+                    let most = self.metrics.max[1].filter(|_| s.display == Display::Table);
+                    let own = own.or(most);
                     let transferred = transferred.min(own.or(transferred));
                     measured = measured.max(transferred.unwrap_or(ZERO));
                 }

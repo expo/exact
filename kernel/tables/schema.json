@@ -2249,7 +2249,17 @@
         "space-evenly",
         "normal",
         "start",
-        "end"
+        "end",
+        "safe start",
+        "safe end",
+        "safe flex-start",
+        "safe flex-end",
+        "safe center",
+        "unsafe start",
+        "unsafe end",
+        "unsafe flex-start",
+        "unsafe flex-end",
+        "unsafe center"
       ],
       "default": "normal"
     },
@@ -2264,7 +2274,17 @@
         "start",
         "end",
         "self-start",
-        "self-end"
+        "self-end",
+        "safe start",
+        "safe end",
+        "safe flex-start",
+        "safe flex-end",
+        "safe center",
+        "unsafe start",
+        "unsafe end",
+        "unsafe flex-start",
+        "unsafe flex-end",
+        "unsafe center"
       ],
       "default": "normal"
     },
@@ -2279,7 +2299,17 @@
         "start",
         "end",
         "self-start",
-        "self-end"
+        "self-end",
+        "safe start",
+        "safe end",
+        "safe flex-start",
+        "safe flex-end",
+        "safe center",
+        "unsafe start",
+        "unsafe end",
+        "unsafe flex-start",
+        "unsafe flex-end",
+        "unsafe center"
       ],
       "default": "auto"
     },
@@ -2294,7 +2324,17 @@
         "space-evenly",
         "normal",
         "start",
-        "end"
+        "end",
+        "safe start",
+        "safe end",
+        "safe flex-start",
+        "safe flex-end",
+        "safe center",
+        "unsafe start",
+        "unsafe end",
+        "unsafe flex-start",
+        "unsafe flex-end",
+        "unsafe center"
       ],
       "default": "normal"
     },

@@ -18,6 +18,7 @@ pub(crate) enum OriginCollection {
 /// The envelope reader and the owned code representation compiled into its archive.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct OriginArchive {
+    pub list_pins: bool,
     pub list_selection: bool,
     pub markdown_runs: bool,
     /// The app hears `resize` or `intersect`.
@@ -61,6 +62,7 @@ impl OriginArchive {
             scroll_clip: exact_core_plan::scroll_clip_margin(opened.plan()),
             inset_clip: exact_core_plan::inset::inset_clip(opened.plan()),
             text_size_limit: exact_core_plan::text_size_limit(opened.plan()),
+            list_pins: exact_core_plan::lists::uses_pins(opened.plan()),
             list_selection: exact_core_plan::lists::uses_selection(opened.plan()),
             geometry: exact_apple_stamp::classify::unlinked_geometry(opened.plan()).is_some(),
             code: exact_core_link::archive_code(opened.plan()),

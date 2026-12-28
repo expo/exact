@@ -1142,7 +1142,7 @@ pub(super) fn item_widths(
             epoch: info.epoch,
             env,
             max_content_only: widest,
-            ..Default::default()
+            ..IntrinsicInput::new(HeightKnown::First)
         };
         let child = ctx.cold_child(node);
         let sizes = cold.try_widths(s.display, input, enough, &child, 0, budget)?;

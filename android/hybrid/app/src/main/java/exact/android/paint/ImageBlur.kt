@@ -46,7 +46,7 @@ open class ImageBlurHost : ImageFadeHost() {
     /** Another blur decodes the image again. Until it is [ready], draw what the node showed last. */
     internal fun shownImage(node: SceneNode, ready: Bitmap?): Bitmap? {
         val last = shown[node]
-        val image = last?.image?.get()
+        val image = last?.image?.get()?.takeIf { !it.isRecycled }
         if (ready == null) return image.takeIf { last?.url == node.imageUrl && last?.fit == node.objectFit }
         if (image !== ready) shown[node] = Shown(node.imageUrl, node.objectFit, WeakReference(ready))
         return ready

@@ -194,6 +194,7 @@ macro_rules! selection_flags {
                 add("event_streams", !event_streams.is_empty());
                 add("socket_streams", exact_apple_tool::build::streams::sockets(event_streams));
                 let media = self.archive_plan.playback;
+                add("audio_level", media.audio_level);
                 add("audio_reports", media.audio_reports);
                 add("audio_ticks", media.audio_ticks);
                 add("audio_part", media.audio_part);
@@ -240,6 +241,7 @@ selection_flags! {
         mac_table: false,
         mac_access_sets: false [hint] from mac_access_sets(plan),
         list_selection: false [input] from exact_core_plan::lists::uses_selection(plan),
+        list_pins: false [input] from exact_core_plan::lists::uses_pins(plan),
         mac_type_select: false [hint] from selection::native_property(plan, &[PropId::TypeSelect]),
         mac_first_click: true [hint] from exact_core_plan::accepts_first_click(plan),
         mac_key_groups: true [hint] from selection::key_groups(plan),
@@ -247,6 +249,7 @@ selection_flags! {
         font_smoothing: true [shown] from has_style(plan, StyleId::FontSmoothing),
         selection_events: true,
         scroll_drags: true [input] from exact_core_plan::scroll_drags(plan),
+        snap_changes: true [input] from exact_core_plan::snap_changes(plan),
         mac_paragraph_menus: true,
         composition: true [shown] from handles(plan, &[Compositionstart, Compositionend]),
         mac_file_drops: true [shown] derived(base.file_drops),
@@ -1132,6 +1135,7 @@ pub(crate) fn select_with_modules(
             config.store_sources.clone()
         },
         playback: exact_apple_tool::admit::Playback {
+            audio_level: exact_apple_tool::admit::reads_audio_level(plan).unwrap_or(false),
             video_seek: s.video && s.video_seeks,
             part: s.video_part,
             picture: s.video_picture,
@@ -1154,6 +1158,7 @@ pub(crate) fn select_with_modules(
     // Every selected entry must accept a WorkerSession. Companions with
     // direct engine access stay on the ordinary captured session.
     s.worker_engine = config.worker_engine
+        && !s.archive_plan.playback.audio_level
         && release
         && s.scroll
         && !s.no_std
