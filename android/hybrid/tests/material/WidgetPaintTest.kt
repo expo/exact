@@ -17,6 +17,7 @@ import android.view.ViewGroup
 import android.widget.Chronometer
 import android.widget.FrameLayout
 import android.widget.ImageView
+import android.widget.TextView
 import exact.android.images.ImageStore
 import kotlin.math.abs
 import org.junit.Assert.assertEquals
@@ -153,6 +154,19 @@ class WidgetPaintTest {
         type.isInstance(this) -> listOf(type.cast(this)!!)
         this is ViewGroup -> (0 until childCount).flatMap { getChildAt(it).all(type) }
         else -> emptyList()
+    }
+
+    @Test fun aWidgetMeasuresAndShowsSeparateLettersWithTabularFigures() {
+        val label = item(
+            0, 0, 100, 24, 13 to "text", 14 to "office", 15 to 0, 16 to 16, 17 to 400,
+            18 to 0, 19 to 2, 20 to "${Color.BLACK} ${Color.WHITE}", 21 to 0, 22 to 0, 23 to 0.25f, 24 to 1,
+        )
+        val measured = WidgetText(activity.resources.displayMetrics).paint(16f, 400, 0, 2, 0.25f)
+        val shown = widget(100, 40, label).all(TextView::class.java).single { it.text.toString() == "office" }
+        for (paint in listOf(measured, shown.paint)) {
+            assertEquals(6, paint.officeAdvances())
+            assertTrue(paint.fontFeatureSettings.orEmpty().contains("tnum"))
+        }
     }
 
     /** A flattened widget would show the time of its last update for ever. */

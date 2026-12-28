@@ -18,6 +18,23 @@ final class PhotoProvider: PhotoBase {
     [Finder.tag: Finder.factory { owner, events in Finder(owner, events) }]
   }
 
+  func movieSource() async throws -> (DispatchQueue, @Sendable () throws -> AVCaptureSession)? {
+    // The view posts its start on the camera queue when its permission reply arrives.
+    while let permission = active?.permission {
+      await permission.value
+      try Task.checkCancellation()
+    }
+    guard let active else { return nil }
+    guard let lens = active.run else { throw unavailable }
+    return (
+      frames.queue,
+      {
+        guard lens.session.isRunning, !lens.session.isInterrupted else { throw unavailable }
+        return lens.session
+      }
+    )
+  }
+
   func takePhoto(context call: CallContext, args: ExactMedia_TakePhotoArgs) async throws -> String {
     guard !Task.isCancelled, call.foreground, let active else { throw unavailable }
     return try await active.capture()
@@ -67,7 +84,8 @@ private final class Picture: UIImageView {
 private final class Finder: ExactMedia_Viewfinder {
   private weak var owner: PhotoProvider?
   private let picture = Picture()
-  private var run: Lens?
+  fileprivate var run: Lens?
+  fileprivate var permission: Task<Void, Never>?
   private var active = false
   private var front = false
   private var photo: (id: String, image: UIImage)?
@@ -131,9 +149,10 @@ private final class Finder: ExactMedia_Viewfinder {
     owner.active = self
     let lens = Lens(front: front, frames: owner.frames)
     run = lens
-    Task { [weak self, lens] in
+    permission = Task { [weak self, lens] in
       let allowed = await AVCaptureDevice.requestAccess(for: .video)
       guard let self, run === lens else { return }
+      permission = nil
       denied = !allowed
       guard allowed else {
         try? emitUnavailable("denied")
@@ -154,6 +173,7 @@ private final class Finder: ExactMedia_Viewfinder {
   }
 
   private func stop() {
+    permission = nil
     picture.preview = nil
     run?.stop()
     run = nil
@@ -212,7 +232,7 @@ private final class Lens: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
   @unchecked Sendable
 {
   let front: Bool
-  private let session = AVCaptureSession()
+  let session = AVCaptureSession()
   // Releasing the layer reconfigures the session. Keep it until the camera queue has stopped.
   @MainActor private(set) lazy var preview: AVCaptureVideoPreviewLayer? =
     AVCaptureVideoPreviewLayer(session: session)

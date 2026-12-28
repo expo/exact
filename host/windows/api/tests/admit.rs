@@ -191,6 +191,43 @@ component App:
     }
 }
 
+#[test]
+fn a_dialog_backdrop_does_not_admit_other_data() {
+    use exact_core_plan::BindingKey;
+    use exact_schema::PropId;
+
+    let dialog = |more: &str| {
+        plan(&format!(
+            r##"component App:
+  view:
+    dialog aria-label="Edit"{more}:
+      ::backdrop:
+        background-color="#00000066"
+        backdrop-filter="blur(4px)"
+      text "Edit"
+"##
+        ))
+    };
+    assert_eq!(refused(&dialog("")), "");
+    assert!(refused(&dialog(r#" data-kind="edit""#)).contains("Dataset"));
+
+    // A saved plan may supply a second dataset after a literal backdrop.
+    let mixed = dialog(r#" id="edit" data-kind="edit""#);
+    let mut builder = exact_plan::builder::PlanBuilder::from_plan(mixed);
+    let veil = builder.constant(&exact_plan::Value::str(r#"{"exact-backdrop-color":"red"}"#));
+    let mut saved = builder.finish().unwrap();
+    let first = saved
+        .bindings
+        .to_mut()
+        .iter_mut()
+        .find(|b| b.is_prop(PropId::Id))
+        .unwrap();
+    first.id = PropId::Dataset as u16;
+    first.expr = veil;
+    let saved = Plan::decode(&saved.encode()).unwrap();
+    assert!(refused(&saved).contains("Dataset"));
+}
+
 /// An app for a Mac too asks for its sidebar only there. Windows draws the row.
 #[test]
 fn a_sidebar_for_another_host_is_admitted() {
