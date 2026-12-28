@@ -807,7 +807,24 @@ enum Probe {
     host.dragInteraction(lift, session: exported, didEndWith: .copy)
     precondition(host.actions == [.dragend] && host.lastValue == "copy\ntype")
     host.actions.removeAll()
-    scene.offer?.drag_end = 0
+    scene.bytes = Data("Hi!x-exact/test42".utf8) as NSData
+    scene.offer?.html_end = 3
+    let copy = beginDrag()
+    host.dragInteraction(lift, sessionDidMove: copy)
+    let publicItem = copy.items[0].localObject as! LocalLinkTransfer
+    let other = SessionView()
+    let receiver = Snapshot()
+    receiver.header.session += 1
+    other.snapshot = receiver
+    var path = DropPath()
+    path.include(9, receiver, publicItem, client: .zero, offset: { .zero })
+    precondition(publicItem.commit(path, on: other, scene: receiver))
+    precondition(other.actions == [.localdrop] && other.lastRequest == 0)
+    host.dragInteraction(lift, session: copy, didEndWith: .copy)
+    precondition(host.lastValue == "copy\nx-exact/test", "another session cannot return a receipt")
+    scene.bytes = saved
+    scene.offer = ExactSceneDragOffer()
+    host.actions.removeAll()
     let held = item()!
     let original = control.frame
     scene.offer?.lift_shape = 1

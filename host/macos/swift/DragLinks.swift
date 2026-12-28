@@ -57,7 +57,7 @@ final class LinkSource: NSObject, NSDraggingSource {
     localTransfer = offer.localTransfer
     if offer.localTransfer?.confined == true {
       // AppKit routes by type. The source alone holds the private type and value.
-      guard item.setData(Data(), forType: .exactLocalItem) else { return nil }
+      guard markPrivateDrag(item) else { return nil }
       writers = [item]
     } else if offer.files {
       writers = linkFileWriters(offer.photos)

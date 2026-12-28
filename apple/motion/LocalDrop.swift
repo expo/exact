@@ -226,7 +226,8 @@ extension LocalLinkTransfer {
       current?.owns(host, scene) == true
       && current?.listeners.contains(where: visit.matches) == true
     let kind: SceneNativeEvent = previewed ? .localdroppreviewed : .localdrop
-    if reports { ticket = UInt64.random(in: 1...UInt64.max) }
+    // Only the source session can consume its own receipt. Other windows take a public copy.
+    if reports && originated(in: host, scene) { ticket = UInt64.random(in: 1...UInt64.max) }
     guard
       host.postLocalDrag(
         visit.row.node, kind, dropValue(visit, files: files), scene, request: ticket)

@@ -342,7 +342,7 @@ fn a_private_item_declares_a_literal_type_and_no_public_field() {
     }
 }
 
-#[cfg(all(exact_native, exact_link_drags))]
+#[cfg(exact_native)]
 #[test]
 fn dragend_reports_only_the_drop_that_the_engine_accepted() {
     use exact_scene::{DragOffer, NativeEvent::*, Target};

@@ -1379,6 +1379,14 @@ pub fn local_drops(plan: &Plan) -> bool {
                 .any(|h| matches!(h.event, Drop | Dragenter | Dragover | Dragleave)))
 }
 
+pub fn link_moves(plan: &Plan) -> bool {
+    native_property(plan, &[PropId::TransferEffect])
+}
+
+pub fn drag_results(plan: &Plan) -> bool {
+    plan.takes_event_record(EventKind::Dragend, 0)
+}
+
 pub fn drag_links(plan: &Plan) -> bool {
     native_property(
         plan,

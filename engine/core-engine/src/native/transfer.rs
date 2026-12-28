@@ -48,7 +48,7 @@ pub(crate) fn publish_drag_offer(
                     EventKind::Dragstart => start = 1,
                     EventKind::Dragend => {
                         end = 1;
-                        #[cfg(exact_link_drags)]
+                        #[cfg(any(test, exact_drag_results))]
                         if plan.takes_record(core::iter::once(plan.handler(id)), 0, |_| true) {
                             end = 2;
                         }
@@ -57,9 +57,9 @@ pub(crate) fn publish_drag_offer(
                 }
             }
         }
-        #[cfg(exact_link_drags)]
+        #[cfg(any(test, exact_link_drags))]
         let moves = crate::transfer::effect(props) == crate::transfer::DropEffect::Move;
-        #[cfg(not(exact_link_drags))]
+        #[cfg(not(any(test, exact_link_drags)))]
         let moves = false;
         let lift = crate::transfer::lift(props).unwrap_or_default();
         let (inset, radius) = lift.shape.unwrap_or_default();

@@ -29,7 +29,10 @@ final class LocalLinkTransfer {
   }
 
   func belongs(to host: AnyObject, _ scene: Snapshot) -> Bool {
-    guard confined else { return true }
+    !confined || originated(in: host, scene)
+  }
+
+  func originated(in host: AnyObject, _ scene: Snapshot) -> Bool {
     guard let origin else { return false }
     return owner === host && origin == (scene.header.session, scene.header.generation)
   }

@@ -12,7 +12,7 @@ use exact_core::scene_delta::{columns::Set, Text};
 pub enum DropEffect {
     None,
     Copy,
-    #[cfg(any(exact_link_drags, feature = "typed-drag"))]
+    #[cfg(any(all(exact_native, any(test, exact_link_drags)), feature = "typed-drag"))]
     Move,
 }
 
@@ -22,14 +22,14 @@ impl DropEffect {
         match self {
             Self::None => "none",
             Self::Copy => "copy",
-            #[cfg(any(exact_link_drags, feature = "typed-drag"))]
+            #[cfg(any(all(exact_native, any(test, exact_link_drags)), feature = "typed-drag"))]
             Self::Move => "move",
         }
     }
 }
 
 /// The operation that a source proposes.
-#[cfg(any(exact_link_drags, feature = "typed-drag"))]
+#[cfg(any(all(exact_native, any(test, exact_link_drags)), feature = "typed-drag"))]
 pub(super) fn effect(props: &Properties) -> DropEffect {
     let moves = props.carried().is_some_and(|columns| {
         matches!(columns.get(PropId::TransferEffect as u16),
@@ -79,19 +79,20 @@ pub(super) fn with_drop_policy<T>(
     }))
 }
 
-#[cfg(all(exact_native, exact_link_drags))]
+#[cfg(exact_native)]
 pub(super) fn operation(wire: &str) -> (&str, DropEffect) {
-    match wire.strip_prefix("move\n") {
-        Some(rest) => (rest, DropEffect::Move),
-        None => (wire, DropEffect::Copy),
+    #[cfg(any(test, exact_link_drags))]
+    if let Some(rest) = wire.strip_prefix("move\n") {
+        return (rest, DropEffect::Move);
     }
+    (wire, DropEffect::Copy)
 }
 
-#[cfg(all(exact_native, exact_link_drags))]
+#[cfg(all(exact_native, any(test, exact_drag_results)))]
 #[derive(Default)]
 pub(super) struct Deliveries(alloc::collections::VecDeque<(u64, DropEffect)>);
 
-#[cfg(all(exact_native, exact_link_drags))]
+#[cfg(all(exact_native, any(test, exact_drag_results)))]
 impl Deliveries {
     pub(super) fn record(&mut self, ticket: u64, effect: DropEffect) {
         // A recycled source never sends its end. Bound abandoned receipts even during a long drag.
@@ -135,10 +136,7 @@ pub(super) fn local_drop(
     event: exact_plan::EventKind,
     plan: &exact_plan::Plan,
 ) -> Option<exact_plan::Value> {
-    #[cfg(exact_link_drags)]
     let (wire, effect) = operation(wire);
-    #[cfg(not(exact_link_drags))]
-    let effect = DropEffect::Copy;
     let mut fields = wire.splitn(6, '\n');
     let kind = fields.next()?;
     let mut coordinate = || fields.next()?.parse::<f64>().ok().filter(|v| v.is_finite());

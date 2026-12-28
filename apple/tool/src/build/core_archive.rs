@@ -565,6 +565,7 @@ pub struct CoreArchivePlan {
     pub mac_paragraph_menus: bool,
     pub mac_file_drops: bool,
     pub link_drags: bool,
+    pub drag_results: bool,
     pub paste: bool,
     pub writing_suggestions: bool,
     pub paste_html: bool,
@@ -741,7 +742,8 @@ impl CoreArchivePlan {
         self.file_picker = hooks.file_picker;
         self.uikit.tab_placement = hooks.tab_placement;
         self.mac_file_drops = hooks.file_drops;
-        self.link_drags = hooks.drag_links;
+        self.link_drags = hooks.link_moves;
+        self.drag_results = hooks.drag_results;
         self.file_cancel = hooks.file_cancel;
         self.file_error = hooks.file_error;
         self.slider_text = hooks.slider_text;
@@ -857,6 +859,8 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
     let mac = plan.appkit_host;
     cfgs([
         (plan.uikit.tile_reorder, "exact_tile_reorder"),
+        (plan.link_drags, "exact_link_drags"),
+        (plan.drag_results, "exact_drag_results"),
         (plan.vertical_input, "exact_vertical_input"),
         (plan.select_control, "exact_select_control"),
         (plan.search_tokens, "exact_search_tokens"),
@@ -947,7 +951,6 @@ fn host_cfgs(plan: &CoreArchivePlan, linked: bool) -> impl Iterator<Item = &'sta
         (plan.button_subtitles, "exact_button_subtitles"),
         (mac && plan.selection_events, "exact_mac_selection"),
         (plan.mac_file_drops, "exact_mac_file_drops"),
-        (plan.link_drags, "exact_link_drags"),
         (plan.paste, "exact_paste"),
         (plan.paste_html, "exact_paste_html"),
         (plan.uikit.keyboard_accessory, "exact_keyboard_accessory"),

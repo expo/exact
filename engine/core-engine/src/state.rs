@@ -44,7 +44,7 @@ pub(super) use host_commands::PendingHostCommand;
 #[derive(Default)]
 pub(super) struct WindowState {
     // A release can be refused on the worker after the host queued it.
-    #[cfg(all(exact_native, exact_link_drags))]
+    #[cfg(all(exact_native, any(test, exact_drag_results)))]
     pub(super) drops: transfer::Deliveries,
     pub(super) viewport: Constraints,
     #[cfg(feature = "display-list-seek")]

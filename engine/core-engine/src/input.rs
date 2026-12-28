@@ -1004,7 +1004,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             | NativeEvent::LocalEnter
             | NativeEvent::LocalOver
             | NativeEvent::LocalLeave => {
-                if request != 0 && !cfg!(exact_link_drags) {
+                if request != 0 && !cfg!(any(test, exact_drag_results)) {
                     return Verdict::AppRefused;
                 }
                 let delivery = |event| {
@@ -1027,7 +1027,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     return Verdict::Dropped;
                 };
                 let verdict = self.deliver_action(id, event, Some(payload), writes);
-                #[cfg(exact_link_drags)]
+                #[cfg(any(test, exact_drag_results))]
                 if request != 0 && event == EventKind::Drop && verdict == Verdict::Accepted {
                     self.window
                         .drops
@@ -1035,7 +1035,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 }
                 verdict
             }
-            #[cfg(exact_link_drags)]
+            #[cfg(any(test, exact_drag_results))]
             NativeEvent::DragEnd if request == 0 && !value.is_empty() => {
                 let Some(id) = listener(event_kind) else {
                     return Verdict::Dropped;

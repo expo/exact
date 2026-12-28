@@ -179,6 +179,8 @@ fn spring_link_destination_and_source_are_independently_opt_in() {
         let selected = select_for_plan(&plan, &config, true);
         let (_, links) = emit_links(&selected);
         assert_eq!(links.contains("NSSpringLoadingDestination"), dwell);
+        assert!(!links.contains(".exactLocalItem"));
+        assert!(!selected.archive_plan.link_drags, "{attr}");
         assert!(!links.contains("class MacLinkControl:"));
         assert_eq!(links.contains("NSDraggingSource"), lift);
         assert_eq!(links.contains("struct LinkOffer"), lift);
@@ -207,7 +209,8 @@ component App:
     assert!(!selected.field);
     let (_, links) = emit_links(&selected);
     assert!(links.contains("as? LinkSource"));
-    assert!(selected.archive_plan.link_drags);
+    assert!(selected.archive_plan.link_drags && !selected.archive_plan.drag_results);
+    assert!(links.contains(".exactLocalItem"));
     assert!(!links.contains("struct PickedFiles"));
     assert!(links.contains("registerForDraggedTypes"));
 }
@@ -268,6 +271,7 @@ component App:
     assert!(!selected.field && !selected.drag_links);
     let (_, links) = emit_links(&selected);
     assert!(links.contains("registerForDraggedTypes") && links.contains(".fileURL"));
+    assert!(!links.contains(".exactLocalItem"));
     assert!(links.contains("struct PickedFiles") && selected.native_events);
     assert!(!links.contains("struct LinkOffer") && !links.contains("services.registerPickedFiles"));
 

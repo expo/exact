@@ -229,6 +229,8 @@ pub(super) fn account_archive<'a>(
         accessibility_actions: hooks.accessibility_actions,
         access_focus: hooks.access_focus,
         access_disabled: hooks.access_disabled,
+        link_moves: hooks.link_moves,
+        drag_results: hooks.drag_results,
         press_detail: hooks.press_detail,
         pointer_events: hooks.pointer_events,
         pointer_samples: hooks.pointer_samples,
@@ -300,6 +302,8 @@ pub(super) fn command(
     }
     for (needed, suffix, flag) in [
         (development, "-development", IOS_DEVELOPMENT),
+        (hooks.link_moves, "-link-moves", "exact_link_drags"),
+        (hooks.drag_results, "-drag-results", "exact_drag_results"),
         (selected.markdown_runs, "-markdown", "exact_apple_markdown"),
         (hooks.select_control, "-select", "exact_select_control"),
         (hooks.owner.search_tokens, "-tokens", "exact_search_tokens"),
