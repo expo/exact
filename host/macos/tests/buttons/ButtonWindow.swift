@@ -288,17 +288,63 @@ extension ExactMacAppDelegate {
       guard (icon.image !== before[0]) == change, (playing.image !== before[1]) == change else {
         fatalError(change ? "a symbol did not change" : "a refresh assigned a symbol again")
       }
-      guard transitions == (change && !reducesMotion ? 2 : 0) else {
+      guard transitions == (change && !reducesMotion ? 3 : 0) else {
         fatalError("\(transitions) symbol transitions")
+      }
+      // The glyph has its room before the first draw.
+      for button in [badge, control("titled")] {
+        let face = face(button)
+        let (frame, room) = (glyph(face).frame, face.cell.imageRect(forBounds: face.bounds))
+        guard frame == room else {
+          fatalError("the symbol of \(button.axIdentifier) is at \(frame), its room is \(room)")
+        }
       }
     }
     checkReplacement(false)
+    // Another size or a missing symbol starts no transition.
+    let whole = player.frame
+    for side in [30, 50] as [CGFloat] {
+      transitions = 0
+      player.frame.size = CGSize(width: side, height: side)
+      window.layoutIfNeeded()
+      guard transitions == 0, playing === glyph(player), playing.frame.width > side / 2 else {
+        fatalError("a new size moved the symbol")
+      }
+    }
+    player.frame = whole
+    func checkMissing() {
+      let box = SceneImageView(nodeId: 900, frame: NSRect(x: 0, y: 0, width: 40, height: 40))
+      host.addSubview(box)
+      defer { box.removeFromSuperview() }
+      transitions = 0
+      for name in ["sf/exact.unavailable", "sf/play.fill", "sf/exact.unavailable", "sf/pause.fill"]
+      {
+        box.configure(
+          source: name, kind: 2, fit: 0, tint: nil, label: "", replace: true, scale: 2,
+          loader: macWindowImages(host).loader, onNatural: nil)
+        let shows = name != "sf/exact.unavailable"
+        guard box.hasPicture == shows, box.subviews.isEmpty == !shows, transitions == 0 else {
+          fatalError("\(name) shows \(box.hasPicture) after \(transitions) transitions")
+        }
+      }
+    }
+    checkMissing()
     func checkGlyphInk() {
-      let glyph = NSImage(systemSymbolName: "square.fill", accessibilityDescription: nil)!
+      let glyphs = [
+        ("square.fill", .init(pointSize: 14, weight: .regular)),
+        ("square.fill", .init(paletteColors: [.systemRed])),
+        ("largecircle.fill.circle", .init(paletteColors: [.systemRed, .systemBlue])),
+        ("largecircle.fill.circle", .init(hierarchicalColor: .systemRed)),
+        ("heart.fill", .preferringMulticolor()),
+      ].map { (name: String, paint: NSImage.SymbolConfiguration) in
+        NSImage(systemSymbolName: name, accessibilityDescription: nil)!
+          .withSymbolConfiguration(paint)!
+      }
       let font = NSFont.systemFont(ofSize: 14)
       let room = NSRect(x: 0, y: 0, width: 80, height: 40)
       func ink(
-        replaces: Bool, _ bezel: Bool, _ style: UInt32, _ color: NSColor?, pressed: Bool,
+        _ glyph: NSImage, replaces: Bool, _ bezel: Bool, _ style: UInt32, _ color: NSColor?,
+        pressed: Bool,
         disabled: Bool, _ look: NSAppearance.Name
       ) -> [CGFloat] {
         let owner = NSWindow(
@@ -341,15 +387,19 @@ extension ExactMacAppDelegate {
           (false, 0, nil), (true, 0, nil), (true, 8, nil), (true, 8, .systemYellow),
         ] as [(Bool, UInt32, NSColor?)] {
           for (pressed, disabled) in [(false, false), (true, false), (false, true)] {
-            let (native, shown) = (
-              ink(
-                replaces: false, bezel, style, color, pressed: pressed, disabled: disabled, look),
-              ink(replaces: true, bezel, style, color, pressed: pressed, disabled: disabled, look)
-            )
-            guard zip(native, shown).allSatisfy({ abs($0 - $1) < 0.03 }) else {
-              fatalError(
-                "glyph ink \(shown), AppKit draws \(native): \(look), bezel \(bezel), style "
-                  + "\(style), color \(color as Any), pressed \(pressed), disabled \(disabled)")
+            for (index, glyph) in glyphs.enumerated() {
+              func pixel(replaces: Bool) -> [CGFloat] {
+                ink(
+                  glyph, replaces: replaces, bezel, style, color, pressed: pressed,
+                  disabled: disabled, look)
+              }
+              let (native, shown) = (pixel(replaces: false), pixel(replaces: true))
+              guard zip(native, shown).allSatisfy({ abs($0 - $1) < 0.03 }) else {
+                fatalError(
+                  "glyph \(index) ink \(shown), AppKit draws \(native): \(look), bezel \(bezel), "
+                    + "style \(style), color \(color as Any), pressed \(pressed), "
+                    + "disabled \(disabled)")
+              }
             }
           }
         }

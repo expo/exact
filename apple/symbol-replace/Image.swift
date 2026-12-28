@@ -10,7 +10,8 @@ import UIKit
     symbolName(old) != symbolName(new)
   else { return nil }
   return {
-    guard let next = view.image, next.isSymbolImage else { return }
+    // A button that lost its symbol still has the old glyph in its unmounted image view.
+    guard let next = view.image, next !== previous, next.isSymbolImage else { return }
     view.image = previous
     view.setSymbolImage(next, contentTransition: .replace)
   }

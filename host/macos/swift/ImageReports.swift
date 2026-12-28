@@ -60,9 +60,12 @@ private func macRightToLeft(_ symbol: NSImage) -> NSImage {
           .withSymbolConfiguration(config)
       }
   cell.image = image.map { view.isRtl && resolved != nil ? macRightToLeft($0) : $0 }
-  _ = macReplacingSymbol(
-    view, cell, image, (style?.symbol_rendering ?? 0) & 4 != 0 ? resolved : nil, id,
-    node.generation, nil)
+  // The room of the glyph depends on the image position and the bezel, which are set below.
+  defer {
+    _ = macReplacingSymbol(
+      view, cell, image, (style?.symbol_rendering ?? 0) & 4 != 0 ? resolved : nil, id,
+      node.generation, nil)
+  }
   if cell.image == nil {
     cell.imagePosition = .noImage
   } else if cell.title.isEmpty {

@@ -156,7 +156,10 @@ final class SceneImageView: UIView {
     onNatural: @escaping (CGSize?) -> Void
   ) {
     if symbolFace.superview == nil { addSubview(symbolFace) }
-    if symbolSource != source { symbolFace.image = UIImage(systemName: source) }
+    if symbolSource != source || symbolFont != nil {
+      let size = symbolFont.map { UIImage.SymbolConfiguration(font: $0) }
+      symbolFace.image = UIImage(systemName: source, withConfiguration: size)
+    }
     (symbolSource, renewed) = (source, false)
   }
 }
@@ -861,20 +864,27 @@ const REPLACEMENT_CHECKS: &str = r#"
     func show(_ source: String, _ generation: UInt32 = 1, moves: Bool, _ step: String) {
       calls = []
       snap.setSymbol(11, gen: generation, source: source)
-      snap.setSymbol(12, gen: generation, source: source)
+      snap.setSymbol(12, gen: generation, source: source, font: snap.fonts[12])
       host.controlFace(10)
       host.imageFace(12)
       window.layoutIfNeeded()
-      let shown = [button.imageView!, image.symbolFace]
+      // UIKit unmounts the image view of a button without a symbol and leaves its glyph in it.
+      let shown = [button.imageView, image.symbolFace].compactMap { $0 }
+        .filter { $0.superview != nil }
       check(calls == (moves ? shown : []), "\(step) made \(calls.count) transitions")
       for view in shown {
-        check("\(view.image!)".contains(source), "\(step) left \(view.image!)")
+        let left = view.image.map { "\($0)" } ?? "nothing"
+        let expected = UIImage(systemName: source) == nil ? "nothing" : source
+        check(left.contains(expected), "\(step) left \(left)")
       }
     }
     show("play.fill", moves: false, "the first symbol")
     show("pause.fill", moves: moves, "a changed symbol")
-    show("pause.fill", moves: false, "a refresh")
+    snap.fonts[12] = .systemFont(ofSize: 30)
+    show("pause.fill", moves: false, "a refresh in another size")
     show("play.fill", moves: moves, "a second change")
+    show("exact.unavailable", moves: false, "an unavailable symbol")
+    show("play.fill", moves: false, "a symbol after none")
     host.resetRecycledButton(button)
     image.renewed = true
     show("pause.fill", 2, moves: false, "a recycled view")
@@ -921,9 +931,15 @@ fn ios_symbol_replacement_moves_once_for_each_change() -> exact_apple_tool::Resu
             "refresh",
             "symbolName(old) != symbolName(new)",
             "true",
-            Some("a refresh"),
+            Some("a refresh in another size"),
         ),
         ("recycled", ", !view.renewed", "", Some("a recycled view")),
+        (
+            "missing",
+            "next !== previous, ",
+            "",
+            Some("an unavailable symbol made"),
+        ),
         (
             "motion",
             "!UIAccessibility.isReduceMotionEnabled,",

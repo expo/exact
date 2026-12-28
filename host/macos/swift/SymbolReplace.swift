@@ -51,7 +51,6 @@ private final class ReplacingSymbol: NSImageView {
   }
   let view = current ?? ReplacingSymbol()
   if current == nil {
-    view.autoresizingMask = [.width, .height]
     view.cellOwner = cell
     view.imageScaling = .scaleProportionallyUpOrDown
     parent.addSubview(view)

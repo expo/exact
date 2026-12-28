@@ -347,6 +347,9 @@ fn caption_window(output: &str, routes: &str, root: &str) {
           row:
             image (open ? "symbol:pause-fill" : "symbol:play-fill") testId="player" alt="" width=40 height=40 -exact-symbol-rendering="palette" -exact-symbol-palette="light-dark(red, blue)" -exact-symbol-effect="replace"
             image (open ? "symbol:pause-fill" : "symbol:play-fill") testId="edged" alt="" width=40 height=40 -exact-safe-area-extend="top" -exact-symbol-effect="replace"
+            button press=toggle testId="titled" aria-label=(open ? "Pause" : "Play"):
+              image (open ? "symbol:pause-fill" : "symbol:play-fill") font-size=18 -exact-symbol-effect="replace"
+              text (open ? "Pause" : "") font-size=14
             image "symbol:select-fill" testId="standalone" width=40 height=40 -exact-symbol-rendering="palette" -exact-symbol-palette="white light-dark(red, blue)"
             button press=toggle testId="unavailable":
               image (open ? "symbol:sf/exact.unavailable" : "symbol:sf/map.fill") font-size=18
