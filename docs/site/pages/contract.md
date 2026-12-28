@@ -1256,7 +1256,15 @@ Chrome and Firefox also send an `OPTIONS` request before each one that is held. 
 
 With [sign-in](sign-in.md) that uses a cookie, a 304 needs `Exact-Login` like any other answer.
 
-Over HTTP/2 or HTTP/3 a web page has your server hold every live resource. Otherwise it has it hold one, because a browser opens only six connections to a host. If six windows of one browser show the page over HTTP/1.1, the held requests can take all six. A write or another read then waits for several seconds, so use HTTP/2 there. An iOS, Android or macOS app has it hold two. Exact asks for the others about once a second. Apps on Linux and Windows hold none.
+Over HTTP/2 or HTTP/3 a web page has your server hold every live resource. Otherwise it has it hold one, because a browser opens only six connections to a host. If six windows of one browser show the page over HTTP/1.1, the held requests can take all six. A write or another read then waits for several seconds, so use HTTP/2 there. Apps on Linux and Windows hold none.
+
+An iOS, Android or macOS app has each server hold two live resources at a time. Exact asks for the others about once a second, so there another person's change shows up to a second or more later. You cannot name the two. A resource can be held once it has an answer with an `ETag`, so the first two to get one are held. When the answer of a held one changes, another can take its place. `exact check ios`, `exact check android` and `exact check macos` warn when more than two resources of the root are live over one server at the same time (`lower-live-held`). `--strict` leaves this warning out.
+
+To choose, keep `live` on at most two sources for each screen, the ones whose changes a person waits for:
+
+- Give a resource that only one screen shows a `when` with that screen, as in `when top(nav).name == "chat"`.
+- Answer several small reads from one source.
+- Take `live` off a source if a live answer can tell that it changed. Pass a count or a time from the live answer to it as an argument, such as `ward.notes(room.noteCount)`. The resource then asks when that value changes.
 
 ### Keep a long list up to date
 

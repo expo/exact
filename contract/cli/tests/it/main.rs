@@ -262,6 +262,7 @@ mod wakelock;
 mod warnings;
 mod warnings_border_no_style;
 mod warnings_button_stacks;
+mod warnings_live_held;
 mod warnings_live_page;
 mod warnings_plain_field;
 mod warnings_role_keys;
