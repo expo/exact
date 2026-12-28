@@ -5683,6 +5683,17 @@
         ["node", "u32"],
         ["name", "str", "The sharedElement name on this screen (LLP 1013.000)."]
       ]
+    },
+    {
+      "name": "ListRotor",
+      "rows": "list_rotors",
+      "feature": "native",
+      "sparse_extension": true,
+      "key": ["node"],
+      "fields": [
+        ["node", "u32"],
+        ["name", "str", "The rotor this row belongs to, empty if it is outside the subset."]
+      ]
     }
   ],
   "uikit_styles": {
@@ -6647,7 +6658,8 @@
     "enterKeyHint",
     "inputMode",
     "accessibilityActions",
-    "accessibilityDetails"
+    "accessibilityDetails",
+    "listRotor"
   ],
   "field_sources": {
     "placeholder": "https://developer.apple.com/documentation/uikit/uitextfield/placeholder",

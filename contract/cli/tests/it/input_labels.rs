@@ -62,3 +62,35 @@ fn the_names_are_a_list_on_a_button() {
         assert!(error.contains(remedy), "{line}: {error}");
     }
 }
+
+#[test]
+fn only_ios_offers_a_rotor_on_mounted_keyed_rows() {
+    let source = include_str!("../../../../apps/apple-list/a-rotor.contract");
+    let path = std::path::Path::new("app.contract");
+    let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
+    for &host in contract::MODULE_TARGETS {
+        let result = contract::check_plan_target(&plan, host, Some(&map), path);
+        if host == "ios" {
+            result.unwrap();
+        } else {
+            assert!(result.unwrap_err()[0]
+                .message
+                .contains("Remove `-exact-rotor`"));
+        }
+    }
+    for (from, to) in [
+        ("list id", "column id"),
+        ("list id", "list virtualized=true id"),
+        ("Missed answers", " "),
+        ("keys=missedIds", "name=missedIds"),
+        ("Rotor(", "Other("),
+    ] {
+        let refusal = contract::compile(&source.replace(from, to)).unwrap_err();
+        assert!(refusal.to_string().contains("-exact-rotor"), "{refusal}");
+    }
+    for bad in ["[1]", "\"A\"", "false"] {
+        assert!(
+            contract::compile(&source.replace("keys=missedIds", &format!("keys={bad}"))).is_err()
+        );
+    }
+}

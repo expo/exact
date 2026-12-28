@@ -77,6 +77,7 @@ final class AccessibilityChecks {
     if CommandLine.arguments.contains("--system-actions") {
       return checkActionsInPage(host, snapshot)
     }
+    if CommandLine.arguments.contains("--a-rotor") { return checkRotor(host, snapshot) }
     if CommandLine.arguments.contains("--input-labels") { return checkNames(host, snapshot) }
     if CommandLine.arguments.contains("--access-focus") { return checkFocus(host, snapshot) }
     if CommandLine.arguments.contains("--button-value") { return checkValues(host, snapshot) }
@@ -300,6 +301,53 @@ final class AccessibilityChecks {
       return finish()
     }
     step += 1
+    poll()
+  }
+  private var retainedRotor: UIAccessibilityCustomRotor?
+  private func checkRotor(_ host: SessionView, _ snapshot: Snapshot) {
+    func button(_ id: String) -> UIControl? {
+      host.views.values.first { $0.accessibilityIdentifier == id } as? UIControl
+    }
+    guard let a = button("A"), let update = button("update"),
+      let rotor = retainedRotor ?? host.accessibilityCustomRotors?.first,
+      rotor.name == "Missed answers",
+      let presses = snapshot.order.first(where: { snapshot.text($0).hasPrefix("Presses ") })
+    else {
+      failures.append("Missing rotor or controls")
+      return finish()
+    }
+    let expected = step == 0 ? ["A", "B", "C", "D"] : ["A", "C", "B", "D"]
+    let rows = snapshot.order.compactMap { id -> String? in
+      guard let view = host.views[id], let key = view.accessibilityIdentifier,
+        expected.contains(key), view.isAccessibilityElement,
+        view.accessibilityTraits.contains(.button)
+      else { return nil }
+      return key
+    }
+    if rows != expected { failures.append("Expected accessible buttons \(expected), got \(rows)") }
+    retainedRotor = rotor
+    let query = UIAccessibilityCustomRotorSearchPredicate()
+    query.currentItem = UIAccessibilityCustomRotorItemResult(targetElement: a, targetRange: nil)
+    query.searchDirection = .next
+    guard let next = rotor.itemSearchBlock(query), let target = next.targetElement as? UIControl
+    else {
+      failures.append("Missing next row")
+      return finish()
+    }
+    query.currentItem = next
+    if step == 1 && rotor.itemSearchBlock(query) != nil {
+      failures.append("A corrected answer stayed in the rotor")
+    }
+    query.searchDirection = .previous
+    let prior = rotor.itemSearchBlock(query)?.targetElement as? UIControl
+    records.append([
+      "next": target.accessibilityIdentifier ?? "", "previous": prior === a ? "A" : "",
+      "presses": snapshot.text(presses),
+    ])
+    guard step == 0 else { return finish() }
+    waitingFor = snapshot.header.revision
+    step += 1
+    update.sendActions(for: .touchUpInside)
     poll()
   }
   /// The names that Voice Control and VoiceOver get, before and after a press and a removal.

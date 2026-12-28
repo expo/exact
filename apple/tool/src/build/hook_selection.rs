@@ -44,6 +44,7 @@ impl SwiftHooks {
         self.pad_buttons = reloadable || selection::pad_buttons(plan);
         self.button_hints = reloadable || selection::control_hints(plan);
         self.access_options = reloadable || exact_core_plan::access_options(plan);
+        self.list_rotors = reloadable || exact_core_plan::list_rotors(plan);
         self.accessibility_actions = reloadable || exact_core_plan::accessibility_actions(plan);
         self.access_focus = reloadable || selection::accessibility_focus(plan);
         self.access_disabled = reloadable || selection::access_disabled(plan);
@@ -283,6 +284,7 @@ impl SwiftHooks {
                 | "disclosure-access"
                 | "collection-items"
                 | "system-actions"
+                | "a-rotor"
                 | "input-labels"
                 | "access-focus"
                 | "button-value"

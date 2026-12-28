@@ -407,6 +407,7 @@ pub(super) struct SwiftHooks {
     pub local_collection: bool,
     pub button_hints: bool,
     pub access_options: bool,
+    pub list_rotors: bool,
     pub accessibility_actions: bool,
     pub access_focus: bool,
     pub access_disabled: bool,

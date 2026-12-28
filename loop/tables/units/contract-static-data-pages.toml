@@ -8,6 +8,7 @@ gate = true
 package = "contract"
 
 paths = [
+  "apps/apple-list/a-rotor.contract",
   "apps/caltrain/watch.contract",
   "apps/duo-lab/favorites.contract",
   "apps/web-fixture/data/app.contract",
