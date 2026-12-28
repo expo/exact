@@ -593,6 +593,7 @@ component App
   source (`contract vocab files-and-grants`). Only the root persists. A test's `reload`
   keeps the store; so does a drive with `--storage s1` (web: and `--keep-storage`).
 - The action statement `forget units` removes it (web, Linux).
+- `state open = false restore` keeps a value with its window or browser tab instead.
 
 More: `contract vocab persisted-setting`
 

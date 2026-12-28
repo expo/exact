@@ -1176,7 +1176,7 @@ iOS, macOS, Linux and Windows do not send it yet, and `exact check` refuses it t
 
 ### Show the shadows of a row of cards
 
-A `scroll` cuts its content at its edges, and with it the shadow below a card. On the web and Android, `-exact-scroll-clip-margin=8` shows 8 more pixels above and below a sideways `scroll`:
+A `scroll` cuts its content at its edges, and with it the shadow below a card. On iOS, macOS, Android and the web, `-exact-scroll-clip-margin=8` shows 8 more points above and below a sideways `scroll`:
 
 ```contract
 component Shelf:
@@ -1192,9 +1192,9 @@ component Shelf:
 - A box around the shelf that clips still cuts the shadow at its own edge.
 - Write a number from 0 to 64. The `scroll` must move along one axis and have square corners.
 - On the web, make the cards the scroll's own children, as above, and write `scrollbar-width="none"`. Put a background, a border or a shadow of the shelf itself on a box around it. The build refuses what the browser cannot do and says what to write.
-- iOS, macOS, Linux, Windows and the terminal refuse it. For those hosts leave the room inside the scroll, such as `padding-top=8 padding-bottom=8`, which makes it 16 higher.
+- Linux, Windows, tvOS and the terminal refuse it. For those hosts leave the room inside the scroll, such as `padding-top=8 padding-bottom=8`, which makes it 16 higher.
 
-On Android it also works on a vertical `scroll`, where it shows more at the left and right.
+On iOS, macOS and Android it also works on a vertical `scroll`, where it shows more at the left and right.
 
 ### Zoom a photo
 
@@ -2186,7 +2186,7 @@ To tell an interruption from a release, add `pointercancel`. The element then he
 
 On macOS and Windows, the same pattern works with the mouse. If the window loses focus during a hold, the button gets the end of the press once and no `press`. On Windows, the element that hears the press also hears the release, wherever it happens. If it has `pointermove`, it receives every move until then, also outside its bounds, and moving more than four layout pixels ends the hold without a `press`. A press on a slider, a scroll bar or a text field stays with that control, so the elements around it do not hear it. A slider sends the events of its own press.
 
-On iOS, a button, box or text follows the first contact until it lifts or UIKit cancels it. Each new contact gets a new `pointerId`. A finger reports `"touch"`, Apple Pencil reports `"pen"` and a trackpad reports `"mouse"`. Moves report the last point of the frame. A scroll or a sheet that takes the touch cancels the hold without a `press`. Set `touch-action="none"` on the element to keep the page still while drawing.
+On iOS, a button, box, range or text follows the first contact until it lifts or UIKit cancels it. Each new contact gets a new `pointerId`. A finger reports `"touch"`, Apple Pencil reports `"pen"` and a trackpad reports `"mouse"`. Moves report the last point of the frame. A scroll or a sheet that takes the touch cancels the hold without a `press`. Set `touch-action="none"` on the element to keep the page still while drawing.
 
 For handwriting on the web and iOS, bind the four handlers on the drawing pad.
 

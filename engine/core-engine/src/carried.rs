@@ -68,6 +68,7 @@ pub(super) fn column_text(set: &dyn Set, key: PropId) -> Option<&Text> {
     not(exact_core_product),
     not(exact_core_no_std),
     exact_native,
+    exact_scroll_clip,
     feature = "form-controls"
 ))]
 pub(super) fn number(set: &dyn Set, key: PropId) -> Option<f64> {

@@ -659,16 +659,22 @@ pub fn slider_neutral(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::NeutralValue)
 }
 
-/// Whether an inline calendar selects several days.
+/// Whether the app presents several days in an inline calendar.
 pub fn multiple_dates(plan: &Plan) -> bool {
+    multiple_control(plan, exact_core::layout_seam::LayoutKind::Date)
+}
+
+/// Whether a search field has removable options.
+pub fn search_tokens(plan: &Plan) -> bool {
+    multiple_control(plan, exact_core::layout_seam::LayoutKind::Select)
+}
+
+fn multiple_control(plan: &Plan, kind: exact_core::layout_seam::LayoutKind) -> bool {
     plan.nodes.iter().any(|n| {
         n.bindings
             .iter()
             .any(|id| plan.binding(id).is_prop(crate::vocab::PropId::Multiple))
-            && matches!(
-                sites::form_control(plan, &n),
-                Some(exact_core::layout_seam::LayoutKind::Date)
-            )
+            && sites::form_control(plan, &n) == Some(kind)
     })
 }
 
@@ -1113,10 +1119,7 @@ impl Links {
             }
             #[cfg(exact_restoration_state)]
             if key == "table.restoration_state" {
-                return metadata(matches!(
-                    host,
-                    AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::Portable
-                ));
+                return Some(Lower::Metadata);
             }
             #[cfg(exact_surface_colors)]
             if key == "table.surface_colors" {
