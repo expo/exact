@@ -1,5 +1,6 @@
 use quiz-projector from "local/projector"
 
+// The test opens two windows. Only `window=new` makes the build declare multiple scenes.
 routes nav:
   quiz "/":
     practice "/practice" window=new

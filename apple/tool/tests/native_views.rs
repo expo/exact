@@ -1156,10 +1156,10 @@ fn projector() -> exact_apple_tool::Result<()> {
 
     let app = tempfile::tempdir()?;
     local_fixture::projector(app.path());
-    let name = "wn-projector";
+    let name = format!("projector-{}", std::process::id());
     let product =
-        exact_apple_tool::build::build_simulator_app(name, &app.path().join("app.contract"))?;
-    let mut device = Simulator::accessory_pad(name)?;
+        exact_apple_tool::build::build_simulator_app(&name, &app.path().join("app.contract"))?;
+    let mut device = Simulator::accessory_pad(&name)?;
     device.install(&product)?;
     let documents = device.documents(&product)?;
     device.start(&product, &[])?;
