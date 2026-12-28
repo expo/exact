@@ -625,7 +625,21 @@ Named sources receive no `Storage` object. Native builds and the hostless runner
 
 On the web, call the clock and UUID functions directly inside a function. The grants in `app.ts` apply to its imports too. Avoid generating IDs inside a resource that may refresh.
 
-The web also refuses state outside a function, including a top-level `let` or `var`, a top-level statement, and a top-level `const` whose value can change, unless it is wrapped in `Object.freeze`. A top-level `const` can use the ones declared above it in the same file, as in `const AREA = WIDTH * HEIGHT`. Write functions that use only their arguments and constants, so they behave the same on every host.
+Write functions that use only their arguments and constants, so they behave the same on every host. The web refuses state outside a function, and more of TypeScript than the native build does:
+
+| The web refuses | Write |
+| --- | --- |
+| A top-level `let` or `var`, or a statement such as a call | State in Contract, passed as an argument |
+| A top-level array or object, as in `const SIZES = [1, 2]` | `const SIZES = Object.freeze([1, 2])`, with each inner array or object in an `Object.freeze` of its own |
+| A top-level `const` made by a call, `new`, a spread or a member, as in `new Map()`, `[...A]` or `SIZES.length` | The value itself, one computed from the constants above it, as in `WIDTH * HEIGHT`, or a function |
+| Two indexes in a row, as in `rows[i][j]`, also with `!` between them | `const row = rows[i]`, then `row[j]` |
+| A call through an index, as in `steps[0]()` | `const step = steps[0]`, then `step()` |
+| An `interface` or a `type` inside a function | The same at the top of the file |
+| `enum`, `namespace`, `abstract`, `declare`, overloads, a `this` parameter, `let x!: T` | A string literal union, a function with one signature, a plain declaration |
+| `private`, `readonly` and the like in a class, also on a parameter of its constructor | `#name`, or a plain field that the constructor sets |
+| A computed name when taking an object apart, as in `const { [key]: value } = table` | A `Map`, and `table.get(key)` |
+
+Casts, `!`, `satisfies` and generic functions work on every host. The native build refuses [a text key in brackets](#check-your-code), which the web accepts. To hear of both, run `exact check web` and `exact check ios` early.
 
 ibex gives a call two seconds to run, with a [fresh deadline after a local operation](#keep-a-client-for-one-ios-session). Waiting for `fetch` from `exact:http` or `exact:fetch` does not count. Each runtime has 64 MiB of memory and 1 MiB of stack. ibex refuses `eval` and `Function`.
 
