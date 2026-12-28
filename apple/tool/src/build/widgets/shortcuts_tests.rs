@@ -120,11 +120,14 @@ component App:
             false,
         )
     };
-    fs::write(&provider, "// struct Sample: AppShortcutsProvider {}")?;
+    let comment = "/*\nstruct Sample: AppShortcutsProvider {}\n*/\n";
+    fs::write(&provider, comment)?;
     admit()?;
     fs::write(
         &provider,
-        "import AppIntents\nstruct Shortcuts:\n  AppIntents.AppShortcutsProvider {}",
+        format!(
+            "{comment}import AppIntents\nstruct Shortcuts:\n  AppIntents.AppShortcutsProvider {{}}"
+        ),
     )?;
     let compiled =
         contract::compile_path_ported_for_target(&dir.join("app.contract"), "ios").unwrap();

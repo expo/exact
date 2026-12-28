@@ -173,9 +173,11 @@ struct IntentTarget<'a> {
 
 impl IntentTarget<'_> {
     fn write(&self, module: &str, target: &str, files: &[PathBuf]) -> Result<()> {
+        // The installed compiler records some source paths relative to its working directory.
+        // Xcode resolves those paths again when matching constants to the source list.
         let cwd = std::env::current_dir()?;
         let out = cwd.join(self.out);
-        let run = |program, args: &[String]| crate::run_in(&out, program, args);
+        let run = |program, args: &[String]| crate::run_in(&cwd, program, args);
         let compiler = run("xcrun", &strings(&["--find", "swiftc"]))?;
         let toolchain = Path::new(&compiler)
             .ancestors()
@@ -272,7 +274,14 @@ fn declares_shortcuts(text: &str) -> bool {
     }
     let mut conditional = 0;
     let mut header = String::new();
+    let mut skip_until: Option<&str> = None;
     for line in text.lines() {
+        if let Some(end) = skip_until {
+            if line.contains(end) {
+                skip_until = None;
+            }
+            continue;
+        }
         let line = line.split_once("//").map_or(line, |(code, _)| code).trim();
         if line.starts_with("#if") {
             conditional += 1;
@@ -282,9 +291,13 @@ fn declares_shortcuts(text: &str) -> bool {
         if conditional != 0 || line.is_empty() {
             continue;
         }
-        // Leave ambiguous source to the compiler.
-        if line.contains("/*") || line.contains("\"\"\"") {
-            break;
+        if let Some((_, tail)) = line.split_once("/*") {
+            skip_until = (!tail.contains("*/")).then_some("*/");
+            continue;
+        }
+        if let Some((_, tail)) = line.split_once("\"\"\"") {
+            skip_until = (!tail.contains("\"\"\"")).then_some("\"\"\"");
+            continue;
         }
         if line
             .split_whitespace()
