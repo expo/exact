@@ -182,8 +182,7 @@ ${views}`, '/', async page => {
   await other.goto(url);
   await heading(other, 'account');
   // A reset that the browser refuses is no sign-out, so the stored answer stays.
-  // A deleted answer leaves the time of its request, without the answer `b`.
-  const stored = () => page.evaluate(() => Object.keys(localStorage).some(key => key.startsWith('exact:kept:') && 'b' in JSON.parse(localStorage[key])));
+  const stored = () => page.evaluate(() => Object.keys(localStorage).some(key => key.startsWith('exact:kept:')));
   const kept = await stored();
   await page.evaluate(() => {
     const {pushState, replaceState} = history;
@@ -913,7 +912,7 @@ component App:
       }).observe(document, {attributes: true, childList: true, subtree: true, characterData: true});
     });
     const says = (window, text) => window.getByText(text, {exact: true}).waitFor();
-    const stored = () => page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('exact:kept:') && 'b' in JSON.parse(localStorage[key])).length);
+    const stored = () => page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('exact:kept:')).length);
     const visit = async check => {
       const other = await context.newPage();
       other.setDefaultTimeout(5000);

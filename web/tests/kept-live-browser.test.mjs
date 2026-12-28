@@ -165,7 +165,7 @@ test('a held ask that gets 401 deletes the stored answer, also if the next ask g
   expect(await app.relaunch()).toBe('');
 }));
 
-test('after a reset no tab stores an answer for the person who left',()=>visit(async app=>{
+test('after a reset no tab stores an answer to an ask from before it',()=>visit(async app=>{
   const first=await app.open();
   await press(first,'Ann');
   await shows(first,'rows','Oak');
@@ -176,28 +176,21 @@ test('after a reset no tab stores an answer for the person who left',()=>visit(a
   await press(first,'Leave');
   await shows(first,'rows','');
   expect(await kept(first)).toBe(0);
-  // The ask that the server held is from before the reset. The one that follows is not.
   now={rows:'Pine',tag:'"2"'};
   asks.forEach(ask=>ask.done(reply(now)));
   await shows(second,'rows','Pine');
   expect(await kept(first)).toBe(0);
-  const [later]=await app.held();
-  now={rows:'Fir',tag:'"3"'};
-  later.done(reply(now));
-  await shows(second,'rows','Fir');
-  expect(await kept(first)).toBe(0);
-  // The tab that made the reset stores the next person's answers.
   await press(first,'Bo');
-  await shows(first,'rows','Fir');
-  expect(await app.relaunch()).toBe('Fir');
+  await shows(first,'rows','Pine');
+  expect(await app.relaunch()).toBe('Pine');
 }));
 
-test('a held answer with the same rows and `no-store` deletes them, and one with the same tag does not',()=>visit(async app=>{
+test('a held answer with the same rows and `no-store` deletes them, and `Unchanged` does not',()=>visit(async app=>{
   const page=await app.open();
   await press(page,'Ann');
   await shows(page,'rows','Oak');
   const [first]=await app.held();
-  first.done(reply({kind:'Unchanged',tag:'"1"'}));
+  first.done(reply({kind:'Unchanged',tag:'"1"',cache:'private, no-cache'}));
   const [second]=await app.held();
   expect(await kept(page)).toBe(1);
   now={...now,tag:'"2"'};

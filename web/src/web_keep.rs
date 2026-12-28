@@ -74,20 +74,18 @@ pub(crate) fn template(plan: &Plan, mut turn: String) -> Result<String, String> 
             "const req=enabled?f.request(args):null;row.active=enabled?{resource:index,request:req,forced:force}:null;if(req)keptHydrate(family,row,req);",
         )?;
     }
-    // Also for a reply that no turn sees: a held ask can meet the refusal alone. With the tag of
-    // the answer on screen, that answer still holds, whatever the headers say.
-    let live = crate::live_reads::enabled(plan);
-    let same = pick(
-        live,
-        "&&!(reply.etag&&(f=>f?.entry===entry&&f.tag)(feeds.get(entry.resource))===reply.etag)",
-    );
-    let heard = format!("if(entry.mutation===undefined{same})keptHeard(resources[entry.resource].family??entry.resource,entry.request,reply);");
-    turn.before("const apply=answer=>", &heard)?;
-    if live {
+    // Also for a reply that no turn sees: a held ask can meet the refusal alone.
+    let heard = "if(entry.mutation===undefined)keptHeard(resources[entry.resource].family??entry.resource,entry.request,reply);";
+    turn.before("const apply=answer=>", heard)?;
+    if crate::live_reads::enabled(plan) {
         // The headers that let a server hold an ask are not part of the key.
         let ask = "if(f.held)request={...request,headers:";
-        let noted = "keptNote(request);if(f.held)request={...request,plain:request,headers:";
-        turn.patch(ask, noted)?;
+        let noted = "if(f.held)request={...request,plain:request,headers:";
+        let note = pick(
+            plan.facts.route_options.fresh.is_some(),
+            "keptNote(request);",
+        );
+        turn.patch(ask, &format!("{note}{noted}"))?;
     }
     replace_once(
         &turn,
@@ -99,31 +97,29 @@ pub(crate) fn template(plan: &Plan, mut turn: String) -> Result<String, String> 
 /// Compact `localStorage` `keep` runtime injected ONLY when `eligible_indices` is non-empty (`P9`).
 /// Exposes:
 /// - Only a cold patch calls `keptHasAny()` to decide whether to paint before the first turn.
-/// - `keptNote(req)` notes when a request was asked, and the last `reset` that this tab made or
-///   started from. After a `reset` in another tab, this one can still hold the person who left, so
-///   it stores nothing until it is loaded again.
 /// - `keptHydrate(index, row, req)` — synchronously hydrates `row.value` via `row.decode(JSON.parse(b))`
 /// - `keptHeard(index, req, reply)` — deletes the stored answer on `no-store` and `Vary: *`, and all
 ///   of them on 401 and 403: a refused request can close the `when` of another, which then never
 ///   hears for itself that the person is out.
 /// - `keptRefuse(index, row)` — after a 401 or 403 shows the first value again, which `keptHydrate`
 ///   noted in `_kh`.
-/// - `keptPersist(index, req, reply)` — writes raw JSON under 256 KiB entry / 512 KiB total cap with
-///   stale-plan and oldest-entry eviction.
-/// - `keptPut(index, req, body)` replaces the entry of the request, and those that the resource has
-///   under other headers, such as an earlier token. An answer to an earlier ask never replaces one
-///   to a later ask, also in another tab. So a deleted answer leaves the time of its ask.
-/// - `keptDrop()` removes every stored answer after a `reset`, which ends a person's use of the app.
+/// - `keptPersist(index, req, reply)` — scrubs on `no-store`/`Vary: *`, else writes raw JSON under
+///   256 KiB entry / 512 KiB total cap with stale-plan and oldest-entry eviction.
+/// - `keptDrop()` removes every stored answer, also after a `reset`, which ends a person's use of
+///   the app. `keptNote(req)` notes the last `reset` before a request, in any window. An answer
+///   from before a later one is not stored.
 pub(crate) fn runtime(plan: &Plan, indices: &[usize], cold_patch: bool) -> String {
     const KEPT_ONE: usize = 256 * 1024;
     const KEPT_MAX: usize = 512 * 1024;
     let digest = plan_digest12(plan);
     let scan = pick(cold_patch, "function keptHasAny(){try{const s=globalThis.localStorage;if(!s)return false;for(let i=0;i<s.length;i++)if(s.key(i)?.startsWith(KEPT_PRE))return true;}catch{}return false;}");
     let resets = plan.facts.route_options.fresh.is_some();
-    let drop = pick(resets, "const keptOwn={};function keptDrop(){keptOwn.g=routeAuthGen;try{const s=globalThis.localStorage;for(let j=s.length;j--;){const k=s.key(j);if(k?.startsWith('exact:kept:v1:'))s.removeItem(k);}}catch{}}");
-    let own = pick(resets, ",g:+(routeFenceNext||(keptOwn.g??=routeAuthGen))");
-    let late = pick(resets, "if(ask.g<routeAfRead()?.g)return;");
-    let old = pick(resets, "&&!(env.g<routeAfRead()?.g)");
+    let asked = pick(resets, "const keptAsked=new WeakMap();function keptNote(req){keptAsked.set(req,+(routeFenceNext||routeAfRead()?.g||0));}");
+    let note = pick(resets, "keptNote(req);");
+    let late = pick(
+        resets,
+        "if(!(keptAsked.get(req)>=(routeAfRead()?.g||0)))return;",
+    );
     // A Set initializer would keep the storage prefix in every route module.
     let (ids, skip) = if indices.len() == plan.resources.len() {
         (String::new(), "")
@@ -134,18 +130,14 @@ pub(crate) fn runtime(plan: &Plan, indices: &[usize], cold_patch: bool) -> Strin
     format!(
         r#"const KEPT_PRE='exact:kept:v1:{digest}:'{ids};
 function keptHash(s){{let a=0x243f6a88,b=0x85a308d3,c=0x13198a2e,d=0x03707344;for(let i=0;i<s.length;i++){{const x=s.charCodeAt(i);a=Math.imul(a^x,0x9e3779b1);b=Math.imul(b^(x+1),0x85ebca6b);c=Math.imul(c^(x+2),0xc2b2ae35);d=Math.imul(d^(x+3),0x27d4eb2f);a^=b>>>13;b^=c>>>15;c^=d>>>11;d^=a>>>16;}}return [a,b,c,d].map(v=>(v>>>0).toString(16).padStart(8,'0')).join('');}}
-const keptAsked=new WeakMap();
-function keptNote(req){{keptAsked.set(req.plain||req,{{t:Date.now(){own}}});}}
-function keptKey(i,req){{const h=(req.headers||[]).map(([k,v])=>[String(k).toLowerCase(),String(v)]).sort((x,y)=>x[0]<y[0]?-1:x[0]>y[0]?1:x[1]<y[1]?-1:x[1]>y[1]?1:0);return KEPT_PRE+i+':'+keptHash(JSON.stringify(h))+':'+keptHash(JSON.stringify([req.method,req.url,req.body||'']));}}
-{scan}{drop}
+function keptKey(i,req){{const h=(req.headers||[]).map(([k,v])=>[String(k).toLowerCase(),String(v)]).sort((x,y)=>x[0]<y[0]?-1:x[0]>y[0]?1:x[1]<y[1]?-1:x[1]>y[1]?1:0);return KEPT_PRE+i+':'+keptHash(JSON.stringify([req.method,req.url,h,req.body||'']));}}
+{scan}{asked}
+function keptDrop(){{try{{const s=globalThis.localStorage;for(let j=s.length;j--;){{const k=s.key(j);if(k?.startsWith('exact:kept:v1:'))s.removeItem(k);}}}}catch{{}}}}
 function keptForbids(reply){{return /(^|,)\s*no-store\s*(,|$)/i.test(reply.cc)||/(^|,)\s*\*\s*(,|$)/.test(reply.vary);}}
-function keptHydrate(i,row,req){{keptNote(req);if({skip}row._kh)return;row._kh=[row.value];try{{const raw=globalThis.localStorage?.getItem(keptKey(i,req));const env=raw&&JSON.parse(raw);if(typeof env?.b==='string'{old})row.value=row.decode(JSON.parse(env.b));}}catch{{}}}}
-function keptHeard(i,req,reply){{const n=reply.status;if({skip}!n)return;if(n===401||n===403)keptEnd(i,req.plain||req);else if(n>=200&&n<300&&keptForbids(reply))keptPut(i,req);}}
-function keptTime(s,k){{try{{const {{t}}=JSON.parse(s.getItem(k));return t<=Date.now()?t:0;}}catch{{return 0;}}}}
-function keptEnd(i,req){{try{{const s=globalThis.localStorage,ask=keptAsked.get(req);{late}const all=[keptKey(i,req)];for(let j=s.length;j--;)if(s.key(j)?.startsWith('exact:kept:v1:'))all.push(s.key(j));for(const k of all)if(keptTime(s,k)<=ask.t)s.setItem(k,JSON.stringify(ask));}}catch{{}}}}
+function keptHydrate(i,row,req){{{note}if({skip}row._kh)return;row._kh=[row.value];try{{const raw=globalThis.localStorage?.getItem(keptKey(i,req));const env=raw&&JSON.parse(raw);if(typeof env?.b==='string')row.value=row.decode(JSON.parse(env.b));}}catch{{}}}}
+function keptHeard(i,req,reply){{const n=reply.status;if({skip}!n)return;if(n===401||n===403)keptDrop();else if(n>=200&&n<300&&keptForbids(reply))try{{globalThis.localStorage?.removeItem(keptKey(i,req.plain||req));}}catch{{}}}}
 function keptRefuse(i,row){{if({skip}!row._kh)return;row.value=row._kh[0];row.answered=null;}}
-function keptPersist(i,req,reply){{if({skip}typeof reply?.body!=='string'||keptForbids(reply))return;keptPut(i,req,reply.body.length>{KEPT_ONE}?undefined:reply.body);}}
-function keptPut(i,req,b){{try{{req=req.plain||req;const s=globalThis.localStorage,ask=keptAsked.get(req);if(!ask)return;{late}const k=keptKey(i,req),val=JSON.stringify({{...ask,b}}),items=[],gone=[];let total=val.length;for(let j=s.length;j--;){{const x=s.key(j);if(!x?.startsWith('exact:kept:v1:'))continue;if(!x.startsWith(KEPT_PRE)){{s.removeItem(x);continue;}}const t=keptTime(s,x);if(x===k||x.startsWith(KEPT_PRE+i+':')&&!x.startsWith(k.slice(0,-32))){{if(t>ask.t)return;gone.push(x);}}else{{const n=s.getItem(x).length;items.push([x,t,n]);total+=n;}}}}for(const x of gone)s.removeItem(x);if(total>{KEPT_MAX}){{items.sort((a,b)=>a[1]-b[1]);for(const [x,,len]of items){{if(total<={KEPT_MAX})break;s.removeItem(x);total-=len;}}}}if(total<={KEPT_MAX})s.setItem(k,val);}}catch{{}}}}"#,
+function keptPersist(i,req,reply){{req=req.plain||req;{late}if({skip}typeof reply?.body!=='string')return;try{{const s=globalThis.localStorage;if(!s)return;const k=keptKey(i,req);if(keptForbids(reply)||reply.body.length>{KEPT_ONE}){{s.removeItem(k);return;}}const val=JSON.stringify({{t:Date.now(),b:reply.body}});const items=[];let total=val.length;for(let j=s.length-1;j>=0;j--){{const x=s.key(j);if(!x?.startsWith('exact:kept:v1:')||x===k)continue;if(!x.startsWith(KEPT_PRE)){{s.removeItem(x);continue;}}const v=s.getItem(x)||'';let t=0;try{{t=JSON.parse(v)?.t||0;}}catch{{}}items.push([x,t,v.length]);total+=v.length;}}if(total>{KEPT_MAX}){{items.sort((a,b)=>a[1]-b[1]);for(const [x,,len]of items){{if(total<={KEPT_MAX})break;s.removeItem(x);total-=len;}}}}if(total<={KEPT_MAX})s.setItem(k,val);}}catch{{}}}}"#,
     )
 }
 
