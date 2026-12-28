@@ -223,7 +223,7 @@ internal class RefreshBrush {
 }
 
 /** Pull to refresh of `list` and `scroll` (LLP 1172.002). */
-open class PullRefreshHost : SelectHost() {
+open class PullRefreshHost : FileInputHost() {
     /** By the id of the scroller: a whole delta replaces the nodes. */
     internal val indicators = HashMap<Int, RefreshIndicator>()
     /** The drag has sent its indicator back. The rest of its way down stretches no edge. */

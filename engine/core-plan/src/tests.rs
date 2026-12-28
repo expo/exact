@@ -963,10 +963,7 @@ fn image_errors_require_a_provider_and_an_image_target() {
         let refused = inspect(&file).missing;
         assert_eq!(
             refused.contains_key("handlers.file-error"),
-            !matches!(
-                host,
-                AdmissionHost::Gtk | AdmissionHost::AppKit | AdmissionHost::UIKit
-            )
+            host == AdmissionHost::Portable
         );
         assert!(!refused.contains_key("handlers.error-target"));
         let draws = host != AdmissionHost::Portable;

@@ -21,6 +21,11 @@ pub fn uses_canvas_capture(plan: &Plan) -> bool {
     any_command(plan, |name, _| name == "captureScreenshot")
 }
 
+/// Whether an action opens the picker of an input with `showPicker`.
+pub fn uses_show_picker(plan: &Plan) -> bool {
+    any_command(plan, |name, _| name == "showPicker")
+}
+
 /// Whether an action skips the transitions of its update with `motion(transition="none")`.
 pub fn uses_motion_transaction(plan: &Plan) -> bool {
     any_command(plan, |name, _| name == "motion")
