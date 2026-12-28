@@ -1555,6 +1555,8 @@ State can change these values of a shape. A choice is one between literals, as i
 
 On iOS, macOS, Android, Linux and Windows, `pathLength` takes a literal above 0. On the web it can also follow state. [Animate a drawing](motion.md#animate-a-drawing) shows a ring and a line that fill up.
 
+Outside the web, a shape whose `d` or dashes follow state gets at most 1,000 dashes and gaps. With `stroke-dasharray="6 4"` that is an outline 5,000 units long. A stroke that needs more is drawn solid, and the log says so. Use longer dashes, or leave out the part of the outline that is out of sight. `exact check` refuses such a list on a shape that never changes.
+
 Where an `svg` takes an `if` or a `for` depends on the host. The web has none of the limits below.
 
 - **`if` on iOS, macOS, Android, Linux and Windows:** an `svg` takes one `if` that follows state, with its `elif` and `else`. Put it directly in the `svg`, with only plain shapes and groups in it and beside it. Put the `svg` in a container such as a `column`.
