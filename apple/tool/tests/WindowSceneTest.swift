@@ -7,9 +7,9 @@ final class Page: UIView {
 }
 
 final class Scene: UIWindowScene {
-  var active = false
+  var state = UIScene.ActivationState.foregroundInactive
   override var activationState: UIScene.ActivationState {
-    active ? .foregroundActive : .foregroundInactive
+    state
   }
 }
 
@@ -53,7 +53,7 @@ final class Screen: UIViewController {
       preconditionFailure("A page without a window has a scene")
     } catch ModuleCallError.declaredRefusal {}
     screen.page.screen = window
-    scene.active = true
+    scene.state = .foregroundActive
     try module.withActiveScene(call) { _ in preconditionFailure("No scene at start") }
     host.retire(call.requestId)
     var live = true
@@ -61,7 +61,7 @@ final class Screen: UIViewController {
     host.bind(module, call, grants: [])
     let other = bare(Window.self)
     let second = bare(Scene.self)
-    second.active = true
+    second.state = .foregroundActive
     other.shown = second
     var reviews: [UIWindowScene] = []
     func save(_ change: @escaping @MainActor () -> Void) async throws {
@@ -80,10 +80,10 @@ final class Screen: UIViewController {
     try await save { screen.page.screen = nil }
     try await save {
       screen.page.screen = window
-      scene.active = false
+      scene.state = .foregroundInactive
     }
     precondition(reviews.isEmpty)
-    try await save { scene.active = true }
+    try await save { scene.state = .foregroundActive }
     precondition(reviews == [scene])
     let own = try module.windowScene(call)
     precondition(own === scene, "The scene of the page")
@@ -96,6 +96,26 @@ final class Screen: UIViewController {
     precondition(covered === scene, "The scene of a covered page")
     try await save {}
     precondition(reviews == [scene, scene], "The covering screen belongs to the same scene")
+    // The scene can enter the background after an accepted press but before the picker starts.
+    let press = CallContext(
+      sessionId: 1, generation: 1, owner: 1, requestId: 2, origin: .userGesture,
+      userActivation: true, foreground: true)
+    host.begin(press, resolve: { _ in top }) { true }
+    host.bind(module, press, grants: [])
+    scene.state = .background
+    do {
+      let _: Bool = try await module.present(press) { _, _ in
+        preconditionFailure("Presented in the background")
+      }
+      preconditionFailure("Accepted a background presentation")
+    } catch ModuleCallError.busy(resource: "presentation") {}
+    scene.state = .foregroundActive
+    let shown: Bool = try await module.present(press) { presenter, reply in
+      reply.send(presenter === top)
+      return {}
+    }
+    precondition(shown, "Lost the visible presenter")
+    host.retire(press.requestId)
     do {
       try await save { live = false }
       preconditionFailure("The session ended during the save")
