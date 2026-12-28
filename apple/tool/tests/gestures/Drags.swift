@@ -865,6 +865,8 @@ final class Observe: XCTestCase {
       [(joined, 0.3), (joined, 0.5)],
     ])
     expect("second finger", [1: 1])
+    try drag("Pan", [CGVector(dx: 7, dy: 0)])
+    expect("short movement on a nested button", [6: 1])
     try drag("Pan", [CGVector(dx: 60, dy: 0)])
     expect("pan", [4: 1])
     let panned = app.staticTexts["panned"]

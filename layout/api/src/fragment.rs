@@ -95,14 +95,15 @@ pub enum HeightKnown {
     First,
     /// After the first widths: a grid leaves out its percentage `min-height`.
     Late,
-    /// After the first widths, from the rows of a grid with a maximum height: that minimum counts.
-    Limited,
+    /// Asked only to learn whether the widths follow the height at all: that minimum counts.
+    Probed,
 }
 
 impl HeightKnown {
     /// For what is in a box with this style: a height that is a length is known at once.
+    #[inline]
     pub fn inside(self, style: &crate::BoxStyle, calc: &crate::CalcTable) -> Self {
-        if style.size[1].is_auto() || style.size[1].reads_basis(calc) {
+        if self == Self::First || style.size[1].is_auto() || style.size[1].reads_basis(calc) {
             self
         } else {
             Self::First
