@@ -1343,3 +1343,27 @@ fn a_saved_plan_with_a_viewfinder_is_admitted_and_needs_the_camera_grant() {
         "{errors:?}"
     );
 }
+
+#[test]
+fn language_model_checks_the_request_and_names_hosts_without_a_provider() {
+    let app = App::new();
+    let chat = include_str!("../../../../modules/packages/language-model/tests/chat/app.contract");
+    app.manifest(&json!({"app":{"id":"dev.sample.prompt","name":"Prompt"},"packages": ["@exact/language-model"]}));
+    app.write("app.contract", chat);
+    for host in ["ios", "macos"] {
+        contract::compile_path_ported_for_target(&app.0.join("app.contract"), host).unwrap();
+    }
+    for host in ["web", "windows", "linux", "tvos", "android"] {
+        let errors = contract::preflight(&app.0, Some(host)).unwrap_err();
+        assert!(
+            diagnosed(
+                &errors,
+                "contract-module-target-unsupported",
+                "@exact/language-model"
+            ),
+            "{errors:?}"
+        );
+    }
+    app.write("app.contract", &chat.replace("prompt=", "question="));
+    assert!(contract::compile_path_ported_for_target(&app.0.join("app.contract"), "ios").is_err());
+}

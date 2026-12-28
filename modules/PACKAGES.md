@@ -2,7 +2,7 @@
 
 # Standard packages
 
-Exact includes 24 standard packages, named `@exact/<name>`. Their
+Exact includes 25 standard packages, named `@exact/<name>`. Their
 declarations ship with the toolchain. Check which operations your hosts can run
 before adding a package to
 [`packages` in `app.json`](../contract/reference/APP-JSON.md#packages-and-modules).
@@ -37,6 +37,8 @@ a host that cannot link these providers.
 - Standalone iOS, macOS and Android apps without collections can read the
   device's details and follow its network with [`@exact/device`](#exactdevice).
   The Android apps can also read [how the app ended before](#read-how-the-app-ended-before).
+- Standalone iOS and macOS apps without collections can ask the
+  [on-device language model](#exactlanguage-model) a question.
 - Standalone iOS, macOS and Android apps without collections can ask for
   Face ID, a fingerprint or the device passcode with
   [`@exact/local-auth`](#exactlocal-auth).
@@ -104,6 +106,7 @@ Check each package's entry for browser requirements.
 | [`@exact/dictionary`](#exactdictionary) | Look a word up in the system dictionary | Refused |
 | [`@exact/in-app-browser`](#exactin-app-browser) | Read a link in the system browser | `openBrowser` |
 | [`@exact/keyboard`](#exactkeyboard) | Hide the software keyboard | `dismiss` |
+| [`@exact/language-model`](#exactlanguage-model) | Stream text from the on-device model | Refused |
 | [`@exact/local-auth`](#exactlocal-auth) | Biometric or passcode check | Refused |
 | [`@exact/local-network`](#exactlocal-network) | Find devices on the local network | Refused |
 | [`@exact/local-server`](#exactlocal-server) | Listen on a local port | Refused |
@@ -1154,6 +1157,55 @@ Web only. Removes focus from a text field in the app. Contract's
 | Operation | Options | Result | Grants |
 |---|---|---|---|
 | `dismiss` | none | none | none |
+
+### `@exact/language-model`
+
+Add `"packages": ["@exact/language-model"]` to `app.json` in a standalone
+iOS or macOS app without collections. The package sends prompts only to
+the on-device model. It never falls back to a network model or starts a
+download. Each prompt starts a new conversation.
+
+| Operation | Arguments | Result | Grant |
+|---|---|---|---|
+| `availability` | None | `LanguageModelAvailability` | None |
+
+Read `status.availability` before offering to generate. It is `available`
+when the model is ready. Otherwise show `status.reason`. Apple devices can
+report `os` before iOS or macOS 26, `device-not-eligible`, `not-enabled` or
+`model-not-ready`. An unknown reason is `not-supported`. The result's
+`leavesDevice` is always false.
+
+```contract
+use availability, LanguageModelAvailability, promptStreaming, LanguageModelResponse from "@exact/language-model"
+
+component App:
+  state asking = false
+  resource status = availability() as shape LanguageModelAvailability
+  resource answer = promptStreaming(instructions="Answer briefly.", prompt="What is an eclipse?") when asking as shape LanguageModelResponse else empty()
+  action ask:
+    asking = true
+  action cancel:
+    asking = false
+  view:
+    column:
+      text status.availability testId="status"
+      match status.reason:
+        some(reason):
+          text reason testId="reason"
+        none:
+          button "Ask" press=ask
+      if asking:
+        text answer.text
+        text answer.state
+        button "Stop" press=cancel
+```
+
+`promptStreaming` is a foreground stream. Each `generating` sample replaces
+the previous text. Only `complete` means the answer is finished. The model
+may have become `unavailable` since the check. A generation error ends the
+stream with `failed`, and leaving the foreground ends it with `aborted`.
+Stop closes the resource's `when` condition and cancels the request.
+On a routed page, include the page's visibility in that condition too.
 
 ### `@exact/local-auth`
 

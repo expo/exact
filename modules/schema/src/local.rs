@@ -16,6 +16,8 @@ pub mod clipboard;
 pub mod contacts;
 #[path = "../../packages/device/src/identity.rs"]
 pub mod device;
+#[path = "../../packages/language-model/src/schema.rs"]
+pub mod language_model;
 #[path = "../../packages/local-auth/src/identity.rs"]
 pub mod local_auth;
 #[path = "../../packages/local-network/src/identity.rs"]
@@ -861,6 +863,7 @@ pub fn provider_interface(id: &str) -> &str {
             | local_auth::PACKAGE_ID
             | local_network::PACKAGE_ID
             | location::PACKAGE_ID
+            | language_model::PACKAGE_ID
             | dictionary::PACKAGE_ID
             | passkeys::PACKAGE_ID
             | pencil::PACKAGE_ID
@@ -890,6 +893,7 @@ pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (
             | local_auth::PACKAGE_ID
             | local_network::PACKAGE_ID
             | location::PACKAGE_ID
+            | language_model::PACKAGE_ID
             | dictionary::PACKAGE_ID
             | passkeys::PACKAGE_ID
             | scanner::PACKAGE_ID
@@ -1006,7 +1010,7 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         (clipboard::PACKAGE_ID, clipboard::DETECT, _) => matches!(target, "ios" | "macos"),
         (webview::PACKAGE_ID, webview::BROWSER, _) => target == "macos",
         (scanner::PACKAGE_ID, _, _) => matches!(target, "ios" | "android" | "web"),
-        (dictionary::PACKAGE_ID | translation::PACKAGE_ID, _, _) => {
+        (dictionary::PACKAGE_ID | translation::PACKAGE_ID | language_model::PACKAGE_ID, _, _) => {
             matches!(target, "ios" | "macos")
         }
         (NOTIFICATIONS, "local", SCHEDULE) => {
