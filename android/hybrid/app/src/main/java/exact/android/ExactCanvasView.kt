@@ -548,6 +548,7 @@ class ExactCanvasView(
         ) postInvalidateOnAnimation()
         if (TOGGLES && scene.turnToggles(SystemClock.uptimeMillis(), android.animation.ValueAnimator.areAnimatorsEnabled())) postInvalidateOnAnimation()
         if (EXIT_MOTION && scene.exits.step(scene, this)) postInvalidateOnAnimation()
+        if (IMAGE_FADES) scene.stepFades()
         if (SLIDERS) scene.keepThumbs(this)
         val pb = if (ExactPredictiveBack.ENABLED && onlyRoot == 0) predictiveBack else null
         if (STATUS_BAR_STYLE && pb?.inProgress != true) scene.applyStatus(this, primitives)

@@ -21,7 +21,8 @@ fn only_a_persisted_state_selects_the_preference_store() {
 
 #[test]
 fn a_mac_app_with_a_collection_gets_the_parts_its_plan_selects() {
-    let parts: [(fn(&mut CoreArchivePlan), &str); 13] = [
+    let parts: [(fn(&mut CoreArchivePlan), &str); 14] = [
+        (|p| p.mac_access_sets = true, "exact_access_sets"),
         (|p| p.mac_table = true, "exact_mac_table"),
         (|p| p.mac_type_select = true, "exact_mac_type_select"),
         (|p| p.mac_key_groups = true, "exact_mac_key_groups"),

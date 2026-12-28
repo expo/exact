@@ -268,11 +268,20 @@ fn appkit_inherits_native_controls_and_adds_desktop_controls() {
     assert!(Role::Menuitem.presented(Host::Appkit) && Role::Menuitem.presented(Host::Uikit));
     assert!(Role::Toolbar.presented(Host::Appkit) && Role::Toolbar.presented(Host::Uikit));
     // Desktop landmarks and widgets AppKit presents and UIKit does not (Core-AAM 1.2's AX API).
-    for role in [Role::Navigation, Role::Complementary, Role::Tree] {
+    for role in [Role::Navigation, Role::Complementary] {
         assert!(role.presented(Host::Appkit) && !role.presented(Host::Uikit), "{role:?}");
     }
-    for role in [Role::Dialog, Role::Grid, Role::Listbox, Role::Log, Role::Search, Role::Searchbox]
-    {
+    for role in [
+        Role::Dialog,
+        Role::Grid,
+        Role::Gridcell,
+        Role::Tree,
+        Role::Treeitem,
+        Role::Listbox,
+        Role::Log,
+        Role::Search,
+        Role::Searchbox,
+    ] {
         assert!(role.presented(Host::Appkit) && role.presented(Host::Uikit), "{role:?}");
     }
     // Tiers match UIKit 1:1 (preventing Rust/Swift drift).
@@ -964,6 +973,11 @@ fn uikit_presents_search_and_widget_roles_as_these_containers_and_traits() {
     for (role, access) in [
         ("dialog", group),
         ("grid", group),
+        ("treegrid", "element: false, traits: [], container: .semanticGroup, named: false"),
+        ("tree", "element: false, traits: [], container: .list, named: false"),
+        ("treeitem", "element: true, traits: [], container: .none, named: false"),
+        ("gridcell", "element: true, traits: [], container: .none, named: false"),
+        ("option", "element: true, traits: [], container: .none, named: false"),
         ("log", group),
         ("listbox", "element: false, traits: [], container: .list, named: false"),
         ("search", "element: false, traits: [], container: .landmark, named: true"),

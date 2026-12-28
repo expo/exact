@@ -639,6 +639,18 @@ fn seeded_editor_commands_bring_their_sources() {
 }
 
 #[test]
+fn embedded_access_disabled_follows_the_plan() {
+    for (attr, expected) in [("", false), (" aria-disabled=open", true)] {
+        let plan = plan(&format!("button \"More\" press=go{attr}"));
+        let bindings = host_without("").emit(&plan).unwrap();
+        assert_eq!(
+            bindings.required_cfgs.contains(&"exact_access_disabled"),
+            expected
+        );
+    }
+}
+
+#[test]
 fn seeded_only_a_plan_with_aria_expanded_links_the_state_of_a_disclosure() {
     let field = "column:\n      input aria-label=\"Name\"";
     let both = format!("{field}\n      button \"More\" aria-expanded=open press=go");

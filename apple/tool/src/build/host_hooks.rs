@@ -6,6 +6,8 @@ impl SwiftHooks {
         let reads = |record, name| reloadable || plan.optional_fields(record).any(|f| f == name);
         let caps = r#"getModifierState("CapsLock")"#;
         self.press_detail = reloadable || plan.reads_mouse_record();
+        self.press_activation =
+            self.press_detail || selection::has_role(plan, &["option", "treeitem", "gridcell"]);
         self.key_target = reads("KeyboardEvent", "target");
         self.press_pointer = reads("MouseEvent", "pointerType");
         self.key_caps = reads("KeyboardEvent", caps);

@@ -165,7 +165,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | [`microphone`](#hear-the-microphone) | Android, web | `media.microphone` | None |
 | [`midi`](#read-notes-from-a-midi-keyboard) | Standalone iOS, Android, web | `device.midi` | None |
 | [`process`](#run-a-command-line-tool) | Linux | `process.run` and the programs, as in `process.run git node` | None |
-| [`reading-text`](#put-readings-above-a-sentence) | web | None | None |
+| [`reading-text`](#put-readings-above-a-sentence) | Standalone iOS and macOS, web | None | None |
 | `reminders` | iOS 17+, macOS 14+ | `reminders.write` | `NSRemindersFullAccessUsageDescription` |
 | `scanner` | iOS, macOS | None for image bytes | None |
 | [`screen-capture`](https://exact.expo.dev/docs/platforms/windows#take-a-picture-of-every-display) | Windows | `device.screen-capture` | None |
@@ -1067,10 +1067,11 @@ the new files. Take `local/speech-synthesis` out of `packages`, move
 ## Put readings above a sentence
 
 Run `exact module install reading-text` for a sentence with furigana or
-pinyin on the web. The view lays out each reading above its run with the
-browser's [`ruby`](https://html.spec.whatwg.org/multipage/text-level-semantics.html#the-ruby-element)
-element. The sentence wraps and stays one selectable text. A copy leaves
-the readings out.
+pinyin in a standalone iOS or macOS app or on the scripted web. Each
+reading stays above its run as the sentence wraps. The view uses
+[Core Text ruby annotations](https://developer.apple.com/documentation/coretext/ctrubyannotation)
+on Apple platforms and [`ruby`](https://html.spec.whatwg.org/multipage/text-level-semantics.html#the-ruby-element)
+in a browser. Select and copy across runs to get just the base text.
 
 ```contract
 use { reading-text, ReadingRun, ReadingSpan } from "local/reading-text"
@@ -1108,15 +1109,17 @@ component App:
   that no run or span has does nothing. The lines, the selection and the
   scroll position stay in place. Assistive technology hears no change, so
   also say in text what a highlight means.
-- `highlightColor` is any CSS color, such as
-  `light-dark(#ffe08a, #6b5200)`. The default is the app's accent color
-  at a quarter of its strength.
+- For `highlightColor`, use a CSS hex color or two of them in
+  `light-dark(#ffe08a, #6b5200)`. The web also takes other CSS colors.
+  The default is the view's accent color at a quarter of its strength.
 - `scale` is the size of a reading relative to its base, above 0 and up
   to 1. The default is 0.5.
 - `spans` marks the parts of a base that a person can press. `start` and
   `end` count UTF-16 code units from the start of the base. A span covers
-  whole characters and overlaps no other. A click, a tap, Enter or Space
-  sends its ID to `activated`. A drag selects text and sends nothing.
+  whole characters and overlaps no other. A click or tap sends its ID to
+  `activated`. On the web, Enter and Space do too. A drag selects text and
+  sends nothing. On iOS and macOS, a double tap or double click selects
+  a word. Selecting text or dismissing a selection sends no action.
 
 Split a word where its reading ends. For 食べる, put 食 with the reading
 た in one run and べる in the next. A change to `runs` replaces the text

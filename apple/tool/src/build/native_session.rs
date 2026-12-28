@@ -396,6 +396,7 @@ impl Host {
                 (hooks.apple_backdrop, "exact_apple_backdrop"),
                 (hooks.inset_clip, "exact_inset_clip"),
                 (hooks.accessibility_actions, "exact_accessibility_actions"),
+                (selection::access_disabled(plan), "exact_access_disabled"),
                 (hooks.text_size_limit, "exact_text_size_limit"),
                 (
                     exact_core_plan::presentation::conditional_pan(plan),

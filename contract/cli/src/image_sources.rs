@@ -37,7 +37,13 @@ pub fn needs_network_source(plan: &Plan) -> bool {
 fn uses_source(plan: &Plan, include_media: bool, matches: fn(&str, Part) -> bool) -> bool {
     plan.bindings.iter().enumerate().any(|(index, b)| {
         let faces = b.is_prop(PropId::AtomFaces);
-        let image = b.is_prop(PropId::ImageSource) || b.is_prop(PropId::Poster);
+        let image = [
+            PropId::ImageSource,
+            PropId::Poster,
+            PropId::ImagePlaceholder,
+        ]
+        .iter()
+        .any(|&prop| b.is_prop(prop));
         let media = include_media && (b.is_prop(PropId::Src) || b.is_prop(PropId::MediaArtwork));
         if !(faces || image || media) {
             return false;

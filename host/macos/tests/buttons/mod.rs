@@ -624,11 +624,30 @@ fn desktop_aria_roles_present_their_appkit_roles_and_subroles() {
         view.push_str(&node(6, "box", role, " height=4"));
     }
     view.push_str(&node(6, "column", "tree", ":"));
-    view.push_str(&node(8, "box", "treeitem", " height=4"));
-    view.push_str(&node(6, "column", "table", ":"));
-    view.push_str(&node(8, "row", "row", ":"));
+    view.push_str(&node(
+        8,
+        "column",
+        "treeitem",
+        " aria-expanded=(!shifted) aria-posinset=3:",
+    ));
+    view.push_str("          box role=\"treeitem\" aria-label=\"Child\" testId=\"child\" aria-expanded=false height=4 background-color=\"red\"\n");
+    view.push_str(r##"        box role="treeitem" aria-label="Leaf" testId="leaf" height=4 background-color="#eee"
+      box role="grid" testId="unknown" aria-rowcount=-1 height=4 background-color="#eee"
+      box role="grid" testId="empty" aria-rowcount=0 height=4 background-color="#eee"
+"##);
+    view.push_str(&node(
+        6,
+        "column",
+        "table",
+        " aria-rowcount=200 aria-colcount=4:",
+    ));
+    view.push_str(&node(8, "row", "row", " aria-rowindex=3:"));
     view.push_str(&node(10, "box", "columnheader", " height=4"));
     view.push_str(&node(10, "box", "cell", " height=4"));
+    view.push_str(r#"      column role="grid" testId="grid" aria-rowcount=(shifted ? 100 : 200) aria-colcount=1:
+        row role="row" testId="gridrow" aria-rowindex=(shifted ? 8 : 3):
+          text "Cell" role="gridcell"
+"#);
     fs::write(app.path().join("app.contract"), view).unwrap();
     exercise_window(
         app.path(),
@@ -651,11 +670,21 @@ fn desktop_aria_roles_present_their_appkit_roles_and_subroles() {
       precondition(toggle.accessibilityPerformPress())
       window.layoutIfNeeded()
       precondition(host.views[id] === toggle && host.snapshot!.name(id) == caption)
+      precondition(element("treeitem").isAccessibilityDisclosed() == (caption == "More"))
+      precondition(element("grid").isAccessibilityElement())
+      precondition(element("gridrow").isAccessibilityElement())
+      precondition(element("grid").accessibilityRowCount() == (caption == "Less" ? 100 : 200))
+      precondition(element("gridrow").accessibilityIndex() == (caption == "Less" ? 7 : 2))
       precondition(toggle.frame == local && document.bounds.minY == -dy)
       precondition(toggle.convert(toggle.bounds, to: list).minY == start + dy)
       guard toggle.accessibilityLabel() == caption else {
         fatalError("expected " + caption + ", announced " + (toggle.accessibilityLabel() ?? "nil"))
       }
+    }
+    func element(_ name: String) -> NSView {
+      guard let id = host.testIds.first(where: { $0.value == name })?.key, let view = host.views[id]
+      else { fatalError("no view for \(name) \(host.sessionError())") }
+      return view
     }
     var reads = 0
     func named() -> Bool {
@@ -677,15 +706,40 @@ fn desktop_aria_roles_present_their_appkit_roles_and_subroles() {
       ("tree", .outline, nil), ("treeitem", .row, "AXOutlineRow"), ("table", .table, nil),
       ("row", .row, nil), ("columnheader", .cell, nil), ("cell", .cell, nil),
     ]
+    let disclosed = #selector(NSView.isAccessibilityDisclosed)
+    let index = #selector(NSView.accessibilityIndex)
+    let rows = #selector(NSView.accessibilityRowCount)
+    precondition(element("child").isAccessibilitySelectorAllowed(disclosed))
+    precondition(!element("child").isAccessibilitySelectorAllowed(index), "missing index")
+    precondition(!element("leaf").isAccessibilitySelectorAllowed(disclosed), "leaf")
+    precondition(!element("unknown").isAccessibilitySelectorAllowed(rows), "unknown rows")
+    precondition(!element("unknown").isAccessibilitySelectorAllowed(#selector(NSView.accessibilityColumnCount)))
+    precondition(element("empty").isAccessibilitySelectorAllowed(rows))
+    precondition(element("empty").accessibilityRowCount() == 0)
+    precondition(element("child").accessibilityDisclosureLevel() == 1, "nested tree item")
+    precondition(element("treeitem").accessibilityDisclosureLevel() == 0)
+    precondition(element("treeitem").accessibilityIndex() == 2)
+    precondition(element("treeitem").isAccessibilityDisclosed())
+    precondition(!element("child").isAccessibilityDisclosed())
+    precondition(element("table").accessibilityRowCount() == 200)
+    precondition(element("table").accessibilityColumnCount() == 4)
+    precondition(element("row").accessibilityIndex() == 2)
     for (name, role, subrole) in expected {
-      guard let id = host.testIds.first(where: { $0.value == name })?.key, let view = host.views[id]
-      else { fatalError("no view for \(name) \(host.sessionError())") }
+      let view = element(name)
       guard view.accessibilityRole() == role, view.accessibilitySubrole()?.rawValue == subrole,
         view.isAccessibilityElement(), view.accessibilityLabel() == name
       else {
         fatalError("\(name): \(String(describing: view.accessibilityRole())) \(String(describing: view.accessibilitySubrole()))")
       }
     }
+    let recycled = element("treeitem") as! SceneBoxView
+    recycled.resetForRecycle(newId: id)
+    precondition(!recycled.isAccessibilitySelectorAllowed(index), "recycled index")
+    precondition(!recycled.isAccessibilitySelectorAllowed(disclosed), "recycled disclosure")
+    precondition(!recycled.isAccessibilitySelectorAllowed(#selector(NSView.accessibilityDisclosureLevel)))
+    let table = element("table")
+    applyMacAccessSet(table, host.snapshot!, id)
+    precondition(!table.isAccessibilitySelectorAllowed(rows), "changed role")
   }
 }
 "#,
