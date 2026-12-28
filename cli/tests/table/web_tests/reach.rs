@@ -157,3 +157,41 @@ component App:
         suite,
     );
 }
+
+#[test]
+#[ignore = "launches a browser"]
+fn seeded_a_repeated_id_names_the_page_in_front() {
+    let app = r#"routes nav:
+  tab home "/":
+    detail "/detail/:id"
+component App:
+  state seen = ""
+  action open(id: string):
+    nav = push(nav, path("detail", id))
+  action press(name: string):
+    seen = name
+  view:
+    main navigationKey=`${top(nav).id}` position="absolute" inset=0:
+      for tab in nav.tabs key=tab.name:
+        for page in tab.stack key=page.id:
+          column navigationKey=`${page.id}` position="absolute" inset=0:
+            text page.name testId="title"
+            button "Go" press=open("a") testId="go"
+            button "Card" press=press(page.name) testId="card"
+            if page.name == "home":
+              text "Only here" testId="home-only"
+"#;
+    let suite = r#"test "the page in front":
+  tap "card"
+  expect state seen == "home"
+  tap "go"
+  expect text "title" == "detail"
+  tap "card"
+  expect state seen == "detail"
+  expect text "home-only" == "Only here"
+  back
+  expect text "title" == "home"
+  expect text "title" == "detail" // wrong
+"#;
+    only_the_wrong_lines_fail(MANIFEST, app, "", suite);
+}
