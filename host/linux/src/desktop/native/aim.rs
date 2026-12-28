@@ -23,14 +23,6 @@ pub(in crate::desktop) fn bind(
                     unformatted(command, NO_MARKDOWN);
                     return None;
                 }
-                let edits = |c: &&Control| {
-                    let prefs = c.meta.preferences.as_deref();
-                    c.multiline && c.meta.markup_markdown && !prefs.is_some_and(|p| p.read_only)
-                };
-                if matches!(command, EditorCommand::Format(_)) && c.filter(edits).is_none() {
-                    unformatted(command, NO_MARKDOWN);
-                    return None;
-                }
             }
             Some((c?.target, action))
         })
@@ -57,7 +49,12 @@ pub(in crate::desktop) fn mount(
                 Aimed::Edit(command) => Answer::to(command, _input),
                 _ => None,
             };
-            let native = widgets.get(&target)?;
+            let native = widgets.get(&target);
+            #[cfg(feature = "commands")]
+            if let (None, Aimed::Edit(command)) = (native, &action) {
+                unformatted(command, NO_MARKDOWN);
+            }
+            let native = native?;
             Some(match action {
                 Aimed::Focus | Aimed::Reveal => {
                     Request::Scroll(native.widget.clone(), matches!(action, Aimed::Focus))
@@ -86,10 +83,10 @@ pub(in crate::desktop) fn run(batch: Vec<Request>) {
     // on the text and the selection that the field has when it runs.
     #[cfg(feature = "commands")]
     batch.retain(|request| match request {
-        Request::Edit(write) => write
-            .edit
-            .upgrade()
-            .is_some_and(|e| e.sent.get() <= write.ack || write.formats()),
+        Request::Edit(write) => {
+            let edit = write.edit.upgrade();
+            write.formats() || edit.is_some_and(|e| e.sent.get() <= write.ack)
+        }
         _ => true,
     });
     #[cfg(feature = "commands")]
@@ -351,31 +348,32 @@ mod field {
         }
 
         pub(super) fn apply(&mut self) {
-            let Some(edit) = self.edit.upgrade() else {
-                return;
-            };
-            let Some(window) = self.widget.root().and_downcast::<Window>() else {
-                return;
-            };
-            let Some(field) = Field::from(&self.widget) else {
-                return;
-            };
+            if let Err(why) = self.write() {
+                unformatted(&self.command, why);
+            }
+        }
+
+        fn write(&mut self) -> Result<(), &'static str> {
+            let edit = self.edit.upgrade().ok_or(NO_MARKDOWN)?;
+            let window = self.widget.root().and_downcast::<Window>();
+            let window = window.ok_or(NO_MARKDOWN)?;
+            let field = Field::from(&self.widget).ok_or(NO_MARKDOWN)?;
             let before = edit.sent.get();
-            let valid = || field.usable() && !self.composing(&edit) && edit.sent.get() == before;
+            // A field can stop being Markdown while the command waits for a composition.
+            let valid = || {
+                field.usable()
+                    && (edit.markdown.get() || !self.formats())
+                    && !self.composing(&edit)
+                    && edit.sent.get() == before
+            };
             if !valid() {
-                return;
+                return Err(NO_MARKDOWN);
             }
             let source = field.source();
             let selection = field.selection();
             let limit = edit.limit.get();
-            let Some(change) = Change::read(&self.command, &source, selection, &field, limit)
-            else {
-                unformatted(
-                    &self.command,
-                    "It does not apply to this text or selection.",
-                );
-                return;
-            };
+            let change = Change::read(&self.command, &source, selection, &field, limit)
+                .ok_or("It does not apply to this text or selection.")?;
             if !field.focus()
                 || !valid()
                 || field.source() != source
@@ -384,37 +382,31 @@ mod field {
                     .focused(&window)
                     .is_some_and(|f| Rc::ptr_eq(&edit, &f))
             {
-                return;
+                return Err("The field did not take the focus.");
             }
             field.defer_primary(&window, &edit);
             if let Some(replace) = change.replace {
-                if let (true, Field::Body(view)) = (self.formats(), &field) {
-                    let mut formats = edit.formats.borrow_mut();
-                    // The app's own text empties the history.
-                    if !view.buffer().can_undo() {
-                        formats.clear();
-                    }
-                    formats.push(history::Format {
-                        at: replace.bytes.start,
-                        texts: [&source[replace.bytes.clone()], &replace.value].map(str::to_owned),
-                        ends: [selection, change.selection],
-                    });
-                }
                 self.applying.set(true);
                 field.replace(replace.range, &replace.value);
                 self.applying.set(false);
                 let current = field.source();
                 let matched = replace.matches(&source, &current);
                 if current != source {
+                    let ends = [selection, change.selection];
+                    let ends = (matched && self.formats()).then_some(ends);
+                    edit.steps.borrow_mut().add(&source, &current, ends);
                     edit.publish(current.into());
                 }
                 // Native filters can change the result. Never retry an edit
                 // or select offsets computed for a different string.
                 if !matched {
-                    return;
+                    return Ok(());
                 }
             }
             field.select(change.selection);
+            if let (Some(said), Field::Body(view)) = (change.said, &field) {
+                announce(view, &said, gtk4::AccessibleAnnouncementPriority::Medium);
+            }
             if self.answer.is_some() {
                 self.selected = Some((field.source(), change.selection));
             }
@@ -422,6 +414,7 @@ mod field {
                 history::selection(text, &edit);
             }
             scroll::reveal(&self.widget, false);
+            Ok(())
         }
     }
 
@@ -467,6 +460,8 @@ mod field {
     struct Change<'a> {
         replace: Option<Replacement<'a>>,
         selection: [i32; 2],
+        /// What a screen reader says after the edit.
+        said: Option<String>,
     }
 
     impl<'a> Change<'a> {
@@ -556,7 +551,11 @@ mod field {
                     }
                 }
             };
-            Some(Self { replace, selection })
+            Some(Self {
+                replace,
+                selection,
+                said: None,
+            })
         }
 
         /// The edit of a Markdown command as one replacement, or none if it changes nothing.
@@ -572,13 +571,18 @@ mod field {
             };
             let [start, end] = [anchor.min(cursor), anchor.max(cursor)];
             let range = md::Range::new(units(source, start) as u32, units(source, end) as u32);
+            let mut said = None;
             let edit = match md::BlockMove::command(name).filter(|_| argument.is_empty()) {
                 // A block moves only in the editor that already has the focus.
                 Some(_) if !view.is_focus() => return None,
                 Some(step) => {
-                    let said = step.announcement(source, range);
-                    announce(view, &said, gtk4::AccessibleAnnouncementPriority::Medium);
-                    step.edit(source, range)?
+                    let edit = step.edit(source, range);
+                    let words = step.announcement(source, range);
+                    if edit.is_none() {
+                        announce(view, &words, gtk4::AccessibleAnnouncementPriority::Medium);
+                    }
+                    said = Some(words);
+                    edit?
                 }
                 None => {
                     let (replacements, after) =
@@ -620,6 +624,7 @@ mod field {
                     value: Cow::Owned(value.to_owned()),
                 }),
                 selection,
+                said,
             })
         }
     }

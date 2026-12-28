@@ -54,29 +54,78 @@ pub(super) fn commit(text: &Text, [a, z]: [i32; 2], value: &str) -> bool {
     true
 }
 
-/// A `format` in the history of a text area. GTK restores the text of a step, not its selection.
+/// The steps of a text area's history from its first `format` on. GTK restores the text of a
+/// step, not its selection.
 #[cfg(feature = "commands")]
-pub(super) struct Format {
-    /// The byte at which the text changed.
-    pub at: usize,
-    /// The text there before and after.
-    pub texts: [String; 2],
-    /// The anchor and the caret before and after.
-    pub ends: [[i32; 2]; 2],
+#[derive(Default)]
+pub(super) struct Steps {
+    past: Vec<Step>,
+    next: Vec<Step>,
 }
 
 #[cfg(feature = "commands")]
-impl Format {
-    /// The ends to select if Undo or Redo of this step turned `from` into `to`.
-    fn ends(&self, undo: bool, from: &str, to: &str) -> Option<[i32; 2]> {
-        let [then, now] = if undo { [1, 0] } else { [0, 1] };
-        let (head, tail) = from.split_at_checked(self.at)?;
-        let rest = tail.strip_prefix(self.texts[then].as_str())?;
-        let same = to
-            .strip_prefix(head)?
-            .strip_prefix(self.texts[now].as_str())?
-            == rest;
-        same.then_some(self.ends[now])
+struct Step {
+    /// Hashes of the text before and after.
+    texts: [u64; 2],
+    /// The anchor and the caret before and after a `format`.
+    ends: Option<[[i32; 2]; 2]>,
+}
+
+#[cfg(feature = "commands")]
+fn hash(text: &str) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    text.hash(&mut hasher);
+    hasher.finish()
+}
+
+#[cfg(feature = "commands")]
+impl Steps {
+    /// Keep an edit by the app. Only a `format` has `ends`.
+    pub fn add(&mut self, before: &str, after: &str, ends: Option<[[i32; 2]; 2]>) {
+        if ends.is_some() || !self.past.is_empty() {
+            let texts = [hash(before), hash(after)];
+            self.past.push(Step { texts, ends });
+        }
+        self.next.clear();
+    }
+
+    /// Keep an edit by the person, which left `text`.
+    pub fn typed(&mut self, text: &str) {
+        self.next.clear();
+        if let Some(last) = self.past.last() {
+            let texts = [last.texts[1], hash(text)];
+            self.past.push(Step { texts, ends: None });
+        }
+    }
+
+    /// Whether the next Undo or Redo is that of a `format`.
+    fn selects(&self, undo: bool) -> bool {
+        let steps = if undo { &self.past } else { &self.next };
+        steps.last().is_some_and(|step| step.ends.is_some())
+    }
+
+    /// Follow Undo or Redo from one text to another. Returns the ends to select after a `format`.
+    fn turn(&mut self, undo: bool, from: &str, to: &str) -> Option<[i32; 2]> {
+        if self.past.is_empty() && self.next.is_empty() {
+            return None;
+        }
+        let mut texts = [hash(from), hash(to)];
+        let (steps, turned) = if undo {
+            texts.reverse();
+            (&mut self.past, &mut self.next)
+        } else {
+            (&mut self.next, &mut self.past)
+        };
+        let now = usize::from(!undo);
+        // GTK joins edits such as typed letters into one step.
+        let first = steps.iter().rposition(|step| step.texts[now] == texts[now]);
+        let first = first.unwrap_or(0);
+        let alone = first + 1 == steps.len() && steps[first].texts == texts;
+        let ends = if alone { steps[first].ends } else { None };
+        steps.truncate(first);
+        turned.push(Step { texts, ends });
+        ends.map(|ends| ends[now])
     }
 }
 
@@ -216,7 +265,9 @@ fn group(view: &TextView, signal: &str, edit: &Rc<FieldEdit>, applying: &Rc<Cell
         buffer.text(&a, &z, true)
     };
     // On X11 the buffer hears late that the step gave up the primary selection, and drops the
-    // range selected since. It keeps the primary selection apart from the step.
+    // range selected since. It keeps the primary selection apart from the step of a `format`.
+    #[cfg(feature = "commands")]
+    let undo = signal == "undo";
     #[cfg(feature = "commands")]
     let held = Rc::new(RefCell::new(None));
     #[cfg(feature = "commands")]
@@ -226,7 +277,8 @@ fn group(view: &TextView, signal: &str, edit: &Rc<FieldEdit>, applying: &Rc<Cell
             old.replace(Some(source(values)));
             #[cfg(feature = "commands")]
             if let (Some(view), Some(edit)) = (weak_view.upgrade(), weak.upgrade()) {
-                if view.is_realized() && !edit.apart.get() {
+                let selects = edit.steps.borrow().selects(undo);
+                if selects && view.is_realized() && !edit.apart.get() {
                     let primary = view.primary_clipboard();
                     view.buffer().remove_selection_clipboard(&primary);
                     apart.replace(Some(primary));
@@ -237,8 +289,6 @@ fn group(view: &TextView, signal: &str, edit: &Rc<FieldEdit>, applying: &Rc<Cell
     });
     let weak = Rc::downgrade(edit);
     let guard = applying.clone();
-    #[cfg(feature = "commands")]
-    let undo = signal == "undo";
     buffer.connect_local(signal, true, move |values| {
         if let Some(before) = before.take() {
             guard.set(false);
@@ -246,15 +296,11 @@ fn group(view: &TextView, signal: &str, edit: &Rc<FieldEdit>, applying: &Rc<Cell
             if before != after {
                 if let Some(edit) = weak.upgrade() {
                     #[cfg(feature = "commands")]
+                    if let Some([anchor, cursor]) =
+                        edit.steps.borrow_mut().turn(undo, &before, &after)
                     {
-                        let formats = edit.formats.borrow();
-                        let mut found = formats.iter().rev();
-                        if let Some([anchor, cursor]) =
-                            found.find_map(|f| f.ends(undo, &before, &after))
-                        {
-                            let b = values[0].get::<TextBuffer>().unwrap();
-                            b.select_range(&b.iter_at_offset(cursor), &b.iter_at_offset(anchor));
-                        }
+                        let b = values[0].get::<TextBuffer>().unwrap();
+                        b.select_range(&b.iter_at_offset(cursor), &b.iter_at_offset(anchor));
                     }
                     edit.publish(after.into());
                 }

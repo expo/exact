@@ -194,3 +194,196 @@ fn seeded_format_leaves_other_fields_alone() {
     let actions = [Action::Presented(1), Action::Press(button), Action::End];
     assert!(replies(host, actions).iter().all(|f| f.aim.is_empty()));
 }
+
+const MARKDOWN: &str = r#"textarea markup="markdown""#;
+const BOLD: &str = r#"format("draft", "bold")"#;
+
+fn compose(editor: &Widget, text: &str) {
+    editor.emit_by_name::<()>("preedit-changed", &[&text]);
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_format_checks_the_field_again_after_a_composition() {
+    let markdown = |c: &mut Control| c.meta.markup_markdown = false;
+    let editable = |c: &mut Control| c.meta.preferences.get_or_insert_default().read_only = true;
+    for closes in [markdown as fn(&mut Control), editable] {
+        let (mut shown, aim) = pressed(MARKDOWN, "word", BOLD);
+        shown.select((0, 4));
+        compose(&shown.editor, "\u{4e00}");
+        shown.run(aim, 0);
+        let field = shown.field;
+        let c = shown.controls.iter_mut().find(|c| c.target == field);
+        let c = c.unwrap();
+        closes(c);
+        let native = shown.widgets.get_mut(&field).unwrap();
+        assert!(native.reusable(c));
+        native.apply(c, 0, &mut Default::default());
+        compose(&shown.editor, "");
+        settle_composition();
+        assert_eq!(shown.text(), "word");
+        assert!(shown.inputs().is_empty());
+        shown.window.close();
+    }
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_format_does_not_wait_for_a_field_that_lost_the_focus() {
+    for gone in [true, false] {
+        let (mut shown, aim) = pressed(MARKDOWN, "word", BOLD);
+        let field = shown.field;
+        let c = shown.controls.iter_mut().find(|c| c.target == field);
+        let c = c.unwrap();
+        c.target.node += 100;
+        let (other, editor) = mounted_field(c, shown.input.clone());
+        c.target = field;
+        let both = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+        shown.window.set_child(None::<&Widget>);
+        both.append(&shown.widgets[&shown.field].widget);
+        both.append(&other.widget);
+        shown.window.set_child(Some(&both));
+        shown.editors.register(&other);
+        editor.grab_focus();
+        compose(&editor, "\u{4e00}");
+        shown.select((0, 4));
+        shown.run(aim, 0);
+        settle_composition();
+        assert_eq!(shown.text(), "word", "gone={gone}");
+        // GTK can keep the marked text of a field without the focus.
+        if gone {
+            shown.editors.forget(&other.widget);
+            both.remove(&other.widget);
+            drop(other);
+        } else {
+            shown.editor.grab_focus();
+        }
+        settle_composition();
+        assert_eq!(shown.text(), "**word**", "gone={gone}");
+        assert_eq!(shown.inputs(), ["**word**"], "gone={gone}");
+        shown.window.close();
+    }
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_format_undo_restores_the_selection_of_its_own_step() {
+    let (shown, _) = pressed(MARKDOWN, "a word", BOLD);
+    let b = shown.buffer();
+    // The same command three times, each with a selection of its own.
+    for ends in [(6, 2), (4, 8), (2, 6)] {
+        shown.select(ends);
+        shown.format("bold", "");
+    }
+    b.insert(&mut b.end_iter(), "!");
+    b.undo();
+    for ends in [(2, 6), (4, 8), (6, 2)] {
+        b.undo();
+        assert_eq!(selection(&shown.editor), ends);
+    }
+    assert_eq!(shown.text(), "a word");
+    b.redo();
+    assert_eq!(selection(&shown.editor), (8, 4));
+    shown.window.close();
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_format_undo_knows_an_equal_edit_by_hand() {
+    let (shown, _) = pressed(MARKDOWN, "a word", BOLD);
+    let b = shown.buffer();
+    let paste = |text: &str| {
+        b.begin_user_action();
+        b.delete(&mut b.iter_at_offset(2), &mut b.end_iter());
+        b.insert(&mut b.end_iter(), text);
+        b.end_user_action();
+    };
+    shown.select((6, 2));
+    shown.format("bold", "");
+    paste("word");
+    paste("**word**");
+    b.undo();
+    assert_eq!(shown.text(), "a word");
+    assert_ne!(selection(&shown.editor), (6, 2), "after the command");
+    b.undo();
+    b.undo();
+    assert_eq!(selection(&shown.editor), (6, 2));
+    // GTK itself selects a deleted range again if it was selected.
+    shown.select((6, 6));
+    paste("**word**");
+    b.undo();
+    assert_eq!(shown.text(), "a word");
+    assert_ne!(selection(&shown.editor), (6, 2), "instead of the command");
+    shown.window.close();
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_format_leaves_the_primary_selection_to_other_steps() {
+    for kind in ["textarea", MARKDOWN] {
+        let (shown, _) = pressed(kind, "word", BOLD);
+        let b = shown.buffer();
+        b.insert(&mut b.end_iter(), "!");
+        shown.select((0, 2));
+        let primary = shown.editor.primary_clipboard();
+        assert!(primary.content().is_some(), "{kind}");
+        let held = Rc::new(Cell::new(false));
+        let during = held.clone();
+        b.connect_undo(move |_| during.set(primary.content().is_some()));
+        b.undo();
+        assert!(held.get(), "{kind}");
+        shown.window.close();
+    }
+}
+
+/// The log of the test `name`, run in a process of its own.
+fn log(name: &str) -> String {
+    let module = module_path!().split_once("::").unwrap().1;
+    let run = std::process::Command::new(std::env::current_exe().unwrap())
+        .arg(format!("{module}::{name}"))
+        .args(["--exact", "--ignored", "--nocapture"])
+        .output()
+        .unwrap();
+    let log = String::from_utf8_lossy(&run.stderr).into_owned();
+    assert!(run.status.success(), "{log}");
+    log
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_format_refusals() {
+    let (shown, aim) = pressed(MARKDOWN, "A\n\nB", BOLD);
+    shown.select((0, 0));
+    shown.format("unknown", "");
+    shown.format("moveBlockUp", "");
+    // The field has gone before the command runs.
+    let aim = bind(aim, &shown.controls, false, &shown.input);
+    let late = mount(&shown.widgets, &shown.editors, aim, 0, &shown.input);
+    let Shown {
+        window, widgets, ..
+    } = shown;
+    window.set_child(None::<&Widget>);
+    drop(widgets);
+    run(late);
+    window.close();
+    // The blocks need one character more between them.
+    let kind = r#"textarea markup="markdown" maxlength=5"#;
+    let (shown, _) = pressed(kind, "# A\nB", BOLD);
+    shown.select((0, 0));
+    shown.format("moveBlockDown", "");
+    assert_eq!(shown.text(), "# A\nB");
+    shown.window.close();
+}
+
+#[test]
+#[ignore = "requires a GTK display"]
+fn seeded_format_logs_each_refusal_once() {
+    let lines = |name| log(name).matches("changes nothing. ").count();
+    assert_eq!(lines("seeded_format_leaves_other_fields_alone"), 4);
+    let again = "seeded_format_checks_the_field_again_after_a_composition";
+    assert_eq!(lines(again), 2);
+    let log = log("seeded_format_refusals");
+    assert_eq!(log.matches("changes nothing. ").count(), 4, "{log}");
+    let said: Vec<_> = log.lines().filter(|l| l.starts_with("Announced")).collect();
+    assert_eq!(said, ["Announced: Block is already first"]);
+}

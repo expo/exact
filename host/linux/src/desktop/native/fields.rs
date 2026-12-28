@@ -172,7 +172,10 @@ pub(super) struct FieldEdit {
     #[cfg(feature = "commands")]
     pub(super) waiting: RefCell<Vec<aim::Request>>,
     #[cfg(feature = "commands")]
-    pub(super) formats: RefCell<Vec<history::Format>>,
+    pub(super) steps: RefCell<history::Steps>,
+    /// Whether the app shows this field as Markdown now.
+    #[cfg(feature = "commands")]
+    pub(super) markdown: Cell<bool>,
     pub(super) selection: Cell<u64>,
 }
 
@@ -194,7 +197,9 @@ impl FieldEdit {
             #[cfg(feature = "commands")]
             waiting: RefCell::default(),
             #[cfg(feature = "commands")]
-            formats: RefCell::default(),
+            steps: RefCell::default(),
+            #[cfg(feature = "commands")]
+            markdown: Cell::default(),
             selection: Cell::default(),
         })
     }
@@ -253,6 +258,8 @@ impl FieldEdit {
         move |text| {
             if !applying.get() {
                 if let Some(edit) = weak.upgrade() {
+                    #[cfg(feature = "commands")]
+                    edit.steps.borrow_mut().typed(&text);
                     edit.publish(text);
                 }
             }
@@ -289,6 +296,17 @@ impl FieldEdit {
             return false;
         }
         true
+    }
+}
+
+/// A `format` for another field outlives the field whose composition it waits for.
+#[cfg(feature = "commands")]
+impl Drop for FieldEdit {
+    fn drop(&mut self) {
+        let waiting = self.waiting.take();
+        if !waiting.is_empty() {
+            glib::idle_add_local_once(move || aim::run(waiting));
+        }
     }
 }
 
@@ -354,6 +372,18 @@ impl Editors {
         }
     }
 
+    /// Run each `format` that waited only because this field had the focus.
+    #[cfg(feature = "commands")]
+    fn release(&self, target: Target) {
+        let fields = self.fields.borrow();
+        let mut fields = fields.values().filter_map(std::rc::Weak::upgrade);
+        if let Some(edit) = fields.find(|edit| edit.target == target) {
+            if !edit.waiting.borrow().is_empty() {
+                glib::idle_add_local_once(move || aim::run(edit.waiting.take()));
+            }
+        }
+    }
+
     pub fn composing(&self, window: &Window) -> bool {
         self.focused(window)
             .is_some_and(|edit| edit.marked.get() || edit.settling.get())
@@ -380,6 +410,8 @@ impl Editors {
             }
             if let Some((target, n)) = editors.active.take() {
                 let _ = input.send(Action::Editor(target, n, false, to));
+                #[cfg(feature = "commands")]
+                editors.release(target);
             }
             if let Some(field) = focused {
                 let target = field.target;
