@@ -25,7 +25,9 @@ extension SearchEvents {
       }
       return
     }
-    if #available(iOS 16.0, *), bar.scopeButtonTitles == nil,
+    let previous = objc_getAssociatedObject(bar, Self.key) as? (UInt32, UInt32)
+    let identity = (item.node, node.generation)
+    if #available(iOS 16.0, *), previous.map({ $0 != identity }) ?? true,
       let visit = host.entryByNode[item.route]?.visit,
       let search = host.controllers[visit]?.navigationItem.searchController
     {
@@ -35,7 +37,7 @@ extension SearchEvents {
         search.isActive || opened == .onSearchActivation ? opened : .manual
     }
     objc_setAssociatedObject(
-      bar, Self.key, (item.node, node.generation), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+      bar, Self.key, identity, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     let (titles, _, selected) = scene.searchOptions(item.node)
     if bar.scopeButtonTitles != titles { bar.scopeButtonTitles = titles }
     if bar.selectedScopeButtonIndex != selected { bar.selectedScopeButtonIndex = selected }

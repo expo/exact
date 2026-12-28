@@ -1381,10 +1381,12 @@ fn only_routed_header_search_links_the_toolbar_editor() {
             let plan = contract::compile_path(&path).unwrap();
             let selected = select_for_plan(&plan, &config, true);
             assert_eq!(selected.worker_engine, worker);
-            assert_eq!(
-                emit_links(&selected).1.contains("NSSearchToolbarItem"),
-                expected
-            );
+            let swift = emit_links(&selected).1;
+            assert_eq!(swift.contains("NSSearchToolbarItem"), expected);
+            if expected {
+                // The toolbar compares item specs before installing a replacement control.
+                assert!(swift.contains(r#"scopeContents: scopes ? "\(node.generation)"#));
+            }
         }
     }
 }
