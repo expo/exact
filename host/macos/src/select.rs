@@ -180,6 +180,11 @@ macro_rules! selection_flags {
                 add("data_actor", !data_actor.is_empty());
                 add("event_streams", !event_streams.is_empty());
                 add("socket_streams", exact_apple_tool::build::streams::sockets(event_streams));
+                let media = self.archive_plan.playback;
+                add("audio_reports", media.audio_reports);
+                add("audio_ticks", media.audio_ticks);
+                add("audio_part", media.audio_part);
+                add("audio_buffering", media.audio_buffering);
                 add("video_ticks", self.archive_plan.playback.video_ticks);
                 add("image_load", self.image_events.load);
                 add("image_error", self.image_events.error);
@@ -617,9 +622,10 @@ selection_flags! {
         key_capture: true from handles(plan, &[Keycapture]),
         list_delete: true from handles(plan, &[Delete]),
         focus_ring_override: true [hint] from config.store || exact_core_plan::uses_focus_ring_override(plan),
+        audio: false [hint] from exact_core_plan::native_tables::uses_audio(plan),
         video: true [hint] from exact_core_link::plan_uses_video(plan),
         video_controls: false derived(base.video && exact_core_link::plan_uses_video_controls(plan)),
-        video_seeks: false from exact_core_link::plan_uses_video(plan)
+        video_seeks: false from (exact_core_link::plan_uses_video(plan) || exact_core_plan::native_tables::uses_audio(plan))
             && exact_core_plan::any_command(plan, |name, _| name == "fastSeek"),
         video_part: false [shown] from exact_core_plan::native_tables::video_parts(plan).next().is_some(),
         video_picture: false [shown] from exact_core_link::plan_uses_video(plan)
@@ -912,7 +918,8 @@ pub(crate) fn select_with_modules(
     s.workspace_counts =
         s.workspace && !s.archive_plan.mac_table && presentation::has_grouped_counts(plan);
     let needs = s.requirements();
-    let shown = selection_input || needs.shown || needs.input;
+    let audio = exact_apple_tool::admit::Playback::foreground_audio(plan, s.video_seeks);
+    let shown = selection_input || needs.shown || needs.input || audio.audio_reports;
     s.native_events = shown;
     s.native_hints = shown
         || needs.hint
@@ -977,13 +984,13 @@ pub(crate) fn select_with_modules(
             config.store_sources.clone()
         },
         playback: exact_apple_tool::admit::Playback {
-            video_seek: s.video_seeks,
+            video_seek: s.video && s.video_seeks,
             part: s.video_part,
             picture: s.video_picture,
             video_reports: s.video_reports,
             video_seeked: exact_apple_stamp::classify::video_handles(plan, EventKind::Seeked),
             video_ticks: exact_apple_stamp::classify::video_handles(plan, EventKind::Timeupdate),
-            ..Default::default()
+            ..audio
         },
         ..s.archive_plan
     };

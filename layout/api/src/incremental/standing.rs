@@ -67,8 +67,10 @@ impl<T: LayoutTree> Asking<'_, T> {
     /// nobody then knows whether the layout would still be the same.
     #[cfg(debug_assertions)]
     pub(super) fn assert_not_forgotten(&self, node: NodeKey, layout: FragmentId) {
+        // Of a box taken out, the edit walked up from the box around it.
         let within = |at: NodeKey, box_: NodeKey| {
-            core::iter::successors(Some(at), |&at| self.tree.parent(at)).any(|at| at == box_)
+            let around = |&at: &NodeKey| self.tree.parent(at);
+            self.tree.contains(at) && core::iter::successors(Some(at), around).any(|at| at == box_)
         };
         for &(child, first, edits) in &self.state.forgotten {
             if layout < first && child != node && within(child, node) {
