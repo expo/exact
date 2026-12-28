@@ -2,22 +2,41 @@
 import UIKit
 
 typealias Stop = UISheetPresentationController.Detent
-enum Side { case chrome }
+enum Side { case chrome, site }
+struct ExactSceneSite { let site: UInt32 }
 struct ExactSceneEntry { let route: UInt32 = 1, visit: UInt64 = 1, node: UInt32 = 1 }
-struct ExactSceneChrome { var sheet_stops: UInt32 = 0, sheet_grabber: UInt32 = 0 }
+struct ExactSceneChrome {
+  var sheet_stops: UInt32 = 0, sheet_grabber: UInt32 = 0, selected_detent: UInt32 = 0
+}
 struct Snapshot {
   var chrome = ExactSceneChrome()
-  func row(_: UInt32, _: Side) -> ExactSceneChrome? { chrome }
+  func row<T>(_: UInt32, _: Side) -> T? { chrome as? T }
 }
-let peek = Stop.Identifier("peek")
-final class SessionView {
+typealias Raw = UnsafeMutableRawPointer
+typealias ExactInsetReaders = UInt32
+typealias Emit = (Raw?, UInt32, Int, UnsafePointer<CChar>?, Double) -> Void
+
+func exact_session_inset_readers(_: Raw) -> ExactInsetReaders { 0 }
+func exact_session_sheet_preferences(
+  _: Raw, _: Raw, _: (Raw?, UInt32, Bool, Double) -> Void,
+  _: (Raw?, UInt32, Bool, UnsafePointer<Bool>?, UnsafePointer<Bool>?, Int) -> Void
+) {}
+func exact_session_page_stops(_: Raw, _: Raw, _: Emit) {}
+func exact_session_route_stops(_: Raw, _ context: Raw, _ emit: Emit) {
+  // The loader sends heights in ascending order for a route declaring "large 120 medium".
+  emit(context, 1, 1, "pt", 120)
+  emit(context, 1, 2, "medium", 0)
+  emit(context, 1, 0, "large", 0)
+}
+func fittedRouteDetent(_: SessionView, _: UInt64, _: Stop.Identifier) -> Stop { fatalError() }
+
+@MainActor final class SessionView: UIView {
+  var session: Raw? { Unmanaged.passUnretained(self).toOpaque() }
   var snapshot: Snapshot? = Snapshot()
-  func declaredRouteDetents(_: UInt32, visit _: UInt64) -> [Stop]? {
-    [.custom(identifier: peek) { _ in 120 }, .medium(), .large()]
+  var controllers: [UInt64: UIViewController] = [:]
+  func declaredRouteDetents(_ route: UInt32, visit: UInt64) -> [Stop]? {
+    loadedRoutes(self)?.detents(self, route, visit)
   }
-}
-func sheetStopIds(_: SessionView, _: ExactSceneEntry) -> [Stop.Identifier]? {
-  [peek, .medium, .large]
 }
 
 @main final class AppDelegate: UIResponder, UIApplicationDelegate {}
@@ -60,6 +79,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     let page = UIViewController()
     let sheet = page.sheetPresentationController!
     sheet.detents = session.declaredRouteDetents(1, visit: 1)!
+    let peek = sheet.detents[0].identifier
     sheet.largestUndimmedDetentIdentifier = peek
     await withCheckedContinuation { done in
       root.present(page, animated: false) { done.resume() }
@@ -84,7 +104,13 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     let low = await height(page)
     check(reachesRoot(), "the lowest stop covers the page behind")
-    let medium = await offer(0b110)
+    let medium = await offer(0b101)
+    session.snapshot!.chrome.selected_detent = 2
+    check(requestedSheetStop(session, ExactSceneEntry()) == nil, "a removed stop accepts requests")
+    session.snapshot!.chrome.selected_detent = 3
+    check(
+      requestedSheetStop(session, ExactSceneEntry()) == .medium, "an offered stop refuses requests")
+    check(sheet.detents.map(\.identifier) == [.medium, .large], "wrong declaration order")
     check(medium > low + 100, "a sheet at a removed stop did not move up")
     check(!reachesRoot(), "the page behind takes touches without its stop")
     check(sheet.largestUndimmedDetentIdentifier == nil, "a removed stop stays the undimmed limit")
@@ -93,8 +119,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     check(await select(peek) == low, "the stop that came back is not offered")
     check(reachesRoot(), "the page behind takes no touches at the stop that came back")
     let large = await select(.large)
-    check(await offer(0b110) == large, "a sheet at a stop that is left moved")
-    check(await offer(0b001) == low, "a sheet above every stop did not move to the tallest")
+    check(await offer(0b101) == large, "a sheet at a stop that is left moved")
+    check(await offer(0b010) == low, "a sheet above every stop did not move to the tallest")
     check(!sheet.prefersGrabberVisible, "a sheet with one stop shows a handle")
   }
 }
