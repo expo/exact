@@ -773,13 +773,13 @@ pub use origin::run_script_product as run_origin_script;
 mod start;
 #[cfg(feature = "surfaces")]
 mod surface;
-#[cfg(feature = "providers")]
-pub use start::{present_providers, run_providers, Embedded};
 #[cfg(feature = "queries")]
 pub use start::run_queries;
 #[cfg(feature = "sends")]
 pub use start::run_sends;
 pub use start::{present, run};
+#[cfg(feature = "providers")]
+pub use start::{present_providers, run_providers, Embedded};
 
 include!("desktop_window.rs");
 

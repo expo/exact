@@ -1,6 +1,5 @@
 use super::*;
 use exact_module_schema::local::{linux_providers, Release};
-use gtk4::prelude::*;
 use sha2::{Digest, Sha256};
 use std::{path::Path, time::Duration, time::Instant};
 
