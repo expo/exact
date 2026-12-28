@@ -12,6 +12,6 @@ internal inline fun readPlacedWidgets(context: Context, handle: Long, now: Long)
 
 internal inline fun widgetHost(activity: Context, read: () -> Unit): WidgetSlot? = null
 
-internal inline fun WidgetSlot.listen() {}
-internal inline fun WidgetSlot.refresh() {}
-internal inline fun WidgetSlot.retire() {}
+internal inline fun WidgetSlot.listenForOffers() {}
+internal inline fun WidgetSlot.refreshWidgets() {}
+internal inline fun WidgetSlot.retireWidgets() {}

@@ -150,7 +150,7 @@ open class ExactActivity : ShareActivity() {
         if (EXACT_LOCAL_CALLS) localCalls?.restoreRequests(savedInstanceState)
         if (EXACT_WALL_CLOCK) wallClock?.register()
         if (LIVE_UPDATES) liveUpdates?.listen()
-        if (WIDGET_VALUES) widgets?.listen()
+        if (WIDGET_VALUES) widgets?.listenForOffers()
         if (ORIENTATION_LOCK) bindOrientation { owner.scheduleDrain { drainOwner() } }
         if (WINDOW_REQUESTS) bindWindowRequests {
             ExactPredictiveBack.ENABLED && canvasView.predictiveBack?.isActive == true ||
@@ -682,7 +682,7 @@ open class ExactActivity : ShareActivity() {
         deadlineWake.onResume()
         if (EXACT_WALL_CLOCK) wallClock?.onResume()
         if (LIVE_UPDATES) liveUpdates?.refresh()
-        if (WIDGET_VALUES) widgets?.refresh()
+        if (WIDGET_VALUES) widgets?.refreshWidgets()
         if (DATE_PICKERS) namePickers()
         // The system can change the mode of a paused activity without onConfigurationChanged.
         requestTheme(isNightMode(resources.configuration), themeState.sampleFrom(this))
@@ -1307,7 +1307,7 @@ open class ExactActivity : ShareActivity() {
         deadlineWake.onDestroy()
         if (EXACT_WALL_CLOCK) wallClock?.onDestroy()
         if (LIVE_UPDATES) liveUpdates?.retire()
-        if (WIDGET_VALUES) widgets?.retire()
+        if (WIDGET_VALUES) widgets?.retireWidgets()
         if (::dialogHost.isInitialized) dialogHost.onDestroy()
         // A view can still use a shared service as it goes. closeCalls closes the services.
         if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewHost?.onDestroyNativeViewHost()

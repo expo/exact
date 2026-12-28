@@ -252,11 +252,11 @@ private fun offered() {
         readPlacedWidgets(home.context, 1, 7) { _, _, _, _, _, values -> cities.add(values.split('\u0000')[2]) }
     }
     val front = WidgetFront(home.context, ::read)
-    front.listen()
+    front.listenForOffers()
     read()
     Provider().onReceive(home.context, added.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, 6))
     check(cities == listOf("", "oslo"))
-    front.retire()
+    front.retireWidgets()
     Provider().onReceive(home.context, added)
     check(cities.size == 2)
 }
@@ -345,7 +345,7 @@ private fun returns() {
     /** How often one return to the app starts to draw. */
     fun back(): Int {
         val before = threads
-        front.refresh()
+        front.refreshWidgets()
         return threads - before
     }
     check(back() == 0)

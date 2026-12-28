@@ -30,11 +30,11 @@ internal class WidgetFront(
     /** The look of the previews that Android has or is getting. */
     @Volatile private var asked: String? = null
 
-    fun listen() {
+    fun listenForOffers() {
         offers = followOffers(activity, read)
     }
 
-    fun refresh() {
+    fun refreshWidgets() {
         read()
         if (Build.VERSION.SDK_INT < 35) return
         val look = look(activity)
@@ -43,7 +43,7 @@ internal class WidgetFront(
         draw(activity.applicationContext) { asked = null }
     }
 
-    fun retire() {
+    fun retireWidgets() {
         offers?.let(activity::unregisterReceiver)
     }
 }
