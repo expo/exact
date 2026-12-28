@@ -5662,6 +5662,38 @@ display of a fully open iPhone Duo. Start the rear camera, press
 the prompt disappears when availability ends, on **Stop** and on leaving
 the screen.
 
+### Show a quiz on an external display
+
+On iOS and iPadOS 27 or later, keep the answer and grading buttons on
+the device and show the question on a projector. Copy `modules/projector`
+from the [quiz fixture](../apple/tool/tests/native_views/projector/) into
+your app. In `app.json`, add `"local/projector"` to `packages` and set
+`host.ios.minimumOS` to `"27.0"`. Mount the view beside your controls.
+
+```contract
+use quiz-projector from "local/projector"
+
+component App:
+  state revealed = false
+  action reveal:
+    revealed = true
+  view:
+    column:
+      button "Reveal" press=reveal
+      quiz-projector question="Two plus three?" answer=(revealed ? "Five" : "") width=1 height=1
+```
+
+The provider registers a [scene accessory](https://developer.apple.com/documentation/uikit/presenting-content-on-a-connected-display)
+and passes it only these two properties. Pass an empty answer until it
+may be seen. After a reconnect, the display shows the current values.
+
+An app with one window needs no scene setting. To let people open several
+quiz windows on iPad, [mark a route `window=new`](https://exact.expo.dev/docs/learn/windows),
+which makes the build declare support for multiple scenes. Each window
+registers its own accessory and UIKit chooses which one to present.
+Until UIKit presents it, the display can mirror the device. Check the
+projector before you show private material.
+
 ## Ask for access
 
 Add a line such as `requires media.camera` inside the module section.
