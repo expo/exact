@@ -822,13 +822,17 @@ pub(crate) fn prepare_with_expanded_tier(
         let reused = cached.and_then(|selection| prune_elements(file, &keep, selection));
         let (ex, called, errors) = match reused {
             Some((ex, called)) => (ex, called, Vec::new()),
-            None => contract_syntax::inline::expand_selective_sites(
-                file,
-                &keep,
-                Some(&retain),
-                capture_callers,
-                expanded,
-            ),
+            None => {
+                #[cfg(test)]
+                EXPANSIONS.set(EXPANSIONS.get() + 1);
+                contract_syntax::inline::expand_selective_sites(
+                    file,
+                    &keep,
+                    Some(&retain),
+                    capture_callers,
+                    expanded,
+                )
+            }
         };
         // Collect use contexts from the expanded root AND from kept component bodies (for nested DAG uses).
         let mut contexts = use_contexts(
@@ -1184,4 +1188,9 @@ component Title:
             assert_eq!(reused, select(&checked));
         }
     }
+}
+
+#[cfg(test)]
+std::thread_local! {
+    pub(crate) static EXPANSIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }

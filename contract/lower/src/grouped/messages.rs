@@ -206,6 +206,9 @@ fn partial(nodes: &[Node]) -> bool {
 fn shown(nodes: &[Node], span: Span) -> Expr {
     match nodes {
         [chain] if partial(nodes) => {
+            if let Some(live) = live_arm(chain) {
+                return shown(live, span);
+            }
             let (first, second) = arms(chain).expect("only a chain is partial");
             choose(chain, shown(first, span), shown(second, span))
         }
@@ -260,6 +263,16 @@ pub(super) fn conditional_footer(
         return None;
     }
     let [below, bare] = [0, 1].map(|at| spaces.map(|boxes| boxes[at].clone()));
+    let mut chain = chain;
+    // Keep a region that binds names used by the inner condition.
+    while let Some([inner]) = live_arm(chain) {
+        if let Node::When { tag, .. } = chain {
+            if declaration_arms.contains(&(*tag, 0)) || declaration_arms.contains(&(*tag, 1)) {
+                break;
+            }
+        }
+        chain = inner;
+    }
     let mut out = chain.clone();
     let (first, second) = match &mut out {
         Node::When {
@@ -516,4 +529,45 @@ fn literal(e: &Expr) -> Option<String> {
 
 fn same_literal(a: &Expr, b: &Expr) -> bool {
     literal(a).is_some_and(|a| literal(b) == Some(a))
+}
+
+#[test]
+fn a_settled_footer_leaves_only_the_dynamic_condition() {
+    let file = contract_syntax::parse(
+        r#"component App:
+  state show = true
+  view:
+    Note(flag=false, show=show)
+component Note(flag: bool, show: bool):
+  view:
+    footer:
+      if flag:
+        text "Other"
+      else:
+        if show:
+          text "Note"
+"#,
+    )
+    .unwrap();
+    let full = contract_syntax::inline::expand(&file).unwrap();
+    let (pruned, errors) = contract_syntax::inline::expand_pruned(&file, false, &full);
+    assert!(errors.is_empty());
+    let label = &pruned.root.view[0];
+    let arms = HashSet::new();
+    let shown = footer_shown(label, &arms).unwrap();
+    let footer = conditional_footer(label, None, &arms).unwrap();
+    assert!(
+        matches!(
+            footer,
+            Node::When {
+                cond: Expr::Ident(..),
+                ..
+            }
+        ),
+        "{footer:?}"
+    );
+    assert!(
+        matches!(shown, Expr::Ternary(ref cond, ..) if matches!(**cond, Expr::Ident(..))),
+        "{shown:?}"
+    );
 }
