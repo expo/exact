@@ -44,6 +44,7 @@ pub struct Packages {
     pub picked_files: bool,
     pub playback_level: bool,
     documents: bool,
+    launch_file: bool,
     safari_services: bool,
     pub apple_sign_in: bool,
     /// The domain whose passkeys the app may use.
@@ -583,7 +584,7 @@ impl Packages {
         }
         if !self.can_register() {
             let uses =
-                "app.launch, app.spotlight, notifications that open a page, background tasks, temporary files or the playback level";
+                "app.launch, app.spotlight, notifications that open a page, background tasks, launch files, temporary files or the playback level";
             return Ok(Err(format!("a module uses {uses}")));
         }
         if let Some(shader) = self.graph.shaders.first() {
@@ -685,7 +686,7 @@ impl Packages {
     /// object and links the two SDK archives once in the final executable.
     pub fn attach_installed(&self, ctx: &Build<'_>, sdk_dir: &Path) -> Result<Vec<String>, String> {
         reject_if!(!self.can_register() =>
-            "the installed host supports only local providers without background tasks, temporary files, app.launch or app.spotlight");
+            "the installed host supports only local providers without background tasks, launch files, temporary files, app.launch or app.spotlight");
         fs::create_dir_all(ctx.out).map_err(|e| e.to_string())?;
         let mode = Composition::Installed(sdk_dir);
         let mut flags = development_flags(ctx.sdk_name, ctx.cache, "");
@@ -877,6 +878,7 @@ impl Packages {
 
     fn can_register(&self) -> bool {
         !self.temporary_files
+            && !self.launch_file
             && !self.playback_level
             // The host imports the provider for the path of a tap.
             && !self.reminder_paths
@@ -1240,6 +1242,9 @@ impl Packages {
             if self.temporary_files {
                 runtime.push(sdk.join("ExactTemporaryFiles.swift"));
             }
+            if self.picked_files || self.launch_file {
+                runtime.push(sdk.join("ExactFileSnapshot.swift"));
+            }
             if self.picked_files {
                 runtime.push(sdk.join("ExactPickedFiles.swift"));
                 runtime.push(root().join("apple/image-pipeline/ExactAppFiles.swift"));
@@ -1250,6 +1255,9 @@ impl Packages {
             }
             if self.playback_level {
                 runtime.push(sdk.join("ExactPlayback.swift"));
+            }
+            if self.launch_file {
+                runtime.push(sdk.join("ExactLaunchFile.swift"));
             }
             if self.documents {
                 runtime.push(sdk.join("ExactDocuments.swift"));

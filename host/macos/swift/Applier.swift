@@ -1147,6 +1147,7 @@ extension SessionView {
         ? MacInlineRuns() : MacInlineRuns(self, snapshot, id, rawText, &fonts)
       textView.axHidden = linkText != nil || axHidden
       if linkText == nil { nameMacText(textView, snapshot, id) }
+      bindMacNumber(textView, rawText.isEmpty ? 0 : clampInfo.numeric >> 6)
       textView.applyTextBox(ts)
       textView.configure(
         text: rawText, font: font,

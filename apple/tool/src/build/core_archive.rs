@@ -497,7 +497,6 @@ pub struct UIKitFeatures {
     pub(super) sheet_return: bool,
     pub(super) sheet_stops: bool,
     pub(super) modal_blur: bool,
-    pub(super) show_picker: bool,
     pub(super) watch_state: bool,
     pub(super) widget_values: bool,
     pub(super) app_intents: bool,
@@ -627,6 +626,7 @@ pub struct CoreArchivePlan {
     pub layout_pan: bool,
     pub interest: bool,
     pub file_picker: bool,
+    pub show_picker: bool,
     pub file_cancel: bool,
     pub file_error: bool,
     pub slider_text: bool,
@@ -807,7 +807,7 @@ impl CoreArchivePlan {
             && !self.app_modules
             && !self.clipboard_writer
             && !self.clipboard_html
-            && !self.uikit.show_picker
+            && !self.show_picker
             && self.event_streams.is_empty()
             && self.queries.is_none()
             && self.mac_store.is_none()
@@ -919,7 +919,7 @@ fn host_cfgs(plan: &CoreArchivePlan, linked: bool) -> impl Iterator<Item = &'sta
         (plan.share_results, "exact_share_results"),
         (plan.share_html, "exact_share_html"),
         (plan.share_preview, "exact_share_preview"),
-        (plan.uikit.show_picker, "exact_show_picker"),
+        (plan.show_picker, "exact_show_picker"),
         (plan.reveal_results, "exact_reveal_results"),
         (plan.motion_transaction, "exact_motion_transaction"),
         (plan.motion_transaction, "exact_apple_motion"),

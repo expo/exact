@@ -220,8 +220,8 @@ Run `exact check web app.contract --json` in the app directory before porting a 
 | Target | [Local fixture](../apps/notes/fixtures/local/app.contract) (local rows) | [Notes release](../apps/notes/release/app.contract) (account rows) |
 | --- | --- | --- |
 | Static web | Refused | Refused |
-| Android | Refused | Refused |
-| iOS | Qualification build only | Admitted by the account build |
+| Android | Admitted by the native host | Refused |
+| iOS | Admitted by the standalone build | Admitted by the account build |
 | macOS | Admitted by the native host | Admitted by the account build (unverified for distribution) |
 | Linux | Admitted by the native host | Admitted by the account build |
 | Windows | Refused | Refused |
@@ -563,6 +563,15 @@ component App:
 Each shortcut or menu action swaps the block containing the caret or selection with one neighbor. Lists, quotes and fenced code move whole. The selection follows the block, and one Undo restores the previous text. Nothing moves during composition, across multiple selected blocks, on a blank separator or past either end of the document.
 
 On iOS and macOS every `format` command edits the native text area, and VoiceOver hears which block a move passed or why nothing moved. On both, a result longer than `maxlength` leaves the field unchanged. If a block move does not fit, only iOS announces that the limit stopped it.
+
+In a standalone Android app, the field styles headings, bold, italic, code, strikethrough, links and quotes, and shows the Markdown marks in paler ink. Each `format` command that changes the text is one step of Undo. A block moves only in the field that has the focus, and TalkBack hears which block it passed.
+
+On Android, a command that does not apply, or whose result is longer than `maxlength`, leaves the text unchanged and writes the reason to the log. Unless it moves a block, such a command can still give the field the focus.
+
+`exact check android` refuses `format` in an app where no `textarea` can have `markup="markdown"`. It also refuses these on a Markdown `textarea`:
+
+- `-exact-block-handles=true`. Remove it, and call `format` with `"moveBlockUp"` or `"moveBlockDown"` instead.
+- `atoms` and `atomFaces`. Remove both to keep the Markdown styles, or remove `markup` to keep the pills of `prefix` tokens. [Atoms](../docs/site/pages/contract-grammar.md#atoms) lists the other limits.
 
 With `-exact-block-handles=true` on iOS and macOS, VoiceOver offers both moves as actions, and the menu of the text has a Move Block submenu. macOS also shows the handle at the left of the text, with the same menu and drag as on the web. It keeps 28 points free for it. If the field has `field-sizing="content"`, set that padding yourself. iOS shows no handle.
 

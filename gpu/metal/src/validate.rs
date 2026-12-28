@@ -20,11 +20,17 @@ fn finish_binding_sizes(mut list: Vec<((u32, u32), u64)>) -> BindingSizes {
 pub(super) struct Checks<'a, F> {
     frame: &'a Frame,
     existing: &'a Map,
+    rate_maps: Option<&'a BTreeMap<u32, rate::RateMap>>,
     /// A registered variant of a key: for these vertex layouts, or any when `None`.
     variants: F,
     max_threads: [u32; 3],
     max_total_threads: u64,
     modules: BTreeMap<u32, ShaderKey>,
+    #[cfg(target_os = "macos")]
+    mesh_programs: &'static [MeshProgram],
+    /// The frame's own pipelines that a mesh program replaces.
+    #[cfg(target_os = "macos")]
+    meshes: std::collections::BTreeSet<u32>,
     pub minimums: BTreeMap<u32, BindingSizes>,
     pub compute_minimums: BTreeMap<u32, BindingSizes>,
     pipeline: Option<u32>,
@@ -65,10 +71,15 @@ impl<'a, F: Fn(ShaderKey, Option<&[u8; 32]>) -> Option<&'a BakedMetalVariant>> C
         Self {
             frame,
             existing,
+            rate_maps: None,
             variants,
             max_threads: [1024, 1024, 1024],
             max_total_threads: 1024,
             modules: BTreeMap::new(),
+            #[cfg(target_os = "macos")]
+            mesh_programs: &[],
+            #[cfg(target_os = "macos")]
+            meshes: Default::default(),
             minimums: BTreeMap::new(),
             compute_minimums: BTreeMap::new(),
             pipeline: None,
@@ -88,10 +99,34 @@ impl<'a, F: Fn(ShaderKey, Option<&[u8; 32]>) -> Option<&'a BakedMetalVariant>> C
         }
     }
 
+    pub fn with_rate_maps(mut self, maps: &'a BTreeMap<u32, rate::RateMap>) -> Self {
+        self.rate_maps = Some(maps);
+        self
+    }
+
     pub fn with_compute_limits(mut self, max_threads: [u32; 3], max_total_threads: u64) -> Self {
         self.max_threads = max_threads;
         self.max_total_threads = max_total_threads;
         self
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn with_mesh_programs(mut self, programs: &'static [MeshProgram]) -> Self {
+        self.mesh_programs = programs;
+        self
+    }
+
+    #[cfg(target_os = "macos")]
+    fn mesh_draw(&self) -> Result<(), String> {
+        if self.mesh_programs.is_empty() {
+            return Ok(());
+        }
+        let mesh = self.pipeline.is_some_and(|index| {
+            self.meshes.contains(&index)
+                || matches!(self.existing.get(&(Kind::RenderPipeline as u32, index)),
+                    Some(Object::Pipeline(p)) if p.mesh.is_some())
+        });
+        require(!mesh, "mesh pipeline requires DrawIndirect")
     }
 
     fn shader_key(&self, index: u32) -> Option<ShaderKey> {
@@ -105,7 +140,43 @@ impl<'a, F: Fn(ShaderKey, Option<&[u8; 32]>) -> Option<&'a BakedMetalVariant>> C
 
     pub fn command(&mut self, c: &Command, view: ValidationView<'_, '_>) -> Result<(), String> {
         use Command::*;
+        #[cfg(target_os = "macos")]
+        if matches!(
+            c,
+            Draw(..)
+                | DrawIndexed(..)
+                | DrawIndexedIndirect(..)
+                | MultiDrawIndirectCount(..)
+                | MultiDrawIndexedIndirectCount(..)
+        ) {
+            self.mesh_draw()?;
+        }
         match c {
+            WriteTexture(h, rect, ..)
+            | WriteTextureMip(h, rect, ..)
+            | CopyTexture {
+                target: h,
+                region: rect,
+                ..
+            } => {
+                if let Some(Object::Texture(t)) =
+                    self.existing.get(&(Kind::Texture as u32, h.index))
+                    && let Some(atlas) = &t.sparse
+                {
+                    let target = match c {
+                        CopyTexture { x, y, .. } => Rect {
+                            x: *x,
+                            y: *y,
+                            ..*rect
+                        },
+                        _ => rect.clone(),
+                    };
+                    require(
+                        atlas.residency.covers(&target),
+                        "map all atlas tiles before writing",
+                    )?;
+                }
+            }
             // The executor keeps 8 bind group and 16 vertex buffer slots.
             SetBindGroup(slot, _) if *slot as usize >= self.groups.len() => {
                 return Err("Metal bind group slot limit; fix: use a slot below 8".into());
@@ -160,6 +231,17 @@ impl<'a, F: Fn(ShaderKey, Option<&[u8; 32]>) -> Option<&'a BakedMetalVariant>> C
                 self.check_compute_state(&view)?;
             }
             CreateRenderPipeline(h, d) => {
+                #[cfg(target_os = "macos")]
+                if !self.mesh_programs.is_empty() {
+                    let vertex = arena(self.frame, d.vertex_entry)?;
+                    if self
+                        .mesh_programs
+                        .iter()
+                        .any(|p| p.vertex.as_bytes() == vertex)
+                    {
+                        self.meshes.insert(h.index);
+                    }
+                }
                 if let Some(key) = self.shader_key(d.shader.index) {
                     let layouts = vertex_layouts_digest(&d.vertices);
                     let variant = (self.variants)(key, Some(&layouts)).ok_or_else(|| {
@@ -190,6 +272,12 @@ impl<'a, F: Fn(ShaderKey, Option<&[u8; 32]>) -> Option<&'a BakedMetalVariant>> C
                 let mut check_att = |att_view: &Handle<TextureView>, clear_discard, msg| {
                     let d = view.attachment(att_view)?;
                     self.extent = Some(view.attachment_size(att_view)?);
+                    if let Some(map) = self.rate_maps.and_then(|maps| maps.get(&p.pass)) {
+                        require(
+                            self.extent == Some(map.screen) && d.samples == SampleCount::One,
+                            "Metal rate map requires single-sample attachments matching its screen",
+                        )?;
+                    }
                     require(!is_transient(d) || clear_discard, msg)
                 };
                 for a in &p.colors {
@@ -265,7 +353,10 @@ impl<'a, F: Fn(ShaderKey, Option<&[u8; 32]>) -> Option<&'a BakedMetalVariant>> C
                     });
                 }
             }
-            DrawIndirect(..) | DrawIndexedIndirect(..) => self.check_draw_state(&view)?,
+            DrawIndirect(..)
+            | DrawIndexedIndirect(..)
+            | MultiDrawIndirectCount(..)
+            | MultiDrawIndexedIndirectCount(..) => self.check_draw_state(&view)?,
             Present { target } => {
                 let texture = match target {
                     PresentTarget::Surface { texture, .. }

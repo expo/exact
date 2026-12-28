@@ -544,10 +544,16 @@ pub fn apple_access(
     for grant in required {
         if let GrantSpec::Capability { name } = grant {
             if picked_file_grant(target, name) {
-                if !permits_temporary_files(&manifest, name) {
+                let viewer =
+                    target == Target::Macos && name == "fs.read" && permits_launch_file(&manifest);
+                if viewer {
+                    result.names.push("fs.read doc:/".into());
+                }
+                if permits_temporary_files(&manifest, name) {
+                    result.names.push(name.clone());
+                } else if !viewer {
                     return Err(format!("{id} requires {name} app:/tmp in app.json grants").into());
                 }
-                result.names.push(name.clone());
                 continue;
             }
         }

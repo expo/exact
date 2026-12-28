@@ -345,6 +345,9 @@ pub(crate) fn call_refusal(package: &str, operation: &str, target: &str) -> Opti
     if package != CLIPBOARD {
         return None;
     }
+    if operation == local::clipboard::WRITE_ITEMS && !matches!(target, "ios" | "macos") {
+        return Some(local::clipboard_items_refusal(target));
+    }
     let paste = match target {
         "windows" => "let a person paste into a text field",
         "android" | "web" => "always show the button that pastes, and call `readText` from it",
