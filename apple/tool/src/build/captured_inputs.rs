@@ -613,9 +613,25 @@ pub fn emit_installers(
     swift: &mut String,
     prefix: &str,
     resident: bool,
+    receivers: [bool; 5],
+) {
+    emit_session_installers(header, swift, prefix, resident, receivers, None);
+}
+
+pub(super) fn emit_session_installers(
+    header: &mut String,
+    swift: &mut String,
+    prefix: &str,
+    resident: bool,
     [field, submit, keys, hover, gesture]: [bool; 5],
+    elapsed: Option<&str>,
 ) {
     let mut calls = Vec::new();
+    if let Some(owner) = elapsed {
+        let symbol = format!("exact_{owner}_install_elapsed_clock");
+        *header += &format!("bool {symbol}(void *);\n");
+        calls.push(format!("{symbol}(session)"));
+    }
     for hook in super::selected([
         (field, "field_policy"),
         (submit, "field_submit"),

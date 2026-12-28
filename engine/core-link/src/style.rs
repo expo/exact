@@ -721,6 +721,7 @@ fn set(
         K::TextWrapStyle => Some(|p| p.text_wrap_style as u16),
         K::WritingMode => Some(|p| p.writing_mode as u16),
         K::FieldSizing => Some(|p| p.field_sizing as u16),
+        K::ContentTransition => Some(|p| p.content_transition as u16),
         K::TextBoxTrim => Some(|p| p.text_box_trim as u16),
         K::TextBoxEdge => Some(|p| p.text_box_edge as u16),
         K::FontStyle => Some(|p| p.font_style as u16),

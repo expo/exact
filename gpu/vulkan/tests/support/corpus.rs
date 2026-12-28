@@ -775,6 +775,8 @@ mod generated_frames;
 mod model_tests;
 #[path = "probe.rs"]
 mod probe;
+#[path = "recording.rs"]
+mod recording;
 #[path = "repair_tests.rs"]
 mod repair_tests;
 

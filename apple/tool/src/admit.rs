@@ -679,12 +679,22 @@ pub fn unplaced_tabs(
         .collect()
 }
 
-/// The names of row images that a menu does not read.
-pub fn unread_menu_images(plan: &Plan) -> Vec<(AdmissionSite, String)> {
+/// The parts of an authored menu that UIKit cannot display.
+pub fn menu_warnings(plan: &Plan) -> Vec<(AdmissionSite, String)> {
     let text = "An iOS menu names a row by its text and does not read the `alt` or `aria-label` of the row's image. Write `alt=\"\"` on the image, or put the whole name in an `aria-label` on the row.";
-    popovers::unread_image_names(plan, inactive_site)
+    popovers::unread_menu_bindings(plan, inactive_site)
         .into_iter()
-        .map(|(image, name)| (NodeBinding(image, name), text.to_owned()))
+        .map(|(node, binding)| {
+            let value = plan.binding(binding);
+            let warning = if value.is_prop(PropId::PositionAnchor) {
+                "On iOS only a page button can open a menu at its `position-anchor`. Open this menu with `popovertarget` on a page button or omit `position-anchor`."
+            } else if value.is_style(exact_schema::StyleId::PositionArea) {
+                "UIKit chooses the side of a menu. Omit `position-area` or use a popover without `role=\"menu\"` to request a side on iOS."
+            } else {
+                text
+            };
+            (NodeBinding(node, binding), warning.to_owned())
+        })
         .collect()
 }
 

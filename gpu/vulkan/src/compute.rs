@@ -36,7 +36,11 @@ pub(super) fn pass(
             image,
             range,
             Layout::GENERAL,
-            COMPUTE_STORAGE_WRITE,
+            if image.desc.format.is_atomic_image() {
+                COMPUTE_STORAGE_RW
+            } else {
+                COMPUTE_STORAGE_WRITE
+            },
             true,
         );
     }
@@ -87,7 +91,11 @@ pub(super) fn pass(
                                     image,
                                     range,
                                     Layout::GENERAL,
-                                    COMPUTE_STORAGE_WRITE,
+                                    if image.desc.format.is_atomic_image() {
+                                        COMPUTE_STORAGE_RW
+                                    } else {
+                                        COMPUTE_STORAGE_WRITE
+                                    },
                                     true,
                                 );
                             }

@@ -71,8 +71,11 @@ impl<'a> Recording<'a> {
                     if texture.desc.usage.contains(TextureUsage::TRANSIENT) {
                         self.access.initialize_transient_image(h.index, texture);
                     } else {
-                        self.access
-                            .initialize_image(h.index, texture, TRANSFER_WRITE);
+                        if texture.raw.allocated().reused {
+                            self.access
+                                .take_over(encoder, count, texture, |id| r.texture(id));
+                        }
+                        self.access.initialize_image(h.index, texture);
                         self.access.flush(encoder, count);
                         if texture.desc.format.is_compressed() {
                             self.zero_compressed_image(encoder, texture, belt, count)
@@ -145,16 +148,39 @@ impl<'a> Recording<'a> {
                     );
                     count.upload_bytes(len as u64);
                 }
-                CopyBlocks { source, target } => {
+                CopyBlocks { source, target } | CopyBlockRegion { source, target, .. } => {
                     let src = r.buffer(source.index);
                     let dst = r.texture(target.index);
-                    let range = dst.range(0, 1, 0, 1);
-                    self.access.define(encoder, count, target.index, dst, range);
                     let format = dst.desc.format;
-                    let bytes = format.row_bytes(dst.desc.size.width)
-                        * u64::from(format.block_rows(dst.desc.size.height));
-                    self.access
-                        .buffer(source.index, src, 0..bytes, TRANSFER_READ, false);
+                    let Size { width, height } = dst.desc.size;
+                    let full = Rect {
+                        x: 0,
+                        y: 0,
+                        width,
+                        height,
+                    };
+                    let (area, offset, pitch, layer, mip) = match c {
+                        CopyBlockRegion {
+                            region,
+                            offset,
+                            bytes_per_row,
+                            layer,
+                            mip,
+                            ..
+                        } => (region, *offset, u64::from(*bytes_per_row), *layer, *mip),
+                        _ => (&full, 0, format.row_bytes(width), 0, 0),
+                    };
+                    let range = dst.range(mip, 1, layer, 1);
+                    self.access.define(encoder, count, target.index, dst, range);
+                    let bytes = pitch * u64::from(format.block_rows(area.height) - 1)
+                        + format.row_bytes(area.width);
+                    self.access.buffer(
+                        source.index,
+                        src,
+                        offset..offset + bytes,
+                        TRANSFER_READ,
+                        false,
+                    );
                     self.access.image(
                         target.index,
                         dst,
@@ -164,14 +190,12 @@ impl<'a> Recording<'a> {
                         true,
                     );
                     self.access.flush(encoder, count);
-                    let Size { width, height } = dst.desc.size;
-                    let rect = Rect {
-                        x: 0,
-                        y: 0,
-                        width,
-                        height,
-                    };
-                    encoder.write_image(src, dst.raw.allocated(), copy(dst, 0, &rect, 0, 0));
+                    let row_length =
+                        pitch as u32 / format.bytes_per_block() * format.block_size().0;
+                    let region = copy(dst, 0, area, layer, mip)
+                        .buffer_offset(offset)
+                        .buffer_row_length(row_length);
+                    encoder.write_image(src, dst.raw.allocated(), region);
                 }
                 CopyTexture {
                     source,
@@ -748,6 +772,7 @@ fn records_commands(command: &Command) -> bool {
         | Command::ReadTexture { .. }
         | Command::ReadBuffer { .. }
         | Command::CopyBlocks { .. }
+        | Command::CopyBlockRegion { .. }
         | Command::CopyTexture { .. }
         | Command::Present { .. } => true,
         _ => false,

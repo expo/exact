@@ -67,7 +67,12 @@ impl WgpuDevice {
         for (index, c) in frame.commands.iter().enumerate() {
             let refused = match c {
                 #[cfg(not(target_arch = "wasm32"))]
-                Command::CopyBlocks { .. } => Some("block copies require native Metal or Vulkan; fix: upload the blocks with WriteTexture".into()),
+                Command::CreateTexture(_, d) | Command::CreateMipTexture(_, d, _) if d.format.is_atomic_image() => Some("R64Uint requires native Vulkan; fix: keep the keys in a storage buffer".into()),
+                #[cfg(not(target_arch = "wasm32"))]
+                Command::CreateBindGroupLayout(_, entries) if entries.iter().any(|b| b.kind == BindingKind::StorageTextureAtomicR64Uint) =>
+                    Some("64-bit image atomics require native Vulkan; fix: keep the keys in a storage buffer".into()),
+                #[cfg(not(target_arch = "wasm32"))]
+                Command::CopyBlockRegion { .. } | Command::CopyBlocks { .. } => Some("block copies require native Metal or Vulkan; fix: upload the blocks with WriteTexture".into()),
                 Command::CreateBindGroupLayout(_, entries) if entries.iter().any(|b| b.kind == BindingKind::TextureHeap) =>
                     Some("texture heaps require native Metal or Vulkan; fix: bind each texture array on its own".into()),
                 Command::CreateBindGroupLayout(_, entries) => entries

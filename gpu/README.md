@@ -82,6 +82,36 @@ crates forbid unsafe code and declare no Cargo features.
 - Simulated loss exercises generation changes on the same physical device.
   Physical loss requires the asynchronous `recover_device` entry point.
 
+## Native recording and texture storage
+
+`record_passes` splits a slice among scoped CPU workers. Each callback emits one
+complete render or compute pass. The returned frame keeps the slice order, even
+when workers finish out of order. Submit it normally or pass it to
+`MetalDevice::prepare` or `GraphicsQueue::prepare`.
+
+A prepared template owns the frame and borrows its device exclusively. Create
+resources first. Use `replay(id)` for each submission and `poll()` for replies.
+Replays reuse validation and encode fresh native commands with the current
+hazards and completion tracking. Use `into_frame()` to release the device before
+changing bindings, residency or presentation. Prepare again after such changes.
+Creation, destruction and presentation inside a template are refused.
+
+Within a frame without presentation, destroying a texture releases its storage
+for a later creation with the same descriptor and mip count. Metal reuses one
+tracked texture per slot on the primary queue and skips reuse with asynchronous
+compute enabled. Vulkan binds compatible images to one suballocation and orders
+the transition before clearing the next image. Dedicated allocations and
+memoryless or lazily allocated attachments keep their existing paths.
+
+For a single-level sampled RGBA8 atlas, call `MetalDevice::create_atlas` with a
+tile budget. A returned tile size means the atlas starts unmapped. Pass the
+complete desired set of tile coordinates to `set_atlas_tiles` before uploading.
+This operation waits for the queue. Retained tiles keep their pixels and newly
+mapped tiles start at zero. Uploads and copies into unmapped tiles are refused.
+A zero budget, unsupported sparse storage or a budget covering the whole image
+selects a dense texture and returns `None`. Other executors can use
+`Command::CreateTexture(handle, atlas_texture(size))` for dense storage.
+
 ## Checks and bounds
 
 Run these with `CARGO_BUILD_JOBS=4`:

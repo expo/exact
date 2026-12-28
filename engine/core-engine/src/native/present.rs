@@ -117,6 +117,12 @@ pub(in super::super) fn present<const SELECT: u32>(
     paint: Option<&PaintInputs<'_>>,
     presentation: Presentation,
 ) -> Result<(), String> {
+    #[cfg(exact_shared_labels)]
+    if let Some(name) =
+        crate::carried::owned_text(&row.properties, PropId::SharedElement).filter(|s| !s.is_empty())
+    {
+        insert(sides, exact_scene::SharedLabel::new(node), name);
+    }
     // An `iframe` opens its document there.
     if kind == Kind::Scroll || cfg!(exact_reader_place) && kind == Kind::WebView {
         use exact_core_plan::lists::scroll_offset;

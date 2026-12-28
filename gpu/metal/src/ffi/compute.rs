@@ -239,3 +239,31 @@ pub(crate) fn execute_counted(
         );
     }
 }
+
+pub(crate) fn start_compute_pipeline(
+    device: &ProtocolObject<dyn MTLDevice>,
+    function: &ProtocolObject<dyn MTLFunction>,
+) -> mpsc::Receiver<Result<Obj<dyn MTLComputePipelineState>, String>> {
+    let (send, receive) = mpsc::channel();
+    let complete = block2::RcBlock::new(
+        move |state: *mut ProtocolObject<dyn MTLComputePipelineState>,
+              error: *mut objc2_foundation::NSError| {
+            let result = native("complete compute pipeline", || {
+                // SAFETY: Metal lends both nullable objects until the callback returns.
+                unsafe { Retained::retain(state).ok_or_else(|| error_text(error.as_ref())) }
+            })
+            .and_then(|result| result);
+            // A replaced shader or lost device drops the registration's receiver.
+            let _ = send.send(result);
+        },
+    );
+    // SAFETY: Metal copies the block and retains the registered function.
+    // Only the channel sender crosses the callback boundary.
+    unsafe {
+        device.newComputePipelineStateWithFunction_completionHandler(
+            function,
+            block2::RcBlock::as_ptr(&complete),
+        )
+    };
+    receive
+}

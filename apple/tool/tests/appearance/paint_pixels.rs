@@ -994,3 +994,131 @@ fn gradients_and_inset_shadows_follow_a_box_in_transition() -> Result<()> {
     }
     Err(format!("a gradient or an inset shadow left its box, wrong pixels: {differs:?}").into())
 }
+
+#[test]
+#[ignore = "samples the label in a simulator window"]
+fn shared_label_moves_between_rows() -> Result<()> {
+    let _lease = super::super::appearance_lease()?;
+    let source = super::paint_source(
+        r##"style Move:
+  -exact-layout-transition="2000s linear -1000s"
+  color="#ff0000"
+  font-size=32
+component Search:
+  state editing = false
+  state restored = false
+  task start mount:
+    after(300, restore)
+  task move mount:
+    after(1200, toggle)
+  action restore:
+    motion(transition="none")
+    restored = true
+  action toggle:
+    editing = true
+  view:
+    scroll height="100%" background-color="#000000":
+      column padding-top=160:
+        if restored:
+          row:
+            text "Find" color="#0000ff" sharedElement="still" -exact-layout-transition="2000s linear -1000s"
+        else:
+          row justify-content="center":
+            text "Find" color="#0000ff" sharedElement="still" -exact-layout-transition="2000s linear -1000s"
+        if editing:
+          row:
+            text "Step" color="#00ff00" sharedElement="step" -exact-layout-transition="0s 2000s"
+          row gap=8:
+            text "Find" sharedElement="label" class=Move
+            input aria-label="Query"
+          row justify-content="center":
+            text "Find" sharedElement="back" class=Move
+        else:
+          row justify-content="center":
+            text "Step" color="#00ff00" sharedElement="step" -exact-layout-transition="0s 2000s"
+          row justify-content="center":
+            text "Find" sharedElement="label" class=Move
+          row:
+            text "Find" sharedElement="back" class=Move
+"##,
+    )?;
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        "shared-label",
+        &source,
+    )?;
+    let mut device =
+        Simulator::named_for_automation(&format!("mo-shared-label-rest-{}", std::process::id()))?;
+    device.install(&product)?;
+    let path = source.with_extension("png");
+    for reduced in ["NO", "YES"] {
+        simctl(&[
+            "spawn",
+            &device.id,
+            "defaults",
+            "write",
+            "com.apple.Accessibility",
+            "ReduceMotionEnabled",
+            "-bool",
+            reduced,
+        ])?;
+        let pid = device.start(&product, &[])?;
+        let mut edges = [(usize::MAX, 0); 2];
+        let mut ok = false;
+        for _ in 0..SCREENSHOT_ATTEMPTS {
+            simctl(&["io", &device.id, "screenshot", &path.to_string_lossy()])?;
+            let image = Pixels::read(&path)?;
+            let mut rows = Vec::new();
+            let mut still = image.width;
+            let mut step = image.width;
+            for y in 0..image.height {
+                let mut red = (0..image.width).filter(|&x| {
+                    match image.rgb(x, y) {
+                        [0..=50, 0..=50, 200..=255] => still = still.min(x),
+                        [0..=50, 200..=255, 0..=50] => step = step.min(x),
+                        [200..=255, 0..=50, 0..=50] => return true,
+                        _ => {}
+                    }
+                    false
+                });
+                if let Some(x) = red.next() {
+                    rows.push((y, x, red.next_back().unwrap_or(x)));
+                }
+            }
+            let (Some(&(top, _, _)), Some(&(bottom, _, _))) = (rows.first(), rows.last()) else {
+                continue;
+            };
+            edges = [(usize::MAX, 0); 2];
+            for (y, left, right) in rows {
+                let (start, end) = &mut edges[usize::from(y > (top + bottom) / 2)];
+                *start = (*start).min(left);
+                *end = (*end).max(right);
+            }
+            let [(a, b), (c, d)] = edges;
+            if b <= a || d <= c {
+                continue;
+            }
+            let near = |x: usize, ratio: f64| (x as f64 / image.width as f64 - ratio).abs() < 0.05;
+            ok = near(still, 0.0)
+                && (b - a).abs_diff(d - c) <= 3
+                && if reduced == "YES" {
+                    near(a, 0.0) && near(c, 0.4) && near(step, 0.0)
+                } else {
+                    near(a, 0.2) && near(c, 0.2) && near(step, 0.45)
+                };
+            if ok {
+                break;
+            }
+        }
+        device.stop(pid)?;
+        eprintln!("Reduce Motion {reduced} {edges:?}");
+        if !ok {
+            return Err("labels outside expected positions".into());
+        }
+    }
+    device.delete()
+}
