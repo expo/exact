@@ -688,19 +688,7 @@ fn recycled_and_transitioned_labels_clear_stale_attributed_text_with_w1_seeds() 
     let recycle_src = fs::read_to_string(swift_dir.join("RowRecycle.swift")).unwrap();
     let typo_src = fs::read_to_string(swift_dir.join("Typography.swift")).unwrap();
     let text_style_src = fs::read_to_string(swift_dir.join("TextStyle.swift")).unwrap();
-    let button_src = format!(
-        "{}\n{}\n{}\n{}",
-        include_str!("../../../glass/ButtonRole.swift"),
-        fs::read_to_string(repo_root().join("apple/glass/ButtonConfiguration.swift")).unwrap(),
-        fs::read_to_string(swift_dir.join("ButtonCaption.swift")).unwrap(),
-        fs::read_to_string(swift_dir.join("Button.swift")).unwrap()
-    );
-    let control_src = format!(
-        "{}\n{}",
-        include_str!("../../../controls/LinkFeedbackControl.swift"),
-        include_str!("../../../controls/TextControl.swift")
-    );
-
+    let (button_src, control_src) = control_sources();
     let tmp = tempfile::tempdir().unwrap();
     let recycle_path = tmp.path().join("RowRecycle.swift");
     let typo_path = tmp.path().join("Typography.swift");
@@ -709,15 +697,7 @@ fn recycled_and_transitioned_labels_clear_stale_attributed_text_with_w1_seeds() 
     let control_path = tmp.path().join("TextControl.swift");
     let harness_path = tmp.path().join("Harness.swift");
     let bin = tmp.path().join("recycled_label");
-    let defines = [
-        "TYPOGRAPHY",
-        "TEXT_STYLES",
-        "BUTTON",
-        "HREFS",
-        "NATIVE_HINTS",
-        "APPEARANCE",
-    ];
-
+    let defines = DEFINES;
     fs::write(&recycle_path, &recycle_src).unwrap();
     fs::write(&typo_path, &typo_src).unwrap();
     fs::write(&text_style_path, &text_style_src).unwrap();
@@ -1026,5 +1006,121 @@ fn recycled_and_transitioned_labels_clear_stale_attributed_text_with_w1_seeds() 
     assert!(
         readout_err.contains("bar-owned readout must be excluded from paired row recycle plan"),
         "unexpected readout recycle seed error: {readout_err}"
+    );
+}
+
+const DEFINES: [&str; 6] = [
+    "TYPOGRAPHY",
+    "TEXT_STYLES",
+    "BUTTON",
+    "HREFS",
+    "NATIVE_HINTS",
+    "APPEARANCE",
+];
+
+fn control_sources() -> (String, String) {
+    let swift_dir = repo_root().join("apple/swift");
+    let button_src = format!(
+        "{}\n{}\n{}\n{}",
+        include_str!("../../../glass/ButtonRole.swift"),
+        fs::read_to_string(repo_root().join("apple/glass/ButtonConfiguration.swift")).unwrap(),
+        fs::read_to_string(swift_dir.join("ButtonCaption.swift")).unwrap(),
+        fs::read_to_string(swift_dir.join("Button.swift")).unwrap()
+    );
+    let control_src = format!(
+        "{}\n{}",
+        include_str!("../../../controls/LinkFeedbackControl.swift"),
+        include_str!("../../../controls/TextControl.swift")
+    );
+
+    (button_src, control_src)
+}
+
+#[test]
+fn title_fit_bounds_and_rounds_without_a_session() {
+    let tmp = tempfile::tempdir().unwrap();
+    let main = tmp.path().join("main.swift");
+    let bin = tmp.path().join("fit");
+    fs::write(
+        &main,
+        r#"
+import Foundation
+func measure(_ width: CGFloat?) -> CGSize? {
+  fitTitle(width: width, scale: 2, text: nil, characters: false) { _ in
+    CGSize(width: 20.1, height: 31.25)
+  }
+}
+precondition(measure(nil) == CGSize(width: 20.5, height: 31.5))
+precondition(measure(320) == measure(nil))
+precondition(measure(12)?.width == 12)
+precondition(measure(-1) == nil)
+"#,
+    )
+    .unwrap();
+    let root = repo_root();
+    assert!(Command::new("xcrun")
+        .arg("swiftc")
+        .arg(root.join("apple/swift/FittingWidth.swift"))
+        .arg(root.join("apple/embedding/TitleFit.swift"))
+        .arg(main)
+        .arg("-o")
+        .arg(&bin)
+        .status()
+        .unwrap()
+        .success());
+    assert!(Command::new(bin).status().unwrap().success());
+}
+
+#[test]
+#[ignore = "runs SwiftUI sizing proposals on an iOS simulator"]
+fn title_surface_measures_before_placement() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let root = repo_root();
+    let (button, control) = control_sources();
+    fs::write(dir.join("Button.swift"), button).unwrap();
+    fs::write(dir.join("TextControl.swift"), control).unwrap();
+    let (support, _) = RECYCLED_LABEL_HARNESS.split_once("@main").unwrap();
+    let options = include_str!("../../../fonts/FaceOptionsStub.swift");
+    fs::write(dir.join("Support.swift"), format!("{support}\n{options}")).unwrap();
+    let compile = |fit: &Path, name: &str| {
+        let bin = dir.join(name);
+        compile_swift(
+            &[
+                &dir.join("Button.swift"),
+                &dir.join("TextControl.swift"),
+                &dir.join("Support.swift"),
+                &root.join("apple/swift/RowRecycle.swift"),
+                &root.join("apple/swift/TextStyle.swift"),
+                &root.join("apple/swift/Typography.swift"),
+                &root.join("apple/swift/FittingWidth.swift"),
+                &root.join("apple/embedding/TitleSurface.swift"),
+                fit,
+                &root.join("apple/tool/tests/typography/TitleSurfaceProbe.swift"),
+            ],
+            &DEFINES,
+            &bin,
+        );
+        bin
+    };
+    let fit = root.join("apple/embedding/TitleFit.swift");
+    let bin = compile(&fit, "TitleSurface");
+    let seed = dir.join("Seed.swift");
+    let source = fs::read_to_string(&fit).unwrap();
+    let broken = source.replace(
+        "min(limit, ceil(fit.width * scale) / scale)",
+        "width ?? fit.width",
+    );
+    assert_ne!(source, broken);
+    fs::write(&seed, broken).unwrap();
+    let seeded = compile(&seed, "FullWidth");
+    let sim = Simulator::fresh_named(&format!("title-sizing-{}", std::process::id())).unwrap();
+    let output = sim.run_probe(&bin).unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let output = sim.run_probe(&seeded).unwrap();
+    assert!(
+        !output.status.success()
+            && String::from_utf8_lossy(&output.stdout).contains("Failed short title"),
+        "{output:?}"
     );
 }
