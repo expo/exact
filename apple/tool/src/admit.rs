@@ -628,7 +628,7 @@ pub fn check_ios_plan(
     is_origin: bool,
     check_links: bool,
 ) -> Result<Vec<String>, Vec<IosAdmissionRefusal>> {
-    check_ios_product(plan, app_dir, is_origin, false, check_links)
+    check_ios_product(plan, app_dir, is_origin, false, check_links, false)
 }
 
 mod ios_product;

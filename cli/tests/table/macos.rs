@@ -311,6 +311,73 @@ fn apple_readers_size_local_documents_with_scripts_off() {
 }
 
 #[test]
+fn only_macos_keeps_a_document_clear_of_a_bar_over_it() {
+    let source = r#"component App:
+  state bar = 80
+  action collapse:
+    bar = 34
+  view:
+    column:
+      iframe "data:text/html,Hello" sandbox="" title="Chapter" height=300 scroll-padding-bottom=bar
+      button "Collapse" press=collapse
+"#;
+    let page = source.replace("data:text/html,Hello", "https://example.org/chapter");
+    let manifest = br#"{"app":{"id":"org.example.reader","name":"Reader"}}"#;
+    for (host, source, exit) in [
+        ("macos --strict", source, 0),
+        ("ios", source, 1),
+        ("android", source, 1),
+        ("linux", source, 1),
+        ("windows", source, 1),
+        ("web", &page, 1),
+    ] {
+        let (out, _) = run(
+            &format!("exact check {host}"),
+            &[("app.contract", source.as_bytes()), ("app.json", manifest)],
+        );
+        assert_eq!(out.exit_code, exit, "{host}: {:?}", out.findings);
+        let named = |f: &exact_diag::Diagnostic| f.message.contains("Remove `scroll-padding");
+        assert_eq!(
+            out.findings.iter().any(named),
+            exit == 1,
+            "{host}: {:?}",
+            out.findings
+        );
+    }
+}
+
+#[test]
+fn only_macos_says_that_a_document_lost_its_process() {
+    let source = br#"component App:
+  state broken = false
+  action lost(e: FrameNavigation):
+    broken = true
+  action retry:
+    reload("chapter")
+  view:
+    column:
+      iframe "data:text/html,Hello" id="chapter" sandbox="" height=300 navigateerror=lost
+      if broken:
+        button "Retry" press=retry
+"#;
+    let files: Files = &[
+        ("app.contract", source),
+        (
+            "app.json",
+            br#"{"app":{"id":"org.example.reader","name":"Reader"}}"#,
+        ),
+    ];
+    let (out, _) = run("exact check macos --strict", files);
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    for host in ["ios", "linux", "windows"] {
+        let (out, _) = run(&format!("exact check {host}"), files);
+        assert_eq!(out.exit_code, 1, "{host}");
+        let named = |f: &exact_diag::Diagnostic| f.message.contains("navigateerror");
+        assert!(out.findings.iter().any(named), "{host}: {:?}", out.findings);
+    }
+}
+
+#[test]
 fn frame_sizing_names_the_targets_that_take_it() {
     let source = r#"component App:
   state count = 0

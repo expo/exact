@@ -1048,6 +1048,20 @@
       "word": "no-drag",
       "uikit": "",
       "source": "app-region=\"no-drag\": a box inside such a region that leaves the window still (LLP 1252)."
+    },
+    {
+      "name": "magicTap",
+      "prop": "accessibilityAction",
+      "word": "magic-tap",
+      "uikit": "",
+      "source": "The button that handles accessibilityPerformMagicTap in this presentation."
+    },
+    {
+      "name": "escapeAction",
+      "prop": "accessibilityAction",
+      "word": "escape",
+      "uikit": "",
+      "source": "The button that handles accessibilityPerformEscape or AppKit accessibilityPerformCancel."
     }
   ],
   "relations": [
@@ -3168,8 +3182,8 @@
         [
           "sheet_grabber",
           "u32",
-          [0, 2],
-          "LLP 1212 D3. Sheet grabber visibility, 0 automatic, 1 visible, 2 hidden."
+          [0, 6],
+          "LLP 1212 D3. Sheet grabber visibility, 0 automatic, 1 visible, 2 hidden. Bit 2, on Android alone, lets the sheet reach the top of the screen."
         ],
         [
           "title",

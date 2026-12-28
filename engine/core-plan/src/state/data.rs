@@ -969,6 +969,25 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
     }
 
+    /// A lossless delivery may run changes even when a mutation owns the next clock wake.
+    #[cfg(feature = "app-modules")]
+    pub fn immediate_change(&self) -> Option<usize> {
+        let state = self.state.as_ref()?;
+        let roots = state.timers.iter().enumerate();
+        let instances = state
+            .instance_timers
+            .iter()
+            .map(|((i, _), t)| (*i, &t.slot));
+        roots
+            .chain(instances)
+            .filter(|(i, slot)| {
+                let row = &self.plan.timers[*i];
+                slot.armed && slot.next_ms <= self.now_ms && row.change && row.interval_ms == 0
+            })
+            .min_by(|(i, a), (j, b)| a.next_ms.total_cmp(&b.next_ms).then(i.cmp(j)))
+            .map(|(i, _)| i)
+    }
+
     /// First deadline that can run application work during a seek.
     pub fn task_due(&self, live: bool) -> Option<(f64, Due)> {
         let state = self.state.as_ref()?;
@@ -1106,6 +1125,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// Run the first due action, queue head, or timer in its own transaction.
     pub fn run_due(&mut self) -> Result<Vec<SlotsId>, ActionError> {
         self.run_due_at(false, self.now_ms)
+    }
+
+    /// Fire the row selected by immediate_change without advancing the clock.
+    #[cfg(feature = "app-modules")]
+    pub fn run_stream_change(&mut self, index: usize) -> Result<Vec<SlotsId>, ActionError> {
+        timers::step(self, index, false, self.now_ms)
     }
 
     /// Run the first due action, queue head, or timer with explicit live-clock parameters.

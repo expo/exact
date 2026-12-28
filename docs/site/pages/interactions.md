@@ -904,6 +904,10 @@ component Chapters:
 - On iOS, the vertical offset of a `scroll` goes below 0 while the content bounces at the top and past the end while it bounces at the bottom. For a value that must stay in range, such as a progress bar, clamp it: `max(0, min(y, e.scrollHeight - e.clientHeight))`, where `e` is the action's [`ScrollEvent`](contract-grammar.md#scrolling-and-layout).
 - There is no `scrollTo`.
 
+On iOS, a right safe area can put the vertical scroll indicator over the last column of data. To draw it at the window edge, set `viewport-fit="cover"` on the root. Put `padding-right="env(safe-area-inset-right)"` and `overflow-x="hidden"` on the `scroll` itself. The padding narrows the rows while the scroll view, its document and its touch area span the window.
+
+With `screen` from [`exactViewport()`](styles.md), set `-exact-scroll-indicator-adjustment=(screen.safeAreaRight > 0 ? "none" : "auto")` on that scroller. This restores automatic adjustment when the right inset disappears. While adjustment is off, supply any clearance you need for both tracks with `-exact-scroll-vertical-indicator-insets` and `-exact-scroll-horizontal-indicator-insets`.
+
 ### Center a short answer and keep the first line in reach
 
 Put the answer and its explanation in a single `column`. With just one child, `justify-content="space-around"` splits any spare height equally above and below it.
@@ -1761,9 +1765,7 @@ component Stats:
 
 - `compact` goes after `inset-grouped` or `grouped`. It leaves less space between sections. The space above the first card, the space around a header or footer and the height of the rows stay as they are. A `margin-top` or `margin-bottom` of your own on a section wins. macOS has no compact spacing, so the list keeps its ordinary spacing there.
 - `readable` goes after `plain`. On iOS and iPadOS, the text of the rows, headers and footers keeps to a width that is comfortable to read, and the lines between the rows start and end with it. The rows still reach across the list, so the highlight, a press and a swipe do too. The margins follow the list's own width and the text size, and are never less than a row's ordinary margin. The web, Android, Linux, Windows and macOS have no readable margins, so the list keeps its ordinary margins there.
-- A `strong` heading has a larger type style and the color of a label. It follows the text size and keeps the alignment of the list. In a `plain` list it has the size and color of an ordinary header.
-
-iOS refuses `compact` and the `strong` heading for now, and macOS refuses the `strong` heading. `exact check` names the word and what to write there.
+- A `strong` heading uses a larger title style and the color of a label. On iOS and iPadOS it uses semibold Title 3. It follows the text size and keeps the alignment of the list. A `plain` list keeps the ordinary header size and color. On macOS, grouped forms already use bold body text for both headings.
 
 ### Lines between rows
 

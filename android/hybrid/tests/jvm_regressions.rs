@@ -782,6 +782,31 @@ object PlainStubParityTest {
     let pairs = fs::read(plain_test_classes.join("exact/android/FocusPairs.class")).unwrap();
     let keys = b"\0\x1eexact/android/KeySurfaceStubKt";
     assert!(!pairs.windows(keys.len()).any(|w| w == keys));
+    // An app with dialogs need not style its status bar. Its package has no such class.
+    let dialog_classes = stage.0.join("dialog-classes");
+    let host = root.join("android/hybrid/app/src/main/java/exact/android");
+    run_checked(
+        kotlinc()
+            .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
+            .arg(&plain_compile_cp)
+            .arg(format!("-Xfriend-paths={}", stub_classes.display()))
+            .args(
+                [
+                    "Alerts.kt",
+                    "DialogBackdrop.kt",
+                    "ExactDialogHost.kt",
+                    "SheetDetentState.kt",
+                    "SheetPredictiveBackState.kt",
+                ]
+                .map(|file| host.join("dialogs").join(file)),
+            )
+            .arg("-d")
+            .arg(&dialog_classes),
+        "kotlinc dialogs against stub_classes",
+    );
+    let dialogs = fs::read(dialog_classes.join("exact/android/ExactDialogHost.class")).unwrap();
+    let status = b"\0\x1dexact/android/StatusBarStubKt";
+    assert!(!dialogs.windows(status.len()).any(|w| w == status));
     let android = stub_classes.join("exact/android");
     let compile_only = include_str!("../compile/compile-only.txt");
     // Keep the scan independent. Adding a class to the packaging list must
@@ -793,6 +818,7 @@ object PlainStubParityTest {
         "BorderPatternStubKt.class",
         "BoxShadowStubKt.class",
         "ButtonValueStubKt.class",
+        "CanonicalStubKt.class",
         "CaretStubKt.class",
         "ChildOrderStubKt.class",
         "CollectionStubKt.class",
@@ -822,6 +848,7 @@ object PlainStubParityTest {
         "FocusPairsStubKt.class",
         "FocusStopsStubKt.class",
         "FrameCountsStubKt.class",
+        "FullSizeSheetsStubKt.class",
         "HapticsStubKt.class",
         "HitSlopStubKt.class",
         "HoverLookStubKt.class",
@@ -911,6 +938,9 @@ object PlainStubParityTest {
                 "fieldTheme",
                 "ExactFrameHost",
                 "FieldSchemeStubKt",
+                // A Kotlin source map can mention the inlined factory. A class reference
+                // has its own length-prefixed UTF-8 entry in the constant pool.
+                "\0\x1dexact/android/CanonicalStubKt",
                 "caretColor",
                 "ProgressStubKt",
                 "drawProgress",

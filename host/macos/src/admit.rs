@@ -147,6 +147,7 @@ pub(super) fn plan_refusals(
     map: Option<&contract::SourceMap>,
     is_origin: bool,
     account: bool,
+    release: bool,
 ) -> (Vec<MacosAdmissionRefusal>, bool) {
     use exact_apple_tool::admit::{
         date_time_picker_supported, inactive_site, last_prop, unkept_step, DATE_TIME_REPAIR,
@@ -241,6 +242,16 @@ pub(super) fn plan_refusals(
                 format!("host.macos.unpresented-{category}.{word}"),
                 format!("AppKit cannot present input type={word:?}"),
                 "Use a text field or an app-owned native view for this control.",
+            );
+        }
+        if last_prop(plan, &node, PropId::AccessibilityAction)
+            .and_then(|b| literal_string(plan, b.expr))
+            == Some(exact_schema::AccessibilityAction::MagicTap.name())
+        {
+            refuse(
+                "host.macos.magic-tap".into(),
+                "AppKit cannot handle Magic Tap.".into(),
+                r#"Remove `-exact-accessibility-action="magic-tap"` and keep the visible button."#,
             );
         }
         let Some(binding) = last_prop(plan, &node, PropId::AccessibilityRole) else {
@@ -381,9 +392,17 @@ pub(super) fn plan_refusals(
     // A manifest that does not read is no fault of a stream: the build refuses it by itself.
     let streams = crate::build::mapped_manifest(app_dir, map).ok();
     let streams = streams.and_then(|m| {
-        exact_apple_tool::build::streams::rows(&m, plan, !is_origin, account, true).err()
+        exact_apple_tool::build::streams::rows(&m, plan, !is_origin, account, !release).err()
     });
-    out.extend(streams.map(|message| keyed("event_streams", message)));
+    if let Some(error) = streams {
+        let mut refusal = keyed("event_streams", error.message);
+        if release {
+            refusal
+                .sites
+                .extend(error.resource.map(AdmissionSite::Resource));
+        }
+        out.push(refusal);
+    }
     if is_origin {
         out.extend(check_list_placement(plan, false).err());
     } else if let Err(message) =
@@ -464,7 +483,7 @@ pub fn check_macos_plan(
     is_origin: bool,
     check_links: bool,
 ) -> AdmissionResult {
-    check_macos_product(plan, app_dir, map, is_origin, false, check_links)
+    check_macos_product(plan, app_dir, map, is_origin, false, check_links, false)
 }
 
 /// The account selection comes from the collection before it becomes a plain plan.
@@ -475,8 +494,9 @@ pub fn check_macos_product(
     is_origin: bool,
     account: bool,
     check_links: bool,
+    release: bool,
 ) -> AdmissionResult {
-    macos_checker(app_dir, map, is_origin, account, true, false)(plan, check_links)
+    macos_checker(app_dir, map, is_origin, account, true, release)(plan, check_links)
 }
 
 /// Check what a build presents, without opening the files of `host.macos.resources`.
@@ -534,7 +554,9 @@ fn macos_checker<'a>(
                 if config.store {
                     crate::calls::store_package(app_dir, config, false).map_err(general)?;
                 }
-                Ok(plan_refusals(plan, app_dir, map, is_origin, account))
+                Ok(plan_refusals(
+                    plan, app_dir, map, is_origin, account, release,
+                ))
             })
             .clone()?;
         if check_links && !is_origin {

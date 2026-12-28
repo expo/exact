@@ -346,23 +346,29 @@ pub(super) const HELPER_SIGNING: &str = "host.macos.resources with a helper requ
 fn compile_presented_app(
     app_dir: &Path,
     inputs: Option<&mut Vec<PathBuf>>,
-    allow_prebuilt: bool,
+    release: bool,
 ) -> Result<PresentedApp, BuildError> {
-    compile_presentation(app_dir, inputs, allow_prebuilt, None)
+    compile_presentation(app_dir, inputs, release, None)
 }
 
 fn compile_presentation(
     app_dir: &Path,
     inputs: Option<&mut Vec<PathBuf>>,
-    allow_prebuilt: bool,
+    release: bool,
     preview: Option<&str>,
 ) -> Result<PresentedApp, BuildError> {
-    let resources =
-        crate::resources::plan(app_dir, allow_prebuilt).map_err(BuildError::Admission)?;
+    let resources = crate::resources::plan(app_dir, release).map_err(BuildError::Admission)?;
     let (plan, map, envelope, account) = compile_mapped_app(preview, app_dir, inputs)?;
     if let Some((full, sites)) = map.unpruned() {
-        crate::admit::check_macos_plan(full, app_dir, Some(sites), false, true)
-            .map_err(|errors| presentation(full.clone(), sites.clone(), errors))?;
+        crate::admit::check_build_plan(
+            full,
+            app_dir,
+            sites,
+            envelope.is_some(),
+            account.is_some(),
+            release,
+        )
+        .map_err(|errors| presentation(full.clone(), sites.clone(), errors))?;
     }
     let (refusals, _) = crate::admit::plan_refusals(
         &plan,
@@ -370,6 +376,7 @@ fn compile_presentation(
         Some(&map),
         envelope.is_some(),
         account.is_some(),
+        release,
     );
     reject_if!(!refusals.is_empty() => presentation(plan, map, refusals));
     let used = contract::Manifest::read(app_dir)?.check_assets(app_dir, "macos", &plan);

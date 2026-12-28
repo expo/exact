@@ -428,7 +428,7 @@ impl StylePropId {
             {
                 true
             }
-            Self::MARGIN_TOP | Self::MARGIN_LEFT | Self::MARGIN_RIGHT
+            Self::MARGIN_TOP | Self::MARGIN_LEFT | Self::MARGIN_RIGHT | Self::PAD_TOP
                 if matches!(v, ControllerMargin(0..)) =>
             {
                 true
@@ -857,6 +857,7 @@ impl ComputedStyle {
         matches!(self.margin[0], ControllerMargin(_))
             || matches!(self.margin[1], ControllerMargin(_))
             || matches!(self.margin[3], ControllerMargin(_))
+            || matches!(self.padding[0], ControllerMargin(_))
             || matches!(self.padding[1], ControllerPadding(..))
             || matches!(self.padding[3], ControllerPadding(..))
     }
@@ -1067,12 +1068,17 @@ impl ComputedStyle {
         })
     }
 
-    /// Whether this snap port or area has other scroll spacing than `old`.
+    /// Whether a snap port, snap area or document has other scroll spacing than `old`.
     #[cfg(exact_native)]
-    pub(crate) fn snap_respaced(&self, old: &Self) -> bool {
+    pub(crate) fn respaced(&self, old: &Self, kind: crate::layout_seam::LayoutKind) -> bool {
+        let document = cfg!(any(
+            exact_reader_edges,
+            all(exact_host_appkit, not(exact_core_product))
+        )) && kind == crate::layout_seam::LayoutKind::WebView;
         let spacing = [StylePropId::SCROLL_MARGIN, StylePropId::SCROLL_PADDING];
         let mut edges = spacing.as_flattened().iter();
-        self.snap() != 0 && edges.any(|&edge| self.extension(edge) != old.extension(edge))
+        (document || self.snap() != 0)
+            && edges.any(|&edge| self.extension(edge) != old.extension(edge))
     }
 
     /// Track stop changes even when the alignment and frame stay fixed.
