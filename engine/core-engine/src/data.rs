@@ -319,6 +319,34 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         Ok(changed)
     }
 
+    /// The counter that `exactFrames()` reads, for the host to add to. It outlives the session, so
+    /// a new plan keeps the counts.
+    #[cfg(any(not(exact_core_product), exact_frame_counts))]
+    pub fn frame_counts(&mut self) -> Option<exact_core_plan::host_facts::FrameCounts> {
+        if !DATA || !exact_core_plan::host_facts::reads_frames(&self.plan) {
+            return None;
+        }
+        self.try_update_host_facts(|facts| {
+            facts.frames.open();
+            Ok(())
+        })
+        .ok()?;
+        self.host.facts.as_ref().map(|facts| facts.frames.clone())
+    }
+
+    /// Give the app the current counts. The result tells the host whether to drain the session.
+    #[cfg(any(not(exact_core_product), exact_frame_counts))]
+    pub fn refresh_frame_counts(&mut self) -> Result<bool, ActionError> {
+        let Some(session) = self.session.as_mut() else {
+            return Ok(false);
+        };
+        let changed = session.refresh_frame_counts()?;
+        if changed {
+            self.publish_turn(false);
+        }
+        Ok(changed)
+    }
+
     fn window_sample(&self) -> Option<Page> {
         self.host.facts.as_ref().and_then(|f| f.window_page)
     }

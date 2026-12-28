@@ -24,14 +24,22 @@ pub(crate) use web_provider::source_web_providers;
 /// Targets accepted by the Contract build command.
 pub const MODULE_TARGETS: &[&str] = &["ios", "macos", "tvos", "android", "web", "linux", "windows"];
 
-fn reached(plan: &Plan) -> impl Iterator<Item = (&str, &str, &str, &str)> {
+struct ModuleName<'a> {
+    source: &'a str,
+    declared: &'a str,
+}
+
+fn reached(plan: &Plan) -> impl Iterator<Item = (&str, ModuleName<'_>, &str, &str)> {
     let calls = plan.modules.iter().filter_map(|row| {
         // Legacy declarations can set substitutes, but cannot set this request mode.
         let schema = plan.str(row.request).strip_prefix("schema:")?;
         let (slice, digest) = schema.split_once(':')?;
-        let name = plan.sources[row.source.0 as usize].name;
+        let name = ModuleName {
+            source: plan.str(plan.source(row.source).name),
+            declared: plan.str(row.declared),
+        };
         let package = local::provider_interface(plan.str(row.package));
-        Some((package, plan.str(name), slice, digest))
+        Some((package, name, slice, digest))
     });
     calls.chain(plan.views.iter().filter_map(|view| {
         let provider = plan.str(view.package);
@@ -46,12 +54,16 @@ fn reached(plan: &Plan) -> impl Iterator<Item = (&str, &str, &str, &str)> {
                 (view.slice, view.digest(extension))
             }
         };
+        let tag = if provider == local::MEDIA_PROVIDER {
+            local::media::VIEW
+        } else {
+            plan.str(view.tag)
+        };
         Some((
             local::provider_interface(provider),
-            if provider == local::MEDIA_PROVIDER {
-                local::media::VIEW
-            } else {
-                plan.str(view.tag)
+            ModuleName {
+                source: tag,
+                declared: tag,
             },
             slice,
             digest.unwrap_or_default(),
@@ -120,7 +132,7 @@ fn module_use(sources: &Sources, name: &str) -> Option<Location> {
 
 pub(crate) fn module_uses<'p>(plan: &'p Plan, map: &SourceMap) -> BTreeMap<&'p str, Location> {
     reached(plan)
-        .filter_map(|(_, name, _, _)| Some((name, module_use(map.parts().1, name)?)))
+        .filter_map(|(_, name, _, _)| Some((name.source, module_use(map.parts().1, name.source)?)))
         .collect()
 }
 
@@ -390,12 +402,15 @@ fn check_target_with(
                 let message = if (pkg, slice) == (local::webview::PACKAGE_ID, local::webview::BROWSER) {
                     browser_refusal(target)
                 } else if pkg == local::NOTIFICATIONS && package_reason.is_none() && matches!(slice, "badge" | "push") {
-                    format!("Remove `{name}` from `{pkg}` on `{target}`. {why}")
+                    format!("Remove `{}` from `{pkg}` on `{target}`. {why}", name.declared)
                 } else if package_reason.is_some() {
-                    let names = reached(plan)
-                        .filter(|(p, _, _, d)| (*p, *d) == (pkg, digest))
-                        .map(|(_, name, _, _)| name);
-                    let usage = package_usage(pkg, names);
+                    let names = || {
+                        reached(plan)
+                            .filter(|(p, _, _, d)| (*p, *d) == (pkg, digest))
+                            .map(|(_, name, _, _)| name.declared)
+                    };
+                    let usage = package_usage(pkg, names());
+                    let why = refusal_for_calls(pkg, names(), why);
                     format!("{usage} is not supported on `{target}`: {why}")
                 } else {
                     format!("`{pkg}` slice `{slice}` is not supported on `{target}`: {why}")
@@ -405,7 +420,7 @@ fn check_target_with(
             None if !reported.insert((pkg, digest)) => continue,
             None => ("contract-use-standard-unavailable", format!("cannot verify `{pkg}`'s compiled declaration; restore it or rebuild from source")),
         };
-        errors.push(at_use(name, id, message));
+        errors.push(at_use(name.source, id, message));
     }
     // Some of these share a slice with `writeText`, which these targets have.
     for row in &plan.modules {
