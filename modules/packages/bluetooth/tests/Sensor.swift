@@ -43,6 +43,9 @@ private final class Sensor: Radio {
       }
       return values
     }
+    var states = central.state().makeAsyncIterator()
+    let initial = try await states.next()
+    precondition(initial?.status == "on")
     _ = try await expectFailure("InvalidServices", central.scan([]))
     let scan = central.scan(["180D"])
     queue.sync {
@@ -82,6 +85,8 @@ private final class Sensor: Radio {
     let live = central.notifications(id, "180D", "2A37")
     queue.sync { sensor.report?(.state("unauthorized")) }
     _ = try await expectFailure("PermissionDenied", live)
+    let denied = try await states.next()
+    precondition(denied?.status == "unauthorized")
     queue.sync { sensor.report?(.state("on")) }
     let replies = Replies()
     queue.sync {
@@ -107,7 +112,11 @@ private final class Sensor: Radio {
     await retire(shared)
     queue.sync { precondition(sensor.closed == before) }
     await retire(other)
-    queue.sync { precondition(sensor.closed == before + 1) }
+    queue.sync {
+      precondition(sensor.commands.last == .notify(key, false))
+      sensor.callbacks.last?(.done)
+      precondition(sensor.closed == before + 1)
+    }
     central.close()
 
     let slow = Central(radio: Sensor(), timeout: .nanoseconds(0))

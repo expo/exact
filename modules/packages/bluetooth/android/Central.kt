@@ -196,7 +196,7 @@ internal class Central(
             val group = readers[key] ?: return
             if (group.remove(reader) == null || group.isNotEmpty()) return
             readers.remove(key)
-            if (readers.isEmpty() && pending.none { it is Command.Write }) failed("Cancelled")
+            if (readers.isEmpty() && pending.isNotEmpty() && pending.none { it is Command.Write }) failed("Cancelled")
             else push(Command.Notify(key, false))
         }
 

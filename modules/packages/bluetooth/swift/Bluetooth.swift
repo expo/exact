@@ -113,7 +113,9 @@ private final class CoreRadio: NSObject, Radio, CBCentralManagerDelegate, @unche
   }
 
   func request(_ reply: CheckedContinuation<Bool, Never>) {
-    guard report != nil, !hidden else { return reply.resume(returning: false) }
+    guard report != nil, !hidden, manager?.state != .unsupported else {
+      return reply.resume(returning: false)
+    }
     if CBManager.authorization == .notDetermined {
       waiting.append(reply)
       activate()
@@ -124,6 +126,12 @@ private final class CoreRadio: NSObject, Radio, CBCentralManagerDelegate, @unche
   }
 
   func centralManagerDidUpdateState(_ central: CBCentralManager) {
+    guard central.state != .unsupported else {
+      report?(.state("unsupported"))
+      for reply in waiting { reply.resume(returning: false) }
+      waiting.removeAll()
+      return
+    }
     guard CBManager.authorization != .notDetermined else { return }
     let allowed = CBManager.authorization == .allowedAlways
     for reply in waiting { reply.resume(returning: allowed) }

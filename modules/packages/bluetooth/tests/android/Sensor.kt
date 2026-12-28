@@ -43,6 +43,8 @@ fun main() {
     val central = Central(sensor) { callback -> timers.add(callback) }
     val key = Attribute("180D", "2A37")
     check(key == Attribute("0000180d-0000-1000-8000-00805f9b34fb", "2a37"))
+    val states = central.state()
+    check(Answer { states.next() }.result!!.getOrThrow().status == "on")
     val empty = central.scan(emptyList())
     Answer { empty.next() }.failed("InvalidServices")
     val scan = central.scan(listOf("180D"))
@@ -76,6 +78,7 @@ fun main() {
     val live = read()
     sensor.events.state("unauthorized")
     Answer { live.next() }.failed("PermissionDenied")
+    check(Answer { states.next() }.result!!.getOrThrow().status == "unauthorized")
     sensor.events.state("on")
     fun write(value: String) = Answer { central.write("strap", "180D", "2A39", value) }
     val one = write("01")
@@ -97,6 +100,8 @@ fun main() {
     shared.close()
     check(sensor.closed == before)
     other.close()
+    check(sensor.sent.last() == Command.Notify(key, false))
+    sensor.connections.last().done()
     check(sensor.closed == before + 1)
     central.close()
 }

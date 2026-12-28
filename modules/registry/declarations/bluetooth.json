@@ -155,7 +155,10 @@
           "name": "device.bluetooth"
         }
       ],
-      "linkUnit": "exact_pkg_bluetooth"
+      "linkUnit": "exact_pkg_bluetooth",
+      "usageDescriptions": [
+        "NSBluetoothAlwaysUsageDescription"
+      ]
     }
   },
   "streams": {

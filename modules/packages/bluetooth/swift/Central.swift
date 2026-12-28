@@ -213,7 +213,10 @@ final class Central: @unchecked Sendable {
       link.sequences[id] = nil
       if link.readers[key]?.isEmpty == true {
         link.readers[key] = nil
-        if link.readers.isEmpty && !link.pending.contains(where: { $0.reply != nil }) {
+        // Don't wait for discovery if the only reader left before setup finished.
+        if link.readers.isEmpty && !link.pending.isEmpty
+          && link.pending.allSatisfy({ $0.reply == nil })
+        {
           owner.end(link, "Cancelled")
         } else {
           owner.push(link, Pending(.notify(key, false)))
