@@ -1000,6 +1000,11 @@ impl LayoutJob {
         if isolating && (several || above_several) && !self.placed(node, obs, parent, above) {
             return Err(false);
         }
+        #[cfg(debug_assertions)]
+        assert!(
+            !isolating || !self.state.places_another(node, obs, above),
+            "{parent:?} has not placed {node:?} as its record says"
+        );
         Ok((parent, above, above_several))
     }
 

@@ -27,10 +27,13 @@ const fn dense(width: i32, height: i32) -> i32 {
     3 * UNEVEN + loaded(width, height)
 }
 
-/// [`Words`], [`Uneven`] or [`after_resizes::Offered`] ones, or an image from [`UNLOADED`] on.
+/// [`Words`], [`Uneven`], [`after_resizes::Offered`] or [`after_resizes::Plain`] ones, or an image from [`UNLOADED`] on.
 pub fn source(n: i32) -> Option<Rc<dyn MeasureLeaf>> {
     if let Some(uneven) = Uneven::of(n) {
         return Some(Rc::new(uneven));
+    }
+    if n >= after_resizes::PLAIN {
+        return Some(Rc::new(after_resizes::Plain(n - after_resizes::PLAIN)));
     }
     if n >= after_resizes::OFFERED {
         let words = after_resizes::Offered::new(n - after_resizes::OFFERED);
