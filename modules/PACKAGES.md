@@ -2,7 +2,7 @@
 
 # Standard packages
 
-Exact includes 25 standard packages, named `@exact/<name>`. Their
+Exact includes 27 standard packages, named `@exact/<name>`. Their
 declarations ship with the toolchain. Check which operations your hosts can run
 before adding a package to
 [`packages` in `app.json`](../contract/reference/APP-JSON.md#packages-and-modules).
@@ -37,6 +37,8 @@ a host that cannot link these providers.
 - Standalone iOS, macOS and Android apps without collections can read the
   device's details and follow its network with [`@exact/device`](#exactdevice).
   The Android apps can also read [how the app ended before](#read-how-the-app-ended-before).
+- Standalone iOS, macOS and Android apps without collections can ask the
+  [on-device language model](#exactlanguage-model) a question.
 - Standalone iOS, macOS and Android apps without collections can ask for
   Face ID, a fingerprint or the device passcode with
   [`@exact/local-auth`](#exactlocal-auth).
@@ -107,12 +109,13 @@ Check each package's entry for browser requirements.
 | [`@exact/dictionary`](#exactdictionary) | Look a word up in the system dictionary | Refused |
 | [`@exact/in-app-browser`](#exactin-app-browser) | Read a link in the system browser | `openBrowser` |
 | [`@exact/keyboard`](#exactkeyboard) | Hide the software keyboard | `dismiss` |
+| [`@exact/language-model`](#exactlanguage-model) | Stream text from the on-device model | Refused |
 | [`@exact/local-auth`](#exactlocal-auth) | Biometric or passcode check | Refused |
 | [`@exact/local-network`](#exactlocal-network) | Find devices on the local network | Refused |
 | [`@exact/local-server`](#exactlocal-server) | Listen on a local port | Refused |
 | [`@exact/location`](#exactlocation) | Find where the device is | `getCurrentPosition`, `geolocationPermission` |
 | [`@exact/maps`](#exactmaps) | Draw routes, areas, markers and thousands of places and read the visible bounds | `Map` with MapLibre GL JS |
-| [`@exact/media`](#exactmedia) | Record audio or video, take photos and read the level of a playing sound | `startAudioRecording`, `stopAudioRecording`, `audioLevel`, `takePhoto`, `playbackLevel`, the `Viewfinder` view |
+| [`@exact/media`](#exactmedia) | Record audio or video, take photos and read the level of a playing sound | `startAudioRecording`, `stopAudioRecording`, `audioLevel`, `takePhoto`, `takeStillPhoto`, `playbackLevel`, the `Viewfinder` view |
 | [`@exact/notifications`](#exactnotifications) | Local reminders, push notifications and the number on the app's icon | `scheduleLocal`, `subscribePush`, `unsubscribePush`, `pushEvents`, `setAppBadge`, `clearAppBadge` |
 | [`@exact/oauth`](#exactoauth) | OAuth 2.0 and OpenID Connect | Refused |
 | [`@exact/passkeys`](#exactpasskeys) | Create a passkey and sign in with it | `create`, `get`, `isSupported`, `getClientCapabilities`, `signalCurrentUserDetails` |
@@ -1235,6 +1238,62 @@ Web only. Removes focus from a text field in the app. Contract's
 |---|---|---|---|
 | `dismiss` | none | none | none |
 
+### `@exact/language-model`
+
+Add `"packages": ["@exact/language-model"]` to `app.json` in a standalone
+iOS, macOS or Android app without collections. The package sends prompts only to
+the on-device model. It never falls back to a network model or starts a
+download. Each prompt starts a new conversation.
+
+| Operation | Arguments | Result | Grant |
+|---|---|---|---|
+| `availability` | None | `LanguageModelAvailability` | None |
+
+Read `status.availability` before offering to generate. It is `available`
+when the model is ready. Otherwise show `status.reason`. Apple devices can
+report `os` before iOS or macOS 26, `device-not-eligible`, `not-enabled` or
+`model-not-ready`. An unknown reason is `not-supported`. The result's
+`leavesDevice` is always false.
+
+The Android build uses Gradle to link ML Kit. AICore can report
+`downloadable` or `downloading`, both with reason `model-not-ready`.
+If the feature is unavailable, `device-not-eligible` can also mean
+the device has yet to receive its configuration. Check again later.
+On models without a separate system instruction, the instructions precede
+the prompt as plain text.
+
+```contract
+use availability, LanguageModelAvailability, promptStreaming, LanguageModelResponse from "@exact/language-model"
+
+component App:
+  state asking = false
+  resource status = availability() as shape LanguageModelAvailability
+  resource answer = promptStreaming(instructions="Answer briefly.", prompt="What is an eclipse?") when asking as shape LanguageModelResponse else empty()
+  action ask:
+    asking = true
+  action cancel:
+    asking = false
+  view:
+    column:
+      text status.availability testId="status"
+      match status.reason:
+        some(reason):
+          text reason testId="reason"
+        none:
+          button "Ask" press=ask
+      if asking:
+        text answer.text
+        text answer.state
+        button "Stop" press=cancel
+```
+
+`promptStreaming` is a foreground stream. Each `generating` sample replaces
+the previous text. Only `complete` means the answer is finished. The model
+may have become `unavailable` since the check. A generation error or an empty
+answer ends the stream with `failed`. Leaving the foreground ends it with `aborted`.
+Stop closes the resource's `when` condition and cancels the request.
+On a routed page, include the page's visibility in that condition too.
+
 ### `@exact/local-auth`
 
 Ask the person at the device for Face ID, a fingerprint or the device
@@ -1735,6 +1794,7 @@ playing `audio`.
 | `setVideoRecordingMuted` | on iOS: `muted: bool` | none | `media.camera`, `media.microphone` |
 | `stopVideoRecording` | none | `RecordingOutput` | `media.camera`, `media.microphone` |
 | `takePhoto` | none | `string` | `media.camera` |
+| `takeStillPhoto` | on Android: none | `string` | `media.camera` |
 
 On iOS, add both `NSCameraUsageDescription` and `NSMicrophoneUsageDescription`
 under `apple.permissions` for video. Call `startVideoRecording()` from a button
@@ -1859,6 +1919,15 @@ also works. Stopping the preview without selecting the picture, clearing
 `src` after review or removing the view discards the picture. Clear `src`
 while active to resume the preview. No file goes to the photo library and
 the app needs no microphone access.
+
+`takePhoto()` copies the preview, so the picture has the preview's size. For
+a photo to edit or keep on Android, call `takeStillPhoto()` instead. It asks
+the camera for the largest JPEG of at most 12,582,912 pixels with neither
+side over 4096, turns it upright and returns its path under `app:/tmp/`.
+Review it with `src` as above, and save an edited copy before you clear
+`src`, because that deletes the file. While a video recording uses the
+camera, the call fails with `CameraUnavailable` and the recording goes on.
+Other hosts refuse the call.
 
 The `unavailable` event reports `"denied"` for a refused permission,
 `"missing"` for a missing camera, `"busy"` for a camera in use,

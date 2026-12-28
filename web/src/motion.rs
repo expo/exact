@@ -513,8 +513,15 @@ impl Motion {
             inputs.insert("\0motion.wasm".into(), sha2::Sha256::digest(&wasm).to_vec());
             let sections = motion.reorder && exact_core_plan::lists::uses_section_reorder(plan);
             let tiles = motion.reorder && contract::has_mounted_reorder(plan);
+            let runtime = include_str!("motion-runtime.js")
+                .strip_suffix("import {bindReorder} from './motion-reorder.js';\n")
+                .unwrap();
+            let order = include_str!("motion-reorder.js")
+                .strip_suffix("\nexport {bindReorder};\n")
+                .unwrap();
+            let runtime = [runtime, order].concat();
             let mut module = crate::control_emission::disabled_guard(
-                include_str!("motion-runtime.js"),
+                &runtime,
                 !plan.disabled_fieldsets().is_empty(),
             );
             for (choice, selected) in [

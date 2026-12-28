@@ -51,6 +51,8 @@ struct Surface {
     apart: Vec<u32>,
     /// The pictures that it waits for.
     asked: HashSet<RasterKey>,
+    /// Whether the host has placed the layers that its own are beside or in since the last refresh.
+    placed: bool,
 }
 
 /// Where a scroller's content is.
@@ -94,6 +96,7 @@ impl Surface {
             lowered: None,
             apart: vec![],
             asked: HashSet::new(),
+            placed: false,
         })
     }
 
@@ -131,7 +134,7 @@ impl View {
             self.surfaces.insert(top, surface);
         }
         for surface in self.surfaces.values_mut() {
-            surface.changed = true;
+            (surface.changed, surface.placed) = (true, true);
         }
         Ok(())
     }
@@ -149,8 +152,11 @@ impl View {
 
     /// Says where the corner of a part's top is in its layer, in points.
     pub fn place(&mut self, top: u32, corner: [f32; 2]) {
-        let surface = self.surfaces.get_mut(&top);
-        if let Some(surface) = surface.filter(|it| it.corner != Some(corner)) {
+        let Some(surface) = self.surfaces.get_mut(&top) else {
+            return;
+        };
+        surface.placed = true;
+        if surface.corner != Some(corner) {
             (surface.corner, surface.lowered) = (Some(corner), None);
         }
     }
@@ -254,6 +260,7 @@ impl View {
     pub fn carry(&mut self, node: u32, layer: Option<Retained<CALayer>>, wider: [f32; 4]) {
         let scroller = self.scrollers.entry(node).or_default();
         scroller.layer = layer;
+        self.surfaces.values_mut().for_each(|it| it.placed = true);
         if scroller.wider != wider {
             scroller.wider = wider;
             self.again();
@@ -326,6 +333,10 @@ impl View {
             }
             None => [0, 0],
         };
+        let surface = &surfaces[&top];
+        if !surface.placed && surface.host.rests() && surface.tiles.rests(size, ground, scrolled) {
+            return false;
+        }
         let carrier = |node: u32| {
             let layer = scrollers.get(&node)?.layer.clone()?;
             let (x, y, ..) = scene.window_frame(node)?;
@@ -334,6 +345,7 @@ impl View {
         let root = |node| surfaces.get(node).map(|part| part.host.root());
         let parts: Vec<_> = surfaces[&top].apart.iter().map(root).collect();
         let surface = surfaces.get_mut(&top).expect("a part that is shown");
+        surface.placed = false;
         surface.host.fit(size, scale.into());
         let tiles = &mut surface.tiles;
         let plan = surface

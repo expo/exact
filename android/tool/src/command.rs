@@ -207,6 +207,7 @@ fn command(args: Vec<OsString>) -> Result<()> {
                 "chosen_hours",
                 exact_core_link::plan_uses_format_hours(&plan),
             );
+            flag("lossless_changes", exact_core_plan::lossless_changes(&plan));
             flag("shared_streams", exact_core_plan::shares_streams(&plan));
         }
         [command, app, stage, target, profile, features @ ..] if command == "build-queries" => {

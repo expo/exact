@@ -547,6 +547,7 @@ pub(crate) mod tests {
                 source: source.into(),
                 component: component.into(),
                 sync: Vec::new(),
+                independent: true,
                 watch_state: Vec::new(),
             };
             crate::compile_watch(&self.0, &entry)
@@ -700,6 +701,7 @@ component PhoneValue:
                 } else {
                     vec!["day-plan".into()]
                 },
+                independent: true,
                 watch_state: if back {
                     vec!["day-plan".into()]
                 } else {
