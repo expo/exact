@@ -1176,7 +1176,7 @@ iOS, macOS, Linux and Windows do not send it yet, and `exact check` refuses it t
 
 ### Show the shadows of a row of cards
 
-A `scroll` cuts its content at its edges, and with it the shadow below a card. On the web and Android, `-exact-scroll-clip-margin=8` shows 8 more pixels above and below a sideways `scroll`:
+A `scroll` cuts its content at its edges, and with it the shadow below a card. On iOS, macOS, Android and the web, `-exact-scroll-clip-margin=8` shows 8 more points above and below a sideways `scroll`:
 
 ```contract
 component Shelf:
@@ -1192,9 +1192,9 @@ component Shelf:
 - A box around the shelf that clips still cuts the shadow at its own edge.
 - Write a number from 0 to 64. The `scroll` must move along one axis and have square corners.
 - On the web, make the cards the scroll's own children, as above, and write `scrollbar-width="none"`. Put a background, a border or a shadow of the shelf itself on a box around it. The build refuses what the browser cannot do and says what to write.
-- iOS, macOS, Linux, Windows and the terminal refuse it. For those hosts leave the room inside the scroll, such as `padding-top=8 padding-bottom=8`, which makes it 16 higher.
+- Linux, Windows, tvOS and the terminal refuse it. For those hosts leave the room inside the scroll, such as `padding-top=8 padding-bottom=8`, which makes it 16 higher.
 
-On Android it also works on a vertical `scroll`, where it shows more at the left and right.
+On iOS, macOS and Android it also works on a vertical `scroll`, where it shows more at the left and right.
 
 ### Zoom a photo
 

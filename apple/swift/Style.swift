@@ -299,6 +299,7 @@ func sceneHit(_ view: UIView, _ point: CGPoint, _ event: UIEvent?) -> UIView? {
   guard cssCanTraverse(view) else { return nil }
   let inside = view.point(inside: point, with: event)
   if !inside && view.clipsToBounds { return nil }
+  if inScrollMargin(view, point) { return nil }
   let mask = view.layer.mask as? CAShapeLayer
   let clipped =
     ((view as? SceneScroll)?.portBorder ?? 0 > 0 && view.clipsToBounds
@@ -493,6 +494,7 @@ extension SessionView {
   func clip(_ id: UInt32, _ view: UIView) {
     let r: ExactSceneClipRect? = snapshot?.row(id, .cliprect)
     let scroll = view as? SceneScroll
+    if paintScrollMargin(self, id, scroll, r, scroll?.portBorder ?? 0) { return }
     let layer = boxEdgeContent(view).layer
     // Glyphs draw in the paragraph's own backing store, which ends at the same bounds.
     let boundsClipping =
@@ -1151,3 +1153,9 @@ private func groupedColours(_: some UIView, _: UInt32, _: ExactScenePaint) -> (U
 @inline(__always) private func applyLeafClip(_: some UIView, _: UInt32) {}
 @inline(__always) private func leafClipContains(_: some UIView, _: CGPoint) -> Bool { true }
 @inline(__always) private func prepareLeafClip(_: some UIView, _: UInt32) {}
+
+@inline(__always) private func paintScrollMargin(
+  _: some UIView, _: UInt32, _: SceneScroll?, _: ExactSceneClipRect?, _: CGFloat
+) -> Bool { false }
+
+@inline(__always) private func inScrollMargin(_: some UIView, _: CGPoint) -> Bool { false }

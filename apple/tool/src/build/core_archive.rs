@@ -324,6 +324,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_popover_anchor"),
         (true, "exact_background_layers"),
         (true, "exact_box_edges"),
+        (true, "exact_scroll_clip"),
         (true, "exact_pane_choice"),
         (true, "exact_wall_clock"),
         (true, "exact_page"),
@@ -545,6 +546,7 @@ pub struct CoreArchivePlan {
     pub popover_anchor: bool,
     pub background_layers: bool,
     pub box_edges: bool,
+    pub scroll_clip: bool,
     pub mac_split_resize: bool,
     /// The app shows and hides the first column of a split.
     pub pane_choice: bool,
@@ -832,6 +834,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.popover_anchor, "exact_popover_anchor"),
         (plan.background_layers, "exact_background_layers"),
         (plan.box_edges, "exact_box_edges"),
+        (plan.scroll_clip, "exact_scroll_clip"),
         (plan.geometry_observers, "exact_geometry_observers"),
         (mac && plan.mac_paragraph_menus, "exact_mac_paragraph_menus"),
         (mac && plan.mac_focus, "exact_mac_focus"),

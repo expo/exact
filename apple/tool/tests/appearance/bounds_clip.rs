@@ -174,3 +174,83 @@ func isGlyphTextHook(_: SessionView, _ view: UIView) -> Bool { view is GlyphText
     assert_eq!(run.status.code(), Some(5));
     assert!(String::from_utf8_lossy(&run.stderr).contains("cut corner hit"));
 }
+
+#[test]
+fn a_shelf_paints_past_its_port_without_taking_the_parents_drag() {
+    let temp = tempfile::tempdir().unwrap();
+    let harness = temp.path().join("ShelfProbe.swift");
+    let style = root().join("apple/swift/Style.swift");
+    let paint = root().join("apple/clip/ScrollPaint.swift");
+    let bin = temp.path().join("shelf");
+    fs::write(
+        &harness,
+        [
+            BOX_HOST,
+            r#"
+func scrollPaintMargin(_ scene: Snapshot, _ id: UInt32) -> CGSize {
+  id == 1 ? CGSize(width: 0, height: 8) : .zero
+}
+@main @MainActor struct Shelf {
+  static func main() {
+    let host = SessionView()
+    let page = SceneScroll(frame: CGRect(x: 0, y: 0, width: 300, height: 500))
+    let shelf = SceneScroll(frame: CGRect(x: 0, y: 40, width: 300, height: 120))
+    page.addSubview(shelf)
+    shelf.host = host
+    shelf.tag = 1
+    shelf.contentSize = CGSize(width: 875, height: 120)
+    var r = ExactSceneClipRect()
+    (r.width, r.height) = (300, 120)
+    host.snapshot!.clips[1] = r
+    host.snapshot!.clips[2] = r
+    // A child that can take the drag even in the shadow exposes a widened hit region.
+    let card = UIControl(frame: CGRect(x: 0, y: -8, width: 875, height: 136))
+    shelf.addSubview(card)
+    host.clip(1, shelf)
+    for x: CGFloat in [0, 175, 350] {
+      shelf.contentOffset.x = x
+      guard !shelf.clipsToBounds, shelf.layer.mask?.frame == shelf.bounds.insetBy(dx: 0, dy: -8),
+        shelf.frame.height == 120, shelf.contentSize.width == 875 else {
+        fputs("wrong paint clip", stderr)
+        exit(1)
+      }
+      guard page.hitTest(CGPoint(x: 60, y: 159), with: nil) === card,
+        page.hitTest(CGPoint(x: 60, y: 164), with: nil) === page else {
+        fputs("wrong drag owner", stderr)
+        exit(2)
+      }
+    }
+    var node = ExactSceneNode()
+    (node.node, node.width, node.height) = (2, 300, 120)
+    host.snapshot!.nodes[2] = node
+    shelf.tag = 2
+    host.clip(2, shelf)
+    precondition(shelf.clipsToBounds && shelf.layer.mask == nil)
+  }
+}
+"#,
+        ]
+        .concat(),
+    )
+    .unwrap();
+    let run = |source: &std::path::Path| {
+        compile_swift(&[&style, source, &harness], &bin, true);
+        Command::new(&bin).output().unwrap()
+    };
+    let real = run(&paint);
+    assert!(
+        real.status.success(),
+        "{}",
+        String::from_utf8_lossy(&real.stderr)
+    );
+    let seed = temp.path().join("Widened.swift");
+    let source = fs::read_to_string(&paint).unwrap();
+    let widened = source.replace("mask.port = port", "mask.port = mask.frame");
+    assert_ne!(source, widened);
+    fs::write(&seed, widened).unwrap();
+    let wrong = run(&seed);
+    assert!(
+        !wrong.status.success()
+            && String::from_utf8_lossy(&wrong.stderr).contains("wrong drag owner")
+    );
+}

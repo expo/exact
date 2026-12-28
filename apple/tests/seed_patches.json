@@ -2392,8 +2392,8 @@
         "hit-ignores-clip"
       ],
       "infrastructure": false,
-      "find": "  if !inside && view.clipsToBounds { return nil }\n  let mask = view.layer.mask as? CAShapeLayer\n  let clipped =\n",
-      "replace": "  if !inside && view.clipsToBounds { return nil }\n  var mask = view.layer.mask as? CAShapeLayer\n  #if DEVELOPMENT\n    var host = view.superview\n    while let at = host, !(at is SessionView) { host = at.superview }\n    if (host as? SessionView)?.seeded(\"hit-ignores-clip\") == true { mask = nil }\n  #endif\n  let clipped =\n"
+      "find": "  let mask = view.layer.mask as? CAShapeLayer\n  let clipped =\n",
+      "replace": "  var mask = view.layer.mask as? CAShapeLayer\n  #if DEVELOPMENT\n    var host = view.superview\n    while let at = host, !(at is SessionView) { host = at.superview }\n    if (host as? SessionView)?.seeded(\"hit-ignores-clip\") == true { mask = nil }\n  #endif\n  let clipped =\n"
     },
     {
       "file": "Style.swift",

@@ -391,10 +391,10 @@ pub(crate) fn option_refusals<'a>(
 }
 
 pub(crate) fn scroll_clip_margin_refusal(target: &str, span: Span) -> Option<CompileError> {
-    (!matches!(target, "web" | "android")).then(|| contract_lower::LowerError {
+    (!matches!(target, "web" | "android" | "ios" | "macos")).then(|| contract_lower::LowerError {
         id: "lower-attr-tag",
         span,
-        message: format!("`{target}` cuts the content of a `scroll` at its edges. Remove `-exact-scroll-clip-margin` and leave room for a shadow inside the `scroll`, such as `padding-top=8 padding-bottom=8`, which makes it 16 taller. The web and Android draw past the edges."),
+        message: format!("`{target}` cuts the content of a `scroll` at its edges. Remove `-exact-scroll-clip-margin` and leave room for a shadow inside the `scroll`, such as `padding-top=8 padding-bottom=8`, which makes it 16 taller. iOS, macOS, Android and the web draw past the edges."),
     }.into())
 }
 

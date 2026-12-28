@@ -80,6 +80,7 @@ pub mod measured;
 mod page;
 mod products;
 pub mod range_frames;
+pub mod scroll_clip;
 pub mod text_language;
 mod text_size_limit;
 pub(crate) use products::build_preparing;

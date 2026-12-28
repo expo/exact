@@ -261,6 +261,7 @@ fn appkit_navigation_scroll_keeps_native_range_and_indicator_clearance() {
         include_str!("../swift/RevealFollowing.swift"),
         include_str!("Pull.swift"),
         include_str!("ScrollInsets.swift"),
+        include_str!("../swift/ScrollPaint.swift"),
         include_str!("NestedWheels.swift"),
         include_str!("LineWheel.swift"),
         include_str!("SheetClearance.swift"),
@@ -1094,4 +1095,24 @@ fn appkit_flashes_only_visible_overflow() {
         include_str!("../swift/IndicatorFlash.swift"),
         include_str!("IndicatorFlash.swift"),
     ]);
+}
+
+#[test]
+fn the_scroll_paint_mask_links_only_for_a_margin() {
+    let shelf = include_str!("../../../apple/tool/tests/nested_paging/shelf.contract");
+    let cfg = MacosAppConfig::defaults_for("shelf");
+    for source in [
+        shelf.into(),
+        shelf.replace(" -exact-scroll-clip-margin=8", ""),
+    ] {
+        let plan = contract::compile(&source).unwrap();
+        let (header, swift) = emit_links(&select_for_plan(&plan, &cfg, true));
+        let selected = source.contains("-exact-scroll-clip-margin");
+        assert_eq!(header.contains("exact_snapshot_scroll_clip"), selected);
+        assert_eq!(swift.contains("class ScrollPaintMask"), selected);
+        assert_eq!(
+            swift.contains("margin: scrollPaintMargin(snapshot, id)"),
+            selected
+        );
+    }
 }
