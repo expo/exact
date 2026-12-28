@@ -505,7 +505,6 @@ extension MacSingleLine {
     paintMacLine(self, clear: true)
     leavingFocus = true
     finishDraft(stringValue)
-    paintMacLine(self)
     leavingFocus = false
     forgetSecret()
   }

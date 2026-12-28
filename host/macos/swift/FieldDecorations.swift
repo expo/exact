@@ -3,7 +3,8 @@ import AppKit
 @MainActor func paintMacLine(
   _ field: some MacSingleLine, owner: SessionView? = nil, clear: Bool = false
 ) {
-  if field.leavingFocus && !clear {
+  if clear {
+    paintMacField(field, field.activeEditor, owner: owner, clear: true)
     // AppKit still owns the cell until controlTextDidEndEditing returns.
     DispatchQueue.main.async { [weak field] in
       guard let field, field.currentEditor() == nil else { return }
@@ -11,7 +12,7 @@ import AppKit
     }
     return
   }
-  paintMacField(field, field.activeEditor, owner: owner, clear: clear)
+  if !field.leavingFocus { paintMacField(field, field.activeEditor, owner: owner) }
 }
 
 /// A field editor belongs to the window. Remove our temporary paint before it changes owners.

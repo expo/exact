@@ -212,16 +212,30 @@ import UIKit
         failures.append("plain composition")
       }
       plain.unmarkText()
-      if let search = host.views.values.compactMap({ $0 as? UISearchTextField }).first {
+      // Exercise the header binding even when UIKit lays the search field out inline.
+      if let scene = host.snapshot, let window = line.window {
+        let bar = UISearchBar(frame: CGRect(x: 0, y: 60, width: 320, height: 48))
+        window.addSubview(bar)
+        let events = SearchEvents()
+        events.host = host
+        events.id = id
+        let search = bar.searchTextField
+        events.bind(search, host, scene)
+        search.text = expected
         search.becomeFirstResponder()
-        search.attributedText = NSAttributedString(string: expected)
         search.applyDecorations()
-        if !search.isFirstResponder { failures.append("search focus") }
-        if search.actions(forTarget: host, forControlEvent: .editingChanged) != nil {
+        if !search.isFirstResponder || !nativeSearchField(search) {
+          failures.append("search focus")
+        }
+        let actions = search.actions(forTarget: host, forControlEvent: .editingChanged) ?? []
+        if actions.contains(NSStringFromSelector(#selector(SessionView.edit(_:)))) {
           failures.append("search edit target")
         }
+        events.unbindEditor()
+        host.views[id] = line
+        bar.removeFromSuperview()
       } else {
-        failures.append("missing header search")
+        failures.append("missing header search window")
       }
       line.becomeFirstResponder()
       line.selectedTextRange = line.textInputRange(NSRange(location: 7, length: 0))

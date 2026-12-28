@@ -452,9 +452,9 @@ fn run_checks(name: &str, suite: &str, source: &str, assets: &[(&str, &[u8])]) -
 #[ignore = "runs the generated field editor on the iOS simulator"]
 fn decorations_follow_live_edits_and_assignments() -> Result<()> {
     let source = include_str!("fields/decorations.contract");
-    let source = source.replace(
+    let source = format!("routes nav:\n  home \"/\"\n{source}").replace(
         "    column padding=48:",
-        r#"    column padding=48:
+        r#"    main padding=48 navigationKey=`${top(nav).id}`:
       header:
         input type="search" value=line input=editLine aria-label="Find" decorations=TextDecorations(value=line, spans=[TextDecorationSpan(name="mention", start=3, end=line.length)])"#,
     );
