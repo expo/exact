@@ -78,8 +78,11 @@ test('a new game refuses a name it cannot use and a folder that holds something'
   await expect(make(full)).rejects.toThrow(/is not empty/);
 });
 
-test('update may ask where a place is through a camera it names, and the run repeats', async () => {
-  expect(await problems({ update: '(s, g) => { s.x = 20 + g.move.x + g.project([0, 0, 0], { at: [0, 0, 9 + g.tick % 3], look: [1, 0, 0] }).x / 9; }' })).toEqual([]);
+test('update may ask where a place is through a camera it names', () => {
+  const play = new Play(gameOf({ default: { size: [160, 90], start: () => ({}), update: (s, g) => { s.on = [0, 9].map(x => g.project([0, 0, 0], { at: [x, 0, 9], look: [x, 0, 0] }).x); }, draw() {} } }));
+  play.step();
+  expect(play.state.on[0]).toBeCloseTo(80);
+  expect(play.state.on[1]).toBeLessThan(40);
 });
 
 test('dev serves a game that makes a path beside its export, and names the line of one that fails', async () => {

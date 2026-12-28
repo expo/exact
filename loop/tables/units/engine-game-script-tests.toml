@@ -1,7 +1,7 @@
 check = "bun test game/script/tests/script.test.mjs game/script/tests/scene.test.mjs"
-measured_ms = 1165
+measured_ms = 1590
 budget_ms = 2400
-readings_ms = [1115, 1063, 1165, 1071, 1127]
+readings_ms = [1580, 1590, 1510, 1500, 1270]
 
 gate = true
 

@@ -66,7 +66,9 @@ test('the way to aim stays when its stick is let go, whatever the other thumb do
 });
 
 test('a view does not turn for what the mouse did while the game was paused', async () => {
-  const { page, state, ticks, context } = await opened(await game("mouse: 'look', start: () => ({ far: 0 }), update(s, g) { s.far += Math.abs(g.look.x); }"));
+  // Dragged, since not every browser without a window can lock its mouse.
+  const html = await game("mouse: 'look', start: () => ({ far: 0 }), update(s, g) { s.far += Math.abs(g.look.x); }");
+  const { page, state, ticks, context } = await opened(html.replace('<body>', '<body><script>Element.prototype.requestPointerLock = () => {};</script>'));
   await page.mouse.move(100, 100); await page.mouse.down(); await page.mouse.move(120, 100); await ticks(2);
   expect(await state()).toEqual({ far: 20 });
   await page.keyboard.press('KeyP');

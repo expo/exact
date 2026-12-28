@@ -368,10 +368,12 @@ mod tests {
                 glow: 2.0,
                 size: 0.0,
             };
-            solid(&prop, 0, &finishes).emissive.unwrap()
+            solid(&prop, 0, &finishes)
         };
+        let metal = Solid::new(shapes::id(0), shapes::material(3));
         let unit = 2.0 * powf(2.0, -lighting(0).0.exposure);
-        assert_eq!(glowing([0; 4]), [0.75 * unit; 3]);
-        assert_eq!(glowing([255, 0, 0, 255]), [unit, 0.0, 0.0]);
+        assert_eq!(glowing([0; 4]), metal.clone().emissive([0.75 * unit; 3]));
+        let red = metal.base([1.0, 0.0, 0.0, 1.0]);
+        assert_eq!(glowing([255, 0, 0, 255]), red.emissive([unit, 0.0, 0.0]));
     }
 }
