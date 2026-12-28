@@ -725,21 +725,42 @@ pub(crate) fn verify_hybrid_with(
     if folders.len() == 2 {
         reject_if!(folders["arm64-v8a"]!=folders["armeabi-v7a"] => "arm64-v8a and armeabi-v7a must contain the same libraries");
     }
-    let mut sizes = verify_folder(
-        bytes,
-        options,
-        expected,
-        tools,
-        !folders.contains_key("arm64-v8a") && folders.contains_key("armeabi-v7a"),
-    )?;
-    if folders.len() == 2 {
-        let second = verify_folder(bytes, options, expected, tools, true)?;
-        sizes.android_library += second.android_library;
-        sizes.surface_library += second.surface_library;
-        sizes.archive_libraries += second.archive_libraries;
-        sizes.zip_overhead -=
-            second.android_library + second.surface_library + second.archive_libraries;
+    if folders.len() < 2 {
+        return verify_folder(
+            bytes,
+            options,
+            expected,
+            tools,
+            folders.contains_key("armeabi-v7a"),
+        );
     }
+    // A multi-ABI build keeps each pre-strip copy beside its ABI peers.
+    let verify = |abi: &str| {
+        let mut selected = options.clone();
+        for path in [
+            &mut selected.unstripped_android,
+            &mut selected.unstripped_surface,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let name = path
+                .file_name()
+                .ok_or("expected an unstripped library path")?;
+            *path = path.with_file_name(abi).join(name);
+        }
+        verify_folder(bytes, &selected, expected, tools, abi == "armeabi-v7a")
+            .map_err(|e| format!("{abi}: {e}"))
+    };
+    let mut sizes = verify("arm64-v8a")?;
+    let second = verify("armeabi-v7a")?;
+    sizes.android_library += second.android_library;
+    sizes.surface_library += second.surface_library;
+    sizes.archive_libraries += second.archive_libraries;
+    sizes.zip_overhead = sizes
+        .zip_overhead
+        .checked_sub(second.android_library + second.surface_library + second.archive_libraries)
+        .ok_or(INVALID_ZIP)?;
     Ok(sizes)
 }
 

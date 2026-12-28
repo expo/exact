@@ -7,7 +7,8 @@ import android.graphics.Canvas
 internal const val CANONICAL = false
 internal typealias CanonicalPage = Unit
 
-internal fun canonicalPage() {}
+@Suppress("NOTHING_TO_INLINE")
+internal inline fun canonicalPage() {}
 internal fun CanonicalPage.join(session: Long) {}
 internal fun CanonicalPage.close() {}
 internal fun CanonicalPage.draw(view: ExactCanvasView, canvas: Canvas, ground: Int) = false

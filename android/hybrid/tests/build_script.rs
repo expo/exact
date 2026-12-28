@@ -259,7 +259,10 @@ host_tool() {{ :; }}
 fn a_build_that_compiles_the_host_again_says_why() {
     let script = include_str!("../build.sh");
     let from = script.find("# Cargo compiles the host again").unwrap();
-    let to = from + script[from..].find("\nif [ \"$installed\" = 1 ]").unwrap();
+    let to = from
+        + script[from..]
+            .find("\nif [ \"$abis\" != arm64-v8a ]")
+            .unwrap();
     let block = &script[from..to];
     let done = script.lines().find(|l| l.contains(": > \"$compiled\""));
     let done = done.unwrap();
@@ -900,6 +903,7 @@ app_dir=$stage
 dev_host=0
 use_core=1
 has_delivery=0
+has_canonical=0
 has_ibc=0
 has_collection=0
 rust_queries=0
@@ -1508,7 +1512,8 @@ fn apk_builds_one_library_per_abi_and_shares_the_dex() {
     let script = include_str!("../build.sh");
     let selection = &script[script.find("if [ -z \"${abis+x}").unwrap()
         ..script.find(". \"$root/android/hybrid/delivery.sh").unwrap()];
-    let builds = &script[script.find("for abi in ").unwrap()..script.find("echo \"[3/6]").unwrap()];
+    let builds = &script
+        [script.find("common_flags=$rustflags").unwrap()..script.find("echo \"[3/6]").unwrap()];
     let package = include_str!("../package-apk.sh");
     let package = &package[package.find("    cp dex/classes").unwrap()
         ..package
@@ -1549,6 +1554,7 @@ echo '{{"host":{{"android":{{"abis":["armeabi-v7a","arm64-v8a"]}}}}}}' > app.jso
 test "$(build both | sort)" = "classes.dex
 lib/arm64-v8a/libexact_android.so
 lib/armeabi-v7a/libexact_android.so"
+test -f both/unstripped/armeabi-v7a/libexact_android.so
 test "$(cat both/lib/armeabi-v7a/libexact_android.so)" = armv7-linux-androideabi
 adb() {{ echo armeabi-v7a,armeabi; }}
 all_features=1

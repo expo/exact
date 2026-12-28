@@ -951,11 +951,32 @@ if [ "$abis" != arm64-v8a ] && { [ -f "$nv_stage/src/RustModule.kt" ] || [ -d "$
     echo "Native modules with arm64-v8a libraries require --abis arm64-v8a." >&2
     exit 2
 fi
+if [ -n "$drawn" ]; then
+    if [ -z "${EXACT_SPIRV_VAL:-}" ] && command -v bun >/dev/null 2>&1; then
+        eval "$(bun "$root/gpu/scripts/vulkan-environment.mjs")"
+    fi
+    if [ "$has_surfaces" = 1 ]; then
+        EXACT_VULKAN_MANIFEST_SHA256=$(host_tool exact-android-tool bake-surfaces "$app_dir" \
+            "$stage/assets/app.plan" "$stage/world-table" "$root/target/android/world-target-$pkg")
+        export EXACT_VULKAN_MANIFEST_SHA256
+    else
+        . "$root/android/hybrid/bake-world.sh"
+    fi
+fi
+common_flags=$rustflags
 for abi in $(printf '%s' "$abis" | tr ',' ' '); do
     mkdir -p "$stage/lib/$abi"
+    rustflags=$common_flags
+    page_size=16384
     case "$abi" in
-        arm64-v8a) rust_target=aarch64-linux-android; clang_target=$rust_target ;;
-        armeabi-v7a) rust_target=armv7-linux-androideabi; clang_target=armv7a-linux-androideabi ;;
+        arm64-v8a)
+            rust_target=aarch64-linux-android
+            clang_target=$rust_target ;;
+        armeabi-v7a)
+            rust_target=armv7-linux-androideabi
+            clang_target=armv7a-linux-androideabi
+            page_size=4096
+            rustflags=$(printf '%s' "$common_flags" | sed 's/max-page-size=16384/max-page-size=4096/') ;;
     esac
     clang="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin/$clang_target${api_level}-clang"
     [ "$installed" = 1 ] || require_ndk
@@ -1005,23 +1026,13 @@ for abi in $(printf '%s' "$abis" | tr ',' ' '); do
         . "$root/android/hybrid/canonical.sh"
     fi
     if [ -n "$drawn" ]; then
-        echo "[2b/6] Baking Vulkan shaders and building per-app libexact_surface.so for $drawn..." >&3
+        echo "[2b/6] Building per-app libexact_surface.so for $drawn..." >&3
         require_ndk
-        if [ -z "${EXACT_SPIRV_VAL:-}" ] && command -v bun >/dev/null 2>&1; then
-            eval "$(bun "$root/gpu/scripts/vulkan-environment.mjs")"
-        fi
-        if [ "$has_surfaces" = 1 ]; then
-            EXACT_VULKAN_MANIFEST_SHA256=$(host_tool exact-android-tool bake-surfaces "$app_dir" \
-                "$stage/assets/app.plan" "$stage/world-table" "$root/target/android/world-target-$pkg")
-            export EXACT_VULKAN_MANIFEST_SHA256
-        else
-            . "$root/android/hybrid/bake-world.sh"
-        fi
         world_lock="$root/target/android/world-target-$pkg.lock"
         (
             export CARGO_TARGET_DIR="$root/target/android/world-target-$pkg"
             # `-z defs` refuses a direct call to a platform function newer than the app's minimum API.
-            export RUSTFLAGS="--cfg exact_baked_shaders$world_cfgs -C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,defs"
+            export RUSTFLAGS="--cfg exact_baked_shaders$world_cfgs -C link-arg=-Wl,-z,max-page-size=${page_size:-16384} -C link-arg=-Wl,-z,defs"
             run_locked_cdylib_build "$world_lock" "$stage/unstripped/libexact_surface.so" "" "" \
                 cargo build --offline --manifest-path "$stage/world-table/Cargo.toml" ${surface_features:-} \
                 --release --target "$rust_target" \
@@ -1037,6 +1048,10 @@ for abi in $(printf '%s' "$abis" | tr ',' ' '); do
         fi
     fi
 
+    if [ "$abis" != "$abi" ]; then
+        mkdir "$stage/unstripped/$abi"
+        mv "$stage/unstripped/"*.so "$stage/unstripped/$abi/"
+    fi
 done
 
 echo "[3/6] Compiling Kotlin/Java sources..." >&3
