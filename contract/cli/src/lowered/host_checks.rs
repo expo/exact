@@ -29,11 +29,21 @@ pub(super) fn selection_actions(
             && !(words.iter()).any(|word| contract_syntax::is_input_multiple(tag, word))
     };
     for component in &file.components {
-        let root = component.view.as_slice();
-        for siblings in std::iter::once(root).chain(Node::walk(root).flat_map(Node::child_lists)) {
+        let mut lists = vec![(component.view.as_slice(), false)];
+        while let Some((siblings, article)) = lists.pop() {
             let mut editor = None;
             let mut paragraph = None;
             for node in siblings {
+                let inherits = match node {
+                    Node::Element { tag, attrs, .. }
+                        if attrs.iter().any(|a| a.name == "user-select") =>
+                    {
+                        tag == "article" && word(attrs, "user-select") == Some("text")
+                    }
+                    Node::Element { attrs, .. } if attrs.iter().any(|a| a.name == "press") => false,
+                    _ => article,
+                };
+                lists.extend(node.child_lists().map(|children| (children, inherits)));
                 let Node::Element {
                     tag,
                     positional,
@@ -56,12 +66,15 @@ pub(super) fn selection_actions(
                     continue;
                 };
                 let fix = if let Some(text) = paragraph {
+                    let selectable = if text.iter().any(|a| a.name == "user-select") {
+                        word(text, "user-select") == Some("text")
+                    } else {
+                        article
+                    };
                     if !matches!(host, None | Some("ios")) {
                         "on a paragraph requires iOS. Remove the placement and keep the visible button."
-                    } else if word(text, "user-select") != Some("text")
-                        || !text.iter().any(|a| a.name == "selectionchange")
-                    {
-                        "needs a paragraph with `user-select=\"text\"` and a `selectionchange` handler directly before it."
+                    } else if !selectable || !text.iter().any(|a| a.name == "selectionchange") {
+                        "needs a `text` with `selectionchange` directly before it. Set `user-select=\"text\"` on the text or its article."
                     } else if attrs.iter().any(|a| a.name == "aria-controls")
                         && (word(text, "id").is_none()
                             || word(text, "id") != word(attrs, "aria-controls"))

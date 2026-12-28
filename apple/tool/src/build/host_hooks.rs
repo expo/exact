@@ -49,7 +49,7 @@ impl SwiftHooks {
             self.recycled_glass_groups => [include_str!("../../../glass/GroupMounts.swift")];
             self.press_detail => [include_str!("../../../press/PressDetail.swift")]
                 else "extension SessionView { @objc func press(_ control: UIControl) { controlPress(control, value: \"\") } }\n";
-            self.shortcuts || self.accessibility_actions => [include_str!("../../../keyboard/CommandTarget.swift")];
+            self.shortcuts || self.accessibility_actions || self.paragraph_selection => [include_str!("../../../keyboard/CommandTarget.swift")];
             self.accessibility_actions => [
                 include_str!("../../../accessibility/SystemActions.swift"),
                 swift(self.scene_content, include_str!("../../../accessibility/PageActions.swift"), ""),

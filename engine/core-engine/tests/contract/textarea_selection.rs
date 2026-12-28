@@ -251,8 +251,12 @@ fn uikit_refuses_selection_on_an_unselectable_label() {
   view:
     text "Rain" selectionchange=moved
 "#;
-    let err = open(reader).err().expect("unsupported target admitted");
-    assert!(err.contains("handlers.selectionchange-target"), "{err}");
+    for text in [r#"text "Rain""#, r#"text "Rain" user-select="none""#] {
+        let err = open(&reader.replace(r#"text "Rain""#, text))
+            .err()
+            .expect("unsupported target admitted");
+        assert!(err.contains("handlers.selectionchange-target"), "{err}");
+    }
 }
 
 #[cfg(not(exact_host_appkit))]
@@ -498,6 +502,8 @@ fn paragraph_selection_reports_the_occurrence_and_clears() {
     let (reader, result) = (kids[0], kids[1]);
     #[cfg(not(any(exact_host_appkit, exact_android_canvas)))]
     assert_eq!(scene.row::<Text>(reader).unwrap().0.selectable, 3);
+    #[cfg(not(any(exact_host_appkit, exact_android_canvas)))]
+    let original = target(&scene, reader);
     for (request, value, expected) in [
         (1, "2 3 none change 12 13 5 10\n生", "2:3:1:生"),
         (2, "3 5 none change 17 13 8 10\n🌊", "3:5:1:🌊"),
@@ -511,7 +517,29 @@ fn paragraph_selection_reports_the_occurrence_and_clears() {
         };
         assert_eq!(engine.post(event), Verdict::Queued);
         assert_eq!(engine.run(), Verdict::Accepted);
+        #[cfg(not(any(exact_host_appkit, exact_android_canvas)))]
+        {
+            let answer = engine.native_decision();
+            assert_eq!(
+                (answer.request, answer.node, answer.generation),
+                (request, reader, original.generation)
+            );
+        }
         show(&mut engine, &mut scene);
         assert_eq!(scene.row::<Text>(result).unwrap().1, expected);
+    }
+    #[cfg(not(any(exact_host_appkit, exact_android_canvas)))]
+    {
+        assert_eq!(
+            engine.post(Event::Native {
+                target: original,
+                kind: exact_scene::NativeEvent::SelectionChange,
+                request: 4,
+                value: "0 1 none change\n生".into(),
+            }),
+            Verdict::Queued
+        );
+        assert_eq!(engine.run(), Verdict::Dropped);
+        assert_eq!(engine.native_decision().request, 3);
     }
 }

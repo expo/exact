@@ -833,8 +833,18 @@ fn a_selection_action_follows_an_observed_paragraph_on_ios() {
 "#;
     let path = app("paragraph-action", "", "", view);
     contract::compile_path_ported_for_target(&path, "ios").unwrap();
+    let article = view
+        .replace(r#" user-select="text""#, "")
+        .replace("column:", r#"article user-select="text":"#);
+    std::fs::write(&path, &article).unwrap();
+    contract::compile_path_ported_for_target(&path, "ios").unwrap();
     for (host, source, remedy) in [
         ("macos", view.to_owned(), "requires iOS"),
+        (
+            "ios",
+            article.replace(" selectionchange", r#" user-select="none" selectionchange"#),
+            "user-select",
+        ),
         ("web", view.to_owned(), "requires iOS"),
         (
             "ios",

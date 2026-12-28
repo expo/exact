@@ -15,17 +15,21 @@ extension ParagraphSelection {
   }
 
   private func menu(_ view: UITextView, _ ranges: [NSRange], _ system: [UIMenuElement]) -> UIMenu? {
-    guard ranges == [view.selectedRange] else { return nil }
-    let actions = commands(view).map { name, run in UIAction(title: name) { _ in _ = run() } }
+    guard view.isFirstResponder, ranges == [view.selectedRange] else { return nil }
+    let actions = commands(view).map { name, run in
+      UIAction(title: name) { [weak view] _ in
+        if view?.isFirstResponder == true { _ = run() }
+      }
+    }
     return actions.isEmpty ? nil : UIMenu(children: system + actions)
   }
 
   private func current(_ view: UITextView, _ range: NSRange) -> Snapshot? {
     guard range.length > 0, view.selectedRange == range, view.delegate === self,
-      view.isFirstResponder, let host, host.views[id] === view, let scene = host.snapshot,
+      delivered(range), let host, host.views[id] === view, let scene = host.snapshot,
       let node = scene.node(id), node.generation == generation,
       node.flags & SceneFlag.disabled == 0, !scene.inert(id),
-      view.textStorage.string.utf8.elementsEqual(scene.text(id).utf8)
+      matches(view, scene)
     else { return nil }
     if #available(iOS 26.0, *), view.selectedRanges != [range] { return nil }
     return scene
@@ -34,7 +38,6 @@ extension ParagraphSelection {
   fileprivate func commands(_ view: UITextView) -> [(String, () -> Bool)] {
     let range = view.selectedRange
     guard let scene = current(view, range) else { return [] }
-    let source = scene.text(id)
     let version = selectionVersion
     return scene.selectionActions(after: id).compactMap { button, _ in
       guard scene.runs(button) else { return nil }
@@ -42,8 +45,8 @@ extension ParagraphSelection {
       return (
         name,
         { [weak self, weak view] in
-          guard let self, let view, let host, reported == range, selectionVersion == version,
-            let live = current(view, range), live.text(id).utf8.elementsEqual(source.utf8),
+          guard let self, let view, let host, selectionVersion == version,
+            let live = current(view, range),
             live.runs(button), live.name(button.node) == name,
             live.selectionActions(after: id).contains(where: { $0.button.node == button.node })
           else { return false }

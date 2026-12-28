@@ -573,6 +573,19 @@ fn development_templates_link_the_native_effects_a_stamped_plan_can_use() {
         contract::compile(include_str!("../../tests/fields/paragraph.contract")).unwrap();
     assert!(readers(&observed, false, false, false).contains(&"ParagraphSelection.swift"));
     assert!(readers(&observed, false, false, false).contains(&"ParagraphMenu.swift"));
+    let excluded = contract::compile(
+        r#"component App:
+  state word = ""
+  action capture(e: Selection):
+    word = e.text
+  view:
+    column:
+      text "Read" user-select="text"
+      text "Skip" user-select="none" selectionchange=capture
+"#,
+    )
+    .unwrap();
+    assert!(!readers(&excluded, false, false, false).contains(&"ParagraphSelection.swift"));
     for app in ["hello", "shop"] {
         let plan = contract::compile_path(&crate::root().join(format!("apps/{app}/app.contract")))
             .unwrap();

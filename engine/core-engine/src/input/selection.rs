@@ -104,10 +104,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             Value::record(vec![value.clone(), start, end, fragments])
         };
         if kind == EventKind::Input {
-            self.deliver_action_args(slot, kind, &[value, record], writes)
-        } else {
-            self.deliver_action_args(slot, kind, &[record], writes)
+            return self.deliver_action_args(slot, kind, &[value, record], writes);
         }
+        let verdict = self.deliver_action_args(slot, kind, &[record], writes);
+        #[cfg(not(any(exact_host_appkit, exact_android_canvas)))]
+        if !field && verdict == Verdict::Accepted {
+            self.view.native_decision =
+                NativeDecision::new(revision, target.node, target.generation, 1);
+        }
+        verdict
     }
 
     // A user edit is sent once. A newer scene can overtake it while the same
