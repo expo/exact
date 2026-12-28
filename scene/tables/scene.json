@@ -3214,7 +3214,7 @@
         [
           "sheet_stops",
           "u32",
-          null,
+          {"optional": "sheet_stops"},
           "LLP 1212 D3. The route's stops that the page leaves available, a bit for each in declaration order. Zero is all of them."
         ],
         [

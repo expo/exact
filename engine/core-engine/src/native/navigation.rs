@@ -642,6 +642,11 @@ impl Navigation {
                     selected,
                     serial,
                     grabber,
+                    #[cfg(any(
+                        exact_sheet_stops,
+                        not(exact_core_product),
+                        not(any(target_os = "ios", target_os = "android"))
+                    ))]
                     available,
                 ),
                 title,
