@@ -602,6 +602,7 @@ fn a_docked_keyboard_covers_the_tab_bar_and_shortens_its_pages() {
 const SIDEBAR_PROBE_SWIFT: &str = concat!(
     include_str!("../../../tabs/SidebarTabs.swift"),
     include_str!("../../../tabs/InertTabs.swift"),
+    include_str!("../../../tabs/SidebarSections.swift"),
     include_str!("SidebarProbe.swift"),
 );
 
@@ -666,6 +667,12 @@ fn check_seeded(probe: &str, word: &str, seeds: &[(&str, &str, &str, &str)]) {
 #[test]
 fn sidebar_tabs_keep_their_stacks_when_other_tabs_change() {
     let seeds = [
+        (
+            "replace-links",
+            "retained[key]",
+            "Optional<UITab>.none",
+            "favorite lost identity",
+        ),
         (
             "one-bar",
             "? .tabBar : .tabSidebar",

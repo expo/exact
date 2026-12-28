@@ -11,6 +11,20 @@ import UIKit
   if tabs.mode != .tabBar { tabs.mode = .tabBar }
 }
 
+@available(iOS 18.0, *)
+@MainActor private func sidebarRoots(_: some UIViewController, _ tabs: [UITab]) -> [UITab] { tabs }
+
+@MainActor private func sidebarPage(_: some NSObject, _ slot: UIViewController) -> UIViewController
+{ slot }
+
+@available(iOS 18.0, *)
+@MainActor private func sidebarDestination(_: some NSObject, _: UITabBarController, _ root: UITab)
+  -> UITab
+{ root }
+
+@available(iOS 18.0, *)
+@MainActor private func followSidebar(_: some NSObject, _: UITab) {}
+
 @MainActor @inline(__always) private func keepsTabs(_: some Any) -> Bool { false }
 
 @inline(__always) private func withTabHints(
@@ -594,6 +608,10 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
   func tabBarController(_ tabBarController: UITabBarController, shouldSelectTab tab: UITab) -> Bool
   {
     if updating { return true }
+    if tab.parent != nil {
+      followSidebar(self, tab)
+      return false
+    }
     guard let idx = tabBarController.tabs.firstIndex(where: { $0 === tab }),
       idx < currentItems.count
     else { return false }
@@ -700,7 +718,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     return nil
   }
 
-  private func decodeTabBarItemSpec(_ raw: String) -> (String, String, String) {
+  func decodeTabBarItemSpec(_ raw: String) -> (String, String, String) {
     let bytes = Array(raw.utf8)
     var pos = 0
     func readField() -> String {
@@ -928,7 +946,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
         }
         let uiTabs: [UITab] = items.enumerated().map { idx, spec in
           if let index = former[idx] { return tbc.tabs[index] }
-          let vc = slotControllers[idx]
+          let vc = sidebarPage(self, slotControllers[idx])
           let img = tabImage(spec.symbol)
           let title = spec.barTitle(for: img)
           let tab: UITab
@@ -954,7 +972,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
           vc.tabBarItem.accessibilityIdentifier = spec.identifier
           return tab
         }
-        tbc.tabs = uiTabs
+        tbc.tabs = sidebarRoots(tbc, uiTabs)
         if let scene = session.snapshot { separateSearchTab(tbc, scene, items) }
         if let barItems = authoredItems(in: tbc) {
           for (idx, spec) in items.enumerated() where idx < barItems.count {
@@ -1043,8 +1061,8 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     let select: () -> Void
     if #available(iOS 18.0, *) {
       guard tbc.tabs.indices.contains(index) else { return }
-      let tab = tbc.tabs[index]
-      guard tbc.selectedViewController !== slotControllers[index] else { return }
+      let tab = sidebarDestination(self, tbc, tbc.tabs[index])
+      guard tbc.selectedTab !== tab else { return }
       select = { tbc.selectedTab = tab }
     } else {
       guard tbc.selectedIndex != index else { return }

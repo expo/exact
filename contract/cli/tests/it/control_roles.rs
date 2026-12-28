@@ -551,6 +551,16 @@ component App:
     }
     std::fs::write(&path, view.replace("row role=\"tablist\"", "row")).unwrap();
     refused("ios", "needs the root");
+    let favorites = include_str!("../../../../apps/duo-lab/favorites.contract");
+    std::fs::write(&path, favorites).unwrap();
+    check("ios").unwrap();
+    for host in ["macos", "android", "windows", "linux", "web"] {
+        let errors = check(host).err().expect("unsupported sections");
+        assert!(
+            errors.iter().any(|e| e.message.contains("requires iOS 18")),
+            "{errors:?}"
+        );
+    }
 }
 
 #[test]

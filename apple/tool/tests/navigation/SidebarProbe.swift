@@ -1,3 +1,23 @@
+func exact_session_url(_ raw: UnsafeMutableRawPointer, _ length: UnsafeMutablePointer<Int>)
+  -> UnsafePointer<UInt8>?
+{
+  let path: StaticString = "/deck/42"
+  length.pointee = path.utf8CodeUnitCount
+  return path.utf8Start
+}
+
+extension SessionView {
+  var session: UnsafeMutableRawPointer? { Unmanaged.passUnretained(self).toOpaque() }
+}
+
+extension Snapshot {
+  var entries: [ExactSceneEntry] { [] }
+}
+
+extension ExactSceneEntry {
+  var modal_group: UInt32 { 0 }
+}
+
 @main
 @MainActor
 struct SidebarProbe {
@@ -214,7 +234,7 @@ struct SidebarProbe {
       today !== review && review.parent === slots[1] && review.viewControllers.count == 1,
       "a new tab took over the stack of Review")
     check(
-      today.parent === bar.selectedTab?.viewController && today.viewControllers.count == 1,
+      today.parent?.parent === bar.selectedTab?.viewController && today.viewControllers.count == 1,
       "a new tab opened without its page")
 
     // The app takes the sidebar back, and offers it again beside another tab.
@@ -229,6 +249,53 @@ struct SidebarProbe {
     show(4)
     session.syncTabBarHost()
     check(bar.mode == .tabSidebar && last.parent === slot, "the new sidebar replaced a stack")
+    snap.kids[1] = [10, 9, 2]
+    snap.kids[9] = [11]
+    snap.kids[11] = [12, 13]
+    func item(_ id: UInt32, _ flags: UInt32, _ title: String, _ path: String = "") {
+      snap.itemRows[id] = ExactSceneTabBarItem(node: id, bar: 2, ordinal: 0, flags: flags)
+      snap.sideTexts.texts[UInt64(id)] = "\(title.utf8.count):\(title)\(path.utf8.count):\(path)0:"
+    }
+    item(11, 192, "Favorites")
+    item(12, 256, "Birds", "/deck/42")
+    item(13, 768, "New Deck")
+    session.syncTabBarHost()
+    if let group = bar.tabs.last as? UITabGroup, let deck = group.children.first {
+      check(
+        group.sidebarAppearance == .rootSection && group.title == "Favorites", "missing heading")
+      if #available(iOS 26.1, *) {
+        check(group.isCollapsedByDefault, "missing initial collapse")
+        group.isCollapsedByDefault = false
+      }
+      session.pressedNodes = []
+      _ = bar.delegate?.tabBarController?(bar, shouldSelectTab: deck)
+      check(session.pressedNodes == [12], "favorite did not follow its link")
+      snap.kids[11] = [14, 12, 13]
+      item(14, 256, "Trees", "/deck/21")
+      item(12, 256, "Bird calls", "/deck/42")
+      session.syncTabBarHost()
+      check(bar.selectedViewController === slot?.parent, "deck has no content")
+      check(
+        bar.selectedTab === deck && bar.tabs.last === group && group.children.last === deck
+          && deck.title == "Bird calls",
+        "favorite lost identity")
+      if #available(iOS 26.1, *) {
+        check(!group.isCollapsedByDefault, "reset user disclosure")
+      }
+      check(group.sidebarActions.count == 1, "missing section action")
+      if let action = group.sidebarActions.first {
+        let button = UIButton(primaryAction: action)
+        button.sendActions(for: .primaryActionTriggered)
+      }
+      check(session.pressedNodes == [12, 13] && last.parent === slot, "action changed the stack")
+      snap.kids[9] = []
+      session.syncTabBarHost()
+      check(
+        bar.selectedTab === second && slot?.parent === bar.selectedViewController,
+        "lost the root page")
+    } else {
+      check(false, "missing Favorites")
+    }
     session.detachTabBarHost()
 
     for failure in failures { fputs("FAIL: \(failure)\n", stderr) }
