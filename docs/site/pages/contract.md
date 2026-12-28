@@ -837,7 +837,7 @@ Use `reset` when a person signs in or out. In an app without `partition account`
 
 `reset` also ends every visit. On the web, an older page that loads again after it opens as a new visit with empty fields. That includes a draft that the same person has in another tab.
 
-A tab or window that is open during the `reset` stays as it is, except for its `persist` states. They are emptied before they take new values from another tab, so a resource with `when token != ""` drops the last person's rows. If the session is in a cookie, put a [guard](sign-in.md#show-screens-only-to-signed-in-people) on the route instead.
+A tab or window that is open during the `reset` stays as it is and takes the new values of the `persist` states. If `token` says `persist` and the sign-out empties it, a resource with `when token != ""` drops the last person's rows there too, even if the next person has signed in by then. A page of such an app that returns from the browser's back/forward cache after a `reset` in another tab loads again. If the session is in a cookie, put a [guard](sign-in.md#show-screens-only-to-signed-in-people) on the route instead.
 
 To move inside the app, use these instead. They leave the answers that `keep` stored:
 
@@ -1071,28 +1071,35 @@ component App:
   state token = "" persist
   resource opened = work.open(token) when token != "" keep
   resource rows = work.jobs(opened.scope, token) when opened.scope != "" keep
+  derive ended = failure(opened)?.code == some("signed_out") || failure(rows)?.code == some("signed_out")
+  task leave when ended:
+    after(1, signOut)
   action signOut:
     token = ""
     nav = reset(nav, path("jobs"))
   view:
     column:
-      for job in rows key=job.id:
-        text job.title
-      if failed(rows) || failed(opened):
-        text "Not up to date: the server cannot be reached." role="status"
-      button "Sign out" press=signOut
+      if token == "" || ended:
+        text "Sign in to see your jobs."
+      else:
+        for job in rows key=job.id:
+          text job.title
+        if failed(rows) || failed(opened):
+          text "Not up to date: the server cannot be reached." role="status"
+        button "Sign out" press=signOut
 ```
 
 - Every input of the request must be known at the launch, so `token` says `persist` and `opened` says `keep` too.
 - The token is part of the request. Another person's token never shows these rows.
-- **Sign out with `reset`.** The empty token takes the rows off the screen, and `reset` deletes them from the device. On the web, another tab that was open during the `reset` stores no answers until it is loaded again.
-- **Empty the token before you set another person's.** A resource keeps its last answer while it asks again, with or without `keep`. If the token goes from one person's directly to another's, the first person's rows stay on the screen until the new answers arrive.
+- **Sign out with `reset`.** The empty token takes the rows off the screen, and `reset` deletes them from the device.
+- **Empty the token before you set another person's.** A resource keeps its last answer while it asks again, with or without `keep`. If the token goes from one person's directly to another's, the first person's rows stay on the screen until the new answers arrive. Use two actions: one action is one turn, so with `token = ""` and `token = next` in the same action no resource sees the empty one.
+- **Tell an ended session from a lost connection.** This server answers 401 with `{"error": "signed_out"}`, and `ended` reads that code. Ask every resource for it, because the session can end after `opened` was answered. Without `ended` the screen would tell a person who is signed out that the server cannot be reached.
 - A person who loses access while the device has no connection still sees the stored rows, at every launch, until a request reaches the server. Then an answer 401 or 403 to any request with `keep` deletes all stored answers. Do not use `keep` for rows that nobody may see after they lose access.
 - **Put a `when` on a request that the server refuses for some people,** if the resource says `keep`. Each 401 or 403 to it would delete the other stored answers too.
-- **The server can turn `keep` off without a message.** An answer with `Cache-Control: no-store` or `Vary: *` is not stored, and it deletes the one before it. If a launch without a connection shows nothing, look at this header first.
+- **The server can turn `keep` off without a message.** An answer with `Cache-Control: no-store` or `Vary: *` is not stored, and it deletes the one before it. If a launch without a connection shows nothing, look at this header first. If the web page and the server have different origins, the server must name `Vary` in `Access-Control-Expose-Headers`, and `ETag` too for a [`live`](#hold-a-live-request) source. Otherwise the page cannot read them.
 - **Give every error a status other than 2xx.** An error with status 200 that fits the declared type is an answer like any other, so it replaces the good rows on the device. If the server has to answer so, let it send `no-store`, which deletes the rows and stores nothing.
 - Rows and a `persist` token are stored as plain text, on the web in `localStorage`. A web setting with the scope `window` stays in its tab, so an answer that was asked with one is not stored.
-- An answer longer than 256 KiB is not stored. All of them together can take 512 KiB. Past that, the web drops the oldest ones.
+- An answer longer than 256 KiB is not stored, and it deletes the one before it. All of them together can take 512 KiB. Past that, the web drops the oldest ones.
 - A development build of a web page stores no answers, but it does keep `persist` states. Try `keep` there with `exact build web --release`.
 
 ### Limit how long a request may take
