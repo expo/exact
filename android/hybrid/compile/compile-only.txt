@@ -107,6 +107,7 @@ SelectMenuStubKt.class
 SelectionEventsStubKt.class
 SettingsStubKt.class
 ShapedSelectionStubKt.class
+SharePicturesStubKt.class
 ShareStubKt.class
 SharedElementsStub.class
 SharedElementsStubKt.class
@@ -142,6 +143,7 @@ WidgetValuesStubKt.class
 WindowSchemeStubKt.class
 images/ImageDataStubKt.class
 images/ImageResultsStubKt.class
+images/LoadSizesStubKt.class
 orientation/OrientationActivityStubKt.class
 orientation/ScreenActivityStubKt.class
 power/WakeActivityStubKt.class

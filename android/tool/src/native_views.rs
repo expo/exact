@@ -915,6 +915,10 @@ pub(crate) fn stage_or_check(
     if push::waits(plan) {
         push::link_alarms(&mut libraries, dir, min_sdk)?;
     }
+    if sharing::used(plan) {
+        libraries.declare(sharing::provider());
+        write(dir, "SharedPngs.kt", sharing::PROVIDER)?;
+    }
     if tabs {
         webkit::link(&mut libraries, dir, min_sdk)?;
     }
@@ -1222,6 +1226,7 @@ pub(crate) mod protocol;
 pub(crate) mod push;
 pub(crate) mod resources;
 mod scanner;
+pub(crate) mod sharing;
 mod webkit;
 
 #[cfg(test)]

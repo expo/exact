@@ -102,35 +102,121 @@ fn session(platform: &Platform, settings: bool) -> Result<PathBuf> {
     core_product::run_archive(cargo, &args, "exact_apple_session")
 }
 
+fn query_archive(
+    platform: &Platform,
+    settings: bool,
+    work: &Path,
+    selected: &queries::Selection,
+) -> Result<PathBuf> {
+    let work = std::path::absolute(work)?;
+    let directory = root().join("target/skelios/rust-watch");
+    fs::create_dir_all(&directory)?;
+    // Cargo releases its lock before we can copy the product shared by all apps.
+    let lock = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(directory.join("queries.lock"))?;
+    lock.lock()
+        .map_err(|error| format!("lock the watch archive: {error}"))?;
+    let mut args = queries::archive_args(
+        platform.target,
+        directory.to_str().ok_or("watch path is not UTF-8")?,
+    );
+    push_rustflags(&mut args, &["--cfg", "exact_live_queries"]);
+    if settings {
+        push_rustflags(&mut args, &["--cfg", "exact_root_settings"]);
+    }
+    let mut cargo = queries::command(
+        &work,
+        &directory,
+        "exact-apple-session",
+        "session",
+        selected,
+        &mut args,
+    )?;
+    cargo.env("WATCHOS_DEPLOYMENT_TARGET", MINIMUM_OS);
+    let output = catalogue::run_recipe_command(&selected.data, cargo, "cargo", &args)?;
+    let archive = core_product::artifact_archive(&output, queries::LIBRARY)
+        .ok_or("Cargo reported no watch query archive")?;
+    let staged = work.join("libexact_query_product.a");
+    fs::copy(archive, &staged)?;
+    Ok(staged)
+}
+
 /// Build the watch app into the phone's bundle, before the phone's signature seals it.
 pub(super) fn package(ctx: &swift_link::SwiftLinkInputs<'_>, phone: &PlistOptions) -> Result<()> {
     let_or_return!(Some(entry) = &ctx.own.watch => Ok(()));
     let watch = Watch {
         entry,
-        plan: &plan(ctx.app_dir, entry)?,
+        product: &plan(ctx.app_dir, entry)?,
         phone,
         simulator: ctx.options.simulator,
     };
     let bundle = ctx.bundle.join(path(ctx.bundle));
-    watch.build(&bundle, &ctx.out.join("watch"), ctx.swift_cache_root)
+    let work = ctx.out.join("watch");
+    let archive = watch.product.query_archive(watch.simulator, &work)?;
+    watch.build(&bundle, &work, ctx.swift_cache_root, archive)
 }
 
-pub(crate) fn plan(app: &Path, entry: &contract::WatchEntry) -> Result<exact_plan::Plan> {
-    contract::watch::compile_drawn(app, entry)
-        .map_err(|errors| Failure::check(contract::format_compile_errors(&errors)))
+pub struct Product {
+    pub(crate) plan: exact_plan::Plan,
+    pub(crate) queries: Option<queries::Selection>,
+}
+
+impl Product {
+    pub(crate) fn query_archive(&self, simulator: bool, work: &Path) -> Result<Option<PathBuf>> {
+        self.queries
+            .as_ref()
+            .map(|selected| {
+                require_target(simulator)?;
+                query_archive(
+                    &platform(simulator),
+                    self.plan.root_settings_required(),
+                    work,
+                    selected,
+                )
+            })
+            .transpose()
+    }
+}
+
+/// The standalone build and the simulator host use the same watch admission.
+pub fn compile(
+    app: &Path,
+    entry: &contract::WatchEntry,
+) -> std::result::Result<Product, Vec<contract::CompileError>> {
+    contract::watch::compile_with_queries(app, entry, |plan| {
+        let manifest = contract::Manifest::read(app).map_err(|why| why.to_string())?;
+        let package = queries::package(app, &manifest)
+            .ok_or("To answer locally, declare a live Rust data crate in rust.module.package.")?;
+        if !manifest.data_actor().is_empty() {
+            return Err("Remove dataActor to use Rust queries.".into());
+        }
+        exact_engine_carrier::live::resource_queries(app, package, plan, false)
+    })
+    .map(|(plan, queries)| Product { plan, queries })
+}
+
+pub(crate) fn plan(app: &Path, entry: &contract::WatchEntry) -> Result<Product> {
+    compile(app, entry).map_err(|errors| Failure::check(contract::format_compile_errors(&errors)))
 }
 
 /// Build the watch app of an iPhone app on a simulator that does not carry it.
 pub(crate) fn for_host(
     entry: &contract::WatchEntry,
-    plan: &exact_plan::Plan,
+    product: &Product,
     phone: &PlistOptions,
     out: &Path,
+    archive: Option<PathBuf>,
 ) -> Result<PathBuf> {
-    require_target(true)?;
+    if archive.is_none() {
+        require_target(true)?;
+    }
+    let out = std::path::absolute(out)?;
     let watch = Watch {
         entry,
-        plan,
+        product,
         phone,
         simulator: true,
     };
@@ -138,24 +224,38 @@ pub(crate) fn for_host(
     if bundle.exists() {
         fs::remove_dir_all(&bundle)?;
     }
-    watch.build(&bundle, &out.join("work"), out)?;
+    watch.build(&bundle, &out.join("work"), &out, archive)?;
     Ok(bundle)
 }
 
 struct Watch<'a> {
     entry: &'a contract::WatchEntry,
-    plan: &'a exact_plan::Plan,
+    product: &'a Product,
     phone: &'a PlistOptions,
     simulator: bool,
 }
 
 impl Watch<'_> {
-    fn build(&self, bundle: &Path, work: &Path, swift_cache_root: &Path) -> Result<()> {
+    fn build(
+        &self,
+        bundle: &Path,
+        work: &Path,
+        swift_cache_root: &Path,
+        archive: Option<PathBuf>,
+    ) -> Result<()> {
         let Self {
-            entry, plan, phone, ..
+            entry,
+            product,
+            phone,
+            ..
         } = self;
         let platform = platform(self.simulator);
-        let archive = session(&platform, plan.root_settings_required())?;
+        let Product { plan, queries } = product;
+        let settings = plan.root_settings_required();
+        let archive = match archive {
+            Some(path) => path,
+            None => session(&platform, settings)?,
+        };
         let mut properties = info(phone, &platform);
         if entry.syncs() {
             properties["ExactSend"] = json!(entry.watch_state);
@@ -183,6 +283,9 @@ impl Watch<'_> {
             &triple,
         ));
         let mut sources = vec!["WatchApp", "WatchDriver"];
+        if queries.is_some() {
+            args.extend(strings(&["-D", "WATCH_QUERIES"]));
+        }
         if entry.syncs() {
             args.extend(strings(&["-D", "WATCH_SYNC"]));
             sources.push("PhoneLink");

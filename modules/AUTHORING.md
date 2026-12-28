@@ -3387,7 +3387,7 @@ plutil -p "$work/entitlements.plist"
 
 Check the expanded values against the profile. See Apple’s
 [`codesign` guidance on nested code and DER entitlements](https://developer.apple.com/documentation/xcode/using-the-latest-code-signature-format).
-Sign the listed frameworks in order, each without a profile or entitlements.
+Sign the listed frameworks and Swift runtime libraries in order, each without a profile or entitlements.
 Sign the app last with the original profile embedded. Start with a trusted
 unsigned build. Apple does not support command-line re-signing of iOS apps.
 

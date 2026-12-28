@@ -21,6 +21,7 @@ api_level=$(sed -n 's/^min_sdk=//p' "$stage/providers.meta")
 # The file of each row is there when the modules of the app have that part.
 for row in \
     has_open_url:url/OpenUrlGrants.kt \
+    has_share_pictures:SharedPngs.kt \
     has_canvas_capture:capture/CaptureGrants.kt \
     has_live_updates:activities/Declared.kt \
     has_local_calls:calls.kt \

@@ -54,6 +54,18 @@ pub fn select(
 
 pub(super) const LIBRARY: &str = "exact_query_product";
 
+pub(super) fn archive_args(target: &str, directory: &str) -> Vec<String> {
+    let mut args = strings(&["rustc", "--message-format=json-render-diagnostics"]);
+    args.extend(staticlib_args(target, directory, "exact-query-product"));
+    for arg in args
+        .iter_mut()
+        .filter(|arg| **arg == catalogue::RELEASE_CONFIG)
+    {
+        *arg = canvas::release_config();
+    }
+    args
+}
+
 pub(super) fn command(
     out: &Path,
     target: &Path,
