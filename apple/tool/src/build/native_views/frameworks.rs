@@ -26,7 +26,8 @@ struct Framework<'a> {
     version: Option<String>,
     arch: &'a str,
     fat: bool,
-    id: String,
+    short_id: String,
+    versioned_id: Option<String>,
     dependencies: Vec<String>,
 }
 
@@ -112,13 +113,15 @@ impl<'a> Framework<'a> {
         {
             return Ok(None);
         }
-        let id = match &current {
-            Some(v) => format!("@rpath/{name}.framework/Versions/{v}/{name}"),
-            None => format!("@rpath/{name}.framework/{name}"),
-        };
+        // The checked aliases above and stage() supply both paths to the same image.
+        let short_id = format!("@rpath/{name}.framework/{name}");
+        let versioned_id = current
+            .as_ref()
+            .map(|v| format!("@rpath/{name}.framework/Versions/{v}/{name}"));
         let install_name = tool(&["otool", "-arch", arch, "-D", input])?;
-        reject_if!(install_name.lines().nth(1) != Some(id.as_str()) =>
-            "expected a dynamic library with install name {id}");
+        let id = install_name.lines().nth(1).unwrap_or_default();
+        reject_if!(id != short_id && versioned_id.as_deref()!=Some(id) =>
+            "expected a dynamic library with install name {short_id} or its checked versioned path");
         let commands = tool(&["vtool", "-arch", arch, "-show-build", input])?;
         let field = |key| {
             commands.lines().find_map(|row| {
@@ -174,7 +177,8 @@ impl<'a> Framework<'a> {
             version: current,
             arch,
             fat,
-            id,
+            short_id,
+            versioned_id,
             dependencies,
         }))
     }
@@ -251,7 +255,7 @@ pub(super) fn embed(
         reject_if!(root.is_symlink() => "framework destination may not be a symlink");
         for framework in &dynamic {
             for required in &framework.dependencies {
-                reject_if!(!dynamic.iter().any(|dep| dep.id == *required) =>
+                reject_if!(!dynamic.iter().any(|dep| dep.short_id == *required || dep.versioned_id.as_ref()==Some(required)) =>
                     "{} requires {required}. Supply the selected platform framework next to it.",
                     framework.path.display());
             }
