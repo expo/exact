@@ -13,6 +13,7 @@ use exact_pkg_local_network as local_network;
 use exact_pkg_location as location;
 use exact_pkg_notifications as notifications;
 use exact_pkg_passkeys as passkeys;
+use exact_pkg_photos as photos;
 use library::Library;
 use sha2::{Digest, Sha256};
 use std::borrow::Cow;
@@ -333,6 +334,7 @@ fn granted(plan: &exact_plan::Plan, id: &str, root: &Path) -> Result<(ModuleSche
         location::PACKAGE_ID => local::location_provider(plan, id, location::schema()),
         notifications::PACKAGE_ID => local::reminder_provider(plan, id, notifications::schema()),
         passkeys::PACKAGE_ID => local::passkeys_provider(plan, id, passkeys::schema()),
+        photos::PACKAGE_ID => local::photos_provider(plan, id, photos::schema()),
         scanner::ID => local::scanner::linked(plan),
         _ => {
             exact_core_plan::native_tables::reads_audio_level(plan, local::reads_level)?;
@@ -345,7 +347,9 @@ fn granted(plan: &exact_plan::Plan, id: &str, root: &Path) -> Result<(ModuleSche
     for entry in contributions {
         if let BundleContribution::AndroidPermission { name } = entry {
             // The location provider asks only for the first of its two.
-            if permissions.is_empty() || films(&schema) && !permissions.contains(name) {
+            if permissions.is_empty()
+                || schema.package_id == local::media::PACKAGE_ID && !permissions.contains(name)
+            {
                 permissions.push(name.clone());
             }
         }
@@ -372,11 +376,6 @@ fn granted(plan: &exact_plan::Plan, id: &str, root: &Path) -> Result<(ModuleSche
         field.optional = false;
     }
     Ok((schema, permissions))
-}
-
-/// Whether the app records video.
-fn films(schema: &ModuleSchema) -> bool {
-    schema.package_id == local::media::PACKAGE_ID && schema.slice(local::media::VIDEO).is_some()
 }
 
 fn passkey_sources(schema: &ModuleSchema) -> Result<BTreeMap<&str, &'static str>> {
@@ -447,6 +446,7 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
         | location::PACKAGE_ID
         | notifications::PACKAGE_ID
         | passkeys::PACKAGE_ID
+        | photos::PACKAGE_ID
         | scanner::ID = local::provider_interface(id)
         {
             granted(plan, id, &root)?;
@@ -561,7 +561,9 @@ pub(crate) fn stage_or_check(
         String::new()
     };
     let mut custom_tabs = false;
+    let mut photo_picker = false;
     let mut scanned = false;
+    let mut media_linked = false;
     let pushes = push::used(plan);
     let mut prompts = String::new();
     let mut permissions = BTreeSet::new();
@@ -579,7 +581,15 @@ pub(crate) fn stage_or_check(
             continue;
         }
         if local::provider_interface(id) == local::media::PACKAGE_ID {
+            if media_linked {
+                continue;
+            }
+            media_linked = true;
             let (schema, asked) = granted(plan, id, &root)?;
+            if let Some(view) = schema.views.first() {
+                let tag = local::view_tag(id, &view.name);
+                views.push_str(&format!("            \"{tag}\" to exact.modules.exact_media.photo.viewfinder(context),\n"));
+            }
             let staged = media::stage(id, &schema, &asked, dir)?;
             calls.push_str(&staged.calls);
             presentations.push_str(&staged.presentations);
@@ -722,6 +732,13 @@ pub(crate) fn stage_or_check(
             write(dir, "Contacts.kt", contacts::ANDROID_SOURCE)?;
             sources += 1;
             (schema, contacts::KOTLIN_PACKAGE.into(), Vec::new())
+        } else if local::provider_interface(id) == photos::PACKAGE_ID {
+            let (schema, _) = granted(plan, id, &root)?;
+            photo_picker = true;
+            write(dir, "Picker.kt", photos::ANDROID_PICKER)?;
+            write(dir, "PhotoSelection.kt", photos::ANDROID_SELECTION)?;
+            sources += 2;
+            (schema, photos::KOTLIN_PACKAGE.into(), Vec::new())
         } else if local::provider_interface(id) == local_auth::PACKAGE_ID {
             let (schema, permission) = permitted(plan, id, &root)?;
             // The permission is granted at install, so no call asks for it.
@@ -936,8 +953,14 @@ pub(crate) fn stage_or_check(
     if let Some(package) = &package {
         manifest = manifest.replace("${applicationId}", package);
     }
-    if custom_tabs {
-        let query = format!("{}\n    <application", browser::SERVICE_QUERY);
+    for intents in [
+        custom_tabs.then_some(browser::SERVICE_QUERY),
+        photo_picker.then_some(photos::PICKER_QUERIES),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        let query = format!("{intents}\n    <application");
         manifest =
             manifest
                 .replacen("<application", &query, 1)

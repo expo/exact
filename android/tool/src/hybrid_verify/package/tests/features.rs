@@ -1263,6 +1263,15 @@ fn source_catalog_selects_the_clock_and_language_list() {
         assert_eq!(has("clock/ExactWallClock.kt"), localized);
         assert_eq!(has("ExactWallClockStub.kt"), !localized);
         assert_eq!(has("clock/PreferredLanguages.kt"), localized);
+        assert_eq!(has("clock/ChosenHoursStub.kt"), localized);
+    }
+    for body in [
+        "  resource clock = exactTime()\n  view:\n    text clock.formatLocale\n",
+        "  view:\n    text formatTime(0, 0, \"short\")\n",
+        "  state time = formatTime(0, 0, \"short\")\n  view:\n    text time\n",
+    ] {
+        let plan = contract::compile_path_source(&file, &format!("component App:\n{body}"));
+        assert!(check_resource_plan(None, &plan.unwrap()).is_err(), "{body}");
     }
     assert!(compile_only_classes(&src).any(|name| name == "PreferredLanguagesStubKt"));
 }

@@ -408,11 +408,13 @@ def stage_mac_sources(core):
         "modules/packages/local-auth/swift/*.swift",
         "modules/packages/local-network/swift/LocalNetwork.swift",
         "modules/packages/location/swift/Location.swift",
+        "modules/packages/media/swift/Viewfinder.swift",
         "modules/packages/media/swift/ExactMedia.swift",
         "modules/packages/media/swift/RecordingProvider.swift",
         "modules/packages/media/swift/RecordingLevel.swift",
         "modules/packages/notifications/swift/*.swift",
         "modules/packages/passkeys/swift/*.swift",
+        "modules/packages/photos/swift/*.swift",
         "modules/packages/translation/swift/*.swift",
     ):
         for source in ROOT.glob(pattern):
