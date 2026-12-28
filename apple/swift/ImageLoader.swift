@@ -66,24 +66,30 @@ final class ImageLoader {
   var failureBackoff = ImageFailureBackoff()
   var priorityRebalancePending = false
   private(set) var delivered: NSMutableSet?
-  private var decoded: [NSString: LoadedImage] = [:]
+  private var decoded: [NSString: (image: LoadedImage, source: PictureSource)] = [:]
   private var decodedOrder: [NSString] = []
   private(set) var decodedBytes = 0
   private var memoryObserver: NSObjectProtocol?
   private var foregroundObserver: NSObjectProtocol?
   private(set) var decodedLimit: Int
-  private func remember(_ image: LoadedImage, _ key: NSString) {
+  private func remember(_ image: LoadedImage, _ key: NSString, source: String = "") {
     forget(key)
     guard image.bytes <= decodedLimit else { return }
     trimDecodedCache(to: decodedLimit - image.bytes)
-    decoded[key] = image
+    decoded[key] = (image, PictureSource(name: source))
     decodedOrder.append(key)
     decodedBytes += image.bytes
+    pictures.onRelease(source, ObjectIdentifier(image)) { [weak self] in self?.forget(key) }
   }
   private func forget(_ key: NSString) {
     guard let old = decoded.removeValue(forKey: key) else { return }
-    decodedBytes -= old.bytes
-    decodedOrder.removeAll { $0 == key }
+    decodedBytes -= old.image.bytes
+    pictures.onRelease(old.source.name, ObjectIdentifier(old.image), nil)
+    if decodedOrder.first == key {
+      decodedOrder.removeFirst()
+    } else {
+      decodedOrder.removeAll { $0 == key }
+    }
   }
   func setDecodedLimit(_ bytes: Int) {
     dispatchPrecondition(condition: .onQueue(.main))
@@ -93,14 +99,12 @@ final class ImageLoader {
   func trimDecodedCache(to targetBytes: Int) {
     dispatchPrecondition(condition: .onQueue(.main))
     let limit = max(0, targetBytes)
-    while decodedBytes > limit, !decodedOrder.isEmpty {
-      if let old = decoded.removeValue(forKey: decodedOrder.removeFirst()) {
-        decodedBytes -= old.bytes
-      }
+    while decodedBytes > limit, let oldest = decodedOrder.first {
+      forget(oldest)
     }
   }
   func lookupDecoded(_ key: NSString) -> LoadedImage? {
-    guard let cached = decoded[key] else { return nil }
+    guard let cached = decoded[key]?.image else { return nil }
     if let idx = decodedOrder.firstIndex(of: key), idx + 1 < decodedOrder.count {
       decodedOrder.remove(at: idx)
       decodedOrder.append(key)
@@ -181,6 +185,9 @@ final class ImageLoader {
     ) { [weak self] _ in self?.failureBackoff.clearAll() }
   }
   deinit {
+    for (image, source) in decoded.values {
+      pictures.onRelease(source.name, ObjectIdentifier(image), nil)
+    }
     memoryObserver.map(NotificationCenter.default.removeObserver)
     foregroundObserver.map(NotificationCenter.default.removeObserver)
     session.invalidateAndCancel()
@@ -460,8 +467,7 @@ final class ImageLoader {
         if case .success(let loaded) = result, !appFile || loaded.file?.isCurrent == true {
           // Always cache completed bundled-asset decodes even if scrolling outpaced the waiter,
           // so subsequent rows referencing the same bundled JPEG hit cache immediately.
-          self.remember(loaded, cacheKey)
-          pictures.onRelease(name, cacheKey) { [weak self] in self?.forget(cacheKey) }
+          self.remember(loaded, cacheKey, source: name)
         }
         guard let entry = self.assetFlights.removeValue(forKey: flightKey) else { return }
         for waiter in entry.waiters.values { waiter.done(result) }

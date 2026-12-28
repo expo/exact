@@ -26,7 +26,11 @@ pub fn image_readers(data: bool, cache_only: bool, pictures: bool) -> String {
     ) + if pictures {
         ""
     } else {
-        "struct SourcePictures {
+        "struct PictureSource {
+  init(name: String) {}
+  var name: String { \"\" }
+}
+struct SourcePictures {
   func read(_: String) -> Data? { nil }
   func expired(_: String) -> Bool { false }
   func onRelease<K: Hashable>(_: String, _: K, _: (() -> Void)?) {}
@@ -141,7 +145,6 @@ pub(super) fn uses_edges(plan: &exact_plan::Plan) -> bool {
 impl swift_hooks::SwiftHooks {
     pub(super) fn needs_app_files(&self, audio: bool) -> bool {
         self.images
-            || self.source_pictures
             || self.video
             || audio
             || self.app_upload

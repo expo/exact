@@ -26,12 +26,29 @@ impl Drop for Release {
 pub struct Picture(Weak<spin::Once<Release>>);
 
 impl Picture {
+    /// A picture has one release owner. Only the transport that accepts its answer
+    /// may register this callback, once across all clones.
     pub fn on_release(&self, release: impl FnOnce() + Send + Sync + 'static) {
         let release = Release(Some(Box::new(release)));
         if let Some(lease) = self.0.upgrade() {
-            lease.call_once(|| release);
+            let mut installed = false;
+            lease.call_once(|| {
+                installed = true;
+                release
+            });
+            debug_assert!(installed, "picture already has a release owner");
         }
     }
+}
+
+#[cfg(all(test, debug_assertions))]
+#[test]
+#[should_panic(expected = "picture already has a release owner")]
+fn a_picture_has_only_one_release_owner() {
+    let lease = Lease::default();
+    let picture = Picture(Arc::downgrade(&lease));
+    picture.on_release(|| {});
+    picture.clone().on_release(|| {});
 }
 
 /// A refresh keeps the last picture until its replacement commits.

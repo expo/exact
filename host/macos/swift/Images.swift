@@ -684,7 +684,7 @@ final class MacImageLoader {
         if let data = pictures.read(relPath) {
           source = ImagePixels.source(data)
         } else if appFile {
-          let (bytes, read) = try self.appFiles.imageBytes(relPath)
+          let (bytes, read) = try self.appFiles.imageBytes(relPath, limit: ImagePixels.encodedLimit)
           file = read
           original.keep(self.appFiles, relPath, read)
           source = ImagePixels.source(bytes)

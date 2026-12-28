@@ -50,12 +50,15 @@ fn images_video_and_file_drags_select_the_app_file_reader() {
         let source = format!("component App:\n  view:\n    {element}\n");
         fs::write(dir.join("app.contract"), source).unwrap();
         let compiled = super::compile_presented_app(dir, None, false).unwrap();
-        let selected = super::select_for_plan(&compiled.plan, &config, true);
-        let readers = super::host_sources(&selected, dir, false)
-            .iter()
-            .filter(|p| p.ends_with("ExactAppFiles.swift"))
-            .count();
-        assert_eq!(readers, expected, "{element}");
+        let mut selected = super::select_for_plan(&compiled.plan, &config, true);
+        for pictures in [false, true] {
+            selected.source_pictures = pictures;
+            let readers = super::host_sources(&selected, dir, false)
+                .iter()
+                .filter(|p| p.ends_with("ExactAppFiles.swift"))
+                .count();
+            assert_eq!(readers, expected, "{element}, pictures={pictures}");
+        }
     }
 }
 

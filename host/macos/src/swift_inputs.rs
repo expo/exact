@@ -110,7 +110,6 @@ pub(super) fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<Pa
         ),
         (
             s.archive_plan.images
-                || s.source_pictures
                 || s.video
                 || s.drag_files
                 || s.archive_plan.app_upload

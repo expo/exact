@@ -1,6 +1,11 @@
 import Foundation
 import ImageIO
 
+/// A decoded cache entry needs the source name only in apps with picture sources.
+struct PictureSource {
+  let name: String
+}
+
 /// URLSession validates one pixel off the UI thread. The loader decodes the displayed size.
 final class SourcePictures {
   private let lock = NSLock()

@@ -735,9 +735,22 @@ fn a_picture_source_alone_links_only_the_pixel_reader() {
     let mut hooks = SwiftHooks::default();
     assert!(super::product::check_image_roots(&hooks, &pixels).is_err());
     hooks.source_pictures = true;
+    let mut sources = Vec::new();
+    hooks.attach_image_sources(&mut sources, false);
+    assert!(sources.is_empty(), "{sources:?}");
+    assert!(!hooks.needs_app_files(false));
     super::product::check_image_roots(&hooks, &pixels).unwrap();
     let loader = crate::selection::SymbolIndex::parse("0000 T _ImageLoader\n").unwrap();
     assert!(super::product::check_image_roots(&hooks, &loader).is_err());
+    hooks.images = true;
+    hooks.attach_image_sources(&mut sources, false);
+    for file in [
+        "ExactAppFiles.swift",
+        "ImageLoader.swift",
+        "ImagePixels.swift",
+    ] {
+        assert!(sources.iter().any(|path| path.ends_with(file)), "{file}");
+    }
 }
 
 #[test]

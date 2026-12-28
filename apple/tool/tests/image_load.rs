@@ -1456,3 +1456,44 @@ func scrollBundledImage(_ raw: UnsafeRawPointer, _ key: UnsafeRawPointer) {
         String::from_utf8_lossy(&res_stale.stderr)
     );
 }
+
+#[test]
+#[ignore = "decodes a source picture on an iOS simulator"]
+fn picture_callbacks_follow_only_cached_sizes() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("main.swift");
+    let bin = dir.path().join("pictures");
+    let readers = exact_apple_tool::build::images::image_readers(false, false, true);
+    let store = include_str!("../../image-pipeline/SourcePictures.swift");
+    let checks = include_str!("images/PictureCache.swift");
+    fs::write(&main, format!("{readers}\n{store}\n{checks}")).unwrap();
+    let status = Command::new("xcrun")
+        .args([
+            "--sdk",
+            "iphonesimulator",
+            "swiftc",
+            "-target",
+            &sim_target(),
+        ])
+        .arg(main)
+        .current_dir(repo_root().join("apple"))
+        .args([
+            "swift/ImageLoader.swift",
+            "image-pipeline/ExactAppFiles.swift",
+            "image-pipeline/ImageDecodeScheduler.swift",
+            "image-pipeline/ImageDiskCache.swift",
+            "image-pipeline/ImagePixels.swift",
+        ])
+        .arg("-o")
+        .arg(&bin)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let sim = Simulator::named("picture-cache").unwrap();
+    let status = Command::new("xcrun")
+        .args(["simctl", "spawn", &sim.id])
+        .arg(&bin)
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
