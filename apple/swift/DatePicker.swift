@@ -15,7 +15,8 @@ final class SceneDatePicker: ScenePickerButton, UICalendarSelectionSingleDateDel
       addTarget(self, action: #selector(openCalendar), for: .primaryActionTriggered)
     }
     let day = PickerValue(
-      .day, text: snapshot.text(id), bounds: snapshot.row(id, .formcontrol))
+      .day, text: snapshot.text(id), bounds: snapshot.row(id, .formcontrol),
+      locale: pickerLocale(snapshot, id))
     if let target, !stillOwns(target, in: view, at: id) || day != value {
       close()
     }
@@ -69,6 +70,8 @@ final class SceneDatePicker: ScenePickerButton, UICalendarSelectionSingleDateDel
       let (owner, input) = presentation()
     else { return }
     let days = UICalendarView()
+    if let locale = value.calendar.locale { days.locale = locale }
+    alignPicker(days)
     days.calendar = value.calendar
     days.timeZone = value.calendar.timeZone
     days.backgroundColor = .clear

@@ -570,3 +570,78 @@ fn only_a_press_can_open_one_picker() {
         assert_eq!(engine.take_host_commands(), expected);
     }
 }
+
+#[test]
+fn multiple_dates_round_trip_local_days_in_range() {
+    let plan = contract::compile(r#"component App:
+  state days: string[] = []
+  view:
+    column:
+      input type="date" multiple=true min="2026-03-08" max="2026-04-02" bind=days aria-label="Days off" testId="days"
+      text days.join("/") testId="chosen"
+"#).unwrap();
+    let (mut engine, mut scene, ids) = mount(plan, &["days", "chosen"]);
+    let [field, chosen] = ids[..] else {
+        unreachable!()
+    };
+    assert_eq!(scene.item(field).unwrap().node.height, 360.);
+    assert_eq!(
+        scene
+            .row::<exact_scene::FormControl>(field)
+            .unwrap()
+            .0
+            .flags,
+        64 | 24
+    );
+    for (text, expected) in [
+        ("2026-03-07", Verdict::Dropped),
+        ("2026-03-08,2026-04-03", Verdict::Dropped),
+        ("2026-03-08,2026-03-08", Verdict::Dropped),
+        ("2026-03-08,2026-04-02", Verdict::Accepted),
+        ("2026-04-02", Verdict::Accepted),
+        ("", Verdict::Accepted),
+    ] {
+        let target = Target::new(
+            scene.header.revision,
+            field,
+            scene.item(field).unwrap().node.generation,
+        );
+        assert_eq!(
+            engine.post(Event::Native {
+                target,
+                kind: NativeEvent::ControlChange,
+                value: text.into(),
+                request: 0,
+            }),
+            Verdict::Queued
+        );
+        assert_eq!(engine.run(), expected, "{text}");
+        if expected == Verdict::Accepted {
+            apply_next(&mut engine, &mut scene);
+            assert_eq!(
+                scene
+                    .row::<exact_scene::Text>(chosen)
+                    .map_or("", |r| r.1.as_str()),
+                text.replace(',', "/")
+            );
+        }
+    }
+}
+
+#[test]
+fn multiple_dates_use_the_authored_height() {
+    let plan = contract::compile(
+        r#"style Tall:
+  height=420
+component App:
+  view:
+    column:
+      input type="date" multiple=true class=Tall aria-label="Days off" testId="class"
+      input type="date" multiple=true class=Tall height=400 aria-label="Work days" testId="inline"
+"#,
+    )
+    .unwrap();
+    let (_, scene, ids) = mount(plan, &["class", "inline"]);
+    assert_eq!(scene.item(ids[0]).unwrap().node.height, 420.);
+    assert_eq!(scene.item(ids[1]).unwrap().node.height, 400.);
+}

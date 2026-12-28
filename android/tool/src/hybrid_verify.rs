@@ -189,6 +189,7 @@ pub(crate) trait HybridTools {
     fn inspect(&self) -> Result<(String, String)>;
     /// The text of a compiled XML file in the APK.
     fn compiled_xml(&self, file: &str) -> Result<String>;
+    fn resource_table(&self) -> Result<String>;
     fn needed(&self, entry_name: &str, library: &[u8]) -> Result<String>;
     fn exported(&self, entry_name: &str, library: &[u8]) -> Result<String>;
     fn dynamic_symbols(&self, entry_name: &str, library: &[u8]) -> Result<String>;
@@ -367,6 +368,14 @@ impl HybridTools for ApkTools<'_, Option<&Path>> {
         let mut dump = self.sdk.command(&self.sdk.aapt2);
         dump.args(["dump", "xmltree", "--file", file]).arg(self.apk);
         run(&mut dump, &format!("read {file}"))
+    }
+
+    fn resource_table(&self) -> Result<String> {
+        let mut dump = self.sdk.command(&self.sdk.aapt2);
+        run(
+            dump.args(["dump", "resources"]).arg(self.apk),
+            "read the resource table",
+        )
     }
 
     fn needed(&self, entry_name: &str, library: &[u8]) -> Result<String> {
@@ -1349,6 +1358,12 @@ pub(crate) fn verify_hybrid_with(
     }
     native_extraction(&tree)?;
     check_cleartext(&tree, expected.allow_cleartext)?;
+    manifest::check_languages(
+        &decoded_plan,
+        &tree,
+        entries.contains_key(crate::activity::LOCALES),
+        tools,
+    )?;
     native_views::network::verify(
         &tree,
         &entries,

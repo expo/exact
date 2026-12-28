@@ -557,6 +557,11 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             }
             last_writes(&mut writes);
             for (id, value) in writes {
+                #[cfg(exact_localized)]
+                if Some(id) == self.plan.locale && state.graph.slots[id.0 as usize].value != value {
+                    let tag = value.as_str().ok_or(CoreFault::TypeMismatch)?;
+                    locale::restyle(turn, &self.plan, &self.mounted, tag)?;
+                }
                 if self.plan.slot(id).owner.is_none() {
                     staging.stage(turn, id.0 as usize, value)?;
                 } else {
@@ -742,14 +747,23 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         Destination::Style(..) if SELECT & crate::BOUND_STYLE == 0 => {
                             return Err(CoreFault::InvalidPlan);
                         }
-                        Destination::Style(ref style) => style.publish(
-                            &self.plan,
-                            paint_rows,
-                            turn,
-                            value.as_ref(),
-                            &mut journal,
-                            &refused_style,
-                        )?,
+                        Destination::Style(ref style) => {
+                            style.publish(
+                                &self.plan,
+                                paint_rows,
+                                turn,
+                                value.as_ref(),
+                                &mut journal,
+                                &refused_style,
+                            )?;
+                            #[cfg(exact_localized)]
+                            if matches!(
+                                style.1,
+                                Field::Style(exact_core::style_ir::StylePropId::DIRECTION, _)
+                            ) {
+                                locale::restore_direction(turn, style.0, &staging)?;
+                            }
+                        }
                         Destination::Derive(slot, ty, id) => {
                             let v = value.ok_or(CoreFault::TypeMismatch)?;
                             check_derive(&self.plan, ty, id, &v, pc)

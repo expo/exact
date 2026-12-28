@@ -413,6 +413,7 @@ def stage_mac_sources(core):
         "modules/packages/media/swift/RecordingLevel.swift",
         "modules/packages/notifications/swift/*.swift",
         "modules/packages/passkeys/swift/*.swift",
+        "modules/packages/photos/swift/*.swift",
         "modules/packages/translation/swift/*.swift",
     ):
         for source in ROOT.glob(pattern):

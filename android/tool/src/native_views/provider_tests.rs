@@ -268,6 +268,27 @@ component App:
 }
 
 #[test]
+fn choosing_a_photo_needs_no_library_permission() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/packages/photos/tests/choose");
+    let out = dir.path().join("picked");
+    stage_package(&app, &out);
+    let read = |name: &str| std::fs::read_to_string(out.join(name)).unwrap();
+    let manifest = read("AndroidManifest.xml");
+    assert!(!manifest.contains("READ_MEDIA_"), "{manifest}");
+    assert!(!manifest.contains("EXTERNAL_STORAGE"), "{manifest}");
+    let calls = read("calls.kt");
+    let pick = r#""local/@exact/photos/pickMedia" -> setOf<String>()"#;
+    assert!(calls.contains(pick), "{calls}");
+    assert!(!calls.contains("queryLibrary"), "{calls}");
+    assert!(manifest.contains("android.provider.action.PICK_IMAGES"));
+    assert!(manifest.contains("android.intent.action.PICK"));
+    assert!(out.join("Picker.kt").is_file());
+    assert!(out.join("PhotoSelection.kt").is_file());
+}
+
+#[test]
 fn a_contact_pick_adds_no_permission() {
     let packages = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules/packages");
     let dir = tempfile::tempdir().unwrap();

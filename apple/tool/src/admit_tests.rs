@@ -428,7 +428,7 @@ fn uikit_admits_anchored_panels_and_rejects_unresolved_popover_targets() {
     ] {
         let (dir, plan) = compile_ios_plan(&invalid);
         let errors = admit_ios_plan(&plan, dir.path(), false).unwrap_err();
-        assert!(errors.iter().any(|r| r.message.contains("position_area")));
+        assert!(errors.iter().any(|r| r.message.contains("position-area")));
         assert!(errors
             .iter()
             .any(|r| r.key.as_deref() == Some("host.ios.unpresented-popover")));
@@ -1222,6 +1222,26 @@ fn popover_commands_use_the_panel_opener_rules() {
         let (dir, plan) = compile_ios_plan(&bad);
         assert!(admit_ios_plan(&plan, dir.path(), false).is_err());
     }
+}
+
+#[test]
+fn a_style_that_uikit_lacks_is_named_with_its_place_and_what_works() {
+    let source = "component App:\n  view:\n    button \"Save the whole list\" overflow-wrap=\"break-word\" corner-shape=\"bevel\"\n";
+    let (dir, plan) = compile_ios_plan(source);
+    let refused = admit_ios_plan(&plan, dir.path(), false).unwrap_err();
+    for (style, fix) in [
+        ("overflow-wrap", "In a button, that is a `text` inside it."),
+        ("corner-shape", "remove `corner-shape` from this node"),
+    ] {
+        let message = format!("UIKit cannot present `{style}` here");
+        let refusal = refused.iter().find(|r| r.message == message);
+        let refusal = refusal.unwrap_or_else(|| panic!("{style}: {refused:?}"));
+        assert!(refusal.binding.is_some(), "{refusal:?}");
+        assert!(refusal.guidance.as_deref().unwrap().ends_with(fix));
+    }
+    let works = "component App:\n  view:\n    button:\n      text \"Save the whole list\" overflow-wrap=\"break-word\"\n";
+    let (dir, plan) = compile_ios_plan(works);
+    admit_ios_plan(&plan, dir.path(), false).unwrap();
 }
 
 #[path = "atom_tests.rs"]
