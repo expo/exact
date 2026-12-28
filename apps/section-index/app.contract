@@ -34,5 +34,5 @@ component App:
               if word.id == "search":
                 input value=query input=edit placeholder="Search" aria-label="Search"
               else:
-                text word.title
+                text word.title background-color="-exact-background"
         section-index entries=sections jump=jump width=24 height=240 testId="index"
