@@ -1,7 +1,15 @@
 extension ExactMacAppDelegate {
   @MainActor func exerciseWindow() {
+    func named(_ name: String) -> SceneRangeView? {
+      guard let host = sessionView,
+        let id = host.views.keys.first(where: { host.snapshot?.name($0) == name })
+      else { return nil }
+      return host.views[id] as? SceneRangeView
+    }
     guard let window, !window.isVisible, let host = sessionView, let scene = host.snapshot,
-      let range = host.views.values.compactMap({ $0 as? SceneRangeView }).first,
+      let range = named("Level"), let goal = named("Minutes"), let even = named("Even"),
+      let goalCell = goal.slider.cell as? NSSliderCell,
+      let toggle = scene.order.first(where: { scene.name($0) == "Toggle" }),
       let cell = range.slider.cell as? NSSliderCell,
       let refine = scene.order.first(where: { scene.name($0) == "Refine" }),
       let anyStep = scene.order.first(where: { scene.name($0) == "Any step" }),
@@ -9,6 +17,41 @@ extension ExactMacAppDelegate {
       let extend = scene.order.first(where: { scene.name($0) == "Extend" }),
       let plain = scene.order.first(where: { scene.name($0) == "Plain" })
     else { fatalError("missing range controls") }
+    func marks(_ width: CGFloat, _ expected: [Double]) {
+      goal.setFrameSize(NSSize(width: width, height: 40))
+      goal.layoutSubtreeIfNeeded()
+      let slider = goal.slider
+      let values = (0..<slider.numberOfTickMarks).map { slider.tickMarkValue(at: $0) }
+      guard values == expected, !slider.allowsTickMarkValuesOnly, slider.doubleValue == 15 else {
+        fatalError("width \(width), expected \(expected), got \(values) at \(slider.doubleValue)")
+      }
+    }
+    let stops: [Double] = [5, 10, 15, 20, 25]
+    marks(300, stops)
+    marks(32, [])
+    marks(300, stops)
+    precondition(host.performAccessiblePress(toggle))
+    marks(300, [5, 15, 25])
+    precondition(even.slider.numberOfTickMarks == 0)
+    for (i, value) in [20, 15, 20, 25, 20, 15, 10, 5, 10, 15].enumerated() {
+      if i == 2 {
+        precondition(host.performAccessiblePress(toggle))
+        marks(300, stops)
+      }
+      if Double(value) > goal.slider.doubleValue {
+        _ = goalCell.accessibilityPerformIncrement()
+      } else {
+        _ = goalCell.accessibilityPerformDecrement()
+      }
+      let expected = "\(value) minutes \(i + 1)/\(i + 1)"
+      let texts = scene.order.map { scene.text($0) }
+      guard goal.slider.doubleValue == Double(value), texts.contains(expected) else {
+        fatalError("expected \(expected), got \(texts) at \(goal.slider.doubleValue)")
+      }
+    }
+    marks(300, stops)
+    goal.resetForRecycle(newId: 43)
+    precondition(goal.slider.numberOfTickMarks == 0)
     let slider = range.slider
     func check(_ value: String, _ actions: Int, line: UInt = #line) {
       let expected = "\(value)/\(value) \(actions)/\(actions)"

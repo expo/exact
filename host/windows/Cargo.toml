@@ -305,6 +305,9 @@ files = [
     "windows/Win32_Storage_FileSystem",
 ]
 directwrite = [
+    "dep:exact-core",
+    "dep:exact-schema",
+    "display/sized-buttons",
     "display/drawn-tiles",
     "dep:windows-numerics",
     "windows/Win32_Graphics_DirectWrite",
@@ -316,6 +319,7 @@ surface-readback = ["warp"]
 quads = ["warp", "windows/Win32_Graphics_Direct3D_Fxc"]
 
 [dependencies]
+exact-core = { path = "../../engine/core", optional = true }
 base64 = { version = "0.23", optional = true }
 exact-linux-api = { path = "../linux/api", optional = true }
 image = { version = "0.25.10", default-features = false, optional = true }

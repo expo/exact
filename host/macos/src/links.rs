@@ -292,13 +292,15 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
     if !selected.field || !selected.archive_plan.composition {
         swift.push_str("struct MacPendingCompletions { @inline(__always) func retry(_ host: SessionView) {} }\n");
     }
+    if selected.archive_plan.suggestions {
+        header.push_str(
+            "const uint8_t *exact_snapshot_suggestion(const void *, uint32_t, size_t *);\n",
+        );
+        swift.push_str("func suggestion(_ scene: Snapshot, _ id: UInt32) -> String { stringBytes { exact_snapshot_suggestion(scene.raw, id, $0) } }\n");
+        swift.push_str(include_str!("../../../apple/scene/Suggestions.swift"));
+    }
     if selected.field {
-        if selected.archive_plan.suggestions {
-            header.push_str(
-                "const uint8_t *exact_snapshot_suggestion(const void *, uint32_t, size_t *);\n",
-            );
-            swift.push_str("func suggestion(_ scene: Snapshot, _ id: UInt32) -> String { stringBytes { exact_snapshot_suggestion(scene.raw, id, $0) } }\n");
-            swift.push_str(include_str!("../../../apple/scene/Suggestions.swift"));
+        if selected.field_suggestions {
             swift.push_str(include_str!("../swift/MacSuggestions.swift"));
         }
         swift_sources!(swift; selected.archive_plan.writing_suggestions => [include_str!("../swift/WritingSuggestions.swift")]
@@ -632,6 +634,7 @@ func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snaps
             let answers = [
                 (plan.reveal_results, "revealend"),
                 (plan.text_ranges, "rangecommit"),
+                (plan.share_results, "shareend"),
             ];
             let taken = answers.into_iter().filter(|(linked, _)| *linked);
             let taken = taken

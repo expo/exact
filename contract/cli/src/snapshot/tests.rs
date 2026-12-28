@@ -1327,6 +1327,7 @@ dials
 theme
   ink.card = oklch(0.5 0.1 hue)  scheme=fixed
   ink.brand = color(--brand 0.1 0.2 0.3 0.4)
+  AccentColor = light-dark(oklch(0.565 0.15 hue), oklch(0.8 0.15 hue))
 ",
     )
     .unwrap();
@@ -1356,6 +1357,22 @@ theme
             compile_entries(dir, &manifest)
         };
         compile("text title").unwrap();
+        for entry in compile(r#"text title color="AccentColor""#)
+            .unwrap()
+            .values()
+        {
+            let plan = &entry.plan;
+            let accent = plan.theme.iter().map(|row| plan.str(row.value));
+            assert_eq!(
+                accent.collect::<Vec<_>>(),
+                ["light-dark(oklch(0.565 0.15 295), oklch(0.8 0.15 295))"]
+            );
+            let scope = |b: exact_plan::BindingsRow| {
+                b.kind == exact_plan::BindingKind::Style
+                    && b.id == exact_kernel_style::StyleId::AccentColor as u16
+            };
+            assert!(!plan.bindings.iter().any(scope), "no host moves it");
+        }
         let errors = compile(r#"text title color="ink.card""#)
             .err()
             .expect("a snapshot keeps one colour");

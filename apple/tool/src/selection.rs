@@ -1,3 +1,4 @@
+pub use crate::build::sharing::share_html_required;
 use crate::Result;
 pub use exact_apple_stamp::classify::uses_any_prop as native_property;
 use exact_apple_stamp::classify::{self, container_nodes, has_heading};
@@ -459,6 +460,7 @@ pub fn shared_native_hints(plan: &Plan) -> bool {
 fn shared_hints(plan: &Plan, list_placement: bool) -> bool {
     let mut tabs = plan.routes.iter().filter(|route| route.tab);
     tabs.nth(1).is_some()
+        || exact_core_plan::share_results_required(plan)
         || field_insets(plan)
         || markdown_labels(plan)
         || field_selection(plan)
