@@ -1426,7 +1426,12 @@ pub(crate) fn attach_effect_hosts(
 ) {
     let enabled = |uses: fn(&exact_plan::Plan) -> bool| !canvas && (reloadable || uses(plan));
     if enabled(exact_core_plan::uses_text_selection) {
-        if reloadable || exact_core_plan::uses_selectable_paragraph(plan, AdmissionHost::UIKit) {
+        let articles = reloadable || selection::selectable_articles(plan);
+        if articles {
+            sources.group("selection", &["Article", "ArticleNavigation"]);
+            sources.swift(hooks.tier2_text, "selection/GlyphArticle");
+        }
+        if articles || exact_core_plan::uses_selectable_paragraph(plan, AdmissionHost::UIKit) {
             sources.swift(hooks.tier2_text, "selection/MeasuredParagraph");
             let links = reloadable
                 || exact_core_plan::presentation::uses_paragraph_links(plan, AdmissionHost::UIKit);
@@ -1443,7 +1448,7 @@ pub(crate) fn attach_effect_hosts(
                 "selection/PressParagraph",
             );
         }
-        if reloadable || exact_core_plan::uses_selection_group(plan, true) {
+        if reloadable || selection::selection_labels(plan) {
             hooks.selected_labels = true;
             sources.group("swift", &["TextSelection", "TextSelectionLayout"]);
         }
@@ -1457,7 +1462,7 @@ pub(crate) fn attach_effect_hosts(
     if reloadable {
         hooks.vector_colours = crate::build::system_colours::all();
     } else if !canvas {
-        hooks.vector_colours = exact_vector::uikit_system_colors(plan);
+        hooks.vector_colours = crate::build::system_colours::vectors(plan);
     }
     hooks.vector_motion = enabled(exact_vector::uikit_moves);
     hooks.vector_loops =

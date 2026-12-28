@@ -6299,7 +6299,17 @@ a new instance without a call to `launch()`.
 Return quickly, because the app's first frame waits for `launch()`. Don't ask
 for a permission there: no window can show the prompt. A module that requires
 the grant and has no `launch()` does not compile. Adding the grant requires a
-new binary. Android has the same hook, [described below](#run-a-module-at-launch-on-android).
+new binary.
+
+On macOS, a Swift module can use the same grant and `launch()` method to
+start a crash reporter before the first window opens. The method runs once
+per process, after any launch parts listed in the manifest. The first window
+uses that instance. Other windows get their own instances without another
+call to `launch()`. Wait for a page call before using the window.
+A shared app manifest can keep the grant for iOS or Android. The Mac app
+links the hook only when it uses a module that requires the grant.
+
+Android has the same hook, [described below](#run-a-module-at-launch-on-android).
 `exact check` refuses a module that requires the grant on other hosts.
 
 Run `exact build ios --sdk simulator --plan --json` to check the module SDK.
@@ -6487,12 +6497,22 @@ Keep authentication callbacks on distinct schemes. A link cannot resume
 an operation from a previous process. The receiving activity, scene or
 window owns the navigation.
 
-For **Spotlight results** in a standalone iOS or macOS app, let one
-Swift provider map the selected item to a route. Add
-`requires app.spotlight` to its `module.contract` and include
-`"app.spotlight"` in the app's `grants`. Use the module in Contract as
-you would for indexing. On the module class, implement the following
-method for an app with routes `/` and `/article/:id`.
+For **Spotlight results** in a standalone iOS or macOS app without
+collections (and on iOS, without Canvas drawers in `data/`, `surfaces`
+or `worlds`), let one Swift provider map the selected item to a route.
+Add `requires app.spotlight` to its `module.contract` and include
+`"app.spotlight"` in the app's `grants`. Only one module in the app can
+require this grant.
+
+Other hosts refuse a module that requires `app.spotlight`. In an app
+that also runs there, call it under
+`if page.platform == "ios" || page.platform == "macos":` with `page`
+from [`exactPage()`](BUILTINS.md).
+
+Use the module in Contract, for example by calling an operation that
+indexes an article. On iOS and macOS, `exact check` refuses the grant
+if the app does not use the module. Then implement the following method
+on the module class, here for an app with routes `/` and `/article/:id`.
 
 ```swift
 static func spotlightRoute(for identifier: String) -> String {

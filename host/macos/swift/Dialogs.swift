@@ -376,7 +376,6 @@ final class MacDialogHost {
       if opening.kind == 3 {
         // The scene applier skips externally hosted views.
         nativePopovers.resize(id, to: node.frame.size)
-        if revision.dialogs.contains(where: { $0.node == id }) { opening.movePopover?(snapshot) }
         continue
       }
       guard let sheet = openSheets[id], let surface = opening.surface else { continue }
@@ -646,7 +645,7 @@ final class MacDialogHost {
           openBackgroundOverlays[dialogId], nativePopovers.panel(dialogId))
       } else if let invoker, item == nil {
         opening.movePopover = macPopoverMovement(
-          snapshot, dialogId, invoker, anchor, openBackgroundOverlays[dialogId],
+          host, snapshot, dialogId, invoker, anchor, openBackgroundOverlays[dialogId],
           nativePopovers.panel(dialogId))
       }
       host.resnapDescendants(dialogId, in: snapshot)
