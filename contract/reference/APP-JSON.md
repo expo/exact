@@ -1089,7 +1089,9 @@ In both apps’ Swift providers, set [`kSecAttrAccessGroup`](https://developer.a
 
 ### macOS bundle files
 
-Each entry in `host.macos.resources` has a `from` path relative to the app directory and a `to` path relative to `Contents`. Use `Resources/<path>` for files or directories. A signed direct release also accepts one self-contained arm64 macOS executable, for example `{"from":"speech","to":"Helpers/speech"}`. The app’s Swift code starts the helper.
+Each entry in `host.macos.resources` has a `to` path relative to `Contents` and one source. Use `from` for a path relative to the app directory. Use `Resources/<path>` for files or directories. A signed direct release also accepts one self-contained arm64 macOS executable, for example `{"from":"speech","to":"Helpers/speech"}`. To build the helper from a binary target of `rust.module.package`, use `{"bin":"companion","to":"Helpers/mcp"}` instead. This form works in development and signed direct releases from a source checkout. Omit `--host-pack` and `--export-host-pack`. The app or an external client starts the helper.
+
+The package must also have a Rust library target (`lib` or `rlib`), even when the store is off. For the helper, `exact build macos --plan` checks the manifest and build options. Both `exact check macos` and the build use Cargo metadata to check the target name.
 
 ### macOS document type
 

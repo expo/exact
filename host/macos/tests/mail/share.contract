@@ -8,6 +8,8 @@ component App:
   action resize:
     wide = true
     share(title="Wide", files=["#hero"])
+  action chosen:
+    share(title="Report", files=["#hero"], preview="#chart")
   action excerpt:
     share(title="Article", text=quote, html=`${head}<b>${quote}</b>`)
     quote = "次"
@@ -18,6 +20,7 @@ component App:
     share(text="Partial", url="file:///unavailable.png")
     share(text="Partial", url="relative")
     share(text="Partial", files=[file])
+    share(text="Partial", preview=name)
     share(text="After")
   view:
     column width="100%" height="100%":
@@ -30,8 +33,11 @@ component App:
         button height=40 flex-shrink=0 press=invalid("#missing", "app:/absent.png") testId="invalid":
           text "Refuse"
         column height=120 flex-shrink=0
+      button height=40 flex-shrink=0 press=chosen testId="chosen":
+        text "Share with a preview"
       button height=40 flex-shrink=0 press=excerpt testId="excerpt":
         text `Quote ${quote}` testId="quote"
+      view id="chart" width=20 height=20 background-color="blue"
       list id="messages" virtualized=true listStyle="none" width=320 height=200 estimated-item-height=40:
         for i in rows key=`r${i}`:
           row height=40:

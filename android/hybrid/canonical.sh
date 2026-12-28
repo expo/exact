@@ -1,7 +1,7 @@
 # The canonical renderer's library (LLP 1172.023.007), for an app that names it in app.json. The
 # engine's library gives it the scene's rows, so both are built with the same options.
-if [ -n "$drawn" ] || [ "$has_collection$has_frames$has_native_views$has_video" != 0000 ]; then
-    echo "The canonical renderer draws no Android app with a canvas, a collection, a video, a web page or a native view yet. Remove \`renderer\` from app.json." >&2
+if [ -n "$drawn" ] || [ "$has_collection" = 1 ]; then
+    echo "The canonical renderer draws no Android app with a canvas or a collection yet. Remove \`renderer\` from app.json." >&2
     exit 1
 fi
 echo "[2a/6] Building libexact_canonical.so..." >&3

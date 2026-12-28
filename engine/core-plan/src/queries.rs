@@ -123,9 +123,15 @@ pub fn paste_html_required(plan: &Plan) -> bool {
     })
 }
 
-/// Whether an action writes `html=` for `share`, the only call with a fifth argument.
+/// Whether an action can write `html=` for `share`, the fifth argument. A call with a `preview=`
+/// after it counts too, because it always has the place of `html`.
 pub fn share_html_required(plan: &Plan) -> bool {
-    any_command(plan, |name, n| name == "share" && n == 5)
+    any_command(plan, |name, n| name == "share" && n >= 5)
+}
+
+/// Whether an action writes `preview=` for `share`, the only call with a sixth argument.
+pub fn share_preview_required(plan: &Plan) -> bool {
+    any_command(plan, |name, n| name == "share" && n == 6)
 }
 
 pub fn open_url_required(plan: &Plan) -> bool {
