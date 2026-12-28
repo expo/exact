@@ -1197,7 +1197,7 @@ fn marked_input_links_only_the_observed_draft() {
 }
 
 #[test]
-fn field_decorations_select_the_scene_rows_and_reader_together() {
+fn macos_field_decorations_select_the_scene_rows_and_reader_together() {
     let config = MacosAppConfig::defaults_for("Mentions");
     for decorated in [false, true] {
         let paint = if decorated {
