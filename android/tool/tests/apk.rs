@@ -905,8 +905,19 @@ fn a_latest_value_stream_is_shared_only_if_the_app_reads_it() {
     ] {
         fs::write(app.join(path), text).unwrap();
     }
-    for (call, shares) in [("count", false), ("steps", false), ("level", true)] {
-        let source = format!("use {call} from \"local/meter\"\ncomponent App:\n  resource value = {call}() as shape number\n  view:\n    text `${{value}}`\n");
+    for (call, task) in [
+        ("count", true),
+        ("steps", false),
+        ("steps", true),
+        ("level", true),
+    ] {
+        let shares = call == "level";
+        let change = if task {
+            "  state total = 0\n  task collect when current(value) key=value:\n    change(add)\n  action add:\n    total = total + value\n"
+        } else {
+            ""
+        };
+        let source = format!("use {call} from \"local/meter\"\ncomponent App:\n  resource value = {call}() as shape number\n{change}  view:\n    text `${{value}}`\n");
         fs::write(app.join("app.contract"), source).unwrap();
         let plan = contract::compile_path(&app.join("app.contract")).unwrap();
         let file = tmp.path().join("app.plan");
@@ -918,8 +929,10 @@ fn a_latest_value_stream_is_shared_only_if_the_app_reads_it() {
             .unwrap();
         let error = String::from_utf8_lossy(&result.stderr);
         assert!(result.status.success(), "{error}");
+        let changes = format!("lossless_changes={}", u8::from(task && call == "steps"));
         let flag = format!("shared_streams={}", u8::from(shares));
         let flags = String::from_utf8(result.stdout).unwrap();
+        assert!(flags.lines().any(|line| line == changes), "{call}: {flags}");
         assert!(flags.lines().any(|line| line == flag), "{call}: {flags}");
     }
 }

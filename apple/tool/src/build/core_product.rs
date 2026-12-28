@@ -621,6 +621,7 @@ impl Selected {
     ) -> Result<()> {
         self.config.switch_control = exact_core_plan::needs_switch(plan);
         self.config.system_spacing = exact_core_plan::needs_system_spacing(plan);
+        self.config.lossless_changes = exact_core_plan::lossless_changes(plan);
         self.config.shared_streams = exact_core_plan::shares_streams(plan);
         self.config.uikit.scroll_drag_end = crate::selection::scroll_drag_end(plan);
         self.config.swipe_toggles = exact_core_plan::presentation::has_swipe_toggles(plan);

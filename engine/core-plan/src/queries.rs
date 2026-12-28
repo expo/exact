@@ -292,7 +292,18 @@ pub fn shares_stream(plan: &Plan, module: &exact_plan::ModulesRow) -> bool {
 
 /// A lossless reader must finish immediate changes before the next delivery.
 pub fn lossless_stream(plan: &Plan, module: &exact_plan::ModulesRow) -> bool {
-    module.live && plan.str(module.substitute).contains(r#""kind":"lossless""#)
+    // The compiler may put capacity before kind in the stream descriptor.
+    module.live
+        && plan
+            .str(module.substitute)
+            .rsplit_once(r#""stream":{"#)
+            .and_then(|(_, tail)| tail.split_once('}'))
+            .is_some_and(|(stream, _)| stream.contains(r#""kind":"lossless""#))
+}
+
+pub fn lossless_changes(plan: &Plan) -> bool {
+    plan.timers.iter().any(|t| t.change && t.interval_ms == 0)
+        && plan.modules.iter().any(|m| lossless_stream(plan, m))
 }
 
 pub fn shares_streams(plan: &Plan) -> bool {

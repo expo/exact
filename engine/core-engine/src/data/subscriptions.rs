@@ -285,22 +285,58 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.record_reply(cap, None, None, false)
     }
 
-    /// A virtual clock has no host wake between samples with the same timestamp.
-    pub fn lossless_change_due(&self, source: &str) -> bool {
-        let Some(session) = self.session.as_ref() else {
-            return false;
-        };
-        let Some((at, Due::Timer(index))) = session.task_due(false) else {
-            return false;
-        };
-        let timer = &self.plan.timers[index];
-        at <= session.now()
-            && timer.change
-            && timer.interval_ms == 0
-            && self
-                .plan
-                .module_named(source)
-                .is_some_and(|m| exact_core_plan::lossless_stream(&self.plan, m))
+    pub fn lossless_source(&self, source: &str) -> bool {
+        self.plan
+            .module_named(source)
+            .is_some_and(|m| exact_core_plan::lossless_stream(&self.plan, m))
+    }
+
+    /// Each change has its own turn so replay can stop between two actions.
+    pub fn stream_changes(&mut self, replay_one: bool) -> Verdict {
+        for _ in 0..exact_core_plan::TIMER_FIRE_LIMIT {
+            match self.stream_change() {
+                None => return Verdict::Accepted,
+                Some(Verdict::Accepted) if !replay_one => {}
+                Some(verdict) => return verdict,
+            }
+        }
+        if self
+            .session
+            .as_ref()
+            .and_then(Session::immediate_change)
+            .is_some()
+        {
+            return Verdict::CommitRefused;
+        }
+        Verdict::Accepted
+    }
+
+    fn stream_change(&mut self) -> Option<Verdict> {
+        let session = self.session.as_ref()?;
+        let index = session.immediate_change()?;
+        let due = Due::Timer(index);
+        #[cfg(exact_engine_development)]
+        let before = self.dev_snapshot_slots();
+        let mut windows = WindowCommit::default();
+        let (verdict, writes) = self.fire_action(due, &mut windows, |s| s.run_stream_change(index));
+        let cause = Cause::Event(Event::Clock { by_ms: Some(0.) });
+        let verdict = self.record_turn(cause, verdict, writes, None);
+        #[cfg(exact_engine_development)]
+        if let Some(old) = before {
+            let handler = self
+                .due_action(due)
+                .map(|a| self.plan.str(self.plan.action(a).name).to_owned());
+            self.describe_last_turn(
+                Detail {
+                    handler,
+                    ..Detail::default()
+                },
+                old,
+                false,
+            );
+        }
+        self.apply_changes(windows);
+        Some(verdict)
     }
 
     /// The first sample is numbered 1. A rejected proposal consumes no sequence.
@@ -319,7 +355,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return verdict;
         }
         let shared = self.calls.streams.answered_by(cap);
-        let (next, readers, source) = if let Some(at) = shared {
+        let (next, readers, resource) = if let Some(at) = shared {
             let stream = &self.calls.streams.shared[at];
             let readers = stream.readers.iter().map(|(_, r)| r.clone()).collect();
             (stream.sequence.checked_add(1), readers, None)
@@ -333,7 +369,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             (
                 session.next_module_sequence(index),
                 vec![cap.clone()],
-                Some(self.plan.resources[index].source),
+                Some(index),
             )
         };
         if next != Some(sequence) {
@@ -347,11 +383,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if let Some(at) = shared {
             let stream = &mut self.calls.streams.shared[at];
             (stream.sequence, stream.latest) = (sequence, Some(value));
-        } else if arrival.is_none()
-            && source.is_some_and(|id| self.lossless_change_due(self.plan.str(id)))
+        } else if !cfg!(exact_no_lossless_changes)
+            && resource.is_some_and(|index| {
+                self.lossless_source(self.plan.str(self.plan.resources[index].source))
+            })
         {
-            // Live arrivals already fire due tasks before the next sample or terminal reply.
-            self.clock_due(Some(0.));
+            return self.stream_changes(false);
         }
         verdict
     }

@@ -266,6 +266,7 @@ selection_flags! {
         app_download: true,
         app_secrets: false,
         app_modules: false from app_modules,
+        lossless_changes: true from exact_core_plan::lossless_changes(plan),
         shared_streams: true from exact_core_plan::shares_streams(plan),
         app_module_views: false from local_views,
         account_windows: false,

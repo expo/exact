@@ -202,6 +202,9 @@ pub trait Carries: Engine {
     /// Dispatch a development carrier's typing and report the accepting field's policy.
     fn dispatch_type(&mut self, test_id: &str, text: String) -> Result<Option<bool>, Verdict>;
     fn test_stream(&mut self, cap: &Self::Capability, event: &StreamTurn) -> Verdict;
+    fn stream_changes(&mut self, _replay_one: bool) -> Verdict {
+        Verdict::AppRefused
+    }
     fn test_clock(&mut self, step: TestClock) -> Result<Option<TestClock>, String>;
     /// Commit an authored size, fold and safe area in one layout transaction.
     fn test_viewport(&mut self, sample: ViewportSample) -> Verdict;
@@ -273,6 +276,10 @@ pub trait Carries: Engine {
 impl Carries for CoreEngine {
     fn test_stream(&mut self, cap: &Self::Capability, event: &StreamTurn) -> Verdict {
         CoreEngine::stream_turn(self, cap, event)
+    }
+
+    fn stream_changes(&mut self, replay_one: bool) -> Verdict {
+        CoreEngine::stream_changes(self, replay_one)
     }
 
     fn test_clock(&mut self, step: TestClock) -> Result<Option<TestClock>, String> {

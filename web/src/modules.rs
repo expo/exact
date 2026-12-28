@@ -962,13 +962,9 @@ pub(crate) fn runtime(plan: &Plan, census: &crate::census::Census) -> String {
             let limit = exact_plan_analysis::TIMER_FIRE_LIMIT;
             let ordered = ordered.join("||");
             // A provider can yield its whole burst before the browser runs a zero-delay timeout.
+            let drain = include_str!("lossless-changes.js");
             sample = format!(
-                "v=>{{moduleSample(entry,v);if({ordered}){{\
-                for(let n=0;;n++){{\
-                const t=T.find(t=>!t.d&&t.at<Infinity);\
-                if(!t)break;\
-                if(n>={limit})throw Error('Too many change tasks in one sample');\
-                t.at=Infinity;turn(t.f);}}}}}}"
+                "v=>{{moduleSample(entry,v);if({ordered}){{const limit={limit};{drain}}}}}"
             );
         }
     }

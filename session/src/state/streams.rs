@@ -455,14 +455,15 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             }
             let changes = verdict == Verdict::Accepted
                 && matches!(event, StreamTurn::Sample(_))
-                && self.engine.read_engine().lossless_change_due(&work.url);
+                && self.engine.read_engine().lossless_source(&work.url);
             self.absorb(Some((ticket, Entry::Stream(ticket, event))));
             // Keep clock firings separate in the journal so replay can stop after the sample.
             if changes {
-                if let Err(error) = self.engine.test_clock(TestClock::Advance(0.)) {
-                    table.error(error);
+                let verdict = self.engine.stream_changes(false);
+                if verdict != Verdict::Accepted {
+                    table.error(format!("Stream change was refused ({verdict:?})"));
                 }
-                self.absorb(None);
+                self.absorb(Some((ticket, Entry::StreamChange)));
             }
             if ended || !refused {
                 break;

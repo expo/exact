@@ -181,6 +181,10 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
             plan.app_modules && !(plan.shared_streams || plan.development),
             "exact_no_shared_streams",
         ),
+        (
+            plan.app_modules && !(plan.lossless_changes || plan.development),
+            "exact_no_lossless_changes",
+        ),
         (plan.date_picker, "exact_date_input"),
         (plan.uikit.multiple_dates, "exact_multiple_dates"),
         (plan.color_well, "exact_color_input"),
@@ -563,6 +567,7 @@ pub struct CoreArchivePlan {
     pub app_modules: bool,
     /// Resources that read one live stream share its provider call (LLP 1172.008.003 D4).
     pub shared_streams: bool,
+    pub lossless_changes: bool,
     pub app_module_views: bool,
     /// The windows of a signed-in app share its account origin (LLP 1172.009.001).
     pub account_windows: bool,

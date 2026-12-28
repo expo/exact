@@ -683,6 +683,9 @@ if [ "$back_to_first_tab" = "1" ]; then
 fi
 if [ "$has_native_views$has_local_calls$has_event_streams" != 000 ]; then
     cargo_feature_flags="$cargo_feature_flags --features app-modules"
+    if [ "$profile" != host-dev ] && [ "$lossless_changes" = 0 ]; then
+        rustflags="--cfg exact_no_lossless_changes $rustflags"
+    fi
     if [ "$profile" != host-dev ] && [ "$shared_streams" = 0 ]; then
         rustflags="--cfg exact_no_shared_streams $rustflags"
     fi

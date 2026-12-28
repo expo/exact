@@ -910,6 +910,26 @@ module:
         out.findings
     );
 
+    let mode = CompileMode::Authored;
+    let tests = parse(&dir.0, script, mode).unwrap();
+    super::run(
+        &dir.0,
+        crate::built_carrier(),
+        &tests[0],
+        mode,
+        |client, result| {
+            assert!(result.failures.is_empty(), "{result:?}");
+            let after = client.checkpoint();
+            assert!(matches!(
+                call(client, Op::Reopen(after.clone()))?,
+                Answer::Url(_)
+            ));
+            assert_eq!(client.checkpoint(), after);
+            Ok(())
+        },
+    )
+    .unwrap();
+
     let last_only = script.replace(
         r#"at 1 {"seq":1,"hex":"0048"}, at 1 {"seq":2,"hex":"0048"}, "#,
         "",
