@@ -67,23 +67,25 @@ private func buttonMenuTitle(_ host: SessionView?, _ control: UIControl?) -> Str
   return menuTitle(scene, target)
 }
 
-extension SceneButton {
-  override func accessibilityActivate() -> Bool {
-    guard #available(iOS 17.4, *), let cover = ControlMenuButton.of(self),
-      cover.showsMenuAsPrimaryAction, isEnabled
-    else { return super.accessibilityActivate() }
-    CATransaction.begin()
-    CATransaction.setCompletionBlock { [weak self, weak cover] in
-      guard let self, let cover, ControlMenuButton.of(self) === cover, self.isEnabled else {
-        return
-      }
-      cover.performPrimaryAction()
+/// Opens the menu of a button that an assistive technology presses. The build tool writes the
+/// override that calls this, because a clip or a press that reads its event needs the same one.
+@MainActor func opensButtonMenu(_ button: UIControl) -> Bool {
+  guard #available(iOS 17.4, *), let cover = ControlMenuButton.of(button),
+    cover.showsMenuAsPrimaryAction, button.isEnabled
+  else { return false }
+  CATransaction.begin()
+  CATransaction.setCompletionBlock { [weak button, weak cover] in
+    guard let button, let cover, ControlMenuButton.of(button) === cover, button.isEnabled else {
+      return
     }
-    cover.place()
-    CATransaction.commit()
-    return true
+    cover.performPrimaryAction()
   }
+  cover.place()
+  CATransaction.commit()
+  return true
+}
 
+extension SceneButton {
   override func contextMenuInteraction(
     _ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint
   ) -> UIContextMenuConfiguration? {
