@@ -255,6 +255,8 @@ selection_flags! {
         mac_paragraph_menus: true,
         composition: true [shown] from handles(plan, &[Compositionstart, Compositionend]),
         mac_file_drops: true [shown] derived(base.file_drops),
+        link_drags: true from selection::link_moves(plan),
+        drag_results: true from selection::drag_results(plan),
         paste: true [shown] derived(base.field && handles(plan, &[Paste])),
         paste_html: true [shown] derived(base.field && handles(plan, &[Paste])
             && exact_core_plan::paste_html_required(plan)),
@@ -590,6 +592,7 @@ selection_flags! {
         link_titles: true from selection::appkit::titled_links(plan),
         drag_files: true from selection::drag_files(plan),
         drag_links: true from selection::drag_links(plan),
+        private_drags: true from plan.nodes.iter().any(|n| exact_core_plan::native_tables::private_item(plan, &n).is_some()),
         file_drops: true [shown] from plan.bindings.iter()
             .any(|b| b.is_prop(PropId::DropAccept) && b.direct_text(plan).is_some_and(exact_core_plan::file_drop_filter)),
         local_drops: true derived(base.file_drops || selection::local_drops(plan)),

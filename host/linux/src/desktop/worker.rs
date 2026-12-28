@@ -956,6 +956,9 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 _ if pending.is_some() && !draining && !flushing => {
                     // Focus loss and hide can suspend painting indefinitely.
                     // Process the earlier actions against the last displayed view.
+                    if matches!(&action, Action::RequestClose) {
+                        flushing = true;
+                    }
                     #[cfg(feature = "world-trial")]
                     if matches!(&action, Action::Canvas(event) if event.boundary()) {
                         flushing = true;
@@ -994,6 +997,11 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     continue;
                 }
                 _ => {}
+            }
+            if matches!(action, Action::RequestClose) {
+                host.input(action)?;
+                changed = true;
+                continue;
             }
             let surface = host.surface();
             let action = visits.validate(surface.engine, action);
