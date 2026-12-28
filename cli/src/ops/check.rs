@@ -647,7 +647,20 @@ fn check_report(
         let (plan, map, is_origin) = match compiled {
             Ok(Ordinary(plan, map)) if host == "ios" => {
                 match exact_apple_tool::build::fixed_answers(map.compiled_app_root(), plan) {
-                    Ok(plan) => Some((plan, map, false)),
+                    Ok(mut plan) => {
+                        if let Some((manifest, _)) = map.admitted_manifest() {
+                            if let Err(why) = exact_apple_tool::build::lower_app_intents(
+                                manifest,
+                                &mut plan,
+                                true,
+                                map.compiled_app_root(),
+                            ) {
+                                target_findings.push(Diagnostic::new(ids::CHECK_FINDING, why));
+                                return None;
+                            }
+                        }
+                        Some((plan, map, false))
+                    }
                     Err(why) => {
                         target_findings.push(Diagnostic::new(ids::CHECK_FINDING, why));
                         None

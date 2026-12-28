@@ -193,6 +193,7 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
         ),
         (plan.uikit.watch_state, "exact_watch_state"),
         (plan.uikit.widget_values, "exact_widget_values"),
+        (plan.uikit.app_intents, "exact_app_intents"),
         (plan.wall_clock, "exact_wall_clock"),
         (plan.uikit.page, "exact_page"),
         (plan.uikit.activities, "exact_activities"),
@@ -468,6 +469,7 @@ pub struct UIKitFeatures {
     pub(super) show_picker: bool,
     pub(super) watch_state: bool,
     pub(super) widget_values: bool,
+    pub(super) app_intents: bool,
 }
 
 /// Shared single-archive Apple Core-product recipe plan (`LLP 1252` D1.2, `P11`).

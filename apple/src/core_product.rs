@@ -542,3 +542,35 @@ pub unsafe extern "C" fn exact_session_refresh_wall_clock(raw: *mut core::ffi::c
 #[cfg(all(test, target_vendor = "apple", not(exact_core_no_std)))]
 #[path = "bundle_version_tests.rs"]
 mod bundle_version_tests;
+
+/// # Safety
+/// The session owner lends the session exclusively, a readable UTF-8 buffer and a writable result.
+#[cfg(all(any(exact_app_intents, test), not(exact_apple_canvas)))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_session_tool(
+    raw: *mut crate::Session,
+    action: u32,
+    result: u32,
+    bytes: *const u8,
+    len: usize,
+    answer: *mut f64,
+) -> bool {
+    let input = if len == 0 {
+        ""
+    } else {
+        let Ok(input) = core::str::from_utf8(core::slice::from_raw_parts(bytes, len)) else {
+            return false;
+        };
+        input
+    };
+    let session = &mut *raw;
+    let settle = session.settler();
+    let Ok(loaded) = session.engine() else {
+        return false;
+    };
+    let value = loaded.engine.local_tool(action, result, input);
+    settle(loaded);
+    let Some(value) = value else { return false };
+    *answer = value;
+    true
+}

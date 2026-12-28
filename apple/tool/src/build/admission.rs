@@ -79,7 +79,7 @@ pub(super) fn admit(
             BuildAction::ListSwift(..) => origin::Target::Core,
             _ => origin::Target::Standalone(app_dir, compile_only),
         };
-        let (compiled, selected) =
+        let (mut compiled, selected) =
             origin::compile_for_build(None, source, target, qualify_origin, |errors| {
                 Failure::compilation_refusals(errors, &fix)
             })?;
@@ -114,6 +114,10 @@ pub(super) fn admit(
         if let Some(origin) = &mut origin {
             origin.account_streams.clone_from(&own.config.event_streams);
         }
+        own.set_tools(
+            widgets::tools::lower(manifest, &mut compiled.0, standalone, app_dir)
+                .map_err(Failure::check)?,
+        );
         let bytes = compiled.0.encode();
         if !shared_host {
             own.config.queries = queries::ios(app_dir, manifest, &compiled.0, origin.is_some())

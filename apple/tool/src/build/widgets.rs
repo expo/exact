@@ -8,6 +8,7 @@ use swift_link::SwiftLinkInputs;
 pub(super) mod choices;
 pub(crate) mod declared;
 pub(crate) mod own;
+pub mod tools;
 
 pub(super) const EXTENSION: &str = "PlugIns/ExactWidgets.appex";
 const NAME: &str = "ExactWidgets";
@@ -67,16 +68,30 @@ fn collect(ctx: &SwiftLinkInputs<'_>, args: &mut Vec<String>, target: &str) {
     ]));
 }
 
+fn app_sources<'a>(ctx: &'a SwiftLinkInputs<'_>) -> Vec<(PathBuf, &'a str)> {
+    let mut files = Vec::new();
+    if let Some(swift) = ctx.own.placed_widgets.as_deref() {
+        files.push((placed(ctx), swift));
+    }
+    if let Some(tools) = &ctx.own.tools {
+        files.push((ctx.out.join("AppTools.swift"), &tools.swift));
+    }
+    files
+}
+
 pub(super) fn link(
     ctx: &SwiftLinkInputs<'_>,
     sources: &mut Vec<PathBuf>,
     args: &mut Vec<String>,
 ) -> Result<()> {
-    if let Some(swift) = &ctx.own.placed_widgets {
-        fs::write(placed(ctx), swift)?;
+    let files = app_sources(ctx);
+    if !files.is_empty() {
+        for (path, swift) in files {
+            fs::write(&path, swift)?;
+            sources.push(path);
+        }
         fs::write(ctx.out.join("protocols.json"), INTENTS)?;
         collect(ctx, args, "app");
-        sources.push(placed(ctx));
     }
     let_or_return!(Some(control) = ctx.manifest.json.pointer("/controls/0") => Ok(()));
     let title = control["title"].as_str().unwrap();
@@ -199,10 +214,18 @@ pub(super) fn package(
     app: &exact_apple_stamp::plist::Entitlements,
 ) -> Result<()> {
     return_if!(own::package(ctx, opts, app)? => Ok(()));
-    if ctx.own.placed_widgets.is_some() {
+    let files: Vec<_> = app_sources(ctx).into_iter().map(|(path, _)| path).collect();
+    if !files.is_empty() {
         let system = (ctx.minimum_os, ctx.triple);
-        let (module, files) = (&opts.module_name, [placed(ctx)]);
-        extract(ctx, system, ctx.bundle, module, "app", &files)?;
+        extract(ctx, system, ctx.bundle, &opts.module_name, "app", &files)?;
+        if let Some(tools) = &ctx.own.tools {
+            let data: Value = serde_json::from_slice(&fs::read(
+                ctx.bundle.join("Metadata.appintents/extract.actionsdata"),
+            )?)?;
+            for name in &tools.names {
+                reject_if!(data["actions"][name].is_null() => "Missing App Intent metadata for {name}. Check the Xcode toolchain.");
+            }
+        }
     }
     return_if!(ctx.manifest.json.get("controls").is_none() => declared::package(ctx, opts, app));
     metadata(ctx, ctx.bundle, &opts.module_name, "app")?;
@@ -251,4 +274,50 @@ pub(super) fn link_arguments(
         &app.widget_extension(ctx.manifest),
     )?;
     Ok((args, sections))
+}
+
+#[test]
+#[ignore = "builds a standalone app with the iOS simulator SDK"]
+fn app_intent_exports_the_contract_tool() -> Result<()> {
+    let app = tempfile::tempdir()?;
+    let source = app.path().join("app.contract");
+    fs::write(
+        &source,
+        r#"component App:
+  state count = 0
+  tool addNote writes additive "Add a note by title." = addNote
+    returns count
+  action addNote(title: string):
+    count = count + 1
+  view:
+    main:
+      text `${count}`
+"#,
+    )?;
+    fs::write(app.path().join("app.json"), json!({
+        "id":"org.example.toolface","app":{"id":"org.example.toolface","name":"Toolface"},
+        "host":{"ios":{"minimumOS":"17.0"}},
+        "intents":{"tools":{"addNote":{"title":"Add Note","parameters":{"title":{"title":"Title"}},
+        "apple":{"phrases":["Add a note in ${applicationName}"]},"doors":["apple"]}}}
+    }).to_string())?;
+    let product = build_path(Options::development(true), "toolface", &source, true)?;
+    let data = fs::read_to_string(
+        product
+            .bundle
+            .join("Metadata.appintents/extract.actionsdata"),
+    )?;
+    let data: Value = serde_json::from_str(&data)?;
+    let action = &data["actions"]["ExactTool_addNote"];
+    assert_eq!(action["title"]["key"], "Add Note");
+    assert_eq!(action["parameters"][0]["title"]["key"], "Title");
+    assert_eq!(action["parameters"][0]["isOptional"], false);
+    assert_eq!(action["authenticationPolicy"], 1);
+    assert!(action["outputType"]["primitive"].is_object());
+    let shortcut = &data["autoShortcuts"][0];
+    assert_eq!(shortcut["actionIdentifier"], "ExactTool_addNote");
+    assert_eq!(
+        shortcut["phraseTemplates"][0]["key"],
+        "Add a note in ${applicationName}"
+    );
+    Ok(())
 }
