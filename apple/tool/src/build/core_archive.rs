@@ -190,6 +190,7 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
         (plan.color_well, "exact_color_input"),
         (plan.live_options, "exact_live_options"),
         (plan.uikit.grouped_rows, "exact_grouped_rows"),
+        (plan.uikit.tile_reorder, "exact_tile_reorder"),
         (plan.uikit.section_reorder, "exact_section_reorder"),
         (
             plan.root_settings || plan.uikit.watch_state,
@@ -395,6 +396,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_grouped_rows"),
         (true, "exact_control_label"),
         (true, "exact_section_reorder"),
+        (true, "exact_tile_reorder"),
         (true, "exact_select_control"),
         (true, "exact_search_tokens"),
         (true, "exact_live_options"),
@@ -483,6 +485,7 @@ pub struct UIKitFeatures {
     pub(super) vector_gradients: bool,
     pub(super) grouped_rows: bool,
     pub(super) section_reorder: bool,
+    pub(super) tile_reorder: bool,
     /// Whether a list windows the rows inside its sections.
     pub(super) section_rows: bool,
     /// The plan reads the scene's visibility or focus, or polls while it is visible.

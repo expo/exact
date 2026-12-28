@@ -218,7 +218,7 @@ than the beta still needs that reason answered.
   2026-12-23 covers moving a string-keyed row within one grouped section
   on iOS and the web. Other sections stay fixed. It also covers moving the
   selected rows of a virtualized list together on iOS and macOS (D5), and
-  moving a tile of a mounted grid on Android and the web (D4). The same
+  moving a tile of a mounted grid on iOS, Android and the web (D4). The same
   waiver covers Option-drag to copy a row within a virtualized list on macOS.
 
 - **HTTP from a stateless TypeScript mutation** (LLP 1209.001 D1).

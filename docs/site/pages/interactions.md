@@ -2007,7 +2007,7 @@ In an app with a target for files, a file that is dropped anywhere else does not
 
 To reorder rows in a vertical virtualized list, use a stable string key for each row. Give each row a grip with `reorderFor` naming the list, `touch-action="none"` and an accessible name. In the list’s `reorderdrop` action, move the first key before the second key, or to the end if the second key is `none`.
 
-The web, iOS, Android, Linux and macOS support reordering within a vertical list. A virtualized flex row still refuses `reorderdrop`. On the web and Android, a small collection can use a fully mounted wrapping grid instead. On macOS, leave `reorderGroup` unset. Drag a grip toward either edge to scroll. Escape cancels the drag. With the grip focused, press Command+Option+Up or Command+Option+Down to move one row. VoiceOver offers Move up and Move down where those moves are available.
+The web, iOS, Android, Linux and macOS support reordering within a vertical list. A virtualized flex row still refuses `reorderdrop`. On iOS, Android and the web, a small collection can use a fully mounted wrapping grid instead. On macOS, leave `reorderGroup` unset. Drag a grip toward either edge to scroll. Escape cancels the drag. With the grip focused, press Command+Option+Up or Command+Option+Down to move one row. VoiceOver offers Move up and Move down where those moves are available.
 
 On macOS, use a virtualized list without a reorder group. Add `dataTransfer=DataTransfer(effectAllowed="copyMove")` to the grip to let Option-drag copy a row. Take a third parameter in the action, as in `action drop(key: string, before: string?, e: ReorderEvent)`. When `e.dropEffect == "copy"`, keep the original and insert a copy with a fresh key at the indicated position. Otherwise `e.dropEffect` is `"move"`. You can press or release Option while the pointer rests. The cursor shows which operation will run when you release the mouse button.
 
@@ -2062,7 +2062,7 @@ The action gets the same `DragEvent` as from any other target, and runs once. A 
 
 ### Reorder a grid of tiles
 
-On Android and the web, people can drag a tile to another place in a grid. The other hosts refuse the grid when you check the app.
+On iOS, Android and the web, people can drag a tile to another place in a grid. The other hosts refuse the grid when you check the app.
 
 For a small grid, leave all the tiles mounted. Give the `list` one direct `for` with a unique string key per tile. Each iteration draws one element in normal flow. Give the tiles the same numeric width and height, inline or in a shared style. Put any padding or borders that vary by tile on a child. Leave `virtualized` and `reorderGroup` unset.
 
@@ -2084,7 +2084,7 @@ component App:
 
 For three fixed columns, replace `display="flex" flex-wrap="wrap"` with `display="grid" grid-template-columns="100px 100px 100px"`. Drag **b** to the first position in the second row. **c** moves left and **d** moves up to the end of the first row. Releasing calls `move("b", some("e"))` once.
 
-On the web, focus a handle and press Space to lift, use the arrows to move, then press Enter to drop or Escape to cancel. On Android, TalkBack offers “Move earlier” and “Move later” on each handle.
+On the web, focus a handle and press Space to lift, use the arrows to move, then press Enter to drop or Escape to cancel. VoiceOver on iOS and TalkBack on Android offer “Move earlier” and “Move later” in list order.
 
 ## Gestures and pointer events
 
