@@ -19,6 +19,7 @@ internal class LineBoxes(val baseline: Int, val bottom: Int)
 internal fun Layout.placedLines(): LineBoxes? = null
 internal inline fun placeLines(text: Spannable, paint: TextPaint, density: Float, end: () -> Int) = false
 internal inline val TextView.linePitchPx: Int get() = lineHeight
+internal inline fun TextView.lastLineRoom(layout: Layout) = 0
 internal inline fun EditText.keepTallLines(change: () -> Unit) = change()
 internal fun syncFontLines(node: SceneNode, edit: TextView, density: Float, room: Int): Int {
     if (!node.growsWithContent && edit.lineSpacingExtra != room.toFloat()) edit.setLineSpacing(room.toFloat(), 1f)

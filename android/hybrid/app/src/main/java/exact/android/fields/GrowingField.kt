@@ -260,6 +260,7 @@ internal class GrowingEditText(context: Context) : ExactFieldHost.ExactEditText(
             currentScrollY = scrollY,
             lineCount = textLayout.lineCount,
             explicitLineHeightPx = if (tightLineHeightPx > 0 && lineRoomPx == 0) linePitchPx else 0f,
+            tolerancePx = 1 + lastLineRoom(textLayout),
         )
         allowVerticalScroll = decision.allowVerticalScroll
         if (isVerticalScrollBarEnabled != decision.allowVerticalScroll) {

@@ -134,10 +134,24 @@ internal class TallLines(
     }
 }
 
+/**
+ * The px that a taller glyph adds to the last line of [layout] for the room that Android leaves out there. The lines
+ * round one by one and their measured height once, so these can be more than the frame has.
+ */
+internal fun TextView.lastLineRoom(layout: Layout): Int {
+    val text = text as? Spanned ?: return 0
+    val lines = text.getSpans(0, text.length, TallLines::class.java).firstOrNull() ?: return 0
+    val raised = layout.getLineDescent(layout.lineCount - 1) - paint.fontMetricsInt.descent
+    return raised.coerceIn(0, lines.room - lines.above)
+}
+
 internal inline fun EditText.keepTallLines(change: () -> Unit) {
     val lines = text?.getSpans(0, length(), TallLines::class.java)?.firstOrNull()
     change()
-    if (lines != null) syncTallLines(lines)
+    if (lines == null) return
+    syncTallLines(lines)
+    // A content-sized editor decides in its layout whether the higher lines scroll.
+    requestLayout()
 }
 
 internal fun TextView.syncTallLines(next: TallLines?) {

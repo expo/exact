@@ -345,6 +345,23 @@ internal fun checkTallGlyphs(
                 failures.add("$name starts at $first px, a label at $want")
             }
         }
+        // A shorter frame scrolls to the bottom of the last glyph.
+        node.text = "H\nH\nH$tall"
+        node.height = height(node.text, 0f) - 10f
+        scene.revision++
+        editors.layout()
+        editors.view(node.id).run {
+            scrollTo(0, 10_000)
+            refreshScrollState()
+            val seen = scrollY + height - paddingTop - paddingBottom
+            if (!canScrollVertically(-1) || seen != layout.height) {
+                failures.add("density=$density editor of $size in $family shows $seen of ${layout.height} px at its end")
+            }
+        }
+        node.text = "H\nH\nH"
+        node.height = height(node.text, 0f)
+        scene.revision++
+        editors.layout()
         // A typed glyph makes its line higher at once, and its line shrinks when it goes.
         // The host then waits for the app's answer, so this comes last.
         editors.view(node.id).run {
