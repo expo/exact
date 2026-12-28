@@ -1603,11 +1603,14 @@ choose its top margin. Keep that condition outside a component with its own
 When an authored margin evaluates to `none`, the section chooses its usual
 spacing for the current header.
 
-Give a `header` a `text` for every case, as in `text (busy ? "Saving" : "Details")`,
-in a `virtualized=true` list styled `grouped` or `inset-grouped`, or in a
-`compact` list that starts with a loop or condition. These lists set the
-opening gap outside the section. A `plain` list can show a conditional
-header even when virtualized.
+In a `virtualized=true` grouped or inset-grouped list, the first section
+chooses its opening gap from the current header. If both the header and
+footer can disappear, set a fixed `margin-top` or `margin-bottom` on the
+section so adjacent sections can share the gap.
+
+In a `compact` list without virtualization that starts with a loop or
+condition, the list sets its own opening gap. Give the header text in
+every case, as in `text (busy ? "Saving" : "Details")`.
 
 A `virtualized=true` list takes a conditional footer too, and each section keeps
 the platform's space with and without it. A condition inside a component that has

@@ -8,6 +8,8 @@ mod bound_shapes;
 #[cfg(exact_collection)]
 #[path = "jvm/collection.rs"]
 mod collection;
+#[path = "jvm/full_host.rs"]
+mod full_host;
 #[path = "jvm/host_classes.rs"]
 mod host_classes;
 #[path = "jvm/plain_video.rs"]
@@ -164,6 +166,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/app/src/main/java/exact/android/ExactControlsStub.kt"));
     full_kt.push(root.join("modules/packages/clipboard/android/ClipboardText.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/AndroidHybridRegressionTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/ButtonPaintTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/SceneDecodingTests.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/SoundSession.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/DeclaredWidgets.kt"));
@@ -518,7 +521,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
             let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
             if !matches!(
                 name,
-                "Tier2Shaper.kt" | "InputEditText.kt" | "GestureController.kt"
+                "Tier2Shaper.kt" | "InputEditText.kt" | "GestureController.kt" | "GestureStyles.kt"
             ) {
                 stub_kt.push(p);
             }
@@ -570,6 +573,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
             .arg(&controller_cp)
             .arg(format!("-Xfriend-paths={}", stub_classes.display()))
             .arg(root.join("android/hybrid/app/src/main/java/exact/android/GestureController.kt"))
+            .arg(root.join("android/hybrid/app/src/main/java/exact/android/GestureStyles.kt"))
             .arg("-d")
             .arg(&controller_classes),
         "kotlinc GestureController with stubs",
@@ -1148,7 +1152,9 @@ object PlainStubParityTest {
                 .arg(classes)
                 .args([
                     "exact.android.ExactActivity",
+                    "exact.android.OwnerRepliesKt",
                     "exact.android.ExactCanvasView",
+                    "exact.android.NodeBodyKt",
                     "exact.android.FieldScrollLayout",
                     "exact.android.FieldScrollLayout$Contact",
                     "exact.android.GestureController",
@@ -1295,6 +1301,7 @@ object PlainStubParityTest {
     stub_video_kt.push(java.join("media/MediaSource.kt"));
     stub_video_kt.push(java.join("images/AppFiles.kt"));
     stub_video_kt.push(java.join("GestureController.kt"));
+    stub_video_kt.push(java.join("GestureStyles.kt"));
     stub_video_kt.push(java.join("transforms/ExactTransforms.kt"));
     stub_video_kt.push(java.join("glass/MaterialBackdrop.kt"));
     stub_video_kt.push(root.join("android/hybrid/tests/jvm/VideoCanvasTest.kt"));
@@ -1343,128 +1350,7 @@ object PlainStubParityTest {
         &stdlib,
     ])
     .unwrap();
-    let stdout = run_checked(
-        jdk.command("java")
-            .arg("-cp")
-            .arg(&run_cp)
-            .arg("exact.android.AndroidHybridRegressionTest")
-            .arg(root.join("android/hybrid/app/proguard-rules.pro"))
-            .args(native_event_tags(["pan", "pan-release", "pan-cancel"]).map(|n| n.to_string())),
-        "java AndroidHybridRegressionTest",
-    );
-    run_checked(
-        jdk.command("java")
-            .arg("-cp")
-            .arg(&run_cp)
-            .arg("exact.android.AtomsTest")
-            .args(native_event_tags(["atom-press"]).map(|n| n.to_string())),
-        "java AtomsTest",
-    );
-    assert!(
-        stdout.contains("AndroidHybridRegressionTest passed"),
-        "unexpected JVM output: {stdout}"
-    );
-    let native = stage.0.join("image-native");
-    run_checked(
-        jdk.command("javac")
-            .args(["--release", "17", "-d"])
-            .arg(&native)
-            .arg(root.join("android/hybrid/tests/jvm/images/Native.java")),
-        "javac images/Native.java",
-    );
-    let mut image_cp = native.into_os_string();
-    image_cp.push(":");
-    image_cp.push(&run_cp);
-    let events = run_checked(
-        jdk.command("java")
-            .arg("-cp")
-            .arg(image_cp)
-            .arg("exact.android.ImageLoadTest"),
-        "java ImageLoadTest",
-    );
-    let [load] = native_event_tags(["load"]);
-    assert_eq!(events, format!("event 7 3 1 2 {load} [40,30] 9\n"));
-    for suite in [
-        "exact.android.BackdropBlurTest",
-        "exact.android.FieldDecorationsTest",
-        "exact.android.StackedVideoTest",
-        "exact.android.AppHttpRequestTest",
-        "exact.android.HttpTransportTest",
-        "exact.android.ListPlacementTest",
-    ] {
-        run_checked(
-            jdk.command("java")
-                .args([SEND_HOST, "-cp"])
-                .arg(&run_cp)
-                .arg(suite),
-            suite,
-        );
-    }
-    let video_stdout = run_checked(
-        jdk.command("java")
-            .arg("-cp")
-            .arg(&run_cp)
-            .arg("exact.android.VideoCanvasTest"),
-        "java VideoCanvasTest",
-    );
-    assert!(
-        video_stdout.contains("VideoCanvasTest: all 10 suites passed"),
-        "unexpected VideoCanvasTest output: {video_stdout}"
-    );
-    let wall_clock_stdout = run_checked(
-        jdk.command("java")
-            .arg("-cp")
-            .arg(&run_cp)
-            .arg("exact.android.WallClockTest"),
-        "java WallClockTest",
-    );
-    assert!(
-        wall_clock_stdout.contains("WallClockTest passed"),
-        "unexpected WallClockTest output: {wall_clock_stdout}"
-    );
-    let gradient_stdout = run_checked(
-        jdk.command("java")
-            .arg("-cp")
-            .arg(&run_cp)
-            .arg("exact.android.GradientCanvasTest"),
-        "java GradientCanvasTest",
-    );
-    assert!(
-        gradient_stdout.contains("GradientCanvasTest: all 8 suites passed"),
-        "unexpected GradientCanvasTest output: {gradient_stdout}"
-    );
-    let shapes = stage.0.join("bound-shapes");
-    bound_shapes::write(&shapes);
-    run_checked(
-        jdk.command("java")
-            .arg("-cp")
-            .arg(&run_cp)
-            .arg("exact.android.BoundShapesTest")
-            .arg(&shapes),
-        "java BoundShapesTest",
-    );
-    let video_controls_stdout = run_checked(
-        jdk.command("java")
-            .arg("-cp")
-            .arg(&run_cp)
-            .arg("exact.android.VideoControlsTest"),
-        "java VideoControlsTest",
-    );
-    assert!(
-        video_controls_stdout.contains("VideoControlsTest: all 13 suites passed"),
-        "unexpected VideoControlsTest output: {video_controls_stdout}"
-    );
-    let http_stdout = run_checked(
-        jdk.command("java")
-            .arg("-cp")
-            .arg(&run_cp)
-            .arg("exact.android.HttpTransportTest"),
-        "java HttpTransportTest",
-    );
-    assert!(
-        http_stdout.contains("HttpTransportTest: all cases passed"),
-        "unexpected HttpTransportTest output: {http_stdout}"
-    );
+    full_host::check(&root, &stage, &jdk, &run_cp);
 
     audio_host::check(&kotlinc, &jdk, &stage.0, &run_cp, &full_classes);
 }

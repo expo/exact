@@ -524,7 +524,8 @@ fn dialogs_update_disabled_in_place_and_retry_show_mid_transition() {
     let triple = sim_target();
     let applier_src = fs::read_to_string(repo_root().join("apple/swift/Applier.swift")).unwrap();
     let anim_helpers = applier_helpers::extract_applier_animation_helpers(&applier_src);
-    let dialogs_src = fs::read_to_string(repo_root().join("apple/swift/Dialogs.swift")).unwrap();
+    let dialogs_src = fs::read_to_string(repo_root().join("apple/swift/Dialogs.swift")).unwrap()
+        + &fs::read_to_string(repo_root().join("apple/swift/DialogPresentation.swift")).unwrap();
     let update_src = fs::read_to_string(repo_root().join("apple/swift/AlertUpdate.swift")).unwrap();
 
     let style = include_str!("../../swift/Style.swift");
@@ -870,6 +871,7 @@ fn session_view_dispose_clears_held_state_and_refuses_leak_seed() {
                 "REPORTS",
                 applier_path.to_str().unwrap(),
                 swift.join("Dialogs.swift").to_str().unwrap(),
+                swift.join("DialogPresentation.swift").to_str().unwrap(),
                 repo_root()
                     .join("apple/swift/AlertUpdate.swift")
                     .to_str()
@@ -1043,7 +1045,7 @@ struct TabBarAccentMain {
 "##;
 
 fn tab_bar_source() -> String {
-    ["TabBarHost", "TabBarLayout"]
+    ["TabBarHost", "TabBarLayout", "TabAccessory"]
         .map(|file| {
             fs::read_to_string(repo_root().join(format!("apple/tabs/{file}.swift"))).unwrap()
         })
@@ -1277,8 +1279,9 @@ fn pan_reports_incremental_window_points_and_one_release() {
         .replace("final class LayoutPan:", "class LayoutPan:");
     let axis = include_str!("../../transform/AxisLayoutPan.swift");
     let selection = include_str!("../../transform/PanSelection.swift");
+    let ink = include_str!("../../../apps/apple-gestures/ink/modules/ink/ios/InkSurface.swift");
     check_gesture_probe(
-        &format!("@MainActor {gate}\n{layout}\n{axis}\n{selection}"),
+        &format!("{ink}\n@MainActor {gate}\n{layout}\n{axis}\n{selection}"),
         include_str!("gestures/Pan.swift"),
         "incremental pan passed",
     );

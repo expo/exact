@@ -147,7 +147,7 @@ fi
     if [ -d META-INF/services ]; then
         zip -q -0 -u unsigned.apk META-INF/services/*
     fi
-    zip -q -0 -u unsigned.apk lib/arm64-v8a/*.so
+    zip -q -0 -u unsigned.apk lib/*/*.so
 )
 
 host_tool exact-android-tool check-hybrid-entries "$stage/unsigned.apk"
@@ -176,6 +176,7 @@ set -- \
     verify-hybrid "$stage/signed.apk" \
     --app-dir "$app_dir" \
     --unstripped-android "$stage/unstripped/libexact_android.so"
+set -- "$@" --abis "$abis"
 if [ -n "$pkg_override" ]; then
     set -- "$@" --package "$pkg_override"
 fi
@@ -216,4 +217,4 @@ fi
 if [ -f "$stage/dex-key" ] && ! host_dex save; then
     echo "Published $out_apk without updating the host DEX cache." >&2
 fi
-ls -lh "$out_apk" "$stage/lib/arm64-v8a/"*.so "$stage/dex/classes.dex"
+ls -lh "$out_apk" "$stage/lib/"*/*.so "$stage/dex/classes.dex"
