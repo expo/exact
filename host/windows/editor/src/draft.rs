@@ -136,12 +136,32 @@ impl Draft {
         let submit = self.submitted.take() == Some(self.revision);
         self.revision += u64::from(!self.waiting.is_empty());
         self.submitted = submit.then_some(self.revision);
+        // A commit can trim several marked insertions. Apply the trim
+        // backwards to those insertions before fitting them to the app's
+        // text, or it can delete part of the app's write.
+        self.waiting.reverse();
+        self.waiting.dedup_by(|earlier, later| {
+            if earlier.suffix != later.suffix || later.removed == 0 {
+                return false;
+            }
+            while later.removed > 0 {
+                let Some(ch) = earlier.inserted.pop() else {
+                    break;
+                };
+                later.removed -= ch.len_utf16();
+            }
+            later.removed += earlier.removed;
+            later.inserted.insert_str(0, &earlier.inserted);
+            true
+        });
+        self.waiting.reverse();
         for splice in &mut self.waiting {
             let end = boundary(text, text.len().saturating_sub(splice.suffix));
             let mut start = boundary(text, end.saturating_sub(splice.removed));
-            let units = splice.inserted.encode_utf16().count();
-            if text.len() - (end - start) + units > limit {
-                // An edit that does not fit removes nothing either.
+            let room = limit - (text.len() - (end - start));
+            if let Ok((prefix, _)) = crate::Document::prefix(&splice.inserted, room) {
+                splice.inserted.truncate(prefix.len());
+            } else {
                 splice.inserted.clear();
                 start = end;
             }

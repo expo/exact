@@ -434,6 +434,41 @@ fn seeded_a_closed_section_keeps_the_selection_and_undo_of_its_field() -> Result
 
 #[test]
 #[ignore = "requires a signed-in Windows session for UI Automation"]
+fn a_password_range_waits_for_the_keyboard_and_replaces_one_bullet() -> Result<()> {
+    const PAGE: &str = r#"component App:
+  state secret = "a👍🏽b"
+  action choose:
+    focus("secret")
+    setSelectionRange("secret", 1, 3, "backward")
+  view:
+    column:
+      input type="password" id="secret" bind=secret aria-label="Secret" width=200 height=32
+      button "Choose" press=choose
+      text `Replaced ${secret == "axb"}`
+"#;
+    unsafe fn check(desktop: &HSTRING, program: &Path) -> Result<()> {
+        let window = Window::open_dev(desktop, program)?;
+        let choose: IUIAutomationInvokePattern = window.pattern("Choose", UIA_InvokePatternId);
+        ShowWindowAsync(window.hwnd, SW_HIDE).ok()?;
+        window.wait_visible(false);
+        choose.Invoke()?;
+        let editor = until("the password editor", || {
+            FindWindowExW(Some(window.hwnd), None, None, None).ok()
+        });
+        assert!(thread_input(&window).unwrap().hwndFocus.is_invalid());
+        ShowWindowAsync(window.hwnd, SW_SHOW).ok()?;
+        until("keyboard focus", || {
+            (thread_input(&window)?.hwndFocus == editor).then_some(())
+        });
+        PostMessageW(Some(editor), WM_CHAR, WPARAM(b'x'.into()), LPARAM(1))?;
+        window.shows("Replaced true");
+        window.close()
+    }
+    packaged(env!("CARGO_BIN_EXE_exact-windows-standard"), PAGE, check)
+}
+
+#[test]
+#[ignore = "requires a signed-in Windows session for UI Automation"]
 fn action_selects_and_typing_replaces_only_the_named_word() -> Result<()> {
     const PAGE: &str = r#"component App:
   state line = "😀猫B"

@@ -663,7 +663,7 @@ mod painted {
 
 #[test]
 fn only_the_named_focused_field_takes_a_range() {
-    for tag in ["input", "textarea"] {
+    for tag in ["input", "textarea", r#"input type="password""#] {
         let mut window = Window::open(&format!(
             r#"component App:
   state draft = "😀猫B"

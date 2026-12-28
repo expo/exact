@@ -574,7 +574,7 @@ impl Editor {
         // A menu can pump INSTALL while the editor is busy. Wait for
         // its draft to settle before consuming the matching command.
         if !open.held.get() {
-            if let Some((offsets, backward)) = open.range.take() {
+            if let Some((offsets, backward)) = open.range.get() {
                 let current = self
                     .kept
                     .borrow()
@@ -583,7 +583,10 @@ impl Editor {
                         !kept.draft.waits()
                             && kept.draft.serial() == open.active.borrow().published.serial
                     });
-                if current && GetFocus() == open.control.hwnd {
+                if !current {
+                    open.range.take();
+                } else if GetFocus() == open.control.hwnd {
+                    open.range.take();
                     open.control.select_range(offsets, backward)?;
                     open.follow.set(true);
                 }

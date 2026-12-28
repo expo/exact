@@ -107,12 +107,24 @@ fn a_reused_store_reports_prediction_changes_to_the_keyboard() -> Result<()> {
         sink.calls.take(),
         [Grant(TS_LF_READ.0, 3), Status(prediction), Grant(read, 3)]
     );
+    // Reporting the append lets the sink change its mind during a read.
+    sink.reply.set(Reply::Read);
+    sink.disable_predictions.set(Some(store.clone()));
+    store.with_appends(|| {
+        store.insert("y")?;
+        store.set_writing_suggestions(true)
+    })?;
+    assert_eq!(
+        sink.calls.take(),
+        [Change(3, 3, 4), Grant(read, 4), Selection]
+    );
+    assert_eq!(unsafe { text.GetStatus()? }.dwDynamicFlags & prediction, 0);
     for enabled in [false, true] {
         store.set_writing_suggestions(enabled)?;
         let status = unsafe { text.GetStatus()? };
         assert_eq!(status.dwDynamicFlags & prediction != 0, enabled);
         assert_eq!(status.dwStaticFlags & TS_SS_TKBPREDICTIONENABLE, 0);
     }
-    assert_eq!(sink.calls.take(), [Status(prediction), Grant(read, 3)]);
+    assert_eq!(sink.calls.take(), [Status(prediction), Grant(read, 4)]);
     unsafe { text.UnadviseSink(&sink.to_interface::<ITextStoreACPSink>()) }
 }

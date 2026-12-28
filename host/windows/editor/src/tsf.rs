@@ -359,15 +359,20 @@ impl Store {
     pub fn set_writing_suggestions(&self, enabled: bool) -> Result<()> {
         let next = enabled && !self.read_only;
         // OnStatusChange can synchronously request a fresh read lock.
+        self.pending_predictions.set(Some(next));
         if self.lock.get() != 0 {
-            self.pending_predictions.set(Some(next));
             return Ok(());
         }
         if self.predictions.get() == next {
+            self.pending_predictions.take();
             return Ok(());
         }
-        self.finish_appends()?;
-        if self.predictions.replace(next) != next {
+        // Reporting text can grant a lock and consume or replace the request.
+        let reported = self.finish_appends();
+        let pending = self.pending_predictions.take();
+        reported?;
+        if let Some(enabled) = pending {
+            self.predictions.set(enabled);
             if let Some(sink) = self
                 .subscription()
                 .filter(|s| s.mask & TS_AS_STATUS_CHANGE != 0)

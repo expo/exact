@@ -385,10 +385,12 @@ impl Document {
         limit - (units - removed)
     }
 
-    /// A prefix must contain at least one scalar. A failed insertion
-    /// must not delete the selection.
     fn fitting<'a>(&self, removed: usize, text: &'a str) -> Result<(&'a str, usize), Refused> {
-        let room = self.available(removed);
+        Self::prefix(text, self.available(removed))
+    }
+
+    /// A failed insertion must not delete the selection.
+    fn prefix(text: &str, room: usize) -> Result<(&str, usize), Refused> {
         let mut units = 0;
         for (index, ch) in text.char_indices() {
             if units + ch.len_utf16() > room {

@@ -607,6 +607,10 @@ impl Report<'_> {
                 self.refuse(HEAD.into(), Some(site));
             }
         }
+        let hears = |kinds: &[EventKind]| {
+            let mut events = node.handlers.iter().map(|id| self.plan.handler(id).event);
+            events.any(|event| kinds.contains(&event))
+        };
         let accepted = match kind {
             NodeType::Control => CONTROLS,
             NodeType::TextInput => FIELDS,
@@ -628,6 +632,9 @@ impl Report<'_> {
                     for name in names {
                         let name = name.unwrap_or("untyped");
                         self.controls |= !["button", "submit"].contains(&name);
+                        if name == "password" && hears(&[EventKind::Compositionstart]) {
+                            self.refuse("Windows disables composition in a password field. Remove `compositionstart` and handle `input` instead.".into(), Some(site));
+                        }
                         if accepted.contains(&name) {
                             continue;
                         }
@@ -638,10 +645,6 @@ impl Report<'_> {
                 None => self.refuse("Windows needs a literal control type.".into(), Some(site)),
             }
         }
-        let hears = |kinds: &[EventKind]| {
-            let mut events = node.handlers.iter().map(|id| self.plan.handler(id).event);
-            events.any(|event| kinds.contains(&event))
-        };
         if hears(POINTER) {
             if let Some(why) = self.unheard(kind, node) {
                 self.refuse(why.into(), Some(site));
@@ -1075,7 +1078,14 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         let all = |values: Vec<Value>| values.iter().all(inside);
         href && !exact_core_plan::literal_values(plan, &b).is_some_and(all)
     });
+    let fields = plan
+        .nodes
+        .iter()
+        .any(|n| n.node_type == NodeType::TextInput as u8);
     exact_core_plan::any_command(plan, |name, arity| {
+        if name == "setSelectionRange" && !fields {
+            report.refuse("Windows needs an `input` or `textarea` for `setSelectionRange`. Add the field or remove the command.".into(), None);
+        }
         outside |= matches!(
             (name, arity),
             (
@@ -1278,10 +1288,6 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     let supported = |admission: Result<_, String>| {
         admission.and_then(|a| exact_core_plan::require_supported::<{ u32::MAX }>(&a))
     };
-    let fields = plan
-        .nodes
-        .iter()
-        .any(|n| n.node_type == NodeType::TextInput as u8);
     let drawn = |n: exact_plan::NodesRow| {
         [NodeType::Image as u8, NodeType::Svg as u8].contains(&n.node_type)
     };
