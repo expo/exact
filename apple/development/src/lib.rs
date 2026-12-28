@@ -475,10 +475,9 @@ impl Listener {
                 Answered::Located(located)
             }
             Record::Mounted(sites) => Answered::Mounted(s.engine()?.engine.mounted(&sites)),
-            Record::Screenshot { .. } | Record::Enter(_) | Record::Has(_) => {
-                return Err(
-                    "Run screenshot, tree and Enter browser steps with `exact test web`".into(),
-                )
+            Record::Has(id) => Answered::Has(Self::node(s, id)?.is_some()),
+            Record::Screenshot { .. } | Record::Enter(_) => {
+                return Err("Run screenshot and Enter browser steps with `exact test web`".into())
             }
             Record::Revisions => Answered::Revisions,
             Record::ReplayDrafts => {

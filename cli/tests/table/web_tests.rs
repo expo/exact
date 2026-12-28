@@ -270,8 +270,44 @@ fn only_an_explicit_web_host_selects_browser_tests() {
             "requires a host from web"
         );
     }
-    let (out, _) = run("exact test ios", &[]);
+    let (out, _) = run("exact test android", &[]);
     assert_eq!(out.findings[0].id, "cli.host-unsupported");
+}
+
+#[test]
+fn ios_tests_refuse_other_hosts_and_unsupported_steps_before_building() {
+    let suite = br#"test "browser" on web
+  back
+test "keys" on ios
+  tap "add"
+  tap "add" hover
+test "diagonal"
+  tap "list" drag 10 -20
+"#;
+    let files: super::Files = &[("app.contract", b"broken"), ("app.test.contract", suite)];
+    let (out, _) = run("exact test ios --json", files);
+    assert_eq!(out.exit_code, 1, "{out:?}");
+    for (i, line, why) in [
+        (0, 1, "requires a host from web"),
+        (1, 5, "hover"),
+        (2, 7, "drag"),
+    ] {
+        let row = &out.result["tests"][i];
+        assert!(row["unknown"].as_str().unwrap().contains(why));
+        assert_eq!(out.findings[i].range.as_ref().unwrap().line, line);
+        assert_eq!(row["inputs"], serde_json::json!([]));
+        assert!(row["checkpoint"].is_null());
+    }
+    let (checked, _) = run("exact check ios app.test.contract", files);
+    let lines: Vec<_> = checked
+        .findings
+        .iter()
+        .map(|f| f.range.as_ref().unwrap().line)
+        .collect();
+    assert_eq!(lines, [5, 7], "{checked:?}");
+    let (mixed, _) = run("exact test ios --target ios", files);
+    assert_eq!(mixed.exit_code, 2);
+    assert!(mixed.findings[0].message.contains("leave out `--target`"));
 }
 
 #[test]

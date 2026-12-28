@@ -1395,7 +1395,8 @@ fn test_steps(
     target: &str,
     host: Option<&str>,
 ) -> (bool, Vec<(contract_syntax::Span, String)>) {
-    let host_step = host.is_some() && (text.contains("burst") || text.contains("fail"));
+    let host_step = host.is_some() && (text.contains("burst") || text.contains("fail"))
+        || host == Some("ios") && (text.contains("test ") || text.contains("test\t"));
     if !host_step && !text.contains("stored") {
         return (false, vec![]);
     }
@@ -1419,6 +1420,10 @@ fn test_steps(
     }
     let errors = match host {
         None => contract::check_test_secrets(root, steps),
+        #[cfg(any(unix, windows))]
+        Some("ios") => steps
+            .filter_map(|step| Some((step.span(), exact_session::cli::ios_step_refusal(step)?)))
+            .collect(),
         Some(host) => steps
             .filter_map(|step| Some((step.span(), step.host_refusal(host)?)))
             .collect(),

@@ -166,7 +166,26 @@ impl IsolatedSimulator {
     }
 }
 
+impl exact_session::cli::IosTestHost for Ios {
+    fn reset_case(&mut self) -> Result<(), String> {
+        self.relaunch()?;
+        self.live = false;
+        Ok(())
+    }
+}
+
 impl Ios {
+    pub fn launch_test(
+        app: &Path,
+        dir: &Path,
+    ) -> Result<Box<dyn exact_session::cli::IosTestHost>, String> {
+        if !cfg!(target_os = "macos") {
+            return Err("Run `exact test ios` on a Mac with Xcode and an iPhone simulator.".into());
+        }
+        let id = exact_session::id(dir).map_err(|e| e.to_string())?;
+        Ok(Box::new(Self::launch(&id, app, dir)?))
+    }
+
     pub fn launch_at(app: &Path, dir: &Path) -> Result<ResidentIos, String> {
         let parent = dir
             .parent()
