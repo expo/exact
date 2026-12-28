@@ -194,7 +194,10 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
         (plan.live_options, "exact_live_options"),
         (plan.uikit.grouped_rows, "exact_grouped_rows"),
         (plan.uikit.section_reorder, "exact_section_reorder"),
-        (plan.root_settings, "exact_root_settings"),
+        (
+            plan.root_settings || plan.uikit.watch_state,
+            "exact_root_settings",
+        ),
         (plan.uikit.watch_state, "exact_watch_state"),
         (plan.uikit.widget_values, "exact_widget_values"),
         (plan.wall_clock, "exact_wall_clock"),
@@ -512,6 +515,7 @@ pub struct CoreArchivePlan {
     pub font_smoothing: bool,
     pub list_selection: bool,
     pub selection_events: bool,
+    pub scroll_drags: bool,
     pub mac_paragraph_menus: bool,
     pub mac_file_drops: bool,
     pub paste: bool,
@@ -728,6 +732,7 @@ impl CoreArchivePlan {
             && !self.paint_order
             && !self.bundle_version
             && !self.root_settings
+            && !self.uikit.watch_state
             && !self.uikit.button_metrics
             && !self.uikit.widget_values
             && !self.uikit.activities
@@ -780,7 +785,10 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.button_hints, "exact_advisory"),
         (plan.access_options, "exact_access_options"),
         (plan.uikit.access_focus, "exact_access_focus"),
-        (plan.uikit.scroll_drag_end, "exact_scroll_drags"),
+        (
+            plan.uikit.scroll_drag_end || plan.scroll_drags,
+            "exact_scroll_drags",
+        ),
         (plan.uikit.press_detail, "exact_press_detail"),
         (plan.event_facts, "exact_event_facts"),
         (plan.localized, "exact_localized"),

@@ -82,3 +82,33 @@ fn each_plan_flag_has_one_searchable_name() {
         assert!(pair[0].0 < pair[1].0, "{} before {}", pair[0].0, pair[1].0);
     }
 }
+
+#[test]
+fn android_admits_markdown_labels_and_plain_fields_only() {
+    for (markup, refused) in [
+        ("", false),
+        (r#"markup="none""#, false),
+        (r#"markup="markdown""#, true),
+        (r#"markup=(styled ? "markdown" : "none")"#, true),
+    ] {
+        let source = format!(
+            r#"component App:
+  state styled = true
+  state page = "- [ ] Send the notes"
+  view:
+    column:
+      text page markup="markdown"
+      textarea bind=page aria-label="Page" {markup}
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let gaps: Vec<_> = crate::android_presenter_refusals(&plan).collect();
+        assert_eq!(gaps.len(), usize::from(refused), "{markup}");
+        if let Some(gap) = gaps.first() {
+            assert_eq!(gap.key, "prop.markup");
+            assert_eq!(gap.sites.len(), 1);
+            assert!(gap.message.contains("textarea") && gap.repair.contains("Remove"));
+        }
+        assert_eq!(crate::emit_android(&plan).is_err(), refused, "{markup}");
+    }
+}

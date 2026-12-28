@@ -999,6 +999,7 @@ pub(crate) fn project_parallel(
     let facts = plan.facts.worker();
     let worker_census = census.worker();
     let raw: &exact_plan::Plan = plan;
+    let (expansions, moved) = (plan.expansions, plan.moved);
     let routing = plan.shared_routing();
     let checked_locations = plan
         .locations
@@ -1017,6 +1018,8 @@ pub(crate) fn project_parallel(
                 let worker = std::thread::Builder::new().stack_size(stack);
                 let run = move || {
                     let mut plan = plan::Plan::with_facts(raw, facts());
+                    plan.expansions = expansions;
+                    plan.moved = moved;
                     #[cfg(all(test, debug_assertions))]
                     if let Some(work) = work {
                         plan.facts.publication_work = std::rc::Rc::new(census::PublicationWork {

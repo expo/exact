@@ -218,6 +218,7 @@ pub(crate) fn shortcut(
     value: &mut Expr,
     command: Option<&'static str>,
     host: Option<&str>,
+    attrs: &[Attr],
 ) -> Result<(), LowerError> {
     if let Expr::Str(text, span) = value {
         for chord in text.split_whitespace() {
@@ -226,6 +227,18 @@ pub(crate) fn shortcut(
                 return err(
                     "lower-attr-value",
                     format!("`aria-keyshortcuts` {why}"),
+                    *span,
+                );
+            }
+            if matches!(host, Some("web" | "linux"))
+                && exact_stdlib::shortcut::GAMEPAD.contains(&chord)
+                && attrs
+                    .iter()
+                    .any(|a| matches!(a.name.as_str(), "keydown" | "keyup" | "keycapture"))
+            {
+                return err(
+                    "lower-attr-value",
+                    format!("Only iOS and macOS send `keydown` and `keyup` for `{chord}`. Use `press` alone here or put the hold in a file for the platform (`use … by platform`)"),
                     *span,
                 );
             }
