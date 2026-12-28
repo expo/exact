@@ -810,7 +810,6 @@ fn live_rust_queries_require_a_linked_provider() {
         ("exact check android", &files),
         ("exact check android", &drawing),
         ("exact check macos", &files),
-        ("exact check macos", &drawing),
         ("exact check ios", &files),
         ("exact check ios", &drawing),
         ("exact build ios --sdk simulator --plan", &files),
@@ -822,6 +821,10 @@ fn live_rust_queries_require_a_linked_provider() {
             assert_eq!(answer.result["build_mode"], "local-xcode");
         }
     }
+    let (mac, _) = run("exact check macos", &drawing);
+    assert_ne!(mac.exit_code, 0);
+    let refused = |d: &exact_diag::Diagnostic| d.message.contains("cannot show its canvas");
+    assert!(mac.findings.iter().any(refused), "{:?}", mac.findings);
     let (store, _) = run(
         "exact build ios --release --profile app-store --plan",
         &files,

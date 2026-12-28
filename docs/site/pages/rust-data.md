@@ -255,7 +255,8 @@ To build for Linux, point both crates at the same Linux SDK, as [Caltrain](caltr
 `data/` can also draw a `canvas`. Name each surface and its number of arguments in `canvas_surfaces`, draw it in `draw_2d`, and add `exact_logic_abi::export_draw!(reader_data::Reader);` to `logic/src/lib.rs`. [Caltrain](caltrain.md) draws its line map this way.
 
 - **iOS and Linux** show the drawing. On iOS, an app that draws a canvas cannot send HTTP requests yet.
-- **Android and macOS** show only the elements inside the `canvas`. Put there what a person must be able to read.
+- **Android** shows only the elements inside the `canvas`. Put there what a person must be able to read.
+- **macOS** cannot show a canvas, so `exact check macos` refuses the app.
 
 The crate is linked once, but Exact makes one `DataSource` for the queries and another for the drawing, each on a worker of its own. They share no fields, so pass what the drawing needs as arguments of its surface.
 

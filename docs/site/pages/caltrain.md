@@ -140,15 +140,15 @@ installation. See [developing for Linux](platforms/linux.md) for the Linux tools
 
 ## Check a platform
 
-On a Mac, `exact dev ios` opens the app in the Simulator, `exact build android`
-writes an APK and `exact build macos` builds the Mac app. In each, the crate
+On a Mac, `exact dev ios` opens the app in the Simulator and
+`exact build android` writes an APK. In both, the crate
 [answers the resources](rust-data.md#live-queries) while the app runs. On iOS it
-also draws the track and the trains of the line map. Android and macOS show
+also draws the track and the trains of the line map. Android shows
 [only the stations](rust-data.md#draw-a-canvas-with-the-same-crate) there.
 The sky and the panel with the next stop are drawn by shaders, so on these
 platforms you see their text without the effects.
 
-The checks for Linux and the web each refuse a part of the app.
+The checks for the other platforms each refuse a part of the app.
 
 To check the Rust resources on the web, you also need `exact-web-bake`.
 If you installed only the CLI, run `cargo build --locked -p exact-web-bake` at
@@ -157,5 +157,6 @@ before returning to `apps/caltrain`.
 
 | Command | What it refuses |
 | --- | --- |
+| `exact check macos` | `caltrain-logic`, because a Mac window [cannot show the canvas](rust-data.md#draw-a-canvas-with-the-same-crate) that it draws |
 | `exact check linux` | The service alert, until `app.json` names its public HTTPS address in `host.linux.activityUpdates` inside a signed drawing release (`delivery.json` and `host.linux.updates`) |
 | `exact check web` | The station data, because a static site needs [Rust resources](../../@main/web/REFERENCE.md#refusals) with arguments that are known when it is built |

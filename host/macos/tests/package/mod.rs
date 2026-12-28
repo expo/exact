@@ -462,8 +462,8 @@ collection notes: Note key id origin:
 }
 
 #[test]
-#[ignore = "builds and launches a routed app"]
-fn a_script_goes_back_a_page() {
+#[ignore = "builds and launches a routed app, in development and as a release"]
+fn going_back_runs_the_action_of_the_pages_back_control() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path().join("app");
     fs::create_dir(&app).unwrap();
@@ -471,32 +471,37 @@ fn a_script_goes_back_a_page() {
   list "/":
     note "/note"
 component App:
+  state closed = false
   action open:
     nav = push(nav, "/note")
   action back:
+    closed = true
     nav = back(nav)
   view:
     main navigationKey=`${top(nav).id}` navigationBack="back" width="100%" height="100%":
       for e in stack(nav) key=e.id:
         column navigationKey=`${e.id}` position="absolute" inset=0:
           text e.name
+          text `Closed ${closed}`
           button "Open" press=open testId=`open-${e.name}`
+          if e.name == "note":
+            button "Back" id="back" press=back
 "#;
     fs::write(app.join("app.contract"), source).unwrap();
     let host =
         exact_macos::build::build_or_stamp_dev_host(&app, &dir.path().join("cache")).unwrap();
-    let run = |script: &str| {
-        run_with_probe_and_script(
-            &host.executable,
-            &dir.path().join("probe.json"),
-            Some(script),
-        )
-    };
-    let opened = "press:open-list;wait-for:open-note:5000";
-    assert!(probe_texts(&run(opened)).contains(&"note"));
-    let back = run(&format!("{opened};back;wait:300"));
-    assert_eq!(back["script"]["missed"], serde_json::json!([]), "{back}");
-    assert!(!probe_texts(&back).contains(&"note"), "{back}");
+    let release = build_app(&app, &release_in(dir.path().join("out"))).unwrap();
+    for executable in [&host.executable, &release.executable] {
+        let run = |script: &str| {
+            run_with_probe_and_script(executable, &dir.path().join("probe.json"), Some(script))
+        };
+        let opened = "press:open-list;wait-for:open-note:5000";
+        assert!(probe_texts(&run(opened)).contains(&"note"));
+        let back = run(&format!("{opened};back;wait:300"));
+        assert_eq!(back["script"]["missed"], serde_json::json!([]), "{back}");
+        assert!(!probe_texts(&back).contains(&"note"), "{back}");
+        assert!(probe_texts(&back).contains(&"Closed true"), "{back}");
+    }
 }
 
 /// The windows of a signed-in app call entries that only its own archive carries.
@@ -738,8 +743,6 @@ component App:
       text title
       if label != "":
         text label testId="remote"
-      canvas surface=mark(title) width=40 height=20:
-        text `Marked ${title}`
       button "Next" press=next testId="next"
 "#
         .replace("ORIGIN", origin),
@@ -762,7 +765,7 @@ exact-logic-abi = {{ path = {:?} }}
     );
     write(
         "logic/src/lib.rs",
-        "exact_logic_abi::export!(reader_data::Reader, Default::default());\nexact_logic_abi::export_draw!(reader_data::Reader);",
+        "exact_logic_abi::export!(reader_data::Reader, Default::default());",
     );
     write(
         "data/Cargo.toml",
@@ -779,8 +782,7 @@ exact-data-seam = {{ path = {:?} }}
     );
     write(
         "data/src/lib.rs",
-        r#"use exact_data_seam::exact_canvas::{Context2d, DrawError, Frame};
-use exact_data_seam::{DataSource, DataError, Value};
+        r#"use exact_data_seam::{DataSource, DataError, Value};
 #[derive(Default)]
 pub struct Reader(u32);
 impl DataSource for Reader {
@@ -788,13 +790,6 @@ impl DataSource for Reader {
         self.0 += 1;
         let page = args[0].as_number().unwrap();
         Ok(Value::str(&format!("{name} {page} call {}", self.0)))
-    }
-    fn canvas_surfaces(&self) -> Vec<(String, usize)> {
-        vec![("mark".into(), 1)]
-    }
-    fn draw_2d(&mut self, _: &str, _: &[Value], context: &Context2d, frame: &Frame) -> Result<bool, DrawError> {
-        context.fill_rect(0., 0., frame.width, frame.height);
-        Ok(false)
     }
 }
 "#,
@@ -854,9 +849,7 @@ fn live_rust_queries_keep_one_source_per_window() {
         let probe = run_with_probe_and_script(&product.executable, &report, Some(script));
         let texts = probe_texts(&probe);
         assert!(
-            texts.contains(&"Library")
-                && texts.contains(&expected)
-                && texts.contains(&&*format!("Marked {expected}")),
+            texts.contains(&"Library") && texts.contains(&expected),
             "{probe}"
         );
     }
