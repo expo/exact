@@ -173,6 +173,39 @@ fn gesture_timing_follows_the_current_style() -> Result<()> {
     device.delete()?;
     let samples = result?;
     eprintln!("{samples}");
+    let destinations = &samples["destinations"];
+    for name in [
+        "pan",
+        "swipe",
+        "cancelSheet",
+        "cancelPhoto",
+        "sheet",
+        "photo",
+        "still",
+        "addTravel",
+    ] {
+        let frames = destinations[name].as_array().unwrap();
+        // Before and after the edit, then another move at the same point.
+        assert_eq!(&frames[..3], &[220, 220, 220], "{name}");
+        let released: i32 = if name == "still" { 40 } else { 220 };
+        assert_eq!(frames[3], released, "{name}");
+        let next = frames[4].as_f64().unwrap();
+        let target = match name {
+            "still" => 40,
+            "addTravel" | "photo" => 220,
+            "sheet" => 240,
+            _ => 40,
+        };
+        if released == target {
+            assert_eq!(next, f64::from(target), "{name}");
+        } else {
+            assert!(
+                (next - f64::from(target)).abs() < f64::from((released - target).abs()),
+                "{name}"
+            );
+        }
+        assert_eq!(frames[5], target, "{name}");
+    }
     let pair = samples["pair"].as_array().unwrap();
     assert_eq!(pair.len(), 2);
     for drag in pair {

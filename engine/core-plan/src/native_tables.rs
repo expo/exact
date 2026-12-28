@@ -260,6 +260,26 @@ pub fn listeners(plan: &Plan, event: EventKind) -> impl Iterator<Item = (NodesId
         .filter(move |(_, node)| crate::handles(plan, node, event))
 }
 
+/// Whether the app declares `beforeunload`, for a display that sends it only to a view that is
+/// always at the root. An error ends the host's sentence.
+#[cfg(feature = "before-unload")]
+pub fn root_before_unload(plan: &Plan) -> Result<bool, &'static str> {
+    let event = EventKind::Beforeunload;
+    let mut listeners = listeners(plan, event);
+    let Some((_, node)) = listeners.next() else {
+        return Ok(false);
+    };
+    if node.parent.is_some()
+        || node.arm.is_some()
+        || node.node_type != NodeType::View as u8
+        || listeners.next().is_some()
+        || plan.handlers.iter().filter(|h| h.event == event).count() != 1
+    {
+        return Err("needs one beforeunload listener on a permanent root view");
+    }
+    Ok(true)
+}
+
 pub fn key_listeners(plan: &Plan) -> KeyListeners {
     let mut keys = KeyListeners::default();
     let hears = |node: &NodesRow| {

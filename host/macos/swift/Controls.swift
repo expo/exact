@@ -243,6 +243,9 @@ class SceneBoxView: SceneLayerNode {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     paintedBounds = bounds
+    #if MAC_SYSTEM_BACKGROUNDS
+      watchBackground(self, paint)
+    #endif
     defer {
       NativeGradient.current(self)?.paint(fillLayer ?? layer, dark: dark)
       backgroundTransition.painted(fillLayer ?? layer)
@@ -256,8 +259,7 @@ class SceneBoxView: SceneLayerNode {
       painted = (dark, scale, clips, 0, nil, headerFace)
       return
     }
-    let bg = dark ? p.background_dark : p.background_light
-    let bgColor: CGColor? = (bg & 255) == 0 ? nil : packedCGColor(bg)
+    let bgColor = macBackground(self, p, dark: dark)
     let border = MacBoxBorder(p: p, dark: dark)
     if border.uniform {
       MacBoxBorder.clear(&borderLayers)
@@ -298,7 +300,15 @@ class SceneBoxView: SceneLayerNode {
 
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
-    if canReusePaint, painted?.dark == macViewIsDark(self) { return }
+    if canReusePaint, painted?.dark == macViewIsDark(self) {
+      #if MAC_SYSTEM_BACKGROUNDS
+        guard let paint, paint.background_dark == 0, paint.background_light != 0,
+          paint.background_light & 255 == 0
+        else { return }
+      #else
+        return
+      #endif
+    }
     painted = nil
     needsDisplay = true
   }

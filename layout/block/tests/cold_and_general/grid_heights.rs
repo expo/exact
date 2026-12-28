@@ -672,3 +672,33 @@ fn an_item_that_fits_its_content_keeps_its_first_width_in_a_late_row() {
         );
     }
 }
+
+/// A column that wraps gives its row's height to its items when it is laid out, but is as wide as
+/// it was before the row had one, with one item or with two. The boxes are Chromium's.
+#[test]
+fn a_column_that_wraps_keeps_its_first_width_in_a_late_row() {
+    let full = LengthValue::Percent(1.);
+    let mut column = style(Display::Flex);
+    column.flex_direction = FlexDirection::Column;
+    column.flex_wrap = FlexWrap::Wrap;
+    let mut grid = style(Display::Grid);
+    grid.size[1] = px(100.);
+    grid.justify_content = JustifyContent::FlexStart;
+    for before in [false, true] {
+        let mut picture = style(Display::Block);
+        picture.size[1] = full;
+        let mut inner = style(Display::Grid);
+        inner.min_size[1] = full;
+        let mut items = vec![node(inner, vec![image(picture)])];
+        let mut boxes = vec![[0., 0., 320., 100.], [0., 0., 40., 100.]];
+        if before {
+            let mut low = style(Display::Block);
+            low.size[1] = px(20.);
+            items.insert(0, node(low, vec![]));
+            boxes.push([0., 0., 0., 20.]);
+        }
+        boxes.extend([[0., 0., 200., 100.]; 2]);
+        let page = node(grid.clone(), vec![node(column.clone(), items)]);
+        assert_boxes(page, &boxes);
+    }
+}

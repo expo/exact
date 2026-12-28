@@ -164,14 +164,12 @@ impl GridFrame {
             || block_reads_percentage(ctx.tree.style(item.node), ctx.tree.calc_table())
     }
 
-    /// When the height that a question for an item's width takes from its rows became known. A
-    /// column that wraps asks for its content's widths in its own height, whenever that is known.
+    /// When the height that a question for an item's width takes from its rows became known.
     pub(super) fn height_known(&self, ctx: &StepContext<'_>, item: Item) -> HeightKnown {
         if matches!(&self.kind, QuestionKind::Intrinsic(i) if i.height_known == HeightKnown::Probed)
         {
             HeightKnown::Probed
-        } else if self.known_area_height(item).is_some() || wraps_columns(ctx.tree.style(item.node))
-        {
+        } else if self.known_area_height(item).is_some() {
             HeightKnown::First
         } else {
             HeightKnown::Late

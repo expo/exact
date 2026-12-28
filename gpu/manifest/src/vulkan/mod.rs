@@ -347,7 +347,10 @@ impl BakedVulkanShader {
             if entry.name.is_empty()
                 || entry.name.as_bytes().contains(&0)
                 || entry.stage == Stages::VertexFragment
-                || entry.bindings.iter().any(|b| b.visibility != entry.stage)
+                || entry.bindings.iter().any(|b| {
+                    b.visibility != entry.stage
+                        || (b.kind.is_image_atomic() && entry.stage != Stages::Compute)
+                })
                 || !entry.bindings.windows(2).all(|w| slot(&w[0]) < slot(&w[1]))
             {
                 return Err("invalid Vulkan stage map; fix: rebake".into());

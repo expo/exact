@@ -562,6 +562,11 @@ fn emit_host_init_and_window_links(selected: &SelectedPlan, swift: &mut String) 
 @inline(__always) func prepareAppFieldPress(_ host: SessionView, action: UInt32? = nil, _ valid: () -> Bool) -> Bool { true }
 "#]);
     let drag = selected.drag_links && selected.hrefs && selected.native_hints;
+    swift_sources!(swift; selected.private_drags => [
+        include_str!("../swift/PrivateDrag.swift")
+    ] else r#"@inline(__always) func macDragTypes(_ types: [NSPasteboard.PasteboardType]) -> [NSPasteboard.PasteboardType] { types }
+@inline(__always) func markPrivateDrag(_ item: NSPasteboardItem) -> Bool { false }
+"#);
     swift_sources!(swift; drag || selected.local_drops => [
         include_str!("../../../apple/motion/LocalTransfer.swift")
     ]);
@@ -594,7 +599,7 @@ fn emit_host_init_and_window_links(selected: &SelectedPlan, swift: &mut String) 
         include_str!("../swift/DropLinks.swift")
     ] else r#"@inline(__always) func isLocalDropHit(_ box: SceneBoxView) -> Bool { false }
 extension SessionView { @inline(__always) func exitLocalDrag(_ sender: NSDraggingInfo?) {} }
-extension SessionView { @inline(__always) func localLinkDrop(_ sender: NSDraggingInfo, commit: Bool) -> Bool? { nil } }
+extension SessionView { @inline(__always) func localLinkDrop(_ sender: NSDraggingInfo, commit: Bool) -> NSDragOperation? { nil } }
 "#);
     swift.push_str(
         "@inline(__always) @MainActor func initMacOptionalHosts(_ host: SessionView) {\n",
@@ -609,7 +614,7 @@ extension SessionView { @inline(__always) func localLinkDrop(_ sender: NSDraggin
         selected.has_menu_host() && selected.pad_buttons => ["  hearPads(mh)\n"];
         selected.dialogs => ["  let dh = MacDialogHost(); dh.host = host; host.dialogHostStorage = dh\n"];
         selected.field => ["  let dd = MacDragDropHost(); dd.host = host; dd.register(on: host); host.dragDropHostStorage = dd\n"];
-        selected.local_drops => ["  host.registerForDraggedTypes([.string, .html, .fileURL])\n"];
+        selected.local_drops => ["  host.registerForDraggedTypes(macDragTypes([.string, .html, .fileURL]))\n"];
     }
     swift.push_str("}\n");
 

@@ -262,7 +262,8 @@ impl Intrinsic {
                 || (self.has_baseline_item && !self.has_column_child))
         {
             if !self.measuring_columns {
-                let space = self.input.content_space();
+                let mut space = self.input.content_space();
+                space.late_block = self.c.height_known == HeightKnown::Late;
                 self.measuring_columns = true;
                 return FrameStep::Ask(Question {
                     node: ctx.node,
