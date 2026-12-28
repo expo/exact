@@ -18,6 +18,10 @@ Linux alpha supports static controls without tools, embedded surfaces or sounds
 
 Linux also refuses `input type="radio"`. For one choice among several, use a [`select`](../controls.md#switches-pickers-and-radio-buttons). An [`:active` look](../styles.md#states) can set `background-color`, `opacity` and `scale`. Linux refuses `color` and `cursor` there.
 
+- Linux draws solid borders. The style of a border can change between `solid` and `none`, also in a shorthand such as `border=(on ? "1px solid red" : "2px solid blue")`. Compute the width and the colour freely.
+- The mouse pointer is the desktop's own. `cursor` can be `auto`, `default` or `pointer`, and none of them changes it. A button keeps the arrow.
+- In an app without a split route, `navigationSplit` can only be `"none"`.
+
 The presenters below support text fields, buttons, progress bars, selects, checkboxes, switches, sliders and date, time, color and file inputs. See [forms and events](../interactions.md) for examples.
 
 ## Install the tools

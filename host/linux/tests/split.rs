@@ -277,5 +277,5 @@ fn a_sidebar_for_another_host_is_admitted() {
             .unwrap_or_default()
     };
     assert_eq!(refused("tablist", "sidebar-adaptable"), "");
-    assert!(refused("toolbar", "bottom").contains("ToolbarPlacement"));
+    assert!(refused("toolbar", "bottom").contains("`toolbarPlacement`"));
 }
