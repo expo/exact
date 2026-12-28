@@ -645,7 +645,7 @@ pub(super) fn stamp_with<'a>(
     let haptics = haptics::Patterns::for_plan(app, &manifest.json, &plan)?;
     let (surfaces, vector_data) = resident::admit(&plan, &map, app, data_app, None, interactive)?;
     let output = output()?;
-    let drawers = surfaces.drawers;
+    let drawers = surfaces.drawers.clone();
     let bytes = plan.encode();
     let kind = ResidentKind::for_plan(&bytes, !drawers.is_empty())?;
     let mut plan_step = step(
@@ -676,9 +676,8 @@ pub(super) fn stamp_with<'a>(
             data_app,
             &host,
             options,
-            drawers.clone(),
+            surfaces,
             super::canvas::Host::Resident(kind),
-            surfaces.has_undrawn,
             &plan,
             None,
         )?;

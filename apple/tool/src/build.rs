@@ -362,7 +362,7 @@ fn build_at(
             app_dir,
             &out,
             options,
-            app_canvas.drawers,
+            app_canvas,
             canvas::Host::Standalone {
                 declares_activities,
                 ibex_carrier,
@@ -371,7 +371,6 @@ fn build_at(
                 app_download,
                 app_secrets: own.config.app_secrets,
             },
-            app_canvas.has_undrawn,
             plan,
             own.config.queries.as_deref(),
         )?)
@@ -888,13 +887,8 @@ fn build_at(
             let buttons = button_metrics::content(&plan);
             buttons.emit(worker_engine, &mut sources, &mut header, &mut registry);
         }
-        own.emit_wall_clock(
-            session_archive,
-            canvas_config,
-            worker_engine,
-            &mut header,
-            &mut registry,
-        );
+        let archives = (session_archive, canvas_config);
+        own.emit_wall_clock(archives, worker_engine, &mut header, &mut registry);
         let account_page = account && origin.as_ref().is_some_and(|o| o.archive.page);
         let page = account_page
             || is_resident

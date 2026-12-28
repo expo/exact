@@ -220,9 +220,8 @@ pub(super) fn prepare(
     app: &Path,
     out: &Path,
     options: Options,
-    drawers: Vec<String>,
+    selected: crate::selection::CanvasSelection,
     host: Host,
-    has_undrawn: bool,
     plan: &exact_plan::Plan,
     queries: Option<&queries::Selection>,
 ) -> Result<CanvasProduct> {
@@ -233,7 +232,7 @@ pub(super) fn prepare(
     } = options;
     let mut configuration = Configuration::for_host(plan, host);
     configuration.live_queries = queries.is_some();
-    let shim = Shim::write(app, out, host, has_undrawn, queries)?;
+    let shim = Shim::write(app, out, host, selected.has_undrawn, queries)?;
     let target = catalogue::target(simulator);
     let flags = configuration.rust_flags(host, development);
     // The hourly guard owns one compiler directory per row. Outside the tier,
@@ -274,7 +273,7 @@ pub(super) fn prepare(
         archive,
         rust_flags: flags,
         rust_features: shim.features.join(" "),
-        drawers,
+        drawers: selected.drawers,
         configuration,
         fixture: contract::Manifest::read(app)?.id == "org.exact.resident-canvas",
     })

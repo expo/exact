@@ -694,8 +694,7 @@ func initialPublication(_: SessionView.Type) -> FixedTextPublication { .init() }
 
     pub(super) fn emit_wall_clock(
         &self,
-        archive: Option<SessionArchive>,
-        canvas: Option<canvas::Configuration>,
+        (archive, canvas): (Option<SessionArchive>, Option<canvas::Configuration>),
         worker: bool,
         header: &mut String,
         registry: &mut String,
