@@ -1021,8 +1021,11 @@ impl Item {
     }
     fn definite_main(&self, c: &Container) -> bool {
         // Even a shrink-to-fit row has assigned its inline size by now.
-        // An orthogonal item uses its share as a block percentage basis.
-        c.definite[c.main] || self.basis_definite || c.main == 0 && self.axis == 1
+        // An orthogonal item uses its share as a block percentage basis. An
+        // item with a ratio takes a definite height from it.
+        c.definite[c.main]
+            || self.basis_definite
+            || c.main == 0 && (self.axis == 1 || self.metrics.has_ratio())
     }
 
     /// The distributed height can supply a column item's automatic or

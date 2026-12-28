@@ -122,6 +122,7 @@ pub unsafe fn write_window_intent_out(
             url,
             target_id,
             reuse,
+            placement,
             issued_epoch,
         } => {
             io.intent_url = url;
@@ -134,7 +135,12 @@ pub unsafe fn write_window_intent_out(
             }
             set_out(flag_out, reuse);
             set_out(epoch_out, issued_epoch);
-            1
+            use exact_engine_api::WindowPlacement;
+            match placement {
+                WindowPlacement::Automatic => 1,
+                WindowPlacement::Tab => 3,
+                WindowPlacement::Separate => 4,
+            }
         }
         WindowIntent::Close {
             force,
@@ -940,7 +946,7 @@ macro_rules! window_entries {
 
         /// # Safety
         /// `raw` is a live exclusive `Session` pointer; out pointers are writable when non-null.
-        /// Drains one pending `WindowIntent`: returns `0` if empty, `1` for `Open`, `2` for `Close`.
+        /// Drains one pending `WindowIntent`: returns `0` if empty, `2` to close, or `1`, `3`, `4` to open automatically, in a tab or separately.
         #[cfg_attr($export, export_name = concat!($prefix, "take_window_intent"))]
         pub unsafe extern "C" fn exact_session_take_window_intent(
             raw: *mut c_void,

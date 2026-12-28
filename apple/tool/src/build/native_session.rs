@@ -165,6 +165,9 @@ impl Host {
         if exact_core_plan::snap_changes(plan) {
             return Err(Failure::check(sharing::SNAP_CHANGE_REFUSAL));
         }
+        if let Some(row) = crate::admit::keyboard_context_refusal(plan) {
+            return Err(Failure::check(row.message));
+        }
         if selection::scroll_drag_end(plan) {
             return Err(Failure::check(sharing::SCROLL_DRAG_END_REFUSAL));
         }
@@ -362,6 +365,7 @@ impl Host {
         hooks.percent_knees = exact_core_plan::presentation::percent_knees(plan);
         hooks.destructive_button = exact_core_link::plan_uses_destructive_button(plan);
         hooks.field_length = selection::field_length(plan);
+        hooks.keyboard_context = selection::keyboard_context(plan);
         hooks.select_typing(plan, false);
         hooks.middle_ellipsis = selection::middle_ellipsis(plan);
         hooks.line_room = selection::line_room(plan);
@@ -403,6 +407,7 @@ impl Host {
                 (hooks.accessibility_actions, "exact_accessibility_actions"),
                 (selection::access_disabled(plan), "exact_access_disabled"),
                 (hooks.text_size_limit, "exact_text_size_limit"),
+                (hooks.keyboard_context, "exact_keyboard_context"),
                 (
                     exact_core_plan::presentation::conditional_pan(plan),
                     "exact_layout_pan",
@@ -482,6 +487,7 @@ impl Host {
             false,
         );
         hooks.select_paste(plan, false, files);
+        hooks.emit_field_strings(false, header, swift);
         hooks.emit(swift);
         let commands = Commands {
             field_drain: hooks.field,

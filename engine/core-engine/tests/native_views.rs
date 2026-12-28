@@ -1330,3 +1330,29 @@ fn markdown_return_mode_tracks_the_live_editor() {
     let (row, _) = snapshot.row::<exact_scene::FieldHints>(smart).unwrap();
     assert_eq!(row.substitutions_off, 1);
 }
+
+#[test]
+fn keyboard_context_follows_the_editor_role() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    column:
+      input aria-label="Word" testId="word" -exact-keyboard-context="word"
+      textarea aria-label="Definition" testId="meaning" -exact-keyboard-context="definition"
+      input aria-label="Other" testId="other"
+"#,
+    )
+    .unwrap();
+    let (_, scene, nodes) = mount(plan, &["word", "meaning", "other"]);
+    for (id, role) in nodes
+        .into_iter()
+        .zip([Some("word"), Some("definition"), None])
+    {
+        assert_eq!(
+            scene
+                .row::<exact_scene::KeyboardContext>(id)
+                .map(|(_, s)| s.as_str()),
+            role
+        );
+    }
+}
