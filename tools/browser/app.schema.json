@@ -1911,7 +1911,7 @@
           "additionalProperties": false,
           "properties": {
             "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
-            "appGroups": { "$ref": "#/$defs/appGroupsOutsideIos" },
+            "appGroups": { "$ref": "#/$defs/appGroupsOutsideAppleApps" },
             "extendedVirtualAddressing": { "$ref": "#/$defs/memoryOutsideIos" },
             "increasedMemoryLimit": { "$ref": "#/$defs/memoryOutsideIos" },
             "mailClient": { "$ref": "#/$defs/mailClientOutsideIos" },
@@ -2230,7 +2230,16 @@
               "x-ios-impact": "metadata-only"
             },
             "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
-            "appGroups": { "$ref": "#/$defs/appGroupsOutsideIos" },
+            "appGroups": {
+              "description": "App Groups for the signed Mac app. A group. identifier requires a provisioning profile. A team prefix must match the signer.",
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^(group|[A-Z0-9]{10})(\\.[A-Za-z0-9-]+)+$",
+                "x-hint": "Use group.org.example.shared with a profile or prefix the group name with the signing team's ten-character ID."
+              }
+            },
             "extendedVirtualAddressing": { "$ref": "#/$defs/memoryOutsideIos" },
             "increasedMemoryLimit": { "$ref": "#/$defs/memoryOutsideIos" },
             "mailClient": { "$ref": "#/$defs/mailClientOutsideIos" },
@@ -2295,7 +2304,7 @@
           "description": "The Android host's settings.",
           "properties": {
             "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
-            "appGroups": { "$ref": "#/$defs/appGroupsOutsideIos" },
+            "appGroups": { "$ref": "#/$defs/appGroupsOutsideAppleApps" },
             "extendedVirtualAddressing": { "$ref": "#/$defs/memoryOutsideIos" },
             "increasedMemoryLimit": { "$ref": "#/$defs/memoryOutsideIos" },
             "mailClient": { "$ref": "#/$defs/mailClientOutsideIos" },
@@ -2338,6 +2347,31 @@
               },
               "description": "The channels on which scheduleLocal can post."
             },
+            "carAppService": {
+              "type": "object",
+              "required": ["name", "category", "minCarApiLevel"],
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)+$",
+                  "x-hint": "Write the class with its package, such as com.example.charge.ChargeCarService.",
+                  "description": "The class in one of the app's modules that extends dev.exact.car.PoiCarAppService."
+                },
+                "category": {
+                  "enum": ["POI", "NAVIGATION", "WEATHER", "IOT", "MEDIA"],
+                  "x-hint": "Android deprecates CHARGING and PARKING. Write POI for both.",
+                  "description": "What the car app does. POI covers charging, parking and other places."
+                },
+                "minCarApiLevel": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 8,
+                  "description": "The lowest Car App API level that the screens need."
+                }
+              },
+              "description": "Declare a Kotlin service that draws screens for Android Auto with the Car App Library."
+            },
             "television": {
               "type": "object",
               "required": ["banner"],
@@ -2371,7 +2405,7 @@
           "description": "The linux host's settings.",
           "properties": {
             "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
-            "appGroups": { "$ref": "#/$defs/appGroupsOutsideIos" },
+            "appGroups": { "$ref": "#/$defs/appGroupsOutsideAppleApps" },
             "extendedVirtualAddressing": { "$ref": "#/$defs/memoryOutsideIos" },
             "increasedMemoryLimit": { "$ref": "#/$defs/memoryOutsideIos" },
             "mailClient": { "$ref": "#/$defs/mailClientOutsideIos" },
@@ -2384,7 +2418,7 @@
           "description": "The windows host's settings.",
           "properties": {
             "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
-            "appGroups": { "$ref": "#/$defs/appGroupsOutsideIos" },
+            "appGroups": { "$ref": "#/$defs/appGroupsOutsideAppleApps" },
             "extendedVirtualAddressing": { "$ref": "#/$defs/memoryOutsideIos" },
             "increasedMemoryLimit": { "$ref": "#/$defs/memoryOutsideIos" },
             "mailClient": { "$ref": "#/$defs/mailClientOutsideIos" },
@@ -2397,7 +2431,7 @@
           "description": "The tvos host's settings.",
           "properties": {
             "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
-            "appGroups": { "$ref": "#/$defs/appGroupsOutsideIos" },
+            "appGroups": { "$ref": "#/$defs/appGroupsOutsideAppleApps" },
             "extendedVirtualAddressing": { "$ref": "#/$defs/memoryOutsideIos" },
             "increasedMemoryLimit": { "$ref": "#/$defs/memoryOutsideIos" },
             "mailClient": { "$ref": "#/$defs/mailClientOutsideIos" },
@@ -2410,7 +2444,7 @@
           "description": "The watchos host's settings.",
           "properties": {
             "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
-            "appGroups": { "$ref": "#/$defs/appGroupsOutsideIos" },
+            "appGroups": { "$ref": "#/$defs/appGroupsOutsideAppleApps" },
             "extendedVirtualAddressing": { "$ref": "#/$defs/memoryOutsideIos" },
             "increasedMemoryLimit": { "$ref": "#/$defs/memoryOutsideIos" },
             "mailClient": { "$ref": "#/$defs/mailClientOutsideIos" },
@@ -2934,9 +2968,9 @@
       "not": {},
       "x-hint": "Remove mailClient from this host. Only host.ios.mailClient asks for the default mail app entitlement. On other hosts, handle mailto in protocol_handlers."
     },
-    "appGroupsOutsideIos": {
+    "appGroupsOutsideAppleApps": {
       "not": {},
-      "x-hint": "Remove appGroups from this host. Only host.ios.appGroups joins App Groups."
+      "x-hint": "Remove appGroups from this host. Use host.ios.appGroups or host.macos.appGroups."
     },
     "spokenAppName": {
       "type": "string",

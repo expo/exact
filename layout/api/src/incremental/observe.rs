@@ -806,6 +806,11 @@ impl crate::job::JobState {
             };
             // Nobody reads the boxes inside a measure.
             let measure = kind == CacheKind::Measure;
+            // Where only a layout run asked those for it, they lose that at the next run. From the
+            // cache, it would be taken for a measure of its own, which they hold on to.
+            if measure && !self.holds_measured(node, asked) {
+                continue;
+            }
             let answer = if asked == old || measure {
                 let answer = if asked == old { new } else { asked };
                 arena.retain(answer);
@@ -835,6 +840,18 @@ impl crate::job::JobState {
         if let Some(mark) = self.bookmarks.get_mut(&node).filter(|m| m.fragment == old) {
             mark.fragment = new;
         }
+    }
+
+    /// Whether the children in `measure`, an answer of `node`, hold what a measuring run asked.
+    fn holds_measured(&self, node: NodeKey, measure: FragmentId) -> bool {
+        self.arena.with(measure, |f| {
+            f.children.iter().all(|child| {
+                let child = self.arena.with(child.fragment, |f| f.node);
+                let obs = self.caches.observation(&child);
+                child.is_anonymous_text()
+                    || obs.is_some_and(|obs| obs.parent() == Some(node) && obs.standing != 0)
+            })
+        })
     }
 
     /// `layout` with what each child now answers to the same question, for the caller to

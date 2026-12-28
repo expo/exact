@@ -149,6 +149,7 @@ impl WorkerSession {
             ticket: info.ticket,
             info,
             limit: 0,
+            picture: None,
             #[cfg(exact_mac_calls)]
             app_call: None,
             module: Some(answer),

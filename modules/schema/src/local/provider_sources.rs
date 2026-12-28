@@ -210,11 +210,21 @@ pub(super) fn add_sources(
             .grants
             .iter()
             .find_map(|grant| match grant {
-                GrantSpec::Capability { name } if target != Target::Ios => install::group_id(name),
+                GrantSpec::Capability { name } => install::group_id(name).filter(|id| {
+                    target != Target::Macos && !(target == Target::Ios && id.starts_with("group."))
+                }),
                 _ => None,
             })
         {
-            refusal = Some(format!("{} cannot sign for App Group {group}. Use the group on iOS or remove the group provider.",target.as_str()));
+            let remedy = if group.starts_with("group.") {
+                "Use iOS or macOS, or remove the group provider."
+            } else {
+                "Team-prefixed groups require macOS. For iOS, install the provider with a registered identifier such as group.org.example.shared."
+            };
+            refusal = Some(format!(
+                "{} cannot sign for App Group {group}. {remedy}",
+                target.as_str()
+            ));
             vec![]
         } else if let Some(reason) =
             starts_no_program(&schema.package_id, &schema.slices[0].grants, target)

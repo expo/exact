@@ -1616,25 +1616,28 @@ rate](#record-video-on-android).
 `RecordingOutput` is `{ durationMs: number, fragmentedMp4: bool, path: string?,
 width: number?, height: number?, frameRate: number?, size: number? }`. A video
 recorded on Android fills the last four. They are `none` on iOS and for sound.
-On iOS and the web, and for a video on Android, match `result.path` and pass the
-string in `some(path)` to a `local/` provider. Each finished clip has its own `app:/tmp/` file.
-Cancelling before the microphone opens yields no file.
+Each finished video has its own `app:/tmp/` file. So does each voice note
+on iOS, macOS and the web. Match `result.path` and pass the string in
+`some(path)` to a `local/` provider. Cancelling before the microphone opens
+yields no file.
 
 Declare `requires fs.read` in the provider's `module.contract` and add
-`"fs.read app:/tmp"` to the app's `grants`. To discard a clip, declare `requires fs.write` and
-grant `"fs.write app:/tmp"`. Each read returns a fresh copy. The session
-deletes any remaining clips when it ends.
+`"fs.read app:/tmp"` to the app's `grants`. Each read returns a fresh copy.
+You can retry with the same path. The session deletes its clips when it
+ends. On iOS, Android and the web, you can discard a clip sooner with
+`requires fs.write` and the `"fs.write app:/tmp"` grant.
 
-- On iOS, add `apple.permissions.NSMicrophoneUsageDescription` to
-  `app.json` and start recording from a foreground user action. Capture
-  stops after ten minutes or when iOS interrupts it. Call
+- On iOS and macOS, add `apple.permissions.NSMicrophoneUsageDescription`
+  to `app.json` and start recording from a foreground user action.
+  In the Swift provider, read the bytes with
+  `try await self.context.readFile(path, for: call)`. Pass the operation's
+  `CallContext` as `call`. On iOS, you can discard the clip with
+  `try await self.context.removeFile(path, for: call)`.
+- On iOS and macOS, capture stops after ten minutes. Call
   `stopAudioRecording()` to finish early or collect the finished clip
-  before starting another. Its duration comes from the audio frames.
-  An interruption can leave a shorter clip. If the encoder fails or
-  the file has no frames, the call fails.
-  In the Swift provider, use `try await self.context.readFile(path, for: call)`
-  for the bytes and `try await self.context.removeFile(path, for: call)`
-  to discard them. Pass the operation's `CallContext` as `call`.
+  before starting another. Its duration comes from the audio frames. If
+  the encoder fails or the file has no frames, the call fails. iOS can
+  also interrupt a recording and leave a shorter clip.
 - On Android, explain the microphone use in
   `permissions["android.permission.RECORD_AUDIO"]` of `app.json`. If the
   person refuses the microphone, `startAudioRecording` fails with

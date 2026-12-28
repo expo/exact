@@ -24,7 +24,7 @@ typealias CanonicalFont =
     }
   }
   /// How many refreshes after a change look for a page or a sheet that the platform has yet to put up.
-  private static let settling = 30
+  private static let patience = 30
   /// The most views that move with a drawing of their own, and the points that each goes beyond its box.
   private static let mostMoving = 32
   private static let overflow: CGFloat = 48
@@ -110,7 +110,7 @@ typealias CanonicalFont =
   func show() {
     applying = false
     host.map(canonicalOffer)
-    left = Self.settling
+    left = Self.patience
     settle()
   }
 
@@ -121,6 +121,11 @@ typealias CanonicalFont =
     }
     left -= 1
     settle()
+    if left <= Self.patience - canonicalSettling,
+      parts.values.allSatisfy({ $0.view?.window != nil })
+    {
+      left = 0
+    }
   }
 
   private func settle() {

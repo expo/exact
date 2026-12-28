@@ -72,10 +72,22 @@ fn tier1_apps_stay_on_tier1_and_balance_promotes_with_node_and_property() {
         assert!(!needs_tier2_text(&plan), "{app}");
     }
 
-    // Static `text-wrap="auto"` stays on Tier 1.
-    let auto_plan =
-        contract::compile("component App\n  view\n    text \"Auto\" text-wrap=\"auto\"\n").unwrap();
-    assert!(tier2_text_promotions(&auto_plan).is_empty());
+    for value in ["pretty", "auto"] {
+        for attribute in ["text-wrap", "text-wrap-style"] {
+            let plan = contract::compile(&format!(
+                r#"component App
+  view
+    text "Paragraph" {attribute}="{value}"
+"#
+            ))
+            .unwrap();
+            assert!(
+                tier2_text_promotions(&plan).is_empty(),
+                "{attribute}={value}"
+            );
+            assert!(style_refusals(&plan).is_empty(), "{attribute}={value}");
+        }
+    }
 
     // `text-wrap="balance"` promotes to Tier 2 and names the exact node and property.
     let balance_plan = contract::compile(

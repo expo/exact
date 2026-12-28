@@ -746,6 +746,28 @@ enum Main {
       "leave hidden controls and the separately published page out of the strip")
     strip.removeFromSuperview()
     hiddenStrip.removeFromSuperview()
+    if #available(iOS 18.0, *), let bar = initialTabBar {
+      let row = UILabel(frame: session.bounds)
+      session.insertSubview(row, at: 0)
+      session.accessibilityElements = [row] + session.tabBarAccessibleViews()
+      // UIKit's own hit test finds nothing in a process without accessibility. Where it runs, the
+      // first published element at the point takes the touch.
+      let selector = #selector(UIView.accessibilityHitTest(_:event:))
+      let method = class_getInstanceMethod(UIView.self, selector)!
+      let first: @convention(block) (UIView, CGPoint, UIEvent?) -> Any? = { view, point, _ in
+        let elements = view.accessibilityElements as? [UIView] ?? [view]
+        return elements.first { $0.point(inside: $0.convert(point, from: view), with: nil) }
+      }
+      let original = method_setImplementation(method, imp_implementationWithBlock(first))
+      let tab = session.convert(CGPoint(x: bar.bounds.midX - 38, y: 30), from: bar)
+      let found = session.accessibilityHitTest(tab, event: nil) as? UIView
+      check(found != nil && found !== row, "a row under the tab bar took its touch")
+      let page = session.accessibilityHitTest(CGPoint(x: 60, y: 200), event: nil) as? UIView
+      check(page === row, "the tab bar took a touch on the page")
+      method_setImplementation(method, original)
+      session.accessibilityElements = nil
+      row.removeFromSuperview()
+    }
     if #available(iOS 18.0, *) {
       check(
         initialTbc!.tabs[0].accessibilityIdentifier == "home-tab",

@@ -115,6 +115,22 @@ impl<T: LayoutTree> Asking<'_, T> {
         #[cfg(debug_assertions)]
         let mut heights = crate::no_std_collections::HashMap::new();
         for rec in records {
+            if shared.replaced(rec.parent_run) {
+                // The box has asked its children again, and an edit in it must still find that.
+                if rec.child_run.is_some() {
+                    let cache = self.state.caches.cache_for(&self.state.arena, rec.child);
+                    cache.store(rec.child_solver, CacheKind::Layout, rec.fragment);
+                    self.state.txn.note_cached(rec.child);
+                    self.state.txn.isolated.remove(&rec.child);
+                }
+                if rec.intrinsic_sizes.is_some() && !self.tree.children(rec.child).is_empty() {
+                    self.note_unrecorded_widths(rec.child);
+                }
+                if rec.ineligible {
+                    gaps.push(rec.parent);
+                }
+                continue;
+            }
             let info = self.tree.node_info(rec.child);
             let parent_epoch = match last_parent {
                 Some((p, ep)) if p == rec.parent => ep,
