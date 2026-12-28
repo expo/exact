@@ -538,30 +538,33 @@ pub(super) const HELPER_SIGNING: &str = "host.macos.resources with a helper requ
 
 fn permits_helper(options: &MacosBuildOptions) -> bool {
     use exact_toolchain_api::DistributionProfile::Direct;
-    options.release && !options.unsigned && matches!(options.profile, None | Some(Direct))
+    !options.unsigned && matches!(options.profile, None | Some(Direct))
 }
 
 /// Check a distribution mode that cannot sign a nested executable.
 pub fn require_no_helper(app_dir: &Path) -> Result<(), String> {
-    reject_if!(crate::resources::declares_helper(app_dir)? => HELPER_SIGNING.into());
+    if let Some(reason) = crate::resources::helper_blocker(app_dir, false, false)? {
+        return Err(reason.into());
+    }
     Ok(())
 }
 
 fn compile_presented_app(
     app_dir: &Path,
     inputs: Option<&mut Vec<PathBuf>>,
-    allow_helper: bool,
+    allow_prebuilt: bool,
 ) -> Result<PresentedApp, BuildError> {
-    compile_presentation(app_dir, inputs, allow_helper, None)
+    compile_presentation(app_dir, inputs, allow_prebuilt, None)
 }
 
 fn compile_presentation(
     app_dir: &Path,
     inputs: Option<&mut Vec<PathBuf>>,
-    allow_helper: bool,
+    allow_prebuilt: bool,
     preview: Option<&str>,
 ) -> Result<PresentedApp, BuildError> {
-    let resources = crate::resources::plan(app_dir, allow_helper).map_err(BuildError::Admission)?;
+    let resources =
+        crate::resources::plan(app_dir, allow_prebuilt).map_err(BuildError::Admission)?;
     let (plan, map, envelope, account) = compile_mapped_app(preview, app_dir, inputs)?;
     if let Some((full, sites)) = map.unpruned() {
         crate::admit::check_macos_plan(full, app_dir, Some(sites), false, true)
@@ -671,7 +674,10 @@ pub fn build_artifacts(
         "building a native macOS .app requires macOS with the Xcode macOS SDK");
     let app_dir = resolve(app_dir)?;
     let config = configured(&app_dir, options)?;
-    let compiled = compile_presented_app(&app_dir, None, permits_helper(options))?;
+    if !permits_helper(options) {
+        require_no_helper(&app_dir)?;
+    }
+    let compiled = compile_presented_app(&app_dir, None, options.release)?;
     plan::check_signing(
         options,
         compiled.packages.needs_profile(),
@@ -932,6 +938,9 @@ fn build_compiled(
     swift_sources.extend(delivery_sources);
     let driver = swift_driver(&swift_triple, &sdk);
     let helper = stage_mcp_relay(&config, &driver, &contents_dir, work_dir, options.release)?;
+    compiled
+        .resources
+        .stage_binary(&local_work, &selected.archive_plan, &contents_dir)?;
     let help = apple_tool!("query macOS Swift compiler" =>
         sdk_tool("xcrun", &strings(&["--sdk", "macosx", "swiftc", "-help-hidden"])));
     let mut clipboard_args = Vec::new();

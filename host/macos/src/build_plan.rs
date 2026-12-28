@@ -35,9 +35,11 @@ pub fn record_signing_plan(
     let config = configured(app_dir, options)?;
     result["info_plist"] = serde_json::json!(config.info_keys);
     // Plans inspect destinations without opening any resource files.
-    let helper = crate::resources::declares_helper(app_dir).map_err(BuildError::Admission)?;
-    if helper && !permits_helper(options) {
-        blockers.push(HELPER_SIGNING.into());
+    if let Some(reason) =
+        crate::resources::helper_blocker(app_dir, permits_helper(options), options.release)
+            .map_err(BuildError::Admission)?
+    {
+        blockers.push(reason.into());
     }
     let (plan, map, envelope, account) = compile_mapped_app(None, app_dir, None)?;
     let (whole, sites) = match map.unpruned() {
