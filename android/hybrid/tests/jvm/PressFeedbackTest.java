@@ -491,6 +491,7 @@ final class PressFeedbackTest {
         holdInSheet();
         ContextPressTestKt.testContextPresses(PressFeedbackTest::canvas);
         PointerInputTestKt.testPointerInput(PressFeedbackTest::canvas);
+        TouchActionTestKt.testTouchActionDirections(PressFeedbackTest::canvas);
         heldThenLifted();
         lateFrame();
         quickTap();

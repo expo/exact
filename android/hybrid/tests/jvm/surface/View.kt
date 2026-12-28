@@ -2,6 +2,10 @@ package android.view
 
 class KeyEvent(val action: Int, val keyCode: Int, val deviceId: Int = 1) {
     companion object {
+        const val KEYCODE_DEL = 67
+        const val KEYCODE_FORWARD_DEL = 112
+        const val KEYCODE_ENTER = 66
+        const val KEYCODE_NUMPAD_ENTER = 160
         const val META_SHIFT_ON = 1
         const val ACTION_DOWN = 0
         const val ACTION_UP = 1
@@ -28,13 +32,14 @@ class MotionEvent(val actionMasked: Int, vararg val points: Pair<Int, Float>) {
     val y get() = getY(0)
     val actionIndex = if (actionMasked == ACTION_POINTER_DOWN) points.lastIndex else 0
     val metaState = 0
-    val historySize = 0
+    var history = floatArrayOf()
+    val historySize get() = history.size
     fun getX(i: Int) = points[i].second
     fun getY(i: Int) = 80f
     fun getPointerId(i: Int) = points[i].first
     fun findPointerIndex(id: Int) = points.indexOfFirst { it.first == id }
-    fun getHistoricalX(i: Int, j: Int): Float = error("no history")
-    fun getHistoricalY(i: Int, j: Int): Float = error("no history")
+    fun getHistoricalX(i: Int, j: Int): Float = history[j]
+    fun getHistoricalY(i: Int, j: Int): Float = getY(i)
     fun getAxisValue(axis: Int) = if (axis == AXIS_VSCROLL) 1f else 0f
     fun recycle() {}
     fun isFromSource(source: Int) = true
@@ -61,6 +66,13 @@ open class View(val context: android.content.Context) {
     var listener: OnTouchListener? = null
     fun setOnTouchListener(next: OnTouchListener?) { listener = next }
     open fun dispatchGenericMotionEvent(event: MotionEvent) = false
+    val windowToken = Any()
+    val rootView get() = this
+    fun findFocus(): View? = takeIf { isFocused }
+    fun hasWindowFocus() = true
+    fun post(run: Runnable): Boolean { run.run(); return true }
+    open fun onCheckIsTextEditor() = false
+    open fun onCreateInputConnection(info: android.view.inputmethod.EditorInfo): android.view.inputmethod.InputConnection? = null
     var isFocused = false
     protected open fun onFocusChanged(gained: Boolean, direction: Int, from: android.graphics.Rect?) {}
     fun clearFocus() {

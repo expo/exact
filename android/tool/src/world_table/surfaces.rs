@@ -83,7 +83,10 @@ pub(crate) fn check(workspace: Option<&Path>, app: &Path, plan: &exact_plan::Pla
 /// [`declared`], once the plan's canvases agree with it.
 pub(crate) fn admit(app: &serde_json::Value, plan: &exact_plan::Plan) -> Result<Rows> {
     let rows = declared(app)?;
-    if let Some(why) = shared::canvas_refusals(plan, &rows).into_iter().next() {
+    let mut drawn = rows.clone();
+    let games = app["worlds"].as_object().into_iter().flatten();
+    drawn.extend(games.filter_map(|(name, row)| Some((name.clone(), row.as_str()?.into()))));
+    if let Some(why) = shared::canvas_refusals(plan, &drawn).into_iter().next() {
         return Err(why);
     }
     if !rows.is_empty() {

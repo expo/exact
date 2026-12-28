@@ -1171,6 +1171,13 @@ impl Packages {
             })
     }
 
+    pub(in crate::build) fn local_swift(&self) -> impl Iterator<Item = (&str, &[PathBuf])> {
+        self.providers
+            .iter()
+            .filter(|p| local::app_owned(&p.package) && p.library.is_none())
+            .map(|p| (p.module.as_str(), p.sources.as_slice()))
+    }
+
     fn compile_providers(
         &self,
         ctx: &Build<'_>,
@@ -1251,7 +1258,20 @@ impl Packages {
                 }
             }
             files.push(glue);
-            ctx.compile(name, &files, &search, product, flags)
+            let mut options = flags.to_vec();
+            if ctx.sdk_name != "macosx"
+                && local::app_owned(&provider.package)
+                && provider.library.is_none()
+            {
+                crate::build::widgets::collect_shortcuts(
+                    ctx.out,
+                    name,
+                    &provider.sources,
+                    &mut options,
+                )
+                .map_err(|e| e.to_string())?;
+            }
+            ctx.compile(name, &files, &search, product, &options)
                 .map_err(|error| readable(at_class(error, provider)))
         };
         let parallel = matches!(mode, Composition::Development)
