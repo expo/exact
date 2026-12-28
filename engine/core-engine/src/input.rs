@@ -7,7 +7,11 @@ use exact_scene::{NativeDecision, Observed};
 mod access_focus;
 mod delivery;
 pub(crate) mod fields;
-#[cfg(any(all(exact_native, exact_android_frames), feature = "document-reader"))]
+#[cfg(any(
+    all(exact_native, exact_android_frames),
+    exact_reader_lost,
+    feature = "document-reader"
+))]
 pub(crate) mod frames;
 mod host_commands;
 #[cfg(exact_native)]
@@ -831,7 +835,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let Some(id) = self.live_native_slot(target, true) else {
                     return Verdict::Dropped;
                 };
-                #[cfg(exact_reader_links)]
+                #[cfg(any(exact_reader_links, exact_reader_lost))]
                 if matches!(
                     self.view.sites.site(session.core(), id),
                     Some((Kind::WebView, _))
@@ -841,6 +845,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     else {
                         return Verdict::Dropped;
                     };
+                    let (event_kind, record) = kinds::reader_navigation(request, value);
                     if session.handler(id, event_kind).is_none()
                         || !self.webview_source_matches(scene.header.session, target, source)
                     {
@@ -848,7 +853,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     }
                     // The sandbox already cancelled this request. Spend only this action's veto.
                     let prior = self.session.as_mut().unwrap().drain_commands();
-                    let record = kinds::reader_link(request, value);
                     let result = self.deliver_action(id, event_kind, Some(record), writes);
                     let session = self.session.as_mut().unwrap();
                     session.drain_named_commands("preventDefault");

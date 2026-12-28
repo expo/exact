@@ -415,6 +415,9 @@ pub(crate) struct Lowerer<'a> {
     pub(crate) button_context: Option<&'static str>,
     /// The other titles of the native button around the caption being lowered.
     pub(crate) sizing_titles: Option<(Attr, bool)>,
+    /// Whether a text that is lowered now is the label of the button around it, in an app whose
+    /// controls Exact draws.
+    pub(crate) labels: bool,
     /// Which menu container, if any, supplies the element being lowered as a row.
     pub(crate) menu_parent: Option<menu_rows::Parent>,
     /// Where the element being lowered sits relative to a navigation root.
@@ -443,6 +446,7 @@ struct Inside {
     positioned: bool,
     button_context: Option<&'static str>,
     sizing_titles: Option<(Attr, bool)>,
+    labels: bool,
     menu_parent: Option<menu_rows::Parent>,
     parents: scroll_bounds::Parents,
     nav_place: routes::NavPlace,
@@ -587,6 +591,7 @@ fn lower_with_sites(
         parents: scroll_bounds::Parents::ROOT,
         parent_horizontal_flex: Some(false),
         button_context: None,
+        labels: false,
         sizing_titles: None,
         menu_parent: None,
         nav_place: Default::default(),
@@ -1357,6 +1362,9 @@ impl<'a> Lowerer<'a> {
             positioned: step.positioned,
             button_context: step.button_context.or(self.button_context),
             sizing_titles: std::mem::replace(&mut self.sizing_titles, sizing_titles),
+            labels: self.cx.drawn_controls
+                && step.tag == "button"
+                && headings::texts(&step.children) == 1,
             menu_parent: step.menu_parent,
             parents: step.parents,
             nav_place: std::mem::take(&mut step.nav_place),
@@ -1383,6 +1391,7 @@ impl<'a> Lowerer<'a> {
         swap(&mut self.parent_positioned, &mut inside.positioned);
         swap(&mut self.button_context, &mut inside.button_context);
         swap(&mut self.sizing_titles, &mut inside.sizing_titles);
+        swap(&mut self.labels, &mut inside.labels);
         swap(&mut self.menu_parent, &mut inside.menu_parent);
         swap(&mut self.parents, &mut inside.parents);
         swap(&mut self.nav_place, &mut inside.nav_place);

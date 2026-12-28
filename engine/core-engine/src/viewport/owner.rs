@@ -3,9 +3,10 @@ use exact_engine_api::{
     ControllerMargins, ScrollMeasurement, SegmentRect, SheetGeometry, WindowFrames,
 };
 
-fn measurement([edges, frame, content]: [[f32; 4]; 3]) -> ScrollMeasurement {
+fn measurement(([edges, frame, content], phase): ([[f32; 4]; 3], u8)) -> ScrollMeasurement {
     let rect = |[x, y, w, h]: [f32; 4]| SegmentRect::new(x, y, w, h);
     ScrollMeasurement {
+        phase,
         adjusted: insets(edges),
         frame: rect(frame),
         content: rect(content),
@@ -161,8 +162,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let (fields, measured) = session.scroll_request(slot).unwrap_or_default();
             let prior = edges.map(|(_, edges)| {
                 let values = measured.filter(|(stamp, _)| current(stamp));
-                let [_, frame, content] = values.map(|(_, values)| values).unwrap_or_default();
-                measurement([*edges, frame, content])
+                let ([_, frame, content], phase) =
+                    values.map(|(_, values)| values).unwrap_or_default();
+                measurement(([*edges, frame, content], phase))
             });
             let owner = ContentOwnerId { node, generation };
             return Some((owner, fields | ADJUSTED, prior));
@@ -179,14 +181,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     ) -> Verdict {
         let values = if let Some(sample) = sample {
             let edges = inset_edges(sample.adjusted);
-            if !edges.into_iter().all(f32::is_finite)
+            if sample.phase > 4
+                || !edges.into_iter().all(f32::is_finite)
                 || !sample.frame.is_valid()
                 || !sample.content.is_valid()
             {
                 return Verdict::AppRefused;
             }
             let rect = |r: SegmentRect| [r.x, r.y, r.width, r.height];
-            Some([edges, rect(sample.frame), rect(sample.content)])
+            Some((
+                [edges, rect(sample.frame), rect(sample.content)],
+                sample.phase,
+            ))
         } else {
             None
         };
@@ -198,7 +204,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 #[cfg(any(exact_scroll_metrics, not(exact_core_product)))]
                 {
                     // A scroller that left its window has no bars around it.
-                    let edges = values.map(|[edges, ..]| (owner.generation, edges));
+                    let edges = values.map(|([edges, ..], _)| (owner.generation, edges));
                     if view.measured.is_some() || edges.is_some() {
                         let insets = &mut view.measured.get_or_insert_default().insets;
                         let old = match edges {

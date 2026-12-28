@@ -486,6 +486,7 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
         HostCommand::Share(None) => (15, 0),
         HostCommand::Share(Some(request)) => share::encode(*request, &mut parts),
         HostCommand::RevealInsets(node, values) => fixed(48..=52, node, &values.map(|v| v as u32)),
+        HostCommand::FlashScrollIndicators(node) => (106, node),
         HostCommand::ScrollBy(node, deltas) => fixed(54..=56, node, &deltas),
         HostCommand::SetPageZoom(bits) => fixed(74..=75, bits as u32, &[(bits >> 32) as u32]),
         #[cfg(any(not(exact_core_product), exact_reveal_results))]

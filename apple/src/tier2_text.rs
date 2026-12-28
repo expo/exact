@@ -102,7 +102,7 @@ pub(crate) fn install(engine: &mut crate::CoreEngine, plan: &exact_plan::Plan) {
     let for_driver: Rc<RefCell<dyn Shaper>> = shaper.clone();
     #[cfg(feature = "canonical-text")]
     let for_driver: Rc<RefCell<dyn Shaper>> = {
-        let inter = exact_canonical_text::InterShaper::with_platform(shaper.clone());
+        let inter = exact_canonical_text::BundledShaper::with_platform(shaper.clone());
         Rc::new(RefCell::new(inter))
     };
     let label_breaks = cfg!(target_os = "ios").then_some(exact_schema::Hyphens::Auto as u16);

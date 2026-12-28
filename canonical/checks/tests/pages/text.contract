@@ -6,7 +6,7 @@ component Text:
         text "AVATAR Type "
         text "bold" font-weight=700
         text " and "
-        text "blue" color="#0a62d6"
+        text "blue" color="#0a62d6" font-style="italic"
         text ", wrapped over lines — naïve Łódź."
       box padding=8 border-radius=10 background-color="#1c3d5a":
         text "$1,234.56" font-size=13 color="#ffffffb3"

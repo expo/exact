@@ -95,10 +95,13 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_share_preview)");
     println!("cargo:rustc-check-cfg=cfg(exact_show_picker)");
     println!("cargo:rustc-check-cfg=cfg(exact_no_shared_streams)");
+    println!("cargo:rustc-check-cfg=cfg(exact_no_lossless_changes)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_focus)");
     println!("cargo:rustc-check-cfg=cfg(exact_focus_pairs)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_characters)");
     println!("cargo:rustc-check-cfg=cfg(exact_reader_links)");
+    println!("cargo:rustc-check-cfg=cfg(exact_reader_edges)");
+    println!("cargo:rustc-check-cfg=cfg(exact_reader_lost)");
     println!("cargo:rustc-check-cfg=cfg(exact_reader_place)");
     println!("cargo:rustc-check-cfg=cfg(exact_literal_timers)");
     println!("cargo:rustc-check-cfg=cfg(exact_markdown_labels)");
@@ -192,6 +195,8 @@ fn main() {
         println!("cargo:rustc-cfg=exact_dynamic_host");
         if enabled("HOST_APPKIT") && enabled("NATIVE") {
             println!("cargo:rustc-cfg=exact_reader_links");
+            println!("cargo:rustc-cfg=exact_reader_edges");
+            println!("cargo:rustc-cfg=exact_reader_lost");
             println!("cargo:rustc-cfg=exact_reader_place");
         }
         if development {

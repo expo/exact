@@ -312,8 +312,9 @@ fn caltrain_activities_bake_with_state_schemas_and_unchanged_app_plan() {
         .unwrap()
         .encode();
     let all = compile_entries(&app, &manifest).unwrap();
-    // A widget and two activities.
-    assert_eq!(all.len(), 3);
+    // A widget, two activities and the watch companion.
+    assert_eq!(all.len(), 4);
+    assert!(all.contains_key(crate::manifest::WATCH_KIND));
     for a in manifest.live_activities().unwrap() {
         let plan = &all[&a.kind].plan;
         assert_eq!(plan.activity_slots.len(), 8);

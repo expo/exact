@@ -90,6 +90,7 @@ open class View(val context: android.content.Context) {
 
 class TextureView(activity: android.app.Activity) {
     var surfaceTextureListener: Any? = null
+    var isOpaque = true
     var frames = 0
     var width = 0
     var height = 0

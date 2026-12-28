@@ -908,6 +908,7 @@ fn duo_scroll_policy_compares_the_mounted_controller_with_the_live_port() {
         let sample = exact_engine_api::ScrollMeasurement {
             adjusted: inset,
             frame: exact_engine_api::SegmentRect::new(0., 0., 466., 678.),
+            phase: 0,
             content: exact_engine_api::SegmentRect::new(0., 0., 466., 1340.5),
         };
         assert_eq!(

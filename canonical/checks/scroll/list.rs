@@ -1,7 +1,7 @@
 //! The list that both programs show, and the script that scrolls it.
 use crate::support::{Harness, Mono};
 use exact_canonical::Picture;
-use exact_canonical_text::InterShaper;
+use exact_canonical_text::BundledShaper;
 use exact_core_engine::{CoreEngine, HostInputs};
 use exact_engine_api::{Engine, Viewport};
 use exact_painted::Read;
@@ -85,7 +85,7 @@ pub fn read() -> Read {
     };
     let mut engine = CoreEngine::new(contract::compile(&source()).unwrap(), 1, host).unwrap();
     let driver = || {
-        let shaper = Rc::new(RefCell::new(InterShaper::default()));
+        let shaper = Rc::new(RefCell::new(BundledShaper::default()));
         exact_core_layout::driver_all_with_inline(shaper)
     };
     engine.set_tier2_layout_factory(Box::new(driver), Box::new(()));

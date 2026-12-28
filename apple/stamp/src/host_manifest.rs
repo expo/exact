@@ -180,6 +180,8 @@ pub struct HostTemplate {
     #[serde(default)]
     pub show_picker: bool,
     #[serde(default)]
+    pub scroll_phase_and_flash: bool,
+    #[serde(default)]
     pub gesture_bridge: bool,
     #[serde(default)]
     pub svg_vectors: bool,
@@ -513,6 +515,7 @@ impl HostPackManifest {
                 clipboard_writer: true,
                 clipboard_pictures: true,
                 show_picker: true,
+                scroll_phase_and_flash: true,
                 gesture_bridge: true,
                 svg_vectors: true,
                 images: true,
