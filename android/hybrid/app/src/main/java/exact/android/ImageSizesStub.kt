@@ -15,9 +15,6 @@ typealias ImageSizeTarget = ImageTarget
 internal typealias Decoded = Bitmap
 internal inline val Bitmap.bitmap get() = this
 internal inline fun Decoded.with(bitmap: Bitmap) = bitmap
-// A picture that the uniform renderer has is recycled.
-internal inline val Decoded.isGiven get() = isRecycled
-internal inline fun Decoded.given() = this
 internal inline fun decodeImage(src: ImageDecoder.Source, configure: ImageDecoder.OnHeaderDecodedListener) =
     ImageDecoder.decodeBitmap(src, configure)
 
