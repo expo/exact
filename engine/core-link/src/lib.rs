@@ -68,7 +68,9 @@ pub use reach::{instruction, kinds, Reach};
 pub mod reader;
 mod style;
 mod style_entries;
-pub use style::{app_accent, follows_view, font_stack, loaded_input, record_texts};
+pub use style::{
+    accent_follows_dial, app_accent, follows_view, font_stack, loaded_input, record_texts,
+};
 use style_entries::style_entries;
 mod terminal;
 pub mod tier2;

@@ -32,6 +32,7 @@ impl ReorderSession {
         let next_key = list.next_key(pos);
         let row_node = slot.row_node;
         self.active = Some(ActiveDrag {
+            axis: list.axis,
             pointer_id: None,
             grab: [0.0, 0.0],
             pointer: [0.0, 0.0],
@@ -170,7 +171,9 @@ impl ReorderSession {
         } else {
             [0., 0.]
         };
-        Some([drag.origin_rect[0] + dx, drag.origin_rect[1] + dy])
+        let [x, y, ..] = drag.axis.rect(drag.origin_rect);
+        let [dx, dy] = drag.axis.screen(dx, dy);
+        Some([x + dx, y + dy])
     }
 
     /// Commits the active keyboard reorder session (`Space` / `Enter`).
@@ -230,6 +233,7 @@ impl ReorderSession {
                 let group = list.group.as_deref()?;
                 let dest = self.lists.get(&node)?;
                 if dest.list_node == list.list_node
+                    || dest.axis != list.axis
                     || dest.group.as_deref() != Some(group)
                     || slot.selected && !dest.several
                     || dest.slots.iter().any(|s| s.key == slot.key)

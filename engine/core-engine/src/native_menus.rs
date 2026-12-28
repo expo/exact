@@ -46,6 +46,15 @@ pub(super) fn parent(reader: &ReaderProjection, node: u32) -> Option<u32> {
     Some(reader.get(slot)?.number)
 }
 
+pub(super) fn preview(props: &Properties) -> bool {
+    props.carried().is_some_and(|c| {
+        matches!(
+            c.get(PropId::ContextPreview as u16),
+            Some(Value::Bool(true))
+        )
+    })
+}
+
 pub(super) fn context_id(props: &Properties) -> Option<Text> {
     let columns = props.carried()?;
     let Value::Str(name) = columns.get(PropId::ContextPopover as u16)? else {
@@ -159,6 +168,7 @@ impl Dialogs {
                     }
                 }
             }
+            let mut has_preview = false;
             for &child in &rows {
                 if self.roots.contains_key(&child)
                     || role(child) == exact_scene::Role::Separator as u32
@@ -171,6 +181,26 @@ impl Dialogs {
                 let action = columns.get(PropId::Popovertargetaction as u16);
                 if kind != Kind::Button as u32 && kind != Kind::Pressable as u32 {
                     return Err(POPOVER_ERR.into());
+                }
+                if preview(p) {
+                    if has_preview
+                        || !*pressed
+                        || parent(reader, child) != Some(node)
+                        || action.is_some()
+                        || [
+                            PropId::Popovertarget,
+                            PropId::Commandfor,
+                            PropId::Command,
+                            PropId::ContextPopover,
+                        ]
+                        .iter()
+                        .any(|&key| columns.get(key as u16).is_some())
+                    {
+                        return Err(POPOVER_ERR.into());
+                    }
+                    has_preview = true;
+                    result.actions.insert(child);
+                    continue;
                 }
                 if opens_dialog(p) {
                     result.dialogs.insert(child);

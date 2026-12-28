@@ -222,6 +222,15 @@ component App:
             assert!(error.contains(&refusal), "{error}");
         }
     }
+    let accent = "\ndials\n  hue: number = 295  in 0..360  step=1  runtime\n\ntheme\n  AccentColor = oklch(0.6 0.1 hue)\n";
+    for source in [decoration, atom] {
+        let plan = compile(&source.replace("INK", "AccentColor"), accent);
+        let error = match source == atom {
+            true => exact_core_link::emit_android(&plan).unwrap_err(),
+            false => exact_core_link::check_decorations(&plan, AndroidCanvas).unwrap_err(),
+        };
+        assert!(error.contains("`AccentColor` follows a dial"), "{error}");
+    }
 }
 
 const VARYING: &str = "axes
