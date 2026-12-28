@@ -61,6 +61,7 @@ pub(super) fn supported(plan: &Plan) -> bool {
             && matches!(
                 (h.event, param),
                 (EventKind::Press, None | Some(TypeKind::Record))
+                    | (EventKind::Submit, None)
                     | (EventKind::Input, Some(TypeKind::String))
             )
     }) && plan.regions.iter().all(|r| match r.kind {

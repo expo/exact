@@ -75,6 +75,8 @@ pub(crate) struct Features {
     status_bar: bool,
     image_blur: bool,
     hit_slop: bool,
+    hit_test: bool,
+    transforms: bool,
     keyframes: bool,
     exits: bool,
     press: bool,
@@ -170,6 +172,8 @@ impl Features {
         flags.extend(keyframes.then_some("--cfg=exact_android_keyframes"));
         let drags = link::plan_uses_drag_timelines(plan);
         flags.extend(drags.then_some("--cfg=exact_android_drag_timelines"));
+        let transforms = link::plan_uses_android_transforms(plan);
+        flags.extend(transforms.then_some("--cfg=exact_transforms"));
         let layers = link::plan_uses_background_layers(plan);
         flags.extend(layers.then_some("--cfg=exact_background_layers"));
         let exits = link::plan_uses_exits(plan);
@@ -255,6 +259,9 @@ impl Features {
             status_bar: link::plan_uses_status_bar_style(plan),
             image_blur: link::plan_uses_foreground_blur(plan),
             hit_slop: link::plan_uses_hit_slop(plan),
+            // This development host always has the gesture controller, which moves boxes.
+            hit_test: true,
+            transforms,
             keyframes,
             exits,
             press: link::plan_uses_press_feedback(plan),
@@ -360,7 +367,6 @@ impl Features {
             // Admission refuses an app that reads the clock or writes a time.
             sources.push(src.join("clock/ChosenHoursStub.kt"));
         }
-        let hit_test = self.inline_controls || self.rounded_clips || self.keyframes;
         for (selected, directory, name) in [
             (self.localized, "clock", "ExactWallClock"),
             (self.overflow, "scroll", "WheelScroll"),
@@ -421,7 +427,8 @@ impl Features {
             (self.images, "images", "ImageStore"),
             (self.image_data, "images", "ImageData"),
             (self.images && self.image_sizes, "images", "ImageSizes"),
-            (hit_test, "geometry", "VirtualHitTest"),
+            (self.hit_test, "geometry", "VirtualHitTest"),
+            (self.transforms, "transforms", "ExactTransforms"),
             (self.dials, "text", "DialPaints"),
             (self.decoration, "text", "TextDecoration"),
             (self.language, "text", "TextLanguage"),

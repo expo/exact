@@ -6,6 +6,7 @@ use std::process::Command;
 mod features;
 mod images;
 mod interactive;
+mod shell_parity;
 
 fn prepare_stage(sdk: &Sdk, stage: &Path) {
     fs::create_dir_all(stage.join("unstripped")).unwrap();
@@ -366,7 +367,7 @@ fn checkout_build_dir() -> tempfile::TempDir {
 fn package_source(app: &Path) -> PathBuf {
     let (sdk, root) = crate::hybrid_sdk(true).unwrap();
     crate::windows_host::check_source(&root.unwrap(), &sdk, Some(app)).unwrap();
-    fs::create_dir(app.join("assets")).unwrap();
+    fs::create_dir_all(app.join("assets")).unwrap();
     fs::write(
         app.join("assets/sample.png"),
         include_bytes!("../../../../../apps/apple-images/assets/sample.png"),

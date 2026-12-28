@@ -7,6 +7,7 @@ mod interactive;
 /// Admission for the Android source host (LLP 1209.002 D1).
 pub fn check_android_source_plan(plan: &Plan) -> Result<(), String> {
     use exact_core_plan::vocab::{NodeType, PropId, StyleId::*};
+    use exact_plan::EventKind;
 
     if crate::plan_uses_composition(plan) {
         return Err("For compositionstart, compositionend or isComposing on Windows, supply --host-pack STAGE built with the Android hybrid host for this plan.".into());
@@ -56,7 +57,12 @@ pub fn check_android_source_plan(plan: &Plan) -> Result<(), String> {
             if b.is_prop(PropId::Value) {
                 return interactive::slot_read(plan, b.expr, exact_plan::TypeKind::String);
             }
-            if b.is_prop(PropId::Placeholder) || b.is_prop(PropId::AccessibilityLabel) {
+            if b.is_prop(PropId::Placeholder)
+                || b.is_prop(PropId::AccessibilityLabel)
+                || b.is_prop(PropId::SemanticTag)
+                || b.is_prop(PropId::TextAxis)
+                || b.is_style(FieldSizing)
+            {
                 return b.direct_text(plan).is_some();
             }
             if b.is_prop(PropId::Type) {
@@ -92,6 +98,8 @@ pub fn check_android_source_plan(plan: &Plan) -> Result<(), String> {
             Some(RowGap | ColumnGap) => true,
             Some(AccentColor | ColorScheme | BackgroundColor) => true,
             Some(BackgroundImage | BoxShadow) => true,
+            Some(Rotate | RotateAxis | Scale | TransformOrigin) => true,
+            Some(Translate | TranslatePercent | TranslateZ) => true,
             Some(
                 LineHeight | LineClamp | WhiteSpace | TextAlign | TextWrapStyle | OverflowWrap,
             ) => !paragraphs,
@@ -113,9 +121,10 @@ pub fn check_android_source_plan(plan: &Plan) -> Result<(), String> {
     }
     if !plan.nodes.iter().all(|n| {
         let button = exact_core_plan::button_box(plan, &n) || exact_core_plan::button(plan, &n);
-        let input = exact_core_plan::handles(plan, &n, exact_plan::EventKind::Input);
+        let hears = |event| exact_core_plan::handles(plan, &n, event);
+        let input = hears(EventKind::Input);
         let field = n.node_type == NodeType::TextInput as u8
-            && n.handlers.len == 1
+            && n.handlers.len == 1 + u32::from(hears(EventKind::Submit))
             && input
             && exact_core_plan::node_bindings(plan, &n).any(|b| b.is_prop(PropId::Value));
         ((button && !input)
