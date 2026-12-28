@@ -10,6 +10,8 @@ fn slot(dir: &Path, build: &str) -> Slot {
         map: dir.join("link.map"),
         published: dir.join("published"),
         stage,
+        #[cfg(target_os = "macos")]
+        editor: None,
     }
 }
 

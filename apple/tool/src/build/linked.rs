@@ -17,6 +17,8 @@ struct Linked {
     inputs: Digests,
     files: Digests,
     map: String,
+    #[cfg(target_os = "macos")]
+    commands: Option<Vec<serde_json::Value>>,
 }
 
 #[derive(Default)]
@@ -36,12 +38,18 @@ pub(super) fn packages(
         if packages.reads_only(&[app, &root()]) {
             return Ok(Ok(PackageInputs::default()));
         }
-        return Ok(Err("an app with a Rust module, a Metal shader or Swift outside a module is linked for each build".into()));
+        return Ok(Err("the link reads a Rust module, a Metal shader, standalone Swift or a module outside the app and checkout".into()));
     }
     // SwiftPM sees a stable path. Only use a fresh directory, so a deleted source
     // cannot survive in the next build. The output lock covers its lifetime.
+    let name = "swift-snapshot";
+    if let Err(error) = fs::remove_dir_all(out.join(name)) {
+        if error.kind() != std::io::ErrorKind::NotFound {
+            return Err(error.into());
+        }
+    }
     let work = tempfile::Builder::new()
-        .prefix("swift-snapshot")
+        .prefix(name)
         .rand_bytes(0)
         .tempdir_in(out)?;
     let files = packages.simulator_inputs(app, work.path())?;
@@ -65,6 +73,8 @@ pub(super) fn compile_and_link(
         map: ctx.out.join("link.map"),
         published: ctx.out.join(ctx.names.bundle_dir()),
         stage: ctx.bundle.to_owned(),
+        #[cfg(target_os = "macos")]
+        editor: ctx.own.packages.editor.clone(),
     };
     let staged = files(ctx.bundle)?;
     let packages = match packages {
@@ -108,6 +118,8 @@ struct Slot {
     map: PathBuf,
     published: PathBuf,
     stage: PathBuf,
+    #[cfg(target_os = "macos")]
+    editor: Option<PathBuf>,
 }
 
 impl Slot {
@@ -133,6 +145,13 @@ impl Slot {
         }
         return_if!(file_digest(&self.map).ok().as_ref() != Some(&last.map) =>
             Ok(Some("the last build has another link.map".into())));
+        #[cfg(target_os = "macos")]
+        if let Some(dir) = &self.editor {
+            let Some(commands) = last.commands else {
+                return Ok(Some("the last link has no editor commands".into()));
+            };
+            native_views::local::publish_commands(dir, &commands)?;
+        }
         for name in copies {
             let to = self.stage.join(name);
             fs::create_dir_all(to.parent().ok_or("missing bundle directory")?)?;
@@ -148,9 +167,25 @@ impl Slot {
         return_if!(staged.iter().any(|(name, digest)| files.get(name) != Some(digest)) => Ok(()));
         files.retain(|name, _| !staged.contains_key(name) && !name.starts_with(SIGNATURE));
         let map = file_digest(&self.map)?;
+        #[cfg(target_os = "macos")]
+        let commands = self
+            .editor
+            .as_ref()
+            .map(|dir| -> Result<_> {
+                Ok(serde_json::from_slice(&fs::read(
+                    dir.join("compile_commands.json"),
+                )?)?)
+            })
+            .transpose()?;
         fs::write(
             &self.record,
-            serde_json::to_vec(&Linked { inputs, files, map })?,
+            serde_json::to_vec(&Linked {
+                inputs,
+                files,
+                map,
+                #[cfg(target_os = "macos")]
+                commands,
+            })?,
         )?;
         Ok(())
     }

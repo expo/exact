@@ -1085,6 +1085,7 @@ fn a_standalone_link_compares_swift_settings_across_label_edits() {
                 "linking the app: no earlier link to keep",
                 "the app keeps its linked executable",
                 "linking the app: Swift package manifest changed",
+                "linking the app: @exact/clipboard uses C headers outside the Swift snapshot",
             ],
             "{log}"
         );
@@ -1118,15 +1119,51 @@ let package = Package(name: "MeterKit",
     let swift = fs::read_to_string(&provider)
         .unwrap()
         .replace("\"ready\"", "String(reading)");
-    fs::write(provider, format!("import MeterKit\n{swift}")).unwrap();
+    fs::write(&provider, format!("import MeterKit\n{swift}")).unwrap();
     let out = tempfile::tempdir().unwrap();
-    let link = || exact_apple_tool::build::actor::link_interactive(dir, out.path()).unwrap();
+    let snapshot = out.path().join("swift-snapshot");
+    fs::create_dir(&snapshot).unwrap();
+    fs::write(snapshot.join("Old.swift"), "invalid").unwrap();
+    let database = dir.join(".exact/build/ios/work/ExactEditor/compile_commands.json");
+    let authored = provider.canonicalize().unwrap();
+    let link = || {
+        exact_apple_tool::build::actor::link_interactive(dir, out.path()).unwrap();
+        assert!(!snapshot.exists());
+        let commands = fs::read_to_string(&database).unwrap();
+        assert!(!commands.contains("swift-snapshot"), "{commands}");
+        let entries: Vec<Value> = serde_json::from_str(&commands).unwrap();
+        assert!(
+            entries.iter().any(|e| e["file"] == json!(authored)),
+            "{commands}"
+        );
+    };
     link();
     let entry = dir.join("app.contract");
     let source = fs::read_to_string(&entry).unwrap();
-    fs::write(entry, source.replace("\"Read\"", "\"Read again\"")).unwrap();
+    fs::write(&entry, source.replace("\"Read\"", "\"Read again\"")).unwrap();
     link();
     setting("SECOND");
+    link();
+
+    let manifest = dir.join("app.json");
+    let mut app: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    app["packages"] = json!(["local/meter", "@exact/clipboard"]);
+    app["grants"] = json!(["clipboard.write"]);
+    fs::write(manifest, app.to_string()).unwrap();
+    let copy = source
+        .replace(
+            "  action start:",
+            "  mutation copied as shape string\n  action start:",
+        )
+        .replace(
+            "    send answer",
+            "    send copied = writeHtml(html=\"<b>Read</b>\")\n    send answer",
+        );
+    fs::write(
+        entry,
+        format!("use writeHtml from \"@exact/clipboard\"\n{copy}"),
+    )
+    .unwrap();
     link();
 }
 
