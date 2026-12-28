@@ -578,9 +578,21 @@ fn uikit_admits_anchored_panels_and_rejects_unresolved_popover_targets() {
         "open dynamic role domain must be refused"
     );
 
-    let (dir_open_cmd, open_cmd_plan) = compile_ios_plan(
-        "component App:\n  state raw = \"show-modal\"\n  action edit(v: string):\n    raw = v\n  view:\n    main:\n      input(aria-label=\"Cmd\", value=raw, input=edit)\n      button(commandfor=\"d\", command=raw):\n        text(\"Open\")\n      dialog(id=\"d\", aria-label=\"Details\"):\n        text(\"Body\")\n",
+    let (dir_open_cmd, mut open_cmd_plan) = compile_ios_plan(
+        "component App:\n  state raw = \"show-modal\"\n  action edit(v: string):\n    raw = v\n  view:\n    main:\n      input(aria-label=\"Cmd\", value=raw, input=edit)\n      button(commandfor=\"d\", command=\"show-modal\"):\n        text(\"Open\")\n      dialog(id=\"d\", aria-label=\"Details\"):\n        text(\"Body\")\n",
     );
+    // Contract requires a literal for a possible editor command. Exercise admission
+    // independently by giving the command the input's unbounded value.
+    let bindings = open_cmd_plan.bindings.to_mut();
+    let prop = |id| {
+        bindings
+            .iter()
+            .position(|b| b.kind == BindingKind::Prop && b.id == id as u16)
+            .unwrap()
+    };
+    let command = prop(exact_schema::PropId::Command);
+    let raw = bindings[prop(exact_schema::PropId::Value)].expr;
+    bindings[command].expr = raw;
     assert!(
         admit_ios_plan(&open_cmd_plan, dir_open_cmd.path(), false)
             .unwrap_err()

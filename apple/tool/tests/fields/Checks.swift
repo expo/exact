@@ -506,31 +506,74 @@ final class FieldChecks {
       !scan.isEnabled, !line.isEnabled, scan.allControlEvents.contains(.touchUpInside),
       area.becomeFirstResponder()
     else { return failures.append("expected two disabled camera buttons on the simulator") }
+    if scan.isUserInteractionEnabled { failures.append("styled scan still interactive") }
+    for button in [scan, line] where !button.accessibilityTraits.contains(.notEnabled) {
+      failures.append("missing disabled trait on \(button.accessibilityLabel ?? "scan")")
+    }
+    // Model a button previously enabled on a device with a camera.
+    scan.isEnabled = true
+    press("Lock")
+    await expect("readonly") { !area.isEditable }
+    if scan.isEnabled { failures.append("readonly left scan enabled") }
+    press("Lock")
+    await expect("editable") { area.isEditable }
+    guard area.becomeFirstResponder() else { return failures.append("focus after unlocking") }
     let id = UInt32(scan.tag)
     let range = NSRange(location: 2, length: 3)
     select(area, range)
     // UIKit sends no insert on Cancel. A new request supersedes the abandoned recipient.
-    guard let cancelled = host.scanRecipient(id), let accepted = host.scanRecipient(id) else {
-      return failures.append("missing camera recipient")
+    guard let cancelled = host.scanRecipient(id) else { return failures.append("missing scan") }
+    for text in ["blue", "bluebell"] {
+      guard let accepted = host.scanRecipient(id) else { return failures.append("missing retry") }
+      cancelled.insertText("late")
+      await expect("cancel") { area.text == "a red book" && area.textInputSelection == range }
+      accepted.insertText(text)
+      accepted.insertText("twice")
+      await expect("replace with \(text)") {
+        area.text == "a blue book" && shows("Sentence: a blue book")
+      }
+      area.undoManager?.undo()
+      await expect("undo") { area.text == "a red book" && shows("Sentence: a red book") }
+      select(area, range)
     }
-    cancelled.insertText("late")
-    await expect("cancel") { area.text == "a red book" && area.textInputSelection == range }
-    accepted.insertText("blue")
-    accepted.insertText("twice")
-    await expect("replacement") { area.text == "a blue book" && shows("Sentence: a blue book") }
-    area.undoManager?.undo()
-    await expect("undo") { area.text == "a red book" && shows("Sentence: a red book") }
+    guard let moved = host.scanRecipient(id) else { return failures.append("missing moved scan") }
+    select(area, NSRange(0..<1))
+    moved.insertText("old")
+    if area.text != "a red book" { failures.append("accepted moved range") }
     select(area, range)
+    guard let edited = host.scanRecipient(id) else { return failures.append("missing edited scan") }
+    area.text = "a red page"
+    select(area, range)
+    edited.insertText("old")
+    if area.text != "a red page" { failures.append("accepted stale text") }
+    area.text = "a red book"
+    select(area, range)
+    if #available(iOS 26.0, *) {
+      guard let split = host.scanRecipient(id) else { return failures.append("missing split scan") }
+      let halves = [NSRange(2..<3), NSRange(4..<5)]
+      area.selectedRanges = halves
+      if area.selectedRanges != halves || area.textInputSelection != range {
+        failures.append("expected split selection inside original bounds")
+      }
+      split.insertText("old")
+      if area.text != "a red book" { failures.append("accepted split range") }
+      area.selectedRanges = [range]
+    }
     guard let late = host.scanRecipient(id) else { return failures.append("missing late scan") }
     press("Next")
     await expect("retire") { host.views[UInt32(area.tag)] !== area }
     guard word.becomeFirstResponder() else { return failures.append("focus word") }
     select(word, NSRange(location: 3, length: 0))
     late.insertText("lost")
-    host.scanRecipient(UInt32(line.tag))?.insertText("s")
+    host.scanRecipient(UInt32(line.tag))?.insertText("smith")
     await expect("caret") {
       word.text == "reds" && shows("Word: reds") && shows("Sentence: a red book")
     }
+    guard let code = button("Scan code"), let scanCode = host.scanRecipient(UInt32(code.tag)) else {
+      return failures.append("missing vertical input")
+    }
+    scanCode.insertText("one\ntwo")
+    await expect("vertical input") { shows("Code: onetwo") }
   }
 
   @MainActor private func checkFieldActions(_ host: SessionView) async {
@@ -555,13 +598,47 @@ final class FieldChecks {
         let action = buttons.first?.primaryAction,
         action.title == (index == 0 ? "Add reading" : "Insert example")
       else { return failures.append("shortcut groups for \(editor.accessibilityLabel ?? "field")") }
+      if index == 0 {
+        editor.setMarkedText("生", selectedRange: NSRange(1..<1))
+        if editor.markedTextRange == nil { failures.append("expected marked text") }
+        sender.sendAction(action)
+        await expect("composition") { shows("ready") }
+        editor.unmarkText()
+        select(editor, NSRange(3..<3))
+        sender.sendAction(action)
+        await expect("caret") { editor.isFirstResponder && shows("reading 3:3") }
+        select(editor, selection)
+      }
       sender.sendAction(action)
       if let previous { sender.sendAction(previous) }
       await expect(action.title) {
         editor.isFirstResponder && editor.textInputSelection == selection
           && shows(index == 0 ? "reading 2:3" : "example 2:5")
       }
-      previous = action
+      if index == 0 {
+        for disabled in [true, false] {
+          press("Lock")
+          await expect("action disabled \(disabled)") {
+            let current = bar.trailingBarButtonGroups.last?.barButtonItems.first?.primaryAction
+            return editor.isFirstResponder && current?.attributes.contains(.disabled) == disabled
+          }
+        }
+      }
+      for toggle in ["Inert", "Disable"] {
+        press(toggle)
+        await expect(toggle) { !editor.isUserInteractionEnabled }
+        if bar.trailingBarButtonGroups != original[index] {
+          failures.append("\(toggle) kept \(action.title), focused \(editor.isFirstResponder)")
+        }
+        press(toggle)
+        await expect("reenable") { editor.isUserInteractionEnabled }
+        guard editor.becomeFirstResponder(),
+          bar.trailingBarButtonGroups.dropLast() == original[index][...],
+          let current = bar.trailingBarButtonGroups.last?.barButtonItems.first?.primaryAction,
+          current.title == action.title
+        else { return failures.append("missing \(action.title) after \(toggle)") }
+        previous = current
+      }
     }
     area.resignFirstResponder()
     if let previous { sender.sendAction(previous) }

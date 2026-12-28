@@ -247,3 +247,37 @@ fn scan_text_names_one_mounted_editor_on_ios() {
         );
     }
 }
+
+#[test]
+fn editor_commands_and_placements_must_be_literals() {
+    for (action, value) in [
+        (
+            r#"aria-controls="word" press=add toolbarPlacement"#,
+            "keyboard",
+        ),
+        (r#"commandfor="word" command"#, "capture-text-from-camera"),
+    ] {
+        let source = format!(
+            r#"component App:
+  state wide = true
+  state word = "red"
+  action add:
+    word = ""
+  view:
+    column:
+      input id="word" bind=word aria-label="Word"
+      button "Edit" {action}=(wide ? "{value}" : "")
+"#
+        );
+        let (id, line, message) = refused(&source, "ios");
+        assert_eq!(
+            (id.as_str(), line),
+            ("lower-menu-placement", 9),
+            "{message}"
+        );
+        assert!(
+            message.contains(value) && message.contains("literal"),
+            "{message}"
+        );
+    }
+}

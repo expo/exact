@@ -3,6 +3,7 @@ import UIKit
 extension SessionView {
   typealias HiddenProjection = (UInt32, ((UInt32) -> Bool)?) -> Void
 
+  @inline(__always) private func cameraCommandAvailable<T>(_: T, _: UIView) -> Bool { true }
   func applyInputGates(
     _ gates: Set<UInt32>, _ snapshot: Snapshot, _ effectiveInert: (UInt32) -> Bool,
     _ inputInert: (UInt32) -> Bool, _ projectHidden: HiddenProjection? = nil
@@ -16,7 +17,7 @@ extension SessionView {
       if gateSearchTokens(self, id, view) { continue }
       applyScrollIndicators(view, n)
       worked("gates", id)
-      let available = n.flags & SceneFlag.disabled == 0 && cameraCommandAvailable(self, id, view)
+      let available = n.flags & SceneFlag.disabled == 0 && cameraCommandAvailable(id, view)
       let enabled = available && !inputInert(id)
       applyPointer(self, snapshot, view, id, enabled)
       #if FIELD_CHANGE && (CAPTURED_SHOWN || CANVAS_FIELD_EVENTS)
@@ -61,6 +62,7 @@ extension SessionView {
     }
   }
 
+  @inline(__always) private func includeScanButtons<T>(_ gates: inout T, _: Snapshot) {}
   @discardableResult
   func apply(_ revision: Revision) throws -> [UInt32] {
     #if REPORTS
@@ -770,7 +772,7 @@ extension SessionView {
     #else
       let (inertNodes, effectiveInert, inputInert) = ([UInt32](), snapshot.inert, snapshot.inert)
     #endif
-    if whole { gates = Set(snapshot.all) }
+    if whole { gates = Set(snapshot.all) } else { includeScanButtons(&gates, snapshot) }
     #if NAVIGATION
       if !navigation.isEmpty {
         let navContainer =
@@ -995,7 +997,6 @@ private func applyKeySurface(_: some UIView, _: UIView, _: ExactSceneNode, enabl
 private func applyTextSelection(_: some UIView, _: UInt32, _: UIView, _: Bool) {}
 private func refreshTextSelection(_: some UIView) {}
 private func isWheelSelect(_: some UIView) -> Bool { false }
-private func cameraCommandAvailable(_: some UIView, _: UInt32, _: UIView) -> Bool { true }
 private func gateSearchTokens(_: some UIView, _: UInt32, _: UIView) -> Bool { false }
 private func isSearchSegments(_: some UIView) -> Bool { false }
 private func tracksFieldSwaps(_: some UIView) -> Bool { false }

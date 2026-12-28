@@ -756,9 +756,26 @@ fn text_field(row: &Row) -> bool {
     row.tag == "input" && literal(&row.attrs, "type").is_none_or(|t| TYPES.contains(&t))
 }
 
-pub(super) fn editor_placement(attr: &Attr) -> bool {
-    matches!(&attr.value, Expr::Str(value, _) if matches!((attr.name.as_str(), value.as_str()),
-        ("toolbarPlacement", "keyboard") | ("command", "capture-text-from-camera")))
+pub(super) fn editor_placement(attr: &Attr) -> Result<bool, LowerError> {
+    let placement = match attr.name.as_str() {
+        "toolbarPlacement" => "keyboard",
+        "command" => "capture-text-from-camera",
+        _ => return Ok(false),
+    };
+    if let Expr::Str(value, _) = &attr.value {
+        return Ok(value == placement);
+    }
+    if crate::controls::literals(&attr.value).is_some_and(|values| !values.contains(&placement)) {
+        return Ok(false);
+    }
+    err(
+        "lower-menu-placement",
+        format!(
+            r#"`{}` can select a field action. Write `{}="{placement}"` as a literal so the button can be paired with its editor."#,
+            attr.name, attr.name
+        ),
+        attr.span,
+    )
 }
 
 pub(super) fn scan_text(attrs: &[Attr]) -> bool {

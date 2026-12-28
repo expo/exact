@@ -526,7 +526,7 @@ impl Lowerer<'_> {
         let own = match (tag, a.name.as_str()) {
             // Field actions use the same sparse row as a selection menu (LLP 1253.001 D1).
             ("button", "commandfor") if crate::menus::scan_text(siblings) => return Ok(()),
-            ("button", _) if crate::menus::editor_placement(a) => {
+            ("button", _) if crate::menus::editor_placement(a)? => {
                 Some(exact_kernel_style::PropId::MenuPlacement)
             }
             ("optgroup", "label") => Some(exact_kernel_style::PropId::AccessibilityLabel),
