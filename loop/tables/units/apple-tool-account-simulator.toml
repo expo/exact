@@ -12,6 +12,7 @@ paths = [
   "apple",
   "apps/apple-appearance",
   "apps/apple-gestures/ink",
+  "apps/apple-list/a-rotor.contract",
   "apps/apple-vectors/activity",
   "apps/apple-vectors/app.contract",
   "apps/duo-lab/favorites.contract",

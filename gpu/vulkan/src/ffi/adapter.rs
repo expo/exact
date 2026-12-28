@@ -3,7 +3,7 @@ use crate::profile::{Features, Path, Profile};
 use exact_gpu_device::{Capabilities, Capability};
 
 impl VulkanAdapter {
-    /// Whether a native four-view texture heap can use nonuniform indexing.
+    /// Whether a native texture heap can use nonuniform indexing.
     pub fn supports_texture_heap(&self) -> bool {
         self.adapter.sampled_indexing
     }
@@ -211,7 +211,8 @@ impl Adapter {
             }
             #[cfg(test)]
             crate::profile_tests::restrict(&mut profile);
-            if !timeline {
+            // PowerVR's driver keeps a thread for timeline semaphores, which works in every frame.
+            if !timeline || cfg!(target_os = "android") {
                 profile.completion = Path::Legacy;
             }
 

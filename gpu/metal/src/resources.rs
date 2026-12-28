@@ -40,6 +40,7 @@ pub(super) enum Object {
     Texture(TextureData),
     View(ViewData),
     Shader(ShaderKey),
+    DynamicLayout(Box<[u32]>),
     Group(GroupEntries),
     Pipeline(Box<Pipeline>),
     ComputePipeline(Box<ComputeState>),
@@ -59,16 +60,59 @@ pub(super) struct TextureData {
     pub desc: TextureDesc,
     pub levels: u32,
 }
+pub(super) struct BufferOffset {
+    base: usize,
+    // An index into the bind's offsets, narrow so that a buffer stays within Bound's limit.
+    dynamic: Option<u32>,
+}
+
+impl BufferOffset {
+    pub fn resolve(&self, offsets: &[u32]) -> usize {
+        // Ordinary binds use the base even for a dynamic layout.
+        match self.dynamic {
+            Some(i) if !offsets.is_empty() => self.base + offsets[i as usize] as usize,
+            _ => self.base,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct GroupSlot<'a> {
+    id: Option<u32>,
+    pub entries: &'a [(u32, Bound)],
+    pub offsets: &'a [u32],
+}
+
+impl<'a> GroupSlot<'a> {
+    pub fn set(
+        &mut self,
+        r: &'a Resources<'_>,
+        id: u32,
+        offsets: &'a [u32],
+        count: &mut MetalCounters,
+    ) -> bool {
+        if self.id != Some(id) {
+            count.bind_group_lookups(1);
+            self.entries = r.group(id);
+            self.id = Some(id);
+        } else if self.offsets == offsets {
+            return false;
+        }
+        self.offsets = offsets;
+        true
+    }
+}
+
 pub(super) enum Bound {
-    Buffer(Obj<dyn MTLBuffer>, usize, u64),
+    Buffer(Obj<dyn MTLBuffer>, BufferOffset, u64),
     Texture(Obj<dyn MTLTexture>),
     Heap(Box<Heap>),
     Sampler(Obj<dyn MTLSamplerState>),
 }
 /// The views of a texture heap and the IDs its argument buffer holds.
 pub(super) struct Heap {
-    pub textures: [Obj<dyn MTLTexture>; 4],
-    pub ids: [MTLResourceID; 4],
+    pub textures: Box<[Obj<dyn MTLTexture>]>,
+    pub ids: Box<[MTLResourceID]>,
 }
 // Every group pays for the largest binding: a buffer's pointer, offset and size, and the tag.
 const _: () = assert!(size_of::<Bound>() <= 32);
@@ -88,12 +132,14 @@ pub(super) struct Pipeline {
 pub(super) struct StagedResources {
     pub objects: Map,
     pub archive: Vec<archive::Entry>,
+    pub pipelines: pipeline_cache::PipelineCache,
 }
 struct PreparedPipeline {
     tile: Option<tile::TilePipeline>,
     #[cfg(target_os = "macos")]
     mesh: Option<&'static MeshProgram>,
     counted: Option<Retained<MTLRenderPipelineDescriptor>>,
+    cache_key: Option<pipeline_cache::Key>,
     archive_key: Option<([u8; 32], archive::PipelineKey)>,
     descriptor: Retained<MTLRenderPipelineDescriptor>,
     depth: Option<Obj<dyn MTLDepthStencilState>>,
@@ -139,6 +185,9 @@ impl StagedResources {
         prepared: PreparedPipeline,
         state: Obj<dyn MTLRenderPipelineState>,
     ) {
+        if let Some(key) = prepared.cache_key {
+            self.pipelines.insert(key, state.clone());
+        }
         if let Some((seal, key)) = prepared.archive_key {
             self.archive.push((seal, key, prepared.descriptor));
         }
@@ -359,17 +408,38 @@ impl MetalDevice {
                     )
                 }
                 Command::CreateBakedShaderModule(_, key, _) => Object::Shader(*key),
-                Command::CreateBindGroup(_, _, entries) => {
+                Command::CreateDynamicBindGroupLayout(_, _, bindings) => {
+                    Object::DynamicLayout(bindings.clone().into_boxed_slice())
+                }
+                Command::CreateBindGroup(_, layout, entries) => {
+                    let key = (Kind::BindGroupLayout as u32, layout.index);
+                    let dynamic = match r.staged.get(&key).or_else(|| r.live.get(&key)) {
+                        Some(Object::DynamicLayout(bindings)) => &bindings[..],
+                        _ => &[],
+                    };
                     let mut list: Vec<(u32, Bound)> = entries
                         .iter()
                         .map(|b| {
                             let resource = match b.resource {
                                 BindingResource::Buffer(h, off, size) => {
-                                    Bound::Buffer(r.buffer(h.index).clone(), off as usize, size)
+                                    let offset = BufferOffset {
+                                        base: off as usize,
+                                        dynamic: dynamic
+                                            .binary_search(&b.binding)
+                                            .ok()
+                                            .map(|i| i as u32),
+                                    };
+                                    Bound::Buffer(r.buffer(h.index).clone(), offset, size)
                                 }
-                                BindingResource::TextureHeap(views) => {
-                                    let textures = views.map(|h| r.view(h.index).clone());
-                                    let ids = textures.each_ref().map(|t| t.gpuResourceID());
+                                BindingResource::TextureHeap(_)
+                                | BindingResource::TextureHeap8(_) => {
+                                    let textures: Box<[_]> = b
+                                        .resource
+                                        .sampled_views()
+                                        .iter()
+                                        .map(|h| r.view(h.index).clone())
+                                        .collect();
+                                    let ids = textures.iter().map(|t| t.gpuResourceID()).collect();
                                     Bound::Heap(Box::new(Heap { textures, ids }))
                                 }
                                 BindingResource::Texture(h) => {
@@ -448,6 +518,12 @@ impl MetalDevice {
                                     variant.manifest_sha256,
                                     archive::PipelineKey::new(&prepared.stages, d),
                                 ));
+                            } else if self.archive.is_none() && prepared.tile.is_none() {
+                                prepared.cache_key = Some((
+                                    variant.manifest_sha256,
+                                    libraries.constants.key(variant.key),
+                                    archive::PipelineKey::new(&prepared.stages, d),
+                                ));
                             }
                             Ok(prepared)
                         });
@@ -502,6 +578,15 @@ impl MetalDevice {
                     break;
                 }
             };
+            if let Some(key) = &prepared.cache_key
+                && let Some(state) = staged
+                    .pipelines
+                    .get(key)
+                    .or_else(|| self.pipeline_cache.get(key))
+            {
+                staged.insert_pipeline(id, prepared, state);
+                continue;
+            }
             self.count.pipelines_created(1);
             #[cfg(target_os = "macos")]
             if let Some(program) = prepared.mesh {
@@ -672,6 +757,7 @@ fn prepare_pipeline(
         #[cfg(target_os = "macos")]
         mesh: None,
         counted: None,
+        cache_key: None,
         archive_key: None,
         descriptor: desc,
         depth,
