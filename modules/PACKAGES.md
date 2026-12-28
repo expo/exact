@@ -2866,9 +2866,9 @@ A contextual palette can offer undo and redo. Leave `ignore` and
 
 ### `@exact/photos`
 
-Use `pickMedia` on the web or in a standalone iOS or Android app without
-collections. Add `"@exact/photos"` to `packages` in `app.json`. The app
-receives only the files a person selects. All three targets refuse
+Use `pickMedia` on the web or in a standalone iOS, macOS or Android app
+without collections. Add `"@exact/photos"` to `packages` in `app.json`. The app
+receives only the files a person selects. All four targets refuse
 `queryLibrary` even with the `photos.library` grant. The other native
 targets refuse both calls.
 
@@ -2877,7 +2877,7 @@ targets refuse both calls.
 | `pickMedia` | none | `PhotoAsset[]` | none |
 | `queryLibrary` | none | `PhotoAsset[]` | `photos.library` |
 
-`PhotoAsset` is `{ id: string, kind: string }`, where `kind` is `"image"`
+`PhotoAsset` is `{ id: string, kind: string, path: string? }`, where `kind` is `"image"`
 or `"video"`. `pickMedia` opens the system picker and needs no grant. Call
 it from an action that a person starts. Closing the picker without choosing
 a file fails the call with `Cancelled`.
@@ -2889,6 +2889,74 @@ session ends if the app needs to keep it. A selection can contain up to 16
 items of up to 50 MiB each. `image(...)` displays files up to 16 MiB.
 If Android has no system photo picker, a gallery can return a single
 MediaStore item. Without either, the call fails with `Unavailable`.
+
+On iOS and macOS, photos come back in selection order even when the
+first photo finishes downloading last. Each `path` names a copy under
+`app:/tmp/picked/` until the session ends or the app releases the file.
+On Android and the web, `path` is `none`. The web adapter supplies an
+`objectUrl` for the file.
+
+**Scan a photographed page on macOS or iOS.** Run `exact module install scanner`.
+In `app.json`, list both `"local/scanner"` and `"@exact/photos"` in `packages`
+and add `"fs.read app:/tmp"` to `grants`. Add these lines under `module:` in
+`modules/scanner/module.contract`.
+
+```contract
+  requires fs.read
+  async recognizePage(path: string) -> string[]
+```
+
+Append this operation to `modules/scanner/apple/Provider.swift` so it can
+use the same private decoder as `recognizeText`.
+
+```swift
+extension ScannerModule {
+  func recognizePage(context call: CallContext, args: LocalScanner_RecognizePageArgs) async throws
+    -> [String]
+  {
+    let bytes = try await context.readFile(args.path, for: call)
+    return try await Scan.text.read(Array(bytes))
+  }
+}
+```
+
+This button opens the picker in the requesting window. A list refresh
+leaves it open. Closing the window cancels the call. Choose a photo first
+to scan it without exporting it or granting access to the library.
+
+```contract
+use pickMedia, PhotoAsset from "@exact/photos"
+use recognizePage from "local/scanner"
+
+component App:
+  mutation pages as shape PhotoAsset[]
+  mutation lines as shape string[]
+  action choose:
+    send pages = pickMedia()
+  action scan(path: string):
+    send lines = recognizePage(path=path)
+  view:
+    column:
+      button "Choose a page" press=choose
+      match pages:
+        some(items):
+          for page in items.slice(0, 1) key=page.id:
+            if page.kind == "image":
+              match page.path:
+                some(file):
+                  button "Scan" press=scan(file)
+                none:
+                  text "No local copy"
+        none:
+          text "Choose a photo"
+      match lines:
+        some(words):
+          text words.slice(0, 500).join(" ")
+        none:
+          text "No text yet"
+```
+
+For early cleanup, see [how to release a picked file](AUTHORING.md#read-a-picked-file-in-place).
 
 On iOS, if the images are in Files, use
 `input type="file" accept="image/*" multiple change=picked aria-label="Choose images"`.
