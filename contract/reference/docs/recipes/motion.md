@@ -71,6 +71,7 @@ component App:
   so each name occurs only once per screen. On iOS the photo moves with the page during a push,
   a pop or a Back swipe. Android also moves it between two arms of an `if` on one screen.
   For a label that moves without scaling on Android, put `-exact-layout-transition` on both arms.
+  On two `image` arms it also fades the picture in where its thumbnail is scrolled away or cut.
   On macOS and within one iOS screen the element changes place at once and `exact check` warns.
   On the web it moves while pages slide, with `"web_routes": {"client_shell": true, "transition":
   "slide"}` in `app.json`, and is refused otherwise. Linux and Windows refuse the attribute.

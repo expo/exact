@@ -80,7 +80,7 @@ mod tests {
   view:
     column:
       if shown:
-        canvas surface=meter(level=level) touch-action="pan-y" message=hear error=fail width=20 height=20
+        canvas surface=meter(level=level) touch-action="pan-down" message=hear error=fail width=20 height=20
       text "Meter"
 "#;
         let plan = contract::compile(source).unwrap().encode();

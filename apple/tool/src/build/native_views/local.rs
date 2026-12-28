@@ -23,6 +23,9 @@ mod editor;
 #[cfg(target_os = "macos")]
 pub use editor::clear_ios_editor;
 
+#[path = "provider_inputs.rs"]
+mod provider_inputs;
+
 #[derive(Debug, Default)]
 pub struct Packages {
     providers: Vec<Provider>,
@@ -1166,6 +1169,13 @@ impl Packages {
             })
     }
 
+    pub(in crate::build) fn local_swift(&self) -> impl Iterator<Item = (&str, &[PathBuf])> {
+        self.providers
+            .iter()
+            .filter(|p| local::app_owned(&p.package) && p.library.is_none())
+            .map(|p| (p.module.as_str(), p.sources.as_slice()))
+    }
+
     fn compile_providers(
         &self,
         ctx: &Build<'_>,
@@ -1234,31 +1244,10 @@ impl Packages {
                 .flatten()
                 .cloned(),
         );
-        let mut inputs = Vec::with_capacity(self.providers.len());
-        for provider in &self.providers {
-            let name = &provider.module;
-            let glue = ctx.out.join(format!("{name}Bindings.swift"));
-            fs::write(&glue, &provider.bindings).map_err(|e| e.to_string())?;
-            let mut files = provider.sources.clone();
-            if provider.package == local::MAPS && files.iter().any(|p| p.ends_with("MapUser.swift"))
-            {
-                for file in &mut files {
-                    let name = file.file_name().unwrap().to_string_lossy();
-                    if let Some(source) = local::maps::under_user(&name) {
-                        *file = ctx.out.join(&*name);
-                        fs::write(file, source).map_err(|e| e.to_string())?;
-                    }
-                }
-            }
-            files.push(glue);
-            inputs.push((provider, files));
-        }
-        #[cfg(target_os = "macos")]
-        if let Some(dir) = self.editor.as_deref() {
-            editor::export(dir, ctx, mode, &self.providers, &search)?;
-        }
+        let inputs = self.provider_inputs(ctx, mode, &search)?;
         let compile = |(provider, files): &(&Provider, Vec<PathBuf>)| {
-            ctx.compile(&provider.module, files, &search, product, flags)
+            let options = provider.compiler_flags(ctx, flags)?;
+            ctx.compile(&provider.module, files, &search, product, &options)
                 .map_err(|error| readable(at_class(error, provider)))
         };
         let parallel = matches!(mode, Composition::Development)
