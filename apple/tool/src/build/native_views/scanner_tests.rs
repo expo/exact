@@ -1,16 +1,43 @@
 use super::*;
+use exact_core_engine::{CoreEngine, HostInputs};
+use exact_engine_api::{Acknowledgement, Engine, Event, Metrics, Verdict, Viewport};
+use exact_scene::{Snapshot, Text};
 
-#[test]
-fn scanner_lines_follow_the_upright_photo() {
-    use exact_core_engine::{CoreEngine, HostInputs};
-    use exact_engine_api::{Acknowledgement, Engine, Event, Metrics, Verdict, Viewport};
-    use exact_scene::{Snapshot, Text};
+fn show(plan: &exact_plan::Plan, width: f32) -> (CoreEngine, Snapshot) {
     struct Fixed;
     impl exact_scene::text::StyledPlatform for Fixed {
         fn measure(&self, _: &exact_scene::text::Measurement<'_>) -> Metrics {
             Metrics::new(8., 16., 12.)
         }
     }
+    let host = HostInputs {
+        viewport: Viewport {
+            width,
+            height: 640.,
+            font: 16.,
+        },
+        column: exact_core_plan::StyleColumn::Ios,
+        platform: Box::new(Fixed),
+    };
+    let mut engine = CoreEngine::new(plan, 1, host).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    present(&mut engine, &mut scene);
+    (engine, scene)
+}
+
+fn present(engine: &mut CoreEngine, scene: &mut Snapshot) {
+    let frame = engine.take_revision().unwrap().unwrap();
+    scene.apply(&frame).unwrap();
+    let h = frame.header;
+    assert_eq!(
+        engine.acknowledge(Acknowledgement::new(h.session, h.revision, h.generation)),
+        Verdict::Accepted
+    );
+}
+
+#[test]
+fn scanner_lines_follow_the_upright_photo() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
     for (file, content) in local::install::files("scanner").unwrap() {
@@ -33,34 +60,14 @@ fn scanner_lines_follow_the_upright_photo() {
         panic!()
     };
     for width in [320., 700.] {
-        let host = HostInputs {
-            viewport: Viewport {
-                width,
-                height: 640.,
-                font: 16.,
-            },
-            column: exact_core_plan::StyleColumn::Ios,
-            platform: Box::new(Fixed),
-        };
-        let mut engine = CoreEngine::new(&plan, 1, host).unwrap();
-        engine.open("/").unwrap();
-        let mut scene = Snapshot::default();
-        let frame = engine.take_revision().unwrap().unwrap();
-        scene.apply(&frame).unwrap();
-        let h = frame.header;
-        assert_eq!(
-            engine.acknowledge(Acknowledgement::new(h.session, h.revision, h.generation)),
-            Verdict::Accepted
-        );
+        let (mut engine, mut scene) = show(&plan, width);
         let scale = width / 800.;
         let node = scene
             .hit(250. * scale, 375. * scale, &|_| (0., 0.))
             .unwrap();
         assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
         assert_eq!(engine.run(), Verdict::Accepted);
-        scene
-            .apply(&engine.take_revision().unwrap().unwrap())
-            .unwrap();
+        present(&mut engine, &mut scene);
         let tables = scene.tables();
         let mark = tables
             .items
@@ -93,6 +100,8 @@ fn scanner_lines_follow_the_upright_photo() {
 #[cfg(target_os = "macos")]
 #[test]
 fn scanner_picks_only_the_first_live_line() {
+    use exact_engine_api::{CallFailure, CallFailureKind, Reply};
+
     let app = tempfile::tempdir().unwrap();
     let guide = fs::read_to_string(root().join("modules/AUTHORING.md")).unwrap();
     let (_, example) = guide
@@ -109,12 +118,44 @@ fn scanner_picks_only_the_first_live_line() {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, source.split_once("```").unwrap().0).unwrap();
     }
-    compile("ios", &packages_for(app.path(), "ios"));
+    let contract::PortCompiled::Ordinary(plan, _) =
+        contract::compile_path_ported_for_target(&app.path().join("app.contract"), "ios").unwrap()
+    else {
+        panic!()
+    };
+    let (mut engine, mut scene) = show(&plan, 320.);
+    let node = scene.hit(4., 4., &|_| (0., 0.)).unwrap();
+    assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    present(&mut engine, &mut scene);
+    let (call, ..) = engine.take_module_calls(true).pop().unwrap();
+    let busy = CallFailure::new(CallFailureKind::Unavailable, "busy");
+    assert_eq!(
+        engine.deliver(&call.capability, Reply::Called(Err(busy))),
+        Verdict::Accepted
+    );
+    present(&mut engine, &mut scene);
+    assert!(scene.tables().items.iter().any(|item| {
+        scene
+            .row::<Text>(item.node.node)
+            .is_some_and(|(_, label)| label == "Could not open the scanner. Try again.")
+    }));
+    compile("ios", &ios(&plan, app.path()).unwrap());
     let source = fs::read_to_string(app.path().join("modules/scanner/ios/Provider.swift")).unwrap();
     let (_, provider) = source.split_once("import VisionKit\n").unwrap();
     let (_dir, program) =
         build_provider(include_str!("../../../tests/ScanLineTest.swift"), provider);
-    for mode in ["unsupported", "denied", "unavailable", "picked"] {
+    for mode in [
+        "unsupported",
+        "denied",
+        "unavailable",
+        "picked",
+        "refused",
+        "early",
+        "cancel",
+        "startError",
+        "lost",
+    ] {
         let result = std::process::Command::new(program.get_program())
             .arg(mode)
             .output()

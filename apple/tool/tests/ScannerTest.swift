@@ -33,13 +33,17 @@ struct ScannerTest {
     let languages = ["ja-JP", "xx", "en-US"]
     let request = try textRequest(languages)
     precondition(request.recognitionLanguages == ["ja-JP", "en-US"])
+    let short = try textRequest(["JA", "xx", "en"])
+    precondition(short.recognitionLanguages == ["ja-JP", "en-US"])
     let automatic = try textRequest([])
     precondition(automatic.automaticallyDetectsLanguage)
-    do {
-      _ = try await scanner.recognizeLines(
-        context: call, args: .init(image: image, languages: ["xx"]))
-      fatalError("No supported language")
-    } catch ModuleCallError.invalidArgument(field: "languages", detail: _) {}
+    for bytes in [image, [0]] {
+      do {
+        _ = try await scanner.recognizeLines(
+          context: call, args: .init(image: bytes, languages: ["xx"]))
+        fatalError("No supported language")
+      } catch ModuleCallError.invalidArgument(field: "languages", detail: _) {}
+    }
     let result = try await scanner.recognizeLines(
       context: call, args: .init(image: image, languages: languages))
     let words = try await scanner.recognizeText(context: call, args: .init(image: image))

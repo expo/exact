@@ -1054,8 +1054,11 @@ turn on `usesLanguageCorrection` for prose. Keep it off for serial numbers.
 **Choose a line in a photo.** On iOS and macOS, import `recognizeLines`
 from `"local/scanner"` in `app.ts` and call
 `await recognizeLines({ image, languages: ["ja-JP", "en-US"] })`.
-Pass BCP 47 tags in priority order. Vision skips unsupported tags. If
-none remain the call fails with `invalidArgument`. Pass `[]` for automatic
+Pass BCP 47 tags in priority order. The provider matches Vision’s tags
+without regard to case. If there’s no exact match for a short tag like
+`ja`, it uses the first supported tag starting with `ja-`, such as `ja-JP`.
+It skips unsupported tags. If none remain, the call fails with
+`invalidArgument` before decoding the image. Pass `[]` for automatic
 language detection.
 
 The result is a `RecognizedPage`. Its `width` and `height` are the pixel
@@ -1116,7 +1119,8 @@ module:
 ```
 
 In `app.contract`, keep the last sentence if the reader swipes the
-scanner away (`cancelled`). Only `picked` carries text.
+scanner away (`cancelled`). Only `picked` carries text. If the host refuses
+the presentation, `failed(picked)` lets the reader know to try again.
 
 ```contract
 use scanLine, ScannedLine from "local/scanner"
@@ -1142,7 +1146,7 @@ component App:
   view:
     column:
       button "Scan a sentence" press=scan disabled=pending(picked)
-      text notice
+      text (failed(picked) ? "Could not open the scanner. Try again." : notice)
       text sentence
 ```
 
@@ -1189,6 +1193,9 @@ final class ScannerModule: ExactModule {
           return
         }
         do { try scanner.startScanning() } catch { owner.finish(scanner, unavailable) }
+      }
+      guard scanner.presentingViewController != nil else {
+        throw ModuleCallError.busy(resource: "presentation")
       }
       scanner.presentationController?.delegate = owner
       return { owner.finish(scanner, nil) }
