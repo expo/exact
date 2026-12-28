@@ -27,18 +27,21 @@ private const val HEADING_SHIFT = 8
 
 internal object MarkdownNative {
     @JvmStatic external fun style(source: String): IntArray?
-    @JvmStatic external fun format(source: String, start: Int, end: Int, words: String, focused: Boolean): Array<String>?
+    @JvmStatic external fun format(source: String, start: Int, end: Int, words: String): Array<String>?
 }
 
 /** The shared engine. A test without the native library answers in its place. */
 internal open class MarkdownEngine {
     open fun style(source: String): IntArray? = MarkdownNative.style(source)
-    open fun format(source: String, start: Int, end: Int, words: String, focused: Boolean): Array<String>? =
-        MarkdownNative.format(source, start, end, words, focused)
+    open fun format(source: String, start: Int, end: Int, words: String): Array<String>? =
+        MarkdownNative.format(source, start, end, words)
 }
 
 internal open class MarkdownHost : DisclosureHost() {
     var markdown = MarkdownEngine()
+
+    /** A `format` that waits for the keyboard's batch of edits to end, and the field commands after it. */
+    val waiting = mutableListOf<() -> Unit>()
 }
 
 internal open class MarkdownBinding {
@@ -147,6 +150,11 @@ internal fun ByteBuffer.formatWords(row: Int): String {
     return String(words, Charsets.UTF_8)
 }
 
+/** Run a field command, after a `format` that still waits for the keyboard. */
+internal fun ExactFieldHost.inOrder(command: () -> Unit) {
+    if (waiting.isEmpty()) command() else waiting += command
+}
+
 /** Edit the Markdown source around the selection in one step of Undo, as a toolbar does. */
 internal fun ExactFieldHost.formatField(id: Int, words: String) {
     val why = format(id, words) ?: return
@@ -161,21 +169,24 @@ private fun ExactFieldHost.format(id: Int, words: String): String? {
     ) return "No Markdown field with this id is open for editing."
     val edit = binding.view
     if (edit.inImeBatchEdit) {
-        edit.post { formatField(id, words) }
+        waiting += { formatField(id, words) }
+        edit.post {
+            val commands = waiting.toList()
+            waiting.clear()
+            commands.forEach(::inOrder)
+        }
         return null
     }
     // A block moves only in the editor that already has the focus.
     if (!edit.isFocused && !words.startsWith("moveBlock")) applyFieldCommand(id, blur = false)
-    val focused = edit.isFocused
-    if (focused) binding.endComposition()
+    if (!edit.isFocused) return "The field does not have the focus."
+    binding.endComposition()
     val text = edit.text ?: return null
     val from = edit.selectionStart.coerceAtLeast(0)
     val to = edit.selectionEnd.coerceAtLeast(0)
-    val (ranges, value, said) = markdown.format(text.toString(), minOf(from, to), maxOf(from, to), words, focused)
-        ?: return null
-    if (said.isNotEmpty() && focused) edit.announceForAccessibility(said)
+    val (ranges, value, said) = markdown.format(text.toString(), minOf(from, to), maxOf(from, to), words) ?: return null
+    if (said.isNotEmpty()) edit.announceForAccessibility(said)
     if (ranges.isEmpty()) return "It does not apply to this text or selection."
-    if (!focused) return "The field did not take the focus."
     val (start, end, first, last) = ranges.split(' ').map(String::toInt)
     // Text cut to `maxlength` could leave half a marker.
     val limit = (edit.filters.lastOrNull() as? InputFilter.LengthFilter)?.max ?: Int.MAX_VALUE

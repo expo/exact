@@ -3,6 +3,7 @@ package exact.android
 import android.app.Activity
 import android.graphics.Color
 import android.graphics.Typeface
+import android.os.Looper
 import android.text.InputFilter
 import android.text.SpannableStringBuilder
 import android.text.SpanWatcher
@@ -20,6 +21,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLog
 
@@ -70,9 +72,8 @@ class MarkdownFieldTest {
             return rows.toIntArray()
         }
 
-        override fun format(source: String, start: Int, end: Int, words: String, focused: Boolean) = when (words) {
+        override fun format(source: String, start: Int, end: Int, words: String) = when (words) {
             "bold\n" -> arrayOf("$start $end ${start + 2} ${end + 2}", "**${source.substring(start, end)}**", "")
-            "moveBlockUp\n" -> arrayOf("", "", if (focused) "Block is already first" else "")
             else -> arrayOf("", "", "")
         }
     }
@@ -84,6 +85,13 @@ class MarkdownFieldTest {
             controller.windowFocusChanged(true)
         }
         fields.sync(darkMode = false)
+    }
+
+    /** Why each `format` of [run] changed nothing, as the log says it. */
+    private fun whys(run: () -> Unit): List<String> {
+        ShadowLog.clear()
+        run()
+        return ShadowLog.getLogsForTag("Exact").map { it.msg.substringAfter("changes nothing. ") }
     }
 
     private fun Spanned.rows() = getSpans(0, length, MarkdownSpan::class.java)
@@ -188,10 +196,30 @@ class MarkdownFieldTest {
         assertEquals("a w**or**d", sent.last())
     }
 
+    @Test fun commandsAfterAFormatWaitForTheKeyboardWithIt() {
+        answer("a word here")
+        fields.applyFieldCommand(field.id, blur = false)
+        edit.setSelection(2, 6)
+        val keyboard = keyboard
+        keyboard.beginBatchEdit()
+        fields.inOrder { fields.formatField(field.id, "bold\n") }
+        fields.inOrder { fields.selectRange(field.id, 0, 1) }
+        fields.inOrder { fields.formatField(field.id, "bold\n") }
+        val seen = mutableListOf<String>()
+        fields.inOrder { seen += edit.text.toString() }
+        shadowOf(Looper.getMainLooper()).runOneTask()
+        assertEquals("the batch is still open", "a word here", edit.text.toString())
+        keyboard.endBatchEdit()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf("**a** **word** here"), seen)
+        fields.inOrder { seen += "at once" }
+        assertEquals("at once", seen.last())
+    }
+
     @Test fun formatFocusesTheFieldButABlockMoveDoesNot() {
         answer("word")
         edit.clearFocus()
-        fields.formatField(field.id, "moveBlockUp\n")
+        assertEquals(listOf("The field does not have the focus."), whys { fields.formatField(field.id, "moveBlockUp\n") })
         assertFalse(edit.isFocused)
         fields.formatField(field.id, "bold\n")
         assertTrue(edit.isFocused)
@@ -203,12 +231,8 @@ class MarkdownFieldTest {
         fields.applyFieldCommand(field.id, blur = false)
         edit.setSelection(0, 4)
         fun refuses(words: String, why: String) {
-            ShadowLog.clear()
-            fields.formatField(field.id, words)
+            assertEquals(listOf(why), whys { fields.formatField(field.id, words) })
             assertEquals("word", edit.text.toString())
-            assertEquals(
-                listOf("`format` with `${words.trim()}` changes nothing. $why"), ShadowLog.getLogsForTag("Exact").map { it.msg },
-            )
         }
         refuses("heading\n", "It does not apply to this text or selection.")
         edit.filters += InputFilter.LengthFilter(7)
@@ -217,6 +241,9 @@ class MarkdownFieldTest {
         field.flags = WRITABLE or FLAG_FIELD_READONLY
         fields.sync(darkMode = false)
         refuses("bold\n", "No Markdown field with this id is open for editing.")
+        assertEquals(
+            listOf("No Markdown field with this id is open for editing."), whys { fields.formatField(99, "bold\n") },
+        )
         field.flags = WRITABLE
         field.fieldHints = FieldHints(0, 0)
         fields.sync(darkMode = false)

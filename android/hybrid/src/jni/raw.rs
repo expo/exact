@@ -11,13 +11,11 @@ const FN_FIND_CLASS: usize = 6;
 const FN_THROW_NEW: usize = 14;
 const FN_GET_ARRAY_LENGTH: usize = 171;
 const FN_NEW_BYTE_ARRAY: usize = 176;
-const FN_NEW_INT_ARRAY: usize = 179;
 const FN_GET_BYTE_ARRAY_ELEMENTS: usize = 184;
 const FN_RELEASE_BYTE_ARRAY_ELEMENTS: usize = 192;
 #[cfg(any(exact_dynamic_colours, exact_material_type))]
 const FN_GET_INT_ARRAY_REGION: usize = 203;
 const FN_SET_BYTE_ARRAY_REGION: usize = 208;
-const FN_SET_INT_ARRAY_REGION: usize = 211;
 const FN_EXCEPTION_CHECK: usize = 228;
 const JNI_ABORT: JInt = 2;
 
@@ -127,7 +125,10 @@ pub(super) unsafe fn new_byte_array(env: JNIEnv, data: &[u8]) -> JByteArray {
 }
 
 /// A new `int[]` holding `data`, or null with an exception pending.
+#[cfg(any(not(exact_no_gestures), all(exact_native, exact_markdown_field)))]
 pub(super) unsafe fn new_int_array(env: JNIEnv, data: &[JInt]) -> JIntArray {
+    const FN_NEW_INT_ARRAY: usize = 179;
+    const FN_SET_INT_ARRAY_REGION: usize = 211;
     let mk: extern "C" fn(JNIEnv, JSize) -> JIntArray =
         std::mem::transmute(env_fn(env, FN_NEW_INT_ARRAY));
     let arr = mk(env, data.len() as JSize);

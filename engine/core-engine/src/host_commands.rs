@@ -564,6 +564,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     ScrollBy(..) => cfg!(exact_list_reveals),
                     #[cfg(exact_field_commands)]
                     Focus(_) | Blur | BlurField(_) | SelectText(_) | TextRange(..) => true,
+                    #[cfg(exact_field_commands)]
+                    Format(..) => cfg!(exact_markdown_field),
                     _ => false,
                 }));
             }

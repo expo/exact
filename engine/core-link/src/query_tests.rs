@@ -84,6 +84,28 @@ fn each_plan_flag_has_one_searchable_name() {
 }
 
 #[test]
+fn android_refuses_a_field_command_without_its_presenter() {
+    for command in ["blur()", r#"format("note", "bold")"#] {
+        let source = format!(
+            r#"component App:
+  state note = ""
+  action go:
+    {command}
+  view:
+    column:
+      button "Go" press=go
+      textarea id="note" bind=note markup="markdown" aria-label="Note"
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let check = |fields| crate::check_android_commands(&plan, fields, false, false);
+        assert_eq!(check(true), Ok(()), "{command}");
+        let error = check(false).expect_err(command);
+        assert!(error.contains("exact_field_commands"), "{command}: {error}");
+    }
+}
+
+#[test]
 fn android_draws_markdown_fields_without_pills() {
     for (markup, field, refused) in [
         ("", false, false),

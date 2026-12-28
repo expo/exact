@@ -8,12 +8,17 @@ use exact_engine_api::{SafeAreaInsets, Viewport};
 const SOURCE: &str = r##"component App:
   state note = "# Plan"
   state markup = "markdown"
+  state edits = 0
   action typed(value: string):
     note = value
   action bold:
     setSelectionRange("note", 2, 6)
     format("note", "bold")
     format("note", "link", "https://e.dev/é")
+  action wrap:
+    edits = edits + 1
+    format("note", "bold")
+    blur()
   action plain:
     markup = "none"
   view:
@@ -21,6 +26,8 @@ const SOURCE: &str = r##"component App:
       textarea id="note" value=note input=typed markup=markup aria-label="Note" testId="note"
       textarea value=note input=typed aria-label="Source" testId="source"
       button "Bold" press=bold testId="bold"
+      button "Wrap" press=wrap testId="wrap"
+      text edits.toString()
       button "Plain" press=plain testId="plain"
 "##;
 
@@ -77,6 +84,13 @@ fn the_field_says_that_it_is_markdown_and_format_carries_its_text() {
     );
     assert_eq!(scene.formats, ["bold\n", "link\nhttps://e.dev/é"]);
 
+    press(&mut session, &mut scene, "wrap");
+    assert_eq!(
+        scene.reveals,
+        [[field, 7, 48, 5, 0, 0], [0, 4, 0, 0, 0, 0]],
+        "an action that also changes the scene keeps its order"
+    );
+
     press(&mut session, &mut scene, "plain");
     assert!(!shows(&scene, "note"), "markup turned off");
 }
@@ -118,7 +132,7 @@ mod edits {
     fn a_command_is_one_replacement() {
         for [before, name, argument, after] in CASES {
             let (source, selection) = read(before);
-            let edit = format(&source, selection, &[*name, *argument].join("\n"), true);
+            let edit = format(&source, selection, &[*name, *argument].join("\n"));
             assert_eq!(edit.ranges.is_none(), before == after, "{before} {name}");
             assert_eq!(
                 applied(&source, selection, &edit),
@@ -129,16 +143,12 @@ mod edits {
     }
 
     #[test]
-    fn a_block_moves_in_the_focused_field_only() {
+    fn a_block_moves_and_says_where() {
         let (source, selection) = read("one\n\nt|wo");
-        assert_eq!(
-            format(&source, selection, "moveBlockUp\n", false),
-            Formatted::default()
-        );
-        let edit = format(&source, selection, "moveBlockUp\n", true);
+        let edit = format(&source, selection, "moveBlockUp\n");
         assert_eq!(applied(&source, selection, &edit), read("t|wo\n\none"));
         assert!(!edit.said.is_empty());
-        let stuck = format(&source, selection, "moveBlockDown\n", true);
+        let stuck = format(&source, selection, "moveBlockDown\n");
         assert!(stuck.ranges.is_none() && stuck.said == "Block is already last");
     }
 
@@ -147,7 +157,7 @@ mod edits {
         let mut source = units("**a** ");
         source.push(0xd83d);
         assert_eq!(rows(&source).len(), 9, "two markers and the bold text");
-        let edit = format(&source, Range::new(2, 3), "bold\n", true);
+        let edit = format(&source, Range::new(2, 3), "bold\n");
         assert_eq!(edit, Formatted::default());
     }
 

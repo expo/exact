@@ -1133,12 +1133,12 @@ open class ExactActivity : ShareActivity() {
                                     val fields = if (sheet) dialogHost.topFields() else fieldHost
                                     commands.applyFieldCommands({ run, last ->
                                         run.revealOn(canvasView, sheetCanvas) { it.revealRows(run, last, inFront) }
-                                    }, { id, anchor, edge -> fields?.selectRange(id, anchor, edge) }, { id, blur ->
-                                        fields?.applyFieldCommand(id, blur)
+                                    }, { id, anchor, edge -> fields?.inOrder { fields.selectRange(id, anchor, edge) } }, { id, blur ->
+                                        fields?.inOrder { fields.applyFieldCommand(id, blur) }
                                         if (KEY_SURFACES || SURFACE_KEYBOARD) {
                                             (if (sheet) sheetCanvas else canvasView)?.commandKeys(id, blur)
                                         }
-                                    }) { id, words -> fields?.formatField(id, words) }
+                                    }) { id, words -> fields?.inOrder { fields.formatField(id, words) } }
                                 } else {
                                     commands.revealOn(canvasView, sheetCanvas) { it.revealRows(commands, true, inFront) }
                                 }

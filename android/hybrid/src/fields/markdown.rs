@@ -56,16 +56,14 @@ pub struct Formatted {
     pub said: String,
 }
 
-/// `words` is the command and its argument with a line feed between them. A block moves only in
-/// a field that already has the focus.
-pub fn format(source: &[u16], selection: Range, words: &str, focused: bool) -> Formatted {
+/// `words` is the command and its argument with a line feed between them.
+pub fn format(source: &[u16], selection: Range, words: &str) -> Formatted {
     let mut out = Formatted::default();
     let Ok(text) = String::from_utf16(source) else {
         return out;
     };
     let (name, argument) = words.split_once('\n').unwrap_or((words, ""));
     let edit = match BlockMove::command(name).filter(|_| argument.is_empty()) {
-        Some(_) if !focused => None,
         Some(step) => {
             out.said = step.announcement(&text, selection);
             step.edit(&text, selection)
