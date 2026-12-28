@@ -68,7 +68,10 @@ export function routeFades(build, visit) {
         window.trips = [];
         const start = document.startViewTransition;
         document.startViewTransition = function(update) {
-          const trip = start.call(document, update);
+          const trip = start.call(document, () => {
+            trip.leftAt = scrollY;
+            return update();
+          });
           trips.push(trip);
           trip.halfway = trip.ready.then(() => {
             const moves = document.getAnimations();
@@ -253,6 +256,51 @@ component Move(visit: action()):
         expect(await page.evaluate(() => shown)).toEqual([333, 'Push']);
         await finish();
       }
+    });
+  });
+
+  // The page that leaves is too short for the offset of the page below.
+  test('route fade returns to the scroll of the window', async () => {
+    const text = `routes nav:
+  home "/":
+    detail "/detail"
+    long "/long"
+
+component App:
+  action show(url: string):
+    nav = push(nav, url)
+  action close:
+    nav = back(nav)
+  view:
+    main navigationKey=top(nav).id.toString():
+      if top(nav).name == "home":
+        text "Tall" height=3000 min-height=3000
+        button "Push" press=show("/detail")
+        link "Part" href="/long#part"
+      elif top(nav).name == "long":
+        text "Tall" height=2000 min-height=2000
+        h2 "Here" id="part"
+        text "Tall" height=2000 min-height=2000
+      else:
+        button "Return" press=close
+`;
+    await open(publish('window', text), async (page, half, finish) => {
+      for (const back of [button(page, 'Return'), () => page.goBack()]) {
+        await page.evaluate(() => scrollTo(0, 333));
+        await half(() => page.evaluate(() => document.querySelector('button').click()));
+        await finish();
+        expect(await page.evaluate(() => scrollY)).toBe(0);
+        await half(back);
+        expect(await page.evaluate(() => scrollY)).toBe(333);
+        await finish();
+      }
+      await half(() => page.evaluate(() => document.querySelector('a').click()));
+      expect(await page.evaluate(() => Math.round(document.querySelector('#part').getBoundingClientRect().top))).toBe(0);
+      await finish();
+      // The browser moves the page that leaves to the offset of the one below. Its picture stays.
+      await page.evaluate(() => scrollTo(0, 700));
+      await half(() => page.goBack());
+      expect(await page.evaluate(() => [trips.at(-1).leftAt, scrollY])).toEqual([700, 333]);
     });
   });
 

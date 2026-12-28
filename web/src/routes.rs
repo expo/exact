@@ -688,7 +688,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
         }
         if input(plan) && plan.facts.cold_region.is_none() {
             let body = script.strip_suffix(end).ok_or("route script wrapper")?;
-            let scroll = !scroll_kinds(plan).is_empty();
+            let scroll = crate::route_scroll::places(plan);
             let links = |deferred: bool| {
                 navigation_helpers(
                     &selected,

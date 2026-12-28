@@ -73,7 +73,11 @@ r.addEventListener('click',event=>{
     });
     /*}else{*//*}page-fade*//*}else{*//*}native-pop*/  };
   update.arrival=arrival;
-  try{trip=slideAnimation=document.startViewTransition(update);}
+  /*page-fade{*/if(arrival){
+    const left=scrollX,top=scrollY;
+    requestAnimationFrame(()=>{if(slideUpdate===update)scrollTo({left,top,behavior:'instant'});});
+  }
+  /*}else{*//*}page-fade*/  try{trip=slideAnimation=document.startViewTransition(update);}
   catch{/*shared{*/sharedName([]);/*}else{*//*}shared*/slideUpdate=null;return change();}
   trip.ready.catch(()=>{});
   const finish=()=>{

@@ -63,6 +63,8 @@ pub(crate) fn script(plan: &Plan) -> String {
         return String::new();
     }
     let blocks = options.page_motion;
+    // The browser's step moves the page that leaves to the offset of the next one. A fade puts it
+    // back in the frame that captures it.
     let capture = select_template(
         include_str!("route-slide.js"),
         "page-fade",

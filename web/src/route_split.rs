@@ -1202,10 +1202,7 @@ pub(crate) fn runtime_for(
         ("split-inert", crate::output::covered_inert(plan)),
         ("split-embed", embed),
         ("split-control", controls),
-        (
-            "split-position",
-            !crate::route_scroll::scroll_kinds(plan).is_empty(),
-        ),
+        ("split-position", crate::route_scroll::places(plan)),
         ("split-reading", development),
     ] {
         source = super::select_template(&source, choice, selected);
