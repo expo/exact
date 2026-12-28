@@ -589,6 +589,7 @@ selection_flags! {
         file_drops: true [shown] from plan.bindings.iter()
             .any(|b| b.is_prop(PropId::DropAccept) && b.direct_text(plan).is_some_and(exact_core_plan::file_drop_filter)),
         local_drops: true derived(base.file_drops || selection::local_drops(plan)),
+        module_launch: false,
         picked_files: false,
         spring_links: true from selection::native_property(plan, &[PropId::Springload]),
         material: true [hint] => "macosHasMaterial" from exact_core_link::plan_uses_material(plan)
@@ -616,6 +617,7 @@ selection_flags! {
         run_symbol: true from exact_core_plan::symbol_runs(plan),
         transform: true [hint],
         fades: true [hint] from exact_core_link::plan_uses_animations(plan),
+        drag_timelines: false from exact_core_link::plan_uses_drag_timelines(plan),
         press_look: true [hint] from exact_core_link::plan_uses_press_feedback(plan),
         press_cues: true [hint] from selection::press_haptics(plan),
         haptic_commands: true from exact_core_plan::haptic_commands_required(plan),
@@ -631,6 +633,9 @@ selection_flags! {
         reorder: false,
         lifts_selection: false from exact_core_plan::lists::lifts_selections(plan),
         swipes: false => "macosHasSwipes" from handles(plan, &[Swipeleft, Swiperight])
+            || has_style(plan, StyleId::DragTimeline)
+                && exact_core_link::plan_uses_drag_timelines(plan)
+                && !contract::drags::dragged(plan).is_empty()
             || exact_core_plan::native_tables::listeners(plan, Panrelease)
                 .any(|(_, node)| presentation::may_recognize_pan(plan, &node)),
         wheel: true from handles(plan, &[Wheel]),

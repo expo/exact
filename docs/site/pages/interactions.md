@@ -715,6 +715,36 @@ component App:
 
 This works in the menus of the web, iOS, macOS, Android and Linux. If the app decides whether to ask, call `showModal("confirm-delete")` in the item's `press` action instead, and close the menu with `popovertarget` and `popovertargetaction="hide"`.
 
+### Keep an iOS menu open for several choices
+
+On iOS, a menu of filters can stay open while a person turns several on or off. Give the item `role="menuitemcheckbox"` or `role="menuitemradio"`, `aria-checked` and `press`, and leave out both `popovertarget` and `popovertargetaction`:
+
+```contract
+component App:
+  state unseen = false
+  state learning = false
+  action toggleUnseen:
+    unseen = !unseen
+  action toggleLearning:
+    learning = !learning
+  action clear:
+    unseen = false
+    learning = false
+  view:
+    column:
+      button "Filters" popovertarget="filters"
+      column id="filters" popover="auto" role="menu":
+        button "Unseen" role="menuitemcheckbox" aria-checked=unseen press=toggleUnseen
+        button "Learning" role="menuitemcheckbox" aria-checked=learning press=toggleLearning
+        button "Reset" press=clear popovertarget="filters" popovertargetaction="hide"
+```
+
+On iOS, the checkmark follows the state after each tap. Reset closes the menu, and so does a tap outside it.
+
+- On iOS this works at the top level of a menu, including its sections, when a page button opens the menu with `popovertarget`. In a submenu, a navigation bar's menu, a tab's menu or a menu named by `contextPopover`, give each item `popovertargetaction="hide"` with the menu's ID in `popovertarget`.
+- On macOS this example passes `exact check macos`, but its menu closes after each choice. A context menu, the menu of a status item and their submenus close too, and there `exact check macos` refuses a checkable item without `popovertarget`. Give it the same two attributes.
+- To keep the choices open on macOS, use an ordinary `popover="auto"` without `role="menu"`, opened by a page button. Fill it with checkbox buttons, such as `button "Unseen" role="checkbox" aria-checked=unseen press=toggleUnseen`.
+
 ### Title and group an iOS menu
 
 On iOS, the `aria-label` of a menu is the title above its rows. A `column role="group"` inside the menu is a section with its own title:
@@ -740,6 +770,34 @@ component Library:
 - Set `menuOrder` on the button or link that opens the menu. `"fixed"` keeps the rows as written and `"priority"` puts the first row nearest the finger. `"automatic"`, the default, lets iOS choose.
 
 The web, macOS and Android ignore `menuOrder` and keep the written order. Linux refuses `menuOrder` and `aria-labelledby`. For that host, leave out `menuOrder` and name the group with `aria-label` instead of `aria-labelledby` and the `text`, which shows no title there. Windows refuses this menu because it opens only status menus.
+
+### Show menu choices as a row of symbols
+
+On iOS 17 and later, a `row role="group"` of two or more `menuitemradio` buttons becomes a row of symbols in a native menu. Give each button a `symbol:` image and a text:
+
+```contract
+component App:
+  state align = "left"
+  action pick(value: string):
+    align = value
+  view:
+    column:
+      button "Format" popovertarget="format"
+      column id="format" popover="auto" role="menu":
+        row role="group" aria-label="Alignment":
+          button role="menuitemradio" aria-checked=(align == "left") press=pick("left") popovertarget="format" popovertargetaction="hide":
+            image "symbol:sf/text.alignleft" alt=""
+            text "Left"
+          button role="menuitemradio" aria-checked=(align == "center") press=pick("center") popovertarget="format" popovertargetaction="hide":
+            image "symbol:sf/text.aligncenter" alt=""
+            text "Center"
+        button "Reset" press=pick("left") popovertarget="format" popovertargetaction="hide"
+```
+
+- Keep other actions, such as Reset, outside the group. With another kind of item in the group, its choices are ordinary rows.
+- The choices are also ordinary rows with their texts if a symbol is missing, on an earlier iOS version, or in a `column role="group"`.
+- On macOS 14 and later, the same group is a row of symbols in a context menu, named by `contextPopover`, and in the menu of a status item, a button with `-exact-menu="status"`. The menu that a page button opens on macOS, as in this example, is a popover with the page's own content, not a native menu.
+- `exact check` refuses these two `symbol:sf/` names on the web and Linux, and Android leaves them blank. For an app that also ships on those hosts, use a [role or an icon of your own](styles.md#icons-and-symbols). Windows refuses this menu because it opens only status menus.
 
 ### A menu on selectable text
 
@@ -1348,7 +1406,28 @@ component Feed:
           text i.title
 ```
 
-On iOS and macOS, add `keep-mounted=[editing]` to a virtualized list to keep a row mounted outside the visible area. Set `editing` to the row key on focus and clear it on blur. You can request up to 64 distinct keys. Repeated keys, missing rows and `none` add no rows. On iOS, scrolling away, inserting a row above the field and returning preserves the field, its selection and marked text. On macOS, row retention uses the same list policy. Marked text and selection still need verification in an active window.
+On the web, iOS and macOS, `keep-mounted` on a virtualized list keeps the rows with the given keys mounted outside the visible area. This list keeps the row that a person is editing. The web keeps the row that has focus even without the attribute.
+
+```contract
+component App:
+  state rows: number[] = range(100)
+  state editing = -1
+  action begin(id: number):
+    editing = id
+  action done:
+    editing = -1
+  view:
+    list virtualized=true keep-mounted=[editing] height=320:
+      for id in rows key=id:
+        row height=40:
+          input focus=begin(id) blur=done aria-label=`Field ${id + 1}` placeholder="Note"
+```
+
+- Repeated keys, missing rows and `none` add no rows. On iOS and macOS, a request for more than 64 distinct keys fails.
+- Put the `input` inside a `row`, as here. On the web, a list with a bare `input` as each row mounts every row.
+- On iOS, the field keeps its selection and marked text when the person scrolls away, a row is inserted above it and the person returns.
+- On iOS, run `exact dev ios` with a CLI built from an Exact checkout, which [links the whole app](platforms/ios.md#link-the-whole-app-from-a-checkout), or build a [standalone app](platforms/ios.md#build-a-standalone-simulator-app). iOS refuses the attribute in an app with a Canvas drawer, `surfaces` or `worlds`.
+- `exact check` refuses the attribute for Android, Linux and Windows. For a short list there, put the keyed `for` in a `scroll`, which keeps every row mounted.
 
 In a native app, a row of a virtualized list whose outermost element has no horizontal padding gets the inset of a system list row, 16 points on each side. The web adds none. To get the same rows everywhere, write the padding on the row's outermost element, where `padding=0` makes a row as wide as the list, or write `listStyle="none"` on the list.
 
@@ -1428,6 +1507,29 @@ component Notes:
 ```
 
 The list keeps the focus, so a second Delete works when the action selects another row. Without a selection the menu item is disabled. Edit > Delete is in the menu only if a list of the app has `delete`. iOS accepts `delete` on a list and has no command that runs it. A `delete` on a row stays the swipe of that one row.
+
+On macOS, a context menu can act on the selected rows too. Name the menu in `contextPopover` on the list, and let the button call an action that takes a `ListActionEvent`:
+
+```contract
+component App:
+  state selected: string[] = []
+  state saved = ""
+  action archive(e: ListActionEvent):
+    saved = e.keys.slice(0, 100).join(",")
+  view:
+    column:
+      list id="words" virtualized=true bind=selected contextPopover="actions" height=120:
+        for key in ["A", "B"] key=key:
+          row height=40:
+            text key
+      column role="menu" id="actions" popover="auto":
+        button "Archive" press=archive -exact-menu="edit"
+```
+
+- After a context click on a selected row, `e.keys` has all the selected keys in list order. After a click on another row, it has only that key, and the selection stays as it is.
+- With `-exact-menu="edit"`, Archive is also in the Edit menu, where it acts on the selection of the focused list. It is disabled there while this list has no focus or no selected row.
+- Use string keys and give each list its own menu. Leave out `contextmenu` on the list and its rows, and write `contextPopover` on the list alone.
+- `exact check ios` refuses this menu. To act on one row there, put the button in the keyed row, or pass the row's key to an action that takes a string.
 
 To select one row at a time, such as the destination of a move, bind an optional key instead of a list. A click, a tap or an arrow key replaces the key, and `none` clears it. A key that names no row selects nothing. A removed row clears the state. The rows have no circles on iOS, and a tap on the selected row keeps it. Show the selection in the row's own style:
 
@@ -2012,9 +2114,20 @@ In an app with a target for files, a file that is dropped anywhere else does not
 
 To reorder rows in a vertical virtualized list, use a stable string key for each row. Give each row a grip with `reorderFor` naming the list, `touch-action="none"` and an accessible name. In the list’s `reorderdrop` action, move the first key before the second key, or to the end if the second key is `none`.
 
-The web, iOS, Android, Linux and macOS support reordering within a vertical list. A virtualized flex row still refuses `reorderdrop`. On the web and Android, a small collection can use a fully mounted wrapping grid instead. On macOS, leave `reorderGroup` unset. Drag a grip toward either edge to scroll. Escape cancels the drag. With the grip focused, press Command+Option+Up or Command+Option+Down to move one row. VoiceOver offers Move up and Move down where those moves are available.
+The web, iOS, Android, Linux and macOS support reordering within a vertical list. A virtualized flex row still refuses `reorderdrop`. On iOS, Android and the web, a small collection can use a fully mounted wrapping grid instead. On macOS, leave `reorderGroup` unset. Drag a grip toward either edge to scroll. Escape cancels the drag. With the grip focused, press Command+Option+Up or Command+Option+Down to move one row. VoiceOver offers Move up and Move down where those moves are available.
 
 On macOS, use a virtualized list without a reorder group. Add `dataTransfer=DataTransfer(effectAllowed="copyMove")` to the grip to let Option-drag copy a row. Take a third parameter in the action, as in `action drop(key: string, before: string?, e: ReorderEvent)`. When `e.dropEffect == "copy"`, keep the original and insert a copy with a fresh key at the indicated position. Otherwise `e.dropEffect` is `"move"`. You can press or release Option while the pointer rests. The cursor shows which operation will run when you release the mouse button.
+
+`exact check` refuses `effectAllowed="copyMove"` on a grip for the web, iOS, Android, Linux and Windows. In an app that also runs on the web, iOS, Android or Linux, write the grip twice, with `page` from [`exactPage()`](../../@main/modules/BUILTINS.md). The grip then copies or moves on macOS and only moves elsewhere:
+
+```text
+if page.platform == "macos":
+  box reorderFor="steps" touch-action="none" aria-label="Move" dataTransfer=DataTransfer(effectAllowed="copyMove") width=40 height=40
+else:
+  box reorderFor="steps" touch-action="none" aria-label="Move" width=40 height=40
+```
+
+Windows also refuses `reorderFor` and `reorderdrop`, with or without `dataTransfer`.
 
 If you mix move-only and copy-enabled grips, check the source key in your action. Once the source row is recycled, the list accepts a copy if any mounted grip allows it.
 
@@ -2067,7 +2180,7 @@ The action gets the same `DragEvent` as from any other target, and runs once. A 
 
 ### Reorder a grid of tiles
 
-On Android and the web, people can drag a tile to another place in a grid. The other hosts refuse the grid when you check the app.
+On iOS, Android and the web, people can drag a tile to another place in a grid. The other hosts refuse the grid when you check the app.
 
 For a small grid, leave all the tiles mounted. Give the `list` one direct `for` with a unique string key per tile. Each iteration draws one element in normal flow. Give the tiles the same numeric width and height, inline or in a shared style. Put any padding or borders that vary by tile on a child. Leave `virtualized` and `reorderGroup` unset.
 
@@ -2089,7 +2202,7 @@ component App:
 
 For three fixed columns, replace `display="flex" flex-wrap="wrap"` with `display="grid" grid-template-columns="100px 100px 100px"`. Drag **b** to the first position in the second row. **c** moves left and **d** moves up to the end of the first row. Releasing calls `move("b", some("e"))` once.
 
-On the web, focus a handle and press Space to lift, use the arrows to move, then press Enter to drop or Escape to cancel. On Android, TalkBack offers “Move earlier” and “Move later” on each handle.
+On the web, focus a handle and press Space to lift, use the arrows to move, then press Enter to drop or Escape to cancel. VoiceOver on iOS and TalkBack on Android offer “Move earlier” and “Move later” in list order.
 
 ## Gestures and pointer events
 
@@ -2292,7 +2405,7 @@ An element that an `if` removes during a hold hears nothing more, so end the hol
 
 On Linux, an element with one of the four events hears the main button of a mouse, the first finger or a pen, and keeps it until the end, also outside its bounds. `e.pointerId` is always 1. With `pointermove`, it also hears a mouse that moves over it with no button down, and a drag of more than four CSS pixels ends without a `press`. When a page or a list scrolls with the finger, or a `gesture` takes the drag, the hold ends with `pointercancel`. To keep the finger from a scroller, set `touch-action="none"` on the element. Linux refuses other values there. A dialog that opens also ends the hold with `pointercancel`, and so does the app when it disables the element. A text field, a `select`, a checkbox, a switch, a slider, a scroll bar or a date, time, color or file input inside the element keeps its own press. As in a browser, a finger on a `scroll` or a list inside the element scrolls it, whatever the `touch-action` of the element, and ends the hold with `pointercancel`. To hold a `scroll` still, set `touch-action="none"` and a pointer handler on the `scroll` itself.
 
-On Linux, `exact check` refuses the four events on a text field, an `iframe`, a native view, a `text` inside another `text`, and an element inside a button or a link. An app with Rust modules or queries, live activities, signed updates, server regions or a game can't use them on Linux yet.
+On Linux, `exact check` refuses the four events on a text field, an `iframe`, a native view, a `text` inside another `text`, and an element inside a button or a link. An app with Rust queries, local reminders, live activities, signed updates, server regions or a game can't use them on Linux yet. An app with native modules or [`copyText()`](../../@main/modules/BUILTINS.md#copy-text) and no collection can use them if it has no `app.ts` and does not call `openWindow()`.
 
 This button records while it is held. A finger that scrolls away discards the recording, and a tap opens the chat. It works on every host:
 

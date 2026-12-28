@@ -11,6 +11,7 @@ extension Snapshot {
     node.tier { $0 == .transform && transform?.node == node.node }
   }
   func inert(_ id: UInt32) -> Bool { false }
+  func role(_ id: UInt32) -> SceneRole { .none }
   func acceptsTarget(_ id: UInt32, generation: UInt32) -> Bool { true }
 }
 extension SessionView {
@@ -75,13 +76,18 @@ struct OpacityProbe {
     check(fill.superlayer === host.layer, "unfaded row lost its independent background")
     // Offscreen rendering samples model values. Apply the held additive offsets at that instant.
     let preview = ReorderPreview()
-    preview.updateRows(host, [], [1: 44])
+    preview.updateRows(host, [], [1: CGPoint(x: 20, y: 44)])
     for layer in preview.displaced {
       let hold = layer.animation(forKey: "exact.reorder") as! CABasicAnimation
-      layer.position.y += hold.toValue as! CGFloat
+      let delta = hold.toValue as! CGPoint
+      layer.position.x += delta.x
+      layer.position.y += delta.y
     }
-    check(red(10, 64) == 0 && red(10, 108) == 255, "44-point reorder moved the fill twice")
+    check(
+      red(30, 64) == 0 && red(30, 108) == 255 && red(10, 64) == 255,
+      "reorder must shift the fill once on each axis")
     for layer in preview.displaced {
+      layer.position.x -= 20
       layer.position.y -= 44
     }
     preview.updateRows(host, [], [:])

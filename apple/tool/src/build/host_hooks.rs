@@ -50,6 +50,7 @@ impl SwiftHooks {
             self.press_detail => [include_str!("../../../press/PressDetail.swift")]
                 else "extension SessionView { @objc func press(_ control: UIControl) { controlPress(control, value: \"\") } }\n";
             self.shortcuts || self.accessibility_actions => [include_str!("../../../keyboard/CommandTarget.swift")];
+            self.list_rotors && self.scene_content => [include_str!("../../../accessibility/PageRotors.swift")];
             self.accessibility_actions => [
                 include_str!("../../../accessibility/SystemActions.swift"),
                 swift(self.scene_content, include_str!("../../../accessibility/PageActions.swift"), ""),
@@ -456,7 +457,12 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             ]));
         }
         out.push_str("}\n");
-        background::emit_hooks(out, &self.background_tasks, self.background_calls);
+        background::emit_hooks(
+            out,
+            &self.background_tasks,
+            &self.activity_presses,
+            self.background_calls,
+        );
         if self.has_acceptance() {
             out.push_str("extension SceneDelegate {\n");
             out.suite_hook("configureAcceptanceWindow(_ window: UIWindow)", crate::build::selected([

@@ -232,7 +232,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     // The store can open while AppKit builds the window. The engine needs
     // the attached view's backing scale and safe area before it can open.
     let earlyView = macOpensStore ? makeView() : nil
-    if let earlyView, !startMacCalls(earlyView, planData) { refuseLaunch() }
+    if let earlyView, !startMacCalls(earlyView, planData) { refuseLaunch(view: earlyView) }
     let win = ExactWindow(
       title: macAppName, contentRect: ExactWindow.openingRect,
       style: [.titled, .closable, .miniaturizable, .resizable], named: true)
@@ -258,7 +258,8 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
   }
 
   /// `NSApp.terminate` would report success.
-  @MainActor private func refuseLaunch(_ reason: String = "") -> Never {
+  @MainActor func refuseLaunch(_ reason: String = "", view: SessionView? = nil) -> Never {
+    view?.teardownForTermination()
     launchParts.stop()
     macDeliveryRefused()
     fputs(reason, stderr)

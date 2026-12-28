@@ -1260,6 +1260,7 @@ mod tab_stacks;
 #[test]
 fn reorder_viewport_tracks_the_native_row_during_inset_changes() {
     let src = include_str!("../../motion/ReorderGesture.swift");
+    let tiles = include_str!("../../motion/ReorderTiles.swift");
     let geometry = src.split_once("@MainActor\nstruct ReorderState").unwrap().0;
     let resize = include_str!("../../swift/GestureBridge.swift")
         .split_once("@MainActor private func cancelFoldAnimations")
@@ -1273,7 +1274,7 @@ fn reorder_viewport_tracks_the_native_row_during_inset_changes() {
         "../../swift/Applier.swift"
     ));
     check_gesture_probe(
-        &format!("{resize}\n{geometry}\n{recognizer}\n{helpers}\n{modals}"),
+        &format!("{resize}\n{geometry}\n{tiles}\n{recognizer}\n{helpers}\n{modals}"),
         include_str!("gestures/ReorderViewport.swift"),
         "reorder geometry passed",
     );

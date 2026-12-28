@@ -29,7 +29,7 @@ crates forbid unsafe code and declare no Cargo features.
   cannot be reused in that generation. Recovery advances the generation.
 - A frame owns its commands and byte arena. All commands are recordable, including
   resource creation, writes, draws, readbacks and presentation.
-- Wire version 4 starts with `EGPU` and a little-endian u32 version. Enum tags are
+- Wire version 5 starts with `EGPU` and a little-endian u32 version. Enum tags are
   u32, collection lengths u64, and fields follow declaration order. An FNV-1a u64
   checksum follows the payload. It detects accidental corruption; it is not an
   authentication mechanism. Unknown tags, lengths beyond the input and trailing
@@ -116,7 +116,20 @@ an owned recording or clone a borrowed one before changing bindings,
 residency or presentation. Prepare again after such changes.
 Creation, destruction and presentation inside a template are refused.
 
-For runtime buffer offsets, use `OffsetPlan` with a bounded set of tuples.
+Use `prepare_detached` to keep a checked recording while submitting other work.
+Call `replay(&mut device, id)` on the original device and poll it for replies.
+A device change or recovery invalidates the recording. Resource changes trigger
+validation again. Metal also checks rate-map extents and sparse write coverage.
+Prepare again after a pass gains, loses or resizes its rate map.
+
+On native Metal, Vulkan and wgpu, `CreateDynamicBindGroupLayout` takes a
+strictly increasing list of buffer binding numbers. Supply one byte offset
+per number to `SetBindGroupOffsets` or `SetComputeBindGroupOffsets`. Align
+the base and dynamic offsets to 256 bytes. The effective range starts at
+their sum and retains the declared size. Ordinary setters reset all offsets
+to zero. Check device limits before choosing the number of dynamic bindings.
+
+For portable runtime buffer offsets, use `OffsetPlan` with a bounded set of tuples.
 Save the next unused group handle before recording. Call `prepare` before the
 pass and bind the returned groups in the pass. Each distinct tuple costs one
 ordinary group across all executors. A cache hit emits no creation command.
@@ -126,7 +139,11 @@ their final use. Range selection preserves the buffer aliasing rules.
 
 Metal can share one rasterization rate map across pass IDs with
 `share_rasterization_rate_map`. Rebinding one ID leaves the other IDs intact.
+Convert coordinates with `rasterization_screen_to_physical` and
+`rasterization_physical_to_screen` for that pass.
 Mesh and tile pipelines staged together share loads of the same static library.
+Metal also caches up to 128 committed ordinary render pipeline states per
+device. Mesh, tile and archive pipelines bypass this cache.
 
 Destroying a private texture within a frame releases its storage
 for a later creation with the same descriptor and mip count. Metal reuses one
@@ -157,12 +174,13 @@ but cannot be the destination. Other executors can create a dense texture with
 Use `AtlasUpdate::Delta` to change a subset of mappings. Both
 `update_atlas_tiles` and `set_atlas_tiles` wait for completion, even when an
 earlier enqueue already scheduled the requested set. For streaming, call
-`enqueue_atlas_tiles` before dependent uploads or draws. Successful return
-orders the change ahead of subsequent work on that device. Poll for failures
+`enqueue_atlas_tiles` before dependent uploads or draws. `AtlasEnqueue::Queued`
+orders the change ahead of subsequent work. `Unchanged` needs no new work.
+On `Busy`, poll and retry the same update before submitting dependent work. Poll for failures
 and use `has_pending_work()` to observe the queue draining. At capacity Metal
-returns `AtlasEnqueue::Busy`: poll, then retry. Vulkan waits for a free slot
-instead. Vulkan orders sparse binds on the GPU, with binary semaphores on
-devices without timeline semaphores. Rebuild residency after device loss.
+returns `AtlasEnqueue::Busy`. Vulkan waits for a free slot instead. Vulkan
+orders sparse binds on the GPU, with binary semaphores on devices without
+timeline semaphores. Rebuild residency after device loss.
 
 Vulkan requires sparse binding on the graphics queue, 2D sparse residency,
 strict nonresident reads and support for the depth image's format and usage.

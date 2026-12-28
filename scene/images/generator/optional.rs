@@ -80,6 +80,9 @@ pub(super) fn keeps(row: &Value) -> bool {
     if row["name"] == "SliderLimits" {
         return named("slider_limits");
     }
+    if row["name"] == "ListRotor" {
+        return named("list_rotors");
+    }
     if row["name"] == "KeyboardContext" {
         return named("keyboard_context");
     }

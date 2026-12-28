@@ -215,10 +215,14 @@ impl<'a, F: Fn(ShaderKey, Option<&[u8; 32]>) -> Option<&'a BakedMetalVariant>> C
                 }
             }
             // The executor keeps 8 bind group and 16 vertex buffer slots.
-            SetBindGroup(slot, _) if *slot as usize >= self.groups.len() => {
+            SetBindGroup(slot, _) | SetBindGroupOffsets(slot, _, _)
+                if *slot as usize >= self.groups.len() =>
+            {
                 return Err("Metal bind group slot limit; fix: use a slot below 8".into());
             }
-            SetComputeBindGroup(slot, _) if *slot as usize >= self.compute_groups.len() => {
+            SetComputeBindGroup(slot, _) | SetComputeBindGroupOffsets(slot, _, _)
+                if *slot as usize >= self.compute_groups.len() =>
+            {
                 return Err("Metal compute bind group slot limit; fix: use a slot below 8".into());
             }
             SetVertexBuffer(slot, ..) if *slot as usize >= self.vertices.len() => {
@@ -263,7 +267,7 @@ impl<'a, F: Fn(ShaderKey, Option<&[u8; 32]>) -> Option<&'a BakedMetalVariant>> C
                 self.compute_pipeline = Some(h.index);
                 self.compute_state_checked = false;
             }
-            SetComputeBindGroup(slot, h)
+            SetComputeBindGroup(slot, h) | SetComputeBindGroupOffsets(slot, h, _)
                 if update_group(&mut self.compute_groups, *slot, h.index) =>
             {
                 self.compute_state_checked = false;
@@ -355,7 +359,7 @@ impl<'a, F: Fn(ShaderKey, Option<&[u8; 32]>) -> Option<&'a BakedMetalVariant>> C
                 self.draw_state_checked = false;
                 self.draw_bounds_checked = None;
             }
-            SetBindGroup(slot, h) => {
+            SetBindGroup(slot, h) | SetBindGroupOffsets(slot, h, _) => {
                 #[cfg(target_os = "macos")]
                 {
                     self.bound_groups |= 1u8 << *slot;

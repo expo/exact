@@ -278,6 +278,14 @@ struct TextAreaProbeMain {
     checkInputMode(window)
     let s = host.snapshot!
 
+    s.nodes[1] = ExactSceneNode(node: 1, generation: 1, flags: 0)
+    let reads = s.nodeReads
+    for view in [UILabel(), UIButton()] {
+      host.views[1] = view
+      host.fieldFace(1)
+    }
+    check(s.nodeReads == reads, "fieldFace read \(s.nodeReads - reads) nodes for two non-editors")
+
     // Stand in for a trait owned by UIKit. An empty scene update must leave it in place.
     for editor in [SceneTextArea(frame: .zero), GrowingTextArea(frame: .zero)] {
       editor.accessibilityTraits = .header

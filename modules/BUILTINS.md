@@ -777,6 +777,9 @@ component App:
 
 ## Copy a picture
 
+To copy an image file on Android, Linux or the web, use
+[`writeImage`](PACKAGES.md#copy-a-picture-by-its-address).
+
 On iOS and macOS, `copyImage("#chart")` copies the same picture as
 `share(files=["#chart"])` without opening the share sheet. Add
 `"grants": ["clipboard.write"]` to `app.json`. No package import is needed.
@@ -1580,6 +1583,63 @@ component FastActivity:
 Build the iPhone app from source with `exact build ios --sdk simulator`, or
 with `--sdk device --unsigned` and sign it yourself. `exact dev` shows no
 activity. An iOS app that declares an origin collection cannot start one yet.
+
+### Put a button in an activity on iOS
+
+On iOS 17 and later, a `button` in the `lockScreen` place or in a region of
+`expanded` runs an app source. If the app is closed, iOS starts it in the background.
+Name the source with `press` in the entry of `app.json`, and give the button a
+literal `name`. `value` is optional and can come from the state:
+
+```json
+"live_activities": [
+  {
+    "kind": "fast",
+    "component": "FastActivity",
+    "state": "Fast",
+    "press": "pressed",
+    "preview": { "endsAt": 1798761600000, "done": 0.25 }
+  }
+]
+```
+
+The source must be one that the page names too, in a `resource` or a `send`. Export
+it from `app.ts`. It can await a [Swift module of the app](AUTHORING.md), such as one
+that sends the press to your server:
+
+```contract
+component App:
+  mutation noted as shape bool
+  action note:
+    send noted = pressed("page", "note", "")
+  view:
+    button "Add a note" press=note
+
+component Controls:
+  props:
+    done: number
+  view:
+    button name="note" value=`${done}`:
+      text "Add a note"
+```
+
+```ts
+import { send } from "local/replies";
+
+export async function pressed(activity: string, name: string, value: string): Promise<boolean> {
+  return await send({ activity, name, value });
+}
+```
+
+- The source takes the id of the activity, the `name` and the `value`, and returns
+  `unit`, `bool` or `string`. It has 30 seconds. Presses run one after another.
+- It runs like [a background task](PACKAGES.md#exactbackground): in the bytecode of
+  the app, without a page. An `app.ts` that imports `exact:http` cannot have one, and
+  neither can an app with signed updates (`delivery.json`).
+- It cannot call `updateActivity`. The activity changes when that Swift module updates
+  it, with the next push, or when the page next runs.
+- `exact check` refuses a button in the compact and the minimal places, where iOS runs
+  none, and a `press` handler, which needs a page. A `link` still opens the app.
 
 ### Show a live activity on Android
 
