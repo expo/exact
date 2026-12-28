@@ -1084,6 +1084,7 @@ class ExactCanvasView(context: android.content.Context) : InterestCanvas(context
             .arg(root.join("app/src/main/java/exact/android/ExactPredictiveBackStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/SelectMenuStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/TextLanguageStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/TextLineInkStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ScrollClipStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/TextSelectionStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/TextGroupsStub.kt"))

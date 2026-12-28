@@ -534,6 +534,23 @@ For an app with a live Rust data source declared in `rust.module.package`, use t
 the watch build. The watch opens its own instance, so use `watch.sync` for shared state.
 A watch that uses only built-in sources such as `exactTime()` links no app crate.
 
+To answer a call on the watch, put the Swift implementation of `local/pulse` in
+`modules/pulse/watchos/`. The phone uses `modules/pulse/ios/`. Both implementations
+share all operations, streams and grants in `module.contract`. Put native views
+and phone-only grants in a separate module. In shared components, test
+`page.platform == "watchos"` on a resource from `exactPage()`.
+
+The [pulse sample](../../apple/tool/tests/fixtures/watch-pulse/) uses simulated readings.
+It reads the initial value once, subscribes to a `latest-value` stream and starts a
+call from a button. The stream keeps its last sample in memory while the app sleeps.
+It sends nothing to the phone. For a HealthKit provider, declare `requires device.health-read`
+and include that grant in `grants` with `apple.permissions.NSHealthShareUsageDescription`.
+Writing workouts also needs `device.health-write` and `NSHealthUpdateUsageDescription`.
+For a workout that continues in the background, add `requires device.workout-processing`
+to the same module and `"device.workout-processing"` to `grants`. This adds
+`workout-processing` to the watch's `WKBackgroundModes`. Only targets that call a
+HealthKit provider need HealthKit in their profiles. Test real readings on a paired watch.
+
 ```contract
 component Workout:
   state step = 0 persist
@@ -1107,7 +1124,7 @@ Switches for `exact --static-web build`. See the [web reference](../../web/REFER
 |---|---|---|
 | `web` | `{ url_states, snapshots }` | The finite URL states a static build publishes and their snapshots; see [URL snapshots](../../web/REFERENCE.md#url-snapshots). |
 | `web_host` | `patterns` or `exact-path` | Whether the host that serves the build routes by pattern (`patterns`, default) or only by exact path (`exact-path`). A single client shell needs `patterns`. |
-| `web_routes` | object | `client_shell` publishes one document for all routes, none of which can use `render=build`. In a web app with one stack, set `transition` to `"slide"` to [slide between visits](../../web/REFERENCE.md#slide-between-pages-in-one-document), which other hosts ignore. For another site on this origin, list non-root prefixes in `external_paths` and individual paths in `external_exact`. Matching root-relative links use browser navigation and stay out of static publication. See [paths another site serves](#paths-another-site-serves). With `reserved_literals`, the literals of a table without typed parameters and redirects can have characters other than lowercase ASCII letters, digits and `-` on the web. [Overlapping routes](../../web/REFERENCE.md#overlapping-routes) need no option. `preserve_query_order` keeps query keys in order. `numbered_queries` lists keys that also accept a suffix such as `-1`. `separate` names routes that must load on their own; see [routes that load separately](#routes-that-load-separately). |
+| `web_routes` | object | `client_shell` publishes one document for all routes, none of which can use `render=build`. With it, set `transition` to `"fade"` to [cross-fade every page change](../../web/REFERENCE.md#fade-between-pages-in-one-document). In a web app with one stack, `"slide"` [slides between visits](../../web/REFERENCE.md#slide-between-pages-in-one-document). Other hosts ignore `transition`. For another site on this origin, list non-root prefixes in `external_paths` and individual paths in `external_exact`. Matching root-relative links use browser navigation and stay out of static publication. See [paths another site serves](#paths-another-site-serves). With `reserved_literals`, the literals of a table without typed parameters and redirects can have characters other than lowercase ASCII letters, digits and `-` on the web. [Overlapping routes](../../web/REFERENCE.md#overlapping-routes) need no option. `preserve_query_order` keeps query keys in order. `numbered_queries` lists keys that also accept a suffix such as `-1`. `separate` names routes that must load on their own; see [routes that load separately](#routes-that-load-separately). |
 | `web_entries` | list of paths | Paths to pre-render beyond `/`. |
 | `web_closure_limit` | integer from 1 to 4096 | The most URLs the build pre-renders as cold documents. Default: 512. |
 | `web_drawers` | object | Canvas 2D drawers by name, each `{ wasm, memory_pages }`: a WebAssembly file inside the app and its fixed memory, 1 to 65536 pages. |

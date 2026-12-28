@@ -654,7 +654,7 @@ pub(crate) fn cold_nav_intercept(plan: &Plan) -> Result<String, String> {
     // A stamped fragment can need placement before the first link. A gesture while
     // the router loads cancels that placement without superseding a later link.
     let resume = pick(
-        !route_scroll::scroll_kinds(plan).is_empty(),
+        route_scroll::places(plan),
         "if(start.scope&&location.hash){const stop=new AbortController();\
 for(const type of ['wheel','touchmove','pointerdown','keydown'])\
 addEventListener(type,()=>regionNavSeq||=1,{capture:true,passive:true,signal:stop.signal});\
@@ -809,8 +809,9 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
     ));
 
     let boxes = route_scroll::scroll_kinds(plan);
+    let places = route_scroll::places(plan);
     let private = tail_part.contains("savePaths(");
-    if !boxes.is_empty() {
+    if places {
         let node =
             crate::routes::select_template(route_scroll::SCROLL_NODE, "frame-record", frames);
         let nodes = route_scroll::capture_nodes(plan, &boxes, "routeScrollers()", &node, false);
@@ -818,14 +819,14 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
             &format!(",scroll:{{visit:routeTop()[0],window:[scrollX,scrollY],nodes:{nodes}}}");
     }
     tail_part.push_str("};}");
-    if !boxes.is_empty() {
+    if places {
         tail_part.push_str("if(!regionNavSeq&&!hidden)routeScrollRestore(true);");
     }
     // The page left its own entry before this module loaded, and only the current entry can be
     // written. Every entry that this document writes carries the capture until Back takes it, so
     // it outlives a reload. History never holds the path of a private row.
     let public_scroll = pick(
-        !boxes.is_empty(),
+        places,
         ",scroll:{...left.scroll,nodes:left.scroll.nodes.filter(([path])=>publicPath(path))}",
     );
     let public = format!("{{...left,focus:publicPath(left.focus)?left.focus:[]{public_scroll}}}");

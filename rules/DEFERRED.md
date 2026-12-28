@@ -126,8 +126,8 @@ than the beta still needs that reason answered.
 - **Compile-time selection of `page.platform` beyond views, values, actions and packages** ([LLP 1258.003 D4](../llp/1258.003-button-sizing-layered-shadows-and-admission-parity.rfc.md)).
   The owner waiver of 2026-12-23 covers the arms of an `if`, the alternatives of a
   value, and the images and packages that only those arms use: a named target leaves
-  out what it never shows or runs. A comparison passed as a prop, a widget, a live
-  activity and a watch app keep both arms.
+  out what it never shows or runs. The same waiver covers the watch entry.
+  A comparison passed as a prop, a widget and a live activity keep both arms.
 - **Verification-only syntax in ordinary app source** (`Id<T, carrier>`, `parseId`, `formatId`;
   LLP 1196). It stays opt-in until real apps show it earns its place (D6).
 - **A second primary authoring surface.** Contract is the primary surface (LLP 1207 D6).
@@ -167,6 +167,7 @@ than the beta still needs that reason answered.
 - **`@exact/local-network`** (LLP 1133.036, the owner's standing waiver of 2026-12-23 for requested features). A companion app can find its device by the service that it announces on iOS, macOS, Android and Linux, and talk to it in plain HTTP from `app.ts`. On Linux the request comes from a module of the app. Announcing a service and Windows stay out.
 
 - **`@exact/app-icon`** (LLP 1163, the owner's standing waiver of 2026-12-23 for requested features). A person can choose the app's icon on Android from the icons that `app.json` lists. iOS follows, then a read that answers `available = false` on macOS, the web, Linux and Windows. The chosen icon in Recents stays out.
+- **`@exact/sensors`** (LLP 1172.008.000 §3.6, the owner's standing waiver of 2026-12-23 for requested features). A page can follow the angle and status of a hinge on iOS and Android. Motion, steps and altitude stay out.
 
 - **`@exact/dictionary`** (LLP 1172.008.000 §3.7, the owner's standing waiver of 2026-12-23 for requested features). Study cards can check for a definition and show it in the system dictionary on iOS and macOS. Android, the web, Linux and Windows stay out, because they have no system dictionary to open.
 

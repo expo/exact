@@ -201,9 +201,12 @@ internal fun CanvasPrimitives.drawParagraph(
         val text = SpannableStringBuilder()
         scene.textRuns(node, accessible = false) { run, background ->
             val letters = run.paragraphInk(color)
-            if (INLINE_ATOMS && appendAtoms(text, node, run, letters, background, width)) return@textRuns
-            val paint = measurer.drawPaintFor(run, letters)
-            text.append(node.layoutText(run.text), InlineStyle(paint, background), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            val start = text.length
+            if (!INLINE_ATOMS || !appendAtoms(text, node, run, letters, background, width)) {
+                val paint = measurer.drawPaintFor(run, letters)
+                text.append(node.layoutText(run.text), InlineStyle(paint, background), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            if (LINE_INKS) text.inkLines(run, start, background)
         }
         text
     }
@@ -212,9 +215,11 @@ internal fun CanvasPrimitives.drawParagraph(
     if (TEXT_SELECTION && view != null) {
         // The platform draws the background of a run together with its letters, above any highlight.
         if (scene.highlights(view, node) && scene.paintsRuns(node)) {
-            return InlineStyle.drawApart(layout, canvas) { scene.drawHighlight(view, canvas, node, shaped = false) }
+            return InlineStyle.drawApart(layout, canvas, letters = { layout.drawInked(canvas) }) {
+                scene.drawHighlight(view, canvas, node, shaped = false)
+            }
         }
         scene.drawHighlight(view, canvas, node, shaped = false)
     }
-    layout.draw(canvas)
+    layout.drawInked(canvas)
 }

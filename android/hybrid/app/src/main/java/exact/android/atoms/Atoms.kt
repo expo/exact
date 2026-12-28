@@ -150,6 +150,8 @@ internal open class AtomSpan(
     /** Where the pill was last drawn in its layout, in pixels. */
     val box = RectF()
 
+    /** Whether a pass draws only the lines of the text around the pill. */
+    var hidden = false
     var showsFill = true
     var showsLabel = true
 
@@ -162,7 +164,7 @@ internal open class AtomSpan(
     override fun draw(
         canvas: Canvas, text: CharSequence?, start: Int, end: Int, x: Float, top: Int, y: Int, bottom: Int, paint: Paint,
     ) {
-        val atom = atom ?: return
+        val atom = atom?.takeIf { !hidden } ?: return
         box.set(x, y + style.ascent() + density, x + width, y + style.descent())
         val ink = atom.ink ?: style.color
         val corner = if (atom.radius < 0f) style.textSize * 0.3f else atom.radius * density
@@ -373,7 +375,7 @@ internal fun ExactCanvasView.readyPills(layout: StaticLayout) {
 internal fun ExactCanvasView.drawSelectedPills(canvas: Canvas, node: SceneNode): Boolean {
     val layout = node.cachedLayout?.takeIf { node.hasPills && scene.highlights(this, node) } ?: return false
     InlineStyle.drawApart(layout, canvas, letters = {
-        scene.drawInk(node, canvas, layout.paint, density) { layout.draw(canvas) }
+        scene.drawInk(node, canvas, layout.paint, density) { layout.drawInked(canvas) }
     }) { scene.drawHighlight(this, canvas, node, shaped = false) }
     return true
 }
@@ -386,6 +388,10 @@ internal fun Spanned.showPills(fills: Boolean, labels: Boolean) {
         span.showsFill = fills
         span.showsLabel = labels
     }
+}
+
+internal fun Spanned.hidePills(hidden: Boolean) {
+    for (span in getSpans(0, length, AtomSpan::class.java)) span.hidden = hidden
 }
 
 /** Whether the point, in dp of the text's box, is on a pill that hears a press. The pill keeps it from the text. */

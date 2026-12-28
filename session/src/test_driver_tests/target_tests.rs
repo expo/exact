@@ -448,3 +448,40 @@ fn a_target_refuses_every_package_call_beside_a_collection() {
     }
     assert_eq!(refused("device", "getInfo", "DeviceInfo", "web"), "");
 }
+
+#[test]
+fn fold_drives_the_hinge_stream_while_the_page_is_mounted() {
+    let dir = app(
+        include_str!("../../../modules/packages/sensors/tests/page/app.test.contract"),
+        &[
+            (
+                "app.json",
+                include_str!("../../../modules/packages/sensors/tests/page/app.json"),
+            ),
+            (
+                "app.contract",
+                include_str!("../../../modules/packages/sensors/tests/page/app.contract"),
+            ),
+        ],
+    );
+    for target in ["ios", "android"] {
+        let out = on(&dir, None, &[target]);
+        assert_eq!(
+            out.text,
+            format!("{target}: 2 tests, 0 failed"),
+            "{:?}",
+            out.findings
+        );
+    }
+    for target in ["web", "macos", "linux", "windows", "tvos"] {
+        let errors = contract::preflight(&dir.0, Some(target)).unwrap_err();
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.code == "contract-module-target-unsupported"
+                    && e.remedy.contains("hingeChanges")
+                    && e.remedy.contains("iOS or Android")),
+            "{target}: {errors:?}"
+        );
+    }
+}
