@@ -609,9 +609,7 @@ fn a_translated_collection_is_warned_where_it_cannot_follow_the_person() {
     }
 }
 
-/// Whether `exact check <target>` warns about `key` of this `app.json`, or without one. The app has
-/// a small `icon.png`.
-fn warns(target: &str, key: &str, manifest: Option<Value>) -> bool {
+fn run_with_manifest(command: &str, manifest: Option<Value>) -> exact_op::Envelope {
     let app = tempfile::tempdir().unwrap();
     let source = "component App:\n  state units = \"metric\" persist\n  action flip:\n    units = \"imperial\"\n  view:\n    button units press=flip\n";
     std::fs::write(app.path().join("app.contract"), source).unwrap();
@@ -622,11 +620,18 @@ fn warns(target: &str, key: &str, manifest: Option<Value>) -> bool {
     let mut picture = png::Encoder::new(picture, 1, 1).write_header().unwrap();
     picture.write_image_data(&[0]).unwrap();
     picture.finish().unwrap();
-    let argv = format!("check {target}");
-    let argv: Vec<_> = argv.split(' ').map(String::from).collect();
-    let (op, request) = crate::parse::parse(&crate::grammar(), &argv, app.path()).unwrap();
-    let mut findings = (op.handler)(&request).findings.into_iter();
-    findings.any(|d| d.id == ids::CHECK_WARNING.name && d.actual.as_deref() == Some(key))
+    let svg = r#"<svg xmlns="http://www.w3.org/2000/svg"/>"#;
+    std::fs::write(app.path().join("icon.svg"), svg).unwrap();
+    let argv: Vec<_> = command.split_whitespace().map(String::from).collect();
+    crate::run(&argv, app.path())
+}
+
+fn warns(host: &str, key: &str, manifest: Option<Value>) -> bool {
+    let out = run_with_manifest(&format!("check {host}"), manifest);
+    assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+    out.findings
+        .iter()
+        .any(|d| d.id == ids::CHECK_WARNING.name && d.actual.as_deref() == Some(key))
 }
 
 #[test]
@@ -651,20 +656,57 @@ fn an_icon_that_ios_does_not_take_is_named() {
 #[test]
 fn icons_without_a_png_for_android_or_macos_are_named() {
     let app = json!({"id": "org.example.units", "name": "Units"});
-    let warns = |target: &str, icons: Value| {
-        warns(target, "icons", Some(json!({"app": app, "icons": icons})))
-    };
+    let warns_for =
+        |host: &str, icons: Value| warns(host, "icons", Some(json!({"app": app, "icons": icons})));
     let svg = json!({"src": "icon.svg", "sizes": "any", "purpose": "any maskable"});
     let png = |purpose: &str| json!({"src": "icon.png", "purpose": purpose});
     for host in ["android", "macos"] {
-        assert!(warns(host, json!([svg])), "{host}");
-        assert!(warns(host, json!([svg, png("monochrome")])), "{host}");
-        assert!(!warns(host, json!([svg, png("any")])), "{host}");
-        assert!(!warns(host, json!([png("maskable")])), "{host}");
-        assert!(!warns(host, json!([])), "{host}");
+        assert!(!warns(host, "icons", Some(json!({"app": app}))), "{host}");
+        assert!(warns_for(host, json!([svg, png("monochrome")])), "{host}");
+        assert!(!warns_for(host, json!([svg, png("any")])), "{host}");
+        assert!(!warns_for(host, json!([png("maskable")])), "{host}");
+        assert!(!warns_for(host, json!([])), "{host}");
     }
-    // A Play export takes its icon from `--icon`.
-    assert!(!warns("android --profile play", json!([svg])));
+}
+
+fn svg_app(command: &str) -> exact_op::Envelope {
+    let app = json!({"id": "org.example.units", "name": "Units"});
+    let icons = json!([{"src": "icon.svg", "sizes": "any", "purpose": "any maskable"}]);
+    run_with_manifest(command, Some(json!({"app": app, "icons": icons})))
+}
+
+#[test]
+fn local_checks_and_builds_warn_once_for_an_svg_icon_and_fail_under_strict() {
+    for host in ["android", "macos"] {
+        for command in [format!("check {host}"), format!("build {host} --plan")] {
+            for (flags, exit) in [("", 0), (" --strict", 1)] {
+                let command = format!("{command}{flags}");
+                let out = svg_app(&command);
+                let [warning] = &out.findings[..] else {
+                    panic!("{command}: {:?}", out.findings);
+                };
+                assert_eq!(warning.id, ids::CHECK_WARNING.name, "{command}");
+                assert_eq!(warning.actual.as_deref(), Some("icons"), "{command}");
+                assert_eq!(out.exit_code, exit, "{command}");
+                if command.starts_with("build") {
+                    assert_eq!(out.result.is_null(), exit == 1, "{command}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_play_export_uses_its_own_icon() {
+    for command in [
+        "release android --strict",
+        "check android --profile play --strict",
+        "check android --profile PLAY --strict",
+        "build android --release --profile PlAy --plan --strict",
+    ] {
+        let out = svg_app(command);
+        assert_eq!(out.exit_code, 0, "{command}: {:?}", out.findings);
+    }
 }
 
 #[test]
