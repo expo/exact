@@ -1090,12 +1090,59 @@ fn adaptive_panel(plan: &Plan, node: &NodesRow) -> bool {
         })
 }
 
-/// The sheet routes whose visits can show the page `node`. A test of the visit's name between the
-/// page and its loop narrows them.
+/// Can the test of a visit's name take this arm? An unrelated condition can take either arm.
+#[cfg(not(exact_core_no_std))]
+fn allows_route(
+    plan: &Plan,
+    ops: &[(Opcode, u64, usize)],
+    depth: usize,
+    name: &str,
+    yes: bool,
+    budget: u8,
+) -> bool {
+    use Opcode::{
+        BindLocal, DropLocal, Eq, Field, Jump, JumpIfFalse, LoadItem, LoadLocal, Ne, Not, Str,
+    };
+    match ops {
+        [(LoadItem, d, _), (Field, 1, _), (Str, id, _), (op @ (Eq | Ne), _, _)]
+        | [(Str, id, _), (LoadItem, d, _), (Field, 1, _), (op @ (Eq | Ne), _, _)]
+            if *d as usize == depth =>
+        {
+            (plan.str(StrId(*id as u32)) == name) == (yes == (*op == Eq))
+        }
+        // Short-circuit && and || jump to the saved left operand when it decides the result.
+        [body @ .., (Jump, _, _), (LoadLocal, _, saved), (DropLocal, _, _)] if budget > 0 => {
+            let Some(at) = body
+                .iter()
+                .position(|&(op, target, _)| op == JumpIfFalse && target as usize == *saved)
+            else {
+                return true;
+            };
+            let (left, and) = match &body[..at] {
+                [left @ .., (BindLocal, ..), (LoadLocal, ..)] => (left, true),
+                [left @ .., (BindLocal, ..), (LoadLocal, ..), (Not, ..)] => (left, false),
+                _ => return true,
+            };
+            let [(DropLocal, ..), right @ ..] = &body[at + 1..] else {
+                return true;
+            };
+            let allows = |part| allows_route(plan, part, depth, name, yes, budget - 1);
+            if and == yes {
+                allows(left) && allows(right)
+            } else {
+                allows(left) || allows(right)
+            }
+        }
+        _ => true,
+    }
+}
+
+/// The sheet routes whose visits can show this keyed page. The compiler inlines navigation
+/// attributes at each call, so the enclosing arms include the guards at that call.
 #[cfg(not(exact_core_no_std))]
 fn page_routes<'p>(plan: &'p Plan, node: &NodesRow) -> Vec<&'p RoutesRow> {
     use exact_plan::{RegionKind, RoutePresentation::*, Stdlib};
-    use Opcode::{Eq, Field, LoadItem, Ne, Return, Str};
+    use Opcode::{Call, Field, LoadItem, LoadSlot, Return};
     let sheet = |r: &&RoutesRow| matches!(r.presentation, Sheet | ModalOnCompact);
     let mut routes: Vec<_> = plan.routes.iter().filter(sheet).collect();
     let around = |arm| {
@@ -1103,35 +1150,39 @@ fn page_routes<'p>(plan: &'p Plan, node: &NodesRow) -> Vec<&'p RoutesRow> {
             .map(|arm| (arm, plan.region(plan.arm(arm).region)))
     };
     let operations = |subject| {
-        exact_plan::bytecode::instructions(plan.code(subject))
-            .map_while(Result::ok)
-            .map(|i| (i.op, i.args[0]))
+        crate::code::Scan::instructions(plan.code(subject))
+            .take_while(|i| i.op != Return)
+            .map(|i| (i.op, i.args[0], i.pc))
+            .collect::<Vec<_>>()
     };
     for (arm, region) in around(node.arm) {
         if region.kind == RegionKind::Each {
-            let list = operations(region.subject)
-                .filter(|(op, _)| *op != Return)
-                .last();
-            if list == Some((Opcode::Call, Stdlib::Stack as u64)) {
+            let ops = operations(region.subject);
+            let stack = match ops.as_slice() {
+                [.., (Call, id, _)] => *id == Stdlib::Stack as u64,
+                // t.stack must come from nav.tabs. Both are field 1 of their record.
+                [(LoadItem, d, _), (Field, 1, _)] => {
+                    let Some((_, tabs)) = around(region.arm).nth(*d as usize) else {
+                        break;
+                    };
+                    let list = operations(tabs.subject);
+                    tabs.kind == RegionKind::Each
+                        && matches!(list.as_slice(), [(LoadSlot, slot, _), (Field, 1, _)]
+                            if plan.router.is_some_and(|r| u64::from(r.0) == *slot))
+                }
+                _ => false,
+            };
+            if stack {
                 return routes;
             }
             break;
         }
-        if region.kind != RegionKind::When {
-            continue;
-        }
-        let ops: Vec<_> = operations(region.subject).collect();
-        let (depth, name, same) = match ops[..] {
-            [(LoadItem, depth), (Field, 1), (Str, name), (op @ (Eq | Ne), _), (Return, _)]
-            | [(Str, name), (LoadItem, depth), (Field, 1), (op @ (Eq | Ne), _), (Return, _)] => {
-                (depth, name, op == Eq)
+        if region.kind == RegionKind::When {
+            if let Some(depth) = around(region.arm).position(|(_, r)| r.kind == RegionKind::Each) {
+                let ops = operations(region.subject);
+                let yes = region.arms.iter().next() == Some(arm);
+                routes.retain(|r| allows_route(plan, &ops, depth, plan.str(r.name), yes, 32));
             }
-            _ => continue,
-        };
-        let visit = around(region.arm).position(|(_, r)| r.kind == RegionKind::Each);
-        if visit == Some(depth as usize) {
-            let wanted = same == (region.arms.iter().next() == Some(arm));
-            routes.retain(|r| (plan.str(r.name) == plan.str(StrId(name as u32))) == wanted);
         }
     }
     Vec::new()
@@ -1146,13 +1197,17 @@ fn limited_routes<'p>(plan: &'p Plan, node: &NodesRow) -> Vec<&'p RoutesRow> {
     {
         return Vec::new();
     }
-    let mut routes = page_routes(plan, node);
-    let all = routes.len();
-    routes.retain(|r| plan.sheet_stops(r).next().is_some());
-    if routes.len() < all && page_detents(plan, node).is_some() {
-        routes.clear();
+    let routes = page_routes(plan, node);
+    if routes.iter().any(|r| plan.sheet_stops(r).next().is_none()) {
+        return Vec::new();
     }
     routes
+}
+
+/// A literal list owned by the page applies only when the route has no stops of its own.
+#[cfg(not(exact_core_no_std))]
+pub fn owns_page_stops(plan: &Plan, node: &NodesRow) -> bool {
+    page_detents(plan, node).is_some() && limited_routes(plan, node).is_empty()
 }
 
 /// Whether a page of the plan limits the stops of its sheet route.

@@ -573,6 +573,7 @@ column navigationKey=`${e.id}` navigationDetent=(editing ? "medium large" : "120
 ```
 
 - Name heights from the route's `detents`, spelled the same way and each once. Every possible value must be written out in the app, and none can be empty. In a conditional, either branch can list the heights in any order. The route sets their order.
+- In a tab, put the same binding on the keyed page inside `for e in t.stack key=e.id:` under `for t in nav.tabs key=t.name:`. If a page serves several sheet routes, each needs `detents` for a computed list. Use a test such as `if e.name == "lookup" || e.name == "notes":` to limit the binding to those routes.
 - For a single literal, write the heights from shortest to tallest, as in `navigationDetent="medium large"`. In that literal, keep point heights separate from `medium` and percentages.
 - If the current height is no longer offered, the sheet moves to the next taller one, or to the tallest that is left. When the height is offered again, the sheet stays where it is. To move it back, also bind `navigationSelectedDetent`.
 - While the `undimmed` height is not offered, the page behind is dimmed and takes no touches.

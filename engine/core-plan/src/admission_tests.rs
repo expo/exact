@@ -82,7 +82,8 @@ component App:
     };
     let choice = |a: &str, b: &str| format!(r#"navigationDetent=(editing ? "{a}" : "{b}")"#);
     let lookup = r#"e.name == "lookup""#;
-    let either = r#"e.name != "reader""#;
+    let shared = r#"e.name != "reader""#;
+    let either = r#"e.name == "lookup" || e.name == "notes""#;
     let ios = |guard: &str, detent: &str| gap(AdmissionHost::UIKit, guard, detent);
     let (absent, stops) = (
         Some("prop.navigationDetent".into()),
@@ -104,7 +105,16 @@ component App:
     // A page that asks for the sheet itself keeps its literal list there.
     let own = r#"navigationPresentation="modal" navigationDetent="200 large""#;
     assert_eq!(ios(r#"e.name == "plain""#, own), None);
-    assert_eq!(ios(either, own), None);
+    assert_eq!(ios(shared, own), None);
+    assert_eq!(ios(shared, &whole), absent);
+    assert_eq!(ios(either, own), stops);
+    for guard in [
+        format!("{lookup} && editing"),
+        format!("editing && {lookup}"),
+    ] {
+        assert_eq!(ios(&guard, &whole), None);
+        assert_eq!(ios(&guard, &choice("300", "120")), stops);
+    }
     assert_eq!(ios(lookup, own), stops);
     use AdmissionHost::*;
     for host in [AppKit, AndroidCanvas, Gtk] {
@@ -118,6 +128,38 @@ component App:
     let plan = contract::compile(&long).unwrap();
     let missing = DYNAMIC.admit_on(UIKit, &plan, |_, _| {}).unwrap().missing;
     assert!(missing.contains_key("value.prop.navigationDetent-stops"));
+}
+
+#[test]
+fn a_sheet_can_limit_its_stops_in_a_tab_stack() {
+    let source = r#"routes nav:
+  tab reader "/":
+    lookup "/lookup" modal detents="120 medium large"
+    plain "/plain" modal
+  tab other "/other"
+component App:
+  state editing = false
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for t in nav.tabs key=t.name:
+        for e in t.stack key=e.id:
+          if e.name == "lookup":
+            column navigationKey=`${e.id}` navigationDetent=(editing ? "medium large" : "120"):
+              text "Definition"
+"#;
+    let plan = contract::compile(source).unwrap();
+    let report = DYNAMIC
+        .admit_on(AdmissionHost::UIKit, &plan, |_, _| {})
+        .unwrap();
+    assert!(
+        !report
+            .missing
+            .keys()
+            .any(|k| k.contains("navigationDetent")),
+        "{:?}",
+        report.missing
+    );
+    assert!(crate::native_tables::limits_sheet_stops(&plan));
 }
 
 #[test]

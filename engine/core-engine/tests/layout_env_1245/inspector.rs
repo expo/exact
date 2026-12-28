@@ -838,6 +838,40 @@ fn check_selection(source: &str, large: u32, small: u32) {
 
 #[cfg(all(exact_native, not(any(exact_host_appkit, exact_android_canvas))))]
 #[test]
+fn a_shared_page_leaves_the_routes_own_stops_intact() {
+    let source = r#"routes nav:
+  home "/":
+    detail "/detail" modal detents="120 medium large"
+    plain "/plain" modal
+component App:
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back" width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        if e.name == "home":
+          column navigationKey=`${e.id}`:
+            text "Presenter"
+        else:
+          column navigationKey=`${e.id}` navigationPresentation="modal" navigationDetent="200 large" testId="page":
+            text "Definition"
+"#;
+    let restricted = source
+        .replace("else:", r#"if e.name == "detail":"#)
+        .replace("200 large", "large");
+    for (page, expected) in [(source, 0), (restricted.as_str(), 0b100)] {
+        let plan = compile(page);
+        let mut engine = grouped::uikit(&plan, host(sample_at(390., 810.).viewport()));
+        engine.open("/detail").unwrap();
+        let mut scene = Snapshot::default();
+        sync_snapshot(&mut engine, &mut scene);
+        let root = node_id(&mut engine, "page");
+        assert!(scene.entries().iter().any(|(entry, _)| entry.node == root));
+        let (chrome, _) = scene.row::<exact_scene::Chrome>(root).unwrap();
+        assert_eq!(chrome.sheet_stops, expected);
+    }
+}
+
+#[cfg(all(exact_native, not(any(exact_host_appkit, exact_android_canvas))))]
+#[test]
 fn a_page_publishes_the_stops_it_leaves_available() {
     let source = r#"
 routes nav:

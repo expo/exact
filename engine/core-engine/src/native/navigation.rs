@@ -132,7 +132,7 @@ impl crate::publication::Projection {
     ) -> Result<(), String> {
         let reader = core.reader();
         let backs = if let Some(nav) = with_bar::<SELECT, _>(self.nav.as_mut()) {
-            nav.publish(&reader, numbers, &mut self.tables.sides, pushed, plan)?
+            nav.publish(core, &reader, numbers, &mut self.tables.sides, pushed, plan)?
         } else {
             Vec::new()
         };
@@ -361,6 +361,7 @@ impl Navigation {
 
     pub(super) fn publish(
         &mut self,
+        core: &exact_core::CoreSession,
         reader: &ReaderProjection,
         numbers: &NodeNumbers,
         sides: &mut Sides,
@@ -579,7 +580,13 @@ impl Navigation {
                     if SHEET_STOPS {
                         if let Some(Value::Str(words)) = props.get(PropId::NavigationDetent as u16)
                         {
-                            available = words.with_str(|words| plan.sheet_stop_set(route, words));
+                            let page_owned = core
+                                .declaration(row.id)
+                                .and_then(|id| plan.nodes.get(id as usize))
+                                .is_some_and(|n| exact_core_plan::native_tables::owns_page_stops(plan, &n));
+                            if !page_owned {
+                                available = words.with_str(|words| plan.sheet_stop_set(route, words));
+                            }
                         }
                     }
                     // UIKit places its sheets itself and compares the whole word.
