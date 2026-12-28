@@ -585,3 +585,50 @@ fn a_percentage_minimum_height_counts_in_a_given_height_and_in_a_limited_grid() 
         ],
     );
 }
+
+/// A flex container that a row stretches asks for the widths of its items only then. A grid in one
+/// keeps the width that it had without its percentage `min-height`, unless the height was known
+/// before. The boxes are Chromium's.
+#[test]
+fn a_grid_in_a_flex_container_in_a_late_row_keeps_its_first_width() {
+    let full = LengthValue::Percent(1.);
+    let mut wrapping = style(Display::Flex);
+    wrapping.flex_wrap = FlexWrap::Wrap;
+    let mut start = style(Display::Flex);
+    start.align_items = AlignItems::FlexStart;
+    let mut tall = style(Display::Flex);
+    tall.size[1] = px(100.);
+    let mut column = style(Display::Flex);
+    column.flex_direction = FlexDirection::Column;
+    let (row, block) = (style(Display::Flex), style(Display::Block));
+    for known_row in [false, true] {
+        let mut grid = style(Display::Grid);
+        grid.justify_content = JustifyContent::FlexStart;
+        if known_row {
+            grid.grid.rows = vec![GridTrackSize::Length(px(100.))];
+        } else {
+            grid.size[1] = px(100.);
+        }
+        for (around, known) in [
+            (vec![&wrapping], false),
+            (vec![&start], false),
+            (vec![&row, &block], false),
+            (vec![&row, &column], false),
+            (vec![&tall, &block], true),
+        ] {
+            let mut picture = style(Display::Block);
+            picture.size[1] = full;
+            let mut inner = style(Display::Grid);
+            inner.min_size[1] = full;
+            let mut item = node(inner, vec![image(picture)]);
+            let width = if known_row || known { 200. } else { 40. };
+            let mut boxes = vec![[0., 0., 320., 100.]];
+            for s in around.into_iter().rev() {
+                item = node(s.clone(), vec![item]);
+                boxes.push([0., 0., width, 100.]);
+            }
+            boxes.extend([[0., 0., width, 100.], [0., 0., 200., 100.]]);
+            assert_boxes(node(grid.clone(), vec![item]), &boxes);
+        }
+    }
+}

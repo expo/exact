@@ -166,7 +166,7 @@ impl GridFrame {
 
     /// When the height that a question for an item's width takes from its rows became known. A
     /// column that wraps asks for its content's widths in its own height, whenever that is known.
-    fn height_known(&self, ctx: &StepContext<'_>, item: Item) -> HeightKnown {
+    pub(super) fn height_known(&self, ctx: &StepContext<'_>, item: Item) -> HeightKnown {
         let asked = match &self.kind {
             QuestionKind::Intrinsic(input) => input.height_known,
             _ => HeightKnown::First,

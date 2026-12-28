@@ -101,8 +101,9 @@ pub enum HeightKnown {
 
 impl HeightKnown {
     /// For what is in a box with this style: a height that is a length is known at once.
+    #[inline]
     pub fn inside(self, style: &crate::BoxStyle, calc: &crate::CalcTable) -> Self {
-        if style.size[1].is_auto() || style.size[1].reads_basis(calc) {
+        if self == Self::First || style.size[1].is_auto() || style.size[1].reads_basis(calc) {
             self
         } else {
             Self::First
