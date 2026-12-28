@@ -98,13 +98,12 @@ impl Layout {
         let mut sides = [StaticAlignment::Near; 2];
         sides[physical(a, c.writing)] = Packing::justify(parent.justify_content, c.flex_reverse[a])
             .static_alignment(c.flex_reverse[a], c.reverse[a]);
-        let alignment = match ctx.tree.style(node).alignment_in(parent) {
-            AlignItems::Baseline => AlignItems::Start,
-            AlignItems::LastBaseline => AlignItems::End,
-            other => other,
-        };
-        sides[physical(b, c.writing)] = cross_packing(alignment, c.flex_reverse[b])
-            .static_alignment(c.flex_reverse[b], c.reverse[b]);
+        sides[physical(b, c.writing)] = static_cross(
+            ctx.tree.style(node),
+            parent,
+            c.flex_reverse[b],
+            c.reverse[b],
+        );
         let entry = OutOfFlow {
             node,
             static_position: LayoutPoint {

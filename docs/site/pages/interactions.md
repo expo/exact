@@ -911,17 +911,19 @@ With `screen` from [`exactViewport()`](styles.md), set `-exact-scroll-indicator-
 
 ### Center a short answer and keep the first line in reach
 
-Put the answer and its explanation in a single `column`. With just one child, `justify-content="space-around"` splits any spare height equally above and below it.
+Write `justify-content="safe center"` on the `scroll`. It centers the content while it fits, and starts it at the top once it is taller than the card.
 
 ```contract
 component App:
   view:
-    scroll display="flex" flex-direction="column" height=300 justify-content="space-around":
+    scroll display="flex" flex-direction="column" height=300 justify-content="safe center":
       column flex-shrink=0:
         text "A short answer" font="-exact-body"
 ```
 
-`flex-shrink=0` keeps the column at its full height. If the explanation or a [larger font](styles.md#font-sizes) makes the column taller than the card, it starts at the top and you can scroll to the last line. The answer centers again as soon as it fits. Plain `center` can put the first line above the scrollable area.
+`flex-shrink=0` keeps the column at its full height. If an explanation or a [larger font](styles.md#font-sizes) makes the column taller than the card, you can scroll from its first line to its last. The answer centers again as soon as it fits. Plain `center` can put the first line above the scrollable area.
+
+`justify-content`, `align-items`, `align-self`, `align-content` and `justify-items` take `safe` before `center`, `end`, `flex-end`, `start` and `flex-start`. They take `unsafe` too, which lets the content pass the start edge.
 
 ### Keep the last row and scroll indicator above a bottom bar on iOS
 

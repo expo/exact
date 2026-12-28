@@ -250,7 +250,8 @@ fn include_baselines(group: &mut Baselines, child: &Fragment, style: &BoxStyle, 
 }
 
 fn alignment_divisor(style: &BoxStyle) -> i32 {
-    match style.align_content {
+    // Columns never move past the start edge, so `safe` and `unsafe` change nothing.
+    match style.align_content.split_safe().0.split_unsafe().0 {
         AlignContent::End | AlignContent::FlexEnd => 1,
         AlignContent::Center | AlignContent::SpaceAround | AlignContent::SpaceEvenly => 2,
         _ => 0,
