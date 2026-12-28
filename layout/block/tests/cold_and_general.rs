@@ -108,6 +108,9 @@ impl MeasureLeaf for Words {
     fn text_can_overflow(&self) -> bool {
         true
     }
+    fn baseline_stays_in_box(&self) -> bool {
+        false
+    }
     fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
         let width = known[0].unwrap_or(units(200));
         let fit = (width.raw() / 64 / 40).max(1);

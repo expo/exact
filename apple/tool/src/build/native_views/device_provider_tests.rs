@@ -1281,6 +1281,34 @@ component App:
     compile("macos", &selected);
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn reading_text_preserves_the_selected_base() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    for (name, content) in local::install::files("reading-text").unwrap() {
+        let file = app.join("modules/reading-text").join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, content).unwrap();
+    }
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"example.reading","name":"Reading"},"packages":["local/reading-text"]}"#,
+    )
+    .unwrap();
+    fs::copy(
+        root().join("modules/schema/src/local/install/reading-text/sentence.contract"),
+        app.join("app.contract"),
+    )
+    .unwrap();
+    let mut program = build_view(
+        app,
+        &packages_for(app, "macos"),
+        Some("ReadingSentence.swift"),
+    );
+    assert!(program.status().unwrap().success());
+}
+
 #[test]
 fn live_text_tracks_the_displayed_page() {
     let dir = tempfile::tempdir().unwrap();

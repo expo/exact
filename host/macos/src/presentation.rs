@@ -98,8 +98,14 @@ struct PresentedApp {
 impl PresentedApp {
     fn select_modules(&self, config: &MacosAppConfig, release: bool) -> SelectedPlan {
         let views = self.packages.local_views();
-        let mut selected =
-            select::select_with_modules(&self.plan, config, release, views, self.packages.calls);
+        let mut selected = select::select_with_modules(
+            &self.plan,
+            config,
+            release,
+            views,
+            self.packages.calls,
+            self.account.is_some(),
+        );
         selected.picked_files = self.packages.calls && self.packages.picked_files;
         selected.protocol_handlers =
             self.packages.has_protocol_handlers() || self.packages.reminder_paths;

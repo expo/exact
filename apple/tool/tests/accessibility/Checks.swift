@@ -70,6 +70,7 @@ final class AccessibilityChecks {
     }
     guard snapshot.header.revision > waitingFor, host.acknowledgement == nil, host.failure == nil
     else { return poll() }
+    if CommandLine.arguments.contains("--collection-items") { return checkItems(host, snapshot) }
     if visibilityWork { return measureVisibility(host, snapshot) }
     if CommandLine.arguments.contains("--inline-controls") { return checkInline(host, snapshot) }
     if CommandLine.arguments.contains("--editor-hints") { return checkEditors(host, snapshot) }
@@ -437,6 +438,43 @@ final class AccessibilityChecks {
     if !control.accessibilityActivate() { failures.append("no press at step \(step)") }
     poll()
   }
+  private func checkItems(_ host: SessionView, _ snapshot: Snapshot) {
+    let groups = host.accessibilityElements as? [NSObject] ?? []
+    guard groups.map({ $0.accessibilityLabel }) == ["Fruits", "Folders", "Seats"],
+      groups.map({ $0.accessibilityContainerType }) == [.list, .list, .semanticGroup],
+      let list = groups.first,
+      let items = list.accessibilityElements as? [NSObject],
+      items.map({ $0.accessibilityLabel }) == ["Apple", "Banana", "Cherry"],
+      items.allSatisfy({ $0.isAccessibilityElement && !$0.accessibilityTraits.contains(.button) })
+    else {
+      failures.append("expected Fruits, Folders and Seats with three options in Fruits")
+      return finish()
+    }
+    let selected = items.filter { $0.accessibilityTraits.contains(.selected) }
+    records.append(["selected": selected.compactMap { $0.accessibilityLabel }])
+    guard items.map({ $0.accessibilityTraits.contains(.notEnabled) }) == [true, false, false] else {
+      failures.append("expected only Apple to be disabled")
+      return finish()
+    }
+    for (group, name) in zip(groups.dropFirst(), ["Projects", "A1"]) {
+      guard let members = group.accessibilityElements as? [NSObject], members.count == 1,
+        members[0].accessibilityLabel == name, members[0].isAccessibilityElement,
+        members[0].accessibilityTraits.contains(.selected)
+      else {
+        failures.append("expected one selected item named \(name)")
+        return finish()
+      }
+    }
+    guard step == 0 else { return finish() }
+    waitingFor = snapshot.header.revision
+    step += 1
+    guard items[2].accessibilityActivate() else {
+      failures.append("Cherry refused activation")
+      return finish()
+    }
+    poll()
+  }
+
   /// The state that VoiceOver reads, the side of the chevron, and the lines in the card.
   private func checkDisclosure(_ host: SessionView, _ snapshot: Snapshot) {
     func view(_ name: String) -> UIView? {
