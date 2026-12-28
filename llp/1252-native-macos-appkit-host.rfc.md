@@ -119,6 +119,16 @@ its own links even when the initial view is a single label.
 
 #### App-owned Swift code and resources
 
+On macOS the desktop window provider can call
+`try context.setRoute(path, in: container)` with an empty view it owns.
+The host validates the destination and opens a rooted session under the
+owning window's `ExactApp`. Route guards apply on every open. A new path
+updates that session. Passing `nil`, closing the module or changing accounts
+retires it. A child cannot embed another route. The module owns presentation
+and the host never registers the container as a document window.
+`native_panel_sessions` checks the session identity, guard redirect,
+recursive mount refusal and a reply after unmount.
+
 The macOS CLI checks the SDK in `DEVELOPER_DIR`, then the selected developer directory
 when no override is set. An explicit selection takes precedence over the default Xcode bundle.
 The iOS readiness check and the Mac development snapshot follow the same rule.

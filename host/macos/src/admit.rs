@@ -156,6 +156,16 @@ pub(super) fn plan_refusals(
     use exact_schema::{NodeType, PropId};
 
     let mut refusals = std::collections::BTreeMap::new();
+    if is_origin && crate::select::embeds_routes(plan) {
+        let key = "host.macos.route-panel".to_owned();
+        refusals.insert(
+            key.clone(),
+            keyed(
+                key,
+                "route-panel requires a shared ExactApp. Remove route-panel from this Origin app.",
+            ),
+        );
+    }
     for (i, node) in plan.nodes.iter().enumerate() {
         let id = exact_plan::NodesId(i as u32);
         if let Some(step) = unkept_step(plan, &node).filter(|_| !inactive_site(plan, id)) {

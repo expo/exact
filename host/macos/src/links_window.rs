@@ -93,11 +93,13 @@ pub(crate) fn emit_window_links(selected: &SelectedPlan, header: &mut String, sw
     let opens = !selected.worker_engine && !selected.viewport;
     writeln!(swift, "let macWindowOpensAtCreation = {opens}").unwrap();
     let windows = selected.multi_window && !selected.origin;
-    if windows && selected.protocol_handlers {
+    if windows && (selected.protocol_handlers || selected.embedded_routes) {
         header.push_str(
             "typedef struct { uint64_t id; const char *opening; } ExactWindowCandidate;\n\
              bool exact_app_protocol_window(void *, const uint8_t *, size_t, const ExactWindowCandidate *, size_t, uint64_t *);\n",
         );
+    }
+    if windows && selected.protocol_handlers {
         swift.push_str(include_str!("../swift/ProtocolOpens.swift"));
         swift_sources!(header; selected.worker_engine => [
             "int32_t exact_worker_protocol_open(void *, const uint8_t *, size_t, uint64_t *);\n",
@@ -223,8 +225,9 @@ pub(crate) fn emit_window_links(selected: &SelectedPlan, header: &mut String, sw
             "exact_session_take_window_intent"
         };
         swift.extend([
-            r#"@MainActor func drainAppWindowIntents(_ host: SessionView) {
-  guard let session = host.session, let app = NSApp.delegate as? ExactMacAppDelegate,
+            "@MainActor func drainAppWindowIntents(_ host: SessionView) {\n",
+            if selected.embedded_routes { "  guard checkEmbeddedRoutes(host, epoch: exact_app_auth_epoch(host.appHandle)) else { return }\n" } else { "" },
+            r#"  guard let session = host.session, let app = NSApp.delegate as? ExactMacAppDelegate,
     let registry = app.windowRegistryStorage as? MacWindowRegistry,
     registry.checkOpening(host, epoch: exact_app_auth_epoch(host.appHandle))
   else { return }
