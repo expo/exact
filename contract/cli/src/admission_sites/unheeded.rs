@@ -85,10 +85,7 @@ pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> 
                     }
                     let mut item = false;
                     exact_core_plan::closed_string_words(plan, &role, |raw| {
-                        item |= matches!(
-                            exact_scene::Role::authored(raw),
-                            Ok(Some(exact_scene::Role::Treeitem))
-                        );
+                        item |= contract_lower::applied_role(raw) == Some("treeitem");
                     });
                     item
                 });

@@ -445,22 +445,26 @@ final class AccessibilityChecks {
       let list = groups.first,
       let items = list.accessibilityElements as? [NSObject],
       items.map({ $0.accessibilityLabel }) == ["Apple", "Banana", "Cherry"],
-      items.allSatisfy({ $0.isAccessibilityElement && !$0.accessibilityTraits.contains(.button) }),
-      items.map({ $0.accessibilityTraits.contains(.notEnabled) }) == [true, false, false]
+      items.allSatisfy({ $0.isAccessibilityElement && !$0.accessibilityTraits.contains(.button) })
     else {
-      failures.append("expected a list named Fruits with three options and Apple disabled")
+      failures.append("expected Fruits, Folders and Seats with three options in Fruits")
+      return finish()
+    }
+    let selected = items.filter { $0.accessibilityTraits.contains(.selected) }
+    records.append(["selected": selected.compactMap { $0.accessibilityLabel }])
+    guard items.map({ $0.accessibilityTraits.contains(.notEnabled) }) == [true, false, false] else {
+      failures.append("expected only Apple to be disabled")
       return finish()
     }
     for (group, name) in zip(groups.dropFirst(), ["Projects", "A1"]) {
       guard let members = group.accessibilityElements as? [NSObject], members.count == 1,
-        members[0].accessibilityLabel == name, members[0].isAccessibilityElement
+        members[0].accessibilityLabel == name, members[0].isAccessibilityElement,
+        members[0].accessibilityTraits.contains(.selected)
       else {
         failures.append("expected one selected item named \(name)")
         return finish()
       }
     }
-    let selected = items.filter { $0.accessibilityTraits.contains(.selected) }
-    records.append(["selected": selected.compactMap { $0.accessibilityLabel }])
     guard step == 0 else { return finish() }
     waitingFor = snapshot.header.revision
     step += 1
