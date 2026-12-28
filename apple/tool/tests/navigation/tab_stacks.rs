@@ -618,7 +618,10 @@ fn check_seeded(probe: &str, word: &str, seeds: &[(&str, &str, &str, &str)]) {
     let tab_src = tab_bar_source();
     let tmp = tempfile::tempdir().unwrap();
     let compile = |tabs: &str, probe: &str, name: &str| {
-        let defines = ["NAVIGATION", "NATIVE_HINTS"];
+        let mut defines = vec!["NAVIGATION", "NATIVE_HINTS"];
+        if word == "SIDEBAR" {
+            defines.push("TEST_IDENTIFIERS");
+        }
         compile_tab_bar_host(tmp.path(), tabs, probe, name, &defines)
     };
     let bin = compile(&tab_src, probe, word);
@@ -674,9 +677,39 @@ fn check_seeded(probe: &str, word: &str, seeds: &[(&str, &str, &str, &str)]) {
 fn sidebar_tabs_keep_their_stacks_when_other_tabs_change() {
     let seeds = [
         (
+            "wrapper",
+            "return child\n}",
+            "return page\n}",
+            "missing crossfade preview",
+        ),
+        (
+            "empty-root",
+            "restoreSidebarSlot(self, tab, slotControllers[idx])",
+            "_ = tab",
+            "root shows empty content",
+        ),
+        (
+            "modal-selection",
+            "modal ? tabs.selectedTab === tab : path == location",
+            "path == location",
+            "modal changed favorite",
+        ),
+        (
+            "covered-action",
+            "live.acceptsTarget(child, generation: node.generation),",
+            "true,",
+            "covered action fired",
+        ),
+        (
+            "disabled-action",
+            "row.flags & (512 | 2) == 512",
+            "row.flags & 512 != 0",
+            "disabled action fired",
+        ),
+        (
             "replace-links",
             "retained[key]",
-            "Optional<UITab>.none",
+            "retained[key].flatMap { $0.title == title ? $0 : nil }",
             "favorite lost identity",
         ),
         (

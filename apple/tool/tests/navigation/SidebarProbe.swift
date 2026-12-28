@@ -1,22 +1,35 @@
 func exact_session_url(_ raw: UnsafeMutableRawPointer, _ length: UnsafeMutablePointer<Int>)
   -> UnsafePointer<UInt8>?
 {
-  let path: StaticString = "/deck/42"
+  let path: StaticString =
+    Unmanaged<SessionView>.fromOpaque(raw).takeUnretainedValue().snapshot!.entries.isEmpty
+    ? "/deck/42" : "/new"
   length.pointee = path.utf8CodeUnitCount
   return path.utf8Start
 }
 
 extension SessionView {
+  func testIdentifier(_ id: UInt32) -> String? { "node-\(id)" }
   var session: UnsafeMutableRawPointer? { Unmanaged.passUnretained(self).toOpaque() }
 }
 
 extension Snapshot {
-  var entries: [ExactSceneEntry] { [] }
+  var entries: [ExactSceneEntry] { inertNodes.contains(13) ? [ExactSceneEntry()] : [] }
 }
 
 extension ExactSceneEntry {
-  var modal_group: UInt32 { 0 }
+  var modal_group: UInt32 { 1 }
 }
+
+// A command-line simulator probe has no render server frame to snapshot.
+private final class SlotView: UIView {
+  override func snapshotView(afterScreenUpdates: Bool) -> UIView? { UIView() }
+}
+
+private final class ForwardingSlot: UIViewController {
+  override func loadView() { view = SlotView() }
+}
+@MainActor func makeTabSlot(_ host: SessionView) -> UIViewController { ForwardingSlot() }
 
 @main
 @MainActor
@@ -267,7 +280,44 @@ struct SidebarProbe {
         check(group.isCollapsedByDefault, "missing initial collapse")
         group.isCollapsedByDefault = false
       }
+      check(
+        second.viewController is ForwardingSlot && group.viewController is ForwardingSlot,
+        "missing forwarding slot")
+      let host = TabBarHost.attached(to: session)!
+      check(
+        deck.accessibilityIdentifier == "node-12"
+          && group.sidebarActions.first?.accessibilityIdentifier == "node-13", "missing identifiers"
+      )
+      let deadline = Date().addingTimeInterval(5)
+      while slot?.view.window == nil && Date() < deadline {
+        RunLoop.main.run(mode: .default, before: deadline)
+      }
+      let other = host.slotControllers.first { $0 !== slot }!
+      let preview = host.crossfadePreview(
+        from: group.viewController, to: other.parent,
+        previous: slot!, destination: other)
+      check(preview?.superview === slot?.view, "missing crossfade preview")
+      preview?.removeFromSuperview()
+      session.frame.size.height -= 300
+      keyboardTop = session.frame.maxY
+      session.frame.size.width -= 80
+      host.layout(on: session)
+      window.layoutIfNeeded()
+      host.layout(on: session)
+      check(
+        last.view.frame.height == slot!.view.bounds.height - host.underKeyboard
+          && host.underKeyboard > 0, "wrong keyboard height")
+      keyboardTop = nil
+      session.frame = window.bounds
+      host.layout(on: session)
       session.pressedNodes = []
+      snap.inertNodes.insert(12)
+      session.syncTabBarHost()
+      _ = bar.delegate?.tabBarController?(bar, shouldSelectTab: deck)
+      check(session.pressedNodes.isEmpty, "inert link opened")
+      if #available(iOS 18.4, *) { check(!deck.isEnabled, "inert link looks enabled") }
+      snap.inertNodes.remove(12)
+      session.syncTabBarHost()
       _ = bar.delegate?.tabBarController?(bar, shouldSelectTab: deck)
       check(session.pressedNodes == [12], "favorite did not follow its link")
       snap.kids[11] = [14, 12, 13]
@@ -286,8 +336,28 @@ struct SidebarProbe {
       if let action = group.sidebarActions.first {
         let button = UIButton(primaryAction: action)
         button.sendActions(for: .primaryActionTriggered)
+        snap.inertNodes.insert(13)
+        session.syncTabBarHost()
+        check(bar.selectedTab === deck && last.parent === slot, "modal changed favorite")
+        button.sendActions(for: .primaryActionTriggered)
+        check(session.pressedNodes == [12, 13], "covered action fired")
+        snap.inertNodes.remove(13)
+        item(13, 770, "New Deck")
+        session.syncTabBarHost()
+        button.sendActions(for: .primaryActionTriggered)
+        check(session.pressedNodes == [12, 13], "disabled action fired")
       }
       check(session.pressedNodes == [12, 13] && last.parent === slot, "action changed the stack")
+      let allowed = host.tabBarController(bar, shouldSelectTab: second)
+      if allowed { bar.selectedTab = second }
+      check(!allowed || slot?.parent === bar.selectedViewController, "root shows empty content")
+      var reconciled = false
+      DispatchQueue.main.async { reconciled = true }
+      let limit = Date().addingTimeInterval(5)
+      while !reconciled && Date() < limit { RunLoop.main.run(mode: .default, before: limit) }
+      check(
+        bar.selectedTab === deck && slot?.parent === group.viewController,
+        "unchanged route lost favorite")
       snap.kids[9] = []
       session.syncTabBarHost()
       check(

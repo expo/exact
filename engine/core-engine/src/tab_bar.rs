@@ -357,7 +357,7 @@ fn publish(
             adaptive,
         ),
     );
-    if adaptive != 0 && emit_covered {
+    if adaptive != 0 && emit_covered && !cfg!(exact_host_appkit) {
         if let Some(parent) = tablist_parent {
             sidebar_sections(tablist_node, parent, reader, numbers, &item_index, tables);
         }

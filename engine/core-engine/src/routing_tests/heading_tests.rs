@@ -723,6 +723,12 @@ fn sidebar_favorites_keep_the_deck_visit() {
     h.apply(&Op::Present);
     let link = h.node("deck-42");
     let new = h.node("new");
+    if cfg!(exact_host_appkit) {
+        assert!(!h.scene.inert(link));
+        assert!(h.scene.row::<TabBarItem>(link).is_none());
+        assert!(h.scene.row::<TabBarItem>(new).is_none());
+        return;
+    }
     let visit = |h: &Host| {
         h.scene
             .entries()

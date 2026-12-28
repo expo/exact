@@ -438,7 +438,10 @@ impl Lowerer<'_> {
                 return Ok(());
             }
             "toolbarPlacement"
-                if tag == "column" && matches!(&a.value, Expr::Str(s, _) if s == "sidebar") =>
+                if tag == "column"
+                    && self.cx.shortcut_platform == Some("ios")
+                    && !siblings.iter().any(|attr| attr.name == "position")
+                    && matches!(&a.value, Expr::Str(s, _) if s == "sidebar") =>
             {
                 // The sidebar occupies no space in the tab outlet.
                 let mut position = a.clone();

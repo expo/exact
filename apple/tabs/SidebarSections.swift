@@ -5,12 +5,28 @@ import UIKit
   tabs + controller.tabs.compactMap { $0 as? UITabGroup }
 }
 
+@MainActor func tabSlot(_ host: TabBarHost, _ page: UIViewController?) -> UIViewController? {
+  guard let child = page?.children.first, host.slotControllers.contains(child) else { return page }
+  return child
+}
+
 // UIKit displays the root group's controller for a selected child. Each root needs
 // its own controller, so move the existing page between them when selection changes.
-@MainActor func sidebarPage(_ host: TabBarHost, _ slot: UIViewController) -> UIViewController {
-  let page = UIViewController()
+@MainActor func sidebarPage(_ view: SessionView, _ slot: UIViewController) -> UIViewController {
+  let page = makeTabSlot(view)
   mountSlot(slot, in: page)
   return page
+}
+
+@available(iOS 18.0, *)
+@MainActor func restoreSidebarSlot(_ host: TabBarHost, _ tab: UITab, _ slot: UIViewController) {
+  guard let page = tab.viewController, slot.parent !== page else { return }
+  mountSlot(slot, in: page)
+  // A press on the current route can leave the revision unchanged.
+  DispatchQueue.main.async { [weak host] in
+    guard let host, let session = host.sessionView else { return }
+    host.sync(on: session)
+  }
 }
 
 @MainActor private func mountSlot(_ slot: UIViewController, in page: UIViewController) {
@@ -61,9 +77,10 @@ import UIKit
         group = old
         if group.title != label { group.title = label }
       } else {
+        let page = makeTabSlot(view)
         group = UITabGroup(
           title: label, image: nil, identifier: key, children: [],
-          viewControllerProvider: { _ in UIViewController() })
+          viewControllerProvider: { _ in page })
         group.sidebarAppearance = .rootSection
         group.preferredPlacement = .sidebarOnly
         if #available(iOS 26.1, *) { group.isCollapsedByDefault = flags & 128 != 0 }
@@ -79,10 +96,13 @@ import UIKit
         }
         let disabled = bits & 2 != 0 || !scene.acceptsTarget(child, generation: node.generation)
         let key = "favorite-\(child)-\(node.generation)"
+        let testID = host.tabTestIdentifier(view, child)
         if bits & 512 != 0 {
           let identifier = UIAction.Identifier(key)
           let attributes: UIMenuElement.Attributes = disabled ? .disabled : []
-          if let old = oldActions[identifier], old.title == title, old.attributes == attributes {
+          if let old = oldActions[identifier], old.title == title, old.attributes == attributes,
+            old.accessibilityIdentifier == testID
+          {
             actions.append(old)
             continue
           }
@@ -90,16 +110,19 @@ import UIKit
             [weak view] _ in
             guard let view, let live = view.snapshot,
               live.acceptsTarget(child, generation: node.generation),
-              let row: ExactSceneTabBarItem = live.row(child, .tabbaritem), row.flags & 512 != 0
+              let row: ExactSceneTabBarItem = live.row(child, .tabbaritem),
+              row.flags & (512 | 2) == 512
             else { return }
             view.dispatchPress(child, generation: node.generation, snapshot: live)
           }
+          action.accessibilityIdentifier = testID
           actions.append(action)
         } else {
           let tab =
             retained[key]
             ?? UITab(title: title, image: nil, identifier: key) { _ in UIViewController() }
           if tab.title != title { tab.title = title }
+          tab.accessibilityIdentifier = testID
           tab.preferredPlacement = .sidebarOnly
           if #available(iOS 18.4, *) { tab.isEnabled = !disabled }
           links.append(tab)
@@ -124,7 +147,7 @@ import UIKit
   guard let view = host.sessionView, let scene = view.snapshot,
     let id = UInt32(tab.identifier.split(separator: "-").dropFirst().first ?? ""),
     let node = scene.node(id), tab.identifier == "favorite-\(id)-\(node.generation)",
-    let row: ExactSceneTabBarItem = scene.row(id, .tabbaritem), row.flags & (256 | 512) == 256,
+    let row: ExactSceneTabBarItem = scene.row(id, .tabbaritem), row.flags & (256 | 512 | 2) == 256,
     scene.acceptsTarget(id, generation: node.generation)
   else { return }
   view.dispatchPress(id, generation: node.generation, snapshot: scene)
